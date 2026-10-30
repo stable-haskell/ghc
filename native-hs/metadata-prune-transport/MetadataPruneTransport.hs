@@ -25,12 +25,11 @@ module MetadataPruneTransport
   , planTransportReachability
   , renderTransportPlan
   , slimLinkForIndex
-  , slimCompactForIndex
   , renderLinkBytes
   , assemblePlan
-  , indexPass
   , renderPass
-  , renderCompactPhase
+  , projectPass
+  , renderSplicePhase
   , programShaOf
   , ensureUniquePaths
   , forceStringDeep
@@ -59,9 +58,9 @@ import qualified Data.Text.Encoding as Encoding
 import qualified Data.Text.Lazy as LazyText
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
 import MetadataPruneCompact
-  ( CompactValue (..), analyzeCompactLinks, compactReachableKeys
-  , filterCompactLinks, parseCompactDocument, renderCompactLazy
-  , renderCompactLink )
+  ( CompactValue (..), ProjectedLink, analyzeProjectedLinks
+  , compactReachableKeys, forceProjectedLink, parseCompactDocument
+  , projectCompactDocument, renderCompactLazy, renderSplicedLink )
 import MetadataPrunePlan
   ( PruneCounts (..), PrunePlan (..), addCounts, filterPrunedLinks
   , planMetadataPrune )
@@ -126,20 +125,24 @@ planMetadataTransport raw = do
   -- retains the whole outer value (and through it the baseline decoded
   -- text) until forced, which would pin it across both streaming passes.
   forceStringDeep programSha `seq` pure ()
-  -- Single streaming pass: per-link size/parse/round-trip in archive
-  -- order, retaining only reachability skeletons plus owned per-link
-  -- copies. Neither the outer buffer nor its lexemes are referenced
-  -- below, so the baseline decoded text is freed before reachability
-  -- and rendering allocate.
-  (paths, skeletons, copies, docSizes) <- indexPass rawLinks
+  -- First pass: per-link size in archive order, then streaming
+  -- canonicality validation plus reachability projection per owned copy.
+  -- No per-link DOM is ever built: each link's transient is O(nesting
+  -- depth), and only the compact projection plus the owned per-link copies
+  -- are retained. Neither the outer buffer nor its lexemes are referenced
+  -- below, so the baseline decoded text is freed before reachability and
+  -- rendering allocate.
+  (paths, projs, copies, docSizes) <- projectPass rawLinks
   validateDecodedDocumentSizes (entrySize : docSizes)
   ensureUniquePaths paths
   reached <- either (Left . ("metadata plan refused: " ++)) Right
-    (analyzeCompactLinks entry skeletons)
+    (analyzeProjectedLinks entry projs)
   let keys = compactReachableKeys reached
-  -- Second pass: re-parse each owned copy, filter and render it, then
-  -- drop it before the next link.
-  renderCompactPhase programSha keys copies
+  -- Second pass: splice each owned copy against the resolved reachable
+  -- set and render it, dropping it before the next link. The splice
+  -- re-validates each copy while walking it, which subsumes the former
+  -- per-link re-parse and round-trip: identical bytes, identical refusals.
+  renderSplicePhase programSha keys copies
 
 -- | Entry validation on the compact entry value, mirroring
 -- 'validateExecutableEntry' diagnostic-for-diagnostic.
@@ -197,33 +200,6 @@ forceCompactDeep value = case value of
 -- builder or decoded buffer through an unevaluated thunk.
 forceCompactText :: Text.Text -> ()
 forceCompactText = Text.foldl' (\() _ -> ()) ()
-
--- | Second streaming pass over owned per-link copies: re-parse each
--- validated copy, filter it against the resolved reachable set, and
--- render it, dropping it before the next link is processed.
-renderCompactPhase :: String -> Set.Set String -> [(String, Text.Text)] -> Either String BS.ByteString
-renderCompactPhase programSha keys copies = do
-  -- Demand the expected coverage before the fold: the input spine is then
-  -- unreferenced afterwards, so processed prefixes stay collectable while
-  -- the fold runs instead of being pinned by a post-fold traversal.
-  let !expected = length copies
-  (payloads, outputSizes, counts) <- foldM add ([], [], PruneCounts 0 0 0 0 0) copies
-  unless (length payloads == expected)
-    (Left "metadata planner changed link coverage")
-  -- The fold prepends, so restore archive order (as parseLinks, indexPass
-  -- and the legacy renderPass do) before assembling the plan document.
-  assemblePlan programSha counts (reverse payloads) (reverse outputSizes)
-  where
-    add (!payloads, !sizes, !totals) (path, linkText) = do
-      linkParsed <- parseCompactDocument ("link " ++ path) linkText
-      full <- checkCompactRoundTrip ("link " ++ path) linkText linkParsed
-      (filtered, counts) <- filterCompactLinks keys [full]
-      case filtered of
-        [kept] -> do
-          (payload, outSize) <- renderCompactLink path kept
-          let !totals' = addCounts totals counts
-          pure (payload : payloads, outSize : sizes, totals')
-        _ -> Left "metadata planner changed link coverage"
 
 programShaOf :: TransportOuter -> String
 programShaOf (TransportOuter programSha _ _) = programSha
@@ -446,31 +422,29 @@ renderLinkBytes path metadata = do
   pure (payload, size)
 
 -- | First streaming pass: validate every link exactly as the legacy
--- decoder does (per-link size, parse and round-trip in archive order),
--- but retain only its compact reachability skeleton plus an owned copy
--- of its text. Paths and skeletons are evaluated eagerly so they never
--- pin the decoded text they were decoded from; the owned copies sever
--- the outer buffer, which the caller drops before reachability runs.
+-- decoder does (per-link size in archive order), then validate and project
+-- each owned copy for reachability without ever building a per-link DOM.
+-- Paths and projections are evaluated eagerly so they never pin parse
+-- state; the owned copies sever the outer buffer, which the caller drops
+-- before reachability runs.
 --
--- Measured mechanism (fixed 209-link 56,266,110-byte export): the escaped
--- Tuple lexeme at link187 carries 923,982 escapes (3,555,926 in the
--- 17 MB Types lexeme at link194; 9,229,566 escaped quotes in total), and the
--- previous decoder accumulated one builder node per escape for the whole
--- document, so the decode transient alone scaled with quote density on top
--- of the retained outer array plus owned copies. The bounded-flush decoder
--- in 'decodeEnvelopeString' keeps that tree bounded; this pass additionally
--- consumes the envelope spine strictly (processed lexemes are released link
--- by link) and no longer copies already-detached decoded texts. The compact
--- string parser shares the same flush bound, the round-trip check compares
--- lazy rendering chunks instead of a second strict copy, and each link's
--- projection is forced outside the accumulated payload so full validated
--- DOMs never outlive their iteration. Whether the full input now fits
+-- Measured mechanism (fixed 209-link 56,266,110-byte export): decoded link
+-- documents total 47,019,930 bytes, and the per-link DOMs retained and
+-- rebuilt by the previous two-pass design scaled at roughly twenty times
+-- the source size (the 17 MB Types document alone lived at 383 MB after a
+-- single parse plus round-trip, 1 MB under the cap), so any retained prefix
+-- plus one large document transient exceeded 384 MiB however lifetimes were
+-- arranged. This pass consumes the envelope spine strictly (processed
+-- lexemes are released link by link) and validates plus projects each
+-- owned copy with O(nesting depth) transient, retaining only the compact
+-- projection (identity slices of the retained copies plus strict shape
+-- data) for the reachability index. Whether the full input now fits
 -- 384 MiB is UNPROVEN until the corrected same-input measurement: this is
 -- the tested hypothesis, not an established peak reduction. No JSON/plan/
 -- root/CAF/BC semantics, caps, or accepted limits change; instrumentation
 -- stays default-off.
-indexPass :: [EnvelopeValue] -> Either String ([String], [CompactValue], [(String, Text.Text)], [Integer])
-indexPass values = do
+projectPass :: [EnvelopeValue] -> Either String ([String], [ProjectedLink], [(String, Text.Text)], [Integer])
+projectPass values = do
   stored <- foldM extract [] values
   buildIndex (reverse stored)
   where
@@ -497,83 +471,52 @@ indexPass values = do
     forceLinkText = Text.foldl' (\() _ -> ()) ()
     buildIndex
       :: [Either String (String, Text.Text, Integer)]
-      -> Either String ([String], [CompactValue], [(String, Text.Text)], [Integer])
+      -> Either String ([String], [ProjectedLink], [(String, Text.Text)], [Integer])
     buildIndex stored = do
-      (paths, skeletons, copies, sizes) <- foldM add ([], [], [], []) stored
-      pure (reverse paths, reverse skeletons, reverse copies, reverse sizes)
-    add (!paths, !skeletons, !copies, !sizes) item = do
-      (path, metadataText, size) <- item
-      -- 'metadataText' is already detached and fully evaluated by the
-      -- extraction fold; parse it directly without another copy.
-      metadataParsed <- parseCompactDocument ("link " ++ path) metadataText
-      metadata <- checkCompactRoundTrip ("link " ++ path) metadataText metadataParsed
-      let skeleton = slimCompactForIndex metadata
+      (paths, projs, copies, sizes) <- foldM add ([], [], [], []) stored
+      pure (reverse paths, reverse projs, reverse copies, reverse sizes)
+    add (!paths, !projs, !copies, !sizes) item = do
+      (path, linkText, size) <- item
+      -- 'linkText' is already detached and fully evaluated by the
+      -- extraction fold; project it directly without another copy.
+      linkProjected <- projectCompactDocument ("link " ++ path) linkText
       -- Force the projection before accumulating, outside the returned
-      -- payload: forcing inside it would carry the full validated DOM's
-      -- thunks into the next iteration's closure. After this case only
-      -- the slim skeleton (sharing leaves with the retained copy, never
-      -- the outer buffer) is live; 'metadata' is dead before the
-      -- accumulator is built. The copy, path and size arrive fully
-      -- evaluated from the extraction fold and are retained by design.
-      -- Refusal order is unchanged: per-link size/parse/round-trip still
-      -- precede total-size and duplicate-path checks.
-      case forceCompactDeep skeleton of
-        () -> pure (path : paths, skeleton : skeletons, (path, metadataText) : copies, size : sizes)
+      -- payload: the projection holds only strict shape data plus slices
+      -- of the retained copy, and forcing it here releases the validation
+      -- walk state before the next iteration. Refusal order is unchanged:
+      -- per-link size/parse still precede total-size and duplicate-path
+      -- checks, and validation still precedes every schema refusal.
+      case forceProjectedLink linkProjected of
+        () -> pure (path : paths, linkProjected : projs, (path, linkText) : copies, size : sizes)
 
--- | Reachability skeleton of one validated compact link manifest.
--- Reachability only reads the module/format/version/rts_abi envelope,
--- binding identity, reference and kind fields, constructor identities,
--- and static-definition identity/argument references; every other field
--- is opaque payload that filtering re-reads from the owned copy during
--- the render pass. Non-object rows, non-array fields and absent keys
--- are preserved as-is, so every refusal raised while indexing matches
--- the unslimmed input exactly.
-slimCompactForIndex :: CompactValue -> CompactValue
-slimCompactForIndex (CObj fields) =
-  CObj [(key, slimCompactTopField key value) | (key, value) <- fields, keepCompactTopField key]
-slimCompactForIndex other = other
-
-keepCompactTopField :: Text.Text -> Bool
-keepCompactTopField key =
-  key == "module" || key == "format" || key == "version"
-    || key == "rts_abi" || key == "bindings"
-    || key == "constructors" || key == "static_defs"
-
-slimCompactTopField :: Text.Text -> CompactValue -> CompactValue
-slimCompactTopField "bindings" (CArr rows) = CArr (map slimCompactBindingRow rows)
-slimCompactTopField "constructors" (CArr rows) = CArr (map slimCompactConstructorRow rows)
-slimCompactTopField "static_defs" (CArr rows) = CArr (map slimCompactStaticRow rows)
-slimCompactTopField _ value = value
-
-slimCompactBindingRow :: CompactValue -> CompactValue
-slimCompactBindingRow (CObj fields) =
-  CObj [(key, value) | (key, value) <- fields, key == "id" || key == "refs" || key == "kind"]
-slimCompactBindingRow other = other
-
-slimCompactConstructorRow :: CompactValue -> CompactValue
-slimCompactConstructorRow (CObj fields) =
-  CObj [(key, value) | (key, value) <- fields, key == "id"]
-slimCompactConstructorRow other = other
-
-slimCompactStaticRow :: CompactValue -> CompactValue
-slimCompactStaticRow (CObj fields) =
-  CObj [(key, slimCompactStaticField key value) | (key, value) <- fields, key == "id" || key == "args"]
-slimCompactStaticRow other = other
-
-slimCompactStaticField :: Text.Text -> CompactValue -> CompactValue
-slimCompactStaticField "args" (CArr values) = CArr (map slimCompactStaticArg values)
-slimCompactStaticField _ value = value
-
-slimCompactStaticArg :: CompactValue -> CompactValue
-slimCompactStaticArg (CObj fields) =
-  CObj [(key, value) | (key, value) <- fields, key == "static" || key == "kind"]
-slimCompactStaticArg other = other
+-- | Second streaming pass over owned per-link copies: splice each validated
+-- copy against the resolved reachable set and render it, dropping it before
+-- the next link is processed. The splice re-validates each copy while
+-- walking it, subsuming the former per-link re-parse and round-trip with
+-- identical bytes and identical refusals.
+renderSplicePhase :: String -> Set.Set String -> [(String, Text.Text)] -> Either String BS.ByteString
+renderSplicePhase programSha keys copies = do
+  -- Demand the expected coverage before the fold: the input spine is then
+  -- unreferenced afterwards, so processed prefixes stay collectable while
+  -- the fold runs instead of being pinned by a post-fold traversal.
+  let !expected = length copies
+  (payloads, outputSizes, counts) <- foldM add ([], [], PruneCounts 0 0 0 0 0) copies
+  unless (length payloads == expected)
+    (Left "metadata planner changed link coverage")
+  -- The fold prepends, so restore archive order (as parseLinks, projectPass
+  -- and the legacy renderPass do) before assembling the plan document.
+  assemblePlan programSha counts (reverse payloads) (reverse outputSizes)
+  where
+    add (!payloads, !sizes, !totals) (path, linkText) = do
+      (payload, outSize, counts) <- renderSplicedLink keys path linkText
+      let !totals' = addCounts totals counts
+      pure (payload : payloads, outSize : sizes, totals')
 
 -- | Second streaming pass of the legacy staged reference route: re-derive
 -- each validated original from its retained outer lexeme, filter it
 -- against the resolved reachable set, and render it, dropping it before
 -- the next link is processed. Production (normal and timed CLI) uses
--- 'renderCompactPhase'; this legacy composition stays as the
+-- 'renderSplicePhase'; this legacy composition stays as the
 -- decision-for-decision reference for the maintained parity checks.
 renderPass :: Set.Set String -> [EnvelopeValue] -> Either String ([BS.ByteString], [Integer], PruneCounts)
 renderPass keys rawLinks = do

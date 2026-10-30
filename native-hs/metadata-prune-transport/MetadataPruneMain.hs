@@ -12,8 +12,9 @@ import Control.Exception
   , displayException, evaluate, finally, fromException, throwIO, try )
 import qualified Data.ByteString as BS
 import MetadataPruneCompact
-  ( CompactValue, analyzeCompactLinks, compactReachableKeys
-  , compactCanonicalSize, parseCompactDocument )
+  ( CompactValue, ProjectedLink, analyzeProjectedLinks
+  , compactReachableKeys, forceProjectedLink, parseCompactDocument
+  , projectCompactDocument, projectedLinkBytes, validateCDocument )
 import MetadataPruneEnvelope (EnvelopeValue)
 import MetadataPruneMemDiag
   ( BoundaryObservation (..), DocAccount, accountLinkDoc
@@ -35,8 +36,8 @@ import MetadataPruneTransport
   , transportLinkSized, forceTransportOuter
   , forceTransportBytes
   , forceStringDeep, forceCompactDeep
-  , checkCompactRoundTrip, validateCompactEntry, slimCompactForIndex
-  , renderCompactPhase, programShaOf, ensureUniquePaths
+  , checkCompactRoundTrip, validateCompactEntry
+  , renderSplicePhase, programShaOf, ensureUniquePaths
   , validateDecodedDocumentSizes
   , planMetadataTransport, transportFileCap )
 import MetadataPruneTiming
@@ -123,29 +124,32 @@ runTimedPlan timing bytes = do
       -- thunk retains the whole outer envelope until forced. Forcing it
       -- here (before the timed inner pass) lets the outer wrapper go dead
       -- across indexing; the inner pass retains only decoded copies (owned
-      -- detached copies, never outer slices) plus skeletons. Measured
-      -- mechanism (fixed 209-link 56,266,110-byte export): the link187
-      -- Tuple lexeme carries 923,982 escapes (3,555,926 in the link194 Types
-      -- lexeme; 9,229,566 escaped quotes in total), and the previous decoder
-      -- accumulated one builder node per escape for the whole document. The
-      -- bounded-flush decoders (envelope and compact string parser), the
-      -- removal of redundant per-link copies, the streaming round-trip
-      -- comparison and the out-of-payload index forcing form the tested
-      -- hypothesis pending same-input remeasurement (NOT an established
-      -- peak reduction). No semantics, caps or limits change;
-      -- instrumentation stays default-off.
+      -- detached copies, never outer slices) plus compact per-link
+      -- projections. Measured mechanism (fixed 209-link 56,266,110-byte
+      -- export): decoded link documents total 47,019,930 bytes, and the
+      -- per-link DOMs retained and rebuilt by the previous two-pass design
+      -- scaled at roughly twenty times the source size (the 17 MB Types
+      -- document alone lived at 383 MB after a single parse plus
+      -- round-trip), so any retained prefix plus one large document
+      -- transient exceeded 384 MiB however lifetimes were arranged. The
+      -- bounded-flush envelope decoder, the DOM-free streaming validation,
+      -- projection and splice walks (O(nesting depth) transient each) and
+      -- the out-of-payload projection forcing form the tested hypothesis
+      -- pending same-input remeasurement (NOT an established peak
+      -- reduction). No semantics, caps or limits change; instrumentation
+      -- stays default-off.
       let programShaEarly = programShaOf outerValue
       _ <- evaluate (forceStringDeep programShaEarly)
       indexed <- runTimedInner timing inputSize outerValue memdiagOn phaseAllocRef
       case indexed of
         Left why -> pure (Left why)
-        Right (entry, paths, skeletons, copies, sizes, entrySize) -> do
+        Right (entry, paths, projs, copies, sizes, entrySize) -> do
           -- Same staged order as the normal route: per-document size and
           -- duplicate-path validation precede reachability, and the render
-          -- pass re-parses each retained owned copy (second decode, parse,
-          -- round-trip, filter and render) instead of co-retaining every
-          -- link value. Reachability here resolves the graph and key set
-          -- only; filtering happens inside the render pass.
+          -- pass splices each retained owned copy (re-validating while it
+          -- walks, then filtering and rendering) instead of co-retaining
+          -- every link value. Reachability here resolves the graph and key
+          -- set only; filtering happens inside the render pass.
           case validateDecodedDocumentSizes (entrySize : sizes) >> ensureUniquePaths paths of
             Left why -> pure (Left why)
             Right () -> do
@@ -153,12 +157,12 @@ runTimedPlan timing bytes = do
               _ <- evaluate (forceStringDeep programSha)
               keyed <- timedPhase (Just timing) "reachability_filter" inputSize classifyPlanned
                 (forceStage forceKeySet
-                  (pure (fmap compactReachableKeys (analyzeCompactLinks entry skeletons))))
+                  (pure (fmap compactReachableKeys (analyzeProjectedLinks entry projs))))
               case keyed of
                 Left why -> pure (Left ("metadata plan refused: " ++ why))
                 Right keys -> timedPhase (Just timing) "render_output" inputSize
                   classifyBytes (forceStage forceTransportBytes
-                    (pure (renderCompactPhase programSha keys copies)))
+                    (pure (renderSplicePhase programSha keys copies)))
   where
     classifyOuter result = stageOutcome "parsed" result
     classifyPlanned result = stageOutcome "planned" result
@@ -167,15 +171,14 @@ runTimedPlan timing bytes = do
       Right output -> ("rendered", toInteger (BS.length output))
 
 -- | Time each embedded document without changing the pure transport path.
--- Documents are decoded, parsed and round-trip checked one at a time in
--- archive order through the same compact primitives as the normal route.
--- Only the reachability skeleton plus an owned text copy of each validated
--- link is retained: parsed originals are freed as indexing proceeds, and
--- the render pass re-parses the owned copies, exactly as in the normal
--- route.
+-- Documents are decoded, validated and projected one at a time in archive
+-- order through the same streaming primitives as the normal route. Only
+-- the compact reachability projection plus an owned text copy of each
+-- validated link is retained: no per-link DOM is ever built, and the
+-- render pass splices the owned copies, exactly as in the normal route.
 runTimedInner
   :: TimingLog -> Integer -> TransportOuter -> Bool -> IORef PhaseAllocTracker
-  -> IO (Either String (CompactValue, [String], [CompactValue], [(String, Text.Text)], [Integer], Integer))
+  -> IO (Either String (CompactValue, [String], [ProjectedLink], [(String, Text.Text)], [Integer], Integer))
 runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
   -- First stepped boundary: outer_parse completed in the caller, so this
   -- one sample closes the interval spanning that parse against the
@@ -212,23 +215,26 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
                   Right rawLinks -> processLinks entrySize validEntry rawLinks 0 1 [] [] [] [] []
   where
     -- Two-phase indexing with the bounded-flush decoder: extract all
-    -- decoded link texts first with per-link decode_size timing (no compact
-    -- parsing), drop the outer envelope, then parse and round-trip each
+    -- decoded link texts first with per-link decode_size timing (no
+    -- validation), drop the outer envelope, then validate and project each
     -- owned copy with per-link parse/roundtrip timing in archive order.
     -- Stored size-step results preserve exact refusal precedence (including
     -- multiply-invalid inputs) exactly as the legacy interleaved pass; the
     -- emitted timing/memdiag event SET is unchanged (decode_size during
     -- extraction, parse/roundtrip plus link accounts during the build, all
-    -- COMPLETE on success), only grouped instead of interleaved. Traversal
-    -- completeness assertions are unaffected; timing completion still never
-    -- proves the lowering backend. Whether the full input fits 384 MiB is
-    -- the tested hypothesis pending the same-input remeasurement, not an
-    -- established result.
+    -- COMPLETE on success), only grouped instead of interleaved. The
+    -- unpack_parse stage validates plus projects (no DOM is ever built);
+    -- the roundtrip stage re-validates the same copy and owns the
+    -- projection forcing, which subsumes the former second strict copy.
+    -- Traversal completeness assertions are unaffected; timing completion
+    -- still never proves the lowering backend. Whether the full input fits
+    -- 384 MiB is the tested hypothesis pending the same-input
+    -- remeasurement, not an established result.
     processLinks
       :: Integer -> CompactValue -> [EnvelopeValue] -> Integer -> Integer
-      -> [String] -> [CompactValue] -> [(String, Text.Text)] -> [Integer] -> [DocAccount]
-      -> IO (Either String (CompactValue, [String], [CompactValue], [(String, Text.Text)], [Integer], Integer))
-    processLinks entrySize entry rawLinks ordinal completed _paths _skeletons _copies _sizes _accounts = do
+      -> [String] -> [ProjectedLink] -> [(String, Text.Text)] -> [Integer] -> [DocAccount]
+      -> IO (Either String (CompactValue, [String], [ProjectedLink], [(String, Text.Text)], [Integer], Integer))
+    processLinks entrySize entry rawLinks ordinal completed _paths _projs _copies _sizes _accounts = do
       storedReversed <- extractLinks rawLinks ordinal completed []
       let stored = reverse storedReversed
       buildLinks stored 0 1 [] [] [] [] []
@@ -263,59 +269,57 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
           forceTimedText linkText `seq` Right (path, linkText, size)
         forceTimedText :: Text.Text -> ()
         forceTimedText = Text.foldl' (\() _ -> ()) ()
-        -- Build phase: per-link parse/roundtrip timing plus link accounts
+        -- Build phase: per-link validate/project timing plus link accounts
         -- in archive order, failing fast at the first stored size-step or
-        -- parse/roundtrip error exactly as the legacy pass did.
-        buildLinks stored linkOrdinal linkCompleted bPaths bSkeletons bCopies bSizes bAccounts = case stored of
+        -- validation error exactly as the legacy pass did.
+        buildLinks stored linkOrdinal linkCompleted bPaths bProjects bCopies bSizes bAccounts = case stored of
           [] -> do
             if memdiagOn
               then do
-                let (copiesBytes, skelBytes) = sumDocAccounts bAccounts
-                writeMemDiagLine (renderMemDiagLine "index_retained" copiesBytes skelBytes)
+                let (copiesBytes, projBytes) = sumDocAccounts bAccounts
+                writeMemDiagLine (renderMemDiagLine "index_retained" copiesBytes projBytes)
                 writeMemDiagLine
                   (renderBoundaryLine
-                    (BoundaryObservation "index_retained" archiveBytes copiesBytes copiesBytes skelBytes))
+                    (BoundaryObservation "index_retained" archiveBytes copiesBytes copiesBytes projBytes))
                 emitCumulativeAlloc "index_retained" "index_retained" (-1)
               else pure ()
-            pure (Right (entry, reverse bPaths, reverse bSkeletons, reverse bCopies, reverse bSizes, entrySize))
+            pure (Right (entry, reverse bPaths, reverse bProjects, reverse bCopies, reverse bSizes, entrySize))
           item : rest -> do
             let label = "link" ++ show linkOrdinal
             case item of
               Left why -> pure (Left why)
               -- 'linkText' is already detached and fully evaluated by the
-              -- extraction loop; parse it directly without another copy.
+              -- extraction loop; project it directly without another copy.
               Right (path, linkText, linkSize) -> do
-                parsed <- timedDocumentStage timing linkSize label "unpack_parse"
-                  linkCompleted linkCompleted forceCompactParsed
-                  (pure (parseCompactDocument ("link " ++ path) linkText))
-                case parsed of
+                projected <- timedDocumentStage timing linkSize label "unpack_parse"
+                  linkCompleted linkCompleted forceProjectedParsed
+                  (pure (projectCompactDocument ("link " ++ path) linkText))
+                case projected of
                   Left why -> pure (Left why)
-                  Right linkParsed -> do
-                    checked <- timedDocumentStage timing linkSize label "roundtrip"
-                      linkCompleted (linkCompleted + 1) forceCompactParsed
-                      (pure (checkCompactRoundTrip ("link " ++ path) linkText linkParsed))
-                    case checked of
+                  Right linkProjected -> do
+                    revalidated <- timedDocumentStage timing linkSize label "roundtrip"
+                      linkCompleted (linkCompleted + 1) forceProjectedParsed
+                      (pure (validateProjectedCopy ("link " ++ path) linkText linkProjected))
+                    case revalidated of
                       Left why -> pure (Left why)
-                      Right link -> do
-                        let skeleton = slimCompactForIndex link
-                        _ <- evaluate (forceTimedText linkText `seq`
-                          forceCompactDeep skeleton `seq` forceStringDeep path `seq`
-                          linkSize `seq` ())
-                        accounts' <- accountDiag label linkOrdinal linkSize skeleton bAccounts
+                      Right forcedProjected -> do
+                        let !projectedBytes = projectedLinkBytes forcedProjected
+                        _ <- evaluate (forceProjectedLink forcedProjected `seq`
+                          forceStringDeep path `seq` linkSize `seq` ())
+                        accounts' <- accountDiag label linkOrdinal linkSize projectedBytes bAccounts
                         buildLinks rest (linkOrdinal + 1)
-                          (linkCompleted + 1) (path : bPaths) (skeleton : bSkeletons)
+                          (linkCompleted + 1) (path : bPaths) (forcedProjected : bProjects)
                           ((path, linkText) : bCopies) (linkSize : bSizes) accounts'
-    -- Default-off per-link account: skeleton bytes are measured exactly
-    -- from the retained skeleton, so the rollup needs no estimates.
+    -- Default-off per-link account: projected bytes are measured exactly
+    -- from the retained projection, so the rollup needs no estimates.
     accountDiag _ _ _ _ prior
       | not memdiagOn = pure prior
-    accountDiag label linkIndex linkSize skeleton prior = do
-      let skelSize = either (const 0) id (compactCanonicalSize skeleton)
-          account = accountLinkDoc linkSize linkSize skelSize linkSize
+    accountDiag label linkIndex linkSize projectedBytes prior = do
+      let account = accountLinkDoc linkSize linkSize projectedBytes linkSize
       writeMemDiagLine (renderMemDiagLine ("link:" ++ label) linkSize (docTransientBytes account))
       writeMemDiagLine
         (renderBoundaryLine
-          (BoundaryObservation ("link:" ++ label) linkSize linkSize linkSize skelSize))
+          (BoundaryObservation ("link:" ++ label) linkSize linkSize linkSize projectedBytes))
       -- The roundtrip timed phase for this link just completed; this one
       -- sample feeds both lines. The gap is the interval since the
       -- previous sample, never attribution to the named phase.
@@ -367,6 +371,23 @@ timedDocumentStage timing inputBytes document stage completedBefore completedAft
 -- measure: 'timedDocumentStage' reports their diagnostic length.
 forceCompactParsed :: CompactValue -> Integer
 forceCompactParsed value = forceCompactDeep value `seq` 0
+
+-- | Measure a projection for a timed stage: the projection is deeply forced
+-- (so the stage owns its work and releases the validation walk state) and
+-- reports no extra bytes here. Refusals never reach this measure:
+-- 'timedDocumentStage' reports their diagnostic length.
+forceProjectedParsed :: ProjectedLink -> Integer
+forceProjectedParsed projected = forceProjectedLink projected `seq` 0
+
+-- | Re-validate one owned copy against its projection for the roundtrip
+-- timed stage: the same canonical bytes the projection was built from must
+-- still validate, and the forced projection is returned for accumulation.
+-- Unreachable on identical bytes; it preserves the two-stage validation
+-- shape (validate plus independent re-validation) of the former
+-- parse/round-trip pair without a second strict copy.
+validateProjectedCopy :: String -> Text.Text -> ProjectedLink -> Either String ProjectedLink
+validateProjectedCopy what linkText projected =
+  validateCDocument what linkText *> pure (forceProjectedLink projected `seq` projected)
 
 -- | Demand a resolved reachable-key set in the timed reachability stage so
 -- the index maps are released before the render pass allocates its output.

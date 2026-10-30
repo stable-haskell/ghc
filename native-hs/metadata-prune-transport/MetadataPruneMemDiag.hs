@@ -55,8 +55,9 @@ decodedTotalCap = 64 * 1024 * 1024
 
 -- | Per-link owned-byte account. 'docOwnedBytes' always equals
 -- 'docDecodedBytes': 'Text.copy' preserves length, it only severs the
--- slice-sharing link to the outer buffer. 'docSkeletonBytes' never
--- exceeds 'docFullBytes': slimming only drops fields.
+-- slice-sharing link to the outer buffer. 'docSkeletonBytes' carries the
+-- logical projected-index bytes and never exceeds 'docFullBytes': the
+-- projection only narrows fields.
 data DocAccount = DocAccount
   { docLexemeBytes :: !Integer
   , docDecodedBytes :: !Integer
@@ -79,7 +80,8 @@ accountLinkDoc lexemeBytes decodedBytes skeletonBytes fullBytes =
 docTransientBytes :: DocAccount -> Integer
 docTransientBytes account = docDecodedBytes account + docOwnedBytes account
 
--- | Retained totals across the first pass: owned copies plus skeletons.
+-- | Retained totals across the first pass: owned copies plus the compact
+-- per-link projections that feed the reachability index.
 sumDocAccounts :: [DocAccount] -> (Integer, Integer)
 sumDocAccounts accounts =
   (sum (map docOwnedBytes accounts), sum (map docSkeletonBytes accounts))

@@ -25,6 +25,8 @@ main = do
   args <- getArgs
   parseRenderParity
   refusalParity
+  projectorRefusalParity
+  projectorAcceptShapes
   unicodeKeyOrder
   trailingOffsets
   reachFilterParity
@@ -160,6 +162,36 @@ refusalCorpus =
   , ("duplicate keys", "{\"a\":1,\"a\":2}")
   , ("depth 129", replicate 129 '[' ++ "0" ++ replicate 129 ']')
   ]
+
+-- | The streaming projector refuses exactly the DOM parser's language with
+-- the same diagnostic (modulo the document-stage prefix): the validation
+-- walk that gates every projection agrees with 'parseCompactDocument' on
+-- the full refusal corpus, so the production index path can never admit an
+-- input the DOM pipeline refuses, or refuse one it admits.
+projectorRefusalParity :: IO ()
+projectorRefusalParity = mapM_ (uncurry checkRefuse) refusalCorpus
+  where
+    checkRefuse label text = case parseCanonical text of
+      Right _ -> ioError (userError (label ++ ": legacy accepted a projector refusal case"))
+      Left err -> assert (label ++ ": projector refuses with the DOM diagnostic")
+        (projectCompactDocument "test" (Text.pack text) == Left ("test: " ++ err))
+
+-- | The projector accepts manifest shapes and extracts the indexed
+-- envelope: declaring module, binding and constructor counts.
+projectorAcceptShapes :: IO ()
+projectorAcceptShapes = do
+  checkLink "main" mainLinkJ "Main" 2 1
+  checkLink "util" utilLinkJ "Util" 1 0
+  where
+    checkLink label link expectedModule expectedBindings expectedCtors =
+      case projectCompactDocument label (Text.pack (renderCanonical link)) of
+        Left err -> ioError (userError (label ++ ": projector refused a fixture: " ++ err))
+        Right projected -> do
+          assert (label ++ ": projected module") (plModule projected == Text.pack expectedModule)
+          assert (label ++ ": projected bindings")
+            (length (plBindings projected) == expectedBindings)
+          assert (label ++ ": projected constructors")
+            (length (plConstructors projected) == expectedCtors)
 
 -- | Non-ASCII keys order by code point on both sides, and each refusal
 -- diagnostic names the offending key.

@@ -15,9 +15,10 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
 import MetadataPruneCompact
-  ( CompactValue (..), analyzeCompactLinks, compactReachableKeys
-  , filterCompactLinks, parseCompactDocument, renderCompactCanonical
-  , renderCompactLink )
+  ( CompactValue (..), ProjectedLink (..), analyzeCompactLinks, analyzeProjectedLinks
+  , compactReachableKeys, filterCompactLinks, parseCompactDocument
+  , projectCompactDocument, renderCompactCanonical, renderCompactLink
+  , renderSplicedLink )
 import MetadataPruneMain (outputAbsent, publishStagedNoReplace)
 import MetadataPruneEnvelope (EnvelopeValue (..), decodeEnvelopeString, parseEnvelopeCanonical)
 import MetadataPrunePlan (filterPrunedLinks)
@@ -39,6 +40,9 @@ main = do
   missingAndTamperedRefusals
   skeletonReachParity
   compactParityRows
+  projectedReachParity
+  splicedLinkRenderParity
+  projectedScaleParity
   stagedValidationOrder
   documentStageParityAndOrdering
   twoPhaseIndexOrder
@@ -928,6 +932,355 @@ compactParityRows = do
       legacy <- legacyStagedPlanBytes bytes
       assert ("compact route matches legacy staged route on " ++ label)
         (planMetadataTransport bytes == legacy)
+
+-- | Projected reachability agrees decision-for-decision with the legacy and
+-- DOM-compact analyses: the same reachable keys on accepted fixtures and
+-- the same diagnostic on every refused shape (duplicate manifest, wrong
+-- declarer, missing constructor, duplicate binding, missing static
+-- definition, missing refs array, ambiguous flush roots, plus the static
+-- edge, last-valid-definition, addr and flush acceptance shapes). Filtering
+-- agreement at scale is pinned by byte parity in 'projectedScaleParity'.
+projectedReachParity :: IO ()
+projectedReachParity = do
+  agreeOn defaultEntry "accepted two-module export"
+    [("hs/main/Main.link.json", mainLink), ("hs/unused/Unused.link.json", unusedLink)]
+  refuseSame defaultEntry "duplicate binding identity"
+    [ ("hs/main/Main.link.json", mainLink)
+    , ("hs/other/Other.link.json", dupModuleLink)
+    ]
+  refuseSame otherEntry "undeclared root" [("hs/main/Main.link.json", mainLink)]
+  refuseSame defaultEntry "missing constructor" [("hs/main/Main.link.json", noCtorLink)]
+  refuseSame defaultEntry "duplicate manifest"
+    [("hs/main/Main.link.json", mainLink), ("hs/main/Main.link.json", mainLink)]
+  refuseSame defaultEntry "reachable static without a definition"
+    [("hs/main/Main.link.json", staticOrphanLink)]
+  refuseSame defaultEntry "reachable function without a refs array"
+    [("hs/main/Main.link.json", refsLessLink)]
+  refuseSame defaultEntry "ambiguous flush roots"
+    [ ("hs/main/Main.link.json", mainLink)
+    , ("hs/toph/TopHandler.link.json", ambiguousFlushLink)
+    ]
+  agreeOnKeys "static arg edge" [staticEdgeLink] 2
+  agreeOnKeys "addr root resolves alone" [addrLink] 1
+  agreeOnKeys "flush root joins entry root" [mainLink, flushLink] 2
+  where
+    otherEntry = JObj
+      [ ("declaring_module", JStr "Other")
+      , ("entry", rootId)
+      , ("io", JBool True)
+      , ("schema", JNum 1)
+      ]
+    noCtorLink = setField "constructors" (JArr []) mainLink
+    dupModuleLink = case mainLink of
+      JObj fields ->
+        JObj [(if key == "module" then ("module", JStr "Other") else (key, value)) | (key, value) <- fields]
+      other -> other
+    staticOrphanLink = JObj
+      [ ("bindings", JArr [JObj [("id", rootId), ("kind", JStr "static"), ("refs", JArr [])]])
+      , ("constructors", JArr [])
+      , ("format", JStr "ghc-jvm-link")
+      , ("module", JStr "Main")
+      , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+      , ("static_defs", JArr [])
+      , ("version", JNum 2)
+      ]
+    refsLessLink = JObj
+      [ ("bindings", JArr [JObj [("id", rootId), ("kind", JStr "function")]])
+      , ("constructors", JArr [])
+      , ("format", JStr "ghc-jvm-link")
+      , ("module", JStr "Main")
+      , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+      , ("static_defs", JArr [])
+      , ("version", JNum 2)
+      ]
+    ambiguousFlushLink = JObj
+      [ ("bindings", JArr [flushBinding, flushBindingW])
+      , ("constructors", JArr [])
+      , ("format", JStr "ghc-jvm-link")
+      , ("module", JStr "GHC.Internal.TopHandler")
+      , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+      , ("static_defs", JArr [])
+      , ("version", JNum 2)
+      ]
+    -- Same flush shape under a distinct identity (different namespace), so
+    -- the index admits both rows and the root set is genuinely ambiguous.
+    flushBindingW = JObj
+      [ ("id", JObj
+        [ ("entity", JStr "binding"), ("module", JStr "GHC.Internal.TopHandler")
+        , ("name", JStr "flushStdHandles"), ("ns", JStr "w"), ("unit", JStr "main")
+        ])
+      , ("kind", JStr "function")
+      , ("refs", JArr [])
+      ]
+    flushBinding = JObj
+      [ ("id", JObj
+        [ ("entity", JStr "binding"), ("module", JStr "GHC.Internal.TopHandler")
+        , ("name", JStr "flushStdHandles"), ("ns", JStr "v"), ("unit", JStr "main")
+        ])
+      , ("kind", JStr "function")
+      , ("refs", JArr [])
+      ]
+    flushLink = JObj
+      [ ("bindings", JArr [flushBinding])
+      , ("constructors", JArr [])
+      , ("format", JStr "ghc-jvm-link")
+      , ("module", JStr "GHC.Internal.TopHandler")
+      , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+      , ("version", JNum 2)
+      ]
+    staticEdgeLink = JObj
+      [ ("bindings", JArr
+        [ JObj [("id", rootId), ("kind", JStr "static"), ("refs", JArr [])]
+        , JObj [("id", helperId), ("kind", JStr "function"), ("refs", JArr [])]
+        ])
+      , ("constructors", JArr [])
+      , ("format", JStr "ghc-jvm-link")
+      , ("module", JStr "Main")
+      , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+      , ("static_defs", JArr
+        [JObj [("args", JArr [JObj [("static", helperId)]]), ("id", rootId)]])
+      , ("version", JNum 2)
+      ]
+    helperId = JObj
+      [ ("entity", JStr "binding"), ("module", JStr "Main")
+      , ("name", JStr "helper"), ("ns", JStr "v"), ("unit", JStr "main")
+      ]
+    addrLink = JObj
+      [ ("bindings", JArr [JObj [("id", rootId), ("kind", JStr "addr")]])
+      , ("constructors", JArr [])
+      , ("format", JStr "ghc-jvm-link")
+      , ("module", JStr "Main")
+      , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+      , ("static_defs", JArr [])
+      , ("version", JNum 2)
+      ]
+    agreeOn entry label pairs = do
+      (entryC, links) <- projectLinksOf label entry pairs
+      legacyReach <- case analyzeReachability entry (map snd links) of
+        Left why -> ioError (userError (label ++ ": legacy fixture reachability refused: " ++ why))
+        Right value -> pure value
+      reach <- case analyzeProjectedLinks entryC (map fst links) of
+        Left why -> ioError (userError (label ++ ": projected fixture reachability refused: " ++ why))
+        Right value -> pure value
+      assert (label ++ ": projected reachable set matches legacy")
+        (Set.fromList (reachableKeys legacyReach) == compactReachableKeys reach)
+    refuseSame entry label pairs = do
+      (entryC, links) <- projectLinksOf label entry pairs
+      let legacy = analyzeReachability entry (map snd links)
+          projected = analyzeProjectedLinks entryC (map fst links)
+      case (legacy, projected) of
+        (Left legacyErr, Left projectedErr) ->
+          assert (label ++ ": projected refusal matches legacy") (legacyErr == projectedErr)
+        (Right _, Right _) ->
+          ioError (userError (label ++ ": expected a refusal on both sides"))
+        (Left legacyErr, Right _) ->
+          ioError (userError (label ++ ": projected accepted legacy refusal: " ++ legacyErr))
+        (Right _, Left projectedErr) ->
+          ioError (userError (label ++ ": legacy accepted projected refusal: " ++ projectedErr))
+    agreeOnKeys label links expected = do
+      (entryC, projs) <- projectLinksOf label defaultEntry (map (\link -> ("hs/main/Main.link.json", link)) links)
+      reach <- case analyzeProjectedLinks entryC (map fst projs) of
+        Left why -> ioError (userError (label ++ ": projected refused: " ++ why))
+        Right value -> pure value
+      legacyReach <- case analyzeReachability defaultEntry (map snd projs) of
+        Left why -> ioError (userError (label ++ ": legacy refused: " ++ why))
+        Right value -> pure value
+      assert (label ++ ": projected reachable set matches legacy")
+        (Set.fromList (reachableKeys legacyReach) == compactReachableKeys reach)
+      assert (label ++ ": reachable key count") (Set.size (compactReachableKeys reach) == expected)
+    projectLinksOf label entry pairs = do
+      entryC <- mustParseCompact "entry" (renderCanonical entry)
+      projs <- mapM (projectLinkOf label) pairs
+      pure (entryC, projs)
+    projectLinkOf label (path, link) = do
+      let source = renderCanonical link
+      projected <- case projectCompactDocument ("link " ++ path) (Text.pack source) of
+        Left why -> ioError (userError (label ++ ": projector refused fixture: " ++ why))
+        Right value -> pure value
+      pure (projected, link)
+
+-- | The streaming splice renders byte-identically to the DOM renderer on
+-- the fixture corpus: same plan bytes and same inner sizes.
+splicedLinkRenderParity :: IO ()
+splicedLinkRenderParity = do
+  entryC <- mustParseCompact "entry" (renderCanonical defaultEntry)
+  mainC <- mustParseCompact "main" (renderCanonical mainLink)
+  unusedC <- mustParseCompact "unused" (renderCanonical unusedLink)
+  reach <- case analyzeProjectedLinks entryC [mainC, unusedC] of
+    Left why -> ioError (userError ("projected fixture reachability refused: " ++ why))
+    Right value -> pure value
+  let keys = compactReachableKeys reach
+  checkLink keys "hs/main/Main.link.json" mainC mainLink
+  checkLink keys "hs/unused/Unused.link.json" unusedC unusedLink
+  where
+    checkLink linkKeys path compact legacy = do
+      (splicedBytes, splicedSize, _) <-
+        case renderSplicedLink linkKeys path (Text.pack (renderCanonical legacy)) of
+          Left why -> ioError (userError ("splice refused fixture " ++ path ++ ": " ++ why))
+          Right value -> pure value
+      case renderCompactLink path compact of
+        Left why -> ioError (userError ("DOM render refused fixture " ++ path ++ ": " ++ why))
+        Right (domBytes, domSize) -> do
+          assert ("spliced plan bytes match DOM render for " ++ path) (splicedBytes == domBytes)
+          assert ("spliced inner size matches DOM size for " ++ path) (splicedSize == domSize)
+
+-- | Types-shaped scale regression for the streaming pipeline: thousands of
+-- bindings with reference chains, static definitions with dependency
+-- edges, mixed addr/static/function kinds, constructor references,
+-- escape-dense opaque fields and unreachable tails, with exact
+-- kept/dropped counts by construction. Mid scale asserts byte
+-- parity between the streaming route and the legacy staged route;
+-- big scale asserts acceptance, exact counts and kept/dropped spots on the
+-- streaming route alone (the legacy DOM route is not a scale oracle);
+-- late-invalid and bad-path variants pin archive-order refusal.
+projectedScaleParity :: IO ()
+projectedScaleParity = do
+  let mid = scaleExport 5 400 50
+      midBytes = encode (validExport defaultEntry mid)
+  midLegacy <- legacyStagedPlanBytes midBytes
+  assert "mid scale keeps normal/legacy byte parity"
+    (planMetadataTransport midBytes == midLegacy && not (isLeft midLegacy))
+  let big = scaleExport 6 2000 200
+      bigBytes = encode (validExport defaultEntry big)
+  bigPlan <- accepted bigBytes
+  assertScaleCounts bigPlan 6 2000 200
+  assertScaleSpots bigPlan
+  case planMetadataTransport (encode (validExport defaultEntry (scaleInvalidLink 3))) of
+    Left why -> assert "late invalid link keeps archive-order refusal"
+      (why == "link hs/scale/ScaleM3.link.json: V1.1: unexpected character ' '")
+    Right _ -> ioError (userError "late invalid link was not refused")
+  case planMetadataTransport (encode (validExport defaultEntry (scaleBadPathLink 4))) of
+    Left why -> assert "scale path refusal keeps its diagnostic"
+      (why == "export link path is unsafe or not a .link.json name")
+    Right _ -> ioError (userError "scale bad path was not refused")
+  where
+    assertScaleCounts plan nLinks helpers dead = do
+      counts <- case lookup "counts" (objectFields plan) of
+        Just (JObj fields) -> pure fields
+        _ -> ioError (userError "scale plan counts are missing")
+      let perMainOrig = 1 + helpers + 1 + dead
+          perOtherOrig = helpers + 1 + dead
+          totalOrig = perMainOrig + (nLinks - 1) * perOtherOrig
+          kept = totalOrig - nLinks * dead
+          staticsPerLink = length [j | j <- [0 .. helpers - 1], j `mod` 3 == 0] + 2
+          totalStatics = nLinks * staticsPerLink
+          expect name value = assert ("scale " ++ name)
+            (lookup name counts == Just (JStr (show value)))
+      expect "modules" nLinks
+      expect "original_bindings" totalOrig
+      expect "kept_bindings" kept
+      expect "original_static_defs" totalStatics
+      expect "kept_static_defs" totalStatics
+    assertScaleSpots plan = do
+      let planBytes = encode plan
+          rootRendered = encodeText (renderCanonical rootId)
+          deadRendered = encodeText (renderCanonical (scaleBindingId "ScaleM2" "d3"))
+      assert "scale plan keeps the entry root" (rootRendered `BS.isInfixOf` planBytes)
+      assert "scale plan drops unreachable bindings" (not (deadRendered `BS.isInfixOf` planBytes))
+
+-- | Synthetic Types-shaped export: link 0 declares Main with the entry
+-- root, helpers form per-module reference chains joined by cross-module
+-- root edges, every third helper is static with a static-definition edge
+-- to its successor, one addr binding per link has no refs array, and dead
+-- bindings are never referenced. Counts are exact by construction.
+scaleExport :: Int -> Int -> Int -> [(String, String)]
+scaleExport nLinks helpers dead =
+  [(scalePath i, renderCanonical (scaleLink i)) | i <- [0 .. nLinks - 1]]
+  where
+    scalePath 0 = "hs/scale/Main.link.json"
+    scalePath i = "hs/scale/ScaleM" ++ show i ++ ".link.json"
+    scaleModule 0 = "Main"
+    scaleModule i = "ScaleM" ++ show i
+    scaleLink i = JObj
+      [ ("bindings", JArr (scaleBindings i))
+      , ("constructors", JArr [scaleCtor i c | c <- ["C0", "C1"]])
+      , ("format", JStr "ghc-jvm-link")
+      , ("module", JStr (scaleModule i))
+      , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+      , ("static_defs", JArr (scaleStatics i))
+      , ("version", JNum 2)
+      , ("zz_note", JStr ("quote-dense \"\\\\\" tail \x00 astral \x10000 end"))
+      ]
+    scaleBindings 0 =
+      rootScaleBinding : scaleAddr 0 : scaleHelpers 0 ++ scaleDead 0
+    scaleBindings i = scaleAddr i : scaleHelpers i ++ scaleDead i
+    rootScaleBinding = JObj
+      [ ("id", rootId)
+      , ("kind", JStr "function")
+      , ("refs", JArr (concatMap rootEdges [0 .. nLinks - 1]))
+      ]
+    rootEdges i = [JObj (scaleRefFields (scaleModule i) ("h0", RefBinding)), JObj (scaleRefFields (scaleModule i) ("addr0", RefBinding))]
+    scaleAddr i = JObj
+      [ ("id", scaleBindingId (scaleModule i) "addr0")
+      , ("kind", JStr "addr")
+      ]
+    scaleHelpers i = [scaleHelper i j | j <- [0 .. helpers - 1]]
+    scaleHelper i j = JObj
+      [ ("id", scaleBindingId (scaleModule i) ("h" ++ show j))
+      , ("kind", JStr (if j `mod` 3 == 0 then "static" else "function"))
+      , ("refs", JArr (helperRefs i j))
+      ]
+    helperRefs i j
+      | j < helpers - 1 =
+          JObj (scaleRefFields (scaleModule i) ("h" ++ show (j + 1), RefBinding))
+            : [JObj (scaleRefFields (scaleModule i) ("C0", RefCtor)) | j `mod` 5 == 0]
+      | otherwise = []
+    scaleDead i = [scaleDeadBinding i j | j <- [0 .. dead - 1]]
+    scaleDeadBinding i j = JObj
+      [ ("id", scaleBindingId (scaleModule i) ("d" ++ show j))
+      , ("kind", JStr "function")
+      , ("refs", JArr [])
+      ]
+    scaleStatics i =
+      [scaleStatic i j | j <- [0 .. helpers - 1], j `mod` 3 == 0]
+        ++ [JObj [("opaque_future", JBool True)], JStr "opaque static row"]
+    scaleStatic i j = JObj
+      [ ("args", JArr (staticArgs i j))
+      , ("id", scaleBindingId (scaleModule i) ("h" ++ show j))
+      ]
+    staticArgs i j
+      | j < helpers - 1 = [JObj [("static", scaleBindingId (scaleModule i) ("h" ++ show (j + 1)))]]
+      | otherwise = []
+    scaleCtor i c = JObj [("id", scaleCtorId (scaleModule i) c)]
+
+-- | Binding identity object for the synthetic scale corpus.
+scaleBindingId :: String -> String -> JVal
+scaleBindingId modName bindName = JObj
+  [ ("entity", JStr "binding"), ("module", JStr modName)
+  , ("name", JStr bindName), ("ns", JStr "v"), ("unit", JStr "u")
+  ]
+
+-- | Constructor identity object for the synthetic scale corpus.
+scaleCtorId :: String -> String -> JVal
+scaleCtorId modName ctorName = JObj
+  [ ("entity", JStr "constructor"), ("module", JStr modName)
+  , ("name", JStr ctorName), ("ns", JStr "v"), ("unit", JStr "u")
+  ]
+
+data ScaleRefKind = RefBinding | RefCtor
+
+-- | Reference object fields for the synthetic scale corpus.
+scaleRefFields :: String -> (String, ScaleRefKind) -> [(String, JVal)]
+scaleRefFields modName (target, kind) = case kind of
+  RefBinding ->
+    [ ("entity", JStr "binding"), ("module", JStr modName)
+    , ("name", JStr target), ("ns", JStr "v"), ("unit", JStr "u")
+    ]
+  RefCtor ->
+    [ ("entity", JStr "constructor"), ("module", JStr modName)
+    , ("name", JStr target), ("ns", JStr "v"), ("unit", JStr "u")
+    ]
+
+-- | The mid-scale corpus with one late link replaced by blank metadata.
+scaleInvalidLink :: Int -> [(String, String)]
+scaleInvalidLink badIndex =
+  [(path, if i == badIndex then " " else metadata) | (i, (path, metadata)) <- zip [0 :: Int ..] (scaleExport 6 200 20)]
+
+-- | The mid-scale corpus with one link path made unsafe.
+scaleBadPathLink :: Int -> [(String, String)]
+scaleBadPathLink badIndex =
+  [(if i == badIndex then "hs/scale/../Evil.link.json" else path, metadata)
+    | (i, (path, metadata)) <- zip [0 :: Int ..] (scaleExport 6 200 20)]
 
 mustParseCompact :: String -> String -> IO CompactValue
 mustParseCompact label source = case parseCompactDocument label (Text.pack source) of

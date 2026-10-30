@@ -15,6 +15,11 @@
 module MetadataPruneCompact
   ( CompactValue (..)
   , CompactReach (..)
+  , ProjectedLink (..)
+  , ProjBinding (..)
+  , ProjRef (..)
+  , ProjKind (..)
+  , ProjStaticArg (..)
   , parseCompactDocument
   , compactCanonicalSize
   , renderCompactCanonical
@@ -23,6 +28,12 @@ module MetadataPruneCompact
   , compactReachableKeys
   , filterCompactLinks
   , renderCompactLink
+  , validateCDocument
+  , projectCompactDocument
+  , analyzeProjectedLinks
+  , forceProjectedLink
+  , projectedLinkBytes
+  , renderSplicedLink
   ) where
 
 import Control.Monad (filterM, foldM, unless)
@@ -629,10 +640,891 @@ renderCompactLink path metadata = do
       -- Forced eagerly (as the legacy staged renderer forces its payload)
       -- so the builder runs now and the filtered value is freed link by
       -- link instead of surviving as a thunk until plan assembly.
-      !payload = Encoding.encodeUtf8 (LazyText.toStrict (Builder.toLazyText
-        (Builder.fromText "{\"metadata\":"
-          <> renderCText inner
-          <> Builder.fromText ",\"path\":"
-          <> renderCText (Text.pack path)
-          <> Builder.fromText "}")))
+      !payload = wrapLinkPayload inner path
   pure (payload, size)
+
+-- | Assemble one filtered link manifest around an already-rendered inner
+-- document. Shared by the DOM renderer and the streaming splicer so both
+-- emit byte-identical wrappers: the same canonical separators and the same
+-- path escaping.
+wrapLinkPayload :: Text.Text -> String -> BS.ByteString
+wrapLinkPayload inner path =
+  Encoding.encodeUtf8 (LazyText.toStrict (Builder.toLazyText
+    (Builder.fromText "{\"metadata\":"
+      <> renderCText inner
+      <> Builder.fromText ",\"path\":"
+      <> renderCText (Text.pack path)
+      <> Builder.fromText "}")))
+
+-- ------------------------------------------------------------ streaming validation
+--
+-- Canonicality validation without building any DOM: the same accepted
+-- language, offsets and diagnostics as 'parseCompactDocument', but values
+-- are validated and discarded instead of retained. The per-link pipeline
+-- validates each owned copy with this walk before projecting it, so the
+-- projection and splice walks below only ever run on canonical input and
+-- their structural fallthroughs are unreachable. Accepting here means the
+-- input re-renders byte-exactly, which is what the former per-link
+-- round-trip check established; the round-trip stage now owns the
+-- projection forcing and accounting instead of a second strict copy.
+
+-- | Validate one canonical document with 'parseCompactDocument' decisions
+-- and diagnostics, retaining nothing.
+validateCDocument :: String -> Text.Text -> Either String ()
+validateCDocument what input = case Text.uncons input of
+  Just ('\xFEFF', _) -> Left (what ++ ": V1.1: byte-order mark")
+  _ -> do
+    (rest, off) <- validateCValue input 0 0
+    if Text.null rest
+      then Right ()
+      else Left (what ++ ": V1.1: trailing input at offset " ++ show off)
+
+-- | Validate any value, mirroring 'parseCValue' decision-for-decision.
+validateCValue :: Text.Text -> Int -> Int -> Either String (Text.Text, Int)
+validateCValue input depth offset = case Text.uncons input of
+  Nothing -> Left "V1.1: unexpected end of input"
+  Just (c, _) -> case c of
+    '{' -> validateCObject (Text.drop 1 input) depth (offset + 1)
+    '[' -> validateCArray (Text.drop 1 input) depth (offset + 1)
+    '"' -> do
+      (_, rest, off) <- validateCString (Text.drop 1 input) (offset + 1)
+      pure (rest, off)
+    't' | "true" `Text.isPrefixOf` input ->
+      pure (Text.drop 4 input, offset + 4)
+    'f' | "false" `Text.isPrefixOf` input ->
+      pure (Text.drop 5 input, offset + 5)
+    _ | isDigit c -> validateCNumber input offset
+      | otherwise -> Left ("V1.1: unexpected character '" ++ [c] ++ "'")
+
+-- | Reuse the number grammar (lexeme included) so range and error behavior
+-- match the DOM parser exactly; only the value wrapper is discarded. The
+-- fallback arm is unreachable: the number parser only ever returns 'CNum'.
+validateCNumber :: Text.Text -> Int -> Either String (Text.Text, Int)
+validateCNumber input offset = case parseCNumber input offset of
+  Right (CNum _, rest, off) -> Right (rest, off)
+  Right _ -> Left "V1.1: invalid number"
+  Left why -> Left why
+
+-- | String scan without building: same escapes, offsets and diagnostics as
+-- the string half of 'parseCText', which owns the escape grammar.
+validateCString :: Text.Text -> Int -> Either String (Text.Text, Int)
+validateCString input offset = scan input offset
+  where
+    scan rest off = case Text.uncons rest of
+      Nothing -> Left "V1.1: unterminated string"
+      Just (c, after)
+        | c == '"' -> Right (after, off + 1)
+        | c < '\x20' -> Left "V1.1: raw control character in string"
+        | c == '\\' -> do
+            (_, remaining, consumed) <- parseCEscape after
+            scan remaining (off + 1 + consumed)
+        | otherwise -> scan after (off + 1)
+
+-- | Object validation with sortedness and duplicates enforced exactly as
+-- 'parseCObject' enforces them. Keys are decoded (needed for the order
+-- check) and released; values are validated and discarded.
+validateCObject :: Text.Text -> Int -> Int -> Either String (Text.Text, Int)
+validateCObject input depth offset
+  | depth + 1 > compactMaxDepth =
+      Left "V1.1: nesting deeper than 128"
+  | otherwise =
+      case Text.uncons input of
+        Just ('}', after) -> Right (after, offset + 1)
+        _ -> validateMembers input offset Nothing
+  where
+    d = depth + 1
+    validateMembers rest off prev = do
+      (key, afterKey, off1) <- parseCKey rest off
+      case prev of
+        Just p | p >= key ->
+          if p == key
+            then Left ("V1.1: duplicate key \"" ++ Text.unpack key ++ "\"")
+            else Left ("V1.1: keys not sorted at \"" ++ Text.unpack key ++ "\"")
+        _ -> pure ()
+      (afterColon, off2) <- expectCColon afterKey off1
+      (afterValue, off3) <- validateCValue afterColon d off2
+      case Text.uncons afterValue of
+        Just (',', afterComma) -> validateMembers afterComma (off3 + 1) (Just key)
+        Just ('}', afterClose) -> Right (afterClose, off3 + 1)
+        _ -> Left "V1.1: expected ',' or '}'"
+
+-- | Array validation mirroring 'parseCArray'.
+validateCArray :: Text.Text -> Int -> Int -> Either String (Text.Text, Int)
+validateCArray input depth offset
+  | depth + 1 > compactMaxDepth =
+      Left "V1.1: nesting deeper than 128"
+  | otherwise =
+      case Text.uncons input of
+        Just (']', after) -> Right (after, offset + 1)
+        _ -> validateItems input offset
+  where
+    d = depth + 1
+    validateItems rest off = do
+      (afterValue, off1) <- validateCValue rest d off
+      case Text.uncons afterValue of
+        Just (',', afterComma) -> validateItems afterComma (off1 + 1)
+        Just (']', afterClose) -> Right (afterClose, off1 + 1)
+        _ -> Left "V1.1: expected ',' or ']'"
+
+-- ------------------------------------------------------------ streaming projection
+--
+-- Per-link reachability projection without any per-link DOM. The validation
+-- walk above runs first (same staged order as the DOM pipeline: size, then
+-- parse, then schema), so the extraction walks below only ever run on
+-- canonical input and their structural fallthroughs are unreachable. For
+-- canonical input, identity bytes are verbatim document slices: canonical
+-- rendering re-emits sorted keys, minimal escapes and raw scalars, so the
+-- slice of an identity object IS its canonical identity text, exactly as
+-- 'compactIdentityText' would render the equivalent DOM. The projector
+-- captures only what reachability reads (manifest envelope, binding
+-- identity/reference/kind fields, constructor identities, static-definition
+-- identity/argument references); every other field is opaque payload that
+-- the render splice re-reads from the retained owned copy. All fields are
+-- strict and every projection is deeply forced before accumulation, so no
+-- projection pins parse thunks: slices share only the retained owned copy,
+-- which the pipeline drops after rendering.
+
+-- | Byte-exact range of one validated canonical sub-value: the slice of the
+-- retained owned copy spanning it. Slicing is one 'Text.take' per captured
+-- range, so capture costs O(document) time with O(1) transient per range.
+data ValRange = ValRange !Text.Text !Int deriving (Eq, Show)
+
+-- | Slice the retained copy over a captured range.
+rangeText :: ValRange -> Text.Text
+rangeText (ValRange start len) = Text.take len start
+
+-- | Binding reference captured at index time: the referenced identity bytes
+-- plus the entity decision reachability needs. Non-object and
+-- non-entity shapes are captured, never refused here: reachability reports
+-- them in traversal order exactly as the DOM reach does.
+data ProjRef
+  = ProjRefBinding !Text.Text
+  | ProjRefConstructor !Text.Text
+  | ProjRefBadObject
+  | ProjRefBadEntity
+  deriving (Eq, Show)
+
+-- | Binding kind reduced to the reachability decision at capture time.
+data ProjKind
+  = ProjStaticKind
+  | ProjAddrKind
+  | ProjOtherKind
+  deriving (Eq, Show)
+
+-- | One binding row: optional refs array plus kind. A missing or non-array
+-- refs array is captured, never refused here: reachability accepts it for
+-- 'addr' bindings and refuses it for all others, as the DOM reach does.
+data ProjBinding = ProjBinding
+  { pbRefs :: !(Maybe [ProjRef])
+  , pbKind :: !ProjKind
+  , pbFlush :: !Bool
+  } deriving (Eq, Show)
+
+-- | One static-definition argument: either a depended-upon static identity
+-- or an ignored shape (non-object rows, missing/non-binding statics,
+-- constructor-kind rows), matching 'staticArgCompact' case-for-case.
+data ProjStaticArg
+  = ProjStaticDep !Text.Text
+  | ProjStaticIgnore
+  deriving (Eq, Show)
+
+-- | One link manifest projected for the reachability index: declaring
+-- module, per-binding identity plus reachability shape in archive order,
+-- constructor identities, and per-module static-definition tables folded
+-- last-wins exactly as 'staticDefinitionsCompact' folds them.
+data ProjectedLink = ProjectedLink
+  { plModule :: !Text.Text
+  , plBindings :: ![(Text.Text, ProjBinding)]
+  , plConstructors :: ![Text.Text]
+  , plStatics :: !(Map.Map Text.Text (Maybe [ProjStaticArg]))
+  } deriving (Eq, Show)
+
+-- | Project one owned link copy: validate canonicality first (same staged
+-- order as the DOM pipeline), then extract the reachability projection.
+projectCompactDocument :: String -> Text.Text -> Either String ProjectedLink
+projectCompactDocument what input = do
+  validateCDocument what input
+  (link, _, _) <- extractManifest input 0
+  pure link
+
+-- | Advance past one validated value, capturing its exact range.
+skipRange :: Text.Text -> Int -> Int -> Either String (ValRange, Text.Text, Int)
+skipRange input offset depth = do
+  (rest, off) <- validateCValue input depth offset
+  pure (ValRange input (off - offset), rest, off)
+
+-- | Capture a string scalar when the value is one, else advance past it.
+stringOrAdvance :: Text.Text -> Int -> Int -> Either String (Maybe Text.Text, Text.Text, Int)
+stringOrAdvance valueText valueOff depth = case Text.uncons valueText of
+  Just ('"', after) -> do
+    (decoded, rest, off) <- parseCText after (valueOff + 1)
+    pure (Just decoded, rest, off)
+  _ -> do
+    (rest, off) <- validateCValue valueText depth valueOff
+    pure (Nothing, rest, off)
+
+-- | Capture a number lexeme when the value is one, else advance past it.
+-- The fallback arm is unreachable: the number parser only returns 'CNum'.
+numberOrAdvance :: Text.Text -> Int -> Int -> Either String (Maybe Text.Text, Text.Text, Int)
+numberOrAdvance valueText valueOff depth
+  | maybe False isDigit (fst <$> Text.uncons valueText) =
+      case parseCNumber valueText valueOff of
+        Right (CNum digits, rest, off) -> Right (Just digits, rest, off)
+        Right _ -> Left "V1.1: invalid number"
+        Left why -> Left why
+  | otherwise = do
+      (rest, off) <- validateCValue valueText depth valueOff
+      pure (Nothing, rest, off)
+
+-- | Capture an array range when the value is one, else advance past it.
+arrayRangeOrAdvance :: Text.Text -> Int -> Int -> Either String (Maybe ValRange, Text.Text, Int)
+arrayRangeOrAdvance valueText valueOff depth = case Text.uncons valueText of
+  Just ('[', _) -> do
+    (captured, rest, off) <- skipRange valueText valueOff depth
+    pure (Just captured, rest, off)
+  _ -> do
+    (rest, off) <- validateCValue valueText depth valueOff
+    pure (Nothing, rest, off)
+
+-- | Manifest field collection: validated values are navigated, never
+-- re-validated for canonicality; schema checks run after the walk in the
+-- same order 'indexCompactLinks' runs them.
+data LinkCollect = LinkCollect
+  { lcModule :: !(Maybe Text.Text)
+  , lcFormat :: !(Maybe Text.Text)
+  , lcVersion :: !(Maybe Text.Text)
+  , lcRtsAbi :: !(Maybe Text.Text)
+  , lcBindings :: !(Maybe ValRange)
+  , lcConstructors :: !(Maybe ValRange)
+  , lcStatics :: !(Maybe ValRange)
+  }
+
+emptyCollect :: LinkCollect
+emptyCollect = LinkCollect Nothing Nothing Nothing Nothing Nothing Nothing Nothing
+
+extractManifest :: Text.Text -> Int -> Either String (ProjectedLink, Text.Text, Int)
+extractManifest input offset = case Text.uncons input of
+  Just ('{', after) -> do
+    (collect, rest, off) <-
+      case Text.uncons after of
+        Just ('}', closeRest) -> pure (emptyCollect, closeRest, offset + 2)
+        _ -> manifestFields after (offset + 1) 0 emptyCollect
+    link <- finishManifest collect
+    pure (link, rest, off)
+  _ -> Left "link manifest must be an object"
+
+manifestFields :: Text.Text -> Int -> Int -> LinkCollect -> Either String (LinkCollect, Text.Text, Int)
+manifestFields input offset depth collect = do
+  (key, afterKey, off1) <- parseCKey input offset
+  (afterColon, off2) <- expectCColon afterKey off1
+  (collectNext, afterValue, off3) <- manifestField key collect afterColon off2 depth
+  case Text.uncons afterValue of
+    Just (',', afterComma) -> manifestFields afterComma (off3 + 1) depth collectNext
+    Just ('}', afterClose) -> Right (collectNext, afterClose, off3 + 1)
+    _ -> Left "V1.1: expected ',' or '}'"
+
+manifestField :: Text.Text -> LinkCollect -> Text.Text -> Int -> Int
+             -> Either String (LinkCollect, Text.Text, Int)
+manifestField key collect valueText valueOff depth = case key of
+  "module" -> do
+    (found, rest, off) <- stringOrAdvance valueText valueOff depth
+    pure (collect { lcModule = found }, rest, off)
+  "format" -> do
+    (found, rest, off) <- stringOrAdvance valueText valueOff depth
+    pure (collect { lcFormat = found }, rest, off)
+  "version" -> do
+    (found, rest, off) <- numberOrAdvance valueText valueOff depth
+    pure (collect { lcVersion = found }, rest, off)
+  "rts_abi" -> do
+    (found, rest, off) <- stringOrAdvance valueText valueOff depth
+    pure (collect { lcRtsAbi = found }, rest, off)
+  "bindings" -> do
+    (found, rest, off) <- arrayRangeOrAdvance valueText valueOff depth
+    pure (collect { lcBindings = found }, rest, off)
+  "constructors" -> do
+    (found, rest, off) <- arrayRangeOrAdvance valueText valueOff depth
+    pure (collect { lcConstructors = found }, rest, off)
+  "static_defs" -> do
+    (found, rest, off) <- arrayRangeOrAdvance valueText valueOff depth
+    pure (collect { lcStatics = found }, rest, off)
+  _ -> do
+    (rest, off) <- validateCValue valueText depth valueOff
+    pure (collect, rest, off)
+
+-- | Schema checks in 'indexCompactLinks' order, then row walks in
+-- 'indexCompactLinks' order (constructors before bindings).
+finishManifest :: LinkCollect -> Either String ProjectedLink
+finishManifest collect = do
+  name <- case lcModule collect of
+    Just text | not (Text.null text) -> Right text
+    _ -> Left "link manifest: missing module name"
+  unless (lcFormat collect == Just "ghc-jvm-link" && lcVersion collect == Just "2")
+    (Left (Text.unpack name ++ ": expected ghc-jvm-link version 2"))
+  case lcRtsAbi collect of
+    Just text | not (Text.null text) -> pure ()
+    _ -> Left (Text.unpack name ++ ": missing RTS ABI")
+  bindingsRange <- case lcBindings collect of
+    Just range -> Right range
+    Nothing -> Left (Text.unpack name ++ ": bindings must be an array")
+  constructorsRange <- case lcConstructors collect of
+    Just range -> Right range
+    Nothing -> Left (Text.unpack name ++ ": constructors must be an array")
+  constructors <- extractCtorRows name constructorsRange
+  bindings <- extractBindingRows name bindingsRange
+  statics <- case lcStatics collect of
+    Just range -> extractStaticRows range
+    Nothing -> Right Map.empty
+  pure (ProjectedLink name bindings constructors statics)
+
+-- | Walk array elements in order with an index label, mirroring the
+-- separator and bracket decisions of 'parseCArray'. The fallthrough is
+-- unreachable: every call site walks a range already known to open with
+-- '[', either recorded from a '[' start or checked by the caller.
+arrayElements :: Text.Text -> Int -> Int
+              -> (Int -> Text.Text -> Int -> Either String (a, Text.Text, Int))
+              -> Either String ([a], Text.Text, Int)
+arrayElements input offset startIndex walkRow = case Text.uncons input of
+  Just ('[', after) -> case Text.uncons after of
+    Just (']', closeRest) -> Right ([], closeRest, offset + 2)
+    _ -> elements after (offset + 1) startIndex []
+  _ -> Left "V1.1: expected an array"
+  where
+    elements rest off idx acc = do
+      (item, afterItem, off1) <- walkRow idx rest off
+      case Text.uncons afterItem of
+        Just (',', afterComma) -> elements afterComma (off1 + 1) (idx + 1) (item : acc)
+        Just (']', afterClose) -> Right (reverse (item : acc), afterClose, off1 + 1)
+        _ -> Left "V1.1: expected ',' or ']'"
+
+extractCtorRows :: Text.Text -> ValRange -> Either String [Text.Text]
+extractCtorRows name range = do
+  (rows, _, _) <- arrayElements (rangeText range) 0 2 (extractCtorRow name)
+  pure rows
+
+extractCtorRow :: Text.Text -> Int -> Text.Text -> Int -> Either String (Text.Text, Text.Text, Int)
+extractCtorRow name idx rowText rowOff =
+  let label = Text.unpack name ++ ": constructor " ++ show idx
+  in case Text.uncons rowText of
+    Just ('{', _) -> do
+      (range, rest, off) <- skipRange rowText rowOff 2
+      identity <- rowIdentity (rangeText range) 3
+      case identity of
+        Just key -> pure (key, rest, off)
+        Nothing -> Left (label ++ ": identity must be a non-empty object")
+    _ -> Left (label ++ ": constructor must be an object")
+
+extractBindingRows :: Text.Text -> ValRange -> Either String [(Text.Text, ProjBinding)]
+extractBindingRows name range = do
+  let topOwner = name == "GHC.Internal.TopHandler"
+  (rows, _, _) <- arrayElements (rangeText range) 0 2 (extractBindingRow topOwner name)
+  pure rows
+
+extractBindingRow :: Bool -> Text.Text -> Int -> Text.Text -> Int
+                 -> Either String ((Text.Text, ProjBinding), Text.Text, Int)
+extractBindingRow topOwner name idx rowText rowOff =
+  let label = Text.unpack name ++ ": binding " ++ show idx
+  in case Text.uncons rowText of
+    Just ('{', _) -> do
+      (range, rest, off) <- skipRange rowText rowOff 2
+      let slice = rangeText range
+      identity <- rowIdentity slice 3
+      case identity of
+        Nothing -> Left (label ++ ": identity must be a non-empty object")
+        Just key -> do
+          refs <- extractRefs slice 3
+          kindText <- lookupStringField slice 3 "kind"
+          flush <- rowFlush topOwner name key
+          pure ((key, ProjBinding refs (kindOf kindText) flush), rest, off)
+    _ -> Left (label ++ ": binding must be an object")
+
+-- | Flush-candidate shape for one binding: the declaring module is the TopHandler
+-- module and the identity object names the unnumbered flushStdHandles root.
+rowFlush :: Bool -> Text.Text -> Text.Text -> Either String Bool
+rowFlush topOwner name idSlice
+  | not topOwner = pure False
+  | otherwise = do
+      idModule <- lookupStringField idSlice 4 "module"
+      idName <- lookupStringField idSlice 4 "name"
+      ordPresent <- hasField idSlice 4 "ord"
+      pure (idModule == Just name && idName == Just "flushStdHandles" && not ordPresent)
+
+-- | Reduce a decoded kind scalar to the reachability decision.
+kindOf :: Maybe Text.Text -> ProjKind
+kindOf (Just text)
+  | text == "static" = ProjStaticKind
+  | text == "addr" = ProjAddrKind
+  | otherwise = ProjOtherKind
+kindOf Nothing = ProjOtherKind
+
+extractRefs :: Text.Text -> Int -> Either String (Maybe [ProjRef])
+extractRefs slice depth = do
+  found <- lookupFieldRange slice depth "refs"
+  case found of
+    Just range | isArrayRange (rangeText range) -> do
+      (refs, _, _) <- arrayElements (rangeText range) 0 (depth + 1) walkRef
+      pure (Just refs)
+    _ -> pure Nothing
+  where
+    isArrayRange text = case Text.uncons text of
+      Just ('[', _) -> True
+      _ -> False
+
+walkRef :: Int -> Text.Text -> Int -> Either String (ProjRef, Text.Text, Int)
+walkRef _ elemText elemOff = case Text.uncons elemText of
+  Just ('{', _) -> do
+    (range, rest, off) <- skipRange elemText elemOff 5
+    entity <- lookupStringField (rangeText range) 6 "entity"
+    pure (case entity of
+      Just name | name == "binding" -> ProjRefBinding (rangeText range)
+      Just name | name == "constructor" -> ProjRefConstructor (rangeText range)
+      _ -> ProjRefBadEntity, rest, off)
+  _ -> do
+    (rest, off) <- validateCValue elemText 5 elemOff
+    pure (ProjRefBadObject, rest, off)
+
+extractStaticRows :: ValRange -> Either String (Map.Map Text.Text (Maybe [ProjStaticArg]))
+extractStaticRows range = do
+  (rows, _, _) <- arrayElements (rangeText range) 0 2 extractStaticRow
+  pure (Data.List.foldl' insertRow Map.empty rows)
+  where
+    insertRow acc (Just key, args) = Map.insert key args acc
+    insertRow acc (Nothing, _) = acc
+
+extractStaticRow :: Int -> Text.Text -> Int
+                 -> Either String ((Maybe Text.Text, Maybe [ProjStaticArg]), Text.Text, Int)
+extractStaticRow _ rowText rowOff = case Text.uncons rowText of
+  Just ('{', _) -> do
+    (range, rest, off) <- skipRange rowText rowOff 2
+    let slice = rangeText range
+    identity <- rowIdentity slice 3
+    args <- extractStaticArgs slice 3
+    pure ((identity, args), rest, off)
+  _ -> do
+    (rest, off) <- validateCValue rowText 2 rowOff
+    pure ((Nothing, Nothing), rest, off)
+
+extractStaticArgs :: Text.Text -> Int -> Either String (Maybe [ProjStaticArg])
+extractStaticArgs slice depth = do
+  found <- lookupFieldRange slice depth "args"
+  case found of
+    Just range | isArrayRange (rangeText range) -> do
+      (args, _, _) <- arrayElements (rangeText range) 0 (depth + 1) walkStaticArg
+      pure (Just args)
+    _ -> pure Nothing
+  where
+    isArrayRange text = case Text.uncons text of
+      Just ('[', _) -> True
+      _ -> False
+
+walkStaticArg :: Int -> Text.Text -> Int -> Either String (ProjStaticArg, Text.Text, Int)
+walkStaticArg _ argText argOff = case Text.uncons argText of
+  Just ('{', _) -> do
+    (range, rest, off) <- skipRange argText argOff 4
+    let slice = rangeText range
+    staticFound <- lookupFieldRange slice 5 "static"
+    kindText <- lookupStringField slice 5 "kind"
+    let isCtorKind = kindText == Just "constructor"
+    case staticFound of
+      Just staticRange | objectNonEmpty (rangeText staticRange) && not isCtorKind -> do
+        entity <- lookupStringField (rangeText staticRange) 6 "entity"
+        pure (if entity == Just "binding"
+          then ProjStaticDep (rangeText staticRange)
+          else ProjStaticIgnore, rest, off)
+      _ -> pure (ProjStaticIgnore, rest, off)
+  _ -> do
+    (rest, off) <- validateCValue argText 4 argOff
+    pure (ProjStaticIgnore, rest, off)
+
+-- | Identity slice of one validated object range, or Nothing for non-object
+-- rows and missing/non-object/empty ids. Callers map Nothing to their own
+-- outcome: refusal for binding and constructor rows, silent keep for
+-- static-definition rows.
+rowIdentity :: Text.Text -> Int -> Either String (Maybe Text.Text)
+rowIdentity rowText depth = do
+  found <- lookupFieldRange rowText depth "id"
+  case found of
+    Just range | objectNonEmpty (rangeText range) -> pure (Just (rangeText range))
+    _ -> pure Nothing
+
+-- | A validated object holds at least one member exactly when the character
+-- after '{' is not '}'.
+objectNonEmpty :: Text.Text -> Bool
+objectNonEmpty slice = case Text.uncons slice of
+  Just ('{', after) -> case Text.uncons after of
+    Just ('}', _) -> False
+    _ -> True
+  _ -> False
+
+-- | Decoded string value of one named field of a validated object slice, or
+-- Nothing when the field is missing or not a string.
+lookupStringField :: Text.Text -> Int -> Text.Text -> Either String (Maybe Text.Text)
+lookupStringField rowText depth wanted = do
+  found <- lookupFieldRange rowText depth wanted
+  case found of
+    Just range -> case Text.uncons (rangeText range) of
+      Just ('"', after) -> do
+        (decoded, _, _) <- parseCText after 1
+        pure (Just decoded)
+      _ -> pure Nothing
+    Nothing -> pure Nothing
+
+-- | Whether one named field is present on a validated object slice.
+hasField :: Text.Text -> Int -> Text.Text -> Either String Bool
+hasField rowText depth wanted = do
+  found <- lookupFieldRange rowText depth wanted
+  pure (maybe False (const True) found)
+
+-- | Range of one named field of a validated object slice, or Nothing when
+-- absent. Runs only on canonical input; structural fallthroughs are
+-- unreachable because the validation walk runs first.
+lookupFieldRange :: Text.Text -> Int -> Text.Text -> Either String (Maybe ValRange)
+lookupFieldRange rowText depth wanted = case Text.uncons rowText of
+  Just ('{', after) -> fields after 1
+  _ -> pure Nothing
+  where
+    fields rest off = case Text.uncons rest of
+      Just ('}', _) -> pure Nothing
+      _ -> do
+        (key, afterKey, off1) <- parseCKey rest off
+        (afterColon, off2) <- expectCColon afterKey off1
+        if key == wanted
+          then do
+            (range, _, _) <- skipRange afterColon off2 (depth + 1)
+            pure (Just range)
+          else do
+            (_, restNext, off3) <- skipRange afterColon off2 (depth + 1)
+            case Text.uncons restNext of
+              Just (',', afterComma) -> fields afterComma (off3 + 1)
+              Just ('}', _) -> pure Nothing
+              _ -> Left "V1.1: expected ',' or '}'"
+
+-- ------------------------------------------------------------ projected reachability
+--
+-- The same graph decisions, traversal order and diagnostics as
+-- 'analyzeCompactLinks' over the same index data, narrowed to the projected
+-- shapes. Manifest, binding, constructor and static tables carry only what
+-- reachability reads; identity keys stay canonical slices of the retained
+-- owned copies (which outlive the index by pipeline construction) and are
+-- unpacked to detached Strings exactly once, on escape.
+
+-- | Projected index tables: binding identity to declaring module plus
+-- reachability shape, constructor identities, and per-module
+-- static-definition tables folded last-wins.
+type ProjBindings = Map.Map Text.Text (Text.Text, ProjBinding)
+type ProjStatDefs = Map.Map Text.Text (Map.Map Text.Text (Maybe [ProjStaticArg]))
+
+-- | Fold projected links in archive order, refusing duplicates exactly as
+-- 'indexCompactLinks' does: duplicate manifests and duplicate binding
+-- identities refuse globally, including unreachable bindings.
+buildProjectIndex :: [ProjectedLink] -> Either String (ProjBindings, Set.Set Text.Text, ProjStatDefs)
+buildProjectIndex [] = Left "program contains no link manifests"
+buildProjectIndex links = foldM add (Map.empty, Set.empty, Map.empty) links
+  where
+    add (!bindings, !constructors, !statics) link = do
+      let name = plModule link
+      if Map.member name statics
+        then Left ("duplicate manifest for module " ++ Text.unpack name)
+        else pure ()
+      bindingsNext <- foldM (addBinding name) bindings (plBindings link)
+      let constructorsNext = Data.List.foldl' (flip Set.insert) constructors (plConstructors link)
+      pure (bindingsNext, constructorsNext, Map.insert name (plStatics link) statics)
+
+    addBinding name acc (key, binding) =
+      if Map.member key acc
+        then Left (Text.unpack name ++ ": duplicate binding identity " ++ Text.unpack key)
+        else Right (Map.insert key (name, binding) acc)
+
+-- | Entry record plus projected links in archive order. Duplicate detection
+-- already ran in 'buildProjectIndex'; roots, traversal and diagnostics below
+-- mirror 'rootsForCompact' and 'reachCompact' line-for-line.
+analyzeProjectedLinks :: CompactValue -> [ProjectedLink] -> Either String CompactReach
+analyzeProjectedLinks entry links = do
+  (declaring, entryKey) <- compactEntryRoot entry
+  (bindings, constructors, statics) <- buildProjectIndex links
+  roots <- rootsForProjected declaring entryKey bindings
+  reached <- reachProjected roots bindings constructors statics
+  let !forcedRoots = forceKeyList (Set.toAscList roots)
+      !forcedReached = forceKeyList (Set.toAscList reached)
+  pure (CompactReach forcedRoots forcedReached)
+
+rootsForProjected :: Text.Text -> Text.Text -> ProjBindings -> Either String (Set.Set Text.Text)
+rootsForProjected declaring entryKey bindings = do
+  case Map.lookup entryKey bindings of
+    Nothing -> Left "recorded entry root is absent from the link manifests"
+    Just (owner, _)
+      | owner /= declaring ->
+          Left "recorded entry root is not declared by entry.json's declaring module"
+      | otherwise -> Right ()
+  let flushes = [key | (key, (owner, binding)) <- Map.toList bindings
+                    , owner == "GHC.Internal.TopHandler"
+                    , pbFlush binding]
+  case flushes of
+    [] -> Right (Set.singleton entryKey)
+    [key] -> Right (Set.fromList [entryKey, key])
+    _ -> Left "ambiguous GHC.Internal.TopHandler.flushStdHandles root"
+
+reachProjected :: Set.Set Text.Text -> ProjBindings -> Set.Set Text.Text -> ProjStatDefs
+               -> Either String (Set.Set Text.Text)
+reachProjected roots bindings constructors definitions = go Set.empty (Set.toList roots)
+  where
+    go !reached [] = Right reached
+    go !reached (key : pending)
+      | Set.member key reached = go reached pending
+      | otherwise = case Map.lookup key bindings of
+          Nothing -> Left ("reachable binding is missing: " ++ Text.unpack key)
+          Just (owner, binding) -> do
+            refs <- case pbRefs binding of
+              Just values -> Right values
+              Nothing | pbKind binding == ProjAddrKind -> Right []
+                      | otherwise -> Left ("reachable binding " ++ Text.unpack key ++ " has no refs array")
+            work <- foldM (referenceCompact key) pending refs
+            workNext <- if pbKind binding == ProjStaticKind
+              then staticEdgesCompact key owner work
+              else Right work
+            go (Set.insert key reached) workNext
+
+    referenceCompact key work ref = case ref of
+      ProjRefBinding dep -> Right (dep : work)
+      ProjRefConstructor con ->
+        if Set.member con constructors
+          then Right work
+          else Left ("reachable binding " ++ Text.unpack key ++ " names a missing constructor")
+      ProjRefBadEntity ->
+        Left ("reachable binding " ++ Text.unpack key ++ " has an unsupported reference identity")
+      ProjRefBadObject ->
+        Left ("binding " ++ Text.unpack key ++ " has a non-object reference")
+
+    staticEdgesCompact key owner work = do
+      argsOpt <- case Map.lookup owner definitions >>= Map.lookup key of
+        Nothing -> Left ("reachable static binding " ++ Text.unpack key ++ " has no static definition")
+        Just value -> Right value
+      args <- case argsOpt of
+        Just values -> Right values
+        Nothing -> Left ("static definition " ++ Text.unpack key ++ " has no args array")
+      foldM (staticArgCompact key) work args
+
+    staticArgCompact key work arg = case arg of
+      ProjStaticDep dep -> Right (dep : work)
+      ProjStaticIgnore -> Right work
+
+-- | Deeply evaluate a projected link, including every captured slice head,
+-- so stage boundaries never retain projection thunks that close over larger
+-- texts. Identity slices themselves share the retained owned copy by
+-- design; everything else is strict data.
+forceProjectedLink :: ProjectedLink -> ()
+forceProjectedLink (ProjectedLink name bindings constructors statics) =
+  forceText name `seq` forceBindings bindings `seq` forceTexts constructors `seq`
+    forceStatics statics
+  where
+    forceBindings [] = ()
+    forceBindings ((key, binding) : rest) =
+      forceText key `seq` forceBinding binding `seq` forceBindings rest
+    forceBinding (ProjBinding refs kind flush) =
+      forceRefs refs `seq` kind `seq` flush `seq` ()
+    forceRefs Nothing = ()
+    forceRefs (Just values) = forceRefList values
+    forceRefList [] = ()
+    forceRefList (ref : rest) = forceRef ref `seq` forceRefList rest
+    forceRef (ProjRefBinding key) = forceText key
+    forceRef (ProjRefConstructor key) = forceText key
+    forceRef ProjRefBadObject = ()
+    forceRef ProjRefBadEntity = ()
+    forceTexts [] = ()
+    forceTexts (text : rest) = forceText text `seq` forceTexts rest
+    forceStatics table = Map.foldlWithKey' forceModule () table
+    forceModule () _ defs = Map.foldlWithKey' forceDef () defs
+    forceDef () key args = forceText key `seq` forceArgs args
+    forceArgs Nothing = ()
+    forceArgs (Just values) = forceArgList values
+    forceArgList [] = ()
+    forceArgList (arg : rest) = forceArg arg `seq` forceArgList rest
+    forceArg (ProjStaticDep key) = forceText key
+    forceArg ProjStaticIgnore = ()
+
+-- | Touch every character so a retained slice never pins a larger decoded
+-- buffer through an unevaluated thunk.
+forceText :: Text.Text -> ()
+forceText = Text.foldl' (\() _ -> ()) ()
+
+-- | Logical size of one projection: captured identity and module bytes.
+-- A byte-size account for the per-link diagnostic line, never a residency
+-- or peak measurement: parsing and the projection itself allocate beyond
+-- it, and only the RTS decides what is live.
+projectedLinkBytes :: ProjectedLink -> Integer
+projectedLinkBytes (ProjectedLink name bindings constructors statics) =
+  toInteger (Text.length name)
+    + sum (map bindingBytes bindings)
+    + sum (map (toInteger . Text.length) constructors)
+    + Map.foldlWithKey' moduleBytes 0 statics
+  where
+    bindingBytes (key, binding) =
+      toInteger (Text.length key) + refsBytes binding
+    refsBytes binding = case pbRefs binding of
+      Nothing -> 0
+      Just refs -> sum (map refBytes refs)
+    refBytes (ProjRefBinding key) = toInteger (Text.length key)
+    refBytes (ProjRefConstructor key) = toInteger (Text.length key)
+    refBytes _ = 0
+    moduleBytes total _ defs = Map.foldlWithKey' defBytes total defs
+    defBytes total key args =
+      total + toInteger (Text.length key) + argsBytes args
+    argsBytes Nothing = 0
+    argsBytes (Just values) = sum (map argBytes values)
+    argBytes (ProjStaticDep key) = toInteger (Text.length key)
+    argBytes ProjStaticIgnore = 0
+
+-- ------------------------------------------------------------ streaming splice render
+--
+-- Filter-and-render without any per-link DOM. The owned copy was validated
+-- during index projection, so this walk only ever runs on canonical input
+-- and its structural fallthroughs are unreachable. Splicing copies the kept
+-- rows' verbatim bytes and drops removed array elements: removing elements
+-- from a canonical document preserves canonical form, so the spliced bytes
+-- are byte-identical to rendering the filtered DOM, and the accumulated
+-- width equals 'compactCanonicalSize' of that filtered document. Per-link
+-- counts follow 'oneCompactLink' exactly (modules, original/kept bindings,
+-- original/kept static rows; non-array static_defs stay untouched with zero
+-- counts). Transient state is O(nesting depth): one slice per kept row plus
+-- the output builder, which the legacy renderer builds as well.
+
+-- | Render one filtered link manifest to its exact canonical plan bytes,
+-- returning the filtered inner-document size alongside, exactly as the
+-- legacy staged renderer reports the inner canonical size.
+renderSplicedLink :: Set.Set String -> String -> Text.Text
+                  -> Either String (BS.ByteString, Integer, PruneCounts)
+renderSplicedLink keys path text = do
+  (inner, innerLen, counts) <- spliceLinkDocument keys text
+  unless (innerLen <= compactLinkCap) (Left "filtered canonical link exceeds 32 MiB")
+  let innerStrict = LazyText.toStrict (Builder.toLazyText inner)
+  pure (wrapLinkPayload innerStrict path, innerLen, counts)
+
+-- | Byte width of verbatim canonical bytes: every encoded character
+-- contributes its UTF-8 width. Canonical slices contain no raw controls
+-- and no lone surrogates, so the only failure arm is unreachable.
+sliceWidth :: Text.Text -> Either String Integer
+sliceWidth = Text.foldl' step (Right 0)
+  where
+    step (Left problem) _ = Left problem
+    step (Right total) char = (+ total) <$> utf8Width char
+
+-- | Splice one validated link document: top-level dispatch with per-row
+-- keep/drop inside the bindings and static_defs arrays.
+spliceLinkDocument :: Set.Set String -> Text.Text
+                   -> Either String (Builder.Builder, Integer, PruneCounts)
+spliceLinkDocument keys input = case Text.uncons input of
+  Just ('{', after) -> do
+    (pieces, sawBindings, counts, _, _) <-
+      spliceTopFields keys after 1 [] False (0, 0, 0, 0)
+    unless sawBindings (Left "indexed link has no bindings array")
+    let (origB, keptB, origS, keptS) = counts
+        emitted = [piece | (piece, _) <- pieces]
+        widths = [width | (_, width) <- pieces]
+        inner = Builder.fromText "{"
+          <> mconcat (intersperse (Builder.fromText ",") emitted)
+          <> Builder.fromText "}"
+        innerLen = 2 + sum widths + max 0 (toInteger (length pieces) - 1)
+    pure (inner, innerLen, PruneCounts 1 origB keptB origS keptS)
+  _ -> Left "indexed link is not an object"
+
+-- | Walk top-level fields, emitting key plus spliced value for each and
+-- remembering whether the bindings array was present.
+spliceTopFields :: Set.Set String -> Text.Text -> Int
+                -> [(Builder.Builder, Integer)] -> Bool
+                -> (Integer, Integer, Integer, Integer)
+                -> Either String ([(Builder.Builder, Integer)], Bool,
+                                  (Integer, Integer, Integer, Integer), Text.Text, Int)
+spliceTopFields keys input offset pieces sawBindings (origB, keptB, origS, keptS) =
+  case Text.uncons input of
+    Just ('}', after) ->
+      pure (reverse pieces, sawBindings, (origB, keptB, origS, keptS), after, offset + 1)
+    _ -> do
+      (key, afterKey, off1) <- parseCKey input offset
+      let keySlice = Text.take (off1 - offset) input
+      keyWidth <- sliceWidth keySlice
+      (afterColon, off2) <- expectCColon afterKey off1
+      (valueBuilder, valueWidth, fieldCounts, sawThis, afterValue, off3) <-
+        spliceFieldValue keys key afterColon off2
+      let (fieldOrigB, fieldKeptB, fieldOrigS, fieldKeptS) = fieldCounts
+          piece = (Builder.fromText keySlice <> Builder.fromText ":" <> valueBuilder,
+                   1 + keyWidth + valueWidth)
+          countsNext = (origB + fieldOrigB, keptB + fieldKeptB, origS + fieldOrigS, keptS + fieldKeptS)
+      case Text.uncons afterValue of
+        Just (',', afterComma) ->
+          spliceTopFields keys afterComma (off3 + 1) (piece : pieces)
+            (sawBindings || sawThis) countsNext
+        Just ('}', afterClose) ->
+          pure (reverse (piece : pieces), sawBindings || sawThis, countsNext, afterClose, off3 + 1)
+        _ -> Left "V1.1: expected ',' or '}'"
+
+-- | Splice one field value: row filtering inside the two row arrays,
+-- verbatim emission everywhere else. The Bool reports the bindings array.
+spliceFieldValue :: Set.Set String -> Text.Text -> Text.Text -> Int
+                 -> Either String (Builder.Builder, Integer,
+                                   (Integer, Integer, Integer, Integer), Bool, Text.Text, Int)
+spliceFieldValue keys key valueText valueOff
+  | key == "bindings" = case Text.uncons valueText of
+      Just ('[', _) -> do
+        (builder, width, orig, kept, rest, off) <-
+          spliceRowArray (decideBindingRow keys) valueText valueOff
+        pure (builder, width, (orig, kept, 0, 0), True, rest, off)
+      _ -> Left "indexed link has no bindings array"
+  | key == "static_defs" = case Text.uncons valueText of
+      Just ('[', _) -> do
+        (builder, width, orig, kept, rest, off) <-
+          spliceRowArray (decideStaticRow keys) valueText valueOff
+        pure (builder, width, (0, 0, orig, kept), False, rest, off)
+      _ -> do
+        (range, rest, off) <- skipRange valueText valueOff 1
+        let slice = rangeText range
+        width <- sliceWidth slice
+        pure (Builder.fromText slice, width, (0, 0, 0, 0), False, rest, off)
+  | otherwise = do
+      (range, rest, off) <- skipRange valueText valueOff 1
+      let slice = rangeText range
+      width <- sliceWidth slice
+      pure (Builder.fromText slice, width, (0, 0, 0, 0), False, rest, off)
+
+-- | Splice one row array: walk every row for exact original/kept counts,
+-- emit only the kept rows' verbatim bytes with canonical separators.
+spliceRowArray :: (Text.Text -> Either String Bool) -> Text.Text -> Int
+               -> Either String (Builder.Builder, Integer, Integer, Integer, Text.Text, Int)
+spliceRowArray decide arrText arrOff = do
+  (rows, rest, off) <- arrayElements arrText arrOff 0 (spliceOneRow decide)
+  let keptPieces = [(builder, width) | Just (builder, width) <- rows]
+      orig = toInteger (length rows)
+      kept = toInteger (length keptPieces)
+      builder = Builder.fromText "["
+        <> mconcat (intersperse (Builder.fromText ",") (map fst keptPieces))
+        <> Builder.fromText "]"
+      width = 2 + sum (map snd keptPieces) + max 0 (kept - 1)
+  pure (builder, width, orig, kept, rest, off)
+
+spliceOneRow :: (Text.Text -> Either String Bool) -> Int -> Text.Text -> Int
+             -> Either String (Maybe (Builder.Builder, Integer), Text.Text, Int)
+spliceOneRow decide _ rowText rowOff = do
+  (range, rest, off) <- skipRange rowText rowOff 2
+  let slice = rangeText range
+  keep <- decide slice
+  if keep
+    then do
+      width <- sliceWidth slice
+      pure (Just (Builder.fromText slice, width), rest, off)
+    else pure (Nothing, rest, off)
+
+-- | Binding rows keep exactly the reachable identities; unkeyable rows
+-- refuse exactly as the DOM filter does.
+decideBindingRow :: Set.Set String -> Text.Text -> Either String Bool
+decideBindingRow keys slice = do
+  identity <- rowIdentity slice 3
+  case identity of
+    Nothing -> Left "indexed binding has no non-empty identity object"
+    Just keyText -> pure (Set.member (Text.unpack keyText) keys)
+
+-- | Static rows keep reachable identities and all unkeyable shapes,
+-- matching 'keepCompactStaticRow' case-for-case.
+decideStaticRow :: Set.Set String -> Text.Text -> Either String Bool
+decideStaticRow keys slice = do
+  identity <- rowIdentity slice 3
+  case identity of
+    Nothing -> pure True
+    Just keyText -> pure (Set.member (Text.unpack keyText) keys)
