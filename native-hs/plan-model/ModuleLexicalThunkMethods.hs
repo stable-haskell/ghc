@@ -406,13 +406,12 @@ reservation :: Context -> [Local] -> [Int] -> AstExpr -> Either String (Int,Int)
 reservation ctx locals path expression=case expression of
  AstLet _ _ body->reservation ctx locals (path++[1]) body
  AstCase _ _ (PrimAlt _) [AstAlt _ _ body]->reservation ctx locals (path++[1]) body
- AstCase (AstApp _ args) _ (AlgAlt _) _->do
+ AstCase (AstApp fun args) _ (AlgAlt _) _->do
    saved<-case [saved | LexicalResumeInfo _ _ _ p saved _<-infos ctx,p==path] of [s]->Right s;_->Left "reservation has no source resume"
-   tailCost<-callCost args
+   tailCost<-callCost fun args
    pure (plus tailCost (length [() | c<-saved,captureReps c==[AstRep "int"]],1+length [() | c<-saved,captureReps c==[AstRep "lifted"]]))
  AstApp fun args->callCost fun args
  AstCon _ _ _->Right (0,0)
- AstLet True _ rest->reservation ctx locals (path++[1]) rest
  _->Left "reservation source flow changed"
  where
  callCost fun args
