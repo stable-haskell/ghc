@@ -232,12 +232,13 @@ carrierResumeInfo = MethodInfo 4 ReturnPoint "b4" 1 0 1 0 1 False
 carrierConstructors :: [LM.Constructor]
 carrierConstructors = [LM.Constructor owner 7 ["lifted"]]
 
+carrierPrimaryScope, carrierFunctionScope, carrierResumeScope :: LexicalMethodScope
+carrierPrimaryScope = LexicalMethodScope owner carrierPrimaryInfo 0 False
+carrierFunctionScope = LexicalMethodScope owner (localFunctionMethodInfo rowB) 2 True
+carrierResumeScope = LexicalMethodScope owner carrierResumeInfo 2 False
+
 carrierScopeFull :: [LexicalMethodScope]
-carrierScopeFull =
-  [ LexicalMethodScope owner carrierPrimaryInfo 0 False
-  , LexicalMethodScope owner (localFunctionMethodInfo rowB) 2 True
-  , LexicalMethodScope owner carrierResumeInfo 2 False
-  ]
+carrierScopeFull = [carrierPrimaryScope, carrierFunctionScope, carrierResumeScope]
 
 carrierLabels :: [(LM.Identity, Integer)]
 carrierLabels = [(owner, 0), (owner, 2), (owner, 4)]
@@ -309,27 +310,27 @@ carrierRefusals :: IO ()
 carrierRefusals = do
   assert "missing FUNCTION parent refuses with the resume-entry defect"
     (validateFinishedMethodWithLexicalInfos
-      [head carrierScopeFull, last carrierScopeFull] [] carrierConstructors
+      [carrierPrimaryScope, carrierResumeScope] [] carrierConstructors
       [owner] carrierLabels carrierMethods carrierResumeB4
       == Left "lexical carrier resume logical entry at b4")
   assert "wrong-kind parent cannot validate the member dispatch region"
     (isLeft (validateFinishedMethodWithLexicalInfos
-      [head carrierScopeFull, thunkParent, last carrierScopeFull] [] carrierConstructors
+      [carrierPrimaryScope, thunkParent, carrierResumeScope] [] carrierConstructors
       [owner] carrierLabels carrierMethods carrierResumeB4))
   assert "member entry backedge refuses the straight-line region"
     (isLeft (carrier carrierMethods
       (carrierEntryB2 { fmCode = init (fmCode carrierEntryB2) ++ [FGoto "b2", FIReturn] })))
   assert "public FUNCTION cannot use the private-member entry profile"
     (isLeft (validateFinishedMethodWithLexicalInfos
-      [head carrierScopeFull, (carrierScopeFull !! 1) { lmsPrivate = False }, last carrierScopeFull]
+      [carrierPrimaryScope, carrierFunctionScope { lmsPrivate = False }, carrierResumeScope]
       [] carrierConstructors [owner] carrierLabels carrierMethods carrierEntryB2))
   assert "private FUNCTION entry must point to its own source label"
     (isLeft (validateFinishedMethodWithLexicalInfos
-      [head carrierScopeFull, (carrierScopeFull !! 1) { lmsEntry = 3 }, last carrierScopeFull]
+      [carrierPrimaryScope, carrierFunctionScope { lmsEntry = 3 }, carrierResumeScope]
       [] carrierConstructors [owner] carrierLabels carrierMethods carrierEntryB2))
   assert "duplicate lexical scope refuses"
     (isLeft (validateFinishedMethodWithLexicalInfos
-      (carrierScopeFull ++ [carrierScopeFull !! 1]) [] carrierConstructors
+      (carrierScopeFull ++ [carrierFunctionScope]) [] carrierConstructors
       [owner] carrierLabels carrierMethods carrierResumeB4))
   assert "scope row without a physical method refuses"
     (isLeft (validateFinishedMethodWithLexicalInfos
