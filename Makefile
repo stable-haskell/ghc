@@ -465,6 +465,11 @@ compiler-envelope-long-check: compiler-build-fast ## Check signed-int64 method t
 	@test -n "$(METHOD_ENVELOPE_JSON)" && test -f "$(METHOD_ENVELOPE_JSON)" || { echo "METHOD_ENVELOPE_JSON=<existing native-produced Float envelope> is required" >&2; exit 2; }
 	@timeout -k 5 60 java -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" ghcjvm.compiler.finished.ModuleEnvelopeLongCheck "$(METHOD_ENVELOPE_JSON)"
 
+.PHONY: compiler-native-local-function-envelope-check
+compiler-native-local-function-envelope-check: compiler-build-fast ## Validate a native local-function envelope through the production collector and Loader
+	@test -n "$(LOCAL_FUNCTION_ENVELOPE_JSON)" && test -f "$(LOCAL_FUNCTION_ENVELOPE_JSON)" || { echo "LOCAL_FUNCTION_ENVELOPE_JSON=<native-produced executable envelope> is required" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" ghcjvm.compiler.finished.LocalFunctionEnvelopeCheck "$(LOCAL_FUNCTION_ENVELOPE_JSON)"
+
 validator-build-fast: ## Host-javac independent validator into $(BUILD_ROOT)/jvm/validator (pure JDK, no classpath)
 	@$(PYTHON) scripts/jvm_module_build_fast.py validator
 
