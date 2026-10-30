@@ -137,9 +137,9 @@ analyzeLocalFunctionGroups = analyzeLocalFunctionGroupsIn []
 -- lexical walk supplies its live captures so functions closing over
 -- outer thunk locals validate against the scope that allocates them.
 analyzeLocalFunctionGroupsIn :: [(AstIdent,[AstRep])] -> AstExpr -> Either String [LocalFunctionGroup]
-analyzeLocalFunctionGroupsIn visible expression = do
- checkUses [] visible expression
- (groups,_) <- walk [] [] visible expression
+analyzeLocalFunctionGroupsIn initialVisible expression = do
+ checkUses [] initialVisible expression
+ (groups,_) <- walk [] [] initialVisible expression
  unless (length groups<=256) (Left "local function group inventory exceeds bounds")
  pure groups
  where
@@ -333,10 +333,10 @@ ownerHasStaticGroups doc owner=case
   [one]->containsRec one
   _->False
  where
-  sameOwner ident key=identEntity ident==BindingEntity && identNamespace ident==LM.identNs key
-   && identUnit ident==Just (LM.identUnit key) && identModule ident==Just (LM.identModule key)
-   && identName ident==LM.identName key && fmap fromInteger (identOrdinal ident)==LM.identOrd key
-   && identParent ident==LM.identParent key
+  sameOwner ident ownerKey=identEntity ident==BindingEntity && identNamespace ident==LM.identNs ownerKey
+   && identUnit ident==Just (LM.identUnit ownerKey) && identModule ident==Just (LM.identModule ownerKey)
+   && identName ident==LM.identName ownerKey && fmap fromInteger (identOrdinal ident)==LM.identOrd ownerKey
+   && identParent ident==LM.identParent ownerKey
   containsRec expression=case expression of
    AstLet True _ _->True
    AstLet False binds rest->any (containsRhs . (\(AstBind _ rhs)->rhs)) binds || containsRec rest
@@ -357,10 +357,10 @@ docLocalFunctionGroups doc owner=case
   [one]->fst <$> deriveLocalClosureEnvironments one
   _->Left "local-function owner body is missing or ambiguous"
  where
-  sameOwner ident key=identEntity ident==BindingEntity && identNamespace ident==LM.identNs key
-   && identUnit ident==Just (LM.identUnit key) && identModule ident==Just (LM.identModule key)
-   && identName ident==LM.identName key && fmap fromInteger (identOrdinal ident)==LM.identOrd key
-   && identParent ident==LM.identParent key
+  sameOwner ident ownerKey=identEntity ident==BindingEntity && identNamespace ident==LM.identNs ownerKey
+   && identUnit ident==Just (LM.identUnit ownerKey) && identModule ident==Just (LM.identModule ownerKey)
+   && identName ident==LM.identName ownerKey && fmap fromInteger (identOrdinal ident)==LM.identOrd ownerKey
+   && identParent ident==LM.identParent ownerKey
 
 -- | Re-derive every actual closure environment under the function groups.
 -- All extra physical captures must already be available at the source
