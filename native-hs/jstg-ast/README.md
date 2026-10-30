@@ -36,7 +36,7 @@ is data extraction, never a substitute for `FullValidation.Pass`.
 
 Callers must first retain bounded strict UTF-8 input and existing canonical,
 schema and full semantic admission. The pure decoder defensively bounds a
-finite JVal tree before recursive conversion: 256 open containers, 2049
+finite JVal tree before recursive conversion: 512 open containers, 2049
 children per container, 65537 value nodes, and 1 MiB cumulative key/string/
 number characters. These follow the current canonical reader's bounds:
 2048 commas permit 2049 children, and at most 65536 container/comma tokens

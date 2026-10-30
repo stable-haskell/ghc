@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Focused checks for the explicit canonical depth-256 coverage cohort.
+-- | Focused checks for the explicit canonical depth-512 coverage cohort.
 --
 -- Usage: CanonicalDepthCheck SCHEMA RETAINED_ARITHINT8_DOCUMENT
 -- The caller binds the exact pinned schema and original-source/O0/FE830
@@ -16,7 +16,8 @@
 -- canonical TSV at depth129/malformed129. Those old files remain unchanged:
 -- depth129 is canonical according to the independent V1.1 Python oracle;
 -- the old native128 envelope returned Uncovered before parsing it. At the
--- revised bound, malformed129 must Fail, never become Pass. All text/fuel/
+-- revised bound, malformed129 must Fail, never become Pass. The depth-512
+-- cohort covers the retained real depth263 document. All text/fuel/
 -- width limits and beyond-depth Uncovered outcomes remain explicit below.
 --
 -- Source-only until a leased pinned GHC9.14 -Wall -Werror build and run.
@@ -24,7 +25,7 @@
 -- production modules). Use the existing project import directories. Bound
 -- the run with the unchanged wall/CPU/stack/heap/process/RSS/log policy;
 -- notably +RTS -M384m -RTS. The old native validator is expected RED on
--- the revised depth129/256 positives and on the retained real document.
+-- the revised depth129/263/512 positives and on the retained real document.
 module Main (main) where
 
 import CanonicalValidate (validateCanonical)
@@ -84,17 +85,18 @@ probes =
   [ Probe "depth1-old-positive" Accept (nested 1 "0")
   , Probe "depth128-old-positive" Accept (nested 128 "0")
   , Probe "depth129-new-coverage" Accept (nested 129 "0")
-  , Probe "depth255-new-coverage" Accept (nested 255 "0")
-  , Probe "depth256-exact-new-bound" Accept (nested 256 "0")
-  , Probe "depth257-still-uncovered" (Limited depthReason) (nested 257 "0")
+  , Probe "depth263-retained-real" Accept (nested 263 "0")
+  , Probe "depth511-new-coverage" Accept (nested 511 "0")
+  , Probe "depth512-exact-new-bound" Accept (nested 512 "0")
+  , Probe "depth513-still-uncovered" (Limited depthReason) (nested 513 "0")
   , Probe "depth2000-still-uncovered" (Limited depthReason) (nested 2000 "0")
   , Probe "malformed129-unclosed-now-fails" Invalid
       (replicate 129 '[' ++ "0" ++ replicate 128 ']')
   , Probe "malformed129-leading-zero-fails" Invalid (nested 129 "00")
   , Probe "malformed129-duplicate-object-key-fails" Invalid
       (nested 128 "{\"a\":0,\"a\":0}")
-  , Probe "malformed257-remains-preflight-uncovered" (Limited depthReason)
-      (replicate 257 '[' ++ "0" ++ replicate 256 ']')
+  , Probe "malformed513-remains-preflight-uncovered" (Limited depthReason)
+      (replicate 513 '[' ++ "0" ++ replicate 512 ']')
   , Probe "fuel65536-exact-closing-pass" Accept (fuelTree 255 "0")
   , Probe "fuel65537-extra-open-uncovered" (Limited depthReason) (fuelTree 255 "[]")
   , Probe "fuel65537-extra-comma-uncovered" (Limited widthReason) (fuelTree 256 "0")
@@ -102,17 +104,17 @@ probes =
   , Probe "array2050-items-2049th-comma-uncovered" (Limited widthReason) (zeros 2050)
   , Probe "object2049-items-2048-commas-pass" Accept (objectZeros 2049)
   , Probe "object2050-items-2049th-comma-uncovered" (Limited widthReason) (objectZeros 2050)
-  , Probe "depth256-width2049-combined-pass" Accept (nested 255 (zeros 2049))
-  , Probe "depth256-width2050-still-uncovered" (Limited widthReason) (nested 255 (zeros 2050))
-  , Probe "depth257-width2049-still-uncovered" (Limited depthReason) (nested 256 (zeros 2049))
-  , Probe "quoted-delimiters-escapes-at256-pass" Accept (nested 256 quotedLeaf)
+  , Probe "depth512-width2049-combined-pass" Accept (nested 511 (zeros 2049))
+  , Probe "depth512-width2050-still-uncovered" (Limited widthReason) (nested 511 (zeros 2050))
+  , Probe "depth513-width2049-still-uncovered" (Limited depthReason) (nested 512 (zeros 2049))
+  , Probe "quoted-delimiters-escapes-at512-pass" Accept (nested 512 quotedLeaf)
   , Probe "escaped-noncontrol-at129-fails" Invalid (nested 129 "\"\\u0020\"")
   , Probe "uppercase-control-escape-at129-fails" Invalid (nested 129 "\"\\u001F\"")
   , Probe "text1048576-exact-ASCII-pass" Accept ('"' : replicate 1048574 'a' ++ "\"")
   , Probe "text1048577-ASCII-still-uncovered" (Limited textReason)
       ('"' : replicate 1048575 'a' ++ "\"")
-  , Probe "depth256-text1048576-exact-ASCII-pass" Accept
-      (nested 256 ('"' : replicate (1048576 - 512 - 2) 'a' ++ "\""))
+  , Probe "depth512-text1048576-exact-ASCII-pass" Accept
+      (nested 512 ('"' : replicate (1048576 - 1024 - 2) 'a' ++ "\""))
   , Probe "utf8-byte1048576-within-String-cap-pass" Accept
       ('"' : replicate 524287 '\xe9' ++ "\"")
   , Probe "newline-after129-fails" Invalid (nested 129 "0" ++ "\n")
@@ -154,7 +156,7 @@ expectedStages =
 checkBarriers :: IO [Bool]
 checkBarriers = do
   let poison = error "canonical barrier incorrectly evaluated schema"
-      tooDeep = nested 257 "0"
+      tooDeep = nested 513 "0"
       malformed = replicate 129 '[' ++ "0" ++ replicate 128 ']'
       limitedStages = validatePipelineStages poison tooDeep
       invalidStages = validatePipelineStages poison malformed
@@ -165,9 +167,9 @@ checkBarriers = do
         [("canonical", verdict)] -> matches Invalid verdict
         _ -> False
   sequence
-    [ assert "depth257-bars-all-later-stages" onlyLimited
+    [ assert "depth513-bars-all-later-stages" onlyLimited
     , assert "malformed129-bars-all-later-stages" onlyInvalid
-    , assert "pipeline-depth257-refuses-without-schema" (matches (Limited depthReason) (validatePipeline poison tooDeep))
+    , assert "pipeline-depth513-refuses-without-schema" (matches (Limited depthReason) (validatePipeline poison tooDeep))
     , assert "pipeline-malformed129-fails-without-schema" (matches Invalid (validatePipeline poison malformed))
     ]
 
@@ -179,7 +181,7 @@ main = do
   args <- getArgs
   case args of
     [schemaPath, actualPath] -> do
-      putStrLn "NEW depth256 cohort; protected historical TSV expectations unchanged"
+      putStrLn "NEW depth512 cohort (retains depth263 real document); protected historical TSV expectations unchanged"
       results <- mapM checkProbe probes
       barriers <- checkBarriers
       schemaRaw <- readText schemaPath
