@@ -771,6 +771,10 @@ mvarForkAdmission = do
     (refused (replaceAt 15 (FLoadRef 2) field) 4)
   assert "R1 enter stages a bounded reference local"
     (refused (replaceAt 3 (FLoadRef 1) field) 4)
+  assert "R1 enter reloads its staged register"
+    (refused (replaceAt 7 (FLdcInt 1) field) 4)
+  assert "R1 enter stages its reloaded register"
+    (refused (replaceAt 2 (FLdcInt 1) field) 4)
   assert "MVar allocation without dup refuses"
     (refused (take 1 alloc ++ drop 2 alloc) 3)
   assert "MVar allocation with forged init descriptor refuses"

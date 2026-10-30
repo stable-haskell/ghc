@@ -1050,6 +1050,7 @@ checkMVarEnterWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
         | field0 == rBank && field1 == rBank && field2 == rBank
         , 0 <= stageIx && stageIx < fiberRegisterCapacity
         , 0 <= reloadIx && reloadIx < fiberRegisterCapacity
+        , stageIx == reloadIx
         , cls == r1Owner && (o, n, d) == (r1Owner, "r0", "Ljava/lang/Object;")
         , 2 <= s && s < maxLocals
         , 2 <= f && f < maxLocals && root == f -> True
