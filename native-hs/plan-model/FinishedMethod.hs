@@ -1394,7 +1394,8 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
     -- transfer; suspensions become their own resume methods, so the
     -- entry region keeps the straight-line rule. Formals are all
     -- lifted, hence every formal is counted in the incoming REF bank.
-    unless (1 <= miFormalArity info && miFormalArity info <= 64
+    unless (lmsPrivate row && lmsEntry row == miIndex info
+      && 1 <= miFormalArity info && miFormalArity info <= 64
       && miSavedW info == 0 && miSavedR info == 0
       && not (miCaptureFullWidth info)
       && miIncomingR info >= miFormalArity info

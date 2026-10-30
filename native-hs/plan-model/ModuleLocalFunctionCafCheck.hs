@@ -281,7 +281,7 @@ carrierResumeB4 = FinishedMethod owner "hs/main/Main" "b4"
   , FLdcInt 0, FArrayLoad
   , FCheckCast "ghcjvm.rts.Con", FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;"
   , FGetField "ghcjvm.rts.Info" "tag" "I", FStoreInt 5, FLoadInt 5
-  , FI2L, FLdcLong 7, FLcmp
+  , FI2L, FLdcLong 7, FLCmp
   , FIfEq "L0", FGoto "L1", FLabel "L0"
   , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
   , FLoadRef 1, FLdcInt 0, FIReturn
@@ -319,6 +319,14 @@ carrierRefusals = do
   assert "member entry backedge refuses the straight-line region"
     (isLeft (carrier carrierMethods
       (carrierEntryB2 { fmCode = init (fmCode carrierEntryB2) ++ [FGoto "b2", FIReturn] })))
+  assert "public FUNCTION cannot use the private-member entry profile"
+    (isLeft (validateFinishedMethodWithLexicalInfos
+      [head carrierScopeFull, (carrierScopeFull !! 1) { lmsPrivate = False }, last carrierScopeFull]
+      [] carrierConstructors [owner] carrierLabels carrierMethods carrierEntryB2))
+  assert "private FUNCTION entry must point to its own source label"
+    (isLeft (validateFinishedMethodWithLexicalInfos
+      [head carrierScopeFull, (carrierScopeFull !! 1) { lmsEntry = 3 }, last carrierScopeFull]
+      [] carrierConstructors [owner] carrierLabels carrierMethods carrierEntryB2))
   assert "duplicate lexical scope refuses"
     (isLeft (validateFinishedMethodWithLexicalInfos
       (carrierScopeFull ++ [carrierScopeFull !! 1]) [] carrierConstructors
