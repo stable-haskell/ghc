@@ -5917,3 +5917,16 @@ native-prune-stage-native-check-build: ## Build native-planner stage ordering, e
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-stage-native-check \
 	  native-hs/prune-stage/NativePruneStageCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-stage-native-check"
+
+.PHONY: native-bytearray-lifecycle-lower-check-build
+.NOTPARALLEL: native-bytearray-lifecycle-lower-check-build
+native-bytearray-lifecycle-lower-check-build: ## Typecheck the native ByteArray lifecycle lowering closure (producer branch + carrier + candidate + emitter + focused checks, -fno-code, strict warnings; source-only until Root leases a focused run)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/lifecyclelowercheck-obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 5 120 "$(PINNED_GHC)" --make -fno-code -Wall -Werror -hide-all-packages \
+	  -package base -package bytestring -package text \
+	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate \
+	  native-hs/plan-model/ModuleProduce.hs \
+	  native-hs/plan-bytearray-lifecycle/ByteArrayLifecycleLowerCheck.hs \
+	  -outputdir "$$OUTDIR"

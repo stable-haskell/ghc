@@ -39,6 +39,9 @@ module ModuleRequest
   , CaseResume (..)
   , crSavedW
   , crIncomingW
+  , LifecycleClaim (..)
+  , LifecycleLevel (..)
+  , bodyAltLifecycleClaim
   , bodyAltLexicalInfos
   , bodyAltLocalFunctionInfos
   , bodyAltAlgebraicInfos
@@ -250,6 +253,18 @@ data RefBodyAlt = RefBodyAlt
   , rbaArgSpells :: [String]
   , rbaResultReps :: [String]
   , rbaAlgebraicInfos :: [AlgebraicInfo]
+  }
+  | RefLifecycleBodyAlt
+  { rbaIdent :: LM.Identity
+  , rbaLabel :: Integer
+  , rbaKind :: InfoKind
+  , rbaArity :: Int
+  , rbaInfoIndex :: Int
+  , rbaRefs :: [LM.Identity]
+  , rbaCaptures :: [LM.Identity]
+  , rbaArgSpells :: [String]
+  , rbaResultReps :: [String]
+  , rbaLifecycle :: LifecycleClaim
   } deriving (Eq, Show)
 
 
@@ -258,6 +273,30 @@ data CaseResume = CaseResume
   | CaseWordResume { crLabel :: Integer, crIncomingR :: Int, crSavedR :: Int, crWordCount :: Int }
   | CaseWordResultResume { crLabel :: Integer, crIncomingR :: Int, crSavedR :: Int, crResultWords :: Int }
   deriving (Eq, Show)
+
+-- | One verified lifecycle chain level as carried by the ByteArray
+-- family body alternative: the primop name (a closed-set key, never
+-- a dispatcher), its arity, its result representation spellings and
+-- its alternative class (@solo@ for @MkSolo#@, @unit@ for @(##)@,
+-- @default@ for pure primitive-typed levels). The lowering
+-- re-derives every level from the validated document and agrees it
+-- against these claims before minting a method; a forged claim
+-- refuses at lowering, never emits.
+data LifecycleLevel = LifecycleLevel
+  { llPrim :: String
+  , llArity :: Int
+  , llResultReps :: [String]
+  , llAlt :: String
+  } deriving (Eq, Show)
+
+-- | The ByteArray lifecycle claim: the per-level rows in source
+-- order plus the terminal tag. The only admitted terminal is the
+-- recognized let-no-escape fingerprint join
+-- (@fingerprint-join-blocked@); anything else refuses at lowering.
+data LifecycleClaim = LifecycleClaim
+  { lcLevels :: [LifecycleLevel]
+  , lcTerminal :: String
+  } deriving (Eq, Show)
 
 crSavedW :: CaseResume -> Int
 crSavedW CaseResume{} = 0
@@ -273,7 +312,12 @@ bodyAltResumes RefBodyAlt{} = []
 bodyAltResumes RefLetBodyAlt{} = []
 bodyAltResumes RefLexicalBodyAlt{} = []
 bodyAltResumes RefAlgebraicBodyAlt{} = []
+bodyAltResumes RefLifecycleBodyAlt{} = []
 bodyAltResumes RefCaseBodyAlt{rbaResumes = rs} = rs
+
+bodyAltLifecycleClaim :: RefBodyAlt -> Maybe LifecycleClaim
+bodyAltLifecycleClaim RefLifecycleBodyAlt{rbaLifecycle = claim} = Just claim
+bodyAltLifecycleClaim _ = Nothing
 
 bodyAltAlgebraicInfos :: RefBodyAlt -> [AlgebraicInfo]
 bodyAltAlgebraicInfos RefAlgebraicBodyAlt{rbaAlgebraicInfos=rows}=rows
@@ -654,7 +698,22 @@ encodeRefBodyAlt alt = PObj $
     RefLetBodyAlt{} -> []
     RefLexicalBodyAlt{} -> []
     RefAlgebraicBodyAlt{} -> []
+    RefLifecycleBodyAlt{} -> [("lifecycle", encodeLifecycleClaim (rbaLifecycle alt))]
     RefCaseBodyAlt{} -> [("resumes",PArr [PObj ([("incoming_r",PInt (toInteger (crIncomingR r)))] ++ [("incoming_w",PInt (toInteger (crIncomingW r))) | crIncomingW r /= 0] ++ [("label",PInt (crLabel r)),("saved_r",PInt (toInteger (crSavedR r)))] ++ [("saved_w",PInt (toInteger (crSavedW r))) | crSavedW r /= 0]) | r <- bodyAltResumes alt])]
+
+encodeLifecycleClaim :: LifecycleClaim -> PJson
+encodeLifecycleClaim claim = PObj
+  [ ("levels", PArr (map encodeLifecycleLevel (lcLevels claim)))
+  , ("terminal", PStr (lcTerminal claim))
+  ]
+
+encodeLifecycleLevel :: LifecycleLevel -> PJson
+encodeLifecycleLevel level = PObj
+  [ ("alt", PStr (llAlt level))
+  , ("arity", PInt (toInteger (llArity level)))
+  , ("primop", PStr (llPrim level))
+  , ("result_reps", PArr (map PStr (llResultReps level)))
+  ]
 
 decodeRefBodyAlt :: String -> JVal -> Either String RefBodyAlt
 decodeRefBodyAlt ctx val = do
@@ -662,7 +721,7 @@ decodeRefBodyAlt ctx val = do
   checkKeys ctx
     [ "arg_reps", "arity", "captures", "id", "info_index", "kind"
     , "label", "refs", "result_reps"
-    ] ["resumes","private_infos","lexical_infos","local_function_infos","literal_uses","algebraic_infos"] kvs
+    ] ["resumes","private_infos","lexical_infos","local_function_infos","literal_uses","algebraic_infos","lifecycle"] kvs
   argSpells <- planField "arg_reps" kvs >>= asArr (ctx ++ ".arg_reps")
     >>= mapM (reqNonempty (ctx ++ ".arg_reps[]"))
   arity <- reqWord kvs "arity"
@@ -676,8 +735,18 @@ decodeRefBodyAlt ctx val = do
     >>= mapM (decodeIdentity (ctx ++ ".refs[]"))
   resultReps <- planField "result_reps" kvs >>= asArr (ctx ++ ".result_reps")
     >>= mapM (reqNonempty (ctx ++ ".result_reps[]"))
-  case lookup "algebraic_infos" kvs of
-    Just values->do
+  case lookup "lifecycle" kvs of
+    Just values -> do
+      unless (all (\key -> lookup key kvs == Nothing)
+        ["resumes","private_infos","lexical_infos","local_function_infos","literal_uses","algebraic_infos"])
+        (Left "lifecycle claim cannot coexist with another continuation/private profile")
+      claim <- decodeLifecycleClaim (ctx ++ ".lifecycle") values
+      unless (kind == Function && arity == 1 && infoIndex == label && null captures
+        && argSpells == ["int"] && resultReps == ["int"])
+        (Left "lifecycle alternative must be the source FUNCTION1 int worker")
+      pure (RefLifecycleBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps claim)
+    Nothing -> case lookup "algebraic_infos" kvs of
+      Just values->do
       unless (all (\key->lookup key kvs==Nothing) ["resumes","private_infos","lexical_infos","local_function_infos","literal_uses"])
         (Left "algebraic infos cannot coexist with another continuation/private profile")
       infos<-asArr (ctx++".algebraic_infos") values >>= mapM (decodeAlgebraicInfo decodeIdentity (ctx++".algebraic_infos[]"))
@@ -751,6 +820,31 @@ decodeRefBodyAlt ctx val = do
     reqWord kvs_ key = case lookup key kvs_ of
       Nothing -> Left (ctx ++ ": body alternative needs \"" ++ key ++ "\"")
       Just _ -> planField key kvs_ >>= asInt (ctx ++ "." ++ key) >>= checkWord32 (ctx ++ "." ++ key)
+
+decodeLifecycleClaim :: String -> JVal -> Either String LifecycleClaim
+decodeLifecycleClaim ctx val = do
+  kvs <- asObj ctx val
+  checkKeys ctx ["levels", "terminal"] [] kvs
+  levels <- planField "levels" kvs >>= asArr (ctx ++ ".levels")
+    >>= mapM (decodeLifecycleLevel (ctx ++ ".levels[]"))
+  unless (not (null levels)) (Left (ctx ++ ": empty lifecycle levels"))
+  terminal <- planField "terminal" kvs >>= reqNonempty (ctx ++ ".terminal")
+  unless (terminal == "fingerprint-join-blocked")
+    (Left (ctx ++ ": lifecycle terminal outside the recognized join"))
+  pure (LifecycleClaim levels terminal)
+
+decodeLifecycleLevel :: String -> JVal -> Either String LifecycleLevel
+decodeLifecycleLevel ctx val = do
+  kvs <- asObj ctx val
+  checkKeys ctx ["alt", "arity", "primop", "result_reps"] [] kvs
+  alt <- planField "alt" kvs >>= reqNonempty (ctx ++ ".alt")
+  unless (alt == "solo" || alt == "unit" || alt == "default")
+    (Left (ctx ++ ": lifecycle alternative class outside solo/unit/default"))
+  arity <- planField "arity" kvs >>= asInt (ctx ++ ".arity") >>= checkWord32 (ctx ++ ".arity")
+  primop <- planField "primop" kvs >>= reqNonempty (ctx ++ ".primop")
+  reps <- planField "result_reps" kvs >>= asArr (ctx ++ ".result_reps")
+    >>= mapM (reqNonempty (ctx ++ ".result_reps[]"))
+  pure (LifecycleLevel primop (fromInteger arity) reps alt)
 
 encodePrivateInfo :: PrivateInfo -> PJson
 encodePrivateInfo row=PObj
