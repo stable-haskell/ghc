@@ -2228,8 +2228,9 @@ heavy job. No new/refilled native Codex implementation/research/ledger lanes.
 Retain native authors' commits/dirty work through safe handoff; no discarded
 changes or interrupted healthy qualification. No push/cap/oracle changes.
 
-Steady maximum: Root1 +Muse compiler root/<=2children3 +Muse pruning
-root/<=1child2 =6 writers INCLUDING every descendant. Isolated disjoint paths,
+Steady maximum16:17: Root1 +Muse compiler root/<=2children3 +Muse memory
+root/<=1child2 =6 writers INCLUDING every descendant. Pruning source author
+completed; it is not an extra live writer allocation. Isolated disjoint paths,
 one integration owner; actual children must be observed, not queued-as-active.
 Muse receives LARGE end-to-end outcomes and retains child authors through
 corrections. Existing source-agent bounds stay distinct from product limits.
@@ -2240,6 +2241,7 @@ corrections. Existing source-agent bounds stay distinct from product limits.
 | Native Haskell +Java authors | SAFE HANDOFF; original dirty WTs/hash snapshots preserved; no active Codex authors | No new/refilled native implementation/research/ledger lanes under DIRECT14:30 MUSE-FIRST. |
 | Muse compiler | Retained continuation LIVE15:29:38KST; original absolute deadline16:38:36; <=2children, none observed at launch | Large end-to-end local-function emission/consumer/installed008 outcome. Prior call ended normally15:16:09 delivering source-only040c790bb; no008 emitted/runtime success. Native/Java/test child boundaries remain disjoint; Root returns actual checks. |
 | Muse pruning | NORMAL TERMINAL15:44:34, source26e12bfaf intaken6a0642b9b; no active child | Streaming projection/refusal correction passes full209link384MiB probe and independent oracle/JAR parity; Root qualifying new installed planner. Author retained for any actual correction. |
+| Muse memory | LIVE16:17:19KST, isolated jvm-ghc-wt-muse-memory-20261030,7200s/512steps, <=1child | Reconcile then close ONE ready pinned-ByteArray lifecycle gap under0011/0024 (D008/016/020/025); parent ONLY ByteArray.java/ByteArrayOps.java, child new pinned-lifecycle tests/fixtures. Existing families/oracles reused; no duplicate inventory. Root alone qualifies. |
 | Prior ledger/upstream/timing/runtime authors | Delivered/retired, not active implementation | Existing ledger; no duplicate reporting lane. Qualified runtime components retained; compiled scheduler/STM qualification open. |
 
 Actual at15:54: compiler Muse process51398 confirmed live; its two workflow
@@ -2249,6 +2251,22 @@ single heavy install/qualification batch; its lease is now FREE. No new Codex la
 capture/constructor fixes and native method emission remain with that author;
 unused child capacity has no new unrelated filler work. Original deadlines,
 source journals, prior failures and immutable92b prefix preserved.
+
+Root consequential placement agreement16:19 (compiler Muse ROOT-CHECKS):
+explicit additive layout is publicentry ->unanchoredlexical ->localFUNCTION
+entries ->anchoredmemberlexical; complete physicalInfo block dense/unique.
+Native/Java lexical label checks must skip ONLY validated same-owner local
+functionindices; local labels follow onlyunanchoredrange, memberresume still
+entry<label/exactnearestentry. Old absentanchorbytes and T7689 unaffected.
+This supersedes the unadopted forward-label alternative; no blanket ordering
+relaxation. Retained Java child can implement this consumer/fixture correction
+while parent nativeemission proceeds. Current partial source is UNCOMPILED.
+
+Independent memory reservation: external muse-memory-20261030/OWNERSHIP.json
+excludes Addr/AtomicStorage/NativeSegment/RTScontrol/compiler/Spec/Make/goals/
+ledger/DEFECTS; Root integration only. Snapshot before launch:8.010s marginal
+swap-in0.162MiB/s, swap-out0, free+inactive+speculative10.39GiB; this is a short
+source-capacity observation, not sustained heavy admission. No new Codex lanes.
 
 Latest Root feedback15:36KST: native plan builds7/8/9 expose typo,
 new shadowed names, then missed 6-argument lexical constructor sites. First
