@@ -2229,9 +2229,9 @@ IDs preserved. Read relevant source/CONTEXT, not all historical plans.
 
 | Owner | Actual phase / exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Integration/qualification; heavy FREE after consumed diagnostics. Root tree jvm-ghc-wt-0029-recovery-20261028 | Consume coherent author delta; focused build, real-input probe, then warranted assembled acceptance. Keep passing installation immutable. |
-| Muse pruning | RESUMED13:18:12KST after prior NORMAL12:59:34 delivery; remaining5315s of original window ending14:46:47. Max1child, none observed. WT jvm-ghc-wt-muse-no-python-20261030; metadata-prune-transport/**, metadata-reachability/**, prune-assets test | Current measured candidate5fddff42f stillOOM384MiB at Types194 parse; finish compact index/lifetime correction, full plan/Python payload parity, installed--prune fresh/changed/atomicity. No compiler-plan/Javafinished paths. |
-| Muse native-let | Live source diagnosis since12:41:04KST,7200s ending14:41:04; max2children, none observed. WT jvm-ghc-wt-muse-native-let-20261030; plan-model/lowering/encoder/Javafinished/newlet fixtures | Original official cgrun008 normal-O0 currently refuses native let. Implement reusable let/closure family through native producer+mechanical consumer, then installed/official copied-JAR behavior. Independent of pruning. No new code delivered yet. |
+| Root / Sol | Integration/qualification; heavy FREE after transient candidate probe30.123s. Root tree jvm-ghc-wt-0029-recovery-20261028 | Consume coherent author delta; focused build, real-input probe, then warranted assembled acceptance. Keep passing installation immutable. |
+| Muse pruning | Retained source RESUMED13:43:57KST,3770s remaining through original14:46:47 deadline. Prior13:25:57 normal delivery consumed; max1child, zero observed. WT jvm-ghc-wt-muse-no-python-20261030; metadata-prune-transport/**, metadata-reachability/**, prune-assets test | Root8f92e80ef builds and expanded controls PASS; full fixed export stillOOM384 at Types194parse. Diagnose retained prefix/document representation and deliver coherent correction, full plan/oracle parity then installed--prune acceptance. |
+| Muse native-let | Live source diagnosis since12:41:04KST; no code delivered as of13:43,7200s ending14:41:04; max2children, none observed. WT jvm-ghc-wt-muse-native-let-20261030; plan-model/lowering/encoder/Javafinished/newlet fixtures | Original official cgrun008 normal-O0 currently refuses native let. Implement reusable let/closure family through native producer+mechanical consumer, then installed/official copied-JAR behavior. Independent of pruning. No new code delivered yet. |
 | Prior authors | Native Codex, algebraic Muse and runtime Muse completed/retired; none counted active | Preserve commits/fixes. D005/D007 component requests consumed, all11 selected harnesses PASS.421 packaged RTS classes matched component inputs. Compiled Haskell STM/parked-input qualification OPEN. |
 
 Observed allocation: two live Muse ROOT processes, zero child writers.
@@ -2256,8 +2256,11 @@ Pruning: unchanged full209link/56,266,110-byte export, original JAR SHA
 231b8bac61d2f85b345f38121bc62c2b5e0f99601f1fd1ae7034412eeb1ba12b.
 Oracle209modules/55858original->2013kept bindings/34797->520statics. Native full
 plan/parity/installed--prune still UNMET at384MiB. Bounded decoder completes all
-209decodes; leaf slicing5fddff42f with-O1 passes original6MiB regressions but
-fullinputOOM Types194parse after193roundtrip. Isolated SAME Types parses/indexes
+209decodes; transient correction7c intaken e2b4a795e plus test-name repair
+8f92e80ef. Strict-O1 build and expanded original6MiB controls PASS; real
+fullinput stillOOM Types194parse after193roundtrip,30.123s both phases.
+Logs /private/tmp/jvm-ghc-prune-transient-profile-1; lastGC282643528gen0
+is a snapshot, not retained-size/peak proof. Hypothesis insufficient. Isolated SAME Types parses/indexes
 then expected missing-entry refusal; diagnostic only. Existing RTS census:
 largest sampled live374MB, ARR_WORDS253MB/Text52MB; exact pinned text2.1.3 is
 UTF8, so UTF16/half-memory premise rejected. Root held unmeasured IndexLink
