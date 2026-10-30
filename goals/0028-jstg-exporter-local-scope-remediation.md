@@ -2252,13 +2252,13 @@ exact48B/stderr0/exit0 PASS4.168 s (`scheduling-native-reference-1`, source
 | Owner | Actual state / paths | Next runnable result and dependency |
 | --- | --- | --- |
 | Root | Reviewed source5c3599745; stablefd1 installation; shared integration/global heavy owner | Consume coherent native producer/consumer batch, then focused captured-source compile diagnostic and installed/copied-JAR scheduling acceptance. |
-| Muse parent | Retained context7ddaeca5, isolated `jvm-ghc-wt-muse-local-functions-20261030`; native emitter/request/collection/producer/scaffold and mechanical caller glue | Actual sat/fork/catch emission is still missing/staged. Own implementation and child corrections; sourcea85c0fb70 byte-store44 Java checksPASS3.334 s is preparation, not program qualification. |
+| Muse parent | Fresh context915d8512-65dd-4a01-beb0-9d214364857a continuing retained source, isolated `jvm-ghc-wt-muse-local-functions-20261030`; native emitter/request/collection/producer/scaffold and mechanical caller glue | Actual sat/fork/catch emission is still missing/staged. Own implementation and child corrections; sourcea85c0fb70 byte-store44 Java checksPASS3.334 s is preparation, not program qualification. |
 | Retained Java author | Delivered68334de43 (parentfa8441cee); correction returned, not counted active until followup starts. Exclusive JavaReplay/Spine/Array helper/tests | Existing explicit API still calls generic verifier whose a891 fallback admits multi-pop without context. Matching source context must select new protocol; default/empty/mismatched context must retain old refusal. Scoped replay must carry context. Held out of Root intake. |
 | Retained catch author | Delivereda66ba1028 (parentcc6da532d), partial helper/control result; correction returned | Implement actual handler trampoline using already-admitted `Fiber.takeR(1)` plus VOID marker beforeapplyRef. Reserve before clearing incoming state. No missing-null-op blocker/new RTS API. Exclusive ModuleSchedCatch/Check. |
 | Sat helper followup | Ready disjoint outcome requested, queued until observed launch; ModuleSchedSat/Check only | Complete capture builder/tags/slots against parent-provided privateInfo/PAPdesc loads. Current original main1 captures are bothREF; broader word support must not delay its first emission. |
 | Earlier runtime/ledger/oracle authors | Completed and retained, no pending component heavy request | Runtime421 packaged92b; actual compiled STM/scheduling/parked-input qualification still open. No duplicate owner or filler audit. |
 
-**Current source supervision:** same author/context continues through the original
+**Current source supervision:** existing source/worktree/outcome continues through the original
 07:27:46.959256 KST deadline; current per-call384 model-step ceiling. Source
 RSS4GiB/process24/journal2GiB/worktree-growth25GiB/no-output1200 unchanged,
 distinct from compiler/test caps. Two clean source checkpoints (05:45 and
@@ -2266,8 +2266,15 @@ distinct from compiler/test caps. Two clean source checkpoints (05:45 and
 completions/product failures. Live session ingress is unavailable; bounded
 send returnedexternal_agent_ingress_closed. Followup instructions are in the
 existing external Root inbox, with old notes archived there, not active gates.
-Latest continuation keeps the same large outcome and separates child fixes
-from parent production glue. No new source window/product allowance reset.
+Latest retained-session startup failed before source work at06:13:38: child
+replay hydration UncertainLeaseState (cleanup policy has no authoritative lease
+state), exit1. Original error/logs/source retained. Root started fresh context
+915d8512 on the same a85c0fb70 branch; PID58796 live06:15:37. Source deadline
+and product caps unchanged; this is agent-host recovery, not product retry.
+Initially one new child while old delivered-child lease states are reconciled;
+unknown lifecycle is not active implementation or proof of absence. No internal
+Muse state surgery, new goal/framework or lost commits. Keep the large outcome
+and separate child fixes from parent production glue.
 Child launches must be observed; queued/delivered/idle work is not active writing.
 Unused slots await retained correction dispatch/stable glue interfaces; no
 current resource claim or invented independent runtime task fills them.
