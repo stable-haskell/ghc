@@ -2219,48 +2219,89 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-ROUTING PRECEDENCE: latest DIRECT user instruction 2026-10-30 14:30KST is
-MUSE-FIRST to conserve Codex tokens. It supersedes ALL maximize-Luna messages,
-including late queued copies consumed13:50–14:29. A queued old message must
-not silently reverse this; only a newer direct user override changes routing.
-Latest DIRECT acceptance decision2026-10-30: practical no-production-Python
-dependency acceptance replaces the whole-CLI nested-sandbox exclusion proof.
-Old failures remain historical/non-gating. Carry exact-bound assets-absence/
-pruning/JAR passes; add only missing failing PATH-shim and absolute production
-command/dependency-record coverage. Native boot validation/reuse, publication,
-semantic oracles and stage/resource safeguards remain. No universal proof or
-new deny-policy framework; proportionate BUILD checks then move on.
+Updated 2026-10-31 00:05 KST. BUILD; **MUSE-FIRST** remains the latest direct
+routing instruction (2026-10-30 14:30), superseding late queued Luna directives.
+Root supervises consequential review, integration and the single heavy slot.
+No new Codex implementation/research lanes. Earlier native agents are retired;
+two stale `pending_init` agents were interrupted without starting work.
 
-Sol Root solely supervises consequential design/review, integration and ONE
-heavy job. No new/refilled native Codex implementation/research/ledger lanes.
-Retain native authors' commits/dirty work through safe handoff; no discarded
-changes or interrupted healthy qualification. No push/cap/oracle changes.
+Practical acceptance follows AGENTS.md and the user-approved docs delivery
+`af5c1feb4`, adopted as `fd0685a92`; the docs reservation is released. Ordinary
+installed compilation must not depend on Python. The practical shims, absent
+assets and native dependency/command review replace global OS-level denial.
+Retain failures and independent expectations; reuse unchanged passed evidence.
 
-CURRENT 2026-10-30 23:37KST — practical BUILD, MUSE-FIRST (14:30 precedence).
-User docs-only delivery af5c1feb4a4a3be02daec453bd19a6b63bb1e00f adopted
-cleanly as fd0685a92 (12 Markdown files); temporary docs reservation released.
-Adoption recorded19618af85; diff-check passed, no semantic rerun for docs.
-One heavy job and all hard caps remain. No push, oracle or runtime invariant
-changes. No global Python-denial proof or indefinite new upstream baseline.
+**Qualified result:** integrated source
+`acc3821aac4653ad47193ac9c7e7a2237c2d3ddd` passed fresh installed Hello,
+`cgrun008` and `cgrun009`, with two copied standalone JAR launches each:
+exact `Hello JVM!\n`, `12\n`, `5\n`, empty runtime stderr, exit 0.
+Build 19.674 s; captured 009 production collector/Loader 2.103 s;
+installation 400.906 s; three-program acceptance 293.690 s.
+Official pinned `cgrun009(normal)/-O0` subsequently passed in 84.505 s:
+1/1 normal, g1 skipped, zero unexpected/framework failures.
 
-| Owner | Actual phase / exclusive paths | Next runnable result / dependency |
+Qualified prefix: `/private/tmp/jvm-ghc-install-0029-closed-predicate-acc382`.
+The 668-file bindings, component lineage, sources and runnable Hello/008/009
+JARs are in `.build/deliverables/closed-predicate-acc382-20261030/`.
+The earlier qualified `0145767017` installation remains intact.
+Goal 0029 and the overall project remain active; these selected results do not
+establish full compatibility or completion of the compiler migration.
+
+| Owner | Actual work and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integrator/reviewer/global heavy scheduler. Newly qualified immutable668-fileacc382 prefix; prior014576701 prefix retained | Build19.674s, actual009collector/Loader2.103s, install400.906s, freshHello+008+009/two copiedJARlauncheseachPASS293.690s; official009normalPASS84.505s. Next consume ByteArray fullworker and010 actualtuple source request. Memorynowowns exclusivefocusedcheckslot; slotsRoot+2Museparents, zerochildrenreported(initialchildrequest isnotactiveimplementation). Runtimecomponentauthors completed; compiledruntimequalificationneedscompiler/serializedheavy, notanotherinventedwriter. Goal29 remainsactive. |
-| Muse compiler | Retained009 source e8093d90b intakenacc382 and qualified; ACTIVE next010 tuple-pattern outcome in separatebranch, no childreported | Formal-scope fix preserves capture/escape checks and positiveactual009acceptance; oldrefusal retainedhistorically. OwnnewModuleTuple*.hs/tuple-onlyModuleRefCaseLower and focusedtests; Memorysharedpaths excluded. Actualpinned010capturePASS1.056s (7972B, SHA46eaf3f83490cc399906d0b3964fbf28f2a9ac27ff71679b578c7209567cc0aa); qualifiedacc382producerdiagnostic1.049s declineslet. Rootsupplieddocument/inputs/diagnostic via externalROOT-TUPLE010-ACTUAL.json; no need recapture.009authorretainedthroughnewfindings. |
-| Muse practical no-Python | Delivered4ee8311/e69757d; no active writer/child. Intaken4296ba5d0/8c877f805 | 17 pure controls PASS0.133s; maintained Make command38dff8ae3. Actual focused practical run PASS219.814s on native-only92b +planner6a: fresh/changed --prune, three copied-JAR launches, empty shim invocation log, absent Python assets and inspected absolute interpreter paths. Inner driver dependencies covered by bounded code/record review, not complete tracing. Exact-bound atomicity137.426s carried. |
-| Muse memory/lifecycle | Clean source-onlyb40e19b13 delivered23:31:36; ACTIVE retained2h outcome throughremaining envelope/staticmirror wiring andactualchecks, childrequested/notyetcountedactive | OwnByteArrayfamily, ModuleProduce/ModuleCandidateRequest/ModuleRequest, ModuleEnvelope andFinishedMethod ByteArraydispatch/mirror, mechanicalFinishedModuleReplay andfamilyMake. Reviewreturnedtypedargumentorder/calleeidentity/resizeJ/lexicalscope/longslot findings; N1..8 changedfocusedchecks delegated underexistingcaps/exclusivelease viaexternalROOT-CHECKS-FULL-LOWER.json. No Root/010competingheavy. FullPinnedLifecycle native/JAR remainsUNRUN; no descriptor-onlycompletion. |
-| Prior native Codex/runtime/ledger authors | Delivered/retired, notactiveimplementation; runtimecomponent fixes alreadypackaged92b | No newCodexlanes. Upstreamledger updatedwithofficial009PASS@acc382; globalhistoricaltotal stillUNAVAILABLE(12unresolvedexecutionidentities). CompiledSTM/scheduling/parkedinput qualification remainsOPEN; no newconfirmedruntimefix waitingforwriter. |
+| Root | Sole integration, consequential review and resource scheduling; preserves the qualified candidate | Consume the corrected ByteArray check, review the assembled delta on the accepted base, then execute the real producer and installed program. |
+| Muse memory | Active retained ByteArray outcome. Source through `a1d92a7bd`; native family, producer/request/envelope dispatch, exact static-call mirrors, mechanical Java replay and family Make targets | N1–N8 exposed/fixed actual import, type and decoder-layout errors. Root N9 (9.366 s) compiled the decoder, then failed partial `AstClosure` record selectors. Author now fixes that recognizer, runs changed N10–N24 focused checks and the actual-document gate. Full `PinnedLifecycle` native/JAR fingerprint `122097059465` remains unqualified. |
+| Muse compiler | Active retained `07814c528` closed literal-CAF outcome for actual `cgrun010`; new planner/check/E2E fixtures and `ModuleRefCaseLower.hs` hooks | GHC eliminated the source tuple before JSTG. Fix reviewed Apply return/operands, frame reservation, constructor proof and per-allocation charging, then qualify original output 7 and changed-source twin 11. Source-only until its focused-check slot. |
+| Prior runtime / ledger authors | Completed, not active implementation; runtime component fixes were integrated and packaged at `92b00f346` | Compiled Haskell STM, scheduling and genuinely parked-input qualification remains open. No new confirmed runtime fix is waiting for a writer. |
 
-Current scope notes23:37KST: original user Terminal.app demonstration attempted
-through computer-use; getApp explicitlydenied com.apple.Terminal. No screenshot
-wasfabricated and no alternateUI routewasused. RealCLI/runtime evidence and
-runnableJARs retained; GUIcapture remainsunfulfilled, compilerworkcontinues.
-Existing pinned primopregistry is sourceflag accounting ONLY: tableSHA
-f7a583e986d4ddf0218d44ddab17ab44ec8fe5809812f1d768b1c5f7afeff21d,
-1521rows/1518distinctnames,1491concreteexpanded rows flaggedimplemented;
-30genericSIMDtemplate rows remainfalse. These flags are not nativeHaskell
-lowering/semanticqualification or wholecompatibility. Newclosed-predicate
-batch is one acceptedcompiler slice, notnewprimopregistration additions.
+The active heavy reservation belongs to Muse memory until **00:34:21 KST**;
+its retained source window ends **01:34:21 KST**, without resetting time.
+Root and the compiler lane run no competing build/test. Existing NORMAL
+limits remain: 390 s including 90 s cleanup, CPU 60 s, tree RSS 4 GiB,
+24 processes, disk floor 20 GiB, capture 32 MiB, no-output 120 s,
+native heap 384 MiB. Check allocations are finite; no unchanged retry;
+after two failures at the same blocker, diagnose before retrying.
+
+Last author reports: Root plus two Muse parents; zero active children reported.
+Retained child work is integrated and preserved. One isolated check child per
+parent may be used where useful, with no grandchildren; all descendants count
+against the six-writer cap. Requests/queued work are not active implementation.
+Memory exclusively owns `ModuleProduce`, `ModuleCandidateRequest`,
+`ModuleRequest`, `ModuleEnvelope`, `FinishedMethod`, `FinishedModuleReplay`
+and family Make wiring for this outcome. The compiler lane is excluded from
+those paths; its literal-CAF helper and REF hooks can proceed independently.
+
+Source corrections use already-accepted compatible fixes where available.
+A whole-history/base merge or broad historical requalification is not a gate.
+Root will integrate the new delta onto the qualified current base and check
+that actual assembled candidate. Authors retain ownership through corrections.
+Current commands and result paths are in the existing external
+`muse-memory-20261030/ROOT-CHECKS-FULL-LOWER.json` and the two lanes' REQUESTs.
+
+**Upstream ledger:** new `cgrun009/normal` 1/1 at `acc3821aa`; carried named
+selections are T7689 1/1 at `e8e7c673`, cgrun007 1/1 at `92b00f346`,
+cgrun008 1/1 at `0145767017`, cgrun010 0/1 at `92b00f346` (compile failure).
+These are separate named pinned selections, not a combined current-HEAD total.
+Global historical N/M is unavailable: 12 records lack execution identity.
+The 227 planning entries are not a denominator. The new official attempt,
+including its implementation hash, is retained in `state/ghc-testsuite/ledger.json`.
+Ingestion reported new pass cgrun009 and no regressions; component/direct probes
+stay separate. Historical failed attempts remain.
+
+**Primop registry only:** generated table SHA
+`f7a583e986d4ddf0218d44ddab17ab44ec8fe5809812f1d768b1c5f7afeff21d` has
+1521 rows / 1518 distinct names: 1491 concrete expanded rows are flagged
+implemented; 30 generic SIMD template rows remain false. These flags do not
+prove native lowering, semantic qualification or compatibility. The accepted
+closed-predicate slice added compiler support, not new primop registrations.
+
+**Demo UI limit:** computer-use explicitly denied `com.apple.Terminal` when
+opening the requested fresh Terminal.app window. No screenshot was fabricated
+or alternate UI route used. Actual CLI/runtime logs and runnable JARs remain;
+the GUI capture is unfulfilled and does not block compiler implementation.
+
+The older bound results and continuation notes below are historical evidence,
+not current holds, assignments or instructions.
 
 Functional evidence: installation setup232.344s; fresh installed Hello plus
 original cgrun008 O0/two copied-JAR launches EACH PASS123.617s. Exact outputs
