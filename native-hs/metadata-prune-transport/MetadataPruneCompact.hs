@@ -30,6 +30,7 @@ module MetadataPruneCompact
   , renderCompactLink
   , validateCDocument
   , projectCompactDocument
+  , extractProjectedLink
   , analyzeProjectedLinks
   , forceProjectedLink
   , projectedLinkBytes
@@ -669,15 +670,19 @@ wrapLinkPayload inner path =
 -- projection forcing and accounting instead of a second strict copy.
 
 -- | Validate one canonical document with 'parseCompactDocument' decisions
--- and diagnostics, retaining nothing.
+-- and diagnostics, retaining nothing. Every refusal carries the
+-- @what ++ ": "@ document-stage prefix, exactly as 'parseCompactDocument'
+-- prefixes every 'parseTop' refusal: the inner walk reports bare @V1.1@
+-- diagnostics and the prefix is applied once here.
 validateCDocument :: String -> Text.Text -> Either String ()
 validateCDocument what input = case Text.uncons input of
   Just ('\xFEFF', _) -> Left (what ++ ": V1.1: byte-order mark")
-  _ -> do
-    (rest, off) <- validateCValue input 0 0
-    if Text.null rest
-      then Right ()
-      else Left (what ++ ": V1.1: trailing input at offset " ++ show off)
+  _ -> case validateCValue input 0 0 of
+    Left why -> Left (what ++ ": " ++ why)
+    Right (rest, off) ->
+      if Text.null rest
+        then Right ()
+        else Left (what ++ ": V1.1: trailing input at offset " ++ show off)
 
 -- | Validate any value, mirroring 'parseCValue' decision-for-decision.
 validateCValue :: Text.Text -> Int -> Int -> Either String (Text.Text, Int)
@@ -687,7 +692,7 @@ validateCValue input depth offset = case Text.uncons input of
     '{' -> validateCObject (Text.drop 1 input) depth (offset + 1)
     '[' -> validateCArray (Text.drop 1 input) depth (offset + 1)
     '"' -> do
-      (_, rest, off) <- validateCString (Text.drop 1 input) (offset + 1)
+      (rest, off) <- validateCString (Text.drop 1 input) (offset + 1)
       pure (rest, off)
     't' | "true" `Text.isPrefixOf` input ->
       pure (Text.drop 4 input, offset + 4)
@@ -844,6 +849,18 @@ data ProjectedLink = ProjectedLink
 projectCompactDocument :: String -> Text.Text -> Either String ProjectedLink
 projectCompactDocument what input = do
   validateCDocument what input
+  extractProjectedLink input
+
+-- | Schema/index extraction over an already-validated owned copy, in
+-- 'indexCompactLinks' row order (constructors before bindings). The
+-- outcome is deferred by pipeline construction, never failed-fast here:
+-- callers run 'validateCDocument' first (canonical-validation refusals
+-- fail fast in archive order during the per-link pass) and sequence the
+-- deferred outcome only after the global decoded-size and duplicate-path
+-- stages, matching the legacy refusal phase and order. Schema row walks
+-- and diagnostics are unchanged; only their reporting stage moves.
+extractProjectedLink :: Text.Text -> Either String ProjectedLink
+extractProjectedLink input = do
   (link, _, _) <- extractManifest input 0
   pure link
 
@@ -1331,8 +1348,7 @@ forceProjectedLink (ProjectedLink name bindings constructors statics) =
     forceRef ProjRefBadEntity = ()
     forceTexts [] = ()
     forceTexts (text : rest) = forceText text `seq` forceTexts rest
-    forceStatics table = Map.foldlWithKey' forceModule () table
-    forceModule () _ defs = Map.foldlWithKey' forceDef () defs
+    forceStatics table = Map.foldlWithKey' forceDef () table
     forceDef () key args = forceText key `seq` forceArgs args
     forceArgs Nothing = ()
     forceArgs (Just values) = forceArgList values
@@ -1355,7 +1371,7 @@ projectedLinkBytes (ProjectedLink name bindings constructors statics) =
   toInteger (Text.length name)
     + sum (map bindingBytes bindings)
     + sum (map (toInteger . Text.length) constructors)
-    + Map.foldlWithKey' moduleBytes 0 statics
+    + Map.foldlWithKey' defBytes 0 statics
   where
     bindingBytes (key, binding) =
       toInteger (Text.length key) + refsBytes binding
@@ -1365,7 +1381,6 @@ projectedLinkBytes (ProjectedLink name bindings constructors statics) =
     refBytes (ProjRefBinding key) = toInteger (Text.length key)
     refBytes (ProjRefConstructor key) = toInteger (Text.length key)
     refBytes _ = 0
-    moduleBytes total _ defs = Map.foldlWithKey' defBytes total defs
     defBytes total key args =
       total + toInteger (Text.length key) + argsBytes args
     argsBytes Nothing = 0
@@ -1384,8 +1399,12 @@ projectedLinkBytes (ProjectedLink name bindings constructors statics) =
 -- width equals 'compactCanonicalSize' of that filtered document. Per-link
 -- counts follow 'oneCompactLink' exactly (modules, original/kept bindings,
 -- original/kept static rows; non-array static_defs stay untouched with zero
--- counts). Transient state is O(nesting depth): one slice per kept row plus
--- the output builder, which the legacy renderer builds as well.
+-- counts). The validation recursion is bounded by the nesting depth, but
+-- the pass is not O(nesting depth) transient: each row array holds one
+-- entry per row (kept or dropped) for the walk's duration, kept rows each
+-- hold a builder, and the output builder grows with the kept output. The
+-- legacy renderer builds the same output builder; the row-entry lists are
+-- the streaming pass's own shape, stated here, not a proven bound.
 
 -- | Render one filtered link manifest to its exact canonical plan bytes,
 -- returning the filtered inner-document size alongside, exactly as the

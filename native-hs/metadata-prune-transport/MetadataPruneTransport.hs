@@ -59,8 +59,9 @@ import qualified Data.Text.Lazy as LazyText
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
 import MetadataPruneCompact
   ( CompactValue (..), ProjectedLink, analyzeProjectedLinks
-  , compactReachableKeys, forceProjectedLink, parseCompactDocument
-  , projectCompactDocument, renderCompactLazy, renderSplicedLink )
+  , compactReachableKeys, extractProjectedLink, forceProjectedLink
+  , parseCompactDocument, renderCompactLazy, renderSplicedLink
+  , validateCDocument )
 import MetadataPrunePlan
   ( PruneCounts (..), PrunePlan (..), addCounts, filterPrunedLinks
   , planMetadataPrune )
@@ -126,15 +127,18 @@ planMetadataTransport raw = do
   -- text) until forced, which would pin it across both streaming passes.
   forceStringDeep programSha `seq` pure ()
   -- First pass: per-link size in archive order, then streaming
-  -- canonicality validation plus reachability projection per owned copy.
-  -- No per-link DOM is ever built: each link's transient is O(nesting
-  -- depth), and only the compact projection plus the owned per-link copies
-  -- are retained. Neither the outer buffer nor its lexemes are referenced
-  -- below, so the baseline decoded text is freed before reachability and
-  -- rendering allocate.
-  (paths, projs, copies, docSizes) <- projectPass rawLinks
+  -- canonicality validation per owned copy. No per-link DOM is ever built:
+  -- the validation walk recurses to the nesting depth, and only the
+  -- compact projection plus the owned per-link copies are retained.
+  -- Neither the outer buffer nor its lexemes are referenced below, so the
+  -- baseline decoded text is freed before reachability and rendering
+  -- allocate. Schema/index refusals surface only after the global
+  -- decoded-size and duplicate-path stages below, exactly as the legacy
+  -- pipeline orders them; canonical-validation refusals fail fast here.
+  (paths, deferred, copies, docSizes) <- projectPass rawLinks
   validateDecodedDocumentSizes (entrySize : docSizes)
   ensureUniquePaths paths
+  projs <- sequence deferred
   reached <- either (Left . ("metadata plan refused: " ++)) Right
     (analyzeProjectedLinks entry projs)
   let keys = compactReachableKeys reached
@@ -422,28 +426,35 @@ renderLinkBytes path metadata = do
   pure (payload, size)
 
 -- | First streaming pass: validate every link exactly as the legacy
--- decoder does (per-link size in archive order), then validate and project
--- each owned copy for reachability without ever building a per-link DOM.
--- Paths and projections are evaluated eagerly so they never pin parse
+-- decoder does (per-link size in archive order), then canonically validate
+-- each owned copy without ever building a per-link DOM. Paths, copies and
+-- deferred projections are evaluated eagerly so they never pin parse
 -- state; the owned copies sever the outer buffer, which the caller drops
 -- before reachability runs.
 --
--- Measured mechanism (fixed 209-link 56,266,110-byte export): decoded link
--- documents total 47,019,930 bytes, and the per-link DOMs retained and
--- rebuilt by the previous two-pass design scaled at roughly twenty times
--- the source size (the 17 MB Types document alone lived at 383 MB after a
--- single parse plus round-trip, 1 MB under the cap), so any retained prefix
--- plus one large document transient exceeded 384 MiB however lifetimes were
--- arranged. This pass consumes the envelope spine strictly (processed
--- lexemes are released link by link) and validates plus projects each
--- owned copy with O(nesting depth) transient, retaining only the compact
--- projection (identity slices of the retained copies plus strict shape
--- data) for the reachability index. Whether the full input now fits
--- 384 MiB is UNPROVEN until the corrected same-input measurement: this is
--- the tested hypothesis, not an established peak reduction. No JSON/plan/
--- root/CAF/BC semantics, caps, or accepted limits change; instrumentation
--- stays default-off.
-projectPass :: [EnvelopeValue] -> Either String ([String], [ProjectedLink], [(String, Text.Text)], [Integer])
+-- Measured evidence (fixed 209-link 56,266,110-byte export): decoded link
+-- documents total 47,019,930 bytes; the full input exhausts 384 MiB while
+-- unpacking link 194 (Types, 17,387,977 bytes) after links 0..193
+-- round-trip complete, while the isolated exact Types document parses and
+-- indexes and then stops at the expected recorded-entry-root refusal.
+-- The observed 382,867,896-byte last-GC gen0 snapshot is a live-at-last-GC
+-- figure only: it is not a retained-AST size, not a retention proof, and
+-- not a peak measurement, and it attributes no bytes to any category.
+-- Hypothesis (UNPROVEN until the corrected same-input measurement):
+-- retention across the accumulated prefix plus per-link parse structures
+-- exhausts the cap, so this pass consumes the envelope spine strictly
+-- (processed lexemes are released link by link), validates each owned
+-- copy with a walk that recurses to the nesting depth, and retains only
+-- the compact projection (identity slices of the retained copies plus
+-- strict shape data) for the reachability index. Each per-link array walk
+-- additionally holds one entry per row plus one builder per kept row, and
+-- the projection index grows with the link count: the claim is the
+-- representation shape, not a proven transient or peak bound. Schema/index
+-- outcomes are computed here but reported only after the caller runs the
+-- global decoded-size and duplicate-path stages, matching the legacy
+-- refusal phase and order. No JSON/plan/root/CAF/BC semantics, caps, or
+-- accepted limits change; instrumentation stays default-off.
+projectPass :: [EnvelopeValue] -> Either String ([String], [Either String ProjectedLink], [(String, Text.Text)], [Integer])
 projectPass values = do
   stored <- foldM extract [] values
   buildIndex (reverse stored)
@@ -471,23 +482,32 @@ projectPass values = do
     forceLinkText = Text.foldl' (\() _ -> ()) ()
     buildIndex
       :: [Either String (String, Text.Text, Integer)]
-      -> Either String ([String], [ProjectedLink], [(String, Text.Text)], [Integer])
+      -> Either String ([String], [Either String ProjectedLink], [(String, Text.Text)], [Integer])
     buildIndex stored = do
-      (paths, projs, copies, sizes) <- foldM add ([], [], [], []) stored
-      pure (reverse paths, reverse projs, reverse copies, reverse sizes)
-    add (!paths, !projs, !copies, !sizes) item = do
+      (paths, deferred, copies, sizes) <- foldM add ([], [], [], []) stored
+      pure (reverse paths, reverse deferred, reverse copies, reverse sizes)
+    add (!paths, !deferred, !copies, !sizes) item = do
       (path, linkText, size) <- item
+      -- Canonical validation fails fast in archive order, exactly as the
+      -- legacy per-link parse does. The schema/index outcome is computed
+      -- but only stored: the caller sequences it after the global
+      -- decoded-size and duplicate-path stages, matching the legacy
+      -- refusal phase and order.
+      validateCDocument ("link " ++ path) linkText
       -- 'linkText' is already detached and fully evaluated by the
-      -- extraction fold; project it directly without another copy.
-      linkProjected <- projectCompactDocument ("link " ++ path) linkText
-      -- Force the projection before accumulating, outside the returned
-      -- payload: the projection holds only strict shape data plus slices
-      -- of the retained copy, and forcing it here releases the validation
-      -- walk state before the next iteration. Refusal order is unchanged:
-      -- per-link size/parse still precede total-size and duplicate-path
-      -- checks, and validation still precedes every schema refusal.
-      case forceProjectedLink linkProjected of
-        () -> pure (path : paths, linkProjected : projs, (path, linkText) : copies, size : sizes)
+      -- extraction fold; extract directly without another copy.
+      let extracted = extractProjectedLink linkText
+      -- Force the outcome before accumulating, outside the returned
+      -- payload: a projection holds only strict shape data plus slices
+      -- of the retained copy, and forcing it here releases the extraction
+      -- walk state before the next iteration.
+      case extracted of
+        Left why ->
+          length why `seq`
+            pure (path : paths, extracted : deferred, (path, linkText) : copies, size : sizes)
+        Right linkProjected ->
+          case forceProjectedLink linkProjected of
+            () -> pure (path : paths, extracted : deferred, (path, linkText) : copies, size : sizes)
 
 -- | Second streaming pass over owned per-link copies: splice each validated
 -- copy against the resolved reachable set and render it, dropping it before

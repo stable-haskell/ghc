@@ -13,8 +13,8 @@ import Control.Exception
 import qualified Data.ByteString as BS
 import MetadataPruneCompact
   ( CompactValue, ProjectedLink, analyzeProjectedLinks
-  , compactReachableKeys, forceProjectedLink, parseCompactDocument
-  , projectCompactDocument, projectedLinkBytes, validateCDocument )
+  , compactReachableKeys, extractProjectedLink, forceProjectedLink
+  , parseCompactDocument, projectedLinkBytes, validateCDocument )
 import MetadataPruneEnvelope (EnvelopeValue)
 import MetadataPruneMemDiag
   ( BoundaryObservation (..), DocAccount, accountLinkDoc
@@ -125,44 +125,52 @@ runTimedPlan timing bytes = do
       -- here (before the timed inner pass) lets the outer wrapper go dead
       -- across indexing; the inner pass retains only decoded copies (owned
       -- detached copies, never outer slices) plus compact per-link
-      -- projections. Measured mechanism (fixed 209-link 56,266,110-byte
-      -- export): decoded link documents total 47,019,930 bytes, and the
-      -- per-link DOMs retained and rebuilt by the previous two-pass design
-      -- scaled at roughly twenty times the source size (the 17 MB Types
-      -- document alone lived at 383 MB after a single parse plus
-      -- round-trip), so any retained prefix plus one large document
-      -- transient exceeded 384 MiB however lifetimes were arranged. The
-      -- bounded-flush envelope decoder, the DOM-free streaming validation,
-      -- projection and splice walks (O(nesting depth) transient each) and
-      -- the out-of-payload projection forcing form the tested hypothesis
-      -- pending same-input remeasurement (NOT an established peak
-      -- reduction). No semantics, caps or limits change; instrumentation
-      -- stays default-off.
+      -- projections. Measured evidence (fixed 209-link 56,266,110-byte
+      -- export): decoded link documents total 47,019,930 bytes; the full
+      -- input exhausts 384 MiB while unpacking link 194 (Types,
+      -- 17,387,977 bytes) after links 0..193 round-trip complete, while
+      -- the isolated exact Types document parses and indexes and then
+      -- stops at the expected recorded-entry-root refusal. The observed
+      -- 382,867,896-byte last-GC gen0 snapshot is a live-at-last-GC figure
+      -- only: not a retained-AST size, not a retention proof, not a peak
+      -- measurement, and attributing no bytes to any category. The
+      -- bounded-flush envelope decoder, the DOM-free streaming validation
+      -- and extraction walks (recursing to the nesting depth, plus one
+      -- entry per row and one builder per kept row during each per-link
+      -- array walk) and the out-of-payload projection forcing form the
+      -- tested hypothesis pending same-input remeasurement (NOT an
+      -- established peak reduction). No semantics, caps or limits change;
+      -- instrumentation stays default-off.
       let programShaEarly = programShaOf outerValue
       _ <- evaluate (forceStringDeep programShaEarly)
       indexed <- runTimedInner timing inputSize outerValue memdiagOn phaseAllocRef
       case indexed of
         Left why -> pure (Left why)
-        Right (entry, paths, projs, copies, sizes, entrySize) -> do
+        Right (entry, paths, deferred, copies, sizes, entrySize) -> do
           -- Same staged order as the normal route: per-document size and
           -- duplicate-path validation precede reachability, and the render
           -- pass splices each retained owned copy (re-validating while it
           -- walks, then filtering and rendering) instead of co-retaining
-          -- every link value. Reachability here resolves the graph and key
-          -- set only; filtering happens inside the render pass.
+          -- every link value. Deferred schema/index outcomes are sequenced
+          -- here, after the global stages, exactly as the legacy pipeline
+          -- orders them; only canonical-validation refusals fail fast
+          -- during the per-link pass. Reachability here resolves the graph
+          -- and key set only; filtering happens inside the render pass.
           case validateDecodedDocumentSizes (entrySize : sizes) >> ensureUniquePaths paths of
             Left why -> pure (Left why)
-            Right () -> do
-              let programSha = programShaEarly
-              _ <- evaluate (forceStringDeep programSha)
-              keyed <- timedPhase (Just timing) "reachability_filter" inputSize classifyPlanned
-                (forceStage forceKeySet
-                  (pure (fmap compactReachableKeys (analyzeProjectedLinks entry projs))))
-              case keyed of
-                Left why -> pure (Left ("metadata plan refused: " ++ why))
-                Right keys -> timedPhase (Just timing) "render_output" inputSize
-                  classifyBytes (forceStage forceTransportBytes
-                    (pure (renderSplicePhase programSha keys copies)))
+            Right () -> case sequence deferred of
+              Left why -> pure (Left why)
+              Right projs -> do
+                let programSha = programShaEarly
+                _ <- evaluate (forceStringDeep programSha)
+                keyed <- timedPhase (Just timing) "reachability_filter" inputSize classifyPlanned
+                  (forceStage forceKeySet
+                    (pure (fmap compactReachableKeys (analyzeProjectedLinks entry projs))))
+                case keyed of
+                  Left why -> pure (Left ("metadata plan refused: " ++ why))
+                  Right keys -> timedPhase (Just timing) "render_output" inputSize
+                    classifyBytes (forceStage forceTransportBytes
+                      (pure (renderSplicePhase programSha keys copies)))
   where
     classifyOuter result = stageOutcome "parsed" result
     classifyPlanned result = stageOutcome "planned" result
@@ -178,7 +186,7 @@ runTimedPlan timing bytes = do
 -- render pass splices the owned copies, exactly as in the normal route.
 runTimedInner
   :: TimingLog -> Integer -> TransportOuter -> Bool -> IORef PhaseAllocTracker
-  -> IO (Either String (CompactValue, [String], [ProjectedLink], [(String, Text.Text)], [Integer], Integer))
+  -> IO (Either String (CompactValue, [String], [Either String ProjectedLink], [(String, Text.Text)], [Integer], Integer))
 runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
   -- First stepped boundary: outer_parse completed in the caller, so this
   -- one sample closes the interval spanning that parse against the
@@ -216,24 +224,26 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
   where
     -- Two-phase indexing with the bounded-flush decoder: extract all
     -- decoded link texts first with per-link decode_size timing (no
-    -- validation), drop the outer envelope, then validate and project each
-    -- owned copy with per-link parse/roundtrip timing in archive order.
-    -- Stored size-step results preserve exact refusal precedence (including
-    -- multiply-invalid inputs) exactly as the legacy interleaved pass; the
-    -- emitted timing/memdiag event SET is unchanged (decode_size during
-    -- extraction, parse/roundtrip plus link accounts during the build, all
-    -- COMPLETE on success), only grouped instead of interleaved. The
-    -- unpack_parse stage validates plus projects (no DOM is ever built);
-    -- the roundtrip stage re-validates the same copy and owns the
-    -- projection forcing, which subsumes the former second strict copy.
+    -- validation), drop the outer envelope, then validate and extract
+    -- each owned copy with per-link parse/roundtrip timing in archive
+    -- order. Stored size-step results preserve exact refusal precedence
+    -- (including multiply-invalid inputs) exactly as the legacy
+    -- interleaved pass; the emitted timing/memdiag event SET is unchanged
+    -- (decode_size during extraction, parse/roundtrip plus link accounts
+    -- during the build, all COMPLETE on success), only grouped instead of
+    -- interleaved. The unpack_parse stage canonically validates each copy
+    -- (no DOM is ever built); the roundtrip stage extracts the deferred
+    -- schema/index outcome and owns the projection forcing, without
+    -- failing fast: the caller sequences deferred outcomes only after the
+    -- global size/path stages, matching the legacy refusal order.
     -- Traversal completeness assertions are unaffected; timing completion
     -- still never proves the lowering backend. Whether the full input fits
     -- 384 MiB is the tested hypothesis pending the same-input
     -- remeasurement, not an established result.
     processLinks
       :: Integer -> CompactValue -> [EnvelopeValue] -> Integer -> Integer
-      -> [String] -> [ProjectedLink] -> [(String, Text.Text)] -> [Integer] -> [DocAccount]
-      -> IO (Either String (CompactValue, [String], [ProjectedLink], [(String, Text.Text)], [Integer], Integer))
+      -> [String] -> [Either String ProjectedLink] -> [(String, Text.Text)] -> [Integer] -> [DocAccount]
+      -> IO (Either String (CompactValue, [String], [Either String ProjectedLink], [(String, Text.Text)], [Integer], Integer))
     processLinks entrySize entry rawLinks ordinal completed _paths _projs _copies _sizes _accounts = do
       storedReversed <- extractLinks rawLinks ordinal completed []
       let stored = reverse storedReversed
@@ -269,9 +279,12 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
           forceTimedText linkText `seq` Right (path, linkText, size)
         forceTimedText :: Text.Text -> ()
         forceTimedText = Text.foldl' (\() _ -> ()) ()
-        -- Build phase: per-link validate/project timing plus link accounts
+        -- Build phase: per-link validate/extract timing plus link accounts
         -- in archive order, failing fast at the first stored size-step or
-        -- validation error exactly as the legacy pass did.
+        -- canonical-validation error exactly as the legacy pass did.
+        -- Schema/index outcomes are stored deferred and sequenced by the
+        -- caller after the global size/path stages, matching the legacy
+        -- refusal order.
         buildLinks stored linkOrdinal linkCompleted bPaths bProjects bCopies bSizes bAccounts = case stored of
           [] -> do
             if memdiagOn
@@ -289,29 +302,33 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
             case item of
               Left why -> pure (Left why)
               -- 'linkText' is already detached and fully evaluated by the
-              -- extraction loop; project it directly without another copy.
+              -- extraction loop; validate and extract it directly without
+              -- another copy.
               Right (path, linkText, linkSize) -> do
-                projected <- timedDocumentStage timing linkSize label "unpack_parse"
-                  linkCompleted linkCompleted forceProjectedParsed
-                  (pure (projectCompactDocument ("link " ++ path) linkText))
-                case projected of
+                validated <- timedDocumentStage timing linkSize label "unpack_parse"
+                  linkCompleted linkCompleted forceValidatedUnit
+                  (pure (validateCDocument ("link " ++ path) linkText))
+                case validated of
                   Left why -> pure (Left why)
-                  Right linkProjected -> do
-                    revalidated <- timedDocumentStage timing linkSize label "roundtrip"
+                  Right () -> do
+                    extracted <- timedDocumentStage timing linkSize label "roundtrip"
                       linkCompleted (linkCompleted + 1) forceProjectedParsed
-                      (pure (validateProjectedCopy ("link " ++ path) linkText linkProjected))
-                    case revalidated of
-                      Left why -> pure (Left why)
-                      Right forcedProjected -> do
-                        let !projectedBytes = projectedLinkBytes forcedProjected
-                        _ <- evaluate (forceProjectedLink forcedProjected `seq`
-                          forceStringDeep path `seq` linkSize `seq` ())
-                        accounts' <- accountDiag label linkOrdinal linkSize projectedBytes bAccounts
-                        buildLinks rest (linkOrdinal + 1)
-                          (linkCompleted + 1) (path : bPaths) (forcedProjected : bProjects)
-                          ((path, linkText) : bCopies) (linkSize : bSizes) accounts'
+                      (pure (extractProjectedLink linkText))
+                    -- Never fail fast on the deferred outcome here: a
+                    -- schema-invalid link must still yield to a later
+                    -- malformed link, an oversized total, or a duplicate
+                    -- path at the caller's sequencing stage.
+                    _ <- evaluate (forceDeferredExtracted extracted)
+                    let !held = extracted
+                        !projectedBytes = either (const 0) projectedLinkBytes held
+                    _ <- evaluate (forceStringDeep path `seq` linkSize `seq` ())
+                    accounts' <- accountDiag label linkOrdinal linkSize projectedBytes bAccounts
+                    buildLinks rest (linkOrdinal + 1)
+                      (linkCompleted + 1) (path : bPaths) (held : bProjects)
+                      ((path, linkText) : bCopies) (linkSize : bSizes) accounts'
     -- Default-off per-link account: projected bytes are measured exactly
-    -- from the retained projection, so the rollup needs no estimates.
+    -- from the retained projection (zero on the deferred-refusal arm,
+    -- which retains no projection), so the rollup needs no estimates.
     accountDiag _ _ _ _ prior
       | not memdiagOn = pure prior
     accountDiag label linkIndex linkSize projectedBytes prior = do
@@ -379,15 +396,21 @@ forceCompactParsed value = forceCompactDeep value `seq` 0
 forceProjectedParsed :: ProjectedLink -> Integer
 forceProjectedParsed projected = forceProjectedLink projected `seq` 0
 
--- | Re-validate one owned copy against its projection for the roundtrip
--- timed stage: the same canonical bytes the projection was built from must
--- still validate, and the forced projection is returned for accumulation.
--- Unreachable on identical bytes; it preserves the two-stage validation
--- shape (validate plus independent re-validation) of the former
--- parse/round-trip pair without a second strict copy.
-validateProjectedCopy :: String -> Text.Text -> ProjectedLink -> Either String ProjectedLink
-validateProjectedCopy what linkText projected =
-  validateCDocument what linkText *> pure (forceProjectedLink projected `seq` projected)
+-- | Measure a canonical validation for a timed stage: validation retains
+-- nothing, so the stage owns no extra bytes here. Refusals never reach
+-- this measure: 'timedDocumentStage' reports their diagnostic length.
+forceValidatedUnit :: () -> Integer
+forceValidatedUnit () = 0
+
+-- | Deeply evaluate a deferred schema/index outcome before it is retained:
+-- a projection holds only strict shape data plus slices of the retained
+-- copy, and a refused diagnostic is a plain string. Forcing here releases
+-- the extraction walk state before the next link is processed; reporting
+-- stays deferred until the caller sequences outcomes after the global
+-- size/path stages.
+forceDeferredExtracted :: Either String ProjectedLink -> ()
+forceDeferredExtracted (Left why) = length why `seq` ()
+forceDeferredExtracted (Right linkProjected) = forceProjectedLink linkProjected
 
 -- | Demand a resolved reachable-key set in the timed reachability stage so
 -- the index maps are released before the render pass allocates its output.

@@ -46,6 +46,7 @@ main = do
   stagedValidationOrder
   documentStageParityAndOrdering
   twoPhaseIndexOrder
+  deferredSchemaRefusalOrder
   largeDocumentDecodeScale
   compactTransientBounds
   utf8SizeBoundaries
@@ -288,6 +289,40 @@ twoPhaseIndexOrder = do
     Left why -> assert "earlier path refusal precedes later parse refusal"
       (why == "export link path is unsafe or not a .link.json name")
     Right _ -> ioError (userError "earlier path error was not reported first")
+
+-- | Schema/index refusals wait for the legacy stage: a canonical but
+-- schema-invalid first link must NOT precede a later malformed link or a
+-- duplicate path, and every canonical-validation refusal keeps its
+-- document-stage prefix. Both orders are pinned against the unchanged
+-- legacy staged route (not literals alone), so neither side can drift
+-- without the other failing.
+deferredSchemaRefusalOrder :: IO ()
+deferredSchemaRefusalOrder = do
+  checkPair "schema-invalid first link yields to later malformed link"
+    [ ("hs/main/First.link.json", renderCanonical schemaBadLink)
+    , ("hs/main/Second.link.json", "\"a\"x")
+    ]
+    "link hs/main/Second.link.json: V1.1: trailing input at offset 3"
+  checkPair "schema-invalid first link yields to duplicate path"
+    [ ("hs/main/Main.link.json", renderCanonical schemaBadLink)
+    , ("hs/main/Main.link.json", renderCanonical mainLink)
+    ]
+    "export contains a duplicate link path"
+  assert "single-link validation keeps the document-stage prefix"
+    (projectCompactDocument "test" "\"a\"x" == Left "test: V1.1: trailing input at offset 3")
+  where
+    checkPair label pairs expected = do
+      let bytes = encode (validExport defaultEntry pairs)
+      legacy <- legacyStagedPlanBytes bytes
+      assert (label ++ ": legacy stays the refusal oracle") (legacy == Left expected)
+      assert (label ++ ": new route matches legacy staged refusal")
+        (planMetadataTransport bytes == legacy)
+    -- Canonical (validates cleanly) but schema-invalid: the manifest has
+    -- no declaring module, which the legacy route refuses only at the
+    -- schema/index stage.
+    schemaBadLink = case mainLink of
+      JObj fields -> JObj [(key, value) | (key, value) <- fields, key /= "module"]
+      other -> other
 
 -- | Escape-density and scale regression for the bounded-flush envelope
 -- decoder (measured fixed-input mechanism: the link187 Tuple lexeme carries
