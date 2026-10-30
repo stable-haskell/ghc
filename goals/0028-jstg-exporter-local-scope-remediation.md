@@ -2219,123 +2219,130 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 03:47 KST. BUILD; **MUSE-FIRST** remains the latest
-routing instruction (2026-10-30 14:30), superseding late queued Luna messages.
-Root owns integration, consequential review and the single heavy slot.
-No new native Codex implementation/research lanes. Completed authors are not
-counted as active implementation.
+Updated 2026-10-31 05:12 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** remains
+the latest routing directive (2026-10-30 14:30). Root is senior integration,
+consequential review and single-heavy owner. No new Codex authors/research
+lanes. Practical policy af5c1feb4 adopted as fd0685a92; docs reservation released.
+No per-edit approvals, full gates, review clocks or global Python-denial proof.
 
-**Policy adopted:** user-approved practical docs `af5c1feb4` are integrated as
-`fd0685a92` in this tracked AGENTS.md and existing goals. The temporary docs
-reservation is released. No semantic rerun was required for that prose intake.
-Ordinary installed compilation must not depend on Python; absent assets,
-failing interpreter shims and bound dependency/child-command review replace
-universal OS-level denial. Preserve independent expectations and hard caps.
-
-**Latest qualified source:** `fd1fc2f01db1fd774bd7aec30d14969831da3712`.
-The original two-source PinnedLifecycle program passes fresh native GHC -O0
-and -O1, fresh installed -O0 compilation and two copied standalone-JAR launches:
-exact `122097059465\n`, empty runtime stderr, exit 0 and maintained cleanup
-assertions. Full maintained acceptance PASS 92.266 s; guard reports no live
-tracked owned pids. Its cleanup telemetry retains permission errors and
-`group_cleanup_proven:null`; no broader daemon-cleanup guarantee is invented.
-
-Prefix `/private/tmp/jvm-ghc-install-0029-public-info`; 668-file accepted
-bindings, both sources and runnable JAR are retained under
+**Latest fully qualified installation:** product
+`fd1fc2f01db1fd774bd7aec30d14969831da3712`, prefix
+`/private/tmp/jvm-ghc-install-0029-public-info`. Original two-source ByteArray
+lifecycle: fresh native -O0/-O1, installed -O0, copied JAR twice exact
+`122097059465\n`/stderr0/exit0/maintained cleanup PASS92.266 s. Fresh external
+Hello on the same prefix also passes90.413 s, two copied-JAR launches exact
+`Hello JVM!\n`/stderr0/exit0/maintained cleanup. All668-file bindings, source
+programs and runnable JARs are under
 `.build/deliverables/pinned-lifecycle-public-info-20261031/`.
-Setup PASS 480.872 s, including the actual recursive native mint-helper build;
-no build-skipping/speedup claim. Evidence:
-`/private/tmp/jvm-ghc-public-info-installed-setup-1/` and
-`/private/tmp/jvm-ghc-pinned-lifecycle-installed-acceptance-4/`.
-Prior attempts 1–3 remain: native libiconv missing, host otool denied, then
-runtime Linker public Info mismatch. The fix emits public source-owned Info
-names separately from physical bN methods; strict Linker checks are unchanged.
+Historical libiconv/otool/public-Info failures remain in acceptance1–3.
+Setup480.872 s really rebuilt the native mint helper; no skipped-build claim.
+Cleanup telemetry reports no tracked owned pids live but preserves permission
+errors and group_cleanup_proven:null; no daemon-wide proof is invented.
+Earlier09d literal-CAF and acc382/0145767017 installations remain intact.
+Whole Goal0029 and project remain active; selected passes are not full compatibility.
 
-Earlier qualified literal-CAF source `09dcd63d7` retains installed Hello/010/
-changed twin (exact Hello JVM!,7,11, two launches each); official cgrun010
-normal/-O0 1/1. Its three-case deadline after two passes and separate twin
-completion remain recorded. Prior qualified acc382 and 0145767017 prefixes
-and runnable artifacts are unchanged. New-prefix fresh external Hello now also passes90.413 s, exact
-Hello JVM! LF/stderr0/exit0, two copied-JAR launches and maintained cleanup;
-`/private/tmp/jvm-ghc-public-info-fresh-hello-1/`. Its source/JAR are retained
-in the same current artifact directory. Goal0029 remains active;
-selected results are not full compatibility or whole-project completion.
+**New integrated source:** `35ffb87be61c5136b0563caeb61326f6c7bd64c5`,
+checked MVar/fork finished-method admissions in native and mechanical Java
+writers (author2e966466c, four source/test files byte-identical after merge).
+Native corrected checks PASS8.298 s; Java228PASS/0FAIL2.108 s. The new in-range
+stage/reload mismatch regressions failed first on old code: native4.168 s,
+Java2.097 s/two failures. Previous nativeec pass11.465 s and Java94909 pass
+226/0 in2.096 s carry only at their own inputs. Earlier ab3 stale-CONTINUE
+refusal failure is retained. These are compiler component checks, not an
+installed scheduler/program qualification. No whole compiler/RTS rebuild
+or broad suite was repeated for this merge. Hook-required Goal-0005-Category
+metadata was supplied; no approval cycle or bypass.
 
-| Owner | Actual work and owned paths | Next runnable result / dependency |
+**Native scheduling reference:** author8c1890e9b integrated as43ece447d.
+The original scheduling fixture freshly compiles with pinned GHC -O1/-rtsopts
+and runs exact48B `sched:start\nsched:child\nsched:parent\nsched:done\n`,
+stderr0/exit0. Maintained native-reference-only selector PASS2.748 s;
+bounded cohort `/private/tmp/jvm-ghc-scheduling-native-reference-1`
+PASS4.168 s, peak396MB/4processes, no tracked owned pids live.
+Qualified lifecycle tool binding is reused (including pinned otool/libiconv);
+no assertion, source, compiler flag or sandbox weakened. This is independent
+native-reference evidence, NOT an installed JVM/backend or official-harness pass.
+Historical failed native tool setups remain recorded.
+
+| Owner | Actual state and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root | Integration/review, stable passing fd1fc2f01 prefix, CURRENT/USAGE/result retention | Fresh Hello PASS90.413 s; review coherent scheduler resume protocol before integration. |
-| Muse compiler | Active retained context7ddaeca5, isolated local-functions worktree. Owns ModuleRefCaseLower, ModuleSchedSeq/ModuleRuntime helpers and focused tests; additive native-sched-seq-check Make target loan | Correct incoming REF overwritten by saved-payload r0 publishing; strict -Wall/-Werror check of synthetic and actual captured O1 source. Original unused check slot reclaimed. Root fixed snapshot strict checks FAIL: illegal slash escape, selector shadowing, then actual AST constructor/projection errors. 819f4aef3 consumed normalterminal03:26:39, still source-only. Same retained context7ddaeca5 resumed with actual errors and exclusive narrow strict-check slot to04:00/release. Actual strictcheck must precede parallel sat/catch helper implementation. Full sat/fork/catch and parked-input source still incomplete. |
-| Muse writer (previous memory author) | New live workflow9ab5a479 in isolated `jvm-ghc-wt-muse-scheduling-writer-20261031` atb92433bb8; reconciling native FinishedMethod MVar/fork/ConR1 windows and one disjoint Java mirror child | SOURCEONLY. Native validator/tests parent; Java FinishedModuleReplay/tests child when actually started. No savedREF protocol/RTS/ABI/other-author edits. Full earlier ByteArray/public-Info outcome completed and qualified. |
-| Runtime / ledger authors | Completed, not active; runtime fixes packaged in unchanged RTS421; ledger retained | Compiled scheduling/STM/genuine parked-input qualification remains open; no ready independent confirmed RTS defect is invented to fill capacity. |
+| Root | Integration43ece447d; stable qualifiedfd1 installation; consequential R1–R4 review and single heavy ownership | Consume coherent scheduler/profile delivery; focused native-producer diagnostic then one assembled installed scheduler/JAR batch. |
+| Muse scheduler | Retained context7ddaeca5, PID62202 started05:10:53; owns native REF/ModuleSched*/ModuleRuntime*/necessary collection/request/emitter wiring and loaned FinishedMethod/profile paths. Sat/catch children delivered, zero active at last observation | Native array/capture helpers afac587a2/c3cc65892 passed all3 helper checks. R1 resume-profile WIP UNCOMPILED. Compile it under existing NORMAL guard, fix actual diagnostics and wire emitter. Root returned a concrete payload-pop offset/adjacency concern plus reference-bank live-extent risk. Independent bounded-array Java codec/replay child explicitly requested now; not counted active until started. |
+| Muse native-reference author | Completed8c1890e9b, normal terminal04:53:07; child0, not active implementation. Owns only scheduling test/native tool helper; R2 writer work retained | Native reference qualification now PASS; no repeated check. Full installed test waits for compiler implementation. Retained for concrete corrections. |
+| Earlier runtime/ledger authors | Completed, no active writers; fixes packaged in unchanged RTS421 | Actual JVM scheduling/STM/parked-input qualification remains open. No filler audit or invented runtime fix. |
 
-Actual allocation: Root plus two live Muse parents and ONE active isolated Java
-writer child (four occupied writers including Root). Scheduler is correcting
-source; writer has native source commits e10feac32/ab3fec3cd and a retained
-Java correction child based on delivered6459a0011; all remain UNQUALIFIED.
-The corrected runtime transfer contract is explicitly adopted in its status.
-After strict compilation/synthetic PASS the scheduler may now use two
-isolated children on stable disjoint sat/catch helpers: global worst case
-Root1+scheduler1+its2children+writer1+its1child=6, no grandchildren, fewer when
-capacity/interfaces require. Queued children are not active implementation.
-Shared-file reservations are serialized: writer owns FinishedMethod/JavaReplay
-MVar-specific edits; Root keeps savedREF protocol decision and does not write
-those physical files concurrently. No other ready independent implementation
-slice is invented just to occupy seats.
+At this update one Muse implementation parent is live, its delivered sat/catch
+children and native-reference author are not counted active. Up to three
+isolated disjoint children are available for genuine independent compiler
+outcomes, within six writers including Root/all descendants and actual host
+capacity. The bounded-array Java interface is ready and does not wait for R1;
+parent has instructions to fill that useful slot. One heavy job only. Scheduler
+has affected NORMAL-check permission after the now-terminal reference cohort,
+through its unchanged05:30:05 source window; no full producer/install run yet.
 
-Root consequential review also found wrong status transfer in the unqualified
-ModuleRuntimeMVar helpers: CONTINUE0 re-enters f.next; pure published results
-need RETURN2 to select topInfo. Blocking put/take must install the existing
-MVarPutResume/ContinueResume BEFORE park, preserve BLOCK with no post-park Fiber
-access and convert immediate CONTINUE to RETURN. Both owners have the same
-ROOT-MVAR-TRANSFER-CONTRACT.json; the fresh writer context now has explicit
-absolute external status pointers and mirrored root inbox messages. Its source
-records quote an estimated future timestamp; use controller/Git/guard times for
-elapsed evidence, never that estimate. Original five-triple helper assumption is
-superseded. Scheduler owns helper correction; writer validates the corrected
-protocol, not the stale emission. No RTS/API/ABI change is required. The new
-bank-first resume avoids direct incoming overwrite but its saved-reference
-lifetime protocol still needs concrete root-safe admission and discriminating
-checks; no blanket oneREF-to-N relaxation is authorized.
+Latest native scheduler source c3cc65892 contains real source-derived sat
+capture planning and bounded array IR; all3 focused seq/sat/catch helpers PASS.
+This proves components, not full emitted sat/fork/catch execution. Previous
+normal terminal05:02:16 was consumed before retained continuation05:10:53.
+Source-run model accounting retains113 distinct prior-run tasks; the earlier
+zero-usage timestamp filter was invalid. Each invocation has a finite CLI
+ceiling and the unchanged source wall deadline; product caps were not raised.
 
-Current scheduler checks: strict31-module compilation and synthetic controls
-PASS (strict12/14); captured child1 progressed after correcting source unboxed
-layout, but captured Main1 still refuses its nested action shape. This is
-component progress, not a complete green target, producer/JAR or runtime pass.
-Retained author is in the real compile/fix loop; small changed checks reuse the
-existing31-module object cache. Do not repeat a new full build for each error.
-Root clarified that this compiled interface permits independent sat/catch
-children now; captured-Main1-green is not an artificial dispatch prerequisite.
-Actual child counts must still be observed before counting them as active.
+Root semantic decisions in the existing external ROOT-SHARED-DECISION.json /
+ROOT-R1-SCOPE-ADOPTION.json:
+- Captured actions need actual environments; bare Pap.ofFunction has none.
+  Preserve source formal arity1/VOID, capture banks and cloning/JMM semantics.
+- Haskell handlers use existing CatchFrame.pushCompiled with CURRENTf.mask,
+  actual handler closure, trampoline and success/raise frame protocol.
+- Lifted MVar case operands must be evaluated to WHNF via existing Apply
+  machinery before projection. A direct ConR1 cast of an unknown lifted
+  formal is insufficient. Add a discriminating lazy-MVar compiled case.
+- Pure published results RETURN2; blocking MVar calls install the correct
+  existing resume before park, preserve BLOCK with no later Fiber access,
+  and convert immediate CONTINUE to RETURN. R2 validates that protocol.
+- New N-savedREF restore must be isolated in source-derived scheduling
+  context, preserve incoming values and stable reservation failure, validate
+  counts/order/locals, and materialize all live state before semantic safe
+  points. Java locals alone are never sufficient at those points. Generic
+  oneREF controls remain. Native selects/rederives the source profile; Java
+  needs explicit bound mechanical context, not a generic refcase/name guess.
+  Root does not accept a blanket N-pop +zero-array-store relaxation.
 
-Next scheduler command: existing `native-sched-seq-check` through the NORMAL
-bounded controller after author fixes the actual diagnostics in existing
-`ROOT-FIRST-STRICT-CHECK.json`. Root did not modify the author tree: fixed
-snapshot1 failed33.239 s on invalid string escaping; snapshot2 diagnosed
-imported-selector shadowing1.060 s; snapshot3 reached real AST errors1.055 s.
-The two harmless diagnostic corrections are in ROOT-DIAGNOSTIC-HYGIENE.diff.
-Actual remaining errors: AstBinder missing field; external query emits only
-result reps but matches a triple; catch AstOp missing field. A source-owned
-VOID formal must replace guessed ordinal1/2, preserving semantics. No runtime
-claim or source integration from these failing diagnostics. All failures and
-bound snapshots remain in `/private/tmp/jvm-ghc-scheduling-source-check-{1,2,3}`.
-No resource stop, tracked owned pids none; no expensive installation was retried.
+Root approved the necessary small typed IR array vocabulary for existing Pap
+capture construction: immediate source-bound FNewWordArray/FNewRefArray
+(Object[] only)/FNewByteArray lengths0..64, exact native/Java decode/replay and
+profile windows. Correct INT-vs-REF capture tags remain required; minimal
+bounded byte store is allowed if needed. This changes internal compiler IR,
+not RTS/JSTG ABI or resource caps. Actual unlifted MVar# captures must map to
+physical REF, not be rejected solely by the child's lifted/int-only prototype.
+The parent must implement the complete capture vehicle, not keep a staged
+Left as a qualified result. No new approval loop is required for this work.
 
-The previous scheduler run ended normally03:26:39, commit819f4aef3; its
-remaining old allowance and failures are preserved. Prospective continuing
-scheduler source window ends05:30:05; separate new writer outcome ends05:28:34.
-Each is finite2h/512steps with unchanged source RSS/process/journal limits.
-These source allowances do not reset or raise product limits. Product NORMAL caps remain390wall/300work+90cleanup,
-CPU60/RSS4GiB/process24/disk20GiB/capture32MiB/nooutput120/nativeheap384MiB.
-Exactly one heavy job globally; source work may continue independently.
-Captured scheduling/stdin source bindings and initial nested-case diagnostic
-are in existing ROOT-PRODUCTION-CAPTURES.json. Frozen stdin helper remains
-byte-identical; EOF-only behavior is not genuine parked-input qualification.
+Scheduler now exclusively owns necessary shared validation/wiring in its own
+branch after R2 release. At a safe boundary preserve WIP/child deliveries and
+merge exact Root35ffb87 before shared-file edits; do not overwrite newer public
+Info/ByteArray/MVar code with old base blobs. Freeze the minimal new typed
+profile/vocabulary before parallel consumers depend on it. Routine wiring
+stays within the continuing Muse outcome; Root reviews the coherent result
+before expensive builds, not every edit. No new goal/framework/approval packet.
 
-Recent throughput is observable accepted compiler-family results, not agent
-count or a compatibility claim: closed literal-CAF plus original ByteArray
-lifecycle accepted since closed-predicate acceptance23:17:23 (about3h44m,
-roughly0.54 slices/hour). These add zero primop registration names. Integration
-waiting is not separately measured; do not infer it from total elapsed time.
+Next functional milestone: maintained fresh compiled Haskell scheduling/Main.hs
+through native producer, installed command and copied standalone JAR, exact48B
+native-GHC comparison; owner Muse scheduler, dependencies above. Then genuine
+parked stdin data wakeup with stdin OPEN and successful exit before EOF.
+EOF-only is a separate case; frozen helper/independent expectations unchanged.
+Current captures/initial diagnostics are ROOT-PRODUCTION-CAPTURES.json.
+No current host-resource block is inferred from old failures; recent focused
+jobs passed under limits. NORMAL390wall/300work+90cleanupCPU60/RSS4GiB/proc24/
+disk20GiB/capture32MiB/nooutput120/nativeheap384 remain; exactly one heavy.
+No unchanged broad reruns; investigate after two same-blocker failures.
+
+Throughput: previous fully accepted family window remains2 slices in about
+3h44m (literal-CAF and original ByteArray since23:17:23), about0.54/hour for
+that observed window, not an agent-count speedup. This turn additionally
+integrated one component-level writer block; no new full Haskell program or
+primop registration name is claimed. Integration/gate waiting was not separately
+measured; do not invent it. Goal completion remains tied to actual outcomes.
 
 **Upstream ledger:** new cgrun010/normal 1/1 at `09dcd63d7`; carried named
 selections T7689 1/1 at e8e7c673, cgrun007 1/1 at 92b00f346,
