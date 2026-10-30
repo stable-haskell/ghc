@@ -2284,6 +2284,28 @@ Compiler next-family prep is qualification-only unsafe-thaw round-trip/identity:
 old immutable-handle reuse is under semantic review before oracle adoption;
 predicted bytes are not observed evidence. No new primop implementation claimed.
 
+Runtime correction milestone (09:24KST): authorf7c5abfef/03c07d9ac
+integratedcff288b5f/01f941510; focused corrected run PASS22.947s,
+NIO failure/fatal teardown24/24 and full StmCheck224. NIO cause was an
+extra refused-park probe remaining on fixture runq; original exact queue,
+exception-count, no-duplicate and cleanup assertions remain. Prior
+IdentityHashMap-order hypothesis was not the cause. ResumePoint fixture
+repair preserves Fiber.park invariant. All11 selected harnesses now have
+exact-bound passing results across the cohort; initial failures retained.
+No compiled Haskell/runtime broad completion claim. Evidence
+`/private/tmp/jvm-ghc-runtime-fixture-corrected-1`; author consumes result,
+then safe handoff. New RTS package/Haskell checks await the next assembled
+compiler batch, avoiding another install/receipt mint on identical inputs.
+
+Muse CLI operational fact: `--no-session-log` empirically prevents workflows
+(`workflow resume needs the active parent session log path`). Omit it for
+workflow owners; private session state must remain outside Git. The failed
+compiler workflow/client-cancelled task and code1 are preserved. Same compiler
+owner resumed09:23:37 with logging enabled and remaining1758s within original
+09:52:56 deadline, no allowance reset or duplicate owner. Next compiler slice
+is source-spelling-independent current algebraic shape, two disjoint native/
+Java child outcomes requested; active counts await observed ownership.
+
 Runtime design decisions: terminal NioWait IOException must post exact-token closed
 outcomes outside transport/Rts locks before rethrow; fatal/invariant teardown
 exceptions must not be hidden in an IOException ignored by Scheduler. D007 finite
