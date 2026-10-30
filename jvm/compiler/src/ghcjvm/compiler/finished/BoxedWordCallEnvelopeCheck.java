@@ -309,7 +309,7 @@ public final class BoxedWordCallEnvelopeCheck {
       int[] g = group(all);
       Map<String, Object> resume = method(all, g[1]);
       Map<String, Object> copy = Json.obj(
-          Json.parse(Json.render(resume).getBytes(StandardCharsets.UTF_8)), "resume");
+          mutable(Json.parse(Json.render(resume).getBytes(StandardCharsets.UTF_8))), "resume");
       copy.put("name", "b9");
       Json.obj(Json.arr(Json.get(copy, "infos", "infos"), "infos").get(0), "info").put("index", 9);
       all.add(g[1] + 1, copy);
@@ -399,8 +399,27 @@ public final class BoxedWordCallEnvelopeCheck {
     return Json.arr(Json.get(tree, "methods", "methods"), "methods");
   }
 
+  /** Parsed trees are unmodifiable; mutants need a mutable deep copy. */
+  private static Object mutable(Object v) {
+    if (v instanceof Map<?, ?> m) {
+      Map<String, Object> out = new java.util.LinkedHashMap<>();
+      for (Map.Entry<?, ?> e : m.entrySet()) {
+        out.put((String) e.getKey(), mutable(e.getValue()));
+      }
+      return out;
+    }
+    if (v instanceof List<?> xs) {
+      List<Object> out = new java.util.ArrayList<>();
+      for (Object x : xs) {
+        out.add(mutable(x));
+      }
+      return out;
+    }
+    return v;
+  }
+
   private static Map<String, Object> fresh(Map<String, Object> root) throws Json.Refused {
     return Json.obj(
-        Json.parse(Json.render(root).getBytes(StandardCharsets.UTF_8)), "envelope");
+        mutable(Json.parse(Json.render(root).getBytes(StandardCharsets.UTF_8))), "envelope");
   }
 }
