@@ -12,7 +12,7 @@ import FinishedMethod (InfoKind (Function), MethodInfo (..))
 import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json (JVal (..))
-import ModuleLexicalInfo (LexicalCapture (..), LexicalInfo, lexicalInfoLabel, encodeLocal, decodeLocal)
+import ModuleLexicalInfo (LexicalInfo, lexicalInfoLabel, encodeLocal, decodeLocal)
 import ModuleLexicalThunkPlan
 import PlanModel (PJson (..), asArr, asInt, asObj, asStr, planField)
 
@@ -192,12 +192,12 @@ deriveLocalFunctionInfos doc owner publicLabel lexicalRows=do
   [body | AstBindGroup _ bindings<-astItems doc
         ,AstBind binder AstClosure{closureBody=body}<-bindings
         ,sameOwner (binderIdent binder) owner] of
-   [one]->Right one
+   [ownerBody]->Right ownerBody
    _->Left "local-function Info owner body is missing or ambiguous"
  (groups,_)<-deriveLocalClosureEnvironments body
  let members=[(localFunctionGroupPath group,fn) | group<-groups,fn<-localFunctionGroupMembers group]
      first=case reverse lexicalRows of row:_->lexicalInfoLabel row+1; []->publicLabel+1
- rows<-mapM (one first) (zip [0..] members)
+ rows<-mapM (one first) (zip ([0..] :: [Int]) members)
  unless (null rows) (validateLocalFunctionInfoRows owner first rows)
  pure rows
  where

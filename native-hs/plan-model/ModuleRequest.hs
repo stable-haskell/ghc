@@ -735,8 +735,8 @@ decodeRefBodyAlt ctx val = do
     >>= mapM (decodeIdentity (ctx ++ ".refs[]"))
   resultReps <- planField "result_reps" kvs >>= asArr (ctx ++ ".result_reps")
     >>= mapM (reqNonempty (ctx ++ ".result_reps[]"))
-  case lookup "lifecycle" kvs of
-    Just values -> do
+  case (lookup "lifecycle" kvs, lookup "algebraic_infos" kvs) of
+    (Just values, _) -> do
       unless (all (\key -> lookup key kvs == Nothing)
         ["resumes","private_infos","lexical_infos","local_function_infos","literal_uses","algebraic_infos"])
         (Left "lifecycle claim cannot coexist with another continuation/private profile")
@@ -745,16 +745,15 @@ decodeRefBodyAlt ctx val = do
         && argSpells == ["int"] && resultReps == ["int"])
         (Left "lifecycle alternative must be the source FUNCTION1 int worker")
       pure (RefLifecycleBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps claim)
-    Nothing -> case lookup "algebraic_infos" kvs of
-      Just values->do
-      unless (all (\key->lookup key kvs==Nothing) ["resumes","private_infos","lexical_infos","local_function_infos","literal_uses"])
+    (Nothing, Just values)->do
+      unless (all (\key -> lookup key kvs == Nothing) ["resumes","private_infos","lexical_infos","local_function_infos","literal_uses"])
         (Left "algebraic infos cannot coexist with another continuation/private profile")
       infos<-asArr (ctx++".algebraic_infos") values >>= mapM (decodeAlgebraicInfo decodeIdentity (ctx++".algebraic_infos[]"))
       unless (kind==Function && arity==1 && infoIndex==label && null captures && argSpells==["lifted"] && resultReps==["lifted"])
         (Left "algebraic alternative must be the source FUNCTION1R")
       validateAlgebraicInfoRows ident label infos
       pure (RefAlgebraicBodyAlt ident label kind 1 (fromInteger infoIndex) refs captures argSpells resultReps infos)
-    Nothing->do
+    (Nothing, Nothing)->do
       case lookup "lexical_infos" kvs of
         Just values -> do
           unless (lookup "resumes" kvs==Nothing && lookup "private_infos" kvs==Nothing)

@@ -48,7 +48,7 @@ import ByteArrayLifecycleChain
   )
 import Control.Monad (unless)
 import Data.List (isPrefixOf)
-import FinishedMethod (FinishedOp (..), InfoKind (Function), MethodInfo (..))
+import FinishedMethod (FinishedMethod (..), FinishedOp (..), InfoKind (Function), MethodInfo (..))
 import qualified LinkMetadata as LM
 import PlanModel (planDescriptor)
 import Jstg.Ast
@@ -276,7 +276,7 @@ lowerLifecycleEntry input = do
         , FArrayLoadLong, FStoreWord formalLocal
         ]
   (levelOps, slots1, scope1) <- lowerLevels (lmiLevels input) slots0 scope0
-  (termCode, termSlot, slots2) <- lowerTerminal (lmiTerminal input) scope1 slots1 label
+  (termCode, termSlot, slots2) <- lowerTerminal (lmiTerminal input) slots1 scope1 label
   let code = [FLabel entryName] ++ loadFormal ++ levelOps ++ termCode
         ++ [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0
            , FLoadWord termSlot, FArrayStoreLong
@@ -377,6 +377,12 @@ lowerLevel level slots scope = do
   -- mask refuses here instead of emitting a silent no-op.
   let emission = lifecycleEmission level
   fragOps <- emissionOps emission
+  -- Word/integer fragments replay exact machine words: a variable
+  -- operand must ride a word local, never a lifted reference.
+  -- Literals push longs by construction.
+  _ <- case emission of
+    EmitHeapCall _ -> Right ()
+    _ -> mapM_ (requireWordLane scope) valueArgs
   let callOps = receiverOps emission ++ argOps ++ fragOps
   (storeOps, slots', scope') <- bindResult (clPrim level) (clResultReps level)
     (clCaseBinder level) (clBinders level) slots scope
@@ -393,12 +399,6 @@ lowerLevel level slots scope = do
           "word" -> let (s, rest) = allocWord slotsNow in Right (s, W, rest)
           "int" -> let (s, rest) = allocWord slotsNow in Right (s, W, rest)
           _ -> Left ("lifecycle level result is outside the word/ref contract: " ++ prim)
-        -- Word/integer fragments replay exact machine words: a variable
-        -- operand must ride a word local, never a lifted reference.
-        -- Literals push longs by construction.
-        case lifecycleEmission level of
-          EmitHeapCall _ -> Right ()
-          _ -> mapM_ (requireWordLane scope) valueArgs
         case binders of
           [binder]
             | map repSpelling (binderReps binder) == [rep] ->
@@ -425,7 +425,7 @@ lowerLevels (level : rest) slots scope = do
 -- integer/word tail plus the closing @+#@. The join formal rides
 -- one word local; the stack is empty at the join boundary.
 lowerTerminal :: AstExpr -> Slots -> Scope -> Integer -> Either String ([FinishedOp], Int, Slots)
-lowerTerminal terminal scope slots label = case terminal of
+lowerTerminal terminal slots scope label = case terminal of
   AstLetNoEscape _ [AstBind joinBinder joinRhs] body -> do
     (joinIdent, joinFormal, tailBody) <- case joinRhs of
       AstClosure _ _ _ [formal] joinBody _ _
@@ -433,11 +433,14 @@ lowerTerminal terminal scope slots label = case terminal of
         , map repSpelling (binderReps formal) == ["int"] ->
             Right (binderIdent joinBinder, formal, joinBody)
       _ -> Left "lifecycle join is not the recognized single-int-formal join point"
+    -- The dispatch scrutinee is a nullary application of the
+    -- discriminant variable: JSTG has no bare variable expression,
+    -- so 'case n of' reads as 'AstApp n []'.
     (scrutOps, defaultLit, litLit) <- case body of
-      AstCase (AstVar scrutIdent) _ (PrimAlt rep) [AstAlt DefaultAlt [] defaultRhs, AstAlt (LitAlt (NumberLiteral "int" "10")) [] litRhs]
-        | repSpelling rep == "int" -> dispatch scrutIdent defaultRhs litRhs
-      AstCase (AstVar scrutIdent) _ (PrimAlt rep) [AstAlt (LitAlt (NumberLiteral "int" "10")) [] litRhs, AstAlt DefaultAlt [] defaultRhs]
-        | repSpelling rep == "int" -> dispatch scrutIdent defaultRhs litRhs
+      AstCase (AstApp scrutIdent []) _ (PrimAlt rep) [AstAlt DefaultAlt [] defaultRhs, AstAlt (LitAlt (NumberLiteral "int" "10")) [] litRhs]
+        | repSpelling rep == "int" -> dispatch scope joinIdent scrutIdent defaultRhs litRhs
+      AstCase (AstApp scrutIdent []) _ (PrimAlt rep) [AstAlt (LitAlt (NumberLiteral "int" "10")) [] litRhs, AstAlt DefaultAlt [] defaultRhs]
+        | repSpelling rep == "int" -> dispatch scope joinIdent scrutIdent defaultRhs litRhs
       _ -> Left "lifecycle terminal body is not the recognized default/10 join dispatch"
     let (joinSlot, slots') = allocWord slots
         scope' = (binderIdent joinFormal, Local joinSlot W) : scope
@@ -450,18 +453,20 @@ lowerTerminal terminal scope slots label = case terminal of
       ++ [FLabel joinLabel] ++ tailOps
       , resultSlot, slots'')
   _ -> Left "lifecycle terminal is not the recognized let-no-escape fingerprint join"
+
+dispatch :: Scope -> AstIdent -> AstIdent -> AstExpr -> AstExpr -> Either String ([FinishedOp], Integer, Integer)
+dispatch scope joinIdent scrutIdent defaultRhs litRhs = do
+  scrut <- loadOperand scope (AstVar scrutIdent)
+  first <- case defaultRhs of
+    AstApp fun [AstLitArg (NumberLiteral "int" v0)]
+      | fun == joinIdent -> readLit "lifecycle join default argument" v0
+    _ -> Left "lifecycle join default site is not the recognized $j call"
+  second <- case litRhs of
+    AstApp fun [AstLitArg (NumberLiteral "int" v1)]
+      | fun == joinIdent -> readLit "lifecycle join lit-10 argument" v1
+    _ -> Left "lifecycle join lit-10 site is not the recognized $j call"
+  Right (scrut, first, second)
   where
-    dispatch scrutIdent defaultRhs litRhs = do
-      scrut <- loadOperand scope (AstVar scrutIdent)
-      first <- case defaultRhs of
-        AstApp fun [AstLitArg (NumberLiteral "int" v0)]
-          | fun == joinIdent -> readLit "lifecycle join default argument" v0
-        _ -> Left "lifecycle join default site is not the recognized $j call"
-      second <- case litRhs of
-        AstApp fun [AstLitArg (NumberLiteral "int" v1)]
-          | fun == joinIdent -> readLit "lifecycle join lit-10 argument" v1
-        _ -> Left "lifecycle join lit-10 site is not the recognized $j call"
-      Right (scrut, first, second)
     readLit ctx text = case reads text of
       [(n, "")] | -9223372036854775808 <= (n :: Integer) && n <= 9223372036854775807 -> Right n
       _ -> Left (ctx ++ " is outside the int64 machine model")

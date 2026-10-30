@@ -145,14 +145,14 @@ deriveLiteralUses doc owner base=do
  one infos pool literal=do
    entry<-case literalEntry literal of
      Nothing->Right base
-     Just local->case [n | LexicalThunkInfo _ n i _ _<-infos,i==local] of
+     Just local->case [n | LexicalThunkInfo _ n i _ _ _<-infos,i==local] of
        [n]->Right n
        _->Left "literal use lacks its owning lexical entry"
    index<-case [i | (i,bytes)<-zip [0..] pool,bytes==literalHexBytes literal] of
      [i]->Right i
      _->Left "literal use lacks a unique source byte pool slot"
    let candidates=sortOn (length . fst)
-         [(path,label) | LexicalResumeInfo _ label ownerEntry path _<-infos
+         [(path,label) | LexicalResumeInfo _ label ownerEntry path _ _<-infos
          ,ownerEntry==entry,(path++[1]) `prefixOf` literalPath literal]
        physical=case reverse candidates of (_,label):_->label; []->entry
    pure (LiteralUse physical index (literalPath literal) (literalHexBytes literal))
@@ -163,9 +163,9 @@ validateLiteralUses :: Integer -> [LexicalInfo] -> [LiteralUse] -> Either String
 validateLiteralUses base infos uses=mapM_ one uses
  where
  one use=do
-   let thunks=sortOn (length . fst) [(p,n) | LexicalThunkInfo _ n _ p _<-infos,(p++[0]) `prefixOf` luPath use]
+   let thunks=sortOn (length . fst) [(p,n) | LexicalThunkInfo _ n _ p _ _<-infos,(p++[0]) `prefixOf` luPath use]
        logical=case reverse thunks of (_,n):_->n; []->base
-       resumes=sortOn (length . fst) [(p,n) | LexicalResumeInfo _ n entry p _<-infos,entry==logical,(p++[1]) `prefixOf` luPath use]
+       resumes=sortOn (length . fst) [(p,n) | LexicalResumeInfo _ n entry p _ _<-infos,entry==logical,(p++[1]) `prefixOf` luPath use]
        physical=case reverse resumes of (_,n):_->n; []->logical
    unless (luEntryLabel use==physical && luIndex use>=0 && toInteger (luIndex use)<=2147483647
      && all (`elem` [0,1]) (luPath use) && even (length (luBytes use))
