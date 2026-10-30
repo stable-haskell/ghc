@@ -272,8 +272,12 @@ public final class LocalFunctionInfoContextCheck {
       int label, FinishedModuleReplay.InfoKind kind, int arity, int incomingW, int incomingR) {
     FinishedModuleReplay.MethodInfo info = new FinishedModuleReplay.MethodInfo(label, kind,
         "b" + label, arity, incomingW, incomingR, 0, 0, false);
+    // Fixture provenance must satisfy the production provenance gates in
+    // FinishedModuleReplay.verify (64 lowercase hex doc/source hashes,
+    // max_locals >= receiver+fiber): same "0"/"1"-repeat convention as the
+    // AlgebraicInfoContextCheck synthetic methods. Production checks unchanged.
     return new FinishedModuleReplay.FinishedMethod(owner, "hs/main/Main", "b" + label,
-        "(Lghcjvm/rts/Fiber;)I", "doc", "source", 1, List.of(info), List.of(
+        "(Lghcjvm/rts/Fiber;)I", "0".repeat(64), "1".repeat(64), 2, List.of(info), List.of(
             new FinishedModuleReplay.LabelOp("b" + label), new FinishedModuleReplay.LdcIntOp(0),
             new FinishedModuleReplay.IReturnOp()));
   }

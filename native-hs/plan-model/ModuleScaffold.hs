@@ -79,6 +79,7 @@ module ModuleScaffold
   , joinCafRegistrationsWithPrivate
   , joinCafRegistrationsWithContexts
   , joinCafRegistrationsWithAlgebraic
+  , joinCafRegistrationsWithLocalFunctions
   , continueOrRefuse
   , lowerContinue
   ) where
@@ -179,8 +180,9 @@ import ModuleLexicalInfo (LexicalInfo, lexicalInfoLabel, lexicalInfoOwner, lexic
 import ModuleLexicalCarrierContext (validateRequestFinishedMethods)
 import ModuleListConstructorLetMethods (lowerListConstructorLetMethods)
 import ModulePrivateInfo (PrivateInfo (..), privateInfoMethodInfo, closedLetShape)
+import ModuleLocalFunctionInfo (LocalFunctionInfo (..), localFunctionMethodInfo)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
-import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, rbaIdent, mrBodyAlts)
+import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, rbaIdent, mrBodyAlts)
 import ModuleRefCaseLower (lowerRefCaseMethods, caseShape)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry)
 import PlanModel
@@ -532,7 +534,7 @@ assembleCollection doc geo req methods = do
   checkDuplicateDecls methods
   checkCollectionTables geo
   checkCollectionEntry geo
-  caf <- joinCafRegistrationsWithAlgebraic (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (cgStatics geo) methods
+  caf <- joinCafRegistrationsWithLocalFunctions (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (cgStatics geo) methods
   grouped <- groupPlacementMethods geo placed placements methods
   mapM_ (checkPlacedMethod (cgStatics geo) doc geo placed) grouped
   let provided = map cmBinding placements
@@ -1104,6 +1106,29 @@ joinCafRegistration statics methods = do
 -- from the legacy CAF join; source replay separately proves the declarations.
 -- Source-bound lexical methods are private physical entries, including resume
 -- methods, rather than additional global CAFs for the same public owner.
+--
+-- Private local-function methods are likewise not additional CAFs or
+-- resumes of their public owner: each declared row keeps its exact
+-- typed owned method in the emitted class, but the CAF-discovery view
+-- hides exactly those matches before the legacy join runs. The filter
+-- admits only unique global labels with @fmBinding == lfiOwner@,
+-- @fmName == "b" ++ show label@ and @fmInfos@ exactly
+-- @[localFunctionMethodInfo row]@ (so FUNCTION kind, logical arity,
+-- physical banks, name and index geometry all agree); unknown,
+-- missing, duplicate, wrong-kind, wrong-owner or mismatched-Info
+-- declarations refuse here. The algebraic/private/lexical hiding and
+-- the legacy CAF validation below run unchanged on the remaining
+-- public methods, and every physical method stays in the emitted
+-- class and registration.
+joinCafRegistrationsWithLocalFunctions :: [LocalFunctionInfo] -> [AlgebraicInfo] -> [PrivateInfo] -> [LexicalInfo] -> [LM.Identity] -> [FinishedMethod] -> Either String [(LM.Identity,Int,Int)]
+joinCafRegistrationsWithLocalFunctions localRows rows privateRows lexicalRows statics methods = do
+  unless (nub (map lfiLabel localRows) == map lfiLabel localRows) (Left "duplicate local-function Info labels")
+  hidden <- mapM findLocal localRows
+  joinCafRegistrationsWithAlgebraic rows privateRows lexicalRows statics [m | m <- methods, m `notElem` hidden]
+  where
+    findLocal row = case [m | m <- methods, fmName m == "b" ++ show (lfiLabel row)] of
+      [m] | fmBinding m == lfiOwner row && fmInfos m == [localFunctionMethodInfo row] -> Right m
+      _ -> Left "local-function declaration lacks exactly one owned physical method"
 joinCafRegistrationsWithAlgebraic :: [AlgebraicInfo] -> [PrivateInfo] -> [LexicalInfo] -> [LM.Identity] -> [FinishedMethod] -> Either String [(LM.Identity,Int,Int)]
 joinCafRegistrationsWithAlgebraic rows privateRows lexicalRows statics methods=do
   unless (nub (map algebraicInfoLabel rows)==map algebraicInfoLabel rows) (Left "duplicate algebraic Info labels")

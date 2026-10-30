@@ -190,6 +190,7 @@ import ModuleScaffold
   , expectedStatics
   , joinCafRegistrations
   , joinCafRegistrationsWithAlgebraic
+  , joinCafRegistrationsWithLocalFunctions
   , lowerContinue
   , sfDataOrder
   , voidIdentity
@@ -799,7 +800,7 @@ runLibraryJoin doc req placed methods = do
   mapM_ (checkPairMethodOwner owner) methods
   pairCheckDuplicateDecls methods
   libraryCheckTables req
-  () <$ joinCafRegistrationsWithAlgebraic (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (map LM.staticEntryId (mrStatics req)) methods
+  () <$ joinCafRegistrationsWithLocalFunctions (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (map LM.staticEntryId (mrStatics req)) methods
   let staticIds = map LM.staticEntryId (mrStatics req)
   mapM_ (\cm -> case [m | m <- methods,fmBinding m==cmBinding cm,fmName m=="b"++show (cmLabel cm)] of
       [entry] -> checkOne staticIds (cm,entry)
