@@ -109,7 +109,7 @@ readAstDoc value = do
       , "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version"]
 
 -- Defense before recursive conversion, not a replacement parser/validator.
--- Canonical admission permits <=256 open containers, <=2048 commas/container,
+-- Canonical admission permits <=512 open containers, <=2048 commas/container,
 -- <=65536 container/comma tokens and <=1MiB source characters. A finite tree
 -- then has <=65537 JVal nodes; decoded key/string characters cannot exceed the
 -- source length. These derived guards do not narrow that admitted envelope.
@@ -139,7 +139,7 @@ preflight root = walk 65537 1048576 [(0 :: Int, root)]
             walk (fuel - 1) remaining pending
           _ -> walk (fuel - 1) chars pending
     container depth entries = do
-      unless (depth < 256) (Left "AST decoder container depth bound exceeded")
+      unless (depth < 512) (Left "AST decoder container depth bound exceeded")
       unless (length (take 2050 entries) <= 2049) (Left "AST decoder container width bound exceeded")
     charge budget text =
       let count = length (take (budget + 1) text)
