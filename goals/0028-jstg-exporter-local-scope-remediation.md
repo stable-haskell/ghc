@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 04:26 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** remains
+Updated 2026-10-31 04:37 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** remains
 the latest routing directive (2026-10-30 14:30). Root is senior integration,
 consequential review and single-heavy owner. No new Codex authors/research
 lanes. Practical policy af5c1feb4 adopted as fd0685a92; docs reservation released.
@@ -2256,12 +2256,13 @@ metadata was supplied; no approval cycle or bypass.
 | Owner | Actual state and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Integration35ffb87, stable qualifiedfd1 prefix, consequential R1–R4 decisions and global heavy scheduling | Consume coherent scheduler/source/profile delivery, review changed semantics, then focused producer diagnostic and one assembled installed/program batch. |
-| Muse scheduler | Live retained context7ddaeca5; actual strict16PASS on synthetic AND production scheduling capture. Owns REF/ModuleSched*/ModuleRuntime* helpers, necessary producer/request/collection/scaffold and mechanical Java wiring in its isolated branch | Implement actual sat capture, compiled catch, lifted-MVar WHNF evaluation and source-bound resume profile. Two isolated sat/catch children reported active. Same source window ends05:30:05; affected NORMAL checks exclusively to04:45/release. |
+| Muse scheduler | Live retained context7ddaeca5; actual strict16PASS on synthetic AND production scheduling capture. Owns REF/ModuleSched*/ModuleRuntime* helpers, necessary producer/request/collection/scaffold and mechanical Java wiring in its isolated branch | Implement actual sat capture, compiled catch, lifted-MVar WHNF evaluation and source-bound resume profile. Both isolated sat/catch children DELIVERED and retained, now zero active children; new helpers/parent WHNF corrections are UNCOMPILED. Normalterminal04:16:26 consumed; retained workflow resumed04:34:25 to check all3helpers immediately. Same sourcewindow ends05:30:05; affected NORMAL checks standingpermission to05:00/release. |
 | Muse writer (previous memory author) | COMPLETED R2, normalterminal04:13:35 consumed; native+Java changes integrated35ffb87, child0; retained for corrections, not active implementation | No pending R2fix. Shared FinishedMethod/JavaReplay reservation released to scheduler workflow. All child commits preserved. |
 | Earlier runtime/ledger authors | Completed, no active writers; fixes packaged in unchanged RTS421 | Actual compiled scheduling/STM/parked-input qualification still open. No filler audit or invented ready runtime fix. |
 
-Actual reported implementation: scheduler parent plus two disjoint sat/catch
-children; Root integration/review. Writer process is terminal and not counted.
+Actual verified process: scheduler parent PID72893 live at04:35:43; its
+sat/catch children both delivered and are not counted active. Root integration/
+review; writer process terminal and not counted.
 After minimal R1 scope/vocabulary interface is stable the scheduler may use a
 third isolated Java mirror child: Root1+parent1+3children<=5 now, hard project
 max6 including every descendant. Use fewer for real capacity/dependencies;
@@ -2298,6 +2299,16 @@ ROOT-R1-SCOPE-ADOPTION.json:
   oneREF controls remain. Native selects/rederives the source profile; Java
   needs explicit bound mechanical context, not a generic refcase/name guess.
   Root does not accept a blanket N-pop +zero-array-store relaxation.
+
+Root approved the necessary small typed IR array vocabulary for existing Pap
+capture construction: immediate source-bound FNewWordArray/FNewRefArray
+(Object[] only)/FNewByteArray lengths0..64, exact native/Java decode/replay and
+profile windows. Correct INT-vs-REF capture tags remain required; minimal
+bounded byte store is allowed if needed. This changes internal compiler IR,
+not RTS/JSTG ABI or resource caps. Actual unlifted MVar# captures must map to
+physical REF, not be rejected solely by the child's lifted/int-only prototype.
+The parent must implement the complete capture vehicle, not keep a staged
+Left as a qualified result. No new approval loop is required for this work.
 
 Scheduler now exclusively owns necessary shared validation/wiring in its own
 branch after R2 release. At a safe boundary preserve WIP/child deliveries and
