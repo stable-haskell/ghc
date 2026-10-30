@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 02:04 KST. BUILD; **MUSE-FIRST** remains the latest direct
+Updated 2026-10-31 02:10 KST. BUILD; **MUSE-FIRST** remains the latest direct
 routing instruction (2026-10-30 14:30), superseding late queued Luna directives.
 Root supervises consequential review, integration and the single heavy slot.
 No new Codex implementation/research lanes. Earlier native agents are retired;
@@ -2253,23 +2253,27 @@ whole project remain active; selected passes do not prove full compatibility.
 | Owner | Actual work and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Sole integration, consequential review and resource scheduling; qualified acc382 installation preserved | Integrate the next corrected coherent batch, then run actual producer diagnostics before installation/receipt refresh. |
-| Muse memory | Active retained ByteArray/Main outcome, native fixes integrated through `a482d1e3b`; new mechanical Java profile `6b79b06c6` plus fixture corrections `3856db911` / `677ffca6e` delivered | Actual Main/helper native emission and both production collector/Loader paths now PASS; new profile controls 23/23 PASS. Root review found one changed-profile ordering gap: a charge-before-allocation mutation would still pass. Same author is adding the discriminating regression and exact constructor-success/charge/root order before intake. Fresh installed fingerprint `122097059465` remains UNRUN. |
-| Muse compiler | Active retained scheduling/native-compiler outcome resumed with actual captures and diagnosed producer refusals; exclusive `ModuleRefCaseLower`, new scheduler helpers/tests; shared producer/collection/scaffold/Java excluded | Scheduling -O1 capture PASS (27228 B, depth 36, SHA d2fb1052…); stdin -O1 capture PASS (26179 B, depth 25, SHA 5b6a4e0b…). Qualified native producer `09dcd63d7` refuses both: nested case outside producer scope. Implement source-derived nested-case/state/MVar/fork support; one isolated parked-input child may proceed on stable disjoint helpers. SOURCEONLY until current profile check lease releases. |
+| Muse memory | Completed retained ByteArray/Main compiler and consumer delivery, not an active writer. Java commits `6b79b06c6` / `3856db911` / `677ffca6e` / `67bcbd411` integrated through `e3ef3dcd1` | Actual Main and helper envelopes pass collector/Loader; 24/24 controls pass including charge-before-allocation refusal. Author remains retained for runtime findings. Root is building/installing the combined current batch; original fresh installed fingerprint `122097059465` is still UNRUN. |
+| Muse compiler | Active native scheduling outcome in a clean model context on the preserved `a3f0ad3aa` branch. Prior restart failed before execution on obsolete child-worktree lease replay; failure retained | Actual -O1 scheduling/stdin captures both succeed; qualified native producer09d refuses nested-case lowering. Implement source-derived nested-case/state/MVar/fork support with one isolated independent parked-input helper/test child where a stable interface permits. SOURCEONLY during Root's installation/acceptance. |
 | Prior runtime / ledger authors | Completed, not active implementation; runtime component fixes integrated and packaged at `92b00f346` | Compiled Haskell STM, scheduling and genuinely parked-input qualification remains open. No new confirmed runtime fix is waiting for a writer. |
 
-Root plus two retained Muse parents are live; zero active children reported
-at launch. Each may use one isolated useful child, no grandchildren or child
-heavy jobs (at most five writers including Root; project cap six). The
-scheduler's prior preparation and child ended normally; those stopped workers
-are not counted as live. Its fresh capture dependency is now resolved.
+Root is integrating/qualifying; one scheduling Muse parent is live (clean
+context PID11387, started02:06:18). Memory completed normally at02:04:11;
+zero children were active then. Stopped/queued workers are not active writers.
+The replay startup failure is preserved and was not treated as a compiler bug;
+its clean-context continuation keeps the original03:34:51 source deadline.
 
-Memory holds the exclusive NORMAL lease until 02:30 KST for the incremental
-cached Java build and changed allocation-ordering controls/probe; release
-promptly at result. Root and the scheduler run no competing heavy job. Source
-windows remain 02:31 (memory) / 03:34:51 (compiler). No source/model failures
-or product resource limits were reset. Next Root: integrate final profile,
-reuse bound components, refresh the consumer-bound boot archive, install the
-assembled batch once, and test the original fresh two-file Haskell program.
+Root owns the sole heavy slot for `/private/tmp/jvm-ghc-pinned-lifecycle-installed-setup-1`:
+combined native producer build, current-consumer boot archive preparation and
+new-prefix installation, using existing SETUP caps. No other heavy job is
+allowed. The qualified author Java outputs are reused only after exact source
+and artifact hashes match; unchanged bound RTS/validator/frontend/native assets
+are reused. Prefix under construction:
+`/private/tmp/jvm-ghc-install-0029-pinned-lifecycle-e3ef3dc`.
+Next: maintained `NativePinnedLifecyclePipeline.test_pinned_lifecycle` with
+fresh independent native -O0/-O1 references, fresh installed two-file -O0
+compile and two copied standalone JAR launches. Preserve the original golden
+`122097059465\n`; do not substitute a smaller slice or cached program.
 
 Runtime capture evidence is in the existing compiler external directory's
 `ROOT-PRODUCTION-CAPTURES.json`. Scheduling and corrected stdin frontend
