@@ -1438,7 +1438,7 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
           ("ghcjvm.rts.HeapClosureOps","constructorSizeWords"),("ghcjvm.rts.AllocationCharge","chargeAfterSuccess")]
       _ -> True
     checkStraightFlow =
-      unless (count FIReturn == 2 && all straight (drop 10 code) && all allowedCall (zip [0::Int ..] code))
+      unless (length (filter (== FIReturn) code) == 2 && all straight (drop 10 code) && all allowedCall (zip [0::Int ..] code))
         (bad "non-straight allocation region")
     -- | Two-way member dispatch: the exact tag window the lowering pins,
     -- then one straight transfer-ending segment per alternative. Only
@@ -1453,7 +1453,7 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
         && leaf /= branch && length (nub [leaf, branch]) == 2
         && all straight first && all straight second
         && endsTransfer first && endsTransfer second
-        && count FIReturn == 3 && all allowedDispatch (zip [0::Int ..] code)) (bad "member dispatch region")
+        && length (filter (== FIReturn) code) == 3 && all allowedDispatch (zip [0::Int ..] code)) (bad "member dispatch region")
       where
         splitDispatch ops = case [(before, window) | (before, window) <- zip (List.inits ops) (List.tails ops), isWindow window] of
           [(before, window)] -> case window of
