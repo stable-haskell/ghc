@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 04:37 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** remains
+Updated 2026-10-31 05:12 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** remains
 the latest routing directive (2026-10-30 14:30). Root is senior integration,
 consequential review and single-heavy owner. No new Codex authors/research
 lanes. Practical policy af5c1feb4 adopted as fd0685a92; docs reservation released.
@@ -2253,32 +2253,40 @@ installed scheduler/program qualification. No whole compiler/RTS rebuild
 or broad suite was repeated for this merge. Hook-required Goal-0005-Category
 metadata was supplied; no approval cycle or bypass.
 
+**Native scheduling reference:** author8c1890e9b integrated as43ece447d.
+The original scheduling fixture freshly compiles with pinned GHC -O1/-rtsopts
+and runs exact48B `sched:start\nsched:child\nsched:parent\nsched:done\n`,
+stderr0/exit0. Maintained native-reference-only selector PASS2.748 s;
+bounded cohort `/private/tmp/jvm-ghc-scheduling-native-reference-1`
+PASS4.168 s, peak396MB/4processes, no tracked owned pids live.
+Qualified lifecycle tool binding is reused (including pinned otool/libiconv);
+no assertion, source, compiler flag or sandbox weakened. This is independent
+native-reference evidence, NOT an installed JVM/backend or official-harness pass.
+Historical failed native tool setups remain recorded.
+
 | Owner | Actual state and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root | Integration35ffb87, stable qualifiedfd1 prefix, consequential R1–R4 decisions and global heavy scheduling | Consume coherent scheduler/source/profile delivery, review changed semantics, then focused producer diagnostic and one assembled installed/program batch. |
-| Muse scheduler | Live retained context7ddaeca5; actual strict16PASS on synthetic AND production scheduling capture. Owns REF/ModuleSched*/ModuleRuntime* helpers, necessary producer/request/collection/scaffold and mechanical Java wiring in its isolated branch | Implement actual sat capture, compiled catch, lifted-MVar WHNF evaluation and source-bound resume profile. Both isolated sat/catch children DELIVERED and retained, now zero active children; new helpers/parent WHNF corrections are UNCOMPILED. Normalterminal04:16:26 consumed; retained workflow resumed04:34:25 to check all3helpers immediately. Same sourcewindow ends05:30:05; affected NORMAL checks standingpermission to05:00/release. |
-| Muse writer (previous memory author) | COMPLETED R2, normalterminal04:13:35 consumed; native+Java changes integrated35ffb87, child0; retained for corrections, not active implementation | No pending R2fix. Shared FinishedMethod/JavaReplay reservation released to scheduler workflow. All child commits preserved. |
-| Earlier runtime/ledger authors | Completed, no active writers; fixes packaged in unchanged RTS421 | Actual compiled scheduling/STM/parked-input qualification still open. No filler audit or invented ready runtime fix. |
+| Root | Integration43ece447d; stable qualifiedfd1 installation; consequential R1–R4 review and single heavy ownership | Consume coherent scheduler/profile delivery; focused native-producer diagnostic then one assembled installed scheduler/JAR batch. |
+| Muse scheduler | Retained context7ddaeca5, PID62202 started05:10:53; owns native REF/ModuleSched*/ModuleRuntime*/necessary collection/request/emitter wiring and loaned FinishedMethod/profile paths. Sat/catch children delivered, zero active at last observation | Native array/capture helpers afac587a2/c3cc65892 passed all3 helper checks. R1 resume-profile WIP UNCOMPILED. Compile it under existing NORMAL guard, fix actual diagnostics and wire emitter. Root returned a concrete payload-pop offset/adjacency concern plus reference-bank live-extent risk. Independent bounded-array Java codec/replay child explicitly requested now; not counted active until started. |
+| Muse native-reference author | Completed8c1890e9b, normal terminal04:53:07; child0, not active implementation. Owns only scheduling test/native tool helper; R2 writer work retained | Native reference qualification now PASS; no repeated check. Full installed test waits for compiler implementation. Retained for concrete corrections. |
+| Earlier runtime/ledger authors | Completed, no active writers; fixes packaged in unchanged RTS421 | Actual JVM scheduling/STM/parked-input qualification remains open. No filler audit or invented runtime fix. |
 
-Actual verified process: scheduler parent PID72893 live at04:35:43; its
-sat/catch children both delivered and are not counted active. Root integration/
-review; writer process terminal and not counted.
-After minimal R1 scope/vocabulary interface is stable the scheduler may use a
-third isolated Java mirror child: Root1+parent1+3children<=5 now, hard project
-max6 including every descendant. Use fewer for real capacity/dependencies;
-queued/completed workers are not active. No child heavy job or grandchildren.
+At this update one Muse implementation parent is live, its delivered sat/catch
+children and native-reference author are not counted active. Up to three
+isolated disjoint children are available for genuine independent compiler
+outcomes, within six writers including Root/all descendants and actual host
+capacity. The bounded-array Java interface is ready and does not wait for R1;
+parent has instructions to fill that useful slot. One heavy job only. Scheduler
+has affected NORMAL-check permission after the now-terminal reference cohort,
+through its unchanged05:30:05 source window; no full producer/install run yet.
 
-Latest scheduler source commits: strict/captured check762609365, retained
-handoff15b7fe330, capture-plan record987f56fc2. Native compile1–16 failures
-are retained and corrected; strict16 completes31 modules and both synthetic/
-actual source controls. That proves analyzer/emission-control components,
-not full sat/fork/catch emission or execution. The previous source run ended
-normally03:50:06, and the retained outcome resumed04:03:43 after Root consumed
-its R1–R4 proposal. Public evidence uses controller/Git/guard wall times;
-MSP recorded_at is a different clock and cannot qualify elapsed/admission.
-An invalid zero-usage filter was corrected:113 distinct prior-run model tasks
-are retained, not zero; each continuing invocation has a finite CLI ceiling
-and the unchanged05:30 hard source deadline. Product caps were not raised.
+Latest native scheduler source c3cc65892 contains real source-derived sat
+capture planning and bounded array IR; all3 focused seq/sat/catch helpers PASS.
+This proves components, not full emitted sat/fork/catch execution. Previous
+normal terminal05:02:16 was consumed before retained continuation05:10:53.
+Source-run model accounting retains113 distinct prior-run tasks; the earlier
+zero-usage timestamp filter was invalid. Each invocation has a finite CLI
+ceiling and the unchanged source wall deadline; product caps were not raised.
 
 Root semantic decisions in the existing external ROOT-SHARED-DECISION.json /
 ROOT-R1-SCOPE-ADOPTION.json:
