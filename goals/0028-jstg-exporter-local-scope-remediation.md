@@ -2264,11 +2264,22 @@ no assertion, source, compiler flag or sandbox weakened. This is independent
 native-reference evidence, NOT an installed JVM/backend or official-harness pass.
 Historical failed native tool setups remain recorded.
 
+**Assembled compiler-source batch:** scheduler authorbb483e59f plus child057dc93c7
+merged into Root after focused checks and changed-protocol review. Java bounded
+array codec/replay30PASS/0FAIL and existing ReplayCheck228PASS/0FAIL in4.218 s
+(`/private/tmp/jvm-ghc-java-array-1`). Native exact-prefix/capture/catch/sequence
+batch PASS35.449 s (`/private/tmp/jvm-ghc-sched-r1b-1`). Leading-label positives
+and inserted-call refusal close the concrete R1 prefix review findings; the
+previous failing offset/fixture runs remain preserved. Relevant product/test
+files are carried byte-identically from the checked author snapshot; no
+unchanged broad suite or boot/install rebuild was repeated. This is source
+integration/component qualification, not executable scheduling qualification.
+
 | Owner | Actual state and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Integration43ece447d; stable qualifiedfd1 installation; consequential R1–R4 review and single heavy ownership | Review/consume coherent compiler batch; focused actual native-producer diagnostic then assembled installed scheduling/JAR acceptance. |
-| Muse scheduler | Retained context7ddaeca5 resumed05:27:53 after normal terminal05:25:54 consumed. Isolated native scheduler/REF/request/collection/scaffold and mechanical Java ownership; loaned FinishedMethod/profile paths | Source2f3aec5aa validator PASS9.356 s after retained initial17.648 s failure. cf847f69f bank-clear admission PASS4.171 s after unreserved-fixture failure36.299 s (frame checks preserved). Both source components; source-bound prefix adjacency/real entry-label review remains unresolved and NOT integrated. Consume Java delivery and finish actual emitter: sat/fork/catch currently still staged. |
-| Muse Java child | Delivered057dc93c7 in isolated child branch; completed, not active implementation. Owns FinishedModuleReplay.java/new FinishedModuleArrayCheck.java; Root reviewed bounded count codec/replay delta | Parent must merge and run focused Java array + existing replay checks; retain author through corrections. Existing native array/sat/catch helper passes carry at their bindings. No Java execution claimed yet. |
+| Muse scheduler | Retained context7ddaeca5 resumed05:27:53 after normal terminal05:25:54 consumed. Isolated native scheduler/REF/request/collection/scaffold and mechanical Java ownership; loaned FinishedMethod/profile paths | Source2f3aec5aa validator PASS9.356 s after retained initial17.648 s failure. cf847f69f bank-clear admission PASS4.171 s after unreserved-fixture failure36.299 s (frame checks preserved). Both source components; prefix adjacency/real entry-label findings corrected bybb483e59f and reviewed; assembled source integrated. Consume Java delivery and finish actual emitter: sat/fork/catch currently still staged. |
+| Muse Java child | Delivered057dc93c7 in isolated child branch; completed, not active implementation. Owns FinishedModuleReplay.java/new FinishedModuleArrayCheck.java; Root reviewed bounded count codec/replay delta | Merged1c2aca89d; focused Java array30/0 and replay228/0PASS4.218 s; retain author through further mirror corrections. Existing native array/sat/catch helper passes carry at their bindings. Java component checks executed; no generated Haskell/JVM program claimed. |
 | Muse native-reference author | Completed8c1890e9b, integrated43ece447d; no active child. Scheduling test ownership released back to main workflow | Native reference PASS above; do not rerun unchanged. JVM full program remains UNRUN pending actual compiler emission. |
 | Earlier runtime/ledger authors | Completed, no active writers; fixes packaged in unchanged RTS421 | Actual JVM scheduling/STM/parked-input qualification remains open. No filler audits. |
 
@@ -2287,10 +2298,9 @@ Affected NORMAL checks may run serially when global guard FREE; full producer/
 install/program waits for coherent batch and Root review. Parent retains
 large end-to-end ownership and author fixes; no per-edit approval loop.
 
-Root review asks the selected R1 prologue to rule out an intervening call
-between moving incoming state to a local and the stack pops, and to accept the
-actual emitted leading label. This is a concrete changed-protocol check, not
-an added universal proof requirement. Bank clearing must preserve live values;
+Root review confirmedbb483e59f rules out the intervening-call gap and accepts
+the actual leading-label shape; its changed-protocol findings are closed.
+Full source-derived context/emitter/mechanical-consumer wiring remains ahead. Bank clearing must preserve live values;
 its opcode admission pass alone is not checking-enabled execution evidence.
 The next observable JVM milestone is still fresh compiled scheduling source
 through native producer/installed command and two copied JAR launches exact48B,

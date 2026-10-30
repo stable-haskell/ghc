@@ -32,7 +32,11 @@ import java.util.Set;
  * plus the bitwise/shift words, the typed FP stack (add/mul/div,
  * conversions, comparisons) with the eight fixed JDK calls (the four
  * FP bitcasts, {@code Long.reverse}, unsigned divide/remainder,
- * {@code Math.sqrt}), {@code pop}, reference array store, the frozen
+ * {@code Math.sqrt}), {@code pop}, reference array store, the bounded
+ * guest-array allocations ({@code new_word_array} to zeroed
+ * {@code long[]}, {@code new_ref_array} to null-filled {@code Object[]}
+ * only, {@code new_byte_array} to zeroed {@code byte[]}, each
+ * {@code 0..64}), the frozen
  * Fiber field triple, the generated {@code infos} array, object
  * creation with explicit {@code <init>}, allocation-charge and
  * {@code Pap.ofFunction}, closed generic-application and ApplyFrame
@@ -139,7 +143,8 @@ public final class FinishedModuleReplay {
    */
   public sealed interface Op
       permits LabelOp, GotoOp, IfNeOp, IfEqOp, IfLtOp, LoadOp, StoreOp,
-          LdcIntOp, LdcLongOp, FieldOp, CheckCastOp, ArrayOp, NewOp, DupOp, PopOp,
+          LdcIntOp, LdcLongOp, FieldOp, CheckCastOp, ArrayOp, NewOp,
+          NewWordArrayOp, NewRefArrayOp, NewByteArrayOp, DupOp, PopOp,
           Pop2Op, InvokeOp, IAddOp, I2LOp, LMulOp, LAddOp, LSubOp,
           LCmpOp, LAndOp, LOrOp, LXorOp, LShlOp, LShrOp, LUshrOp, L2IOp,
           FAddOp, DAddOp, FMulOp, DMulOp, FDivOp, DDivOp, F2DOp, D2FOp,
@@ -246,6 +251,26 @@ public final class FinishedModuleReplay {
       Objects.requireNonNull(cls, "new.class");
     }
   }
+
+  /**
+   * {@code new_word_array}: allocate a zeroed {@code long[count]} with a
+   * source-bound immediate length in {@code 0..64}.
+   */
+  public record NewWordArrayOp(int count) implements Op {}
+
+  /**
+   * {@code new_ref_array}: allocate a null-filled {@code Object[count]}
+   * with a source-bound immediate length in {@code 0..64}. The reference
+   * kind is {@code Object} only: the wire carries no element class, so no
+   * other class, dynamic length, or multidimensional shape is expressible.
+   */
+  public record NewRefArrayOp(int count) implements Op {}
+
+  /**
+   * {@code new_byte_array}: allocate a zeroed {@code byte[count]} with a
+   * source-bound immediate length in {@code 0..64}.
+   */
+  public record NewByteArrayOp(int count) implements Op {}
 
   /** Operand-free {@code dup}. */
   public record DupOp() implements Op {}
@@ -532,6 +557,15 @@ public final class FinishedModuleReplay {
       }
     } else if (op instanceof NewOp n) {
       cb.new_(binaryName(n.cls(), "new.class"));
+    } else if (op instanceof NewWordArrayOp array) {
+      cb.ldc(Integer.valueOf(array.count()));
+      cb.newarray(java.lang.classfile.TypeKind.LONG);
+    } else if (op instanceof NewRefArrayOp array) {
+      cb.ldc(Integer.valueOf(array.count()));
+      cb.anewarray(java.lang.constant.ConstantDescs.CD_Object);
+    } else if (op instanceof NewByteArrayOp array) {
+      cb.ldc(Integer.valueOf(array.count()));
+      cb.newarray(java.lang.classfile.TypeKind.BYTE);
     } else if (op instanceof DupOp) {
       cb.dup();
     } else if (op instanceof PopOp) {
@@ -2072,6 +2106,12 @@ public final class FinishedModuleReplay {
       }
     } else if (op instanceof NewOp n) {
       checkRtsClass(ctx, n.cls(), owner);
+    } else if (op instanceof NewWordArrayOp array) {
+      checkArrayCount(ctx, array.count());
+    } else if (op instanceof NewRefArrayOp array) {
+      checkArrayCount(ctx, array.count());
+    } else if (op instanceof NewByteArrayOp array) {
+      checkArrayCount(ctx, array.count());
     } else if (op instanceof InvokeOp call) {
       switch (call.op()) {
         case "invokespecial" -> {
@@ -2124,6 +2164,14 @@ public final class FinishedModuleReplay {
     if (slot < 0 || slot >= maxLocals) {
       throw new FinishedRefused(
           "slot outside max_locals at " + ctx + ": " + slot);
+    }
+  }
+
+  /** Source-bound guest-array length in {@code 0..64}, mirroring the native check. */
+  private static void checkArrayCount(String ctx, int count) {
+    if (count < 0 || count > FIBER_REGISTER_CAPACITY) {
+      throw new FinishedRefused(
+          "array count outside source-bound 0..64 at " + ctx + ": " + count);
     }
   }
 
@@ -2200,11 +2248,13 @@ public final class FinishedModuleReplay {
   private static final Set<String> BARE_KEYS = Set.of("op");
   private static final Set<String> NEW_KEYS = Set.of("class", "op");
   private static final Set<String> CHECKCAST_KEYS = Set.of("class", "op");
+  private static final Set<String> ARRAY_COUNT_KEYS = Set.of("count", "op");
 
   private static final Set<String> KNOWN_OPS = Set.of(
       "label", "goto", "ifne", "ifeq", "iflt", "lload", "aload", "iload",
       "lstore", "astore", "istore", "ldc_int", "ldc_long", "getfield",
       "putfield", "aaload", "laload", "aastore", "lastore", "new", "checkcast", "dup",
+      "new_word_array", "new_ref_array", "new_byte_array",
       "pop", "pop2", "invokespecial", "invokestatic", "invokevirtual",
       "iadd", "i2l", "lmul", "ladd", "lsub", "lcmp", "land", "lor",
       "lxor", "lshl", "lshr", "lushr", "l2i", "fadd", "dadd", "fmul",
@@ -2406,6 +2456,18 @@ public final class FinishedModuleReplay {
         exactKeys(m, NEW_KEYS, NEW_KEYS, where);
         yield new NewOp(nonEmpty(
             str(m.get("class"), where + ".class"), where + ".class"));
+      }
+      case "new_word_array" -> {
+        exactKeys(m, ARRAY_COUNT_KEYS, ARRAY_COUNT_KEYS, where);
+        yield new NewWordArrayOp(arrayCount(m.get("count"), where));
+      }
+      case "new_ref_array" -> {
+        exactKeys(m, ARRAY_COUNT_KEYS, ARRAY_COUNT_KEYS, where);
+        yield new NewRefArrayOp(arrayCount(m.get("count"), where));
+      }
+      case "new_byte_array" -> {
+        exactKeys(m, ARRAY_COUNT_KEYS, ARRAY_COUNT_KEYS, where);
+        yield new NewByteArrayOp(arrayCount(m.get("count"), where));
       }
       case "checkcast" -> {
         exactKeys(m, CHECKCAST_KEYS, CHECKCAST_KEYS, where);
@@ -2641,6 +2703,22 @@ public final class FinishedModuleReplay {
     long n = longVal(v, what);
     if (n < 0 || n > 65535) {
       throw new FinishedRefused(what + " out of local range");
+    }
+    return (int) n;
+  }
+
+  /**
+   * Source-bound guest-array length: an explicit immediate in
+   * {@code 0..64}. Duplicates, unknown keys, negatives, and 65+ refuse
+   * at decode via the caller-side key check and this bound; no
+   * unlimited, dynamic, multidimensional, or arbitrary-class allocation
+   * is expressible. Mirrors the native {@code arrayCountField}.
+   */
+  private static int arrayCount(Object v, String where) {
+    long n = longVal(v, where + ".count");
+    if (n < 0 || n > FIBER_REGISTER_CAPACITY) {
+      throw new FinishedRefused(
+          "array count outside source-bound 0..64 at " + where);
     }
     return (int) n;
   }

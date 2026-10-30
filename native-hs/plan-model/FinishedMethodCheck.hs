@@ -23,6 +23,7 @@ main = do
   r2ReadWindows
   w1ReadWindows
   savedRefPopWindows
+  spinePopWindows
   moduleTablesAdmit
   refusalRows
   validationRows
@@ -610,6 +611,84 @@ savedRefPopWindows = do
          method = sampleMethod { fmInfos = [wrongKind], fmCode = prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn], fmMaxLocals = 3 }
      in isLeft (validateFinishedMethod provided labelMap [method] method))
 
+-- | Source-bound scheduling-spine resume: the incoming result is bound
+-- out of bank slot zero before any pop, then the info pop and exactly
+-- the scope-declared payload pops restore the dense bank in order.
+-- Each refusal flips exactly one window rule (bind presence, order,
+-- count, local, slot, reserve, scope ambiguity); the legacy one-REF
+-- windows stay untouched for methods without a spine scope.
+spinePopWindows :: IO ()
+spinePopWindows = do
+  let (provided, labelMap) = pools
+      ctx = "method(hs/u/M.b0)"
+      popR = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+      stableReserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
+      reserveFailed = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+      rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+      spineInfo = resumeInfo { miIncomingW = 0, miIncomingR = 1 }
+      scopeTwo = SpineMethodScope vIdent spineInfo 2 [2, 3, 4]
+      scopeZero = SpineMethodScope vIdent spineInfo 0 [2]
+      bind incoming =
+        [ FLoadRef 1, rBank, FLdcInt 0, FArrayLoad, FStoreRef incoming ]
+      infoPop = [ FLoadRef 1, popR, FPop ]
+      pay local = [ FLoadRef 1, popR, FStoreRef local ]
+      restore slot local =
+        [ FLoadRef 1, rBank, FLdcInt slot, FLoadRef local, FArrayStore ]
+      reservePrefix =
+        [ FLoadRef 1, FLdcInt 1, FLdcInt 0, stableReserve, FIfNe "resume"
+        , FLoadRef 1, reserveFailed, FIReturn, FLabel "resume"
+        ]
+      insertedCall =
+        [ FLoadRef 1
+        , FInvokeStatic "ghcjvm.rts.ApplyFrame" "voidFrame" "()Lghcjvm/rts/Info;"
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+        ]
+      body = [FLdcInt 0, FIReturn]
+      prologueTwo incoming =
+        bind incoming ++ infoPop ++ pay 2 ++ pay 3
+          ++ restore 0 2 ++ restore 1 3 ++ body
+      run scope code locals =
+        let method = sampleMethod
+              { fmInfos = [spineInfo], fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethodWithSpineScopes [scope] [] [] provided labelMap [method] method
+      valid scope code locals = run scope code locals == Right ()
+      refused scope code locals = isLeft (run scope code locals)
+  assert "spine resume binds incoming before two payload pops and restores the bank"
+    (valid scopeTwo (reservePrefix ++ prologueTwo 4) 5)
+  assert "spine resume without a reserve keeps the straight-line prologue"
+    (valid scopeTwo (prologueTwo 4) 5)
+  assert "spine resume with no saved payloads still binds incoming first"
+    (valid scopeZero (bind 2 ++ infoPop ++ body) 3)
+  assert "spine resume with a leading entry label keeps the exact prologue"
+    (valid scopeTwo ([FLabel "b0"] ++ reservePrefix ++ prologueTwo 4) 5)
+  assert "spine resume with a leading label and no reserve binds adjacent"
+    (valid scopeTwo ([FLabel "b0"] ++ prologueTwo 4) 5)
+  assert "spine resume without the incoming bind refuses"
+    (refused scopeTwo (infoPop ++ pay 2 ++ pay 3 ++ restore 0 2 ++ restore 1 3 ++ body) 5)
+  assert "spine resume with one payload short of the scope refuses"
+    (refused scopeTwo (bind 4 ++ infoPop ++ pay 2 ++ restore 0 2 ++ body) 5)
+  assert "spine resume with the bind after the pops refuses the prologue bind"
+    (run scopeTwo (reservePrefix ++ infoPop ++ pay 2 ++ pay 3 ++ bind 4
+      ++ restore 0 2 ++ restore 1 3 ++ body) 5
+      == Left ("scheduling spine resume does not bind the incoming result once at " ++ ctx))
+  assert "spine resume with a call between bind and info pop refuses adjacency"
+    (run scopeTwo (reservePrefix ++ bind 4 ++ insertedCall ++ infoPop ++ pay 2 ++ pay 3
+      ++ restore 0 2 ++ restore 1 3 ++ body) 5
+      == Left ("scheduling spine incoming bind is not adjacent to the info pop at " ++ ctx))
+  assert "spine resume with incoming in a payload local refuses"
+    (run scopeTwo (bind 2 ++ infoPop ++ pay 2 ++ pay 3 ++ restore 0 2 ++ restore 1 3 ++ body) 5
+      == Left ("scheduling spine incoming result is not in a safe live local at " ++ ctx))
+  assert "spine resume with swapped payload locals refuses the dense window"
+    (refused scopeTwo (bind 4 ++ infoPop ++ pay 3 ++ pay 2 ++ restore 0 2 ++ restore 1 3 ++ body) 5)
+  assert "spine resume with a payload restored to the wrong slot refuses"
+    (refused scopeTwo (bind 4 ++ infoPop ++ pay 2 ++ pay 3 ++ restore 1 2 ++ restore 1 3 ++ body) 5)
+  assert "spine resume with an extra pop beyond the scope refuses"
+    (refused scopeTwo (bind 4 ++ infoPop ++ pay 2 ++ pay 3 ++ pay 4 ++ restore 0 2 ++ restore 1 3 ++ body) 5)
+  assert "ambiguous spine scope falls back to the refusing generic resume"
+    (let method = sampleMethod
+           { fmInfos = [spineInfo], fmCode = prologueTwo 4, fmMaxLocals = 5 }
+     in isLeft (validateFinishedMethodWithSpineScopes [scopeTwo, scopeTwo] [] [] provided labelMap [method] method))
+
 -- | MVar/fork scheduling admission against the Root-corrected
 -- transfer contract (the original helper's @CONTINUE@-0 publishes are
 -- unqualified, not normative): pure publishes return @RETURN@, blocking
@@ -677,6 +756,18 @@ mvarForkAdmission = do
            , takeCall
            ]
         ++ convert "ok"
+      clearedTake =
+        [ FLabel "b0", FLoadRef 1, FLdcInt 0, FLdcInt 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z", FIfNe "go"
+        , FLoadRef 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+        , FIReturn, FLabel "go"
+        , FLoadRef 1, FLoadRef 2
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"
+        , FLoadRef 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "clearResultBank" "()V"
+        ]
+        ++ takeM
       stalePut =
         [ FLoadRef 1, rBank, FLdcInt 0
         , FLoadRef 2, FArrayStore
@@ -715,6 +806,8 @@ mvarForkAdmission = do
     (valid (replaceAt 2 (FLdcInt 63) (replaceAt 7 (FLdcInt 63) field)) 4)
   assert "MVar put resume-stage-convert window validates" (valid put 4)
   assert "MVar take resume-convert window validates" (valid takeM 3)
+  assert "take transfer may clear the result bank after pushes before install"
+    (valid clearedTake 3)
   assert "fork spawn window validates" (valid fork 4)
   assert "put coexists with caller reserve and resume push" (valid prefixedPut 4)
   assert "stale CONTINUE allocation publish refuses"

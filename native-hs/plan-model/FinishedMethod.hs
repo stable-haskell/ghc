@@ -77,7 +77,9 @@ module FinishedMethod
   , validateFinishedMethod
   , validateFinishedMethodWithPrivateInfos
   , LexicalMethodScope (..)
+  , SpineMethodScope (..)
   , validateFinishedMethodWithLexicalInfos
+  , validateFinishedMethodWithSpineScopes
   , AlgebraicProfile (..)
   , validateFinishedMethodWithAlgebraicInfos
   ) where
@@ -168,6 +170,14 @@ data FinishedOp
   | FArrayStore
   | FArrayStoreLong
   | FNew String
+  -- | Bounded guest-array allocation for source-bound capture
+  -- environments (scheduling sat Pap vectors). Counts are explicit
+  -- source-bound immediates, 0 (empty lane) to 64 (bank capacity).
+  -- 'FNewRefArray' allocates @Object[]@ ONLY, never an arbitrary
+  -- element class; element stores use the existing array-store ops.
+  | FNewWordArray Int
+  | FNewRefArray Int
+  | FNewByteArray Int
   | FDup
   | FPop
   | FPop2
@@ -284,6 +294,9 @@ encodeOp op = case op of
   FArrayStore -> PObj [("op", PStr "aastore")]
   FArrayStoreLong -> PObj [("op", PStr "lastore")]
   FNew cls -> PObj [("class", PStr cls), ("op", PStr "new")]
+  FNewWordArray count -> PObj [("count", PInt (toInteger count)), ("op", PStr "new_word_array")]
+  FNewRefArray count -> PObj [("count", PInt (toInteger count)), ("op", PStr "new_ref_array")]
+  FNewByteArray count -> PObj [("count", PInt (toInteger count)), ("op", PStr "new_byte_array")]
   FDup -> PObj [("op", PStr "dup")]
   FPop -> PObj [("op", PStr "pop")]
   FPop2 -> PObj [("op", PStr "pop2")]
@@ -466,6 +479,9 @@ decodeOp ctx val = do
     "new" -> do
       checkKeys ctx ["class", "op"] [] kvs
       FNew <$> (planField "class" kvs >>= reqNonempty (ctx ++ ".class"))
+    "new_word_array" -> FNewWordArray <$> arrayCountField ctx kvs
+    "new_ref_array" -> FNewRefArray <$> arrayCountField ctx kvs
+    "new_byte_array" -> FNewByteArray <$> arrayCountField ctx kvs
     "dup" -> bare ctx kvs FDup
     "pop" -> bare ctx kvs FPop
     "pop2" -> bare ctx kvs FPop2
@@ -518,6 +534,18 @@ slotField ctx kvs = do
   unless (0 <= slot && slot <= 65535)
     (Left ("slot out of local range at " ++ ctx))
   pure (fromInteger slot)
+
+-- | Source-bound guest-array length: an explicit immediate, 0 (empty
+-- lane) to 64 (existing bank capacity). Duplicates, unknown keys,
+-- negatives and 65+ refuse at decode; no unlimited, dynamic,
+-- multidimensional or arbitrary-class allocation is expressible.
+arrayCountField :: String -> [(String, JVal)] -> Either String Int
+arrayCountField ctx kvs = do
+  checkKeys ctx ["op", "count"] [] kvs
+  count <- planField "count" kvs >>= asInt (ctx ++ ".count")
+  unless (0 <= count && count <= 64)
+    (Left ("array count outside source-bound 0..64 at " ++ ctx))
+  pure (fromInteger count)
 
 refFields :: String -> [(String, JVal)] -> Either String (String, String, String)
 refFields ctx kvs = do
@@ -706,6 +734,9 @@ admittedVirtuals =
   -- direct return). No other MVar entry admits.
   , ("ghcjvm.rts.MVar", "put", "(Lghcjvm/rts/Fiber;)I")
   , ("ghcjvm.rts.MVar", "take", "(Lghcjvm/rts/Fiber;)I")
+  -- Bank live-extent: the pure stale-bank clear between the saved
+  -- pushes and the admitted transfer window (never inside it).
+  , ("ghcjvm.rts.Fiber", "clearResultBank", "()V")
   ]
 
 -- | Closed frame operations governed by the reserve-before-mutation
@@ -740,7 +771,7 @@ validateFinishedMethod = validateFinishedMethodWithPrivateInfos []
 -- | Private declarations are source-owned (owner, global Info index) pairs.
 -- They do not turn local binders into public LinkMetadata identities.
 validateFinishedMethodWithPrivateInfos :: [(LM.Identity, Integer)] -> [LM.Identity] -> [(LM.Identity, Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
-validateFinishedMethodWithPrivateInfos = validateFinishedMethodContext [] [] [] []
+validateFinishedMethodWithPrivateInfos = validateFinishedMethodContext [] [] [] [] []
 
 -- | Source projection, without importing the request model. The logical entry
 -- is separate from the physical resume label; private entries are never CAFs.
@@ -751,14 +782,33 @@ data LexicalMethodScope = LexicalMethodScope
   , lmsPrivate :: Bool
   } deriving (Eq, Show)
 
+-- | Source-bound scheduling-spine scope. Unlike the generic one-REF
+-- resume, a spine method restores a source-declared number of saved
+-- reference payloads into the dense physical bank after VOID erasure:
+-- the first @smsSavedR@ locals. One live value enters in the incoming
+-- result register; the scope records the locals that may hold it.
+data SpineMethodScope = SpineMethodScope
+  { smsOwner :: LM.Identity
+  , smsInfo :: MethodInfo
+  , smsSavedR :: Int
+  , smsLiveLocals :: [Int]
+  } deriving (Eq, Show)
+
 -- | Literal triples retain occurrence multiplicity. Constructor rows retain
 -- the validated source table order and complete layouts.
 validateFinishedMethodWithLexicalInfos :: [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
 validateFinishedMethodWithLexicalInfos scope literals constructors =
-  validateFinishedMethodContext [] scope literals constructors []
+  validateFinishedMethodContext [] scope [] literals constructors []
 
-validateFinishedMethodContext :: [AlgebraicProfile] -> [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [(LM.Identity,Integer)] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
-validateFinishedMethodContext algebraicProfiles scope literals constructors privateInfos provided labelMap moduleMethods m = do
+-- | Spine methods resolve through a source-bound scope: the entry
+-- info, the saved payload count, and the live locals. Methods without
+-- a spine scope keep the exact generic one-REF behaviour.
+validateFinishedMethodWithSpineScopes :: [SpineMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+validateFinishedMethodWithSpineScopes spineScopes literals constructors =
+  validateFinishedMethodContext [] [] spineScopes literals constructors []
+
+validateFinishedMethodContext :: [AlgebraicProfile] -> [LexicalMethodScope] -> [SpineMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [(LM.Identity,Integer)] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+validateFinishedMethodContext algebraicProfiles scope spineScopes literals constructors privateInfos provided labelMap moduleMethods m = do
   let ctx = "method(" ++ fmOwner m ++ "." ++ fmName m ++ ")"
   unless (fmBinding m `elem` provided)
     (Left ("unresolved method binding at " ++ ctx))
@@ -800,7 +850,12 @@ validateFinishedMethodContext algebraicProfiles scope literals constructors priv
   checkR1ReadWindows ctx (fmMaxLocals m) (fmCode m)
   checkMVarEnterWindows ctx (fmMaxLocals m) (fmCode m)
   checkW1ReadWindows ctx (fmMaxLocals m) (fmCode m)
-  unless (lexical || algebraic) (checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m))
+  case spineScopeFor spineScopes m of
+    Just spine -> do
+      checkSpineEnterWindows ctx spine (fmMaxLocals m) (fmCode m)
+      checkSpinePopWindows ctx spine (fmMaxLocals m) (fmInfos m) (fmCode m)
+    Nothing ->
+      unless (lexical || algebraic) (checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m))
   checkApplyStatusWindows ctx (fmCode m)
   checkApplyFrameWindows ctx (fmCode m)
   checkTakeRWindows ctx (fmMaxLocals m) (fmCode m)
@@ -1032,6 +1087,119 @@ checkR1ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
 -- @Con$R1@ cast must sit in this window; a stale @CONTINUE@ publish,
 -- an unpublished payload, or a mismatched publish root refuses.
 checkMVarEnterWindows :: String -> Int -> [FinishedOp] -> Either String ()
+-- | A spine scope matches by owner binding with its entry info
+-- present. Ambiguous or absent scopes fall back to the generic
+-- one-REF resume, which then refuses multi-payload methods.
+spineScopeFor :: [SpineMethodScope] -> FinishedMethod -> Maybe SpineMethodScope
+spineScopeFor scopes m = case [s | s <- scopes, smsOwner s == fmBinding m, smsInfo s `elem` fmInfos m] of
+  [one] -> Just one
+  _ -> Nothing
+
+-- | Spine resume entry: the method opens on the Fiber reference bank
+-- and the scope-declared payload bank fits in max_locals. Payload
+-- locals are the dense prefix starting at 2 and must be live.
+checkSpineEnterWindows :: String -> SpineMethodScope -> Int -> [FinishedOp] -> Either String ()
+checkSpineEnterWindows ctx spine maxLocals code = do
+  let saved = smsSavedR spine
+      payloadLocals = [2 .. 1 + saved]
+  unless (0 <= saved && 2 + saved <= maxLocals)
+    (Left ("scheduling spine saved count is outside max_locals at " ++ ctx))
+  unless (all (\local -> 2 <= local && local < maxLocals) (smsLiveLocals spine)
+      && all (`elem` smsLiveLocals spine) payloadLocals)
+    (Left ("scheduling spine live locals do not cover the payload bank at " ++ ctx))
+  case code of
+    FLabel _ : rest -> entryRest rest
+    _ -> entryRest code
+  where
+    entryRest (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;" : _) = Right ()
+    entryRest (FLoadRef 1 : _ : _ : FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z" : _) = Right ()
+    entryRest _ = Left ("scheduling spine resume does not open on the bank bind or stable reserve at " ++ ctx)
+
+-- | Spine resume prologue: the incoming result is bound out of bank
+-- slot zero before any pop, then the info pop and exactly the
+-- scope-declared payload pops restore the dense bank in order, and
+-- each payload is published back to its bank slot. The prologue is
+-- straight-line with exact positions, so no allocation, call, or
+-- safe point can sit between live-locals-only values. Methods
+-- without a spine scope keep the legacy one-REF windows untouched.
+checkSpinePopWindows :: String -> SpineMethodScope -> Int -> [MethodInfo] -> [FinishedOp] -> Either String ()
+checkSpinePopWindows ctx spine maxLocals infos code = do
+  let saved = smsSavedR spine
+      payloadLocals = [2 .. 1 + saved]
+      popTriple = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+      popAt = [i | (i, op) <- zip [0 :: Int ..] code, op == popTriple]
+      off = case code of (FLabel _ : _) -> 1; _ -> 0
+  unless (infos == [smsInfo spine])
+    (Left ("scheduling spine resume does not carry its scope info at " ++ ctx))
+  unless (miKind (smsInfo spine) == ReturnPoint && miIncomingR (smsInfo spine) == 1)
+    (Left ("scheduling spine info is not the single-incoming resume at " ++ ctx))
+  unless (length popAt == saved + 1)
+    (Left ("scheduling spine resume does not pop the info plus saved payloads at " ++ ctx))
+  infoPop <- case popAt of
+    firstPop : _ -> Right firstPop
+    _ -> Left ("scheduling spine resume has no info pop at " ++ ctx)
+  unless (infoPop > 5 && infoPop + 1 < length code
+      && code !! (infoPop - 1) == FLoadRef 1 && code !! (infoPop + 1) == FPop)
+    (Left ("scheduling spine resume does not begin with its exact Info pop at " ++ ctx))
+  let bindStarts =
+        [ i
+        | i <- [0 .. infoPop - 6]
+        , code !! i == FLoadRef 1
+        , code !! (i + 1) == FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+        , code !! (i + 2) == FLdcInt 0
+        , code !! (i + 3) == FArrayLoad
+        , case code !! (i + 4) of FStoreRef _ -> True; _ -> False
+        ]
+  bindStart <- case bindStarts of
+    [one] -> Right one
+    _ -> Left ("scheduling spine resume does not bind the incoming result once at " ++ ctx)
+  unless (bindStart == off || bindStart == off + 9)
+    (Left ("scheduling spine incoming bind is outside the exact prefix at " ++ ctx))
+  when (bindStart == off + 9) (checkSpinePrefix ctx code off)
+  unless (bindStart + 4 == infoPop - 2)
+    (Left ("scheduling spine incoming bind is not adjacent to the info pop at " ++ ctx))
+  incomingLocal <- case code !! (bindStart + 4) of
+    FStoreRef local -> Right local
+    _ -> Left ("scheduling spine incoming bind stores nowhere at " ++ ctx)
+  unless (2 <= incomingLocal && incomingLocal < maxLocals
+      && incomingLocal `notElem` payloadLocals
+      && incomingLocal `elem` smsLiveLocals spine)
+    (Left ("scheduling spine incoming result is not in a safe live local at " ++ ctx))
+  mapM_ (checkPayloadPop code infoPop) (zip [0 :: Int ..] payloadLocals)
+  mapM_ (checkPayloadRestore code infoPop saved) (zip [0 :: Int ..] payloadLocals)
+  where
+    checkPayloadPop ops base (i, local) = do
+      let p = base + 3 + 3 * i
+      unless (p + 1 < length ops && ops !! p == FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+          && ops !! (p - 1) == FLoadRef 1 && ops !! (p + 1) == FStoreRef local)
+        (Left ("scheduling spine payload pop is outside its dense window at " ++ ctx))
+    checkPayloadRestore ops base count (i, local) = do
+      let r = base + 2 + 3 * count + 5 * i
+      unless (r + 4 < length ops
+          && ops !! r == FLoadRef 1
+          && ops !! (r + 1) == FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+          && ops !! (r + 2) == FLdcInt i
+          && ops !! (r + 3) == FLoadRef local
+          && ops !! (r + 4) == FArrayStore)
+        (Left ("scheduling spine payload restore is outside its dense window at " ++ ctx))
+
+-- | The optional exact reserve prefix abuts the incoming bind: the
+-- stable current-segment call with its immediate untouched failure
+-- return. No call, allocation, or status op may sit between the
+-- reserve and the bind or between the bind and the info pop, so the
+-- prefix is a straight-line no-safe-point region by construction.
+checkSpinePrefix :: String -> [FinishedOp] -> Int -> Either String ()
+checkSpinePrefix ctx code off =
+  case take 9 (drop off code) of
+    [FLoadRef 1, FLdcInt _, FLdcInt _,
+     FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z",
+     FIfNe target, FLoadRef 1,
+     FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I",
+     FIReturn, FLabel label] ->
+      unless (target == label)
+        (Left ("scheduling spine reserve failure path is not untouched at " ++ ctx))
+    _ -> Left ("scheduling spine reserve prefix is not exact at " ++ ctx)
+
 checkMVarEnterWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
   where
     rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
@@ -1508,6 +1676,9 @@ checkOp ctx owner maxLocals op = case op of
   FArrayStore -> Right ()
   FArrayStoreLong -> Right ()
   FNew cls -> checkRtsClass cls
+  FNewWordArray count -> arrayCountOk count
+  FNewRefArray count -> arrayCountOk count
+  FNewByteArray count -> arrayCountOk count
   FDup -> Right ()
   FPop -> Right ()
   FPop2 -> Right ()
@@ -1556,6 +1727,9 @@ checkOp ctx owner maxLocals op = case op of
     slotOk slot =
       unless (0 <= slot && slot < maxLocals)
         (Left ("slot outside max_locals at " ++ ctx ++ ": " ++ show slot))
+    arrayCountOk count =
+      unless (0 <= count && count <= 64)
+        (Left ("array count outside source-bound 0..64 at " ++ ctx ++ ": " ++ show count))
     validLabel name = not (null name) && all isLabelChar name
     checkField isPut o n d
       | (o, n, d) `elem` fiberFields = Right ()
@@ -1844,7 +2018,7 @@ data AlgebraicProfile = AlgebraicProfile
   } deriving (Eq,Show)
 
 validateFinishedMethodWithAlgebraicInfos :: [AlgebraicProfile] -> [LM.Constructor] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
-validateFinishedMethodWithAlgebraicInfos profiles constructors = validateFinishedMethodContext profiles [] [] constructors []
+validateFinishedMethodWithAlgebraicInfos profiles constructors = validateFinishedMethodContext profiles [] [] [] constructors []
 
 checkAlgebraicWindows :: [AlgebraicProfile] -> [LM.Constructor] -> [FinishedMethod] -> FinishedMethod -> Either String ()
 checkAlgebraicWindows profiles constructors methods method=do

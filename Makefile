@@ -1351,6 +1351,18 @@ native-local-function-plan-check: ## Check source-derived recursive local-functi
 	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-plan-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/local-function-plan-check" +RTS -M384m -RTS
 
+.PHONY: native-closed-literal-caf-check
+.NOTPARALLEL: native-closed-literal-caf-check
+native-closed-literal-caf-check: ## Check source-derived closed I#-literal CAF entries and refusals without rebuilding the envelope CLI
+	@mkdir -p "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan-model/ModuleClosedLiteralCafPlanCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/literal-caf-check"
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/literal-caf-check" +RTS -M384m -RTS
+
 .PHONY: native-local-function-caf-check
 .NOTPARALLEL: native-local-function-caf-check
 native-local-function-caf-check: ## Check private local-function CAF ownership and refusal geometry
@@ -1363,6 +1375,42 @@ native-local-function-caf-check: ## Check private local-function CAF ownership a
 	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check" +RTS -M384m -RTS
 
+SCHEDULING_JSTG ?=
+.PHONY: native-sched-seq-check
+.NOTPARALLEL: native-sched-seq-check
+native-sched-seq-check: ## Check source-derived MVar-sequencing spine facts, refusals and emission order
+	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-seq-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan-model/ModuleSchedSeqCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/sched-seq-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/sched-seq-check"
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-seq-check" +RTS -M384m -RTS
+	@if [ -n "$(SCHEDULING_JSTG)" ]; then timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-seq-check" "$(SCHEDULING_JSTG)" +RTS -M384m -RTS; fi
+.PHONY: native-sched-sat-check
+.NOTPARALLEL: native-sched-sat-check
+native-sched-sat-check: ## Check sat-action capture plans and staged construction
+	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-sat-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan-model/ModuleSchedSatCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/sched-sat-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/sched-sat-check"
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-sat-check" +RTS -M384m -RTS
+	@if [ -n "$(SCHEDULING_JSTG)" ]; then timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-sat-check" "$(SCHEDULING_JSTG)" +RTS -M384m -RTS; fi
+.PHONY: native-sched-catch-check
+.NOTPARALLEL: native-sched-catch-check
+native-sched-catch-check: ## Check catch-frame emission helpers
+	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-catch-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan-model/ModuleSchedCatchCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/sched-catch-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/sched-catch-check"
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-catch-check" +RTS -M384m -RTS
 .PHONY: native-boxed-word-call-check
 .NOTPARALLEL: native-boxed-word-call-check
 native-boxed-word-call-check: ## Check source-derived imported word-call CAF lowering, I# boxing and refusals without rebuilding the envelope CLI
