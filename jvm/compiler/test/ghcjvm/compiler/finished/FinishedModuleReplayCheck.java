@@ -864,6 +864,146 @@ public final class FinishedModuleReplayCheck {
         doc(takeR.apply(0).replace("(I)Ljava/lang/Object;", "()Ljava/lang/Object;"),
             "%%LOCALS%%", "3"));
 
+    // MVar/fork writer admission: the five emitted sequences verify
+    // through the existing vocabulary (no new op record, no
+    // ModuleCodeWriter change): allocation, the R1 field read, the
+    // blocking put/take transfers, and fork. Methods carry no
+    // saved-pop frame here; full scheduling waits for the Root-owned
+    // resume seam.
+    String newMVar = "{\"class\":\"ghcjvm.rts.MVar\",\"op\":\"new\"}";
+    String dupOp = "{\"op\":\"dup\"}";
+    String initMVar =
+        "{\"descriptor\":\"()V\",\"name\":\"<init>\",\"op\":\"invokespecial\","
+            + "\"owner\":\"ghcjvm.rts.MVar\"}";
+    String castMVar =
+        "{\"class\":\"ghcjvm.rts.MVar\",\"op\":\"checkcast\"}";
+    String castR1 =
+        "{\"class\":\"ghcjvm.rts.Con$R1\",\"op\":\"checkcast\"}";
+    String r1R0 =
+        "{\"descriptor\":\"Ljava/lang/Object;\",\"name\":\"r0\",\"op\":\"getfield\","
+            + "\"owner\":\"ghcjvm.rts.Con$R1\"}";
+    String putMVar = virtualCall("ghcjvm.rts.MVar", "put",
+        "(Lghcjvm/rts/Fiber;)I");
+    String takeMVar = virtualCall("ghcjvm.rts.MVar", "take",
+        "(Lghcjvm/rts/Fiber;)I");
+    String forkCall = staticCall("ghcjvm.rts.ForkOps", "fork",
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;");
+    String mvarAlloc = newMVar + "," + dupOp + "," + initMVar + ","
+        + "{\"op\":\"astore\",\"slot\":2}," + ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":2},"
+        + "{\"op\":\"aastore\"},{\"op\":\"ldc_int\",\"value\":0},"
+        + "{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("MVar allocation verifies",
+        doc(mvarAlloc, "%%LOCALS%%", "3"));
+    String r1Read = ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"}," + castR1 + ","
+        + r1R0 + ",{\"op\":\"astore\",\"slot\":2},"
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("R1 r0 extraction verifies",
+        doc(r1Read, "%%LOCALS%%", "3"));
+    String mvarPut = ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":2},"
+        + "{\"op\":\"aastore\"}," + ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":1},{\"op\":\"aload\",\"slot\":3},"
+        + "{\"op\":\"aastore\"},{\"op\":\"aload\",\"slot\":2}," + castMVar + ","
+        + ALOAD1 + "," + putMVar + ",{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("MVar put transfer verifies",
+        doc(mvarPut, "%%LOCALS%%", "4"));
+    String mvarTake = "{\"op\":\"aload\",\"slot\":2}," + castMVar + ","
+        + ALOAD1 + "," + takeMVar + ",{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("MVar take transfer verifies",
+        doc(mvarTake, "%%LOCALS%%", "3"));
+    String forkSpawn = ALOAD1 + ",{\"op\":\"aload\",\"slot\":2}," + forkCall + ","
+        + "{\"op\":\"astore\",\"slot\":3}," + ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":3},"
+        + "{\"op\":\"aastore\"},{\"op\":\"ldc_int\",\"value\":0},"
+        + "{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("fork spawn verifies",
+        doc(forkSpawn, "%%LOCALS%%", "4"));
+    List<String> takeNames =
+        instructionNames(replayElements(mvarTake, "%%LOCALS%%", "3"));
+    int takeAt = takeNames.indexOf("INVOKEVIRTUAL");
+    check("MVar.take replays with immediate IRETURN",
+        takeAt >= 0 && takeAt + 1 < takeNames.size()
+            && takeNames.get(takeAt + 1).equals("IRETURN"));
+    List<String> forkNames =
+        instructionNames(replayElements(forkSpawn, "%%LOCALS%%", "4"));
+    int forkAt = forkNames.indexOf("INVOKESTATIC");
+    check("fork replays spawn before the ThreadId store",
+        forkAt >= 0 && forkAt + 1 < forkNames.size()
+            && forkNames.get(forkAt + 1).startsWith("ASTORE")
+            && forkNames.get(forkNames.size() - 1).equals("IRETURN"));
+
+    // MVar/fork refusal legs: each flips exactly one rule.
+    expectVerifyRefused("MVar allocation needs its dup",
+        doc(mvarAlloc.replace(dupOp + ",", ""), "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar init needs the exact void descriptor",
+        doc(mvarAlloc.replace("\"descriptor\":\"()V\"", "\"descriptor\":\"(I)V\""),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar allocation needs its bounded store",
+        doc(mvarAlloc.replace("{\"op\":\"astore\",\"slot\":2},", ""),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar allocation store cannot use the Fiber local",
+        doc(mvarAlloc.replace("{\"op\":\"astore\",\"slot\":2}",
+            "{\"op\":\"astore\",\"slot\":1}"), "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar allocation store stays inside max_locals",
+        doc(mvarAlloc, "%%LOCALS%%", "2"));
+    expectVerifyRefused("MVar publish bank index 64 refuses",
+        doc(mvarAlloc.replace(
+            "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":2},"
+                + "{\"op\":\"aastore\"}",
+            "{\"op\":\"ldc_int\",\"value\":64},{\"op\":\"aload\",\"slot\":2},"
+                + "{\"op\":\"aastore\"}"), "%%LOCALS%%", "3"));
+    expectVerifyRefused("R1 bank index -1 refuses",
+        doc(r1Read.replace(
+            "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"}",
+            "{\"op\":\"ldc_int\",\"value\":-1},{\"op\":\"aaload\"}"),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("R1 field read needs its cast first",
+        doc(r1Read.replace(castR1 + "," + r1R0, r1R0 + "," + castR1),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("putfield to R1.r0 refuses",
+        doc(r1Read.replace(r1R0,
+            r1R0.replace("\"op\":\"getfield\"", "\"op\":\"putfield\"")),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar take needs the Fiber receiver",
+        doc(mvarTake.replace(ALOAD1 + "," + takeMVar, ALOAD0 + "," + takeMVar),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar take needs its bounded mvar local",
+        doc(mvarTake.replace("{\"op\":\"aload\",\"slot\":2}," + castMVar,
+            ALOAD1 + "," + castMVar), "%%LOCALS%%", "3"));
+    expectVerifyRefused("forged take descriptor refuses",
+        doc(mvarTake.replace(takeMVar,
+            virtualCall("ghcjvm.rts.MVar", "take", "(Lghcjvm/rts/Fiber;)J")),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("forged fork descriptor refuses",
+        doc(forkSpawn.replace(forkCall,
+            staticCall("ghcjvm.rts.ForkOps", "fork",
+                "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Ljava/lang/Object;")),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("put status returns untouched, no pop",
+        doc(mvarPut.replace(putMVar + ",{\"op\":\"ireturn\"}",
+            putMVar + ",{\"op\":\"pop\"},{\"op\":\"ireturn\"}"),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("take status is not stored",
+        doc(mvarTake.replace(takeMVar + ",{\"op\":\"ireturn\"}",
+            takeMVar + ",{\"op\":\"istore\",\"slot\":2},{\"op\":\"ireturn\"}"),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar.read stays refused",
+        doc(ALOAD1 + ","
+            + virtualCall("ghcjvm.rts.MVar", "read", "(Lghcjvm/rts/Fiber;)I")
+            + ",{\"op\":\"ireturn\"}"));
+    expectVerifyRefused("MVar.tryPut stays refused",
+        doc(ALOAD1 + ","
+            + virtualCall("ghcjvm.rts.MVar", "tryPut", "(Lghcjvm/rts/Fiber;)I")
+            + ",{\"op\":\"ireturn\"}"));
+    expectVerifyRefused("ForkOps.forkOn stays refused",
+        doc(ALOAD1 + ",{\"op\":\"ldc_long\",\"value\":0},"
+            + staticCall("ghcjvm.rts.ForkOps", "forkOn",
+                "(Lghcjvm/rts/Fiber;JLjava/lang/Object;)Lghcjvm/rts/ThreadId;")
+            + ",{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":0},"
+            + "{\"op\":\"ireturn\"}"));
+
     // Stack-plausible scaffolding for the RealClassFile legs below.
     // Every leg runs with a balanced, typed stack under default
     // stackmap generation (never disabled): LONG pushes a long, INT
