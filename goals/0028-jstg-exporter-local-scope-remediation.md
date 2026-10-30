@@ -2260,7 +2260,7 @@ planner6a0642b9b, not current unqualified local-function HEAD.
 Official ledger carried18:32: T7689/normal1/1@e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec;
 cgrun007/normal1/1@92b00f346db164319cef9c3b07bee730d3ec8454;
 cgrun008/normal0/1 and cgrun009/normal0/1 at92b00f346 (compile failures).
-Global historical total UNAVAILABLE;227 planning entries are not denominator.
+cgrun010/normal0/1 COMPILEFAIL at92b00f346: official14.406s, original -O0/all.T/golden retained, let outside producer scope; g1 skipped. Global historical total UNAVAILABLE;227 planning entries are not denominator.
 No new official pass from plan/component/captured-input diagnostics.
 
 Root consequential placement agreement16:19 (compiler Muse ROOT-CHECKS):
