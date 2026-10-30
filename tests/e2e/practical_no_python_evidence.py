@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -171,6 +172,43 @@ def assert_no_absolute_python_in_commands(
         [],
         f"{label}: absolute python interpreter in commands {bad!r} "
         f"(checked argv[0] values: {checked!r})",
+    )
+
+
+def absolute_python_paths_in_text(text: str) -> list[str]:
+    """Absolute-path tokens in free text whose basename is python-like.
+
+    Tokenizes on whitespace and common argv separators; matches only
+    tokens starting with ``/`` whose basename is a basename-exact
+    SHIM_NAMES hit. Bare names, ``*.py`` sources, ``*-config`` tools,
+    and ``libpython*`` libraries never match: their basenames are not
+    in SHIM_NAMES, so source filenames are never read as interpreters.
+    """
+    hits: list[str] = []
+    for raw in re.split(r"[\s\"'`,;]+", text):
+        token = raw.strip().strip("()[]{}<>")
+        if not token.startswith("/") or token in hits:
+            continue
+        if is_python_interpreter_basename(token.split("/")[-1]):
+            hits.append(token)
+    return hits
+
+
+def assert_no_absolute_python_in_texts(
+    test: unittest.TestCase,
+    texts: list[tuple[str, str]],
+    label: str,
+) -> None:
+    """Fail if any observed record text names an absolute python executable."""
+    bad = [
+        (name, hit)
+        for name, text in texts
+        for hit in absolute_python_paths_in_text(text)
+    ]
+    test.assertEqual(
+        bad,
+        [],
+        f"{label}: absolute python interpreter in observed records {bad!r}",
     )
 
 
@@ -364,6 +402,31 @@ class CommandScanControls(unittest.TestCase):
             assert_no_absolute_python_in_commands(
                 self, {"bad": ["/usr/local/bin/python3", "x.py"]}, "absolute"
             )
+
+    def test_observed_text_scan_finds_absolute_only(self) -> None:
+        receipt = (
+            "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14"
+            "/bin/python3.12"
+        )
+        positive = (
+            "argv: /owned/copy/bin/jvm-unknown-java25-ghc --prune Main.hs\n"
+            f"wrapper: /bin/sh -c 'exec {receipt} validate'\n"
+            "returncode: 0\n"
+        )
+        self.assertEqual(absolute_python_paths_in_text(positive), [receipt])
+        with self.assertRaises(AssertionError):
+            assert_no_absolute_python_in_texts(
+                self, [("compile.command.txt", positive)], "observed"
+            )
+        negative = (
+            "argv: /owned/java/bin/java -jar Main.jar\n"
+            "sources: Greeting.py JSTG.py setup_python_env.sh\n"
+            "lib: libpython3.so tool: my-python-tool bare: python3\n"
+            "config: /usr/bin/python3-config\n"
+        )
+        self.assertEqual(absolute_python_paths_in_text(negative), [])
+        assert_no_absolute_python_in_texts(
+            self, [("run.command.txt", negative)], "observed")
 
 
 class ShebangControls(unittest.TestCase):

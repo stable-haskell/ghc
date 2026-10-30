@@ -21,11 +21,13 @@ compiler pipeline, supervisor, or oracle:
 * NEW practical coverage only: failing invocation-recording
   ``python``/``python3``/versioned shims FIRST on PATH (owned test env,
   never a Nix-store or global replacement), plus inspection of bound
-  executable/dependency records and OBSERVED production child-command
+  executable/dependency records and OBSERVED harness-level outer-command
   records for ABSOLUTE interpreters. PATH shims alone are insufficient;
-  absolute paths bypass PATH, so the receipt-bound absolute interpreter
-  is checked by exact-string absence in every bound command and every
-  observed ``*.command.txt``, not by interception.
+  absolute paths bypass PATH, so absolute interpreters are checked by
+  basename-exact argv[0] scan of every bound command, by exact-string
+  absence of the receipt-bound interpreter in every bound command, and
+  by a general absolute-interpreter token scan of every observed
+  ``*.command.txt``, not by interception.
 * Already-valid assets-absence/prune/publication/JAR evidence is carried
   by exact binding (fixture record, component lineage, scoped admitted
   runs below); this file adds only the missing shim/absolute-command
@@ -35,12 +37,25 @@ compiler pipeline, supervisor, or oracle:
 
 Scope and limits (practical, not proof): shim traps cover bare PATH
 names only; absolute-interpreter coverage is by bound-record plus
-observed-command inspection. The harness Python running this unittest
-file is independent test tooling, never a production dependency, and is
-kept out of every bound production command. No universal interception
-or zero-missed-process claim; no new deny-policy framework. Product
-stage hermeticity is not altered to set traps: the pinned stage env may
-derive its own PATH, so bound commands are inspected as well.
+observed outer-command inspection. Observed ``*.command.txt`` records
+are harness-level outer commands ONLY (the direct CLI/java children the
+harness spawned: compile argv, installed-java probe, ``java -jar``
+launches); they do NOT cover inner descendant argv of the native driver
+binary. Product callgraph review (native-hs/native-driver/SourceToJar):
+the installed CLI is a native Mach-O binary (not a script); its known
+descendants are the frontend executable, the assembler/clang exec chain,
+the native prune planner, the supervisor, and install-bound java --
+bound as executable records (native_cli, java) plus the receipt-bound
+provenance interpreter, never launched through a python name. Remaining
+observation limit: inner descendant argv is not captured by harness
+records, and no tracer is added (out of scope: no new
+tracer/policy-framework/universal-proof or production telemetry). The
+harness Python running this unittest file is independent test tooling,
+never a production dependency, and is kept out of every bound
+production command. No universal interception or zero-missed-process
+claim; no new deny-policy framework. Product stage hermeticity is not
+altered to set traps: the pinned stage env may derive its own PATH, so
+bound commands are inspected as well.
 
 Carried exact bindings (not re-executed here):
 
@@ -53,15 +68,24 @@ Carried exact bindings (not re-executed here):
 * component lineage ``component-lineage.json`` in the fixture dir:
   compiler ``92b00f346db164319cef9c3b07bee730d3ec8454``,
   planner ``6a0642b9b`` /
-  ``e09fa51150a2cd722f12fdb7c5cc5a249f24e0b3a76949f24ec8d03566d961``
+  ``e09fa51150a2cd722f12fdb7c5cc49f24e0b3a575e2900723d264966a94db0bb``
+  (authentic ``planner_sha256`` read off that file; see
+  ``LINEAGE_PLANNER_SHA256``)
 * scoped admitted runs ``/private/tmp/jvm-ghc-pruning-6a064-fresh-changed-1``
   (211.264s) and ``-atomicity-1`` (137.426s); ordinary asset absence
   ``/private/tmp/jvm-ghc-native-only-assets-92b0-1`` (166.169s).
 
-Heavy legs select under the admitted controller with::
+The ONE maintained focused heavy selector (fresh+changed, ~211s) for
+Root's Make wiring::
 
   python3 -B -m unittest -v \
-    test_native_practical_no_python_pipeline.PracticalNoPythonPipeline
+    test_native_practical_no_python_pipeline.PracticalNoPythonPipeline.test_practical_fresh_changed
+
+The atomicity leg stays optional and is NOT part of the maintained
+selector: its exact-bound already-PASS (137.426s failed-fresh/rebuild
+preservation) is reused by binding rather than rerun, so both heavy
+legs are never run together past the work cap. Keep the atomicity case
+for diagnosis; do not make repeated unchanged broad checks gate.
 
 All heavy execution (GHC/javac/java/JVM/sandbox/install/frontend/native
 oracle) stays under the Root-owned admitted lease; a skip is loud and is
@@ -69,6 +93,13 @@ NOT acceptance.
 """
 from __future__ import annotations
 
+# Authentic planner binding, read off the fixture's component-lineage.json
+# (planner_sha256). Kept as a literal so unleased pure controls can cite
+# it without the admitted paths; test_carried_bindings_are_exact checks it
+# against that file whenever the admitted fixture is present.
+LINEAGE_PLANNER_SHA256 = (
+    "e09fa51150a2cd722f12fdb7c5cc49f24e0b3a575e2900723d264966a94db0bb"
+)
 import ast
 import hashlib
 import importlib.util
@@ -128,7 +159,8 @@ CARRIED = {
     "compiler_profile": "/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb",
     "component_lineage": ("component-lineage.json in the fixture dir: "
                           "compiler 92b00f346db164319cef9c3b07bee730d3ec8454, "
-                          "planner 6a0642b9b"),
+                          "planner 6a0642b9b / planner_sha256 "
+                          + LINEAGE_PLANNER_SHA256),
     "scoped_fresh_changed_run": "/private/tmp/jvm-ghc-pruning-6a064-fresh-changed-1",
     "scoped_atomicity_run": "/private/tmp/jvm-ghc-pruning-6a064-atomicity-1",
     "ordinary_asset_absence_run": "/private/tmp/jvm-ghc-native-only-assets-92b0-1",
@@ -198,6 +230,21 @@ def _install_shims_and_probe(test: unittest.TestCase, pro, logdir: Path):
     return shim_dir, log_path
 
 
+def _shim_script_files(shim_dir: Path) -> dict[str, Path]:
+    """Immutable per-shim script files for input binding.
+
+    Binds each installed shim SCRIPT (immutable after install) by its own
+    path: ``helpers._record_inputs`` hashes every bound path with
+    ``_file_binding`` (read_bytes), so the shim DIRECTORY itself and the
+    MUTABLE invocation log must never be bound -- the directory raises
+    IsADirectoryError and the log changes on every hit. The log is an
+    observed output: it is preserved into the case log and asserted empty
+    by ``_assert_no_production_python`` instead.
+    """
+    return {f"shim_{name}": Path(shim_dir) / name
+            for name in evidence.SHIM_NAMES}
+
+
 def _receipt_interpreter(prefix: Path) -> str | None:
     """Return the receipt-bound absolute interpreter path, if any.
 
@@ -243,18 +290,31 @@ def _assert_no_production_python(test: unittest.TestCase, prefix: Path,
     """Practical absolute-interpreter inspection (no interception claim).
 
     * PATH-shim log must be empty: no production child resolved a bare
-      ``python*`` name through the owned shims.
+      ``python*`` name through the owned shims. The raw log is preserved
+      into the case log as evidence alongside the assertion.
     * No bound production command may name an absolute Python
       interpreter as its executable (argv[0] basename-exact scan; never
       substring matching on filenames or source strings).
     * The receipt-bound absolute interpreter (a provenance record, not
       an invocation) must appear in NO bound command and NO observed
-      ``*.command.txt`` record.
+      outer-command record.
+    * Observed ``*.command.txt`` records must be NONEMPTY (otherwise the
+      scan below is vacuous) and must name NO absolute Python
+      interpreter executable anywhere in their text -- a general token
+      scan, not just the receipt-bound path, since wrapper argv can
+      contain absolutes. These records are harness-level outer commands
+      only (direct CLI/java children); they do not cover inner driver
+      descendant argv (see module docstring for that limit).
     * The installed asset scan must report absent Python
       driver/helper assets.
     Returns the asset report plus the receipt interpreter for the log.
     """
     evidence.assert_no_shim_hits(test, shim_log, f"{label} shim log")
+    try:
+        raw_log = shim_log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        raw_log = ""
+    (logdir / f"shim.invocations.{label}.txt").write_text(raw_log, encoding="utf-8")
     evidence.assert_no_absolute_python_in_commands(test, commands, label)
     interpreter = _receipt_interpreter(prefix)
     bound_argv = [part for argv in commands.values() for part in argv]
@@ -264,6 +324,10 @@ def _assert_no_production_python(test: unittest.TestCase, prefix: Path,
         test.assertNotIn(interpreter, bound_argv,
                          f"{label}: receipt-bound interpreter in bound commands: {interpreter}")
     observed = _observed_command_texts(logdir)
+    test.assertTrue(observed,
+                    f"{label}: no observed *.command.txt records; "
+                    "absolute-interpreter inspection would be vacuous")
+    evidence.assert_no_absolute_python_in_texts(test, observed, label)
     if interpreter is not None:
         for name, text in observed:
             test.assertNotIn(interpreter, text,
@@ -374,9 +438,8 @@ class PracticalNoPythonPipeline(unittest.TestCase):
             "hello_main_source": source_evidence / "Main.hs",
             "hello_greeting_source": source_evidence / "Greeting.hs",
             "changed_greeting_source": source_evidence / "Greeting.changed.hs",
-            "owned_shim_dir": shim_dir,
-            "shim_invocation_log": shim_log,
         })
+        files.update(_shim_script_files(shim_dir))
         bindings = helpers._record_inputs(self, logdir, files=files, commands=commands)
         (logdir / "practical-no-python-scope.json").write_text(json.dumps({
             "scope": "installed --prune on native-only copy + failing PATH shims + absolute-interpreter inspection",
@@ -465,9 +528,8 @@ class PracticalNoPythonPipeline(unittest.TestCase):
             "prepared_fixture": record,
             "installed_prune_planner": planner,
             "bad_source": bad_work / "Main.hs",
-            "owned_shim_dir": shim_dir,
-            "shim_invocation_log": shim_log,
         })
+        bad_files.update(_shim_script_files(shim_dir))
         bad_bindings = helpers._record_inputs(self, logdir, files=bad_files, commands=bad_commands)
         tmp_before = demo.snapshot_tree(pro.tmp)
         bad_fresh = helpers._compile(self, pro, "compile-bad-fresh-practical",
@@ -507,9 +569,8 @@ class PracticalNoPythonPipeline(unittest.TestCase):
             "practical_no_python_evidence": Path(evidence.__file__).resolve(strict=True),
             "prepared_fixture": record,
             "installed_prune_planner": planner,
-            "owned_shim_dir": shim_dir,
-            "shim_invocation_log": shim_log,
         })
+        neg_files.update(_shim_script_files(shim_dir))
         neg_bindings = helpers._record_inputs(self, logdir, files=neg_files, commands=neg_commands)
         ok = helpers._compile(self, pro, "compile-ok-practical", compile_argv, work)
         demo.retain_build(logdir, "compile-ok-practical",
@@ -595,6 +656,14 @@ class PracticalNoPythonPipelineControls(unittest.TestCase):
         self.assertIn("compiler-fp-native-reference-3.sb", CARRIED["compiler_profile"])
         self.assertIn("92b00f346db164319cef9c3b07bee730d3ec8454", CARRIED["component_lineage"])
         self.assertIn("6a0642b9b", CARRIED["component_lineage"])
+        self.assertIn(LINEAGE_PLANNER_SHA256, CARRIED["component_lineage"])
+        lineage_path = Path(CARRIED["fixture"]).parent / "component-lineage.json"
+        if lineage_path.is_file():
+            lineage = json.loads(lineage_path.read_text(encoding="utf-8"))
+            self.assertEqual(lineage.get("planner_sha256"), LINEAGE_PLANNER_SHA256,
+                             "documented planner binding drifted from authentic lineage")
+            self.assertEqual(lineage.get("compiler_source_commit"),
+                             "92b00f346db164319cef9c3b07bee730d3ec8454")
         for run, wall in (("fresh-changed", 211.264), ("atomicity", 137.426)):
             result_path = Path(f"/private/tmp/jvm-ghc-pruning-6a064-{run}-1/result.json")
             if result_path.is_file():
@@ -622,13 +691,15 @@ class PracticalNoPythonPipelineControls(unittest.TestCase):
         for name, source in self._heavy_sources().items():
             for marker in ("_admitted", "helpers._compile", "_place_only_jar",
                            "_check_clean_launch", "_compile_argv",
-                           "_install_shims_and_probe", "_assert_no_production_python",
+                           "_install_shims_and_probe", "_shim_script_files",
+                           "_assert_no_production_python",
                            "write_compact_report"):
                 self.assertIn(marker, source, name)
             for banned in ("sandbox-exec", "SANDBOX_EXEC", "_restricted_profile",
                            "_python_bindings", "_deny_witness", "_prune_compile",
                            "required_compile_launcher", "demo.run_child(",
-                           "basics._compile(", "--save-main-jstg"):
+                           "basics._compile(", "--save-main-jstg",
+                           "owned_shim_dir", "shim_invocation_log"):
                 self.assertNotIn(banned, source, f"{name}: practical lane must not wrap or deny")
 
     def test_admission_and_inspection_roles(self) -> None:
@@ -648,6 +719,7 @@ class PracticalNoPythonPipelineControls(unittest.TestCase):
         assert segment is not None
         for marker in ("_receipt_interpreter",
                        "assert_no_absolute_python_in_commands",
+                       "assert_no_absolute_python_in_texts",
                        "scan_install_for_python_assets", "*.command.txt"):
             self.assertIn(marker, segment)
         receipt_fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
@@ -656,6 +728,29 @@ class PracticalNoPythonPipelineControls(unittest.TestCase):
         assert receipt_segment is not None
         for marker in ("validation-receipt.json", "interpreter"):
             self.assertIn(marker, receipt_segment)
+
+    def test_shim_bindings_are_bound_files(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="practical-no-python-bind-") as raw:
+            shim_dir = Path(raw) / "shims"
+            log_path = evidence.install_recording_shims(shim_dir)
+            bound = _shim_script_files(shim_dir)
+            self.assertEqual(sorted(bound),
+                             [f"shim_{name}" for name in sorted(evidence.SHIM_NAMES)])
+            for name, path in bound.items():
+                self.assertTrue(path.is_file(), f"{name} is not a bound file: {path}")
+            self.assertNotIn(log_path, list(bound.values()),
+                             "mutable invocation log must not be input-bound")
+            with self.assertRaises(OSError):
+                helpers._file_binding(shim_dir)
+            logdir = Path(raw) / "logs"
+            logdir.mkdir()
+            bindings = helpers._record_inputs(
+                self, logdir,
+                files={**bound,
+                       "evidence_helper": Path(evidence.__file__).resolve(strict=True)},
+                commands={"probe": ["python3", "--version"]})
+            helpers._assert_file_bindings(self, bindings)
 
     def test_practical_scope_is_documented(self) -> None:
         doc = ast.get_docstring(ast.parse(Path(__file__).read_text(encoding="utf-8")))
