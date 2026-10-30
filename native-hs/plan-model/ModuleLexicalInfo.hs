@@ -102,7 +102,8 @@ deriveMemberLexicalInfos doc owner first anchors = do
      [one]->Right one
      _->Left "member lexical Info owner body is missing or ambiguous"
   (groups, _) <- deriveLocalClosureEnvironments body
-  let fns = localFunctionGroupMembers =<< groups
+  let fns = (localFunctionGroupMembers =<< groups)
+        ++ map snd (docClosedValueFunctions body)
   specs <- mapM (\fn -> pure (localFunctionIdentity fn
     , localFunctionPhysicalCaptureReps fn, localFunctionArgs fn, localFunctionBody fn)) fns
   unless (nub (map (\(i,_,_,_) -> i) specs)==map (\(i,_,_,_) -> i) specs)

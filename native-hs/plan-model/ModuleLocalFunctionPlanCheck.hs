@@ -4,7 +4,7 @@
 module Main (main) where
 
 import Control.Monad (unless)
-import Data.List (isInfixOf, nub)
+import Data.List (isInfixOf, nub, sort)
 import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json (parseJson)
@@ -22,6 +22,8 @@ main :: IO ()
 main = do
   syntheticControls
   anchorControls
+  predicate009Controls
+  predicateFamilyControls
   args <- getArgs
   path <- case args of
     [] -> pure "tests/e2e/fixtures/upstream-cgrun008/Main.jstg.json"
@@ -223,6 +225,356 @@ anchorControls = do
   assert "anchored resume with a foreign entry refuses"
     (isLeft (validateLexicalInfoRows owner 0 [(fn,3)] [thunkInFn,foreignEntry]))
   putStrLn "ModuleLocalFunctionPlanCheck: lexical function_id anchor contract passed"
+
+-- | Source-derived narrow local-predicate family for upstream cgrun009:
+-- takeWhile applied to a closed single-argument predicate whose body
+-- saturates one Int constructor before calling the comparison. Every
+-- fact below is read off the qualified fixture document; no source
+-- text is matched and no analysis refusal string is altered.
+predicate009Controls :: IO ()
+predicate009Controls = do
+  raw <- readFile "tests/e2e/fixtures/upstream-cgrun009/Main.jstg.json"
+  doc <- either fail pure (parseJson raw >>= readAstDoc)
+  (owner, body) <- sourceMainSat009 doc
+  ownerKey <- case ownerToIdentity owner of Just k -> pure k; Nothing -> fail "cgrun009 owner lacks a full binding identity"
+  assert "cgrun009 owner declares no recursive static groups" (not (ownerHasStaticGroups doc ownerKey))
+  (predBind, predBinder, predUpdate, predFree, predFormals, predBody, predTypeReps) <- case
+    [(bind, binder, upd, caps, params, pbody, treps)
+    | bind@(AstBind binder (AstClosure upd _ caps params pbody treps _)) <- collectBinds body
+    , length params == 1] of
+    [one] -> pure one
+    _ -> fail "cgrun009 source must declare one exact single-argument predicate closure"
+  let predIdent = binderIdent predBinder
+  formal <- case predFormals of
+    [argument] -> pure (binderIdent argument)
+    _ -> fail "cgrun009 predicate must keep one exact formal"
+  assert "predicate is a closed reentrant single-lifted-formal closure"
+    (predFree == [] && predUpdate == "reentrant"
+      && predTypeReps == Just [AstRep "lifted"]
+      && case predFormals of
+        [argument] -> binderReps argument == [AstRep "lifted"]
+        _ -> False)
+  let (satBinds, cmpTail) = unwindSpine predBody
+  (satBinder, cmpFun, cmpArgs) <- case (satBinds, cmpTail) of
+    ([AstBind binder satRhs], AstApp fun args) -> do
+      assert "saturation is a single int-number constructor field"
+        (case satRhs of
+          AstConRhs _ _ [AstLitArg (NumberLiteral "int" _)] _ -> True
+          _ -> False)
+      pure (binder, fun, args)
+    _ -> fail "predicate body must allocate one saturation thunk before its comparison call"
+  assert "comparison consumes dictionary, formal then saturation in source order"
+    (isGlobalRef cmpFun && case cmpArgs of
+      [AstVar dict, AstVar argument, AstVar saturation] ->
+        isGlobalRef dict && argument == formal && saturation == binderIdent satBinder
+      _ -> False)
+  assert "predicate returns the comparison result with no local Bool split"
+    (null (collectCases predBody))
+  let (topBinds, topTail) = unwindSpine body
+  listBody <- case (topBinds, topTail) of
+    ([AstBind binder (AstClosure "updatable" "current" [] [] cbody _ _)], AstApp lenFun lenArgs) -> do
+      assert "take-list consumer applies length to a dictionary and the take-list thunk"
+        (isGlobalRef lenFun && case lenArgs of
+          [AstVar dict, AstVar takeList] -> isGlobalRef dict && takeList == binderIdent binder
+          _ -> False)
+      pure cbody
+    _ -> fail "cgrun009 body must bind the take-list thunk before its length call"
+  let (spineBinds, spineTail) = unwindSpine listBody
+  (takeFun, takeArgs) <- case spineTail of
+    AstApp fun args -> pure (fun, args)
+    _ -> fail "take-list body must end in the takeWhile application"
+  assert "takeWhile consumes the predicate then the given list in source order"
+    (isGlobalRef takeFun && length spineBinds == 19 && case (takeArgs, init spineBinds) of
+      ([AstVar predicate, AstVar given], consCells) ->
+        predicate == predIdent && not (null consCells)
+          && given == binderIdent (bindBinder (last consCells))
+      _ -> False)
+  assert "predicate binding closes the operand spine after the list cells"
+    (not (null spineBinds) && case last spineBinds of
+      AstBind binder rhs -> binderIdent binder == predIdent
+        && case rhs of AstClosure _ _ [] [_] _ _ _ -> True; _ -> False)
+  assert "list spine cells are constructor allocations, never nested calls"
+    (all isConsCell (init spineBinds))
+  let apps = collectApps body
+      appFuns = [fun | AstApp fun _ <- apps]
+  assert "body performs exactly the length, takeWhile and comparison calls"
+    (length apps == 3 && all isGlobalRef appFuns)
+  assert "predicate is consumed once as a call argument, never as a direct callee"
+    (length [() | AstApp _ args <- apps, AstVar value <- args, value == predIdent] == 1
+      && all (/= predIdent) appFuns)
+  assert "Int operand saturations are the nine list elements plus the comparison bound"
+    (sort (intSaturationValues body) == ["1","2","3","4","5","6","6","7","8","9"])
+  -- Root diagnosis (walkRhs dropped closure formals, fixed): the nested
+  -- inventory traversal lost formal x inside the predicate, even though
+  -- the use checker sees it. With formals threaded, both derivations
+  -- accept the body with no members; the wrapped twin below distinguishes
+  -- this bug (it passed through checkBindingUse all along).
+  (envGroups, envs) <- either fail pure (deriveLocalClosureEnvironments body)
+  assert "009 body carries no recursive static groups" (null envGroups)
+  predEnv <- case [env | env <- envs, localClosureIdentity env == predIdent] of
+    [one] -> pure one
+    _ -> fail "cgrun009 predicate lacks a unique closure environment"
+  assert "predicate closure environment is empty: closed, no captures"
+    (localClosureSourceCaptures predEnv == []
+      && localClosureCaptureMap predEnv == []
+      && localClosurePhysicalCaptures predEnv == [])
+  bodyGroups <- either fail pure (analyzeLocalFunctionGroups body)
+  assert "group analysis accepts the closed predicate with no members"
+    (null bodyGroups)
+  case analyzeLocalFunctionGroupsIn [(formal, lifted)] predBody of
+    Right nestedGroups ->
+      assert "predicate body is well-formed given its formal" (null nestedGroups)
+    Left msg -> fail ("predicate body should accept its formal in scope: " ++ msg)
+  let probeExt = AstIdent BindingEntity (Just "probe-unit") (Just "Probe") "v" "ext" Nothing Nothing
+      wrapped = AstLet False [predBind] (AstApp probeExt [])
+  -- The wrapped closure must agree with the sub-scope check above: both
+  -- exercise the same predicate body with the formal in scope. A split
+  -- verdict here would localize the body-level refusal precisely.
+  case analyzeLocalFunctionGroups wrapped of
+    Right wrappedGroups ->
+      assert "nested formal-bearing closure needs no group even without use sites"
+        (null wrappedGroups)
+    Left msg -> fail ("wrapped predicate should stay group-free: " ++ msg)
+  -- Closed-function-value lane: the lexical plan admits the predicate
+  -- bind with no row, discovery names exactly the predicate, and the
+  -- Info/member derivations cover it with an empty physical environment.
+  -- The take-list thunk keeps the single entry row; the predicate body is
+  -- covered by anchored member rows (none needed for its straight-line
+  -- saturation plus comparison call).
+  takeThunk009 <- case topBinds of
+    [AstBind takeBind _] -> pure (binderIdent takeBind)
+    _ -> fail "cgrun009 body must bind exactly the take-list thunk at top level"
+  lexicalPlan009 <- either fail pure (analyzeLexicalThunkPlan doc ownerKey)
+  assert "lexical plan covers only the take-list thunk, never the predicate"
+    (map thunkLocal (lexicalThunks lexicalPlan009) == [takeThunk009])
+  let valueFns009 = docClosedValueFunctions body
+  assert "exactly the predicate is discovered as a closed function value"
+    (map (localFunctionIdentity . snd) valueFns009 == [predIdent]
+      && all (null . localFunctionSourceCaptures . snd) valueFns009)
+  entryRows009 <- either fail pure (deriveLexicalInfos doc ownerKey 0)
+  functionRows009 <- either fail pure (deriveLocalFunctionInfos doc ownerKey 0 entryRows009)
+  predRow009 <- case functionRows009 of
+    [one] -> pure one
+    _ -> fail "cgrun009 must derive exactly one local-function row"
+  assert "predicate row carries one lifted formal and an empty environment"
+    (lfiIdentity predRow009 == predIdent
+      && lfiFormalArity predRow009 == 1
+      && lfiFormalReps predRow009 == ["lifted"]
+      && lfiResultReps predRow009 == ["lifted"]
+      && lfiSourceCaptures predRow009 == []
+      && lfiCaptureMap predRow009 == []
+      && lfiPhysicalCaptures predRow009 == []
+      && (lfiIncomingW predRow009, lfiIncomingR predRow009) == (0, 1))
+  (fullRows009, fullFunctions009) <- either fail pure (deriveLexicalInfosWithMembers doc ownerKey 0)
+  assert "member slice covers the predicate with no member rows"
+    (fullFunctions009 == functionRows009
+      && all ((/= Just predIdent) . lexicalInfoFunction) fullRows009
+      && length fullRows009 == length entryRows009)
+  putStrLn "ModuleLocalFunctionPlanCheck: cgrun009 predicate shape controls passed"
+
+-- | Synthetic acceptance/refusal twins for the predicate Bool/application
+-- family: closed and capturing single-argument predicates returning a
+-- lifted comparison result. Built from bare IR terms, never source text;
+-- refusals are observed, never reworded.
+predicateFamilyControls :: IO ()
+predicateFamilyControls = do
+  let local name ordinal = AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ordinal)
+      binder ident = AstBinder ident [AstRep "lifted"] Nothing
+      closure captures argument body = AstClosure "reentrant" "dont-care" captures [binder argument]
+        body (Just [AstRep "lifted"]) Nothing
+      global name = AstIdent BindingEntity (Just "u") (Just "M") "v" name Nothing Nothing
+      dict = global "dict"
+      cmpF = global "cmp"
+      extF = global "ext"
+      con ident = AstConRhs "current" ident [] Nothing
+      predicate name ordinal formal body =
+        AstBind (binder (local name ordinal)) (closure [] formal body)
+  -- A formal-bearing closure with a bare application body stays accepted
+  -- in a non-recursive let: the inner let tail using the formal is the
+  -- exact trigger the cgrun009 refusal pins above.
+  let bareP = local "bare" 70
+      bareX = local "bareX" 71
+      bare = AstLet False [AstBind (binder bareP)
+        (closure [] bareX (AstApp extF [AstVar bareX]))]
+        (AstApp extF [])
+  case analyzeLocalFunctionGroups bare of
+    Right bareGroups ->
+      assert "bare-app predicate body needs no allocating scope" (null bareGroups)
+    Left msg -> fail ("bare-app predicate should stay accepted: " ++ msg)
+  -- Closed predicate with a saturated direct call: the static arity-one
+  -- shape with an empty environment.
+  let p = local "pred" 0
+      x = local "x" 1
+      datum = local "datum" 2
+      closed = AstLet False [AstBind (binder datum) (con datum)]
+        (AstLet True [predicate "pred" 0 x (AstApp cmpF [AstVar dict, AstVar x])]
+          (AstApp p [AstVar datum]))
+  (closedGroups, _) <- either fail pure (deriveLocalClosureEnvironments closed)
+  closedFn <- case concatMap localFunctionGroupMembers closedGroups of
+    [one] -> pure one
+    _ -> fail "closed predicate group is missing its unique member"
+  assert "closed predicate derives one static member with an empty environment"
+    (length closedGroups == 1 && localFunctionIdentity closedFn == p
+      && length (localFunctionArgs closedFn) == 1
+      && localFunctionSourceCaptures closedFn == []
+      && localFunctionPhysicalCaptures closedFn == []
+      && localFunctionCaptureMap closedFn == [])
+  (closedMapping, closedPhysical) <- either fail pure
+    (lowerKnownCaptureList (concatMap localFunctionGroupMembers closedGroups) [(datum, lifted)] [p])
+  assert "closed predicate call environment is empty"
+    (closedMapping == [LocalFunctionCapture p []] && closedPhysical == [])
+  -- The 009 use shape at recursive scope: passing the predicate as an
+  -- ordinary call argument escapes and refuses.
+  let escape = AstLet False [AstBind (binder datum) (con datum)]
+        (AstLet True [predicate "pred" 10 x (AstApp cmpF [AstVar dict, AstVar x])]
+          (AstApp extF [AstVar (local "pred" 10), AstVar datum]))
+  assert "predicate passed as a call argument escapes and refuses" (isLeft (deriveLocalClosureEnvironments escape))
+  -- Partial application of the predicate refuses on arity.
+  let partial = AstLet False [AstBind (binder datum) (con datum)]
+        (AstLet True [predicate "pred" 20 x (AstApp cmpF [AstVar dict, AstVar x])]
+          (AstApp (local "pred" 20) []))
+  assert "partial predicate call refuses" (isLeft (deriveLocalClosureEnvironments partial))
+  -- Capturing predicate: one lifted data capture lands in the physical
+  -- environment in source order.
+  let sat = local "sat" 30
+      px = local "px" 31
+      capturing = AstLet False [AstBind (binder sat) (con sat)]
+        (AstLet True [AstBind (binder (local "pred" 32))
+          (closure [sat] px (AstApp cmpF [AstVar dict, AstVar sat]))]
+          (AstApp (local "pred" 32) [AstVar sat]))
+  (capturingGroups, _) <- either fail pure (deriveLocalClosureEnvironments capturing)
+  capturingFn <- case concatMap localFunctionGroupMembers capturingGroups of
+    [one] -> pure one
+    _ -> fail "capturing predicate group is missing its unique member"
+  assert "capturing predicate retains its Int operand in the physical environment"
+    (localFunctionSourceCaptures capturingFn == [sat]
+      && localFunctionPhysicalCaptures capturingFn == [sat]
+      && localFunctionCaptureMap capturingFn == [LocalFunctionCapture sat [sat]])
+  -- A nullary closure is not a function and refuses recursive position.
+  let thunk = local "thunk" 40
+      nullary = AstLet True [AstBind (binder thunk)
+        (AstClosure "reentrant" "dont-care" [] [] (AstApp cmpF [AstVar dict]) (Just [AstRep "lifted"]) Nothing)]
+        (AstApp extF [AstVar datum])
+  assert "nullary closure refuses recursive function position" (isLeft (deriveLocalClosureEnvironments nullary))
+  -- A body dependency that is neither a formal nor a capture refuses.
+  let missing = local "missing" 50
+      mx = local "mx" 51
+      uncaptured = AstLet False [AstBind (binder datum) (con datum)]
+        (AstLet True [predicate "pred" 52 mx (AstApp cmpF [AstVar dict, AstVar missing])]
+          (AstApp (local "pred" 52) [AstVar datum]))
+  assert "predicate body with an uncaptured local dependency refuses"
+    (isLeft (deriveLocalClosureEnvironments uncaptured))
+  -- Two predicates sharing one saturation each resolve that operand.
+  let shared = local "shared" 60
+      ax = local "ax" 61
+      bx = local "bx" 62
+      both = AstLet False [AstBind (binder shared) (con shared)]
+        (AstLet True
+          [ AstBind (binder (local "pa" 63)) (closure [shared] ax (AstApp cmpF [AstVar dict, AstVar shared]))
+          , AstBind (binder (local "pb" 64)) (closure [shared] bx (AstApp cmpF [AstVar dict, AstVar shared]))]
+          (AstApp (local "pa" 63) [AstVar shared]))
+  (sharedGroups, _) <- either fail pure (deriveLocalClosureEnvironments both)
+  let sharedMembers = concatMap localFunctionGroupMembers sharedGroups
+  (toA, physA) <- either fail pure
+    (lowerKnownCaptureList sharedMembers [(shared, lifted)] [local "pa" 63])
+  (toB, physB) <- either fail pure
+    (lowerKnownCaptureList sharedMembers [(shared, lifted)] [local "pb" 64])
+  assert "shared Int operand resolves per predicate call environment"
+    (map physicalCaptureIdentities toA == [[shared]] && physA == [shared]
+      && map physicalCaptureIdentities toB == [[shared]] && physB == [shared])
+  assert "shared operand missing from the allocating scope refuses"
+    (isLeft (lowerKnownCaptureList sharedMembers [] [local "pa" 63]))
+  -- A non-current cost centre never becomes a function value, even when
+  -- every other field matches the closed shape. Profiling and CAF
+  -- semantics stay out of the value lane.
+  let cafP = local "cafPred" 72
+      cafX = local "cafX" 73
+      cafDatum = local "cafDatum" 74
+      cafShaped = AstBind (binder cafP)
+        (AstClosure "reentrant" "caf" [] [binder cafX]
+          (AstApp cmpF [AstVar dict, AstVar cafX]) (Just [AstRep "lifted"]) Nothing)
+      cafSource = AstLet False [AstBind (binder cafDatum) (con cafDatum)]
+        (AstLet False [cafShaped] (AstApp extF [AstVar cafDatum]))
+  assert "non-current cost centre never becomes a function value"
+    (closedFunctionValue cafShaped == Nothing
+      && null (docClosedValueFunctions cafSource))
+  putStrLn "ModuleLocalFunctionPlanCheck: predicate Bool/application family controls passed"
+
+sourceMainSat009 :: AstDoc -> IO (AstIdent, AstExpr)
+sourceMainSat009 doc = case
+  [(binderIdent binder, body)
+  | AstBindGroup _ binds <- astItems doc
+  , AstBind binder AstClosure{closureBody=body} <- binds
+  , identUnit (binderIdent binder) == Just (astUnit doc)
+  , identModule (binderIdent binder) == Just (astModule doc)
+  , identName (binderIdent binder) == "main_sat"] of
+  [(owner, body)] -> pure (owner, body)
+  _ -> fail "cgrun009 source must declare one exact owned main_sat entry"
+
+isGlobalRef :: AstIdent -> Bool
+isGlobalRef ident = identUnit ident /= Nothing && identModule ident /= Nothing
+
+isConsCell :: AstBind -> Bool
+isConsCell (AstBind _ (AstConRhs _ _ _ _)) = True
+isConsCell _ = False
+
+bindBinder :: AstBind -> AstBinder
+bindBinder (AstBind binder _) = binder
+
+unwindSpine :: AstExpr -> ([AstBind], AstExpr)
+unwindSpine (AstLet False binds rest) =
+  let (later, tail_) = unwindSpine rest in (binds ++ later, tail_)
+unwindSpine other = ([], other)
+
+collectBinds :: AstExpr -> [AstBind]
+collectBinds = go
+  where
+    go (AstApp _ _) = []
+    go (AstLit _) = []
+    go (AstCon _ _ _) = []
+    go (AstOp _ _ _ _) = []
+    go (AstCase scrut _ _ alts) = go scrut ++ concat [go branch | AstAlt _ _ branch <- alts]
+    go (AstLet _ binds rest) = binds ++ concatMap goBind binds ++ go rest
+    go (AstLetNoEscape _ binds rest) = binds ++ concatMap goBind binds ++ go rest
+    go (AstTick _ body) = go body
+    goBind (AstBind _ rhs) = case rhs of
+      AstClosure _ _ _ _ body _ _ -> go body
+      AstConRhs _ _ _ _ -> []
+
+collectApps :: AstExpr -> [AstExpr]
+collectApps = go
+  where
+    go app@(AstApp _ _) = [app]
+    go (AstLit _) = []
+    go (AstCon _ _ _) = []
+    go (AstOp _ _ _ _) = []
+    go (AstCase scrut _ _ alts) = go scrut ++ concat [go branch | AstAlt _ _ branch <- alts]
+    go (AstLet _ binds rest) = concatMap goBind binds ++ go rest
+    go (AstLetNoEscape _ binds rest) = concatMap goBind binds ++ go rest
+    go (AstTick _ body) = go body
+    goBind (AstBind _ rhs) = case rhs of
+      AstClosure _ _ _ _ body _ _ -> go body
+      AstConRhs _ _ _ _ -> []
+
+collectCases :: AstExpr -> [AstExpr]
+collectCases = go
+  where
+    go app@(AstCase scrut _ _ alts) = app : (go scrut ++ concat [go branch | AstAlt _ _ branch <- alts])
+    go (AstApp _ _) = []
+    go (AstLit _) = []
+    go (AstCon _ _ _) = []
+    go (AstOp _ _ _ _) = []
+    go (AstLet _ binds rest) = concatMap goBind binds ++ go rest
+    go (AstLetNoEscape _ binds rest) = concatMap goBind binds ++ go rest
+    go (AstTick _ body) = go body
+    goBind (AstBind _ rhs) = case rhs of
+      AstClosure _ _ _ _ body _ _ -> go body
+      AstConRhs _ _ _ _ -> []
+
+intSaturationValues :: AstExpr -> [String]
+intSaturationValues expression =
+  [value | AstBind _ rhs <- collectBinds expression
+  , AstConRhs _ _ [AstLitArg (NumberLiteral "int" value)] _ <- [rhs]]
 
 ownerToIdentity :: AstIdent -> Maybe LM.Identity
 ownerToIdentity (AstIdent BindingEntity (Just u) (Just m) "v" name parent ordinal)

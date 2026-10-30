@@ -13,6 +13,7 @@ module ModuleLexicalThunkPlan
  , analyzeLocalFunctionGroupsIn, docLocalFunctionGroups, ownerHasStaticGroups
  , deriveLocalClosureEnvironments, lowerKnownCaptureList
  , analyzeLexicalThunkPlan
+ , closedFunctionValue, docClosedValueFunctions
  , lifted, word, capture, lookupLocal, canonical, free ) where
 import Control.Monad (unless)
 import Data.List (nub)
@@ -45,7 +46,10 @@ type Facts=([LexicalThunk],[LexicalCase],[LexicalLiteral])
 
 -- | One source-known local function.  Its source capture list remains intact;
 -- the physical environment is a separately derived closure-converted vector.
--- Local function identities never become runtime REF values.
+-- Local function identities never become runtime REF values, except through
+-- the closed-function-value lane below: a genuinely closed function carries
+-- an empty physical environment, so its own Info is already the complete
+-- first-class value the Apply protocol enters.
 data LocalFunction = LocalFunction
  { localFunctionIdentity :: AstIdent
  , localFunctionArgs :: [AstBinder]
@@ -78,6 +82,56 @@ data LocalFunctionCapture = LocalFunctionCapture
  { sourceCaptureIdentity :: AstIdent
  , physicalCaptureIdentities :: [AstIdent]
  } deriving (Eq,Show)
+
+-- | A closed first-class function value: a nonrecursive bind of a fresh
+-- lifted local to a reentrant closure with exactly one lifted formal, a
+-- lifted result and no source captures. Only this exact shape may serve as
+-- a value; capturing closures never become values, so no capture lifetime
+-- or representation decision is hidden here.
+closedFunctionValue :: AstBind -> Maybe LocalFunction
+closedFunctionValue (AstBind binder AstClosure{closureUpdate=update,closureCcs=ccs,closureFree=[],closureArgs=[formal],closureBody=body,closureTypeReps=Just reps,closureDeadEnd=dead})
+ | validLocal (binderIdent binder) && binderReps binder==lifted && binderExported binder==Nothing
+ , update=="reentrant" && ccs=="current" && reps==lifted && dead/=Just True
+ , validLocal (binderIdent formal) && binderReps formal==lifted
+ = Just (LocalFunction (binderIdent binder) [formal] [] [] [] [] body)
+closedFunctionValue _ = Nothing
+
+-- | Closed function values bound by nonrecursive lets anywhere in the owner
+-- body, paired with the closure-body path of their allocating bind. Paths
+-- mirror the group-walk step convention so row labels stay unique and
+-- stable. Bodies must name only their formal besides globals; anything else
+-- refuses downstream in the closure-environment derivation, never here.
+docClosedValueFunctions :: AstExpr -> [([LocalFunctionPathStep], LocalFunction)]
+docClosedValueFunctions = go []
+ where
+  go path expr = case expr of
+   AstLet False binds rest ->
+     concatMap (bindValue path) binds ++ go (path++[LocalFunctionLetBody]) rest
+   AstLet True binds rest ->
+     concatMap (rhsValue path) binds ++ go (path++[LocalFunctionLetBody]) rest
+   AstLetNoEscape _ binds rest ->
+     concatMap (rhsValue path) binds ++ go (path++[LocalFunctionLetBody]) rest
+   AstCase scrut _ _ alts ->
+     go (path++[LocalFunctionCaseScrutinee]) scrut
+       ++ concatMap (\(index, AstAlt _ _ branch) ->
+            go (path++[LocalFunctionCaseAlternative index]) branch) (zip [0..] alts)
+   AstTick _ body -> go (path++[LocalFunctionTickBody]) body
+   _ -> []
+  bindValue path bind@(AstBind binder rhs) = case rhs of
+   AstClosure{closureBody=body} ->
+     [(path++[LocalFunctionClosureBody (binderIdent binder)], fn)
+     | Just fn <- [closedFunctionValue bind], closedValueWellScoped fn]
+       ++ go (path++[LocalFunctionClosureBody (binderIdent binder)]) body
+   _ -> []
+  rhsValue path (AstBind binder AstClosure{closureBody=body}) =
+    go (path++[LocalFunctionClosureBody (binderIdent binder)]) body
+  rhsValue _ _ = []
+
+-- | A closed value body may name only its formal besides globals.
+closedValueWellScoped :: LocalFunction -> Bool
+closedValueWellScoped fn =
+  all (`elem` map binderIdent (localFunctionArgs fn))
+      (filter validLocal (scopedLocalFree (localFunctionBody fn)))
 
 -- | Runtime environment for one real closure allocated beneath a static
 -- known-function scope.  The source list and physical vector stay distinct:
@@ -174,8 +228,12 @@ analyzeLocalFunctionGroupsIn initialVisible expression = do
    AstTick _ body -> walk (path++[LocalFunctionTickBody]) known visible body
    _ -> pure ([],known)
 
-  walkRhs path known visible AstClosure{closureBody=body} = do
-   (groups,_) <- walk path known visible body
+  -- Nested inventory sees the closure's own formals, exactly like the
+  -- use checker and the closure-environment walk do. Without them a
+  -- formal used by an inner let looks unavailable even though the
+  -- allocating scope provides it.
+  walkRhs path known visible AstClosure{closureArgs=args,closureBody=body} = do
+   (groups,_) <- walk path known (visible++[(binderIdent a,binderReps a) | a<-args]) body
    pure groups
   walkRhs _ _ _ _ = pure []
 
@@ -460,8 +518,22 @@ analyzeLexicalThunkPlan doc owner=do
        AstConRhs "current" con args ticks | ticks==Nothing || ticks==Just []->do
          constructor scope con args
          pure empty
+       -- A closed first-class function value binds no row: its member entry
+       -- method covers the body through the anchored member rows, while the
+       -- surrounding chain keeps only the lifted value slot. The tail may
+       -- pass the value to another call or invoke it saturated; both stay
+       -- inside the Apply protocol because the physical environment is empty.
+       AstClosure{} | Just fn<-closedFunctionValue (AstBind b r)->do
+        let formals=map binderIdent (localFunctionArgs fn)
+            needed=filter validLocal (scopedLocalFree (localFunctionBody fn))
+        unless (all (`elem` formals) needed)
+          (Left "closed function value body has a nonlocal dependency")
+        pure empty
        _->Left "lexical let is not an ordinary updatable thunk or current constructor"
-     tailFacts<-walk entry (path++[1]) (scope++[LexicalCapture (binderIdent b) lifted]) static expected rest
+     let valueStatic=case closedFunctionValue (AstBind b r) of
+           Just fn->[(localFunctionIdentity fn,length (localFunctionArgs fn))]
+           Nothing->[]
+     tailFacts<-walk entry (path++[1]) (scope++[LexicalCapture (binderIdent b) lifted]) (static++valueStatic) expected rest
      pure (append nested tailFacts)
    -- Static local-function groups are opaque to the lexical row walk:
    -- the group analysis validates every nested body and the tail uses,
