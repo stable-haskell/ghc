@@ -122,16 +122,41 @@ Scoped identity hold applies ONLY to the target-record producer/consumer seam: i
 6. The API writer remains selectable and tested through Goal 0030 and afterward;
    completing this goal does not authorize removing it.
 7. The installed native `jvm-unknown-java25-ghc` accepts fresh user source and
-   builds an executable JAR in an environment without Python. Check executable,
-   library and helper dependencies and owned child processes; hiding Python
-   from PATH alone does not establish this outcome. The API-writer route may
-   still use its declared JDK/JVM dependency at this stage.
+   builds an executable JAR without a production Python dependency. Use the
+   practical acceptance decision below: absent Python driver/helper assets,
+   failing interpreter shims first on PATH, and inspection of bound executable/
+   dependency records plus observed production child commands for absolute
+   Python interpreters. PATH shims alone are insufficient. Global OS-level
+   Python execution/read prohibition is not required. The API writer may use
+   its declared JDK/JVM dependency; independent Python test oracles remain.
 8. Retain driver regressions for default output, `-o`, `--help`, `--version`,
    paths containing spaces, supported local-module dependencies, arguments,
    syntax errors, unsupported options and failed-build atomicity. Preserve
    compiler-recorded entry selection, `runMainIO`, explicit Haskell stacks,
    CAF initialization, Loader/Linker checks, native lifetimes and shutdown.
    A copied executable JAR runs independently of the compiler installation.
+
+## Current acceptance decision — 2026-10-30
+
+Explicit operator decision: use practical no-Python-dependency acceptance,
+not a global exclusion proof. This supersedes every earlier whole-CLI-denial
+requirement or assignment in this goal and its handoffs. Stop the failing
+whole-CLI nested-sandbox proof. Preserve its original failures as historical
+platform/test evidence; they are neither passes nor current Goal 0029 gates.
+
+Use one coherent test on an authenticated copied installation with Python
+production assets absent. Put failing, invocation-recording `python`,
+`python3` and versioned shims first on PATH. Inspect bound executable/dependency
+records and observed production child commands for absolute interpreters;
+shims do not intercept absolute paths. Exercise fresh and changed source,
+native boot validation/reuse, `--prune`, failed-output preservation and copied
+JAR execution. Carry already-valid assets-absence/pruning results by their
+exact bindings; add only missing shim/command evidence. Never modify global
+interpreters or Nix-store tools. Keep stage/generated-program sandboxes, real
+resource limits, native-driver direction, independent oracles, exact outputs
+and error assertions. No extra-deny policy framework or universal proof is
+required. Demonstrate the agreed behavior with discriminating checks and move
+on; this decision does not declare the whole goal complete.
 
 ## Tests and protected surfaces
 

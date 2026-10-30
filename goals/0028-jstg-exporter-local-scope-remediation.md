@@ -2223,6 +2223,14 @@ ROUTING PRECEDENCE: latest DIRECT user instruction 2026-10-30 14:30KST is
 MUSE-FIRST to conserve Codex tokens. It supersedes ALL maximize-Luna messages,
 including late queued copies consumed13:50–14:29. A queued old message must
 not silently reverse this; only a newer direct user override changes routing.
+Latest DIRECT acceptance decision2026-10-30: practical no-production-Python
+dependency acceptance replaces the whole-CLI nested-sandbox exclusion proof.
+Old failures remain historical/non-gating. Carry exact-bound assets-absence/
+pruning/JAR passes; add only missing failing PATH-shim and absolute production
+command/dependency-record coverage. Native boot validation/reuse, publication,
+semantic oracles and stage/resource safeguards remain. No universal proof or
+new deny-policy framework; proportionate BUILD checks then move on.
+
 Sol Root solely supervises consequential design/review, integration and ONE
 heavy job. No new/refilled native Codex implementation/research/ledger lanes.
 Retain native authors' commits/dirty work through safe handoff; no discarded
@@ -2240,7 +2248,7 @@ corrections. Existing source-agent bounds stay distinct from product limits.
 | Root / Sol | Sole integration/review/resource owner; all heavy Root-only; passing92b/pruning6a prefixes immutable | Native actual008 envelope PASS1.030s @da82b9e99:195913B/SHA2a4851900c2ea5a09bf7489c7b4b520cc2821efced7bc918e9f6d56ec8e5abce/11methods/6lexical/2localfunctions; producer+focusedchecks PASS16.414s. Java64941c92a build PASS23.897s; capturedfixture6PASS; ac5a4f2 check now62controlsPASS/T7689fullcollectorPASS, actual008 clearspublicentryambiguity butcollectorFAIL contextual frame budget internal branch/return beforeLoader. Next consume typed private-function metadata join, one focused Java build/check, then installed008/copiedJAR. |
 | Native Haskell +Java authors | SAFE HANDOFF; original dirty WTs/hash snapshots preserved; no active Codex authors | No new/refilled Codex implementation/research/ledger lanes under DIRECT14:30 MUSE-FIRST. |
 | Muse compiler | Retained LARGE actual008 consumer/installed outcome LIVE19:46:26/PID61717, samefinite SOURCE window ends20:13:29, <=2isolatedchildren; prior2childrendelivered | Previous workflow2isolatedchildren completed andintegrated2a/cb; Rootaf11894c7+da82 native correction/6f169e0ae Java allpreserved. Native outputnowfixed; parentowns fullsource-anchored member-resume flow inLexicalFinishedChecks/FinishedModuleReplay, mirroringnativeexacttwo-waydispatch; oldpublic/unanchored/THUNK-parentstraightlineprofilemustremain. Childregression/actualenvelopepaths reserveddisjoint. ALLheavyRootonly. Prior17:22–19:22windowCLOSED normal19:19; freshfinite source allowance belowexisting2h ceiling, no productcapchange. |
-| Muse pruning | Delivered, not active implementation | Source6a0642b9b: same209-link export at384MiB, parity/copy-only JAR and fresh/changed installed --prune plus atomicity PASS. Immutable qualified prefix retained; strong whole-CLI Python-denial claim remains UNQUALIFIED. |
+| Muse pruning | Delivered, not active implementation | Source6a0642b9b: same209-link export at384MiB, parity/copy-only JAR and fresh/changed installed --prune plus atomicity PASS. Immutable qualified prefix retained; whole-CLI Python-denial proof retired as a gate by explicit2026-10-30 user decision; missing practical shim/absolute-command checks queued. |
 | Muse memory | DELIVERED normal terminal18:47:54; no active child/writer; author retained for real correction | Corrected test-only netdelta135dff6e1; component46checks/12refusals PASS and nativeO0/O1 fingerprint122097059465 PASS. Fresh installed -O0 diagnostic11.275s FAIL/noJar. Qualified frontend capture3.217s confirms PinnedLifecycle document depth263>256 (47394B, tokens4204), Main depth13. Maintained actual-installed E2E3c96966d2+6c7dfaf8b intaken5d2c62e98+066b4d0cc, setup8PASS (0.012s); full JVM case remains BLOCKED/no bound or oracle change. |
 | Prior ledger/upstream/timing/runtime authors | Delivered/retired, not active implementation | Existing ledger; no duplicate reporting lane. Qualified runtime components retained; compiled scheduler/STM qualification open. |
 
