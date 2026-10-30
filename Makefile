@@ -1063,6 +1063,14 @@ native-installed-cgrun003-timings-check: ## Measure fresh installed-native cgrun
 	  { echo "native-installed-cgrun003-timings-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_cli_timings.py NativeInstalledCliTimings.test_fresh_cgrun003_with_timings -v
 
+.PHONY: native-installed-cgrun007-check
+native-installed-cgrun007-check: ## Run fresh native GHC vs installed-native cgrun007 with two copied-JAR launches inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-installed-cgrun007-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_algebraic_tree_pipeline.py NativeAlgebraicTreePipeline.test_cgrun007_matches_fresh_native_and_two_copied_jar_runs -v
+
 .PHONY: native-installed-cli-recompile-args-check
 native-installed-cli-recompile-args-check: ## Run the installed-CLI changed-greeting and program-args legs inside an admitted controller
 	@set -eu; \
