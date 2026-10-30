@@ -168,6 +168,14 @@ data FinishedOp
   | FArrayStore
   | FArrayStoreLong
   | FNew String
+  -- | Bounded guest-array allocation for source-bound capture
+  -- environments (scheduling sat Pap vectors). Counts are explicit
+  -- source-bound immediates, 0 (empty lane) to 64 (bank capacity).
+  -- 'FNewRefArray' allocates @Object[]@ ONLY, never an arbitrary
+  -- element class; element stores use the existing array-store ops.
+  | FNewWordArray Int
+  | FNewRefArray Int
+  | FNewByteArray Int
   | FDup
   | FPop
   | FPop2
@@ -284,6 +292,9 @@ encodeOp op = case op of
   FArrayStore -> PObj [("op", PStr "aastore")]
   FArrayStoreLong -> PObj [("op", PStr "lastore")]
   FNew cls -> PObj [("class", PStr cls), ("op", PStr "new")]
+  FNewWordArray count -> PObj [("count", PInt (toInteger count)), ("op", PStr "new_word_array")]
+  FNewRefArray count -> PObj [("count", PInt (toInteger count)), ("op", PStr "new_ref_array")]
+  FNewByteArray count -> PObj [("count", PInt (toInteger count)), ("op", PStr "new_byte_array")]
   FDup -> PObj [("op", PStr "dup")]
   FPop -> PObj [("op", PStr "pop")]
   FPop2 -> PObj [("op", PStr "pop2")]
@@ -466,6 +477,9 @@ decodeOp ctx val = do
     "new" -> do
       checkKeys ctx ["class", "op"] [] kvs
       FNew <$> (planField "class" kvs >>= reqNonempty (ctx ++ ".class"))
+    "new_word_array" -> FNewWordArray <$> arrayCountField ctx kvs
+    "new_ref_array" -> FNewRefArray <$> arrayCountField ctx kvs
+    "new_byte_array" -> FNewByteArray <$> arrayCountField ctx kvs
     "dup" -> bare ctx kvs FDup
     "pop" -> bare ctx kvs FPop
     "pop2" -> bare ctx kvs FPop2
@@ -518,6 +532,18 @@ slotField ctx kvs = do
   unless (0 <= slot && slot <= 65535)
     (Left ("slot out of local range at " ++ ctx))
   pure (fromInteger slot)
+
+-- | Source-bound guest-array length: an explicit immediate, 0 (empty
+-- lane) to 64 (existing bank capacity). Duplicates, unknown keys,
+-- negatives and 65+ refuse at decode; no unlimited, dynamic,
+-- multidimensional or arbitrary-class allocation is expressible.
+arrayCountField :: String -> [(String, JVal)] -> Either String Int
+arrayCountField ctx kvs = do
+  checkKeys ctx ["op", "count"] [] kvs
+  count <- planField "count" kvs >>= asInt (ctx ++ ".count")
+  unless (0 <= count && count <= 64)
+    (Left ("array count outside source-bound 0..64 at " ++ ctx))
+  pure (fromInteger count)
 
 refFields :: String -> [(String, JVal)] -> Either String (String, String, String)
 refFields ctx kvs = do
@@ -1508,6 +1534,9 @@ checkOp ctx owner maxLocals op = case op of
   FArrayStore -> Right ()
   FArrayStoreLong -> Right ()
   FNew cls -> checkRtsClass cls
+  FNewWordArray count -> arrayCountOk count
+  FNewRefArray count -> arrayCountOk count
+  FNewByteArray count -> arrayCountOk count
   FDup -> Right ()
   FPop -> Right ()
   FPop2 -> Right ()
@@ -1556,6 +1585,9 @@ checkOp ctx owner maxLocals op = case op of
     slotOk slot =
       unless (0 <= slot && slot < maxLocals)
         (Left ("slot outside max_locals at " ++ ctx ++ ": " ++ show slot))
+    arrayCountOk count =
+      unless (0 <= count && count <= 64)
+        (Left ("array count outside source-bound 0..64 at " ++ ctx ++ ": " ++ show count))
     validLabel name = not (null name) && all isLabelChar name
     checkField isPut o n d
       | (o, n, d) `elem` fiberFields = Right ()

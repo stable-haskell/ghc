@@ -118,16 +118,16 @@ resumeInstall resumeClass =
   , FPutField fiber "next" "Lghcjvm/rts/Info;"
   ]
 
--- | Blocking status discipline, mirroring @MVarFamily@: @BLOCK@ (or
--- any other nonzero status) returns immediately unchanged with no
--- post-fiber access; immediate @CONTINUE@ (zero) converts to
+-- | Blocking status discipline, mirroring @MVarFamily@: @dup@ the
+-- status, @ifeq@ over the immediate return for nonzero (@BLOCK@ or
+-- any other nonzero status returns immediately unchanged with no
+-- post-fiber access), and convert immediate @CONTINUE@ (zero) to
 -- @RETURN@ (2) so the dispatcher pops to the caller resume instead
 -- of re-entering stale @f.next@.
 blockOrReturn :: String -> [FinishedOp]
-blockOrReturn parkedLabel =
-  [ FDup, FIfNe parkedLabel
-  , FPop, FLdcInt 2, FIReturn
-  , FLabel parkedLabel, FIReturn
+blockOrReturn convertLabel =
+  [ FDup, FIfEq convertLabel, FIReturn
+  , FLabel convertLabel, FPop, FLdcInt 2, FIReturn
   ]
 
 -- | @putMVar#@: install @MVarPutResume@, stage the value in @f.r[1]@

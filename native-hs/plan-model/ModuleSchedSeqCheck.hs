@@ -82,9 +82,8 @@ main = do
       , FLoadRef 7
       , FCheckCast "ghcjvm.rts.MVar", FLoadRef 1
       , FInvokeVirtual "ghcjvm.rts.MVar" "take" "(Lghcjvm/rts/Fiber;)I"
-      , FDup, FIfNe "mvar_take_parked"
-      , FPop, FLdcInt 2, FIReturn
-      , FLabel "mvar_take_parked", FIReturn
+      , FDup, FIfEq "mvar_take_parked", FIReturn
+      , FLabel "mvar_take_parked", FPop, FLdcInt 2, FIReturn
       ])
   assert "putMVar# installs MVarPutResume and converts CONTINUE to RETURN"
     (mvarPutOps [FLoadRef 3] [FLoadRef 4] ==
@@ -98,15 +97,15 @@ main = do
       , FLoadRef 3
       , FCheckCast "ghcjvm.rts.MVar", FLoadRef 1
       , FInvokeVirtual "ghcjvm.rts.MVar" "put" "(Lghcjvm/rts/Fiber;)I"
-      , FDup, FIfNe "mvar_put_parked"
-      , FPop, FLdcInt 2, FIReturn
-      , FLabel "mvar_put_parked", FIReturn
+      , FDup, FIfEq "mvar_put_parked", FIReturn
+      , FLabel "mvar_put_parked", FPop, FLdcInt 2, FIReturn
       ])
   assert "BLOCK returns unchanged with no post-fiber access"
     (let takeCode = mvarTakeOps [FLoadRef 7]
-         (_, after) = break (== FLabel "mvar_take_parked") takeCode
-     in after == [FLabel "mvar_take_parked", FIReturn]
-        && FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;" `elem` takeCode)
+         (before, after) = break (== FLabel "mvar_take_parked") takeCode
+     in after == [FLabel "mvar_take_parked", FPop, FLdcInt 2, FIReturn]
+        && FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;" `elem` takeCode
+        && drop (length before - 3) before == [FDup, FIfEq "mvar_take_parked", FIReturn])
   assert "fork# builder spawns on the current fiber and returns RETURN"
     (forkOps [FLoadRef 6] 8 ==
       [ FLoadRef 1, FLoadRef 6

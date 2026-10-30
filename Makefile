@@ -1399,6 +1399,7 @@ native-sched-sat-check: ## Check sat-action capture plans and staged constructio
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-sat-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/sched-sat-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-sat-check" +RTS -M384m -RTS
+	@if [ -n "$(SCHEDULING_JSTG)" ]; then timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-sat-check" "$(SCHEDULING_JSTG)" +RTS -M384m -RTS; fi
 .PHONY: native-sched-catch-check
 .NOTPARALLEL: native-sched-catch-check
 native-sched-catch-check: ## Check catch-frame emission helpers

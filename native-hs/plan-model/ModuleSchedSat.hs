@@ -19,11 +19,13 @@
 -- slots after construction and then @seal@).
 module ModuleSchedSat
   ( SatCapture (..)
+  , SatCaptureSite (..)
   , satCapturePlan
   , satPrivateInfo
   , satCaptureOps
   ) where
 
+import Control.Monad (unless)
 import FinishedMethod (FinishedOp (..))
 import Jstg.Ast (AstBinder, AstIdent, AstRep (..), binderIdent, binderReps, identName)
 import ModuleSchedSeq (SchedSat (..))
@@ -79,14 +81,17 @@ resolveLane scope ident =
     [reps] -> classifyLane ident reps
     _ -> Left ("scheduling sat free variable " ++ identName ident ++ " is ambiguous in scope")
 
--- | Lane by representation spelling: @lifted@ rides @refs@, @int@
--- rides @words@ (the only physical capture spellings, mirroring the
--- local-function capture contract). Anything else, including VOID,
--- refuses rather than guesses.
+-- | Lane by representation spelling, resolved against the actual
+-- pinned-frontend captures: @lifted@ rides @refs@, @int@ rides
+-- @words@, and @unlifted@ 'MVar#' rides @refs@ (a single-reference
+-- carrier is a physical reference lane, mirroring the @Con$R1@ read
+-- window). Anything else, including VOID, refuses rather than
+-- guesses; VOID is zero-width and erased, never a Pap lane.
 classifyLane :: AstIdent -> [AstRep] -> Either String FreeLane
 classifyLane ident reps = case reps of
   [] -> Left ("scheduling sat free variable " ++ identName ident ++ " is VOID and unrepresentable")
   [AstRep "lifted"] -> Right FreeRef
+  [AstRep "unlifted"] -> Right FreeRef
   [AstRep "int"] -> Right FreeWord
   _ -> Left ("scheduling sat free variable " ++ identName ident ++ " has an unsupported representation")
 
@@ -129,14 +134,47 @@ satPrivateInfo capture =
 -- existing element stores and the cloning @Pap@ @new@\/@\<init\>@
 -- triple), with no loops, no new RTS interface and no hand-written
 -- runtime. The mechanical writer, envelope schema and validator windows
--- admit these spellings only with their exact descriptors, coordinated
--- with Root after the MVar batch.
-satCaptureOps :: SatCapture -> [(AstIdent, Int)] -> Either String [FinishedOp]
-satCaptureOps capture slotEnv = do
+-- admit these spellings only with their exact descriptors (R3 array
+-- decision: 0..64 source-bound counts, @Object[]@ only).
+--
+-- The parent supplies the construction site: info-load prefixes for
+-- the Pap descriptor and the action FUNCTION (scaffold-owned private
+-- infos, mirroring the module @infos@ table loads), three scratch
+-- locals holding the built env arrays (parent-assigned beyond its
+-- method bank, since the constructor takes the arrays after @new@),
+-- and the local receiving the Pap value.
+data SatCaptureSite = SatCaptureSite
+  { satDescCode :: [FinishedOp]
+  , satFunCode :: [FinishedOp]
+  , satWordsSlot :: Int
+  , satRefsSlot :: Int
+  , satTagsSlot :: Int
+  , satActionSlot :: Int
+  } deriving (Eq, Show)
+
+satCaptureOps :: SatCapture -> [(AstIdent, Int)] -> SatCaptureSite -> Either String [FinishedOp]
+satCaptureOps capture slotEnv site = do
   wordSlots <- mapM (resolveSlot slotEnv) (satFreeW capture)
   refSlots <- mapM (resolveSlot slotEnv) (satFreeR capture)
-  let _prefix = map FLoadWord wordSlots ++ map FLoadRef refSlots
-  Left "scheduling sat capture needs array-alloc ops (proposed)"
+  unless (null wordSlots)
+    (Left "scheduling sat capture needs word env byte tags (proposed)")
+  let nw = length wordSlots
+      nr = length refSlots
+      fillWord i slot = [FDup, FLdcInt i, FLoadWord slot, FArrayStoreLong]
+      fillRef i slot = [FDup, FLdcInt i, FLoadRef slot, FArrayStore]
+  pure $
+    [FNewWordArray nw] ++ concat (zipWith fillWord [0..] wordSlots) ++ [FStoreRef (satWordsSlot site)]
+    ++ [FNewRefArray nr] ++ concat (zipWith fillRef [0..] refSlots) ++ [FStoreRef (satRefsSlot site)]
+    ++ [FNewByteArray (nw + nr), FStoreRef (satTagsSlot site)]
+    ++ [FNew "ghcjvm.rts.Pap", FDup]
+    ++ satDescCode site
+    ++ satFunCode site
+    ++ [ FLoadRef (satWordsSlot site), FLoadRef (satRefsSlot site)
+       , FLoadRef (satTagsSlot site), FLdcInt (satArityLeft capture)
+       , FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
+           "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+       , FStoreRef (satActionSlot site)
+       ]
 
 -- | Resolve one canonical-lane free ident to its parent-assigned
 -- physical local by FULL 'AstIdent' equality.

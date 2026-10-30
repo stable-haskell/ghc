@@ -37,6 +37,7 @@ module ModuleSchedSeq
   , schedSeqLayout
   , schedSeqRefs
   , schedSeqValidate
+  , schedSeqFormals
   , unitTupleCon
   , walkSites
   , schedSiteFrees
@@ -117,7 +118,7 @@ data SchedScrut
   = ScrutExtCall AstIdent [AstArg]
   | ScrutMVarEnter AstIdent
   | ScrutPrimop String [AstArg] [AstRep]
-  | ScrutLetSat AstIdent [SchedSite] SchedTail
+  | ScrutLetSat SchedSat [SchedSite] SchedTail
   deriving (Eq, Show)
 
 -- | Spine terminals: a tail call (external or sibling application), a
@@ -148,6 +149,15 @@ schedSeqSites doc ident = do
   checkForkActions sites
   pure sites
 
+-- | The validated closure formals of a spine binding: the in-scope
+-- roots the parent supplies alongside site binders when resolving
+-- sat capture environments.
+schedSeqFormals :: AstDoc -> LM.Identity -> Either String [AstBinder]
+schedSeqFormals doc ident = do
+  (_, rhs) <- maybe (Left "scheduling spine source binding missing") Right (source doc ident)
+  schedSeqValidate doc rhs
+  pure (spineArgs rhs)
+
 -- | Shared spine walker: single-alternative cases, at most one sat let
 -- per level (depth < 2), terminals. The @catch#@ terminal closes only a
 -- sat body (depth >= 1); the top spine closes by call or void return.
@@ -176,7 +186,7 @@ walkSites doc depth bound formals expr = case expr of
     (rest, tailV') <- walkCont doc depth bound' formals body
     let cont = concatMap schedSiteFrees rest ++ schedTailFrees tailV'
         saved = nub [v | v <- bound, v `elem` cont]
-    pure (SchedSite expr (satBinderOf bind) (ScrutLetSat (schedSatBinder sat) sub tailV) saved 1 : rest, tailV')
+    pure (SchedSite expr (satBinderOf bind) (ScrutLetSat sat sub tailV) saved 1 : rest, tailV')
   _ -> Left "scheduling spine allows only single-alternative cases and one sat let"
 
 -- | A case or sat-let continuation is usually a further spine, but a
@@ -203,8 +213,8 @@ schedScrutFrees :: SchedScrut -> [AstIdent]
 schedScrutFrees (ScrutExtCall _ args) = schedArgFrees args
 schedScrutFrees (ScrutMVarEnter v) = [v]
 schedScrutFrees (ScrutPrimop _ args _) = schedArgFrees args
-schedScrutFrees (ScrutLetSat b sub tailV) =
-  b : concatMap schedSiteFrees sub ++ schedTailFrees tailV
+schedScrutFrees (ScrutLetSat sat sub tailV) =
+  schedSatBinder sat : concatMap schedSiteFrees sub ++ schedTailFrees tailV
 
 schedTailFrees :: SchedTail -> [AstIdent]
 schedTailFrees (TailCall _ args) = schedArgFrees args
@@ -234,7 +244,7 @@ checkForkActions sites = mapM_ check (concatMap forkActions sites)
       ScrutLetSat _ sub _ -> concatMap forkActions sub
       _ -> []
     sats site = case schedScrut site of
-      ScrutLetSat b sub _ -> b : concatMap sats sub
+      ScrutLetSat sat sub _ -> schedSatBinder sat : concatMap sats sub
       _ -> []
     bound = concatMap sats sites
     check action = unless (action `elem` bound)

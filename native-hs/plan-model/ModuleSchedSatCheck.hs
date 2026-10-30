@@ -13,12 +13,21 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import FinishedMethod (FinishedOp (..))
 import Jstg.Ast
+import Jstg.Json (parseJson)
+import qualified LinkMetadata as LM
 import ModuleSchedSat
 import ModuleSchedSeq
+import System.Environment (getArgs)
 
 main :: IO ()
 main = do
+  argv <- getArgs
+  case argv of
+    [] -> pure ()
+    [capturePath] -> checkCaptured capturePath
+    _ -> fail "usage: ModuleSchedSatCheck [captured-scheduling-Main.jstg.json]"
   capture <- right "sat capture plan" (satCapturePlan miniScope miniSat)
   assert "action is the sat binder" (satAction capture == actIdent)
   assert "words precede refs in canonical order"
@@ -38,13 +47,70 @@ main = do
   refusesPlan "non-VOID sat formal refuses"
     "scheduling sat formal is not the single VOID source formal"
     (satCapturePlan miniScope (miniSat { schedSatFormal = refBinder }))
-  assert "staged construction refuses without array-alloc ops"
-    (satCaptureOps capture [(wordIdent, 2), (refIdent, 3)]
-      == Left "scheduling sat capture needs array-alloc ops (proposed)")
+  assert "sat capture builds the cloning Pap over the ref env"
+    (satCaptureOps (SatCapture actIdent [] [refIdent] 1) [(refIdent, 3)] testSite == Right
+      [ FNewWordArray 0, FStoreRef 4
+      , FNewRefArray 1, FDup, FLdcInt 0, FLoadRef 3, FArrayStore, FStoreRef 5
+      , FNewByteArray 1, FStoreRef 6
+      , FNew "ghcjvm.rts.Pap", FDup
+      , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 9, FArrayLoad
+      , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 10, FArrayLoad
+      , FLoadRef 4, FLoadRef 5, FLoadRef 6, FLdcInt 1
+      , FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
+          "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+      , FStoreRef 7
+      ])
+  assert "int captures refuse until word env byte tags exist"
+    (satCaptureOps capture [(wordIdent, 2), (refIdent, 3)] testSite
+      == Left "scheduling sat capture needs word env byte tags (proposed)")
   assert "missing slot refuses before construction"
-    (satCaptureOps capture [(wordIdent, 2)]
+    (satCaptureOps capture [(wordIdent, 2)] testSite
       == Left "scheduling sat capture slot for free variable rm is missing")
-  putStrLn "ModuleSchedSatCheck: sat capture facts and staged-construction refusals passed"
+  putStrLn "ModuleSchedSatCheck: sat capture facts and refusals passed"
+
+testSite :: SatCaptureSite
+testSite = SatCaptureSite
+  [FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 9, FArrayLoad]
+  [FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 10, FArrayLoad]
+  4 5 6 7
+
+-- | The production capture resolves through the same plan: both sats
+-- capture exactly the two unlifted MVar# refs (physical reference
+-- lanes), the source formal arity stays one, and the private info
+-- names the action with the two incoming env lanes.
+checkCaptured :: FilePath -> IO ()
+checkCaptured path = do
+  raw <- readFile path
+  value <- right "captured scheduling JSON" (parseJson raw)
+  doc <- right "captured scheduling JSTG" (readAstDoc value)
+  let main1 = LM.Identity "binding" "main" "Main" "main1" "v" Nothing Nothing
+  sites <- right "captured main1 sites" (schedSeqSites doc main1)
+  formals <- right "captured main1 formals" (schedSeqFormals doc main1)
+  let sats = concatMap collectSats sites
+      scope = formals ++ concatMap siteBinders sites
+  assert "captured main1 binds two sat actions" (length sats == 2)
+  plans <- mapM (right "captured sat plan" . satCapturePlan scope) sats
+  assert "both sats capture the two MVar# refs and nothing else"
+    (all (\p -> satFreeW p == [] && satFreeR p == [ipv5Ident, ipv3Ident]) plans)
+  assert "captured arity stays the single VOID formal"
+    (all ((== 1) . satArityLeft) plans)
+  assert "captured private info names the action with env lanes"
+    (all ((== ("main1_sat", 1, 0, 2)) . satPrivateInfo) plans)
+  where
+    collectSats site = case schedScrut site of
+      ScrutLetSat sat sub _ -> sat : concatMap collectSats sub
+      _ -> []
+    siteBinders site = case schedCase site of
+      AstCase _ b _ alts ->
+        b : concat [bs | AstAlt _ bs _ <- alts] ++ concatMap siteBinders (subSites site)
+      _ -> concatMap siteBinders (subSites site)
+    subSites site = case schedScrut site of
+      ScrutLetSat _ sub _ -> sub
+      _ -> []
+
+ipv5Ident, ipv3Ident :: AstIdent
+ipv5Ident = AstIdent BindingEntity Nothing Nothing "v" "ipv5" Nothing (Just 0)
+ipv3Ident = AstIdent BindingEntity Nothing Nothing "v" "ipv3" Nothing (Just 0)
 
 -- | A plan refusal must carry the exact scheduling message.
 refusesPlan :: String -> String -> Either String SatCapture -> IO ()
