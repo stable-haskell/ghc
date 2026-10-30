@@ -113,7 +113,9 @@ import ModuleAlgebraicSource
 import ModuleConstructorWorkerPlan (constructorWorkerShape,lowerConstructorWorkerPlan,workerConstructorRows,workerArity)
 import ModuleLexicalInfo
 import ModulePrivateInfo
-import ModuleRefCaseLower (caseShape, supportedCaseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor)
+import ModuleRefCaseLower (caseShape, supportedCaseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor, schedPrivateCount)
+import ModuleSchedSeq (schedSeqShape)
+import ModuleRefTailLower (refForwardFacts, refForwardShape)
 import ModuleBoxedWordCall (analyzeBoxedWordCall, boxedWordCallShape, bwcCallee)
 import ModuleFpFmaCallLower (fpFmaCallShape)
 import ModuleDoubleFmaCallLower (doubleFmaCallShape)
@@ -256,7 +258,11 @@ skeletonPlacement tops doc = do
       pure (ident, [SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] []])
     else if supportedCaseShape doc ident then do
     rs <- caseResumeLayout doc ident
-    pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- rs])
+    if schedSeqShape doc ident then do
+      privates <- schedPrivateCount doc ident
+      pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- rs]
+        ++ replicate privates (SkBlock EntryBlock [] [] []))
+    else pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- rs])
     else if lexicalShape doc ident then do
       (infos, locals)<-deriveLexicalInfosWithMembers doc ident 0
       let entryRows=[row | row<-infos, isNothing (lexicalInfoFunction row)]
@@ -1236,9 +1242,11 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       else if algebraicTreeMainShape doc ident then assembleTreeMainAlt ident entryGlobal
       else if algebraicFunctionShape doc ident then assembleAlgebraicAlt ident entryGlobal blockGlobals
       else if caseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
-      else case refBodyShape doc ident of
-        Just (RefBodyShape _ kind arity) -> assembleRefAlt ident entryGlobal cls rhs kind arity
-        Nothing -> assembleClosure entryGlobal blockGlobals cls rhs
+      else case refForwardShape doc ident of
+        Just (_, _) -> assembleForwardAlt ident entryGlobal cls rhs
+        Nothing -> case refBodyShape doc ident of
+          Just (RefBodyShape _ kind arity) -> assembleRefAlt ident entryGlobal cls rhs kind arity
+          Nothing -> assembleClosure entryGlobal blockGlobals cls rhs
   where
     addrIds = stringIds
     staticRow con args = do
@@ -1312,6 +1320,38 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
               captures
               Nothing))
           alt = RefBodyAlt ident_ label kind_ arity_ labelInt refs captures
+            (if fun_ then argSpells else [])
+            resultReps
+      pure (ident_, binding, Nothing, Just alt)
+    -- | Assemble a runnable REF/REF/VOID forwarding binding: a plain
+    -- function alternative of arity 3 (two lifted refs plus erased
+    -- VOID). The spine carries only the owned callee global; the two
+    -- forwarded actuals are caller locals and never reachability
+    -- edges. No skeleton, plan or contract is consulted.
+    assembleForwardAlt ident_ label cls_ rhs_ = do
+      (_, _, formals, argSpells, resultReps) <- closureShape cls_
+      labelInt <- case (label >= 0, label <= toInteger (maxBound :: Int)) of
+        (True, True) -> Right (fromInteger label)
+        _ -> Left ("internal: REF placement label out of Int range: " ++ show label)
+      body <- closureBody ident_ rhs_
+      callee <- case body of
+        AstApp fun _ -> Right fun
+        _ -> Left ("internal: REF alternative without a direct application: " ++ LM.identityKey ident_)
+      spine <- mapM (refIdent "REF spine") [callee]
+      captures <- closureCaptures formals rhs_
+      refs <- bindingRefs spine captures
+      let fun_ = case cls_ of FunClass _ _ _ _ -> True; _ -> False
+          binding = ModuleBinding ident_ (if fun_ then LM.KindFunction else LM.KindCaf)
+            (Just label)
+            (if fun_ then Just 3 else Nothing)
+            (if fun_ then Just argSpells else Nothing)
+            (if fun_ then Just resultReps else Nothing)
+            Nothing Nothing refs Nothing
+            (Just (BodyInfo ("b" ++ show label ++ ".info")
+              (if fun_ then argSpells else [])
+              captures
+              Nothing))
+          alt = RefBodyAlt ident_ label Function 3 labelInt refs captures
             (if fun_ then argSpells else [])
             resultReps
       pure (ident_, binding, Nothing, Just alt)

@@ -159,7 +159,8 @@ import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
 import StaticImportSource (sourceStaticReference)
 import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (staticWordLiteral)
-import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refTailAttempt)
+import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refForwardLower, refForwardTailAttempt, refTailAttempt)
+import ModuleRefTailLower (refForwardShape)
 import ModuleListConstructorLetLower (listConstructorLetShape)
 import ModuleLazyListTakePlan (lazyListTakeSourceShape)
 import ModuleLazyListTakeMethods (lowerLazyListTakeMethods)
@@ -465,9 +466,11 @@ collectionEnvelope docHash srcHash raw doc = do
   -- their body alternative from the same probe, so the two agree by
   -- construction. Nullary CAFs still need the scalar/frame plan
   -- first: only probe-claimed bodies take this lane.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
-        Nothing -> False
+        Nothing -> case refBodyShape doc (docIdent binding) of
+          Just _ -> True
+          Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
       scalarSelections = [(entryGlobal, binding) | ((_, entryGlobal, _, _), binding) <- scalarPlaced]
   selections <- mapM (unsupported . uncurry (nativeSelection doc)) scalarSelections
@@ -578,6 +581,12 @@ collectionEnvelope docHash srcHash raw doc = do
           either (Left . InvalidDocument) Right (lowerBoxedWordCallMethods doc req alt)
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, caseShape doc ident ->
           either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
+        (_, _, Nothing, _) | Just _ <- lookupAlt ident, Just _ <- refForwardShape doc ident ->
+          case refForwardTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
+            Just (Right fwdMethods) -> Right fwdMethods
+            Just (Left (RefScopeDecline why)) -> Left (UnsupportedShape why)
+            Just (Left (RefJoinContradiction why)) -> Left (InvalidDocument why)
+            Nothing -> Left (InvalidDocument ("collection forwarding entry does not engage: " ++ LM.prettyIdentity ident))
         (_, _, Nothing, _) -> case (lookupAlt ident, refBodyShape doc ident) of
           (Just _, Just _) -> case refTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
             Just (Right refMethods) -> Right refMethods
@@ -666,9 +675,11 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
   -- classified before any scalar selection query.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
-        Nothing -> False
+        Nothing -> case refBodyShape doc (docIdent binding) of
+          Just _ -> True
+          Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
       scalarSelections = [(entryGlobal, binding) | ((_, entryGlobal, _, _), binding) <- scalarPlaced]
   selections <- mapM (unsupported . uncurry (nativeSelection doc)) scalarSelections
@@ -740,6 +751,12 @@ helperLowerOrdinary
   -> String -> String -> (LM.Identity,Integer,Maybe Plan,[MethodInfo])
   -> Either EnvelopeRefusal [FinishedMethod]
 helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,infos) = case mplan of
+    Nothing | Just _ <- lookupAlt ident, Just _ <- refForwardShape doc ident ->
+      case refForwardTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
+        Just (Right fwdMethods) -> Right fwdMethods
+        Just (Left (RefScopeDecline why)) -> Left (UnsupportedShape why)
+        Just (Left (RefJoinContradiction why)) -> Left (InvalidDocument why)
+        Nothing -> Left (InvalidDocument ("library forwarding entry does not engage: " ++ LM.prettyIdentity ident))
     Nothing -> case (lookupAlt ident, refBodyShape doc ident) of
       (Just _, Just _) -> case refTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
         Just (Right refMethods) -> Right refMethods

@@ -6,7 +6,7 @@
 -- stack payloads. External callable shapes are never guessed: Apply consumes
 -- source-proven lifted values and the source case proves its result lanes.
 module ModuleRefCaseLower
-  ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, casePrivateInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods ) where
+  ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, casePrivateInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods, schedPrivateCount ) where
 
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, lexicalRouteIsStandalone)
 import ModulePrivateInfo (closedLetSource, closedLetMethods)
@@ -57,23 +57,25 @@ caseShape doc ident | fpFmaCallShape doc ident || doubleFmaCallShape doc ident =
 caseShape doc ident | fpFmaShape doc ident = True
 caseShape doc ident | boxedDoubleCaseShape doc ident = True
 caseShape doc ident | boxedFpCaseShape doc ident = True
-caseShape doc ident = case source doc ident of
-  Just (_,AstClosure "reentrant" _ [] args@(_:_) AstCase{} (Just reps) Nothing) ->
-    reps `elem` [[],[AstRep "lifted"]] && length args <= 2
-      && length [() | b <- args,binderReps b == [AstRep "lifted"]] <= 1
-      && length [() | b <- args,null (binderReps b)] <= 1 && all (\b -> binderReps b `elem` [[],[AstRep "lifted"]]) args
-  Just (_,AstClosure "reentrant" _ [] args@(_:_) (AstApp fun actuals) (Just [AstRep "lifted"]) Nothing)
-    | length args <= 2, all ((== [AstRep "int"]) . binderReps) args
-    , [()] == [() | AstExternal target _ _ _ _ _ <- astExternals doc,target==fun]
-    , externalFunctionValue doc fun || (not (null actuals) && applyValueCallee doc fun (length actuals))
-    , all (\arg -> case arg of AstVar v -> key v /= Nothing || v == voidPrimIdentity; AstLitArg _ -> False) actuals -> True
-  Just _ | closedLiteralCafShape doc ident -> True
-  Just (_,AstClosure _ _ _ _ AstLet{} _ _) -> either (const False) (const True) (constructorPlan doc ident)
-  Just (_,AstClosure "updatable" "caf" [] [] body@AstCase{} (Just [AstRep "lifted"]) Nothing) -> intCase body
-  -- The sequencing spine engages only after every established family
-  -- declines, so retained behavior keeps priority on overlap.
-  _ -> schedSeqShape doc ident
+caseShape doc ident = oldResult || schedSeqShape doc ident
   where
+    oldResult = case source doc ident of
+      Just (_,AstClosure "reentrant" _ [] args@(_:_) AstCase{} (Just reps) Nothing) ->
+        reps `elem` [[],[AstRep "lifted"]] && length args <= 2
+          && length [() | b <- args,binderReps b == [AstRep "lifted"]] <= 1
+          && length [() | b <- args,null (binderReps b)] <= 1 && all (\b -> binderReps b `elem` [[],[AstRep "lifted"]]) args
+      Just (_,AstClosure "reentrant" _ [] args@(_:_) (AstApp fun actuals) (Just [AstRep "lifted"]) Nothing)
+        | length args <= 2, all ((== [AstRep "int"]) . binderReps) args
+        , [()] == [() | AstExternal target _ _ _ _ _ <- astExternals doc,target==fun]
+        , externalFunctionValue doc fun || (not (null actuals) && applyValueCallee doc fun (length actuals))
+        , all (\arg -> case arg of AstVar v -> key v /= Nothing || v == voidPrimIdentity; AstLitArg _ -> False) actuals -> True
+      Just _ | closedLiteralCafShape doc ident -> True
+      Just (_,AstClosure _ _ _ _ AstLet{} _ _) -> either (const False) (const True) (constructorPlan doc ident)
+      Just (_,AstClosure "updatable" "caf" [] [] body@AstCase{} (Just [AstRep "lifted"]) Nothing) -> intCase body
+      -- Established families keep priority; the sequencing spine is
+      -- OR-ed at the function level above so a guarded boolean False
+      -- (e.g. 3-formal scheduler case) still falls through.
+      _ -> False
     intCase (AstCase _ _ (AlgAlt tc) _) = canonical TyconEntity "Int" tc
     intCase _ = False
 
@@ -279,6 +281,28 @@ caseMethodInfos doc ident = do
         | (label,(incoming,saved,savedW)) <- zip [base+1..] layout]
   pure (entry:resumes)
 
+-- | Source-owned private count for the sequencing spine: one row per
+-- sat action plus two rows (trampoline + pop-catch) per @catch#@
+-- terminal. Derived from the source walk only, never from labels, so
+-- 'sourceLabel' can reserve private rows without recursing through
+-- 'casePrivateInfos'.
+schedPrivateCount :: AstDoc -> LM.Identity -> Either String Int
+schedPrivateCount doc ident = do
+  (_, rhs) <- maybe (Left "scheduling spine source binding missing") Right (source doc ident)
+  (sites, tailV) <- walkSites doc 0 (map binderIdent (argsOf rhs)) (argsOf rhs) (bodyOf rhs)
+  let sats = concatMap collectSats sites
+      tails = collectCatches sites tailV
+  pure (length sats + 2 * length tails)
+  where
+    collectSats site = case schedScrut site of
+      ScrutLetSat sat sub _ -> sat : concatMap collectSats sub
+      _ -> []
+    collectCatches sites topTail =
+      concatMap (\site -> case schedScrut site of
+        ScrutLetSat _ sub subTail -> collectCatches sub subTail
+        _ -> []) sites
+      ++ case topTail of TailCatch{} -> [topTail]; _ -> []
+
 sourceLabel :: AstDoc -> LM.Identity -> Either String Integer
 sourceLabel doc wanted = go 0 (astItems doc)
   where
@@ -288,6 +312,10 @@ sourceLabel doc wanted = go 0 (astItems doc)
         ident <- maybe (Left "REF source placement lacks full identity") Right (key (binderIdent b))
         count <- case closedLetSource doc ident of
           Right plan -> pure (length (closedLetMethods plan))
+          Left _ | schedSeqShape doc ident -> do
+            layout <- caseResumeLayout doc ident
+            privates <- schedPrivateCount doc ident
+            pure (1 + length layout + privates)
           Left _ -> case caseResumeLayout doc ident of
             Right resumes->pure (1+length resumes)
             Left _->if lexicalRouteIsStandalone doc ident
