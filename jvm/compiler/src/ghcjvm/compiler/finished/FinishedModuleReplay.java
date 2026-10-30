@@ -42,7 +42,11 @@ import java.util.Set;
  * {@code Fiber.r}. The MVar/fork writer admission adds the exact
  * {@code MVar} allocation, {@code Con$R1.r0} read, blocking
  * put/take transfer, and {@code ForkOps.fork} windows; every sibling
- * triple stays refused. Reads of the
+ * triple stays refused. Each transfer installs its resume frame
+ * ({@code ContinueResume} for take, {@code MVarPutResume} for put)
+ * into {@code Fiber.next} before the call and converts an immediate
+ * {@code CONTINUE} into {@code RETURN}; every tail publishes
+ * {@code Abi.RETURN}. Reads of the
  * scaffold-owned {@code imports}/{@code statics} module tables join
  * with the exact triple the current Codegen emits. Anything outside
  * the whitelist refuses; later slices join with their own grounding.
@@ -700,7 +704,13 @@ public final class FinishedModuleReplay {
       // triple the fork emitter targets. Nothing else on ForkOps
       // admits (forkOn stays refused).
       new String[] {"ghcjvm.rts.ForkOps", "fork",
-          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;"});
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;"},
+      // Scheduling-resume installs: the exact frame triples the MVar
+      // emitter installs into Fiber.next before parking. Take/read use
+      // ContinueResume, put uses MVarPutResume; each is admitted only
+      // inside its own transfer window below. Nothing else new.
+      new String[] {"ghcjvm.rts.ContinueResume", "frame", "()Lghcjvm/rts/Info;"},
+      new String[] {"ghcjvm.rts.MVarPutResume", "frame", "()Lghcjvm/rts/Info;"});
 
   /**
    * Scaffold-owned module tables, read exactly as the current Codegen
@@ -1140,9 +1150,10 @@ public final class FinishedModuleReplay {
       if (op instanceof CheckCastOp cast) {
         if (cast.cls().equals("ghcjvm.rts.Con$R2")
             || cast.cls().equals("ghcjvm.rts.Con$W1")
-            || cast.cls().equals("ghcjvm.rts.Con$R1")) {
-          // R1/R2/W1 casts admit their own bounded reference/word
-          // windows below; R1 never enters the Con.info/Info.tag
+            || cast.cls().equals("ghcjvm.rts.Con$R1")
+            || cast.cls().equals("ghcjvm.rts.MVar")) {
+          // R1/R2/W1/MVar casts admit their own bounded reference/word
+          // windows below; R1 and MVar never enter the Con.info/Info.tag
           // branch that follows.
           continue;
         }
@@ -1444,9 +1455,10 @@ public final class FinishedModuleReplay {
   /**
    * R1 single-reference carrier reads mirror the admitted R2 window:
    * a bounded Fiber.r element feeds the Con$R1 cast, followed by the
-   * exact r0 Object read into a bounded non-argument reference local.
-   * Every R1 r0 read must immediately follow its cast with that
-   * store.
+   * exact r0 Object read into a bounded non-argument reference local
+   * and the {@code RETURN} status publish. Every R1 r0 read must
+   * immediately follow its cast with that store and return
+   * {@code Abi.RETURN}; a stale {@code CONTINUE} zero refuses.
    */
   private static void checkR1ReadWindows(
       String ctx, int maxLocals, List<Op> code) {
@@ -1461,12 +1473,14 @@ public final class FinishedModuleReplay {
             && code.get(i - 2) instanceof LdcIntOp index
             && index.value() >= 0 && index.value() < FIBER_REGISTER_CAPACITY
             && code.get(i - 1).equals(new ArrayOp("aaload"));
-        boolean fieldRead = i + 2 < code.size()
+        boolean fieldRead = i + 4 < code.size()
             && code.get(i + 1)
                 .equals(new FieldOp("getfield", owner, "r0", "Ljava/lang/Object;"))
             && code.get(i + 2) instanceof StoreOp store
             && store.op().equals("astore")
-            && store.slot() >= 2 && store.slot() < maxLocals;
+            && store.slot() >= 2 && store.slot() < maxLocals
+            && code.get(i + 3).equals(new LdcIntOp(2))
+            && code.get(i + 4) instanceof IReturnOp;
         if (!bankElement) {
           throw new FinishedRefused(
               "R1 cast is not fed by a bounded Fiber.r array load at " + ctx);
@@ -1478,9 +1492,11 @@ public final class FinishedModuleReplay {
       } else if (op.equals(
           new FieldOp("getfield", owner, "r0", "Ljava/lang/Object;"))) {
         boolean exact = i > 0 && code.get(i - 1).equals(new CheckCastOp(owner))
-            && i + 1 < code.size() && code.get(i + 1) instanceof StoreOp store
+            && i + 3 < code.size() && code.get(i + 1) instanceof StoreOp store
             && store.op().equals("astore")
-            && store.slot() >= 2 && store.slot() < maxLocals;
+            && store.slot() >= 2 && store.slot() < maxLocals
+            && code.get(i + 2).equals(new LdcIntOp(2))
+            && code.get(i + 3) instanceof IReturnOp;
         if (!exact) {
           throw new FinishedRefused(
               "R1 field read is outside the exact reference-local window at " + ctx);
@@ -1493,8 +1509,9 @@ public final class FinishedModuleReplay {
    * MVar allocation window for {@code newMVar#}: {@code new MVar},
    * {@code dup}, the exact {@code MVar.<init>()V}, a bounded
    * non-argument store, then the exact {@code Fiber.r[0]} bank publish
-   * off the stored local. Every {@code new MVar} and every
-   * {@code invokespecial} on MVar must sit in this window.
+   * off the stored local and the {@code RETURN} status publish. Every
+   * {@code new MVar} and every {@code invokespecial} on MVar must sit
+   * in this window.
    */
   private static void checkMVarAllocWindows(
       String ctx, int maxLocals, List<Op> code) {
@@ -1516,11 +1533,11 @@ public final class FinishedModuleReplay {
     }
   }
 
-  /** The exact ten-op MVar allocation window rooted at {@code start}. */
+  /** The exact twelve-op MVar allocation window rooted at {@code start}. */
   private static boolean isMVarAllocWindow(
       int maxLocals, List<Op> code, int start) {
     String owner = "ghcjvm.rts.MVar";
-    if (start < 0 || start + 8 >= code.size()) {
+    if (start < 0 || start + 10 >= code.size()) {
       return false;
     }
     if (!code.get(start).equals(new NewOp(owner))
@@ -1539,7 +1556,9 @@ public final class FinishedModuleReplay {
             "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
         && code.get(start + 6).equals(new LdcIntOp(0))
         && code.get(start + 7).equals(new LoadOp("aload", stored.slot()))
-        && code.get(start + 8).equals(new ArrayOp("aastore"));
+        && code.get(start + 8).equals(new ArrayOp("aastore"))
+        && code.get(start + 9).equals(new LdcIntOp(2))
+        && code.get(start + 10) instanceof IReturnOp;
   }
 
   /**
@@ -1644,7 +1663,7 @@ public final class FinishedModuleReplay {
    * Fork window for {@code fork#}: the Fiber, one action-local load,
    * the exact {@code ForkOps.fork}, a bounded non-argument store, the
    * exact {@code Fiber.r[0]} publish off the stored local, then the
-   * {@code CONTINUE} zero with an immediate return. Every fork invoke
+   * {@code RETURN} status with an immediate return. Every fork invoke
    * sits in this window.
    */
   private static void checkForkWindows(
@@ -1692,7 +1711,7 @@ public final class FinishedModuleReplay {
         && code.get(i + 4).equals(new LdcIntOp(0))
         && code.get(i + 5).equals(new LoadOp("aload", stored.slot()))
         && code.get(i + 6).equals(new ArrayOp("aastore"))
-        && code.get(i + 7).equals(new LdcIntOp(0))
+        && code.get(i + 7).equals(new LdcIntOp(2))
         && code.get(i + 8) instanceof IReturnOp;
   }
 
@@ -1928,7 +1947,8 @@ public final class FinishedModuleReplay {
       if (!cast.cls().equals("ghcjvm.rts.Con")
           && !cast.cls().equals("ghcjvm.rts.Con$R2")
           && !cast.cls().equals("ghcjvm.rts.Con$W1")
-          && !cast.cls().equals("ghcjvm.rts.Con$R1")) {
+          && !cast.cls().equals("ghcjvm.rts.Con$R1")
+          && !cast.cls().equals("ghcjvm.rts.MVar")) {
         throw new FinishedRefused(
             "checkcast target is not an admitted constructor at " + ctx);
       }
