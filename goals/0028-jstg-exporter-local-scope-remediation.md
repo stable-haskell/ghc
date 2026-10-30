@@ -2237,7 +2237,7 @@ allowances are separate from compiler/test limits. Routine fixes need no packets
 
 | Owner | Actual phase / owned paths | Next result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integration/heavy owner; installed92b00f346 Hello/renamed source PASS | Fixed unpruned compile PASS53.521s. JAR exactly matches original failed prune SHA. Existing phase/memory probe at384MiB; next consume retained Muse correction. |
+| Root / Sol | Sole integration/heavy owner; immutable installed92b00f346 Hello/renamed/arguments PASS; current pruning source not yet qualified | Heavy slot FREE after all209 decoder traversal and original expanded checks PASS-O1, but full planner OOM in retained index159. Consume next coherent Muse index-memory correction; no unchanged rerun. |
 | Muse compiler parent +two isolated children | Completed/retired; originals31dbce051/90a12cb76/0257561e5/94919b2cb preserved and integrated; no live source root/children | New install `/private/tmp/jvm-ghc-install-0029-spelling-92b0`: renamed source/native reference +two copied JARs PASS5LF/empty stderr/0; original official cgrun007 normal1/1 PASS. |
 | Muse runtime | Completed/retired after successful qualification consumed; no live child | D005/D007/canonical park identity integrated, all11 harnesses passing.421 new RTS classes byte-identical to qualified component inputs; results carried into new full build. |
 | Muse Goal29 no-Python/pruning outcome | ACTIVE retained isolated author; follow-on measured large-document outcome began11:41:51KST, finite3600work+25cleanup/512steps; previous window CLOSED11:38:56 wallstop143 retained | Owns metadata-prune-transport/**, metadata-reachability/** and prune-assets test. Full export stillOOM at link187 Tuple decode; isolated exact Tuple decodes/parses successfully. Deliver bounded full-input fix+oracle parity, then installed --prune. Up to2 isolated children only after diagnosed workflow launch repair; zero active children at launch. |
@@ -2364,6 +2364,17 @@ Original real input, original qualified planner and all failures preserved.
 Two earlier failed probe profile receipts were captured before check-rule
 append; exact suffix reconstruction correction retained beside originals,
 not represented as contemporaneous capture. No rerun to rewrite history.
+Review at12:21KST rejected draft UTF16-to-byte half-memory premise before
+build: exact pinned text2.1.3 Data.Text.Internal.hs:63-66 stores UTF8 bytes;
+Data.Text.Encoding.encodeUtf8:480+ copies to a managed pinned bytearray.
+No measured half-memory gain. Muse retains index-memory outcome and chooses
+next correction; no expensive run for this refuted premise. Source diagnosis
+and source-only deltas are not counted as full-input or installed qualification.
+Workflow error examined from actual lifecycle failure: generated module made
+no effective host.agent/host.pipeline/host.parallel call; synthetic error refs
+were not child deliveries. It is not established provider-capacity exhaustion.
+Zero live children observed; retain <=2 isolation permission only once actual
+host-call protocol cause fixed, no blind retry or infrastructure framework.
 Independent unchanged Python oracle PASS9.280s:209modules/55858original
 bindings/2013kept/34797originalstatics/520kept; full payload parity pending.
 Evidence `/private/tmp/jvm-ghc-prune-two-phase-{build,profile}-1`,
