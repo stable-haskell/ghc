@@ -1552,7 +1552,7 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
               want = directShape (length (filter (=="int") reps)) (length (filter (=="lifted") reps))
           in if all (`elem` ["int","lifted"]) reps && want `elem` directPairs && fst want == cls
             then case break isCtorInit rest of
-              (values, FInvokeSpecial got d : _)
+              (values, FInvokeSpecial got "<init>" d : _)
                 | got == cls && (got,d) == want && all straight values -> Right ()
               _ -> bad "direct constructor transfer"
             else bad "direct constructor target"
