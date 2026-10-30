@@ -13,7 +13,7 @@ import FinishedMethod (InfoKind (Function), MethodInfo (..))
 import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json (JVal (..))
-import ModuleLexicalInfo (LexicalCapture (..), LexicalInfo, lexicalInfoLabel, encodeLocal, decodeLocal
+import ModuleLexicalInfo (LexicalInfo, lexicalInfoLabel, encodeLocal, decodeLocal
  , deriveLexicalInfos, deriveMemberLexicalInfos, validateLexicalInfoRowsWithLocals)
 import ModuleLexicalThunkPlan
 import PlanModel (PJson (..), asArr, asInt, asObj, asStr, planField)
