@@ -913,12 +913,23 @@ public final class FinishedModuleReplayCheck {
         + "{\"op\":\"ireturn\"}";
     expectVerifyAccepted("MVar allocation verifies",
         doc(mvarAlloc, "%%LOCALS%%", "3"));
-    String r1Read = ALOAD1 + "," + R_GET + ","
-        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"}," + castR1 + ","
-        + r1R0 + ",{\"op\":\"astore\",\"slot\":2},"
-        + "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}";
-    expectVerifyAccepted("R1 r0 extraction verifies",
-        doc(r1Read, "%%LOCALS%%", "3"));
+    String enterStage = ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":2},"
+        + "{\"op\":\"aastore\"},";
+    String enterReload = ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"},";
+    String enterUnwrap = castR1 + "," + r1R0 + ","
+        + "{\"op\":\"astore\",\"slot\":3},";
+    String enterPublish = ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":3},"
+        + "{\"op\":\"aastore\"},";
+    String enterReturn = "{\"op\":\"ldc_int\",\"value\":2},"
+        + "{\"op\":\"ireturn\"}";
+    String enterCode = enterStage + enterReload + enterUnwrap + enterPublish + enterReturn;
+    expectVerifyAccepted("MVar enter full window verifies",
+        doc(enterCode, "%%LOCALS%%", "4"));
+    check("MVar enter spans 19 ops",
+        FinishedModuleReplay.decode(doc(enterCode, "%%LOCALS%%", "4")).code().size() == 19);
     String mvarPut = putInstall + "," + ALOAD1 + "," + R_GET + ","
         + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":2},"
         + "{\"op\":\"aastore\"}," + ALOAD1 + "," + R_GET + ","
@@ -1024,28 +1035,48 @@ public final class FinishedModuleReplayCheck {
             "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}",
             "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}"),
             "%%LOCALS%%", "3"));
-    expectVerifyRefused("stale CONTINUE-0 publish on R1 refuses",
-        doc(r1Read.replace(
+    expectVerifyRefused("MVar enter rejects a stale-0 terminal",
+        doc(enterCode.replace(
             "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}",
             "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}"),
-            "%%LOCALS%%", "3"));
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter refuses an unpublished payload",
+        doc(enterStage + enterReload + enterUnwrap + enterReturn,
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter refuses a publish-root mismatch",
+        doc(enterStage + enterReload + enterUnwrap
+            + enterPublish.replace("{\"op\":\"aload\",\"slot\":3}",
+                "{\"op\":\"aload\",\"slot\":2}")
+            + enterReturn, "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter refuses staging slot 1",
+        doc(enterCode.replace("{\"op\":\"aload\",\"slot\":2}",
+            "{\"op\":\"aload\",\"slot\":1}"), "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter refuses bank 64",
+        doc(enterCode.replace("{\"op\":\"ldc_int\",\"value\":0}",
+            "{\"op\":\"ldc_int\",\"value\":64}"), "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter needs the Fiber receiver",
+        doc(enterCode.replace(ALOAD1, ALOAD0), "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter needs a bounded payload store",
+        doc(enterCode.replace("{\"op\":\"astore\",\"slot\":3}",
+            "{\"op\":\"astore\",\"slot\":1}"), "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter needs the exact r0 descriptor",
+        doc(enterCode.replace(r1R0,
+            r1R0.replace("Ljava/lang/Object;", "I")),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter needs the REF bank",
+        doc(enterCode.replace(R_GET, W_GET), "%%LOCALS%%", "4"));
+    expectVerifyRefused("R1 field read needs its cast first",
+        doc(enterCode.replace(castR1 + "," + r1R0, r1R0 + "," + castR1),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("putfield to R1.r0 refuses",
+        doc(enterCode.replace(r1R0,
+            r1R0.replace("\"op\":\"getfield\"", "\"op\":\"putfield\"")),
+            "%%LOCALS%%", "4"));
     expectVerifyRefused("stale CONTINUE-0 publish on fork refuses",
         doc(forkSpawn.replace(
             "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}",
             "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}"),
             "%%LOCALS%%", "4"));
-    expectVerifyRefused("R1 bank index -1 refuses",
-        doc(r1Read.replace(
-            "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"}",
-            "{\"op\":\"ldc_int\",\"value\":-1},{\"op\":\"aaload\"}"),
-            "%%LOCALS%%", "3"));
-    expectVerifyRefused("R1 field read needs its cast first",
-        doc(r1Read.replace(castR1 + "," + r1R0, r1R0 + "," + castR1),
-            "%%LOCALS%%", "3"));
-    expectVerifyRefused("putfield to R1.r0 refuses",
-        doc(r1Read.replace(r1R0,
-            r1R0.replace("\"op\":\"getfield\"", "\"op\":\"putfield\"")),
-            "%%LOCALS%%", "3"));
     expectVerifyRefused("MVar take needs the Fiber receiver",
         doc(mvarTake.replace(ALOAD1 + "," + takeMVar, ALOAD0 + "," + takeMVar),
             "%%LOCALS%%", "3"));

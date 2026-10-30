@@ -912,6 +912,7 @@ public final class FinishedModuleReplay {
     checkApplyFrameWindows(ctx, method.code());
     checkTakeRWindows(ctx, method.maxLocals(), method.code());
     checkR1ReadWindows(ctx, method.maxLocals(), method.code());
+    checkMVarEnterWindows(ctx, method.maxLocals(), method.code());
     checkMVarAllocWindows(ctx, method.maxLocals(), method.code());
     checkMVarTransferWindows(ctx, method.maxLocals(), method.code());
     checkForkWindows(ctx, method.maxLocals(), method.code());
@@ -1455,10 +1456,9 @@ public final class FinishedModuleReplay {
   /**
    * R1 single-reference carrier reads mirror the admitted R2 window:
    * a bounded Fiber.r element feeds the Con$R1 cast, followed by the
-   * exact r0 Object read into a bounded non-argument reference local
-   * and the {@code RETURN} status publish. Every R1 r0 read must
-   * immediately follow its cast with that store and return
-   * {@code Abi.RETURN}; a stale {@code CONTINUE} zero refuses.
+   * exact r0 Object read into a bounded non-argument reference local.
+   * Every R1 r0 read must immediately follow its cast with that store.
+   * The MVar enter window below owns every terminal publish.
    */
   private static void checkR1ReadWindows(
       String ctx, int maxLocals, List<Op> code) {
@@ -1473,14 +1473,12 @@ public final class FinishedModuleReplay {
             && code.get(i - 2) instanceof LdcIntOp index
             && index.value() >= 0 && index.value() < FIBER_REGISTER_CAPACITY
             && code.get(i - 1).equals(new ArrayOp("aaload"));
-        boolean fieldRead = i + 4 < code.size()
+        boolean fieldRead = i + 2 < code.size()
             && code.get(i + 1)
                 .equals(new FieldOp("getfield", owner, "r0", "Ljava/lang/Object;"))
             && code.get(i + 2) instanceof StoreOp store
             && store.op().equals("astore")
-            && store.slot() >= 2 && store.slot() < maxLocals
-            && code.get(i + 3).equals(new LdcIntOp(2))
-            && code.get(i + 4) instanceof IReturnOp;
+            && store.slot() >= 2 && store.slot() < maxLocals;
         if (!bankElement) {
           throw new FinishedRefused(
               "R1 cast is not fed by a bounded Fiber.r array load at " + ctx);
@@ -1492,15 +1490,69 @@ public final class FinishedModuleReplay {
       } else if (op.equals(
           new FieldOp("getfield", owner, "r0", "Ljava/lang/Object;"))) {
         boolean exact = i > 0 && code.get(i - 1).equals(new CheckCastOp(owner))
-            && i + 3 < code.size() && code.get(i + 1) instanceof StoreOp store
+            && i + 1 < code.size() && code.get(i + 1) instanceof StoreOp store
             && store.op().equals("astore")
-            && store.slot() >= 2 && store.slot() < maxLocals
-            && code.get(i + 2).equals(new LdcIntOp(2))
-            && code.get(i + 3) instanceof IReturnOp;
+            && store.slot() >= 2 && store.slot() < maxLocals;
         if (!exact) {
           throw new FinishedRefused(
               "R1 field read is outside the exact reference-local window at " + ctx);
         }
+      }
+    }
+  }
+
+  /**
+   * MVar enter window: a staged payload publish, a bounded reload into
+   * {@code Con$R1}, the exact {@code r0} unwrap into a bounded local,
+   * the immediate republication of that same local to
+   * {@code Fiber.r[0]}, and the enter status return. Every
+   * {@code Con$R1} cast names this window.
+   */
+  private static void checkMVarEnterWindows(
+      String ctx, int maxLocals, List<Op> code) {
+    String r1 = "ghcjvm.rts.Con$R1";
+    for (int i = 0; i < code.size(); i++) {
+      if (!(code.get(i) instanceof CheckCastOp cast) || !cast.cls().equals(r1)) {
+        continue;
+      }
+      if (i < 9 || i + 10 > code.size()) {
+        throw new FinishedRefused("MVar enter lacks its exact enter window at " + ctx);
+      }
+      int j = i - 9;
+      if (!code.get(j).equals(new LoadOp("aload", 1))
+          || !code.get(j + 1).equals(new FieldOp(
+              "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
+          || !(code.get(j + 2) instanceof LdcIntOp stageIx)
+          || stageIx.value() < 0 || stageIx.value() >= FIBER_REGISTER_CAPACITY
+          || !(code.get(j + 3) instanceof LoadOp staged)
+          || !staged.op().equals("aload")
+          || staged.slot() < 2 || staged.slot() >= maxLocals
+          || !code.get(j + 4).equals(new ArrayOp("aastore"))
+          || !code.get(j + 5).equals(new LoadOp("aload", 1))
+          || !code.get(j + 6).equals(new FieldOp(
+              "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
+          || !(code.get(j + 7) instanceof LdcIntOp reloadIx)
+          || reloadIx.value() < 0 || reloadIx.value() >= FIBER_REGISTER_CAPACITY
+          || !code.get(j + 8).equals(new ArrayOp("aaload"))
+          || !code.get(j + 9).equals(new CheckCastOp(r1))
+          || !code.get(j + 10).equals(new FieldOp(
+              "getfield", r1, "r0", "Ljava/lang/Object;"))
+          || !(code.get(j + 11) instanceof StoreOp stored)
+          || !stored.op().equals("astore")
+          || stored.slot() < 2 || stored.slot() >= maxLocals
+          || !code.get(j + 12).equals(new LoadOp("aload", 1))
+          || !code.get(j + 13).equals(new FieldOp(
+              "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
+          || !(code.get(j + 14) instanceof LdcIntOp zero)
+          || zero.value() != 0
+          || !(code.get(j + 15) instanceof LoadOp root)
+          || !root.op().equals("aload")
+          || root.slot() != stored.slot()
+          || !code.get(j + 16).equals(new ArrayOp("aastore"))
+          || !(code.get(j + 17) instanceof LdcIntOp status)
+          || status.value() != 2
+          || !(code.get(j + 18) instanceof IReturnOp)) {
+        throw new FinishedRefused("MVar enter lacks its exact enter window at " + ctx);
       }
     }
   }
