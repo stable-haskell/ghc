@@ -189,7 +189,6 @@ import ModuleScaffold
   , expectedImports
   , expectedStatics
   , joinCafRegistrations
-  , joinCafRegistrationsWithAlgebraic
   , joinCafRegistrationsWithLocalFunctions
   , lowerContinue
   , sfDataOrder
