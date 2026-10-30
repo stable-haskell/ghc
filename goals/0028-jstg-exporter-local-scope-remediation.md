@@ -2237,12 +2237,21 @@ allowances are separate from compiler/test limits. Routine fixes need no packets
 
 | Owner | Actual phase / owned paths | Next result / dependency |
 | --- | --- | --- |
-| Root / Sol | Integration and bounded review; shared Make/install, CURRENT, ledger | Ledger delivered and43 focused controls PASS. Muse compiler launched; consume its coherent qualification request. One heavy lease remains free. |
-| Codex ledger / Luna | Completed, source integrated; retained without active turn | 94 retained metadata records,23 active test-way records,71 superseded. Historical total unavailable; no named profile-bound denominator. |
-| Codex Java consumer / Luna | Completed, preserved commits7f59f378 and45d4e483; isolated algebraic-consumer WT | Actual full007 envelope production Loader/class definition PASS, shifted placement and6 refusal controls PASS. Guest Main remains UNRUN; hand to Muse compiler. |
-| Codex native compiler / Sol | Completed/retired, committed688fc015cc023cc93e4dd5cc2779245b149ae365; author tree preserved | Full native007 envelope01e832a8... PASS; last FinishedMethod tightening UNCOMPILED, exact next command retained externally. No owned heavy job. |
-| Muse runtime +<=1child | Retained assignment RESUMED08:34:53KST within original09:41 deadline; no duplicate root; children unreported until actual status | Fix5a6c4cb13 race ordering before qualification; D005 NioWait terminal-fault close protocol authorized, D007 finite optimistic snapshot/commitLock fallback conditioned on caller/lock-order proof. Scheduler remains excluded. |
-| Muse compiler +<=2children | First run completed with two child deliveries; retained outcome RESUMED08:28 within original09:52 deadline, not a new owner | Six-commit batchcd4a74889 intaken by Root throughafa3b7057. Source strict-c/route PASS; Java delta/new controls/install/guest still pending. Parent owns actual runnable qualification cohort and followup fixes, no stale cgrun006 reimplementation. |
+| Root / Sol | Sole integration, consequential review and heavy execution. Integrated compiler batch through0577e9f27; fresh native+Java build PASS22.725s | NEW install `/private/tmp/jvm-ghc-install-0029-algebraic-0577` currently minting bound boot receipt under existing600CPU/1800wall limits. Next: maintained fresh cgrun007 native/installed/two copied-JAR acceptance (`5\n`), currently UNRUN. |
+| Codex ledger / Luna | Completed/retired; maintained ledger integrated,44 focused controls PASS | Official named `ghc-testsuite:T7689:normal` selection1/1 on implementation `e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec`. Historical global total unavailable;227 is planning pool, not denominator. Official PASS and later outer-fixture error retained separately. |
+| Codex Java / Luna; native / Sol | Completed/retired; author commits preserved and six-commit Muse batch integrated | No active Codex source turns. Fresh combined compiler builds PASS; actual new-family installed execution pending. |
+| Muse runtime +<=1child | Same retained root LIVE09:04:35KST, remaining2189s within ORIGINAL09:41 deadline; prior continuation ended normally08:44. No child counted active without observation | Corrected3702025 test integrated. Executed corrected cohort: Muse retry27 PASS, multi-TVar71 PASS, retry/cancel24 PASS; inherited `StmOrElseResumeCheck` FAIL(expected initial blockedOn TVar), later checks UNRUN. Author consumes exact result and D005 fatal-suppression review finding. D005/D007 source commits NOT integrated/qualified; next available heavy slot after compiler acceptance, only corrected batch. |
+| Muse compiler +<=2children | Same retained root LIVE09:04:37KST, remaining2905s within ORIGINAL09:52:56 deadline; prior continuation ended normally08:41 | Six-commit batch integrated; retained author finalizes maintained cgrun007 acceptance/Make commit and owns returned failures. First free useful child:0011/0024 memory-family contract/oracle inputs/path reservation using existing inventory, no runtime collisions. cgrun006 already qualified, no duplicate implementation. |
+
+Runtime design decisions: terminal NioWait IOException must post exact-token closed
+outcomes outside transport/Rts locks before rethrow; fatal/invariant teardown
+exceptions must not be hidden in an IOException ignored by Scheduler. D007 finite
+optimistic sampling followed by existing per-TVar commitLock fallback is allowed
+with caller lock-order proof; proof reviewed at source level, execution UNRUN.
+No assertion/oracle weakening, no new semantics/goal completion. Both retained
+owners receive feedback through absolute external control files; no duplicate root.
+Reserved child capacity is not active implementation. Unused slots await concrete
+path-disjoint author work and the current installed feedback, not new Codex refill.
 
 Compiler Muse launch: `muse exec --yolo --parallel-tool-calls --json
 --workspace <compiler-WT> --max-model-steps 512 --prompt-file <external-PROMPT>`;
