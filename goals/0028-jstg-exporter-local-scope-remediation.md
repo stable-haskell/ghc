@@ -2255,8 +2255,13 @@ SHA25611660c8967b8f2e65b898f4509d486cdde912bd612dde8e404255ad94126c78a.
 Evidence `/private/tmp/jvm-ghc-cgrun007-native-installed-acceptance-1` and
 `/private/tmp/jvm-ghc-cgrun007-retained-jar-1`; retained deliverable and667
 installed-file bindings `.build/deliverables/cgrun007-algebraic-0577/`.
-Official pinned upstream `cgrun007/normal/-O0` now RUNNING through maintained
-`scripts/ghc_testsuite_run.py` under one heavy lease, outcome pending. These
+Official pinned upstream `cgrun007/normal/-O0` PASS1 in63.857s
+(outer65.850s), g1 SKIPPED1, zero unexpected/framework failures. Named ledger
+selection `ghc-testsuite:codeGen/should_run:cgrun007:normal`1/1 bound to
+`0577e9f27c1e23c910ef799a6432fcfc6733faf4`. First adapter refusal (Root
+DEMO_CMD prefix mismatch) retained alongside corrected attempt; no product
+change. Evidence `/private/tmp/jvm-ghc-upstream-cgrun007-official-2`.
+Historical global total remains unavailable. These
 are scoped results, not whole Goal29 or broad compatibility completion.
 
 Runtime design decisions: terminal NioWait IOException must post exact-token closed
