@@ -2274,8 +2274,11 @@ NEW cgrun008/normal0/1 COMPILE FAIL@92b00f346, separate g1skip (03ff357f8).
 Historical global total unavailable;227planningpool is not a denominator.
 No new primop additions in this window. cgrun008 exact refusal: native envelope
 let outside producer scope, no fallback; official run14.416s/framework0.
-Native reference attempts hit PATH then libiconv setup failures; native execution
-UNRUN, no third unchanged manual retry. Fresh pinned STG diagnostic available
+Original native reference attempts hit PATH then libiconv setup failures; retained.
+Corrected established nix develop/offline route PASS47.855s at13:46KST:
+fresh pinned native cgrun008 emits exact12LF/empty stderr/0. Evidence
+/private/tmp/jvm-ghc-cgrun008-native-reference-3; source/tool/env bound.
+This is independent native oracle success, NOT a JVM pass. Fresh STG available
 at /private/tmp/jvm-ghc-0029-admitted/shell-tmp/cgrun008-native-reference-2/cgrun008.dump-stg-final;
 not normative JSTG. Installed failed-build --save-main-jstg cleaned captures.
 
