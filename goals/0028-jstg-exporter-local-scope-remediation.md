@@ -2236,37 +2236,31 @@ heavy job. No new/refilled native Codex implementation/research/ledger lanes.
 Retain native authors' commits/dirty work through safe handoff; no discarded
 changes or interrupted healthy qualification. No push/cap/oracle changes.
 
-Steady maximum16:17: Root1 +Muse compiler root/<=2children3 +Muse memory
-root/<=1child2 =6 writers INCLUDING every descendant. Pruning source author
-completed; it is not an extra live writer allocation. Isolated disjoint paths,
-one integration owner; actual children must be observed, not queued-as-active.
-Muse receives LARGE end-to-end outcomes and retains child authors through
-corrections. Existing source-agent bounds stay distinct from product limits.
+Current adoption 2026-10-30 20:34KST: docs-only user delivery
+`af5c1feb4a4a3be02daec453bd19a6b63bb1e00f` adopted as `fd0685a92`.
+All 12 Markdown files applied cleanly; temporary policy-section reservation
+released. `git diff --check` is the relevant docs check; no semantic rerun.
+Practical acceptance and finite Goal0029 baseline supersede older ceremony;
+hard resource limits, independent outputs and runtime invariants remain.
 
 | Owner | Actual phase / exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integration/review/resource owner; all heavy Root-only; passing92b/pruning6a prefixes immutable | Native actual008 envelope PASS1.030s @da82b9e99:195913B/SHA2a4851900c2ea5a09bf7489c7b4b520cc2821efced7bc918e9f6d56ec8e5abce/11methods/6lexical/2localfunctions; producer+focusedchecks PASS16.414s. Java64941c92a build PASS23.897s; capturedfixture6PASS; ac5a4f2 check now62controlsPASS/T7689fullcollectorPASS, actual008 clearspublicentryambiguity butcollectorFAIL contextual frame budget internal branch/return beforeLoader. Next consume typed private-function metadata join, one focused Java build/check, then installed008/copiedJAR. |
-| Native Haskell +Java authors | SAFE HANDOFF; original dirty WTs/hash snapshots preserved; no active Codex authors | No new/refilled Codex implementation/research/ledger lanes under DIRECT14:30 MUSE-FIRST. |
-| Muse compiler | Retained LARGE actual008 consumer/installed outcome LIVE19:46:26/PID61717, samefinite SOURCE window ends20:13:29, <=2isolatedchildren; prior2childrendelivered | Previous workflow2isolatedchildren completed andintegrated2a/cb; Rootaf11894c7+da82 native correction/6f169e0ae Java allpreserved. Native outputnowfixed; parentowns fullsource-anchored member-resume flow inLexicalFinishedChecks/FinishedModuleReplay, mirroringnativeexacttwo-waydispatch; oldpublic/unanchored/THUNK-parentstraightlineprofilemustremain. Childregression/actualenvelopepaths reserveddisjoint. ALLheavyRootonly. Prior17:22–19:22windowCLOSED normal19:19; freshfinite source allowance belowexisting2h ceiling, no productcapchange. |
-| Muse pruning | Delivered, not active implementation | Source6a0642b9b: same209-link export at384MiB, parity/copy-only JAR and fresh/changed installed --prune plus atomicity PASS. Immutable qualified prefix retained; whole-CLI Python-denial proof retired as a gate by explicit2026-10-30 user decision; missing practical shim/absolute-command checks queued. |
-| Muse memory | DELIVERED normal terminal18:47:54; no active child/writer; author retained for real correction | Corrected test-only netdelta135dff6e1; component46checks/12refusals PASS and nativeO0/O1 fingerprint122097059465 PASS. Fresh installed -O0 diagnostic11.275s FAIL/noJar. Qualified frontend capture3.217s confirms PinnedLifecycle document depth263>256 (47394B, tokens4204), Main depth13. Maintained actual-installed E2E3c96966d2+6c7dfaf8b intaken5d2c62e98+066b4d0cc, setup8PASS (0.012s); full JVM case remains BLOCKED/no bound or oracle change. |
-| Prior ledger/upstream/timing/runtime authors | Delivered/retired, not active implementation | Existing ledger; no duplicate reporting lane. Qualified runtime components retained; compiled scheduler/STM qualification open. |
+| Root / Sol | Integration, consequential review and global heavy scheduling. Qualified92b/pruning6a installations stay immutable. | Current948d301bf Java build PASS36.439s; 62 controls and nativeT7689 collector PASS. Actual008 collector PASS but productionLoader FAIL: b6 @613 reads an uninitialized reference local. Review/intake corrected producer, then one assembled install and fresh008/copied-JAR test after Loader passes. |
+| Muse compiler | Retained owner of native local-function plan/emission and disjoint child regressions. Prior call completed normally20:23 with1109a6096; continuation launched20:33 in SAME window ending21:01:27. Up to2 isolated children, actual counts from public status. | Fix closes continuation saved sets over known-callee physical data environments; source-only until checked. Exclusive bounded heavy lease: existing guard, producer+focused checks, actual008 emission and productioncollector/Loader only. Root runs no competing heavy. Warm private cache reused; all product caps unchanged. Release lease on completion. |
+| Muse practical no-Python | Delivered normally20:13; not active implementation. Commit4ee8311e0: new test/helper and retained prune-assets doc alignment. | Root review/intake, wire maintained command, run missing shim/absolute-child-command coverage using qualified copied native-only install. Existing bound fresh/changed/prune/atomicity/JAR evidence carried; no nested-sandbox proof gate. |
+| Muse memory | Delivered, no active child/writer. Original author retained. | Components46 checks/12 refusals PASS; nativeO0/O1 fingerprint122097059465 PASS. Installed lifecycle test BLOCKED: valid47394B frontend document depth263 exceeds conservative parser256. User practical policy permits a focused justified parser correction; unrelated source/oracles and hard caps remain protected. |
+| Prior native Codex/runtime/ledger authors | Delivered/retired; not active implementation. | No new Codex lanes under MUSE-FIRST. Ledger and runtime component evidence retained; broader compiled scheduler/STM qualification remains open. |
 
-Scheduling reconciliation19:30KST: DIRECT14:30 MUSE-FIRST overrides late
-queued Luna instructions; no native Codex lanes. Actual Root+Muse parent
-are live; prior two isolated constructor children completed and their diffs
-are integrated, not counted as current writers. Current parent can run up to
-two isolated consumer/regression children on reserved disjoint paths (four
-writers including Root; hard project max six including all descendants).
-Memory/pruning/runtime authors delivered/retained. Extra source slots are
-unused because current consumer dataflow is being fixed; do not duplicate
-its owner or invent work. Root single heavy slot FREE after actual collector
-check. All source agents remain execution-prohibited; qualification is Root.
-Next functional result: actual008 envelope accepted by production collector
-and Loader, then fresh installed008 source compilation and two copied-JAR
-runs. Native export has passed; these later stages have NOT passed. Pruning
-acceptance remains bound to compiler92b00f346 +planner6a0642b9b, not current
-unqualified consumer HEAD. No push/cap/oracle changes.
+Maximum allocation remains Root1 +compilerMuse1/<=2children +independent
+Muse1/<=1child =6 including descendants. Practical lane is terminal, not
+counted live. Current compiler continuation may use a focused regression
+child; spare slots are not duplicate compiler owners. Shared consumer/install
+integration waits for the concrete Loader result; no queue is counted active.
+Author lease permits only the existing NORMAL guard (390s incl90s cleanup,
+CPU60, treeRSS4GiB,24processes,disk20GiB,32MiB capture,384MiB tool heaps).
+Native emission alone is not valid classfile, Haskell execution or installed
+acceptance. Next functional milestone: corrected actual008 accepted by the
+production Loader, then fresh installed source and copied standalone JAR.
 
 Official ledger carried18:32: T7689/normal1/1@e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec;
 cgrun007/normal1/1@92b00f346db164319cef9c3b07bee730d3ec8454;
