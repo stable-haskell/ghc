@@ -2240,7 +2240,7 @@ allowances are separate from compiler/test limits. Routine fixes need no packets
 | Root / Sol | Sole integration/heavy owner; installed92b00f346 Hello/renamed source PASS | Fixed unpruned compile PASS53.521s. JAR exactly matches original failed prune SHA. Existing phase/memory probe at384MiB; next consume retained Muse correction. |
 | Muse compiler parent +two isolated children | Completed/retired; originals31dbce051/90a12cb76/0257561e5/94919b2cb preserved and integrated; no live source root/children | New install `/private/tmp/jvm-ghc-install-0029-spelling-92b0`: renamed source/native reference +two copied JARs PASS5LF/empty stderr/0; original official cgrun007 normal1/1 PASS. |
 | Muse runtime | Completed/retired after successful qualification consumed; no live child | D005/D007/canonical park identity integrated, all11 harnesses passing.421 new RTS classes byte-identical to qualified component inputs; results carried into new full build. |
-| Muse Goal29 no-Python/pruning outcome | ACTIVE retained isolated author resumed11:24:25KST, no live children; original11:38:54 deadline | Owns metadata-prune-transport/**, metadata-reachability/** and prune-assets test. Fixed real export measured OOM at link124 decode before reachability/render. Source commands serial after two workflow isolation host-call failures; no duplicate owner. |
+| Muse Goal29 no-Python/pruning outcome | ACTIVE retained isolated author; follow-on measured large-document outcome began11:41:51KST, finite3600work+25cleanup/512steps; previous window CLOSED11:38:56 wallstop143 retained | Owns metadata-prune-transport/**, metadata-reachability/** and prune-assets test. Full export stillOOM at link187 Tuple decode; isolated exact Tuple decodes/parses successfully. Deliver bounded full-input fix+oracle parity, then installed --prune. Up to2 isolated children only after diagnosed workflow launch repair; zero active children at launch. |
 | Native Codex authors | Completed/retired, no refill under MUSE-FIRST | Ledger cgrun007 normal1/1@92b00f346db164319cef9c3b07bee730d3ec8454; T7689 separate normal1/1@e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec. Historical global total unavailable;227 is not a denominator. |
 
 Latest completed batch: native tag Int/Integer compile error was corrected;
@@ -2310,21 +2310,31 @@ focused13negative/18context/Loader checks1.044s, install434.867s,
 renamed-source full acceptance101.958s, original official normal59.480s.
 These are observed workflow durations; no agent-count speedup inference.
 
-Current pruning blocker (11:24KST): installed NativePlanning exits251,
-heap exhausted at384MiB. Fixed unpruned source compile PASS53.521s produced
-JAR SHA231b8bac61d2f85b345f38121bc62c2b5e0f99601f1fd1ae7034412eeb1ba12b,
-exactly matching original failed pruning JAR. PrePruneValidate/export PASS;
-56,266,110-byte real export retained. Existing phase instrumentation fails at
-link124 decode_size, before graph/render. Root enables existing RTS counters
-for one discriminating diagnostic, no heap or other hard-cap increase.
-Source fixture recursive discovery reproduced under24-process cap and fixed
-c258b1dca;7pure controls PASS. bead46b4d adds required --timings. Retained
-Muse author consumed both. Ordinary assets-absent fresh/changed source PASS
-166.169s remains carried; strict whole-CLI Python denial unchanged/UNQUALIFIED.
-Runtime corrected integrated batch has11selected component harnesses PASS;
-compiled Haskell STM/parked-input qualification remains open. No live runtime
-writer. Actual source capacity is limited to retained pruning author pending
-measurements and diagnosed workflow errors; no idle/queued worker counted active.
+Current pruning blocker (11:41KST): actual installed NativePlanning exits251
+at384MiB. Fixed unpruned compile PASS53.521s; JAR SHA
+231b8bac61d2f85b345f38121bc62c2b5e0f99601f1fd1ae7034412eeb1ba12b matches
+original failed prune exactly. PrePruneValidate/export PASS,56,266,110-byte
+real export retained. Baseline phase/RTS probe OOM at link124 decode before
+graph/render. Two-phase author hypothesis99ba2b3f8+c62f881aa: focused build
+PASS25.958s, maintained focused regression PASS, SAME full export stillOOM
+at link187/GHC.Internal.Tuple decode (15.681s outer). Hypothesis insufficient;
+no successful memory/throughput claim. Isolated same4,531,288-byte Tuple
+metadata decodes/parses/roundtrips then expected missing-entry refusal
+(12.899s); deliberately incomplete diagnostic, NOT acceptance.
+Independent unchanged Python oracle PASS9.280s:209modules/55858original
+bindings/2013kept/34797originalstatics/520kept; full payload parity pending.
+Evidence `/private/tmp/jvm-ghc-prune-two-phase-{build,profile}-1`,
+`/private/tmp/jvm-ghc-prune-single-tuple-profile-1`,
+`/private/tmp/jvm-ghc-prune-fixed-oracle-2`; failures retained. Make regression
+entry `native-prune-without-python-assets-check` wired/dry-run checked in
+be30c2aa4; actual installed prune test UNQUALIFIED. Source fixture recursion
+was reproduced/correctedc258b1dca;7purecontrolsPASS; bead46b4d requests timings.
+Ordinary assets-absent fresh/changed source PASS166.169s carried; stronger
+whole-CLI Python denial unchanged/UNQUALIFIED. Runtime corrected11component
+harnesses PASS; compiled Haskell STM/parked-input qualification still open.
+Actual allocation Root qualification+retained Muse source parent, zero children
+at follow-on launch; no idle/research/queued worker counted implementation.
+No repeated broad gate, new goal/framework, oracle or hard resource cap change.
 
 Following paragraphs retain prior bound evidence/history; the table above is
 current, and later historical activity is not counted as live implementation.
