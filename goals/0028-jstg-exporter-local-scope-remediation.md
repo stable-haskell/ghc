@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 03:34 KST. BUILD; **MUSE-FIRST** remains the latest
+Updated 2026-10-31 03:47 KST. BUILD; **MUSE-FIRST** remains the latest
 routing instruction (2026-10-30 14:30), superseding late queued Luna messages.
 Root owns integration, consequential review and the single heavy slot.
 No new native Codex implementation/research lanes. Completed authors are not
@@ -2268,10 +2268,12 @@ selected results are not full compatibility or whole-project completion.
 | Muse writer (previous memory author) | New live workflow9ab5a479 in isolated `jvm-ghc-wt-muse-scheduling-writer-20261031` atb92433bb8; reconciling native FinishedMethod MVar/fork/ConR1 windows and one disjoint Java mirror child | SOURCEONLY. Native validator/tests parent; Java FinishedModuleReplay/tests child when actually started. No savedREF protocol/RTS/ABI/other-author edits. Full earlier ByteArray/public-Info outcome completed and qualified. |
 | Runtime / ledger authors | Completed, not active; runtime fixes packaged in unchanged RTS421; ledger retained | Compiled scheduling/STM/genuine parked-input qualification remains open; no ready independent confirmed RTS defect is invented to fill capacity. |
 
-Actual allocation: Root plus two live Muse parents; both currently report zero
-active children. Scheduler is correcting source; the writer parent is in initial
-interface/source reconciliation, not yet a qualified delivery. Writer may use one
-isolated Java child. After its first strict pass the scheduler may use two
+Actual allocation: Root plus two live Muse parents and ONE active isolated Java
+writer child (four occupied writers including Root). Scheduler is correcting
+source; writer has native source commits e10feac32/ab3fec3cd and a retained
+Java correction child based on delivered6459a0011; all remain UNQUALIFIED.
+The corrected runtime transfer contract is explicitly adopted in its status.
+After strict compilation/synthetic PASS the scheduler may now use two
 isolated children on stable disjoint sat/catch helpers: global worst case
 Root1+scheduler1+its2children+writer1+its1child=6, no grandchildren, fewer when
 capacity/interfaces require. Queued children are not active implementation.
@@ -2285,12 +2287,25 @@ ModuleRuntimeMVar helpers: CONTINUE0 re-enters f.next; pure published results
 need RETURN2 to select topInfo. Blocking put/take must install the existing
 MVarPutResume/ContinueResume BEFORE park, preserve BLOCK with no post-park Fiber
 access and convert immediate CONTINUE to RETURN. Both owners have the same
-ROOT-MVAR-TRANSFER-CONTRACT.json; original five-triple helper assumption is
+ROOT-MVAR-TRANSFER-CONTRACT.json; the fresh writer context now has explicit
+absolute external status pointers and mirrored root inbox messages. Its source
+records quote an estimated future timestamp; use controller/Git/guard times for
+elapsed evidence, never that estimate. Original five-triple helper assumption is
 superseded. Scheduler owns helper correction; writer validates the corrected
 protocol, not the stale emission. No RTS/API/ABI change is required. The new
 bank-first resume avoids direct incoming overwrite but its saved-reference
 lifetime protocol still needs concrete root-safe admission and discriminating
 checks; no blanket oneREF-to-N relaxation is authorized.
+
+Current scheduler checks: strict31-module compilation and synthetic controls
+PASS (strict12/14); captured child1 progressed after correcting source unboxed
+layout, but captured Main1 still refuses its nested action shape. This is
+component progress, not a complete green target, producer/JAR or runtime pass.
+Retained author is in the real compile/fix loop; small changed checks reuse the
+existing31-module object cache. Do not repeat a new full build for each error.
+Root clarified that this compiled interface permits independent sat/catch
+children now; captured-Main1-green is not an artificial dispatch prerequisite.
+Actual child counts must still be observed before counting them as active.
 
 Next scheduler command: existing `native-sched-seq-check` through the NORMAL
 bounded controller after author fixes the actual diagnostics in existing
