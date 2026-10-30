@@ -6,13 +6,26 @@ import java.lang.ref.Reference;
 /**
  * Pinned lifecycle regression through existing public RTS APIs.
  *
+ * <p>Contract notes (Root hold 2026-10-30, verified against pinned GHC
+ * primops.txt.pp): resizeMutableByteArray# may grow in place or return a
+ * fresh UNPINNED array, and the pre-resize binding must not be read after
+ * resize; newAlignedPinnedByteArray# promises alignment of the ORIGINAL
+ * allocation only. Requested-alignment preservation across resize is NOT
+ * asserted here: only the DEFECTS D-008 minimum alignment (8-byte gate) on
+ * the RETURNED binding is checked. Alias/native-view Java API expectations
+ * (canonical addresses, old-Addr boundedness) are target-defined
+ * Java-storage assertions, not native oracles. Qualification status: UNRUN;
+ * no run-based RED/GREEN is claimed.
+ *
  * <p>Covers the pinned slice the aligned-pinned corpus leaves open: same-array
- * overlap copy in both directions on pinned storage, overlap observed through
- * a frozen alias, freeze-before-pin shared canonical addresses at 64 and
- * 4096, within-capacity grow reusing the wrapper, and fresh over-capacity
- * grow of a 4096-aligned array staying pinned and 4096-aligned with bytes
- * preserved. Boundaries: zero-length arrays and copies, invalid alignments
- * 0/3/12 refused, and the pre-grow Addr staying bounded after fresh growth.
+ * overlap copy in both directions on pinned storage (copyMutableByteArray#
+ * semantics, which explicitly allow same-array overlap), overlap observed
+ * through a frozen alias, freeze-before-pin shared canonical addresses at 64
+ * and 4096, within-capacity grow reusing the wrapper, and fresh
+ * over-capacity grow of a 4096-aligned array staying pinned with minimum
+ * alignment and bytes preserved. Boundaries: zero-length arrays and copies,
+ * invalid alignments 0/3/12 refused, and the pre-grow Addr staying bounded
+ * after fresh growth (target-defined lifetime assertion only).
  *
  * <p>Single-threaded. After the maintained RTS/test build: timeout 60
  * {@code java -Xmx256m --enable-native-access=ALL-UNNAMED -cp
@@ -147,12 +160,20 @@ public final class PinnedByteArrayLifecycleCheck {
       check("fresh grow size", grown.length() == 128 && grown.capacity() >= 128);
       check("fresh grow stays pinned", ByteArrayOps.isPinned(grown) == 1);
       Addr grownAddress = ByteArrayOps.mutableByteArrayContents(grown);
-      check("fresh grow stays aligned",
-          grownAddress.rem(4096) == 0 && grownAddress.rem(8) == 0);
+      // Contract: newAlignedPinnedByteArray# promises alignment of the
+      // ORIGINAL allocation only (asserted at creation above).
+      // Requested-alignment preservation across resize is NOT promised, so
+      // only the DEFECTS D-008 minimum alignment (8-byte gate) is asserted
+      // here, on the RETURNED binding only. The old binding is never read
+      // after resize. Pinned-ness of the returned wrapper is a target-defined
+      // RTS property, not a GHC promise.
+      check("fresh grow keeps minimum alignment", grownAddress.rem(8) == 0);
       check("fresh grow preserves bytes", ByteArrayOps.indexWord8(grown, 0) == 0x51
           && ByteArrayOps.indexWord8(grown, 15) == 0x4b
           && ByteArrayOps.indexWord8(grown, 127) == 0);
-      // The old Addr stays attached to the old span and stays bounded.
+      // Target-defined Java-storage lifetime assertion only (not a GHC
+      // promise): the old Addr stays attached to the old span and stays
+      // bounded. Asserts nothing about native post-resize alias validity.
       refuses("old Addr stays bounded", IndexOutOfBoundsException.class,
           () -> oldAddress.readInt8Off(16));
       Reference.reachabilityFence(grown);
