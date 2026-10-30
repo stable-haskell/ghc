@@ -797,6 +797,54 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
                 self.assertEqual(counters, expected_summary)
 
 
+CGRUN008_SOURCE_SHA256 = 'f6aa07adc44bb83acfdec15e831d42b9297890cf288ba486a706083512b67db9'
+CGRUN008_STDOUT_SHA256 = 'a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164'
+CGRUN008_JSTG_SHA256 = 'ad081073ac69c050513cf29581bddd80565f6c7a97f8e1bc5d4f658f77ca256e'
+CGRUN008_ENVELOPE_SHA256 = '2a4851900c2ea5a09bf7489c7b4b520cc2821efced7bc918e9f6d56ec8e5abce'
+CGRUN008_ENVELOPE_BYTES = 195913
+
+
+class Cgrun008FinishedEnvelopeRegression(unittest.TestCase):
+    """Source-bound real008 finished-envelope regression (cgrun008 only).
+
+    Uses the byte-exact preserved native emission through the production
+    collector and Loader path only. No Haskell semantics are executed,
+    no JAR is launched, and no official-run status is changed here.
+    """
+
+    def _envelope(self):
+        raw = (ROOT / 'tests/e2e/fixtures/upstream-cgrun008'
+               / 'finished-envelope-cgrun008.json').read_bytes()
+        self.assertEqual(len(raw), CGRUN008_ENVELOPE_BYTES)
+        self.assertEqual(_sha(raw), CGRUN008_ENVELOPE_SHA256)
+        envelope = json.loads(raw.decode('utf-8'))
+        return envelope.get('envelope', envelope)
+
+    def test_real008_envelope_bound_to_pinned_source_golden_and_jstg(self):
+        envelope = self._envelope()
+        fixture = ROOT / 'tests/e2e/fixtures/upstream-cgrun008'
+        source = (fixture / 'cgrun008.hs').read_bytes()
+        stdout = (fixture / 'cgrun008.stdout').read_bytes()
+        jstg = (fixture / 'Main.jstg.json').read_bytes()
+        self.assertEqual(_sha(source), CGRUN008_SOURCE_SHA256)
+        self.assertEqual(_sha(stdout), CGRUN008_STDOUT_SHA256)
+        self.assertEqual(stdout, b'12\n')
+        self.assertEqual(_sha(jstg), CGRUN008_JSTG_SHA256)
+        self.assertEqual(envelope.get('source_sha256'), _sha(source))
+        self.assertEqual(envelope.get('doc_sha256'), _sha(jstg))
+
+    def test_real008_envelope_carries_local_functions(self):
+        envelope = self._envelope()
+        locals_ = envelope.get('local_function_infos', [])
+        self.assertTrue(locals_, 'real008 regression must exercise local functions')
+        self.assertEqual([(row.get('id', {}).get('name'), row.get('id', {}).get('ord'))
+                          for row in locals_],
+                         [('ds', 0), ('ds5', 0)])
+        self.assertEqual(len(envelope.get('methods', [])), 11)
+        self.assertEqual(len(envelope.get('lexical_infos', [])), 6)
+        self.assertEqual(envelope.get('entry_label'), 10)
+
+
 def _check_capture_map(source_captures, capture_map, physical_ids):
     """Mirror of the finished-check capture-map refusal.
 

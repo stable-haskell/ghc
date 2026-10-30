@@ -295,10 +295,29 @@ public record LexicalInfoContext(
   public static Map<FinishedModuleReplay.Binding, Integer> publicEntryIndices(
       List<LexicalInfoContext> contexts,
       List<FinishedModuleReplay.FinishedMethod> methods) {
+    return publicEntryIndices(contexts, methods, List.of());
+  }
+
+  /**
+   * Public-entry discovery with validated local-function labels reserved per owner. The
+   * declared local FUNCTION rows are exact typed source rows, not inferred entries: they
+   * sit dense after the owner's lexical range and must not resolve as public entries.
+   * An empty local list behaves exactly like the two-argument discovery.
+   */
+  public static Map<FinishedModuleReplay.Binding, Integer> publicEntryIndices(
+      List<LexicalInfoContext> contexts,
+      List<FinishedModuleReplay.FinishedMethod> methods,
+      List<LocalFunctionInfoContext> localFunctions) {
+    Objects.requireNonNull(localFunctions, "lexicalInfo.localFunctions");
     Map<FinishedModuleReplay.Binding, Set<Integer>> privateByOwner = new LinkedHashMap<>();
     for (LexicalInfoContext context : contexts) {
       privateByOwner.computeIfAbsent(context.owner(), ignored -> new HashSet<>())
           .add(context.label());
+    }
+    for (LocalFunctionInfoContext local : localFunctions) {
+      Objects.requireNonNull(local, "lexicalInfo.localFunction");
+      privateByOwner.computeIfAbsent(local.owner(), ignored -> new HashSet<>())
+          .add(local.label());
     }
     methodPositions(contexts, methods);
     Map<FinishedModuleReplay.Binding, Integer> publicEntries = new LinkedHashMap<>();

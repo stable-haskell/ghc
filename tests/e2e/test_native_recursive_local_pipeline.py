@@ -550,5 +550,74 @@ class LocalFunctionPlacementSourceControls(unittest.TestCase):
                          'cross-owner bounds must account the entire physical block')
 
 
+FINISHED_ENVELOPE_SHA256 = '2a4851900c2ea5a09bf7489c7b4b520cc2821efced7bc918e9f6d56ec8e5abce'
+FINISHED_ENVELOPE_BYTES = 195913
+FINISHED_ENVELOPE_METHOD_KINDS = (
+    'thunk', 'thunk', 'function', 'function',
+    'return-point', 'return-point', 'return-point', 'return-point',
+    'thunk', 'thunk', 'thunk',
+)
+
+
+def _finished_envelope(test: unittest.TestCase) -> tuple[bytes, dict]:
+    fixture = ROOT / 'tests/e2e/fixtures/upstream-cgrun008'
+    raw = (fixture / 'finished-envelope-cgrun008.json').read_bytes()
+    test.assertEqual(len(raw), FINISHED_ENVELOPE_BYTES)
+    test.assertEqual(_sha(raw), FINISHED_ENVELOPE_SHA256)
+    envelope = json.loads(raw.decode('utf-8'))
+    return raw, envelope.get('envelope', envelope)
+
+
+class NativeRecursiveLocalFinishedEnvelope(unittest.TestCase):
+    """Source-bound real008 finished-envelope regression.
+
+    Uses the byte-exact preserved native emission through the production
+    collector and Loader path only. No Haskell semantics are executed and
+    no official-run status is claimed here.
+    """
+
+    def test_envelope_is_byte_exact_preserved_emission(self):
+        _finished_envelope(self)
+
+    def test_envelope_is_bound_to_pinned_cgrun008_source_and_jstg(self):
+        _, envelope = _finished_envelope(self)
+        fixture = ROOT / 'tests/e2e/fixtures/upstream-cgrun008'
+        source = (fixture / 'cgrun008.hs').read_bytes()
+        jstg = (fixture / 'Main.jstg.json').read_bytes()
+        self.assertEqual(_sha(source), CASES['cgrun008']['source'])
+        self.assertEqual(envelope.get('source_sha256'), _sha(source))
+        self.assertEqual(envelope.get('doc_sha256'), _sha(jstg))
+        self.assertEqual(_sha(jstg),
+                         'ad081073ac69c050513cf29581bddd80565f6c7a97f8e1bc5d4f658f77ca256e')
+
+    def test_envelope_shape_matches_admitted_emission(self):
+        _, envelope = _finished_envelope(self)
+        methods = envelope.get('methods', [])
+        lexical = envelope.get('lexical_infos', [])
+        locals_ = envelope.get('local_function_infos', [])
+        self.assertEqual([method.get('name') for method in methods],
+                         [f'b{index}' for index in range(11)])
+        kinds = [method.get('infos', [{}])[0].get('kind') for method in methods]
+        self.assertEqual(tuple(kinds), FINISHED_ENVELOPE_METHOD_KINDS)
+        self.assertEqual(len(lexical), 6)
+        self.assertEqual(len(locals_), 2)
+        self.assertEqual([(row.get('id', {}).get('name'), row.get('id', {}).get('ord'),
+                           row.get('label'), row.get('info_index'))
+                          for row in locals_],
+                         [('ds', 0, 2, 2), ('ds5', 0, 3, 3)])
+        self.assertEqual(envelope.get('entry_label'), 10)
+        for method in methods:
+            self.assertEqual(method.get('doc_sha256'), envelope.get('doc_sha256'))
+            self.assertEqual(method.get('source_sha256'), envelope.get('source_sha256'))
+
+    def test_production_collector_and_loader_path_is_bound(self):
+        check = (ROOT / 'jvm/compiler/src/ghcjvm/compiler/finished'
+                 / 'LocalFunctionEnvelopeCheck.java').read_text()
+        self.assertIn('ModuleEnvelopeMain.buildEntries(source)', check)
+        self.assertIn('new Loader(classes)', check)
+        self.assertIn('.load(', check)
+        self.assertIn("local_function_infos", check)
+
+
 if __name__ == '__main__':
     unittest.main()

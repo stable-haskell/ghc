@@ -23,14 +23,30 @@ final class LexicalFinishedChecks {
   static void verifyModule(List<FinishedModuleReplay.FinishedMethod> methods,
       List<LexicalInfoContext> contexts, List<BodyLiteralContext> literals,
       List<ConstructorLayoutContext> constructorLayouts) {
-    if (methods == null || contexts == null || literals == null || contexts.isEmpty()) {
+    verifyModule(methods, contexts, literals, constructorLayouts, List.of());
+  }
+
+  /**
+   * Lexical verification with validated local-function labels reserved per owner. The
+   * declared local FUNCTION rows are exact typed source rows carried from the module
+   * join: they never resolve as public entries and their labels stay reserved in the
+   * dense lexical placement. An empty local list behaves exactly like the
+   * four-argument verification.
+   */
+  static void verifyModule(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<LexicalInfoContext> contexts, List<BodyLiteralContext> literals,
+      List<ConstructorLayoutContext> constructorLayouts,
+      List<LocalFunctionInfoContext> localFunctions) {
+    if (methods == null || contexts == null || literals == null || contexts.isEmpty()
+        || localFunctions == null) {
       throw refused("lexical verification needs module methods and nonempty source contexts");
     }
     if (LexicalInfoContext.methodPositions(contexts, methods).size() != contexts.size()) {
       throw refused("lexical source rows do not uniquely join physical methods");
     }
     LexicalInfoContext.validatePlacement(contexts,
-        LexicalInfoContext.publicEntryIndices(contexts, methods));
+        LexicalInfoContext.publicEntryIndices(contexts, methods, localFunctions),
+        localLabelsByOwner(localFunctions));
     Map<Integer, LexicalInfoContext> byLabel = new HashMap<>();
     for (LexicalInfoContext context : contexts) byLabel.put(context.label(), context);
     Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel = new HashMap<>();
@@ -663,6 +679,17 @@ final class LexicalFinishedChecks {
 
   private static FinishedModuleReplay.FinishedRefused refused(String message) {
     return new FinishedModuleReplay.FinishedRefused(message);
+  }
+
+  /** Validated local-function labels by owner for the anchored lexical placement seam. */
+  private static Map<FinishedModuleReplay.Binding, Set<Integer>> localLabelsByOwner(
+      List<LocalFunctionInfoContext> localFunctions) {
+    Map<FinishedModuleReplay.Binding, Set<Integer>> byOwner = new LinkedHashMap<>();
+    for (LocalFunctionInfoContext context : localFunctions) {
+      byOwner.computeIfAbsent(context.owner(), ignored -> new HashSet<>())
+          .add(context.label());
+    }
+    return Map.copyOf(byOwner);
   }
 
   private record CopyKey(FinishedModuleReplay.FinishedMethod method, int operation) {}
