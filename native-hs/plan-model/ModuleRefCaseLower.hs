@@ -30,6 +30,7 @@ import ModuleSchedSeq
   (SchedScrut (..), SchedSite (..), SchedTail (..)
   , schedSeqShape, schedSeqLayout
   , schedCase, schedScrut, schedSaved, schedIncomingR
+  , schedSiteFrees, schedTailFrees
   , unitTupleCon, walkSites)
 import ModuleRuntimeMVar (mvarAllocOps, mvarFieldOps, mvarPutOps, mvarTakeOps)
 
@@ -632,6 +633,12 @@ lowerSchedSpineMethods doc req alt = do
   (_, rhs) <- maybe (Left "scheduling spine source binding missing") Right (source doc ident)
   (sites, tailV) <- walkSites doc 0 (map binderIdent (argsOf rhs)) (argsOf rhs) (bodyOf rhs)
   when (any siteHasSat sites) (Left "scheduling sat action needs the Pap-capture vehicle and catch# family (staged)")
+  -- Liveness per site: the binders live after each site are the free
+  -- variables of its whole continuation (later sites plus tail). Only
+  -- live result lanes are bound; dead lanes are dropped, so the resume
+  -- never reads a slot it did not just preserve.
+  let liveAfters = [nub (concatMap schedSiteFrees (drop (i + 1) sites) ++ schedTailFrees tailV)
+        | i <- [0 .. length sites - 1]]
   let resumes = bodyAltResumes alt
       formals = argsOf rhs
       spells = [case binderReps b of [] -> "void"; _ -> "lifted" | b <- formals]
@@ -666,8 +673,8 @@ lowerSchedSpineMethods doc req alt = do
     (MethodInfo (rbaInfoIndex alt) (rbaKind alt) ("b"++show (rbaLabel alt)) (length formals)
       0 (length [() | b <- formals,binderReps b == [AstRep "lifted"]]) 0 0 False)
     entryLoads (head sites)
-  rest <- mapM (\(site, r, mnext) -> schedResume schedEnv schedMaxLocals site r mnext tailV)
-    (zip3 sites resumes (map Just (drop 1 sites) ++ [Nothing]))
+  rest <- mapM (\(site, live, r, mnext) -> schedResume schedEnv schedMaxLocals site live r mnext tailV)
+    (zip4 sites liveAfters resumes (map Just (drop 1 sites) ++ [Nothing]))
   expectedInfos <- caseMethodInfos doc ident
   unless (concatMap fmInfos (entry:rest) == expectedInfos) (Left "scheduling spine emitted infos disagree with source")
   pure (entry : rest)
@@ -695,14 +702,27 @@ lowerSchedSpineMethods doc req alt = do
     -- One resume: pop the return info, restore the saved set, bind the
     -- case and alternative result from @f.r[0]@ (or alias the entered
     -- local), then emit the continuation.
-    schedResume env maxLocals site r mnext tailV = do
+    schedResume env maxLocals site live r mnext tailV = do
+      -- Root protocol (Dispatcher/Apply/Fiber): the resume is entered
+      -- with the delivered result in f.r[0] and the resume info on top
+      -- of the explicit stack. The result is therefore bound FIRST,
+      -- from r[0] into its slots, before any pop can disturb the bank;
+      -- saved refs are then popped WITHOUT republishing over r[0], so
+      -- a multi-save resume never overwrites its incoming result. Slot
+      -- writes are safe here: no allocation, call or safe point runs
+      -- with live refs only in locals; every value live across the
+      -- next suspension is pushed to the explicit stack below.
+      let discard = [FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FPop]
+          -- Resume descriptor mirrors the established REF resume
+          -- contract: the incoming lane count, then the validated
+          -- alt's own saved word/ref counts.
+          info = MethodInfo (fromInteger (crLabel r)) ReturnPoint ("b"++show (crLabel r))
+            (schedIncomingR site) 0 (schedIncomingR site) (crSavedW r) (crSavedR r) False
+      resultBinds <- schedBindResult env live site
       pops <- concat <$> mapM (\v -> do
         s <- schedLocal env v
-        pure ([FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FStoreRef s] ++ storeRef 0 [FLoadRef s])) (reverse (schedSaved site))
-      let prefix = [FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FPop] ++ pops
-          info = MethodInfo (fromInteger (crLabel r)) ReturnPoint ("b"++show (crLabel r))
-            (schedIncomingR site) 0 (schedIncomingR site) 0 (length (schedSaved site)) False
-      binds <- schedBinds env site
+        pure [FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FStoreRef s]) (reverse (schedSaved site))
+      enterAlias <- schedBindEnter env live site
       (needW, needR, cont) <- case mnext of
         Just nextSite -> do
           let saved = schedSaved nextSite
@@ -718,22 +738,33 @@ lowerSchedSpineMethods doc req alt = do
           pure (0, tailReserve tailV, ops)
       pure (FinishedMethod ident owner ("b"++show (crLabel r)) descriptor
         (mrDocHash req) (mrSrcHash req) maxLocals [info]
-        (FLabel ("b"++show (crLabel r)) : reserveWR "reserveCurrentSegment" needW needR "case_reserved" ++ prefix ++ binds ++ cont))
+        (FLabel ("b"++show (crLabel r)) : reserveWR "reserveCurrentSegment" needW needR "case_reserved" ++ discard ++ resultBinds ++ pops ++ enterAlias ++ cont))
     tailReserve (TailCall fun args) = snd (callBudgetOf fun args)
     tailReserve _ = 0
-    -- Bind the case result: every non-VOID binder reads @f.r[0]@,
-    -- except the MVar enter whose case binder aliases the entered
-    -- local while only the field comes from the bank.
-    schedBinds env site = case (schedScrut site, schedCase site) of
-      (ScrutMVarEnter v, AstCase _ b _ [AstAlt _ [field] _]) -> do
-        vs <- schedLocal env v
-        cb <- schedLocal env (binderIdent b)
-        fs <- schedLocal env (binderIdent field)
-        pure ([FLoadRef vs, FStoreRef cb | binderReps b /= []] ++ bankRef 0 ++ [FStoreRef fs])
+    -- Result preservation: every non-VOID case and alternative
+    -- binder reads the incoming @f.r[0]@ value delivered by the call.
+    -- This runs before any saved pop, so no pop can disturb the bank.
+    schedBindResult env live site = case (schedScrut site, schedCase site) of
+      (ScrutMVarEnter _, AstCase _ _ _ [AstAlt _ [field] _])
+        | binderIdent field `elem` live -> do
+            fs <- schedLocal env (binderIdent field)
+            pure (bankRef 0 ++ [FStoreRef fs])
+        | otherwise -> pure []
       (_, AstCase _ b _ [AstAlt _ bs _]) -> concat <$> mapM (\x -> do
         s <- schedLocal env (binderIdent x)
-        pure (bankRef 0 ++ [FStoreRef s])) [x | x <- b : bs, binderReps x /= []]
+        pure (bankRef 0 ++ [FStoreRef s])) [x | x <- b : bs, binderReps x /= [], binderIdent x `elem` live]
       _ -> Left "scheduling spine resume source is not a single-alternative case"
+    -- The MVar enter case binder aliases the entered local, whose slot
+    -- is only valid after saved pops restore it; the field already
+    -- came from the bank above. Dead aliases are dropped.
+    schedBindEnter env live site = case (schedScrut site, schedCase site) of
+      (ScrutMVarEnter v, AstCase _ b _ _)
+        | binderReps b /= [], binderIdent b `elem` live -> do
+            vs <- schedLocal env v
+            cb <- schedLocal env (binderIdent b)
+            pure [FLoadRef vs, FStoreRef cb]
+        | otherwise -> pure []
+      _ -> pure []
     -- Spine tail: a full external\/sibling call stages Apply frames and
     -- returns the status; the void unboxed return publishes through the
     -- bank; @catch#@ stays staged with the exception family.

@@ -38,6 +38,8 @@ module ModuleSchedSeq
   , schedSeqValidate
   , unitTupleCon
   , walkSites
+  , schedSiteFrees
+  , schedTailFrees
   ) where
 
 import Control.Monad (unless)
@@ -60,6 +62,10 @@ schedKey (AstIdent BindingEntity (Just u) (Just m) "v" n p o)
       Just (LM.Identity "binding" u m n "v" (fmap fromInteger o) p)
 schedKey _ = Nothing
 
+-- | The unit VALUE is a lifted binding-entity worker (a nullary
+-- static), proven by its unique arity-0 external @constructor@
+-- declaration, never a bare constructor entity. The frontend
+-- materializes @()@\/@True@ actuals as such workers.
 mvarTycon, mvarCon, soloCon, unitCon, unitTupleCon :: AstIdent
 mvarTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.MVar")
   "t" "MVar" Nothing Nothing
@@ -69,8 +75,19 @@ soloCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.T
   "d" "MkSolo#" Nothing Nothing
 unitCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types")
   "d" "(##)" Nothing Nothing
-unitTupleCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Tuple")
-  "d" "()" Nothing Nothing
+unitTupleCon = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Tuple")
+  "v" "()" Nothing Nothing
+
+-- | A nullary lifted worker used as a value actual: full binding
+-- identity plus the unique arity-0 external @constructor@ row.
+unitWorker :: AstDoc -> AstIdent -> Either String ()
+unitWorker doc unit = do
+  unless (schedKey unit /= Nothing) (Left "scheduling unit actual lacks a full source identity")
+  unless (case [(arity, lf) | AstExternal i arity lf _ (Just [AstRep "lifted"]) dead <- astExternals doc,
+      i == unit, dead /= Just True] of
+      [(0, lf)] -> lf `elem` ["constructor", "con-worker"]
+      _ -> False)
+    (Left "scheduling unit actual lacks a unique lifted nullary constructor declaration")
 -- | Solo# tycon proving the unboxed-product case binder contract.
 soloTycon :: AstIdent
 soloTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types")
@@ -143,29 +160,46 @@ walkSites doc depth bound formals expr = case expr of
       _ -> do
         t <- classifyTail doc depth bound' formals rhs
         pure ([], t)
-    let cont = concatMap siteFrees rest ++ tailFrees tail
-        saved = nub [v | v <- bound, v `elem` cont]
+    let cont = concatMap schedSiteFrees rest ++ schedTailFrees tail
+        keep = [v | v <- bound, v `elem` cont]
+        -- An entered local whose case binder stays live must itself be
+        -- saved: the resume aliases the case binder from its slot after
+        -- the pops, which is only valid for a restored saved ref.
+        saved = case scrutinee of
+          ScrutMVarEnter v
+            | binderIdent binder `elem` cont, v `elem` bound -> nub (v : keep)
+          _ -> nub keep
     pure (SchedSite expr binder scrutinee saved (incomingOf scrutinee) : rest, tail)
   AstLet False [bind] body -> do
     unless (depth < 2) (Left "scheduling sat action nests beyond one sat let")
     (sat, sub, tail) <- classifySat doc (depth + 1) bound bind
     let bound' = schedSatBinder sat : bound
     (rest, tail') <- walkSites doc depth bound' formals body
-    let cont = concatMap siteFrees rest ++ tailFrees tail'
+    let cont = concatMap schedSiteFrees rest ++ schedTailFrees tail'
         saved = nub [v | v <- bound, v `elem` cont]
     pure (SchedSite expr (satBinderOf bind) (ScrutLetSat (schedSatBinder sat) sub tail) saved 1 : rest, tail')
   _ -> Left "scheduling spine allows only single-alternative cases and one sat let"
-  where
-    siteFrees site = schedSaved site ++ scrutFrees (schedScrut site)
-    scrutFrees (ScrutExtCall _ args) = argFrees args
-    scrutFrees (ScrutMVarEnter v) = [v]
-    scrutFrees (ScrutPrimop _ args _) = argFrees args
-    scrutFrees (ScrutLetSat b sub tail) =
-      b : concatMap siteFrees sub ++ tailFrees tail
-    tailFrees (TailCall _ args) = argFrees args
-    tailFrees TailCon = []
-    tailFrees (TailCatch action handler) = [action, handler]
-    argFrees args = [v | AstVar v <- args, v /= voidIdent]
+
+-- | Free variables of a site subtree: saved lanes plus scrutinee
+-- frees (whole subtree for sat lets). Lowering uses these to bind
+-- only live result lanes.
+schedSiteFrees :: SchedSite -> [AstIdent]
+schedSiteFrees site = schedSaved site ++ schedScrutFrees (schedScrut site)
+
+schedScrutFrees :: SchedScrut -> [AstIdent]
+schedScrutFrees (ScrutExtCall _ args) = schedArgFrees args
+schedScrutFrees (ScrutMVarEnter v) = [v]
+schedScrutFrees (ScrutPrimop _ args _) = schedArgFrees args
+schedScrutFrees (ScrutLetSat b sub tail) =
+  b : concatMap schedSiteFrees sub ++ schedTailFrees tail
+
+schedTailFrees :: SchedTail -> [AstIdent]
+schedTailFrees (TailCall _ args) = schedArgFrees args
+schedTailFrees TailCon = []
+schedTailFrees (TailCatch action handler) = [action, handler]
+
+schedArgFrees :: [AstArg] -> [AstIdent]
+schedArgFrees args = [v | AstVar v <- args, v /= voidIdent]
 
 -- | The spine terminal after the last site.
 schedSeqTail :: AstDoc -> LM.Identity -> Either String SchedTail
@@ -310,7 +344,7 @@ classifyScrutinee doc bound formals scrut binder typ alt = case scrut of
             | lf == "function", arity == toInteger (length args) ->
                 pure (ScrutExtCall fun args)
           _ -> Left "scheduling call target lacks a unique lifted external function declaration"
-  AstOp (PrimOp name) args reps _ -> classifyPrimop name args reps
+  AstOp (PrimOp name) args reps _ -> classifyPrimop doc name args reps
   AstOp _ _ _ _ -> Left "scheduling primcall and foreign operations are outside the spine"
   _ -> Left "scheduling scrutinee is outside the admitted vocabulary"
   where
@@ -323,8 +357,10 @@ classifyScrutinee doc bound formals scrut binder typ alt = case scrut of
 -- representations. @fork#@ additionally requires its action operand to
 -- be a sat binder of this spine (checked at the spine level: the
 -- operand must be bound in scope and no global may masquerade as it).
-classifyPrimop :: String -> [AstArg] -> [AstRep] -> Either String SchedScrut
-classifyPrimop name args reps = case name of
+-- The @putMVar#@ unit actual is the source @()@ worker, proven by its
+-- external nullary declaration as well as its identity.
+classifyPrimop :: AstDoc -> String -> [AstArg] -> [AstRep] -> Either String SchedScrut
+classifyPrimop doc name args reps = case name of
   "newMVar#" -> do
     unless (args == [AstVar voidIdent] && reps == [AstRep "unlifted"])
       (Left "newMVar# takes only the void token and returns one MVar#")
@@ -338,11 +374,12 @@ classifyPrimop name args reps = case name of
     _ -> Left "takeMVar# takes one MVar# and the void token"
   "putMVar#" -> case args of
     [AstVar mvar, AstVar unit, AstVar tok]
-      | validLocal mvar, unit == unitTupleCon, tok == voidIdent ->
-        unless (null reps)
-          (Left "putMVar# returns VOID")
-          >> pure (ScrutPrimop name args reps)
-    _ -> Left "putMVar# takes one MVar#, the unit constructor and the void token"
+      | validLocal mvar, unit == unitTupleCon, tok == voidIdent -> do
+          unitWorker doc unit
+          unless (null reps)
+            (Left "putMVar# returns VOID")
+          pure (ScrutPrimop name args reps)
+    _ -> Left "putMVar# takes one MVar#, the unit worker and the void token"
   "fork#" -> case args of
     [AstVar action, AstVar tok]
       | tok == voidIdent, validLocal action ->
@@ -403,12 +440,19 @@ classifyTail doc depth bound formals expr = case expr of
   AstApp fun args -> do
     unless (all argOk args) (Left "scheduling tail argument is outside the lifted\/global\/void contract")
     case schedKey fun of
-      Just _ -> pure (TailCall fun args)
+      Just _ -> do
+        -- A declared external tail callee must agree in arity, so the
+        -- Apply staging below frames exactly its actuals.
+        unless (case [arity | AstExternal i arity _ _ _ _ <- astExternals doc, i == fun] of
+            [arity] -> arity == toInteger (length args)
+            _ -> True)
+          (Left "scheduling tail call arity disagrees with its unique external declaration")
+        pure (TailCall fun args)
       Nothing -> unless (fun `elem` bound || fun `elem` map binderIdent formals)
         (Left "scheduling tail callee names nothing in scope")
         >> pure (TailCall fun args)
   AstCon con [AstVar unit] _
-    | con == soloCon, unit == unitTupleCon -> pure TailCon
+    | con == soloCon, unit == unitTupleCon -> unitWorker doc unit >> pure TailCon
   AstOp (PrimOp "catch#") [AstVar action, AstVar handler, AstVar tok] [AstRep "lifted"]
     | depth >= 1, tok == voidIdent, action `elem` bound -> do
         case [() | AstExternal i _ lf _ (Just [AstRep "lifted"]) _ <- astExternals doc, i == handler, lf == "function"] of

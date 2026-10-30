@@ -1363,6 +1363,19 @@ native-local-function-caf-check: ## Check private local-function CAF ownership a
 	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check" +RTS -M384m -RTS
 
+.PHONY: native-sched-seq-check
+.NOTPARALLEL: native-sched-seq-check
+native-sched-seq-check: ## Check source-derived MVar-sequencing spine facts, refusals and emission order
+	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-seq-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan-model/ModuleSchedSeqCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/sched-seq-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/sched-seq-check"
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-seq-check" +RTS -M384m -RTS
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-seq-check" /private/tmp/jvm-ghc-0029-admitted/shell-tmp/production-scheduling-frontend-capture-1/jstg/Main.jstg.json +RTS -M384m -RTS
+
 .PHONY: native-lexical-thunk-check compiler-native-lexical-thunk-check
 .NOTPARALLEL: native-lexical-thunk-check compiler-native-lexical-thunk-check
 native-lexical-thunk-check: native-module-envelope-build ## Check source-owned captured thunks, mixed resumes and complete T7689 assembly refusals

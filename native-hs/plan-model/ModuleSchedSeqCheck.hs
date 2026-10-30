@@ -8,6 +8,8 @@ import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
 import Jstg.Json (parseJson)
+import ModuleRefCaseLower (lowerRefCaseMethods)
+import ModuleRequest
 import ModuleSchedSeq
 import ModuleRuntimeMVar
 import System.Environment (getArgs)
@@ -29,8 +31,8 @@ main = do
   assert "layout carries multi-save physical lanes"
     (layout == [(1, 2, 0), (1, 1, 0), (0, 1, 0), (1, 0, 0), (0, 0, 0)])
   refs <- right "scheduling spine refs" (schedSeqRefs miniDoc miniIdentity)
-  assert "refs are exactly the print call globals"
-    (refs == [printIdentity, stdoutIdentity])
+  assert "refs are exactly the print call and unit worker globals"
+    (refs == [printIdentity, stdoutIdentity, unitIdentity])
   tailV <- right "scheduling spine tail" (schedSeqTail miniDoc miniIdentity)
   assert "spine closes by void return" (tailV == TailCon)
   assert "shape gate admits the miniature" (schedSeqShape miniDoc miniIdentity)
@@ -41,7 +43,7 @@ main = do
     "scheduling scrutinee is outside the admitted vocabulary"
     (miniDocWithBody tickBody)
   refuses "putMVar# arity refuses"
-    "putMVar# takes one MVar#, the unit constructor and the void token"
+    "putMVar# takes one MVar#, the unit worker and the void token"
     (miniDocWithBody badPutBody)
   refuses "unknown primop refuses"
     "scheduling primop is outside the admitted set"
@@ -116,6 +118,53 @@ main = do
       , ("ghcjvm.rts.ForkOps", "fork", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;")
       , ("ghcjvm.rts.Con$R1", "r0", "Ljava/lang/Object;")
       ])
+  methods <- right "lower synthetic spine" (lowerRefCaseMethods miniDoc miniReq miniAlt)
+  assert "lowers to entry plus five resumes"
+    (map fmName methods == ["b0", "b1", "b2", "b3", "b4", "b5"])
+  let codeOf name = case [fmCode m | m <- methods, fmName m == name] of
+        [c] -> c
+        _ -> []
+      -- The restore prefix ends where the continuation starts pushing
+      -- its own frame roots: everything before the first pushR is the
+      -- resume's own doing (discard, result binds, saved pops).
+      restoreOf = takeWhile (/= pushRInvoke)
+      pushRInvoke = FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"
+      popRInvoke = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+      bankPat =
+        [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+        , FLdcInt 0, FArrayLoad
+        ]
+      bankStores c =
+        [ s | i <- [0 .. length c - 5], take 4 (drop i c) == bankPat
+            , FStoreRef s <- [c !! (i + 4)] ]
+      bankPos c =
+        [ i | i <- [0 .. length c - 5], take 4 (drop i c) == bankPat ]
+      popStores c =
+        [ s | (op, FStoreRef s) <- zip c (drop 1 c ++ [FLabel "end"])
+            , op == popRInvoke ]
+      popPos c =
+        [ i | (i, op) <- zip [0 ..] c, op == popRInvoke
+            , i + 1 < length c
+            , case c !! (i + 1) of FStoreRef _ -> True; _ -> False ]
+      arrayStores c = length [() | FArrayStore <- c]
+      -- Slots follow the dense bank order: formals printed=2 done=3
+      -- void=4, then case binders ds1=5 ipv1=6 wildE=7 mvar#=8 s2=9
+      -- mvar#1=10 s2a=11. Resume b(N+1) serves site N: the first
+      -- enter resume is b2 (site 1), the second enter resume is b4
+      -- (site 3); the putMVar# resumes b3/b5 bind no VOID lanes.
+      b1r = restoreOf (codeOf "b1")
+      b2r = restoreOf (codeOf "b2")
+      b4r = restoreOf (codeOf "b4")
+  assert "b1 binds no dead lanes and restores exactly the two saved refs"
+    (bankStores b1r == [] && popStores b1r == [3, 2])
+  assert "b1 publishes nothing over the incoming bank"
+    (arrayStores b1r == 0)
+  assert "b2 preserves the live field before restoring the saved ref"
+    (bankStores b2r == [8] && popStores b2r == [3])
+  assert "b2 orders the field bind before the saved pop into distinct slots"
+    (head (bankPos b2r) < head (popPos b2r))
+  assert "b4 binds the live field with no saved pops"
+    (bankStores b4r == [10] && popStores b4r == [])
   putStrLn "ModuleSchedSeqCheck: scheduling spine facts, refusals and emission windows passed"
   where
     refuses label expected doc = case schedSeqSites doc miniIdentity of
@@ -142,9 +191,12 @@ checkCaptured path = do
   childTail <- right "captured child1 tail" (schedSeqTail doc child)
   assert "captured child1 closes by void return" (childTail == TailCon)
   childRefs <- right "captured child1 refs" (schedSeqRefs doc child)
-  assert "captured child1 refs cover the print call globals"
-    (length childRefs == 3
-      && all (`elem` childRefs) [hPutStrIdentity, stdoutFdIdentity, child2Identity])
+  assert "captured child1 refs cover the print call and worker globals"
+    (length childRefs == 5
+      && all (`elem` childRefs)
+        [ hPutStrIdentity, stdoutFdIdentity, child2Identity
+        , trueIdentity, unitIdentity
+        ])
   mainSites <- right "captured main1 sites" (schedSeqSites doc main1)
   assert "captured main1 has eight parent sites"
     (length mainSites == 8)
@@ -195,8 +247,11 @@ soloConIdent = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Inter
   "d" "MkSolo#" Nothing Nothing
 unitConIdent = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types")
   "d" "(##)" Nothing Nothing
-unitTupleIdent = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Tuple")
-  "d" "()" Nothing Nothing
+unitTupleIdent = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Tuple")
+  "v" "()" Nothing Nothing
+
+unitIdentity :: LM.Identity
+unitIdentity = LM.Identity "binding" "ghc-internal" "GHC.Internal.Tuple" "()" "v" Nothing Nothing
 
 mvarConstructor :: AstConstructor
 mvarConstructor = AstConstructor mvarConIdent mvarTyconIdent 1 1 (FieldReps [AstRep "unlifted"])
@@ -280,10 +335,58 @@ baseDoc = AstDoc "2.2-draft" unit modul [] []
   ]
   [ AstExternal printIdent 2 "function" "other" (Just [lifted]) Nothing
   , AstExternal stdoutIdent 0 "thunk" "other" (Just [lifted]) Nothing
+  , AstExternal unitTupleIdent 0 "constructor" "con-worker" (Just [lifted]) Nothing
   ]
 
 miniDoc :: AstDoc
 miniDoc = miniDocWithBody miniBody
+
+trueIdentity :: LM.Identity
+trueIdentity = LM.Identity "binding" "ghc-internal" "GHC.Internal.Types" "True" "v" Nothing Nothing
+
+miniReq :: ModuleRequest
+miniReq = ModuleRequest
+  { mrUnit = unit
+  , mrModule = modul
+  , mrDocHash = "schedsynth"
+  , mrSrcHash = "schedsynth"
+  , mrBlockEntries = []
+  , mrProgramEntry = Nothing
+  , mrImports = []
+  , mrStatics =
+      [ LM.StaticEntry printIdentity "closure"
+      , LM.StaticEntry stdoutIdentity "caf"
+      , LM.StaticEntry unitIdentity "static"
+      ]
+  , mrStaticDefs = []
+  , mrConstructors = []
+  , mrLiterals = []
+  , mrBindings = []
+  , mrInventory = []
+  , mrRefusedBindings = []
+  , mrRefusedRefs = []
+  , mrBodyAlts = []
+  }
+
+miniAlt :: RefBodyAlt
+miniAlt = RefCaseBodyAlt
+  { rbaIdent = miniIdentity
+  , rbaLabel = 0
+  , rbaKind = Function
+  , rbaArity = 3
+  , rbaInfoIndex = 0
+  , rbaRefs = [printIdentity, stdoutIdentity, unitIdentity]
+  , rbaCaptures = []
+  , rbaArgSpells = ["lifted", "lifted", "void"]
+  , rbaResultReps = ["lifted"]
+  , rbaResumes =
+      [ CaseResume 1 1 2
+      , CaseResume 2 1 1
+      , CaseResume 3 0 1
+      , CaseResume 4 1 0
+      , CaseResume 5 0 0
+      ]
+  }
 
 miniDocWithBody :: AstExpr -> AstDoc
 miniDocWithBody body = baseDoc
