@@ -1202,7 +1202,25 @@ joinCafRegistrations statics methods = do
               && length (filter (==FArrayStoreLong) (fmCode entry)) == 3
               && length (filter (==FArrayLoadLong) (fmCode resume)) == 1
               && reservePrefix "reserveCurrentSegment" 0 2 (fmCode resume)
-        unless ((doubleProfile || wordProfile) && contiguous && null foreignRefs
+            -- The imported word-call CAF profile: the entry applies one
+            -- imported value to a source literal through the generic
+            -- word transfer (no bank staging, hence no word stores),
+            -- and the resume boxes the single result word into one
+            -- constructor cell with the exact charge, roots it once,
+            -- and returns through the CAF update. Every count replays
+            -- the family lowering exactly; the two established
+            -- profiles are untouched.
+            boxedWordProfile = validWordResume entry label resume && fmMaxLocals entry == 2 && fmMaxLocals resume == 5
+              && wordRead `notElem` fmCode entry && wordRead `notElem` fmCode resume
+              && null (filter (==FArrayStoreLong) (fmCode entry))
+              && length (filter (==FArrayLoadLong) (fmCode resume)) == 1
+              && length [() | FInvokeStatic "ghcjvm.rts.Apply" "applyWord" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I" <- fmCode entry] == 1
+              && length [() | FNew "ghcjvm.rts.Con$W1" <- fmCode resume] == 1
+              && length [() | FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V" <- fmCode resume] == 1
+              && length (filter (==FArrayStore) (fmCode resume)) == 1
+              && take 2 (reverse (fmCode resume)) == [FIReturn, FLdcInt 1]
+              && reservePrefix "reserveCurrentSegment" 0 0 (fmCode resume)
+        unless ((doubleProfile || wordProfile || boxedWordProfile) && contiguous && null foreignRefs
             && map frameRefs [entry,resume] == [[label],[]]
             && null (pops entry) && pops resume == ["popR"]
             && reservePrefix "reserve" 0 1 (fmCode entry))
