@@ -844,6 +844,118 @@ class Cgrun008FinishedEnvelopeRegression(unittest.TestCase):
         self.assertEqual(len(envelope.get('lexical_infos', [])), 6)
         self.assertEqual(envelope.get('entry_label'), 10)
 
+    # --- actual008 member-dispatch acceptance (return points b4-b7) ---
+    _DISPATCH = (
+        ('b4', 'ds', 2, 4),
+        ('b5', 'ds5', 3, 5),
+        ('b6', 'ds5', 3, 6),
+        ('b7', 'ds5', 3, 7),
+    )
+
+    def _dispatch_maps(self, envelope):
+        methods = {method.get('name'): method for method in envelope.get('methods', [])}
+        lexical = {row.get('label'): row for row in envelope.get('lexical_infos', [])
+                   if row.get('role') == 'resume' and 'function_id' in row}
+        locals_ = {row.get('label'): row for row in envelope.get('local_function_infos', [])}
+        manifest_tags = {row.get('tag') for row in
+                         envelope.get('manifest', {}).get('constructors', [])}
+        return methods, lexical, locals_, manifest_tags
+
+    def test_real008_member_dispatch_links_function_id_to_same_owner_local(self):
+        envelope = self._envelope()
+        methods, lexical, locals_, _ = self._dispatch_maps(envelope)
+        seen_labels = []
+        seen_entries = []
+        for name, func, entry, label in self._DISPATCH:
+            self.assertIn(name, methods)
+            row = lexical.get(label)
+            self.assertIsNotNone(row, f'missing resume lexical row for {name}')
+            fid = row.get('function_id', {})
+            self.assertEqual((fid.get('name'), fid.get('ord')), (func, 0))
+            self.assertEqual(row.get('entry_label'), entry)
+            local = locals_.get(entry)
+            self.assertIsNotNone(local, f'missing local row at entry {entry} for {name}')
+            self.assertEqual(local.get('id'), fid)
+            self.assertEqual(local.get('owner'), row.get('owner'))
+            seen_labels.append(label)
+            seen_entries.append(entry)
+        self.assertEqual(len(set(seen_labels)), 4)
+        self.assertEqual(seen_labels, sorted(seen_labels))
+        self.assertEqual(seen_entries, sorted(seen_entries))
+        for entry, label in zip(seen_entries, seen_labels):
+            self.assertLess(entry, label)
+
+    def test_real008_member_dispatch_has_bounded_branch_return_profile(self):
+        envelope = self._envelope()
+        methods, _, _, _ = self._dispatch_maps(envelope)
+        for name, _, _, _ in self._DISPATCH:
+            code = methods[name].get('code', [])
+            ops = [op.get('op') for op in code]
+            self.assertEqual(len([op for op in ops if op == 'label']), 4)
+            self.assertEqual(ops.count('ifne'), 1)
+            self.assertEqual(ops.count('ifeq'), 1)
+            self.assertEqual(ops.count('goto'), 1)
+            self.assertEqual(ops.count('ireturn'), 3)
+            self.assertEqual(code[-1].get('op'), 'ireturn')
+            labels = [op.get('name') for op in code if op.get('op') == 'label']
+            self.assertEqual(labels, [name, 'lexical_reserved', 'alt0', 'alt1'])
+            positions = [index for index, op in enumerate(code) if op.get('op') == 'label']
+            self.assertEqual(positions, sorted(positions))
+            self.assertEqual(len(set(positions)), 4)
+            ifnes = [op for op in code if op.get('op') == 'ifne']
+            ifeqs = [op for op in code if op.get('op') == 'ifeq']
+            gotos = [op for op in code if op.get('op') == 'goto']
+            self.assertEqual(ifnes[0].get('target'), 'lexical_reserved')
+            self.assertEqual(ifeqs[0].get('target'), 'alt0')
+            self.assertEqual(gotos[0].get('target'), 'alt1')
+
+    def test_real008_member_dispatch_carries_fifteen_op_tag_window(self):
+        envelope = self._envelope()
+        methods, _, _, manifest_tags = self._dispatch_maps(envelope)
+        self.assertEqual(manifest_tags, {1, 2})
+        for name, _, _, _ in self._DISPATCH:
+            code = methods[name].get('code', [])
+            stores = [index for index, op in enumerate(code) if op.get('op') == 'istore']
+            self.assertEqual(len(stores), 1)
+            start = stores[0] - 7
+            self.assertGreaterEqual(start, 1)
+            self.assertNotEqual(code[start - 1].get('op'), 'label')
+            window = code[start:start + 15]
+            self.assertEqual(len(window), 15)
+            self.assertEqual(window[0].get('op'), 'aload')
+            self.assertEqual(window[0].get('slot'), 1)
+            self.assertEqual(window[1].get('op'), 'getfield')
+            self.assertEqual(window[1].get('name'), 'r')
+            self.assertEqual(window[1].get('owner'), 'ghcjvm.rts.Fiber')
+            self.assertEqual((window[2].get('op'), window[2].get('value')), ('ldc_int', 0))
+            self.assertEqual(window[3].get('op'), 'aaload')
+            self.assertEqual(window[4].get('op'), 'checkcast')
+            self.assertEqual(window[4].get('class'), 'ghcjvm.rts.Con')
+            self.assertEqual((window[5].get('op'), window[5].get('name')), ('getfield', 'info'))
+            self.assertEqual((window[6].get('op'), window[6].get('name')), ('getfield', 'tag'))
+            slot = window[7].get('slot')
+            self.assertEqual(window[7].get('op'), 'istore')
+            self.assertEqual((window[8].get('op'), window[8].get('slot')), ('iload', slot))
+            self.assertEqual(window[9].get('op'), 'i2l')
+            self.assertEqual(window[10].get('op'), 'ldc_long')
+            self.assertIn(window[10].get('value'), manifest_tags)
+            self.assertEqual(window[11].get('op'), 'lcmp')
+            self.assertEqual((window[12].get('op'), window[12].get('target')), ('ifeq', 'alt0'))
+            self.assertEqual((window[13].get('op'), window[13].get('target')), ('goto', 'alt1'))
+            self.assertEqual((window[14].get('op'), window[14].get('name')), ('label', 'alt0'))
+            leaf = start + 14
+            branch = next(index for index, op in enumerate(code)
+                          if op.get('op') == 'label' and op.get('name') == 'alt1')
+            self.assertGreater(branch, leaf)
+            for arm in (code[leaf:branch], code[branch:]):
+                arm_ops = [op.get('op') for op in arm]
+                self.assertEqual(arm_ops.count('label'), 1)
+                self.assertEqual(arm_ops.count('ifne'), 0)
+                self.assertEqual(arm_ops.count('ifeq'), 0)
+                self.assertEqual(arm_ops.count('goto'), 0)
+                self.assertEqual(arm_ops.count('ireturn'), 1)
+                self.assertEqual(arm[-1].get('op'), 'ireturn')
+
 
 def _check_capture_map(source_captures, capture_map, physical_ids):
     """Mirror of the finished-check capture-map refusal.
