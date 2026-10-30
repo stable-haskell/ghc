@@ -1,0 +1,66 @@
+{
+  "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "directory": "tests/codeGen/should_run",
+  "case": "cgrun010",
+  "declaration": "test('cgrun010', normal, compile_and_run, [''])",
+  "all_T_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+  "source_sha256": "461806d9f0f46b8c38a61cf74accad2ce1aba32c67cb064c965d24d35b96358a",
+  "stdout_sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58",
+  "ghc_license_sha256": "e06c13b8a117652621781c15d622bd4c62c568307954f7136955b4b656d14ec1",
+  "source_binding": "tests/e2e/fixtures/upstream-cgrun010/cgrun010.hs",
+  "stdout_binding": "tests/e2e/fixtures/upstream-cgrun010/cgrun010.stdout",
+  "action": "normal",
+  "compiler_action": "compile_and_run",
+  "test_options": [],
+  "adapter_flags": [
+    "-O0"
+  ],
+  "ways": {
+    "selected": [
+      "normal"
+    ],
+    "expected_normal_passes": 1
+  },
+  "source_semantics": {
+    "description": "tuple pattern (a, b) = (3 + 4, 5 + 6) with a, b :: Int; prints first field",
+    "expected_stdout": "7\n",
+    "basis": "pinned original source and upstream golden; tuple eliminated before JSTG, fields computed then printed"
+  },
+  "twin": {
+    "source_binding": "tests/e2e/fixtures/upstream-cgrun010/cgrun010-twin.hs",
+    "expected_stdout": "11\n",
+    "basis": "authored Haskell Int semantics 5+6=11 on second field; not an upstream golden"
+  },
+  "official_attempt_at_fixture_preparation": {
+    "status": "NOT_RUN",
+    "runtime_started": false,
+    "claim": "no installed compile, JVM runtime, or compatibility result at fixture preparation; qualified frontend capture is separate",
+    "frontend_capture_only": "Qualified O0 frontend document captured; this is not an official installed compiler/JAR attempt."
+  },
+  "frontend_capture": {
+    "status": "CAPTURED_O0",
+    "kind": "qualified pinned frontend capture only; no backend/JAR acceptance",
+    "ghc_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "source_sha256": "461806d9f0f46b8c38a61cf74accad2ce1aba32c67cb064c965d24d35b96358a",
+    "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+    "profile": "/private/tmp/jvm-ghc-0029-admitted/compiler-usererror-capture-frontend.sb",
+    "profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+    "tools_record": "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend-tools-path.txt",
+    "tools_record_sha256": "89ca76ca73f4ffc1398d1a84d6b314de906bc3a9e3d639c3bc5aad2fe9bdaa73",
+    "returncode": 0,
+    "document": "Main.jstg.json",
+    "document_sha256": "46eaf3f83490cc399906d0b3964fbf28f2a9ac27ff71679b578c7209567cc0aa",
+    "inputs": "frontend-inputs.json",
+    "inputs_sha256": "ea8b9d09d08cb742286e6d40886698d45260b69850e318119b105ff6d27fe825",
+    "claim": "qualified frontend capture only; not installed source-to-JAR or runtime acceptance",
+    "source_shape": {
+      "producer": "Main.main_sat: closed updatable caf, no tuple, no case",
+      "singleton_let_bindings": 2,
+      "construction": "two I# INT-literal lets (4 then 3), ccs current",
+      "tail": "saturated lifted-external (+) applied to $fNumInt plus two locals",
+      "mains": "print $fShowInt main_sat; runMainIO main",
+      "eliminated": "the source tuple pattern is fully eliminated before JSTG export; no (,) constructor, no case expression"
+    }
+  },
+  "official_attempt_history": []
+}
