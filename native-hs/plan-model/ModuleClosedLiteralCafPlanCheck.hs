@@ -5,7 +5,9 @@
 -- Positives run against the actual pinned cgrun010 capture: the real
 -- @main_sat@ entry must admit the shape, prove two @I#@ literals, and
 -- expose the saturated @(+)@ tail. Negatives mutate that real entry one
--- lane at a time. Non-interference pins run against the real 008 and 009
+-- lane at a time; constructor-table negatives drop or duplicate the @I#@
+-- row and must refuse through the plan proof. Non-interference pins run
+-- against the real 008 and 009
 -- captures: no existing accepted entry may admit the shape. Emission
 -- lowering is not exercised here; it runs at the producer stage against a
 -- real request.
@@ -64,6 +66,8 @@ main = do
   refuses "non-literal I# argument" "non-literal" entry (withVarConArg doc010)
   refuses "multi-binding scope" "singleton" entry (withMultiBind doc010)
   refuses "reentrant update" "updatable" entry (withReentrant doc010)
+  refuses "dropped I# constructor row" "unique" entry (withoutIHashRow doc010)
+  refuses "duplicated I# constructor row" "duplicated" entry (withDupIHashRow doc010)
   putStrLn "ModuleClosedLiteralCafPlanCheck: actual 010 positives and lane refusals passed; emission lowering UNRUN"
   where
     readDoc path = do
@@ -109,6 +113,9 @@ main = do
           AstLet False [bind0] (AstLet False [bind1] rest) ->
             AstLet False [bind0, bind1] rest
           _ -> body
+    withoutIHashRow doc = doc { astConstructors = filter (not . isIHashRow) (astConstructors doc) }
+    withDupIHashRow doc = doc { astConstructors = astConstructors doc ++ filter isIHashRow (astConstructors doc) }
+    isIHashRow (AstConstructor ci _ _ _ _) = toIdentity ci == Just intConstructor
     withReentrant doc010 = doc010 { astItems = map upd (astItems doc010) }
       where
         upd (AstBindGroup rec [AstBind b (AstClosure _ c fr ar body reps dead)])
