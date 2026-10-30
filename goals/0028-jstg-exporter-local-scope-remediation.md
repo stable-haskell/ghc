@@ -2236,7 +2236,7 @@ heavy job. No new/refilled native Codex implementation/research/ledger lanes.
 Retain native authors' commits/dirty work through safe handoff; no discarded
 changes or interrupted healthy qualification. No push/cap/oracle changes.
 
-CURRENT 2026-10-30 20:57KST — practical BUILD, MUSE-FIRST (14:30 precedence).
+CURRENT 2026-10-30 22:42KST — practical BUILD, MUSE-FIRST (14:30 precedence).
 User docs-only delivery af5c1feb4a4a3be02daec453bd19a6b63bb1e00f adopted
 cleanly as fd0685a92 (12 Markdown files); temporary docs reservation released.
 Adoption recorded19618af85; diff-check passed, no semantic rerun for docs.
@@ -2245,10 +2245,10 @@ changes. No global Python-denial proof or indefinite new upstream baseline.
 
 | Owner | Actual phase / exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integrator, consequential review and global heavy scheduling | Local-function installation + fresh-source/standalone-JAR and official008 qualification completed. Consume ready parser source correction next; define remaining finite Goal29 baseline before whole-goal closure. |
-| Muse compiler | Delivered1109a6096; no active writer/child. Parent owns local-function native analysis/emission; retained Java authors' ca8/0b controls intaken d6979400a/f6808ed57 | Lost physical known-callee environment across suspension fixed, intakenda50d289b. Producer build PASS100.119s; actual008 collector/Loader PASS1.031s. Exclusive author heavy lease released/revoked after terminal checks. Retain author for concrete next supported source finding; no duplicate dispatch. |
+| Root / Sol | Sole integrator, consequential review and global heavy scheduling; passing014576701 prefix retained unchanged | Next batch: consume retained009 scope correction and ByteArray native-lowering outcome. Exclusive Memory component check slot through22:56:11; no competing Root/009 heavy. Whole Goal29 remains active. |
+| Muse compiler | ACTIVE retained parent source investigation, zero active children; isolated local-function native4files/check/e2e paths | Actual N3 compiled20modules, then failed source-use scope assertion at ModuleLocalFunctionPlanCheck:313. Fix source scope through retained author; no unchanged retry or test weakening. Heavy lease revoked while Memory checks.009 actual installed/JAR acceptance remains UNRUN. |
 | Muse practical no-Python | Delivered4ee8311/e69757d; no active writer/child. Intaken4296ba5d0/8c877f805 | 17 pure controls PASS0.133s; maintained Make command38dff8ae3. Actual focused practical run PASS219.814s on native-only92b +planner6a: fresh/changed --prune, three copied-JAR launches, empty shim invocation log, absent Python assets and inspected absolute interpreter paths. Inner driver dependencies covered by bounded code/record review, not complete tracing. Exact-bound atomicity137.426s carried. |
-| Muse memory/lifecycle | Deliveredafb9a9b53, terminal20:48:37; no child active; source-only, Root review done, not yet integrated/compiled | Five owned canonical/AST/check/readme paths: bounded input depth512 covers actual pinned valid263 while retaining text/token/width/schema/refusal and host caps. Need focused canonical/AST checks, assembled native install, then original lifecycle copied-JAR fingerprint122097059465. Prior component/nativeO0/O1 passes carry; no RTS or protected source/output changes. |
+| Muse memory/lifecycle | ACTIVE continuation22:40, zero children initially; isolated ByteArray native family plus exclusive own-branch ModuleProduce/ModuleCandidateRequest/ModuleRequest and mechanical FinishedModuleReplay/ModuleRequest.java/family Make wiring | Fix two strict partial-head warnings from33.264s component build, then exact leased build and actual46-level input. Full Haskell operand/local/control-flow/frame/LNE lowering next, not descriptor-only preparation. Existing FinishedOp/FUNCTION(Fiber)I carrier; charged allocation and Thunk.touch mandatory. No RTS/oracle change. Component lease expires22:56:11; product caps unchanged. |
 | Prior native Codex/runtime/ledger authors | Delivered/retired; not active implementation | No new Codex lanes. Ledger maintained, compiled scheduler/STM qualification remains open. |
 
 Functional evidence: installation setup232.344s; fresh installed Hello plus
@@ -2474,7 +2474,7 @@ allowances are separate from compiler/test limits. Routine fixes need no packets
 
 | Owner | Actual phase / owned paths | Next result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integration/heavy owner; immutable installed92b00f346 Hello/renamed/arguments PASS; current pruning source not yet qualified | Heavy slot FREE after all209 decoder traversal and original expanded checks PASS-O1, but full planner OOM in retained index159. Consume next coherent Muse index-memory correction; no unchanged rerun. |
+| Root / Sol | Sole integrator, consequential review and global heavy scheduling; passing014576701 prefix retained unchanged | Next batch: consume retained009 scope correction and ByteArray native-lowering outcome. Exclusive Memory component check slot through22:56:11; no competing Root/009 heavy. Whole Goal29 remains active. |
 | Muse compiler parent +two isolated children | Completed/retired; originals31dbce051/90a12cb76/0257561e5/94919b2cb preserved and integrated; no live source root/children | New install `/private/tmp/jvm-ghc-install-0029-spelling-92b0`: renamed source/native reference +two copied JARs PASS5LF/empty stderr/0; original official cgrun007 normal1/1 PASS. |
 | Muse runtime | Completed/retired after successful qualification consumed; no live child | D005/D007/canonical park identity integrated, all11 harnesses passing.421 new RTS classes byte-identical to qualified component inputs; results carried into new full build. |
 | Muse Goal29 pruning outcome | Retained author ACTIVE12:46:47KST,7200s source window/medium reasoning; max1isolated child, zero observed | Compact index memory fix with actual heap census: largest sample374MB, ARR_WORDS253MB/Text52MB. Existing all209 decoder traversal and-O1original expanded checks PASS; full planner stillOOM159. Prior3600s window closed12:41:55; incomplete3export patch preserved, not intaken. Source implementation resuming, no new qualified result. |
