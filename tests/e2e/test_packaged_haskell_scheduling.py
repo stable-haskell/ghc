@@ -134,6 +134,10 @@ fp_negate = _load_helper(
     "fp_negate_for_native_scheduling_acceptance",
     ROOT / "tests/e2e/test_native_fp_negate_pipeline.py",
 )
+oracle_tools = _load_helper(
+    "native_oracle_tools_for_scheduling",
+    ROOT / "tests/e2e/native_oracle_tools.py",
+)
 native_demo = cli_basics.demo
 
 
@@ -170,12 +174,26 @@ class NativePackagedHaskellScheduling(unittest.TestCase):
         self.assertEqual(native_source.read_bytes(), source)
         self.assertEqual(installed_source.read_bytes(), source)
 
-        native_env = native_demo.clean_env(tmpdir=work["native-tmp"],
-                                           homedir=work["native-home"])
-        native_env.pop("GHCRTS", None)
+        # The independent native GHC oracle compiles under the exact
+        # pinned toolchain (BIND-recorded frontend tools PATH prepend,
+        # pinned otool, actual pinned-GHC libiconv NIX_LDFLAGS) via the
+        # qualified lifecycle binding. A bare sealed env omits
+        # clang/otool and failed real native compiles (libiconv
+        # missing, host otool denied); that gap is closed here with no
+        # compiler change.
+        native_env, native_tool_record = oracle_tools.sealed_native_env_with_tools(
+            self, pro.cli, work["native-tmp"], work["native-home"])
+        self.assertNotIn("GHCRTS", native_env)
+        if "frontend_tools_text" in native_tool_record:
+            self.assertTrue(
+                native_env["PATH"].startswith(
+                    native_tool_record["frontend_tools_text"]),
+                "recorded frontend tools must lead native PATH")
+        else:
+            self.assertEqual(native_tool_record["frontend_tools"],
+                             "absent (generated sandbox/notools fallback)")
         installed_env = pro.env
         installed_env.pop("GHCRTS", None)
-        self.assertNotIn("GHCRTS", native_env)
         self.assertNotIn("GHCRTS", installed_env)
 
         self.assertTrue(fp_negate.PINNED_GHC.is_file(), "pinned native GHC is missing")
@@ -206,6 +224,8 @@ class NativePackagedHaskellScheduling(unittest.TestCase):
             "fixture": SCHED_FIXTURE,
             "native_oracle_pipeline": Path(fp_negate.__file__),
             "installed_cli_pipeline": Path(cli_basics.__file__),
+            "native_oracle_tools": Path(oracle_tools.__file__),
+            "native_tool_binding_source": Path(oracle_tools.LIFECYCLE_QUALIFIED_FILE),
             "demo_helpers": Path(native_demo.__file__),
             "native_oracle_sandbox": ROOT / "scripts/jvm_sandbox.py",
             "process_group_helper": ROOT / "scripts/procgroup.py",
@@ -214,7 +234,13 @@ class NativePackagedHaskellScheduling(unittest.TestCase):
             "installed_source": installed_source,
             "native_ghc": fp_negate.PINNED_GHC,
         })
+        tools_record_path = Path(str(native_tool_record.get("frontend_tools_record", "")))
+        if tools_record_path.is_file():
+            files["native_frontend_tools_record"] = tools_record_path
         bindings = cli_basics._record_inputs(self, log, files=files, commands=commands)
+        (log / "native-tool-record.json").write_text(
+            json.dumps(native_tool_record, sort_keys=True, indent=2, default=str)
+            + "\n", encoding="utf-8")
 
         # The independent native GHC oracle sees this original fixture first.
         native_compile = fp_negate._run_compiler(
@@ -286,6 +312,247 @@ class NativePackagedHaskellScheduling(unittest.TestCase):
         self.assertEqual(native_assets, [],
                          f"JVM run left extracted native assets: {native_assets}")
         cli_basics._assert_file_bindings(self, bindings)
+
+
+class SchedulingNativeReferenceOnly(unittest.TestCase):
+    """NATIVE-REFERENCE-ONLY selector: original fixture -> pinned GHC.
+
+    Freshly compiles the byte-identical scheduling source under the
+    exact pinned GHC/toolchain (same qualified tool binding as the
+    full leg above, same caller-bound compiler profile, same
+    ``-O1``/``-rtsopts`` nonthreaded recipe) and runs the binary to
+    the exact 48B stdout, empty stderr, exit 0, with owned cleanup.
+
+    REFERENCE qualification only: a pass here says the pinned native
+    oracle reproduces the 48B on this source. It is NOT a
+    JVM/Haskell-backend PASS and never replaces the full
+    installed-CLI + two-copied-JAR acceptance above.
+    """
+
+    maxDiff = 4096
+
+    def test_scheduling_native_reference_only(self) -> None:
+        source = SCHED_FIXTURE.read_bytes()
+        self.assertEqual(hashlib.sha256(source).hexdigest(), SCHED_SOURCE_SHA256,
+                         "the original scheduling fixture changed")
+        self.assertEqual(source.decode("utf-8"), SCHED_SRC,
+                         "the fixture no longer matches its maintained source")
+
+        pro = cli_basics._prologue(self, "scheduling-native-reference-only")
+        log = pro.logdir
+        work = {
+            name: native_demo.fresh_work(self, f"scheduling-ref-only-{name}-")
+            for name in ("native", "native-tmp", "native-home")
+        }
+        native_source = work["native"] / "Main.hs"
+        native_source.write_bytes(source)
+        self.assertEqual(native_source.read_bytes(), source)
+
+        native_env, native_tool_record = oracle_tools.sealed_native_env_with_tools(
+            self, pro.cli, work["native-tmp"], work["native-home"])
+        self.assertNotIn("GHCRTS", native_env)
+        if "frontend_tools_text" in native_tool_record:
+            self.assertTrue(
+                native_env["PATH"].startswith(
+                    native_tool_record["frontend_tools_text"]),
+                "recorded frontend tools must lead native PATH")
+        else:
+            self.assertEqual(native_tool_record["frontend_tools"],
+                             "absent (generated sandbox/notools fallback)")
+
+        self.assertTrue(fp_negate.PINNED_GHC.is_file(), "pinned native GHC is missing")
+        native_ghc_sha256 = hashlib.sha256(fp_negate.PINNED_GHC.read_bytes()).hexdigest()
+        self.assertEqual(native_ghc_sha256, fp_negate.PINNED_GHC_SHA256,
+                         "pinned native GHC changed")
+
+        native_bin = work["native"] / "scheduling-native"
+        commands = {
+            "native_compile": [
+                str(fp_negate.PINNED_GHC), "+RTS", "-M384m", "-RTS",
+                "-O1", "-rtsopts", "Main.hs", "-o", str(native_bin),
+            ],
+            "native_run": [str(native_bin), "+RTS", "-M384m", "-RTS"],
+        }
+        files = cli_basics._stable_files(pro)
+        files.update({
+            "test": Path(__file__),
+            "fixture": SCHED_FIXTURE,
+            "native_oracle_pipeline": Path(fp_negate.__file__),
+            "installed_cli_pipeline": Path(cli_basics.__file__),
+            "native_oracle_tools": Path(oracle_tools.__file__),
+            "native_tool_binding_source": Path(oracle_tools.LIFECYCLE_QUALIFIED_FILE),
+            "demo_helpers": Path(native_demo.__file__),
+            "native_oracle_sandbox": ROOT / "scripts/jvm_sandbox.py",
+            "process_group_helper": ROOT / "scripts/procgroup.py",
+            "environment_helper": ROOT / "scripts/agent_env.py",
+            "native_source": native_source,
+            "native_ghc": fp_negate.PINNED_GHC,
+        })
+        tools_record_path = Path(str(native_tool_record.get("frontend_tools_record", "")))
+        if tools_record_path.is_file():
+            files["native_frontend_tools_record"] = tools_record_path
+        bindings = cli_basics._record_inputs(self, log, files=files, commands=commands)
+        (log / "native-tool-record.json").write_text(
+            json.dumps(native_tool_record, sort_keys=True, indent=2, default=str)
+            + "\n", encoding="utf-8")
+
+        native_compile = fp_negate._run_compiler(
+            self, log, "native-compile", commands["native_compile"],
+            work["native"], fp_negate.COMPILE_TIMEOUT, native_env, pro.profile,
+        )
+        native_demo.retain_build(log, "native", native_source, native_bin)
+        self.assertEqual(native_compile.returncode, 0,
+                         f"fresh pinned native GHC compile failed\nlog: {log}")
+        self.assertTrue(native_bin.is_file(), "native oracle executable was not produced")
+        native_binary_sha256 = hashlib.sha256(native_bin.read_bytes()).hexdigest()
+        native = fp_negate._run_native_oracle(
+            self, log, commands["native_run"], native_bin, work["native-home"])
+        self.assertIsNone(native.ended, f"native run ended: {native.ended}\nlog: {log}")
+        self.assertEqual((native.status, native.stdout, native.stderr),
+                         (0, SCHED_OUT, b""),
+                         f"pinned native scheduling oracle differs\nlog: {log}")
+        self.assertEqual(native.stdout, b"sched:start\nsched:child\nsched:parent\nsched:done\n")
+        self.assertEqual(len(native.stdout), 48)
+        self.assertEqual(hashlib.sha256(native_bin.read_bytes()).hexdigest(),
+                         native_binary_sha256,
+                         "native oracle binary changed during execution")
+        (log / "native-oracle.json").write_text(json.dumps({
+            "selector": "native-reference-only",
+            "fixture_sha256": SCHED_SOURCE_SHA256,
+            "native_ghc_sha256": native_ghc_sha256,
+            "native_binary_sha256_before_run": native_binary_sha256,
+            "native_binary_sha256_after_run": hashlib.sha256(native_bin.read_bytes()).hexdigest(),
+            "status": native.status,
+            "stdout_sha256": hashlib.sha256(native.stdout).hexdigest(),
+            "stderr_sha256": hashlib.sha256(native.stderr).hexdigest(),
+        }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        cli_basics._assert_file_bindings(self, bindings)
+
+
+class SchedulingNativeOracleControls(unittest.TestCase):
+    """Fast source-only controls. No compiler, JVM, sandbox, or probe runs."""
+
+    def _scratch(self) -> Path:
+        import tempfile
+        path = Path(tempfile.mkdtemp(prefix="sched-oracle-controls-"))
+        self.addCleanup(shutil.rmtree, path, True)
+        return path
+
+    def _fake_prefix_cli(self, root: Path) -> tuple[Path, Path]:
+        prefix = root / "fakeprefix"
+        cli = prefix / "bin" / "jvm-unknown-java25-ghc"
+        cli.parent.mkdir(parents=True, exist_ok=True)
+        cli.write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 64)
+        record = prefix / "libexec" / "ghc-jvm" / "frontend-tools-path.txt"
+        return cli, record
+
+    def test_pins_intact(self) -> None:
+        self.assertEqual(SCHED_SOURCE_SHA256,
+                         "d999d42779ced194011265eeb89af07b65811714e78fb9bd8f0f28af0755e7a1")
+        self.assertEqual(SCHED_OUT, b"sched:start\nsched:child\nsched:parent\nsched:done\n")
+        self.assertEqual(len(SCHED_OUT), 48)
+
+    def test_declared_native_recipe_preserved(self) -> None:
+        import ast as _ast
+        text = Path(__file__).read_text(encoding="utf-8")
+        tree = _ast.parse(text)
+        heavy = next(node for node in tree.body if isinstance(node, _ast.ClassDef)
+                     and node.name == "NativePackagedHaskellScheduling")
+        segment = _ast.get_source_segment(text, heavy) or ""
+        for marker in ('"-O1"', '"-rtsopts"', '"Main.hs"', '"-o"',
+                       '"+RTS"', '"-M384m"', '"-RTS"',
+                       "sealed_native_env_with_tools",
+                       "native-first", "copied-jar-",
+                       "_place_only_jar", "_run_jar"):
+            self.assertIn(marker, segment)
+        for banned in ('"-threaded"', '"-eventlog"', "clean_env(tmpdir="):
+            self.assertNotIn(banned, segment)
+
+    def test_full_leg_still_demands_installed_and_two_jars(self) -> None:
+        import ast as _ast
+        text = Path(__file__).read_text(encoding="utf-8")
+        tree = _ast.parse(text)
+        heavy = next(node for node in tree.body if isinstance(node, _ast.ClassDef)
+                     and node.name == "NativePackagedHaskellScheduling")
+        method = next(node for node in heavy.body if isinstance(node, _ast.FunctionDef)
+                      and node.name == "test_scheduling_native_first_installed_cli_copied_jar_twice")
+        segment = _ast.get_source_segment(text, method) or ""
+        for marker in ("installed_compile", "java_run_1", "java_run_2",
+                       "copied-jar-", 'commands[f"java_run_{index}"]',
+                       "cli_basics._compile", "cli_basics._run_jar",
+                       "cli_basics._place_only_jar",
+                       "fp_negate._run_compiler", "fp_negate._run_native_oracle",
+                       "SCHED_OUT"):
+            self.assertIn(marker, segment)
+
+    def test_native_only_selector_claims_reference_not_backend(self) -> None:
+        import ast as _ast
+        text = Path(__file__).read_text(encoding="utf-8")
+        tree = _ast.parse(text)
+        cls = next(node for node in tree.body if isinstance(node, _ast.ClassDef)
+                   and node.name == "SchedulingNativeReferenceOnly")
+        self.assertIn("REFERENCE", _ast.get_docstring(cls) or "")
+        method = next(node for node in cls.body if isinstance(node, _ast.FunctionDef)
+                      and node.name == "test_scheduling_native_reference_only")
+        segment = _ast.get_source_segment(text, method) or ""
+        for marker in ("sealed_native_env_with_tools",
+                       "fp_negate._run_compiler", "fp_negate._run_native_oracle",
+                       '"-O1"', '"-rtsopts"',
+                       "SCHED_OUT, b", "cli_basics._record_inputs",
+                       "cli_basics._assert_file_bindings"):
+            self.assertIn(marker, segment)
+        for banned in ("installed_compile", "java_run_", "_run_jar",
+                       "_place_only_jar", "Scheduling.jar"):
+            self.assertNotIn(banned, segment)
+
+    def test_tool_setup_falls_back_without_record(self) -> None:
+        root = self._scratch()
+        cli, _record = self._fake_prefix_cli(root)
+        tmp = root / "tmp"
+        home = root / "home"
+        tmp.mkdir()
+        home.mkdir()
+        env, record = oracle_tools.sealed_native_env_with_tools(self, cli, tmp, home)
+        self.assertNotIn("GHCRTS", env)
+        self.assertEqual(record["frontend_tools"],
+                         "absent (generated sandbox/notools fallback)")
+        self.assertNotIn("NIX_LDFLAGS_arm64_apple_darwin", env)
+
+    def test_tool_setup_refuses_empty_record(self) -> None:
+        root = self._scratch()
+        cli, record = self._fake_prefix_cli(root)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text("   \n", encoding="utf-8")
+        tmp = root / "tmp"
+        home = root / "home"
+        tmp.mkdir()
+        home.mkdir()
+        with self.assertRaises(AssertionError):
+            oracle_tools.sealed_native_env_with_tools(self, cli, tmp, home)
+
+    def test_tool_setup_refuses_relative_entry(self) -> None:
+        root = self._scratch()
+        cli, record = self._fake_prefix_cli(root)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text("relative/tools/bin\n", encoding="utf-8")
+        tmp = root / "tmp"
+        home = root / "home"
+        tmp.mkdir()
+        home.mkdir()
+        with self.assertRaises(AssertionError):
+            oracle_tools.sealed_native_env_with_tools(self, cli, tmp, home)
+
+    def test_tool_setup_refuses_missing_tool_dir(self) -> None:
+        root = self._scratch()
+        cli, record = self._fake_prefix_cli(root)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text("/nonexistent-jvm-ghc-tools-bin\n", encoding="utf-8")
+        tmp = root / "tmp"
+        home = root / "home"
+        tmp.mkdir()
+        home.mkdir()
+        with self.assertRaises(AssertionError):
+            oracle_tools.sealed_native_env_with_tools(self, cli, tmp, home)
 
 
 class InstalledPackagedHaskellScheduling(unittest.TestCase):
