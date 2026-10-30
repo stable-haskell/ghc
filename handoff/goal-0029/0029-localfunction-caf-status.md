@@ -301,3 +301,17 @@ Parked input is next in my files (analysis only, no shared
 dependency): `waitRead#`/`threadStatus#`/`yield#` + foreign
 `c_write`/`c_belch` + recursive `==#` loop needs cycle-aware
 analysis beyond linear `walkSites`; survey then new module.
+
+Children delivered (Muse parent): sat-capture helper
+(`ModuleSchedSat.hs` 148 lines: SatCapture plan, word/ref lane
+resolution by full-ident lookup with ambiguity/VOID refusals,
+private FUNCTION info descriptor, staged Pap construction with
+exact FNewWordArray/FNewRefArray/FNewByteArray proposal) and
+catch-frame helper (`ModuleSchedCatch.hs` 124 lines: pushCompiled
+sequence mirroring emitCatch with current-mask getfield,
+fixed pop body, applyVoid enter) plus focused checks (88 + 167
+lines). Files copied into native-hs/plan-model, Makefile gains
+`native-sched-sat-check` + `native-sched-catch-check` (additive).
+Parent MVar transfer-contract corrections + WHNF-enter redesign +
+lazy regression implemented in owned files. All held uncommitted
+for compile at the next granted heavy slot; no child heavy ran.

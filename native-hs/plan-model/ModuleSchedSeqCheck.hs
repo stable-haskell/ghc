@@ -65,34 +65,49 @@ main = do
   refuses "call to an undeclared target refuses"
     "scheduling call target lacks a unique lifted external function declaration"
     (miniDoc { astExternals = filter ((/= printIdent) . externalId) (astExternals miniDoc) })
-  assert "newMVar# builder emits the allocation window"
+  assert "newMVar# builder emits the allocation window and returns RETURN"
     (mvarAllocOps 5 ==
       [ FNew "ghcjvm.rts.MVar", FDup
       , FInvokeSpecial "ghcjvm.rts.MVar" "<init>" "()V"
       , FStoreRef 5
       , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
       , FLoadRef 5, FArrayStore
-      , FLdcInt 0, FIReturn
+      , FLdcInt 2, FIReturn
       ])
-  assert "takeMVar# builder stages nothing and returns the status"
+  assert "takeMVar# installs ContinueResume and converts CONTINUE to RETURN"
     (mvarTakeOps [FLoadRef 7] ==
-      [ FLoadRef 7
+      [ FLoadRef 1
+      , FInvokeStatic "ghcjvm.rts.ContinueResume" "frame" "()Lghcjvm/rts/Info;"
+      , FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
+      , FLoadRef 7
       , FCheckCast "ghcjvm.rts.MVar", FLoadRef 1
       , FInvokeVirtual "ghcjvm.rts.MVar" "take" "(Lghcjvm/rts/Fiber;)I"
-      , FIReturn
+      , FDup, FIfNe "mvar_take_parked"
+      , FPop, FLdcInt 2, FIReturn
+      , FLabel "mvar_take_parked", FIReturn
       ])
-  assert "putMVar# builder stages value and MVar then returns the status"
+  assert "putMVar# installs MVarPutResume and converts CONTINUE to RETURN"
     (mvarPutOps [FLoadRef 3] [FLoadRef 4] ==
-      [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+      [ FLoadRef 1
+      , FInvokeStatic "ghcjvm.rts.MVarPutResume" "frame" "()Lghcjvm/rts/Info;"
+      , FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
+      , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
       , FLoadRef 3, FArrayStore
       , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 1
       , FLoadRef 4, FArrayStore
       , FLoadRef 3
       , FCheckCast "ghcjvm.rts.MVar", FLoadRef 1
       , FInvokeVirtual "ghcjvm.rts.MVar" "put" "(Lghcjvm/rts/Fiber;)I"
-      , FIReturn
+      , FDup, FIfNe "mvar_put_parked"
+      , FPop, FLdcInt 2, FIReturn
+      , FLabel "mvar_put_parked", FIReturn
       ])
-  assert "fork# builder spawns on the current fiber"
+  assert "BLOCK returns unchanged with no post-fiber access"
+    (let takeCode = mvarTakeOps [FLoadRef 7]
+         (_, after) = break (== FLabel "mvar_take_parked") takeCode
+     in after == [FLabel "mvar_take_parked", FIReturn]
+        && FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;" `elem` takeCode)
+  assert "fork# builder spawns on the current fiber and returns RETURN"
     (forkOps [FLoadRef 6] 8 ==
       [ FLoadRef 1, FLoadRef 6
       , FInvokeStatic "ghcjvm.rts.ForkOps" "fork"
@@ -100,27 +115,29 @@ main = do
       , FStoreRef 8
       , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
       , FLoadRef 8, FArrayStore
-      , FLdcInt 0, FIReturn
+      , FLdcInt 2, FIReturn
       ])
-  assert "MVar field read is bank-fed through Con$R1"
-    (mvarFieldOps [FLoadRef 9] 10 ==
+  assert "MVar enter stages the local and ENTERs instead of casting inline"
+    (mvarEnterOps [FLoadRef 9] ==
       [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
-      , FLoadRef 9, FArrayStore
-      , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+      , FLoadRef 9, FArrayStore, FLdcInt 1, FIReturn
+      ])
+  assert "MVar projection reads the entered return value through Con$R1"
+    (mvarProjectOps 10 ==
+      [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
       , FArrayLoad
       , FCheckCast "ghcjvm.rts.Con$R1"
       , FGetField "ghcjvm.rts.Con$R1" "r0" "Ljava/lang/Object;"
       , FStoreRef 10
-      , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
-      , FLoadRef 10, FArrayStore
-      , FLdcInt 0, FIReturn
       ])
-  assert "admission proposal names the five runtime triples"
+  assert "admission proposal names the seven runtime triples"
     (proposedAdmissions ==
       [ ("ghcjvm.rts.MVar", "<init>", "()V")
       , ("ghcjvm.rts.MVar", "put", "(Lghcjvm/rts/Fiber;)I")
       , ("ghcjvm.rts.MVar", "take", "(Lghcjvm/rts/Fiber;)I")
       , ("ghcjvm.rts.ForkOps", "fork", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;")
+      , ("ghcjvm.rts.ContinueResume", "frame", "()Lghcjvm/rts/Info;")
+      , ("ghcjvm.rts.MVarPutResume", "frame", "()Lghcjvm/rts/Info;")
       , ("ghcjvm.rts.Con$R1", "r0", "Ljava/lang/Object;")
       ])
   methods <- right "lower synthetic spine" (lowerRefCaseMethods miniDoc miniReq miniAlt)
@@ -142,8 +159,8 @@ main = do
       bankStores c =
         [ s | i <- [0 .. length c - 5], take 4 (drop i c) == bankPat
             , FStoreRef s <- [c !! (i + 4)] ]
-      bankPos c =
-        [ i | i <- [0 .. length c - 5], take 4 (drop i c) == bankPat ]
+      projPos c proj =
+        [ i | i <- [0 .. length c - length proj], take (length proj) (drop i c) == proj ]
       popStores c =
         [ s | (op, FStoreRef s) <- zip c (drop 1 c ++ [FLabel "end"])
             , op == popRInvoke ]
@@ -164,14 +181,23 @@ main = do
     (bankStores b1r == [] && popStores b1r == [3, 2])
   assert "b1 publishes nothing over the incoming bank"
     (arrayStores b1r == 0)
-  assert "b2 preserves the live field before restoring the saved ref"
-    (bankStores b2r == [8] && popStores b2r == [3])
-  assert "b2 orders the field bind before the saved pop into distinct slots"
-    (case (bankPos b2r, popPos b2r) of
-      (b : _, p : _) -> b < p
+  assert "b2 projects the entered MVar before restoring the saved ref"
+    (projPos b2r (mvarProjectOps 8) /= [] && popStores b2r == [3])
+  assert "b2 orders the projection before the saved pop into distinct slots"
+    (case (projPos b2r (mvarProjectOps 8), popPos b2r) of
+      ([p], q : _) -> p < q
       _ -> False)
-  assert "b4 binds the live field with no saved pops"
-    (bankStores b4r == [10] && popStores b4r == [])
+  assert "b4 projects the entered MVar with no saved pops"
+    (projPos b4r (mvarProjectOps 10) /= [] && popStores b4r == [])
+  assert "thunk MVar operand ENTERs on the entry side, never casts inline"
+    (let full = codeOf "b1"
+         enterSeq =
+           [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+           , FLoadRef 2, FArrayStore, FLdcInt 1, FIReturn ]
+     in any (== enterSeq) [take (length enterSeq) (drop i full) | i <- [0 .. length full]]
+        && FCheckCast "ghcjvm.rts.Con$R1" `notElem` full)
+  assert "resume side still projects the entered value through Con$R1"
+    (FCheckCast "ghcjvm.rts.Con$R1" `elem` b2r)
   satSites <- right "sat spine sites" (schedSeqSites (miniDocWithBody (satMiniBody (voidBinder "void" 7))) miniIdentity)
   assert "sat spine has print, sat and put sites"
     (length satSites == 3)

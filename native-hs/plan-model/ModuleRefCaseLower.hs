@@ -32,7 +32,7 @@ import ModuleSchedSeq
   , schedCase, schedScrut, schedSaved, schedIncomingR
   , schedSiteFrees, schedTailFrees
   , unitTupleCon, walkSites)
-import ModuleRuntimeMVar (mvarAllocOps, mvarFieldOps, mvarPutOps, mvarTakeOps)
+import ModuleRuntimeMVar (mvarAllocOps, mvarEnterOps, mvarProjectOps, mvarPutOps, mvarTakeOps)
 
 key :: AstIdent -> Maybe LM.Identity
 key (AstIdent BindingEntity (Just u) (Just m) "v" n p o)
@@ -747,25 +747,29 @@ lowerSchedSpineMethods doc req alt = do
     -- Result preservation: every non-VOID case and alternative
     -- binder reads the incoming @f.r[0]@ value delivered by the call.
     -- This runs before any saved pop, so no pop can disturb the bank.
+    -- The MVar field projects the ENTERED return value (WHNF by the
+    -- entry-side transfer), never the original lifted local, which
+    -- may have been an unevaluated thunk.
     schedBindResult env live site = case (schedScrut site, schedCase site) of
       (ScrutMVarEnter _, AstCase _ _ _ [AstAlt _ [field] _])
         | binderIdent field `elem` live -> do
             fs <- schedLocal env (binderIdent field)
-            pure (bankRef 0 ++ [FStoreRef fs])
+            pure (mvarProjectOps fs)
         | otherwise -> pure []
       (_, AstCase _ b _ [AstAlt _ bs _]) -> concat <$> mapM (\x -> do
         s <- schedLocal env (binderIdent x)
         pure (bankRef 0 ++ [FStoreRef s])) [x | x <- b : bs, binderReps x /= [], binderIdent x `elem` live]
       _ -> Left "scheduling spine resume source is not a single-alternative case"
-    -- The MVar enter case binder aliases the entered local, whose slot
-    -- is only valid after saved pops restore it; the field already
-    -- came from the bank above. Dead aliases are dropped.
+    -- The MVar enter case binder aliases the ENTERED return value in
+    -- @f.r[0]@ (bound from the bank after the pops), never the
+    -- original lifted local. The slot read is safe: no allocation,
+    -- call or safe point runs between the pops and this store, and
+    -- the value stays explicit in its local. Dead aliases are dropped.
     schedBindEnter env live site = case (schedScrut site, schedCase site) of
-      (ScrutMVarEnter v, AstCase _ b _ _)
+      (ScrutMVarEnter _, AstCase _ b _ _)
         | binderReps b /= [], binderIdent b `elem` live -> do
-            vs <- schedLocal env v
             cb <- schedLocal env (binderIdent b)
-            pure [FLoadRef vs, FStoreRef cb]
+            pure (bankRef 0 ++ [FStoreRef cb])
         | otherwise -> pure []
       _ -> pure []
     -- Spine tail: a full external\/sibling call stages Apply frames and
@@ -782,10 +786,9 @@ lowerSchedSpineMethods doc req alt = do
     -- builders; sat, fork and catch stay staged.
     schedScrutinee env site = case (schedScrut site, schedCase site) of
       (ScrutExtCall fun args, _) -> schedApply env fun args
-      (ScrutMVarEnter v, AstCase _ _ _ [AstAlt _ [field] _]) -> do
+      (ScrutMVarEnter v, AstCase _ _ _ [AstAlt _ [_] _]) -> do
         vc <- schedLoad env v
-        fs <- schedLocal env (binderIdent field)
-        pure (mvarFieldOps vc fs)
+        pure (mvarEnterOps vc)
       (ScrutPrimop "newMVar#" _ _, AstCase _ _ _ [AstAlt _ [field] _]) -> do
         fs <- schedLocal env (binderIdent field)
         pure (mvarAllocOps fs)

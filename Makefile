@@ -1376,6 +1376,28 @@ native-sched-seq-check: ## Check source-derived MVar-sequencing spine facts, ref
 	  -o "$(BUILD_ROOT)/native-cli/bin/sched-seq-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-seq-check" +RTS -M384m -RTS
 	@if [ -n "$(SCHEDULING_JSTG)" ]; then timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-seq-check" "$(SCHEDULING_JSTG)" +RTS -M384m -RTS; fi
+.PHONY: native-sched-sat-check
+.NOTPARALLEL: native-sched-sat-check
+native-sched-sat-check: ## Check sat-action capture plans and staged construction
+	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-sat-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan-model/ModuleSchedSatCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/sched-sat-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/sched-sat-check"
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-sat-check" +RTS -M384m -RTS
+.PHONY: native-sched-catch-check
+.NOTPARALLEL: native-sched-catch-check
+native-sched-catch-check: ## Check catch-frame emission helpers
+	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-catch-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan-model/ModuleSchedCatchCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/sched-catch-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/sched-catch-check"
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-catch-check" +RTS -M384m -RTS
 
 .PHONY: native-lexical-thunk-check compiler-native-lexical-thunk-check
 .NOTPARALLEL: native-lexical-thunk-check compiler-native-lexical-thunk-check

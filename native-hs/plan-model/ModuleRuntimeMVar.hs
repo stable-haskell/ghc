@@ -17,7 +17,8 @@
 module ModuleRuntimeMVar
   ( proposedAdmissions
   , mvarAllocOps
-  , mvarFieldOps
+  , mvarEnterOps
+  , mvarProjectOps
   , mvarPutOps
   , mvarTakeOps
   , forkOps
@@ -33,17 +34,27 @@ import FinishedMethod
 --   EMPTY) for @newMVar#@.
 -- * @ghcjvm.rts.MVar.put(LFiber;)I@ \/ @take(LFiber;)I@ (@MVar.java@:
 --   value in @f.r[1]@, take delivers @f.r[0]@, both return the
---   @Abi@ status for direct return) for the blocking primops.
+--   @Abi@ status) for the blocking primops. Take installs
+--   @ContinueResume@, put installs @MVarPutResume@, before the call;
+--   @BLOCK@ returns unchanged with no post-fiber access, immediate
+--   @CONTINUE@ converts to @RETURN@.
 -- * @ghcjvm.rts.ForkOps.fork(LFiber;Object;)LThreadId;@
 --   (@ForkOps.java@) for @fork#@.
+-- * @ghcjvm.rts.ContinueResume.frame()Lghcjvm\/rts\/Info;@ and
+--   @ghcjvm.rts.MVarPutResume.frame()Lghcjvm\/rts\/Info;@, installed
+--   into @Fiber.next@ before their blocking call.
 -- * @ghcjvm.rts.Con$R1@ checkcast plus @r0@ field read for the MVar
---   enter (single-reference carrier, @Con.java@ @R1@).
+--   projection. The projection runs on the RESUME side over the
+--   entered (WHNF) return value in @f.r[0]@, never on the original
+--   lifted local, which may be an unevaluated thunk.
 proposedAdmissions :: [(String, String, String)]
 proposedAdmissions =
   [ ("ghcjvm.rts.MVar", "<init>", "()V")
   , ("ghcjvm.rts.MVar", "put", "(Lghcjvm/rts/Fiber;)I")
   , ("ghcjvm.rts.MVar", "take", "(Lghcjvm/rts/Fiber;)I")
   , ("ghcjvm.rts.ForkOps", "fork", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;")
+  , ("ghcjvm.rts.ContinueResume", "frame", "()Lghcjvm/rts/Info;")
+  , ("ghcjvm.rts.MVarPutResume", "frame", "()Lghcjvm/rts/Info;")
   , ("ghcjvm.rts.Con$R1", "r0", "Ljava/lang/Object;")
   ]
 
@@ -60,7 +71,8 @@ conR1 = "ghcjvm.rts.Con$R1"
 -- reference local, and publish it in @f.r[0]@ for the resume. Mirrors
 -- @MVarFamily@ @newMVar#@: @new@, @dup@, @invokespecial <init>@,
 -- store. The bank publish runs off the stored local (arrayref, index,
--- value order), so no scratch slot is needed.
+-- value order), so no scratch slot is needed. Pure publish returns
+-- @RETURN@ (2): the dispatcher pops to the caller resume.
 mvarAllocOps :: Int -> [FinishedOp]
 mvarAllocOps slot =
   [ FNew mvarClass, FDup
@@ -68,61 +80,91 @@ mvarAllocOps slot =
   , FStoreRef slot
   , FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0
   , FLoadRef slot, FArrayStore
-  , FLdcInt 0, FIReturn
+  , FLdcInt 2, FIReturn
   ]
 
--- | MVar enter: the given reference-local code already loads the
--- lifted @MVar@ constructor value; stage it through @f.r[0]@, unwrap
--- its single reference field into the @MVar#@ local and publish that
--- in @f.r[0]@ for the resume. Bank-feeding the cast mirrors the
--- admitted @Con$R2@ read window exactly (bounded bank load, cast,
--- field, bounded store); the shared proposal extends that window to
--- the @(0W,1R)@ carrier the writer selects for one reference field.
-mvarFieldOps :: [FinishedOp] -> Int -> [FinishedOp]
-mvarFieldOps mvarObj fieldSlot =
+-- | MVar enter (entry side): the given code loads the lifted @MVar@
+-- local, which may be an unevaluated thunk, so it is staged in
+-- @f.r[0]@ and ENTERed (status 1) under the caller's pushed resume
+-- instead of being cast inline. The resume side projects the
+-- returned WHNF constructor with 'mvarProjectOps'.
+mvarEnterOps :: [FinishedOp] -> [FinishedOp]
+mvarEnterOps mvarCode =
   [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0]
-  ++ mvarObj ++ [FArrayStore]
-  ++ [ FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0
-     , FArrayLoad
-     , FCheckCast conR1
-     , FGetField conR1 "r0" "Ljava/lang/Object;"
-     , FStoreRef fieldSlot
-     , FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0
-     , FLoadRef fieldSlot, FArrayStore
-     , FLdcInt 0, FIReturn
-     ]
+  ++ mvarCode ++ [FArrayStore, FLdcInt 1, FIReturn]
 
--- | @putMVar#@: stage the value in @f.r[1]@ (and the @MVar@ in
--- @f.r[0]@, mirroring the Java emitter for the park path), call the
--- blocking transfer and return its status directly: @BLOCK@ parks
--- with the caller's pushed resume as @f.next@, @CONTINUE@ enters it.
--- The caller pushes its own resume info and reserves banks first.
+-- | MVar projection (resume side): @f.r[0]@ holds the entered WHNF
+-- @MVar@ constructor; unwrap its single reference field into the
+-- @MVar#@ local. No allocation, call or safe point: only a bounded
+-- bank load, the @Con$R1@ checkcast, one field read and one local
+-- store. Bank-feeding the cast mirrors the admitted @Con$R2@ read
+-- window exactly.
+mvarProjectOps :: Int -> [FinishedOp]
+mvarProjectOps fieldSlot =
+  [ FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0
+  , FArrayLoad
+  , FCheckCast conR1
+  , FGetField conR1 "r0" "Ljava/lang/Object;"
+  , FStoreRef fieldSlot
+  ]
+
+-- | Blocking resume frame install: @Fiber.next@ must hold the exact
+-- resume frame BEFORE the blocking call (@MVar.parkLocked@ requires
+-- the caller-installed resume and never synthesizes one).
+resumeInstall :: String -> [FinishedOp]
+resumeInstall resumeClass =
+  [ FLoadRef 1
+  , FInvokeStatic resumeClass "frame" "()Lghcjvm/rts/Info;"
+  , FPutField fiber "next" "Lghcjvm/rts/Info;"
+  ]
+
+-- | Blocking status discipline, mirroring @MVarFamily@: @BLOCK@ (or
+-- any other nonzero status) returns immediately unchanged with no
+-- post-fiber access; immediate @CONTINUE@ (zero) converts to
+-- @RETURN@ (2) so the dispatcher pops to the caller resume instead
+-- of re-entering stale @f.next@.
+blockOrReturn :: String -> [FinishedOp]
+blockOrReturn parkedLabel =
+  [ FDup, FIfNe parkedLabel
+  , FPop, FLdcInt 2, FIReturn
+  , FLabel parkedLabel, FIReturn
+  ]
+
+-- | @putMVar#@: install @MVarPutResume@, stage the value in @f.r[1]@
+-- (and the @MVar@ in @f.r[0]@, mirroring the Java emitter for the
+-- park path), call the blocking transfer with the BLOCK/CONTINUE
+-- discipline. The caller pushes its own resume info and reserves
+-- banks first.
 mvarPutOps :: [FinishedOp] -> [FinishedOp] -> [FinishedOp]
 mvarPutOps mvarObj valueCode =
-  [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0]
+  resumeInstall "ghcjvm.rts.MVarPutResume"
+  ++ [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0]
   ++ mvarObj ++ [FArrayStore]
   ++ [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 1]
   ++ valueCode ++ [FArrayStore]
   ++ mvarObj
   ++ [ FCheckCast mvarClass, FLoadRef 1
      , FInvokeVirtual mvarClass "put" "(Lghcjvm/rts/Fiber;)I"
-     , FIReturn
      ]
+  ++ blockOrReturn "mvar_put_parked"
 
--- | @takeMVar#@: call the blocking transfer and return its status
--- directly; on @CONTINUE@ the taken value waits in @f.r[0]@ for the
--- resume to load. The caller pushes its own resume info first.
+-- | @takeMVar#@: install @ContinueResume@, call the blocking
+-- transfer with the BLOCK/CONTINUE discipline; on immediate
+-- @CONTINUE@ the taken value waits in @f.r[0]@ for the resume to
+-- load. The caller pushes its own resume info first.
 mvarTakeOps :: [FinishedOp] -> [FinishedOp]
-mvarTakeOps mvarObj = mvarObj
+mvarTakeOps mvarObj =
+  resumeInstall "ghcjvm.rts.ContinueResume"
+  ++ mvarObj
   ++ [ FCheckCast mvarClass, FLoadRef 1
      , FInvokeVirtual mvarClass "take" "(Lghcjvm/rts/Fiber;)I"
-     , FIReturn
      ]
+  ++ blockOrReturn "mvar_take_parked"
 
 -- | @fork#@: the given code loads the action closure; spawn it on the
 -- current fiber, store the @ThreadId@ in the given reference local
 -- and publish it in @f.r[0]@ for the resume. Mirrors
--- @ForkFamily.emitFork@. Never blocks: the method returns @CONTINUE@
+-- @ForkFamily.emitFork@. Never blocks: the method returns @RETURN@
 -- after storing.
 forkOps :: [FinishedOp] -> Int -> [FinishedOp]
 forkOps actionCode resultSlot =
@@ -132,5 +174,5 @@ forkOps actionCode resultSlot =
      , FStoreRef resultSlot
      , FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0
      , FLoadRef resultSlot, FArrayStore
-     , FLdcInt 0, FIReturn
+     , FLdcInt 2, FIReturn
      ]
