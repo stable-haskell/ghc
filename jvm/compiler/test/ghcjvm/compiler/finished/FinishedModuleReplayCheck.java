@@ -864,6 +864,296 @@ public final class FinishedModuleReplayCheck {
         doc(takeR.apply(0).replace("(I)Ljava/lang/Object;", "()Ljava/lang/Object;"),
             "%%LOCALS%%", "3"));
 
+    // MVar/fork writer admission: the five emitted sequences verify
+    // through the existing vocabulary (no new op record, no
+    // ModuleCodeWriter change): allocation, the R1 field read, the
+    // blocking put/take transfers, and fork. Each transfer installs
+    // its resume frame (ContinueResume for take, MVarPutResume for
+    // put) into Fiber.next before the call and converts an immediate
+    // CONTINUE into RETURN; every tail publishes Abi.RETURN (2).
+    // Methods carry no saved-pop frame here; full scheduling waits
+    // for the Root-owned resume seam.
+    String newMVar = "{\"class\":\"ghcjvm.rts.MVar\",\"op\":\"new\"}";
+    String dupOp = "{\"op\":\"dup\"}";
+    String initMVar =
+        "{\"descriptor\":\"()V\",\"name\":\"<init>\",\"op\":\"invokespecial\","
+            + "\"owner\":\"ghcjvm.rts.MVar\"}";
+    String castMVar =
+        "{\"class\":\"ghcjvm.rts.MVar\",\"op\":\"checkcast\"}";
+    String castR1 =
+        "{\"class\":\"ghcjvm.rts.Con$R1\",\"op\":\"checkcast\"}";
+    String r1R0 =
+        "{\"descriptor\":\"Ljava/lang/Object;\",\"name\":\"r0\",\"op\":\"getfield\","
+            + "\"owner\":\"ghcjvm.rts.Con$R1\"}";
+    String putMVar = virtualCall("ghcjvm.rts.MVar", "put",
+        "(Lghcjvm/rts/Fiber;)I");
+    String takeMVar = virtualCall("ghcjvm.rts.MVar", "take",
+        "(Lghcjvm/rts/Fiber;)I");
+    String forkCall = staticCall("ghcjvm.rts.ForkOps", "fork",
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;");
+    String nextPut =
+        "{\"descriptor\":\"Lghcjvm/rts/Info;\",\"name\":\"next\",\"op\":\"putfield\","
+            + "\"owner\":\"ghcjvm.rts.Fiber\"}";
+    String takeInstall = ALOAD1 + ","
+        + staticCall("ghcjvm.rts.ContinueResume", "frame", "()Lghcjvm/rts/Info;")
+        + "," + nextPut;
+    String putInstall = ALOAD1 + ","
+        + staticCall("ghcjvm.rts.MVarPutResume", "frame", "()Lghcjvm/rts/Info;")
+        + "," + nextPut;
+    String takeConvert = "{\"op\":\"dup\"},{\"op\":\"ifeq\",\"target\":\"k\"},"
+        + "{\"op\":\"ireturn\"},{\"name\":\"k\",\"op\":\"label\"},"
+        + "{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}";
+    String putConvert = "{\"op\":\"dup\"},{\"op\":\"ifeq\",\"target\":\"j\"},"
+        + "{\"op\":\"ireturn\"},{\"name\":\"j\",\"op\":\"label\"},"
+        + "{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}";
+    String mvarAlloc = newMVar + "," + dupOp + "," + initMVar + ","
+        + "{\"op\":\"astore\",\"slot\":2}," + ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":2},"
+        + "{\"op\":\"aastore\"},{\"op\":\"ldc_int\",\"value\":2},"
+        + "{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("MVar allocation verifies",
+        doc(mvarAlloc, "%%LOCALS%%", "3"));
+    String enterStage = ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":2},"
+        + "{\"op\":\"aastore\"},";
+    String enterReload = ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"},";
+    String enterUnwrap = castR1 + "," + r1R0 + ","
+        + "{\"op\":\"astore\",\"slot\":3},";
+    String enterPublish = ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":3},"
+        + "{\"op\":\"aastore\"},";
+    String enterReturn = "{\"op\":\"ldc_int\",\"value\":2},"
+        + "{\"op\":\"ireturn\"}";
+    String enterCode = enterStage + enterReload + enterUnwrap + enterPublish + enterReturn;
+    expectVerifyAccepted("MVar enter full window verifies",
+        doc(enterCode, "%%LOCALS%%", "4"));
+    check("MVar enter spans 19 ops",
+        FinishedModuleReplay.decode(doc(enterCode, "%%LOCALS%%", "4")).code().size() == 19);
+    String mvarPut = putInstall + "," + ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":2},"
+        + "{\"op\":\"aastore\"}," + ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":1},{\"op\":\"aload\",\"slot\":3},"
+        + "{\"op\":\"aastore\"},{\"op\":\"aload\",\"slot\":2}," + castMVar + ","
+        + ALOAD1 + "," + putMVar + "," + putConvert;
+    expectVerifyAccepted("MVar put transfer verifies",
+        doc(mvarPut, "%%LOCALS%%", "4"));
+    String mvarTake = takeInstall + ",{\"op\":\"aload\",\"slot\":2}," + castMVar + ","
+        + ALOAD1 + "," + takeMVar + "," + takeConvert;
+    expectVerifyAccepted("MVar take transfer verifies",
+        doc(mvarTake, "%%LOCALS%%", "3"));
+    String forkSpawn = ALOAD1 + ",{\"op\":\"aload\",\"slot\":2}," + forkCall + ","
+        + "{\"op\":\"astore\",\"slot\":3}," + ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":3},"
+        + "{\"op\":\"aastore\"},{\"op\":\"ldc_int\",\"value\":2},"
+        + "{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("fork spawn verifies",
+        doc(forkSpawn, "%%LOCALS%%", "4"));
+    String infoNextWrite = ALOAD1 + "," + ALOAD0 + "," + INFOS_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":1},{\"op\":\"aaload\"}," + nextPut + ","
+        + "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("infos-fed Fiber.next write verifies without put/take",
+        doc(infoNextWrite, "%%LOCALS%%", "2"));
+    List<FinishedModuleReplay.Op> takeOps =
+        FinishedModuleReplay.decode(doc(mvarTake, "%%LOCALS%%", "3")).code();
+    check("MVar.take converts CONTINUE to RETURN after the call",
+        takeOps.size() == 14
+            && takeOps.get(6) instanceof FinishedModuleReplay.InvokeOp call
+            && call.name().equals("take")
+            && takeOps.get(7) instanceof FinishedModuleReplay.DupOp
+            && takeOps.get(8) instanceof FinishedModuleReplay.IfEqOp branch
+            && branch.target().equals("k")
+            && takeOps.get(9) instanceof FinishedModuleReplay.IReturnOp
+            && takeOps.get(10).equals(new FinishedModuleReplay.LabelOp("k"))
+            && takeOps.get(11) instanceof FinishedModuleReplay.PopOp
+            && takeOps.get(12).equals(new FinishedModuleReplay.LdcIntOp(2))
+            && takeOps.get(13) instanceof FinishedModuleReplay.IReturnOp);
+    List<FinishedModuleReplay.Op> putOps =
+        FinishedModuleReplay.decode(doc(mvarPut, "%%LOCALS%%", "4")).code();
+    check("MVar.put converts CONTINUE to RETURN after the call",
+        putOps.size() == 24
+            && putOps.get(16) instanceof FinishedModuleReplay.InvokeOp putCall
+            && putCall.name().equals("put")
+            && putOps.get(17) instanceof FinishedModuleReplay.DupOp
+            && putOps.get(18) instanceof FinishedModuleReplay.IfEqOp putBranch
+            && putBranch.target().equals("j")
+            && putOps.get(19) instanceof FinishedModuleReplay.IReturnOp
+            && putOps.get(20).equals(new FinishedModuleReplay.LabelOp("j"))
+            && putOps.get(21) instanceof FinishedModuleReplay.PopOp
+            && putOps.get(22).equals(new FinishedModuleReplay.LdcIntOp(2))
+            && putOps.get(23) instanceof FinishedModuleReplay.IReturnOp);
+    List<String> takeNames =
+        instructionNames(replayElements(mvarTake, "%%LOCALS%%", "3"));
+    int takeAt = takeNames.indexOf("INVOKEVIRTUAL");
+    int takeStaticAt = takeNames.indexOf("INVOKESTATIC");
+    check("MVar.take replays the install/call/convert sequence",
+        takeAt >= 0 && takeStaticAt >= 0 && takeStaticAt < takeAt
+            && takeAt + 3 < takeNames.size()
+            && takeNames.get(takeAt + 1).equals("DUP")
+            && takeNames.get(takeAt + 2).equals("IFEQ")
+            && takeNames.get(takeAt + 3).equals("IRETURN")
+            && takeNames.get(takeNames.size() - 3).equals("POP")
+            && takeNames.get(takeNames.size() - 1).equals("IRETURN"));
+    List<String> forkNames =
+        instructionNames(replayElements(forkSpawn, "%%LOCALS%%", "4"));
+    int forkAt = forkNames.indexOf("INVOKESTATIC");
+    check("fork replays spawn before the ThreadId store",
+        forkAt >= 0 && forkAt + 1 < forkNames.size()
+            && forkNames.get(forkAt + 1).startsWith("ASTORE")
+            && forkNames.get(forkNames.size() - 1).equals("IRETURN"));
+    List<FinishedModuleReplay.Op> forkOps =
+        FinishedModuleReplay.decode(doc(forkSpawn, "%%LOCALS%%", "4")).code();
+    check("fork publishes Abi.RETURN after the ThreadId store",
+        forkOps.size() >= 2
+            && forkOps.get(forkOps.size() - 2).equals(
+                new FinishedModuleReplay.LdcIntOp(2))
+            && forkOps.get(forkOps.size() - 1)
+                instanceof FinishedModuleReplay.IReturnOp);
+
+    // MVar/fork refusal legs: each flips exactly one rule.
+    expectVerifyRefused("MVar allocation needs its dup",
+        doc(mvarAlloc.replace(dupOp + ",", ""), "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar init needs the exact void descriptor",
+        doc(mvarAlloc.replace("\"descriptor\":\"()V\"", "\"descriptor\":\"(I)V\""),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar allocation needs its bounded store",
+        doc(mvarAlloc.replace("{\"op\":\"astore\",\"slot\":2},", ""),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar allocation store cannot use the Fiber local",
+        doc(mvarAlloc.replace("{\"op\":\"astore\",\"slot\":2}",
+            "{\"op\":\"astore\",\"slot\":1}"), "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar allocation store stays inside max_locals",
+        doc(mvarAlloc, "%%LOCALS%%", "2"));
+    expectVerifyRefused("MVar publish bank index 64 refuses",
+        doc(mvarAlloc.replace(
+            "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":2},"
+                + "{\"op\":\"aastore\"}",
+            "{\"op\":\"ldc_int\",\"value\":64},{\"op\":\"aload\",\"slot\":2},"
+                + "{\"op\":\"aastore\"}"), "%%LOCALS%%", "3"));
+    expectVerifyRefused("stale CONTINUE-0 publish on alloc refuses",
+        doc(mvarAlloc.replace(
+            "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}",
+            "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}"),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar enter rejects a stale-0 terminal",
+        doc(enterCode.replace(
+            "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}",
+            "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}"),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter refuses an unpublished payload",
+        doc(enterStage + enterReload + enterUnwrap + enterReturn,
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter refuses a publish-root mismatch",
+        doc(enterStage + enterReload + enterUnwrap
+            + enterPublish.replace("{\"op\":\"aload\",\"slot\":3}",
+                "{\"op\":\"aload\",\"slot\":2}")
+            + enterReturn, "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter refuses staging slot 1",
+        doc(enterCode.replace("{\"op\":\"aload\",\"slot\":2}",
+            "{\"op\":\"aload\",\"slot\":1}"), "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter refuses bank 64",
+        doc(enterCode.replace("{\"op\":\"ldc_int\",\"value\":0}",
+            "{\"op\":\"ldc_int\",\"value\":64}"), "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter needs the Fiber receiver",
+        doc(enterCode.replace(ALOAD1, ALOAD0), "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter needs a bounded payload store",
+        doc(enterCode.replace("{\"op\":\"astore\",\"slot\":3}",
+            "{\"op\":\"astore\",\"slot\":1}"), "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter needs the exact r0 descriptor",
+        doc(enterCode.replace(r1R0,
+            r1R0.replace("Ljava/lang/Object;", "I")),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter needs the REF bank",
+        doc(enterCode.replace(R_GET, W_GET), "%%LOCALS%%", "4"));
+    expectVerifyRefused("R1 field read needs its cast first",
+        doc(enterCode.replace(castR1 + "," + r1R0, r1R0 + "," + castR1),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("putfield to R1.r0 refuses",
+        doc(enterCode.replace(r1R0,
+            r1R0.replace("\"op\":\"getfield\"", "\"op\":\"putfield\"")),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("stale CONTINUE-0 publish on fork refuses",
+        doc(forkSpawn.replace(
+            "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}",
+            "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}"),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar take needs the Fiber receiver",
+        doc(mvarTake.replace(ALOAD1 + "," + takeMVar, ALOAD0 + "," + takeMVar),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar take needs its bounded mvar local",
+        doc(mvarTake.replace("{\"op\":\"aload\",\"slot\":2}," + castMVar,
+            ALOAD1 + "," + castMVar), "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar put reloads its staged mvar local",
+        doc(mvarPut.replace("{\"op\":\"aastore\"},{\"op\":\"aload\",\"slot\":2},"
+                + castMVar,
+            "{\"op\":\"aastore\"},{\"op\":\"aload\",\"slot\":3}," + castMVar),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("forged take descriptor refuses",
+        doc(mvarTake.replace(takeMVar,
+            virtualCall("ghcjvm.rts.MVar", "take", "(Lghcjvm/rts/Fiber;)J")),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("forged fork descriptor refuses",
+        doc(forkSpawn.replace(forkCall,
+            staticCall("ghcjvm.rts.ForkOps", "fork",
+                "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Ljava/lang/Object;")),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("take status converts, no bare return",
+        doc(mvarTake.replace("," + takeConvert, ",{\"op\":\"ireturn\"}"),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("put status converts, no bare return",
+        doc(mvarPut.replace("," + putConvert, ",{\"op\":\"ireturn\"}"),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("take converts to RETURN, not 1",
+        doc(mvarTake.replace(
+            "{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}",
+            "{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":1},{\"op\":\"ireturn\"}"),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("put converts to RETURN, not 3",
+        doc(mvarPut.replace(
+            "{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}",
+            "{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":3},{\"op\":\"ireturn\"}"),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("take needs its resume install",
+        doc(mvarTake.replace(takeInstall + ",", ""), "%%LOCALS%%", "3"));
+    expectVerifyRefused("take refuses the put resume frame",
+        doc(mvarTake.replace("ghcjvm.rts.ContinueResume",
+            "ghcjvm.rts.MVarPutResume"), "%%LOCALS%%", "3"));
+    expectVerifyRefused("put refuses the take resume frame",
+        doc(mvarPut.replace("ghcjvm.rts.MVarPutResume",
+            "ghcjvm.rts.ContinueResume"), "%%LOCALS%%", "4"));
+    expectVerifyRefused("take installs its resume before the call",
+        doc("{\"op\":\"aload\",\"slot\":2}," + castMVar + ","
+            + ALOAD1 + "," + takeMVar + "," + takeInstall + "," + takeConvert,
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("take tolerates no op between call and dup",
+        doc(mvarTake.replace(takeMVar + "," + dupOp,
+            takeMVar + ",{\"op\":\"pop\"}," + dupOp), "%%LOCALS%%", "3"));
+    expectVerifyRefused("put tolerates no op between call and dup",
+        doc(mvarPut.replace(putMVar + "," + dupOp,
+            putMVar + ",{\"op\":\"pop\"}," + dupOp), "%%LOCALS%%", "4"));
+    expectVerifyRefused("take status is not stored",
+        doc(mvarTake.replace(takeMVar + "," + takeConvert,
+            takeMVar + ",{\"op\":\"istore\",\"slot\":2},{\"op\":\"ireturn\"}"),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("take with an infos-fed next write refuses",
+        doc(infoNextWrite.replace(",{\"op\":\"ldc_int\",\"value\":2},"
+                + "{\"op\":\"ireturn\"}",
+            "," + mvarTake), "%%LOCALS%%", "3"));
+    expectVerifyRefused("MVar.read stays refused",
+        doc(ALOAD1 + ","
+            + virtualCall("ghcjvm.rts.MVar", "read", "(Lghcjvm/rts/Fiber;)I")
+            + ",{\"op\":\"ireturn\"}"));
+    expectVerifyRefused("MVar.tryPut stays refused",
+        doc(ALOAD1 + ","
+            + virtualCall("ghcjvm.rts.MVar", "tryPut", "(Lghcjvm/rts/Fiber;)I")
+            + ",{\"op\":\"ireturn\"}"));
+    expectVerifyRefused("ForkOps.forkOn stays refused",
+        doc(ALOAD1 + ",{\"op\":\"ldc_long\",\"value\":0},"
+            + staticCall("ghcjvm.rts.ForkOps", "forkOn",
+                "(Lghcjvm/rts/Fiber;JLjava/lang/Object;)Lghcjvm/rts/ThreadId;")
+            + ",{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":0},"
+            + "{\"op\":\"ireturn\"}"));
+
     // Stack-plausible scaffolding for the RealClassFile legs below.
     // Every leg runs with a balanced, typed stack under default
     // stackmap generation (never disabled): LONG pushes a long, INT
