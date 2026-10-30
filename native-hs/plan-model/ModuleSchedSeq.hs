@@ -30,6 +30,7 @@ module ModuleSchedSeq
   ( SchedScrut (..)
   , SchedSite (..)
   , SchedTail (..)
+  , SchedSat (..)
   , schedSeqShape
   , schedSeqSites
   , schedSeqTail
@@ -302,8 +303,16 @@ satBinderOf :: AstBind -> AstBinder
 satBinderOf (AstBind b _) = b
 
 -- | The fork-action closure named by a sat let, with its validated
--- sub-spine sites and terminal.
-data SchedSat = SchedSat { schedSatBinder :: AstIdent } deriving (Eq, Show)
+-- sub-spine sites and terminal. The free list and the single VOID
+-- formal travel with the binder so capture planning (Pap environment
+-- vectors, private FUNCTION Info rows) never re-derives scope: the
+-- incoming physical lanes are the free environment plus the erased
+-- VOID formal, while the source formal arity stays one.
+data SchedSat = SchedSat
+  { schedSatBinder :: AstIdent
+  , schedSatFree :: [AstIdent]
+  , schedSatFormal :: AstBinder
+  } deriving (Eq, Show)
 
 -- | One sat let: exactly one non-recursive binding of a reentrant
 -- single-@VOID@-formal closure capturing only in-scope locals, whose
@@ -327,7 +336,7 @@ classifySat doc depth bound (AstBind binder rhs) = do
         (Left "scheduling sat closure captures outside the spine scope")
       let scope = binderIdent formal : binderIdent binder : bound
       (sub, tailV) <- walkSites doc depth scope [formal] body
-      pure (SchedSat (binderIdent binder), sub, tailV)
+      pure (SchedSat (binderIdent binder) free formal, sub, tailV)
     _ -> Left "scheduling sat binding is not a closure"
 
 -- | Scrutinee classification against the admitted vocabulary.
