@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 01:31 KST. BUILD; **MUSE-FIRST** remains the latest direct
+Updated 2026-10-31 01:37 KST. BUILD; **MUSE-FIRST** remains the latest direct
 routing instruction (2026-10-30 14:30), superseding late queued Luna directives.
 Root supervises consequential review, integration and the single heavy slot.
 No new Codex implementation/research lanes. Earlier native agents are retired;
@@ -2254,13 +2254,15 @@ whole project remain active; selected passes do not prove full compatibility.
 | --- | --- | --- |
 | Root | Sole integration, consequential review and resource scheduling; qualified acc382 installation preserved | Integrate the next corrected coherent batch, then run actual producer diagnostics before installation/receipt refresh. |
 | Muse memory | Active retained ByteArray outcome, Main wrapper bridge; own native ByteArray family and producer/request/envelope/scaffold wiring, new `ModuleBoxedWordCall*` helpers/tests | Helper 17/17 controls and actual-method gate pass; full 190-module native/Java build passes (42.249 s). Actual two-module producer still refuses private `Main.main_sat#0` (13.355 s). Implement source-proven generic word-result Apply/resume/boxing for that closed CAF; preserve original expected fingerprint `122097059465`. |
-| Muse compiler | Retained author delivered correction `b412c2ed6`, integrated as `69592657a`; source turn completed normally, not active implementation | Strict leaf PASS 6.222 s; full producer PASS 11.357 s; actual captured 010 native emission + production collector/Loader PASS 1.058 s (one class, six methods). Original 7 and twin 11 now pass fresh installed compilation and two copied-JAR launches each. Official original 010 also passes 1/1 at 09dcd63d7; this source turn is completed, not active implementation. |
+| Muse compiler | Retained author of qualified literal-CAF work now owns the production scheduling/native-source outcome. `ModuleRefCaseLower.hs`, new scheduling/runtime compiler helpers and maintained scheduling/parked-input tests; excludes Memory/shared wiring and frozen stdin helper | Reconcile exact accepted `014b54943`, then request the smallest native-first/installed scheduling diagnostic (48-byte MVar-gated output). One isolated child may prepare the independent genuine parked-data wakeup path. Currently source reconciliation/diagnosis preparation, not yet a new implementation or qualification claim; heavy waits for Memory's lease. |
 | Prior runtime / ledger authors | Completed, not active implementation; runtime component fixes integrated and packaged at `92b00f346` | Compiled Haskell STM, scheduling and genuinely parked-input qualification remains open. No new confirmed runtime fix is waiting for a writer. |
 
 At this update Root is integrating/qualifying; the Memory Muse parent is live
-on its Main bridge, with zero active children reported. The compiler parent
-completed normally at 00:57:09 and remains the retained author for corrections.
-It is not counted as active implementation. Each parent may use one isolated
+on its Main bridge, with zero active children reported. The compiler parent completed the 010 corrections normally and started the
+new production-scheduling assignment at 01:34:51, confirmed live as PID 61978.
+It is source reconciliation/diagnosis preparation until a concrete gap is
+captured. Memory is actively correcting/qualifying committed Main-bridge
+source (`ca6a7c418`, `fa66e35a4`), with no active child reported. Each parent may use one isolated
 child on useful disjoint work, with no grandchildren; no Codex lanes are added.
 
 Root delegated the exclusive focused leaf slot to Memory Muse until 02:00 KST
@@ -2276,8 +2278,10 @@ Main bridge and a completed read-only child. Its private-CAF correction is on
 disk. The retained author now has one prospective continuing source window to
 02:31 KST for exact I# proof, committed source and focused execution (384 steps,
 existing source RSS/process/journal limits). Prior source/model failures remain;
-this source-work allowance does not raise compiler/test caps. The completed
-compiler lane has no new implementation assignment.
+this source-work allowance does not raise compiler/test caps. The compiler lane has a separate finite 7200 s / 512-step source window
+(start 01:34:51), with the same source RSS/process/journal limits. Root plus
+two parents and at most one isolated child each use at most five writers;
+unused capacity is not filled with speculative work or another heavy job.
 
 Memory exclusively owns `ModuleProduce`, `ModuleCandidateRequest`,
 `ModuleRequest`, `ModuleEnvelope`, `ModuleScaffold`, `FinishedMethod`,
