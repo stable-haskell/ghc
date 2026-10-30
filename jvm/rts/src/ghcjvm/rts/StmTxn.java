@@ -512,6 +512,14 @@ public final class StmTxn {
           readOrder.get(i).watchGrouped(fiber, parked.get(i), parked.get(0), group);
           fiber.stmWatchTokens.add(new StmWatch(readOrder.get(i), token, parked.get(i), group));
         }
+        // Grouped-park identity: every link overwrites blockedOn, leaving the
+        // last TVar, while the protocol token is the canonical first edge.
+        // Pin the canonical (readOrder head) TVar so blockedOn agrees with
+        // waitToken and the accepted orElse park oracle; every TVar stays
+        // watched and the authoritative wake identity remains waitToken plus
+        // the stmWatchTokens roots. Non-empty readOrder is guaranteed by the
+        // parkRetry empty-read abort above.
+        fiber.blockedOn = readOrder.get(0);
       }
       return Outcome.RETRY;
     } finally {
