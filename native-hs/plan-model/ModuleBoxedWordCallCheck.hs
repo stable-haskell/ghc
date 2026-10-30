@@ -18,6 +18,8 @@ import FinishedMethod
 import Jstg.Ast
 import Jstg.Json
 import ModuleBoxedWordCall
+import ModuleRefCaseLower (caseShape, supportedCaseShape)
+import ModuleRefTailJoin (refBodyShape)
 import ModuleRequest
 import System.FilePath ((</>))
 
@@ -108,6 +110,14 @@ main = do
     (LM.Identity "binding" "main" "Main" "main_sat" "v" Nothing Nothing))
   assert "word64 literal spelling engages"
     (boxedWordCallShape (contractDoc (Just 0) (NumberLiteral "word64" "7")) entryId)
+  -- Lane ownership: the established case and REF-tail lanes must not
+  -- claim the contract (read-only use of their predicates; owned and
+  -- edited only by their own lanes). An overlap here is a genuine
+  -- ownership collision, never a silent fallback.
+  let contract0 = contractDoc (Just 0) (NumberLiteral "int" "0")
+  assert "exactly one lane claims the contract"
+    (not (caseShape contract0 entryId) && not (supportedCaseShape contract0 entryId)
+      && refBodyShape contract0 entryId == Nothing)
 
   -- Lowering at an arbitrary placement label emits exactly the entry
   -- plus one word-result resume; labels derive from placement.
@@ -168,6 +178,9 @@ main = do
   assert "captured Main carries the single private caller"
     ([i | AstBindGroup _ binds <- astItems realDoc, AstBind b _ <- binds
       , Just i <- [toIdentity (binderIdent b)], boxedWordCallShape realDoc i] == [entryId])
+  assert "no established lane claims the captured caller"
+    (not (caseShape realDoc entryId) && not (supportedCaseShape realDoc entryId)
+      && refBodyShape realDoc entryId == Nothing)
   realSource <- right "captured Main analysis" (analyzeBoxedWordCall realDoc entryId)
   assert "captured callee, bits, binder and I# equal the contract"
     (bwcCallee realSource == calleeId && bwcLiteralBits realSource == 0

@@ -184,6 +184,7 @@ import ModuleLocalFunctionInfo (LocalFunctionInfo (..), localFunctionMethodInfo)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
 import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, rbaIdent, mrBodyAlts)
 import ModuleRefCaseLower (lowerRefCaseMethods, caseShape)
+import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry)
 import PlanModel
   ( MethodRef (mName)
@@ -661,6 +662,12 @@ adaptPlaced doc geo req placed (ident, label, mplan, infos)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, lazyListTakeSourceShape doc ident] = lowerLazyListTakeMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, not (null (bodyAltLexicalInfos a))] = lowerLexicalThunkMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, constructorWorkerShape doc ident || algebraicTreeMainShape doc ident || algebraicFunctionShape doc ident] = lowerAlgebraicEntryMethods doc req alt
+  -- The imported word-call CAF family re-derives through the SAME
+  -- source-proven lowering as the envelope dispatch, before the
+  -- established case lane: the assembly equality then compares the
+  -- identical derivation, never a foreign-lane fallback. The generic
+  -- REF fallback below stays strict and untouched.
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] = lowerBoxedWordCallMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] = lowerRefCaseMethods doc req alt
   | otherwise = case mplan of
     Nothing -> do

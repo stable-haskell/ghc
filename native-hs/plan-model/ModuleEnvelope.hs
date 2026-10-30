@@ -1195,11 +1195,18 @@ adaptPairPlaced doc geo req placed pairs entry@(ident, label, mplan, infos) =
       Just plan -> (: []) <$> adaptPureBody ident label infos plan
       -- A plan-less non-pair entry re-derives through the REF lane,
       -- exactly as on the generic path; the pair assembly's final
-      -- equality compares it against the supplied method.
-      Nothing -> case refAdaptEntry doc req [(i, l, inss) | (i, l, _, inss) <- placed] (ident, label, infos) of
-        Left (RefScopeDecline msg) -> Left ("pair assembly REF re-derivation scope-declines: " ++ msg)
-        Left (RefJoinContradiction msg) -> Left ("pair assembly REF re-derivation contradicts: " ++ msg)
-        Right m -> Right [m]
+      -- equality compares it against the supplied method. The
+      -- imported word-call CAF family re-derives through its own
+      -- source-proven lowering instead, never through the generic
+      -- tail fallback, which stays strict for its own lane.
+      Nothing -> case [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] of
+        [familyAlt] -> case lowerBoxedWordCallMethods doc req familyAlt of
+          Right ms -> Right ms
+          Left why -> Left ("pair assembly REF re-derivation contradicts: " ++ why)
+        _ -> case refAdaptEntry doc req [(i, l, inss) | (i, l, _, inss) <- placed] (ident, label, infos) of
+          Left (RefScopeDecline msg) -> Left ("pair assembly REF re-derivation scope-declines: " ++ msg)
+          Left (RefJoinContradiction msg) -> Left ("pair assembly REF re-derivation contradicts: " ++ msg)
+          Right m -> Right [m]
 
 -- | No two joined methods declare the same (owner, index) info.
 pairCheckDuplicateDecls :: [FinishedMethod] -> Either String ()
