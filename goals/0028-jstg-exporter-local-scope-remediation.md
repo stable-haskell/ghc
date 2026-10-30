@@ -2236,18 +2236,19 @@ corrections. Existing source-agent bounds stay distinct from product limits.
 
 | Owner | Actual phase / exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integration/review/heavy owner; consumed compiler040c790bb intoe90cdc5e5 | Native plan build7 FAIL23.602s on typo, corrected0671c76b1; changed build8 running. Next Java consumer checks then actual008 emission/install. Immutable accepted92b install preserved. |
+| Root / Sol | Sole integration/review/heavy owner; NEW pruning install RUNNING /private/tmp/jvm-ghc-pruning-6a064-installed-setup-1 | All668 accepted92b files rehashed unchanged; reuse native driver/envelope/RTS/Java artifacts plus new qualified planner, existing Make installer/mint. Fresh installed--prune acceptance next. |
 | Native Haskell +Java authors | SAFE HANDOFF; original dirty WTs/hash snapshots preserved; no active Codex authors | No new/refilled native implementation/research/ledger lanes under DIRECT14:30 MUSE-FIRST. |
 | Muse compiler | Retained continuation LIVE15:29:38KST; original absolute deadline16:38:36; <=2children, none observed at launch | Large end-to-end local-function emission/consumer/installed008 outcome. Prior call ended normally15:16:09 delivering source-only040c790bb; no008 emitted/runtime success. Native/Java/test child boundaries remain disjoint; Root returns actual checks. |
-| Muse pruning | Retained correction continuation LIVE15:29:38KST; original absolute deadline15:49:40; <=1child, none observed at launch | e19 plus mechanical fixes compile. Focused projection check FAIL1.038s: missing-constructor fixture accepted by BOTH legacy and projection. Author correcting genuine fixture and schema/index refusal ordering; full changed384MiB export probe UNRUN. |
+| Muse pruning | NORMAL TERMINAL15:44:34, source26e12bfaf intaken6a0642b9b; no active child | Streaming projection/refusal correction passes full209link384MiB probe and independent oracle/JAR parity; Root qualifying new installed planner. Author retained for any actual correction. |
 | Prior ledger/upstream/timing/runtime authors | Delivered/retired, not active implementation | Existing ledger; no duplicate reporting lane. Qualified runtime components retained; compiled scheduler/STM qualification open. |
 
-Actual at15:30: two Muse roots active, zero child writers observed; Root is
-sole integrator and heavy owner. Remaining three possible child slots are
-reserved within those outcomes, not filled with Codex work. No capacity failure
-has been established; genuine workflow dispatch is requested at ready seams.
-Original calls, commits, prompts, results and private journals preserved before
-continuation; absolute original source windows and product limits unchanged.
+Actual at15:54: compiler Muse process51398 confirmed live; its two workflow
+children have completed (Java delivery integrated, regression child no changes).
+Pruning Muse call completed normally15:44:34; not counted live. Root uses the
+single heavy slot for install/qualification. No new Codex lanes. Ready compiler
+capture/constructor fixes and native method emission remain with that author;
+unused child capacity has no new unrelated filler work. Original deadlines,
+source journals, prior failures and immutable92b prefix preserved.
 
 Latest Root feedback15:36KST: native plan builds7/8/9 expose typo,
 new shadowed names, then missed 6-argument lexical constructor sites. First
@@ -2305,22 +2306,25 @@ compatibility proof. Strong whole-CLI Python exec/read denial remains unchanged
 and UNQUALIFIED (nested changed-policy conflict); ordinary Python-ASSETS-ABSENT
 fresh/changed source/four copied JARs PASS166.169s carried.
 
-Pruning: unchanged full209link/56,266,110-byte export, original JAR SHA
-231b8bac61d2f85b345f38121bc62c2b5e0f99601f1fd1ae7034412eeb1ba12b.
-Oracle209modules/55858original->2013kept bindings/34797->520statics. Native full
-plan/parity/installed--prune still UNMET at384MiB. Bounded decoder completes all
-209decodes; transient correction7c intaken e2b4a795e plus test-name repair
-8f92e80ef. Strict-O1 build and expanded original6MiB controls PASS; real
-fullinput stillOOM Types194parse after193roundtrip,30.123s both phases.
-Logs /private/tmp/jvm-ghc-prune-transient-profile-1; lastGC282643528gen0
-is a snapshot, not retained-size/peak proof. Hypothesis insufficient. Isolated SAME Types parses/indexes
-then expected missing-entry refusal; diagnostic only. Existing RTS census:
-largest sampled live374MB, ARR_WORDS253MB/Text52MB; exact pinned text2.1.3 is
-UTF8, so UTF16/half-memory premise rejected. Root held unmeasured IndexLink
-record rewrite for lazy-lifetime risk. Same-data source changes must preserve
-canonical/error ordering, root/static/CAF/BC and independent oracle semantics.
-Next Root check uses existing bounded driver and hash-retained helper binaries
-under /private/tmp/jvm-ghc-prune-artifacts/. No unchanged broad rerun/cap increase.
+Pruning CURRENT: production6a0642b9b (Muse26e12bfaf); strict-O1 CLI/check
+build PASS40.284s. Root fixture c6e56ee3b decodes inner metadata before exact
+binding-identity assertions; check rebuild PASS24.924s. Full focused controls
+and SAME209link56,266,110Bexport PASS at UNCHANGED384MiB, combined24.935s:
+/private/tmp/jvm-ghc-prune-projection-profile-3. Planner immutableSHA
+e09fa51150a2cd722f12fdb7c5cc49f24e0b3a575e2900723d264966a94db0bb.
+Output4,202,803B; all209 metadata payloads/counts exactly match retained Python
+oracle. Original/staged productionLinker validation plus apply and all6685
+archive payload parity PASS40.181s, /private/tmp/jvm-ghc-prune-projection-parity-1.
+Native-applied JAR SHAc74d53f3bb8e3574f3f59314467a068c8406aa077a9b544ba3a342d7ef25951d;
+counts55858->2013bindings,34797->520statics. Two copied-onlyJAR launches PASS
+21.532s: exactHello/empty stderr/0, owned process/extracted-asset checks pass;
+/private/tmp/jvm-ghc-prune-projection-launch-1. These are fixed-input pruning
+qualification; fresh installed--prune remains UNRUN. New prefix setup running
+at /private/tmp/jvm-ghc-install-0029-pruning-6a064 using existing installer,
+unchanged qualified92b components plus new planner; no uncompiledlocal-function
+artifacts substituted. Prior OOM Types194/30.123s and failed new fixtures remain
+in original logs /private/tmp/jvm-ghc-prune-transient-profile-1 and projection
+profiles1/2. No capraise/unchanged heavy retry; no wholeGoal29 completion.
 
 Official ledger: cgrun007/normal1/1@92b00f346; T7689/normal1/1@e8e7c673;
 cgrun008/normal0/1 COMPILE FAIL@92b00f346, separate g1skip (03ff357f8).
