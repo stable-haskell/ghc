@@ -92,6 +92,8 @@ public final class LocalFunctionInfoContextCheck {
     testCompletePrivateFunctionMember();
     testThunkOwnerPositive();
     testLocalJoinRefusalMatrix();
+    testMemberResumeDispatch();
+    testMemberResumeDispatchRefusals();
     System.out.println("PASS " + checks + " local Function context and Info join checks");
   }
 
@@ -426,5 +428,396 @@ public final class LocalFunctionInfoContextCheck {
   private static void check(String name, boolean condition) {
     checks++;
     if (!condition) throw new AssertionError(name);
+  }
+
+  /**
+   * Positive actual008-shaped member resume: the b10 RETURN_POINT resume carries the
+   * owner's declared ds/0 function id with entry 9, restores the incoming plus one
+   * saved REF, then takes the exact Fiber.r[0]/Con/info/tag window against known tag 1
+   * with one ifeq plus one goto over two straight ireturn arms (the second closes an
+   * admitted Apply tail transfer). The whole module joins source contexts and locals.
+   */
+  private static void testMemberResumeDispatch() {
+    MemberResumeFixture base = memberResumeFixture();
+    LexicalFinishedChecks.verifyModule(base.methods(), List.of(base.resume()), List.of(),
+        base.layouts(), List.of(base.fn()));
+    check("actual008-shaped member resume keeps b8 as its one public entry",
+        LexicalInfoContext.publicEntryIndices(
+            List.of(base.resume()), base.methods(), List.of(base.fn()))
+            .get(base.fn().owner()) == 8);
+  }
+
+  private record MemberResumeFixture(LocalFunctionInfoContext fn, LexicalInfoContext resume,
+      List<FinishedModuleReplay.FinishedMethod> methods,
+      List<ConstructorLayoutContext> layouts) {}
+
+  private static MemberResumeFixture memberResumeFixture() {
+    LocalFunctionInfoContext fn =
+        LocalFunctionInfoContext.parse(List.of(row(9, "ds", 0))).getFirst();
+    FinishedModuleReplay.Binding owner = fn.owner();
+    LexicalInfoContext resume = new LexicalInfoContext(owner, List.of(0, 0, 1), 10, 10,
+        new LexicalInfoContext.Resume(9, List.of(LexicalInfoContext.Rep.LIFTED),
+            List.of(new LexicalInfoContext.Slot(localKey("r0", 3),
+                LexicalInfoContext.Rep.LIFTED))),
+        localKey("ds", 0));
+    ConstructorLayoutContext layout = new ConstructorLayoutContext(
+        new FinishedModuleReplay.Binding("constructor", "main", "Main", "Con1", "d", null, null),
+        1, List.of());
+    List<FinishedModuleReplay.FinishedMethod> methods = List.of(
+        straightOwnerMethod(owner, 8, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1),
+        straightOwnerMethod(owner, 9, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1),
+        memberResumeMethod(owner, resume, 1, "arm0", "arm1", 3));
+    return new MemberResumeFixture(fn, resume, methods, List.of(layout));
+  }
+
+  private static FinishedModuleReplay.FinishedMethod straightOwnerMethod(
+      FinishedModuleReplay.Binding owner, int label, FinishedModuleReplay.InfoKind kind,
+      int arity, int incomingW, int incomingR) {
+    String reserve = kind == FinishedModuleReplay.InfoKind.RETURN_POINT
+        ? "reserveCurrentSegment" : "reserve";
+    String name = "b" + label;
+    String ready = name + "ready";
+    FinishedModuleReplay.MethodInfo info = new FinishedModuleReplay.MethodInfo(label, kind, name,
+        arity, incomingW, incomingR, 0, 0, false);
+    return finishedMethod(owner, name, 2, info, List.of(
+        new FinishedModuleReplay.LabelOp(name),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber", reserve, "(II)Z"),
+        new FinishedModuleReplay.IfNeOp(ready),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber",
+            "reserveFailed", "()I"),
+        new FinishedModuleReplay.IReturnOp(),
+        new FinishedModuleReplay.LabelOp(ready),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.IReturnOp()));
+  }
+
+  private static FinishedModuleReplay.FinishedMethod finishedMethod(
+      FinishedModuleReplay.Binding owner, String name, int maxLocals,
+      FinishedModuleReplay.MethodInfo info, List<FinishedModuleReplay.Op> code) {
+    return new FinishedModuleReplay.FinishedMethod(owner, "hs/main/Main", name,
+        "(Lghcjvm/rts/Fiber;)I", "0".repeat(64), "1".repeat(64), maxLocals, List.of(info), code);
+  }
+
+  private static FinishedModuleReplay.FinishedMethod memberResumeMethod(
+      FinishedModuleReplay.Binding owner, LexicalInfoContext resume, long tag,
+      String leaf, String branch, int tagSlot) {
+    return memberResumeMethod(owner, resume, tag, leaf, branch, tagSlot, List.of(2), List.of(),
+        dispatchFirstArm(), dispatchSecondArm());
+  }
+
+  private static List<FinishedModuleReplay.Op> dispatchFirstArm() {
+    return new ArrayList<>(List.of(
+        new FinishedModuleReplay.LdcIntOp(0), new FinishedModuleReplay.IReturnOp()));
+  }
+
+  private static List<FinishedModuleReplay.Op> dispatchSecondArm() {
+    return new ArrayList<>(List.of(applyVoidTail(), new FinishedModuleReplay.IReturnOp()));
+  }
+
+  private static FinishedModuleReplay.InvokeOp applyVoidTail() {
+    return new FinishedModuleReplay.InvokeOp("invokestatic", "ghcjvm.rts.Apply", "applyVoid",
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I");
+  }
+
+  private static FinishedModuleReplay.FinishedMethod memberResumeMethod(
+      FinishedModuleReplay.Binding owner, LexicalInfoContext resume, long tag,
+      String leaf, String branch, int tagSlot,
+      List<Integer> refSlots, List<Integer> wordSlots,
+      List<FinishedModuleReplay.Op> firstArm, List<FinishedModuleReplay.Op> secondArm) {
+    LexicalInfoContext.Resume shape = (LexicalInfoContext.Resume) resume.role();
+    String name = "b" + resume.label();
+    String ready = name + "ready";
+    List<FinishedModuleReplay.Op> code = new ArrayList<>(List.of(
+        new FinishedModuleReplay.LabelOp(name),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber",
+            "reserveCurrentSegment", "(II)Z"),
+        new FinishedModuleReplay.IfNeOp(ready),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber",
+            "reserveFailed", "()I"),
+        new FinishedModuleReplay.IReturnOp(),
+        new FinishedModuleReplay.LabelOp(ready),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber",
+            "popR", "()Ljava/lang/Object;"),
+        new FinishedModuleReplay.PopOp()));
+    for (int slot : refSlots) {
+      code.add(new FinishedModuleReplay.LoadOp("aload", 1));
+      code.add(new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber",
+          "popR", "()Ljava/lang/Object;"));
+      code.add(new FinishedModuleReplay.StoreOp("astore", slot));
+    }
+    for (int slot : wordSlots) {
+      code.add(new FinishedModuleReplay.LoadOp("aload", 1));
+      code.add(new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber",
+          "popW", "()J"));
+      code.add(new FinishedModuleReplay.StoreOp("lstore", slot));
+    }
+    code.add(new FinishedModuleReplay.LoadOp("aload", 1));
+    code.add(new FinishedModuleReplay.FieldOp("getfield", "ghcjvm.rts.Fiber", "r",
+        "[Ljava/lang/Object;"));
+    code.add(new FinishedModuleReplay.LdcIntOp(0));
+    code.add(new FinishedModuleReplay.ArrayOp("aaload"));
+    code.add(new FinishedModuleReplay.CheckCastOp("ghcjvm.rts.Con"));
+    code.add(new FinishedModuleReplay.FieldOp("getfield", "ghcjvm.rts.Con", "info",
+        "Lghcjvm/rts/Info;"));
+    code.add(new FinishedModuleReplay.FieldOp("getfield", "ghcjvm.rts.Info", "tag", "I"));
+    code.add(new FinishedModuleReplay.StoreOp("istore", tagSlot));
+    code.add(new FinishedModuleReplay.LoadOp("iload", tagSlot));
+    code.add(new FinishedModuleReplay.I2LOp());
+    code.add(new FinishedModuleReplay.LdcLongOp(tag));
+    code.add(new FinishedModuleReplay.LCmpOp());
+    code.add(new FinishedModuleReplay.IfEqOp(leaf));
+    code.add(new FinishedModuleReplay.GotoOp(branch));
+    code.add(new FinishedModuleReplay.LabelOp(leaf));
+    code.addAll(firstArm);
+    code.add(new FinishedModuleReplay.LabelOp(branch));
+    code.addAll(secondArm);
+    FinishedModuleReplay.MethodInfo info = new FinishedModuleReplay.MethodInfo(resume.label(),
+        FinishedModuleReplay.InfoKind.RETURN_POINT, name, 1, 0, 1,
+        shape.savedWords(), shape.savedRefs(), false);
+    return finishedMethod(owner, name, 6, info, code);
+  }
+
+  /** Member-dispatch refusal matrix: every misshapen resume or frame refuses. */
+  private static void testMemberResumeDispatchRefusals() {
+    MemberResumeFixture base = memberResumeFixture();
+    FinishedModuleReplay.Binding owner = base.fn().owner();
+    // Unanchored branched resume keeps the straight frame rule.
+    LexicalInfoContext unanchored = new LexicalInfoContext(owner, List.of(0, 0, 1), 9, 9,
+        new LexicalInfoContext.Resume(8, List.of(LexicalInfoContext.Rep.LIFTED),
+            List.of(new LexicalInfoContext.Slot(localKey("r0", 3),
+                LexicalInfoContext.Rep.LIFTED))),
+        null);
+    refusesMemberModule("unanchored branched resume",
+        List.of(straightOwnerMethod(owner, 8, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1),
+            memberResumeMethod(owner, unanchored, 1, "arm0", "arm1", 3)),
+        List.of(unanchored), base.layouts(), List.of());
+    // Resume naming an unknown local refuses at the anchor join.
+    refusesMemberModule("wrong parent id",
+        base.methods(), List.of(resumeWithFunction(owner, base.resume(), localKey("other", 5))),
+        base.layouts(), List.of(base.fn()));
+    // Foreign-owned resume never joins the module methods.
+    FinishedModuleReplay.Binding foreign = new FinishedModuleReplay.Binding(
+        "binding", "main", "Main", "other", "v", null, null);
+    refusesMemberModule("wrong owner",
+        base.methods(), List.of(resumeWithOwner(base.resume(), foreign)),
+        base.layouts(), List.of(base.fn()));
+    // Entry naming the public entry instead of the declared member refuses.
+    refusesMemberModule("entry naming a non-local row",
+        base.methods(), List.of(resumeWithEntry(base.resume(), 8)),
+        base.layouts(), List.of(base.fn()));
+    // Unknown constructor tag breaks the exact tag window.
+    refusesMemberModule("unknown constructor tag",
+        replaceAt(base.methods(), 2, withCode(base.methods().get(2),
+            withTag(base.methods().get(2).code(), 99))),
+        List.of(base.resume()), base.layouts(), List.of(base.fn()));
+    // A second conditional breaks the one-ifeq dispatch budget.
+    refusesMemberModule("extra ifeq",
+        replaceAt(base.methods(), 2, memberResumeMethod(owner, base.resume(), 1,
+            "arm0", "arm1", 3, List.of(2), List.of(),
+            new ArrayList<>(List.of(new FinishedModuleReplay.LdcIntOp(0),
+                new FinishedModuleReplay.IfEqOp("arm0"),
+                new FinishedModuleReplay.IReturnOp())),
+            dispatchSecondArm())),
+        List.of(base.resume()), base.layouts(), List.of(base.fn()));
+    // A second goto breaks the one-goto dispatch budget.
+    refusesMemberModule("backedge goto",
+        replaceAt(base.methods(), 2, memberResumeMethod(owner, base.resume(), 1,
+            "arm0", "arm1", 3, List.of(2), List.of(), dispatchFirstArm(),
+            new ArrayList<>(List.of(applyVoidTail(),
+                new FinishedModuleReplay.GotoOp("arm0"),
+                new FinishedModuleReplay.IReturnOp())))),
+        List.of(base.resume()), base.layouts(), List.of(base.fn()));
+    // A third arm label breaks the two-arm dispatch shape.
+    refusesMemberModule("extra label",
+        replaceAt(base.methods(), 2, memberResumeMethod(owner, base.resume(), 1,
+            "arm0", "arm1", 3, List.of(2), List.of(),
+            new ArrayList<>(List.of(new FinishedModuleReplay.LdcIntOp(0),
+                new FinishedModuleReplay.LabelOp("spare"),
+                new FinishedModuleReplay.IReturnOp())),
+            dispatchSecondArm())),
+        List.of(base.resume()), base.layouts(), List.of(base.fn()));
+    testMemberResumeTailRefusals(base, owner);
+    testThunkAnchoredRefusal(base, owner);
+  }
+
+  private static void testMemberResumeTailRefusals(
+      MemberResumeFixture base, FinishedModuleReplay.Binding owner) {
+    // A nonterminal first arm breaks the per-arm terminal status with 3 ireturns intact.
+    refusesMemberModule("nonterminal first arm with 3 total ireturns",
+        replaceAt(base.methods(), 2, memberResumeMethod(owner, base.resume(), 1,
+            "arm0", "arm1", 3, List.of(2), List.of(),
+            new ArrayList<>(List.of(new FinishedModuleReplay.LdcIntOp(0),
+                new FinishedModuleReplay.IReturnOp(), new FinishedModuleReplay.LdcIntOp(1))),
+            dispatchSecondArm())),
+        List.of(base.resume()), base.layouts(), List.of(base.fn()));
+    // Reserve operands must equal the complete push budget.
+    List<FinishedModuleReplay.Op> badReserve = new ArrayList<>(base.methods().get(2).code());
+    badReserve.set(2, new FinishedModuleReplay.LdcIntOp(1));
+    refusesMemberModule("reserve-operand counterfeit",
+        replaceAt(base.methods(), 2, withCode(base.methods().get(2), badReserve)),
+        List.of(base.resume()), base.layouts(), List.of(base.fn()));
+    // A stray pop triple breaks the saved-bank pop counts.
+    refusesMemberModule("pop-count counterfeit",
+        replaceAt(base.methods(), 2, memberResumeMethod(owner, base.resume(), 1,
+            "arm0", "arm1", 3, List.of(2), List.of(),
+            new ArrayList<>(List.of(new FinishedModuleReplay.LoadOp("aload", 1),
+                new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber",
+                    "popR", "()Ljava/lang/Object;"),
+                new FinishedModuleReplay.PopOp(),
+                new FinishedModuleReplay.LdcIntOp(0),
+                new FinishedModuleReplay.IReturnOp())),
+            dispatchSecondArm())),
+        List.of(base.resume()), base.layouts(), List.of(base.fn()));
+    // A saved word reusing the saved REF slot breaks the lane overlap gate.
+    LexicalInfoContext overlapResume = new LexicalInfoContext(owner, List.of(0, 0, 1), 10, 10,
+        new LexicalInfoContext.Resume(9, List.of(LexicalInfoContext.Rep.LIFTED),
+            List.of(new LexicalInfoContext.Slot(localKey("r0", 3),
+                    LexicalInfoContext.Rep.LIFTED),
+                new LexicalInfoContext.Slot(localKey("w0", 4),
+                    LexicalInfoContext.Rep.INT))),
+        localKey("ds", 0));
+    refusesMemberModule("saved-slot overlap",
+        List.of(base.methods().get(0), base.methods().get(1),
+            memberResumeMethod(owner, overlapResume, 1, "arm0", "arm1", 3,
+                List.of(2), List.of(2), dispatchFirstArm(), dispatchSecondArm())),
+        List.of(overlapResume), base.layouts(), List.of(base.fn()));
+  }
+
+  private static LexicalInfoContext resumeWithFunction(
+      FinishedModuleReplay.Binding owner, LexicalInfoContext resume,
+      PrivateInfoContext.LocalKey functionId) {
+    return new LexicalInfoContext(owner, resume.path(), resume.label(), resume.infoIndex(),
+        resume.role(), functionId);
+  }
+
+  private static LexicalInfoContext resumeWithOwner(
+      LexicalInfoContext resume, FinishedModuleReplay.Binding owner) {
+    return new LexicalInfoContext(owner, resume.path(), resume.label(), resume.infoIndex(),
+        resume.role(), resume.functionId());
+  }
+
+  private static LexicalInfoContext resumeWithEntry(LexicalInfoContext resume, int entryLabel) {
+    LexicalInfoContext.Resume shape = (LexicalInfoContext.Resume) resume.role();
+    return new LexicalInfoContext(resume.owner(), resume.path(), resume.label(),
+        resume.infoIndex(),
+        new LexicalInfoContext.Resume(entryLabel, shape.incoming(), shape.saved()),
+        resume.functionId());
+  }
+
+  private static List<FinishedModuleReplay.FinishedMethod> replaceAt(
+      List<FinishedModuleReplay.FinishedMethod> methods, int at,
+      FinishedModuleReplay.FinishedMethod replacement) {
+    List<FinishedModuleReplay.FinishedMethod> out = new ArrayList<>(methods);
+    out.set(at, replacement);
+    return List.copyOf(out);
+  }
+
+  private static FinishedModuleReplay.FinishedMethod withCode(
+      FinishedModuleReplay.FinishedMethod method, List<FinishedModuleReplay.Op> code) {
+    return new FinishedModuleReplay.FinishedMethod(method.binding(), method.owner(),
+        method.name(), method.descriptor(), method.docHash(), method.srcHash(),
+        method.maxLocals(), method.infos(), code);
+  }
+
+  private static List<FinishedModuleReplay.Op> withTag(
+      List<FinishedModuleReplay.Op> code, long tag) {
+    List<FinishedModuleReplay.Op> out = new ArrayList<>(code);
+    for (int i = 0; i < out.size(); i++) {
+      if (out.get(i) instanceof FinishedModuleReplay.LdcLongOp) {
+        out.set(i, new FinishedModuleReplay.LdcLongOp(tag));
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  private static void refusesMemberModule(String name,
+      List<FinishedModuleReplay.FinishedMethod> methods, List<LexicalInfoContext> contexts,
+      List<ConstructorLayoutContext> layouts, List<LocalFunctionInfoContext> locals) {
+    checks++;
+    try {
+      LexicalFinishedChecks.verifyModule(methods, contexts, List.of(), layouts, locals);
+      throw new AssertionError("accepted " + name);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // The member-dispatch frame profile must refuse here.
+    }
+  }
+
+  /**
+   * THUNK-anchored branched resume keeps the straight rule: the entry names the member
+   * thunk rather than the declared private FUNCTION, so no dispatch applies. The entry
+   * body carries the thunk's one exact captured-array allocation site.
+   */
+  private static void testThunkAnchoredRefusal(
+      MemberResumeFixture base, FinishedModuleReplay.Binding owner) {
+    LexicalInfoContext memberThunk = new LexicalInfoContext(owner, List.of(0), 10, 10,
+        new LexicalInfoContext.Thunk(localKey("t", 9), 0, List.of()), localKey("ds", 0));
+    LexicalInfoContext thunkAnchored = new LexicalInfoContext(owner, List.of(0, 0, 1), 11, 11,
+        new LexicalInfoContext.Resume(10, List.of(LexicalInfoContext.Rep.LIFTED),
+            List.of(new LexicalInfoContext.Slot(localKey("r0", 3),
+                LexicalInfoContext.Rep.LIFTED))),
+        localKey("ds", 0));
+    refusesMemberModule("THUNK-anchored branched resume",
+        List.of(entryWithThunkAllocation(owner, 10),
+            straightOwnerMethod(owner, 9, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1),
+            straightOwnerMethod(owner, 10, FinishedModuleReplay.InfoKind.THUNK, 0, 0, 0),
+            memberResumeMethod(owner, thunkAnchored, 1, "arm0", "arm1", 3)),
+        List.of(memberThunk, thunkAnchored), base.layouts(), List.of(base.fn()));
+  }
+
+  private static FinishedModuleReplay.FinishedMethod entryWithThunkAllocation(
+      FinishedModuleReplay.Binding owner, int thunkLabel) {
+    String name = "b8";
+    String ready = "b8ready";
+    FinishedModuleReplay.MethodInfo info = new FinishedModuleReplay.MethodInfo(8,
+        FinishedModuleReplay.InfoKind.FUNCTION, name, 1, 0, 1, 0, 0, false);
+    return finishedMethod(owner, name, 5, info, List.of(
+        new FinishedModuleReplay.LabelOp(name),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber", "reserve",
+            "(II)Z"),
+        new FinishedModuleReplay.IfNeOp(ready),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber",
+            "reserveFailed", "()I"),
+        new FinishedModuleReplay.IReturnOp(),
+        new FinishedModuleReplay.LabelOp(ready),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.FieldOp("getfield", "ghcjvm.rts.Fiber", "w", "[J"),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.InvokeOp("invokestatic", "ghcjvm.rts.HeapClosureOps",
+            "captureWords", "([JI)[J"),
+        new FinishedModuleReplay.StoreOp("astore", 2),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.FieldOp("getfield", "ghcjvm.rts.Fiber", "r",
+            "[Ljava/lang/Object;"),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.InvokeOp("invokestatic", "ghcjvm.rts.HeapClosureOps",
+            "captureRefs", "([Ljava/lang/Object;I)[Ljava/lang/Object;"),
+        new FinishedModuleReplay.StoreOp("astore", 3),
+        new FinishedModuleReplay.NewOp("ghcjvm.rts.Thunk"),
+        new FinishedModuleReplay.DupOp(),
+        new FinishedModuleReplay.LoadOp("aload", 0),
+        new FinishedModuleReplay.FieldOp("getfield", "hs/main/Main", "infos",
+            "[Lghcjvm/rts/Info;"),
+        new FinishedModuleReplay.LdcIntOp(thunkLabel),
+        new FinishedModuleReplay.ArrayOp("aaload"),
+        new FinishedModuleReplay.LoadOp("aload", 2),
+        new FinishedModuleReplay.LoadOp("aload", 3),
+        new FinishedModuleReplay.InvokeOp("invokespecial", "ghcjvm.rts.Thunk", "<init>",
+            "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"),
+        new FinishedModuleReplay.StoreOp("astore", 4),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.IReturnOp()));
   }
 }
