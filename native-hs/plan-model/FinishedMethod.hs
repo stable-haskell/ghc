@@ -1382,12 +1382,27 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
       && length (nub (refSlots ++ concatMap (\n->[n,n+1]) wordSlots)) == length refSlots + 2*length wordSlots)
       (bad "mixed saved lanes overlap/count")
     if miKind (lmsInfo parent) == Function then checkMemberResumeFlow afterWords else checkStraightFlow
-  else do
-    unless (miKind info == Thunk && miFormalArity info == miIncomingW info + miIncomingR info
+  else if miKind info == Thunk then do
+    unless (miFormalArity info == miIncomingW info + miIncomingR info
       && miIncomingW info == miSavedW info && miIncomingR info == miSavedR info
       && miCaptureFullWidth info == (miIncomingW info /= 0) && popsR == 0 && popsW == 0)
         (bad "thunk capture geometry")
     checkStraightFlow
+  else if miKind info == Function then do
+    -- Private member entries stage formals then physical captures from
+    -- the explicit banks and run straight-line into a terminal
+    -- transfer; suspensions become their own resume methods, so the
+    -- entry region keeps the straight-line rule. Formals are all
+    -- lifted, hence every formal is counted in the incoming REF bank.
+    unless (1 <= miFormalArity info && miFormalArity info <= 64
+      && miSavedW info == 0 && miSavedR info == 0
+      && not (miCaptureFullWidth info)
+      && miIncomingR info >= miFormalArity info
+      && miIncomingW info + miIncomingR info >= miFormalArity info
+      && popsR == 0 && popsW == 0)
+        (bad "member entry geometry")
+    checkStraightFlow
+  else bad "entry body kind is not a source entry"
   let actualLiterals = [(fmBinding m,miIndex info,index) |
         (i,FGetField _ "bodyLiterals" _) <- indexed,
         FLdcInt index : _ <- [drop (i+1) code]]

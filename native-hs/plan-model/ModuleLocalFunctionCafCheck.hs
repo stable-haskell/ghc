@@ -13,7 +13,9 @@ import FinishedMethod
   ( FinishedMethod (..)
   , FinishedOp (..)
   , InfoKind (..)
+  , LexicalMethodScope (..)
   , MethodInfo (..)
+  , validateFinishedMethodWithLexicalInfos
   )
 import Jstg.Ast (AstIdent (..), AstRep (..), Entity (..))
 import ModuleLexicalThunkPlan
@@ -21,7 +23,10 @@ import ModuleLexicalThunkPlan
   , LocalFunctionCapture (..)
   , LocalFunctionPathStep (..)
   )
+import ModuleLexicalCarrierContext (requestLexicalScopes)
+import ModuleLexicalInfo (LexicalInfo (..), lexicalMethodInfo)
 import ModuleLocalFunctionInfo (LocalFunctionInfo (..), localFunctionMethodInfo)
+import ModuleRequest (ModuleBinding (..), ModuleRequest (..), RefBodyAlt (..))
 import ModuleScaffold
   ( joinCafRegistrations
   , joinCafRegistrationsWithAlgebraic
@@ -33,6 +38,9 @@ main = do
   positiveLocalFunctionsHidden
   negativeControls
   emptyRowsControl
+  scopeProjection
+  carrierPositives
+  carrierRefusals
   putStrLn "ModuleLocalFunctionCafCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -174,3 +182,152 @@ emptyRowsControl = do
       == joinCafRegistrationsWithAlgebraic [] [] [] [owner] [publicMethod])
   assert "empty local rows keep the public CAF registration"
     (wrapped [] [owner] [publicMethod] == Right [(owner, 0, 0)])
+
+-- | The actual008 lexical shape: the public THUNK entry, one private
+-- local FUNCTION entry and one member-anchored resume whose logical
+-- entry is the local function. The request projects the exact
+-- source-proven FUNCTION parent row with its own-label entry.
+carrierThunk :: LexicalInfo
+carrierThunk = LexicalThunkInfo owner 3 (localId "t" 20) [0]
+  [LexicalCapture (localId "c" 21) [AstRep "lifted"]] Nothing
+
+carrierMemberResume :: LexicalInfo
+carrierMemberResume = LexicalResumeInfo owner 4 2 [0]
+  [LexicalCapture (localId "s" 22) [AstRep "lifted"]]
+  (Just (localId "member" 23))
+
+carrierRequest :: ModuleRequest
+carrierRequest = ModuleRequest
+  "main" "Main" docHash srcHash
+  [] Nothing [] [] [] [] []
+  [ModuleBinding owner LM.KindCaf (Just 0)
+    Nothing Nothing Nothing Nothing Nothing [] Nothing Nothing]
+  [] [] []
+  [RefLexicalBodyAlt owner 0 Thunk 0 0 [] [] [] ["lifted"]
+    [carrierThunk, carrierMemberResume] [rowB] []]
+
+scopeProjection :: IO ()
+scopeProjection = do
+  scope <- either fail pure (requestLexicalScopes carrierRequest)
+  assert "lexical carrier projects the validated local FUNCTION parent row"
+    (LexicalMethodScope owner (localFunctionMethodInfo rowB) 2 True `elem` scope)
+  assert "lexical carrier keeps one dense row per source placement"
+    (length scope == 4 && all ((== owner) . lmsOwner) scope)
+  assert "lexical carrier keeps exact thunk and resume rows"
+    (LexicalMethodScope owner (lexicalMethodInfo carrierThunk) 3 True `elem` scope
+      && LexicalMethodScope owner (lexicalMethodInfo carrierMemberResume) 2 False `elem` scope)
+  assert "member resume keeps its source-derived FUNCTION entry"
+    ([lmsEntry row | row <- scope, miIndex (lmsInfo row) == 4] == [2])
+
+-- | Carrier fixtures mirroring the lowering: the public THUNK entry,
+-- the private member FUNCTION entry staging its banks straight into a
+-- terminal transfer, and the member two-way resume dispatching on the
+-- source tag through its FUNCTION parent.
+carrierPrimaryInfo :: MethodInfo
+carrierPrimaryInfo = MethodInfo 0 Thunk "b0" 0 0 0 0 0 False
+
+carrierResumeInfo :: MethodInfo
+carrierResumeInfo = MethodInfo 4 ReturnPoint "b4" 1 0 1 0 1 False
+
+carrierConstructors :: [LM.Constructor]
+carrierConstructors = [LM.Constructor owner 7 ["lifted"]]
+
+carrierScopeFull :: [LexicalMethodScope]
+carrierScopeFull =
+  [ LexicalMethodScope owner carrierPrimaryInfo 0 False
+  , LexicalMethodScope owner (localFunctionMethodInfo rowB) 2 True
+  , LexicalMethodScope owner carrierResumeInfo 2 False
+  ]
+
+carrierLabels :: [(LM.Identity, Integer)]
+carrierLabels = [(owner, 0), (owner, 2), (owner, 4)]
+
+carrierEntryB0 :: FinishedMethod
+carrierEntryB0 = FinishedMethod owner "hs/main/Main" "b0"
+  "(Lghcjvm/rts/Fiber;)I" docHash srcHash 2 [carrierPrimaryInfo]
+  [ FLabel "b0", FLoadRef 1, FLdcInt 0, FLdcInt 0
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z", FIfNe "rok0"
+  , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+  , FIReturn, FLabel "rok0"
+  , FLoadRef 1, FLdcInt 1, FIReturn
+  ]
+
+carrierEntryB2 :: FinishedMethod
+carrierEntryB2 = FinishedMethod owner "hs/main/Main" "b2"
+  "(Lghcjvm/rts/Fiber;)I" docHash srcHash 4 [localFunctionMethodInfo rowB]
+  [ FLabel "b2", FLoadRef 1, FLdcInt 0, FLdcInt 0
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z", FIfNe "rok2"
+  , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+  , FIReturn, FLabel "rok2"
+  , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0, FArrayLoad, FStoreRef 2
+  , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 1, FArrayLoad, FStoreRef 3
+  , FLoadRef 1, FLdcInt 1, FIReturn
+  ]
+
+carrierResumeB4 :: FinishedMethod
+carrierResumeB4 = FinishedMethod owner "hs/main/Main" "b4"
+  "(Lghcjvm/rts/Fiber;)I" docHash srcHash 6 [carrierResumeInfo]
+  [ FLabel "b4", FLoadRef 1, FLdcInt 0, FLdcInt 1
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z", FIfNe "rok4"
+  , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+  , FIReturn, FLabel "rok4"
+  , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;", FPop
+  , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;", FStoreRef 2
+  , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0, FArrayLoad, FStoreRef 4
+  , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0, FArrayLoad
+  , FCheckCast "ghcjvm.rts.Con", FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;"
+  , FGetField "ghcjvm.rts.Info" "tag" "I", FStoreInt 5, FLoadInt 5
+  , FI2L, FLdcLong 7, FLcmp
+  , FIfEq "L0", FGoto "L1", FLabel "L0"
+  , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+  , FLoadRef 1, FLdcInt 0, FIReturn
+  , FLabel "L1"
+  , FLoadRef 1, FLdcInt 1, FIReturn
+  ]
+
+carrierMethods :: [FinishedMethod]
+carrierMethods = [carrierEntryB0, carrierEntryB2, carrierResumeB4]
+
+carrier :: [FinishedMethod] -> FinishedMethod -> Either String ()
+carrier ms m = validateFinishedMethodWithLexicalInfos
+  carrierScopeFull [] carrierConstructors [owner] carrierLabels ms m
+
+carrierPositives :: IO ()
+carrierPositives = do
+  assert "public THUNK entry still validates with the extended scope"
+    (carrier carrierMethods carrierEntryB0 == Right ())
+  assert "member FUNCTION entry validates its straight-line transfer region"
+    (carrier carrierMethods carrierEntryB2 == Right ())
+  assert "member resume validates through its source-derived FUNCTION parent"
+    (carrier carrierMethods carrierResumeB4 == Right ())
+
+carrierRefusals :: IO ()
+carrierRefusals = do
+  assert "missing FUNCTION parent refuses with the resume-entry defect"
+    (validateFinishedMethodWithLexicalInfos
+      [head carrierScopeFull, last carrierScopeFull] [] carrierConstructors
+      [owner] carrierLabels carrierMethods carrierResumeB4
+      == Left "lexical carrier resume logical entry at b4")
+  assert "wrong-kind parent cannot validate the member dispatch region"
+    (isLeft (validateFinishedMethodWithLexicalInfos
+      [head carrierScopeFull, thunkParent, last carrierScopeFull] [] carrierConstructors
+      [owner] carrierLabels carrierMethods carrierResumeB4))
+  assert "member entry backedge refuses the straight-line region"
+    (isLeft (carrier carrierMethods
+      (carrierEntryB2 { fmCode = init (fmCode carrierEntryB2) ++ [FGoto "b2", FIReturn] })))
+  assert "duplicate lexical scope refuses"
+    (isLeft (validateFinishedMethodWithLexicalInfos
+      (carrierScopeFull ++ [carrierScopeFull !! 1]) [] carrierConstructors
+      [owner] carrierLabels carrierMethods carrierResumeB4))
+  assert "scope row without a physical method refuses"
+    (isLeft (validateFinishedMethodWithLexicalInfos
+      (carrierScopeFull ++ [LexicalMethodScope owner orphanInfo 9 True]) [] carrierConstructors
+      [owner] carrierLabels carrierMethods carrierResumeB4))
+  where
+    thunkParent = LexicalMethodScope owner
+      (MethodInfo 2 Thunk "b2" 0 0 0 0 0 False) 2 True
+    orphanInfo = MethodInfo 9 Thunk "b9" 0 0 0 0 0 False

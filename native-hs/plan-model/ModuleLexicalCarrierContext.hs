@@ -10,7 +10,7 @@ import Jstg.Ast (AstDoc)
 import FinishedMethod
 import ModuleCollection (collectionPlacements,collectionInfo,cmBinding)
 import ModuleLexicalInfo
-import ModuleLocalFunctionInfo (lexicalRouteIsStandalone)
+import ModuleLocalFunctionInfo (lexicalRouteIsStandalone, lfiLabel, lfiOwner, localFunctionMethodInfo)
 import ModuleAlgebraicInfo
 import ModuleAlgebraicBranchContext (TreePathStep (TreeCaseAlternative))
 import ModulePrivateInfo (piOwner,piLabel)
@@ -31,12 +31,21 @@ requestLexicalScopes req = do
         _ -> Left "lexical owner has no unique source primary Info"
       let owner = rbaIdent alt
           rows = bodyAltLexicalInfos alt
-      pure (LexicalMethodScope owner primary (miIndex primary) False : map scope rows)
+          locals = bodyAltLocalFunctionInfos alt
+      pure (LexicalMethodScope owner primary (miIndex primary) False : map scope rows ++ map localScope locals)
     scope row = case row of
       LexicalThunkInfo owner label _ _ _ _ ->
         LexicalMethodScope owner (lexicalMethodInfo row) (fromInteger label) True
       LexicalResumeInfo owner _ entry _ _ _ ->
         LexicalMethodScope owner (lexicalMethodInfo row) (fromInteger entry) False
+    -- Private local-function entries are the only other admissible
+    -- resume parents: member-anchored resumes record a local-function
+    -- label as their logical entry, so the parent lookup needs the
+    -- exact source-proven FUNCTION row. Owner, Info, label and
+    -- own-label entry come straight from the validated row; no
+    -- arbitrary kind or label is ever admitted here.
+    localScope row =
+      LexicalMethodScope (lfiOwner row) (localFunctionMethodInfo row) (fromInteger (lfiLabel row)) True
 
 validateRequestFinishedMethods
   :: ModuleRequest -> [LM.Identity] -> [(LM.Identity,Integer)]
