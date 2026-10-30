@@ -404,6 +404,14 @@ final class AlgebraicFinishedChecks {
   private static void checkResumeLabels(FinishedModuleReplay.FinishedMethod method, List<String> labels) {
     Arms arms = dispatchArms(method);
     String ready = reserveReady(method);
+    if (arms.leafArm().equals(arms.branchArm())
+        || arms.leafArm().equals(ready)
+        || arms.branchArm().equals(ready)
+        || arms.leafArm().equals(method.name())
+        || arms.branchArm().equals(method.name())
+        || ready.equals(method.name())) {
+      throw refused("algebraic resume ready target aliases a dispatch arm or the entry");
+    }
     if (labels.size() != 4 || !labels.getFirst().equals(method.name())
         || !new HashSet<>(labels.subList(1, 4)).equals(Set.of(arms.leafArm(), arms.branchArm(), ready))) {
       throw refused("algebraic resume control labels disagree with the source dispatch");

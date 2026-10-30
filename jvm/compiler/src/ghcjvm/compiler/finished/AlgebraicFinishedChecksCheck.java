@@ -67,7 +67,9 @@ public final class AlgebraicFinishedChecksCheck {
     refuseMutation(methods, contexts, 0, op -> op instanceof FinishedModuleReplay.LdcIntOp ldc
         && ldc.value() == 0, new FinishedModuleReplay.LdcIntOp(9),
         "entry static words refuse a substituted reserve word");
-    System.out.println("PASS source-owned algebraic method checks, shifted-global-base projection, and 11 negative controls");
+    refuseResumeReadyAlias(methods, contexts);
+    refuseResumeReadyEntry(methods, contexts);
+    System.out.println("PASS source-owned algebraic method checks, shifted-global-base projection, and 13 negative controls");
   }
 
   private static List<ConstructorLayoutContext> constructorLayouts(Object value) {
@@ -182,6 +184,74 @@ public final class AlgebraicFinishedChecksCheck {
       refused = true;
     }
     require(refused, label);
+  }
+
+  /** Reserve-ready aliasing a dispatch arm must refuse with FinishedRefused, never a raw Set duplicate. */
+  private static void refuseResumeReadyAlias(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<AlgebraicInfoContext> contexts) {
+    FinishedModuleReplay.FinishedMethod resume = methods.get(1);
+    String leaf = dispatchIfEqTarget(resume.code());
+    int readyAt = reserveReadyAt(resume);
+    require(readyAt >= 0, "reserve ready is present for alias control");
+    List<FinishedModuleReplay.Op> code = new ArrayList<>(resume.code());
+    code.set(readyAt, new FinishedModuleReplay.IfNeOp(leaf));
+    List<FinishedModuleReplay.FinishedMethod> changed = new ArrayList<>(methods);
+    changed.set(1, new FinishedModuleReplay.FinishedMethod(resume.binding(),
+        resume.owner(), resume.name(), resume.descriptor(), resume.docHash(),
+        resume.srcHash(), resume.maxLocals(), resume.infos(), code));
+    try {
+      AlgebraicFinishedChecks.verifyModule(changed, contexts);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      return;
+    } catch (IllegalArgumentException uncontrolled) {
+      throw new AssertionError(
+          "reserve-ready alias escaped as uncontrolled IllegalArgumentException, not FinishedRefused");
+    }
+    throw new AssertionError("reserve-ready alias of a dispatch arm is refused");
+  }
+
+  /** Reserve-ready targeting the entry must refuse with FinishedRefused. */
+  private static void refuseResumeReadyEntry(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<AlgebraicInfoContext> contexts) {
+    FinishedModuleReplay.FinishedMethod resume = methods.get(1);
+    int readyAt = reserveReadyAt(resume);
+    require(readyAt >= 0, "reserve ready is present for entry control");
+    List<FinishedModuleReplay.Op> code = new ArrayList<>(resume.code());
+    code.set(readyAt, new FinishedModuleReplay.IfNeOp(resume.name()));
+    List<FinishedModuleReplay.FinishedMethod> changed = new ArrayList<>(methods);
+    changed.set(1, new FinishedModuleReplay.FinishedMethod(resume.binding(),
+        resume.owner(), resume.name(), resume.descriptor(), resume.docHash(),
+        resume.srcHash(), resume.maxLocals(), resume.infos(), code));
+    try {
+      AlgebraicFinishedChecks.verifyModule(changed, contexts);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      return;
+    } catch (IllegalArgumentException uncontrolled) {
+      throw new AssertionError(
+          "reserve-ready entry target escaped as uncontrolled IllegalArgumentException, not FinishedRefused");
+    }
+    throw new AssertionError("reserve-ready entry target is refused");
+  }
+
+  /** Source-derived single-field arm: the first IfEq target read from the code. */
+  private static String dispatchIfEqTarget(List<FinishedModuleReplay.Op> code) {
+    for (FinishedModuleReplay.Op op : code) {
+      if (op instanceof FinishedModuleReplay.IfEqOp ifEq) return ifEq.target();
+    }
+    throw new AssertionError("dispatch ifeq is absent");
+  }
+
+  /** Position of the reserve-ready IfNe following reserveCurrentSegment. */
+  private static int reserveReadyAt(FinishedModuleReplay.FinishedMethod method) {
+    List<FinishedModuleReplay.Op> code = method.code();
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
+          && call.name().equals("reserveCurrentSegment")) {
+        if (i + 1 < code.size() && code.get(i + 1) instanceof FinishedModuleReplay.IfNeOp) return i + 1;
+        return -1;
+      }
+    }
+    return -1;
   }
 
   private enum BranchMutation { DOUBLE_ARM_POP_BEFORE_RESERVE, SINGLE_POP_IN_DOUBLE_ARM, BACKEDGE_TO_ENTRY, WRONG_TAG }
