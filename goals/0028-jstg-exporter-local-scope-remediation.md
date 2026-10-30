@@ -2236,13 +2236,13 @@ corrections. Existing source-agent bounds stay distinct from product limits.
 
 | Owner | Actual phase / exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integration/review/heavy owner; heavy FREE after no-op control PASS3/3 | Consume coherent compiler batch; focused native/Java checks, actual installed cgrun008/two copied JARs then official harness. Keep qualified92b install immutable. |
+| Root / Sol | Sole integration/review/heavy owner; heavy FREE after retained Java build PASS12.386s and carrier check FAIL1.040s | Consume coherent compiler batch; focused native/Java checks, actual installed cgrun008/two copied JARs then official harness. Keep qualified92b install immutable. |
 | Native Haskell +Java authors | SAFE HANDOFF; no attached native workers in current session inventory; original WTs/dirty changes preserved | Haskell branch96ed9f579 plus6dirty files; Java branch14fcb6dae plus2dirty/3untracked files snapshotted with hashes under external muse-compiler-20261030/retained-native-20261030T1430. No new native tasks. |
 | Muse compiler | LIVE14:38:36KST,7200s/512steps/medium, <=2children (none observed yet); substantial retained local-functions outcome in isolated WT jvm-ghc-wt-muse-local-functions-20261030 | Adopt exact retained native source/Java deltas, finish closure conversion/native method emission, strict mechanical consumer, author fixes and installed/official result. Parent owns source/native integration; <=2children with explicit disjoint Java vs tests paths once stable interface allows. |
-| Muse pruning | LIVE retained continuation14:39:54KST,412s remaining to original14:46:47deadline; prior143 preserved,6dirty files retained | Original source window ends14:46:47. Finish coherent measured compact-index/lifetime source correction; no unchanged heavy retry. Full plan/oracle/installed--prune remain unqualified384MiB. <=1child if useful/disjoint. |
+| Muse pruning | LIVE retained author-fix/qualification followthrough14:49:40KST,3600s within existing7200s source-call max; max1child/none observed | ada97352c delivered normal14:42:46. Root strictO1build FAIL10.266s/3typeerrors; canonical errorprefix and premature schema-refusal findings returned. Samefixed384MiB/independentPython/fullinstalled qualification still UNMET; no unchanged fullretry. Original sourcewindow closed/preserved. |
 | Prior ledger/upstream/timing/runtime authors | Delivered/retired, not active implementation | Ledger exists; latest official009 normal0/1FAIL @92b00f346, g1skip excluded. Setup refusal separately recorded without discoveredtest. No new Codex ledger lane; Muse may maintain existing report. |
 
-Actual native author slots are not refilled. Actual Muse processes: compiler PID and timestamps in external muse-compiler-20261030/process.json, pruning in muse-no-python-20261030/process.json. Two roots launched; zero child writers observed at adoption. Preparation/research/queued/completed do not count as implementation. Stable interfaces and exact
+Actual native author slots are not refilled. Compiler and pruning Muse roots are now editing source in disjoint WTs; zero children observed. No host/slot failure established: child dispatch has not occurred. Root returned the installed workflow guide and independently ready Java child boundary at the next safe tool boundary. Actual Muse processes: compiler PID and timestamps in external muse-compiler-20261030/process.json, pruning in muse-no-python-20261030/process.json. Two roots launched; zero child writers observed at adoption. Preparation/research/queued/completed do not count as implementation. Stable interfaces and exact
 exclusive paths precede child consumers; no filler/Goal0030 research on this path.
 
 Functional compiler milestone: actual cgrun008 closure-plan/negative controls
@@ -2267,6 +2267,14 @@ instrumentation initialization may precede sampling. No optimization/speedupclai
 Evidence /private/tmp/jvm-ghc-startup-92b0-3runs-2 and
 /private/tmp/jvm-ghc-0029-admitted/shell-tmp/startup-noop-control-92b0-r1.
 
+Retained Java snapshot diagnostic: original native-author files remain untouched;
+Root built RTS/validator/compiler PASS12.386s in separate owned BUILD_ROOT after
+repairing missing setup using existing exact82cf... BouncyCastle artifact from92b.
+No provisioning/pin/cap change. New LocalFunctionInfoContextCheck executed and
+FAIL1.040s at capture-map validation (line35), not runtime008 qualification.
+Source review also found publicEntries requiringFUNCTION but actual lexical CAF
+owner isTHUNK0; both returned to Muse with exact evidence and preserved assertions.
+Logs /private/tmp/jvm-ghc-retained-local-function-java-{build-3,check-1}.
 Qualified installation remains92b00f346db164319cef9c3b07bee730d3ec8454 at
 /private/tmp/jvm-ghc-install-0029-spelling-92b0. Fresh external Hello/two copied
 JARs PASS75.033s; renamed algebraic/native/two JARs PASS101.958s; fresh external
