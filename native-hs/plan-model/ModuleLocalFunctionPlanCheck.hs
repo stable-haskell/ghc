@@ -56,8 +56,7 @@ main = do
       escaped = mutateOwner owner (rewriteExpr (\expression -> case expression of
         AstApp fun _ | fun == outer -> AstApp fun [AstVar inner]
         _ -> expression)) doc
-      missingEnv = mutateOwner owner (editBinding inner (\closure ->
-        closure {closureFree = filter (/= missing) (closureFree closure)})) doc
+      missingEnv = mutateOwner owner (editBinding inner (removeClosureCapture missing)) doc
       partial = mutateOwner owner (rewriteExpr (\expression -> case expression of
         AstApp fun [_] | fun == inner -> AstApp fun []
         _ -> expression)) doc
@@ -88,7 +87,17 @@ syntheticControls = do
     [one] -> pure one
     _ -> fail "mutual recursive function group missing"
   assert "mutual recursive SCC computes the complete ordered data environment"
-    (all ((==[dataA,dataB]) . localFunctionPhysicalCaptures) (localFunctionGroupMembers group))
+    (map localFunctionPhysicalCaptures (localFunctionGroupMembers group)
+      == [[dataA,dataB],[dataB,dataA]])
+  (toA,_) <- either fail pure
+    (lowerKnownCaptureList (localFunctionGroupMembers group)
+      [(dataA,[AstRep "lifted"]),(dataB,[AstRep "lifted"])] [first])
+  (toB,_) <- either fail pure
+    (lowerKnownCaptureList (localFunctionGroupMembers group)
+      [(dataA,[AstRep "lifted"]),(dataB,[AstRep "lifted"])] [second])
+  assert "per-target call environments follow each function's ordered capture ABI"
+    (map physicalCaptureIdentities toA==[[dataA,dataB]]
+      && map physicalCaptureIdentities toB==[[dataB, dataA]])
   assert "closure allocation refuses an unavailable transitive capture"
     (isLeft (lowerKnownCaptureList (localFunctionGroupMembers group) [(dataA,[AstRep "lifted"])] [first]))
   let left = local "left" 6
@@ -113,9 +122,9 @@ syntheticControls = do
 
 sourceMainSat :: AstDoc -> IO (AstIdent, AstExpr)
 sourceMainSat doc = case
-  [(binderIdent binder, closureBody closure)
+  [(binderIdent binder, body)
   | AstBindGroup _ binds <- astItems doc
-  , AstBind binder closure@AstClosure{} <- binds
+  , AstBind binder AstClosure{closureBody=body} <- binds
   , identUnit (binderIdent binder) == Just (astUnit doc)
   , identModule (binderIdent binder) == Just (astModule doc)
   , identName (binderIdent binder) == "main_sat"] of
@@ -124,9 +133,9 @@ sourceMainSat doc = case
 
 bodyFor :: AstIdent -> AstDoc -> Either String AstExpr
 bodyFor wanted doc = case
-  [closureBody closure
+  [body
   | AstBindGroup _ binds <- astItems doc
-  , AstBind binder closure@AstClosure{} <- binds
+  , AstBind binder AstClosure{closureBody=body} <- binds
   , binderIdent binder == wanted] of
   [body] -> Right body
   _ -> Left "mutated source lost its unique owner body"
@@ -137,8 +146,9 @@ mutateOwner wanted change doc = doc
   where
     item (AstBindGroup recursive binds) = AstBindGroup recursive (map binding binds)
     item other = other
-    binding (AstBind binder closure@AstClosure{})
-      | binderIdent binder == wanted = AstBind binder closure {closureBody = rewriteExpr change (closureBody closure)}
+    binding (AstBind binder (AstClosure update ccs free args body reps dead))
+      | binderIdent binder == wanted = AstBind binder
+          (AstClosure update ccs free args (rewriteExpr change body) reps dead)
     binding other = other
 
 editBinding :: AstIdent -> (AstRhs -> AstRhs) -> AstExpr -> AstExpr
@@ -146,7 +156,7 @@ editBinding wanted edit = rewriteExpr change
   where
     change (AstLet recursive binds body) = AstLet recursive (map editOne binds) body
     change other = other
-    editOne binding@(AstBind binder rhs)
+    editOne (AstBind binder rhs)
       | binderIdent binder == wanted = AstBind binder (edit rhs)
     editOne other = other
 
@@ -162,9 +172,14 @@ rewriteExpr change expression = change (case expression of
   AstLetNoEscape recursive binds body -> AstLetNoEscape recursive (map rewriteBinding binds) (rewriteExpr change body)
   AstTick tick body -> AstTick tick (rewriteExpr change body))
   where
-    rewriteBinding (AstBind binder closure@AstClosure{}) =
-      AstBind binder closure {closureBody = rewriteExpr change (closureBody closure)}
+    rewriteBinding (AstBind binder (AstClosure update ccs free args body reps dead)) =
+      AstBind binder (AstClosure update ccs free args (rewriteExpr change body) reps dead)
     rewriteBinding binding = binding
+
+removeClosureCapture :: AstIdent -> AstRhs -> AstRhs
+removeClosureCapture missing (AstClosure update ccs free args body reps dead) =
+  AstClosure update ccs (filter (/=missing) free) args body reps dead
+removeClosureCapture _ rhs = rhs
 
 assert :: String -> Bool -> IO ()
 assert label condition = unless condition (fail label)

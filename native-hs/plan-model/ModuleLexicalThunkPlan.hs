@@ -202,7 +202,7 @@ analyzeLocalFunctionGroups expression = do
        fnVisible=visible++[(binderIdent a,binderReps a) | a<-localFunctionArgs fn]
    unless (all (capturedInScope scope ids args fnVisible) (localFunctionSourceCaptures fn))
      (Left "recursive local function capture is outside lexical scope")
-   let needed=filter validLocal (free (localFunctionBody fn))
+   let needed=filter validLocal (scopedLocalFree (localFunctionBody fn))
        available=args++localFunctionSourceCaptures fn
    unless (all (`elem` available) needed)
      (Left "recursive local function body has an uncaptured local dependency")
@@ -270,8 +270,8 @@ analyzeLocalFunctionGroups expression = do
    -- body is separately proven to use them as saturated direct callees.
    mapM_ (\i -> unless (isKnown scope i || validLocal i) (Left "closure free identity is invalid")) captures
    (_,physical)<-lowerKnownCaptureList scope visible captures
-   let staticIds=map localFunctionIdentity scope++recursiveFunctionIds body
-       needed=filter (\i->validLocal i && i `notElem` staticIds) (free body)
+   let staticIds=map localFunctionIdentity scope
+       needed=filter (\i->validLocal i && i `notElem` staticIds) (scopedLocalFree body)
        available=physical++map binderIdent args
    unless (all (`elem` available) needed)
      (Left "closure body has a local dependency absent from its source free list")
@@ -330,8 +330,8 @@ deriveLocalClosureEnvironments expression=do
     rhsClosures<-fmap concat (mapM (\(AstBind binder rhsExpr)->case rhsExpr of
       AstClosure{closureFree=source,closureArgs=args,closureBody=body}->do
        (mapping,physical)<-lowerKnownCaptureList known visible source
-       let staticIds=map localFunctionIdentity known++recursiveFunctionIds body
-           needed=filter (\i->validLocal i && i `notElem` staticIds) (free body)
+       let staticIds=map localFunctionIdentity known
+           needed=filter (\i->validLocal i && i `notElem` staticIds) (scopedLocalFree body)
            available=physical++map binderIdent args
        unless (all (`elem` available) needed)
          (Left "allocated closure body has a dependency absent from its source free list")
@@ -524,15 +524,29 @@ free expression=nub (case expression of
  rhsFree (AstBind _ AstClosure{closureFree=captures})=captures
  rhsFree (AstBind _ (AstConRhs _ _ args _))=vars args
 
-recursiveFunctionIds :: AstExpr -> [AstIdent]
-recursiveFunctionIds expression=nub (case expression of
- AstLet True binds rest->[binderIdent b | AstBind b AstClosure{closureUpdate="reentrant"}<-binds]
-   ++concatMap bindingBodies binds++recursiveFunctionIds rest
- AstLet False binds rest->concatMap bindingBodies binds++recursiveFunctionIds rest
- AstLetNoEscape _ binds rest->concatMap bindingBodies binds++recursiveFunctionIds rest
- AstCase scrut _ _ alts->recursiveFunctionIds scrut++concat [recursiveFunctionIds body | AstAlt _ _ body<-alts]
- AstTick _ body->recursiveFunctionIds body
+-- Unlike the older thunk-only walk, this free-variable pass models each
+-- letrec binder in its RHS scope and keeps nonrecursive RHSs outside their
+-- binder scope. It also removes case binders only from their alternatives.
+scopedLocalFree :: AstExpr -> [AstIdent]
+scopedLocalFree expression=nub (case expression of
+ AstApp fun args->fun:[v | AstVar v<-args]
+ AstCon _ args _->[v | AstVar v<-args]
+ AstOp _ args _ _->[v | AstVar v<-args]
+ AstCase scrut binder _ alts->scopedLocalFree scrut++concat
+   [filter (`notElem` (binderIdent binder:map binderIdent fields)) (scopedLocalFree body)
+   | AstAlt _ fields body<-alts]
+ AstLet recursive binds rest->
+   let bound=[binderIdent binder | AstBind binder _<-binds]
+       rhs=concatMap scopedRhsFree binds
+       scopedRhs=if recursive then filter (`notElem` bound) rhs else rhs
+   in scopedRhs++filter (`notElem` bound) (scopedLocalFree rest)
+ AstLetNoEscape recursive binds rest->
+   let bound=[binderIdent binder | AstBind binder _<-binds]
+       rhs=concatMap scopedRhsFree binds
+       scopedRhs=if recursive then filter (`notElem` bound) rhs else rhs
+   in scopedRhs++filter (`notElem` bound) (scopedLocalFree rest)
+ AstTick _ body->scopedLocalFree body
  _->[])
  where
-  bindingBodies (AstBind _ AstClosure{closureBody=body})=recursiveFunctionIds body
-  bindingBodies _=[]
+  scopedRhsFree (AstBind _ AstClosure{closureFree=captures})=captures
+  scopedRhsFree (AstBind _ (AstConRhs _ _ args _))=[v | AstVar v<-args]
