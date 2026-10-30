@@ -817,6 +817,8 @@ public final class FinishedModuleReplay {
           "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"},
       new String[] {"ghcjvm.rts.Apply", "applyVoid",
           "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"},
+      new String[] {"ghcjvm.rts.RaiseOps", "raise",
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"},
       new String[] {"ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;"},
       new String[] {"ghcjvm.rts.ApplyFrame", "word", "()Lghcjvm/rts/Info;"},
       new String[] {"ghcjvm.rts.ApplyFrame", "voidFrame", "()Lghcjvm/rts/Info;"},
@@ -1090,6 +1092,7 @@ public final class FinishedModuleReplay {
       checkSavedRefPopWindows(ctx, method.maxLocals(), method.infos(), method.code());
     }
     checkApplyStatusWindows(ctx, method.code());
+    checkRaiseStatusWindows(ctx, method.code());
     checkApplyFrameWindows(ctx, method.code());
     checkTakeRWindows(ctx, method.maxLocals(), method.code());
     checkR1ReadWindows(ctx, method.maxLocals(), method.code());
@@ -1868,6 +1871,18 @@ public final class FinishedModuleReplay {
             && call.descriptor().equals("(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")
             || call.name().equals("applyVoid")
             && call.descriptor().equals("(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"));
+  }
+
+  /** The raise bridge transfers control; return its status untouched. */
+  private static void checkRaiseStatusWindows(String ctx, List<Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof InvokeOp call && call.op().equals("invokestatic")
+          && call.owner().equals("ghcjvm.rts.RaiseOps") && call.name().equals("raise")
+          && call.descriptor().equals("(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
+          && (i + 1 >= code.size() || !(code.get(i + 1) instanceof IReturnOp))) {
+        throw new FinishedRefused("Raise status is not returned immediately at " + ctx);
+      }
+    }
   }
 
   /** ApplyFrame Info values only feed the exact Fiber.pushInfo window. */

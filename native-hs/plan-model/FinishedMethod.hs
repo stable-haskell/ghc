@@ -656,6 +656,7 @@ admittedStatics =
   , ("ghcjvm.rts.Apply", "applyRef", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
   , ("ghcjvm.rts.Apply", "applyWord", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")
   , ("ghcjvm.rts.Apply", "applyVoid", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
+  , ("ghcjvm.rts.RaiseOps", "raise", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
   , ("ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;")
   , ("ghcjvm.rts.ApplyFrame", "word", "()Lghcjvm/rts/Info;")
   , ("ghcjvm.rts.ApplyFrame", "voidFrame", "()Lghcjvm/rts/Info;")
@@ -870,6 +871,7 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
     Nothing ->
       unless (lexical || algebraic) (checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m))
   checkApplyStatusWindows ctx (fmCode m)
+  checkRaiseStatusWindows ctx (fmCode m)
   checkApplyFrameWindows ctx (fmCode m)
   checkTakeRWindows ctx (fmMaxLocals m) (fmCode m)
   checkMVarAllocWindows ctx (fmMaxLocals m) (fmCode m)
@@ -1334,6 +1336,18 @@ checkApplyStatusWindows ctx code = mapM_ checkAt [0 .. length code - 1]
       FInvokeStatic o n d : rest | (o, n, d) `elem` triples -> case rest of
         FIReturn : _ -> Right ()
         _ -> Left ("Apply status is not returned immediately at " ++ ctx)
+      _ -> Right ()
+
+-- | The terminal raise bridge returns the existing RTS transfer status.
+-- It must not be discarded or replaced by a normal-return status.
+checkRaiseStatusWindows :: String -> [FinishedOp] -> Either String ()
+checkRaiseStatusWindows ctx code = mapM_ checkAt [0 .. length code - 1]
+  where
+    checkAt i = case drop i code of
+      FInvokeStatic "ghcjvm.rts.RaiseOps" "raise" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I" : rest ->
+        case rest of
+          FIReturn : _ -> Right ()
+          _ -> Left ("Raise status is not returned immediately at " ++ ctx)
       _ -> Right ()
 
 -- | ApplyFrame values may only be passed straight to Fiber.pushInfo
