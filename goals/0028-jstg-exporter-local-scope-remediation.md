@@ -2237,9 +2237,10 @@ allowances are separate from compiler/test limits. Routine fixes need no packets
 
 | Owner | Actual phase / owned paths | Next result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integration/heavy owner; new native/RTS/Java batch92b00f346 installed and renamed executable PASS | Fresh Hello on new prefix RUNNING. Next Goal29 block is stronger no-Python ordinary/boot/prune path qualification, with existing fixture denial diagnosed first. |
+| Root / Sol | Sole integration/heavy owner; new native/RTS/Java batch92b00f346 installed and renamed executable PASS | Fresh Hello PASS75.033s; two copied JARs exactHelloLF/empty stderr/0. Heavy lease FREE. Consume next no-Python diagnostic/slice, no unchanged broad reruns. |
 | Muse compiler parent +two isolated children | Completed/retired; originals31dbce051/90a12cb76/0257561e5/94919b2cb preserved and integrated; no live source root/children | New install `/private/tmp/jvm-ghc-install-0029-spelling-92b0`: renamed source/native reference +two copied JARs PASS5LF/empty stderr/0; original official cgrun007 normal1/1 PASS. |
 | Muse runtime | Completed/retired after successful qualification consumed; no live child | D005/D007/canonical park identity integrated, all11 harnesses passing.421 new RTS classes byte-identical to qualified component inputs; results carried into new full build. |
+| Muse Goal29 no-Python outcome | LIVE10:08:54KST at isolated `/Users/angerman/Projects/zw3rk/jvm-ghc-wt-muse-no-python-20261030`, branch agent/muse/0029-no-python-closure-20261030/baseae2667ba3 | Diagnose existing strong-denial fixture failure before another execution; ordinary/no-Python and prune fixture work may use up to2 isolated children after disjoint reservation. Public source status/REQUEST/REPORT under `~/.local/share/jvm-ghc-hourly-progress/muse-no-python-20261030`. No child counted active until observed. |
 | Native Codex authors | Completed/retired, no refill under MUSE-FIRST | Ledger cgrun007 normal1/1@92b00f346db164319cef9c3b07bee730d3ec8454; T7689 separate normal1/1@e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec. Historical global total unavailable;227 is not a denominator. |
 
 Latest completed batch: native tag Int/Integer compile error was corrected;
@@ -2258,11 +2259,23 @@ fixture is NOT an upstream test denominator. No new primop additions claimed.
 Strong no-Python denial, broader runtime compiled-Haskell and full Goal29
 outcomes remain open. One heavy job only; no push or cap/oracle changes.
 
-Current source roles all completed; Root consumes actual Hello result before
-next admitted product window. The next substantial Muse-only Goal29 assignment
-will use disjoint fixture and native-consumer/dependency paths, exact installed
-bindings, diagnosed setup correction before any repeated attempt, and finite
-source allowances separate from product limits. No new goal/framework/packet.
+Prior algebraic/runtime source roles completed and results consumed. Fresh
+Hello on new92b prefix PASS75.033s, two standalone copied launches with exact
+`Hello JVM!\n`, empty runtime stderr/0 and focused cleanup. Retained working
+JAR `.build/deliverables/renamed-spelling-92b0/hello/Main.jar`.
+New substantive Goal29 no-Python source outcome launched10:08:54KST after
+ownership reconciliation; no competing writer. Prospective finite source
+5400work seconds +25cleanup/512rootsteps, sourceRSS4GiB/process24/journal2GiB/
+ownedWT growth25GiB, at most2children (no grandchildren), no source worker
+product execution. This is a new outcome, not a reset/retry of closed algebraic
+windows. All product CPU/RSS/disk/process/class/wall/retry limits unchanged;
+Root sole heavy/integration owner. Parent owns decomposition/fixes/delivery,
+Root consequential review. Keep actual implementation/research/queued/completed
+phases distinct; all prior Codex authors retired. No new goal/framework/packet.
+No-Python proof is still UNQUALIFIED: native installed successes do not establish
+the stronger denied interpreter/assets/closure path, boot validation/reuse and
+pruning requirement. Independent tooling Python remains allowed. Old denial
+failure stays preserved and diagnosis is required before another product run.
 
 Following paragraphs retain prior bound evidence/history; the table above is
 current, and later historical activity is not counted as live implementation.
