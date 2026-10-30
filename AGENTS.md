@@ -74,6 +74,43 @@ create a new goal, approval packet or orchestration layer for a routine slice.
 - Report exact checks and limits. A focused green result is not full product,
   compatibility, benchmark or release qualification.
 
+## Practical acceptance (user decision, 2026-10-30)
+
+- In BUILD, demonstrate the agreed user behavior with the smallest useful
+  regression. Do not add universal exclusion proofs, approval packets,
+  review clocks or release campaigns to routine completion.
+- One heavy job may run at a time. The integration owner may give its exclusive,
+  bounded lease to the implementation author; the owner need not execute every
+  check personally. Keep the same supervisor, cleanup and hard limits.
+- Reuse passed evidence while relevant code, inputs, dependencies and environment
+  remain unchanged. Batch shared builds and installation/receipt refreshes.
+  Reuse unchanged boot-document validation when its document, schema, validator
+  and profile bindings remain valid; never invent a fresh pass or bypass a
+  changed validation dependency. If tooling cannot reuse it yet, batch the cost
+  rather than make a new validation framework prerequisite to the feature.
+- Scope independent review to consequential semantics and repaired deltas.
+  Retain the author and a short handoff; no mandatory fresh context or repeated
+  whole-tree review for mechanical fixes. Full selected qualification belongs
+  at an agreed integrated milestone, not after every changed test shard.
+- Define a finite supported baseline for a migration goal. New upstream probes
+  expose useful backlog; they do not silently expand its completion criteria.
+  Existing supported behavior cannot be excluded merely because it fails.
+- Deterministic emission and external behavior remain requirements. Byte identity
+  with an older implementation is not a general compatibility requirement;
+  preserve explicitly required ABI/format identities and independent goldens.
+- For no-Python compilation, code review plus failing Python interpreter shims
+  that remain uncalled during representative installed compilation and pruning
+  is sufficient practical evidence, alongside the already required native
+  assets/dependency checks. Inspect known absolute tool paths because PATH
+  shims alone do not intercept them. Global OS execution/read-denial proofs and
+  nested-sandbox experiments are not acceptance requirements. Keep normal
+  generated-program/stage sandboxing intact.
+- Do not treat a conservative parser bound as a language-semantics requirement.
+  Investigate valid pinned-frontend inputs that exceed it and make a focused,
+  justified correction with meaningful refusal/resource checks. Existing hard
+  resource caps, exact program outputs, stack/JMM/Loader invariants and protected
+  oracle semantics remain unchanged.
+
 ## Architectural invariants
 
 ### Compiler and compatibility

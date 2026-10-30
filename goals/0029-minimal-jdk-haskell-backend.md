@@ -9,6 +9,34 @@
 - **Phase:** compiler implementation and future bootstrap work
 - **Blocking dependency:** RESOLVED 2026-10-17 -- executable anchor: base commit `925b81a9`, rebuilt compiler `56ec292a` / RTS `73be8b51`, retained scalar jar `bbcdc717`, provisioned inputs per `.build/demo-bootlib/provenance.txt` (frontend `830f1a5c`, GHC 9.14, index `a0b6d397`); strict external replay PASS both argv. Record: Goal 0028 baseline/status section; map `out/assembled-build-20261017/`
 
+## Practical completion boundary (user decision, 2026-10-30)
+
+This is a BUILD migration goal, not full GHC compatibility or release
+qualification. Preserve its technical outcomes and the selected API writer.
+Before closure, the integration owner records a finite list of the supported
+migration baseline and the affected checks in existing CURRENT/usage notes,
+with implementation commits and retained evidence. Reuse existing corpus and
+results; no new framework or per-patch approval is required. Do not silently
+expand that list with every upstream probe, or drop previously supported
+behavior after a failure. Broader conformance is Goal 0017.
+
+No-Python acceptance is practical: review the native installed path and its
+known tool dependencies; place failing `python`, `python3` and relevant versioned
+shims first on PATH; exercise representative fresh/changed compilation and
+pruning; confirm the shims were not called and outputs are correct. Existing
+assets-absence, copied-JAR and failed-publication evidence carries while its
+inputs remain applicable. Inspect known absolute interpreter paths. A universal
+OS-level Python execution/read prohibition is not required. Retain prior nested
+sandbox failures as history, not a completion blocker or a new product-policy
+feature. This explicitly replaces stronger whole-CLI-denial interpretations.
+
+Authors may run focused checks through the integration owner's exclusive heavy
+lease. Run the relevant broader checks once for the assembled migration batch;
+reuse unchanged validation evidence and avoid repeated boot/install work for
+unrelated deltas. Review consequential semantics; fix mechanical wiring directly.
+Deterministic output is required, but universal byte identity with the previous
+backend is not. Claims still name the profile and actual tested inputs.
+
 ## Context
 
 The current backend reads JSTG, checks admission, lowers Haskell execution
