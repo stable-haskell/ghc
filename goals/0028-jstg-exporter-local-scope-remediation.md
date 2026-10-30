@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 02:10 KST. BUILD; **MUSE-FIRST** remains the latest direct
+Updated 2026-10-31 02:31 KST. BUILD; **MUSE-FIRST** remains the latest direct
 routing instruction (2026-10-30 14:30), superseding late queued Luna directives.
 Root supervises consequential review, integration and the single heavy slot.
 No new Codex implementation/research lanes. Earlier native agents are retired;
@@ -2253,27 +2253,37 @@ whole project remain active; selected passes do not prove full compatibility.
 | Owner | Actual work and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Sole integration, consequential review and resource scheduling; qualified acc382 installation preserved | Integrate the next corrected coherent batch, then run actual producer diagnostics before installation/receipt refresh. |
-| Muse memory | Completed retained ByteArray/Main compiler and consumer delivery, not an active writer. Java commits `6b79b06c6` / `3856db911` / `677ffca6e` / `67bcbd411` integrated through `e3ef3dcd1` | Actual Main and helper envelopes pass collector/Loader; 24/24 controls pass including charge-before-allocation refusal. Author remains retained for runtime findings. Root is building/installing the combined current batch; original fresh installed fingerprint `122097059465` is still UNRUN. |
+| Muse memory | Active retained full ByteArray/Main outcome, now compiler public-Info identity repair. The profile/ordering batch is integrated through `e3ef3dcd1` and its actual 24 controls/Loader passes carry | Combined toolchain install PASS 488.198 s. Fresh independent native -O0/-O1 references PASS; fresh installed two-file compilation PASS and produces JAR. First copied-JAR run FAIL: linker refuses `closure slot PinnedLifecycle.entry label resolves to b0` (exit3/empty stdout). Emit canonical source-owned public runtime Info names separately from physical bN methods; preserve private/resume identities and strict Linker checks. Add focused generated-public-entry/link regression before another install. |
 | Muse compiler | Active native scheduling outcome in a clean model context on the preserved `a3f0ad3aa` branch. Prior restart failed before execution on obsolete child-worktree lease replay; failure retained | Actual -O1 scheduling/stdin captures both succeed; qualified native producer09d refuses nested-case lowering. Implement source-derived nested-case/state/MVar/fork support with one isolated independent parked-input helper/test child where a stable interface permits. SOURCEONLY during Root's installation/acceptance. |
 | Prior runtime / ledger authors | Completed, not active implementation; runtime component fixes integrated and packaged at `92b00f346` | Compiled Haskell STM, scheduling and genuinely parked-input qualification remains open. No new confirmed runtime fix is waiting for a writer. |
 
-Root is integrating/qualifying; one scheduling Muse parent is live (clean
-context PID11387, started02:06:18). Memory completed normally at02:04:11;
-zero children were active then. Stopped/queued workers are not active writers.
-The replay startup failure is preserved and was not treated as a compiler bug;
-its clean-context continuation keeps the original03:34:51 source deadline.
+Root supervises/integrates. Both retained Muse parents are live; no active
+children reported at launch. Memory continues the actual public-Info/linker
+correction; the scheduling author has new `ModuleSchedSeq.hs` and
+`ModuleRuntimeMVar.hs` source in progress. Neither source-only nor Loader-only
+work is relabeled full program qualification.
 
-Root owns the sole heavy slot for `/private/tmp/jvm-ghc-pinned-lifecycle-installed-setup-1`:
-combined native producer build, current-consumer boot archive preparation and
-new-prefix installation, using existing SETUP caps. No other heavy job is
-allowed. The qualified author Java outputs are reused only after exact source
-and artifact hashes match; unchanged bound RTS/validator/frontend/native assets
-are reused. Prefix under construction:
-`/private/tmp/jvm-ghc-install-0029-pinned-lifecycle-e3ef3dc`.
-Next: maintained `NativePinnedLifecyclePipeline.test_pinned_lifecycle` with
-fresh independent native -O0/-O1 references, fresh installed two-file -O0
-compile and two copied standalone JAR launches. Preserve the original golden
-`122097059465\n`; do not substitute a smaller slice or cached program.
+The completed install is `/private/tmp/jvm-ghc-install-0029-pinned-lifecycle-e3ef3dc`.
+Candidate-only 668-file bindings are in
+`.build/deliverables/pinned-lifecycle-e3ef3dc-20261031/`; no accepted manifest
+or runnable-JAR claim is published for this failed candidate. Evidence:
+`/private/tmp/jvm-ghc-pinned-lifecycle-installed-acceptance-1` (native linker
+lacked libiconv), `...-acceptance-2` (host otool denied), and `...-acceptance-3`
+(fresh native O0/O1 and installed compile PASS; copied-JAR runtime linker FAIL).
+Repairs `9382cf981` / `d145ce033` bind the libiconv loaded by exact pinned GHC,
+record its hash with pinned otool, set only the target Nix linker search path,
+and assert native otool resolves to the bound Nix tool. No source/optimization
+flag/golden change or host-tool sandbox widening; both native references pass.
+
+Memory holds the single heavy lease until03:15 for cached Java build and
+focused public-Info/link controls, using existing NORMAL caps. No installation,
+boot refresh or RTS/Linker edit is delegated. Other author remains SOURCEONLY.
+A prospective continuing Memory source window ends03:30 (384 steps, unchanged
+source memory/process/log limits); old usage, failures and product limits stay
+recorded. Scheduler source window remains03:34:51. Next Root: consume the
+public-Info delta and linked diagnostic, integrate, then one assembled fresh
+installation/program acceptance; carry successful native-oracle evidence when
+its source/tool/profile bindings remain unchanged.
 
 Runtime capture evidence is in the existing compiler external directory's
 `ROOT-PRODUCTION-CAPTURES.json`. Scheduling and corrected stdin frontend

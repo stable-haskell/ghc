@@ -2,7 +2,21 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Fresh native differential and copied-JAR acceptance for the pinned lifecycle.
 
-Full case status: BLOCKED (retained; not active implementation). The original two-file program
+Full case status: BLOCKED (runtime qualification remains outstanding).
+
+Current evidence (2026-10-31): the installed native compiler at e3ef3dcd1
+now compiles both original sources into PinnedLifecycle.jar. Fresh native
+-O0 and -O1 references pass the original golden. The first copied-JAR run
+fails at the preserved runtime linker gate: "closure slot PinnedLifecycle.entry
+label resolves to b0" (exit 3, empty stdout). Evidence:
+/private/tmp/jvm-ghc-pinned-lifecycle-installed-acceptance-3.
+The native-reference libiconv and otool bindings were repaired in the maintained
+fixture; source, optimization flags, goldens and runtime sandbox are unchanged.
+The depth/parser and native-lowering failures below are historical evidence,
+not the current blocker. The compiler author retains the public Info identity
+correction; this test still requires the entire original program to pass.
+
+Historical diagnosis: The original two-file program
 (conformance/bytearray/PinnedLifecycle/Main.hs +
 PinnedLifecycle.hs) prints ``122097059465`` under fresh pinned native
 GHC at both -O0 and -O1 (admitted reference 6.125s, stdout
@@ -12,7 +26,7 @@ diagnostic at -O0 (11.275s, returncode 1, no JAR) refuses before codegen::
   source-to-jar refused: canonical: Uncovered
   "canonical container depth/token bound exceeded"
 
-That refusal is a current producer/validator restriction on the
+That historical refusal was a producer/validator restriction on the
 captured source shape, NOT a proven ByteArray behavior bug. No bound
 is raised and no oracle is weakened here: this file keeps the full
 lifecycle claim BLOCKED until a real installed -O0 compile + two
