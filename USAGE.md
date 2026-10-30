@@ -1258,6 +1258,17 @@ controller setup. It preserves unsigned source values and the existing signed
 LONG wire representation. Fresh capture/native/JAR qualification is pending;
 the CURRENT roster records the demonstrated scope.
 
+The native catchSTM acceptance reuses the protected four-row Haskell fixtures
+and expected output. `make native-catch-stm-controls-check` checks their real
+file bindings and the execution route. Inside the admitted controller, with
+the installed-command and sandbox selectors described above, run
+`make native-installed-catch-stm-check`. It runs native GHC at `-O0` and `-O1`,
+then the ordinary native installed compiler and two copied standalone JARs.
+Native/reference success is reported separately from JVM execution. The first
+run against installed source `fd1fc2f01` passed both native references and the
+nine controls, then refused `CatchStmEntry.$wbomb` as a dead-end body; no JAR
+was produced and JVM qualification remains open. Original fixtures are intact.
+
 The fresh native-installed Hello leg compiles one generated `Main.hs`
 outside the checkout with the installed native command at default flags
 (no `--timings`), expects the default `Main.jar`, copies ONLY the jar to

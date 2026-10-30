@@ -1040,6 +1040,17 @@ native-installed-hello-check: ## Run the fresh native-installed Hello source/com
 	  { echo "native-installed-hello-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_cli_basics.py NativeInstalledCliBasics.test_01_fresh_hello_outside_checkout -v
 
+.PHONY: native-catch-stm-controls-check native-installed-catch-stm-check
+native-catch-stm-controls-check: ## Check native catchSTM fixture bindings and execution-route controls without compiling
+	@timeout -k 5 30 $(PYTHON) -B -u tests/e2e/test_native_installed_catch_stm.py CatchStmNativeOracleControls -v
+
+native-installed-catch-stm-check: ## Run pinned native O0/O1 catchSTM references, then native-installed compilation and two copied JAR launches
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-installed-catch-stm-check: requires the installed native command, caller-bound sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_catch_stm.py CatchStmNativeOracleControls CatchStmNativeReferenceOnly.test_catch_stm_native_reference_only_O0 NativeInstalledCatchStm.test_catch_stm_native_first_installed_cli_copied_jar_twice -v
+
 .PHONY: native-installed-user-error-check
 native-installed-user-error-check: ## Run a fresh installed-native userError program and require its standalone JAR exit 1 plus original diagnostic
 	@set -eu; \
