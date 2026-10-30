@@ -1,6 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Installed --prune with global Python exclusion (acceptance, UNRUN here).
+"""Historical optional whole-CLI denial fixture.
+
+The operator's 2026-10-30 practical acceptance decision supersedes this
+extra-denial requirement for Goal 0029. Retain its original assertions and
+platform failures as historical evidence; do not rerun it as a completion gate.
+See goals/0029-minimal-jdk-haskell-backend.md, current acceptance decision.
+
+Installed --prune with global Python exclusion (acceptance, UNRUN here).
 
 Select under the existing admitted compiler controller with:
   python3 -B -m unittest -v test_native_prune_no_python_pipeline.NativePruneNoPythonPipeline.test_prune_no_python_fresh_changed

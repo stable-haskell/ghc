@@ -650,7 +650,8 @@ public final class FinishedModuleReplay {
    * fixed JDK calls the pure adapter may emit ({@code Long.reverse},
    * unsigned {@code divideUnsigned}/{@code remainderUnsigned}, the four
    * FP bitcasts, {@code Math.sqrt}), each verified against the JDK
-   * signature it names. No other static target admits.
+   * signature it names, plus the ByteArray lifecycle family triples
+   * the native lifecycle lowering emits. No other static target admits.
    */
   private static final List<String[]> ADMITTED_STATICS = List.of(
       new String[] {"ghcjvm.rts.AllocationCharge", "chargeAfterSuccess",
@@ -677,7 +678,21 @@ public final class FinishedModuleReplay {
       new String[] {"java.lang.Double", "doubleToRawLongBits", "(D)J"},
       new String[] {"java.lang.Math", "sqrt", "(D)D"},
       new String[] {"java.lang.Math", "fma", "(FFF)F"},
-      new String[] {"java.lang.Math", "fma", "(DDD)D"});
+      new String[] {"java.lang.Math", "fma", "(DDD)D"},
+      // ByteArray lifecycle family: the exact runtime triples the
+      // native lifecycle lowering emits, each verified against the
+      // runtime signature it names. Allocation debits once after a
+      // successful allocation; touch is a reachability fence.
+      new String[] {"ghcjvm.rts.AllocationCharge", "newAlignedPinnedByteArrayCharged",
+          "(Lghcjvm/rts/Fiber;JJ)Lghcjvm/rts/ByteArray;"},
+      new String[] {"ghcjvm.rts.ByteArrayOps", "writeWord8", "(Ljava/lang/Object;JJ)V"},
+      new String[] {"ghcjvm.rts.ByteArrayOps", "copy",
+          "(Ljava/lang/Object;JLjava/lang/Object;JJ)V"},
+      new String[] {"ghcjvm.rts.ByteArrayOps", "freeze", "(Ljava/lang/Object;)Lghcjvm/rts/ByteArray;"},
+      new String[] {"ghcjvm.rts.ByteArrayOps", "indexWord8", "(Ljava/lang/Object;J)J"},
+      new String[] {"ghcjvm.rts.ByteArrayOps", "resize", "(Ljava/lang/Object;J)Lghcjvm/rts/ByteArray;"},
+      new String[] {"ghcjvm.rts.ByteArrayOps", "sizeof", "(Ljava/lang/Object;)J"},
+      new String[] {"ghcjvm.rts.Thunk", "touch", "(Ljava/lang/Object;)V"});
 
   /**
    * Scaffold-owned module tables, read exactly as the current Codegen

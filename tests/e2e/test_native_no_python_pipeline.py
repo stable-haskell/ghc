@@ -1,6 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Fresh installed-CLI build with recorded Python execution and reads denied.
+"""Historical optional whole-CLI denial fixture.
+
+The operator's 2026-10-30 practical acceptance decision supersedes this
+extra-denial requirement for Goal 0029. Retain its original assertions and
+platform failures as historical evidence; do not rerun it as a completion gate.
+See goals/0029-minimal-jdk-haskell-backend.md, current acceptance decision.
+
+Fresh installed-CLI build with recorded Python execution and reads denied.
 
 Select under the existing admitted compiler controller with:
   python3 -B -m unittest -v test_native_no_python_pipeline.NativeNoPythonPipeline.test_fresh_source_without_python

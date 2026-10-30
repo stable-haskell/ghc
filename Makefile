@@ -1136,6 +1136,15 @@ native-prune-without-python-assets-check: ## Run maintained installed --prune fr
 	  { echo "native-prune-without-python-assets-check: requires an admitted controller, installed native command and native-only fixture record" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_prune_without_python_assets.py -f -v
 
+.PHONY: native-practical-no-python-check
+native-practical-no-python-check: ## Practical no-Python fresh/changed --prune acceptance with failing interpreter shims (one heavy lease; bound native-only installation)
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" && \
+	  test -n "$${GHC_JVM_NATIVE_ONLY_FIXTURE:-}" && test -z "$${GHC_JVM_PYTHON_ASSETS_FIXTURE:-}" || \
+	  { echo "native-practical-no-python-check: requires the admitted one-heavy controller, native-only fixture, installed command and caller-bound profile" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_practical_no_python_pipeline.py -f -v PracticalNoPythonPipeline.test_practical_fresh_changed
+
 .PHONY: native-tool-runtime-roots-pipeline-check
 native-tool-runtime-roots-pipeline-check: ## Run the missing-root negative E2E (resource clone minus one declared store root refuses pre-JAR) inside an admitted controller
 	@set -eu; \
@@ -1210,6 +1219,7 @@ boot-native-mint-build: ## SETUP ONLY (heavy, Root window): build the installer-
 # lanes, jstg-lowerer and worker-encoder included; narrow roots keep their
 # own -i roots alongside).
 PLAN_ROUTE_LANE_INCLUDES := \
+  -inative-hs/plan-bytearray-lifecycle \
  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic \
   -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three \
   -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word \
@@ -4009,7 +4019,7 @@ native-frontend-exec-binding-check-build: ## Strict single-job build of the asse
 	  native-hs/frontend-exec-binding/FrontendExecBindingCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/frontend-exec-binding-check"
 
-native-canonical-depth-check-build: ## Strict single-job build of the canonical depth-256 coverage check (same qualified argv/packages as native-jar-check-build; exact -i closure canonical-depth-check, jstg-validate (19 prod modules), jstg-reader; separate owned obj/dumps; caller binds exact pinned schema (byte identity caller-owned) + retained abb48786 document; run with +RTS -M384m -RTS; pure legs, no tools needed)
+native-canonical-depth-check-build: ## Strict single-job build of the bounded canonical depth coverage check (same qualified argv/packages as native-jar-check-build; exact -i closure canonical-depth-check, jstg-validate (19 prod modules), jstg-reader; separate owned obj/dumps; caller binds exact pinned schema (byte identity caller-owned) + retained abb48786 document; run with +RTS -M384m -RTS; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/canonicaldepthcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/canonicaldepth-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
@@ -4018,6 +4028,36 @@ native-canonical-depth-check-build: ## Strict single-job build of the canonical 
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix canonical-depth-check \
 	  native-hs/canonical-depth-check/CanonicalDepthCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/canonical-depth-check"
+
+.PHONY: native-jstg-ast-check-build native-canonical-reader-check
+native-jstg-ast-check-build: ## Build the focused structured JSTG decoder checks with the pinned GHC
+	@mkdir -p "$(BUILD_ROOT)/native-cli/astcheck-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 5 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate \
+	  native-hs/jstg-ast/AstCheck.hs -outputdir "$(BUILD_ROOT)/native-cli/astcheck-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/ast-check"
+
+native-canonical-reader-check: native-canonical-depth-check-build native-jstg-ast-check-build ## Check canonical/AST admission and refusal boundaries; SCHEMA_JSON and ACTUAL_JSTG must name bound inputs (one heavy lease)
+	@test -f "$(SCHEMA_JSON)" && test -f "$(ACTUAL_JSTG)" || { echo "SCHEMA_JSON=<bound schema> ACTUAL_JSTG=<bound retained document> required" >&2; exit 2; }
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/canonical-depth-check" +RTS -M384m -RTS "$(SCHEMA_JSON)" "$(ACTUAL_JSTG)"
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/ast-check" +RTS -M384m -RTS
+
+.PHONY: native-bytearray-lifecycle-chain-check-build
+native-bytearray-lifecycle-chain-check-build: ## Build the focused native ByteArray chain check and typecheck its emission helper (one heavy lease)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/bytearray-chain-obj" "$(BUILD_ROOT)/native-cli/bytearray-emit-check" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 5 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text \
+	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate \
+	  native-hs/plan-bytearray-lifecycle/ByteArrayLifecycleChainCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/bytearray-chain-obj" -o "$(BUILD_ROOT)/native-cli/bin/bytearray-lifecycle-chain-check"
+	@timeout -k 5 120 "$(PINNED_GHC)" --make -fno-code -Wall -Werror -hide-all-packages \
+	  -package base -package bytestring -package text \
+	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	  native-hs/plan-bytearray-lifecycle/ByteArrayLifecycleEmit.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/bytearray-emit-check"
 
 native-schema-probe-build: ## Strict single-job build of the recurring schema-evaluation probe (pinned GHC argv with owned dumps; recurring command: $(BUILD_ROOT)/native-cli/bin/schema-probe [--stats|--timings] SCHEMA DOC with caller-bound bytes; exact -i closure schema-probe, jstg-validate, jstg-reader, jstg-input; separate owned obj/dumps; source-only until F batch)
 	@set -eu; \
@@ -5254,12 +5294,14 @@ e2e: ## Goal 0022 suites under tests/e2e/ (builds the frontend and JARs first; r
 	@$(MAKE) --no-print-directory frontend jvm
 	@$(PYTHON) -m unittest discover -s tests/e2e -v
 
+# Historical optional extra-denial fixture, superseded as Goal 0029 acceptance
+# by the explicit 2026-10-30 practical no-Python-dependency decision.
 # Maintained no-Python fresh-source pipeline leaf: the exact documented
 # unittest from test_native_no_python_pipeline.py (no second
 # pipeline/framework). Heavy: schedule as a later batch under an owned
 # lease, never concurrent with another heavy job. Qualification uses the
 # exact documented unittest, not this wrapper's existence.
-native-no-python-pipeline-check: ## No-Python fresh-source pipeline leaf (exact documented unittest; heavy, run batched under owned lease)
+native-no-python-pipeline-check: ## Historical optional whole-CLI denial fixture (not Goal 0029 acceptance; heavy, owned lease required)
 	@cd tests/e2e && $(PYTHON) -B -m unittest -v test_native_no_python_pipeline.NativeNoPythonPipeline.test_fresh_source_without_python
 
 native-ghc: ## Bootstrap pinned Stable Haskell GHC (long; one heavy job)
@@ -5946,3 +5988,31 @@ native-prune-stage-native-check-build: ## Build native-planner stage ordering, e
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-stage-native-check \
 	  native-hs/prune-stage/NativePruneStageCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-stage-native-check"
+
+.PHONY: native-bytearray-lifecycle-lower-check-build
+.NOTPARALLEL: native-bytearray-lifecycle-lower-check-build
+native-bytearray-lifecycle-lower-check-build: ## Build and run the native ByteArray lifecycle lowering checks (qualified PINNED_GHC with lane closure; +RTS -M384m; wall backstops; one focused lease)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/lifecycle-lowercheck-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -main-is Main native-hs/plan-bytearray-lifecycle/ByteArrayLifecycleLowerCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/lifecycle-lowercheck-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/bytearray-lifecycle-lower-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/bytearray-lifecycle-lower-check" +RTS -M384m -RTS
+
+.PHONY: native-closed-literal-caf-check
+.NOTPARALLEL: native-closed-literal-caf-check
+native-closed-literal-caf-check: ## Build and run the source-derived literal-CAF checks (qualified PINNED_GHC with lane closure; +RTS -M384m; wall backstops; one focused lease)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -main-is Main native-hs/plan-model/ModuleClosedLiteralCafPlanCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/closed-literal-caf-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/closed-literal-caf-check" +RTS -M384m -RTS

@@ -36,7 +36,7 @@ is data extraction, never a substitute for `FullValidation.Pass`.
 
 Callers must first retain bounded strict UTF-8 input and existing canonical,
 schema and full semantic admission. The pure decoder defensively bounds a
-finite JVal tree before recursive conversion: 256 open containers, 2049
+finite JVal tree before recursive conversion: 512 open containers, 2049
 children per container, 65537 value nodes, and 1 MiB cumulative key/string/
 number characters. These follow the current canonical reader's bounds:
 2048 commas permit 2049 children, and at most 65536 container/comma tokens
@@ -54,11 +54,11 @@ document semantic rules (for example duplicate table IDs) to test that the
 data reader preserves evidence rather than silently overwriting it. Resource
 vectors use opaque metadata and are not accepted-program fixtures.
 
-Future strict build: use the pinned GHC, `--make -Wall -Werror -threaded
+Maintained strict build: `make native-jstg-ast-check-build` uses the pinned GHC, `--make -Wall -Werror -threaded
 -rtsopts -hide-all-packages`, packages `base bytestring text`, include roots
 `native-hs/jstg-ast`, `native-hs/jstg-reader`, `native-hs/jstg-input`,
 `native-hs/jstg-validate`, this `AstCheck.hs`, and separate owned object/dump/
-binary paths. Make wiring remains the integrator's responsibility. Run under
+binary paths. `make native-canonical-reader-check SCHEMA_JSON=<bound-schema> ACTUAL_JSTG=<bound-document>` also runs the canonical pipeline and decoder boundary checks. Run under
 the existing admitted resource/sandbox guard with `+RTS -M384m -RTS`.
 
 Optional `ast-check --actual HASH_BOUND_OWNED_JSTG` uses the existing

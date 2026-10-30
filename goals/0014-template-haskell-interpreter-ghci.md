@@ -28,13 +28,18 @@ Implement staged JVM compilation/execution for Template Haskell, quasiquotation,
 
 ## Pre-execution reconciliation gate
 
-1. Read `AGENTS.md`, accepted ADRs, architecture/operations/testing documents, this goal, prerequisite completion records, and relevant Git history.
-2. Verify every prerequisite goal is complete in `state/goal-state.json` and its final commit/artifact hashes match its completion record.
-3. Run `make doctor`, `make review-status`, `make resources`, `make check`, and `make ready` from a clean `master` checkout.
-4. Complete the 50-commit review first if due.
-5. Fill in and commit an interface/path/ownership map for existing relevant code before broad changes.
-6. Freeze any oracle inputs, thresholds, seeds, expected outputs, profile/source manifests, and decision criteria that this goal uses.
-7. Mark this goal `active` in a dedicated commit. Do not alter its acceptance criteria after implementation results are visible except through an explicit invalidating revision.
+- Read current AGENTS, this goal, relevant contracts/source and existing evidence.
+  Check the concrete data/interface prerequisites of the selected slice; whole
+  prerequisite-goal completion is required for final claims where specified,
+  not for independent preparation or implementation that does not consume it.
+- Reconcile current owners and changed paths. Preserve pins, independent expected
+  results and acceptance meaning. Keep a short existing status note.
+- Use the focused check needed for the change. Reuse applicable results and run
+  broader relevant checks once on an assembled batch. `make ready` and release
+  matrices belong to explicit qualification, not routine BUILD preflight.
+- No commit-count review clock, approval packet, compulsory clean-master reset
+  or ritual doctor/resources/check suite. Use environment/resource checks when
+  there is an actual uncertainty. Preserve user changes and hard resource limits.
 
 Do not proceed around a failed prerequisite, dirty oracle/profile input, unresolved critical/high finding, broken cleanup path, or resource hard-cap breach.
 

@@ -12277,10 +12277,16 @@
       "execution_id": "UNKNOWN: no official test-way execution occurred",
       "execution_identity_basis": "Pre-harness controller only; result retains pid12402/elapsed1.043924750003498s; excluded from physical testcase count",
       "execution_seconds": 1.043924750003498,
+      "execution_timestamp_basis": "UNKNOWN: legacy event timezone basis not retained",
       "failure_detail": "SETUP REFUSED: requested work-root did not exist; no harness/testcase/compile/runtime",
       "failure_phase": "SETUP_OR_DISCOVERY",
       "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_dirty_state": "UNKNOWN: legacy harness dirty state unavailable",
+      "harness_source_commit": "UNKNOWN: legacy harness commit unavailable",
+      "harness_source_fingerprint": "UNKNOWN: legacy harness fingerprint unavailable",
       "implementation_commit": "92b00f346db164319cef9c3b07bee730d3ec8454",
+      "implementation_dirty_state": "UNKNOWN: legacy event omitted dirty state",
+      "implementation_source_fingerprint": "UNKNOWN: legacy source fingerprint unavailable",
       "outcome": "BLOCKED",
       "profile": "Requested installed92b/profile route; refused before discovery and before compiler execution",
       "profile_content_sha256": "UNKNOWN: setup stopped before run-request binding",
@@ -12293,6 +12299,999 @@
       "suite": "codeGen/should_run",
       "test": "cgrun009",
       "way": "normal"
+    },
+    {
+      "artifact_binding_verification": "accepted manifest prefix and required component bytes matched",
+      "artifact_bindings": {
+        "accepted_files_manifest_sha256": "d1c7b2ee07ff67b1cdb7c740daa588f44ff9bb5647a869cd2c56478c7b358a04",
+        "accepted_manifest_provenance": "accepted-bindings.json retained",
+        "accepted_manifest_sha256": "b648edfd7fabc7ab5357d0618b066b5eea3766264610c56d46020e7dca51b872",
+        "boot_archive": "09a0639f452d5c8d388b5617204f7b1c355e4397612e115d496897bc2fa8b32d",
+        "compiler_jar": "b66e32dea7bc7dc931b2b60a9d92a7e133cc68cccfcb17752d3e8d2cd9f6f246",
+        "driver": "2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336",
+        "frontend": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+        "module_envelope": "d3c1fec30941a6cccb5b3e028aef4e5dc29be7b7f32f75b945448a5c41547c03",
+        "native_driver": "2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336",
+        "planner": "956ae342b6da7546d55991d8a255bea9a10be6a1d9af7dd9ee5f405e9efc2b2f",
+        "request_bound_installed_files": {},
+        "rts_jar": "ad9894f83b6d2934c117ec7c63cf5d19da0ac62b543d6e13002d373a0470d2ae",
+        "run_request_sha256": "664fd5aef8e7a92efa7acc0e1173a873cdd14671b9222f01904649f0293cacda",
+        "supervisor": "fe5e0636b9cdbed5ca5ffd16262fd352dcd365d7434d70c2e5af00a2d5d8a5fc"
+      },
+      "attempt_id": "ca48e9f145489d2c1d6fc1c767ceb0cea15b85d6ea9996da02a98b51a293d663",
+      "compiler_arguments": [
+        "-o",
+        "cgrun010",
+        "cgrun010.hs",
+        "-O0"
+      ],
+      "discovered": true,
+      "discovery_evidence": "official test/way marker in retained run output",
+      "effective_flags": [
+        "-O0"
+      ],
+      "evidence": [
+        {
+          "path": "/private/tmp/jvm-ghc-official-cgrun010-r1/invocation.json",
+          "sha256": "b9a0107c950b5e97656973f0f4fb196db70750f57a29ed134c6ea708cf6d3d3d"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-official-cgrun010-r1/result.json",
+          "sha256": "e7776b26a80f3d9358a7caf77bf79b17aea43f42b11416fb1857d08a8c7d9320"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-official-cgrun010-r1/stdout.log",
+          "sha256": "6da9cae475f4c41663de9cb253b01b02079b461dc82d84f7bf022881e0622e10"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-official-cgrun010-r1/stderr.log",
+          "sha256": "d2b35cacadc66b7fad8dedd1be5244e17150a6625978c9330f831bd7a9cd6b1e"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun010-r1/run-request.json",
+          "sha256": "664fd5aef8e7a92efa7acc0e1173a873cdd14671b9222f01904649f0293cacda"
+        }
+      ],
+      "executed_at": "Fri Oct 30 19:02:50 2026",
+      "executed_at_utc": "2026-10-30T10:02:49.756682+00:00",
+      "execution_id": "b9b028508a20e794b1e9a0a7dbb62b671295d570586a3f16b52d531873529934",
+      "execution_identity_basis": "hash of retained result/stdout/stderr plus test, way and occurrence; excludes outcome and artifact manifest",
+      "execution_seconds": 14.406076374987606,
+      "execution_timestamp_basis": "retained timestamp carries explicit timezone offset",
+      "failure_detail": "source-to-jar refused: native envelope declined fresh module; refusing with no fallback: module-envelope: declined: unsupported shape: let is outside the producer scope",
+      "failure_phase": "COMPILE",
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_dirty_state": "dirty",
+      "harness_exit_code": 1,
+      "harness_source_commit": "0960d3cce4863c1047ecc33dd753a60c1ea0dfe5",
+      "harness_source_fingerprint": "8bacdd3f919ad96620a3856f008185395208c81353934c2a72bdca5ccfdff9f9",
+      "implementation_commit": "92b00f346db164319cef9c3b07bee730d3ec8454",
+      "implementation_dirty_state": "product sources clean at92b00f346 build; subsequent4db native test-only expectation restoration does not change product",
+      "implementation_source_fingerprint": "UNKNOWN: installed source-tree fingerprint was not retained",
+      "official_summary": "FAIL",
+      "outcome": "FAIL",
+      "outer_postcheck": "ERROR",
+      "outer_status_scope": "outer invocation result; independent from official test/way result",
+      "profile": "{\"compiler_arguments\": [\"-o\", \"cgrun010\", \"cgrun010.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun010-v1.sb\"}, \"profile_sha256\": \"d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79\", \"way\": \"normal\"}",
+      "profile_content_sha256": "d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79",
+      "recipe": "{\"compiler_arguments\": [\"-o\", \"cgrun010\", \"cgrun010.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun010-v1.sb\"}, \"profile_sha256\": \"d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79\", \"way\": \"normal\"}",
+      "request_selected": true,
+      "selection_definition": {
+        "all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+        "id": "6e4bf76babd0591004b324796ef8e09e50c9b65140b35e84e1d8397a856cbd89",
+        "members": [
+          {
+            "compiler_arguments": [
+              "-o",
+              "cgrun010",
+              "cgrun010.hs",
+              "-O0"
+            ],
+            "effective_flags": [
+              "-O0"
+            ],
+            "id": "c9e615d4e2e005ec5252836f6d4d278c44771733ee3e23b67a934c83e35acd93",
+            "profile_content_sha256": "d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79",
+            "requested_flags": [
+              "-O0"
+            ],
+            "test": "cgrun010",
+            "way": "normal"
+          }
+        ],
+        "name": "ghc-testsuite:codeGen/should_run:cgrun010:normal",
+        "profile_bindings": {
+          "compiler": "d8abe374d24f8be6edd3774c563ca4cc20271e57add2903bdb1b520417ee2be4",
+          "runtime": "db9cf2449dc4ef73196687a27206a4e89b3b2403b1326631ba1ae3d87d2adc75"
+        },
+        "suite": "codeGen/should_run",
+        "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+      },
+      "selection_id": "6e4bf76babd0591004b324796ef8e09e50c9b65140b35e84e1d8397a856cbd89",
+      "selection_member_id": "c9e615d4e2e005ec5252836f6d4d278c44771733ee3e23b67a934c83e35acd93",
+      "selection_name": "ghc-testsuite:codeGen/should_run:cgrun010:normal",
+      "skip_attribution_basis": "NOT_APPLICABLE",
+      "source_membership": true,
+      "suite": "codeGen/should_run",
+      "test": "cgrun010",
+      "upstream_all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+      "way": "normal"
+    },
+    {
+      "artifact_binding_verification": "accepted manifest prefix and required component bytes matched",
+      "artifact_bindings": {
+        "accepted_files_manifest_sha256": "d1c7b2ee07ff67b1cdb7c740daa588f44ff9bb5647a869cd2c56478c7b358a04",
+        "accepted_manifest_provenance": "accepted-bindings.json retained",
+        "accepted_manifest_sha256": "b648edfd7fabc7ab5357d0618b066b5eea3766264610c56d46020e7dca51b872",
+        "boot_archive": "09a0639f452d5c8d388b5617204f7b1c355e4397612e115d496897bc2fa8b32d",
+        "compiler_jar": "b66e32dea7bc7dc931b2b60a9d92a7e133cc68cccfcb17752d3e8d2cd9f6f246",
+        "driver": "2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336",
+        "frontend": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+        "module_envelope": "d3c1fec30941a6cccb5b3e028aef4e5dc29be7b7f32f75b945448a5c41547c03",
+        "native_driver": "2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336",
+        "planner": "956ae342b6da7546d55991d8a255bea9a10be6a1d9af7dd9ee5f405e9efc2b2f",
+        "request_bound_installed_files": {},
+        "rts_jar": "ad9894f83b6d2934c117ec7c63cf5d19da0ac62b543d6e13002d373a0470d2ae",
+        "run_request_sha256": "664fd5aef8e7a92efa7acc0e1173a873cdd14671b9222f01904649f0293cacda",
+        "supervisor": "fe5e0636b9cdbed5ca5ffd16262fd352dcd365d7434d70c2e5af00a2d5d8a5fc"
+      },
+      "attempt_id": "ba14125954c50614feffc7799bdc005fff539bb6f365446d490fb376d154917e",
+      "compiler_arguments": [
+        "-o",
+        "cgrun010",
+        "cgrun010.hs",
+        "-O0"
+      ],
+      "discovered": false,
+      "discovery_evidence": "UNKNOWN: request/source membership alone is not official discovery",
+      "effective_flags": [
+        "-O0"
+      ],
+      "evidence": [
+        {
+          "path": "/private/tmp/jvm-ghc-official-cgrun010-r1/invocation.json",
+          "sha256": "b9a0107c950b5e97656973f0f4fb196db70750f57a29ed134c6ea708cf6d3d3d"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-official-cgrun010-r1/result.json",
+          "sha256": "e7776b26a80f3d9358a7caf77bf79b17aea43f42b11416fb1857d08a8c7d9320"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-official-cgrun010-r1/stdout.log",
+          "sha256": "6da9cae475f4c41663de9cb253b01b02079b461dc82d84f7bf022881e0622e10"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-official-cgrun010-r1/stderr.log",
+          "sha256": "d2b35cacadc66b7fad8dedd1be5244e17150a6625978c9330f831bd7a9cd6b1e"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun010-r1/run-request.json",
+          "sha256": "664fd5aef8e7a92efa7acc0e1173a873cdd14671b9222f01904649f0293cacda"
+        }
+      ],
+      "executed_at": "Fri Oct 30 19:02:50 2026",
+      "executed_at_utc": "2026-10-30T10:02:49.756682+00:00",
+      "execution_id": "UNKNOWN: no official selector observed",
+      "execution_identity_basis": "UNKNOWN: physical test-way execution could not be bound",
+      "execution_seconds": 14.406076374987606,
+      "execution_timestamp_basis": "retained timestamp carries explicit timezone offset",
+      "failure_detail": "",
+      "failure_phase": "NONE",
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_dirty_state": "dirty",
+      "harness_exit_code": 1,
+      "harness_source_commit": "0960d3cce4863c1047ecc33dd753a60c1ea0dfe5",
+      "harness_source_fingerprint": "8bacdd3f919ad96620a3856f008185395208c81353934c2a72bdca5ccfdff9f9",
+      "implementation_commit": "92b00f346db164319cef9c3b07bee730d3ec8454",
+      "implementation_dirty_state": "product sources clean at92b00f346 build; subsequent4db native test-only expectation restoration does not change product",
+      "implementation_source_fingerprint": "UNKNOWN: installed source-tree fingerprint was not retained",
+      "official_summary": "SKIPPED",
+      "outcome": "SKIPPED",
+      "outer_postcheck": "ERROR",
+      "outer_status_scope": "outer invocation result; independent from official test/way result",
+      "profile": "{\"compiler_arguments\": [\"-o\", \"cgrun010\", \"cgrun010.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun010-v1.sb\"}, \"profile_sha256\": \"d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79\", \"way\": \"g1\"}",
+      "profile_content_sha256": "d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79",
+      "recipe": "{\"compiler_arguments\": [\"-o\", \"cgrun010\", \"cgrun010.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun010-v1.sb\"}, \"profile_sha256\": \"d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79\", \"way\": \"g1\"}",
+      "request_selected": true,
+      "selection_definition": {
+        "all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+        "id": "6e4bf76babd0591004b324796ef8e09e50c9b65140b35e84e1d8397a856cbd89",
+        "members": [
+          {
+            "compiler_arguments": [
+              "-o",
+              "cgrun010",
+              "cgrun010.hs",
+              "-O0"
+            ],
+            "effective_flags": [
+              "-O0"
+            ],
+            "id": "c9e615d4e2e005ec5252836f6d4d278c44771733ee3e23b67a934c83e35acd93",
+            "profile_content_sha256": "d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79",
+            "requested_flags": [
+              "-O0"
+            ],
+            "test": "cgrun010",
+            "way": "normal"
+          }
+        ],
+        "name": "ghc-testsuite:codeGen/should_run:cgrun010:normal",
+        "profile_bindings": {
+          "compiler": "d8abe374d24f8be6edd3774c563ca4cc20271e57add2903bdb1b520417ee2be4",
+          "runtime": "db9cf2449dc4ef73196687a27206a4e89b3b2403b1326631ba1ae3d87d2adc75"
+        },
+        "suite": "codeGen/should_run",
+        "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+      },
+      "selection_id": "6e4bf76babd0591004b324796ef8e09e50c9b65140b35e84e1d8397a856cbd89",
+      "selection_member_id": "UNKNOWN: exact member recipe/profile is not reconciled",
+      "selection_name": "ghc-testsuite:codeGen/should_run:cgrun010:normal",
+      "skip_attribution_basis": "single normal selector and authoritative upstream skipped counter",
+      "source_membership": true,
+      "suite": "codeGen/should_run",
+      "test": "cgrun010",
+      "upstream_all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+      "way": "g1"
+    },
+    {
+      "artifact_binding_verification": "accepted manifest prefix and required component bytes matched",
+      "artifact_bindings": {
+        "accepted_files_manifest_sha256": "36e14317ae7699abc3a779e5c4e7f8a06147c6c7d0f118f4eab3e2eef1731797",
+        "accepted_manifest_provenance": "accepted-bindings.json retained",
+        "accepted_manifest_sha256": "12379cebb47bf096449d1ce46511f179e6880997c4b098e0354794bbd53d750b",
+        "boot_archive": "09a0639f452d5c8d388b5617204f7b1c355e4397612e115d496897bc2fa8b32d",
+        "compiler_jar": "170f366ba523f6bc2f3774fd88776cce5514d17f614747efadde893a4be43f24",
+        "driver": "2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336",
+        "frontend": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+        "module_envelope": "09f0b7cf326a5c5c2d6c8e20ade2c70df39928c5acc128464bbda37473747465",
+        "native_driver": "2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336",
+        "planner": "e09fa51150a2cd722f12fdb7c5cc49f24e0b3a575e2900723d264966a94db0bb",
+        "request_bound_installed_files": {},
+        "rts_jar": "ad9894f83b6d2934c117ec7c63cf5d19da0ac62b543d6e13002d373a0470d2ae",
+        "run_request_sha256": "1c19b5d033aa1465ded705424f7a9a692bb030d81f609cf4a6c891e98c4bb881",
+        "supervisor": "fe5e0636b9cdbed5ca5ffd16262fd352dcd365d7434d70c2e5af00a2d5d8a5fc"
+      },
+      "attempt_id": "1cc4830f4983f382a289f2b1f1f924eb4f921f6562221effae346b5f5b633b8f",
+      "compiler_arguments": [
+        "-o",
+        "cgrun008",
+        "cgrun008.hs",
+        "-O0"
+      ],
+      "discovered": true,
+      "discovery_evidence": "official test/way marker in retained run output",
+      "effective_flags": [
+        "-O0"
+      ],
+      "evidence": [
+        {
+          "path": "/private/tmp/jvm-ghc-local-functions-official-cgrun008-2/invocation.json",
+          "sha256": "17f29ad9362296138a587afecee98ef98613adbc5b732bccbf060086e9128a0e"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-local-functions-official-cgrun008-2/result.json",
+          "sha256": "fc1bd70e45dd2b034b53dcb64be0a55eb6345ec728f3a45829aa98f8f82f5807"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-local-functions-official-cgrun008-2/stdout.log",
+          "sha256": "f5b85d4bb7cfa6e284e49d137781d7a76cfb6015b81a7aafe5fa64f3d4943d15"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-local-functions-official-cgrun008-2/stderr.log",
+          "sha256": "d2b35cacadc66b7fad8dedd1be5244e17150a6625978c9330f831bd7a9cd6b1e"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun008-local-functions-1/run-request.json",
+          "sha256": "1c19b5d033aa1465ded705424f7a9a692bb030d81f609cf4a6c891e98c4bb881"
+        }
+      ],
+      "executed_at": "Fri Oct 30 20:50:12 2026",
+      "executed_at_utc": "2026-10-30T11:50:12.567251+00:00",
+      "execution_id": "b65aea37f313589385693d9b56e7a89c2c6f93fa8dc73cd8d3cde490708077bc",
+      "execution_identity_basis": "hash of retained result/stdout/stderr plus test, way and occurrence; excludes outcome and artifact manifest",
+      "execution_seconds": 49.05299679201562,
+      "execution_timestamp_basis": "retained timestamp carries explicit timezone offset",
+      "failure_detail": "",
+      "failure_phase": "NONE",
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_dirty_state": "dirty",
+      "harness_exit_code": 0,
+      "harness_source_commit": "014576701746c35931ce46d76826148500b9eaf1",
+      "harness_source_fingerprint": "d2d7be9af3f570cb36a184efba78a63f4b8b7943c8e1406ca6d53ae358f34126",
+      "implementation_commit": "014576701746c35931ce46d76826148500b9eaf1",
+      "implementation_dirty_state": "['?? state/leases/0029-native-accept-20261029.json']",
+      "implementation_source_fingerprint": "UNKNOWN: installed source-tree fingerprint was not retained",
+      "official_summary": "PASS",
+      "outcome": "PASS",
+      "outer_postcheck": "PASS",
+      "outer_status_scope": "outer invocation result; independent from official test/way result",
+      "profile": "{\"compiler_arguments\": [\"-o\", \"cgrun008\", \"cgrun008.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun008-1.sb\"}, \"profile_sha256\": \"999548dddc8a234a875edca6f825c7075ecbe6997bfbdfa3ab2161b8cb201a05\", \"way\": \"normal\"}",
+      "profile_content_sha256": "999548dddc8a234a875edca6f825c7075ecbe6997bfbdfa3ab2161b8cb201a05",
+      "recipe": "{\"compiler_arguments\": [\"-o\", \"cgrun008\", \"cgrun008.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun008-1.sb\"}, \"profile_sha256\": \"999548dddc8a234a875edca6f825c7075ecbe6997bfbdfa3ab2161b8cb201a05\", \"way\": \"normal\"}",
+      "request_selected": true,
+      "selection_definition": {
+        "all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+        "id": "58dbf5a489cec6ebaa70f919ae55f40928be65be46c32111670522c06ad4040b",
+        "members": [
+          {
+            "compiler_arguments": [
+              "-o",
+              "cgrun008",
+              "cgrun008.hs",
+              "-O0"
+            ],
+            "effective_flags": [
+              "-O0"
+            ],
+            "id": "b3a48bbeaafa3716f80bd6d74e15cfb13cb19b51e30691836f1d25b45952d611",
+            "profile_content_sha256": "999548dddc8a234a875edca6f825c7075ecbe6997bfbdfa3ab2161b8cb201a05",
+            "requested_flags": [
+              "-O0"
+            ],
+            "test": "cgrun008",
+            "way": "normal"
+          }
+        ],
+        "name": "ghc-testsuite:codeGen/should_run:cgrun008:normal",
+        "profile_bindings": {
+          "compiler": "d8abe374d24f8be6edd3774c563ca4cc20271e57add2903bdb1b520417ee2be4",
+          "runtime": "8e8eadb4171c272598d91959d1289e67fc634982cd7b167c44c8ab7855113a4d"
+        },
+        "suite": "codeGen/should_run",
+        "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+      },
+      "selection_id": "58dbf5a489cec6ebaa70f919ae55f40928be65be46c32111670522c06ad4040b",
+      "selection_member_id": "b3a48bbeaafa3716f80bd6d74e15cfb13cb19b51e30691836f1d25b45952d611",
+      "selection_name": "ghc-testsuite:codeGen/should_run:cgrun008:normal",
+      "skip_attribution_basis": "NOT_APPLICABLE",
+      "source_membership": true,
+      "suite": "codeGen/should_run",
+      "test": "cgrun008",
+      "upstream_all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+      "way": "normal"
+    },
+    {
+      "artifact_binding_verification": "accepted manifest prefix and required component bytes matched",
+      "artifact_bindings": {
+        "accepted_files_manifest_sha256": "36e14317ae7699abc3a779e5c4e7f8a06147c6c7d0f118f4eab3e2eef1731797",
+        "accepted_manifest_provenance": "accepted-bindings.json retained",
+        "accepted_manifest_sha256": "12379cebb47bf096449d1ce46511f179e6880997c4b098e0354794bbd53d750b",
+        "boot_archive": "09a0639f452d5c8d388b5617204f7b1c355e4397612e115d496897bc2fa8b32d",
+        "compiler_jar": "170f366ba523f6bc2f3774fd88776cce5514d17f614747efadde893a4be43f24",
+        "driver": "2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336",
+        "frontend": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+        "module_envelope": "09f0b7cf326a5c5c2d6c8e20ade2c70df39928c5acc128464bbda37473747465",
+        "native_driver": "2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336",
+        "planner": "e09fa51150a2cd722f12fdb7c5cc49f24e0b3a575e2900723d264966a94db0bb",
+        "request_bound_installed_files": {},
+        "rts_jar": "ad9894f83b6d2934c117ec7c63cf5d19da0ac62b543d6e13002d373a0470d2ae",
+        "run_request_sha256": "1c19b5d033aa1465ded705424f7a9a692bb030d81f609cf4a6c891e98c4bb881",
+        "supervisor": "fe5e0636b9cdbed5ca5ffd16262fd352dcd365d7434d70c2e5af00a2d5d8a5fc"
+      },
+      "attempt_id": "677863a577ce64007794c7e7894f5387c026c244fb1db798a3564311f0f377df",
+      "compiler_arguments": [
+        "-o",
+        "cgrun008",
+        "cgrun008.hs",
+        "-O0"
+      ],
+      "discovered": false,
+      "discovery_evidence": "UNKNOWN: request/source membership alone is not official discovery",
+      "effective_flags": [
+        "-O0"
+      ],
+      "evidence": [
+        {
+          "path": "/private/tmp/jvm-ghc-local-functions-official-cgrun008-2/invocation.json",
+          "sha256": "17f29ad9362296138a587afecee98ef98613adbc5b732bccbf060086e9128a0e"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-local-functions-official-cgrun008-2/result.json",
+          "sha256": "fc1bd70e45dd2b034b53dcb64be0a55eb6345ec728f3a45829aa98f8f82f5807"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-local-functions-official-cgrun008-2/stdout.log",
+          "sha256": "f5b85d4bb7cfa6e284e49d137781d7a76cfb6015b81a7aafe5fa64f3d4943d15"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-local-functions-official-cgrun008-2/stderr.log",
+          "sha256": "d2b35cacadc66b7fad8dedd1be5244e17150a6625978c9330f831bd7a9cd6b1e"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun008-local-functions-1/run-request.json",
+          "sha256": "1c19b5d033aa1465ded705424f7a9a692bb030d81f609cf4a6c891e98c4bb881"
+        }
+      ],
+      "executed_at": "Fri Oct 30 20:50:12 2026",
+      "executed_at_utc": "2026-10-30T11:50:12.567251+00:00",
+      "execution_id": "UNKNOWN: no official selector observed",
+      "execution_identity_basis": "UNKNOWN: physical test-way execution could not be bound",
+      "execution_seconds": 49.05299679201562,
+      "execution_timestamp_basis": "retained timestamp carries explicit timezone offset",
+      "failure_detail": "",
+      "failure_phase": "NONE",
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_dirty_state": "dirty",
+      "harness_exit_code": 0,
+      "harness_source_commit": "014576701746c35931ce46d76826148500b9eaf1",
+      "harness_source_fingerprint": "d2d7be9af3f570cb36a184efba78a63f4b8b7943c8e1406ca6d53ae358f34126",
+      "implementation_commit": "014576701746c35931ce46d76826148500b9eaf1",
+      "implementation_dirty_state": "['?? state/leases/0029-native-accept-20261029.json']",
+      "implementation_source_fingerprint": "UNKNOWN: installed source-tree fingerprint was not retained",
+      "official_summary": "SKIPPED",
+      "outcome": "SKIPPED",
+      "outer_postcheck": "PASS",
+      "outer_status_scope": "outer invocation result; independent from official test/way result",
+      "profile": "{\"compiler_arguments\": [\"-o\", \"cgrun008\", \"cgrun008.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun008-1.sb\"}, \"profile_sha256\": \"999548dddc8a234a875edca6f825c7075ecbe6997bfbdfa3ab2161b8cb201a05\", \"way\": \"g1\"}",
+      "profile_content_sha256": "999548dddc8a234a875edca6f825c7075ecbe6997bfbdfa3ab2161b8cb201a05",
+      "recipe": "{\"compiler_arguments\": [\"-o\", \"cgrun008\", \"cgrun008.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun008-1.sb\"}, \"profile_sha256\": \"999548dddc8a234a875edca6f825c7075ecbe6997bfbdfa3ab2161b8cb201a05\", \"way\": \"g1\"}",
+      "request_selected": true,
+      "selection_definition": {
+        "all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+        "id": "58dbf5a489cec6ebaa70f919ae55f40928be65be46c32111670522c06ad4040b",
+        "members": [
+          {
+            "compiler_arguments": [
+              "-o",
+              "cgrun008",
+              "cgrun008.hs",
+              "-O0"
+            ],
+            "effective_flags": [
+              "-O0"
+            ],
+            "id": "b3a48bbeaafa3716f80bd6d74e15cfb13cb19b51e30691836f1d25b45952d611",
+            "profile_content_sha256": "999548dddc8a234a875edca6f825c7075ecbe6997bfbdfa3ab2161b8cb201a05",
+            "requested_flags": [
+              "-O0"
+            ],
+            "test": "cgrun008",
+            "way": "normal"
+          }
+        ],
+        "name": "ghc-testsuite:codeGen/should_run:cgrun008:normal",
+        "profile_bindings": {
+          "compiler": "d8abe374d24f8be6edd3774c563ca4cc20271e57add2903bdb1b520417ee2be4",
+          "runtime": "8e8eadb4171c272598d91959d1289e67fc634982cd7b167c44c8ab7855113a4d"
+        },
+        "suite": "codeGen/should_run",
+        "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+      },
+      "selection_id": "58dbf5a489cec6ebaa70f919ae55f40928be65be46c32111670522c06ad4040b",
+      "selection_member_id": "UNKNOWN: exact member recipe/profile is not reconciled",
+      "selection_name": "ghc-testsuite:codeGen/should_run:cgrun008:normal",
+      "skip_attribution_basis": "single normal selector and authoritative upstream skipped counter",
+      "source_membership": true,
+      "suite": "codeGen/should_run",
+      "test": "cgrun008",
+      "upstream_all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+      "way": "g1"
+    },
+    {
+      "artifact_bindings": {
+        "accepted_bindings_manifest_sha256": "12379cebb47bf096449d1ce46511f179e6880997c4b098e0354794bbd53d750b",
+        "requested_prefix": "/private/tmp/jvm-ghc-install-0029-local-functions-da50",
+        "scope": "intended installation only; compiler did not execute"
+      },
+      "attempt_id": "0a0fcb9cbc88a745a865d8844dec8d8d7ae895fda63cee9f7316c7d6b700801d",
+      "discovered": false,
+      "effective_flags": [
+        "UNKNOWN: no compile occurred"
+      ],
+      "evidence": [
+        {
+          "path": "/private/tmp/jvm-ghc-local-functions-official-cgrun008-1/invocation.json",
+          "sha256": "17f29ad9362296138a587afecee98ef98613adbc5b732bccbf060086e9128a0e"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-local-functions-official-cgrun008-1/result.json",
+          "sha256": "0435589adaf1e2833b9f6902489649e22f4d47825fcefe5ca109685c8ba9ca7b"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-local-functions-official-cgrun008-1/stdout.log",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-local-functions-official-cgrun008-1/stderr.log",
+          "sha256": "fcc8c12a66d3f805a96cb5e6b063b6edfd300644348a986bee60e22203e4283f"
+        }
+      ],
+      "executed_at": "UNKNOWN: no timezone-qualified execution timestamp retained before setup refusal",
+      "executed_at_utc": "UNKNOWN: pre-harness timestamp unavailable",
+      "execution_id": "UNKNOWN: no official test-way execution occurred",
+      "execution_identity_basis": "Pre-harness controller only; result pid25869 retained; excluded from physical testcase count",
+      "execution_seconds": 1.0317235840193462,
+      "execution_timestamp_basis": "UNKNOWN: setup controller did not retain launch wall-clock timestamp",
+      "failure_detail": "SETUP REFUSED: required owned empty work-root absent; no official discovery, compiler or program ran. Directly repaired by creating the owned directory; later successful execution is a separate attempt.",
+      "failure_phase": "SETUP_OR_DISCOVERY",
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_dirty_state": "UNKNOWN: legacy harness dirty state unavailable",
+      "harness_source_commit": "UNKNOWN: legacy harness commit unavailable",
+      "harness_source_fingerprint": "UNKNOWN: legacy harness fingerprint unavailable",
+      "implementation_commit": "014576701746c35931ce46d76826148500b9eaf1",
+      "implementation_dirty_state": "UNKNOWN: legacy event omitted dirty state",
+      "implementation_source_fingerprint": "UNKNOWN: legacy source fingerprint unavailable",
+      "outcome": "BLOCKED",
+      "profile": "Requested installed local-functions-da50/profile route; stopped before discovery and compilation",
+      "profile_content_sha256": "UNKNOWN: setup stopped before run-request binding",
+      "record_scope": "SETUP controller attempt, not an official testcase or denominator member",
+      "request_selected": true,
+      "selection_definition": {},
+      "selection_id": "UNKNOWN: setup refused before discovery/selection binding",
+      "selection_member_id": "UNKNOWN: no official member discovered",
+      "selection_name": "ghc-testsuite:codeGen/should_run:cgrun008:normal",
+      "suite": "codeGen/should_run",
+      "test": "cgrun008",
+      "way": "normal"
+    },
+    {
+      "artifact_binding_verification": "accepted manifest prefix and required component bytes matched",
+      "artifact_bindings": {
+        "accepted_files_manifest_sha256": "6524334c82a332349a81b28991d9224ffccfc304876363601f86585744580ac9",
+        "accepted_manifest_provenance": "accepted-bindings.json retained",
+        "accepted_manifest_sha256": "b9c8078df296b1c508589f3320ff6c6ed773cba7756ccb302f3944d0f66d7976",
+        "boot_archive": "09a0639f452d5c8d388b5617204f7b1c355e4397612e115d496897bc2fa8b32d",
+        "compiler_jar": "170f366ba523f6bc2f3774fd88776cce5514d17f614747efadde893a4be43f24",
+        "driver": "2a21acaa171e251e40fe1e9052e864f2dd91db122853ac390353d16070bf1218",
+        "frontend": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+        "module_envelope": "1bcf1e8a4490810a9e08a38cfa01e999886e41312cae79182b36d81638aa5187",
+        "native_driver": "2a21acaa171e251e40fe1e9052e864f2dd91db122853ac390353d16070bf1218",
+        "planner": "e09fa51150a2cd722f12fdb7c5cc49f24e0b3a575e2900723d264966a94db0bb",
+        "request_bound_installed_files": {},
+        "rts_jar": "ad9894f83b6d2934c117ec7c63cf5d19da0ac62b543d6e13002d373a0470d2ae",
+        "run_request_sha256": "e4e9a60b95b903ed2fae3cc6a8c94f64caf3622d41dc91893042f892153d42c7",
+        "supervisor": "fe5e0636b9cdbed5ca5ffd16262fd352dcd365d7434d70c2e5af00a2d5d8a5fc"
+      },
+      "attempt_id": "60926cef25f48ce073c0c28e3cdaf2e474d13a34f9ba32bf23775315ea91c40e",
+      "compiler_arguments": [
+        "-o",
+        "cgrun009",
+        "cgrun009.hs",
+        "-O0"
+      ],
+      "discovered": true,
+      "discovery_evidence": "official test/way marker in retained run output",
+      "effective_flags": [
+        "-O0"
+      ],
+      "evidence": [
+        {
+          "path": "/private/tmp/jvm-ghc-closed-predicate-official-cgrun009-1/invocation.json",
+          "sha256": "b1779bbaed0f4cd5dd80d7362a738c5cf8423c5c08ca7c2f8a329a0a9e767481"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-closed-predicate-official-cgrun009-1/result.json",
+          "sha256": "e81e7056a9335b2d9ee9b951811f16f3d73763517d4fb0622ac005acdad24c23"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-closed-predicate-official-cgrun009-1/stdout.log",
+          "sha256": "9d15c097be5330d2aa4870dc7351cf910c3837b8a6b48d69995b0063ac8434a7"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-closed-predicate-official-cgrun009-1/stderr.log",
+          "sha256": "d2b35cacadc66b7fad8dedd1be5244e17150a6625978c9330f831bd7a9cd6b1e"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun009-closed-predicate-1/run-request.json",
+          "sha256": "e4e9a60b95b903ed2fae3cc6a8c94f64caf3622d41dc91893042f892153d42c7"
+        }
+      ],
+      "executed_at": "Fri Oct 30 23:17:25 2026",
+      "executed_at_utc": "2026-10-30T14:17:24.851146+00:00",
+      "execution_id": "e29d5cfd7144476be673ae9d34a353f5179927c0491cd70d08473156b528446b",
+      "execution_identity_basis": "hash of retained result/stdout/stderr plus test, way and occurrence; excludes outcome and artifact manifest",
+      "execution_seconds": 84.50462141699973,
+      "execution_timestamp_basis": "retained timestamp carries explicit timezone offset",
+      "failure_detail": "",
+      "failure_phase": "NONE",
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_dirty_state": "dirty",
+      "harness_exit_code": 0,
+      "harness_source_commit": "acc3821aac4653ad47193ac9c7e7a2237c2d3ddd",
+      "harness_source_fingerprint": "fa7beb4a8bfe24e14b7b96372910c572903e9aa422d526f260debd3c4b4250a6",
+      "implementation_commit": "acc3821aac4653ad47193ac9c7e7a2237c2d3ddd",
+      "implementation_dirty_state": "?? state/leases/0029-native-accept-20261029.json\n",
+      "implementation_source_fingerprint": "UNKNOWN: installed source-tree fingerprint was not retained",
+      "official_summary": "PASS",
+      "outcome": "PASS",
+      "outer_postcheck": "PASS",
+      "outer_status_scope": "outer invocation result; independent from official test/way result",
+      "profile": "{\"compiler_arguments\": [\"-o\", \"cgrun009\", \"cgrun009.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun009-closed-1.sb\"}, \"profile_sha256\": \"b94c216fa20342cc5573837fc12af107affaccb8e30caaec4286c5d75741685e\", \"way\": \"normal\"}",
+      "profile_content_sha256": "b94c216fa20342cc5573837fc12af107affaccb8e30caaec4286c5d75741685e",
+      "recipe": "{\"compiler_arguments\": [\"-o\", \"cgrun009\", \"cgrun009.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun009-closed-1.sb\"}, \"profile_sha256\": \"b94c216fa20342cc5573837fc12af107affaccb8e30caaec4286c5d75741685e\", \"way\": \"normal\"}",
+      "request_selected": true,
+      "selection_definition": {
+        "all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+        "id": "8381d08be63646ded15cb099bf0b3be7e948057fc2b054f869c5e266928a5f8c",
+        "members": [
+          {
+            "compiler_arguments": [
+              "-o",
+              "cgrun009",
+              "cgrun009.hs",
+              "-O0"
+            ],
+            "effective_flags": [
+              "-O0"
+            ],
+            "id": "2e534db94c3373d88cfd2e11e57c07fc9e3b3d4f2fa6adb6b7d3d5d470df67fd",
+            "profile_content_sha256": "b94c216fa20342cc5573837fc12af107affaccb8e30caaec4286c5d75741685e",
+            "requested_flags": [
+              "-O0"
+            ],
+            "test": "cgrun009",
+            "way": "normal"
+          }
+        ],
+        "name": "ghc-testsuite:codeGen/should_run:cgrun009:normal",
+        "profile_bindings": {
+          "compiler": "d8abe374d24f8be6edd3774c563ca4cc20271e57add2903bdb1b520417ee2be4",
+          "runtime": "b747ce63ae63568bbf5e4e438bb60f5cd91a296059abe37eaafb3a24af389626"
+        },
+        "suite": "codeGen/should_run",
+        "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+      },
+      "selection_id": "8381d08be63646ded15cb099bf0b3be7e948057fc2b054f869c5e266928a5f8c",
+      "selection_member_id": "2e534db94c3373d88cfd2e11e57c07fc9e3b3d4f2fa6adb6b7d3d5d470df67fd",
+      "selection_name": "ghc-testsuite:codeGen/should_run:cgrun009:normal",
+      "skip_attribution_basis": "NOT_APPLICABLE",
+      "source_membership": true,
+      "suite": "codeGen/should_run",
+      "test": "cgrun009",
+      "upstream_all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+      "way": "normal"
+    },
+    {
+      "artifact_binding_verification": "accepted manifest prefix and required component bytes matched",
+      "artifact_bindings": {
+        "accepted_files_manifest_sha256": "6524334c82a332349a81b28991d9224ffccfc304876363601f86585744580ac9",
+        "accepted_manifest_provenance": "accepted-bindings.json retained",
+        "accepted_manifest_sha256": "b9c8078df296b1c508589f3320ff6c6ed773cba7756ccb302f3944d0f66d7976",
+        "boot_archive": "09a0639f452d5c8d388b5617204f7b1c355e4397612e115d496897bc2fa8b32d",
+        "compiler_jar": "170f366ba523f6bc2f3774fd88776cce5514d17f614747efadde893a4be43f24",
+        "driver": "2a21acaa171e251e40fe1e9052e864f2dd91db122853ac390353d16070bf1218",
+        "frontend": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+        "module_envelope": "1bcf1e8a4490810a9e08a38cfa01e999886e41312cae79182b36d81638aa5187",
+        "native_driver": "2a21acaa171e251e40fe1e9052e864f2dd91db122853ac390353d16070bf1218",
+        "planner": "e09fa51150a2cd722f12fdb7c5cc49f24e0b3a575e2900723d264966a94db0bb",
+        "request_bound_installed_files": {},
+        "rts_jar": "ad9894f83b6d2934c117ec7c63cf5d19da0ac62b543d6e13002d373a0470d2ae",
+        "run_request_sha256": "e4e9a60b95b903ed2fae3cc6a8c94f64caf3622d41dc91893042f892153d42c7",
+        "supervisor": "fe5e0636b9cdbed5ca5ffd16262fd352dcd365d7434d70c2e5af00a2d5d8a5fc"
+      },
+      "attempt_id": "4152693f68ccf46448c5e5e5a41dc46a3559427a2904d0527ddef75997bec329",
+      "compiler_arguments": [
+        "-o",
+        "cgrun009",
+        "cgrun009.hs",
+        "-O0"
+      ],
+      "discovered": false,
+      "discovery_evidence": "UNKNOWN: request/source membership alone is not official discovery",
+      "effective_flags": [
+        "-O0"
+      ],
+      "evidence": [
+        {
+          "path": "/private/tmp/jvm-ghc-closed-predicate-official-cgrun009-1/invocation.json",
+          "sha256": "b1779bbaed0f4cd5dd80d7362a738c5cf8423c5c08ca7c2f8a329a0a9e767481"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-closed-predicate-official-cgrun009-1/result.json",
+          "sha256": "e81e7056a9335b2d9ee9b951811f16f3d73763517d4fb0622ac005acdad24c23"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-closed-predicate-official-cgrun009-1/stdout.log",
+          "sha256": "9d15c097be5330d2aa4870dc7351cf910c3837b8a6b48d69995b0063ac8434a7"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-closed-predicate-official-cgrun009-1/stderr.log",
+          "sha256": "d2b35cacadc66b7fad8dedd1be5244e17150a6625978c9330f831bd7a9cd6b1e"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun009-closed-predicate-1/run-request.json",
+          "sha256": "e4e9a60b95b903ed2fae3cc6a8c94f64caf3622d41dc91893042f892153d42c7"
+        }
+      ],
+      "executed_at": "Fri Oct 30 23:17:25 2026",
+      "executed_at_utc": "2026-10-30T14:17:24.851146+00:00",
+      "execution_id": "UNKNOWN: no official selector observed",
+      "execution_identity_basis": "UNKNOWN: physical test-way execution could not be bound",
+      "execution_seconds": 84.50462141699973,
+      "execution_timestamp_basis": "retained timestamp carries explicit timezone offset",
+      "failure_detail": "",
+      "failure_phase": "NONE",
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_dirty_state": "dirty",
+      "harness_exit_code": 0,
+      "harness_source_commit": "acc3821aac4653ad47193ac9c7e7a2237c2d3ddd",
+      "harness_source_fingerprint": "fa7beb4a8bfe24e14b7b96372910c572903e9aa422d526f260debd3c4b4250a6",
+      "implementation_commit": "acc3821aac4653ad47193ac9c7e7a2237c2d3ddd",
+      "implementation_dirty_state": "?? state/leases/0029-native-accept-20261029.json\n",
+      "implementation_source_fingerprint": "UNKNOWN: installed source-tree fingerprint was not retained",
+      "official_summary": "SKIPPED",
+      "outcome": "SKIPPED",
+      "outer_postcheck": "PASS",
+      "outer_status_scope": "outer invocation result; independent from official test/way result",
+      "profile": "{\"compiler_arguments\": [\"-o\", \"cgrun009\", \"cgrun009.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun009-closed-1.sb\"}, \"profile_sha256\": \"b94c216fa20342cc5573837fc12af107affaccb8e30caaec4286c5d75741685e\", \"way\": \"g1\"}",
+      "profile_content_sha256": "b94c216fa20342cc5573837fc12af107affaccb8e30caaec4286c5d75741685e",
+      "recipe": "{\"compiler_arguments\": [\"-o\", \"cgrun009\", \"cgrun009.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun009-closed-1.sb\"}, \"profile_sha256\": \"b94c216fa20342cc5573837fc12af107affaccb8e30caaec4286c5d75741685e\", \"way\": \"g1\"}",
+      "request_selected": true,
+      "selection_definition": {
+        "all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+        "id": "8381d08be63646ded15cb099bf0b3be7e948057fc2b054f869c5e266928a5f8c",
+        "members": [
+          {
+            "compiler_arguments": [
+              "-o",
+              "cgrun009",
+              "cgrun009.hs",
+              "-O0"
+            ],
+            "effective_flags": [
+              "-O0"
+            ],
+            "id": "2e534db94c3373d88cfd2e11e57c07fc9e3b3d4f2fa6adb6b7d3d5d470df67fd",
+            "profile_content_sha256": "b94c216fa20342cc5573837fc12af107affaccb8e30caaec4286c5d75741685e",
+            "requested_flags": [
+              "-O0"
+            ],
+            "test": "cgrun009",
+            "way": "normal"
+          }
+        ],
+        "name": "ghc-testsuite:codeGen/should_run:cgrun009:normal",
+        "profile_bindings": {
+          "compiler": "d8abe374d24f8be6edd3774c563ca4cc20271e57add2903bdb1b520417ee2be4",
+          "runtime": "b747ce63ae63568bbf5e4e438bb60f5cd91a296059abe37eaafb3a24af389626"
+        },
+        "suite": "codeGen/should_run",
+        "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+      },
+      "selection_id": "8381d08be63646ded15cb099bf0b3be7e948057fc2b054f869c5e266928a5f8c",
+      "selection_member_id": "UNKNOWN: exact member recipe/profile is not reconciled",
+      "selection_name": "ghc-testsuite:codeGen/should_run:cgrun009:normal",
+      "skip_attribution_basis": "single normal selector and authoritative upstream skipped counter",
+      "source_membership": true,
+      "suite": "codeGen/should_run",
+      "test": "cgrun009",
+      "upstream_all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+      "way": "g1"
+    },
+    {
+      "artifact_binding_verification": "accepted manifest prefix and required component bytes matched",
+      "artifact_bindings": {
+        "accepted_files_manifest_sha256": "3ef4641d3f300faea9bd952adf78304cd012d78c1118b2a698e742543fe93eee",
+        "accepted_manifest_provenance": "accepted-bindings.json retained",
+        "accepted_manifest_sha256": "3b52dbea46e2a21500e5712a4133ad924d8a05fd81efa141afe0140a51bb74eb",
+        "boot_archive": "09a0639f452d5c8d388b5617204f7b1c355e4397612e115d496897bc2fa8b32d",
+        "compiler_jar": "fb3594c4fac229f89e7cc7eadde5b6dd7f54d9e9a3d3148842a9d8dadbfc40f1",
+        "driver": "2a21acaa171e251e40fe1e9052e864f2dd91db122853ac390353d16070bf1218",
+        "frontend": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+        "module_envelope": "517d2e244e1b433a3220a07e9d6ee4116e19e3302a79349eb920f808adc8adce",
+        "native_driver": "2a21acaa171e251e40fe1e9052e864f2dd91db122853ac390353d16070bf1218",
+        "planner": "e09fa51150a2cd722f12fdb7c5cc49f24e0b3a575e2900723d264966a94db0bb",
+        "request_bound_installed_files": {},
+        "rts_jar": "ad9894f83b6d2934c117ec7c63cf5d19da0ac62b543d6e13002d373a0470d2ae",
+        "run_request_sha256": "af71e28f6b984ccb7cfd63d612db2e0e4483431037ba2da5c730bb7006c9ad2d",
+        "supervisor": "fe5e0636b9cdbed5ca5ffd16262fd352dcd365d7434d70c2e5af00a2d5d8a5fc"
+      },
+      "attempt_id": "7b411ddea6b784c40c3767e0ece6078e92a31e08f5148cb4e6fe3e060090ce8f",
+      "compiler_arguments": [
+        "-o",
+        "cgrun010",
+        "cgrun010.hs",
+        "-O0"
+      ],
+      "discovered": true,
+      "discovery_evidence": "official test/way marker in retained run output",
+      "effective_flags": [
+        "-O0"
+      ],
+      "evidence": [
+        {
+          "path": "/private/tmp/jvm-ghc-010-literal-official-cgrun010-2/invocation.json",
+          "sha256": "b5d87f092538d7774e653f7e23829aa4ad0f1e1ea7f7b8a70d42a60bb3dc6e3a"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-010-literal-official-cgrun010-2/result.json",
+          "sha256": "ad81663e6aa3803abf59874d8cff262812423babd2e210f9ce3550104e8c662a"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-010-literal-official-cgrun010-2/stdout.log",
+          "sha256": "678e71182b00245357b98f89cf8ff3b4328441d140b208277585aa6c17b18ac2"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-010-literal-official-cgrun010-2/stderr.log",
+          "sha256": "d2b35cacadc66b7fad8dedd1be5244e17150a6625978c9330f831bd7a9cd6b1e"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun010-literal-caf-1/run-request.json",
+          "sha256": "af71e28f6b984ccb7cfd63d612db2e0e4483431037ba2da5c730bb7006c9ad2d"
+        }
+      ],
+      "executed_at": "Sat Oct 31 01:26:17 2026",
+      "executed_at_utc": "2026-10-30T16:26:16.991157+00:00",
+      "execution_id": "ae65d5b72d8431d8a714155536eb27bf4320620aa0bd58dc25739e63e8686856",
+      "execution_identity_basis": "hash of retained result/stdout/stderr plus test, way and occurrence; excludes outcome and artifact manifest",
+      "execution_seconds": 72.29003249999369,
+      "execution_timestamp_basis": "retained timestamp carries explicit timezone offset",
+      "failure_detail": "",
+      "failure_phase": "NONE",
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_dirty_state": "dirty",
+      "harness_exit_code": 0,
+      "harness_source_commit": "e720be26b6c304a666c4c1652dc557d874e6e142",
+      "harness_source_fingerprint": "9d01436b14e45ea1895e1227b4f8e7547bccda92c5033e41cd4ddcad4ea267dd",
+      "implementation_commit": "09dcd63d7090cb1e4b3f5dc44168724a58d1497c",
+      "implementation_dirty_state": "?? state/leases/0029-native-accept-20261029.json\n",
+      "implementation_source_fingerprint": "UNKNOWN: installed source-tree fingerprint was not retained",
+      "official_summary": "PASS",
+      "outcome": "PASS",
+      "outer_postcheck": "PASS",
+      "outer_status_scope": "outer invocation result; independent from official test/way result",
+      "profile": "{\"compiler_arguments\": [\"-o\", \"cgrun010\", \"cgrun010.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun010-literal-1.sb\"}, \"profile_sha256\": \"d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79\", \"way\": \"normal\"}",
+      "profile_content_sha256": "d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79",
+      "recipe": "{\"compiler_arguments\": [\"-o\", \"cgrun010\", \"cgrun010.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun010-literal-1.sb\"}, \"profile_sha256\": \"d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79\", \"way\": \"normal\"}",
+      "request_selected": true,
+      "selection_definition": {
+        "all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+        "id": "6e4bf76babd0591004b324796ef8e09e50c9b65140b35e84e1d8397a856cbd89",
+        "members": [
+          {
+            "compiler_arguments": [
+              "-o",
+              "cgrun010",
+              "cgrun010.hs",
+              "-O0"
+            ],
+            "effective_flags": [
+              "-O0"
+            ],
+            "id": "c9e615d4e2e005ec5252836f6d4d278c44771733ee3e23b67a934c83e35acd93",
+            "profile_content_sha256": "d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79",
+            "requested_flags": [
+              "-O0"
+            ],
+            "test": "cgrun010",
+            "way": "normal"
+          }
+        ],
+        "name": "ghc-testsuite:codeGen/should_run:cgrun010:normal",
+        "profile_bindings": {
+          "compiler": "d8abe374d24f8be6edd3774c563ca4cc20271e57add2903bdb1b520417ee2be4",
+          "runtime": "db9cf2449dc4ef73196687a27206a4e89b3b2403b1326631ba1ae3d87d2adc75"
+        },
+        "suite": "codeGen/should_run",
+        "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+      },
+      "selection_id": "6e4bf76babd0591004b324796ef8e09e50c9b65140b35e84e1d8397a856cbd89",
+      "selection_member_id": "c9e615d4e2e005ec5252836f6d4d278c44771733ee3e23b67a934c83e35acd93",
+      "selection_name": "ghc-testsuite:codeGen/should_run:cgrun010:normal",
+      "skip_attribution_basis": "NOT_APPLICABLE",
+      "source_membership": true,
+      "suite": "codeGen/should_run",
+      "test": "cgrun010",
+      "upstream_all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+      "way": "normal"
+    },
+    {
+      "artifact_binding_verification": "accepted manifest prefix and required component bytes matched",
+      "artifact_bindings": {
+        "accepted_files_manifest_sha256": "3ef4641d3f300faea9bd952adf78304cd012d78c1118b2a698e742543fe93eee",
+        "accepted_manifest_provenance": "accepted-bindings.json retained",
+        "accepted_manifest_sha256": "3b52dbea46e2a21500e5712a4133ad924d8a05fd81efa141afe0140a51bb74eb",
+        "boot_archive": "09a0639f452d5c8d388b5617204f7b1c355e4397612e115d496897bc2fa8b32d",
+        "compiler_jar": "fb3594c4fac229f89e7cc7eadde5b6dd7f54d9e9a3d3148842a9d8dadbfc40f1",
+        "driver": "2a21acaa171e251e40fe1e9052e864f2dd91db122853ac390353d16070bf1218",
+        "frontend": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+        "module_envelope": "517d2e244e1b433a3220a07e9d6ee4116e19e3302a79349eb920f808adc8adce",
+        "native_driver": "2a21acaa171e251e40fe1e9052e864f2dd91db122853ac390353d16070bf1218",
+        "planner": "e09fa51150a2cd722f12fdb7c5cc49f24e0b3a575e2900723d264966a94db0bb",
+        "request_bound_installed_files": {},
+        "rts_jar": "ad9894f83b6d2934c117ec7c63cf5d19da0ac62b543d6e13002d373a0470d2ae",
+        "run_request_sha256": "af71e28f6b984ccb7cfd63d612db2e0e4483431037ba2da5c730bb7006c9ad2d",
+        "supervisor": "fe5e0636b9cdbed5ca5ffd16262fd352dcd365d7434d70c2e5af00a2d5d8a5fc"
+      },
+      "attempt_id": "b3c05b7a8dbcf58a44a327f648e94d0aef213c5c5a4d9c34cf8e195c8599489a",
+      "compiler_arguments": [
+        "-o",
+        "cgrun010",
+        "cgrun010.hs",
+        "-O0"
+      ],
+      "discovered": false,
+      "discovery_evidence": "UNKNOWN: request/source membership alone is not official discovery",
+      "effective_flags": [
+        "-O0"
+      ],
+      "evidence": [
+        {
+          "path": "/private/tmp/jvm-ghc-010-literal-official-cgrun010-2/invocation.json",
+          "sha256": "b5d87f092538d7774e653f7e23829aa4ad0f1e1ea7f7b8a70d42a60bb3dc6e3a"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-010-literal-official-cgrun010-2/result.json",
+          "sha256": "ad81663e6aa3803abf59874d8cff262812423babd2e210f9ce3550104e8c662a"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-010-literal-official-cgrun010-2/stdout.log",
+          "sha256": "678e71182b00245357b98f89cf8ff3b4328441d140b208277585aa6c17b18ac2"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-010-literal-official-cgrun010-2/stderr.log",
+          "sha256": "d2b35cacadc66b7fad8dedd1be5244e17150a6625978c9330f831bd7a9cd6b1e"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun010-literal-caf-1/run-request.json",
+          "sha256": "af71e28f6b984ccb7cfd63d612db2e0e4483431037ba2da5c730bb7006c9ad2d"
+        }
+      ],
+      "executed_at": "Sat Oct 31 01:26:17 2026",
+      "executed_at_utc": "2026-10-30T16:26:16.991157+00:00",
+      "execution_id": "UNKNOWN: no official selector observed",
+      "execution_identity_basis": "UNKNOWN: physical test-way execution could not be bound",
+      "execution_seconds": 72.29003249999369,
+      "execution_timestamp_basis": "retained timestamp carries explicit timezone offset",
+      "failure_detail": "",
+      "failure_phase": "NONE",
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_dirty_state": "dirty",
+      "harness_exit_code": 0,
+      "harness_source_commit": "e720be26b6c304a666c4c1652dc557d874e6e142",
+      "harness_source_fingerprint": "9d01436b14e45ea1895e1227b4f8e7547bccda92c5033e41cd4ddcad4ea267dd",
+      "implementation_commit": "09dcd63d7090cb1e4b3f5dc44168724a58d1497c",
+      "implementation_dirty_state": "?? state/leases/0029-native-accept-20261029.json\n",
+      "implementation_source_fingerprint": "UNKNOWN: installed source-tree fingerprint was not retained",
+      "official_summary": "SKIPPED",
+      "outcome": "SKIPPED",
+      "outer_postcheck": "PASS",
+      "outer_status_scope": "outer invocation result; independent from official test/way result",
+      "profile": "{\"compiler_arguments\": [\"-o\", \"cgrun010\", \"cgrun010.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun010-literal-1.sb\"}, \"profile_sha256\": \"d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79\", \"way\": \"g1\"}",
+      "profile_content_sha256": "d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79",
+      "recipe": "{\"compiler_arguments\": [\"-o\", \"cgrun010\", \"cgrun010.hs\", \"-O0\"], \"flags\": [\"-O0\"], \"profile_paths\": {\"compiler\": \"/private/tmp/jvm-ghc-0029-admitted/compiler-fp-native-reference-3.sb\", \"runtime\": \"/private/tmp/jvm-ghc-0029-admitted/official-runtime-cgrun010-literal-1.sb\"}, \"profile_sha256\": \"d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79\", \"way\": \"g1\"}",
+      "request_selected": true,
+      "selection_definition": {
+        "all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+        "id": "6e4bf76babd0591004b324796ef8e09e50c9b65140b35e84e1d8397a856cbd89",
+        "members": [
+          {
+            "compiler_arguments": [
+              "-o",
+              "cgrun010",
+              "cgrun010.hs",
+              "-O0"
+            ],
+            "effective_flags": [
+              "-O0"
+            ],
+            "id": "c9e615d4e2e005ec5252836f6d4d278c44771733ee3e23b67a934c83e35acd93",
+            "profile_content_sha256": "d77a154dd3958e773fd4bea1e26825ac34f210ab6b3c22db5919c96cde28ff79",
+            "requested_flags": [
+              "-O0"
+            ],
+            "test": "cgrun010",
+            "way": "normal"
+          }
+        ],
+        "name": "ghc-testsuite:codeGen/should_run:cgrun010:normal",
+        "profile_bindings": {
+          "compiler": "d8abe374d24f8be6edd3774c563ca4cc20271e57add2903bdb1b520417ee2be4",
+          "runtime": "db9cf2449dc4ef73196687a27206a4e89b3b2403b1326631ba1ae3d87d2adc75"
+        },
+        "suite": "codeGen/should_run",
+        "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+      },
+      "selection_id": "6e4bf76babd0591004b324796ef8e09e50c9b65140b35e84e1d8397a856cbd89",
+      "selection_member_id": "UNKNOWN: exact member recipe/profile is not reconciled",
+      "selection_name": "ghc-testsuite:codeGen/should_run:cgrun010:normal",
+      "skip_attribution_basis": "single normal selector and authoritative upstream skipped counter",
+      "source_membership": true,
+      "suite": "codeGen/should_run",
+      "test": "cgrun010",
+      "upstream_all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+      "way": "g1"
     }
   ],
   "schema": 2

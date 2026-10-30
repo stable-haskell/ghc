@@ -543,7 +543,7 @@ compilation, with bound production source/JSTG/JAR receipts and two copied-JAR
 launches each. Evidence is under
 `.build/deliverables/no-python-assets-batch-20261030/`. This tests absence of
 production Python assets, with Python available to independent test tooling;
-global Python execution/read denial remains a separate unqualified claim.
+global Python execution/read denial is not required by the current acceptance decision.
 
 Installed native `--prune` now passes fresh multi-module Hello, a changed
 greeting, four copied-only JAR launches, and failed-fresh/failed-rebuild
@@ -560,8 +560,91 @@ For the retained `Main.hs` and `Greeting.hs`, the demonstrated compile command
 uses the installed `jvm-unknown-java25-ghc` with
 `+RTS -M384m -RTS -O1 --timings --prune Main.hs -o Main.jar`.
 The standalone JAR needs none of the compiler installation at runtime.
-This establishes the Python-assets-absent route; the separate whole-CLI
-Python execution/read-denial fixture remains unqualified.
+This establishes the bound Python-assets-absent route. The 2026-10-30 operator
+acceptance requires the practical companion checks: invocation-recording failing
+Python interpreter shims first on PATH, plus inspection of bound executables,
+dependency records and observed production child commands for absolute Python
+interpreters. Reuse unchanged successful compile/prune/publication/JAR evidence.
+Global OS-level Python execution/read denial is not required; the old nested-
+sandbox failures are historical evidence and no longer gate Goal 0029.
+
+The maintained practical companion command is
+`nix develop -c make native-practical-no-python-check`, under the existing
+exclusive heavy lease with `GHC_JVM_NATIVE_PLAN_LEASED=1`,
+`GHC_JVM_DEMO_CMD`, `GHC_JVM_TEST_COMPILER_PROFILE` and
+`GHC_JVM_NATIVE_ONLY_FIXTURE` bound to the copied candidate. It compiles fresh
+and changed sources with `--prune`, tests the failing recording interpreter
+shims, and runs the copied JARs. Unchanged publication-failure evidence is
+carried separately. The retained command records observe the test harness's
+CLI/JAR launches; native-driver descendant dependencies also receive code and
+installed-record inspection. This is practical dependency acceptance, not
+complete descendant tracing or global interpreter exclusion. The companion
+passed in 219.814 seconds on the bound native-only `92b00f346` installation
+with planner `6a0642b9b`: fresh and changed `--prune` compiles, three copied-JAR
+runs, empty interpreter-shim log, absent Python helpers and no absolute Python
+interpreter in the inspected outer command records. Native-driver/tool-record
+review supplies the stated inner dependency check; no descendant tracing claim.
+The already-bound failure-atomicity result remains carried unchanged.
+
+The local-function batch also passed fresh installed Hello and the original
+upstream `cgrun008` at `-O0`, with two copied-JAR launches each (123.617 seconds):
+exact `Hello JVM!\n` and `12\n`, empty runtime stderr, exit 0. Its new native
+producer is `1109a6096`, API consumer `948d301bf`, native CLI `92b00f346`, and
+planner `6a0642b9b`; exact component hashes and runnable `Hello.jar` /
+`cgrun008.jar` are in `.build/deliverables/local-functions-da50-20261030/`.
+The official pinned GHC harness subsequently passed `cgrun008(normal)` at `-O0`
+(1/1, 49.053 seconds; `g1` skipped) on integrated source
+`014576701746c35931ce46d76826148500b9eaf1`. Demonstrated profile: pinned GHC
+9.14 source `2c2ebfa8a18a017f023d3681efc98e6731281abd`, base 4.22.0.0,
+JSTG 2.2 draft / RTS 0.4 draft, Temurin 25.0.3, macOS 26.5.2 arm64 / 64-bit
+native profile. These are early selected results, not full Goal 0029 or
+arbitrary Haskell compatibility.
+
+The next closed-predicate batch passed fresh installed Hello, `cgrun008`
+and `cgrun009`, with two copied-JAR launches each (293.690 seconds): exact
+`Hello JVM!\n`, `12\n` and `5\n`, empty runtime stderr, exit 0. The native
+producer author commit is `e8093d90b`, integrated as
+`acc3821aac4653ad47193ac9c7e7a2237c2d3ddd`; its formal-scope fix preserves
+closure capture and escape refusal. The Java API consumer and RTS are unchanged.
+The installed candidate is `/private/tmp/jvm-ghc-install-0029-closed-predicate-acc382`.
+Exact 668-file bindings, component lineage, sources and runnable JARs are in
+`.build/deliverables/closed-predicate-acc382-20261030/`. The official pinned
+harness then passed `cgrun009(normal)` at `-O0` (1/1, 84.505 seconds; `g1`
+skipped, zero unexpected/framework failures). The ledger retains the earlier
+compile failure and names the implementation commit on this new attempt.
+The demonstrated profile above still applies; other named selections carry
+at their own tested commits. This does not establish whole-goal completion.
+
+The closed literal-CAF slice at
+`09dcd63d7090cb1e4b3f5dc44168724a58d1497c` additionally passed fresh installed
+Hello, original `cgrun010` (output `7\n`) and its changed-source twin
+(output `11\n`), with two copied-JAR launches each, empty runtime stderr,
+exit 0 and the maintained owned-process/extraction cleanup assertions.
+The three-case batch reached its 300-second work deadline after Hello and
+original 010 passed; only the unfinished twin was rerun, passing in 90.111 s.
+The earlier stale boot-archive producer-input refusal is retained. The archive
+was rebuilt with the current consumer (33.324 s), then installed and validated
+in a fresh prefix (398.955 s); no producer hashes were patched to claim reuse.
+The official pinned harness passed `cgrun010(normal)/-O0` (1/1, 72.290 s;
+`g1` skipped, zero unexpected/framework failures). The ledger preserves its
+historical failures and attributes this pass to the commit above.
+
+The qualified prefix is
+`/private/tmp/jvm-ghc-install-0029-literal-caf-current-09dcd63`.
+Exact 668-file bindings, source programs and runnable `Hello.jar`,
+`cgrun010.jar`, `cgrun010-twin.jar` are retained under
+`.build/deliverables/literal-caf-09dcd63-20261031/`. For example:
+
+```sh
+/private/tmp/jvm-ghc-install-0029-literal-caf-current-09dcd63/bin/jvm-unknown-java25-ghc Main.hs
+java -jar Main.jar
+```
+
+Use the demonstrated Java 25 profile above. GHC removes the source tuple in
+010 before JSTG: this qualifies closed literal-constructor CAF support, not
+a general tuple implementation. Existing CLI/pruner/RTS components retain
+their separately recorded lineage. Other upstream selections remain carried
+at their own tested commits; full Goal 0029 and broad compatibility remain open.
 
 The method-envelope signed-int64 transport regression uses an actual native
 Float envelope (generated by `ModuleBoxedFpCaseRouteCheck`). Under the existing
@@ -656,10 +739,11 @@ Earlier bound installations passed changed-greeting recompilation, `-o` and
 paths containing spaces, failed-build atomicity and four installed option checks.
 A copied installation without Python assets passed a fresh compile and two
 copied-JAR runs. Their original bindings remain in Goal 0028 CURRENT; they are
-not fresh executions of every vector on the latest helper. The stronger Python
-execution/read denial test is blocked before compilation by differing nested
-sandbox policy application; global Python exclusion is unqualified. Fresh
-toolchain setup and broader compatibility remain unqualified.
+not fresh executions of every vector on the latest helper. The old whole-CLI
+Python execution/read denial test failed before compilation under differing
+nested sandbox policies. It is historical platform evidence, not a current
+acceptance gate. Practical no-Python-dependency acceptance is described above;
+broader compatibility remains unqualified.
 
 The later reviewed REF-case batch refreshed that prepared installation with
 native envelope helper `a0f77fd08ec01485c75e4b0a5c58c09b1dc242c0f310aa536795c21fb21cfac1`,
@@ -710,7 +794,7 @@ lowercase hexadecimal digits and a newline. This is a setup build dependency,
 not a helper invocation during installation. The install does not install or
 first run the legacy Python command, helper modules, `jstg2`, or
 `validator-pythonpath.txt`. Setup still uses the existing build tools; this
-layout does not establish a global Python execution/read exclusion.
+layout does not claim global Python execution/read exclusion, which is not required.
 
 `install-demo` remains the explicit legacy Python installation, and
 `install-demo-native` retains that legacy normal command alongside the native
@@ -776,7 +860,7 @@ stale historical `42bc` provenance (retained while actual
 | Missing dep, failed fresh | refusal + 38.9s no-final | post-fix missing-module |
 | Prune equivalence | `0aaaa` + NoPy 2 prune (`170` only) | — |
 | Validation parity | `29f` 37+15 while closure same | — |
-| No-Python denial | 4+2 PASS + audit (`170` only) | alias/Goal still gated |
+| Historical no-Python denial | 4+2 PASS + audit (`170` only) | Retired as a Goal 0029 gate; practical acceptance above applies |
 | Auto ONE/ZERO/MULTIPLE (combined 3/3) | product CLI `8e56` / compiler `da22` / prefix `656`: ONE 9-row receipt, ZERO exact Hello, MULTIPLE 1/1 | closed-NoPython proof still owed |
 | Goal29 whole backend | 9 plan lanes + checks wired, scoped family actuals | actuals beyond scoped families, closed proof |
 

@@ -19,7 +19,9 @@ This is the explicitly WEAKER functional claim: there is NO outer
 whole-CLI sandbox wrapper here and no derived no-Python profile, so no
 nested-policy interaction exists in this lane by construction (the strong
 tests/e2e/test_native_prune_no_python_pipeline.py denial lane stays
-unchanged and UNQUALIFIED). The compiler runs DIRECT through the frozen
+unchanged and UNQUALIFIED; per the 2026-10-30 decision, Root 57fcc0aab,
+that stronger whole-CLI denial lane is retired as a gate -- historical,
+non-gating -- and this weaker lane is retained unchanged). The compiler runs DIRECT through the frozen
 ``basics._compile`` boundary; ``required_compile_launcher``,
 ``_deny_witness`` and python-binding denies do not exist in this file.
 
