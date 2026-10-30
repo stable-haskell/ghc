@@ -2273,15 +2273,47 @@ cgrun009/normal0/1 and cgrun010/normal0/1 at92b (compile failures).
 Global historical total UNAVAILABLE:12 unresolved execution-identity records;
 227 planning entries are not a denominator. Component/captured probes separate.
 
-All source calls are now terminal, not counted live. Root consumes the
-assembled deliveries; spare source slots are not filled by duplicate owners.
-Maximum remains six writers INCLUDING descendants, isolated/disjoint paths;
-ONE heavy job. Retained authors handle new concrete failures. Last three
-terminal execution windows: installed123.617s, official49.053s, practical219.814s.
-Next runnable result: focused native canonical/AST depth512 acceptance/refusal
-checks on afb9a9b53, then the existing lifecycle installed regression after
-batching the driver/producer/install refresh. The working local-function prefix
-remains immutable; no repeated historical full gates.
+CURRENT continuation 21:16KST: parser source afb9a9b53 integratedb5807db6e;
+maintainedcheck wiring41777fadb. Canonical/AST batch PASS15.277s:38canonical,
+111decoder controls, retained47394B depth263 document allTEN validation stages
+PASS. Native driver+producer BUILD PASS8.157s; separate parser512 prefix setup
+PASS172.726s (unchanged Java boot archive reused). Actual lifecycle probe1
+stopped in native-reference linking (-liconv) because Root omitted pinned
+Nix environment; retained as setup failure. Correct Nix route probe2 reran
+nativeO0/O1 successfully, then actual installed -O0 refused15.315s/noJAR:
+`nested case is outside the producer scope`. Old parser barrier is cleared;
+this is a native-lowering gap, NOT a ByteArray semantic verdict or full case
+PASS. No source/golden/flag/oracle changes were needed for the Nix correction.
+Full lifecycle stays BLOCKED. New prefix is diagnostic, not declared qualified.
+Extra retained Java member controls compiled separately against unchanged948d
+consumer artifacts:76PASS (isolated test classes; qualified JAR untouched).
+
+Actual source ownership now:
+- Retained compiler Muse LIVE45min outcome, deadline21:48:25; local predicate/
+  first-class closed-function support for original009. Initial current1109
+  producer diagnostic1.028s still refuses `let is outside the producer scope`.
+  Existing Muse workflow launched two isolated test lanes; both worktrees
+  have changes (native ModuleLocalFunctionPlanCheck and recursive-local E2E),
+  pending parent integration. Do not count prepared/delivered work as active
+  implementation without current worker evidence. Parent owns native-family
+  implementation and author fixes. Shared dispatch/Java integration Root-only.
+- Retained memory Muse LIVE45min nativeByteArray case-chain outcome, <=1
+  isolated child: NEW native-hs/plan-bytearray-lifecycle helpers/contracts and
+  disjoint existing lifecycle acceptance/check files. No RTS product edits;
+  supply exact proposed shared PlanRoute/ModuleBinding patch to Root. Contract
+  must preserve VOID erasure, tuple binding, effect order, banks/safe-points,
+  independent fingerprint and refused-input semantics before consumers depend.
+- Root remains sole global integrator/heavy owner; last job terminal, slot FREE.
+  Next heavy check follows a coherent changed implementation/contract, not an
+  unchanged retry. No new Codex lanes, no new goals/framework/approval packets.
+  Max Root1+compilerMuse1/<=2children+memoryMuse1/<=1child=6 INCLUDING all
+  descendants; one heavy. Actual queued/delivered children are not counted live.
+
+Qualified local-function prefix0145767 and pruning6a evidence stay immutable.
+Next functional milestones: fresh009->standaloneJAR5LF (compiler Muse), and
+original lifecycle->standaloneJAR122097059465LF (memory Muse), with Root owning
+shared integration and serialized execution. Goal29 finite baseline still
+needs reconciliation before closure; these partial slices do not close it.
 
 Root consequential placement agreement16:19 (compiler Muse ROOT-CHECKS):
 explicit additive layout is publicentry ->unanchoredlexical ->localFUNCTION
