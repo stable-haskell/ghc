@@ -798,6 +798,7 @@ validateFinishedMethodContext algebraicProfiles scope literals constructors priv
   checkConstructorTagWindows ctx (fmCode m)
   checkR2ReadWindows ctx (fmMaxLocals m) (fmCode m)
   checkR1ReadWindows ctx (fmMaxLocals m) (fmCode m)
+  checkMVarEnterWindows ctx (fmMaxLocals m) (fmCode m)
   checkW1ReadWindows ctx (fmMaxLocals m) (fmCode m)
   unless (lexical || algebraic) (checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m))
   checkApplyStatusWindows ctx (fmCode m)
@@ -1021,6 +1022,37 @@ checkR1ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
     isRefArrayLoad start = case drop start code of
       FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
         field == rBank && 0 <= index && index < fiberRegisterCapacity
+      _ -> False
+
+-- | MVar enter: the staged constructor value reloads from @Fiber.r@,
+-- casts to the single-reference carrier, unwraps @r0@ into a bounded
+-- reference local, publishes that local to @Fiber.r[0]@ for the resume,
+-- and returns @RETURN@. The staged object code the spine selects is a
+-- single reference-local load; the publish bank is always @r[0]@. Every
+-- @Con$R1@ cast must sit in this window; a stale @CONTINUE@ publish,
+-- an unpublished payload, or a mismatched publish root refuses.
+checkMVarEnterWindows :: String -> Int -> [FinishedOp] -> Either String ()
+checkMVarEnterWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
+  where
+    rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    r1Owner = "ghcjvm.rts.Con$R1"
+    checkAt i = case drop i code of
+      FCheckCast cls : _ | cls == r1Owner ->
+        unless (i >= 9 && isEnterWindow (drop (i - 9) code))
+          (Left ("R1 enter is outside the exact stage/read/publish window at " ++ ctx))
+      _ -> Right ()
+    isEnterWindow ops = case ops of
+      FLoadRef 1 : field0 : FLdcInt stageIx : FLoadRef s : FArrayStore
+        : FLoadRef 1 : field1 : FLdcInt reloadIx : FArrayLoad
+        : FCheckCast cls : FGetField o n d : FStoreRef f
+        : FLoadRef 1 : field2 : FLdcInt 0 : FLoadRef root : FArrayStore
+        : FLdcInt 2 : FIReturn : _
+        | field0 == rBank && field1 == rBank && field2 == rBank
+        , 0 <= stageIx && stageIx < fiberRegisterCapacity
+        , 0 <= reloadIx && reloadIx < fiberRegisterCapacity
+        , cls == r1Owner && (o, n, d) == (r1Owner, "r0", "Ljava/lang/Object;")
+        , 2 <= s && s < maxLocals
+        , 2 <= f && f < maxLocals && root == f -> True
       _ -> False
 
 -- | A boxed single-word constructor returns in the REF bank. Extract its

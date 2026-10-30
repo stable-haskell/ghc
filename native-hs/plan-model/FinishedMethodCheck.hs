@@ -765,6 +765,12 @@ mvarForkAdmission = do
     (refused (replaceAt 7 (FLdcInt 64) field) 4)
   assert "R1 admits only the r0 field"
     (refused (replaceAt 10 (FGetField r1 "r1" "Ljava/lang/Object;") field) 4)
+  assert "R1 enter must publish its unwrapped local"
+    (refused (take 12 field ++ drop 17 field) 4)
+  assert "R1 enter publishes the unwrapped local, not another"
+    (refused (replaceAt 15 (FLoadRef 2) field) 4)
+  assert "R1 enter stages a bounded reference local"
+    (refused (replaceAt 3 (FLoadRef 1) field) 4)
   assert "MVar allocation without dup refuses"
     (refused (take 1 alloc ++ drop 2 alloc) 3)
   assert "MVar allocation with forged init descriptor refuses"
