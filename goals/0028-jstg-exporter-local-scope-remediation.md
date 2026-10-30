@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 05:29 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** remains
+Updated 2026-10-31 05:53 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** remains
 the latest routing directive (2026-10-30 14:30). Root is senior integration,
 consequential review and single-heavy owner. No new Codex authors/research
 lanes. Practical policy af5c1feb4 adopted as fd0685a92; docs reservation released.
@@ -2276,9 +2276,14 @@ unchanged broad suite or boot/install rebuild was repeated. This is source
 integration/component qualification, not executable scheduling qualification.
 
 **Current correction checkpoint,05:45 KST:** source2aab9191b catch admission
-passes its hand-built check but is NOT integrated: general fiberFields also
-admits putfield mask, and the positive install omits the required Fiber
-argument. Root returned both concrete findings. Live session-message ingress
+initially passed its hand-built check but was held: general fiberFields also
+admitted putfield mask, and the positive install omitted the required Fiber
+argument. Authorbea9ac9cc corrects both plus the exact install/failure window;
+Root reviewed it, consumed focusedPASS11.423 s in sched-admit-4, and integrated
+the native-only delta as5c3599745. Its two source/test files are byte-identical
+to the checked author snapshot. The Java generic dense-pop fallback in older
+a89137948 remains OUT of Root integration until the explicit-context mirror
+is corrected. No passing installed prefix was rebuilt or overwritten. Live session-message ingress
 is unavailable (`external_agent_ingress_closed`, one bounded send refused).
 At a verified clean committed tree, no heavy job/child active, Root stopped
 ONLY the owned source process with SIGINT; exit130 retained, not a normal
@@ -2290,14 +2295,20 @@ This keeps the large continuing outcome intact; no product allowance changed.
 
 | Owner | Actual state and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root | Integration43ece447d; stable qualifiedfd1 installation; consequential R1–R4 review and single heavy ownership | Review/consume coherent compiler batch; focused actual native-producer diagnostic then assembled installed scheduling/JAR acceptance. |
+| Root | Integration5c3599745 (8551557 component batch + native catch); stable qualifiedfd1 installation; consequential R1–R4 review and single heavy ownership | Review/consume coherent compiler batch; focused actual native-producer diagnostic then assembled installed scheduling/JAR acceptance. |
 | Muse scheduler | Retained context7ddaeca5 resumed05:27:53 after normal terminal05:25:54 consumed. Isolated native scheduler/REF/request/collection/scaffold and mechanical Java ownership; loaned FinishedMethod/profile paths | Source2f3aec5aa validator PASS9.356 s after retained initial17.648 s failure. cf847f69f bank-clear admission PASS4.171 s after unreserved-fixture failure36.299 s (frame checks preserved). Both source components; prefix adjacency/real entry-label findings corrected bybb483e59f and reviewed; assembled source integrated. Consume Java delivery and finish actual emitter: sat/fork/catch currently still staged. |
-| Muse Java child | Delivered057dc93c7 in isolated child branch; completed, not active implementation. Owns FinishedModuleReplay.java/new FinishedModuleArrayCheck.java; Root reviewed bounded count codec/replay delta | Merged1c2aca89d; focused Java array30/0 and replay228/0PASS4.218 s; retain author through further mirror corrections. Existing native array/sat/catch helper passes carry at their bindings. Java component checks executed; no generated Haskell/JVM program claimed. |
+| Muse Java child | Retained array delivery057dc93c7 integrated; new isolated scheduling consumer task01a18e91-08d0 active. Owns Java replay/mirror/tests exclusively | Array evidence carries30/0 and replay228/0PASS4.218 s. Replace generic dense-pop fallback with explicit source-bound context and mirror current-mask/catch semantics; parent owns native derivation/transport. Existing native array/sat/catch helper passes carry at their bindings. Java component checks executed; no generated Haskell/JVM program claimed. |
 | Muse native-reference author | Completed8c1890e9b, integrated43ece447d; no active child. Scheduling test ownership released back to main workflow | Native reference PASS above; do not rerun unchanged. JVM full program remains UNRUN pending actual compiler emission. |
+| Muse catch child | Isolated task01a18e91-23fb active; exclusive ModuleSchedCatch.hs/Check, parent owns ModuleRefCaseLower | Existing handler/trampoline/pop protocol helpers and focused source tests; no child heavy job. |
 | Earlier runtime/ledger authors | Completed, no active writers; fixes packaged in unchanged RTS421 | Actual JVM scheduling/STM/parked-input qualification remains open. No filler audits. |
 
-One Muse implementation parent is live at this update; completed sat/catch/
-Java/oracle authors are retained and not counted active. Parent is instructed
+One Muse implementation parent plus two isolated child tasks are reported
+ACTIVE at05:51; their launches were observed, source controls still pending.
+Completed earlier sat/catch/array/oracle deliveries are retained, not counted
+as extra active workers. Root supervises/integrates: four occupied writer
+positions including Root, at most six. Remaining slots need genuinely disjoint
+ready work; parent owns shared native emitter glue and no runtime repro/fix
+request is pending. No filler audits or competing shared-file writers. Parent is instructed
 to use up to three useful isolated child outcomes (native sat/catch helpers
 and mechanical Java mirror after stable interface), Root+parent+3<=5 within
 six-writer hard cap. Shared native emitter/context still belongs to parent;
