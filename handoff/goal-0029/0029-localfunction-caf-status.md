@@ -262,3 +262,42 @@ frontend, sat-let terminal continuations (walkCont). Makefile
 Committed 762609365. No push. Next: sat/fork/catch emission slice
 (Pap-capture + exception-handler vehicles are shared-owned; exact
 request to follow) then parked-input analysis.
+
+Shared-wiring request (Muse, post strict PASS 762609365; for Root
+integration; no shared paths written here):
+R1 N-savedREF pop protocol (FinishedMethod/JavaReplay, Root-owned):
+established per-pop `storeRef 0` republish overwrites the incoming
+`f.r[0]` whenever saved refs exist, so it cannot generalize by
+repeating. Proposed protocol, already emitted by
+`lowerSchedSpineMethods`: bind the incoming result FIRST from
+`f.r[0]` into its slot(s); then pop each saved ref as exactly
+`[FLoadRef 1, popR, FStoreRef s]` in reverse-save order with NO
+`storeRef 0` republish. Requested validator change: generalize the
+saved-REF pop window from exactly-one to N>=0 pops of that exact
+shape, plus zero `FArrayStore` to bank 0 inside the resume restore
+prefix (discard + result binds + pops + enter-alias). Stack/CAF/
+Loader contracts unchanged; failure branch and refusal controls
+unchanged.
+R2 MVar/fork/Con$R1 windows: DEFERRED to the MVar writer outcome on
+its separate tree (no duplicate proposal from here). My emission
+uses only the `proposedAdmissions` triples in
+`ModuleRuntimeMVar.hs`; unblocks when their admissions land.
+R3 Sat Pap vehicle: `Pap.ofFunction(Info)Pap` is established
+(Codegen emits it; `Pap.java:110` requires FUNCTION Info, arity>=1).
+Request: scaffold Info-table entries for sat action closures
+(reentrant, one VOID formal, FUNCTION kind, formalArity 1,
+placement after the parent method infos) plus admission of the
+`Pap.ofFunction` triple for sat actions. My `fork#` emission then
+is `schedLoad action` + existing `forkOps` builder; sat sites stay
+staged until this lands.
+R4 catch# vehicle: `CatchFrame.push(Fiber,Info,int)Z`
+(`CatchFrame.java:50`) exists in RTS; no plan-model emitter exists
+yet. Request: admission of the push triple for `TailCatch`
+emission, plus the mask-operand contract decision (Root: which
+`savedMask` the compiler passes — current `f.mask` or a pinned
+constant) and handler-Info resolution through the existing external
+statics. `TailCatch` stays staged until this lands.
+Parked input is next in my files (analysis only, no shared
+dependency): `waitRead#`/`threadStatus#`/`yield#` + foreign
+`c_write`/`c_belch` + recursive `==#` loop needs cycle-aware
+analysis beyond linear `walkSites`; survey then new module.
