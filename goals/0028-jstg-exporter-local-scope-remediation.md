@@ -2219,47 +2219,55 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Current user scheduling override (2026-10-30 13:54KST): Sol Root supervises,
-reviews consequential deltas, solely integrates and owns ONE heavy job. Use
-native gpt-6-luna authors for useful coherent independent outcomes, normally
-Root+3authors within four native session slots. This supersedes conflicting
-MUSE-FIRST/no-native-author text in earlier notes; retained Muse pruning stays
-with its author. Count all native/external roots/descendants: current maximum
-Root1+Luna3+Musepruning1/child1=6. No new descendants from native authors.
-Keep existing semantic authors/fixes, isolated disjoint paths, passing candidate
-immutable, batched shared refreshes and valid evidence. No new process layers,
-caps/oracle changes/push. Startup changes require existing-timer measurement;
-Goal0030 research waits behind current0029 functional work.
+ROUTING PRECEDENCE: latest DIRECT user instruction 2026-10-30 14:30KST is
+MUSE-FIRST to conserve Codex tokens. It supersedes ALL maximize-Luna messages,
+including late queued copies consumed13:50–14:29. A queued old message must
+not silently reverse this; only a newer direct user override changes routing.
+Sol Root solely supervises consequential design/review, integration and ONE
+heavy job. No new/refilled native Codex implementation/research/ledger lanes.
+Retain native authors' commits/dirty work through safe handoff; no discarded
+changes or interrupted healthy qualification. No push/cap/oracle changes.
+
+Steady maximum: Root1 +Muse compiler root/<=2children3 +Muse pruning
+root/<=1child2 =6 writers INCLUDING every descendant. Isolated disjoint paths,
+one integration owner; actual children must be observed, not queued-as-active.
+Muse receives LARGE end-to-end outcomes and retains child authors through
+corrections. Existing source-agent bounds stay distinct from product limits.
 
 | Owner | Actual phase / exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Integration/review; ONE heavy FREE after small plan check3 returned unused-helper Werror6.197s; tree jvm-ghc-wt-0029-recovery-20261028 | Consume retained-author correction; native-local-function-plan-check (10modules/cached) then freeze typed localFunction Info seam and split mechanical consumer. Preserve92b passing installation. |
-| luna_native_let_family / gpt-6-luna | ACTIVE compiler-family implementation, isolated WT jvm-ghc-wt-luna-native-let-20261030; native plan-model/lowerer/encoder, relevant Java finished consumer | Source-derived recursive local reentrant closure/capture plan for actual cgrun008 normal-O0; exact explicit-stack/capture/lifetime semantics; request Root focused lexical check at typecheckable boundary. No other compiler writer. |
-| luna_native_oracle_tools / gpt-6-luna | DELIVERED startup evidence/control, WT jvm-ghc-wt-luna-native-oracle-tools-20261030; measure_jar_startup.py and focused timing tests; reference paths now unchanged | Reference/tool route resolved, no duplicate repair. Retained author now analyzes actual startup3launch PASS at immutable92b; timer CPU-limit correction36d23 integrated927f32. No optimization before measured attribution. |
-| luna_upstream_reproducers / gpt-6-luna | DELIVERED source/capture/acceptance preparation, WT jvm-ghc-wt-luna-upstream-next-cases-20261030; new upstream-cgrun008 and one009/010 fixture/tests | Fixtures eb843/b7ea intaken23819223d/6558e2d2c. Both real-O0 frontend captures PASS2.099s;6source+1action controlsPASS. Bound008/009 JSTG and installed-O0/two-copied-JAR acceptance ready; execution awaits corrected native producer. No compiler/harness/ledger writes. |
-| Muse pruning | Retained source LIVE13:43:57KST through original14:46:47deadline, max1child/none observed; WT jvm-ghc-wt-muse-no-python-20261030; metadata-prune-transport/**, metadata-reachability/**, prune-assets test | Root8f92e80ef build/expanded regressions PASS; full fixedexport stillOOM384 at Types194parse. Author owns measured compact-index/lifetime correction then full-plan/oracle/installed--prune acceptance; source-only so far. |
-| Muse native-let | SAFE HANDOFF terminal13:51:54exit143, original clean03ff357f8/no child/no heavy; logs/diagnosis/branch preserved externally | Latest explicit native routing handed coherent outcome to Luna, not competing writers. No source edits discarded. OWNERSHIP implementation_allowed=false. |
-| Prior authors/runtime Muse | Completed/retired, not active | All11 selected corrected runtime component checks PASS,421 packaged RTS classes matched. Compiled Haskell STM/parked-input qualification OPEN. Earlier Sol/algebraic/ledger deliveries integrated; preserve authors/commits. |
+| Root / Sol | Sole integration/review/heavy owner; heavy FREE after no-op control PASS3/3 | Consume coherent compiler batch; focused native/Java checks, actual installed cgrun008/two copied JARs then official harness. Keep qualified92b install immutable. |
+| Native Haskell +Java authors | SAFE HANDOFF; no attached native workers in current session inventory; original WTs/dirty changes preserved | Haskell branch96ed9f579 plus6dirty files; Java branch14fcb6dae plus2dirty/3untracked files snapshotted with hashes under external muse-compiler-20261030/retained-native-20261030T1430. No new native tasks. |
+| Muse compiler | PREPARING substantial retained local-functions outcome in isolated WT jvm-ghc-wt-muse-local-functions-20261030 | Adopt exact retained native source/Java deltas, finish closure conversion/native method emission, strict mechanical consumer, author fixes and installed/official result. Parent owns source/native integration; <=2children with explicit disjoint Java vs tests paths once stable interface allows. |
+| Muse pruning | Retained continuation PREPARING; prior source process ended143 at14:27:34, cause not established;6dirty files preserved | Original source window ends14:46:47. Finish coherent measured compact-index/lifetime source correction; no unchanged heavy retry. Full plan/oracle/installed--prune remain unqualified384MiB. <=1child if useful/disjoint. |
+| Prior ledger/upstream/timing/runtime authors | Delivered/retired, not active implementation | Ledger exists; latest official009 normal0/1FAIL @92b00f346, g1skip excluded. Setup refusal separately recorded without discoveredtest. No new Codex ledger lane; Muse may maintain existing report. |
 
-Actual active native slots2/4 (Root +compiler author); two completed authors
-retained and available, NOT counted as active implementation. Independent native
-reference, fixture and timing work delivered; further consumer writes need a
-stable source-proved Function Info/capture seam, actual installed acceptance
-needs completed producer. Shared-file ownership and interface dependencies
-currently limit useful additional writers, not a claimed host/capacity failure.
-Muse pruning root remains independent (max1child, none observed). No filler or
-Goal0030 work to occupy seats. One heavy job only; no job currently running.
-First broad lexical check failed116.594s at name-shadowing. Focused plan check
-failed23.825s at let-layout, then6.197s at unused helper; originals preserved and
-returned promptly to same author. Native source plan not yet executed/qualified.
-Startup3launches PASS73.093s total, outer23.70/24.83/23.88s with exactHello,
-empty stderr and0; two measured VM bootstrap intervals total~16.2s perlaunch,
-then app/runtime7.26–8.41s. Within measured app phases, linking+classinit5.60–6.27s.
-No cold/warm or speedup claim. Existing uptime observations resolve initial
-interpretation gap; no nanoTime timestamp comparison acrossimages. Evidence
-/private/tmp/jvm-ghc-startup-92b0-3runs-2. CPU-only fixture correction respected
-inherited60s ceiling; no caps raised. No-op control instrumentation25778b6d3
-committed, measurement QUEUED behind functional compiler checks.
+Actual native author slots are not refilled. Muse launch/child counts will be
+recorded from processes/terminal requests; preparation/research/queued and
+completed writers do not count as implementation. Stable interfaces and exact
+exclusive paths precede child consumers; no filler/Goal0030 research on this path.
+
+Functional compiler milestone: actual cgrun008 closure-plan/negative controls
+PASS10.324s, Root14fcb6dae, evidence
+/private/tmp/jvm-ghc-native-local-function-plan-check-6. Earlier warnings/layout
+and semantic fixture failures preserved. This is NOT emitted/executed008.
+Typed local_function_infos codec96ed9f579 plus partial fixes retained; actual
+rows/methods not populated yet. Strict optional function_id on lexical rows
+anchors thunks/returns inside one same-owner localfunction; absent preserves old
+numeric public-body paths/lifecycle. Codec and consumer still need qualification.
+Both pinned O0 frontend captures are genuine and integrated6558e2d2c:
+008SHAad081073ac69c050513cf29581bddd80565f6c7a97f8e1bc5d4f658f77ca256e;
+009SHA8ac540b3d079695fe0f4d7d048d556f3000d34a02b1c825ac3573763e00f38eb.
+Installed008-O0/two-copied-JAR acceptance is maintained but UNRUN until emission.
+
+Startup3production launches PASS: outer23.70/24.83/23.88s, exactHello/empty
+stderr/0; source and artifact bindings retained. Two observed pre-startImage
+uptime intervals total~16.2s, app/runtime7.26–8.41s; linking+classinit5.60–6.27s.
+No-op same-JDK control3/3PASS1.032s TOTAL including compile; detailed interpretation
+pending. Do NOT label all pre-startImage uptime baseline VM bootstrap: class/
+instrumentation initialization may precede sampling. No optimization/speedupclaim.
+Evidence /private/tmp/jvm-ghc-startup-92b0-3runs-2 and
+/private/tmp/jvm-ghc-0029-admitted/shell-tmp/startup-noop-control-92b0-r1.
 
 Qualified installation remains92b00f346db164319cef9c3b07bee730d3ec8454 at
 /private/tmp/jvm-ghc-install-0029-spelling-92b0. Fresh external Hello/two copied
@@ -2290,7 +2298,9 @@ Next Root check uses existing bounded driver and hash-retained helper binaries
 under /private/tmp/jvm-ghc-prune-artifacts/. No unchanged broad rerun/cap increase.
 
 Official ledger: cgrun007/normal1/1@92b00f346; T7689/normal1/1@e8e7c673;
-NEW cgrun008/normal0/1 COMPILE FAIL@92b00f346, separate g1skip (03ff357f8).
+cgrun008/normal0/1 COMPILE FAIL@92b00f346, separate g1skip (03ff357f8).
+NEW cgrun009/normal0/1 COMPILE FAIL@92b00f346, separate g1skip; ledgercd733d7d5.
+Initial009setuprefusal is not a discoveredtest; recordedseparatelyc75ceb1e4.
 Historical global total unavailable;227planningpool is not a denominator.
 No new primop additions in this window. cgrun008 exact refusal: native envelope
 let outside producer scope, no fallback; official run14.416s/framework0.
