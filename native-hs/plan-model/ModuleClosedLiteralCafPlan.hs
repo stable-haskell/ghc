@@ -14,11 +14,10 @@
 -- Laziness is preserved by construction, never by forcing: each @I#@
 -- cell is allocated with its literal payload unevaluated as a value (no
 -- primop, no unboxing, no case), and only the proven tail call reaches
--- the generic Apply consumer. Formal-word @I#@ lets belong to the
--- existing constructor-let lane; primop, thunk, foreign, or recursive
--- bindings, non-@I#@ constructors, ticked right-hand sides, and
--- non-external tail callees refuse with a precise diagnostic that names
--- the missing lane.
+-- the generic Apply consumer. Non-literal @I#@ arguments, primop, thunk,
+-- foreign, or recursive bindings, non-@I#@ constructors, ticked
+-- right-hand sides, and non-external tail callees refuse with a precise
+-- diagnostic that names the missing lane.
 module ModuleClosedLiteralCafPlan
   ( ClosedLiteralCaf
   , clcEntry
@@ -113,7 +112,7 @@ toIdentity ident_ = case ident_ of
   AstIdent TyconEntity (Just unit) (Just modul) "t" name parent ordinal
     | not (null unit) && not (null modul) && not (null name) ->
         Just (LM.Identity "tycon" unit modul name "t" (fmap fromInteger ordinal) parent)
-  _ = Nothing
+  _ -> Nothing
 
 identOf :: LM.Identity -> AstIdent
 identOf (LM.Identity entity unit modul name ns ordinal parent) = AstIdent
@@ -164,6 +163,7 @@ closedLiteralCafPlan doc entry = do
     (sourceBinding doc entry)
   unless (binderReps binder == [AstRep "lifted"] && entryKey (binderIdent binder) /= Nothing)
     (Left "literal CAF entry binder is not one lifted source global")
+  _ <- validateIntConstructor doc
   case rhs of
     AstClosure update ccs free formals body reps dead -> do
       unless (update == "updatable" && ccs == "caf"
@@ -357,6 +357,11 @@ lowerClosedLiteralCafMethods doc req alt label = do
     (toIdentity (clcTailCallee plan))
   calleeCode <- staticCode calleeKey (clcTailCallee plan)
   tailCodes <- mapM valueCode (clcTailArgs plan)
+  -- Each @I#@ cell is allocated, rooted, and charged immediately after
+  -- its own constructor succeeds, before the next allocation can fail:
+  -- the exact per-cell fragment of the existing constructor-let lane.
+  -- One @I#@ cell is one header plus one payload word, hence 16 bytes.
+  -- Roots use bank slots 0..N-1 with N <= 16, inside the 64-slot bank.
   let prologue = concat
         [ [ FNew "ghcjvm.rts.Con$W1", FDup
           , FLoadRef 0, FGetField owner "cons" "[Lghcjvm/rts/Info;"
@@ -365,42 +370,44 @@ lowerClosedLiteralCafMethods doc req alt label = do
           , FStoreRef slot
           , FLoadRef 1, FGetField fiberBank "r" "[Ljava/lang/Object;"
           , FLdcInt root, FLoadRef slot, FArrayStore
+          , FLoadRef 1, FLdcLong 16
+          , FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"
           ]
         | ((_, word), (slot, root)) <- zip lits (zip refSlots [0..])
         ]
-      -- One @I#@ cell is one header plus one payload word: the exact
-      -- existing 16-byte accounting charge per cell.
-      charge = concat
-        [ [ FLoadRef 1, FLdcLong 16
-          , FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"
-          ]
-        | _ <- lits
-        ]
       frames = concatMap pushFrame (reverse (tail tailCodes))
+      -- The stack carries Fiber, callee, then the first argument; the
+      -- helper returns its status int directly. This mirrors the
+      -- existing lifted-apply protocol argument for argument.
       applyTail =
-        [FLoadRef 1] ++ head tailCodes ++
-        [ FInvokeStatic "ghcjvm.rts.Apply" "applyRef" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)V"
+        [FLoadRef 1] ++ calleeCode ++ head tailCodes ++
+        [ FInvokeStatic "ghcjvm.rts.Apply" "applyRef" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
         , FIReturn
         ]
       code = FLabel ("b" ++ show label)
-        : reserveSpace (length tailCodes) ++ prologue ++ charge ++ frames ++ applyTail
+        : reserveSpace (length (tail tailCodes)) ++ prologue ++ frames ++ applyTail
   pure [FinishedMethod (rbaIdent alt) owner ("b" ++ show label) descriptor
     (mrDocHash req) (mrSrcHash req) (clcMaxLocals plan) [info] code]
   where
     fiberBank = "ghcjvm.rts.Fiber"
 
     -- One bounded outgoing-frame reservation before any allocation or
-    -- Apply contact, mirroring the existing constructor-let lane.
+    -- Apply contact. Each framed REF argument consumes two reference
+    -- slots (payload plus its ApplyFrame Info): the existing
+    -- frame-reservation accounting for an all-lifted surplus spine.
     reserveSpace :: Int -> [FinishedOp]
-    reserveSpace nargs =
-      [ FLoadRef 1, FLdcInt 0, FLdcInt nargs
+    reserveSpace surplus =
+      [ FLoadRef 1, FLdcInt 0, FLdcInt (2 * surplus)
       , FInvokeVirtual fiberBank "reserve" "(II)Z", FIfNe "literal_caf_reserved"
       , FLoadRef 1, FInvokeVirtual fiberBank "reserveFailed" "()I", FIReturn
       , FLabel "literal_caf_reserved"
       ]
 
     -- Every framed tail argument rides the Fiber stack with its own Apply
-    -- frame marker, mirroring the generic external-call protocol.
+    -- frame marker. This is the existing lifted-apply push shape
+    -- argument for argument (pushR payload plus @ref@ ApplyFrame Info),
+    -- with the payload loaded from a proven local slot instead of the
+    -- statics-only operand the shared helper carries.
     pushFrame :: [FinishedOp] -> [FinishedOp]
     pushFrame frag =
       [FLoadRef 1] ++ frag ++

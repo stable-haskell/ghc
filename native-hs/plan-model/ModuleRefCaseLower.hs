@@ -217,6 +217,10 @@ caseMethodInfos doc ident | fpFmaCallShape doc ident || doubleFmaCallShape doc i
 caseMethodInfos doc ident | fpFmaShape doc ident = do
   label <- sourceLabel doc ident
   pure [MethodInfo (fromInteger label) Function ("b"++show label) 3 3 0 0 0 False]
+caseMethodInfos doc ident | closedLiteralCafShape doc ident = do
+  expectedLabel <- sourceLabel doc ident
+  plan <- closedLiteralCafPlan doc ident
+  pure [closedLiteralCafEntryInfo plan expectedLabel]
 caseMethodInfos doc ident = do
   (_,rhs) <- maybe (Left "REF case source binding missing") Right (source doc ident)
   layout <- caseResumeLayout doc ident
@@ -370,12 +374,6 @@ lowerRefCaseMethods doc req alt
       unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel)
         (Left "boxed Float CAF placement disagrees with source block allocation")
       lowerBoxedFpCaseMethods doc req alt
-  | closedLiteralCafShape doc (rbaIdent alt) = do
-      expectedLabel <- sourceLabel doc (rbaIdent alt)
-      unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel)
-        (Left "literal CAF placement disagrees with source block allocation")
-      plan <- closedLiteralCafPlan doc (rbaIdent alt)
-      pure [closedLiteralCafEntryInfo plan expectedLabel]
   | Just (_,AstClosure _ _ _ _ AstLet{} _ _) <- source doc (rbaIdent alt) =
       lowerConstructorLetMethod doc req alt
 lowerRefCaseMethods doc req alt = do
