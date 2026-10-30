@@ -41,6 +41,7 @@ main = do
   stagedValidationOrder
   documentStageParityAndOrdering
   twoPhaseIndexOrder
+  largeDocumentDecodeScale
   utf8SizeBoundaries
   outerParserParity
   exactSizeBoundaries
@@ -281,6 +282,75 @@ twoPhaseIndexOrder = do
     Left why -> assert "earlier path refusal precedes later parse refusal"
       (why == "export link path is unsafe or not a .link.json name")
     Right _ -> ioError (userError "earlier path error was not reported first")
+
+-- | Escape-density and scale regression for the bounded-flush envelope
+-- decoder (measured fixed-input mechanism: the link187 Tuple lexeme carries
+-- 923,982 escapes, link194 Types 3,555,926, 9,229,566 escaped quotes in
+-- total; the previous decoder accumulated one builder node per escape for
+-- the whole document). Escape-dense lexemes must decode byte-exactly across
+-- flush boundaries with unchanged refusal diagnostics, and a multi-megabyte
+-- synthetic export must keep normal/legacy byte parity with archive-order
+-- refusal precedence. This guards correctness at scale, not a heap bound:
+-- the 384 MiB verdict belongs to the admitted fixed-export probe.
+largeDocumentDecodeScale :: IO ()
+largeDocumentDecodeScale = do
+  denseDecodeParity
+  denseRefusalParity
+  scaledExportParity
+  where
+    denseDecodeParity = do
+      let dense = Text.replicate 200000 "\\\""
+          expected = Text.replicate 200000 "\""
+      assert "escape-dense decode is byte-exact across flushes"
+        (decodeEnvelopeString dense == Right expected)
+      let mixed n = Text.concat
+            [ Text.replicate n "\\\"", "\\u0000", "tail-", Text.replicate n "\\\\" ]
+          expectedMixed n = Text.concat
+            [ Text.replicate n "\"", "\x00", "tail-", Text.replicate n "\\" ]
+      mapM_ (\n -> assert ("mixed escape decode across flush boundary " ++ show n)
+        (decodeEnvelopeString (mixed n) == Right (expectedMixed n)))
+        [1023, 1024, 1025, 2049]
+      assert "non-ascii and control escapes survive chunked decode"
+        (decodeEnvelopeString "λ😀\\u0000\\u001f\\\\" == Right "λ😀\x00\x1f\\")
+    denseRefusalParity = do
+      assert "unterminated trailing escape is refused"
+        (decodeEnvelopeString "abc\\" == Left "V1.1: unterminated escape")
+      assert "non-canonical short escape is refused"
+        (decodeEnvelopeString "a\\nb" == Left "V1.1: non-canonical escape \\n")
+      assert "non-control unicode escape is refused"
+        (decodeEnvelopeString "\\u0020"
+          == Left "V1.1: escaped a character that is not a control character")
+      assert "late refusal after flushes keeps its diagnostic"
+        (decodeEnvelopeString (Text.replicate 3000 "\\\"" <> "\\q")
+          == Left "V1.1: non-canonical escape \\q")
+    scaledExportParity = do
+      let bigLinks =
+            ("hs/main/Main.link.json", renderCanonical mainLink) : syntheticLinks
+          bytes = encode (validExport defaultEntry bigLinks)
+      legacy <- legacyStagedPlanBytes bytes
+      assert "scaled export keeps normal/legacy byte parity"
+        (planMetadataTransport bytes == legacy && not (isLeft legacy))
+      case planMetadataTransport (encode (validExport defaultEntry
+        [ ("hs/a/First.link.json", " ")
+        , ("hs/main/../Evil.link.json", renderCanonical unusedLink) ])) of
+        Left why -> assert "scaled refusal keeps earlier-parse precedence"
+          ("link hs/a/First.link.json:" `isPrefixOf` why)
+        Right _ -> ioError (userError "scaled earlier parse error was not reported first")
+    syntheticLinks =
+      [ ("hs/synth/M" ++ show i ++ ".link.json", synthLink i) | i <- [1 .. 3] ]
+    synthLink i = renderCanonical (JObj
+      [ ("bindings", JArr [JObj
+          [ ("id", JObj [ ("entity", JStr "binding")
+                        , ("module", JStr ("SynthM" ++ show i))
+                        , ("name", JStr "pad"), ("ns", JStr "v"), ("unit", JStr "u") ])
+          , ("kind", JStr "function") ]])
+      , ("constructors", JArr [])
+      , ("format", JStr "ghc-jvm-link")
+      , ("module", JStr ("SynthM" ++ show i))
+      , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+      , ("version", JNum 2)
+      , ("zz_padding", JStr (replicate 2097152 'x'))
+      ])
 
 utf8SizeBoundaries :: IO ()
 utf8SizeBoundaries = do

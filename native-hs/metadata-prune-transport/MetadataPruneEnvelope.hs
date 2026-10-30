@@ -193,15 +193,32 @@ hexVal character
 -- | Decode one already-validated outer JSON string lexeme into compact Text.
 -- Runs of ordinary text are appended as Text slices; only escape sequences
 -- add builder characters, avoiding a per-character String/Text intermediate.
+-- The builder is frozen into a segment every 'decodeFlushEvery' escapes, so a
+-- single multi-megabyte lexeme never accumulates a per-escape builder tree
+-- for the whole document: each frozen segment is copied exactly once, the
+-- live tree stays bounded by the flush interval, and the scan, escape
+-- resolution and diagnostics are unchanged (same code path, same errors).
+-- Flushes happen only immediately after a complete escape, so no escape is
+-- ever split across segments. Every frozen segment is a fresh array, and
+-- 'Text.concat' copies segments into one fresh array, so retained results
+-- never slice-share (and never pin) the outer transport buffer.
 decodeEnvelopeString :: Text -> Either String Text
-decodeEnvelopeString encoded = decode encoded mempty
+decodeEnvelopeString encoded = decode encoded mempty 0 []
   where
-    decode input builder =
+    decodeFlushEvery = 1024
+    decode input builder count acc =
       let (ordinary, escaped) = Text.breakOn "\\" input
           nextBuilder = builder <> Builder.fromText ordinary
       in case Text.uncons escaped of
-           Nothing -> Right (LazyText.toStrict (Builder.toLazyText nextBuilder))
+           Nothing ->
+             let !finalPiece = LazyText.toStrict (Builder.toLazyText nextBuilder)
+             in Right (Text.concat (reverse (finalPiece : acc)))
            Just ('\\', afterSlash) -> do
              (character, rest, _) <- parseEscapedText afterSlash
-             decode rest (nextBuilder <> Builder.singleton character)
+             let nextBuilder' = nextBuilder <> Builder.singleton character
+                 nextCount = count + 1
+             if nextCount >= decodeFlushEvery
+               then let !frozenPiece = LazyText.toStrict (Builder.toLazyText nextBuilder')
+                    in decode rest mempty 0 (frozenPiece : acc)
+               else decode rest nextBuilder' nextCount acc
            Just _ -> Left "V1.1: invalid escaped string"

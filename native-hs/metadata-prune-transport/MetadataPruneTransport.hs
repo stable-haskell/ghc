@@ -445,55 +445,42 @@ renderLinkBytes path metadata = do
 -- pin the decoded text they were decoded from; the owned copies sever
 -- the outer buffer, which the caller drops before reachability runs.
 --
--- Hypothesis pending same-input remeasurement (NOT an established peak
--- reduction): the measured facts are OOM at link124 decode_size on the
--- 209-link 56 MB export under -M384m and last-GC live 381 MB before
--- reachability; a last-GC snapshot alone does not prove which graph retains
--- the bytes. The suspected retention is the outer envelope Text array
--- pinned by 'EnvelopeString' slices in the retained 'rawLinks' list while
--- interleaved parsing accumulates skeletons, copies and per-link parse
--- temporaries. This pass therefore extracts all decoded link texts first
--- (no compact parsing, minimal transient), letting the caller drop the
--- outer envelope before any compact value is built; the build phase then
--- validates size/parse/round-trip per link in archive order from the stored
--- size-step results, preserving exact refusal precedence (including
--- multiply-invalid inputs). Whether peak drops from
--- outer+decoded+skeletons+transient to max(outer+decoded,
--- decoded+skeletons+transient) is UNPROVEN until the corrected same-input
--- measurement. No JSON/plan/root/CAF/BC semantics, caps, or accepted limits
+-- Measured mechanism (fixed 209-link 56,266,110-byte export): the escaped
+-- Tuple lexeme at link187 carries 923,982 escapes (3,555,926 in the
+-- 17 MB Types lexeme at link194; 9,229,566 escaped quotes in total), and the
+-- previous decoder accumulated one builder node per escape for the whole
+-- document, so the decode transient alone scaled with quote density on top
+-- of the retained outer array plus owned copies. The bounded-flush decoder
+-- in 'decodeEnvelopeString' keeps that tree bounded; this pass additionally
+-- consumes the envelope spine strictly (processed lexemes are released link
+-- by link) and no longer copies already-detached decoded texts. Whether the
+-- full input now fits 384 MiB is UNPROVEN until the corrected same-input
+-- measurement: this is the tested hypothesis, not an established peak
+-- reduction. No JSON/plan/root/CAF/BC semantics, caps, or accepted limits
 -- change; instrumentation stays default-off.
 indexPass :: [EnvelopeValue] -> Either String ([String], [CompactValue], [(String, Text.Text)], [Integer])
-indexPass values = buildIndex (extractLinkCopies values)
+indexPass values = do
+  stored <- foldM extract [] values
+  buildIndex (reverse stored)
   where
     -- Decode-only extraction: never fails fast, so the build phase reports
     -- stored size-step errors in archive order exactly as the legacy
-    -- interleaved pass did. Every stored result is deeply materialized here
-    -- (error String, path String, text and size) with an owned detached
-    -- 'Text.copy' before the build boundary, and the full spine is forced
-    -- before 'buildIndex' runs, so the build phase never interleaves decode
-    -- work with compact parsing. The build-phase 'Text.copy' below is kept
-    -- as a second sever for escape-free edge inputs.
-    extractLinkCopies :: [EnvelopeValue] -> [Either String (String, Text.Text, Integer)]
-    extractLinkCopies valuesInput =
-      let items = map forceStoredCopy (map transportLinkSized valuesInput)
-      in forceStoredList items `seq` items
-    forceStoredCopy
+    -- interleaved pass did. The fold is strict in each stored triple and
+    -- drops the envelope spine link by link, so processed lexemes are
+    -- released as extraction proceeds instead of being pinned across a
+    -- retained intermediate list. Every stored text is already a fresh
+    -- detached array from 'decodeEnvelopeString', so no copy is needed here.
+    extract acc rawLink =
+      let triple = transportLinkSized rawLink
+      in pure (forceTriple triple `seq` triple : acc)
+    forceTriple
       :: Either String (String, Text.Text, Integer)
-      -> Either String (String, Text.Text, Integer)
-    forceStoredCopy (Left why) = forceStringDeep why `seq` Left why
-    forceStoredCopy (Right (path, linkText, size)) =
-      forceStringDeep path `seq` size `seq`
-      let !owned = Text.copy linkText
-      in forceLinkText owned `seq` Right (path, owned, size)
+      -> ()
+    forceTriple (Left why) = forceStringDeep why
+    forceTriple (Right (path, linkText, size)) =
+      forceStringDeep path `seq` forceLinkText linkText `seq` size `seq` ()
     forceLinkText :: Text.Text -> ()
     forceLinkText = Text.foldl' (\() _ -> ()) ()
-    forceStoredList :: [Either String (String, Text.Text, Integer)] -> ()
-    forceStoredList [] = ()
-    forceStoredList (stored : rest) = case stored of
-      Left why -> forceStringDeep why `seq` forceStoredList rest
-      Right (path, linkText, size) ->
-        forceStringDeep path `seq` forceLinkText linkText `seq` size `seq`
-        forceStoredList rest
     buildIndex
       :: [Either String (String, Text.Text, Integer)]
       -> Either String ([String], [CompactValue], [(String, Text.Text)], [Integer])
@@ -502,13 +489,14 @@ indexPass values = buildIndex (extractLinkCopies values)
       pure (reverse paths, reverse skeletons, reverse copies, reverse sizes)
     add (!paths, !skeletons, !copies, !sizes) item = do
       (path, metadataText, size) <- item
-      let !owned = Text.copy metadataText
-      metadataParsed <- parseCompactDocument ("link " ++ path) owned
-      metadata <- checkCompactRoundTrip ("link " ++ path) owned metadataParsed
+      -- 'metadataText' is already detached and fully evaluated by the
+      -- extraction fold; parse it directly without another copy.
+      metadataParsed <- parseCompactDocument ("link " ++ path) metadataText
+      metadata <- checkCompactRoundTrip ("link " ++ path) metadataText metadataParsed
       let skeleton = slimCompactForIndex metadata
-      pure (forceLinkText owned `seq` forceCompactDeep skeleton `seq`
+      pure (forceLinkText metadataText `seq` forceCompactDeep skeleton `seq`
         forceStringDeep path `seq` size `seq`
-        (path : paths, skeleton : skeletons, (path, owned) : copies, size : sizes))
+        (path : paths, skeleton : skeletons, (path, metadataText) : copies, size : sizes))
 
 -- | Reachability skeleton of one validated compact link manifest.
 -- Reachability only reads the module/format/version/rts_abi envelope,

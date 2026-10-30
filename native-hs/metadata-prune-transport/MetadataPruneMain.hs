@@ -123,12 +123,15 @@ runTimedPlan timing bytes = do
       -- thunk retains the whole outer envelope until forced. Forcing it
       -- here (before the timed inner pass) lets the outer wrapper go dead
       -- across indexing; the inner pass retains only decoded copies (owned
-      -- detached copies, never outer slices) plus skeletons. Hypothesis
-      -- pending same-input remeasurement (NOT an established peak
-      -- reduction): the measured facts are OOM at link124 under -M384m and
-      -- last-GC live 381 MB before reachability; a last-GC snapshot alone
-      -- does not prove which graph retains the bytes. No semantics,
-      -- caps or limits change; instrumentation stays default-off.
+      -- detached copies, never outer slices) plus skeletons. Measured
+      -- mechanism (fixed 209-link 56,266,110-byte export): the link187
+      -- Tuple lexeme carries 923,982 escapes (3,555,926 in the link194 Types
+      -- lexeme; 9,229,566 escaped quotes in total), and the previous decoder
+      -- accumulated one builder node per escape for the whole document. The
+      -- bounded-flush decoder plus the removal of redundant per-link copies
+      -- is the tested hypothesis pending same-input remeasurement (NOT an
+      -- established peak reduction). No semantics, caps or limits change;
+      -- instrumentation stays default-off.
       let programShaEarly = programShaOf outerValue
       _ <- evaluate (forceStringDeep programShaEarly)
       indexed <- runTimedInner timing inputSize outerValue memdiagOn phaseAllocRef
@@ -206,10 +209,9 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
                   Left why -> pure (Left why)
                   Right rawLinks -> processLinks entrySize validEntry rawLinks 0 1 [] [] [] [] []
   where
-    -- Two-phase indexing hypothesis (same OOM signature as the pure route),
-    -- pending same-input remeasurement: extract all decoded link texts
-    -- first with per-link decode_size timing (no compact parsing, minimal
-    -- transient), drop the outer envelope, then parse and round-trip each
+    -- Two-phase indexing with the bounded-flush decoder: extract all
+    -- decoded link texts first with per-link decode_size timing (no compact
+    -- parsing), drop the outer envelope, then parse and round-trip each
     -- owned copy with per-link parse/roundtrip timing in archive order.
     -- Stored size-step results preserve exact refusal precedence (including
     -- multiply-invalid inputs) exactly as the legacy interleaved pass; the
@@ -217,8 +219,9 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
     -- extraction, parse/roundtrip plus link accounts during the build, all
     -- COMPLETE on success), only grouped instead of interleaved. Traversal
     -- completeness assertions are unaffected; timing completion still never
-    -- proves the lowering backend. Last-GC live alone never proves the
-    -- outer-retention cause.
+    -- proves the lowering backend. Whether the full input fits 384 MiB is
+    -- the tested hypothesis pending the same-input remeasurement, not an
+    -- established result.
     processLinks
       :: Integer -> CompactValue -> [EnvelopeValue] -> Integer -> Integer
       -> [String] -> [CompactValue] -> [(String, Text.Text)] -> [Integer] -> [DocAccount]
@@ -251,10 +254,11 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
           :: Either String (String, Text.Text, Integer)
           -> Either String (String, Text.Text, Integer)
         forceStoredLink (Left why) = forceStringDeep why `seq` Left why
+        -- 'linkText' is already a fresh detached array from the
+        -- bounded-flush decoder; evaluate it fully without another copy.
         forceStoredLink (Right (path, linkText, size)) =
           forceStringDeep path `seq` size `seq`
-          let !owned = Text.copy linkText
-          in forceTimedText owned `seq` Right (path, owned, size)
+          forceTimedText linkText `seq` Right (path, linkText, size)
         forceTimedText :: Text.Text -> ()
         forceTimedText = Text.foldl' (\() _ -> ()) ()
         -- Build phase: per-link parse/roundtrip timing plus link accounts
@@ -276,28 +280,29 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
             let label = "link" ++ show linkOrdinal
             case item of
               Left why -> pure (Left why)
+              -- 'linkText' is already detached and fully evaluated by the
+              -- extraction loop; parse it directly without another copy.
               Right (path, linkText, linkSize) -> do
-                let !owned = Text.copy linkText
                 parsed <- timedDocumentStage timing linkSize label "unpack_parse"
                   linkCompleted linkCompleted forceCompactParsed
-                  (pure (parseCompactDocument ("link " ++ path) owned))
+                  (pure (parseCompactDocument ("link " ++ path) linkText))
                 case parsed of
                   Left why -> pure (Left why)
                   Right linkParsed -> do
                     checked <- timedDocumentStage timing linkSize label "roundtrip"
                       linkCompleted (linkCompleted + 1) forceCompactParsed
-                      (pure (checkCompactRoundTrip ("link " ++ path) owned linkParsed))
+                      (pure (checkCompactRoundTrip ("link " ++ path) linkText linkParsed))
                     case checked of
                       Left why -> pure (Left why)
                       Right link -> do
                         let skeleton = slimCompactForIndex link
-                        _ <- evaluate (forceTimedText owned `seq`
+                        _ <- evaluate (forceTimedText linkText `seq`
                           forceCompactDeep skeleton `seq` forceStringDeep path `seq`
                           linkSize `seq` ())
                         accounts' <- accountDiag label linkOrdinal linkSize skeleton bAccounts
                         buildLinks rest (linkOrdinal + 1)
                           (linkCompleted + 1) (path : bPaths) (skeleton : bSkeletons)
-                          ((path, owned) : bCopies) (linkSize : bSizes) accounts'
+                          ((path, linkText) : bCopies) (linkSize : bSizes) accounts'
     -- Default-off per-link account: skeleton bytes are measured exactly
     -- from the retained skeleton, so the rollup needs no estimates.
     accountDiag _ _ _ _ prior
