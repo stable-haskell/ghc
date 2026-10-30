@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 03:25 KST. BUILD; **MUSE-FIRST** remains the latest
+Updated 2026-10-31 03:34 KST. BUILD; **MUSE-FIRST** remains the latest
 routing instruction (2026-10-30 14:30), superseding late queued Luna messages.
 Root owns integration, consequential review and the single heavy slot.
 No new native Codex implementation/research lanes. Completed authors are not
@@ -2264,19 +2264,33 @@ selected results are not full compatibility or whole-project completion.
 | Owner | Actual work and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Integration/review, stable passing fd1fc2f01 prefix, CURRENT/USAGE/result retention | Fresh Hello PASS90.413 s; review coherent scheduler resume protocol before integration. |
-| Muse compiler | Active retained context7ddaeca5, isolated local-functions worktree. Owns ModuleRefCaseLower, ModuleSchedSeq/ModuleRuntime helpers and focused tests; additive native-sched-seq-check Make target loan | Correct incoming REF overwritten by saved-payload r0 publishing; strict -Wall/-Werror check of synthetic and actual captured O1 source. Original unused check slot reclaimed. Root fixed snapshot strict checks FAIL: illegal slash escape, selector shadowing, then actual AST constructor/projection errors. Author retains correction; next focused slot until03:31/release. Full sat/fork/catch and parked-input source still incomplete. |
-| Muse memory | Completed public-Info repair0cf18f6b7, integratedfd1fc2f01 and now full-program qualified. Retained for corrections; not active | No pending source fix. ByteArray result delivered in existing ROOT-INTEGRATED-ACCEPTANCE.json. |
+| Muse compiler | Active retained context7ddaeca5, isolated local-functions worktree. Owns ModuleRefCaseLower, ModuleSchedSeq/ModuleRuntime helpers and focused tests; additive native-sched-seq-check Make target loan | Correct incoming REF overwritten by saved-payload r0 publishing; strict -Wall/-Werror check of synthetic and actual captured O1 source. Original unused check slot reclaimed. Root fixed snapshot strict checks FAIL: illegal slash escape, selector shadowing, then actual AST constructor/projection errors. 819f4aef3 consumed normalterminal03:26:39, still source-only. Same retained context7ddaeca5 resumed with actual errors and exclusive narrow strict-check slot to04:00/release. Actual strictcheck must precede parallel sat/catch helper implementation. Full sat/fork/catch and parked-input source still incomplete. |
+| Muse writer (previous memory author) | New live workflow9ab5a479 in isolated `jvm-ghc-wt-muse-scheduling-writer-20261031` atb92433bb8; reconciling native FinishedMethod MVar/fork/ConR1 windows and one disjoint Java mirror child | SOURCEONLY. Native validator/tests parent; Java FinishedModuleReplay/tests child when actually started. No savedREF protocol/RTS/ABI/other-author edits. Full earlier ByteArray/public-Info outcome completed and qualified. |
 | Runtime / ledger authors | Completed, not active; runtime fixes packaged in unchanged RTS421; ledger retained | Compiled scheduling/STM/genuine parked-input qualification remains open; no ready independent confirmed RTS defect is invented to fill capacity. |
 
-Actual allocation: Root plus one active Muse parent; no active child reported.
-Shared FinishedMethod/JavaReplay/RTS/interfaces remain Root-owned; scheduler
-cannot blindly widen one-saved-REF admission to N. Its emitted resume currently
-publishes payloads into incoming r0 before binding the result: retained author
-must correct and discriminate that behavior before shared protocol admission.
-N-ref count/order/root/local/reservation checks and allocation-accounting
-requirements remain genuine dependencies. Unused slots reflect that shared
-resume seam and absence of a ready independent confirmed implementation slice,
-not queued/idle workers counted as productive.
+Actual allocation: Root plus two live Muse parents; both currently report zero
+active children. Scheduler is correcting source; the writer parent is in initial
+interface/source reconciliation, not yet a qualified delivery. Writer may use one
+isolated Java child. After its first strict pass the scheduler may use two
+isolated children on stable disjoint sat/catch helpers: global worst case
+Root1+scheduler1+its2children+writer1+its1child=6, no grandchildren, fewer when
+capacity/interfaces require. Queued children are not active implementation.
+Shared-file reservations are serialized: writer owns FinishedMethod/JavaReplay
+MVar-specific edits; Root keeps savedREF protocol decision and does not write
+those physical files concurrently. No other ready independent implementation
+slice is invented just to occupy seats.
+
+Root consequential review also found wrong status transfer in the unqualified
+ModuleRuntimeMVar helpers: CONTINUE0 re-enters f.next; pure published results
+need RETURN2 to select topInfo. Blocking put/take must install the existing
+MVarPutResume/ContinueResume BEFORE park, preserve BLOCK with no post-park Fiber
+access and convert immediate CONTINUE to RETURN. Both owners have the same
+ROOT-MVAR-TRANSFER-CONTRACT.json; original five-triple helper assumption is
+superseded. Scheduler owns helper correction; writer validates the corrected
+protocol, not the stale emission. No RTS/API/ABI change is required. The new
+bank-first resume avoids direct incoming overwrite but its saved-reference
+lifetime protocol still needs concrete root-safe admission and discriminating
+checks; no blanket oneREF-to-N relaxation is authorized.
 
 Next scheduler command: existing `native-sched-seq-check` through the NORMAL
 bounded controller after author fixes the actual diagnostics in existing
@@ -2291,8 +2305,11 @@ claim or source integration from these failing diagnostics. All failures and
 bound snapshots remain in `/private/tmp/jvm-ghc-scheduling-source-check-{1,2,3}`.
 No resource stop, tracked owned pids none; no expensive installation was retried.
 
-Original scheduler source window ends03:34:51 (512 steps, unchanged source
-RSS/process/journal limits). Product NORMAL caps remain390wall/300work+90cleanup,
+The previous scheduler run ended normally03:26:39, commit819f4aef3; its
+remaining old allowance and failures are preserved. Prospective continuing
+scheduler source window ends05:30:05; separate new writer outcome ends05:28:34.
+Each is finite2h/512steps with unchanged source RSS/process/journal limits.
+These source allowances do not reset or raise product limits. Product NORMAL caps remain390wall/300work+90cleanup,
 CPU60/RSS4GiB/process24/disk20GiB/capture32MiB/nooutput120/nativeheap384MiB.
 Exactly one heavy job globally; source work may continue independently.
 Captured scheduling/stdin source bindings and initial nested-case diagnostic
