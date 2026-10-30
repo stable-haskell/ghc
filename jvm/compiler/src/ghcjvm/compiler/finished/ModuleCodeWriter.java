@@ -937,6 +937,19 @@ public final class ModuleCodeWriter {
         wordResultCases.add(List.copyOf(positions));
         continue;
       }
+      // The imported word-call profile is disjoint from every lane above
+      // (generic word apply, no staged banks, no owned next worker, no
+      // entry unboxing, exactly two methods) and must be tested before
+      // the loose word-case fallback, which would otherwise misroute the
+      // pair into the three-method gate. Accepted groups reuse the
+      // wordResultCases W1-info plumbing, whose agreement and CAF-join
+      // pins match this resume exactly.
+      if (!algebraicOwner && isBoxedWordCallCandidate(methods, positions)) {
+        checkBoxedWordCallGroup(methods, positions);
+        pairs.add(List.copyOf(positions));
+        wordResultCases.add(List.copyOf(positions));
+        continue;
+      }
       if (!algebraicOwner && isWordCaseCandidate(methods, positions)) {
         checkWordCaseGroup(methods, positions);
         pairs.add(List.copyOf(positions));
@@ -1231,6 +1244,318 @@ public final class ModuleCodeWriter {
           "word-result CAF ordinary reserve failure branch is not untouched at " + ctx);
     }
     return true;
+  }
+
+  /**
+   * Distinct closed profile: one THUNK0 entry plus one W1 word-result
+   * resume through the generic word apply (imported callee value,
+   * source literal, constructor boxing in the resume). It is disjoint
+   * from the W3-worker word-result lane (no staged bank stores, no
+   * owned next worker), the boxed-Double lane (no W1 unboxing in the
+   * entry) and the three-method boxed-W1 chain (exactly two methods).
+   * Source semantics stay owned by the native join; this gate pins
+   * dispatch geometry, frame edges, bounded table windows and local
+   * counts.
+   */
+  private static boolean isBoxedWordCallCandidate(
+      List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions) {
+    if (positions.size() != 2) {
+      return false;
+    }
+    FinishedModuleReplay.FinishedMethod entry = methods.get(positions.get(0));
+    FinishedModuleReplay.FinishedMethod resume = methods.get(positions.get(1));
+    var entryInfo = entry.infos().get(0);
+    var resumeInfo = resume.infos().get(0);
+    if (entryInfo.kind() != FinishedModuleReplay.InfoKind.THUNK
+        || entryInfo.formalArity() != 0 || entryInfo.incomingW() != 0 || entryInfo.incomingR() != 0
+        || entryInfo.savedW() != 0 || entryInfo.savedR() != 0 || entryInfo.captureWordsFullWidth()
+        || resumeInfo.kind() != FinishedModuleReplay.InfoKind.RETURN_POINT
+        || resumeInfo.formalArity() != 1 || resumeInfo.incomingW() != 1 || resumeInfo.incomingR() != 0
+        || resumeInfo.savedW() != 0 || resumeInfo.savedR() != 0
+        || resumeInfo.captureWordsFullWidth()) {
+      return false;
+    }
+    boolean apply = false;
+    boolean unbox = false;
+    boolean staged = false;
+    for (FinishedModuleReplay.Op op : entry.code()) {
+      if (op instanceof FinishedModuleReplay.InvokeOp call
+          && call.owner().equals("ghcjvm.rts.Apply") && call.name().equals("applyWord")
+          && call.descriptor().equals("(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")) {
+        apply = true;
+      }
+      if (op instanceof FinishedModuleReplay.CheckCastOp cast
+          && cast.cls().equals("ghcjvm.rts.Con$W1")) {
+        unbox = true;
+      }
+      if (op instanceof FinishedModuleReplay.ArrayOp array && array.op().equals("lastore")) {
+        staged = true;
+      }
+    }
+    boolean stable =
+        findInvoke(resume.code(), "ghcjvm.rts.Fiber", "reserveCurrentSegment") >= 0;
+    return apply && !unbox && !staged && stable;
+  }
+
+  /** Exact THUNK0 plus one W1 word-result resume for the source-bound word apply. */
+  private static void checkBoxedWordCallGroup(
+      List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions) {
+    FinishedModuleReplay.FinishedMethod entryMethod = methods.get(positions.get(0));
+    FinishedModuleReplay.FinishedMethod resumeMethod = methods.get(positions.get(1));
+    String ctx = "collection boxed-word-call " + entryMethod.name();
+    var entry = entryMethod.infos().get(0);
+    var resume = resumeMethod.infos().get(0);
+    if (positions.get(1) != positions.get(0) + 1 || resume.index() != entry.index() + 1
+        || entry.kind() != FinishedModuleReplay.InfoKind.THUNK
+        || entry.formalArity() != 0 || entry.incomingW() != 0 || entry.incomingR() != 0
+        || entry.savedW() != 0 || entry.savedR() != 0 || entry.captureWordsFullWidth()
+        || entryMethod.maxLocals() != 2 || resumeMethod.maxLocals() != 5) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-word-call entry/resume placement disagrees at " + ctx);
+    }
+    if (resume.kind() != FinishedModuleReplay.InfoKind.RETURN_POINT
+        || resume.formalArity() != 1 || resume.incomingW() != 1 || resume.incomingR() != 0
+        || resume.savedW() != 0 || resume.savedR() != 0 || resume.captureWordsFullWidth()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-word-call resume geometry disagrees at " + ctx);
+    }
+    checkBoxedWordCallEntryWindow(entryMethod, ctx);
+    checkBoxedWordCallResumeWindow(resumeMethod, ctx);
+    List<Integer> entryEdges = ownedResumeReferences(entryMethod);
+    List<Integer> resumeEdges = ownedResumeReferences(resumeMethod);
+    if (!entryEdges.equals(List.of(resume.index())) || !resumeEdges.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-word-call edges are not one entry-to-resume edge at " + ctx);
+    }
+    for (int n = 0; n < methods.size(); n++) {
+      if (!positions.contains(n)
+          && ownedResumeReferences(methods.get(n)).contains(resume.index())) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "boxed-word-call resume has a foreign frame owner at " + ctx);
+      }
+    }
+  }
+
+  /**
+   * The entry reserves exactly one REF frame with the untouched failure
+   * branch, publishes its own resume edge, loads the callee value from
+   * the proven statics row, applies the source literal through the
+   * generic word transfer, and returns the transfer status at once: no
+   * bank staging, no owned next worker, no continuation pops.
+   */
+  private static void checkBoxedWordCallEntryWindow(
+      FinishedModuleReplay.FinishedMethod method, String ctx) {
+    List<FinishedModuleReplay.Op> code = method.code();
+    int reserve = findInvoke(code, "ghcjvm.rts.Fiber", "reserve");
+    int stable = findInvoke(code, "ghcjvm.rts.Fiber", "reserveCurrentSegment");
+    int apply = -1;
+    int staged = 0;
+    int statics = 0;
+    int staticsEnd = -1;
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
+          && call.owner().equals("ghcjvm.rts.Apply") && call.name().equals("applyWord")
+          && call.descriptor().equals("(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")) {
+        apply = i;
+      }
+      if (code.get(i) instanceof FinishedModuleReplay.ArrayOp array
+          && array.op().equals("lastore")) {
+        staged++;
+      }
+      if (i + 4 < code.size()
+          && code.get(i).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          && code.get(i + 1).equals(new FinishedModuleReplay.LoadOp("aload", 0))
+          && code.get(i + 2) instanceof FinishedModuleReplay.FieldOp field
+          && field.op().equals("getfield") && field.owner().equals(method.owner())
+          && field.name().equals("statics")
+          && field.descriptor().equals("[Ljava/lang/Object;")
+          && code.get(i + 3) instanceof FinishedModuleReplay.LdcIntOp
+          && code.get(i + 4).equals(new FinishedModuleReplay.ArrayOp("aaload"))) {
+        statics++;
+        staticsEnd = i + 4;
+      }
+    }
+    if (reserve < 0 || stable >= 0 || !hasReserveWindow(code, "reserve", 0, 1)
+        || !boxedWordCallFailureWindow(code, reserve, ctx)
+        || countInvoke(code, "ghcjvm.rts.Fiber", "pushInfo") != 1
+        || countInvoke(code, "ghcjvm.rts.Fiber", "pushW") != 0
+        || countInvoke(code, "ghcjvm.rts.Fiber", "popR") != 0
+        || countInvoke(code, "ghcjvm.rts.Fiber", "popW") != 0
+        || countField(code, "putfield", "ghcjvm.rts.Fiber", "next") != 0
+        || apply < 0 || staged != 0 || statics != 1 || staticsEnd != apply - 2
+        || !(code.get(apply - 1) instanceof FinishedModuleReplay.LdcLongOp)
+        || code.size() < 2
+        || !(code.get(code.size() - 1) instanceof FinishedModuleReplay.IReturnOp)
+        || ownedResumeReferences(method).size() != 1) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-word-call entry does not reserve, publish, load the callee value,"
+              + " apply the literal and return at " + ctx);
+    }
+  }
+
+  private static boolean boxedWordCallFailureWindow(
+      List<FinishedModuleReplay.Op> code, int reserve, String ctx) {
+    if (reserve + 5 >= code.size()
+        || !(code.get(reserve + 1) instanceof FinishedModuleReplay.IfNeOp branch)
+        || !code.get(reserve + 2).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+        || !code.get(reserve + 3).equals(new FinishedModuleReplay.InvokeOp(
+            "invokevirtual", "ghcjvm.rts.Fiber", "reserveFailed", "()I"))
+        || !(code.get(reserve + 4) instanceof FinishedModuleReplay.IReturnOp)
+        || !(code.get(reserve + 5) instanceof FinishedModuleReplay.LabelOp label)
+        || !branch.target().equals(label.name())) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-word-call reserve failure branch is not untouched at " + ctx);
+    }
+    return true;
+  }
+
+  /**
+   * The resume holds the stable segment without growth, pops its own
+   * return Info first, reads the single result word, allocates the
+   * source-cons cell with the exact charge, roots it once, and returns
+   * status 1 through the CAF update.
+   */
+  private static void checkBoxedWordCallResumeWindow(
+      FinishedModuleReplay.FinishedMethod method, String ctx) {
+    List<FinishedModuleReplay.Op> code = method.code();
+    int reserve = findInvoke(code, "ghcjvm.rts.Fiber", "reserveCurrentSegment");
+    int ordinary = findInvoke(code, "ghcjvm.rts.Fiber", "reserve");
+    if (reserve < 0 || ordinary >= 0 || !hasReserveWindow(code, "reserveCurrentSegment", 0, 0)
+        || !boxedWordCallStableFailureWindow(code, reserve, ctx)
+        || countInvoke(code, "ghcjvm.rts.Fiber", "pushInfo") != 0
+        || countInvoke(code, "ghcjvm.rts.Fiber", "pushW") != 0
+        || countInvoke(code, "ghcjvm.rts.Fiber", "popW") != 0) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-word-call resume does not hold its frame and pop its own return at " + ctx);
+    }
+    int pop = -1;
+    int reads = 0;
+    int boxes = 0;
+    int boxAt = -1;
+    int charges = 0;
+    int chargeAt = -1;
+    int roots = 0;
+    int cons = 0;
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
+          && call.owner().equals("ghcjvm.rts.Fiber") && call.name().equals("popR")
+          && call.descriptor().equals("()Ljava/lang/Object;")) {
+        pop = i;
+      }
+      if (i + 4 < code.size()
+          && code.get(i).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          && code.get(i + 1) instanceof FinishedModuleReplay.FieldOp field
+          && field.op().equals("getfield") && field.owner().equals("ghcjvm.rts.Fiber")
+          && field.name().equals("w") && field.descriptor().equals("[J")
+          && code.get(i + 2) instanceof FinishedModuleReplay.LdcIntOp slot
+          && slot.value() == 0
+          && code.get(i + 3).equals(new FinishedModuleReplay.ArrayOp("laload"))
+          && code.get(i + 4) instanceof FinishedModuleReplay.StoreOp store
+          && store.op().equals("lstore") && store.slot() == 2) {
+        reads++;
+      }
+      if (code.get(i) instanceof FinishedModuleReplay.NewOp box
+          && box.cls().equals("ghcjvm.rts.Con$W1")) {
+        boxes++;
+        boxAt = i;
+      }
+      if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
+          && call.owner().equals("ghcjvm.rts.AllocationCharge")
+          && call.name().equals("chargeAfterSuccess")
+          && call.descriptor().equals("(Lghcjvm/rts/Fiber;J)V")) {
+        charges++;
+        chargeAt = i;
+      }
+      if (i + 4 < code.size()
+          && code.get(i).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          && code.get(i + 1) instanceof FinishedModuleReplay.FieldOp field
+          && field.op().equals("getfield") && field.owner().equals("ghcjvm.rts.Fiber")
+          && field.name().equals("r") && field.descriptor().equals("[Ljava/lang/Object;")
+          && code.get(i + 2) instanceof FinishedModuleReplay.LdcIntOp bank
+          && bank.value() == 0
+          && code.get(i + 3).equals(new FinishedModuleReplay.LoadOp("aload", 4))
+          && code.get(i + 4).equals(new FinishedModuleReplay.ArrayOp("aastore"))) {
+        roots++;
+      }
+      if (code.get(i) instanceof FinishedModuleReplay.FieldOp field
+          && field.op().equals("getfield") && field.owner().equals(method.owner())
+          && field.name().equals("cons") && field.descriptor().equals("[Lghcjvm/rts/Info;")) {
+        cons++;
+      }
+    }
+    if (pop < 0 || reads != 1 || boxes != 1 || charges != 1 || roots != 1 || cons != 1
+        || !boxedWordCallPopWindow(code, pop)
+        || !boxedWordCallBoxWindow(method, code, boxAt)
+        || !boxedWordCallChargeWindow(code, chargeAt)
+        || !(code.get(code.size() - 2) instanceof FinishedModuleReplay.LdcIntOp done)
+        || done.value() != 1
+        || !(code.get(code.size() - 1) instanceof FinishedModuleReplay.IReturnOp)) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-word-call resume does not read, box, charge, root and return at " + ctx);
+    }
+  }
+
+  private static boolean boxedWordCallStableFailureWindow(
+      List<FinishedModuleReplay.Op> code, int reserve, String ctx) {
+    if (reserve + 5 >= code.size()
+        || !(code.get(reserve + 1) instanceof FinishedModuleReplay.IfNeOp branch)
+        || !code.get(reserve + 2).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+        || !code.get(reserve + 3).equals(new FinishedModuleReplay.InvokeOp(
+            "invokevirtual", "ghcjvm.rts.Fiber", "reserveFailed", "()I"))
+        || !(code.get(reserve + 4) instanceof FinishedModuleReplay.IReturnOp)
+        || !(code.get(reserve + 5) instanceof FinishedModuleReplay.LabelOp label)
+        || !branch.target().equals(label.name())) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-word-call stable reserve failure branch is not untouched at " + ctx);
+    }
+    int pop = -1;
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
+          && call.owner().equals("ghcjvm.rts.Fiber") && call.name().equals("popR")
+          && call.descriptor().equals("()Ljava/lang/Object;")) {
+        pop = i;
+      }
+    }
+    if (pop != reserve + 7
+        || !code.get(pop - 1).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+        || !(code.get(pop + 1) instanceof FinishedModuleReplay.PopOp)) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-word-call resume does not pop its own return first at " + ctx);
+    }
+    return true;
+  }
+
+  private static boolean boxedWordCallPopWindow(
+      List<FinishedModuleReplay.Op> code, int pop) {
+    return pop + 1 < code.size()
+        && code.get(pop - 1).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+        && code.get(pop + 1) instanceof FinishedModuleReplay.PopOp;
+  }
+
+  private static boolean boxedWordCallBoxWindow(
+      FinishedModuleReplay.FinishedMethod method,
+      List<FinishedModuleReplay.Op> code, int boxAt) {
+    return boxAt >= 0
+        && boxAt + 8 < code.size()
+        && code.get(boxAt + 1) instanceof FinishedModuleReplay.DupOp
+        && code.get(boxAt + 2).equals(new FinishedModuleReplay.LoadOp("aload", 0))
+        && code.get(boxAt + 3) instanceof FinishedModuleReplay.FieldOp field
+        && field.op().equals("getfield") && field.owner().equals(method.owner())
+        && field.name().equals("cons") && field.descriptor().equals("[Lghcjvm/rts/Info;")
+        && code.get(boxAt + 4) instanceof FinishedModuleReplay.LdcIntOp
+        && code.get(boxAt + 5).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+        && code.get(boxAt + 6).equals(new FinishedModuleReplay.LoadOp("lload", 2))
+        && code.get(boxAt + 7) instanceof FinishedModuleReplay.InvokeOp init
+        && init.op().equals("invokespecial") && init.owner().equals("ghcjvm.rts.Con$W1")
+        && init.name().equals("<init>") && init.descriptor().equals("(Lghcjvm/rts/Info;J)V");
+  }
+
+  private static boolean boxedWordCallChargeWindow(
+      List<FinishedModuleReplay.Op> code, int chargeAt) {
+    return chargeAt >= 2
+        && code.get(chargeAt - 1) instanceof FinishedModuleReplay.LdcLongOp charge
+        && charge.value() == 16L
+        && code.get(chargeAt - 2).equals(new FinishedModuleReplay.LoadOp("aload", 1));
   }
 
   private static int countInvoke(
