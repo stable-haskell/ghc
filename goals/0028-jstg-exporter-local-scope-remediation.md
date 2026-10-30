@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 01:37 KST. BUILD; **MUSE-FIRST** remains the latest direct
+Updated 2026-10-31 01:43 KST. BUILD; **MUSE-FIRST** remains the latest direct
 routing instruction (2026-10-30 14:30), superseding late queued Luna directives.
 Root supervises consequential review, integration and the single heavy slot.
 No new Codex implementation/research lanes. Earlier native agents are retired;
@@ -2253,7 +2253,7 @@ whole project remain active; selected passes do not prove full compatibility.
 | Owner | Actual work and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Sole integration, consequential review and resource scheduling; qualified acc382 installation preserved | Integrate the next corrected coherent batch, then run actual producer diagnostics before installation/receipt refresh. |
-| Muse memory | Active retained ByteArray outcome, Main wrapper bridge; own native ByteArray family and producer/request/envelope/scaffold wiring, new `ModuleBoxedWordCall*` helpers/tests | Helper 17/17 controls and actual-method gate pass; full 190-module native/Java build passes (42.249 s). Actual two-module producer still refuses private `Main.main_sat#0` (13.355 s). Implement source-proven generic word-result Apply/resume/boxing for that closed CAF; preserve original expected fingerprint `122097059465`. |
+| Muse memory | Active retained ByteArray/Main bridge implementation. Source `ca6a7c418` + `fa66e35a4` integrated as `f0ba2c6b0` / `0f3902803`; now corrects assembly re-derivation in its reserved `ModuleScaffold` and envelope paths | Strict leaf reported PASS 8.400 s (raw logs deleted by author; journal output retained, limitation explicit). Actual captured Main now passes shape/lowering controls; full producer PASS 19.667 s. Real two-module probe 3 fails 1.057 s because `adaptPlaced` still falls to the old REF-tail re-derivation. Preserve exact comparison; add the source-proven family route and run actual emission + collector/Loader. Installed fingerprint `122097059465` remains unqualified. |
 | Muse compiler | Retained author of qualified literal-CAF work now owns the production scheduling/native-source outcome. `ModuleRefCaseLower.hs`, new scheduling/runtime compiler helpers and maintained scheduling/parked-input tests; excludes Memory/shared wiring and frozen stdin helper | Reconcile exact accepted `014b54943`, then request the smallest native-first/installed scheduling diagnostic (48-byte MVar-gated output). One isolated child may prepare the independent genuine parked-data wakeup path. Currently source reconciliation/diagnosis preparation, not yet a new implementation or qualification claim; heavy waits for Memory's lease. |
 | Prior runtime / ledger authors | Completed, not active implementation; runtime component fixes integrated and packaged at `92b00f346` | Compiled Haskell STM, scheduling and genuinely parked-input qualification remains open. No new confirmed runtime fix is waiting for a writer. |
 
@@ -2265,11 +2265,16 @@ captured. Memory is actively correcting/qualifying committed Main-bridge
 source (`ca6a7c418`, `fa66e35a4`), with no active child reported. Each parent may use one isolated
 child on useful disjoint work, with no grandchildren; no Codex lanes are added.
 
-Root delegated the exclusive focused leaf slot to Memory Muse until 02:00 KST
-for `native-boxed-word-call-check` only. Root runs no competing heavy job.
-After the real changed-leaf result, Root consumes the committed bridge delta,
-integrates it, and runs actual two-module emission before any fresh install.
-No full producer/install was delegated in this leaf reservation.
+Root delegated the exclusive heavy slot to Memory Muse until 02:30 KST,
+releasing it promptly at result: existing SETUP profile for the coherent full
+producer build, then existing NORMAL profile for actual two-module emission
+and production collector/Loader. No installation or program execution is
+included in that author lease. Root and scheduling author run no competing
+heavy job. Next Root action: consume the committed assembly correction and
+actual result, integrate, then qualify the fresh installed two-file program.
+The failing probe and source diagnosis are retained in
+`/private/tmp/jvm-ghc-bytearray-assembled-probe-3` and the existing
+`muse-memory-20261030/ROOT-PRODUCER-MAIN-RESULT.json`.
 Existing NORMAL limits remain: 390 s including 90 s cleanup, CPU 60 s,
 tree RSS 4 GiB, 24 processes, disk floor 20 GiB, capture 32 MiB,
 no-output 120 s, native heap 384 MiB. One heavy job globally. No unchanged
@@ -2293,7 +2298,7 @@ no implementation was delivered in that run. The clean context delivered new bri
 correction before normal completion. Root consumed that delivery and retained
 the author for exact I# arity/tag/identity proof and actual Main controls.
 Those remaining review corrections are queued in the existing ROOT results;
-new bridge source is unqualified, not yet integrated.
+The bridge is now integrated but runtime-unqualified; retained author owns the actual assembly correction.
 Root preserved its qualified lexical/member source during the ByteArray merge.
 A failing-first identity/dead-end refusal regression was fixed as `73a7b133a`;
 all 17 controls passed. ByteArray helpers are integrated, but actual compiled
