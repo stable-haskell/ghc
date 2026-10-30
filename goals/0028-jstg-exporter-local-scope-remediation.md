@@ -2262,6 +2262,31 @@ Native emission alone is not valid classfile, Haskell execution or installed
 acceptance. Next functional milestone: corrected actual008 accepted by the
 production Loader, then fresh installed source and copied standalone JAR.
 
+Latest functional update 20:45KST: native fix1109a6096 intaken as da50d289b.
+Author-leased producer+CAF build PASS100.119s, then actual008 emission and
+production collector/Loader PASS1.031s. New envelope SHA
+58c31e7730c72e89b2f4b30d5bc8e87d80d49248805ae68bf87bbfd2b5c67de1;
+old bad195913B envelope is retained as historical invalid-bytecode evidence.
+The source-only and Loader failures remain preserved. Author lease is revoked
+after terminal PASS; Root alone now runs one assembled installation in new
+`/private/tmp/jvm-ghc-install-0029-local-functions-da50`, reusing bound
+consumer948d301bf, unchanged native CLI92b and planner6a. Installation and
+fresh source/copied-JAR behavior remain UNRUN until their actual exits.
+Compiler Muse terminal20:41:50; no child active; source author retained for
+new concrete findings. Correction of Root's omitted external handoff paths
+required an owned source-only restart; no heavy job was interrupted.
+Practical Muse terminal20:37:12: corrections4ee8311/e69757d intaken as
+4296ba5d0/8c877f805; 17 pure controls PASS0.133s. Maintained
+`make native-practical-no-python-check` wired38dff8ae3; heavy result pending.
+Retained memory/lifecycle Muse source lane restarted20:42:48, <=1 isolated
+child, exclusive native canonical/AST preflight +existing boundary checks;
+source allowance1800s. It prepares bounded512-depth admission for the actual
+valid263-depth input. Text/token/width/schema/UTF8/refusal and host caps stay;
+no RTS, compiler lowering, independent source/output or oracle changes.
+Root1 +memoryMuse1/<=1child are the current active writer allocation; compiler
+and practical authors are delivered, not counted live. Spare slots do not
+justify duplicate source owners; heavy qualification/install is serialized.
+
 Official ledger carried18:32: T7689/normal1/1@e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec;
 cgrun007/normal1/1@92b00f346db164319cef9c3b07bee730d3ec8454;
 cgrun008/normal0/1 and cgrun009/normal0/1 at92b00f346 (compile failures).
