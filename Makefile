@@ -5990,3 +5990,17 @@ native-bytearray-lifecycle-lower-check-build: ## Build and run the native ByteAr
 	  -outputdir "$(BUILD_ROOT)/native-cli/lifecycle-lowercheck-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/bytearray-lifecycle-lower-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/bytearray-lifecycle-lower-check" +RTS -M384m -RTS
+
+.PHONY: native-closed-literal-caf-check
+.NOTPARALLEL: native-closed-literal-caf-check
+native-closed-literal-caf-check: ## Build and run the source-derived literal-CAF checks (qualified PINNED_GHC with lane closure; +RTS -M384m; wall backstops; one focused lease)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -main-is Main native-hs/plan-model/ModuleClosedLiteralCafPlanCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/closed-literal-caf-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/closed-literal-caf-check" +RTS -M384m -RTS
