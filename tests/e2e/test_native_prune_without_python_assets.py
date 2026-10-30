@@ -163,6 +163,10 @@ def _assert_no_partials(test: unittest.TestCase, work: Path, label: str) -> None
 class PruneWithoutPythonAssets(unittest.TestCase):
     def test_prune_fresh_changed(self) -> None:
         record, cli, snapshot, pro, planner, digest = _admitted(self, "fresh")
+        def _recheck_fixture_snapshot() -> None:
+            rechecked = assets.verify_native_only_fixture(record, cli)
+            self.assertEqual(rechecked, snapshot)
+        self.addCleanup(_recheck_fixture_snapshot)
         logdir = pro.logdir
         timings = _timing_helpers()
         work = demo.fresh_work(self, "native-prune-without-assets-")
@@ -249,6 +253,10 @@ class PruneWithoutPythonAssets(unittest.TestCase):
 
     def test_prune_failure_atomicity(self) -> None:
         record, cli, snapshot, pro, planner, digest = _admitted(self, "atomicity")
+        def _recheck_fixture_snapshot() -> None:
+            rechecked = assets.verify_native_only_fixture(record, cli)
+            self.assertEqual(rechecked, snapshot)
+        self.addCleanup(_recheck_fixture_snapshot)
         logdir = pro.logdir
         compile_argv = _compile_argv(pro.cli)
         bad_work = demo.fresh_work(self, "native-prune-without-assets-bad-")

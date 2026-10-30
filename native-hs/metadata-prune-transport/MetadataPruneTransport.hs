@@ -445,29 +445,55 @@ renderLinkBytes path metadata = do
 -- pin the decoded text they were decoded from; the owned copies sever
 -- the outer buffer, which the caller drops before reachability runs.
 --
--- Measured fix (209-link 56 MB export OOM at link124 under -M384m with
--- last-GC live 381 MB before reachability): the outer envelope Text array
--- stays pinned by 'EnvelopeString' slices in the retained 'rawLinks' list
--- while interleaved parsing accumulates skeletons, copies and per-link
--- parse temporaries. This pass therefore extracts all decoded link texts
--- first (no compact parsing, minimal transient), letting the caller drop
--- the outer envelope before any compact value is built; the build phase
--- then validates size/parse/round-trip per link in archive order from the
--- stored size-step results, preserving exact refusal precedence (including
--- multiply-invalid inputs) while peak drops from
+-- Hypothesis pending same-input remeasurement (NOT an established peak
+-- reduction): the measured facts are OOM at link124 decode_size on the
+-- 209-link 56 MB export under -M384m and last-GC live 381 MB before
+-- reachability; a last-GC snapshot alone does not prove which graph retains
+-- the bytes. The suspected retention is the outer envelope Text array
+-- pinned by 'EnvelopeString' slices in the retained 'rawLinks' list while
+-- interleaved parsing accumulates skeletons, copies and per-link parse
+-- temporaries. This pass therefore extracts all decoded link texts first
+-- (no compact parsing, minimal transient), letting the caller drop the
+-- outer envelope before any compact value is built; the build phase then
+-- validates size/parse/round-trip per link in archive order from the stored
+-- size-step results, preserving exact refusal precedence (including
+-- multiply-invalid inputs). Whether peak drops from
 -- outer+decoded+skeletons+transient to max(outer+decoded,
--- decoded+skeletons+transient). No JSON/plan/root/CAF/BC semantics, caps,
--- or accepted limits change; instrumentation stays default-off.
+-- decoded+skeletons+transient) is UNPROVEN until the corrected same-input
+-- measurement. No JSON/plan/root/CAF/BC semantics, caps, or accepted limits
+-- change; instrumentation stays default-off.
 indexPass :: [EnvelopeValue] -> Either String ([String], [CompactValue], [(String, Text.Text)], [Integer])
 indexPass values = buildIndex (extractLinkCopies values)
   where
     -- Decode-only extraction: never fails fast, so the build phase reports
     -- stored size-step errors in archive order exactly as the legacy
-    -- interleaved pass did. Each stored decoded text is fresh from
-    -- 'decodeEnvelopeString' (builder-allocated); the build-phase 'Text.copy'
-    -- below severs any residual sharing for escape-free edge inputs.
+    -- interleaved pass did. Every stored result is deeply materialized here
+    -- (error String, path String, text and size) with an owned detached
+    -- 'Text.copy' before the build boundary, and the full spine is forced
+    -- before 'buildIndex' runs, so the build phase never interleaves decode
+    -- work with compact parsing. The build-phase 'Text.copy' below is kept
+    -- as a second sever for escape-free edge inputs.
     extractLinkCopies :: [EnvelopeValue] -> [Either String (String, Text.Text, Integer)]
-    extractLinkCopies valuesInput = map transportLinkSized valuesInput
+    extractLinkCopies valuesInput =
+      let items = map forceStoredCopy (map transportLinkSized valuesInput)
+      in forceStoredList items `seq` items
+    forceStoredCopy
+      :: Either String (String, Text.Text, Integer)
+      -> Either String (String, Text.Text, Integer)
+    forceStoredCopy (Left why) = forceStringDeep why `seq` Left why
+    forceStoredCopy (Right (path, linkText, size)) =
+      forceStringDeep path `seq` size `seq`
+      let !owned = Text.copy linkText
+      in forceLinkText owned `seq` Right (path, owned, size)
+    forceLinkText :: Text.Text -> ()
+    forceLinkText = Text.foldl' (\() _ -> ()) ()
+    forceStoredList :: [Either String (String, Text.Text, Integer)] -> ()
+    forceStoredList [] = ()
+    forceStoredList (stored : rest) = case stored of
+      Left why -> forceStringDeep why `seq` forceStoredList rest
+      Right (path, linkText, size) ->
+        forceStringDeep path `seq` forceLinkText linkText `seq` size `seq`
+        forceStoredList rest
     buildIndex
       :: [Either String (String, Text.Text, Integer)]
       -> Either String ([String], [CompactValue], [(String, Text.Text)], [Integer])
@@ -480,7 +506,8 @@ indexPass values = buildIndex (extractLinkCopies values)
       metadataParsed <- parseCompactDocument ("link " ++ path) owned
       metadata <- checkCompactRoundTrip ("link " ++ path) owned metadataParsed
       let skeleton = slimCompactForIndex metadata
-      pure (forceCompactDeep skeleton `seq` forceStringDeep path `seq`
+      pure (forceLinkText owned `seq` forceCompactDeep skeleton `seq`
+        forceStringDeep path `seq` size `seq`
         (path : paths, skeleton : skeletons, (path, owned) : copies, size : sizes))
 
 -- | Reachability skeleton of one validated compact link manifest.

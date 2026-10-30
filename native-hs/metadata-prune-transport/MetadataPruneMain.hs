@@ -122,12 +122,12 @@ runTimedPlan timing bytes = do
       -- Detach the small digest before indexing allocates: the selector
       -- thunk retains the whole outer envelope until forced. Forcing it
       -- here (before the timed inner pass) lets the outer wrapper go dead
-      -- across indexing; the inner pass retains only decoded copies (fresh
-      -- builder allocations, never outer slices) plus skeletons. Measured
-      -- fix: 209-link 56 MB export OOM at link124 under -M384m with last-GC
-      -- live 381 MB before reachability; freeing the outer array before
-      -- compact parsing drops peak from outer+decoded+skeletons+transient
-      -- to max(outer+decoded, decoded+skeletons+transient). No semantics,
+      -- across indexing; the inner pass retains only decoded copies (owned
+      -- detached copies, never outer slices) plus skeletons. Hypothesis
+      -- pending same-input remeasurement (NOT an established peak
+      -- reduction): the measured facts are OOM at link124 under -M384m and
+      -- last-GC live 381 MB before reachability; a last-GC snapshot alone
+      -- does not prove which graph retains the bytes. No semantics,
       -- caps or limits change; instrumentation stays default-off.
       let programShaEarly = programShaOf outerValue
       _ <- evaluate (forceStringDeep programShaEarly)
@@ -206,17 +206,19 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
                   Left why -> pure (Left why)
                   Right rawLinks -> processLinks entrySize validEntry rawLinks 0 1 [] [] [] [] []
   where
-    -- Measured two-phase indexing (same OOM as the pure route): extract all
-    -- decoded link texts first with per-link decode_size timing (no compact
-    -- parsing, minimal transient), drop the outer envelope, then parse and
-    -- round-trip each owned copy with per-link parse/roundtrip timing in
-    -- archive order. Stored size-step results preserve exact refusal
-    -- precedence (including multiply-invalid inputs) exactly as the legacy
-    -- interleaved pass; the emitted timing/memdiag event SET is unchanged
-    -- (decode_size during extraction, parse/roundtrip plus link accounts
-    -- during the build, all COMPLETE on success), only grouped instead of
-    -- interleaved. Traversal completeness assertions are unaffected; timing
-    -- completion still never proves the lowering backend.
+    -- Two-phase indexing hypothesis (same OOM signature as the pure route),
+    -- pending same-input remeasurement: extract all decoded link texts
+    -- first with per-link decode_size timing (no compact parsing, minimal
+    -- transient), drop the outer envelope, then parse and round-trip each
+    -- owned copy with per-link parse/roundtrip timing in archive order.
+    -- Stored size-step results preserve exact refusal precedence (including
+    -- multiply-invalid inputs) exactly as the legacy interleaved pass; the
+    -- emitted timing/memdiag event SET is unchanged (decode_size during
+    -- extraction, parse/roundtrip plus link accounts during the build, all
+    -- COMPLETE on success), only grouped instead of interleaved. Traversal
+    -- completeness assertions are unaffected; timing completion still never
+    -- proves the lowering backend. Last-GC live alone never proves the
+    -- outer-retention cause.
     processLinks
       :: Integer -> CompactValue -> [EnvelopeValue] -> Integer -> Integer
       -> [String] -> [CompactValue] -> [(String, Text.Text)] -> [Integer] -> [DocAccount]
@@ -242,10 +244,19 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
             sized <- timedDocumentStage timing archiveBytes label "decode_size"
               linkCompleted linkCompleted storedSize
               (pure (transportLinkSized rawLink))
-            extractLinks rest (linkOrdinal + 1) (linkCompleted + 1) (sized : acc)
-        storedSize result = case result of
-          Left why -> toInteger (length why)
-          Right (_, _, size) -> size
+            sizedOwned <- evaluate (forceStoredLink sized)
+            extractLinks rest (linkOrdinal + 1) (linkCompleted + 1) (sizedOwned : acc)
+        storedSize (_, _, size) = size
+        forceStoredLink
+          :: Either String (String, Text.Text, Integer)
+          -> Either String (String, Text.Text, Integer)
+        forceStoredLink (Left why) = forceStringDeep why `seq` Left why
+        forceStoredLink (Right (path, linkText, size)) =
+          forceStringDeep path `seq` size `seq`
+          let !owned = Text.copy linkText
+          in forceTimedText owned `seq` Right (path, owned, size)
+        forceTimedText :: Text.Text -> ()
+        forceTimedText = Text.foldl' (\() _ -> ()) ()
         -- Build phase: per-link parse/roundtrip timing plus link accounts
         -- in archive order, failing fast at the first stored size-step or
         -- parse/roundtrip error exactly as the legacy pass did.
@@ -280,7 +291,9 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
                       Left why -> pure (Left why)
                       Right link -> do
                         let skeleton = slimCompactForIndex link
-                        _ <- evaluate (forceCompactDeep skeleton `seq` forceStringDeep path)
+                        _ <- evaluate (forceTimedText owned `seq`
+                          forceCompactDeep skeleton `seq` forceStringDeep path `seq`
+                          linkSize `seq` ())
                         accounts' <- accountDiag label linkOrdinal linkSize skeleton bAccounts
                         buildLinks rest (linkOrdinal + 1)
                           (linkCompleted + 1) (path : bPaths) (skeleton : bSkeletons)

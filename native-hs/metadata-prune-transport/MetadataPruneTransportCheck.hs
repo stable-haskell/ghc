@@ -248,12 +248,13 @@ documentStageParityAndOrdering = do
       JObj [(key, if key == name then replacement else value) | (key, value) <- fields]
     replaceField _ _ value = value
 
--- | Two-phase indexing regression for the measured 384 MiB fix: the
--- decode-only extraction plus ordered build must preserve the legacy
--- single-pass plan bytes on valid multi-link input and exact archive-order
--- refusal precedence on multiply-invalid input (earlier-link parse vs
--- later-link path errors, both directions). No caps, roots, oracle or
--- timing-completeness semantics change; timing completion still never
+-- | Two-phase indexing regression for the 384 MiB hypothesis (pending
+-- same-input remeasurement; last-GC live alone never proves the retention
+-- cause): the decode-only extraction plus ordered build must preserve the
+-- legacy single-pass plan bytes on valid multi-link input and exact
+-- archive-order refusal precedence on multiply-invalid input (earlier-link
+-- parse vs later-link path errors, both directions). No caps, roots, oracle
+-- or timing-completeness semantics change; timing completion still never
 -- proves the lowering backend.
 twoPhaseIndexOrder :: IO ()
 twoPhaseIndexOrder = do
