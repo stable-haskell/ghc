@@ -3,11 +3,14 @@
 -- | Focused source-only checks of the ByteArray lifecycle lowering contract.
 -- Source-only and UNRUN: this file has never been compiled or executed here;
 -- no toolchain was launched to author it (no ghc, runghc, make, nix, or java).
--- Every vector is synthetic (no file reads, no retained document): small
--- 'AstExpr' chains reuse the 'ByteArrayLifecycleChain' vocabulary, exactly
--- mirroring the 'ByteArrayLifecycleChainCheck' style (small Ast builders,
--- Bool checks list, Main prints PASS/FAIL per check and exits non-zero on
--- failure via System.Exit). Synthetic chains are scope-closed by
+-- Every vector is synthetic (no file reads, no retained document), plus an
+-- optional @--actual PATH@ gate that reads the retained document with the
+-- real reader: small 'AstExpr' chains reuse the 'ByteArrayLifecycleChain'
+-- vocabulary, exactly mirroring the 'ByteArrayLifecycleChainCheck' style
+-- (small Ast builders, Bool checks list, Main prints PASS/FAIL per check
+-- and exits non-zero on failure via System.Exit; the actual gate mirrors
+-- its BoundedInput/canonical/AST path and its entry selector). Synthetic
+-- chains are scope-closed by
 -- construction: every operand variable is bound by an earlier level
 -- binder or the worker formal, exactly as the retained worker threads
 -- its values; the producer refuses anything else.
@@ -29,18 +32,23 @@
 --   "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages
 --     -package base -package bytestring -package text -inative-hs/plan-bytearray-lifecycle
 --     -inative-hs/plan-model -inative-hs/link-metadata
---     -inative-hs/jstg-ast -inative-hs/jstg-input -inative-hs/jstg-validate
+--     -inative-hs/jstg-ast -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json
+--     -inative-hs/jstg-reader
 --     -main-is Main native-hs/plan-bytearray-lifecycle/ByteArrayLifecycleLowerCheck.hs
 -- and then run the resulting binary under the existing bounded sandbox.
 module Main (main) where
 
+import BoundedInput (BoundedInput (..), readBoundedInput)
 import ByteArrayLifecycleChain
-  ( ChainLevel (..)
+  ( ChainAlt (..)
+  , ChainLevel (..)
   , HeapCall (..)
   , PrimSig (psName)
+  , TerminalHold (FingerprintJoinBlocked)
   , admittedChainPrimops
   , chainHeapCalls
   , classifyLifecycleChain
+  , classifyLifecycleTerminal
   , levelBlocked
   , lifecycleEmission
   , realWorldTokenIdent
@@ -48,6 +56,7 @@ import ByteArrayLifecycleChain
   , unitConIdent
   , voidTokenIdent
   )
+import CanonicalValidate (validateCanonical)
 import ByteArrayLifecycleEmit
   ( LifecycleMethodInput (..)
   , lifecycleAdmittedTriples
@@ -77,7 +86,9 @@ import Jstg.Ast
   , AstRep (..)
   , AstRhs (..)
   , Entity (..)
+  , readAstDoc
   )
+import Jstg.Json (parseJson)
 import qualified LinkMetadata as LM
 import ModuleCandidateRequest
   ( lifecycleCandidate
@@ -90,8 +101,10 @@ import ModuleRequest
   , RefBodyAlt (..)
   , bodyAltLifecycleClaim
   )
+import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (BufferMode (LineBuffering), hPutStrLn, hSetBuffering, stderr, stdout)
+import Validate (Verdict (..))
 
 local :: String -> Integer -> AstIdent
 local name ordinal =
@@ -183,7 +196,7 @@ goodJoin = AstLetNoEscape False [joinBind] joinBody
     joinBind = AstBind
       (AstBinder (local "$j" 0) [AstRep "lifted"] Nothing)
       (AstClosure "reentrant" "" [] [intFormal "arg" 0] joinTail Nothing Nothing)
-    joinBody = AstCase (AstVar (local "s" 0)) (caseBinderAs "wild" 2 ["int"]) (PrimAlt (AstRep "int"))
+    joinBody = AstCase (AstApp (local "s" 0) []) (caseBinderAs "wild" 2 ["int"]) (PrimAlt (AstRep "int"))
       [ AstAlt DefaultAlt [] (AstApp (local "$j" 0) [intLit "0"])
       , AstAlt (LitAlt (NumberLiteral "int" "10")) [] (AstApp (local "$j" 0) [intLit "1"])
       ]
@@ -463,16 +476,27 @@ checkCandidate =
       Left _ -> False)
   && not (lifecycleWorkerShape (workerDoc [intFormal "ds" 1] foreignBody) entryIdent)
 
+-- The request-row claim row for one classified level, replaying the
+-- 'ModuleCandidateRequest' mapping exactly (primop, arity, result reps,
+-- solo/unit/default tag) so the gates agree claims against the
+-- re-derived levels instead of pinning spellings.
+claimRow :: ChainLevel -> LifecycleLevel
+claimRow level = LifecycleLevel
+  (clPrim level) (length (clArgs level)) (clResultReps level)
+  (case clAlt level of AltSolo -> "solo"; AltUnit -> "unit"; AltDefault -> "default")
+
 -- (15) Full candidate round trip: the request row pins the FUNCTION1
--- int worker (kind, arity, spells, empty refs/captures, claim rows
--- mirroring the classified levels with solo/unit/default tags and the
--- fingerprint-join-blocked terminal), and the envelope entry point
--- re-derives the same method from the alternative.
+-- int worker (identity field-for-field, kind, arity, spells, empty
+-- refs/captures, claim rows equal to the re-derived levels with
+-- solo/unit/default tags and the fingerprint-join-blocked terminal),
+-- and the envelope entry point re-derives the same method from the
+-- alternative.
 checkCandidateRoundTrip :: Bool
 checkCandidateRoundTrip =
   case lifecycleCandidate doc entryIdent 7 owner docHash srcHash of
     Right alt ->
-      rbaKind alt == Function
+      rbaIdent alt == entryIdent
+        && rbaKind alt == Function
         && rbaArity alt == 1
         && rbaInfoIndex alt == 7
         && null (rbaRefs alt)
@@ -484,6 +508,7 @@ checkCandidateRoundTrip =
             lcTerminal claim == "fingerprint-join-blocked"
               && map llPrim (lcLevels claim) == ["newAlignedPinnedByteArray#", "writeWord8Array#", "word2Int#"]
               && map llAlt (lcLevels claim) == ["solo", "unit", "default"]
+              && lcLevels claim == map claimRow levels0
               && case lowerLifecycleEntryMethods doc owner docHash srcHash alt of
                 Right [method] ->
                   fmBinding method == entryIdent
@@ -522,6 +547,101 @@ checks =
   , ("candidate round trip pins row and re-derives method", checkCandidateRoundTrip)
   ]
 
+-- | Select the exact @main:PinnedLifecycle.entry@ worker closure body
+-- from a decoded typed document (same selector as the chain check).
+-- Refuses when the binding is absent or not a closure so a wrong
+-- document cannot silently pass.
+selectPinnedEntry :: AstDoc -> Either String AstExpr
+selectPinnedEntry doc = case
+  [ body | AstBindGroup _ binds <- astItems doc
+         , AstBind top rhs <- binds
+         , identName (binderIdent top) == "entry"
+         , identUnit (binderIdent top) == Just "main"
+         , identModule (binderIdent top) == Just "PinnedLifecycle"
+         , AstClosure {closureBody = body} <- [rhs] ] of
+  [body] -> Right body
+  [] -> Left "actual document has no main:PinnedLifecycle.entry closure"
+  _ -> Left "actual document has more than one main:PinnedLifecycle.entry closure"
+
+-- The actual gate mints its request row under the same label the
+-- synthetic vectors use, so the method name and descriptor assertions
+-- replay them. Hashes ride the row and are agreed, never pinned: the
+-- gate asserts replay into the method, not specific spellings.
+actualLabel :: Integer
+actualLabel = 7
+
+actualOwner :: String
+actualOwner = "hs/main/PinnedLifecycle"
+
+actualDocHash, actualSrcHash :: String
+actualDocHash = replicate 64 'a'
+actualSrcHash = replicate 64 'b'
+
+-- | Optional actual-document gate: read and parse the retained JSTG
+-- document with the real reader (same BoundedInput/canonical/AST path
+-- as 'ByteArrayLifecycleChainCheck'), select main:PinnedLifecycle.entry,
+-- and run the candidate plus the envelope entry point against the
+-- classified levels. Asserts exactly 46 levels, the blocked
+-- fingerprint-join terminal, the @(Lghcjvm/rts/Fiber;)I@ @b<label>@
+-- method under the worker owner, exactly the admitted triple set, and
+-- claim rows equal to the re-derived levels. Refuses loudly on any
+-- mismatch.
+actualCheck :: FilePath -> IO Bool
+actualCheck path = do
+  input <- readBoundedInput 1048576 path
+  case input of
+    Left why -> hPutStrLn stderr ("FAIL actual bounded input: " ++ show why) >> return False
+    Right got -> case validateCanonical (decodedText got) of
+      Pass -> case parseJson (decodedText got) >>= readAstDoc of
+        Left why -> hPutStrLn stderr ("FAIL actual AST: " ++ why) >> return False
+        Right doc -> case selectPinnedEntry doc >>= classifyLifecycleChain of
+          Left why -> hPutStrLn stderr ("FAIL actual chain: " ++ why) >> return False
+          Right (levels, entryTerminal) ->
+            case lifecycleCandidate doc entryIdent actualLabel actualOwner actualDocHash actualSrcHash of
+              Left why -> hPutStrLn stderr ("FAIL actual candidate: " ++ why) >> return False
+              Right alt ->
+                case lowerLifecycleEntryMethods doc actualOwner actualDocHash actualSrcHash alt of
+                  Left why -> hPutStrLn stderr ("FAIL actual lowering: " ++ why) >> return False
+                  Right [method] -> do
+                    let countOk = length levels == 46
+                        terminalOk = classifyLifecycleTerminal entryTerminal == FingerprintJoinBlocked
+                        shapeOk = lifecycleWorkerShape doc entryIdent
+                        identOk = rbaIdent alt == entryIdent
+                        claimOk = bodyAltLifecycleClaim alt
+                          == Just (LifecycleClaim (map claimRow levels) "fingerprint-join-blocked")
+                        nameOk = fmName method == "b" ++ show actualLabel
+                        descOk = fmDescriptor method == "(Lghcjvm/rts/Fiber;)I"
+                        ownerOk = fmOwner method == actualOwner
+                          && fmBinding method == entryIdent
+                        hashOk = fmDocHash method == actualDocHash
+                          && fmSrcHash method == actualSrcHash
+                        triplesOk = sort (nub (lifecycleMethodTriples method))
+                          == sort lifecycleAdmittedTriples
+                          && length lifecycleAdmittedTriples == 8
+                        ok = and [ countOk, terminalOk, shapeOk, identOk, claimOk
+                                 , nameOk, descOk, ownerOk, hashOk, triplesOk ]
+                    putStrLn ((if ok then "PASS " else "FAIL ")
+                      ++ "actual PinnedLifecycle.entry 46-level lowering "
+                      ++ "(levels=" ++ show (length levels)
+                      ++ " terminal=" ++ show (classifyLifecycleTerminal entryTerminal)
+                      ++ " method=" ++ fmName method ++ ")")
+                    if ok then return True else do
+                      hPutStrLn stderr ("  countOk=" ++ show countOk
+                        ++ " terminalOk=" ++ show terminalOk
+                        ++ " shapeOk=" ++ show shapeOk
+                        ++ " identOk=" ++ show identOk
+                        ++ " claimOk=" ++ show claimOk
+                        ++ " nameOk=" ++ show nameOk
+                        ++ " descOk=" ++ show descOk
+                        ++ " ownerOk=" ++ show ownerOk
+                        ++ " hashOk=" ++ show hashOk
+                        ++ " triplesOk=" ++ show triplesOk)
+                      return False
+                  _ -> hPutStrLn stderr "FAIL actual lowering: expected exactly one entry method"
+                    >> return False
+      verdict -> hPutStrLn stderr ("FAIL actual canonical precondition: " ++ show verdict)
+        >> return False
+
 main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
@@ -529,7 +649,14 @@ main = do
     (if passed then putStrLn ("PASS " ++ name)
       else hPutStrLn stderr ("FAIL " ++ name))
     return passed) checks
+  args <- getArgs
+  actual <- case args of
+    [] -> putStrLn ("Actual retained document not requested; "
+      ++ show (length checks) ++ " synthetic checks only") >> return True
+    ["--actual", actualPath] -> actualCheck actualPath
+    _ -> putStrLn "usage: bytearray-lifecycle-lower-check [--actual HASH_BOUND_OWNED_JSTG]"
+      >> return False
   putStrLn (show (length (filter id outcomes)) ++ "/" ++ show (length outcomes) ++ " synthetic checks")
-  if and outcomes
+  if and outcomes && actual
     then putStrLn ("ByteArrayLifecycleLowerCheck: " ++ show (length checks) ++ " checks passed")
     else exitFailure
