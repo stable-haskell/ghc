@@ -338,7 +338,7 @@ largeDocumentDecodeScale = do
           ("link hs/a/First.link.json:" `isPrefixOf` why)
         Right _ -> ioError (userError "scaled earlier parse error was not reported first")
     syntheticLinks =
-      [ ("hs/synth/M" ++ show i ++ ".link.json", synthLink i) | i <- [1 .. 3] ]
+      [ ("hs/synth/M" ++ show i ++ ".link.json", synthLink i) | i <- [1 :: Int .. 3] ]
     synthLink i = renderCanonical (JObj
       [ ("bindings", JArr [JObj
           [ ("id", JObj [ ("entity", JStr "binding")
