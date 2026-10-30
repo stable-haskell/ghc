@@ -217,7 +217,7 @@ walkMember doc fns entry path scope static expected expr = case expr of
   AstCase scrut b (PrimAlt rep) [AstAlt DefaultAlt [] body] -> do
     unless (validLocal (binderIdent b) && binderIdent b `notElem` map captureIdentity scope
       && [rep]==word) (Left "member primop case is not a fresh INT binder")
-    scrutFacts <- walkMember doc fns entry (path++[0]) scope static rep scrut
+    scrutFacts <- walkMember doc fns entry (path++[0]) scope static [rep] scrut
     (branchThunks, branchCases) <- walkMember doc fns entry (path++[1])
       (scope++[capture b]) static expected body
     pure (fst scrutFacts ++ branchThunks, snd scrutFacts ++ branchCases)
@@ -258,10 +258,10 @@ walkMember doc fns entry path scope static expected expr = case expr of
 
 memberArgReps :: AstDoc -> [LexicalCapture] -> AstArg -> Either String [AstRep]
 memberArgReps doc scope (AstVar v) = memberValueReps doc scope v
-memberArgReps _ (AstLitArg literal@(NumberLiteral "int" _)) = do
+memberArgReps _ _ (AstLitArg literal@(NumberLiteral "int" _)) = do
   _ <- staticWordLiteral literal
   pure word
-memberArgReps _ _ = Left "member literal actual is outside source INT"
+memberArgReps _ _ _ = Left "member literal actual is outside source INT"
 
 memberValueReps :: AstDoc -> [LexicalCapture] -> AstIdent -> Either String [AstRep]
 memberValueReps doc scope ident
@@ -361,27 +361,29 @@ deriveLiteralUses doc owner base=do
  one infos pool literal=do
    entry<-case literalEntry literal of
      Nothing->Right base
-     Just local->case [n | LexicalThunkInfo _ n i _ _<-infos,i==local] of
+     Just local->case [n | LexicalThunkInfo _ n i _ _ Nothing<-infos,i==local] of
        [n]->Right n
        _->Left "literal use lacks its owning lexical entry"
    index<-case [i | (i,bytes)<-zip [0..] pool,bytes==literalHexBytes literal] of
      [i]->Right i
      _->Left "literal use lacks a unique source byte pool slot"
    let candidates=sortOn (length . fst)
-         [(path,label) | LexicalResumeInfo _ label ownerEntry path _<-infos
+         [(path,label) | LexicalResumeInfo _ label ownerEntry path _ Nothing<-infos
          ,ownerEntry==entry,(path++[1]) `prefixOf` literalPath literal]
        physical=case reverse candidates of (_,label):_->label; []->entry
    pure (LiteralUse physical index (literalPath literal) (literalHexBytes literal))
 
 -- A literal executes in its innermost lexical RHS and, within that entry,
 -- its innermost resumed case branch. Its owner may therefore be a resume.
+-- LiteralUse paths describe the public body only; anchored member-body rows
+-- have a different path root and cannot supply a public literal owner.
 validateLiteralUses :: Integer -> [LexicalInfo] -> [LiteralUse] -> Either String ()
 validateLiteralUses base infos uses=mapM_ one uses
  where
  one use=do
-   let thunks=sortOn (length . fst) [(p,n) | LexicalThunkInfo _ n _ p _<-infos,(p++[0]) `prefixOf` luPath use]
+   let thunks=sortOn (length . fst) [(p,n) | LexicalThunkInfo _ n _ p _ Nothing<-infos,(p++[0]) `prefixOf` luPath use]
        logical=case reverse thunks of (_,n):_->n; []->base
-       resumes=sortOn (length . fst) [(p,n) | LexicalResumeInfo _ n entry p _<-infos,entry==logical,(p++[1]) `prefixOf` luPath use]
+       resumes=sortOn (length . fst) [(p,n) | LexicalResumeInfo _ n entry p _ Nothing<-infos,entry==logical,(p++[1]) `prefixOf` luPath use]
        physical=case reverse resumes of (_,n):_->n; []->logical
    unless (luEntryLabel use==physical && luIndex use>=0 && toInteger (luIndex use)<=2147483647
      && all (`elem` [0,1]) (luPath use) && even (length (luBytes use))
