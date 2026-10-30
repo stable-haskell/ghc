@@ -184,14 +184,23 @@ def _check_installed_capture(test: unittest.TestCase, capture: Path,
                 and "unit" not in row.get("id", {})]
         test.assertEqual(bare, [],
                          "private main_sat thunk leaked into global rows")
-        # Static lifetime: Leaf/Branch constructor identities stay static
-        # when the producer records statics; otherwise bindings suffice.
+        # Static lifetime: the frontend records static info tables under
+        # TyCon vocabulary ($tc names), never bare constructor worker
+        # names; constructor static identity lives in the link
+        # constructors table (Main Leaf tag 1, Main Branch tag 2).
         statics = link.get("statics", [])
+        test.assertTrue(statics, "link must record static identities")
         static_names = {row.get("id", {}).get("name") for row in statics
                         if isinstance(row, dict)}
-        if statics:
-            test.assertIn("Leaf", static_names)
-            test.assertIn("Branch", static_names)
+        test.assertIn("$tc'Leaf", static_names)
+        test.assertIn("$tc'Branch", static_names)
+        ctors = link.get("constructors")
+        test.assertIsInstance(ctors, list)
+        ctor_rows = {(row.get("id", {}).get("module"),
+                     row.get("id", {}).get("name"), row.get("tag"))
+                    for row in ctors if isinstance(row, dict)}
+        test.assertIn(("Main", "Leaf", 1), ctor_rows)
+        test.assertIn(("Main", "Branch", 2), ctor_rows)
         # Explicit-stack carrier: the standalone JAR bundles the RTS Fiber.
         fiber = [name for name in names
                  if name.endswith("ghcjvm/rts/Fiber.class")]
