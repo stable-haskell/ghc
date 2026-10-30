@@ -2315,6 +2315,22 @@ original lifecycle->standaloneJAR122097059465LF (memory Muse), with Root owning
 shared integration and serialized execution. Goal29 finite baseline still
 needs reconciliation before closure; these partial slices do not close it.
 
+Continuation21:44KST: compiler asyncworkflow failed to consume its two prepared
+isolated test deltas; no native009 change was delivered before sourceguard's
+20-minute no-output stop (exit143,21:24:53). Both exact patches/hashes retained
+outsideGit, author worktrees untouched. Corrected SAME-SESSION Muse continuation
+uses --session-id and owns parent integration/production inline; no duplicate
+child dispatch. This is a diagnosed source-workflow correction, not a product
+retry or higher hard cap. Current finite source deadline22:27:37.
+Memory Muse delivered structural classifier95143c98f/0fafd0748 and sourcecheck
+7b86c2a86. These remain SOURCE ONLY, not adopted production wiring. Root rejected
+proposal to leave semantics with Java ByteArrayFamily: Goal29 requires native
+Haskell lowering. Returned exact constructor/signature/128-boundary findings and
+pointed to existing native SizedWordCast word8ToWord# support. Retained author
+continues full native case-chain implementation/typed seam, <=1 isolated child;
+Root keeps shared dispatch and consequential review. No Java fallback, source/
+golden weakening or current-prefix rerun. No push.
+
 Root consequential placement agreement16:19 (compiler Muse ROOT-CHECKS):
 explicit additive layout is publicentry ->unanchoredlexical ->localFUNCTION
 entries ->anchoredmemberlexical; complete physicalInfo block dense/unique.
