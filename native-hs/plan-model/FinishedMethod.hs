@@ -1522,11 +1522,17 @@ checkAlgebraicWindows profiles constructors methods method=do
      let branchIndex=apBranchIndex profile
          leafLabel=armName (1-branchIndex)
          branchLabel=armName branchIndex
+     -- The dispatch long is the source-derived single-lifted-field constructor
+     -- tag, never a spelled constant: a renamed 1-field/2-field shape keeps its
+     -- own distinct tags while a missing, duplicated, or colliding tag refuses.
+     leafTag<-case [LM.ctorTag c | c<-constructors,LM.ctorFieldReps c==["lifted"]] of
+       [tag]->Right (toInteger tag)
+       _->bad "single-field source constructor tag is missing or duplicated"
      (tagSlot,body)<-case fmCode method of
        FLabel entryName:FLoadRef 1:FGetField f "r" "[Ljava/lang/Object;":FLdcInt 0:FArrayLoad:
          FCheckCast "ghcjvm.rts.Con":FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;":
-         FGetField "ghcjvm.rts.Info" "tag" "I":FStoreInt slot_:FLoadInt slotAgain:FI2L:FLdcLong 1:FLCmp:FIfEq leaf:FGoto branch:rest
-           | entryName==fmName method && f==fiber_ && slot_==slotAgain && local slot_ && leaf==leafLabel && branch==branchLabel -> Right (slot_,rest)
+         FGetField "ghcjvm.rts.Info" "tag" "I":FStoreInt slot_:FLoadInt slotAgain:FI2L:FLdcLong tag:FLCmp:FIfEq leaf:FGoto branch:rest
+           | entryName==fmName method && f==fiber_ && slot_==slotAgain && local slot_ && tag==leafTag && leaf==leafLabel && branch==branchLabel -> Right (slot_,rest)
        _->bad "tag dispatch must precede frame mutation"
      let firstLabel=armName 0;secondLabel=armName 1
      (first,second)<-case body of

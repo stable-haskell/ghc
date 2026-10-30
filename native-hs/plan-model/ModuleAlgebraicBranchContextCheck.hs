@@ -17,8 +17,11 @@ main=do
  let arms=treeCaseAlternatives context
      entries=treeCasePrivateEntries context
  assert "one logical FUNCTION argument is preserved" (binderReps (treeCaseArgument context)==[AstRep "lifted"] && treeCaseOwner context==heightTreeFunction (algebraicTreeFunction plan))
- assert "actual source alternatives have explicit indices, full identities and tags"
-   ([(treeAlternativeIndex arm,treeAlternativeTag arm,LM.identName (treeAlternativeConstructor arm)) | arm<-arms]==[(0,1,"Leaf"),(1,2,"Branch")])
+ assert "actual source alternatives have explicit indices, full identities and distinct tags"
+   (map treeAlternativeIndex arms==[0,1] && length arms==2
+     && [treeAlternativeConstructor arm | arm<-arms,length (treeAlternativeFields arm)==1]==[heightTreeLeafConstructor (algebraicTreeFunction plan)]
+     && [treeAlternativeConstructor arm | arm<-arms,length (treeAlternativeFields arm)==2]==[heightTreeBranchConstructor (algebraicTreeFunction plan)]
+     && treeAlternativeTag (head arms)/=treeAlternativeTag (arms!!1))
  assert "Leaf arm does not reserve Branch outgoing frames" (map treeAlternativeOutgoing arms==[(0,0),(0,4)] && treeCaseEntryOutgoing context==(0,1))
  assert "actual source private capture banks are separately derived" (map treePrivateCaptureBanks entries==[(0,2),(0,1),(0,1)] && map treePrivateSourceArity entries==[0,0,0])
  assert "allocation paths include the source alternative index"
@@ -35,7 +38,7 @@ main=do
  reversePlan<-planFor reversed
  reverseContext<-right "synthetic reordered source alternatives" (deriveAlgebraicBranchContext reversed reversePlan)
  assert "source order, not tag minus one, determines the branch path"
-   (map treeAlternativeTag (treeCaseAlternatives reverseContext)==[2,1]
+   (map treeAlternativeTag (treeCaseAlternatives reverseContext)==reverse (map treeAlternativeTag arms)
     && map treePrivatePath (treeCasePrivateEntries reverseContext)==[[TreeCaseAlternative 0],[TreeCaseAlternative 0,TreeLetRhs],[TreeCaseAlternative 0,TreeLetRhs,TreeLetTail]])
  let stale=plan{algebraicTreeFunction=(algebraicTreeFunction plan){heightTreeFunction=(treeCaseOwner context){LM.identModule="Foreign"}}}
  assert "a source plan cannot certify a foreign owner" (isLeft (deriveAlgebraicBranchContext doc stale))
@@ -83,7 +86,7 @@ changeFunctionCase f doc=doc{astItems=map item (astItems doc)}
  item (AstBindGroup recursive binds)=AstBindGroup recursive (map binding binds)
  item other=other
  binding (AstBind binder closure@AstClosure{closureBody=AstCase scrut caseBinder typ alts})
-   | identName (binderIdent binder)=="height"=AstBind binder closure{closureBody=f scrut caseBinder typ alts}
+   | length alts==2=AstBind binder closure{closureBody=f scrut caseBinder typ alts}
  binding other=other
 
 -- A syntactically valid synthetic capture/call pair can still name no binder
@@ -92,7 +95,7 @@ rewriteChildCalls :: AstExpr -> AstExpr
 rewriteChildCalls (AstLet recursive binds tailBody)=AstLet recursive (map binding binds) (rewriteChildCalls tailBody)
  where
  binding (AstBind binder closure@AstClosure{closureBody=AstApp fun [_]})
-   | identName fun=="height"=AstBind binder closure{closureFree=[ghost],closureBody=AstApp fun [AstVar ghost]}
+   | identEntity fun==BindingEntity=AstBind binder closure{closureFree=[ghost],closureBody=AstApp fun [AstVar ghost]}
  binding (AstBind binder closure@AstClosure{})=AstBind binder closure{closureBody=rewriteChildCalls (closureBody closure)}
  binding other=other
  ghost=AstIdent BindingEntity Nothing Nothing "v" "outOfScopeChild" Nothing (Just 99)

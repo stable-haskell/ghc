@@ -288,12 +288,16 @@ branchAddition resultThunk expression = case expression of
 validateTreeDeclarations :: AstDoc -> HeightTreePlan -> [PendingCell] -> Either String ()
 validateTreeDeclarations doc height cells = do
   let treeTycon = heightTreeTycon height
+      leaf = heightTreeLeafConstructor height
+      branch = heightTreeBranchConstructor height
       constructorRows = [(constructorKey con, tag, map repSpelling reps)
         | AstConstructor con tc tag _ (FieldReps reps) <- astConstructors doc
         , tyconKey tc == Just treeTycon]
-      expected =
-        [(Just (heightTreeLeafConstructor height), 1, ["lifted"]),
-         (Just (heightTreeBranchConstructor height), 2, ["lifted", "lifted"])]
+  leafTag <- tagFor leaf ["lifted"]
+  branchTag <- tagFor branch ["lifted", "lifted"]
+  unless (leaf /= branch && leafTag /= branchTag)
+    (Left "source Tree constructor declarations are missing, duplicated, or incompatible")
+  let expected = [(Just leaf, leafTag, ["lifted"]), (Just branch, branchTag, ["lifted", "lifted"])]
   unless (length constructorRows == length expected
       && all (\row -> elem row expected) constructorRows
       && all (\row -> elem row constructorRows) expected)
@@ -318,15 +322,24 @@ validateTreeDeclarations doc height cells = do
     fieldRep (TreeIntWord _) = "int"
     validField (TreeCellRef index) = index >= 0 && index < length cells
     validField (TreeIntWord _) = True
+    tagFor wanted reps = case
+      [tag | AstConstructor con tc tag _ (FieldReps fields) <- astConstructors doc
+           , constructorKey con == Just wanted
+           , tyconKey tc == Just (heightTreeTycon height)
+           , map repSpelling fields == reps
+           , tag >= 0 && tag <= 2147483647] of
+      [tag] -> Right tag
+      _ -> Left "source Tree constructor declarations are missing, duplicated, or incompatible"
 
 validateTyconTags :: AstDoc -> HeightTreePlan -> Either String ()
 validateTyconTags doc height = case
   [tags | AstTycon ident tags <- astTycons doc, tyconKey ident == Just (heightTreeTycon height)] of
   [tags] -> do
-    unless (lookup (fullConstructorIdent (heightTreeLeafConstructor height)) tags == Just 1
-        && lookup (fullConstructorIdent (heightTreeBranchConstructor height)) tags == Just 2
-        && length tags == 2)
-      (Left "Tree tycon tag table disagrees with source constructor identities")
+    unless (length tags == 2) (Left "Tree tycon tag table disagrees with source constructor identities")
+    case (lookup (fullConstructorIdent (heightTreeLeafConstructor height)) tags
+         ,lookup (fullConstructorIdent (heightTreeBranchConstructor height)) tags) of
+      (Just leafTag, Just branchTag) | leafTag /= branchTag -> Right ()
+      _ -> Left "Tree tycon tag table disagrees with source constructor identities"
   [] -> Left "source Tree tycon declaration is missing"
   _ -> Left "source Tree tycon declaration is duplicated"
 

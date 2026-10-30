@@ -88,12 +88,12 @@ deriveContext doc height=do
      branch=heightTreeBranchConstructor height
  leafTag<-constructorShape leaf tycon [AstRep "lifted"]
  branchTag<-constructorShape branch tycon [AstRep "lifted",AstRep "lifted"]
- unless (leafTag==1 && branchTag==2 && leaf/=branch) (Left "tree case tags are not canonical distinct Leaf/Branch tags")
+ unless (leaf/=branch && leafTag/=branchTag) (Left "tree case tags are not distinct source alternative tags")
  tags<-case [rows | AstTycon tc rows<-astTycons doc,tc==tycon] of
    [rows]->Right rows
    _->Left "tree case tycon declaration is missing or duplicated"
  unless (length tags==2 && [(constructorKey con,tag) | (con,tag)<-tags]
-       `sameSet` [(Just leaf,1),(Just branch,2)]) (Left "tree case is not an exhaustive unique source tag table")
+       `sameSet` [(Just leaf,leafTag),(Just branch,branchTag)]) (Left "tree case is not an exhaustive unique source tag table")
  contexts<-mapM (alternative owner argument binder tycon leaf branch) (zip [0..] alternatives)
  unless (map treeAlternativeConstructor contexts `sameSet` [leaf,branch])
    (Left "tree source alternatives are missing or duplicate a constructor")

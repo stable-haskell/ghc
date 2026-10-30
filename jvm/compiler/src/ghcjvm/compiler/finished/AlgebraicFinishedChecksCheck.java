@@ -52,10 +52,10 @@ public final class AlgebraicFinishedChecksCheck {
     refuseMutation(methods, contexts, 2, op -> op instanceof FinishedModuleReplay.LdcIntOp ldc
         && ldc.value() == 5, new FinishedModuleReplay.LdcIntOp(6),
         "local thunk allocation refuses a substituted private Info");
-    refuseBranchMutation(methods, contexts, layouts, 1, BranchMutation.BRANCH_POP_BEFORE_RESERVE,
-        "Branch pop before reserve is refused");
-    refuseBranchMutation(methods, contexts, layouts, 1, BranchMutation.LEAF_POP_IN_BRANCH,
-        "Leaf pop moved into Branch arm is refused");
+    refuseBranchMutation(methods, contexts, layouts, 1, BranchMutation.DOUBLE_ARM_POP_BEFORE_RESERVE,
+        "double-field pop before reserve is refused");
+    refuseBranchMutation(methods, contexts, layouts, 1, BranchMutation.SINGLE_POP_IN_DOUBLE_ARM,
+        "single-field pop moved into double-field arm is refused");
     refuseBranchMutation(methods, contexts, layouts, 1, BranchMutation.BACKEDGE_TO_ENTRY,
         "jump back to algebraic resume entry is refused");
     refuseBranchMutation(methods, contexts, layouts, 1, BranchMutation.WRONG_TAG,
@@ -150,7 +150,7 @@ public final class AlgebraicFinishedChecksCheck {
       List<AlgebraicInfoContext> contexts) {
     FinishedModuleReplay.FinishedMethod outer = methods.get(2);
     FinishedModuleReplay.Binding leaf = new FinishedModuleReplay.Binding(
-        "binding", "main", "Main", "Leaf", "v", null, null);
+        "binding", "main", "Main", "Foreign", "v", null, null);
     List<FinishedModuleReplay.FinishedMethod> changed = new ArrayList<>(methods);
     changed.set(2, new FinishedModuleReplay.FinishedMethod(leaf,
         outer.owner(), outer.name(), outer.descriptor(), outer.docHash(),
@@ -184,7 +184,15 @@ public final class AlgebraicFinishedChecksCheck {
     require(refused, label);
   }
 
-  private enum BranchMutation { BRANCH_POP_BEFORE_RESERVE, LEAF_POP_IN_BRANCH, BACKEDGE_TO_ENTRY, WRONG_TAG }
+  private enum BranchMutation { DOUBLE_ARM_POP_BEFORE_RESERVE, SINGLE_POP_IN_DOUBLE_ARM, BACKEDGE_TO_ENTRY, WRONG_TAG }
+
+  /** Source-derived double-field arm: the dispatch Goto target read from the code. */
+  private static String dispatchGotoTarget(List<FinishedModuleReplay.Op> code) {
+    for (FinishedModuleReplay.Op op : code) {
+      if (op instanceof FinishedModuleReplay.GotoOp goTo) return goTo.target();
+    }
+    throw new AssertionError("dispatch goto is absent");
+  }
 
   private static void refuseBranchMutation(List<FinishedModuleReplay.FinishedMethod> methods,
       List<AlgebraicInfoContext> contexts, List<ConstructorLayoutContext> layouts,
@@ -201,35 +209,39 @@ public final class AlgebraicFinishedChecksCheck {
           && call.name().equals("reserveCurrentSegment")) reserve = i;
     }
     switch (mutation) {
-      case BRANCH_POP_BEFORE_RESERVE -> {
-        require(secondPop >= 0 && reserve >= 0, "Branch pop/reserve targets are present");
+      case DOUBLE_ARM_POP_BEFORE_RESERVE -> {
+        require(secondPop >= 0 && reserve >= 0, "double-field pop/reserve targets are present");
         FinishedModuleReplay.Op pop = code.remove(secondPop);
         code.add(reserve, pop);
       }
-      case LEAF_POP_IN_BRANCH -> {
+      case SINGLE_POP_IN_DOUBLE_ARM -> {
         require(firstPop >= 0 && secondPop >= 0, "both source arm pops are present");
         FinishedModuleReplay.Op leaf = code.remove(firstPop);
-        int branchLabel = code.indexOf(new FinishedModuleReplay.LabelOp("tree_alt1"));
-        require(branchLabel >= 0, "Branch source label is present");
+        int branchLabel = code.indexOf(new FinishedModuleReplay.LabelOp(dispatchGotoTarget(code)));
+        require(branchLabel >= 0, "double-field source label is present");
         code.add(branchLabel + 1, leaf);
       }
       case BACKEDGE_TO_ENTRY -> {
+        String branchArm = dispatchGotoTarget(code);
         int jump = -1;
         for (int i = 0; i < code.size(); i++) {
-          if (code.get(i).equals(new FinishedModuleReplay.GotoOp("tree_alt1"))) { jump = i; break; }
+          if (code.get(i).equals(new FinishedModuleReplay.GotoOp(branchArm))) { jump = i; break; }
         }
-        require(jump >= 0, "Branch selector jump is present");
+        require(jump >= 0, "double-field selector jump is present");
         code.set(jump, new FinishedModuleReplay.GotoOp(original.name()));
       }
       case WRONG_TAG -> {
+        long leafTag = AlgebraicFinishedChecks.singleFieldLayout(layouts, contexts.getFirst().owner()).tag();
+        long twoFieldTag = AlgebraicFinishedChecks.doubleFieldLayout(layouts, contexts.getFirst().owner()).tag();
+        long replacement = twoFieldTag != leafTag ? twoFieldTag : leafTag + 1;
         int tag = -1;
         for (int i = 0; i < code.size(); i++) {
-          if (code.get(i) instanceof FinishedModuleReplay.LdcLongOp ldc && ldc.value() == 1L) {
+          if (code.get(i) instanceof FinishedModuleReplay.LdcLongOp ldc && ldc.value() == leafTag) {
             tag = i; break;
           }
         }
-        require(tag >= 0, "Leaf tag comparison is present");
-        code.set(tag, new FinishedModuleReplay.LdcLongOp(2L));
+        require(tag >= 0, "single-field tag comparison is present");
+        code.set(tag, new FinishedModuleReplay.LdcLongOp(replacement));
       }
     }
     List<FinishedModuleReplay.FinishedMethod> changed = new ArrayList<>(methods);

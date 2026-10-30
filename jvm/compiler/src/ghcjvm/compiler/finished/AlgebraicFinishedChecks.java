@@ -39,7 +39,7 @@ final class AlgebraicFinishedChecks {
       List<AlgebraicInfoContext> contexts,
       List<ConstructorLayoutContext> constructorLayouts) {
     verifyInfoContexts(methods, contexts);
-    checkTreeTagTable(constructorLayouts);
+    checkTreeTagTable(constructorLayouts, contexts.getFirst().owner());
     verifyMethodWindows(methods, contexts, constructorLayouts);
   }
 
@@ -53,8 +53,8 @@ final class AlgebraicFinishedChecks {
       if (method.infos().size() == 1) methodByIndex.put(method.infos().getFirst().index(), method);
     }
     checkMethod(methodByIndex.get(entry), "entry", 2, List.of("lexical_reserved"), constructorLayouts);
-    checkMethod(methodByIndex.get(entry + 1), "resume", 10,
-        List.of("tree_alt0", "tree_alt1", "tree_branch_ready"), constructorLayouts);
+    // Resume arm/ready labels derive from the source dispatch, not fixed spellings.
+    checkMethod(methodByIndex.get(entry + 1), "resume", 10, List.of(), constructorLayouts);
     checkMethod(methodByIndex.get(entry + 2), "outer thunk", 9,
         List.of("lexical_reserved"), constructorLayouts);
     checkMethod(methodByIndex.get(entry + 3), "first child thunk", 6,
@@ -137,7 +137,7 @@ final class AlgebraicFinishedChecks {
    * Owner binding, method name, and Info index must resolve to the source
    * table before the bijection runs: foreign bindings carry no source Info,
    * and owner methods carry only the public entry or a source-row Info.
-   * Branch-arm interiors are never method-level Infos.
+   * Alternative-arm interiors are never method-level Infos.
    */
   private static void checkInfoOwnership(FinishedModuleReplay.FinishedMethod method,
       FinishedModuleReplay.Binding owner, int entry, Set<Integer> sourceLabels) {
@@ -174,7 +174,9 @@ final class AlgebraicFinishedChecks {
         .filter(FinishedModuleReplay.LabelOp.class::isInstance)
         .map(FinishedModuleReplay.LabelOp.class::cast)
         .map(FinishedModuleReplay.LabelOp::name).toList();
-    if (!labels.equals(prepend(method.name(), expectedLabels))) {
+    if (role.equals("resume")) {
+      checkResumeLabels(method, labels);
+    } else if (!labels.equals(prepend(method.name(), expectedLabels))) {
       throw refused("algebraic " + role + " control labels disagree");
     }
     Map<CallKey, Integer> calls = new LinkedHashMap<>();
@@ -218,18 +220,21 @@ final class AlgebraicFinishedChecks {
         expectNew(method, List.of("ghcjvm.rts.Con$W1", "ghcjvm.rts.Thunk", "ghcjvm.rts.Con$W1"));
         checkCapturedThunkAllocations(method, List.of(method.infos().getFirst().index() + 1));
         checkCaptureCopies(method, List.of(2));
+        Arms arms = dispatchArms(method);
+        String ready = reserveReady(method);
         int reserve = invokeAt(method, "reserveCurrentSegment");
-        int leafLabel = labelPosition(method, "tree_alt0");
-        int branchLabel = labelPosition(method, "tree_alt1");
-        int branchReady = labelPosition(method, "tree_branch_ready");
+        int leafLabel = labelPosition(method, arms.leafArm());
+        int branchLabel = labelPosition(method, arms.branchArm());
+        int branchReady = labelPosition(method, ready);
         int leafPop = nthInvokeAt(method, "popR", 0);
         int branchPop = nthInvokeAt(method, "popR", 1);
-        if (reserve < 0 || branchPop <= reserve || !hasReserve(method.code(), reserve, 0, 4, "tree_branch_ready")) {
-          throw refused("algebraic Branch arm does not reserve its complete frame before pop/allocation");
+        if (leafLabel < 0 || branchLabel < 0 || branchReady < 0
+            || reserve < 0 || branchPop <= reserve || !hasReserve(method.code(), reserve, 0, 4, ready)) {
+          throw refused("algebraic double-field arm does not reserve its complete frame before pop/allocation");
         }
         if (!(leafLabel < leafPop && leafPop < branchLabel)
             || !(branchLabel < reserve && reserve < branchReady && branchReady < branchPop)) {
-          throw refused("Leaf and Branch pops must remain in their own source arms, with Branch reserve ready first");
+          throw refused("single-field and double-field pops must remain in their own source arms, with double-field reserve ready first");
         }
         checkForwardDispatch(method);
         checkClearRuns(method, 2);
@@ -270,38 +275,67 @@ final class AlgebraicFinishedChecks {
     }
   }
 
-  private static void checkTreeTagTable(List<ConstructorLayoutContext> layouts) {
+  private static void checkTreeTagTable(List<ConstructorLayoutContext> layouts,
+      FinishedModuleReplay.Binding owner) {
     if (layouts == null) throw refused("algebraic tree tag validation needs constructor layouts");
-    List<ConstructorLayoutContext> leaf = layouts.stream()
-        .filter(row -> row.identity().entity().equals("constructor")
-            && row.identity().unit().equals("main") && row.identity().module().equals("Main")
-            && row.identity().name().equals("Leaf") && row.identity().ns().equals("d"))
-        .toList();
-    List<ConstructorLayoutContext> branch = layouts.stream()
-        .filter(row -> row.identity().entity().equals("constructor")
-            && row.identity().unit().equals("main") && row.identity().module().equals("Main")
-            && row.identity().name().equals("Branch") && row.identity().ns().equals("d"))
-        .toList();
-    if (leaf.size() != 1 || branch.size() != 1
-        || leaf.getFirst().tag() != 1 || !leaf.getFirst().fieldReps().equals(List.of("lifted"))
-        || branch.getFirst().tag() != 2
-        || !branch.getFirst().fieldReps().equals(List.of("lifted", "lifted"))) {
-      throw refused("algebraic case dispatch disagrees with the full Leaf/Branch constructor table rows: "
-          + leaf + " / " + branch);
+    constructorPair(layouts, owner);
+  }
+
+  /** Source-derived single-field constructor row for the owner's module. */
+  static ConstructorLayoutContext singleFieldLayout(List<ConstructorLayoutContext> layouts,
+      FinishedModuleReplay.Binding owner) {
+    return constructorPair(layouts, owner).single();
+  }
+
+  /** Source-derived double-field constructor row for the owner's module. */
+  static ConstructorLayoutContext doubleFieldLayout(List<ConstructorLayoutContext> layouts,
+      FinishedModuleReplay.Binding owner) {
+    return constructorPair(layouts, owner).twoField();
+  }
+
+  private record ConstructorPair(ConstructorLayoutContext single, ConstructorLayoutContext twoField) {}
+
+  /**
+   * Selects the source constructor pair by identity and shape, never by
+   * spelling: exactly one single-lifted-field and one double-lifted-field
+   * row sharing the source owner's unit and module, with distinct identities
+   * and distinct tags. A renamed 1-field/2-field shape in the same module is
+   * accepted; a missing, duplicated, misshapen, or tag-colliding table is refused.
+   */
+  private static ConstructorPair constructorPair(List<ConstructorLayoutContext> layouts,
+      FinishedModuleReplay.Binding owner) {
+    if (layouts == null || owner == null) {
+      throw refused("algebraic tag validation needs constructor layouts and its source owner");
     }
+    List<ConstructorLayoutContext> family = layouts.stream()
+        .filter(row -> row.identity().entity().equals("constructor")
+            && row.identity().ns().equals("d")
+            && row.identity().unit().equals(owner.unit())
+            && row.identity().module().equals(owner.module()))
+        .toList();
+    List<ConstructorLayoutContext> singles = family.stream()
+        .filter(row -> row.fieldReps().equals(List.of("lifted"))).toList();
+    List<ConstructorLayoutContext> doubles = family.stream()
+        .filter(row -> row.fieldReps().equals(List.of("lifted", "lifted"))).toList();
+    if (singles.size() != 1 || doubles.size() != 1
+        || singles.getFirst().identity().equals(doubles.getFirst().identity())
+        || singles.getFirst().tag() == doubles.getFirst().tag()) {
+      throw refused("algebraic case dispatch disagrees with the source single-field/double-field "
+          + "constructor table rows for owner " + owner.name());
+    }
+    return new ConstructorPair(singles.getFirst(), doubles.getFirst());
   }
 
   /**
    * Exact static call-word prefix of the source tag dispatch: the scrutinee
    * word load, the constructor tag read, and the canonical long-word
-   * comparison selecting exactly the Leaf and Branch alternatives.
+   * comparison selecting exactly the single-field and double-field alternatives.
    */
   private static void checkTagDispatchWords(FinishedModuleReplay.FinishedMethod method,
       List<ConstructorLayoutContext> layouts) {
     Long leafTag = null;
     if (layouts != null) {
-      leafTag = (long) layouts.stream().filter(row -> row.identity().name().equals("Leaf"))
-          .findFirst().orElseThrow(() -> refused("Leaf constructor row is missing")).tag();
+      leafTag = (long) singleFieldLayout(layouts, method.binding()).tag();
     }
     List<FinishedModuleReplay.Op> prefix = List.of(
         new FinishedModuleReplay.LabelOp(method.name()),
@@ -323,10 +357,56 @@ final class AlgebraicFinishedChecks {
     }
     if (!(method.code().get(11) instanceof FinishedModuleReplay.LdcLongOp word)
         || (leafTag != null && word.value() != leafTag)
-        || !(method.code().get(12) instanceof FinishedModuleReplay.LCmpOp)
-        || !method.code().get(13).equals(new FinishedModuleReplay.IfEqOp("tree_alt0"))
-        || !method.code().get(14).equals(new FinishedModuleReplay.GotoOp("tree_alt1"))) {
+        || !(method.code().get(12) instanceof FinishedModuleReplay.LCmpOp)) {
       throw refused("algebraic case does not dispatch the source constructor tag to its matching source alternatives");
+    }
+    dispatchArms(method);
+  }
+
+  private record Arms(String leafArm, String branchArm) {}
+
+  /**
+   * Source-derived dispatch arms at the fixed tag-compare position: the IfEq
+   * target selects the single-field arm and the following Goto selects the
+   * double-field arm. Labels are read from the code, never spelled here, so a
+   * renamed shape with the same control geometry is accepted.
+   */
+  private static Arms dispatchArms(FinishedModuleReplay.FinishedMethod method) {
+    List<FinishedModuleReplay.Op> code = method.code();
+    if (code.size() < 15
+        || !(code.get(13) instanceof FinishedModuleReplay.IfEqOp ifEq)
+        || !(code.get(14) instanceof FinishedModuleReplay.GotoOp goTo)
+        || ifEq.target() == null || goTo.target() == null
+        || ifEq.target().equals(goTo.target())
+        || ifEq.target().equals(method.name()) || goTo.target().equals(method.name())) {
+      throw refused("algebraic case does not dispatch the source constructor tag to its matching source alternatives");
+    }
+    return new Arms(ifEq.target(), goTo.target());
+  }
+
+  /** Source-derived ready label: the IfNe target following the reserveCurrentSegment call. */
+  private static String reserveReady(FinishedModuleReplay.FinishedMethod method) {
+    int reserve = invokeAt(method, "reserveCurrentSegment");
+    List<FinishedModuleReplay.Op> code = method.code();
+    if (reserve < 0 || reserve + 1 >= code.size()
+        || !(code.get(reserve + 1) instanceof FinishedModuleReplay.IfNeOp ready)
+        || ready.target() == null) {
+      throw refused("algebraic double-field arm does not reserve its complete frame before pop/allocation");
+    }
+    return ready.target();
+  }
+
+  /**
+   * Resume labels derive from the source dispatch: the method entry, the two
+   * dispatch arm targets, and the reserve-ready target, in any arm order the
+   * source alternatives were emitted in.
+   */
+  private static void checkResumeLabels(FinishedModuleReplay.FinishedMethod method, List<String> labels) {
+    Arms arms = dispatchArms(method);
+    String ready = reserveReady(method);
+    if (labels.size() != 4 || !labels.getFirst().equals(method.name())
+        || !new HashSet<>(labels.subList(1, 4)).equals(Set.of(arms.leafArm(), arms.branchArm(), ready))) {
+      throw refused("algebraic resume control labels disagree with the source dispatch");
     }
   }
 
@@ -529,10 +609,20 @@ final class AlgebraicFinishedChecks {
     long equals = method.code().stream().filter(FinishedModuleReplay.IfEqOp.class::isInstance).count();
     long notEquals = method.code().stream().filter(FinishedModuleReplay.IfNeOp.class::isInstance).count();
     long gotos = method.code().stream().filter(FinishedModuleReplay.GotoOp.class::isInstance).count();
+    Arms arms = dispatchArms(method);
+    String ready = reserveReady(method);
+    String ifEq = method.code().stream().filter(FinishedModuleReplay.IfEqOp.class::isInstance)
+        .map(FinishedModuleReplay.IfEqOp.class::cast).map(FinishedModuleReplay.IfEqOp::target)
+        .findFirst().orElse(null);
+    String ifNe = method.code().stream().filter(FinishedModuleReplay.IfNeOp.class::isInstance)
+        .map(FinishedModuleReplay.IfNeOp.class::cast).map(FinishedModuleReplay.IfNeOp::target)
+        .findFirst().orElse(null);
+    String goTo = method.code().stream().filter(FinishedModuleReplay.GotoOp.class::isInstance)
+        .map(FinishedModuleReplay.GotoOp.class::cast).map(FinishedModuleReplay.GotoOp::target)
+        .findFirst().orElse(null);
     if (equals != 1 || notEquals != 1 || gotos != 1
-        || !method.code().contains(new FinishedModuleReplay.IfEqOp("tree_alt0"))
-        || !method.code().contains(new FinishedModuleReplay.GotoOp("tree_alt1"))) {
-      throw refused("algebraic dispatch must select exactly the source Leaf and Branch arms");
+        || !arms.leafArm().equals(ifEq) || !arms.branchArm().equals(goTo) || !ready.equals(ifNe)) {
+      throw refused("algebraic dispatch must select exactly the source single-field and double-field arms");
     }
   }
 

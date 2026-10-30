@@ -1,0 +1,4 @@
+ok array thaw write freeze roundtrip preserves content
+ok small thaw write freeze roundtrip preserves content
+ok second thaw after freeze preserves earlier writes
+ok empty thaw has size zero

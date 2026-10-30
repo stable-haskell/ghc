@@ -87,5 +87,5 @@ changeFunctionCase f doc=doc{astItems=map item (astItems doc)}
  item (AstBindGroup recursive binds)=AstBindGroup recursive (map binding binds)
  item other=other
  binding (AstBind binder closure@AstClosure{closureBody=AstCase scrut caseBinder typ alts})
-  | identName (binderIdent binder)=="height"=AstBind binder closure{closureBody=f scrut caseBinder typ alts}
+  | length alts==2=AstBind binder closure{closureBody=f scrut caseBinder typ alts}
  binding other=other

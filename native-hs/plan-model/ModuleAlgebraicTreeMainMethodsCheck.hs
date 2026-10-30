@@ -40,14 +40,13 @@ main=do
  method<-case methods of [m]->pure m;_->fail "one source CAF method expected"
  let code=fmCode method
      news=[cls | FNew cls<-code]
-     tags=map (LM.identName.treeCellConstructor) (algebraicTreeCells plan)
      labels=[(entry,37),(worker,9)]
  assert "one THUNK0 method retains actual full identity and input hash bindings"
    (fmBinding method==entry && fmName method=="b37" && fmOwner method=="hs/main/Main"
      && fmDocHash method==docHash && fmSrcHash method==sourceHash
      && fmInfos method==[MethodInfo 37 Thunk "b37" 0 0 0 0 0 False])
  assert "actual 17 cells allocate independently in source order"
-   (length news==17 && news==[case tag of "I#"->"ghcjvm.rts.Con$W1";"Leaf"->"ghcjvm.rts.Con$R1";_->"ghcjvm.rts.Con$R2" | tag<-tags]
+   (length news==17 && news==[case treeCellFields cell of [TreeIntWord _]->"ghcjvm.rts.Con$W1";[TreeCellRef _]->"ghcjvm.rts.Con$R1";[TreeCellRef _,TreeCellRef _]->"ghcjvm.rts.Con$R2";_->"unexpected" | cell<-algebraicTreeCells plan]
      && length (filter (=="ghcjvm.rts.Con$W1") news)==6 && length (filter (=="ghcjvm.rts.Con$R1") news)==6
      && length (filter (=="ghcjvm.rts.Con$R2") news)==5)
  assert "every successful constructor uses its source Info logical charge"

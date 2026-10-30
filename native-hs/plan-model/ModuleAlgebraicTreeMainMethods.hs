@@ -103,17 +103,22 @@ checkAlgebraicTreeMainJoin doc req alt methods=do
 
 validateSourceDescriptors :: AstDoc -> HeightTreePlan -> Either String ()
 validateSourceDescriptors doc height=do
- one (heightTreeLeafConstructor height) (heightTreeTycon height) 1 ["lifted"]
- one (heightTreeBranchConstructor height) (heightTreeTycon height) 2 ["lifted","lifted"]
+ leafTag<-oneTag (heightTreeLeafConstructor height) (heightTreeTycon height) ["lifted"]
+ branchTag<-oneTag (heightTreeBranchConstructor height) (heightTreeTycon height) ["lifted","lifted"]
+ unless (heightTreeLeafConstructor height/=heightTreeBranchConstructor height && leafTag/=branchTag)
+   (Left "tree CAF constructor parent/tag declaration is ambiguous")
  one (LM.Identity "constructor" "ghc-internal" "GHC.Internal.Types" "I#" "d" Nothing Nothing)
    (LM.Identity "tycon" "ghc-internal" "GHC.Internal.Types" "Int" "t" Nothing Nothing) 1 ["int"]
  where
- one ident parent tag reps=case [(tc,n,arity,layout) | AstConstructor con tc n arity layout<-astConstructors doc,key "constructor" ConstructorEntity "d" con==Just ident] of
-   [(tc,n,arity,FieldReps fields)] | key "tycon" TyconEntity "t" tc==Just parent && n==tag && arity==toInteger (length reps)
+ oneTag ident parent reps=case [(tc,n,arity,layout) | AstConstructor con tc n arity layout<-astConstructors doc,key "constructor" ConstructorEntity "d" con==Just ident] of
+   [(tc,n,arity,FieldReps fields)] | key "tycon" TyconEntity "t" tc==Just parent && arity==toInteger (length reps)
        && map repSpelling fields==reps -> case [rows | AstTycon source rows<-astTycons doc,source==tc] of
-         [rows] | length [() | (con,sourceTag)<-rows,key "constructor" ConstructorEntity "d" con==Just ident,sourceTag==tag]==1 -> Right ()
+         [rows] | length [() | (con,sourceTag)<-rows,key "constructor" ConstructorEntity "d" con==Just ident,sourceTag==n]==1 -> Right n
          _->Left "tree CAF constructor parent/tag declaration is ambiguous"
    _->Left "tree CAF constructor source layout/parent/tag declaration is ambiguous"
+ one ident parent tag reps=do
+   actual<-oneTag ident parent reps
+   unless (actual==tag) (Left "tree CAF constructor parent/tag declaration is ambiguous")
 
 sourceConstructor :: AstConstructor -> Either String LM.Constructor
 sourceConstructor (AstConstructor ident _ tag arity (FieldReps fields))=do

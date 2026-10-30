@@ -36,8 +36,8 @@ main = do
       && length (heightTreeRecursiveThunks (algebraicTreeFunction plan)) == 2
       && heightTreeRecursiveThunkCaptures (algebraicTreeFunction plan)
         == map (:[]) (reverse (heightTreeBranchFields (algebraicTreeFunction plan)))
-      && [treeCellTag cell | cell <- algebraicTreeCells plan, LM.identName (treeCellConstructor cell) == "Branch"]
-        == replicate 5 2)
+      && [treeCellTag cell | cell <- algebraicTreeCells plan, treeCellConstructor cell == heightTreeBranchConstructor (algebraicTreeFunction plan)]
+        == replicate 5 (head [treeCellTag cell | cell <- algebraicTreeCells plan, treeCellConstructor cell == heightTreeBranchConstructor (algebraicTreeFunction plan)])
   assert "entry references include the reentrant worker and source-owned numeric call spines"
     (map LM.identName (algebraicTreeRefs plan) == ["height", "max", "$fOrdInt", "+", "$fNumInt"])
   assert "request constructor order is preserved in source-derived local constructor indexes"
@@ -59,6 +59,15 @@ main = do
     (isLeft (lowerAlgebraicTreePlan (mapConstructors changeBranchLayout doc) constructors entry))
   assert "entry must be selected by its fully qualified source identity"
     (isLeft (lowerAlgebraicTreePlan doc constructors entry {LM.identOrd = Just 1}))
+  let remappedDoc = remapTreeTags doc
+  remappedConstructors <- either fail pure (algebraicTreeSourceConstructors remappedDoc)
+  remappedPlan <- either fail pure (lowerAlgebraicTreePlan remappedDoc remappedConstructors entry)
+  assert "distinct non-canonical source tags still lower without name matching"
+    (length (algebraicTreeCells remappedPlan) == length (algebraicTreeCells plan)
+      && heightTreeLeafConstructor (algebraicTreeFunction remappedPlan) == heightTreeLeafConstructor (algebraicTreeFunction plan)
+      && heightTreeBranchConstructor (algebraicTreeFunction remappedPlan) == heightTreeBranchConstructor (algebraicTreeFunction plan)
+      && [treeCellTag cell | cell <- algebraicTreeCells remappedPlan, treeCellConstructor cell == heightTreeBranchConstructor (algebraicTreeFunction remappedPlan)] == replicate 5 9
+      && [treeCellTag cell | cell <- algebraicTreeCells remappedPlan, treeCellConstructor cell == heightTreeLeafConstructor (algebraicTreeFunction remappedPlan)] == replicate 6 7)
   putStrLn "ModuleAlgebraicTreePlanCheck: captured tree plan and source refusals passed"
 
 assert :: String -> Bool -> IO ()
@@ -114,14 +123,14 @@ mapConstructors change doc = doc {astConstructors = map change (astConstructors 
 replaceTerminalRoot :: AstExpr -> AstExpr
 replaceTerminalRoot expression = case expression of
   AstApp function [AstVar _]
-    | identName function == "height" ->
+    | identEntity function == BindingEntity ->
         AstApp function [AstVar (AstIdent BindingEntity Nothing Nothing "v" "notTheRoot" Nothing Nothing)]
   other -> other
 
 replaceRecursiveTarget :: AstExpr -> AstExpr
 replaceRecursiveTarget expression = case expression of
   AstApp function [AstVar child]
-    | identName function == "height"
+    | identEntity function == BindingEntity
     , identOrdinal child == Just 0 ->
         AstApp (AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Base")
           "v" "id" Nothing Nothing) [AstVar child]
@@ -134,7 +143,26 @@ dropMaxOperand expression = case expression of
   other -> other
 
 changeBranchLayout :: AstConstructor -> AstConstructor
-changeBranchLayout row@(AstConstructor con tycon tag arity (FieldReps fields))
-  | identName con == "Branch" = AstConstructor con tycon tag arity (FieldReps (take 1 fields))
+changeBranchLayout row@(AstConstructor _ _ _ _ (FieldReps fields))
+  | length fields == 2 = case row of
+      AstConstructor con tycon tag arity (FieldReps reps) ->
+        AstConstructor con tycon tag arity (FieldReps (take 1 reps))
   | otherwise = row
 changeBranchLayout row = row
+
+remapTreeTags :: AstDoc -> AstDoc
+remapTreeTags doc = doc { astConstructors = map remapCon (astConstructors doc)
+                        , astTycons = map remapTycon (astTycons doc) }
+ where
+  remapCon row@(AstConstructor _ _ tag _ (FieldReps fields))
+    | tag == 1 && map repSpelling fields == ["lifted"] = remapConTag row 7
+    | tag == 2 && map repSpelling fields == ["lifted", "lifted"] = remapConTag row 9
+    | otherwise = row
+  remapCon row = row
+  remapConTag (AstConstructor con tycon _ arity layout) newTag = AstConstructor con tycon newTag arity layout
+  remapTycon (AstTycon ident tags)
+    | length tags == 2 = AstTycon ident (map remapTag tags)
+    | otherwise = AstTycon ident tags
+  remapTag (con, 1) = (con, 7)
+  remapTag (con, 2) = (con, 9)
+  remapTag other = other

@@ -51,10 +51,14 @@ public final class AlgebraicLoaderExecutionCheck {
         "envelope.methods").size() == 10, "whole cgrun007 module method inventory differs");
     List<AlgebraicInfoContext> contexts = AlgebraicInfoContext.parse(
         ModuleEnvelopeMain.EnvelopeJson.req(envelope, "algebraic_infos", "envelope"));
-    require(contexts.size() == 4
-        && contexts.stream().map(AlgebraicInfoContext::label).toList().equals(List.of(3, 4, 5, 6))
-        && contexts.stream().allMatch(context -> context.owner().name().equals("height")),
-        "envelope algebraic rows differ from source-projected height case");
+    FinishedModuleReplay.Binding function = contexts.getFirst().owner();
+    int entry = contexts.getFirst().role() instanceof AlgebraicInfoContext.Resume resume
+        ? resume.entryLabel() : -1;
+    require(contexts.size() == 4 && entry >= 0
+        && contexts.stream().allMatch(context -> context.owner().equals(function))
+        && contexts.stream().map(AlgebraicInfoContext::label).toList().equals(
+            List.of(entry + 1, entry + 2, entry + 3, entry + 4)),
+        "envelope algebraic rows differ from the source-projected function case");
 
     Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(bytes);
     require(entries.keySet().equals(Set.of(OWNER + ".class", OWNER + ".link.json",
