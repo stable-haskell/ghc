@@ -12242,6 +12242,57 @@
       "test": "cgrun009",
       "upstream_all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
       "way": "g1"
+    },
+    {
+      "artifact_bindings": {
+        "accepted_bindings_manifest_sha256": "b648edfd7fabc7ab5357d0618b066b5eea3766264610c56d46020e7dca51b872",
+        "requested_prefix": "/private/tmp/jvm-ghc-install-0029-spelling-92b0",
+        "scope": "intended installed artifact only; compiler did not execute"
+      },
+      "attempt_id": "d96817929eb1d4600c0a4143e053a1cd4aae55aa158da3a9162311515c5d1872",
+      "discovered": false,
+      "effective_flags": [
+        "UNKNOWN: no compile occurred"
+      ],
+      "evidence": [
+        {
+          "path": "/private/tmp/jvm-ghc-upstream-cgrun009-official-1/invocation.json",
+          "sha256": "13c054ef1e83e7903082c19761b388db49f714cab8982a324b53fa849cbd1489"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-upstream-cgrun009-official-1/result.json",
+          "sha256": "b534db68958c1633e5b79691ca6879997ae14d5b414ffb36d478ebd1fb07dae9"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-upstream-cgrun009-official-1/stdout.log",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-upstream-cgrun009-official-1/stderr.log",
+          "sha256": "da64935b85141d3855db03d1ecc67e4e54615f535f5118b85b5f43f73a34a49a"
+        }
+      ],
+      "executed_at": "UNKNOWN: no timezone-qualified execution timestamp retained before setup refusal",
+      "executed_at_utc": "UNKNOWN: pre-harness timestamp unavailable",
+      "execution_id": "UNKNOWN: no official test-way execution occurred",
+      "execution_identity_basis": "Pre-harness controller only; result retains pid12402/elapsed1.043924750003498s; excluded from physical testcase count",
+      "execution_seconds": 1.043924750003498,
+      "failure_detail": "SETUP REFUSED: requested work-root did not exist; no harness/testcase/compile/runtime",
+      "failure_phase": "SETUP_OR_DISCOVERY",
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "implementation_commit": "92b00f346db164319cef9c3b07bee730d3ec8454",
+      "outcome": "BLOCKED",
+      "profile": "Requested installed92b/profile route; refused before discovery and before compiler execution",
+      "profile_content_sha256": "UNKNOWN: setup stopped before run-request binding",
+      "record_scope": "SETUP controller attempt, not an official testcase or denominator member",
+      "request_selected": true,
+      "selection_definition": {},
+      "selection_id": "UNKNOWN: setup refused before discovery/selection binding",
+      "selection_member_id": "UNKNOWN: no official member discovered",
+      "selection_name": "ghc-testsuite:codeGen/should_run:cgrun009:normal",
+      "suite": "codeGen/should_run",
+      "test": "cgrun009",
+      "way": "normal"
     }
   ],
   "schema": 2
