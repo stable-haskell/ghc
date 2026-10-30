@@ -44,7 +44,9 @@ final class LexicalFinishedChecks {
     Set<FinishedModuleReplay.Binding> contextualOwners = new HashSet<>();
     for (LexicalInfoContext context : contexts) contextualOwners.add(context.owner());
     for (FinishedModuleReplay.FinishedMethod method : methods) {
-      if (contextualOwners.contains(method.binding())) checkExactFrameReservation(method);
+      if (contextualOwners.contains(method.binding())) {
+        checkExactFrameReservation(method, constructorLayouts);
+      }
     }
     for (LexicalInfoContext context : contexts) {
       FinishedModuleReplay.FinishedMethod method = methodByLabel.get(context.label());
@@ -205,7 +207,8 @@ final class LexicalFinishedChecks {
   }
 
   /** Exact source-owner frame budget, with only the initial reservation branch permitted. */
-  private static void checkExactFrameReservation(FinishedModuleReplay.FinishedMethod method) {
+  private static void checkExactFrameReservation(FinishedModuleReplay.FinishedMethod method,
+      List<ConstructorLayoutContext> constructorLayouts) {
     List<FinishedModuleReplay.Op> code = method.code();
     if (method.infos().size() != 1) throw refused("contextual owner method needs one Info");
     FinishedModuleReplay.InfoKind kind = method.infos().get(0).kind();
@@ -253,7 +256,7 @@ final class LexicalFinishedChecks {
     }
     for (int i = 10; i < code.size(); i++) {
       if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
-          && !allowedContextualInvoke(call, i, code.size())) {
+          && !allowedContextualInvoke(call, i, code.size(), constructorLayouts)) {
         throw refused("contextual owner invokes an operation outside its bounded frame window: "
             + call.op() + " " + call.owner() + "." + call.name() + call.descriptor());
       }
@@ -261,7 +264,7 @@ final class LexicalFinishedChecks {
   }
 
   private static boolean allowedContextualInvoke(FinishedModuleReplay.InvokeOp call,
-      int index, int size) {
+      int index, int size, List<ConstructorLayoutContext> constructorLayouts) {
     if (call.owner().equals(FIBER) && call.op().equals("invokevirtual")) {
       return switch (call.name()) {
         case "reserve", "reserveCurrentSegment" -> call.descriptor().equals("(II)Z");
@@ -303,7 +306,7 @@ final class LexicalFinishedChecks {
         default -> false;
       };
     }
-    return allowedConstructor(call);
+    return allowedConstructor(call, constructorLayouts);
   }
 
   private static void expect(FinishedModuleReplay.FinishedMethod method, int index,
@@ -392,7 +395,7 @@ final class LexicalFinishedChecks {
       for (int i = 0; i < code.size(); i++) {
         if (!(code.get(i) instanceof FinishedModuleReplay.InvokeOp call)
             || !call.op().equals("invokespecial") || !call.name().equals("<init>")) continue;
-        if (!allowedConstructor(call)) {
+        if (!allowedConstructor(call, constructorLayouts)) {
           throw refused("lexical module uses an unadmitted constructor call");
         }
         boolean thunk = call.owner().equals("ghcjvm.rts.Thunk");
@@ -485,8 +488,7 @@ final class LexicalFinishedChecks {
           if (!copyResult) throw refused("captured Fiber bank local is overwritten outside its capture helper");
         }
         if (op instanceof FinishedModuleReplay.NewOp fresh
-            && !Set.of("ghcjvm.rts.Thunk", "ghcjvm.rts.Con$ConN", "ghcjvm.rts.Con$W1",
-                "ghcjvm.rts.Con$R2").contains(fresh.cls())) {
+            && !admittedAllocationClasses(constructorLayouts).contains(fresh.cls())) {
           throw refused("lexical module allocates an unadmitted RTS class");
         }
         if (op instanceof FinishedModuleReplay.NewOp fresh
@@ -514,17 +516,57 @@ final class LexicalFinishedChecks {
         && call.name().equals("captureRefs") && call.descriptor().equals(REF_CAPTURE);
   }
 
-  private static boolean allowedConstructor(FinishedModuleReplay.InvokeOp call) {
+  /**
+   * Direct constructor shapes derived from int/lifted-only source layouts, mirroring the
+   * native ModuleLexicalThunkMethods shape map. Layouts containing any other representation
+   * derive no direct pair; anything outside the six direct shapes stays on Con$ConN.
+   */
+  private static Map<String, String> directConstructorShapes(
+      List<ConstructorLayoutContext> constructorLayouts) {
+    Map<String, String> shapes = new HashMap<>();
+    if (constructorLayouts == null) return shapes;
+    for (ConstructorLayoutContext layout : constructorLayouts) {
+      if (layout.fieldReps().stream()
+          .anyMatch(rep -> !rep.equals("int") && !rep.equals("lifted"))) {
+        continue;
+      }
+      int words = layout.wordFields();
+      int refs = layout.referenceFields();
+      if (words == 0 && refs == 0) {
+        shapes.put("ghcjvm.rts.Con$C0", "(Lghcjvm/rts/Info;)V");
+      } else if (words == 1 && refs == 0) {
+        shapes.put("ghcjvm.rts.Con$W1", "(Lghcjvm/rts/Info;J)V");
+      } else if (words == 2 && refs == 0) {
+        shapes.put("ghcjvm.rts.Con$W2", "(Lghcjvm/rts/Info;JJ)V");
+      } else if (words == 0 && refs == 1) {
+        shapes.put("ghcjvm.rts.Con$R1", "(Lghcjvm/rts/Info;Ljava/lang/Object;)V");
+      } else if (words == 0 && refs == 2) {
+        shapes.put("ghcjvm.rts.Con$R2",
+            "(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V");
+      } else if (words == 1 && refs == 1) {
+        shapes.put("ghcjvm.rts.Con$W1R1", "(Lghcjvm/rts/Info;JLjava/lang/Object;)V");
+      }
+    }
+    return shapes;
+  }
+
+  /** Captured-array carriers plus exactly the layout-derived direct shape classes. */
+  private static Set<String> admittedAllocationClasses(
+      List<ConstructorLayoutContext> constructorLayouts) {
+    Set<String> admitted = new HashSet<>(Set.of("ghcjvm.rts.Thunk", "ghcjvm.rts.Con$ConN"));
+    admitted.addAll(directConstructorShapes(constructorLayouts).keySet());
+    return admitted;
+  }
+
+  private static boolean allowedConstructor(FinishedModuleReplay.InvokeOp call,
+      List<ConstructorLayoutContext> constructorLayouts) {
     if (!call.name().equals("<init>") || !call.op().equals("invokespecial")) return false;
-    return switch (call.owner()) {
-      case "ghcjvm.rts.Thunk", "ghcjvm.rts.Con$ConN" ->
-          call.descriptor().equals("(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V");
-      case "ghcjvm.rts.Con$W1" ->
-          call.descriptor().equals("(Lghcjvm/rts/Info;J)V");
-      case "ghcjvm.rts.Con$R2" -> call.descriptor().equals(
-          "(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V");
-      default -> false;
-    };
+    if (call.owner().equals("ghcjvm.rts.Thunk")
+        || call.owner().equals("ghcjvm.rts.Con$ConN")) {
+      return call.descriptor().equals("(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V");
+    }
+    String expected = directConstructorShapes(constructorLayouts).get(call.owner());
+    return expected != null && call.descriptor().equals(expected);
   }
 
   private static FinishedModuleReplay.FinishedRefused refused(String message) {

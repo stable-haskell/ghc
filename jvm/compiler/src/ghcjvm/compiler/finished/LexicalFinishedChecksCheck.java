@@ -52,7 +52,7 @@ public final class LexicalFinishedChecksCheck {
     checkActualRefusals(methods, contexts, literals, layouts);
     System.out.println("PASS actual source and " + methods.size() + " physical methods join "
         + contexts.size() + " lexical contexts and " + literals.size() + " body literals");
-    System.out.println("PASS 14 actual-method lexical refusal controls");
+    System.out.println("PASS 17 actual-method lexical refusal controls");
   }
 
   private static void checkActualEnvelope(Path path) throws Exception {
@@ -142,6 +142,8 @@ public final class LexicalFinishedChecksCheck {
     int literalMethod = -1;
     int literalAt = -1;
     int constructorMethod = -1;
+    int conC0Method = -1;
+    int conC0At = -1;
     int resumeLabel = -1;
     for (int m = 0; m < methods.size(); m++) {
       List<FinishedModuleReplay.Op> code = methods.get(m).code();
@@ -160,6 +162,12 @@ public final class LexicalFinishedChecksCheck {
         }
         if (constructorMethod < 0 && op instanceof FinishedModuleReplay.InvokeOp call
             && call.owner().equals("ghcjvm.rts.Con$ConN")) constructorMethod = m;
+        if (conC0At < 0 && op instanceof FinishedModuleReplay.InvokeOp call
+            && call.owner().equals("ghcjvm.rts.Con$C0")
+            && call.descriptor().equals("(Lghcjvm/rts/Info;)V")) {
+          conC0Method = m;
+          conC0At = i;
+        }
       }
     }
     for (LexicalInfoContext context : contexts) {
@@ -169,9 +177,15 @@ public final class LexicalFinishedChecksCheck {
         break;
       }
     }
-    if (copyAt < 1 || literalAt < 0 || constructorMethod < 0 || resumeLabel < 0) {
+    if (copyAt < 1 || literalAt < 0 || constructorMethod < 0 || conC0At < 0
+        || resumeLabel < 0) {
       throw new AssertionError("actual method fixture lacks a required discriminating shape");
     }
+
+    // Positive: the actual zero-field constructor layout admits its Con$C0 allocation
+    // through the exact cons-table Info window.
+    LexicalFinishedChecks.verifyModule(methods, contexts, literals, layouts);
+    System.out.println("PASS actual zero-field layout admits its Con$C0 allocation");
 
     List<FinishedModuleReplay.FinishedMethod> badCopies = new ArrayList<>(methods);
     List<FinishedModuleReplay.Op> copyCode = new ArrayList<>(methods.get(copyMethod).code());
@@ -305,6 +319,58 @@ public final class LexicalFinishedChecksCheck {
     expectRefusal(() -> LexicalFinishedChecks.verifyModule(
         badSemanticCall, contexts, literals, layouts),
         "otherwise-admitted semantic call inside lexical frame refuses");
+
+    List<FinishedModuleReplay.FinishedMethod> badUnderived = new ArrayList<>(methods);
+    FinishedModuleReplay.FinishedMethod underivedTarget = methods.get(constructorMethod);
+    List<FinishedModuleReplay.Op> underivedCode = new ArrayList<>(underivedTarget.code());
+    boolean changedUnderived = false;
+    for (int i = 0; i < underivedCode.size(); i++) {
+      if (underivedCode.get(i) instanceof FinishedModuleReplay.NewOp fresh
+          && fresh.cls().equals("ghcjvm.rts.Con$ConN")) {
+        underivedCode.set(i, new FinishedModuleReplay.NewOp("ghcjvm.rts.Con$W3"));
+        changedUnderived = true;
+      }
+      if (underivedCode.get(i) instanceof FinishedModuleReplay.InvokeOp call
+          && call.op().equals("invokespecial")
+          && call.owner().equals("ghcjvm.rts.Con$ConN")
+          && call.name().equals("<init>")) {
+        underivedCode.set(i, new FinishedModuleReplay.InvokeOp(call.op(), "ghcjvm.rts.Con$W3",
+            call.name(), call.descriptor()));
+        changedUnderived = true;
+      }
+    }
+    if (!changedUnderived) throw new AssertionError("actual Con$ConN allocation window missing");
+    badUnderived.set(constructorMethod, withCode(underivedTarget, underivedCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        badUnderived, contexts, literals, layouts),
+        "underived Con$W3 allocation refuses");
+
+    List<FinishedModuleReplay.FinishedMethod> badDescriptor = new ArrayList<>(methods);
+    FinishedModuleReplay.FinishedMethod descriptorTarget = methods.get(conC0Method);
+    List<FinishedModuleReplay.Op> descriptorCode = new ArrayList<>(descriptorTarget.code());
+    FinishedModuleReplay.InvokeOp conC0Call =
+        (FinishedModuleReplay.InvokeOp) descriptorCode.get(conC0At);
+    descriptorCode.set(conC0At, new FinishedModuleReplay.InvokeOp(conC0Call.op(),
+        conC0Call.owner(), conC0Call.name(), "(Lghcjvm/rts/Info;J)V"));
+    badDescriptor.set(conC0Method, withCode(descriptorTarget, descriptorCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        badDescriptor, contexts, literals, layouts),
+        "Con$C0 with a foreign constructor descriptor refuses");
+
+    List<ConstructorLayoutContext> addrLayouts = new ArrayList<>();
+    boolean changedAddr = false;
+    for (ConstructorLayoutContext layout : layouts) {
+      if (layout.fieldReps().isEmpty()) {
+        addrLayouts.add(new ConstructorLayoutContext(layout.identity(), layout.tag(),
+            List.of("addr")));
+        changedAddr = true;
+      } else {
+        addrLayouts.add(layout);
+      }
+    }
+    if (!changedAddr) throw new AssertionError("actual zero-field constructor layout missing");
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(methods, contexts, literals, addrLayouts),
+        "address-bank constructor layout derives no direct allocation");
   }
 
   private static int methodPosition(List<FinishedModuleReplay.FinishedMethod> methods, int label) {

@@ -41,6 +41,8 @@ main = do
   scopeProjection
   carrierPositives
   carrierRefusals
+  shapePositives
+  shapeRefusals
   putStrLn "ModuleLocalFunctionCafCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -340,3 +342,118 @@ carrierRefusals = do
     thunkParent = LexicalMethodScope owner
       (MethodInfo 2 Thunk "b2" 0 0 0 0 0 False) 2 True
     orphanInfo = MethodInfo 9 Thunk "b9" 0 0 0 0 0 False
+
+-- | Source-derived direct-constructor shapes (mirrors
+-- @ModuleLexicalThunkMethods.shape@): the actual008 constructors table
+-- carries @[]@/@False@/@True@, so target 0 lowers to the direct
+-- @Con$C0@ class and target 1 (one lifted field) to @Con$R1@. The fixed
+-- four-class gates refuse both at @b4@ with "lexical carrier unadmitted
+-- allocation class"; this separate group pins the cons-table lowering
+-- windows the extended carrier admits.
+shapeConstructors :: [LM.Constructor]
+shapeConstructors = [LM.Constructor owner 1 [], LM.Constructor owner 7 ["lifted"]]
+
+shapeRowB5 :: LocalFunctionInfo
+shapeRowB5 = rowB { lfiIdentity = localId "dc" 30, lfiLabel = 5, lfiInfoIndex = 5 }
+
+shapeRowB6 :: LocalFunctionInfo
+shapeRowB6 = rowB { lfiIdentity = localId "dr" 31, lfiLabel = 6, lfiInfoIndex = 6 }
+
+shapeScope :: [LexicalMethodScope]
+shapeScope =
+  [ LexicalMethodScope owner (localFunctionMethodInfo shapeRowB5) 5 True
+  , LexicalMethodScope owner (localFunctionMethodInfo shapeRowB6) 6 True
+  ]
+
+shapeLabels :: [(LM.Identity, Integer)]
+shapeLabels = [(owner, 5), (owner, 6)]
+
+-- | The exact 10-op reservation prefix the member entries pin
+-- (mirrors @carrierEntryB2@ ops 1-10).
+shapePrefix :: String -> String -> [FinishedOp]
+shapePrefix entry ready =
+  [ FLabel entry, FLoadRef 1, FLdcInt 0, FLdcInt 0
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z", FIfNe ready
+  , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+  , FIReturn, FLabel ready
+  ]
+
+shapeWindowC0 :: Integer -> [FinishedOp]
+shapeWindowC0 target =
+  [ FNew "ghcjvm.rts.Con$C0", FDup
+  , FLoadRef 0
+  , FGetField "hs/main/Main" "cons" "[Lghcjvm/rts/Info;"
+  , FLdcInt (fromInteger target), FArrayLoad
+  , FInvokeSpecial "ghcjvm.rts.Con$C0" "<init>" "(Lghcjvm/rts/Info;)V"
+  ]
+
+shapeWindowR1 :: Integer -> [FinishedOp]
+shapeWindowR1 target =
+  [ FNew "ghcjvm.rts.Con$R1", FDup
+  , FLoadRef 0
+  , FGetField "hs/main/Main" "cons" "[Lghcjvm/rts/Info;"
+  , FLdcInt (fromInteger target), FArrayLoad
+  , FLoadRef 2
+  , FInvokeSpecial "ghcjvm.rts.Con$R1" "<init>" "(Lghcjvm/rts/Info;Ljava/lang/Object;)V"
+  ]
+
+shapeEntryB5 :: FinishedMethod
+shapeEntryB5 = FinishedMethod owner "hs/main/Main" "b5"
+  "(Lghcjvm/rts/Fiber;)I" docHash srcHash 4 [localFunctionMethodInfo shapeRowB5]
+  (shapePrefix "b5" "rok5" ++ shapeWindowC0 0 ++ [FLoadRef 1, FLdcInt 1, FIReturn])
+
+shapeEntryB6 :: FinishedMethod
+shapeEntryB6 = FinishedMethod owner "hs/main/Main" "b6"
+  "(Lghcjvm/rts/Fiber;)I" docHash srcHash 4 [localFunctionMethodInfo shapeRowB6]
+  (shapePrefix "b6" "rok6" ++ shapeWindowR1 1 ++ [FLoadRef 1, FLdcInt 1, FIReturn])
+
+shapeMethods :: [FinishedMethod]
+shapeMethods = [shapeEntryB5, shapeEntryB6]
+
+shapeCarrier :: [FinishedMethod] -> FinishedMethod -> Either String ()
+shapeCarrier ms m = validateFinishedMethodWithLexicalInfos
+  shapeScope [] shapeConstructors [owner] shapeLabels ms m
+
+shapeB5With :: [FinishedOp] -> FinishedMethod
+shapeB5With window = shapeEntryB5
+  { fmCode = shapePrefix "b5" "rok5" ++ window ++ [FLoadRef 1, FLdcInt 1, FIReturn] }
+
+shapePositives :: IO ()
+shapePositives = do
+  assert "direct Con$C0 entry validates its cons-table lowering window"
+    (shapeCarrier shapeMethods shapeEntryB5 == Right ())
+  assert "direct Con$R1 entry validates its lifted-field lowering window"
+    (shapeCarrier shapeMethods shapeEntryB6 == Right ())
+
+shapeRefusals :: IO ()
+shapeRefusals = do
+  assert "bare Con$W3 allocation refuses outside the derived shape map"
+    (shapeCarrier shapeMethods bareW3
+      == Left "lexical carrier unadmitted allocation class at b5")
+  assert "direct class with a foreign descriptor refuses"
+    (isLeft (shapeCarrier shapeMethods wrongDesc))
+  assert "cons target out of range refuses"
+    (isLeft (shapeCarrier shapeMethods (shapeB5With (shapeWindowC0 9))))
+  assert "cons target with a mismatched layout refuses"
+    (isLeft (validateFinishedMethodWithLexicalInfos
+      shapeScope [] [LM.Constructor owner 7 ["lifted"]]
+      [owner] shapeLabels shapeMethods shapeEntryB5))
+  assert "direct allocation without the cons-table load window refuses"
+    (isLeft (shapeCarrier shapeMethods windowless))
+  where
+    bareW3 = shapeEntryB5
+      { fmCode = map widen (fmCode shapeEntryB5) }
+    widen (FNew "ghcjvm.rts.Con$C0") = FNew "ghcjvm.rts.Con$W3"
+    widen op = op
+    wrongDesc = shapeB5With
+      [ FNew "ghcjvm.rts.Con$C0", FDup
+      , FLoadRef 0
+      , FGetField "hs/main/Main" "cons" "[Lghcjvm/rts/Info;"
+      , FLdcInt 0, FArrayLoad
+      , FInvokeSpecial "ghcjvm.rts.Con$C0" "<init>" "(Lghcjvm/rts/Info;J)V"
+      ]
+    windowless =
+      shapeB5With
+        [ FNew "ghcjvm.rts.Con$C0", FDup
+        , FInvokeSpecial "ghcjvm.rts.Con$C0" "<init>" "(Lghcjvm/rts/Info;)V"
+        ]
