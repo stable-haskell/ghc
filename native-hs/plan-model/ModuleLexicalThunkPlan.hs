@@ -276,8 +276,8 @@ analyzeLocalFunctionGroups expression = do
        available=physical++map binderIdent args
    unless (all (`elem` available) needed)
      (Left "closure body has a local dependency absent from its source free list")
-   let bodyVisible=visible++[(i,reps) | i<-physical,Just reps<-[lookup i visible]]
-        ++[(binderIdent a,binderReps a) | a<-args]
+   let bodyVisible = visible++[(i,reps) | i<-physical,Just reps<-[lookup i visible]]
+         ++[(binderIdent a,binderReps a) | a<-args]
    checkUses scope bodyVisible body
   checkBindingUse scope visible (AstBind _ (AstConRhs _ _ args _)) = mapM_ (checkValueUse scope visible) args
   checkValueUse scope visible (AstVar ident)
@@ -336,8 +336,8 @@ deriveLocalClosureEnvironments expression=do
            available=physical++map binderIdent args
        unless (all (`elem` available) needed)
          (Left "allocated closure body has a dependency absent from its source free list")
-       bodyVisible=visible++[(i,reps) | i<-physical,Just reps<-[lookup i visible]]
-         ++[(binderIdent a,binderReps a) | a<-args]
+       let bodyVisible = visible++[(i,reps) | i<-physical,Just reps<-[lookup i visible]]
+             ++[(binderIdent a,binderReps a) | a<-args]
        inner<-walk groups known bodyVisible
          (path++[LocalFunctionClosureBody (binderIdent binder)]) body
        pure (LocalClosureEnvironment (binderIdent binder)
