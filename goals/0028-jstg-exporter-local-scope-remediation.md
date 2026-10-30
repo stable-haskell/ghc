@@ -2243,6 +2243,22 @@ allowances are separate from compiler/test limits. Routine fixes need no packets
 | Muse runtime +<=1child | Same retained root LIVE09:04:35KST, remaining2189s within ORIGINAL09:41 deadline; prior continuation ended normally08:44. No child counted active without observation | Corrected3702025 test integrated. Executed corrected cohort: Muse retry27 PASS, multi-TVar71 PASS, retry/cancel24 PASS; inherited `StmOrElseResumeCheck` FAIL(expected initial blockedOn TVar), later checks UNRUN. Author consumes exact result and D005 fatal-suppression review finding. D005/D007 source commits NOT integrated/qualified; next available heavy slot after compiler acceptance, only corrected batch. |
 | Muse compiler +<=2children | Same retained root LIVE09:04:37KST, remaining2905s within ORIGINAL09:52:56 deadline; prior continuation ended normally08:41 | Six-commit batch integrated; retained author finalizes maintained cgrun007 acceptance/Make commit and owns returned failures. First free useful child:0011/0024 memory-family contract/oracle inputs/path reservation using existing inventory, no runtime collisions. cgrun006 already qualified, no duplicate implementation. |
 
+Latest functional milestone (09:12KST): product0577e9f27 fresh build
+PASS22.725s, new install PASS271.520s. Fresh native and installed cgrun007
+compile PASS. Initial maintained test FAIL58.788s on guessed Leaf/Branch
+literal-static vocabulary, preserved; author corrected to actual TyCon static
+and constructor tag tables in d61469368 (integrated0a743fc11 with maintained
+test d5ded29b8). No product/oracle change. The SAME newly produced JAR then
+PASSED two copied-only launches in33.138s: exact `5\n`, empty stderr, exit0,
+marked JVM absent and extraction/home deltas empty after each. Artifact
+SHA25611660c8967b8f2e65b898f4509d486cdde912bd612dde8e404255ad94126c78a.
+Evidence `/private/tmp/jvm-ghc-cgrun007-native-installed-acceptance-1` and
+`/private/tmp/jvm-ghc-cgrun007-retained-jar-1`; retained deliverable and667
+installed-file bindings `.build/deliverables/cgrun007-algebraic-0577/`.
+Official pinned upstream `cgrun007/normal/-O0` now RUNNING through maintained
+`scripts/ghc_testsuite_run.py` under one heavy lease, outcome pending. These
+are scoped results, not whole Goal29 or broad compatibility completion.
+
 Runtime design decisions: terminal NioWait IOException must post exact-token closed
 outcomes outside transport/Rts locks before rethrow; fatal/invariant teardown
 exceptions must not be hidden in an IOException ignored by Scheduler. D007 finite
