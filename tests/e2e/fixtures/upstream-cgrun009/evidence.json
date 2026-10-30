@@ -68,5 +68,82 @@
         "GHC.Internal.Data.Foldable.length"
       ]
     }
-  }
+  },
+  "official_attempt_history": [
+    {
+      "attempt": 1,
+      "kind": "harness setup attempt; no testcase selected or counted",
+      "status": "SETUP_REFUSED",
+      "controller": "/private/tmp/jvm-ghc-upstream-cgrun009-official-1",
+      "invocation_sha256": "13c054ef1e83e7903082c19761b388db49f714cab8982a324b53fa849cbd1489",
+      "result_sha256": "b534db68958c1633e5b79691ca6879997ae14d5b414ffb36d478ebd1fb07dae9",
+      "controller_stderr_sha256": "da64935b85141d3855db03d1ecc67e4e54615f535f5118b85b5f43f73a34a49a",
+      "diagnostic": "ghc-testsuite-run: SETUP REFUSED: [Errno 2] No such file or directory: '/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun009-1'",
+      "testcase_counts": null,
+      "claim": "harness setup refusal only; not a cgrun009 compile/runtime result"
+    },
+    {
+      "attempt": 2,
+      "kind": "maintained GHC testsuite official normal-way run",
+      "status": "COMPILE_FAILURE",
+      "classification": "compile failure; no case execution",
+      "attempt_started_at_utc": "2026-10-30T05:16:59.277442+00:00",
+      "controller": "/private/tmp/jvm-ghc-upstream-cgrun009-official-2",
+      "controller_invocation_sha256": "925d50858e2a540a7e4e3f6c1afed2cb9fd1ef077ec8eaadcc8626579668ea6a",
+      "controller_result_sha256": "a125fd6b9c7003f7c357d524572731f8509dac95afc517c59b7b271f7bdcf585",
+      "controller_stdout_sha256": "9ab4d26dd2618236830e788f8b381928e10b9d651f1254b50244d79e33be8f1f",
+      "controller_stderr_sha256": "d2b35cacadc66b7fad8dedd1be5244e17150a6625978c9330f831bd7a9cd6b1e",
+      "work_root": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun009-2",
+      "run_request": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun009-2/run-request.json",
+      "run_request_sha256": "0b33e7bd9934af01e1074d43b7e7323cf8e944c2dbd50ad14a7a0cbdec328766",
+      "installation": {
+        "implementation_commit": "92b00f346db164319cef9c3b07bee730d3ec8454",
+        "prefix": "/private/tmp/jvm-ghc-install-0029-spelling-92b0",
+        "compiler_profile_sha256": "d8abe374d24f8be6edd3774c563ca4cc20271e57add2903bdb1b520417ee2be4",
+        "runtime_profile_sha256": "b747ce63ae63568bbf5e4e438bb60f5cd91a296059abe37eaafb3a24af389626"
+      },
+      "harness_implementation_commit": "14fcb6daea746d0f473c730cb2207fb5d4e24ed5",
+      "selection": {
+        "directory": "codeGen/should_run",
+        "case": "cgrun009",
+        "declaration": "test('cgrun009', normal, compile_and_run, [''])",
+        "requested_flags": [
+          "-O0"
+        ],
+        "way": "normal",
+        "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+        "all_T_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352"
+      },
+      "official_counts": {
+        "total_tests": 1,
+        "test_cases": 2,
+        "normal_cases": 1,
+        "g1_skipped": 1,
+        "expected_passes": 0,
+        "unexpected_failures": 1,
+        "framework_failures": 0,
+        "framework_warnings": 0,
+        "errors": 0
+      },
+      "compiler_diagnostic": "source-to-jar refused: native envelope declined fresh module; refusing with no fallback: module-envelope: declined: unsupported shape: let is outside the producer scope",
+      "compiler_stderr_path": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun009-2/tmp/ghctest-wv8sxy7m/test   spaces/cases/cgrun009.run/cgrun009.comp.stderr",
+      "compiler_stderr_sha256": "b0fd4634c784b06f47ffaacffc0de87c3e97b2b3f7780a06711a3c96d64c7c8e",
+      "summary_path": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun009-2/summary.txt",
+      "summary_sha256": "e5a48e719fca8c223ffcbe6826d690b1d5660bdd33c767847ede43481941d830",
+      "junit_path": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/official-cgrun009-2/junit.xml",
+      "junit_sha256": "28eb7efd495c96939639058dd1884d281aa7a4f79fd209a7e4b39a7e08b515db",
+      "junit_case": {
+        "name": "cgrun009(normal)",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "message": "exit code non-0"
+      },
+      "runtime_started": false,
+      "run_stdout": null,
+      "run_stderr": null,
+      "jar": null,
+      "claim": "one official normal-way compile-failure result plus one skipped g1 way; no JVM run, golden differential, or compatibility pass"
+    }
+  ]
 }

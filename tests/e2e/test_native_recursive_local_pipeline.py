@@ -376,13 +376,27 @@ class RecursiveLocalSourceControls(unittest.TestCase):
         self.assertEqual(reference['stderr_bytes'], 0)
         self.assertEqual(reference['diagnostic_stg_is_normative_jstg'], False)
 
-    def test_cgrun009_is_only_a_pinned_candidate_until_official_run(self):
+    def test_cgrun009_historical_preparation_and_current_official_result_are_separate(self):
         fixture = ROOT / 'tests/e2e/fixtures/upstream-cgrun009'
         evidence = json.loads((fixture / 'evidence.json').read_text())
         self.assertEqual(evidence['official_attempt_at_fixture_preparation']['status'], 'NOT_RUN')
         self.assertEqual(evidence['ways']['selected'], ['normal'])
         self.assertEqual(evidence['ways']['expected_normal_passes'], 1)
         self.assertEqual(evidence['ways']['expected_g1_skips'], 1)
+        attempts = evidence['official_attempt_history']
+        self.assertEqual([attempt['status'] for attempt in attempts], ['SETUP_REFUSED', 'COMPILE_FAILURE'])
+        self.assertIsNone(attempts[0]['testcase_counts'])
+        result = attempts[1]
+        self.assertEqual(result['classification'], 'compile failure; no case execution')
+        self.assertEqual(result['official_counts'], {
+            'total_tests': 1, 'test_cases': 2, 'normal_cases': 1, 'g1_skipped': 1,
+            'expected_passes': 0, 'unexpected_failures': 1, 'framework_failures': 0,
+            'framework_warnings': 0, 'errors': 0})
+        self.assertEqual(result['junit_case']['name'], 'cgrun009(normal)')
+        self.assertEqual(result['junit_case']['message'], 'exit code non-0')
+        self.assertFalse(result['runtime_started'])
+        self.assertIsNone(result['jar'])
+        self.assertIn('let is outside the producer scope', result['compiler_diagnostic'])
 
 
 class NativeRecursiveLocalPipeline(unittest.TestCase):

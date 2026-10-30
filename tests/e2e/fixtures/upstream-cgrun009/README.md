@@ -16,5 +16,15 @@ exact source, frontend, profile, argv, and output digest. The capture records a
 reentrant arity-1 predicate closure. This is a small next upstream source
 shape with a local list and lambda; the capture is frontend evidence only. The maintained official selector records a fresh
 attempt when run. At fixture preparation no official installed attempt had
-run; that historical state is recorded in `evidence.json` and does not assert
-the outcome of a later selector invocation.
+run; that initial state is recorded separately in `evidence.json`.
+
+The maintained official normal-way selector was then run once after its
+work-root was prepared. The first controller invocation was a setup refusal
+because its requested work-root did not exist; it selected no tests and has no
+case counts. The second invocation reached the official harness: normal
+`cgrun009` failed during compilation and the additional `g1` way was skipped.
+The summary records 0 expected passes, 1 unexpected failure, and no framework
+failures or warnings. JUnit records `cgrun009(normal)` with `exit code non-0`.
+The compiler diagnostic says `let is outside the producer scope`; this is
+classified as an official compile failure. Runtime did not start, no JAR was
+published, and no golden comparison or compatibility pass is claimed.
