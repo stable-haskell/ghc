@@ -1,0 +1,43 @@
+{
+  "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "directory": "tests/codeGen/should_run",
+  "case": "cgrun008",
+  "declaration": "test('cgrun008', normal, compile_and_run, [''])",
+  "all_T_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+  "source_sha256": "f6aa07adc44bb83acfdec15e831d42b9297890cf288ba486a706083512b67db9",
+  "stdout_sha256": "a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164",
+  "ghc_license_sha256": "e06c13b8a117652621781c15d622bd4c62c568307954f7136955b4b656d14ec1",
+  "source_binding": "tests/e2e/fixtures/upstream-cgrun008/cgrun008.hs",
+  "stdout_binding": "tests/e2e/fixtures/upstream-cgrun008/cgrun008.stdout",
+  "action": "normal",
+  "compiler_action": "compile_and_run",
+  "test_options": [],
+  "adapter_flags": ["-O0"],
+  "official_attempt": {
+    "status": "COMPILE_FAILURE",
+    "installed_implementation_commit": "92b00f346db164319cef9c3b07bee730d3ec8454",
+    "named_selection": "ghc-testsuite:codeGen/should_run:cgrun008:normal",
+    "normal_way_expected_passes": 1,
+    "g1_way_excluded_from_denominator": true,
+    "diagnostic": "source-to-jar refused: native envelope declined fresh module; refusing with no fallback: module-envelope: declined: unsupported shape: let is outside the producer scope",
+    "runtime_started": false,
+    "jar_published": false,
+    "source_capture": "attempted; frontend failed and capture directory remained empty",
+    "claim": "compile refusal reproduced; no JVM execution, JSTG capture, or compatibility pass"
+  },
+  "native_reference": {
+    "status": "PASS",
+    "kind": "independent native GHC reference; excluded from official JVM selection counts",
+    "evidence_bindings": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/cgrun008-native-reference-3/evidence-bindings.json",
+    "result_bindings_sha256": "84725636b9b7c62986c7ca7d4e5d6ab0d6759f781f333b12a096fc9a85f11f59",
+    "source_sha256": "f6aa07adc44bb83acfdec15e831d42b9297890cf288ba486a706083512b67db9",
+    "ghc_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "ghc_binary_sha256": "4239868a66604cbcc4ee3d7e080fbd3a26d6a2afa0a864873ee7911d4e6cb483",
+    "O0": true,
+    "native_returncode": 0,
+    "stdout_hex": "31320a",
+    "stderr_bytes": 0,
+    "diagnostic_stg_is_normative_jstg": false,
+    "claim": "native reference only; no JVM pass"
+  }
+}

@@ -4,9 +4,9 @@
 """Run pinned official GHC cases through the installed JVM compiler.
 
 The selectors cover primops/should_run/T7689(normal) and
-codeGen/should_run/cgrun004, cgrun005, cgrun006(normal). Each uses its original
-compile_and_run declaration and upstream golden. The codegen selectors count
-one normal result and one skipped g1 way; no other ways are claimed.
+codeGen/should_run/cgrun004, cgrun005, cgrun006, cgrun009(normal). Each uses its
+original compile_and_run declaration and upstream golden. The codegen selectors
+count one normal result and one skipped g1 way; no other ways are claimed.
 """
 from __future__ import annotations
 
@@ -398,6 +398,11 @@ CODEGEN_CASE_PINS = {
         'tests/codeGen/should_run/cgrun006.hs': '8ebf6f7f55e1a67a8c5694ac73b5498c8d16ebc804b2000810850ed9fe5aea82',
         'tests/codeGen/should_run/cgrun006.stdout': '1a252402972f6057fa53cc172b52b9ffca698e18311facd0f3b06ecaaef79e17',
     },
+    'cgrun009': {
+        CODEGEN_ALL_T: '27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352',
+        'tests/codeGen/should_run/cgrun009.hs': 'd812655ef46c6bdd17bce56eed277f037a627d2abd2995e7dd3abee9ae2cffcf',
+        'tests/codeGen/should_run/cgrun009.stdout': 'f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06',
+    },
 }
 CODEGEN_DECLARATIONS = {
     case: f"test('{case}', normal, compile_and_run, [''])"
@@ -480,6 +485,9 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
 
     def test_cgrun006_normal(self):
         self._run_official_case('cgrun006')
+
+    def test_cgrun009_normal(self):
+        self._run_official_case('cgrun009')
 
     def _run_official_case(self, case):
         pins = CODEGEN_CASE_PINS[case]
@@ -588,6 +596,47 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
         counters = dict(smoke.SUMMARY)
         self.assertEqual(counters['expected passes'], 1)
         self.assertEqual(counters['were skipped'], 1)
+
+    def test_pinned_cgrun009_source_golden_license_and_action(self):
+        pins = CODEGEN_CASE_PINS['cgrun009']
+        fixture = ROOT / 'tests/e2e/fixtures/upstream-cgrun009'
+        source = (UPSTREAM / 'tests/codeGen/should_run/cgrun009.hs').read_bytes()
+        stdout = (UPSTREAM / 'tests/codeGen/should_run/cgrun009.stdout').read_bytes()
+        license_bytes = (UPSTREAM.parent / 'LICENSE').read_bytes()
+        self.assertEqual(_sha((UPSTREAM / CODEGEN_ALL_T).read_bytes()), pins[CODEGEN_ALL_T])
+        self.assertEqual(_sha(source), pins['tests/codeGen/should_run/cgrun009.hs'])
+        self.assertEqual(_sha(stdout), pins['tests/codeGen/should_run/cgrun009.stdout'])
+        self.assertEqual((fixture / 'cgrun009.hs').read_bytes(), source)
+        self.assertEqual((fixture / 'cgrun009.stdout').read_bytes(), stdout)
+        self.assertEqual((fixture / 'LICENSE').read_bytes(), license_bytes)
+        self.assertEqual(_sha(license_bytes),
+                         'e06c13b8a117652621781c15d622bd4c62c568307954f7136955b4b656d14ec1')
+        evidence = json.loads((fixture / 'evidence.json').read_text())
+        self.assertEqual(evidence['upstream_revision'], smoke.REVISION)
+        self.assertEqual(evidence['declaration'], CODEGEN_DECLARATIONS['cgrun009'])
+        self.assertEqual(evidence['all_T_sha256'], pins[CODEGEN_ALL_T])
+        self.assertEqual(evidence['source_sha256'], pins['tests/codeGen/should_run/cgrun009.hs'])
+        self.assertEqual(evidence['stdout_sha256'], pins['tests/codeGen/should_run/cgrun009.stdout'])
+        self.assertEqual(evidence['ghc_license_sha256'], _sha(license_bytes))
+        self.assertEqual(evidence['compiler_action'], 'compile_and_run')
+        self.assertEqual(evidence['test_options'], [])
+        self.assertEqual(evidence['adapter_flags'], ['-O0'])
+        self.assertEqual(evidence['official_attempt_at_fixture_preparation']['status'], 'NOT_RUN')
+        self.assertIn("extra_ways(['g1'])", (UPSTREAM / CODEGEN_ALL_T).read_text())
+        with tempfile.TemporaryDirectory() as raw:
+            argv = _codegen_argv(Path(raw).resolve(), 'cgrun009')
+            record = Path(raw) / 'inputs.json'
+            _write_codegen_inputs(record, argv, 'cgrun009')
+            bound = json.loads(record.read_text())
+            self.assertEqual(bound['selected_declaration'], CODEGEN_DECLARATIONS['cgrun009'])
+            self.assertEqual(bound['case_bindings'], pins)
+            self.assertEqual(bound['compiler_action'], 'compile_and_run')
+            self.assertEqual(bound['test_options'], [])
+            self.assertEqual(bound['adapter_flags'], ['-O0'])
+            self.assertEqual(bound['expected_normal_passes'], 1)
+            self.assertEqual(bound['expected_g1_skips'], 1)
+            self.assertEqual(argv[argv.index('--only') + 1], 'cgrun009')
+            self.assertEqual(argv[argv.index('--way') + 1], 'normal')
 
     def test_pinned_cgrun006_source_golden_license_and_action(self):
         pins = CODEGEN_CASE_PINS['cgrun006']
