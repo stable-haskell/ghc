@@ -4,9 +4,15 @@ package ghcjvm.rts;
 import java.io.IOException;
 import java.nio.channels.ClosedChannelException;
 import java.nio.channels.Pipe;
+import java.nio.channels.SelectableChannel;
+import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
+import java.nio.channels.spi.AbstractSelectableChannel;
+import java.nio.channels.spi.AbstractSelector;
+import java.nio.channels.spi.SelectorProvider;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * D005 regression: a terminal transport {@link IOException} in {@link
@@ -23,8 +29,11 @@ import java.util.List;
  * wake), blockedOn is never cleared by the service, selected-unapplied
  * roots stay traced until owner apply, late cancel reports LOST, repeated
  * poll returns 0, repeated close and replayed closes post nothing, and the
- * traced roots drain to empty (no leak). A no-fault control leg proves the
- * readiness path still succeeds.
+ * traced roots drain to empty (no leak). A teardown-fatal leg proves a
+ * {@link RuntimeException} from close teardown propagates instead of being
+ * swallowed into the ignored {@link IOException} (with the original
+ * preserved as suppressed evidence) while the service still stands failed
+ * closed. A no-fault control leg proves the readiness path still succeeds.
  *
  * <p>Source-only check (host hold: EXECUTION UNRUN). Single-threaded owner
  * discipline throughout (main thread, unbound carrier — the {@link
@@ -35,6 +44,114 @@ public final class MuseWaitWakeNioFailureCheck {
   private MuseWaitWakeNioFailureCheck() {}
 
   private static final String INJECTED_MESSAGE = "muse-d005-injected-transport-failure";
+
+  private static final String TEARDOWN_FATAL_MESSAGE = "muse-d005-teardown-fatal";
+
+  /**
+   * Scripted selector for the teardown-fatal leg: a real {@link
+   * AbstractSelector} so the pipe source can register (plain {@link Selector}
+   * subclasses cannot serve {@code register}), with teardown that throws the
+   * injected fatal. The fatal escapes after {@link NioWait#close} has already
+   * claimed closed and posted every waiter close.
+   */
+  private static final class TeardownFatalSelector extends AbstractSelector {
+    final RuntimeException teardownFailure;
+
+    TeardownFatalSelector(RuntimeException teardownFailure) {
+      super(SelectorProvider.provider());
+      this.teardownFailure = teardownFailure;
+    }
+
+    @Override
+    protected SelectionKey register(AbstractSelectableChannel ch, int ops, Object att) {
+      return new StubKey(ch, this, ops);
+    }
+
+    @Override
+    protected void implCloseSelector() throws IOException {
+      throw teardownFailure;
+    }
+
+    @Override
+    public Set<SelectionKey> keys() {
+      return Set.of();
+    }
+
+    @Override
+    public Set<SelectionKey> selectedKeys() {
+      return Set.of();
+    }
+
+    @Override
+    public int selectNow() {
+      return 0;
+    }
+
+    @Override
+    public int select(long timeout) {
+      return 0;
+    }
+
+    @Override
+    public int select() {
+      return 0;
+    }
+
+    @Override
+    public Selector wakeup() {
+      return this;
+    }
+  }
+
+  /** Minimal registered key for {@link TeardownFatalSelector}: valid until cancelled. */
+  private static final class StubKey extends SelectionKey {
+    private final SelectableChannel channel;
+    private final Selector selector;
+    private int ops;
+    private boolean valid = true;
+
+    StubKey(SelectableChannel channel, Selector selector, int ops) {
+      this.channel = channel;
+      this.selector = selector;
+      this.ops = ops;
+    }
+
+    @Override
+    public SelectableChannel channel() {
+      return channel;
+    }
+
+    @Override
+    public Selector selector() {
+      return selector;
+    }
+
+    @Override
+    public boolean isValid() {
+      return valid;
+    }
+
+    @Override
+    public void cancel() {
+      valid = false;
+    }
+
+    @Override
+    public int interestOps() {
+      return ops;
+    }
+
+    @Override
+    public SelectionKey interestOps(int ops) {
+      this.ops = ops;
+      return this;
+    }
+
+    @Override
+    public int readyOps() {
+      return 0;
+    }
+  }
 
   private static final List<String> FAILURES = new ArrayList<>();
   private static int passed;
@@ -253,6 +370,126 @@ public final class MuseWaitWakeNioFailureCheck {
     }
   }
 
+  /**
+   * Terminal selectNow failure plus a fatal teardown: the fatal propagates
+   * (never swallowed into the ignored {@link IOException}), the original
+   * transport failure is preserved as suppressed evidence, and the service
+   * still stands failed closed (both waiter closes were posted before
+   * teardown, so the owner drain readies both exactly once with no leak).
+   */
+  private static void teardownFatalPropagates() throws IOException {
+    Scheduler scheduler = new Scheduler(1);
+    RuntimeException fatal = new IllegalStateException(TEARDOWN_FATAL_MESSAGE);
+    NioWait nio = null;
+    try {
+      nio = new NioWait(
+          scheduler.trace,
+          () -> new TeardownFatalSelector(fatal),
+          Pipe::open,
+          selector -> {
+            throw new IOException(INJECTED_MESSAGE);
+          });
+      Capability owner = scheduler.caps.get(0);
+      Fiber first = newWaiter(scheduler);
+      Fiber second = newWaiter(scheduler);
+      nio.waitReadable(first);
+      nio.waitReadable(second);
+      Object tokenFirst = first.waitToken;
+      Object tokenSecond = second.waitToken;
+
+      Throwable thrown = null;
+      try {
+        nio.poll();
+      } catch (Throwable e) {
+        thrown = e;
+      }
+      check(
+          "muse-niofault-teardown-fatal-propagates",
+          thrown == fatal,
+          "thrown=" + thrown);
+
+      boolean originalSuppressed = false;
+      int suppressedCount = -1;
+      if (thrown != null) {
+        suppressedCount = thrown.getSuppressed().length;
+        for (Throwable s : thrown.getSuppressed()) {
+          if (s instanceof IOException && INJECTED_MESSAGE.equals(s.getMessage())) {
+            originalSuppressed = true;
+          }
+        }
+      }
+      check(
+          "muse-niofault-teardown-fatal-preserves-original",
+          originalSuppressed,
+          "suppressed-count=" + suppressedCount);
+
+      List<Message> inbox;
+      synchronized (RtsLock.LOCK) {
+        inbox = List.copyOf(owner.inbox);
+      }
+      boolean inboxExact =
+          inbox.size() == 2
+              && inbox.get(0) instanceof MessageBlockedIndefinitely closeFirst
+              && closeFirst.target() == first
+              && HsException.RESOURCE_CLOSED.equals(closeFirst.exception().tag())
+              && closeFirst.token() == tokenFirst
+              && inbox.get(1) instanceof MessageBlockedIndefinitely closeSecond
+              && closeSecond.target() == second
+              && HsException.RESOURCE_CLOSED.equals(closeSecond.exception().tag())
+              && closeSecond.token() == tokenSecond;
+      check("muse-niofault-teardown-fatal-closes-posted", inboxExact, "inbox=" + inbox);
+
+      check("muse-niofault-teardown-fatal-repeat-poll-zero", nio.poll() == 0, "repeat poll");
+      boolean refused = false;
+      try {
+        nio.waitReadable(newWaiter(scheduler));
+      } catch (ClosedChannelException expected) {
+        refused = true;
+      }
+      check("muse-niofault-teardown-fatal-fresh-park-refused", refused, "park after failure");
+
+      Message closeFirst;
+      Message closeSecond;
+      synchronized (RtsLock.LOCK) {
+        closeFirst = owner.inbox.pollFirst();
+        closeSecond = owner.inbox.pollFirst();
+      }
+      scheduler.postToOwner(first, closeFirst);
+      scheduler.postToOwner(second, closeSecond);
+      owner.drainInbox();
+      check(
+          "muse-niofault-teardown-fatal-owner-readies-both-once",
+          first.state == FiberState.READY && first.blockedOn == null
+              && first.waitToken == null
+              && second.state == FiberState.READY && second.blockedOn == null
+              && second.waitToken == null
+              && runQueue(owner).equals(List.of(first, second)),
+          "first=" + first.state + " second=" + second.state);
+      check(
+          "muse-niofault-teardown-fatal-no-leak",
+          nio.waitEdges().isEmpty(),
+          "edges=" + nio.waitEdges());
+
+      nio.close();
+      List<Message> after;
+      synchronized (RtsLock.LOCK) {
+        after = List.copyOf(owner.inbox);
+      }
+      check(
+          "muse-niofault-teardown-fatal-repeat-closes-nothing",
+          after.isEmpty() && runQueue(owner).equals(List.of(first, second)),
+          "inbox=" + after);
+    } finally {
+      try {
+        if (nio != null) {
+          nio.close();
+        }
+      } finally {
+        scheduler.shutdown();
+      }
+    }
+  }
+
   /** No-fault control: park, signal, poll still yields one readiness wake. */
   private static void readinessPathIntact() throws IOException {
     Scheduler scheduler = new Scheduler(1);
@@ -302,6 +539,7 @@ public final class MuseWaitWakeNioFailureCheck {
       throw new IllegalArgumentException("no args");
     }
     transportFailureFailsClosed();
+    teardownFatalPropagates();
     readinessPathIntact();
     System.out.println(
         "muse-wait-wake-nio-failure-checks " + passed + " passed, " + FAILURES.size()

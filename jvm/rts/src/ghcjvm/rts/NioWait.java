@@ -237,7 +237,8 @@ public final class NioWait implements AutoCloseable {
   /**
    * D005 per-instance selectNow fault (null on every production path).
    * Final and set at construction; {@link #selectNowTransport} consults it
-   * once per poll outside every guard.
+   * once per poll under {@link #transportLock}; the hook itself takes no
+   * lock.
    */
   private final SelectNowFault selectNowFault;
 
@@ -274,7 +275,8 @@ public final class NioWait implements AutoCloseable {
    * probe. Null on every production path; the probe installs a hook that
    * throws a terminal {@link IOException} from the selectNow step. Never a
    * global or mutable hook: a final per-instance field, consulted once per
-   * poll outside every guard. Package-visible for the in-package probe only.
+   * poll under {@link #transportLock} (the hook itself takes no lock).
+   * Package-visible for the in-package probe only.
    */
   interface SelectNowFault {
     int selectNow(Selector selector) throws IOException;
@@ -468,10 +470,12 @@ public final class NioWait implements AutoCloseable {
    * ClosedChannelException}, which keep their return-0 behavior) fails the
    * service closed via {@link #close} — exact-token {@code postClosed} /
    * {@code RESOURCE_CLOSED} owner messages for every live waiter — and the
-   * original exception is rethrown. This is service failure, never
-   * successful readiness: no readiness winner is selected on this path.
-   * Already-selected (settled) completions are untouched ({@link #close}
-   * skips them) and selected-unapplied roots stay traced until owner apply.
+   * original exception is rethrown (a fatal/invariant teardown failure from
+   * the close propagates instead, with the original as suppressed evidence).
+   * This is service failure, never successful readiness: no readiness winner
+   * is selected on this path. Already-selected (settled) completions are
+   * untouched ({@link #close} skips them) and selected-unapplied roots stay
+   * traced until owner apply.
    */
   public int poll() throws IOException {
     if (closed) {
@@ -593,9 +597,15 @@ public final class NioWait implements AutoCloseable {
    * it under any guard would reverse the lock order). The close posts
    * exact-token {@code postClosed} / {@code RESOURCE_CLOSED} owner messages
    * for every live waiter while skipping already-settled readiness/cancel
-   * winners, so no pending waiter strands and no winner is duplicated; a
-   * teardown failure from the close is suppressed onto the original, which
-   * is always preserved and rethrown. Never returns normally.
+   * winners, so no pending waiter strands and no winner is duplicated. A
+   * checked teardown failure from the close is suppressed onto the original,
+   * which is then rethrown; a fatal/invariant teardown failure ({@link
+   * RuntimeException} or {@link Error}) propagates instead — never suppressed
+   * into the transport {@link IOException} that {@link
+   * Scheduler#pollIngress} ignores — with the original preserved as
+   * suppressed evidence. Either way the service stands failed closed: the
+   * closed claim and the waiter closes precede teardown. Never returns
+   * normally.
    */
   private void failClosedTransport(IOException failure) throws IOException {
     try {
@@ -604,8 +614,10 @@ public final class NioWait implements AutoCloseable {
       if (closeFailure != failure) {
         failure.addSuppressed(closeFailure);
       }
+      throw failure;
     } catch (RuntimeException | Error teardownProblem) {
-      failure.addSuppressed(teardownProblem);
+      teardownProblem.addSuppressed(failure);
+      throw teardownProblem;
     }
     throw failure;
   }
