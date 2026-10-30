@@ -98,5 +98,23 @@
         "GHC.Internal.Data.Foldable.length"
       ]
     }
+  },
+  "finished_envelope": {
+    "status": "EMITTED_O0",
+    "kind": "byte-exact preserved native emission; production collector and Loader acceptance only, no Haskell execution",
+    "document": "finished-envelope-cgrun008.json",
+    "document_sha256": "2a4851900c2ea5a09bf7489c7b4b520cc2821efced7bc918e9f6d56ec8e5abce",
+    "document_bytes": 195913,
+    "preserved_source": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/cgrun008-finished-emission-6/envelope.json",
+    "source_sha256": "f6aa07adc44bb83acfdec15e831d42b9297890cf288ba486a706083512b67db9",
+    "doc_sha256": "ad081073ac69c050513cf29581bddd80565f6c7a97f8e1bc5d4f658f77ca256e",
+    "methods": 11,
+    "method_names": ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9", "b10"],
+    "lexical_infos": 6,
+    "local_function_infos": 2,
+    "collector": "ghcjvm.compiler.finished.ModuleEnvelopeMain.buildEntries",
+    "loader": "ghcjvm.rts.Loader",
+    "check": "jvm/compiler/src/ghcjvm/compiler/finished/LocalFunctionEnvelopeCheck.java",
+    "claim": "real008 regression: exact preserved bytes through the production collector and Loader path; no Haskell semantics executed, no official-run status change"
   }
 }

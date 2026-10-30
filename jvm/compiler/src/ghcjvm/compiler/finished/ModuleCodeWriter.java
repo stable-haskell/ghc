@@ -411,7 +411,8 @@ public final class ModuleCodeWriter {
       List<LexicalInfoContext> lexicalInfos,
       List<BodyLiteralContext> bodyLiterals,
       List<ConstructorLayoutContext> constructorLayouts,
-      List<AlgebraicInfoContext> algebraicInfos) {}
+      List<AlgebraicInfoContext> algebraicInfos,
+      List<LocalFunctionInfoContext> localFunctionInfos) {}
 
   /**
    * Builds the module {@code ClassFile} bytes for the given spec.
@@ -533,7 +534,7 @@ public final class ModuleCodeWriter {
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods,
         caf.map(List::of).orElseGet(List::of), spec.ownerModule(), List.of(),
-        List.of(), List.of(), List.of(), List.of());
+        List.of(), List.of(), List.of(), List.of(), List.of());
   }
 
   /**
@@ -684,7 +685,8 @@ public final class ModuleCodeWriter {
     checkOperandBounds(spec, methods);
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       FinishedModuleReplay.verify(m, methods, spec.privateInfos(), spec.lexicalInfos(),
-          spec.bodyLiterals(), spec.constructorLayouts(), spec.algebraicInfos());
+          spec.bodyLiterals(), spec.constructorLayouts(), spec.algebraicInfos(),
+          spec.localFunctionInfos());
     }
     for (int n = 0; n < methods.size(); n++) {
       FinishedModuleReplay.FinishedMethod m = methods.get(n);
@@ -701,7 +703,7 @@ public final class ModuleCodeWriter {
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs, spec.ownerModule(),
         spec.privateInfos(), spec.lexicalInfos(), spec.bodyLiterals(), spec.constructorLayouts(),
-        spec.algebraicInfos());
+        spec.algebraicInfos(), spec.localFunctionInfos());
   }
 
   /** Joins every algebraic source row to its physical singleton-Info method. */
@@ -2350,7 +2352,7 @@ public final class ModuleCodeWriter {
       clb.withMethodBody(m.name(), mt, ClassFile.ACC_PRIVATE,
           cb -> FinishedModuleReplay.replay(
               cb, m, methods, parts.privateInfos(), parts.lexicalInfos(), parts.bodyLiterals(),
-              parts.constructorLayouts(), parts.algebraicInfos()));
+              parts.constructorLayouts(), parts.algebraicInfos(), parts.localFunctionInfos()));
     }
     emitConstructor(clb, parts);
     emitRun(clb, parts);

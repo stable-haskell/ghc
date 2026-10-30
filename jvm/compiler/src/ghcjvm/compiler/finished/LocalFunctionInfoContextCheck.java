@@ -89,6 +89,9 @@ public final class LocalFunctionInfoContextCheck {
     testSameOwnerGroup(context);
     testAfterLexicalInfo();
     testLexicalAnchors();
+    testCompletePrivateFunctionMember();
+    testThunkOwnerPositive();
+    testLocalJoinRefusalMatrix();
     System.out.println("PASS " + checks + " local Function context and Info join checks");
   }
 
@@ -254,6 +257,87 @@ public final class LocalFunctionInfoContextCheck {
         anchor);
     refusesAnchoredJoin("anchored resume with a foreign entry", methods,
         List.of(fn), List.of(anchoredThunk, foreignEntry));
+  }
+
+  /**
+   * Complete private FUNCTION member case: one same-owner b9 FUNCTION member
+   * sits contiguously after the public b8 entry, and anchored member thunk
+   * plus resume geometry resolves to that member's label.
+   */
+  private static void testCompletePrivateFunctionMember() {
+    LocalFunctionInfoContext fn =
+        LocalFunctionInfoContext.parse(List.of(row(9, "ds", 0))).getFirst();
+    FinishedModuleReplay.Binding owner = fn.owner();
+    check("complete member is a private FUNCTION label contiguous after its public owner",
+        fn.label() == 9 && fn.infoIndex() == 9
+            && fn.formalReps().equals(List.of("lifted"))
+            && fn.resultReps().equals(List.of("lifted"))
+            && fn.incomingW() == 0 && fn.incomingR() == 1);
+    PrivateInfoContext.LocalKey anchor = localKey("ds", 0);
+    PrivateInfoContext.LocalKey thunkLocal = localKey("t", 9);
+    LexicalInfoContext memberThunk = new LexicalInfoContext(owner, List.of(0), 10, 10,
+        new LexicalInfoContext.Thunk(thunkLocal, 0, List.of()), anchor);
+    LexicalInfoContext memberResume = new LexicalInfoContext(owner, List.of(0, 0, 1), 11, 11,
+        new LexicalInfoContext.Resume(10, List.of(LexicalInfoContext.Rep.LIFTED), List.of()),
+        anchor);
+    List<FinishedModuleReplay.FinishedMethod> methods = List.of(
+        method(owner, 8, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1),
+        method(owner, 9, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1),
+        method(owner, 10, FinishedModuleReplay.InfoKind.THUNK, 0, 0, 0),
+        method(owner, 11, FinishedModuleReplay.InfoKind.RETURN_POINT, 1, 0, 1));
+    check("complete private FUNCTION member joins contiguously with member resume geometry",
+        LocalFunctionFinishedChecks.validate(methods, List.of(fn),
+            List.of(memberThunk, memberResume)).equals(Set.of(1)));
+  }
+
+  /** Positive THUNK case: local FUNCTION rows join under a public THUNK0 owner entry. */
+  private static void testThunkOwnerPositive() {
+    LocalFunctionInfoContext first =
+        LocalFunctionInfoContext.parse(List.of(row(9, "ds", 0))).getFirst();
+    Map<String, Object> secondRow = row(10, "ds5", 1);
+    secondRow.put("path", List.of(Map.of("kind", "tick_body")));
+    LocalFunctionInfoContext second =
+        LocalFunctionInfoContext.parse(List.of(secondRow)).getFirst();
+    FinishedModuleReplay.Binding owner = first.owner();
+    FinishedModuleReplay.FinishedMethod thunkEntry =
+        method(owner, 8, FinishedModuleReplay.InfoKind.THUNK, 0, 0, 0);
+    FinishedModuleReplay.FinishedMethod firstLocal =
+        method(owner, 9, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1);
+    FinishedModuleReplay.FinishedMethod secondLocal =
+        method(owner, 10, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1);
+    check("local FUNCTION members join under a public THUNK0 owner entry",
+        LocalFunctionFinishedChecks.validate(
+                List.of(thunkEntry, firstLocal, secondLocal),
+                List.of(first, second), List.of())
+            .equals(Set.of(1, 2)));
+  }
+
+  /** Join refusal matrix: wrong-owner, wrong-kind, missing, duplicate, ambiguous, counterfeit. */
+  private static void testLocalJoinRefusalMatrix() {
+    LocalFunctionInfoContext context =
+        LocalFunctionInfoContext.parse(List.of(row(9, "ds", 0))).getFirst();
+    FinishedModuleReplay.Binding owner = context.owner();
+    FinishedModuleReplay.FinishedMethod entry =
+        method(owner, 8, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1);
+    FinishedModuleReplay.FinishedMethod local =
+        method(owner, 9, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1);
+    FinishedModuleReplay.Binding foreign = new FinishedModuleReplay.Binding(
+        "binding", "main", "Main", "other", "v", null, null);
+    refusesJoin("wrong-owner local member binding", List.of(entry,
+        method(foreign, 9, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1)), context);
+    refusesJoin("wrong-kind local member (THUNK0 physical kind)", List.of(entry,
+        method(owner, 9, FinishedModuleReplay.InfoKind.THUNK, 0, 0, 0)), context);
+    refusesJoin("wrong-kind local member (RETURN_POINT physical kind)", List.of(entry,
+        method(owner, 9, FinishedModuleReplay.InfoKind.RETURN_POINT, 1, 0, 1)), context);
+    refusesJoin("missing local member method", List.of(entry), context);
+    refusesJoin("duplicate local member Info index", List.of(entry, local,
+        method(owner, 9, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1)), context);
+    // A second same-placement b9 member refuses at the duplicate-index gate
+    // before the ambiguity gate; either way the ambiguous placement refuses.
+    refusesJoin("ambiguous duplicate local member placement", List.of(entry, local,
+        method(owner, 9, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1)), context);
+    refusesJoin("counterfeit second public entry without a local row", List.of(entry, local,
+        method(owner, 10, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1)), context);
   }
 
   private static void refusesAnchoredJoin(String name,

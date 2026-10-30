@@ -408,11 +408,27 @@ public final class FinishedModuleReplay {
       List<LexicalInfoContext> lexicalInfos, List<BodyLiteralContext> bodyLiterals,
       List<ConstructorLayoutContext> constructorLayouts,
       List<AlgebraicInfoContext> algebraicInfos) {
+    replay(cb, method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals,
+        constructorLayouts, algebraicInfos, List.of());
+  }
+
+  /**
+   * Replays methods with the declared local-function rows carried from the module
+   * join. The compiler-recorded entry stays normative: this lane never reinfers STG
+   * entry, it only excludes the exact typed local rows from public-entry discovery.
+   * An empty local list behaves exactly like the eight-argument replay.
+   */
+  public static void replay(CodeBuilder cb, FinishedMethod method,
+      List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos,
+      List<LexicalInfoContext> lexicalInfos, List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts,
+      List<AlgebraicInfoContext> algebraicInfos,
+      List<LocalFunctionInfoContext> localFunctionInfos) {
     if (cb == null || method == null || moduleMethods == null || privateInfos == null) {
       throw new FinishedRefused("replay needs a builder, a method, and module methods");
     }
     verify(method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals,
-        constructorLayouts, algebraicInfos);
+        constructorLayouts, algebraicInfos, localFunctionInfos);
     try {
       replayChecked(cb, method);
     } catch (FinishedRefused r) {
@@ -739,11 +755,27 @@ public final class FinishedModuleReplay {
       List<BodyLiteralContext> bodyLiterals,
       List<ConstructorLayoutContext> constructorLayouts,
       List<AlgebraicInfoContext> algebraicInfos) {
+    verify(method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals,
+        constructorLayouts, algebraicInfos, List.of());
+  }
+
+  /**
+   * Verifies methods with the declared local-function rows carried from the module
+   * join. Local rows coexist with lexical rows only, never with private or algebraic
+   * rows; the recorded module entry stays normative throughout. An empty local list
+   * behaves exactly like the seven-argument verification.
+   */
+  public static void verify(FinishedMethod method, List<FinishedMethod> moduleMethods,
+      List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos,
+      List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts,
+      List<AlgebraicInfoContext> algebraicInfos,
+      List<LocalFunctionInfoContext> localFunctionInfos) {
     if (method == null || moduleMethods == null || privateInfos == null) {
       throw new FinishedRefused("verify needs a method and module methods");
     }
     if (lexicalInfos == null || bodyLiterals == null || constructorLayouts == null
-        || algebraicInfos == null) {
+        || algebraicInfos == null || localFunctionInfos == null) {
       throw new FinishedRefused("verify needs nonnull lexical module contexts");
     }
     boolean lexical = !lexicalInfos.isEmpty();
@@ -757,8 +789,13 @@ public final class FinishedModuleReplay {
         || lexical && algebraic) {
       throw new FinishedRefused("private, lexical, and algebraic info contexts are mutually exclusive");
     }
+    if (!localFunctionInfos.isEmpty()
+        && (!privateInfos.isEmpty() || !algebraicInfos.isEmpty())) {
+      throw new FinishedRefused(
+          "local-function rows coexist with lexical rows only, not private or algebraic rows");
+    }
     if (lexical) LexicalFinishedChecks.verifyModule(
-        moduleMethods, lexicalInfos, bodyLiterals, constructorLayouts);
+        moduleMethods, lexicalInfos, bodyLiterals, constructorLayouts, localFunctionInfos);
     if (algebraic) AlgebraicFinishedChecks.verifyModule(moduleMethods, algebraicInfos, constructorLayouts);
     String ctx = "method(" + method.owner() + "." + method.name() + ")";
     if (!isMethodOwner(method.owner())) {
