@@ -48,9 +48,9 @@ encodeLocalFunctionInfo encodeIdentity row=PObj (sortOn fst
  , ("label",PInt (lfiLabel row))
  , ("owner",encodeIdentity (lfiOwner row))
  , ("path",PArr (map encodeStep (lfiPath row)))
- , ("physical_captures",PArr [PObj [("id",encodeLocal (captureIdentity capture)),
-                                     ("rep",PStr (repName capture))]
-                                | capture<-lfiPhysicalCaptures row])
+ , ("physical_captures",PArr [PObj [("id",encodeLocal (captureIdentity pcap)),
+                                     ("rep",PStr (repName pcap))]
+                                | pcap<-lfiPhysicalCaptures row])
  , ("result_reps",PArr (map PStr (lfiResultReps row)))
  , ("source_captures",PArr (map encodeLocal (lfiSourceCaptures row)))
  ])
@@ -61,7 +61,7 @@ encodeLocalFunctionInfo encodeIdentity row=PObj (sortOn fst
    LocalFunctionCaseScrutinee->PObj [("kind",PStr "case_scrutinee")]
    LocalFunctionCaseAlternative index->PObj [("index",PInt (toInteger index)),("kind",PStr "case_alternative")]
    LocalFunctionTickBody->PObj [("kind",PStr "tick_body")]
-  repName capture=case captureReps capture of [AstRep rep]->rep; _->"invalid"
+  repName cap=case captureReps cap of [AstRep rep]->rep; _->"invalid"
 
 decodeLocalFunctionInfo :: (String -> JVal -> Either String LM.Identity) -> String -> JVal
  -> Either String LocalFunctionInfo
@@ -138,7 +138,7 @@ validateOne :: String -> LocalFunctionInfo -> Either String ()
 validateOne ctx row=do
  let physical=lfiPhysicalCaptures row
      formal=lfiFormalReps row
-     reps=[rep | capture<-physical,AstRep rep<-captureReps capture]
+     reps=[rep | pcap<-physical,AstRep rep<-captureReps pcap]
      expectedW=length (filter (=="int") (formal++reps))
      expectedR=length (filter (=="lifted") (formal++reps))
  unless (validOwner (lfiOwner row) && localIdentity (lfiIdentity row) && lfiLabel row>=0 && lfiLabel row<=2147483647
@@ -194,12 +194,12 @@ deriveLocalFunctionInfos doc owner publicLabel lexicalRows=do
   [body | AstBindGroup _ bindings<-astItems doc
         ,AstBind binder AstClosure{closureBody=body}<-bindings
         ,sameOwner (binderIdent binder) owner] of
-   [one]->Right one
+   [ownerBody]->Right ownerBody
    _->Left "local-function Info owner body is missing or ambiguous"
  (groups,_)<-deriveLocalClosureEnvironments body
  let members=[(localFunctionGroupPath group,fn) | group<-groups,fn<-localFunctionGroupMembers group]
      first=case reverse lexicalRows of row:_->lexicalInfoLabel row+1; []->publicLabel+1
- rows<-mapM (one first) (zip [0..] members)
+ rows<-mapM (one first) (zip ([0..] :: [Int]) members)
  unless (null rows) (validateLocalFunctionInfoRows owner first rows)
  pure rows
  where
