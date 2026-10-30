@@ -2237,23 +2237,35 @@ allowances are separate from compiler/test limits. Routine fixes need no packets
 
 | Owner | Actual phase / owned paths | Next result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integration, consequential review, global heavy lease; lease FREE after runtime terminal PASS | Fresh renamed tree/pattern-match source through next assembled native install, bundling new RTS; waits for two compiler child deliveries and retained parent integration. Passing0577 install remains immutable. |
-| Muse compiler parent | LIVE logged session01a18a30, original09:52:56 source deadline; owns new fixture/acceptance, child integration and valid memory-family prep | Reconcile source-derived constructor/function spellings across existing carrier, preserve refusals/ABI. Parent retains fixes; no self heavy execution. |
-| Muse native child | ACTIVE isolated WT ending01a18a31-b2ca; actual edits observed in ModuleAlgebraicBranchContext/TreeMainMethods/TreePlan/TreePlanCheck | Identity-driven existing algebraic shape and discriminating native regression; no shared Java/ABI/Make edits. |
-| Muse Java child | ACTIVE isolated WT ending01a18a31-d28e; actual edits observed in AlgebraicFinishedChecks and three owned check files | Source-driven guard/refusal checks over existing carrier; no native/shared ABI/Make edits. |
-| Muse runtime | COMPLETED normal09:25:52, actual passing results consumed; no live child | D005/D007 plus canonical STM park identity integrated, all11 selected harnesses passing. Runtime public REPORT/REQUEST now current; compiler/Haskell qualification remains separate next-batch work. |
-| Native Codex authors | Completed/retired; commits and worktrees preserved | No refill under MUSE-FIRST. Ledger named T7689 normal1/1@e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec and cgrun007 normal1/1@0577e9f27c1e23c910ef799a6432fcfc6733faf4. Historical global total unavailable. |
+| Root / Sol | Sole integration/heavy owner; new native/RTS/Java batch92b00f346 installed and renamed executable PASS | Fresh Hello on new prefix RUNNING. Next Goal29 block is stronger no-Python ordinary/boot/prune path qualification, with existing fixture denial diagnosed first. |
+| Muse compiler parent +two isolated children | Completed/retired; originals31dbce051/90a12cb76/0257561e5/94919b2cb preserved and integrated; no live source root/children | New install `/private/tmp/jvm-ghc-install-0029-spelling-92b0`: renamed source/native reference +two copied JARs PASS5LF/empty stderr/0; original official cgrun007 normal1/1 PASS. |
+| Muse runtime | Completed/retired after successful qualification consumed; no live child | D005/D007/canonical park identity integrated, all11 harnesses passing.421 new RTS classes byte-identical to qualified component inputs; results carried into new full build. |
+| Native Codex authors | Completed/retired, no refill under MUSE-FIRST | Ledger cgrun007 normal1/1@92b00f346db164319cef9c3b07bee730d3ec8454; T7689 separate normal1/1@e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec. Historical global total unavailable;227 is not a denominator. |
 
-Observed allocation09:28KST: Root + Muse compiler parent +2 actual writing
-children =4 roles, <=6 total. Runtime and earlier delivered children are not
-active writers. Unused slots have no reserved ready independent source outcome:
-next runtime compiled-Haskell/package result depends on the assembled compiler
-batch; no filler or competing Codex owner. ONE heavy job remains serialized.
-Compiler child paths are isolated below its WT `.muse/worktrees/` under parent
-session01a18a30-d2d9-7ce3-a447-c20bd857e032, with distinct native/Java ownership.
+Latest completed batch: native tag Int/Integer compile error was corrected;
+controlled-refusal label alias guard +two controls fixed before Java build.
+Combined build PASS20.784s;13negative/18context/productionLoader controls
+PASS1.044s. Original pinned-capture exact tag2 test restored in4dbf5b1b3,
+while synthetic7/9 tags remain a separate internal check. Install PASS434.867s.
+Maintained renamed-source acceptance PASS101.958s (93.991s unittest): fresh
+source, exact capture/entry/constructor bindings, native golden5LF, two copied
+standalone JAR launches with empty stderr/0 and focused cleanup. JAR SHA256
+`d40c8d2fb7ee3a5d4cb02cef5748bd9e6f4dc3eb94776f5ab1ade5f08e7738e3`,
+`.build/deliverables/renamed-spelling-92b0/TreeHeightRenamed.jar`.
+Official original cgrun007 normal PASS1/1 (g1skip1), outer59.480s; attempts
+and668 installed-file bindings retained in ledger/deliverables. New source
+fixture is NOT an upstream test denominator. No new primop additions claimed.
+Strong no-Python denial, broader runtime compiled-Haskell and full Goal29
+outcomes remain open. One heavy job only; no push or cap/oracle changes.
 
-Following paragraphs retain this window's bound evidence/history; current
-owners and next command are the table above.
+Current source roles all completed; Root consumes actual Hello result before
+next admitted product window. The next substantial Muse-only Goal29 assignment
+will use disjoint fixture and native-consumer/dependency paths, exact installed
+bindings, diagnosed setup correction before any repeated attempt, and finite
+source allowances separate from product limits. No new goal/framework/packet.
+
+Following paragraphs retain prior bound evidence/history; the table above is
+current, and later historical activity is not counted as live implementation.
 
 Latest functional milestone (09:12KST): product0577e9f27 fresh build
 PASS22.725s, new install PASS271.520s. Fresh native and installed cgrun007
