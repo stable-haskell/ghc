@@ -1562,57 +1562,54 @@ public final class FinishedModuleReplay {
   }
 
   /**
-   * Blocking MVar transfer windows. Put stages the MVar local into
+   * Blocking MVar transfer windows. The emitter installs its resume
+   * frame into {@code Fiber.next} before parking: take installs
+   * {@code ContinueResume} and calls {@code take}, put installs
+   * {@code MVarPutResume}, stages the MVar local into
    * {@code Fiber.r[0]} and the value local into {@code Fiber.r[1]},
-   * reloads the MVar local, casts to MVar, loads the Fiber, calls put,
-   * and returns the status untouched; take loads the MVar local,
-   * casts, loads the Fiber, calls take, and returns the status
-   * untouched. Every checkcast on MVar and every put/take invoke must
-   * sit in its window.
+   * and calls {@code put}. Each call converts an immediate
+   * {@code CONTINUE} zero into {@code RETURN} ({@code dup},
+   * {@code ifeq} to the following label, fall-through return,
+   * {@code pop}, {@code ldc 2}, {@code ireturn}). Every checkcast on
+   * MVar and every put/take invoke must sit in its window; in a method
+   * containing a put/take call every {@code Fiber.next} write must sit
+   * in one too (a next write fed by anything else refuses there, while
+   * methods without put/take keep the unaffected infos-fed writes).
    */
   private static void checkMVarTransferWindows(
       String ctx, int maxLocals, List<Op> code) {
     String owner = "ghcjvm.rts.MVar";
+    boolean hasTransfer = false;
+    for (Op op : code) {
+      if (op instanceof InvokeOp call && isMVarTransferTriple(call)) {
+        hasTransfer = true;
+        break;
+      }
+    }
     for (int i = 0; i < code.size(); i++) {
       Op op = code.get(i);
       if (op instanceof CheckCastOp cast && cast.cls().equals(owner)) {
-        if (!isMVarTransferAt(maxLocals, code, i)) {
+        if (!isTakeWindowAt(maxLocals, code, i - 4)
+            && !isPutWindowAt(maxLocals, code, i - 14)) {
           throw new FinishedRefused(
               "MVar cast is outside its exact transfer window at " + ctx);
         }
-      } else if (op instanceof InvokeOp call
-          && call.op().equals("invokevirtual") && call.owner().equals(owner)) {
-        if (!isMVarTransferAt(maxLocals, code, i - 2)) {
+      } else if (op instanceof InvokeOp call && isMVarTransferTriple(call)) {
+        if (!isTakeWindowAt(maxLocals, code, i - 6)
+            && !isPutWindowAt(maxLocals, code, i - 16)) {
           throw new FinishedRefused(
               "MVar transfer call is outside its exact transfer window at " + ctx);
         }
+      } else if (hasTransfer && op instanceof FieldOp field
+          && isField(field, "putfield", "ghcjvm.rts.Fiber", "next",
+              "Lghcjvm/rts/Info;")) {
+        if (!isTakeWindowAt(maxLocals, code, i - 2)
+            && !isPutWindowAt(maxLocals, code, i - 2)) {
+          throw new FinishedRefused(
+              "Fiber.next write is outside its exact transfer window at " + ctx);
+        }
       }
     }
-  }
-
-  /** The exact put/take window rooted at the MVar checkcast {@code castAt}. */
-  private static boolean isMVarTransferAt(
-      int maxLocals, List<Op> code, int castAt) {
-    String owner = "ghcjvm.rts.MVar";
-    if (castAt < 1 || castAt + 3 >= code.size()) {
-      return false;
-    }
-    int mvarSlot = boundedRefSlot(code.get(castAt - 1), maxLocals);
-    if (mvarSlot < 0) {
-      return false;
-    }
-    if (!code.get(castAt + 1).equals(new LoadOp("aload", 1))) {
-      return false;
-    }
-    if (!(code.get(castAt + 2) instanceof InvokeOp call)
-        || !isMVarTransferTriple(call)) {
-      return false;
-    }
-    if (!(code.get(castAt + 3) instanceof IReturnOp)) {
-      return false;
-    }
-    return !call.name().equals("put")
-        || isMVarPutStaging(maxLocals, code, castAt - 1, mvarSlot);
   }
 
   /** The exact admitted blocking-transfer triple on MVar. */
@@ -1624,30 +1621,98 @@ public final class FinishedModuleReplay {
   }
 
   /**
-   * The exact ten-op put staging immediately before the MVar reload at
-   * {@code reloadAt}: the MVar local banks to {@code Fiber.r[0]}, the
-   * value local banks to {@code Fiber.r[1]}.
+   * The exact fourteen-op blocking-take window rooted at {@code t}:
+   * the {@code ContinueResume} install into {@code Fiber.next}, the
+   * bounded MVar reload and cast, the Fiber load, the {@code take}
+   * call, and the immediate {@code CONTINUE}-to-{@code RETURN}
+   * conversion whose {@code ifeq} target is the following label. Take
+   * admits {@code ContinueResume} only.
    */
-  private static boolean isMVarPutStaging(
-      int maxLocals, List<Op> code, int reloadAt, int mvarSlot) {
-    int start = reloadAt - 10;
-    if (start < 0) {
+  private static boolean isTakeWindowAt(
+      int maxLocals, List<Op> code, int t) {
+    if (t < 0 || t + 13 >= code.size()) {
       return false;
     }
-    if (boundedRefSlot(code.get(start + 8), maxLocals) < 0) {
+    if (boundedRefSlot(code.get(t + 3), maxLocals) < 0) {
       return false;
     }
-    return code.get(start).equals(new LoadOp("aload", 1))
-        && code.get(start + 1).equals(new FieldOp(
-            "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
-        && code.get(start + 2).equals(new LdcIntOp(0))
-        && code.get(start + 3).equals(new LoadOp("aload", mvarSlot))
-        && code.get(start + 4).equals(new ArrayOp("aastore"))
-        && code.get(start + 5).equals(new LoadOp("aload", 1))
-        && code.get(start + 6).equals(new FieldOp(
-            "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
-        && code.get(start + 7).equals(new LdcIntOp(1))
-        && code.get(start + 9).equals(new ArrayOp("aastore"));
+    if (!(code.get(t + 6) instanceof InvokeOp call)
+        || !isMVarTransferTriple(call) || !call.name().equals("take")) {
+      return false;
+    }
+    if (!(code.get(t + 8) instanceof IfEqOp branch)) {
+      return false;
+    }
+    if (!(code.get(t + 10) instanceof LabelOp label)
+        || !label.name().equals(branch.target())) {
+      return false;
+    }
+    return code.get(t).equals(new LoadOp("aload", 1))
+        && code.get(t + 1).equals(new InvokeOp("invokestatic",
+            "ghcjvm.rts.ContinueResume", "frame", "()Lghcjvm/rts/Info;"))
+        && code.get(t + 2).equals(new FieldOp("putfield",
+            "ghcjvm.rts.Fiber", "next", "Lghcjvm/rts/Info;"))
+        && code.get(t + 4).equals(new CheckCastOp("ghcjvm.rts.MVar"))
+        && code.get(t + 5).equals(new LoadOp("aload", 1))
+        && code.get(t + 7).equals(new DupOp())
+        && code.get(t + 9) instanceof IReturnOp
+        && code.get(t + 11).equals(new PopOp())
+        && code.get(t + 12).equals(new LdcIntOp(2))
+        && code.get(t + 13) instanceof IReturnOp;
+  }
+
+  /**
+   * The exact twenty-four-op blocking-put window rooted at {@code p}:
+   * the {@code MVarPutResume} install into {@code Fiber.next}, the
+   * r0/r1 bank staging of the MVar and value locals, the MVar reload
+   * and cast, the Fiber load, the {@code put} call, and the immediate
+   * {@code CONTINUE}-to-{@code RETURN} conversion whose
+   * {@code ifeq} target is the following label. Put admits
+   * {@code MVarPutResume} only.
+   */
+  private static boolean isPutWindowAt(
+      int maxLocals, List<Op> code, int p) {
+    if (p < 0 || p + 23 >= code.size()) {
+      return false;
+    }
+    int mvarSlot = boundedRefSlot(code.get(p + 6), maxLocals);
+    if (mvarSlot < 0 || boundedRefSlot(code.get(p + 11), maxLocals) < 0) {
+      return false;
+    }
+    if (!(code.get(p + 16) instanceof InvokeOp call)
+        || !isMVarTransferTriple(call) || !call.name().equals("put")) {
+      return false;
+    }
+    if (!(code.get(p + 18) instanceof IfEqOp branch)) {
+      return false;
+    }
+    if (!(code.get(p + 20) instanceof LabelOp label)
+        || !label.name().equals(branch.target())) {
+      return false;
+    }
+    return code.get(p).equals(new LoadOp("aload", 1))
+        && code.get(p + 1).equals(new InvokeOp("invokestatic",
+            "ghcjvm.rts.MVarPutResume", "frame", "()Lghcjvm/rts/Info;"))
+        && code.get(p + 2).equals(new FieldOp("putfield",
+            "ghcjvm.rts.Fiber", "next", "Lghcjvm/rts/Info;"))
+        && code.get(p + 3).equals(new LoadOp("aload", 1))
+        && code.get(p + 4).equals(new FieldOp("getfield",
+            "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
+        && code.get(p + 5).equals(new LdcIntOp(0))
+        && code.get(p + 7).equals(new ArrayOp("aastore"))
+        && code.get(p + 8).equals(new LoadOp("aload", 1))
+        && code.get(p + 9).equals(new FieldOp("getfield",
+            "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
+        && code.get(p + 10).equals(new LdcIntOp(1))
+        && code.get(p + 12).equals(new ArrayOp("aastore"))
+        && code.get(p + 13).equals(new LoadOp("aload", mvarSlot))
+        && code.get(p + 14).equals(new CheckCastOp("ghcjvm.rts.MVar"))
+        && code.get(p + 15).equals(new LoadOp("aload", 1))
+        && code.get(p + 17).equals(new DupOp())
+        && code.get(p + 19) instanceof IReturnOp
+        && code.get(p + 21).equals(new PopOp())
+        && code.get(p + 22).equals(new LdcIntOp(2))
+        && code.get(p + 23) instanceof IReturnOp;
   }
 
   /** A bounded non-argument reference-local load, or {@code -1}. */
