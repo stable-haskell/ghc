@@ -189,7 +189,13 @@ walkMember doc fns entry path scope static expected expr = case expr of
     scrutFacts <- walkMember doc fns entry (path++[0]) scope static lifted scrut
     branched <- mapM (\(n, AstAlt _ fields branch) ->
       walkMember doc fns entry (path++[1,n]) (scope++map capture (b:fields)) static expected branch) (zip [0..] alts)
-    let saved = [c | c<-scope, captureIdentity c `elem` concatMap (altFree b) alts]
+    -- Continuation liveness spans the syntactic alternative frees plus the
+    -- transitive physical environments of known callees invoked in either
+    -- branch: knownTailCall stages callee physicals from resume locals, so
+    -- a callee env (e.g. a self/recursive caller's own data capture) that
+    -- is not spelled in the branch must still survive the suspension.
+    let synFree = concatMap (altFree b) alts
+        saved = [c | c<-scope, captureIdentity c `elem` nub (synFree ++ calleeEnvFree synFree)]
     unless (length [() | c<-saved, captureReps c==word]<=64
       && length [() | c<-saved, captureReps c==lifted]<=64
       && all ((`elem` [word,lifted]) . captureReps) saved)
@@ -216,7 +222,11 @@ walkMember doc fns entry path scope static expected expr = case expr of
       _ -> Left "member single case is outside single boxed-Int alternatives"
     unless (binderReps b==incoming) (Left "member case binder representation disagrees")
     scrutFacts <- walkMember doc fns entry (path++[0]) scope static incoming scrut
-    let saved = [c | c<-scope, captureIdentity c `elem` free branch]
+    -- Same known-callee physical-environment closure as the two-way case:
+    -- the single continuation may transfer into a known function whose
+    -- data environment is read from resume locals, not spelled locally.
+    let synFree = free branch
+        saved = [c | c<-scope, captureIdentity c `elem` nub (synFree ++ calleeEnvFree synFree)]
     unless (length [() | c<-saved, captureReps c==word]<=64
       && length [() | c<-saved, captureReps c==lifted]<=64
       && all ((`elem` [word,lifted]) . captureReps) saved)
@@ -259,6 +269,16 @@ walkMember doc fns entry path scope static expected expr = case expr of
   altCon (AstAlt con _ _) = con
   altFree binder (AstAlt _ fields branch) =
     filter (`notElem` map binderIdent (binder:fields)) (free branch)
+  -- Transitive data environment of known callees invoked under a
+  -- continuation: each callee's materialized physical captures are
+  -- already transitively closed (self/mutual code identities never enter
+  -- the REF bank), so their union is the exact implicit liveness the
+  -- syntactic free list omits. Scoped to data locals; code identities
+  -- never match a scope capture.
+  calleeEnvFree frees =
+    nub [p | fid <- frees, fn <- fns
+           , localFunctionIdentity fn == fid
+           , p <- localFunctionPhysicalCaptures fn]
 
 memberArgReps :: AstDoc -> [LexicalCapture] -> AstArg -> Either String [AstRep]
 memberArgReps doc scope (AstVar v) = memberValueReps doc scope v
