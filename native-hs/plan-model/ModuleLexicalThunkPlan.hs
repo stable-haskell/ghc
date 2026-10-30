@@ -327,7 +327,7 @@ analyzeLocalFunctionGroupsIn visible expression = do
 -- regress on documents the closure analysis does not cover.
 ownerHasStaticGroups :: AstDoc -> LM.Identity -> Bool
 ownerHasStaticGroups doc owner=case
- [body | AstBindGroup _ binds<-astItems doc
+ [body | AstBindGroup _ bindings<-astItems doc
        ,AstBind binder AstClosure{closureBody=body}<-bindings
        ,sameOwner (binderIdent binder) owner] of
   [one]->containsRec one
