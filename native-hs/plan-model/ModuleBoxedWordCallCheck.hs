@@ -264,9 +264,10 @@ main = do
   -- Lowering agrees every placement claim: a wrong result-bank claim,
   -- a wrong resume label, a wrong reference row, and a resume-less
   -- alternative all refuse instead of emitting.
-  let badBanks = alt { rbaResumes = [CaseWordResultResume resume 0 0 0] }
-      badLabel = alt { rbaResumes = [CaseWordResultResume (resume + 1) 0 0 1] }
-      badRefs = alt { rbaRefs = [] }
+  let badBanks = withResumes [CaseWordResultResume resume 0 0 0] alt
+      badLabel = withResumes [CaseWordResultResume (resume + 1) 0 0 1] alt
+      badRefs = RefCaseBodyAlt entryId entry Thunk 0 (fromInteger entry) [] [] [] ["lifted"]
+        [CaseWordResultResume resume 0 0 1]
       noResume = RefBodyAlt entryId entry Thunk 0 (fromInteger entry) [calleeId] [] [] ["lifted"]
       doc = contractDoc (Just 0) (NumberLiteral "int" "0")
   assert "refusal: wrong physical result-bank claim"
@@ -316,6 +317,8 @@ main = do
       g rhs@AstClosure{closureBody = body} = rhs { closureBody = f body }
       g rhs = rhs
     mutateExt f doc = doc { astExternals = map f (astExternals doc) }
+    withResumes rs alt@RefCaseBodyAlt{} = alt { rbaResumes = rs }
+    withResumes _ alt = alt
     mutateCtors f doc = doc { astConstructors = f (astConstructors doc) }
     mutateTycons f doc = doc { astTycons = f (astTycons doc) }
     boolTyconAst = AstIdent TyconEntity (Just "ghc-internal")
