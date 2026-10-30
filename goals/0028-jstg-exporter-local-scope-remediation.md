@@ -2219,6 +2219,74 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
+MUSE-FIRST: Root/Sol supervises and solely integrates/owns the ONE heavy job.
+Give Muse substantial outcomes and retain authors through corrections. No new
+native Codex author lanes, goal/packet/review-clock ceremony or push. At most
+six writers INCLUDING every descendant: Root1 +pruningroot1/child1 +native-let
+root1/children2. Actual child launches must use isolated, disjoint worktrees.
+Current BUILD instructions adopted in AGENTS.md at57d67ba52; all25 invariant
+IDs preserved. Read relevant source/CONTEXT, not all historical plans.
+
+| Owner | Actual phase / exclusive paths | Next runnable result / dependency |
+| --- | --- | --- |
+| Root / Sol | Integration/qualification; heavy FREE after consumed diagnostics. Root tree jvm-ghc-wt-0029-recovery-20261028 | Consume coherent author delta; focused build, real-input probe, then warranted assembled acceptance. Keep passing installation immutable. |
+| Muse pruning | RESUMED13:18:12KST after prior NORMAL12:59:34 delivery; remaining5315s of original window ending14:46:47. Max1child, none observed. WT jvm-ghc-wt-muse-no-python-20261030; metadata-prune-transport/**, metadata-reachability/**, prune-assets test | Current measured candidate5fddff42f stillOOM384MiB at Types194 parse; finish compact index/lifetime correction, full plan/Python payload parity, installed--prune fresh/changed/atomicity. No compiler-plan/Javafinished paths. |
+| Muse native-let | Live source diagnosis since12:41:04KST,7200s ending14:41:04; max2children, none observed. WT jvm-ghc-wt-muse-native-let-20261030; plan-model/lowering/encoder/Javafinished/newlet fixtures | Original official cgrun008 normal-O0 currently refuses native let. Implement reusable let/closure family through native producer+mechanical consumer, then installed/official copied-JAR behavior. Independent of pruning. No new code delivered yet. |
+| Prior authors | Native Codex, algebraic Muse and runtime Muse completed/retired; none counted active | Preserve commits/fixes. D005/D007 component requests consumed, all11 selected harnesses PASS.421 packaged RTS classes matched component inputs. Compiled Haskell STM/parked-input qualification OPEN. |
+
+Observed allocation: two live Muse ROOT processes, zero child writers.
+Diagnosis/queued/idle/completed are not active implementation. Workflow's
+previous failure was no effective host.agent/pipeline/parallel call, NOT proven
+host capacity exhaustion. Native-let acceptance-child work is ready/disjoint;
+parent directed to launch it through a working actual workflow API or name the
+concrete limitation. No blind workflow retries or fake child refs.
+
+Qualified installation remains92b00f346db164319cef9c3b07bee730d3ec8454 at
+/private/tmp/jvm-ghc-install-0029-spelling-92b0. Fresh external Hello/two copied
+JARs PASS75.033s; renamed algebraic/native/two JARs PASS101.958s; fresh external
+arguments/copied JAR PASS82.064s (alphaLFbetaLF/empty stderr/0). Artifacts and
+668-file bindings: .build/deliverables/renamed-spelling-92b0/. Arguments JAR
+SHAfcfd89948c8c5456a1f5f2345e4ee2950bffa630040b9935ba27fe3aaccb8cd0.
+These are scoped installed-command successes, not full native lowering or
+compatibility proof. Strong whole-CLI Python exec/read denial remains unchanged
+and UNQUALIFIED (nested changed-policy conflict); ordinary Python-ASSETS-ABSENT
+fresh/changed source/four copied JARs PASS166.169s carried.
+
+Pruning: unchanged full209link/56,266,110-byte export, original JAR SHA
+231b8bac61d2f85b345f38121bc62c2b5e0f99601f1fd1ae7034412eeb1ba12b.
+Oracle209modules/55858original->2013kept bindings/34797->520statics. Native full
+plan/parity/installed--prune still UNMET at384MiB. Bounded decoder completes all
+209decodes; leaf slicing5fddff42f with-O1 passes original6MiB regressions but
+fullinputOOM Types194parse after193roundtrip. Isolated SAME Types parses/indexes
+then expected missing-entry refusal; diagnostic only. Existing RTS census:
+largest sampled live374MB, ARR_WORDS253MB/Text52MB; exact pinned text2.1.3 is
+UTF8, so UTF16/half-memory premise rejected. Root held unmeasured IndexLink
+record rewrite for lazy-lifetime risk. Same-data source changes must preserve
+canonical/error ordering, root/static/CAF/BC and independent oracle semantics.
+Next Root check uses existing bounded driver and hash-retained helper binaries
+under /private/tmp/jvm-ghc-prune-artifacts/. No unchanged broad rerun/cap increase.
+
+Official ledger: cgrun007/normal1/1@92b00f346; T7689/normal1/1@e8e7c673;
+NEW cgrun008/normal0/1 COMPILE FAIL@92b00f346, separate g1skip (03ff357f8).
+Historical global total unavailable;227planningpool is not a denominator.
+No new primop additions in this window. cgrun008 exact refusal: native envelope
+let outside producer scope, no fallback; official run14.416s/framework0.
+Native reference attempts hit PATH then libiconv setup failures; native execution
+UNRUN, no third unchanged manual retry. Fresh pinned STG diagnostic available
+at /private/tmp/jvm-ghc-0029-admitted/shell-tmp/cgrun008-native-reference-2/cgrun008.dump-stg-final;
+not normative JSTG. Installed failed-build --save-main-jstg cleaned captures.
+
+Source requests/results/ownership live in existing external directories
+~/.local/share/jvm-ghc-hourly-progress/{muse-no-python,muse-native-let}-20261030/.
+ROOT-RESULTS.json is concise current input; prior bytes archived alongside it.
+Check result timestamp against current process start: a prior terminal must not
+be counted live. Consume finished authors promptly and retain their assignment.
+
+Following paragraphs retain prior bound evidence/history; the table above is
+current, and later historical activity is not counted as live implementation.
+
+### Historical CURRENT snapshot, superseded 2026-10-30 13:22KST
+
 ### Standing execution override: MUSE-FIRST (2026-10-30)
 
 Latest explicit user allocation supersedes Luna-primary and fixed two-fix
@@ -2408,8 +2476,7 @@ Actual allocation Root qualification+retained Muse source parent, zero children
 at follow-on launch; no idle/research/queued worker counted implementation.
 No repeated broad gate, new goal/framework, oracle or hard resource cap change.
 
-Following paragraphs retain prior bound evidence/history; the table above is
-current, and later historical activity is not counted as live implementation.
+
 
 Latest functional milestone (09:12KST): product0577e9f27 fresh build
 PASS22.725s, new install PASS271.520s. Fresh native and installed cgrun007
