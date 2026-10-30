@@ -56,7 +56,12 @@ main = do
     (miniDoc { astConstructors = filter (/= mvarConstructor) (astConstructors miniDoc) })
   refuses "MVar tycon tag drift refuses"
     "scheduling MVar tag disagrees with the unique source MVar tycon"
-    (miniDoc { astTycons = [AstTycon mvarTyconIdent [(mvarConIdent, 2)]] })
+    (miniDoc { astTycons = [ AstTycon mvarTyconIdent [(mvarConIdent, 2)]
+                           , AstTycon soloTyconIdent [(soloConIdent, 1)] ] })
+  refuses "Solo# unboxed layout drift refuses"
+    "scheduling MkSolo# lacks a unique source unboxed layout"
+    (miniDoc { astConstructors = filter (\(AstConstructor c _ _ _ _) -> c /= soloConIdent)
+                                 (astConstructors miniDoc) })
   refuses "call to an undeclared target refuses"
     "scheduling call target lacks a unique lifted external function declaration"
     (miniDoc { astExternals = filter ((/= printIdent) . externalId) (astExternals miniDoc) })
@@ -91,7 +96,7 @@ main = do
     (forkOps [FLoadRef 6] 8 ==
       [ FLoadRef 1, FLoadRef 6
       , FInvokeStatic "ghcjvm.rts.ForkOps" "fork"
-          "(Lghcjvm/rts.Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;"
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;"
       , FStoreRef 8
       , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
       , FLoadRef 8, FArrayStore
@@ -162,9 +167,31 @@ main = do
   assert "b2 preserves the live field before restoring the saved ref"
     (bankStores b2r == [8] && popStores b2r == [3])
   assert "b2 orders the field bind before the saved pop into distinct slots"
-    (head (bankPos b2r) < head (popPos b2r))
+    (case (bankPos b2r, popPos b2r) of
+      (b : _, p : _) -> b < p
+      _ -> False)
   assert "b4 binds the live field with no saved pops"
     (bankStores b4r == [10] && popStores b4r == [])
+  satSites <- right "sat spine sites" (schedSeqSites (miniDocWithBody (satMiniBody (voidBinder "void" 7))) miniIdentity)
+  assert "sat spine has print, sat and put sites"
+    (length satSites == 3)
+  assert "middle site is the sat action at a renamed ordinal"
+    (case schedScrut (satSites !! 1) of ScrutLetSat{} -> True; _ -> False)
+  satLayout <- right "sat spine layout" (schedSeqLayout (miniDocWithBody (satMiniBody (voidBinder "void" 7))) miniIdentity)
+  assert "sat layout flattens the action above its sub-spine"
+    (satLayout == [(1, 1, 0), (1, 1, 0), (0, 0, 0), (0, 0, 0)])
+  satTail <- right "sat spine tail" (schedSeqTail (miniDocWithBody (satMiniBody (voidBinder "void" 7))) miniIdentity)
+  assert "sat spine closes by void return" (satTail == TailCon)
+  refuses "renamed sat formal refuses"
+    "scheduling sat closure takes exactly one VOID formal"
+    (miniDocWithBody (satMiniBody (voidBinder "voidx" 7)))
+  refuses "lifted sat formal refuses"
+    "scheduling sat closure takes exactly one VOID formal"
+    (miniDocWithBody (satMiniBody (liftedBinder "void" 7)))
+  refuses "ordinal-free sat formal refuses"
+    "scheduling sat closure takes exactly one VOID formal"
+    (miniDocWithBody (satMiniBody
+      (AstBinder (AstIdent BindingEntity Nothing Nothing "v" "void" Nothing Nothing) [] Nothing)))
   putStrLn "ModuleSchedSeqCheck: scheduling spine facts, refusals and emission windows passed"
   where
     refuses label expected doc = case schedSeqSites doc miniIdentity of
@@ -247,6 +274,9 @@ soloConIdent = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Inter
   "d" "MkSolo#" Nothing Nothing
 unitConIdent = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types")
   "d" "(##)" Nothing Nothing
+unitTyconIdent :: AstIdent
+unitTyconIdent = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types")
+  "t" "Unit#" Nothing Nothing
 unitTupleIdent = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Tuple")
   "v" "()" Nothing Nothing
 
@@ -285,7 +315,7 @@ enterBody :: AstIdent -> String -> AstExpr -> AstExpr
 enterBody entered field cont = AstCase (AstApp entered []) (liftedBinder "wildE" 9)
   (AlgAlt mvarTyconIdent) [AstAlt (DataAlt mvarConIdent) [unliftedBinder field 0] cont]
 
-putBody :: AstIdent -> AstIdent -> AstExpr -> AstExpr
+putBody :: AstIdent -> String -> AstExpr -> AstExpr
 putBody mvar binder cont = AstCase (putCall mvar) (voidBinder binder 0)
   (MultiAlt 0) [AstAlt (DataAlt unitConIdent) [] cont]
 
@@ -316,6 +346,20 @@ forkBody = AstCase (AstOp (PrimOp "fork#")
   (MultiAlt 1) [AstAlt (DataAlt soloConIdent) [unliftedBinder "tid" 0]
     (AstCon soloConIdent [AstVar unitTupleIdent] [[]])]
 
+satTailCon :: AstExpr
+satTailCon = AstCon soloConIdent [AstVar unitTupleIdent] [[]]
+
+satSubBody :: AstExpr
+satSubBody = putBody doneIdent "s9" satTailCon
+
+satBindWith :: AstBinder -> AstBind
+satBindWith formal = AstBind (liftedBinder "act" 1)
+  (AstClosure "reentrant" "dont-care" [doneIdent] [formal] satSubBody (Just [lifted]) Nothing)
+
+satMiniBody :: AstBinder -> AstExpr
+satMiniBody formal = printBody (liftedBinder "ds1" 0) (liftedBinder "ipv1" 0)
+  (AstLet False [satBindWith formal] (putBody doneIdent "s8" satTailCon))
+
 miniRhs :: AstExpr -> AstRhs
 miniRhs body = AstClosure "reentrant" "dont-care" [] miniFormals body (Just [lifted]) Nothing
   where miniFormals = [ AstBinder printedIdent [lifted] Nothing
@@ -325,13 +369,12 @@ miniRhs body = AstClosure "reentrant" "dont-care" [] miniFormals body (Just [lif
 baseDoc :: AstDoc
 baseDoc = AstDoc "2.2-draft" unit modul [] []
   [ mvarConstructor
-  , AstConstructor soloConIdent soloTyconIdent 1 1 (FieldReps [lifted])
-  , AstConstructor unitConIdent
-      (AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Unit#" Nothing Nothing)
-      1 0 (FieldReps [])
+  , AstConstructor soloConIdent soloTyconIdent 1 1 (UnboxedLayout "tuple")
+  , AstConstructor unitConIdent unitTyconIdent 1 0 (UnboxedLayout "tuple")
   ]
   [ AstTycon mvarTyconIdent [(mvarConIdent, 1)]
   , AstTycon soloTyconIdent [(soloConIdent, 1)]
+  , AstTycon unitTyconIdent [(unitConIdent, 1)]
   ]
   [ AstExternal printIdent 2 "function" "other" (Just [lifted]) Nothing
   , AstExternal stdoutIdent 0 "thunk" "other" (Just [lifted]) Nothing

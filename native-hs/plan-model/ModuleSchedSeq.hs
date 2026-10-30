@@ -92,6 +92,9 @@ unitWorker doc unit = do
 soloTycon :: AstIdent
 soloTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types")
   "t" "Solo#" Nothing Nothing
+unitTycon :: AstIdent
+unitTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types")
+  "t" "Unit#" Nothing Nothing
 
 -- | One classified spine suspension: the source case, its binder, the
 -- alternative contract it proved, the classified scrutinee, the locals
@@ -140,7 +143,7 @@ schedSeqSites :: AstDoc -> LM.Identity -> Either String [SchedSite]
 schedSeqSites doc ident = do
   (_, rhs) <- maybe (Left "scheduling spine source binding missing") Right (source doc ident)
   schedSeqValidate doc rhs
-  (sites, _) <- walkSites doc 0 (map binderIdent (closureArgs rhs)) (closureArgs rhs) (closureBody rhs)
+  (sites, _) <- walkSites doc 0 (map binderIdent (spineArgs rhs)) (spineArgs rhs) (spineBody rhs)
   checkForkActions sites
   pure sites
 
@@ -154,13 +157,8 @@ walkSites doc depth bound formals expr = case expr of
     scrutinee <- classifyScrutinee doc bound formals scrut binder typ alt
     checkAltContract doc scrutinee binder typ alt
     let bound' = binderIdent binder : altBindersOf alt ++ bound
-    (rest, tail) <- case rhs of
-      AstCase{} -> walkSites doc depth bound' formals rhs
-      AstLet{} -> walkSites doc depth bound' formals rhs
-      _ -> do
-        t <- classifyTail doc depth bound' formals rhs
-        pure ([], t)
-    let cont = concatMap schedSiteFrees rest ++ schedTailFrees tail
+    (rest, tailV) <- walkCont doc depth bound' formals rhs
+    let cont = concatMap schedSiteFrees rest ++ schedTailFrees tailV
         keep = [v | v <- bound, v `elem` cont]
         -- An entered local whose case binder stays live must itself be
         -- saved: the resume aliases the case binder from its slot after
@@ -169,16 +167,30 @@ walkSites doc depth bound formals expr = case expr of
           ScrutMVarEnter v
             | binderIdent binder `elem` cont, v `elem` bound -> nub (v : keep)
           _ -> nub keep
-    pure (SchedSite expr binder scrutinee saved (incomingOf scrutinee) : rest, tail)
+    pure (SchedSite expr binder scrutinee saved (incomingOf scrutinee) : rest, tailV)
   AstLet False [bind] body -> do
     unless (depth < 2) (Left "scheduling sat action nests beyond one sat let")
-    (sat, sub, tail) <- classifySat doc (depth + 1) bound bind
+    (sat, sub, tailV) <- classifySat doc (depth + 1) bound bind
     let bound' = schedSatBinder sat : bound
-    (rest, tail') <- walkSites doc depth bound' formals body
-    let cont = concatMap schedSiteFrees rest ++ schedTailFrees tail'
+    (rest, tailV') <- walkCont doc depth bound' formals body
+    let cont = concatMap schedSiteFrees rest ++ schedTailFrees tailV'
         saved = nub [v | v <- bound, v `elem` cont]
-    pure (SchedSite expr (satBinderOf bind) (ScrutLetSat (schedSatBinder sat) sub tail) saved 1 : rest, tail')
+    pure (SchedSite expr (satBinderOf bind) (ScrutLetSat (schedSatBinder sat) sub tailV) saved 1 : rest, tailV')
   _ -> Left "scheduling spine allows only single-alternative cases and one sat let"
+
+-- | A case or sat-let continuation is usually a further spine, but a
+-- sat-let body may close its sub-spine directly with the source
+-- terminal (the production capture ends the nested fork action on a
+-- bare @catch#@ application). The top-level closure body stays
+-- strict: only cases and lets open a spine there.
+walkCont :: AstDoc -> Int -> [AstIdent] -> [AstBinder] -> AstExpr
+  -> Either String ([SchedSite], SchedTail)
+walkCont doc depth bound formals expr = case expr of
+  AstCase{} -> walkSites doc depth bound formals expr
+  AstLet{} -> walkSites doc depth bound formals expr
+  _ -> do
+    t <- classifyTail doc depth bound formals expr
+    pure ([], t)
 
 -- | Free variables of a site subtree: saved lanes plus scrutinee
 -- frees (whole subtree for sat lets). Lowering uses these to bind
@@ -190,8 +202,8 @@ schedScrutFrees :: SchedScrut -> [AstIdent]
 schedScrutFrees (ScrutExtCall _ args) = schedArgFrees args
 schedScrutFrees (ScrutMVarEnter v) = [v]
 schedScrutFrees (ScrutPrimop _ args _) = schedArgFrees args
-schedScrutFrees (ScrutLetSat b sub tail) =
-  b : concatMap schedSiteFrees sub ++ schedTailFrees tail
+schedScrutFrees (ScrutLetSat b sub tailV) =
+  b : concatMap schedSiteFrees sub ++ schedTailFrees tailV
 
 schedTailFrees :: SchedTail -> [AstIdent]
 schedTailFrees (TailCall _ args) = schedArgFrees args
@@ -206,9 +218,9 @@ schedSeqTail :: AstDoc -> LM.Identity -> Either String SchedTail
 schedSeqTail doc ident = do
   (_, rhs) <- maybe (Left "scheduling spine source binding missing") Right (source doc ident)
   schedSeqValidate doc rhs
-  (sites, tail) <- walkSites doc 0 (map binderIdent (closureArgs rhs)) (closureArgs rhs) (closureBody rhs)
+  (sites, tailV) <- walkSites doc 0 (map binderIdent (spineArgs rhs)) (spineArgs rhs) (spineBody rhs)
   checkForkActions sites
-  pure tail
+  pure tailV
 
 -- | Every @fork#@ action must be a sat binder of the same spine
 -- (parent or nested sub-spine): the action value is born in this
@@ -247,8 +259,8 @@ schedSeqLayout doc ident = do
 schedSeqRefs :: AstDoc -> LM.Identity -> Either String [LM.Identity]
 schedSeqRefs doc ident = do
   sites <- schedSeqSites doc ident
-  tail <- schedSeqTail doc ident
-  pure (nub (concatMap siteRefs sites ++ tailRefs tail))
+  tailV <- schedSeqTail doc ident
+  pure (nub (concatMap siteRefs sites ++ tailRefs tailV))
   where
     siteRefs site = case schedScrut site of
       ScrutExtCall fun args -> funRef fun ++ concatMap argRef args
@@ -271,7 +283,7 @@ schedSeqValidate doc rhs = case rhs of
   AstClosure update _ _ args body reps _ -> do
     unless (update == "reentrant") (Left "scheduling spine entry is not reentrant")
     unless (all (\b -> binderReps b == [] || binderReps b == [AstRep "lifted"]) args)
-      (Left "scheduling spine formals are outside the VOID\/lifted contract")
+      (Left "scheduling spine formals are outside the VOID/lifted contract")
     unless (reps == Just [AstRep "lifted"])
       (Left "scheduling spine result is not one lifted reference")
     (sites, _) <- walkSites doc 0 (map binderIdent args) args body
@@ -306,15 +318,16 @@ classifySat doc depth bound (AstBind binder rhs) = do
   case rhs of
     AstClosure update _ free args body reps _ -> do
       unless (update == "reentrant") (Left "scheduling sat closure is not reentrant")
-      unless (args == [AstBinder (localVoid 1) []] || args == [AstBinder (localVoid 2) []])
-        (Left "scheduling sat closure takes exactly one VOID formal")
+      formal <- case args of
+        [one] | binderReps one == [], isSatFormal (binderIdent one) -> pure one
+        _ -> Left "scheduling sat closure takes exactly one VOID formal"
       unless (reps == Just [AstRep "lifted"])
         (Left "scheduling sat closure result is not one lifted reference")
       unless (all (`elem` bound) free)
         (Left "scheduling sat closure captures outside the spine scope")
-      let scope = map binderIdent args ++ binderIdent binder : bound
-      (sub, tail) <- walkSites doc depth scope args body
-      pure (SchedSat (binderIdent binder), sub, tail)
+      let scope = binderIdent formal : binderIdent binder : bound
+      (sub, tailV) <- walkSites doc depth scope [formal] body
+      pure (SchedSat (binderIdent binder), sub, tailV)
     _ -> Left "scheduling sat binding is not a closure"
 
 -- | Scrutinee classification against the admitted vocabulary.
@@ -337,9 +350,10 @@ classifyScrutinee doc bound formals scrut binder typ alt = case scrut of
             _ -> Left "scheduling MVar alternative does not bind one MVar# field"
           _ -> Left "scheduling MVar enter is not over the source MVar tycon"
     | otherwise -> do
-        callee <- maybe (Left "scheduling call target lacks a full source identity") Right (schedKey fun)
-        unless (all argOk args) (Left "scheduling call argument is outside the lifted\/global\/void contract")
-        case [r | AstExternal i arity lf _ r _ <- astExternals doc, i == fun] of
+        unless (schedKey fun /= Nothing)
+          (Left "scheduling call target lacks a full source identity")
+        unless (all argOk args) (Left "scheduling call argument is outside the lifted/global/void contract")
+        case [(arity, lf, r) | AstExternal i arity lf _ r _ <- astExternals doc, i == fun] of
           [(arity, lf, Just [AstRep "lifted"])]
             | lf == "function", arity == toInteger (length args) ->
                 pure (ScrutExtCall fun args)
@@ -438,7 +452,7 @@ classifyTail :: AstDoc -> Int -> [AstIdent] -> [AstBinder] -> AstExpr
   -> Either String SchedTail
 classifyTail doc depth bound formals expr = case expr of
   AstApp fun args -> do
-    unless (all argOk args) (Left "scheduling tail argument is outside the lifted\/global\/void contract")
+    unless (all argOk args) (Left "scheduling tail argument is outside the lifted/global/void contract")
     case schedKey fun of
       Just _ -> do
         -- A declared external tail callee must agree in arity, so the
@@ -453,12 +467,12 @@ classifyTail doc depth bound formals expr = case expr of
         >> pure (TailCall fun args)
   AstCon con [AstVar unit] _
     | con == soloCon, unit == unitTupleCon -> unitWorker doc unit >> pure TailCon
-  AstOp (PrimOp "catch#") [AstVar action, AstVar handler, AstVar tok] [AstRep "lifted"]
+  AstOp (PrimOp "catch#") [AstVar action, AstVar handler, AstVar tok] [AstRep "lifted"] _
     | depth >= 1, tok == voidIdent, action `elem` bound -> do
         case [() | AstExternal i _ lf _ (Just [AstRep "lifted"]) _ <- astExternals doc, i == handler, lf == "function"] of
           [_] -> pure (TailCatch action handler)
           _ -> Left "scheduling catch# handler lacks a unique lifted external function declaration"
-  _ -> Left "scheduling tail is outside the call\/return\/catch vocabulary"
+  _ -> Left "scheduling tail is outside the call/return/catch vocabulary"
   where
     argOk (AstVar v) | v == voidIdent = True
     argOk (AstVar v) = v `elem` bound || v `elem` map binderIdent formals
@@ -477,16 +491,24 @@ validateMVarLayout doc = do
 
 validateSoloLayout :: AstDoc -> Either String ()
 validateSoloLayout doc = do
-  unless ([c | AstConstructor c _ _ _ (FieldReps [AstRep "lifted"]) <- astConstructors doc, c == soloCon] == [soloCon])
-    (Left "scheduling MkSolo# lacks a unique single-lifted source layout")
+  unless (case [row | row@(AstConstructor c _ _ _ _) <- astConstructors doc, c == soloCon] of
+      [AstConstructor _ tc tag arity (UnboxedLayout "tuple")]
+        | tc == soloTycon, tag == 1, arity == 1 -> True
+      _ -> False)
+    (Left "scheduling MkSolo# lacks a unique source unboxed layout")
   unless ([(c, tag) | AstTycon t tags <- astTycons doc, t == soloTycon, (c, tag) <- tags] == [(soloCon, 1)])
     (Left "scheduling MkSolo# tag disagrees with the unique source Solo# tycon")
 
 validateUnitLayout :: AstDoc -> AstBinder -> Either String ()
 validateUnitLayout doc binder = do
   unless (binderReps binder == []) (Left "scheduling putMVar# binder is not VOID")
-  unless ([c | AstConstructor c _ _ _ _ <- astConstructors doc, c == unitCon] == [unitCon])
-    (Left "scheduling (##) lacks a unique source declaration")
+  unless (case [row | row@(AstConstructor c _ _ _ _) <- astConstructors doc, c == unitCon] of
+      [AstConstructor _ tc tag arity (UnboxedLayout "tuple")]
+        | tc == unitTycon, tag == 1, arity == 0 -> True
+      _ -> False)
+    (Left "scheduling (##) lacks a unique source unboxed declaration")
+  unless ([(c, tag) | AstTycon t tags <- astTycons doc, t == unitTycon, (c, tag) <- tags] == [(unitCon, 1)])
+    (Left "scheduling (##) tag disagrees with the unique source Unit# tycon")
 
 -- | Top-level source lookup: exactly one binding group with the wanted
 -- identity, mirroring the REF source contract.
@@ -496,13 +518,13 @@ source doc ident = case [(length binds, b, r) | AstBindGroup _ binds <- astItems
   [(1, b, r)] -> Just (b, r)
   _ -> Nothing
 
-closureArgs :: AstRhs -> [AstBinder]
-closureArgs AstClosure{closureArgs = bs} = bs
-closureArgs _ = []
+spineArgs :: AstRhs -> [AstBinder]
+spineArgs AstClosure{closureArgs = bs} = bs
+spineArgs _ = []
 
-closureBody :: AstRhs -> AstExpr
-closureBody AstClosure{closureBody = e} = e
-closureBody _ = AstLit NullAddrLiteral
+spineBody :: AstRhs -> AstExpr
+spineBody AstClosure{closureBody = e} = e
+spineBody _ = AstLit NullAddrLiteral
 
 -- | Source locals carry no unit\/module, a name and a bounded ordinal.
 validLocal :: AstIdent -> Bool
@@ -510,6 +532,14 @@ validLocal (AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ordina
   not (null name) && ordinal >= 0 && ordinal <= 2147483647
 validLocal _ = False
 
--- | The single VOID formal of a sat closure at its source ordinal.
-localVoid :: Integer -> AstIdent
-localVoid ordinal = AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just ordinal)
+-- | The single VOID formal of a sat closure: the frontend state token
+-- (@void@ in the value namespace, VOID reps, source-local). Captured
+-- inputs assign whatever ordinal they assign (the production capture
+-- uses 1 for the outer action and 2 for the nested one), so only the
+-- name, namespace, locality and VOID reps are proven, never a guessed
+-- ordinal. The ordinal must still be present and bounded so the binder
+-- stays a genuine source local.
+isSatFormal :: AstIdent -> Bool
+isSatFormal (AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just ordinal)) =
+  ordinal >= 0 && ordinal <= 2147483647
+isSatFormal _ = False

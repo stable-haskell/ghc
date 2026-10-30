@@ -10,8 +10,8 @@ module ModuleRefCaseLower
 
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, lexicalRouteIsStandalone)
 import ModulePrivateInfo (closedLetSource, closedLetMethods)
-import Control.Monad (unless)
-import Data.List (elemIndex, nub)
+import Control.Monad (unless, when)
+import Data.List (elemIndex, nub, zip4)
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -669,10 +669,13 @@ lowerSchedSpineMethods doc req alt = do
     slot <- schedLocal schedEnv (binderIdent b)
     pure (bankRef n ++ [FStoreRef slot]))
     (zip [0..] [b | b <- formals, binderReps b == [AstRep "lifted"]])
+  firstSite <- case sites of
+    s : _ -> pure s
+    [] -> Left "scheduling spine resume count disagrees with source"
   entry <- schedMethod schedEnv schedMaxLocals (rbaLabel alt)
     (MethodInfo (rbaInfoIndex alt) (rbaKind alt) ("b"++show (rbaLabel alt)) (length formals)
       0 (length [() | b <- formals,binderReps b == [AstRep "lifted"]]) 0 0 False)
-    entryLoads (head sites)
+    entryLoads firstSite
   rest <- mapM (\(site, live, r, mnext) -> schedResume schedEnv schedMaxLocals site live r mnext tailV)
     (zip4 sites liveAfters resumes (map Just (drop 1 sites) ++ [Nothing]))
   expectedInfos <- caseMethodInfos doc ident
@@ -818,12 +821,17 @@ lowerSchedSpineMethods doc req alt = do
                 ++ [FLoadRef 1, FInvokeStatic "ghcjvm.rts.ApplyFrame"
                       (case typ of "ref" -> "ref"; "word" -> "word"; _ -> "voidFrame") "()Lghcjvm/rts/Info;",
                     FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"]
+              applyEntry = case t of
+                "ref" -> "applyRef"
+                "word" -> "applyWord"
+                _ -> "applyVoid"
+              applyDesc = case t of
+                "ref" -> "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+                "word" -> "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"
+                _ -> "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
           pure (concatMap push (reverse rest) ++ [FLoadRef 1] ++ callee ++ c ++
-            [FInvokeStatic "ghcjvm.rts.Apply" (case t of "ref" -> "applyRef"; "word" -> "applyWord"; _ -> "applyVoid")
-              (case t of "ref" -> "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I";
-                "word" -> "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I";
-                _ -> "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"), FIReturn])
-    schedValue env (AstVar v) | v == voidPrimIdentity = Right ("void", [])
+            [FInvokeStatic "ghcjvm.rts.Apply" applyEntry applyDesc, FIReturn])
+    schedValue _ (AstVar v) | v == voidPrimIdentity = Right ("void", [])
     schedValue env (AstVar v) = do
       c <- schedLoad env v
       pure (if v `elem` wordIds then "word" else "ref", c)

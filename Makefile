@@ -1363,6 +1363,7 @@ native-local-function-caf-check: ## Check private local-function CAF ownership a
 	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check" +RTS -M384m -RTS
 
+SCHEDULING_JSTG ?=
 .PHONY: native-sched-seq-check
 .NOTPARALLEL: native-sched-seq-check
 native-sched-seq-check: ## Check source-derived MVar-sequencing spine facts, refusals and emission order
@@ -1374,7 +1375,7 @@ native-sched-seq-check: ## Check source-derived MVar-sequencing spine facts, ref
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-seq-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/sched-seq-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-seq-check" +RTS -M384m -RTS
-	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-seq-check" /private/tmp/jvm-ghc-0029-admitted/shell-tmp/production-scheduling-frontend-capture-1/jstg/Main.jstg.json +RTS -M384m -RTS
+	@if [ -n "$(SCHEDULING_JSTG)" ]; then timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-seq-check" "$(SCHEDULING_JSTG)" +RTS -M384m -RTS; fi
 
 .PHONY: native-lexical-thunk-check compiler-native-lexical-thunk-check
 .NOTPARALLEL: native-lexical-thunk-check compiler-native-lexical-thunk-check
