@@ -1324,6 +1324,18 @@ native-local-function-plan-check: ## Check source-derived recursive local-functi
 	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-plan-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/local-function-plan-check" +RTS -M384m -RTS
 
+.PHONY: native-local-function-caf-check
+.NOTPARALLEL: native-local-function-caf-check
+native-local-function-caf-check: ## Check private local-function CAF ownership and refusal geometry
+	@mkdir -p "$(BUILD_ROOT)/native-cli/local-function-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan-model/ModuleLocalFunctionCafCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/local-function-caf-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check"
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check" +RTS -M384m -RTS
+
 .PHONY: native-lexical-thunk-check compiler-native-lexical-thunk-check
 .NOTPARALLEL: native-lexical-thunk-check compiler-native-lexical-thunk-check
 native-lexical-thunk-check: native-module-envelope-build ## Check source-owned captured thunks, mixed resumes and complete T7689 assembly refusals
