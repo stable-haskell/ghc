@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 03:19 KST. BUILD; **MUSE-FIRST** remains the latest
+Updated 2026-10-31 03:25 KST. BUILD; **MUSE-FIRST** remains the latest
 routing instruction (2026-10-30 14:30), superseding late queued Luna messages.
 Root owns integration, consequential review and the single heavy slot.
 No new native Codex implementation/research lanes. Completed authors are not
@@ -2264,7 +2264,7 @@ selected results are not full compatibility or whole-project completion.
 | Owner | Actual work and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Integration/review, stable passing fd1fc2f01 prefix, CURRENT/USAGE/result retention | Fresh Hello PASS90.413 s; review coherent scheduler resume protocol before integration. |
-| Muse compiler | Active retained context7ddaeca5, isolated local-functions worktree. Owns ModuleRefCaseLower, ModuleSchedSeq/ModuleRuntime helpers and focused tests; additive native-sched-seq-check Make target loan | Correct incoming REF overwritten by saved-payload r0 publishing; strict -Wall/-Werror check of synthetic and actual captured O1 source. Initial check slot to03:15 went unused; after fresh Hello, exclusive NORMAL check slot to03:27 or earlier release. Full sat/fork/catch and parked-input source still incomplete. |
+| Muse compiler | Active retained context7ddaeca5, isolated local-functions worktree. Owns ModuleRefCaseLower, ModuleSchedSeq/ModuleRuntime helpers and focused tests; additive native-sched-seq-check Make target loan | Correct incoming REF overwritten by saved-payload r0 publishing; strict -Wall/-Werror check of synthetic and actual captured O1 source. Original unused check slot reclaimed. Root fixed snapshot strict checks FAIL: illegal slash escape, selector shadowing, then actual AST constructor/projection errors. Author retains correction; next focused slot until03:31/release. Full sat/fork/catch and parked-input source still incomplete. |
 | Muse memory | Completed public-Info repair0cf18f6b7, integratedfd1fc2f01 and now full-program qualified. Retained for corrections; not active | No pending source fix. ByteArray result delivered in existing ROOT-INTEGRATED-ACCEPTANCE.json. |
 | Runtime / ledger authors | Completed, not active; runtime fixes packaged in unchanged RTS421; ledger retained | Compiled scheduling/STM/genuine parked-input qualification remains open; no ready independent confirmed RTS defect is invented to fill capacity. |
 
@@ -2277,6 +2277,19 @@ N-ref count/order/root/local/reservation checks and allocation-accounting
 requirements remain genuine dependencies. Unused slots reflect that shared
 resume seam and absence of a ready independent confirmed implementation slice,
 not queued/idle workers counted as productive.
+
+Next scheduler command: existing `native-sched-seq-check` through the NORMAL
+bounded controller after author fixes the actual diagnostics in existing
+`ROOT-FIRST-STRICT-CHECK.json`. Root did not modify the author tree: fixed
+snapshot1 failed33.239 s on invalid string escaping; snapshot2 diagnosed
+imported-selector shadowing1.060 s; snapshot3 reached real AST errors1.055 s.
+The two harmless diagnostic corrections are in ROOT-DIAGNOSTIC-HYGIENE.diff.
+Actual remaining errors: AstBinder missing field; external query emits only
+result reps but matches a triple; catch AstOp missing field. A source-owned
+VOID formal must replace guessed ordinal1/2, preserving semantics. No runtime
+claim or source integration from these failing diagnostics. All failures and
+bound snapshots remain in `/private/tmp/jvm-ghc-scheduling-source-check-{1,2,3}`.
+No resource stop, tracked owned pids none; no expensive installation was retried.
 
 Original scheduler source window ends03:34:51 (512 steps, unchanged source
 RSS/process/journal limits). Product NORMAL caps remain390wall/300work+90cleanup,
