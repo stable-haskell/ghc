@@ -2321,6 +2321,16 @@ at link187/GHC.Internal.Tuple decode (15.681s outer). Hypothesis insufficient;
 no successful memory/throughput claim. Isolated same4,531,288-byte Tuple
 metadata decodes/parses/roundtrips then expected missing-entry refusal
 (12.899s); deliberately incomplete diagnostic, NOT acceptance.
+Root alternative c303aa36b exposes default-empty helper build flags, separate
+BUILD_ROOT. Same c62 sources compiled with explicit-O1 PASS40.342s; focused
+checks PASS; full input stillOOM at link194/Types17,387,977-byte decode
+(5.235s outer). Hypothesis that optimization alone meets384MiB was falsified;
+no production default flag changed or general speedup claim. Existing phase
+allocation decreased from19,323,247,176 to1,234,744,424 bytes for outer_parse;
+these are per-phase cumulative deltas, not rates or startup qualification.
+Evidence `/private/tmp/jvm-ghc-prune-o1-{build,profile}-1`. Retained Muse parent
+currently diagnoses the large-document seam; no new follow-on source edits or
+active children observed as of11:51KST. It is not counted as implementing yet.
 Independent unchanged Python oracle PASS9.280s:209modules/55858original
 bindings/2013kept/34797originalstatics/520kept; full payload parity pending.
 Evidence `/private/tmp/jvm-ghc-prune-two-phase-{build,profile}-1`,
