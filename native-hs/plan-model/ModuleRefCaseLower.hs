@@ -6,12 +6,12 @@
 -- stack payloads. External callable shapes are never guessed: Apply consumes
 -- source-proven lifted values and the source case proves its result lanes.
 module ModuleRefCaseLower
-  ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods ) where
+  ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, casePrivateInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods ) where
 
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, lexicalRouteIsStandalone)
 import ModulePrivateInfo (closedLetSource, closedLetMethods)
-import Control.Monad (unless, when)
-import Data.List (elemIndex, nub, zip4)
+import Control.Monad (unless)
+import Data.List (elemIndex, nub)
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -27,12 +27,17 @@ import ModuleFpFmaLower (fpFmaShape, lowerFpFmaMethod)
 import ModuleClosedLiteralCafPlan
   (closedLiteralCafEntryInfo, closedLiteralCafPlan, closedLiteralCafShape, lowerClosedLiteralCafMethods)
 import ModuleSchedSeq
-  (SchedScrut (..), SchedSite (..), SchedTail (..)
+  (SchedScrut (..), SchedSite (..), SchedTail (..), SchedSat (..)
   , schedSeqShape, schedSeqLayout
   , schedCase, schedScrut, schedSaved, schedIncomingR
   , schedSiteFrees, schedTailFrees
   , unitTupleCon, walkSites)
-import ModuleRuntimeMVar (mvarAllocOps, mvarEnterOps, mvarProjectOps, mvarPutOps, mvarTakeOps)
+import ModuleRuntimeMVar (mvarAllocOps, mvarEnterOps, mvarProjectOps, mvarPutOps, mvarTakeOps, forkOps)
+import ModuleSchedSat (SatCapture (..), SatCaptureSite (..), satCaptureOps, satCapturePlan, satPrivateInfo)
+import ModuleSchedCatch
+  ( CatchPush (..), CatchTrampoline (..)
+  , catchEnterOps, catchPopOps, catchPushOps, catchTrampolineOps, catchTrampolinePrefix
+  , checkCatchEnter, checkCatchPop, checkCatchPush, checkCatchTrampoline )
 
 key :: AstIdent -> Maybe LM.Identity
 key (AstIdent BindingEntity (Just u) (Just m) "v" n p o)
@@ -225,6 +230,21 @@ caseResumeLayout doc ident = do
     else unless (null ps || null wordsSaved) (Left "word cases require the boxed Int CAF family")
   pure layout
 
+-- | Source-owned private descriptors for the sequencing spine: one
+-- FUNCTION row per sat action plus the trampoline and pop-catch rows
+-- per @catch#@ terminal, in deterministic traversal order. Every
+-- other family carries no private rows here (closed lets ride
+-- 'bodyAltPrivateInfos' instead), so consumers see exactly the rows
+-- 'caseMethodInfos' appends after the entry and resume rows.
+casePrivateInfos :: AstDoc -> LM.Identity -> Either String [MethodInfo]
+casePrivateInfos doc ident
+  | schedSeqShape doc ident = do
+      base <- sourceLabel doc ident
+      layout <- caseResumeLayout doc ident
+      (_, _, privates) <- schedPrivateRows doc ident base (length layout)
+      pure privates
+  | otherwise = pure []
+
 -- | Source-owned entry and return-point descriptors. Consumers compare
 -- placement claims to these exact descriptors before using the tables.
 caseMethodInfos :: AstDoc -> LM.Identity -> Either String [MethodInfo]
@@ -239,6 +259,16 @@ caseMethodInfos doc ident | closedLiteralCafShape doc ident = do
   expectedLabel <- sourceLabel doc ident
   plan <- closedLiteralCafPlan doc ident
   pure [closedLiteralCafEntryInfo plan expectedLabel]
+caseMethodInfos doc ident | schedSeqShape doc ident = do
+  (_,rhs) <- maybe (Left "REF case source binding missing") Right (source doc ident)
+  layout <- caseResumeLayout doc ident
+  base <- sourceLabel doc ident
+  (_, _, privates) <- schedPrivateRows doc ident base (length layout)
+  let entry = MethodInfo (fromInteger base) (entryKind rhs) ("b"++show base) (length (argsOf rhs)) (length [() | b <- argsOf rhs,binderReps b == [AstRep "int"]])
+        (length [() | b <- argsOf rhs,binderReps b == [AstRep "lifted"]]) 0 0 False
+      resumes = [MethodInfo (fromInteger label) ReturnPoint ("b"++show label) incoming 0 incoming savedW saved False
+        | (label,(incoming,saved,savedW)) <- zip [base+1..] layout]
+  pure (entry:resumes++privates)
 caseMethodInfos doc ident = do
   (_,rhs) <- maybe (Left "REF case source binding missing") Right (source doc ident)
   layout <- caseResumeLayout doc ident
@@ -397,8 +427,11 @@ lowerRefCaseMethods doc req alt
 -- The sequencing spine lowers through the same entry\/resume method
 -- shape, banks and placement as the established case family; only the
 -- scrutinee vocabulary and single-alternative binding differ. Sat
--- actions stay staged: their Pap-capture vehicle and the @catch#@
--- handler frame are separate shared-owned slices.
+-- actions lower through the cloning Pap capture plus one private
+-- FUNCTION entry per action (the descriptor derives at runtime from
+-- the action row via 'Pap.descriptor', never as an executable row),
+-- and @catch#@ terminals through the compiled handler frame plus one
+-- private trampoline and pop-catch each.
 lowerRefCaseMethods doc req alt
   | schedSeqShape doc (rbaIdent alt) = lowerSchedSpineMethods doc req alt
 lowerRefCaseMethods doc req alt = do
@@ -610,49 +643,147 @@ lowerRefCaseMethods doc req alt = do
     callBudget _ = (0,0)
     ownInfo label = [FLoadRef 0,FGetField owner "infos" "[Lghcjvm/rts/Info;",FLdcInt (fromInteger label),FArrayLoad]
 
--- | Sequencing-spine method emission. Entry plus one resume per site,
--- mirroring the established method shape, banks and placement: the
--- entry loads lifted formals, each method reserves, pushes its live
--- set, installs its own resume info and returns the transfer status;
--- each resume pops, binds from @f.r[0]@ and emits the continuation.
--- Sat lets, @fork#@ and @catch#@ stay staged: the sat action needs the
--- Pap-capture vehicle plus the exception-family handler frame, both
--- shared-owned slices with their own validator windows.
+-- | Sequencing-spine method emission. Entry plus one resume per flat
+-- site (top sites plus sat sub-spine sites in layout order), plus one
+-- private FUNCTION entry per sat action and one trampoline plus one
+-- pop-catch per @catch#@ terminal. The sat Pap descriptor is NOT an
+-- executable MethodInfo: the heap 'Pap.descriptor' builds it from the
+-- action row's name, so only the action FUNCTION row is registered.
 schedBinders :: SchedSite -> [AstIdent]
-schedBinders site = case schedCase site of
-  AstCase _ b _ [AstAlt _ bs _] -> binderIdent b : map binderIdent bs
+schedBinders site =
+  case schedCase site of
+    AstCase _ b _ [AstAlt _ bs _] -> binderIdent b : map binderIdent bs
+    AstLet _ [AstBind b _] _ -> binderIdent b : concatMap schedBinders (schedSubSites site)
+    _ -> concatMap schedBinders (schedSubSites site)
+
+schedSubSites :: SchedSite -> [SchedSite]
+schedSubSites site = case schedScrut site of
+  ScrutLetSat _ sub _ -> sub
   _ -> []
 
-siteHasSat :: SchedSite -> Bool
-siteHasSat site = case schedScrut site of
-  ScrutLetSat{} -> True
-  _ -> False
+-- | Flat resume order: each top site followed by its sat sub-spine
+-- sites, matching 'schedSeqLayout' (parent triple then sub triples).
+flatSpineSites :: [SchedSite] -> [SchedSite]
+flatSpineSites = concatMap (\site -> site : concatMap flatOne (schedSubSites site))
+  where flatOne sub = sub : concatMap flatOne (schedSubSites sub)
+
+-- | All binders across a site tree: case binders, alternative binders
+-- and sat-let binders, recursively.
+schedTreeBinders :: [SchedSite] -> [AstIdent]
+schedTreeBinders = nub . concatMap one
+  where
+    one site = schedBinders site ++ schedTreeBinders (schedSubSites site)
+
+-- | Deterministic private rows: depth-first over the top sites; at
+-- each sat site emit its action FUNCTION row, then recurse into its
+-- sub-sites, then emit the trampoline plus pop-catch rows when its
+-- sub-tail is a @catch#@ terminal; finally the top tail's own
+-- @catch#@ rows (the top spine never carries one, but the traversal
+-- stays total). Labels are base+1+flatLen+k. The Pap descriptor row
+-- is deliberately absent: 'Pap.descriptor' derives it from the
+-- action row name, never from an executable info.
+schedPrivateRows :: AstDoc -> LM.Identity -> Integer -> Int -> Either String ([SatCapture], [SchedTail], [MethodInfo])
+schedPrivateRows doc ident base flatLen = do
+  (_, rhs) <- maybe (Left "scheduling spine source binding missing") Right (source doc ident)
+  (sites, tailV) <- walkSites doc 0 (map binderIdent (argsOf rhs)) (argsOf rhs) (bodyOf rhs)
+  let formals = argsOf rhs
+      scope = formals ++ [b | b <- concatMap siteScopeBinder sites]
+      siteScopeBinder site = case schedCase site of
+        AstCase _ b _ [AstAlt _ bs _] -> b : bs
+        AstLet _ [AstBind b _] _ -> [b]
+        _ -> []
+  caps <- mapM (satPlan scope) (collectSats sites)
+  let tails = collectCatches sites tailV
+      infos = zipWith infoFor [base + 1 + toInteger flatLen ..] (privSpecs caps tails)
+  pure (caps, tails, infos)
+  where
+    collectSats = concatMap (\site -> case schedScrut site of
+      ScrutLetSat sat sub _ -> sat : collectSats sub
+      _ -> [])
+    collectCatches sites topTail =
+      concatMap (\site -> case schedScrut site of
+        ScrutLetSat _ sub subTail -> collectCatches sub subTail
+        _ -> []) sites
+      ++ case topTail of TailCatch{} -> [topTail]; _ -> []
+    satPlan scope sat = satCapturePlan scope sat
+    privSpecs caps tails =
+      [Left cap | cap <- caps] ++ [Right (tailValue, role) | tailValue <- tails, role <- [0 :: Int, 1]]
+    infoFor label (Left cap) =
+      let (name, arity, nw, nr) = satPrivateInfo cap
+      in MethodInfo (fromInteger label) Function name arity nw nr 0 0 False
+    -- Role 0 is the trampoline FUNCTION row (formal 2 over incoming
+    -- 0W2R, saved 0W0R); role 1 is the pop-catch RETURN_POINT row.
+    -- The pop incoming is the protected io-action result lanes: this
+    -- family always closes a lifted sat body, so exactly one REF.
+    infoFor label (Right (_, 0)) =
+      MethodInfo (fromInteger label) Function "<catch-handler>" 2 0 2 0 0 False
+    infoFor label (Right _) =
+      MethodInfo (fromInteger label) ReturnPoint ("b"++show label) 1 0 1 0 0 False
 
 lowerSchedSpineMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerSchedSpineMethods doc req alt = do
   (_, rhs) <- maybe (Left "scheduling spine source binding missing") Right (source doc ident)
   (sites, tailV) <- walkSites doc 0 (map binderIdent (argsOf rhs)) (argsOf rhs) (bodyOf rhs)
-  when (any siteHasSat sites) (Left "scheduling sat action needs the Pap-capture vehicle and catch# family (staged)")
+  base <- sourceLabel doc ident
   -- Liveness per site: the binders live after each site are the free
   -- variables of its whole continuation (later sites plus tail). Only
   -- live result lanes are bound; dead lanes are dropped, so the resume
   -- never reads a slot it did not just preserve.
-  let liveAfters = [nub (concatMap schedSiteFrees (drop (i + 1) sites) ++ schedTailFrees tailV)
-        | i <- [0 .. length sites - 1]]
+  let flat = flatSpineSites sites
+      liveAfters = [nub (concatMap schedSiteFrees (drop (i + 1) flat) ++ schedTailFrees tailV
+        ++ concat [schedTailFrees st | st <- allSubTails sites])
+        | i <- [0 .. length flat - 1]]
+      allSubTails = concatMap (\site -> case schedScrut site of
+        ScrutLetSat _ sub subTail -> subTail : allSubTails sub
+        _ -> [])
+      spines = concatMap (\site -> case schedScrut site of
+        ScrutLetSat sat sub subTail -> (sat, sub, subTail) : concatMap inSub sub
+        _ -> [])
+        sites
+      inSub sub = case schedScrut sub of
+        ScrutLetSat sat sub2 subTail2 -> (sat, sub2, subTail2) : concatMap inSub sub2
+        _ -> concatMap inSub (schedSubSites sub)
+      -- Flat positions with chain origin: top sites continue along
+      -- the top chain, sub-sites along their own sat sub-spine.
+      -- A sat site's own resume continues the top chain (the sub
+      -- spine runs later through the forked Pap), never into its
+      -- sub-sites.
+      flatPos = concatMap (\site -> (site, Nothing) : subPosOf site) sites
+      subPosOf site = case schedScrut site of
+        ScrutLetSat sat sub _ -> concatMap (\s -> (s, Just sat) : subPosOf s) sub
+        _ -> []
+      flatLabels = [base + 1 .. base + toInteger (length flat)]
+      nextCont j = case snd (flatPos !! j) of
+        Nothing -> case [(s, l) | (k, ((s, Nothing), l)) <- zip [0 :: Int ..] (zip flatPos flatLabels), k > j] of
+          ((s, l) : _) -> Right (Left (s, l))
+          [] -> Right (Right tailV)
+        Just sat -> case [(s, l) | (k, ((s, Just sat'), l)) <- zip [0 :: Int ..] (zip flatPos flatLabels), k > j, sat' == sat] of
+          ((s, l) : _) -> Right (Left (s, l))
+          [] -> case [st | (s, _, st) <- spines, s == sat] of
+            [st] -> Right (Right st)
+            [] -> Left "scheduling sat sub-spine names no planned terminal"
+            _ -> Left "scheduling sat sub-spine terminal is ambiguous"
   let resumes = bodyAltResumes alt
       formals = argsOf rhs
       spells = [case binderReps b of [] -> "void"; _ -> "lifted" | b <- formals]
-      allIds = nub (map binderIdent formals ++ concatMap schedBinders sites)
+      allIds = nub (map binderIdent formals ++ schedTreeBinders sites)
       schedEnv = zip allIds [2..]
-      schedMaxLocals = 2 + length allIds
+      baseMax = 2 + length allIds
+  (caps, catchTails, privInfos) <- schedPrivateRows doc ident base (length flat)
+  let needExtra = not (null caps) || not (null catchTails)
+      schedMaxLocals = if needExtra then baseMax + 6 else baseMax
+      wordsSlot = baseMax
+      refsSlot = baseMax + 1
+      tagsSlot = baseMax + 2
+      handlerSlot = baseMax + 3
   unless (case alt of RefCaseBodyAlt{} -> True; _ -> False)
     (Left "scheduling spine alternative disagrees with source suspension count")
   unless (all (\r -> case r of CaseResume{} -> True; _ -> False) resumes)
     (Left "scheduling spine resume variant must be a plain case resume")
-  unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel
-      && map crLabel resumes == [expectedLabel+1 .. expectedLabel+toInteger (length sites)])
+  unless (rbaLabel alt == base && rbaInfoIndex alt == fromInteger base
+      && map crLabel resumes == [base+1 .. base+toInteger (length flat)])
     (Left "scheduling spine labels disagree with source block allocation")
-  unless (length resumes == length sites && not (null sites))
+  unless (length resumes == length flat && not (null flat))
     (Left "scheduling spine resume count disagrees with source")
   layout <- schedSeqLayout doc ident
   unless ([(crIncomingR r,crSavedR r,crSavedW r) | r <- resumes] == layout)
@@ -663,7 +794,7 @@ lowerSchedSpineMethods doc req alt = do
       && rbaResultReps alt == map repSpelling (maybe [] id (repsOf rhs))
       && rbaRefs alt == caseGlobalRefs (bodyOf rhs) && null (rbaCaptures alt))
     (Left "scheduling spine entry metadata disagrees with source")
-  unless (length allIds <= 62)
+  unless (length allIds + 6 <= 62)
     (Left "scheduling spine local bank exceeds bounded slot count")
   entryLoads <- concat <$> mapM (\(n,b) -> do
     slot <- schedLocal schedEnv (binderIdent b)
@@ -672,20 +803,21 @@ lowerSchedSpineMethods doc req alt = do
   firstSite <- case sites of
     s : _ -> pure s
     [] -> Left "scheduling spine resume count disagrees with source"
-  entry <- schedMethod schedEnv schedMaxLocals (rbaLabel alt)
+  entry <- schedMethodFull schedEnv schedMaxLocals spines (rbaLabel alt)
     (MethodInfo (rbaInfoIndex alt) (rbaKind alt) ("b"++show (rbaLabel alt)) (length formals)
       0 (length [() | b <- formals,binderReps b == [AstRep "lifted"]]) 0 0 False)
-    entryLoads firstSite
-  rest <- mapM (\(site, live, r, mnext) -> schedResume schedEnv schedMaxLocals site live r mnext tailV)
-    (zip4 sites liveAfters resumes (map Just (drop 1 sites) ++ [Nothing]))
+    entryLoads firstSite wordsSlot refsSlot tagsSlot handlerSlot caps privInfos base (length flat)
+  nexts <- mapM nextCont [0 .. length flat - 1]
+  rest <- mapM (\(j, (site, live, r)) -> schedResume schedEnv schedMaxLocals site live r (nexts !! j) wordsSlot refsSlot tagsSlot handlerSlot caps catchTails privInfos (fromInteger base) (toInteger (length flat)))
+    (zip [0 :: Int ..] (zip3 flat liveAfters resumes))
+  privMethods <- schedPrivateMethods doc schedEnv schedMaxLocals spines wordsSlot refsSlot tagsSlot handlerSlot caps catchTails privInfos flat (fromInteger base)
   expectedInfos <- caseMethodInfos doc ident
-  unless (concatMap fmInfos (entry:rest) == expectedInfos) (Left "scheduling spine emitted infos disagree with source")
-  pure (entry : rest)
+  unless (concatMap fmInfos (entry:rest ++ privMethods) == expectedInfos) (Left "scheduling spine emitted infos disagree with source")
+  pure (entry : rest ++ privMethods)
   where
     ident = rbaIdent alt
     owner = "hs/" ++ astUnit doc ++ "/" ++ map (\c -> if c == '.' then '/' else c) (astModule doc)
     descriptor = "(Lghcjvm/rts/Fiber;)I"
-    expectedLabel = case sourceLabel doc ident of Right l -> l; _ -> -1
     schedLocal env v = maybe (Left "scheduling spine local has no source slot") Right (lookup v env)
     -- Bank live-extent: every still-live value is pushed to the
     -- explicit stack (or stays in a source local) before the
@@ -697,13 +829,13 @@ lowerSchedSpineMethods doc req alt = do
     -- One method: reserve, push the live set, install the resume info,
     -- run the scrutinee transfer. Pure scrutinee results publish
     -- through @f.r[0]@ so the resume binds uniformly.
-    schedMethod env maxLocals label info prefix site = do
+    schedMethodFull env maxLocals _spines label info prefix site wSlot rsSlot tSlot hSlot caps privInfos base flatLen = do
       let saved = schedSaved site
       pushes <- concat <$> mapM (\v -> do
         c <- schedLoad env v
         pure ([FLoadRef 1] ++ c ++ [FInvokeVirtual fiber "pushR" "(Ljava/lang/Object;)V"])) saved
       let nextLabel = label + 1
-      ops <- schedScrutinee env site
+      ops <- schedScrutineeFull env maxLocals site wSlot rsSlot tSlot hSlot caps privInfos base flatLen
       let (cw, cr) = schedCallBudget site
       pure (FinishedMethod ident owner ("b"++show label) descriptor
         (mrDocHash req) (mrSrcHash req) maxLocals [info]
@@ -713,7 +845,7 @@ lowerSchedSpineMethods doc req alt = do
     -- One resume: pop the return info, restore the saved set, bind the
     -- case and alternative result from @f.r[0]@ (or alias the entered
     -- local), then emit the continuation.
-    schedResume env maxLocals site live r mnext tailV = do
+    schedResume env maxLocals site live r next wSlot rsSlot tSlot hSlot caps tails privInfos base flatLen = do
       -- Root protocol (Dispatcher/Apply/Fiber): the resume is entered
       -- with the delivered result in f.r[0] and the resume info on top
       -- of the explicit stack. The result is therefore bound FIRST,
@@ -734,20 +866,24 @@ lowerSchedSpineMethods doc req alt = do
         s <- schedLocal env v
         pure [FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FStoreRef s]) (reverse (schedSaved site))
       enterAlias <- schedBindEnter env live site
-      (needW, needR, cont) <- case mnext of
-        Just nextSite -> do
+      -- The continuation links by the precomputed flat label: the
+      -- next site in this site's own chain (top or sat sub-spine),
+      -- or this chain's own terminal. A sat site never continues
+      -- into its sub-sites; the sub-spine runs through the forked Pap.
+      (needW, needR, cont) <- case next of
+        Left (nextSite, nextLabel) -> do
           let saved = schedSaved nextSite
           pushes <- concat <$> mapM (\v -> do
             c <- schedLoad env v
             pure ([FLoadRef 1] ++ c ++ [FInvokeVirtual fiber "pushR" "(Ljava/lang/Object;)V"])) saved
-          ops <- schedScrutinee env nextSite
+          ops <- schedScrutineeFull env maxLocals nextSite wSlot rsSlot tSlot hSlot caps privInfos base flatLen
           let (cw, cr) = schedCallBudget nextSite
           pure (cw, length saved + 1 + cr, pushes
             ++ clearBank
-            ++ [FLoadRef 1] ++ schedInfo (crLabel r + 1) ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"] ++ ops)
-        Nothing -> do
-          ops <- schedTailOps env tailV
-          pure (0, tailReserve tailV, ops)
+            ++ [FLoadRef 1] ++ schedInfo nextLabel ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"] ++ ops)
+        Right tailToUse -> do
+          ops <- schedTailOpsFull env tailToUse wSlot rsSlot tSlot hSlot caps tails privInfos base flatLen
+          pure (0, tailReserve tailToUse, ops)
       pure (FinishedMethod ident owner ("b"++show (crLabel r)) descriptor
         (mrDocHash req) (mrSrcHash req) maxLocals [info]
         (FLabel ("b"++show (crLabel r)) : reserveWR "reserveCurrentSegment" needW needR "case_reserved" ++ discard ++ resultBinds ++ pops ++ enterAlias ++ cont))
@@ -760,6 +896,12 @@ lowerSchedSpineMethods doc req alt = do
     -- entry-side transfer), never the original lifted local, which
     -- may have been an unevaluated thunk.
     schedBindResult env live site = case (schedScrut site, schedCase site) of
+      (ScrutLetSat sat _ _, _) ->
+        let binder = schedSatBinder sat
+        in if binder `elem` live then do
+          s <- schedLocal env binder
+          pure (bankRef 0 ++ [FStoreRef s])
+        else pure []
       (ScrutMVarEnter _, AstCase _ _ _ [AstAlt _ [field] _])
         | binderIdent field `elem` live -> do
             fs <- schedLocal env (binderIdent field)
@@ -783,16 +925,48 @@ lowerSchedSpineMethods doc req alt = do
       _ -> pure []
     -- Spine tail: a full external\/sibling call stages Apply frames and
     -- returns the status; the void unboxed return publishes through the
-    -- bank; @catch#@ stays staged with the exception family.
-    schedTailOps env t = case t of
+    -- bank; @catch#@ installs the compiled handler frame and enters
+    -- the io closure through the exception family.
+    schedTailOpsFull env t _wSlot _rsSlot _tSlot hSlot caps tails _privInfos base flatLen = case t of
       TailCall fun args -> schedApply env fun args
       TailCon -> do
         uc <- schedLoad env unitTupleCon
         pure (storeRef 0 uc ++ [FLdcInt 2, FIReturn])
-      TailCatch _ _ -> Left "scheduling catch# terminal needs the exception-family handler frame (staged)"
+      TailCatch action handler -> do
+        actSlot <- schedLocal env action
+        hc <- schedLoad env handler
+        (trampLabel, popLabel) <- catchLabels action
+        let okLabel = "catch_ok_" ++ show popLabel
+            prefix = catchTrampolinePrefix owner (fromInteger trampLabel)
+            push = CatchPush (fromInteger trampLabel) hSlot okLabel
+            pushSection = catchPushOps prefix push
+        case checkCatchPush pushSection push of
+          Left why -> Left ("scheduling catch# push disagrees with source: " ++ why)
+          Right () -> pure ()
+        let enterSection = catchEnterOps [FLoadRef actSlot]
+        case checkCatchEnter enterSection of
+          Left why -> Left ("scheduling catch# enter disagrees with source: " ++ why)
+          Right () -> pure ()
+        pure (hc ++ [FStoreRef hSlot]
+          ++ [FLoadRef 1] ++ prefix
+          ++ drop (1 + length prefix) pushSection
+          ++ reserveWR "reserve" 0 1 "catch_reserved"
+          ++ [FLoadRef 1] ++ schedInfo (toInteger popLabel) ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"]
+          ++ enterSection)
+      where
+        ncaps = length caps
+        catchLabels action =
+          case [i | (i, st) <- zip [0 :: Int ..] tails, tailAction st == Just action] of
+            [i] -> Right (base + 1 + flatLen + toInteger ncaps + 2 * toInteger i,
+                          base + 1 + flatLen + toInteger ncaps + 2 * toInteger i + 1)
+            [] -> Left "scheduling catch# terminal names no planned catch of this spine"
+            _ -> Left "scheduling catch# terminal action is ambiguous in this spine"
+        tailAction (TailCatch action _) = Just action
+        tailAction _ = Nothing
     -- Scrutinee transfers. External and tail calls stage Apply frames
     -- over source-proven lifted values; primops use the runtime
-    -- builders; sat, fork and catch stay staged.
+    -- builders; sat uses the cloning Pap capture and fork the runtime
+    -- spawner, both over source-proven locals.
     schedScrutinee env site = case (schedScrut site, schedCase site) of
       (ScrutExtCall fun args, _) -> schedApply env fun args
       (ScrutMVarEnter v, AstCase _ _ _ [AstAlt _ [_] _]) -> do
@@ -808,10 +982,68 @@ lowerSchedSpineMethods doc req alt = do
         mc <- schedLoad env mvar
         uc <- schedLoad env unit
         pure (mvarPutOps mc uc)
-      (ScrutPrimop "fork#" _ _, _) -> Left "scheduling fork# needs its sat action (staged)"
+      (ScrutPrimop "fork#" _ _, _) -> schedForkOps env site
       (ScrutPrimop name _ _, _) -> Left ("scheduling primop is outside the admitted set: " ++ name)
-      (ScrutLetSat{}, _) -> Left "scheduling sat action needs the Pap-capture vehicle and catch# family (staged)"
+      (ScrutLetSat{}, _) -> Left "scheduling spine scrutinee needs the capture slices (use schedScrutineeFull)"
       _ -> Left "scheduling spine scrutinee disagrees with source"
+    schedForkOps env site = case (schedScrut site, schedCase site) of
+      (ScrutPrimop "fork#" [AstVar action, AstVar tok] _, AstCase _ _ _ [AstAlt _ [field] _]) -> do
+        unless (tok == schedVoidToken) (Left "scheduling fork# takes one action closure and the void token")
+        ac <- schedLoad env action
+        fs <- schedLocal env (binderIdent field)
+        pure (forkOps ac fs)
+      _ -> Left "scheduling fork# takes one action closure and the void token"
+    schedVoidToken = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Prim") "v" "void#" Nothing Nothing
+    schedScrutineeFull env maxLocals site wSlot rsSlot tSlot _hSlot caps privInfos _base _flatLen =
+      case schedScrut site of
+        ScrutLetSat sat _ _ -> schedSatOps env maxLocals sat wSlot rsSlot tSlot caps privInfos
+        ScrutPrimop "fork#" _ _ -> schedForkOps env site
+        _ -> schedScrutinee env site
+    -- Sat capture: build the cloning Pap over the canonical free
+    -- environment, publish the action in @f.r[0]@ and return. The
+    -- descriptor is derived at runtime from the owned action
+    -- FUNCTION info name via 'Pap.descriptor' (heap object only, no
+    -- executable PAP info row); the action row keeps source formal
+    -- arity one with the physical free-env lanes.
+    schedSatOps env maxLocals sat wSlot rsSlot tSlot caps privInfos = do
+      cap <- case [c | c <- caps, satAction c == schedSatBinder sat] of
+        [c] -> Right c
+        [] -> Left "scheduling sat site names no planned capture of this spine"
+        _ -> Left "scheduling sat site action is ambiguous in this spine"
+      actSlot <- schedLocal env (schedSatBinder sat)
+      -- The action label is paired by full source identity, never by
+      -- display name: sibling sats share the binder display name with
+      -- distinct full ordinals, so a name match is ambiguous by
+      -- construction. The pairing follows the private-row traversal
+      -- order (one leading FUNCTION row per planned capture, in caps
+      -- order) and re-checks the row kind and formal arity; any other
+      -- count or shape refuses explicitly.
+      actionLabel <- case
+        [info | (cap', info) <- zip caps (take (length caps) privInfos)
+              , satAction cap' == satAction cap] of
+        [info] | miKind info == Function, miFormalArity info == 1 ->
+          Right (miIndex info)
+        [_] ->
+          Left "scheduling sat action names no private FUNCTION row of this module"
+        [] -> Left "scheduling sat site names no planned capture of this spine"
+        _ -> Left "scheduling sat site action is ambiguous in this spine"
+      wordSlots <- mapM (schedLocal env) (satFreeW cap)
+      refSlots <- mapM (schedLocal env) (satFreeR cap)
+      let slotEnv = zip (satFreeW cap ++ satFreeR cap) (wordSlots ++ refSlots)
+          descPrefix =
+            [ FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;"
+            , FLdcInt actionLabel, FArrayLoad
+            , FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;"
+            , FInvokeStatic "ghcjvm.rts.Pap" "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Info;"
+            ]
+          funPrefix =
+            [ FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;"
+            , FLdcInt actionLabel, FArrayLoad
+            ]
+          captureSite = SatCaptureSite descPrefix funPrefix wSlot rsSlot tSlot actSlot maxLocals
+      ops <- satCaptureOps cap slotEnv captureSite
+      pure (ops ++ [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0,
+                    FLoadRef actSlot, FArrayStore, FLdcInt 2, FIReturn])
     schedCallBudget site = case schedScrut site of
       ScrutExtCall fun args -> callBudgetOf fun args
       _ -> (0, 0)
@@ -891,6 +1123,80 @@ lowerSchedSpineMethods doc req alt = do
         (Left "scheduling spine constructor static lifecycle disagrees with source")
       pure [FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLdcInt n, FArrayLoad]
     schedInfo label = [FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt (fromInteger label), FArrayLoad]
+    -- Private methods in privInfos order: one FUNCTION action entry
+    -- per sat capture, then one trampoline plus one pop-catch per
+    -- @catch#@ tail. The action entry binds the incoming free
+    -- environment from the banks (words first, then refs, mirroring
+    -- the capture fill order) and runs the sat sub-spine; the
+    -- trampoline banks @r1@\/@r0@ behind a reserved VOID marker and
+    -- applies the handler; the pop-catch unwinds the compiled frame.
+    schedPrivateMethods _doc env maxLocals spines wSlot rsSlot tSlot hSlot caps tails privInfos flat base = do
+      let ncaps = length caps
+          actionInfos = take ncaps privInfos
+          tailInfos = drop ncaps privInfos
+      unless (length actionInfos == ncaps && length tailInfos == 2 * length tails)
+        (Left "scheduling private rows disagree with the planned captures and catches")
+      actionMethods <- mapM (schedActionMethod env maxLocals spines wSlot rsSlot tSlot hSlot caps tails privInfos flat base) (zip caps actionInfos)
+      catchMethods <- concat <$> mapM (schedCatchMethods tails privInfos (toInteger base) (length flat) ncaps) (zip [0 :: Int ..] tails)
+      pure (actionMethods ++ catchMethods)
+    schedActionMethod env maxLocals spines wSlot rsSlot tSlot hSlot caps tails privInfos flat base (cap, info) = do
+      let sub = case [s | (sat, s, _) <- spines, schedSatBinder sat == satAction cap] of
+                  [s] -> s
+                  _ -> []
+          subTail = case [st | (sat, _, st) <- spines, schedSatBinder sat == satAction cap] of
+                  [st] -> Just st
+                  _ -> Nothing
+      wordSlots <- mapM (schedLocal env) (satFreeW cap)
+      refSlots <- mapM (schedLocal env) (satFreeR cap)
+      let bindW i slot = [FLoadRef 1, FGetField fiber "w" "[J", FLdcInt i, FArrayLoadLong, FStoreWord slot]
+          bindR i slot = [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt i, FArrayLoad, FStoreRef slot]
+          binds = concat (zipWith bindW [0..] wordSlots) ++ concat (zipWith bindR [0..] refSlots)
+      body <- case (sub, subTail) of
+        ([], Just st) -> schedTailOpsFull env st wSlot rsSlot tSlot hSlot caps tails privInfos base (toInteger (length flat))
+        (first : _, _) -> do
+          let saved = schedSaved first
+          pushes <- concat <$> mapM (\v -> do
+            c <- schedLoad env v
+            pure ([FLoadRef 1] ++ c ++ [FInvokeVirtual fiber "pushR" "(Ljava/lang/Object;)V"])) saved
+          ops <- schedScrutineeFull env maxLocals first wSlot rsSlot tSlot hSlot caps privInfos base (length flat)
+          let (cw, cr) = schedCallBudget first
+          firstLabel <- case [base + 1 + toInteger i | (i, s) <- zip [0 :: Int ..] flat, s == first] of
+            [l] -> Right l
+            _ -> Left "scheduling sat sub-spine first site has no flat resume label"
+          pure (reserveWR "reserve" cw (length saved + 1 + cr) "sat_reserved" ++ binds ++ pushes
+            ++ clearBank
+            ++ [FLoadRef 1] ++ schedInfo (toInteger firstLabel) ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"] ++ ops)
+        _ -> Left "scheduling sat action has no sub-spine and no terminal"
+      let withBinds = case (sub, subTail) of
+            ([], _) -> binds ++ body
+            _ -> body
+      pure (FinishedMethod ident owner ("b"++show (miIndex info)) descriptor
+        (mrDocHash req) (mrSrcHash req) maxLocals [info]
+        (FLabel ("b"++show (miIndex info)) : withBinds))
+    schedCatchMethods _tails privInfos base flatLen ncaps (i, _) = do
+      let trampLabel = base + 1 + toInteger flatLen + toInteger ncaps + 2 * toInteger i
+          popLabel = trampLabel + 1
+          trampInfo = privInfos !! (ncaps + 2 * i)
+          popInfo = privInfos !! (ncaps + 2 * i + 1)
+      unless (miIndex trampInfo == fromInteger trampLabel && miKind trampInfo == Function
+              && miFormalArity trampInfo == 2
+              && miIndex popInfo == fromInteger popLabel && miKind popInfo == ReturnPoint)
+        (Left "scheduling catch rows disagree with the private traversal order")
+      let voidOk = "catch_void_ok_" ++ show trampLabel
+          tramp = CatchTrampoline 2 3 voidOk
+          trampBody = catchTrampolineOps tramp
+      case checkCatchTrampoline trampBody tramp of
+        Left why -> Left ("scheduling catch trampoline disagrees with source: " ++ why)
+        Right () -> pure ()
+      case checkCatchPop catchPopOps of
+        Left why -> Left ("scheduling catch pop disagrees with source: " ++ why)
+        Right () -> pure ()
+      let trampMethod = FinishedMethod ident owner ("b"++show trampLabel) descriptor
+            (mrDocHash req) (mrSrcHash req) 4 [trampInfo]
+            (FLabel ("b"++show trampLabel) : trampBody)
+          popMethod = FinishedMethod ident owner ("b"++show popLabel) descriptor
+            (mrDocHash req) (mrSrcHash req) 2 [popInfo] (FLabel ("b"++show popLabel) : catchPopOps)
+      pure [trampMethod, popMethod]
     wordIds = [] :: [AstIdent]
 
 -- One source-checked constructor-only let is an ordinary function body,

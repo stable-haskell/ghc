@@ -687,6 +687,12 @@ admittedStatics =
   -- MVar-sequencing spine emits for @fork#@, verified against
   -- @ghcjvm.rts.ForkOps.fork@. No other ForkOps entry admits.
   , ("ghcjvm.rts.ForkOps", "fork", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;")
+  -- Additive sat-capture scheduling slice: the heap Pap descriptor
+  -- factory the sat capture uses to derive the @PAP@-kind descriptor
+  -- from the owned action @FUNCTION@ row name, verified against
+  -- @ghcjvm.rts.Pap.descriptor@. The descriptor @Info@ is a heap
+  -- object only, never an executable row; no other Pap entry admits.
+  , ("ghcjvm.rts.Pap", "descriptor", "(Ljava/lang/String;)Lghcjvm/rts/Info;")
   -- Blocking-resume frames the scheduler installs in @Fiber.next@
   -- before an MVar park, verified against @ContinueResume.frame@ and
   -- @MVarPutResume.frame@. No other frame constructor admits here.
@@ -1778,6 +1784,7 @@ checkOp ctx owner maxLocals op = case op of
       | isPut = Left ("putfield to a generated table is refused at " ++ ctx ++ ": " ++ o ++ "." ++ n)
       | (o, n, d) == ("ghcjvm.rts.Con", "info", "Lghcjvm/rts/Info;") = Right ()
       | (o, n, d) == ("ghcjvm.rts.Info", "tag", "I") = Right ()
+      | (o, n, d) == ("ghcjvm.rts.Info", "name", "Ljava/lang/String;") = Right ()
       | o == "ghcjvm.rts.Con$R2"
           && (n, d) `elem` [("r0", "Ljava/lang/Object;"), ("r1", "Ljava/lang/Object;")] = Right ()
       | (o, n, d) == ("ghcjvm.rts.Con$R1", "r0", "Ljava/lang/Object;") = Right ()
