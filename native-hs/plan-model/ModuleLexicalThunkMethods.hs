@@ -11,7 +11,6 @@ module ModuleLexicalThunkMethods
  , packArrays, tailCall, loadVar, clearRefs, bankRead, bankWrite
  , ownInfo, local, load, store, slot, temps, reserve ) where
 import Control.Monad (unless)
-import Data.List (nub)
 import Data.Maybe (isJust, isNothing)
 import qualified LinkMetadata as LM
 import FinishedMethod
@@ -68,7 +67,7 @@ lowerLexicalThunkMethods doc req alt@RefLexicalBodyAlt{}=do
      locals=bodyAltLocalFunctionInfos alt
  unless (alt `elem` mrBodyAlts req && mrUnit req==astUnit doc && mrModule req==astModule doc
    && rbaLabel alt==base && rbaInfoIndex alt==fromInteger base
-   && labels==[base]++map lexicalInfoLabel entryRows++map lexicalInfoLabel memberRows++map lfiLabel locals)
+   && labels==[base]++map lexicalInfoLabel entryRows++map lfiLabel locals++map lexicalInfoLabel memberRows)
    (Left "lexical method placement is not source-derived")
  body<-case [b | AstBindGroup _ bs<-astItems doc,AstBind binder AstClosure{closureBody=b}<-bs,key (binderIdent binder)==Just (rbaIdent alt)] of
    [b]->Right b
@@ -77,12 +76,11 @@ lowerLexicalThunkMethods doc req alt@RefLexicalBodyAlt{}=do
  root<-entryMethod ctx base [] [] body (MethodInfo (fromInteger base) Thunk (name base) 0 0 0 0 0 False)
  rest<-mapM (one ctx) entryRows
  details<-memberDetails ctx
- memberRowMethods<-concat <$> mapM (lowerMemberRowMethods ctx details) (anchorsInOrder memberRows)
+ memberRowMethods<-concat <$> mapM (lowerMemberRowMethods ctx details) (anchorsInOrder details memberRows)
  localEntries<-mapM (lowerMemberEntry ctx) details
- pure (root : rest ++ memberRowMethods ++ localEntries)
+ pure (root : rest ++ localEntries ++ memberRowMethods)
  where
-  anchorsInOrder anchoredRows=[anchor | anchor<-nub [member | LexicalThunkInfo _ _ _ _ _ (Just member)<-anchoredRows]
-    ++[member | LexicalResumeInfo _ _ _ _ _ (Just member)<-anchoredRows], any (anchored anchor) anchoredRows]
+  anchorsInOrder planned anchoredRows=[ident | (ident,_,_,_)<-planned, any (anchored ident) anchoredRows]
   anchored anchor row=lexicalInfoFunction row==Just anchor
 lowerLexicalThunkMethods _ _ _=Left "lexical methods require the explicit lexical alternative"
 

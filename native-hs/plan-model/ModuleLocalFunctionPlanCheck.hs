@@ -10,7 +10,7 @@ import Jstg.Ast
 import Jstg.Json (parseJson)
 import ModuleLexicalInfo
  (LexicalInfo (..), deriveLexicalInfos, deriveMemberLexicalInfos, decodeLexicalInfo, encodeLexicalInfo, lexicalInfoFunction
- , lexicalInfoLabel, lexicalInfoPath, validateLexicalInfoRows
+ , lexicalInfoLabel, lexicalInfoPath, validateLexicalInfoRows, validateLexicalInfoRowsWithLocals
  , LiteralUse (..), validateLiteralUses)
 import ModuleLocalFunctionInfo
 import ModuleLexicalThunkPlan
@@ -53,12 +53,13 @@ main = do
       && map (map (identName . captureIdentity) . lfiPhysicalCaptures) functionRows == [[],["ds3","ds4"]]
       && map lfiFormalArity functionRows == [1,1]
       && map (\row -> (lfiIncomingW row,lfiIncomingR row)) functionRows == [(0,1),(0,3)])
-  let firstMember = case reverse lexicalRows of row:_ -> lexicalInfoLabel row + 1; [] -> 1
-  (memberRows, anchors) <- either fail pure (deriveMemberLexicalInfos doc owner firstMember)
+  let firstLocal = case reverse lexicalRows of row:_ -> lexicalInfoLabel row + 1; [] -> 1
+      anchors = [(lfiIdentity row, lfiLabel row) | row<-functionRows]
+      firstMember = firstLocal + toInteger (length functionRows)
+  memberRows <- either fail pure (deriveMemberLexicalInfos doc owner firstMember anchors)
   (fullRows, fullFunctions) <- either fail pure (deriveLexicalInfosWithMembers doc owner 0)
   let memberAnchors = [anchor | Just anchor <- map lexicalInfoFunction memberRows]
       rowLabels = map lexicalInfoLabel memberRows
-      firstLocal = firstMember + toInteger (length memberRows)
       memberLabel ident = case [lfiLabel row | row<-functionRows, lfiIdentity row==ident] of [n]->n; _-> -1
       memberThunkLabels ident = [lexicalInfoLabel row | row@(LexicalThunkInfo _ _ _ _ _ (Just anchor))<-memberRows, anchor==ident]
       resumeEntryOk (LexicalResumeInfo _ _ entry _ _ (Just member)) =
@@ -66,14 +67,15 @@ main = do
       resumeEntryOk _ = False
   assert "member bodies derive anchored lexical rows" (not (null memberRows))
   assert "anchored rows name only planned members" (all (`elem` functionIds) memberAnchors)
-  assert "member row labels continue the module-global dense sequence"
-    (rowLabels == [firstMember..firstMember + toInteger (length memberRows) - 1])
-  assert "local-function rows land dense after the full anchored range"
+  assert "member anchors cover every planned function in source order" (map fst anchors == functionIds)
+  assert "local-function rows land dense after the unanchored entry range"
     (map lfiLabel functionRows == [firstLocal..firstLocal + toInteger (length functionRows) - 1])
-  assert "composed rows order entry, anchored members, then locals"
+  assert "member row labels continue the module-global dense sequence after the locals"
+    (rowLabels == [firstMember..firstMember + toInteger (length memberRows) - 1])
+  assert "composed rows order entry, locals, then anchored members"
     (fullRows == lexicalRows ++ memberRows && fullFunctions == functionRows)
   assert "member rows validate against the member label anchors"
-    (case validateLexicalInfoRows owner 0 anchors (lexicalRows ++ memberRows) of
+    (case validateLexicalInfoRowsWithLocals owner 0 (map snd anchors) anchors (lexicalRows ++ memberRows) of
       Right _ -> True; Left _ -> False)
   assert "every member resume enters through its member or a same-member thunk"
     (all resumeEntryOk memberRows)

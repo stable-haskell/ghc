@@ -414,7 +414,8 @@ public final class ModuleEnvelopeMain {
         if (!localFunctionPositions.contains(i)) publicCandidates.add(methods.get(i));
       }
       LexicalInfoContext.validatePlacement(
-          lexicalInfos, LexicalInfoContext.publicEntryIndices(lexicalInfos, publicCandidates));
+          lexicalInfos, LexicalInfoContext.publicEntryIndices(lexicalInfos, publicCandidates),
+          localLabelsByOwner(localFunctionInfos));
       BodyLiteralContext.validatePhysicalMethods(bodyLiterals, allLabels);
     } else if (!bodyLiterals.isEmpty()) {
       throw new FinishedModuleReplay.FinishedRefused(
@@ -471,6 +472,17 @@ public final class ModuleEnvelopeMain {
       entries.put(ENTRY_RESOURCE, entry.getBytes(StandardCharsets.UTF_8));
     }
     return entries;
+  }
+
+  /** Validated local-function labels by owner for the anchored lexical seam. */
+  private static Map<FinishedModuleReplay.Binding, Set<Integer>> localLabelsByOwner(
+      List<LocalFunctionInfoContext> localFunctionInfos) {
+    Map<FinishedModuleReplay.Binding, Set<Integer>> byOwner = new LinkedHashMap<>();
+    for (LocalFunctionInfoContext context : localFunctionInfos) {
+      byOwner.computeIfAbsent(context.owner(), ignored -> new LinkedHashSet<>())
+          .add(context.label());
+    }
+    return Map.copyOf(byOwner);
   }
 
   private static List<String> keysWithPrivateInfos(List<String> keys) {

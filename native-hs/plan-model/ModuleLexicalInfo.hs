@@ -9,10 +9,10 @@ module ModuleLexicalInfo
  , deriveLiteralUses
  , lexicalLiteralPool, lexicalGlobalRefs
  , encodeLexicalInfo, decodeLexicalInfo, encodeLiteralUse, decodeLiteralUse
- , validateLexicalInfoRows, validateLiteralUses
+ , validateLexicalInfoRows, validateLexicalInfoRowsWithLocals, validateLiteralUses
  , encodeLocal, decodeLocal, encodeCapture, decodeCaptures ) where
 import Control.Monad (unless)
-import Data.List (nub,sortOn)
+import Data.List (nub,sort,sortOn)
 import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json (JVal (..))
@@ -84,14 +84,17 @@ deriveLexicalInfos doc owner base=do
 -- and thunk captures expanded through the accepted closure analysis
 -- (functions never become values). Rows anchor to the member identity,
 -- carry member-relative numeric paths, and take globally dense labels
--- from @first@ in anchor order, so local-function rows always land
--- after the full anchored range. Only two-way data suspensions, single
--- boxed-Int suspensions, ordinary updatable thunks and current
--- constructors are admitted; anything else refuses loudly. Also returns
--- the member-to-local-label anchors the collection join validates.
-deriveMemberLexicalInfos :: AstDoc -> LM.Identity -> Integer
- -> Either String ([LexicalInfo], [(AstIdent, Integer)])
-deriveMemberLexicalInfos doc owner first = do
+-- from @first@ in anchor order. The @anchors@ argument must cover every
+-- planned local function in exact source order and labels, including
+-- event-free members that emit no rows; anchors are never invented from
+-- whichever functions happen to emit resume events. Only two-way data
+-- suspensions, single boxed-Int suspensions, ordinary updatable thunks
+-- and current constructors are admitted; anything else refuses loudly.
+deriveMemberLexicalInfos :: AstDoc -> LM.Identity -> Integer -> [(AstIdent, Integer)]
+ -> Either String [LexicalInfo]
+deriveMemberLexicalInfos doc owner first anchors = do
+  unless (nub (map fst anchors)==map fst anchors)
+    (Left "member lexical anchors repeat a source identity")
   body <- case
     [body | AstBindGroup _ bindings<-astItems doc
           ,AstBind binder AstClosure{closureBody=body}<-bindings
@@ -104,13 +107,14 @@ deriveMemberLexicalInfos doc owner first = do
     , localFunctionPhysicalCaptureReps fn, localFunctionArgs fn, localFunctionBody fn)) fns
   unless (nub (map (\(i,_,_,_) -> i) specs)==map (\(i,_,_,_) -> i) specs)
     (Left "member lexical rows repeat a source identity")
+  unless (all (`elem` map fst anchors) (map (\(i,_,_,_) -> i) specs))
+    (Left "member lexical row names a function outside the planned anchors")
   events <- concat <$> mapM (memberEvents doc fns) specs
   let ordered = sortOn (\(ident, event) -> (anchorKey (Just ident), memberEventPath event)) events
       labels = [first..]
-      anchors = zip (nub (map fst ordered)) [first + toInteger (length ordered)..]
   rows <- mapM (memberRow anchors (zip labels ordered)) (zip labels ordered)
   unless (null rows) (validateLexicalInfoRows owner (first-1) anchors rows)
-  pure (rows, anchors)
+  pure rows
  where
   sameOwner ident key=identEntity ident==BindingEntity && identNamespace ident==LM.identNs key
    && identUnit ident==Just (LM.identUnit key) && identModule ident==Just (LM.identModule key)
@@ -311,9 +315,21 @@ anchorKey (Just ident)="binding/v/"++identName ident
  ++"/"++maybe "-1" show (identOrdinal ident)++"/"++maybe "" id (identParent ident)
 
 validateLexicalInfoRows :: LM.Identity -> Integer -> [(AstIdent,Integer)] -> [LexicalInfo] -> Either String ()
-validateLexicalInfoRows owner base anchors rows=do
- unless (validOwner owner && validLabel base && not (null rows) && length rows<=512 && map lexicalInfoOwner rows==replicate (length rows) owner
-   && map lexicalInfoLabel rows==[base+1..base+toInteger (length rows)]
+validateLexicalInfoRows owner base anchors rows=
+ validateLexicalInfoRowsWithLocals owner base [] anchors rows
+
+-- | Lexical rows over the approved anchor placement: the label vector is
+-- the dense physical block @[base+1..]@ skipping exactly the validated
+-- same-owner local-function labels. Only those reserved labels may be
+-- absent; arbitrary holes and public entries still refuse. Source order
+-- stays the composite @(anchor, path)@ preorder.
+validateLexicalInfoRowsWithLocals :: LM.Identity -> Integer -> [Integer] -> [(AstIdent,Integer)] -> [LexicalInfo] -> Either String ()
+validateLexicalInfoRowsWithLocals owner base localLabels anchors rows=do
+ unless (validOwner owner && validLabel base && not (null rows) && length rows<=512 && length localLabels<=256
+   && sort localLabels==localLabels && nub localLabels==localLabels
+   && all (\l -> l>base && l<=base+toInteger (length rows+length localLabels)) localLabels
+   && map lexicalInfoOwner rows==replicate (length rows) owner
+   && map lexicalInfoLabel rows==[x | x<-[base+1..base+toInteger (length rows+length localLabels)], x `notElem` localLabels]
    && orderedKeys==sortOn id orderedKeys
    && nub orderedKeys==orderedKeys
    && nub [(lexicalInfoFunction row,local) | row@(LexicalThunkInfo _ _ local _ _ _)<-rows]

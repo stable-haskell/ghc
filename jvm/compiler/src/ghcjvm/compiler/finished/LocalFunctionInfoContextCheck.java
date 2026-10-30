@@ -29,7 +29,7 @@ public final class LocalFunctionInfoContextCheck {
         context.path().equals(List.of(new LocalFunctionInfoContext.PathStep("let_body", null, null)))
             && context.id().name().equals("ds") && context.id().ord() == 0);
     Map<String, Object> mapped = row(10, "ds5", 1);
-    mapped.put("capture_map", List.of(capture("ds", 0, "w0", 2)));
+    mapped.put("capture_map", List.of(capture("ds5", 1, "w0", 2)));
     mapped.put("physical_captures", List.of(Map.of("id", local("w0", 2), "rep", "int")));
     mapped.put("incoming_w", 1);
     LocalFunctionInfoContext mappedContext = LocalFunctionInfoContext.parse(List.of(mapped)).getFirst();
@@ -37,6 +37,9 @@ public final class LocalFunctionInfoContextCheck {
         mappedContext.captureMap().getFirst().physical().equals(List.of(localKey("w0", 2)))
             && mappedContext.incomingW() == 1 && mappedContext.incomingR() == 1);
     refused("empty local_function_infos is omitted", List.of());
+    Map<String, Object> mismatchedSource = copy(row);
+    mismatchedSource.put("source_captures", List.of(local("ds5", 1)));
+    refused("capture map source order must match source captures", List.of(mismatchedSource));
 
     Map<String, Object> unknown = copy(row);
     unknown.put("future", true);
@@ -74,8 +77,13 @@ public final class LocalFunctionInfoContextCheck {
     reverseLabels.put("info_index", 8);
     reverseLabels.put("path", List.of(Map.of("kind", "tick_body")));
     refused("source-order labels are strictly increasing", List.of(row, reverseLabels));
-    refused("source capture count above 64", List.of(oversizeCaptures()));
-    refused("physical capture count above 64", List.of(oversizePhysical()));
+    LocalFunctionInfoContext mixed =
+        LocalFunctionInfoContext.parse(List.of(mixedBankRow(64, 63))).getFirst();
+    check("mixed 127-slot capture geometry fits the per-bank limits",
+        mixed.incomingW() == 64 && mixed.incomingR() == 64
+            && mixed.physicalCaptures().size() == 127);
+    refused("integer capture bank above 64 refuses", List.of(mixedBankRow(65, 0)));
+    refused("lifted capture bank above 64 refuses", List.of(mixedBankRow(0, 65)));
 
     testMethodJoin(context);
     testSameOwnerGroup(context);
@@ -164,26 +172,29 @@ public final class LocalFunctionInfoContextCheck {
     }
   }
 
-  private static Map<String, Object> oversizeCaptures() {
+  /** Mixed capture banks: {@code ints} INT plus {@code refs} LIFTED physical slots. */
+  private static Map<String, Object> mixedBankRow(int ints, int refs) {
     Map<String, Object> base = row(9, "ds", 0);
     List<Object> sources = new ArrayList<>();
     List<Object> mappings = new ArrayList<>();
-    for (int i = 0; i < 65; i++) {
-      Map<String, Object> local = local("v" + i, i);
+    List<Object> physical = new ArrayList<>();
+    for (int i = 0; i < ints; i++) {
+      Map<String, Object> local = local("w" + i, i);
       sources.add(local);
-      mappings.add(Map.of("source", local, "physical", List.of()));
+      mappings.add(Map.of("source", local, "physical", List.of(local)));
+      physical.add(Map.of("id", local, "rep", "int"));
+    }
+    for (int i = 0; i < refs; i++) {
+      Map<String, Object> local = local("r" + i, ints + i);
+      sources.add(local);
+      mappings.add(Map.of("source", local, "physical", List.of(local)));
+      physical.add(Map.of("id", local, "rep", "lifted"));
     }
     base.put("source_captures", sources);
     base.put("capture_map", mappings);
-    return base;
-  }
-
-  private static Map<String, Object> oversizePhysical() {
-    Map<String, Object> base = row(9, "ds", 0);
-    List<Object> physical = new ArrayList<>();
-    for (int i = 0; i < 65; i++) physical.add(physical("r" + i, i));
     base.put("physical_captures", physical);
-    base.put("incoming_r", 66);
+    base.put("incoming_w", ints);
+    base.put("incoming_r", 1 + refs);
     return base;
   }
 
@@ -216,29 +227,29 @@ public final class LocalFunctionInfoContextCheck {
 
   private static void testLexicalAnchors() {
     LocalFunctionInfoContext fn =
-        LocalFunctionInfoContext.parse(List.of(row(11, "ds", 0))).getFirst();
+        LocalFunctionInfoContext.parse(List.of(row(9, "ds", 0))).getFirst();
     FinishedModuleReplay.Binding owner = fn.owner();
     PrivateInfoContext.LocalKey anchor = localKey("ds", 0);
     PrivateInfoContext.LocalKey thunkLocal = localKey("t", 9);
-    LexicalInfoContext anchoredThunk = new LexicalInfoContext(owner, List.of(0), 9, 9,
+    LexicalInfoContext anchoredThunk = new LexicalInfoContext(owner, List.of(0), 10, 10,
         new LexicalInfoContext.Thunk(thunkLocal, 0, List.of()), anchor);
-    LexicalInfoContext anchoredResume = new LexicalInfoContext(owner, List.of(0, 0, 1), 10, 10,
-        new LexicalInfoContext.Resume(9, List.of(LexicalInfoContext.Rep.LIFTED), List.of()),
+    LexicalInfoContext anchoredResume = new LexicalInfoContext(owner, List.of(0, 0, 1), 11, 11,
+        new LexicalInfoContext.Resume(10, List.of(LexicalInfoContext.Rep.LIFTED), List.of()),
         anchor);
     List<FinishedModuleReplay.FinishedMethod> methods = List.of(
         method(owner, 8, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1),
-        method(owner, 9, FinishedModuleReplay.InfoKind.THUNK, 0, 0, 0),
-        method(owner, 10, FinishedModuleReplay.InfoKind.RETURN_POINT, 1, 0, 1),
-        method(owner, 11, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1));
+        method(owner, 9, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1),
+        method(owner, 10, FinishedModuleReplay.InfoKind.THUNK, 0, 0, 0),
+        method(owner, 11, FinishedModuleReplay.InfoKind.RETURN_POINT, 1, 0, 1));
     check("anchored lexical rows join the same-owner local function",
         LocalFunctionFinishedChecks.validate(methods, List.of(fn),
-            List.of(anchoredThunk, anchoredResume)).equals(Set.of(3)));
-    LexicalInfoContext foreignAnchor = new LexicalInfoContext(owner, List.of(0, 0, 1), 10, 10,
-        new LexicalInfoContext.Resume(9, List.of(LexicalInfoContext.Rep.LIFTED), List.of()),
+            List.of(anchoredThunk, anchoredResume)).equals(Set.of(1)));
+    LexicalInfoContext foreignAnchor = new LexicalInfoContext(owner, List.of(0, 0, 1), 11, 11,
+        new LexicalInfoContext.Resume(10, List.of(LexicalInfoContext.Rep.LIFTED), List.of()),
         new PrivateInfoContext.LocalKey("binding", "v", "unknown", 7, null));
     refusesAnchoredJoin("lexical anchor outside the owner's local functions", methods,
         List.of(fn), List.of(anchoredThunk, foreignAnchor));
-    LexicalInfoContext foreignEntry = new LexicalInfoContext(owner, List.of(0, 0, 1), 10, 10,
+    LexicalInfoContext foreignEntry = new LexicalInfoContext(owner, List.of(0, 0, 1), 11, 11,
         new LexicalInfoContext.Resume(8, List.of(LexicalInfoContext.Rep.LIFTED), List.of()),
         anchor);
     refusesAnchoredJoin("anchored resume with a foreign entry", methods,

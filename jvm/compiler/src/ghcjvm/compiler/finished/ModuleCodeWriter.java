@@ -735,8 +735,14 @@ public final class ModuleCodeWriter {
     for (int i = 0; i < methods.size(); i++) {
       if (!localFunctionPositions.contains(i)) publicCandidates.add(methods.get(i));
     }
+    Map<FinishedModuleReplay.Binding, Set<Integer>> localLabels = new LinkedHashMap<>();
+    for (LocalFunctionInfoContext context : spec.localFunctionInfos()) {
+      localLabels.computeIfAbsent(context.owner(), ignored -> new LinkedHashSet<>())
+          .add(context.label());
+    }
     LexicalInfoContext.validatePlacement(spec.lexicalInfos(),
-        LexicalInfoContext.publicEntryIndices(spec.lexicalInfos(), publicCandidates));
+        LexicalInfoContext.publicEntryIndices(spec.lexicalInfos(), publicCandidates),
+        Map.copyOf(localLabels));
     BodyLiteralContext.validatePhysicalMethods(spec.bodyLiterals(), physicalLabels);
     Set<Integer> lexicalPositions = new LinkedHashSet<>();
     for (LexicalInfoContext context : spec.lexicalInfos()) {

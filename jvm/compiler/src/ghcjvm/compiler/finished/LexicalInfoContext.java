@@ -203,8 +203,23 @@ public record LexicalInfoContext(
   public static void validatePlacement(
       List<LexicalInfoContext> contexts,
       Map<FinishedModuleReplay.Binding, Integer> publicEntryIndices) {
+    validatePlacement(contexts, publicEntryIndices, Map.of());
+  }
+
+  /**
+   * Placement with validated local-function labels reserved per owner. The
+   * lexical label vector skips exactly the supplied same-owner local labels:
+   * locals sit dense after the owner's unanchored lexical range and anchored
+   * member rows follow the locals. Callers pass labels already validated by
+   * {@code LocalFunctionFinishedChecks}; arbitrary holes are still refused.
+   */
+  public static void validatePlacement(
+      List<LexicalInfoContext> contexts,
+      Map<FinishedModuleReplay.Binding, Integer> publicEntryIndices,
+      Map<FinishedModuleReplay.Binding, Set<Integer>> localFunctionLabelsByOwner) {
     Objects.requireNonNull(contexts, "lexicalInfo.contexts");
     Objects.requireNonNull(publicEntryIndices, "lexicalInfo.publicEntryIndices");
+    Objects.requireNonNull(localFunctionLabelsByOwner, "lexicalInfo.localFunctionLabels");
     if (contexts.isEmpty()) throw refused("lexical_infos must be nonempty when selected");
     Map<FinishedModuleReplay.Binding, Integer> ownerOrder = new LinkedHashMap<>();
     Set<Integer> publicLabels = new HashSet<>();
@@ -240,7 +255,10 @@ public record LexicalInfoContext(
       List<LexicalInfoContext> ownerRows = byOwner.getOrDefault(ownerEntry.getKey(), List.of());
       if (ownerRows.isEmpty()) continue;
       int expectedLabel = ownerEntry.getValue() + 1;
+      Set<Integer> reservedLocals =
+          localFunctionLabelsByOwner.getOrDefault(ownerEntry.getKey(), Set.of());
       for (LexicalInfoContext context : ownerRows) {
+        while (reservedLocals.contains(expectedLabel)) expectedLabel++;
         if (context.label() != expectedLabel++) {
           throw refused("lexical info labels are not dense after their public owner entry");
         }

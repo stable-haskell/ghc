@@ -255,8 +255,8 @@ skeletonPlacement tops doc = do
           rowBlock row=SkBlock (case row of LexicalThunkInfo{}->EntryBlock;LexicalResumeInfo{}->ResumeBlock) [] [] []
       pure (ident,SkBlock EntryBlock [] [] []
         :map rowBlock entryRows
-        ++map rowBlock memberRows
-        ++replicate (length locals) (SkBlock EntryBlock [] [] []))
+        ++replicate (length locals) (SkBlock EntryBlock [] [] [])
+        ++map rowBlock memberRows)
     else if constructorWorkerShape doc ident || algebraicTreeMainShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if algebraicFunctionShape doc ident then do
       infos<-deriveAlgebraicFunctionInfos doc ident 0
@@ -1318,7 +1318,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
           memberRows=[row | row<-infos, isJust (lexicalInfoFunction row)]
       uses<-deriveLiteralUses doc ident_ label
       refs<-lexicalGlobalRefs doc ident_
-      unless (labels==[label]++map lexicalInfoLabel entryRows++map lexicalInfoLabel memberRows++map lfiLabel localFunctions) (Left "lexical/local-function global placement disagrees with source")
+      unless (labels==[label]++map lexicalInfoLabel entryRows++map lfiLabel localFunctions++map lexicalInfoLabel memberRows) (Left "lexical/local-function global placement disagrees with source")
       let binding=ModuleBinding ident_ LM.KindCaf (Just label) Nothing Nothing Nothing Nothing Nothing refs Nothing
             (Just (BodyInfo ("b"++show label++".info") [] [] Nothing))
           alt=RefLexicalBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"] infos localFunctions uses

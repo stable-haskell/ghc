@@ -797,5 +797,97 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
                 self.assertEqual(counters, expected_summary)
 
 
+def _check_capture_map(source_captures, capture_map, physical_ids):
+    """Mirror of the finished-check capture-map refusal.
+
+    Each map row must name its own source capture in source order and may
+    only reference materialized physical slots. Anything else is refused.
+    """
+    if len(source_captures) != len(capture_map):
+        raise ValueError('local Function source captures and capture map have different lengths')
+    physical = set(physical_ids)
+    for index, row in enumerate(capture_map):
+        source, slots = row
+        if source != source_captures[index]:
+            raise ValueError('local Function capture map is not source-ordered')
+        if not set(slots) <= physical:
+            raise ValueError('local Function capture map refers to absent physical slots')
+    return True
+
+
+def _check_bank_geometry(formal_arity, physical_reps):
+    """Mirror of the native per-bank physical-layout contract.
+
+    Each bank holds at most 64 slots: incomingW counts int captures and
+    incomingR counts the lifted formals plus lifted env captures. No total
+    cap applies across banks, so 64 int plus 63 lifted env slots with one
+    lifted formal (127 physical) is accepted while 65 in one bank is refused.
+    The formal-arity floor is owned by the native/Java consumers (nullary
+    thunk locals such as ds_main_sat/2 carry 0 formals), so only the 0..64
+    range and the per-bank sums are pinned here.
+    """
+    if not 0 <= formal_arity <= 64:
+        raise ValueError('local Function formal arity is outside 0..64')
+    if any(rep not in ('int', 'lifted') for rep in physical_reps):
+        raise ValueError('local function physical capture representation is unsupported')
+    incoming_w = sum(1 for rep in physical_reps if rep == 'int')
+    incoming_r = formal_arity + sum(1 for rep in physical_reps if rep == 'lifted')
+    if incoming_w > 64 or incoming_r > 64:
+        raise ValueError('local Function Info bank geometry exceeds 64 slots')
+    return incoming_w, incoming_r
+
+
+class LocalFunctionRefusalSourceControls(unittest.TestCase):
+    def test_capture_map_accepts_source_ordered_fixture_captures(self):
+        # Positive rows derived from the pinned cgrun008/009 free sets; the
+        # source capture at each row owns that row's map entry.
+        cases = [
+            ([('ds', 0)], [(('ds', 0), [('ds', 0)])], [('ds', 0)]),
+            ([('ds3', 0), ('ds5', 0), ('ds4', 0), ('ds', 0)],
+             [((name, 0), [(name, 0)]) for name in ('ds3', 'ds5', 'ds4', 'ds')],
+             [('ds3', 0), ('ds5', 0), ('ds4', 0), ('ds', 0)]),
+            ([('ds9', 0), ('ds5', 0)],
+             [(('ds9', 0), [('ds9', 0)]), (('ds5', 0), [('ds5', 0)])],
+             [('ds9', 0), ('ds5', 0)]),
+            ([], [], []),
+        ]
+        for source_captures, capture_map, physical in cases:
+            with self.subTest(source_captures=source_captures):
+                self.assertTrue(_check_capture_map(source_captures, capture_map, physical))
+
+    def test_capture_map_refuses_recorded_source_mismatch(self):
+        # The recorded carrier regression: the mapped row sets
+        # source_captures[ds5] but the capture map row names source ds0.
+        with self.assertRaisesRegex(ValueError, 'not source-ordered'):
+            _check_capture_map([('ds5', 0)], [(('ds', 0), [('ds5', 0)])], [('ds5', 0)])
+        with self.assertRaisesRegex(ValueError, 'absent physical slots'):
+            _check_capture_map([('ds5', 0)], [(('ds5', 0), [('ds0', 0)])], [('ds5', 0)])
+        with self.assertRaisesRegex(ValueError, 'different lengths'):
+            _check_capture_map([('ds5', 0), ('ds', 0)], [(('ds5', 0), [('ds5', 0)])],
+                               [('ds5', 0), ('ds', 0)])
+
+    def test_bank_geometry_accepts_127_mixed_slots(self):
+        physical = ['int'] * 64 + ['lifted'] * 63
+        self.assertEqual(_check_bank_geometry(1, physical), (64, 64))
+        self.assertEqual(len(physical), 127)
+
+    def test_bank_geometry_refuses_65_same_bank_slots(self):
+        with self.assertRaisesRegex(ValueError, 'exceeds 64 slots'):
+            _check_bank_geometry(1, ['int'] * 65)
+        with self.assertRaisesRegex(ValueError, 'exceeds 64 slots'):
+            _check_bank_geometry(1, ['lifted'] * 65)
+        with self.assertRaisesRegex(ValueError, 'outside 0..64'):
+            _check_bank_geometry(65, [])
+
+    def test_fixture_locals_fit_per_bank_geometry(self):
+        # (formal_arity, env capture count) for every pinned local function:
+        # the closed entry thunks (0, 0), ds/0, ds5/0, nullary ds_main_sat/2,
+        # and the closed main_sat/19 predicate. All are lifted-only and far
+        # below either bank limit.
+        for arity, env in ((0, 0), (1, 1), (1, 4), (0, 2), (1, 0)):
+            incoming_w, incoming_r = _check_bank_geometry(arity, ['lifted'] * env)
+            self.assertEqual((incoming_w, incoming_r), (0, arity + env))
+
+
 if __name__ == '__main__':
     unittest.main()

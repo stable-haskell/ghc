@@ -55,7 +55,9 @@ final class LocalFunctionFinishedChecks {
     for (Map.Entry<FinishedModuleReplay.Binding, List<LocalFunctionInfoContext>> entry : byOwner.entrySet()) {
       int base = publicEntries.get(entry.getKey());
       for (LexicalInfoContext lexical : lexicalInfos) {
-        if (lexical.owner().equals(entry.getKey())) base = Math.max(base, lexical.label());
+        if (lexical.functionId() == null && lexical.owner().equals(entry.getKey())) {
+          base = Math.max(base, lexical.label());
+        }
       }
       List<LocalFunctionInfoContext> rows = entry.getValue();
       for (int i = 0; i < rows.size(); i++) {

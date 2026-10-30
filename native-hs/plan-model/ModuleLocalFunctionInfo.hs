@@ -13,8 +13,8 @@ import FinishedMethod (InfoKind (Function), MethodInfo (..))
 import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json (JVal (..))
-import ModuleLexicalInfo (LexicalCapture (..), LexicalInfo, lexicalInfoFunction, lexicalInfoLabel, encodeLocal, decodeLocal
- , deriveLexicalInfos, deriveMemberLexicalInfos, validateLexicalInfoRows)
+import ModuleLexicalInfo (LexicalCapture (..), LexicalInfo, lexicalInfoLabel, encodeLocal, decodeLocal
+ , deriveLexicalInfos, deriveMemberLexicalInfos, validateLexicalInfoRowsWithLocals)
 import ModuleLexicalThunkPlan
 import PlanModel (PJson (..), asArr, asInt, asObj, asStr, planField)
 
@@ -184,8 +184,8 @@ keys ctx required optional fields=unless (nub names==names && all (`elem` names)
   && all (`elem` (required++optional)) names) (Left (ctx++": missing, duplicate or unknown field"))
  where names=map fst fields
 
--- | Source derive statically-known local-function Info rows after the
--- existing lexical thunk/return-point range. The owner remains the public
+-- | Source derive statically-known local-function Info rows dense after
+-- the unanchored entry-body lexical range. The owner remains the public
 -- top-level binding; these identities are only code targets.
 deriveLocalFunctionInfos :: AstDoc -> LM.Identity -> Integer -> [LexicalInfo]
  -> Either String [LocalFunctionInfo]
@@ -232,24 +232,24 @@ lexicalRouteIsStandalone doc owner =
   Right (_, locals)->not (ownerHasStaticGroups doc owner) || not (null locals)
   Left _->False
 
--- | Entry-body lexical rows plus anchored member-body rows plus local
--- function rows, in the module-global label order the collection join
--- and method emission consume: entry, entry rows, locals, member rows.
--- Callers that only need the entry-body range keep using
--- 'deriveLexicalInfos' directly.
+-- | Entry-body lexical rows plus local-function rows plus anchored
+-- member-body rows, in the module-global label order the collection
+-- join and method emission consume: entry, entry rows, locals, member
+-- rows. Locals sit dense immediately after the unanchored entry-body
+-- range; member rows follow all locals. Member anchors cover every
+-- planned local function in exact source order and labels, including
+-- event-free members that emit no rows. Callers that only need the
+-- entry-body range keep using 'deriveLexicalInfos' directly.
 deriveLexicalInfosWithMembers :: AstDoc -> LM.Identity -> Integer
  -> Either String ([LexicalInfo], [LocalFunctionInfo])
 deriveLexicalInfosWithMembers doc owner base = do
   entryRows <- deriveLexicalInfos doc owner base
   let afterEntry = base + toInteger (length entryRows)
-  (memberRows, anchors) <- deriveMemberLexicalInfos doc owner (afterEntry+1)
-  let afterMembers = afterEntry + toInteger (length memberRows)
-  locals <- deriveLocalFunctionInfos doc owner base (entryRows ++ memberRows)
-  unless (length anchors == length locals
-    && all (`elem` map lfiIdentity locals) (map fst anchors))
-    (Left "member anchors disagree with planned local functions")
-  unless (null locals || lfiLabel (head locals) == afterMembers+1)
-    (Left "local-function labels are not dense after the anchored member range")
+  locals <- deriveLocalFunctionInfos doc owner base entryRows
+  let anchors = [(lfiIdentity row, lfiLabel row) | row <- locals]
+      afterLocals = afterEntry + toInteger (length locals)
+  memberRows <- deriveMemberLexicalInfos doc owner (afterLocals+1) anchors
   let full = entryRows ++ memberRows
-  unless (null full) (validateLexicalInfoRows owner base anchors full)
+  unless (null full)
+    (validateLexicalInfoRowsWithLocals owner base (map snd anchors) anchors full)
   pure (full, locals)

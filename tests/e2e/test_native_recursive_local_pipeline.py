@@ -404,5 +404,151 @@ class NativeRecursiveLocalPipeline(unittest.TestCase):
         _run_cgrun008_pipeline(self)
 
 
+def _nested_closure_plan(test: unittest.TestCase, case: str):
+    """Planned local functions: nested closure-kind bindings in source order.
+
+    The entry owner (top-level non-exported ``main_sat`` closure) is the
+    public THUNK0 carrier, not a local function; every closure bound inside
+    its body is a planned local, including closed/event-free ones.
+    """
+    doc_bytes, _ = _capture_document(test, case)
+    doc = json.loads(doc_bytes)
+    owners = [binding for binding in _top_bindings(doc)
+              if binding.get('binder', {}).get('id', {}).get('name') == 'main_sat'
+              and binding.get('binder', {}).get('id', {}).get('ord') == 0
+              and binding.get('rhs', {}).get('kind') == 'closure']
+    test.assertEqual(len(owners), 1)
+    plan: list[dict] = []
+
+    def visit(node) -> None:
+        if isinstance(node, dict):
+            if node.get('e') == 'let':
+                for binding in node.get('binds', []):
+                    rhs = binding.get('rhs', {})
+                    if rhs.get('kind') == 'closure':
+                        ident = binding.get('binder', {}).get('id', {})
+                        plan.append({
+                            'name': ident.get('name'), 'ord': ident.get('ord'),
+                            'update': rhs.get('update'),
+                            'args': [(arg.get('id', {}).get('name'), arg.get('id', {}).get('ord'))
+                                     for arg in rhs.get('args', [])],
+                            'free': [(free.get('name'), free.get('ord'))
+                                     for free in rhs.get('free', [])],
+                        })
+            for child in node.values():
+                visit(child)
+        elif isinstance(node, list):
+            for child in node:
+                visit(child)
+
+    visit(owners[0]['rhs'].get('body'))
+    return owners[0], plan
+
+
+def _place_owner_block(entry_label: int, unanchored_count: int, local_ids: list,
+                       members_per_local: int = 2) -> dict:
+    """Reference model of the approved anchor placement seam.
+
+    Per owner: public entry -> unanchored entry-body lexical rows ->
+    localFunction FUNCTION rows -> anchored member lexical rows. Locals are
+    dense immediately after the unanchored range; members follow all locals.
+    """
+    unanchored = list(range(entry_label + 1, entry_label + 1 + unanchored_count))
+    first_local = entry_label + unanchored_count + 1
+    local_labels = {lid: first_local + i for i, lid in enumerate(local_ids)}
+    cursor = first_local + len(local_ids) - 1 if local_ids else entry_label + unanchored_count
+    member_rows = []
+    for lid in local_ids:
+        for role in ('thunk', 'resume')[:members_per_local]:
+            cursor += 1
+            member_rows.append({'anchor': lid, 'role': role, 'label': cursor,
+                                'entry_label': local_labels[lid]})
+    return {'entry': entry_label, 'unanchored': unanchored,
+            'locals': local_labels, 'members': member_rows, 'block_end': cursor}
+
+
+class LocalFunctionPlacementSourceControls(unittest.TestCase):
+    def test_planned_locals_exact_source_order_cgrun008(self):
+        _, plan = _nested_closure_plan(self, 'cgrun008')
+        self.assertEqual(
+            [(row['name'], row['ord'], row['update'], row['args'], row['free'])
+             for row in plan],
+            [('main_sat', 0, 'updatable', [], []),
+             ('ds', 0, 'reentrant', [('ds1', 0)], [('ds', 0)]),
+             ('ds5', 0, 'reentrant', [('ds6', 0)],
+              [('ds3', 0), ('ds5', 0), ('ds4', 0), ('ds', 0)]),
+             ('ds_main_sat', 2, 'updatable', [], [('ds9', 0), ('ds5', 0)])])
+
+    def test_planned_locals_exact_source_order_cgrun009(self):
+        _, plan = _nested_closure_plan(self, 'cgrun009')
+        self.assertEqual(
+            [(row['name'], row['ord'], row['update'], row['args'], row['free'])
+             for row in plan],
+            [('main_sat', 0, 'updatable', [], []),
+             ('main_sat', 19, 'reentrant', [('x', 0)], [])])
+        # Both locals capture nothing: the closed entry thunk and the local
+        # predicate are event-free yet still planned local functions and must
+        # keep their member anchors.
+        self.assertEqual(plan[0]['free'], [])
+        self.assertEqual(plan[1]['free'], [])
+
+    def test_member_anchors_cover_all_planned_functions_in_source_order(self):
+        expected = {
+            'cgrun008': [('main_sat', 0), ('ds', 0), ('ds5', 0), ('ds_main_sat', 2)],
+            'cgrun009': [('main_sat', 0), ('main_sat', 19)],
+        }
+        for case, anchors in expected.items():
+            with self.subTest(case=case):
+                _, plan = _nested_closure_plan(self, case)
+                observed = [(row['name'], row['ord']) for row in plan]
+                self.assertEqual(observed, anchors)
+                self.assertEqual(len(set(observed)), len(observed),
+                                 'member anchors must be unique per owner')
+                # Constructor bindings are not functions and take no anchor.
+                self.assertNotIn(('ds_main_sat', 0), observed)
+                self.assertNotIn(('ds_main_sat', 1), observed)
+                self.assertNotIn(('ds_main_sat', 3), observed)
+
+    def test_placement_seam_entry_unanchored_locals_members(self):
+        shapes = {
+            'cgrun008': [('main_sat', 0), ('ds', 0), ('ds5', 0), ('ds_main_sat', 2)],
+            'cgrun009': [('main_sat', 0), ('main_sat', 19)],
+        }
+        for case, local_ids in shapes.items():
+            for unanchored_count in (0, 2):
+                with self.subTest(case=case, unanchored=unanchored_count):
+                    block = _place_owner_block(0, unanchored_count, local_ids)
+                    ordered = sorted(block['locals'].values())
+                    self.assertEqual(ordered, list(range(ordered[0], ordered[0] + len(local_ids))))
+                    self.assertEqual(ordered[0], max([0] + block['unanchored']) + 1,
+                                     'locals must be dense right after the unanchored range')
+                    self.assertEqual([row['anchor'] for row in block['members']],
+                                     [lid for lid in local_ids for _ in ('thunk', 'resume')])
+                    for row in block['members']:
+                        self.assertEqual(row['entry_label'], block['locals'][row['anchor']],
+                                         'member resume must retain its exact anchor entry')
+                        self.assertLess(row['entry_label'], row['label'],
+                                        'member entry label must precede the member label')
+                        self.assertGreater(row['label'], ordered[-1])
+                    lexical = {0} | set(block['unanchored']) | {row['label'] for row in block['members']}
+                    full = set(range(0, block['block_end'] + 1))
+                    self.assertEqual(full - set(ordered), lexical,
+                                     'lexical labels skip exactly the validated local indices')
+                    self.assertEqual(full, lexical | set(ordered),
+                                     'the physical block must be dense and globally unique')
+
+    def test_placement_blocks_stay_globally_unique_across_owners(self):
+        first = _place_owner_block(
+            0, 1, [('main_sat', 0), ('ds', 0), ('ds5', 0), ('ds_main_sat', 2)])
+        second = _place_owner_block(
+            first['block_end'] + 1, 0, [('main_sat', 0), ('main_sat', 19)])
+        seen = ([first['entry']] + first['unanchored'] + list(first['locals'].values())
+                + [row['label'] for row in first['members']]
+                + [second['entry']] + list(second['locals'].values())
+                + [row['label'] for row in second['members']])
+        self.assertEqual(sorted(seen), list(range(second['block_end'] + 1)),
+                         'cross-owner bounds must account the entire physical block')
+
+
 if __name__ == '__main__':
     unittest.main()

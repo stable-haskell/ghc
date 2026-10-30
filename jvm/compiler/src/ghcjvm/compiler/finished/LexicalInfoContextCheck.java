@@ -387,6 +387,19 @@ public final class LexicalInfoContextCheck {
     LexicalInfoContext.validatePlacement(anchored, publicEntries);
     check("anchored rows ride the dense label range after the public body", true);
 
+    Map<String, Object> memberThunk = copy(anchoredThunk);
+    memberThunk.put("label", 5);
+    memberThunk.put("info_index", 5);
+    memberThunk.put("path", List.of(0, 1));
+    memberThunk.put("local", local("inner#2", 2));
+    List<LexicalInfoContext> skipped = parse(List.of(localThunk, nestedResume, publicResume,
+        memberThunk));
+    LexicalInfoContext.validatePlacement(skipped, publicEntries,
+        Map.of(binding(), Set.of(4)));
+    check("anchored member rows follow the reserved local label", true);
+    placementRefused("unreserved label holes still refuse with locals present",
+        skipped, publicEntries);
+
     Map<String, Object> samePathOtherAnchor = copy(anchoredThunk);
     samePathOtherAnchor.put("function_id", local("ds5", 1));
     samePathOtherAnchor.put("label", 5);

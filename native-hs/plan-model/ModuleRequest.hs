@@ -700,12 +700,14 @@ decodeRefBodyAlt ctx val = do
             Just functions->do
               rows<-asArr (ctx++".local_function_infos") functions
                 >>= mapM (decodeLocalFunctionInfo decodeIdentity (ctx++".local_function_infos[]"))
-              let firstLocal=case reverse infos of
+              let entryRows=[row | row<-infos, isNothing (lexicalInfoFunction row)]
+                  firstLocal=case reverse entryRows of
                     row:_->lexicalInfoLabel row+1
                     []->label+1
               validateLocalFunctionInfoRows ident firstLocal rows
               pure rows
-          validateLexicalInfoRows ident label
+          validateLexicalInfoRowsWithLocals ident label
+            [lfiLabel row | row<-localFunctions]
             [(lfiIdentity row,lfiLabel row) | row<-localFunctions] infos
           literals<-case lookup "literal_uses" kvs of
             Nothing->pure []
@@ -1387,13 +1389,14 @@ validateBodyAlt r providedIds importIds alt = do
       unless (rbaKind alt==Thunk && rbaArity alt==0 && null (rbaCaptures alt)
         && null (rbaArgSpells alt) && rbaResultReps alt==["lifted"])
         (Left (ctx++": lexical public entry must remain a closed THUNK0"))
-      validateLexicalInfoRows (rbaIdent alt) (rbaLabel alt)
+      let entryRows=[row | row<-bodyAltLexicalInfos alt, isNothing (lexicalInfoFunction row)]
+      validateLexicalInfoRowsWithLocals (rbaIdent alt) (rbaLabel alt)
+        [lfiLabel row | row<-bodyAltLocalFunctionInfos alt]
         [(lfiIdentity row,lfiLabel row) | row<-bodyAltLocalFunctionInfos alt]
         (bodyAltLexicalInfos alt)
-      let entryRows=[row | row<-bodyAltLexicalInfos alt, isNothing (lexicalInfoFunction row)]
       validateLiteralUses (rbaLabel alt) entryRows (bodyAltLiteralUses alt)
       unless (null (bodyAltLocalFunctionInfos alt)) $ do
-        let firstLocal=case reverse (bodyAltLexicalInfos alt) of
+        let firstLocal=case reverse entryRows of
               row:_->lexicalInfoLabel row+1
               []->rbaLabel alt+1
         validateLocalFunctionInfoRows (rbaIdent alt) firstLocal (bodyAltLocalFunctionInfos alt)
