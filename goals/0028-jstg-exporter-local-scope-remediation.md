@@ -2237,20 +2237,22 @@ corrections. Existing source-agent bounds stay distinct from product limits.
 
 | Owner | Actual phase / exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integration/review/heavy owner; heavy FREE after installed-prune fresh/changed PASS211.264s and atomicity PASS137.426s | Qualified composed92b compiler +6a064 planner installed separately. Next consume retained compiler correction; no repeated pruning broad gate. |
+| Root / Sol | Sole integration/review/resource owner; exact native-plan source-check slot RESERVED to compilerMuse until17:48KST, <=3changed checks through existing normal guard; no concurrent heavy | e2cd133fc intakenf0bc23f4d; count-scope fixed624bdb5e3. Plancheck10/11 fail on real type/signature drift; author has logs. Expensive assembled install/acceptance remain Root-only. |
 | Native Haskell +Java authors | SAFE HANDOFF; original dirty WTs/hash snapshots preserved; no active Codex authors | No new/refilled native implementation/research/ledger lanes under DIRECT14:30 MUSE-FIRST. |
-| Muse compiler | Retained continuation LIVE15:29:38KST; original absolute deadline16:38:36; <=2children, none observed at launch | Large end-to-end local-function emission/consumer/installed008 outcome. Prior call ended normally15:16:09 delivering source-only040c790bb; no008 emitted/runtime success. Native/Java/test child boundaries remain disjoint; Root returns actual checks. |
+| Muse compiler | Retained author continuation LIVE17:22:28KST,7200s/512steps, <=2isolatedchildren; earlier window stopped143 at16:38:36 aftere2 commit | Finish native/Java placement, capturebank contract, carrier fixture and real008emission/installed result; owns immediate diagnostics under bounded source-check reservation. Original commits/partial/failed evidence retained. |
 | Muse pruning | NORMAL TERMINAL15:44:34, source26e12bfaf intaken6a0642b9b; no active child | Streaming projection/refusal correction passes full209link384MiB probe and independent oracle/JAR parity; Root qualifying new installed planner. Author retained for any actual correction. |
-| Muse memory | LIVE16:17:19KST, isolated jvm-ghc-wt-muse-memory-20261030,7200s/512steps, <=1child | Reconcile then close ONE ready pinned-ByteArray lifecycle gap under0011/0024 (D008/016/020/025); parent ONLY ByteArray.java/ByteArrayOps.java, child new pinned-lifecycle tests/fixtures. Existing families/oracles reused; no duplicate inventory. Root alone qualifies. |
+| Muse memory | Retained author correction LIVE17:22:28KST,3600s, <=1isolatedchild; original normalterminal16:28:56 source664f2fdd1 NOT integrated | Retract/reconcile unsupported resizealignment requirement; preserve candidate history, deliver defined overlap/originalalignment/freeze/lifetime tests. Root baseline existingalignment component216PASS; native/JAR qualifier pending, no newprimopcount. |
 | Prior ledger/upstream/timing/runtime authors | Delivered/retired, not active implementation | Existing ledger; no duplicate reporting lane. Qualified runtime components retained; compiled scheduler/STM qualification open. |
 
-Actual at15:54: compiler Muse process51398 confirmed live; its two workflow
-children have completed (Java delivery integrated, regression child no changes).
-Pruning Muse call completed normally15:44:34; not counted live. Root finished the
-single heavy install/qualification batch; its lease is now FREE. No new Codex lanes. Ready compiler
-capture/constructor fixes and native method emission remain with that author;
-unused child capacity has no new unrelated filler work. Original deadlines,
-source journals, prior failures and immutable92b prefix preserved.
+Actual17:28: both retained Muse roots restarted from delivered cleanbranches;
+children count onlywhenobserved. Earlier compiler sourcewindow stopped at
+its originaldeadline (143/wall), memorynormalcompletion; original prompts,
+journals/results archived before newcalls. No native Codex lanes refilled.
+Root reserved single heavy slot to compiler author ONLY until17:48 for <=3
+changed nativeplan checks via existing exact guard/template in OWNERSHIP;
+Root runs no competingheavy. Cheap typecheck feedback stays with author;
+no broader execution permission/capraise/framework. Expensive assembled
+acceptance still Root after consequential review. Retain unchangedpruningPASS.
 
 Root consequential placement agreement16:19 (compiler Muse ROOT-CHECKS):
 explicit additive layout is publicentry ->unanchoredlexical ->localFUNCTION
