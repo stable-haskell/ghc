@@ -1136,6 +1136,15 @@ native-prune-without-python-assets-check: ## Run maintained installed --prune fr
 	  { echo "native-prune-without-python-assets-check: requires an admitted controller, installed native command and native-only fixture record" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_prune_without_python_assets.py -f -v
 
+.PHONY: native-practical-no-python-check
+native-practical-no-python-check: ## Practical no-Python fresh/changed --prune acceptance with failing interpreter shims (one heavy lease; bound native-only installation)
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" && \
+	  test -n "$${GHC_JVM_NATIVE_ONLY_FIXTURE:-}" && test -z "$${GHC_JVM_PYTHON_ASSETS_FIXTURE:-}" || \
+	  { echo "native-practical-no-python-check: requires the admitted one-heavy controller, native-only fixture, installed command and caller-bound profile" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_practical_no_python_pipeline.py -f -v PracticalNoPythonPipeline.test_practical_fresh_changed
+
 .PHONY: native-tool-runtime-roots-pipeline-check
 native-tool-runtime-roots-pipeline-check: ## Run the missing-root negative E2E (resource clone minus one declared store root refuses pre-JAR) inside an admitted controller
 	@set -eu; \
