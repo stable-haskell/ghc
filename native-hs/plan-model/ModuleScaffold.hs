@@ -93,11 +93,13 @@ import FinishedMethod
   , FinishedOp
     ( FArrayLoad
     , FArrayLoadLong
+    , FArrayStore
     , FArrayStoreLong
     , FGetField
     , FGoto
     , FIfEq
     , FIfNe
+    , FInvokeStatic
     , FInvokeVirtual
     , FIReturn
     , FLabel
@@ -105,6 +107,7 @@ import FinishedMethod
     , FLoadInt
     , FLoadRef
     , FLoadWord
+    , FNew
     , FPop
     , FPutField
     , FStoreInt
