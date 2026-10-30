@@ -116,24 +116,26 @@ parseCNumber input offset =
 
 -- | Canonical strings: raw control characters refused; only @\"@,
 -- @\\\\@ and @\\u00xx@ (lowercase hex, control characters only) escapes.
--- Escape-free runs stay slices of the input; only escape sequences pass
--- through the builder, so no per-character 'String' is built.
+-- Escape-free leaves share the owned document buffer. Only escaped leaves
+-- need a builder; small plain leaves must not retain separate builder arrays.
 parseCText :: Text.Text -> Int -> Either String (Text.Text, Text.Text, Int)
-parseCText input offset = scan input offset input offset mempty
+parseCText input offset = scan input offset input offset mempty False
   where
-    scan rest off runStart runOff acc = case Text.uncons rest of
+    scan rest off runStart runOff acc escaped = case Text.uncons rest of
       Nothing -> Left "V1.1: unterminated string"
       Just (c, after)
         | c == '"' ->
             let chunk = Text.take (off - runOff) runStart
-            in Right (LazyText.toStrict (Builder.toLazyText (acc <> Builder.fromText chunk)), after, off + 1)
+            in if escaped
+                 then Right (LazyText.toStrict (Builder.toLazyText (acc <> Builder.fromText chunk)), after, off + 1)
+                 else Right (chunk, after, off + 1)
         | c < '\x20' -> Left "V1.1: raw control character in string"
         | c == '\\' -> do
             (ech, afterEsc, consumed) <- parseCEscape after
             let chunk = Text.take (off - runOff) runStart
                 off' = off + 1 + consumed
-            scan afterEsc off' afterEsc off' (acc <> Builder.fromText chunk <> Builder.singleton ech)
-        | otherwise -> scan after (off + 1) runStart runOff acc
+            scan afterEsc off' afterEsc off' (acc <> Builder.fromText chunk <> Builder.singleton ech) True
+        | otherwise -> scan after (off + 1) runStart runOff acc escaped
 
 parseCEscape :: Text.Text -> Either String (Char, Text.Text, Int)
 parseCEscape input = case Text.uncons input of
