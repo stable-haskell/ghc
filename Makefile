@@ -4006,7 +4006,7 @@ native-frontend-exec-binding-check-build: ## Strict single-job build of the asse
 	  native-hs/frontend-exec-binding/FrontendExecBindingCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/frontend-exec-binding-check"
 
-native-canonical-depth-check-build: ## Strict single-job build of the canonical depth-256 coverage check (same qualified argv/packages as native-jar-check-build; exact -i closure canonical-depth-check, jstg-validate (19 prod modules), jstg-reader; separate owned obj/dumps; caller binds exact pinned schema (byte identity caller-owned) + retained abb48786 document; run with +RTS -M384m -RTS; pure legs, no tools needed)
+native-canonical-depth-check-build: ## Strict single-job build of the bounded canonical depth coverage check (same qualified argv/packages as native-jar-check-build; exact -i closure canonical-depth-check, jstg-validate (19 prod modules), jstg-reader; separate owned obj/dumps; caller binds exact pinned schema (byte identity caller-owned) + retained abb48786 document; run with +RTS -M384m -RTS; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/canonicaldepthcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/canonicaldepth-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
@@ -4015,6 +4015,20 @@ native-canonical-depth-check-build: ## Strict single-job build of the canonical 
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix canonical-depth-check \
 	  native-hs/canonical-depth-check/CanonicalDepthCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/canonical-depth-check"
+
+.PHONY: native-jstg-ast-check-build native-canonical-reader-check
+native-jstg-ast-check-build: ## Build the focused structured JSTG decoder checks with the pinned GHC
+	@mkdir -p "$(BUILD_ROOT)/native-cli/astcheck-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 5 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate \
+	  native-hs/jstg-ast/AstCheck.hs -outputdir "$(BUILD_ROOT)/native-cli/astcheck-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/ast-check"
+
+native-canonical-reader-check: native-canonical-depth-check-build native-jstg-ast-check-build ## Check canonical/AST admission and refusal boundaries; SCHEMA_JSON and ACTUAL_JSTG must name bound inputs (one heavy lease)
+	@test -f "$(SCHEMA_JSON)" && test -f "$(ACTUAL_JSTG)" || { echo "SCHEMA_JSON=<bound schema> ACTUAL_JSTG=<bound retained document> required" >&2; exit 2; }
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/canonical-depth-check" +RTS -M384m -RTS "$(SCHEMA_JSON)" "$(ACTUAL_JSTG)"
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/ast-check" +RTS -M384m -RTS
 
 native-schema-probe-build: ## Strict single-job build of the recurring schema-evaluation probe (pinned GHC argv with owned dumps; recurring command: $(BUILD_ROOT)/native-cli/bin/schema-probe [--stats|--timings] SCHEMA DOC with caller-bound bytes; exact -i closure schema-probe, jstg-validate, jstg-reader, jstg-input; separate owned obj/dumps; source-only until F batch)
 	@set -eu; \

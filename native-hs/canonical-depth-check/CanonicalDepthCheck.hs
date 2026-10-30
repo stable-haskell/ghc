@@ -2,7 +2,7 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Focused checks for the explicit canonical depth-512 coverage cohort.
 --
--- Usage: CanonicalDepthCheck SCHEMA RETAINED_ARITHINT8_DOCUMENT
+-- Usage: CanonicalDepthCheck SCHEMA RETAINED_DOCUMENT
 -- The caller binds the exact pinned schema and original-source/O0/FE830
 -- Schema SHA256 28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11; byte identity is caller-owned.
 -- document abb487865619018382df0b11c324c04903e98e6cc600b65fd6c7d5d3522ebb75.
@@ -189,14 +189,14 @@ main = do
       case parseJson schemaRaw of
         Left reason -> hPutStrLn stderr ("BAD bound schema: " ++ take 512 reason) >> exitFailure
         Right schema -> do
-          canonical <- assert "retained-original-ArithInt8-canonical-pass" (validateCanonical actual == Pass)
+          canonical <- assert "bound-actual-document-canonical-pass" (validateCanonical actual == Pass)
           let stages = validatePipelineStages schema actual
           mapM_ (\(name, verdict) -> putStrLn ("ACTUAL " ++ name ++ " " ++ verdictNote verdict)) stages
-          exact <- assert "retained-original-ArithInt8-ALL-ten-ordered-Pass-barriers"
+          exact <- assert "bound-actual-document-ALL-ten-ordered-Pass-barriers"
             (map fst stages == expectedStages && all ((== Pass) . snd) stages)
-          full <- assert "retained-original-ArithInt8-public-pipeline-pass" (validatePipeline schema actual == Pass)
+          full <- assert "bound-actual-document-public-pipeline-pass" (validatePipeline schema actual == Pass)
           let count = length results + length barriers + 3
           if and (results ++ barriers ++ [canonical, exact, full])
             then putStrLn ("CanonicalDepthCheck: " ++ show count ++ " checks passed; real document all ten stages")
             else exitFailure
-    _ -> hPutStrLn stderr "usage: CanonicalDepthCheck SCHEMA RETAINED_ARITHINT8_DOCUMENT" >> exitFailure
+    _ -> hPutStrLn stderr "usage: CanonicalDepthCheck SCHEMA RETAINED_DOCUMENT" >> exitFailure
