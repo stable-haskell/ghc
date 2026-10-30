@@ -2249,6 +2249,21 @@ has been established; genuine workflow dispatch is requested at ready seams.
 Original calls, commits, prompts, results and private journals preserved before
 continuation; absolute original source windows and product limits unchanged.
 
+Latest Root feedback15:36KST: native plan builds7/8/9 expose typo,
+new shadowed names, then missed 6-argument lexical constructor sites. First
+two mechanically fixed0671c76b1/6d573f43b; third returned to retained Muse.
+Java batch COMPILES20.685s; lexical context and method geometry controls PASS.
+Local-function carrier remains FAIL on a misbound positive fixture (source
+capture ds5 vs capture-map ds); strict rejection is correct. Retained author
+owns fixture correction. Existing actual native T7689 envelope exact87d74fe...
+full collector/replay/generated-class verification PASS47.252s; no new upstream
+or runtime execution claim. Invocation/read sandbox setup failures preserved;
+owned input copy repaired without relaxing profile. Muse delivered1d60df0d5
+CAF THUNK0 owner correction, reviewed/intaken; new carrier fixture still owed.
+A real Muse host.parallel workflow launched two tasks; one isolated child WT
+is observed and its Java delivery integrated by Muse. Parent retains native
+emission/author fixes; no new Codex workers or general orchestration layer.
+
 Functional compiler milestone: actual cgrun008 closure-plan/negative controls
 PASS10.324s, Root14fcb6dae, evidence
 /private/tmp/jvm-ghc-native-local-function-plan-check-6. Earlier warnings/layout
