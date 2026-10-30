@@ -171,6 +171,7 @@ import ModuleLexicalCarrierContext (lexicalSourceShape, validateRequestFinishedM
 import ModuleLexicalInfo (LexicalInfo, encodeLexicalInfo)
 import ModuleLocalFunctionInfo (LocalFunctionInfo (..), encodeLocalFunctionInfo)
 import ModuleBodyLiteralPool (BodyLiteral, deriveBodyLiterals, encodeBodyLiteral)
+import ModuleCandidateRequest (lifecycleWorkerShape, lowerLifecycleEntryMethods)
 import ModuleListConstructorLetMethods (lowerListConstructorLetMethods)
 import ModulePrivateInfo (PrivateInfo (..), closedLetShape)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
@@ -463,7 +464,7 @@ collectionEnvelope docHash srcHash raw doc = do
   -- their body alternative from the same probe, so the two agree by
   -- construction. Nullary CAFs still need the scalar/frame plan
   -- first: only probe-claimed bodies take this lane.
-  let isRefBinding (_, binding) = listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
@@ -557,6 +558,8 @@ collectionEnvelope docHash srcHash raw doc = do
       -- and refuse as an invalid document, never a first-match
       -- scalar fallback.
       [] -> case entry of
+        (_, _, Nothing, _) | Just alt <- lookupAlt ident, lifecycleWorkerShape doc ident ->
+          either (Left . InvalidDocument) Right (lowerLifecycleEntryMethods doc (binaryOwner (mrUnit req) (mrModule req)) docHash srcHash alt)
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, listConstructorLetShape doc ident ->
           either (Left . InvalidDocument) Right (lowerListConstructorLetMethods doc req alt)
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, closedLetShape doc ident ->
@@ -657,7 +660,7 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
   -- classified before any scalar selection query.
-  let isRefBinding (_, binding) = listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
@@ -707,6 +710,8 @@ helperLowerOne
   -> (LM.Identity, Integer, Maybe Plan, [MethodInfo])
   -> Either EnvelopeRefusal [FinishedMethod]
 helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos)
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, lifecycleWorkerShape doc ident] =
+      either (Left . InvalidDocument) Right (lowerLifecycleEntryMethods doc (binaryOwner (mrUnit req) (mrModule req)) docHash srcHash alt)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, listConstructorLetShape doc ident] =
       either (Left . InvalidDocument) Right (lowerListConstructorLetMethods doc req alt)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, closedLetShape doc ident] =

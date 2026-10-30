@@ -600,10 +600,13 @@ fiberFields =
   ]
 
 -- | The admitted static calls: allocation charge and Pap construction,
--- generic Apply status transfers, ApplyFrame constructors, and fixed
--- pure-body JDK calls. Every runtime call is bound to its exact ABI
--- triple; generic Apply and ApplyFrame calls have additional typed
--- windows below.
+-- generic Apply status transfers, ApplyFrame constructors, fixed
+-- pure-body JDK calls, and the ByteArray lifecycle family triples.
+-- Every runtime call is bound to its exact ABI triple; generic Apply
+-- and ApplyFrame calls have additional typed windows below. The
+-- lifecycle triples mirror the native lowering's closed allowlist
+-- exactly (allocation debits once after success; touch is a
+-- reachability fence); no other static target admits.
 admittedStatics :: [(String, String, String)]
 admittedStatics =
   [ ("ghcjvm.rts.HeapClosureOps", "constructorSizeWords", "(Lghcjvm/rts/Info;)I")
@@ -628,6 +631,17 @@ admittedStatics =
   , ("java.lang.Math", "sqrt", "(D)D")
   , ("java.lang.Math", "fma", "(FFF)F")
   , ("java.lang.Math", "fma", "(DDD)D")
+  -- Additive ByteArray lifecycle slice: the exact runtime triples the
+  -- native lifecycle lowering emits, each verified against the
+  -- runtime signature it names.
+  , ("ghcjvm.rts.AllocationCharge", "newAlignedPinnedByteArrayCharged", "(Lghcjvm/rts/Fiber;JJ)Lghcjvm/rts/ByteArray;")
+  , ("ghcjvm.rts.ByteArrayOps", "writeWord8", "(Ljava/lang/Object;JJ)V")
+  , ("ghcjvm.rts.ByteArrayOps", "copy", "(Ljava/lang/Object;JLjava/lang/Object;JJ)V")
+  , ("ghcjvm.rts.ByteArrayOps", "freeze", "(Ljava/lang/Object;)Lghcjvm/rts/ByteArray;")
+  , ("ghcjvm.rts.ByteArrayOps", "indexWord8", "(Ljava/lang/Object;J)J")
+  , ("ghcjvm.rts.ByteArrayOps", "resize", "(Ljava/lang/Object;J)Lghcjvm/rts/ByteArray;")
+  , ("ghcjvm.rts.ByteArrayOps", "sizeof", "(Ljava/lang/Object;)J")
+  , ("ghcjvm.rts.Thunk", "touch", "(Ljava/lang/Object;)V")
   ]
 
 -- | Module-class tables the scaffold owns, read exactly as the

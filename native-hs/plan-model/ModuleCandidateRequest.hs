@@ -66,51 +66,50 @@ lifecycleWorkerShape doc ident = case workerClosure doc ident of
   Left _ -> False
 
 -- | The worker is closed apart from its formal: every variable
--- the body mentions is bound by the formal, a case or alternative
--- binder, or the join point, except the two erased state tokens
--- (@void#@, @realWorld#@), which never materialize and are filtered
--- here because they are never reachability edges. Anything else --
--- an import, a sibling, a literal-table address -- refuses loudly
--- instead of silently dropping a reference from the request row.
+-- occurrence is proved against the lexical environment at its own
+-- position -- the formal, enclosing case and alternative binders,
+-- the let-bound join name only in the join body (never in its own
+-- right-hand side), and closure formals inside their closure -- with
+-- the two erased state tokens (@void#@, @realWorld#@) admitted
+-- anywhere because they never materialize. This is a positional
+-- lexical proof, not a global name union: a use resolves only where
+-- its binder is in scope. Anything else -- an import, a sibling, a
+-- literal-table address -- refuses loudly instead of silently
+-- dropping a reference from the request row.
 requireClosedWorker :: [AstBinder] -> AstExpr -> Either String ()
-requireClosedWorker formals body = do
-  let bound = map binderIdent formals ++ collectBinders body
-      frees = [v | v <- collectVars body, v `notElem` bound]
-  case filter (\v -> v /= voidTokenIdent && v /= realWorldTokenIdent) frees of
-    [] -> Right ()
-    (offender : _) -> Left
-      ("lifecycle worker references a non-erased free variable: " ++ identName offender)
-
-collectVars :: AstExpr -> [AstIdent]
-collectVars expr = case expr of
-  AstApp fun args -> fun : concatMap argVars args
-  AstLit _ -> []
-  AstCon _ args _ -> concatMap argVars args
-  AstOp _ args _ _ -> concatMap argVars args
-  AstCase scrut _ _ alts -> collectVars scrut ++ concatMap altVars alts
-  AstLet _ binds body -> concatMap bindVars binds ++ collectVars body
-  AstLetNoEscape _ binds body -> concatMap bindVars binds ++ collectVars body
-  AstTick _ sub -> collectVars sub
+requireClosedWorker formals body = checkExpr (map binderIdent formals) body
   where
-    argVars (AstVar v) = [v]
-    argVars _ = []
-    altVars (AstAlt _ _ rhs) = collectVars rhs
-    bindVars (AstBind _ rhs) = case rhs of
-      AstClosure _ _ _ _ sub _ _ -> collectVars sub
-      AstConRhs _ _ args _ -> concatMap argVars args
-
-collectBinders :: AstExpr -> [AstIdent]
-collectBinders expr = case expr of
-  AstApp _ _ -> []
-  AstLit _ -> []
-  AstCon _ _ _ -> []
-  AstOp _ _ _ _ -> []
-  AstCase _ binder _ alts -> binderIdent binder : concatMap altBinders alts
-  AstLet _ binds body -> map bindIdent binds ++ collectBinders body
-  AstLetNoEscape _ binds body -> map bindIdent binds ++ collectBinders body
-  AstTick _ sub -> collectBinders sub
-  where
-    altBinders (AstAlt _ binders rhs) = map binderIdent binders ++ collectBinders rhs
+    checkExpr env expr = case expr of
+      AstApp fun args -> checkIdent env fun >> mapM_ (checkArg env) args
+      AstLit _ -> Right ()
+      AstCon _ args _ -> mapM_ (checkArg env) args
+      AstOp _ args _ _ -> mapM_ (checkArg env) args
+      AstCase scrut binder _ alts -> do
+        checkExpr env scrut
+        mapM_ (checkAlt (binderIdent binder : env)) alts
+      AstLet _ binds sub -> do
+        mapM_ (checkBind (map bindIdent binds ++ env)) binds
+        checkExpr (map bindIdent binds ++ env) sub
+      AstLetNoEscape _ binds sub -> do
+        mapM_ (checkJoinBind env) binds
+        checkExpr (map bindIdent binds ++ env) sub
+      AstTick _ sub -> checkExpr env sub
+    checkAlt env (AstAlt _ binders rhs) =
+      checkExpr (map binderIdent binders ++ env) rhs
+    checkBind env (AstBind binder rhs) =
+      checkRhs (binderIdent binder : env) rhs
+    checkJoinBind env (AstBind _ rhs) = checkRhs env rhs
+    checkRhs env rhs = case rhs of
+      AstClosure _ _ _ args sub _ _ ->
+        checkExpr (map binderIdent args ++ env) sub
+      AstConRhs _ _ args _ -> mapM_ (checkArg env) args
+    checkArg env (AstVar v) = checkIdent env v
+    checkArg _ _ = Right ()
+    checkIdent env v
+      | v == voidTokenIdent || v == realWorldTokenIdent = Right ()
+      | v `elem` env = Right ()
+      | otherwise = Left
+          ("lifecycle worker references a variable outside its lexical scope: " ++ identName v)
     bindIdent (AstBind binder _) = binderIdent binder
 
 -- | Find the validated closure right-hand side of one binding.
@@ -127,6 +126,7 @@ workerClosure doc ident = case
   , AstClosure{} <- [rhs]
   , closureUpdate rhs == "reentrant"
   , closureTypeReps rhs == Just [AstRep "int"]
+  , closureFree rhs == []
   ] of
   [found] -> Right found
   [] -> Left "lifecycle worker binding is absent from the validated document"

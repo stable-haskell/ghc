@@ -25,8 +25,7 @@
 -- success); @touch#@ names the RTS fence helper @Thunk.touch@. No
 -- uncharged allocation, no omitted fence, no new quota.
 module ByteArrayLifecycleEmit
-  ( emitWordOps
-  , emitHeapOp
+  ( emitHeapOp
   , emissionOps
   , FingerprintStep (..)
   , maxFingerprintLevels
@@ -60,13 +59,6 @@ import Jstg.Ast
 maxFingerprintLevels :: Int
 maxFingerprintLevels = 64
 
--- | Exact 'FinishedOp' fragment for one proved word operation.
-emitWordOps :: WordFragment -> [FinishedOp]
-emitWordOps wf = case wfMask wf of
-  Just 255 -> [FLdcLong 255, FLAnd]
-  Just _ -> []
-  Nothing -> []
-
 -- | Exact helper call for one proved heap/fence triple. The single
 -- 'FInvokeStatic' names the closed allowlist entry; operand loads, locals
 -- and frame budgets ride the existing mechanical consumer path.
@@ -74,12 +66,17 @@ emitHeapOp :: HeapCall -> FinishedOp
 emitHeapOp hc = FInvokeStatic (hcOwner hc) (hcName hc) (hcDesc hc)
 
 -- | Exact 'FinishedOp' fragment for one proved level emission. Word levels
--- replay existing word ops only; heap/fence levels name their exact triple
--- and stay blocked until Root admits the writer extension.
-emissionOps :: LevelEmission -> [FinishedOp]
-emissionOps (EmitWordFragment wf) = emitWordOps wf
-emissionOps (EmitHeapCall hc) = [emitHeapOp hc]
-emissionOps EmitKeepAlive = []
+-- replay existing word ops only; heap/fence levels name their exact triple.
+-- An unknown word mask refuses loudly here instead of silently emitting
+-- nothing: the closed rows admit only the 255 zero-extension and the
+-- unmasked identity, so anything else is a malformed program.
+emissionOps :: LevelEmission -> Either String [FinishedOp]
+emissionOps (EmitWordFragment wf) = case wfMask wf of
+  Just 255 -> Right [FLdcLong 255, FLAnd]
+  Nothing -> Right []
+  Just mask -> Left ("lifecycle word mask outside the admitted zero-extension: " ++ show mask)
+emissionOps (EmitHeapCall hc) = Right [emitHeapOp hc]
+emissionOps EmitKeepAlive = Right []
 
 -- | One proved fingerprint-tail level: the primop with its argument shapes
 -- (replayed downstream, never interpreted here), result reps and case
@@ -211,10 +208,11 @@ data Lane = W | R deriving (Eq, Show)
 -- | One scoped value: its local slot and lane.
 data Local = Local { localSlot :: Int, localLane :: Lane } deriving (Eq, Show)
 
-type Scope = [((String, String, Maybe Integer), Local)]
-
-scopeKey :: AstIdent -> (String, String, Maybe Integer)
-scopeKey ident = (identName ident, identNamespace ident, identOrdinal ident)
+-- | Scope keys are full identities, never projected names: two
+-- binders agree only when unit, module, namespace, name, ordinal
+-- and parent all agree, so a same-named local from another scope
+-- can never resolve through projection.
+type Scope = [(AstIdent, Local)]
 
 -- | Physical slot supply. Words start on even slots and occupy their
 -- pair; refs take the next free slot. Words therefore always start
@@ -239,7 +237,7 @@ lifecycleAdmittedTriples =
   , ("ghcjvm.rts.ByteArrayOps", "copy", "(Ljava/lang/Object;JLjava/lang/Object;JJ)V")
   , ("ghcjvm.rts.ByteArrayOps", "freeze", "(Ljava/lang/Object;)Lghcjvm/rts/ByteArray;")
   , ("ghcjvm.rts.ByteArrayOps", "indexWord8", "(Ljava/lang/Object;J)J")
-  , ("ghcjvm.rts.ByteArrayOps", "resize", "(Ljava/lang/Object;)Lghcjvm/rts/ByteArray;")
+  , ("ghcjvm.rts.ByteArrayOps", "resize", "(Ljava/lang/Object;J)Lghcjvm/rts/ByteArray;")
   , ("ghcjvm.rts.ByteArrayOps", "sizeof", "(Ljava/lang/Object;)J")
   , ("ghcjvm.rts.Thunk", "touch", "(Ljava/lang/Object;)V")
   ]
@@ -272,7 +270,7 @@ lowerLifecycleEntry input = do
   unless (label >= 0 && label <= 2147483647)
     (Left "lifecycle entry label out of int range")
   let (formalLocal, slots0) = allocWord (Slots 2)
-      scope0 = [(scopeKey (binderIdent binder), Local formalLocal W) | binder <- lmiFormals input]
+      scope0 = [(binderIdent binder, Local formalLocal W) | binder <- lmiFormals input]
       loadFormal =
         [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0
         , FArrayLoadLong, FStoreWord formalLocal
@@ -297,10 +295,10 @@ lowerLifecycleEntry input = do
 -- allocated, never invented, so this is the structural backstop.
 checkSlotBound :: Int -> FinishedOp -> Either String ()
 checkSlotBound maxLocals op = case op of
-  FLoadWord slot -> slotOk slot
+  FLoadWord slot -> wordOk slot
   FLoadRef slot -> slotOk slot
   FLoadInt slot -> slotOk slot
-  FStoreWord slot -> slotOk slot
+  FStoreWord slot -> wordOk slot
   FStoreRef slot -> slotOk slot
   FStoreInt slot -> slotOk slot
   _ -> Right ()
@@ -308,6 +306,10 @@ checkSlotBound maxLocals op = case op of
     slotOk slot =
       unless (0 <= slot && slot < maxLocals)
         (Left "lifecycle method slot outside max_locals")
+    -- Long locals occupy their pair: the second slot must fit too.
+    wordOk slot =
+      unless (0 <= slot && slot + 1 < maxLocals)
+        (Left "lifecycle method long slot outside max_locals")
 
 -- | Every static call names the admitted eight, never an invented
 -- target. Heap/fence triples ride the proved row, never raw SkPrim.
@@ -320,7 +322,7 @@ checkAdmittedTriple _ triple =
 -- their proved slot and lane; int/word8 literals push their exact
 -- program value. Anything else refuses with its position named.
 loadOperand :: Scope -> AstArg -> Either String [FinishedOp]
-loadOperand scope (AstVar ident) = case lookup (scopeKey ident) scope of
+loadOperand scope (AstVar ident) = case lookup ident scope of
   Just (Local slot W) -> Right [FLoadWord slot]
   Just (Local slot R) -> Right [FLoadRef slot]
   Nothing -> Left "lifecycle operand names a value outside the threaded scope"
@@ -349,7 +351,7 @@ receiverOps _ = []
 -- fragment must resolve to a word local. Anything else is a
 -- malformed program, never a silent mistranslation.
 requireWordLane :: Scope -> AstArg -> Either String ()
-requireWordLane scope (AstVar ident) = case lookup (scopeKey ident) scope of
+requireWordLane scope (AstVar ident) = case lookup ident scope of
   Just (Local _ W) -> Right ()
   _ -> Left "lifecycle word operand rides a non-word local"
 requireWordLane _ _ = Right ()
@@ -371,9 +373,11 @@ lowerLevel level slots scope = do
   -- A static triple taking the implicit Fiber receiver first (the
   -- charged allocation, which allocates then debits the current
   -- fiber once after success) loads slot 1 ahead of its operands;
-  -- every other triple takes replayed operands only.
-  let emission = lifecycleEmission (clSig level)
-      callOps = receiverOps emission ++ argOps ++ emissionOps emission
+  -- every other triple takes replayed operands only. An unknown word
+  -- mask refuses here instead of emitting a silent no-op.
+  let emission = lifecycleEmission level
+  fragOps <- emissionOps emission
+  let callOps = receiverOps emission ++ argOps ++ fragOps
   (storeOps, slots', scope') <- bindResult (clPrim level) (clResultReps level)
     (clCaseBinder level) (clBinders level) slots scope
   Right (callOps ++ storeOps, slots', scope')
@@ -389,18 +393,18 @@ lowerLevel level slots scope = do
           "word" -> let (s, rest) = allocWord slotsNow in Right (s, W, rest)
           "int" -> let (s, rest) = allocWord slotsNow in Right (s, W, rest)
           _ -> Left ("lifecycle level result is outside the word/ref contract: " ++ prim)
-      -- Word/integer fragments replay exact machine words: a variable
-      -- operand must ride a word local, never a lifted reference.
-      -- Literals push longs by construction.
-      _ <- case emission of
-        EmitWordFragment _ -> mapM_ (requireWordLane scope) valueArgs
-        _ -> Right ()
+        -- Word/integer fragments replay exact machine words: a variable
+        -- operand must ride a word local, never a lifted reference.
+        -- Literals push longs by construction.
+        case lifecycleEmission level of
+          EmitHeapCall _ -> Right ()
+          _ -> mapM_ (requireWordLane scope) valueArgs
         case binders of
           [binder]
             | map repSpelling (binderReps binder) == [rep] ->
                 let found = Local slot lane
-                    scoped = (scopeKey (binderIdent caseBinder), found)
-                      : (scopeKey (binderIdent binder), found) : scopeNow
+                    scoped = (binderIdent caseBinder, found)
+                      : (binderIdent binder, found) : scopeNow
                     store = case lane of
                       W -> FStoreWord slot
                       R -> FStoreRef slot
@@ -436,7 +440,7 @@ lowerTerminal terminal scope slots label = case terminal of
         | repSpelling rep == "int" -> dispatch scrutIdent defaultRhs litRhs
       _ -> Left "lifecycle terminal body is not the recognized default/10 join dispatch"
     let (joinSlot, slots') = allocWord slots
-        scope' = (scopeKey (binderIdent joinFormal), Local joinSlot W) : scope
+        scope' = (binderIdent joinFormal, Local joinSlot W) : scope
         eqLabel = "lc_eq10_" ++ show label
         joinLabel = "lc_join_" ++ show label
     (tailOps, resultSlot, slots'') <- lowerFingerprintTail tailBody scope' slots'
@@ -490,6 +494,6 @@ lowerTailSteps (step : rest) slots scope = do
     prim -> Left ("lifecycle fingerprint step is outside the admitted word/integer set: " ++ prim)
   unless (fpReps step == ["int"] || fpReps step == ["word"])
     (Left ("lifecycle fingerprint step result is outside the int/word contract: " ++ fpPrim step))
-  let scope' = (scopeKey (binderIdent (fpBinder step)), Local slot W) : scope
+  let scope' = (binderIdent (fpBinder step), Local slot W) : scope
   (more, slots'', scope'') <- lowerTailSteps rest slots' scope'
   Right (argOps ++ frag ++ [FStoreWord slot] ++ more, slots'', scope'')

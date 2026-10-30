@@ -674,7 +674,7 @@ public final class FinishedModuleReplay {
           "(Ljava/lang/Object;JLjava/lang/Object;JJ)V"},
       new String[] {"ghcjvm.rts.ByteArrayOps", "freeze", "(Ljava/lang/Object;)Lghcjvm/rts/ByteArray;"},
       new String[] {"ghcjvm.rts.ByteArrayOps", "indexWord8", "(Ljava/lang/Object;J)J"},
-      new String[] {"ghcjvm.rts.ByteArrayOps", "resize", "(Ljava/lang/Object;)Lghcjvm/rts/ByteArray;"},
+      new String[] {"ghcjvm.rts.ByteArrayOps", "resize", "(Ljava/lang/Object;J)Lghcjvm/rts/ByteArray;"},
       new String[] {"ghcjvm.rts.ByteArrayOps", "sizeof", "(Ljava/lang/Object;)J"},
       new String[] {"ghcjvm.rts.Thunk", "touch", "(Ljava/lang/Object;)V"});
 
