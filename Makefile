@@ -1219,6 +1219,7 @@ boot-native-mint-build: ## SETUP ONLY (heavy, Root window): build the installer-
 # lanes, jstg-lowerer and worker-encoder included; narrow roots keep their
 # own -i roots alongside).
 PLAN_ROUTE_LANE_INCLUDES := \
+  -inative-hs/plan-bytearray-lifecycle \
  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic \
   -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three \
   -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word \
