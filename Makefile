@@ -4801,6 +4801,24 @@ rts-active-inbox-throwto-check: rts-test-build ## Run ActiveInboxThrowToCheck D-
 rts-stm-multi-tvar-retry-check: rts-test-build ## Run StmMultiTVarRetryCheck D-028 non-last-write wake family (Goal 0023)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.StmMultiTVarRetryCheck </dev/null
 
+.PHONY: rts-muse-stm-retry-check
+rts-muse-stm-retry-check: ## Run multi-carrier STM retry races against prebuilt RTS/test classes
+	@ulimit -t 60 && timeout -k 5 60 java --enable-native-access=ALL-UNNAMED -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.MuseStmMultiCarrierRetryCheck </dev/null
+
+.PHONY: rts-muse-nio-failure-check
+rts-muse-nio-failure-check: ## Run terminal NIO failure, fatal teardown and exact-owner-close regressions against prebuilt classes
+	@ulimit -t 60 && timeout -k 5 60 java --enable-native-access=ALL-UNNAMED -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.MuseWaitWakeNioFailureCheck </dev/null
+
+.PHONY: rts-muse-stm-snapshot-check
+rts-muse-stm-snapshot-check: ## Run bounded TVar snapshot fallback and retained R5 oracle against prebuilt classes
+	@ulimit -t 60 && timeout -k 5 60 java --enable-native-access=ALL-UNNAMED -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.MuseStmSnapshotFallbackCheck </dev/null
+
+.PHONY: rts-muse-runtime-check
+rts-muse-runtime-check: ## Run the three Muse runtime regressions serially after one admitted RTS/test build
+	@$(MAKE) --no-print-directory rts-muse-stm-retry-check
+	@$(MAKE) --no-print-directory rts-muse-nio-failure-check
+	@$(MAKE) --no-print-directory rts-muse-stm-snapshot-check
+
 .PHONY: rts-post-owner-migration-check
 rts-post-owner-migration-check: ## Run PostToOwnerMigrationCheck D-015 atomic-publication regression against prebuilt RTS/test artifacts (no rebuild here; one batched rts-test-build after admission, then focused runs)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.PostToOwnerMigrationCheck </dev/null
