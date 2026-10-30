@@ -23,6 +23,7 @@ main = do
   r2ReadWindows
   w1ReadWindows
   savedRefPopWindows
+  spinePopWindows
   moduleTablesAdmit
   refusalRows
   validationRows
@@ -609,6 +610,71 @@ savedRefPopWindows = do
     (let wrongKind = savedInfo { miKind = Thunk }
          method = sampleMethod { fmInfos = [wrongKind], fmCode = prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn], fmMaxLocals = 3 }
      in isLeft (validateFinishedMethod provided labelMap [method] method))
+
+-- | Source-bound scheduling-spine resume: the incoming result is bound
+-- out of bank slot zero before any pop, then the info pop and exactly
+-- the scope-declared payload pops restore the dense bank in order.
+-- Each refusal flips exactly one window rule (bind presence, order,
+-- count, local, slot, reserve, scope ambiguity); the legacy one-REF
+-- windows stay untouched for methods without a spine scope.
+spinePopWindows :: IO ()
+spinePopWindows = do
+  let (provided, labelMap) = pools
+      ctx = "method(hs/u/M.b0)"
+      popR = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+      stableReserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
+      reserveFailed = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+      rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+      spineInfo = resumeInfo { miIncomingW = 0, miIncomingR = 1 }
+      scopeTwo = SpineMethodScope vIdent spineInfo 2 [2, 3, 4]
+      scopeZero = SpineMethodScope vIdent spineInfo 0 [2]
+      bind incoming =
+        [ FLoadRef 1, rBank, FLdcInt 0, FArrayLoad, FStoreRef incoming ]
+      infoPop = [ FLoadRef 1, popR, FPop ]
+      pay local = [ FLoadRef 1, popR, FStoreRef local ]
+      restore slot local =
+        [ FLoadRef 1, rBank, FLdcInt slot, FLoadRef local, FArrayStore ]
+      reservePrefix =
+        [ FLoadRef 1, FLdcInt 1, FLdcInt 0, stableReserve, FIfNe "resume"
+        , FLoadRef 1, reserveFailed, FIReturn, FLabel "resume"
+        ]
+      body = [FLdcInt 0, FIReturn]
+      prologueTwo incoming =
+        bind incoming ++ infoPop ++ pay 2 ++ pay 3
+          ++ restore 0 2 ++ restore 1 3 ++ body
+      run scope code locals =
+        let method = sampleMethod
+              { fmInfos = [spineInfo], fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethodWithSpineScopes [scope] [] [] provided labelMap [method] method
+      valid scope code locals = run scope code locals == Right ()
+      refused scope code locals = isLeft (run scope code locals)
+  assert "spine resume binds incoming before two payload pops and restores the bank"
+    (valid scopeTwo (reservePrefix ++ prologueTwo 4) 5)
+  assert "spine resume without a reserve keeps the straight-line prologue"
+    (valid scopeTwo (prologueTwo 4) 5)
+  assert "spine resume with no saved payloads still binds incoming first"
+    (valid scopeZero (bind 2 ++ infoPop ++ body) 3)
+  assert "spine resume without the incoming bind refuses"
+    (refused scopeTwo (infoPop ++ pay 2 ++ pay 3 ++ restore 0 2 ++ restore 1 3 ++ body) 5)
+  assert "spine resume with one payload short of the scope refuses"
+    (refused scopeTwo (bind 4 ++ infoPop ++ pay 2 ++ restore 0 2 ++ body) 5)
+  assert "spine resume with the bind after the pops refuses the order"
+    (run scopeTwo (reservePrefix ++ infoPop ++ pay 2 ++ pay 3 ++ bind 4
+      ++ restore 0 2 ++ restore 1 3 ++ body) 5
+      == Left ("scheduling spine incoming bind is not before the info pop at " ++ ctx))
+  assert "spine resume with incoming in a payload local refuses"
+    (run scopeTwo (bind 2 ++ infoPop ++ pay 2 ++ pay 3 ++ restore 0 2 ++ restore 1 3 ++ body) 5
+      == Left ("scheduling spine incoming result is not in a safe live local at " ++ ctx))
+  assert "spine resume with swapped payload locals refuses the dense window"
+    (refused scopeTwo (bind 4 ++ infoPop ++ pay 3 ++ pay 2 ++ restore 0 2 ++ restore 1 3 ++ body) 5)
+  assert "spine resume with a payload restored to the wrong slot refuses"
+    (refused scopeTwo (bind 4 ++ infoPop ++ pay 2 ++ pay 3 ++ restore 1 2 ++ restore 1 3 ++ body) 5)
+  assert "spine resume with an extra pop beyond the scope refuses"
+    (refused scopeTwo (bind 4 ++ infoPop ++ pay 2 ++ pay 3 ++ pay 4 ++ restore 0 2 ++ restore 1 3 ++ body) 5)
+  assert "ambiguous spine scope falls back to the refusing generic resume"
+    (let method = sampleMethod
+           { fmInfos = [spineInfo], fmCode = prologueTwo 4, fmMaxLocals = 5 }
+     in isLeft (validateFinishedMethodWithSpineScopes [scopeTwo, scopeTwo] [] [] provided labelMap [method] method))
 
 -- | MVar/fork scheduling admission against the Root-corrected
 -- transfer contract (the original helper's @CONTINUE@-0 publishes are
