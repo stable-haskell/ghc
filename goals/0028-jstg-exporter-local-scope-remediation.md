@@ -2236,14 +2236,18 @@ corrections. Existing source-agent bounds stay distinct from product limits.
 
 | Owner | Actual phase / exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integration/review/heavy owner; heavy FREE after retained Java build PASS12.386s and carrier check FAIL1.040s | Consume coherent compiler batch; focused native/Java checks, actual installed cgrun008/two copied JARs then official harness. Keep qualified92b install immutable. |
-| Native Haskell +Java authors | SAFE HANDOFF; no attached native workers in current session inventory; original WTs/dirty changes preserved | Haskell branch96ed9f579 plus6dirty files; Java branch14fcb6dae plus2dirty/3untracked files snapshotted with hashes under external muse-compiler-20261030/retained-native-20261030T1430. No new native tasks. |
-| Muse compiler | LIVE14:38:36KST,7200s/512steps/medium, <=2children (none observed yet); substantial retained local-functions outcome in isolated WT jvm-ghc-wt-muse-local-functions-20261030 | Adopt exact retained native source/Java deltas, finish closure conversion/native method emission, strict mechanical consumer, author fixes and installed/official result. Parent owns source/native integration; <=2children with explicit disjoint Java vs tests paths once stable interface allows. |
-| Muse pruning | LIVE retained author-fix/qualification followthrough14:49:40KST,3600s within existing7200s source-call max; max1child/none observed | ada97352c delivered normal14:42:46. Root strictO1build FAIL10.266s/3typeerrors; canonical errorprefix and premature schema-refusal findings returned. Samefixed384MiB/independentPython/fullinstalled qualification still UNMET; no unchanged fullretry. Original sourcewindow closed/preserved. |
-| Prior ledger/upstream/timing/runtime authors | Delivered/retired, not active implementation | Ledger exists; latest official009 normal0/1FAIL @92b00f346, g1skip excluded. Setup refusal separately recorded without discoveredtest. No new Codex ledger lane; Muse may maintain existing report. |
+| Root / Sol | Sole integration/review/heavy owner; consumed compiler040c790bb intoe90cdc5e5 | Native plan build7 FAIL23.602s on typo, corrected0671c76b1; changed build8 running. Next Java consumer checks then actual008 emission/install. Immutable accepted92b install preserved. |
+| Native Haskell +Java authors | SAFE HANDOFF; original dirty WTs/hash snapshots preserved; no active Codex authors | No new/refilled native implementation/research/ledger lanes under DIRECT14:30 MUSE-FIRST. |
+| Muse compiler | Retained continuation LIVE15:29:38KST; original absolute deadline16:38:36; <=2children, none observed at launch | Large end-to-end local-function emission/consumer/installed008 outcome. Prior call ended normally15:16:09 delivering source-only040c790bb; no008 emitted/runtime success. Native/Java/test child boundaries remain disjoint; Root returns actual checks. |
+| Muse pruning | Retained correction continuation LIVE15:29:38KST; original absolute deadline15:49:40; <=1child, none observed at launch | e19 plus mechanical fixes compile. Focused projection check FAIL1.038s: missing-constructor fixture accepted by BOTH legacy and projection. Author correcting genuine fixture and schema/index refusal ordering; full changed384MiB export probe UNRUN. |
+| Prior ledger/upstream/timing/runtime authors | Delivered/retired, not active implementation | Existing ledger; no duplicate reporting lane. Qualified runtime components retained; compiled scheduler/STM qualification open. |
 
-Actual native author slots are not refilled. Compiler and pruning Muse roots are now editing source in disjoint WTs; zero children observed. No host/slot failure established: child dispatch has not occurred. Root returned the installed workflow guide and independently ready Java child boundary at the next safe tool boundary. Actual Muse processes: compiler PID and timestamps in external muse-compiler-20261030/process.json, pruning in muse-no-python-20261030/process.json. Two roots launched; zero child writers observed at adoption. Preparation/research/queued/completed do not count as implementation. Stable interfaces and exact
-exclusive paths precede child consumers; no filler/Goal0030 research on this path.
+Actual at15:30: two Muse roots active, zero child writers observed; Root is
+sole integrator and heavy owner. Remaining three possible child slots are
+reserved within those outcomes, not filled with Codex work. No capacity failure
+has been established; genuine workflow dispatch is requested at ready seams.
+Original calls, commits, prompts, results and private journals preserved before
+continuation; absolute original source windows and product limits unchanged.
 
 Functional compiler milestone: actual cgrun008 closure-plan/negative controls
 PASS10.324s, Root14fcb6dae, evidence
