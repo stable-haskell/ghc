@@ -687,6 +687,13 @@ lowerSchedSpineMethods doc req alt = do
     descriptor = "(Lghcjvm/rts/Fiber;)I"
     expectedLabel = case sourceLabel doc ident of Right l -> l; _ -> -1
     schedLocal env v = maybe (Left "scheduling spine local has no source slot") Right (lookup v env)
+    -- Bank live-extent: every still-live value is pushed to the
+    -- explicit stack (or stays in a source local) before the
+    -- transfer, so the stale incoming bank is cleared here, ahead
+    -- of the admitted resume-install/call window (which stays
+    -- byte-exact: the install reads the module infos table and the
+    -- staging reads locals, never the bank).
+    clearBank = [FLoadRef 1, FInvokeVirtual fiber "clearResultBank" "()V"]
     -- One method: reserve, push the live set, install the resume info,
     -- run the scrutinee transfer. Pure scrutinee results publish
     -- through @f.r[0]@ so the resume binds uniformly.
@@ -701,6 +708,7 @@ lowerSchedSpineMethods doc req alt = do
       pure (FinishedMethod ident owner ("b"++show label) descriptor
         (mrDocHash req) (mrSrcHash req) maxLocals [info]
         (FLabel ("b"++show label) : reserveWR "reserve" cw (length saved + 1 + cr) "case_reserved" ++ prefix ++ pushes
+          ++ clearBank
           ++ [FLoadRef 1] ++ schedInfo nextLabel ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"] ++ ops))
     -- One resume: pop the return info, restore the saved set, bind the
     -- case and alternative result from @f.r[0]@ (or alias the entered
@@ -735,6 +743,7 @@ lowerSchedSpineMethods doc req alt = do
           ops <- schedScrutinee env nextSite
           let (cw, cr) = schedCallBudget nextSite
           pure (cw, length saved + 1 + cr, pushes
+            ++ clearBank
             ++ [FLoadRef 1] ++ schedInfo (crLabel r + 1) ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"] ++ ops)
         Nothing -> do
           ops <- schedTailOps env tailV

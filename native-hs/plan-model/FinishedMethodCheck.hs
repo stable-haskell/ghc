@@ -743,6 +743,18 @@ mvarForkAdmission = do
            , takeCall
            ]
         ++ convert "ok"
+      clearedTake =
+        [ FLabel "b0", FLoadRef 1, FLdcInt 0, FLdcInt 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z", FIfNe "go"
+        , FLoadRef 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+        , FIReturn, FLabel "go"
+        , FLoadRef 1, FLoadRef 2
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"
+        , FLoadRef 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "clearResultBank" "()V"
+        ]
+        ++ takeM
       stalePut =
         [ FLoadRef 1, rBank, FLdcInt 0
         , FLoadRef 2, FArrayStore
@@ -781,6 +793,8 @@ mvarForkAdmission = do
     (valid (replaceAt 2 (FLdcInt 63) (replaceAt 7 (FLdcInt 63) field)) 4)
   assert "MVar put resume-stage-convert window validates" (valid put 4)
   assert "MVar take resume-convert window validates" (valid takeM 3)
+  assert "take transfer may clear the result bank after pushes before install"
+    (valid clearedTake 3)
   assert "fork spawn window validates" (valid fork 4)
   assert "put coexists with caller reserve and resume push" (valid prefixedPut 4)
   assert "stale CONTINUE allocation publish refuses"

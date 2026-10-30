@@ -734,6 +734,9 @@ admittedVirtuals =
   -- direct return). No other MVar entry admits.
   , ("ghcjvm.rts.MVar", "put", "(Lghcjvm/rts/Fiber;)I")
   , ("ghcjvm.rts.MVar", "take", "(Lghcjvm/rts/Fiber;)I")
+  -- Bank live-extent: the pure stale-bank clear between the saved
+  -- pushes and the admitted transfer window (never inside it).
+  , ("ghcjvm.rts.Fiber", "clearResultBank", "()V")
   ]
 
 -- | Closed frame operations governed by the reserve-before-mutation
