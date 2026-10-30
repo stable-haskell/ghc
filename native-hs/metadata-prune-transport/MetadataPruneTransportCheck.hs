@@ -1005,7 +1005,9 @@ projectedReachParity = do
       , ("io", JBool True)
       , ("schema", JNum 1)
       ]
-    noCtorLink = setField "constructors" (JArr []) mainLink
+    noCtorLink = case mainLink of
+      JObj fields -> JObj [(key, if key == "constructors" then JArr [] else value) | (key, value) <- fields]
+      other -> other
     dupModuleLink = case mainLink of
       JObj fields ->
         JObj [(if key == "module" then ("module", JStr "Other") else (key, value)) | (key, value) <- fields]
@@ -1141,12 +1143,23 @@ splicedLinkRenderParity = do
   entryC <- mustParseCompact "entry" (renderCanonical defaultEntry)
   mainC <- mustParseCompact "main" (renderCanonical mainLink)
   unusedC <- mustParseCompact "unused" (renderCanonical unusedLink)
-  reach <- case analyzeProjectedLinks entryC [mainC, unusedC] of
+  mainProjection <- either (ioError . userError) pure
+    (projectCompactDocument "main" (Text.pack (renderCanonical mainLink)))
+  unusedProjection <- either (ioError . userError) pure
+    (projectCompactDocument "unused" (Text.pack (renderCanonical unusedLink)))
+  reach <- case analyzeProjectedLinks entryC [mainProjection, unusedProjection] of
     Left why -> ioError (userError ("projected fixture reachability refused: " ++ why))
     Right value -> pure value
   let keys = compactReachableKeys reach
-  checkLink keys "hs/main/Main.link.json" mainC mainLink
-  checkLink keys "hs/unused/Unused.link.json" unusedC unusedLink
+  -- Compare the splice against the independently filtered DOM, preserving
+  -- exact byte equality rather than comparing against unpruned inputs.
+  filtered <- either (ioError . userError) (pure . fst)
+    (filterCompactLinks keys [mainC, unusedC])
+  case filtered of
+    [filteredMain, filteredUnused] -> do
+      checkLink keys "hs/main/Main.link.json" filteredMain mainLink
+      checkLink keys "hs/unused/Unused.link.json" filteredUnused unusedLink
+    _ -> ioError (userError "DOM filter changed link coverage")
   where
     checkLink linkKeys path compact legacy = do
       (splicedBytes, splicedSize, _) <-
