@@ -236,7 +236,7 @@ sourceLabel doc wanted = go 0 (astItems doc)
             Right resumes->pure (1+length resumes)
             Left _->if lexicalRouteIsStandalone doc ident
               then case deriveLexicalInfosWithMembers doc ident 0 of
-                Right (infos, locals)->pure (1+length infos+length locals)
+                Right (infos, localFunctions)->pure (1+length infos+length localFunctions)
                 Left _->pure (case bodyOf rhs of AstCase _ _ _ as -> 1+length as; _ -> 1)
               else pure (case bodyOf rhs of AstCase _ _ _ as -> 1+length as; _ -> 1)
         if ident == wanted then Right next else go (next+toInteger count) rest

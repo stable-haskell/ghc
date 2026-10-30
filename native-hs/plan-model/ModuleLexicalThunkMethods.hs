@@ -153,7 +153,7 @@ oneMember ctx row = one ctx row
 -- segments ending in their own transfer; nested suspensions lower to
 -- their own resume methods and never nest a dispatch.
 lowerMemberResume :: Context -> LexicalInfo -> AstExpr -> Either String FinishedMethod
-lowerMemberResume ctx (LexicalResumeInfo _ label entry path saved _) node = do
+lowerMemberResume ctx row@(LexicalResumeInfo _ label entry path saved _) node = do
   (binder, con0, fields0, branch0, con1, fields1, branch1) <- case node of
     AstCase _ binder (AlgAlt _) [AstAlt (DataAlt c0) f0 b0, AstAlt (DataAlt c1) f1 b1]->Right (binder, c0, f0, b0, c1, f1, b1)
     _->Left "member two-way resume is not two data alternatives"
@@ -305,10 +305,10 @@ knownTailCall ctx locals calleeLabel formals physicals args = do
   unless (length args==length formals) (Left "known local call arity disagrees with source")
   actuals<-mapM (loadArg ctx locals) args
   staged<-mapM (loadVar ctx locals . captureIdentity) physicals
-  clear<-clearRefs locals
-  let lanes=map formalLane formals++map physicalLane physicals
+  let clear=clearRefs locals
+      lanes=map formalLane formals++map physicalLane physicals
       values=actuals++staged
-      stage kind=[bankWrite kind i value | (i, value)<-zip [0..] [value | (bank, value)<-zip lanes values, bank==kind]]
+      stage kind=concat [bankWrite kind i value | (i, value)<-zip [0..] [value | (bank, value)<-zip lanes values, bank==kind]]
   pure (clear++stage W++stage R++[FLoadRef 1]++ownInfo ctx calleeLabel
     ++[FPutField fiber "next" "Lghcjvm/rts/Info;",FLdcInt 0,FIReturn])
  where
