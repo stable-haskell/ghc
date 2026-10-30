@@ -78,6 +78,7 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import sys
 import unittest
 import uuid
@@ -221,11 +222,28 @@ def _native_env_with_tools(test: unittest.TestCase, cli: Path,
         test.assertTrue(candidate.is_absolute(), f"recorded tools entry is not absolute: {entry!r}")
         test.assertTrue(candidate.is_dir(), f"recorded tools directory is missing: {entry}")
     env["PATH"] = text + os.pathsep + env.get("PATH", "/usr/bin:/bin")
+    # The pinned Darwin GHC declares -liconv in ghc-internal's package
+    # record but omits its search directory. Bind the library GHC itself
+    # loads; do not inherit ambient linker flags or change oracle options.
+    otool = Path("/nix/store/55dvbw4r7d7kga9l6yvwnn7g2yq8ss7k-cctools-1010.6/bin/otool")
+    probe = subprocess.run([str(otool), "-L", str(PINNED_GHC)],
+                           check=True, capture_output=True, text=True, timeout=5)
+    iconv = [Path(line.split()[0]) for line in probe.stdout.splitlines()[1:]
+             if line.split() and Path(line.split()[0]).name == "libiconv.2.dylib"]
+    test.assertEqual(len(iconv), 1, "pinned GHC must bind exactly one libiconv")
+    library = iconv[0].resolve(strict=True)
+    test.assertTrue(str(library).startswith("/nix/store/"))
+    env["NIX_LDFLAGS_arm64_apple_darwin"] = "-L" + str(library.parent)
     binding = common._file_binding(record)
     return env, {"frontend_tools_record": str(record),
                  "frontend_tools_binding": binding,
                  "frontend_tools_text": text,
-                 "frontend_tools_sha256": binding["sha256"]}
+                 "frontend_tools_sha256": binding["sha256"],
+                 "native_linker_flags": env["NIX_LDFLAGS_arm64_apple_darwin"],
+                 "native_iconv": common._file_binding(library),
+                 "native_otool": common._file_binding(otool),
+                 "native_otool_argv": [str(otool), "-L", str(PINNED_GHC)],
+                 "native_otool_stdout": probe.stdout}
 
 
 def _installed_argv(cli: Path, jar: Path) -> list[str]:
