@@ -2256,6 +2256,7 @@ exact48B/stderr0/exit0 PASS4.168 s (`scheduling-native-reference-1`, source
 | Retained Java author | Delivered68334de43 (parentfa8441cee); correction returned, not counted active until followup starts. Exclusive JavaReplay/Spine/Array helper/tests | Existing explicit API still calls generic verifier whose a891 fallback admits multi-pop without context. Matching source context must select new protocol; default/empty/mismatched context must retain old refusal. Scoped replay must carry context. Held out of Root intake. |
 | Retained catch author | Delivereda66ba1028 (parentcc6da532d), partial helper/control result; correction returned | Implement actual handler trampoline using already-admitted `Fiber.takeR(1)` plus VOID marker beforeapplyRef. Reserve before clearing incoming state. No missing-null-op blocker/new RTS API. Exclusive ModuleSchedCatch/Check. |
 | Sat helper followup | Ready disjoint outcome requested, queued until observed launch; ModuleSchedSat/Check only | Complete capture builder/tags/slots against parent-provided privateInfo/PAPdesc loads. Current original main1 captures are bothREF; broader word support must not delay its first emission. |
+| Muse memory readiness | Fresh13b00a8e, reused clean oracle worktree `jvm-ghc-wt-muse-scheduling-writer-20261031`, branchagent/muse/memory-family-ready-20261031 from5af22d50e. Investigation/test preparation, not active implementation yet; NOchildren/heavy | Reconcile pinned memory/atomic inventory and retained tests; deliver ONE supported gap/regression/repair contract. Exclusive NarrowByteArrayCasOps/NarrowAddrCasOps/SubwordAddrCasOps + newMuseMemorytests/fixtures; shared AtomicStorage/Addr/Fiber/etc and compiler paths excluded. Source window06:26:46–07:26:46,256steps/2GiB/12proc/512MiBjournal/5GiBgrowth. |
 | Earlier runtime/ledger/oracle authors | Completed and retained, no pending component heavy request | Runtime421 packaged92b; actual compiled STM/scheduling/parked-input qualification still open. No duplicate owner or filler audit. |
 
 **Current source supervision:** existing source/worktree/outcome continues through the original
@@ -2271,13 +2272,20 @@ replay hydration UncertainLeaseState (cleanup policy has no authoritative lease
 state), exit1. Original error/logs/source retained. Root started fresh context
 915d8512 on the same a85c0fb70 branch; PID58796 live06:15:37. Source deadline
 and product caps unchanged; this is agent-host recovery, not product retry.
-Initially one new child while old delivered-child lease states are reconciled;
-unknown lifecycle is not active implementation or proof of absence. No internal
+Old child deliveries reconciled as completed (recorded DELIVERED/INTEGRATED0
+active, retained exact commits, stopped old client); lease cleanup uncertainty
+remains historical, not a global absence proof. Three fresh isolated child
+launches observed and source edits verified06:22 in JavaReplay/SpineCheck,
+ModuleSchedCatch/Check, ModuleSchedSat/Check. Fresh supervisor915d8512 owns
+production glue; these are actual independent author paths, not queued workers. No internal
 Muse state surgery, new goal/framework or lost commits. Keep the large outcome
 and separate child fixes from parent production glue.
 Child launches must be observed; queued/delivered/idle work is not active writing.
-Unused slots await retained correction dispatch/stable glue interfaces; no
-current resource claim or invented independent runtime task fills them.
+Six positions now allocated: Root1 + compilerMuse1 + up3compilerchildren +
+independent memoryMuse1 (NOchild). Compiler child ceiling3/no grandchildren;
+one heavy globally, memory has no heavy permission. Research/preparation and
+delivered workers are distinguished from active implementation; no agent-count
+speedup inferred. No new writer until a slot is released/reconciled.
 
 **Next functional milestone:** original fresh scheduling source through native
 producer/installed command, two copied standalone JAR launches exact48B
