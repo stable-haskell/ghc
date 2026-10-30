@@ -93,7 +93,7 @@ deriveContext doc height=do
    [rows]->Right rows
    _->Left "tree case tycon declaration is missing or duplicated"
  unless (length tags==2 && [(constructorKey con,tag) | (con,tag)<-tags]
-       `sameSet` [(Just leaf,leafTag),(Just branch,branchTag)]) (Left "tree case is not an exhaustive unique source tag table")
+       `sameSet` [(Just leaf,toInteger leafTag),(Just branch,toInteger branchTag)]) (Left "tree case is not an exhaustive unique source tag table")
  contexts<-mapM (alternative owner argument binder tycon leaf branch) (zip [0..] alternatives)
  unless (map treeAlternativeConstructor contexts `sameSet` [leaf,branch])
    (Left "tree source alternatives are missing or duplicate a constructor")
