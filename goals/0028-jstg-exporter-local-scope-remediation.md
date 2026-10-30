@@ -2236,7 +2236,7 @@ heavy job. No new/refilled native Codex implementation/research/ledger lanes.
 Retain native authors' commits/dirty work through safe handoff; no discarded
 changes or interrupted healthy qualification. No push/cap/oracle changes.
 
-CURRENT 2026-10-30 22:42KST — practical BUILD, MUSE-FIRST (14:30 precedence).
+CURRENT 2026-10-30 22:49KST — practical BUILD, MUSE-FIRST (14:30 precedence).
 User docs-only delivery af5c1feb4a4a3be02daec453bd19a6b63bb1e00f adopted
 cleanly as fd0685a92 (12 Markdown files); temporary docs reservation released.
 Adoption recorded19618af85; diff-check passed, no semantic rerun for docs.
@@ -2245,10 +2245,10 @@ changes. No global Python-denial proof or indefinite new upstream baseline.
 
 | Owner | Actual phase / exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integrator, consequential review and global heavy scheduling; passing014576701 prefix retained unchanged | Next batch: consume retained009 scope correction and ByteArray native-lowering outcome. Exclusive Memory component check slot through22:56:11; no competing Root/009 heavy. Whole Goal29 remains active. |
+| Root / Sol | Sole integrator, consequential review and global heavy scheduling; passing014576701 prefix retained unchanged | ByteArray changed component batch PASS14.524s at5e3e30180; no heavy active now. Next consume retained009 scope correction and full ByteArray worker. Whole Goal29 remains active. |
 | Muse compiler | ACTIVE retained parent source investigation, zero active children; isolated local-function native4files/check/e2e paths | Actual N3 compiled20modules, then failed source-use scope assertion at ModuleLocalFunctionPlanCheck:313. Fix source scope through retained author; no unchanged retry or test weakening. Heavy lease revoked while Memory checks.009 actual installed/JAR acceptance remains UNRUN. |
 | Muse practical no-Python | Delivered4ee8311/e69757d; no active writer/child. Intaken4296ba5d0/8c877f805 | 17 pure controls PASS0.133s; maintained Make command38dff8ae3. Actual focused practical run PASS219.814s on native-only92b +planner6a: fresh/changed --prune, three copied-JAR launches, empty shim invocation log, absent Python assets and inspected absolute interpreter paths. Inner driver dependencies covered by bounded code/record review, not complete tracing. Exact-bound atomicity137.426s carried. |
-| Muse memory/lifecycle | ACTIVE continuation22:40, zero children initially; isolated ByteArray native family plus exclusive own-branch ModuleProduce/ModuleCandidateRequest/ModuleRequest and mechanical FinishedModuleReplay/ModuleRequest.java/family Make wiring | Fix two strict partial-head warnings from33.264s component build, then exact leased build and actual46-level input. Full Haskell operand/local/control-flow/frame/LNE lowering next, not descriptor-only preparation. Existing FinishedOp/FUNCTION(Fiber)I carrier; charged allocation and Thunk.touch mandatory. No RTS/oracle change. Component lease expires22:56:11; product caps unchanged. |
+| Muse memory/lifecycle | ACTIVE retained full-worker continuation22:48, zero children initially; own ByteArray family and reserved ModuleProduce/ModuleCandidateRequest/ModuleRequest, mechanical FinishedModuleReplay/ModuleRequest.java and family Make wiring | Component intakenbcf5de998..5e3e30180: strict build+19controls+actual46-level contract PASS14.524s, /private/tmp/jvm-ghc-bytearray-chain-corrected-5. Prior actual1 rejected exact erased void# allocation state; both exact pinned state identities now admitted, foreign tokens refused. Full native operand/local/control-flow/frame/LNE emitter and wiring still NOT delivered/qualified. Existing FinishedOp/FUNCTION(Fiber)I selected, no new approval dependency; no author heavy currently. |
 | Prior native Codex/runtime/ledger authors | Delivered/retired; not active implementation | No new Codex lanes. Ledger maintained, compiled scheduler/STM qualification remains open. |
 
 Functional evidence: installation setup232.344s; fresh installed Hello plus
@@ -2474,7 +2474,7 @@ allowances are separate from compiler/test limits. Routine fixes need no packets
 
 | Owner | Actual phase / owned paths | Next result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integrator, consequential review and global heavy scheduling; passing014576701 prefix retained unchanged | Next batch: consume retained009 scope correction and ByteArray native-lowering outcome. Exclusive Memory component check slot through22:56:11; no competing Root/009 heavy. Whole Goal29 remains active. |
+| Root / Sol | Sole integrator, consequential review and global heavy scheduling; passing014576701 prefix retained unchanged | ByteArray changed component batch PASS14.524s at5e3e30180; no heavy active now. Next consume retained009 scope correction and full ByteArray worker. Whole Goal29 remains active. |
 | Muse compiler parent +two isolated children | Completed/retired; originals31dbce051/90a12cb76/0257561e5/94919b2cb preserved and integrated; no live source root/children | New install `/private/tmp/jvm-ghc-install-0029-spelling-92b0`: renamed source/native reference +two copied JARs PASS5LF/empty stderr/0; original official cgrun007 normal1/1 PASS. |
 | Muse runtime | Completed/retired after successful qualification consumed; no live child | D005/D007/canonical park identity integrated, all11 harnesses passing.421 new RTS classes byte-identical to qualified component inputs; results carried into new full build. |
 | Muse Goal29 pruning outcome | Retained author ACTIVE12:46:47KST,7200s source window/medium reasoning; max1isolated child, zero observed | Compact index memory fix with actual heap census: largest sample374MB, ARR_WORDS253MB/Text52MB. Existing all209 decoder traversal and-O1original expanded checks PASS; full planner stillOOM159. Prior3600s window closed12:41:55; incomplete3export patch preserved, not intaken. Source implementation resuming, no new qualified result. |
