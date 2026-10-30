@@ -638,6 +638,11 @@ spinePopWindows = do
         [ FLoadRef 1, FLdcInt 1, FLdcInt 0, stableReserve, FIfNe "resume"
         , FLoadRef 1, reserveFailed, FIReturn, FLabel "resume"
         ]
+      insertedCall =
+        [ FLoadRef 1
+        , FInvokeStatic "ghcjvm.rts.ApplyFrame" "voidFrame" "()Lghcjvm/rts/Info;"
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+        ]
       body = [FLdcInt 0, FIReturn]
       prologueTwo incoming =
         bind incoming ++ infoPop ++ pay 2 ++ pay 3
@@ -654,14 +659,22 @@ spinePopWindows = do
     (valid scopeTwo (prologueTwo 4) 5)
   assert "spine resume with no saved payloads still binds incoming first"
     (valid scopeZero (bind 2 ++ infoPop ++ body) 3)
+  assert "spine resume with a leading entry label keeps the exact prologue"
+    (valid scopeTwo ([FLabel "b0"] ++ reservePrefix ++ prologueTwo 4) 5)
+  assert "spine resume with a leading label and no reserve binds adjacent"
+    (valid scopeTwo ([FLabel "b0"] ++ prologueTwo 4) 5)
   assert "spine resume without the incoming bind refuses"
     (refused scopeTwo (infoPop ++ pay 2 ++ pay 3 ++ restore 0 2 ++ restore 1 3 ++ body) 5)
   assert "spine resume with one payload short of the scope refuses"
     (refused scopeTwo (bind 4 ++ infoPop ++ pay 2 ++ restore 0 2 ++ body) 5)
-  assert "spine resume with the bind after the pops refuses the order"
+  assert "spine resume with the bind after the pops refuses the prologue bind"
     (run scopeTwo (reservePrefix ++ infoPop ++ pay 2 ++ pay 3 ++ bind 4
       ++ restore 0 2 ++ restore 1 3 ++ body) 5
-      == Left ("scheduling spine incoming bind is not before the info pop at " ++ ctx))
+      == Left ("scheduling spine resume does not bind the incoming result once at " ++ ctx))
+  assert "spine resume with a call between bind and info pop refuses adjacency"
+    (run scopeTwo (reservePrefix ++ bind 4 ++ insertedCall ++ infoPop ++ pay 2 ++ pay 3
+      ++ restore 0 2 ++ restore 1 3 ++ body) 5
+      == Left ("scheduling spine incoming bind is not adjacent to the info pop at " ++ ctx))
   assert "spine resume with incoming in a payload local refuses"
     (run scopeTwo (bind 2 ++ infoPop ++ pay 2 ++ pay 3 ++ restore 0 2 ++ restore 1 3 ++ body) 5
       == Left ("scheduling spine incoming result is not in a safe live local at " ++ ctx))

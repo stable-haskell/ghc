@@ -1108,9 +1108,12 @@ checkSpineEnterWindows ctx spine maxLocals code = do
       && all (`elem` smsLiveLocals spine) payloadLocals)
     (Left ("scheduling spine live locals do not cover the payload bank at " ++ ctx))
   case code of
-    FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;" : _ -> Right ()
-    FLoadRef 1 : _ : _ : FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z" : _ -> Right ()
-    _ -> Left ("scheduling spine resume does not open on the bank bind or stable reserve at " ++ ctx)
+    FLabel _ : rest -> entryRest rest
+    _ -> entryRest code
+  where
+    entryRest (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;" : _) = Right ()
+    entryRest (FLoadRef 1 : _ : _ : FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z" : _) = Right ()
+    entryRest _ = Left ("scheduling spine resume does not open on the bank bind or stable reserve at " ++ ctx)
 
 -- | Spine resume prologue: the incoming result is bound out of bank
 -- slot zero before any pop, then the info pop and exactly the
@@ -1125,6 +1128,7 @@ checkSpinePopWindows ctx spine maxLocals infos code = do
       payloadLocals = [2 .. 1 + saved]
       popTriple = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
       popAt = [i | (i, op) <- zip [0 :: Int ..] code, op == popTriple]
+      off = case code of (FLabel _ : _) -> 1; _ -> 0
   unless (infos == [smsInfo spine])
     (Left ("scheduling spine resume does not carry its scope info at " ++ ctx))
   unless (miKind (smsInfo spine) == ReturnPoint && miIncomingR (smsInfo spine) == 1)
@@ -1134,11 +1138,12 @@ checkSpinePopWindows ctx spine maxLocals infos code = do
   infoPop <- case popAt of
     firstPop : _ -> Right firstPop
     _ -> Left ("scheduling spine resume has no info pop at " ++ ctx)
-  unless (infoPop > 5 && code !! (infoPop - 1) == FLoadRef 1 && code !! (infoPop + 1) == FPop)
+  unless (infoPop > 5 && infoPop + 1 < length code
+      && code !! (infoPop - 1) == FLoadRef 1 && code !! (infoPop + 1) == FPop)
     (Left ("scheduling spine resume does not begin with its exact Info pop at " ++ ctx))
   let bindStarts =
         [ i
-        | i <- [0 .. length code - 6]
+        | i <- [0 .. infoPop - 6]
         , code !! i == FLoadRef 1
         , code !! (i + 1) == FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
         , code !! (i + 2) == FLdcInt 0
@@ -1148,8 +1153,11 @@ checkSpinePopWindows ctx spine maxLocals infos code = do
   bindStart <- case bindStarts of
     [one] -> Right one
     _ -> Left ("scheduling spine resume does not bind the incoming result once at " ++ ctx)
-  unless (bindStart + 4 < infoPop - 1)
-    (Left ("scheduling spine incoming bind is not before the info pop at " ++ ctx))
+  unless (bindStart == off || bindStart == off + 9)
+    (Left ("scheduling spine incoming bind is outside the exact prefix at " ++ ctx))
+  when (bindStart == off + 9) (checkSpinePrefix ctx code off)
+  unless (bindStart + 4 == infoPop - 2)
+    (Left ("scheduling spine incoming bind is not adjacent to the info pop at " ++ ctx))
   incomingLocal <- case code !! (bindStart + 4) of
     FStoreRef local -> Right local
     _ -> Left ("scheduling spine incoming bind stores nowhere at " ++ ctx)
@@ -1159,7 +1167,6 @@ checkSpinePopWindows ctx spine maxLocals infos code = do
     (Left ("scheduling spine incoming result is not in a safe live local at " ++ ctx))
   mapM_ (checkPayloadPop code infoPop) (zip [0 :: Int ..] payloadLocals)
   mapM_ (checkPayloadRestore code infoPop saved) (zip [0 :: Int ..] payloadLocals)
-  checkSpineReserve ctx code infoPop
   where
     checkPayloadPop ops base (i, local) = do
       let p = base + 3 + 3 * i
@@ -1176,26 +1183,22 @@ checkSpinePopWindows ctx spine maxLocals infos code = do
           && ops !! (r + 4) == FArrayStore)
         (Left ("scheduling spine payload restore is outside its dense window at " ++ ctx))
 
--- | The stable pre-pop reservation keeps its exact legacy shape and
--- failure branch, positioned before the spine info pop. A spine
--- prologue without any reserve keeps the legacy leniency.
-checkSpineReserve :: String -> [FinishedOp] -> Int -> Either String ()
-checkSpineReserve ctx code infoPop = do
-  let stableReserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
-      stableAt = [i | (i, op) <- zip [0 :: Int ..] code, op == stableReserve]
-  when (not (null stableAt)) $ case stableAt of
-    [reserveIndex] -> do
-      unless (reserveIndex + 1 < infoPop - 1)
-        (Left ("scheduling spine pop is not after its stable reserve at " ++ ctx))
-      case drop reserveIndex code of
-        FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
-          : FIfNe target : FLoadRef 1
-          : FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
-          : FIReturn : FLabel label : _ ->
-            unless (target == label)
-              (Left ("scheduling spine reserve failure path is not untouched at " ++ ctx))
-        _ -> Left ("scheduling spine reserve lacks its immediate failure return at " ++ ctx)
-    _ -> Left ("scheduling spine pop requires one stable current-segment reserve at " ++ ctx)
+-- | The optional exact reserve prefix abuts the incoming bind: the
+-- stable current-segment call with its immediate untouched failure
+-- return. No call, allocation, or status op may sit between the
+-- reserve and the bind or between the bind and the info pop, so the
+-- prefix is a straight-line no-safe-point region by construction.
+checkSpinePrefix :: String -> [FinishedOp] -> Int -> Either String ()
+checkSpinePrefix ctx code off =
+  case take 9 (drop off code) of
+    [FLoadRef 1, FLdcInt _, FLdcInt _,
+     FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z",
+     FIfNe target, FLoadRef 1,
+     FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I",
+     FIReturn, FLabel label] ->
+      unless (target == label)
+        (Left ("scheduling spine reserve failure path is not untouched at " ++ ctx))
+    _ -> Left ("scheduling spine reserve prefix is not exact at " ++ ctx)
 
 checkMVarEnterWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
   where
