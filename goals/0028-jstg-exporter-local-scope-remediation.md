@@ -2275,6 +2275,19 @@ files are carried byte-identically from the checked author snapshot; no
 unchanged broad suite or boot/install rebuild was repeated. This is source
 integration/component qualification, not executable scheduling qualification.
 
+**Current correction checkpoint,05:45 KST:** source2aab9191b catch admission
+passes its hand-built check but is NOT integrated: general fiberFields also
+admits putfield mask, and the positive install omits the required Fiber
+argument. Root returned both concrete findings. Live session-message ingress
+is unavailable (`external_agent_ingress_closed`, one bounded send refused).
+At a verified clean committed tree, no heavy job/child active, Root stopped
+ONLY the owned source process with SIGINT; exit130 retained, not a normal
+completion or product failure. Same author/context/worktree resumed with
+explicit findings, original07:27:46 source deadline unchanged, current per-call
+384 ceiling. Two isolated Java mirror/catch-helper continuations requested;
+not counted active until launch. Parent still owns actual native emitter glue.
+This keeps the large continuing outcome intact; no product allowance changed.
+
 | Owner | Actual state and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Integration43ece447d; stable qualifiedfd1 installation; consequential R1–R4 review and single heavy ownership | Review/consume coherent compiler batch; focused actual native-producer diagnostic then assembled installed scheduling/JAR acceptance. |
