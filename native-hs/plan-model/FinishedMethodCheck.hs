@@ -29,6 +29,7 @@ main = do
   validationRows
   applicationCarrierControls
   mvarForkAdmission
+  catchPushAdmission
   putStrLn "FinishedMethodCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -898,6 +899,48 @@ mvarForkAdmission = do
       FInvokeStatic "ghcjvm.rts.ForkOps" "forkOn"
         "(Lghcjvm/rts/Fiber;JLjava/lang/Object;)Lghcjvm/rts/ThreadId;",
       FStoreRef 3, FLdcInt 0, FIReturn] 4)
+
+-- | Catch# handler-install admission: the compiled-handler install
+-- reads the CURRENT mask (never a constant) and installs through the
+-- exact pushCompiled triple with the untouched reserve-failure
+-- return. The install carries no pushes, so no reserve is required.
+catchPushAdmission :: IO ()
+catchPushAdmission = do
+  let (provided, labelMap) = pools
+      install =
+        [ FLabel "b0", FLoadRef 1, FLdcInt 0, FLdcInt 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z", FIfNe "go"
+        , FLoadRef 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+        , FIReturn, FLabel "go"
+        , FLoadRef 1
+        , FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt 7, FArrayLoad
+        , FLoadRef 2
+        , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "mask" "I"
+        , FInvokeStatic "ghcjvm.rts.CatchFrame" "pushCompiled"
+            "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Info;Ljava/lang/Object;I)Z"
+        , FIfNe "catchOk", FLoadRef 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+        , FIReturn, FLabel "catchOk"
+        , FLdcInt 2, FIReturn
+        ]
+      run code locals =
+        let method = sampleMethod { fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethod provided labelMap [method] method
+  assert "catch handler install validates"
+    (run install 4 == Right ())
+  assert "catch install with a forged descriptor refuses"
+    (isLeft (run (replaceAt 18 (FInvokeStatic "ghcjvm.rts.CatchFrame" "pushCompiled"
+      "(Lghcjvm/rts/Fiber;)Z") install) 4))
+  assert "catch install with a constant mask refuses"
+    (run (take 16 install ++ [FLdcInt 1] ++ drop 18 install) 4
+      == Left ("catch pushCompiled install is outside its exact window at method(hs/u/M.b0)"))
+  assert "catch install with a wrong receiver refuses"
+    (isLeft (run (replaceAt 10 (FLoadRef 2) install) 4))
+  assert "catch install with a rewritten failure return refuses"
+    (isLeft (run (replaceAt 22 (FLdcInt 0) install) 4))
+  assert "catch install with a written mask refuses"
+    (isLeft (run (take 16 install ++ [FLoadRef 1, FPutField "ghcjvm.rts.Fiber" "mask" "I"] ++ drop 18 install) 4))
 
 -- | Single textual substitution; the test inputs are fixed strings,
 -- so a missing needle is a test bug, not a refusal case.

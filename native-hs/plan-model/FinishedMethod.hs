@@ -689,6 +689,10 @@ admittedStatics =
   -- @MVarPutResume.frame@. No other frame constructor admits here.
   , ("ghcjvm.rts.ContinueResume", "frame", "()Lghcjvm/rts/Info;")
   , ("ghcjvm.rts.MVarPutResume", "frame", "()Lghcjvm/rts/Info;")
+  -- Additive catch# scheduling slice: the exact compiled-handler
+  -- install, verified against @CatchFrame.pushCompiled@ (CURRENT mask,
+  -- handler closure, trampoline; atomic 1W3R reserve inside).
+  , ("ghcjvm.rts.CatchFrame", "pushCompiled", "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Info;Ljava/lang/Object;I)Z")
   ]
 
 -- | Module-class tables the scaffold owns, read exactly as the
@@ -861,6 +865,7 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
   checkTakeRWindows ctx (fmMaxLocals m) (fmCode m)
   checkMVarAllocWindows ctx (fmMaxLocals m) (fmCode m)
   checkMVarTransferWindows ctx (fmMaxLocals m) (fmCode m)
+  checkCatchInstallWindows ctx (fmOwner m) (fmMaxLocals m) (fmCode m)
   checkNextResumeWindows ctx (fmCode m)
   checkForkWindows ctx (fmMaxLocals m) (fmCode m)
   checkModuleUnique ctx moduleMethods
@@ -1366,6 +1371,34 @@ checkTakeRWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
 -- needed. Every @new MVar@ and every @MVar.\<init\>@ call must sit in
 -- this window. This pins the constructor shape only; no guest
 -- allocation counter is invented here.
+-- | Additive catch# scheduling slice: the compiled-handler install
+-- is the exact pushCompiled window — fiber receiver, owned infos
+-- trampoline load, bounded handler local, CURRENT mask read, the
+-- call, the same-label success branch, and the untouched
+-- reserve-failure return. A constant mask, a wrong receiver, or a
+-- rewritten failure branch refuses here, not at execution.
+checkCatchInstallWindows :: String -> String -> Int -> [FinishedOp] -> Either String ()
+checkCatchInstallWindows ctx owner maxLocals code = mapM_ checkAt [0 .. length code - 1]
+  where
+    pushCompiled = ("ghcjvm.rts.CatchFrame", "pushCompiled", "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Info;Ljava/lang/Object;I)Z")
+    checkAt i = case drop i code of
+      FInvokeStatic o n d : _ | (o, n, d) == pushCompiled ->
+        unless (i >= 8 && isInstallWindow (drop (i - 8) code))
+          (Left ("catch pushCompiled install is outside its exact window at " ++ ctx))
+      _ -> Right ()
+    isInstallWindow ops = case ops of
+      FLoadRef 1
+        : FLoadRef 0 : FGetField o "infos" "[Lghcjvm/rts/Info;" : FLdcInt ix : FArrayLoad
+        : FLoadRef handler
+        : FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "mask" "I"
+        : FInvokeStatic o2 n2 d2
+        : FIfNe ok : FLoadRef 1
+        : FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+        : FIReturn : FLabel okAgain : _
+        | o == owner && ix >= 0 && 2 <= handler && handler < maxLocals
+          && (o2, n2, d2) == pushCompiled && ok == okAgain -> True
+      _ -> False
+
 checkMVarAllocWindows :: String -> Int -> [FinishedOp] -> Either String ()
 checkMVarAllocWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
   where
@@ -1732,6 +1765,9 @@ checkOp ctx owner maxLocals op = case op of
         (Left ("array count outside source-bound 0..64 at " ++ ctx ++ ": " ++ show count))
     validLabel name = not (null name) && all isLabelChar name
     checkField isPut o n d
+      | not isPut && (o, n, d) == ("ghcjvm.rts.Fiber", "mask", "I") = Right ()
+      | (o, n, d) == ("ghcjvm.rts.Fiber", "mask", "I") =
+          Left ("putfield to the Fiber mask is refused at " ++ ctx)
       | (o, n, d) `elem` fiberFields = Right ()
       | isPut && o `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Info"] =
           Left ("putfield to Con or Info is refused at " ++ ctx ++ ": " ++ o ++ "." ++ n)
