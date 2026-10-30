@@ -5,9 +5,13 @@ module Main (main) where
 
 import Control.Monad (unless)
 import Data.List (nub)
+import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json (parseJson)
+import ModuleLocalFunctionInfo
 import ModuleLexicalThunkPlan
+import ModuleRequest (decodeIdentity, encodeIdentity)
+import PlanModel (renderJson)
 import System.Environment (getArgs)
 
 main :: IO ()
@@ -67,6 +71,16 @@ main = do
   assert "known local call target omitted from the real thunk free list is refused"
     (isLeft (deriveLocalClosureEnvironments =<< bodyFor owner missingKnownTarget))
   assert "partial local call is refused" (isLeft (deriveLocalClosureEnvironments =<< bodyFor owner partial))
+  let localIdent=localFunctionIdentity (head functions)
+      ownerKey=LM.Identity "binding" (maybe "" id (identUnit owner))
+        (maybe "" id (identModule owner)) (identName owner) "v"
+        (fmap fromInteger (identOrdinal owner)) (identParent owner)
+      sample=LocalFunctionInfo ownerKey localIdent [LocalFunctionLetBody] 9 9 1 ["lifted"] ["lifted"]
+        (localFunctionSourceCaptures (head functions)) (localFunctionCaptureMap (head functions)) [] 0 1
+  encoded<-either fail pure (parseJson (renderJson (encodeLocalFunctionInfo encodeIdentity sample)))
+  decoded<-either fail pure (decodeLocalFunctionInfo decodeIdentity "local_function_infos[]" encoded)
+  assert "strict local-function wire row roundtrips with actual local identity form" (decoded==sample)
+  either fail pure (validateLocalFunctionInfoRows ownerKey 9 [sample])
   putStrLn "ModuleLocalFunctionPlanCheck: cgrun008 recursive closure conversion and refusal controls passed"
 
 syntheticControls :: IO ()

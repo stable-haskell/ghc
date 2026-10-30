@@ -1311,7 +1311,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       unless (labels==label:map lexicalInfoLabel infos) (Left "lexical global placement disagrees with source")
       let binding=ModuleBinding ident_ LM.KindCaf (Just label) Nothing Nothing Nothing Nothing Nothing refs Nothing
             (Just (BodyInfo ("b"++show label++".info") [] [] Nothing))
-          alt=RefLexicalBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"] infos uses
+          alt=RefLexicalBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"] infos [] uses
       pure (ident_,binding,Nothing,Just alt)
     assembleConstructorWorkerAlt ident_ label = do
       rows<-workerConstructorRows doc

@@ -40,6 +40,7 @@ module ModuleRequest
   , crSavedW
   , crIncomingW
   , bodyAltLexicalInfos
+  , bodyAltLocalFunctionInfos
   , bodyAltAlgebraicInfos
   , encodeIdentity, decodeIdentity
   , bodyAltLiteralUses
@@ -66,6 +67,7 @@ import FinishedMethod (InfoKind (..))
 import Jstg.Json (JVal (..), parseJson)
 import Jstg.Ast (AstDoc, AstIdent (..), Entity (BindingEntity))
 import ModuleLexicalInfo
+import ModuleLocalFunctionInfo
 import ModuleAlgebraicInfo
 import ModuleLexicalThunkPlan (analyzeLexicalThunkPlan)
 import ModulePrivateInfo (PrivateInfo (..), sourcePrivateInfos)
@@ -231,6 +233,7 @@ data RefBodyAlt = RefBodyAlt
   , rbaArgSpells :: [String]
   , rbaResultReps :: [String]
   , rbaLexicalInfos :: [LexicalInfo]
+  , rbaLocalFunctionInfos :: [LocalFunctionInfo]
   , rbaLiteralUses :: [LiteralUse]
   }
   | RefAlgebraicBodyAlt
@@ -276,6 +279,9 @@ bodyAltAlgebraicInfos _=[]
 bodyAltLexicalInfos :: RefBodyAlt -> [LexicalInfo]
 bodyAltLexicalInfos RefLexicalBodyAlt{rbaLexicalInfos=rows}=rows
 bodyAltLexicalInfos _=[]
+bodyAltLocalFunctionInfos :: RefBodyAlt -> [LocalFunctionInfo]
+bodyAltLocalFunctionInfos RefLexicalBodyAlt{rbaLocalFunctionInfos=rows}=rows
+bodyAltLocalFunctionInfos _=[]
 bodyAltLiteralUses :: RefBodyAlt -> [LiteralUse]
 bodyAltLiteralUses RefLexicalBodyAlt{rbaLiteralUses=rows}=rows
 bodyAltLiteralUses _=[]
@@ -635,6 +641,7 @@ encodeRefBodyAlt alt = PObj $
   , ("kind", PStr (encodeRefKind (rbaKind alt)))
   , ("label", PInt (rbaLabel alt))
   ] ++ [("lexical_infos",PArr (map (encodeLexicalInfo encodeIdentity) (bodyAltLexicalInfos alt))) | case alt of RefLexicalBodyAlt{}->True; _->False]
+    ++ [("local_function_infos",PArr (map (encodeLocalFunctionInfo encodeIdentity) (bodyAltLocalFunctionInfos alt))) | not (null (bodyAltLocalFunctionInfos alt))]
     ++ [("literal_uses",PArr (map encodeLiteralUse (bodyAltLiteralUses alt))) | not (null (bodyAltLiteralUses alt))]
     ++ [("private_infos",PArr (map encodePrivateInfo (bodyAltPrivateInfos alt))) | not (null (bodyAltPrivateInfos alt))] ++
   [ ("refs", PArr (map encodeIdentity (rbaRefs alt)))
@@ -652,7 +659,7 @@ decodeRefBodyAlt ctx val = do
   checkKeys ctx
     [ "arg_reps", "arity", "captures", "id", "info_index", "kind"
     , "label", "refs", "result_reps"
-    ] ["resumes","private_infos","lexical_infos","literal_uses","algebraic_infos"] kvs
+    ] ["resumes","private_infos","lexical_infos","local_function_infos","literal_uses","algebraic_infos"] kvs
   argSpells <- planField "arg_reps" kvs >>= asArr (ctx ++ ".arg_reps")
     >>= mapM (reqNonempty (ctx ++ ".arg_reps[]"))
   arity <- reqWord kvs "arity"
@@ -668,7 +675,7 @@ decodeRefBodyAlt ctx val = do
     >>= mapM (reqNonempty (ctx ++ ".result_reps[]"))
   case lookup "algebraic_infos" kvs of
     Just values->do
-      unless (all (\key->lookup key kvs==Nothing) ["resumes","private_infos","lexical_infos","literal_uses"])
+      unless (all (\key->lookup key kvs==Nothing) ["resumes","private_infos","lexical_infos","local_function_infos","literal_uses"])
         (Left "algebraic infos cannot coexist with another continuation/private profile")
       infos<-asArr (ctx++".algebraic_infos") values >>= mapM (decodeAlgebraicInfo decodeIdentity (ctx++".algebraic_infos[]"))
       unless (kind==Function && arity==1 && infoIndex==label && null captures && argSpells==["lifted"] && resultReps==["lifted"])
@@ -688,10 +695,20 @@ decodeRefBodyAlt ctx val = do
           literals<-case lookup "literal_uses" kvs of
             Nothing->pure []
             Just uses->asArr (ctx++".literal_uses") uses >>= mapM decodeLiteralUse
+          localFunctions<-case lookup "local_function_infos" kvs of
+            Nothing->pure []
+            Just functions->do
+              rows<-asArr (ctx++".local_function_infos") functions
+                >>= mapM (decodeLocalFunctionInfo decodeIdentity (ctx++".local_function_infos[]"))
+              let firstLocal=case reverse infos of
+                    row:_->lexicalInfoLabel row+1
+                    []->label+1
+              validateLocalFunctionInfoRows ident firstLocal rows
+              pure rows
           validateLiteralUses label infos literals
-          pure (RefLexicalBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps infos literals)
+          pure (RefLexicalBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps infos localFunctions literals)
         Nothing -> do
-          unless (lookup "literal_uses" kvs==Nothing) (Left "literal uses require lexical infos")
+          unless (lookup "literal_uses" kvs==Nothing && lookup "local_function_infos" kvs==Nothing) (Left "literal uses and local-function Infos require lexical infos")
           case (lookup "resumes" kvs,lookup "private_infos" kvs) of
             (Nothing,Nothing) -> pure (RefBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps)
             (Nothing,Just values) -> do
@@ -1364,6 +1381,11 @@ validateBodyAlt r providedIds importIds alt = do
         (Left (ctx++": lexical public entry must remain a closed THUNK0"))
       validateLexicalInfoRows (rbaIdent alt) (rbaLabel alt) (bodyAltLexicalInfos alt)
       validateLiteralUses (rbaLabel alt) (bodyAltLexicalInfos alt) (bodyAltLiteralUses alt)
+      unless (null (bodyAltLocalFunctionInfos alt)) $ do
+        let firstLocal=case reverse (bodyAltLexicalInfos alt) of
+              row:_->lexicalInfoLabel row+1
+              []->rbaLabel alt+1
+        validateLocalFunctionInfoRows (rbaIdent alt) firstLocal (bodyAltLocalFunctionInfos alt)
     _->pure ()
   let privateRows=bodyAltPrivateInfos alt
   unless ((case alt of RefLetBodyAlt{} -> not (null privateRows); _ -> null privateRows)

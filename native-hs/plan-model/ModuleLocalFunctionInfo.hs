@@ -1,0 +1,176 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Strict additive wire rows for source-derived local function Infos.
+module ModuleLocalFunctionInfo
+ ( LocalFunctionInfo (..), encodeLocalFunctionInfo, decodeLocalFunctionInfo
+ , validateLocalFunctionInfoRows
+ ) where
+
+import Control.Monad (unless)
+import Data.List (nub, sortOn)
+import qualified LinkMetadata as LM
+import Jstg.Ast
+import Jstg.Json (JVal (..))
+import ModuleLexicalInfo (LexicalCapture (..), encodeLocal, decodeLocal)
+import ModuleLexicalThunkPlan
+import PlanModel (PJson (..), asArr, asInt, asObj, asStr, planField)
+
+data LocalFunctionInfo = LocalFunctionInfo
+ { lfiOwner :: LM.Identity
+ , lfiIdentity :: AstIdent
+ , lfiPath :: [LocalFunctionPathStep]
+ , lfiLabel :: Integer
+ , lfiInfoIndex :: Int
+ , lfiFormalArity :: Int
+ , lfiFormalReps :: [String]
+ , lfiResultReps :: [String]
+ , lfiSourceCaptures :: [AstIdent]
+ , lfiCaptureMap :: [LocalFunctionCapture]
+ , lfiPhysicalCaptures :: [LexicalCapture]
+ , lfiIncomingW :: Int
+ , lfiIncomingR :: Int
+ } deriving (Eq,Show)
+
+encodeLocalFunctionInfo :: (LM.Identity -> PJson) -> LocalFunctionInfo -> PJson
+encodeLocalFunctionInfo encodeIdentity row=PObj (sortOn fst
+ [ ("capture_map",PArr [PObj [("physical",PArr (map encodeLocal (physicalCaptureIdentities mapping))),
+                              ("source",encodeLocal (sourceCaptureIdentity mapping))]
+                       | mapping<-lfiCaptureMap row])
+ , ("formal_arity",PInt (toInteger (lfiFormalArity row)))
+ , ("formal_reps",PArr (map PStr (lfiFormalReps row)))
+ , ("id",encodeLocal (lfiIdentity row))
+ , ("incoming_r",PInt (toInteger (lfiIncomingR row)))
+ , ("incoming_w",PInt (toInteger (lfiIncomingW row)))
+ , ("info_index",PInt (toInteger (lfiInfoIndex row)))
+ , ("label",PInt (lfiLabel row))
+ , ("owner",encodeIdentity (lfiOwner row))
+ , ("path",PArr (map encodeStep (lfiPath row)))
+ , ("physical_captures",PArr [PObj [("id",encodeLocal (captureIdentity capture)),
+                                     ("rep",PStr (repName capture))]
+                                | capture<-lfiPhysicalCaptures row])
+ , ("result_reps",PArr (map PStr (lfiResultReps row)))
+ , ("source_captures",PArr (map encodeLocal (lfiSourceCaptures row)))
+ ])
+ where
+  encodeStep step=case step of
+   LocalFunctionClosureBody ident->PObj [("id",encodeLocal ident),("kind",PStr "closure_body")]
+   LocalFunctionLetBody->PObj [("kind",PStr "let_body")]
+   LocalFunctionCaseScrutinee->PObj [("kind",PStr "case_scrutinee")]
+   LocalFunctionCaseAlternative index->PObj [("index",PInt (toInteger index)),("kind",PStr "case_alternative")]
+   LocalFunctionTickBody->PObj [("kind",PStr "tick_body")]
+  repName capture=case captureReps capture of [AstRep rep]->rep; _->"invalid"
+
+decodeLocalFunctionInfo :: (String -> JVal -> Either String LM.Identity) -> String -> JVal
+ -> Either String LocalFunctionInfo
+decodeLocalFunctionInfo decodeIdentity ctx value=do
+ fields<-asObj ctx value
+ keys ctx ["capture_map","formal_arity","formal_reps","id","incoming_r","incoming_w",
+           "info_index","label","owner","path","physical_captures","result_reps","source_captures"] fields
+ owner<-planField "owner" fields >>= decodeIdentity (ctx++".owner")
+ ident<-planField "id" fields >>= decodeLocal
+ path<-planField "path" fields >>= asArr (ctx++".path") >>= mapM decodeStep
+ label<-integerField "label" fields
+ infoIndex<-wordField "info_index" fields
+ arity<-wordField "formal_arity" fields
+ formalReps<-stringArray "formal_reps" fields
+ resultReps<-stringArray "result_reps" fields
+ source<-planField "source_captures" fields >>= asArr (ctx++".source_captures") >>= mapM decodeLocal
+ captureMap<-planField "capture_map" fields >>= asArr (ctx++".capture_map") >>= mapM decodeMapping
+ physical<-planField "physical_captures" fields >>= asArr (ctx++".physical_captures") >>= mapM decodeCapture
+ incomingW<-wordField "incoming_w" fields
+ incomingR<-wordField "incoming_r" fields
+ let row=LocalFunctionInfo owner ident path label (fromInteger infoIndex) (fromInteger arity)
+       formalReps resultReps source captureMap physical (fromInteger incomingW) (fromInteger incomingR)
+ validateOne ctx row
+ pure row
+ where
+  decodeStep raw=do
+   fields<-asObj (ctx++".path[]") raw
+   kind<-fieldString "kind" fields
+   case kind of
+    "closure_body"->do
+     keys (ctx++".path[]") ["id","kind"] [] fields
+     LocalFunctionClosureBody <$> (planField "id" fields >>= decodeLocal)
+    "let_body"->keys (ctx++".path[]") ["kind"] [] fields >> pure LocalFunctionLetBody
+    "case_scrutinee"->keys (ctx++".path[]") ["kind"] [] fields >> pure LocalFunctionCaseScrutinee
+    "case_alternative"->do
+     keys (ctx++".path[]") ["index","kind"] [] fields
+     index<-wordField "index" fields
+     pure (LocalFunctionCaseAlternative (fromInteger index))
+    "tick_body"->keys (ctx++".path[]") ["kind"] [] fields >> pure LocalFunctionTickBody
+    _->Left (ctx++".path[]: unknown local-function path step")
+  decodeMapping raw=do
+   fields<-asObj (ctx++".capture_map[]") raw
+   keys (ctx++".capture_map[]") ["physical","source"] [] fields
+   source<-planField "source" fields >>= decodeLocal
+   physical<-planField "physical" fields >>= asArr (ctx++".capture_map[].physical") >>= mapM decodeLocal
+   pure (LocalFunctionCapture source physical)
+  decodeCapture raw=do
+   fields<-asObj (ctx++".physical_captures[]") raw
+   keys (ctx++".physical_captures[]") ["id","rep"] [] fields
+   ident<-planField "id" fields >>= decodeLocal
+   rep<-fieldString "rep" fields
+   unless (rep `elem` ["int","lifted"]) (Left (ctx++": unsupported local-function capture representation"))
+   pure (LexicalCapture ident [AstRep rep])
+  stringArray name fields=planField name fields >>= asArr (ctx++"."++name)
+    >>= mapM (asStr (ctx++"."++name++"[]"))
+  fieldString name fields=planField name fields >>= asStr (ctx++"."++name)
+  wordField name fields=planField name fields >>= asInt (ctx++"."++name) >>= boundedWord (ctx++"."++name)
+  integerField name fields=planField name fields >>= asInt (ctx++"."++name)
+  boundedWord where_ n=do
+   unless (n>=0 && n<=2147483647) (Left (where_++": outside nonnegative INT bounds"))
+   pure n
+
+validateLocalFunctionInfoRows :: LM.Identity -> Integer -> [LocalFunctionInfo] -> Either String ()
+validateLocalFunctionInfoRows owner firstLabel rows=do
+ unless (not (null rows) && length rows<=256 && all ((==owner).lfiOwner) rows
+   && map lfiLabel rows==[firstLabel..firstLabel+toInteger (length rows)-1]
+   && map (toInteger.lfiInfoIndex) rows==map lfiLabel rows
+   && nub (map lfiIdentity rows)==map lfiIdentity rows
+   && nub (map lfiPath rows)==map lfiPath rows)
+   (Left "local-function Info rows are not unique dense source-order placements")
+ mapM_ (validateOne "local-function Info") rows
+
+validateOne :: String -> LocalFunctionInfo -> Either String ()
+validateOne ctx row=do
+ let physical=lfiPhysicalCaptures row
+     formal=lfiFormalReps row
+     reps=[rep | capture<-physical,AstRep rep<-captureReps capture]
+     expectedW=length (filter (=="int") (formal++reps))
+     expectedR=length (filter (=="lifted") (formal++reps))
+ unless (validOwner (lfiOwner row) && localIdentity (lfiIdentity row) && lfiLabel row>=0 && lfiLabel row<=2147483647
+   && lfiInfoIndex row>=0 && toInteger (lfiInfoIndex row)==lfiLabel row
+   && lfiFormalArity row==length formal && not (null formal) && all (=="lifted") formal
+   && lfiResultReps row==["lifted"] && not (null (lfiPath row)) && all validStep (lfiPath row)
+   && nub (lfiSourceCaptures row)==lfiSourceCaptures row
+   && all validLocal (lfiSourceCaptures row)
+   && map sourceCaptureIdentity (lfiCaptureMap row)==lfiSourceCaptures row
+   && all (validLocal . sourceCaptureIdentity) (lfiCaptureMap row)
+   && nub (map captureIdentity physical)==map captureIdentity physical
+   && all (validPhysical . captureReps) physical
+   && length (filter (=="int") reps)<=64 && length (filter (=="lifted") reps)<=64
+   && lfiIncomingW row==expectedW && lfiIncomingR row==expectedR)
+   (Left (ctx++": invalid source arity, capture layout, path or bank counts"))
+ unless (all (\mapping->all (`elem` map captureIdentity physical) (physicalCaptureIdentities mapping)) (lfiCaptureMap row)
+   && stableNub (concatMap physicalCaptureIdentities (lfiCaptureMap row))==map captureIdentity physical)
+   (Left (ctx++": source-to-physical capture map disagrees with physical environment"))
+ where
+  localIdentity (AstIdent BindingEntity Nothing Nothing "v" name parent (Just ordinal))=
+    not (null name) && maybe True (not.null) parent && ordinal>=0 && ordinal<=2147483647
+  localIdentity _=False
+  validOwner owner=LM.identEntity owner=="binding" && LM.identNs owner=="v"
+    && not (null (LM.identUnit owner)) && not (null (LM.identModule owner))
+    && not (null (LM.identName owner))
+  validLocal=localIdentity
+  validPhysical reps= reps==[AstRep "int"] || reps==[AstRep "lifted"]
+  validStep (LocalFunctionClosureBody ident)=validLocal ident
+  validStep (LocalFunctionCaseAlternative index)=index>=0 && index<=2147483647
+  validStep _=True
+  stableNub=go []
+  go _ []=[]
+  go seen (x:xs) | x `elem` seen=go seen xs | otherwise=x:go (x:seen) xs
+
+keys :: String -> [String] -> [String] -> [(String,JVal)] -> Either String ()
+keys ctx required optional fields=unless (nub names==names && all (`elem` names) required
+  && all (`elem` (required++optional)) names) (Left (ctx++": missing, duplicate or unknown field"))
+ where names=map fst fields

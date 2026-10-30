@@ -169,11 +169,12 @@ import ModuleAlgebraicSource
 import ModuleConstructorWorkerPlan (constructorWorkerShape)
 import ModuleLexicalCarrierContext (lexicalSourceShape, validateRequestFinishedMethods)
 import ModuleLexicalInfo (LexicalInfo, encodeLexicalInfo)
+import ModuleLocalFunctionInfo (LocalFunctionInfo (..), encodeLocalFunctionInfo)
 import ModuleBodyLiteralPool (BodyLiteral, deriveBodyLiterals, encodeBodyLiteral)
 import ModuleListConstructorLetMethods (lowerListConstructorLetMethods)
 import ModulePrivateInfo (PrivateInfo (..), closedLetShape)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
-import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltPrivateInfos, encodePrivateInfo, ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..))
+import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, encodePrivateInfo, ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..))
 import ModuleScaffold
   ( CollectionAssembly (..)
   , ModuleAssembly
@@ -261,6 +262,7 @@ data Envelope = Envelope
   , envSrcHash :: String
   , envPrivateInfos :: [PrivateInfo]
   , envLexicalInfos :: [LexicalInfo]
+  , envLocalFunctionInfos :: [LocalFunctionInfo]
   , envAlgebraicInfos :: [AlgebraicInfo]
   , envBodyLiterals :: [BodyLiteral]
   , envMethods :: [FinishedMethod]
@@ -289,6 +291,7 @@ data LibraryEnvelope = LibraryEnvelope
   , libSrcHash :: String
   , libPrivateInfos :: [PrivateInfo]
   , libLexicalInfos :: [LexicalInfo]
+  , libLocalFunctionInfos :: [LocalFunctionInfo]
   , libAlgebraicInfos :: [AlgebraicInfo]
   , libBodyLiterals :: [BodyLiteral]
   , libMethods :: [FinishedMethod]
@@ -869,7 +872,7 @@ buildLibraryEnvelope doc req methods = do
       staticRows =
         [LM.StaticEntry ident (collectionStaticKindOf classified doc ident) | ident <- statics]
   bodyLiterals <- invalid (deriveBodyLiterals doc req)
-  Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) bodyLiterals methods
+  Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) bodyLiterals methods
     libraries statics (libraryDataBindings req) bindings (runtimeImportRows req) staticRows ctors defs)
 
 -- | Request call sites retain a "void" placeholder per erased formal so
@@ -1442,7 +1445,7 @@ buildCollectionEnvelope doc req casm = do
   let staticRows =
         [LM.StaticEntry ident (collectionStaticKindOf classified doc ident) | ident <- cgStatics geo]
   bodyLiterals <- invalid (deriveBodyLiterals doc req)
-  Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) bodyLiterals methods
+  Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) bodyLiterals methods
     (cgImports geo) (cgStatics geo) (cgData geo)
     entryId (peDeclaringModule entry) entryLabel bindings (runtimeImportRows req) staticRows ctors defs)
 
@@ -1750,7 +1753,7 @@ buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
   entryModule <- case astModule doc of
     [] -> Left (UnsupportedShape "envelope entry declaring module is empty")
     modul -> Right modul
-  Right (Envelope (astUnit doc) (astModule doc) (asmOwner asm) docHash srcHash [] [] [] [] methods
+  Right (Envelope (astUnit doc) (astModule doc) (asmOwner asm) docHash srcHash [] [] [] [] [] methods
     (asmImports asm) (asmStatics asm) (sfDataOrder facts)
     entryId entryModule entryLabel bindings imports staticRows ctors defs)
 
@@ -2209,6 +2212,7 @@ encodeEnvelopeValue env = PObj $ sortOn fst $
   , ("statics", PArr (map encodeIdentity (envStatics env)))
   , ("unit", PStr (envUnit env))
   ] ++ [("lexical_infos",PArr (map (encodeLexicalInfo encodeIdentity) (envLexicalInfos env))) | not (null (envLexicalInfos env))]
+    ++ [("local_function_infos",PArr (map (encodeLocalFunctionInfo encodeIdentity) (envLocalFunctionInfos env))) | not (null (envLocalFunctionInfos env))]
     ++ [("algebraic_infos",PArr (map (encodeAlgebraicInfo encodeIdentity) (envAlgebraicInfos env))) | not (null (envAlgebraicInfos env))]
     ++ [("body_literals",PArr (map (encodeBodyLiteral encodeIdentity) (envBodyLiterals env))) | not (null (envBodyLiterals env))]
 
@@ -2254,6 +2258,7 @@ encodeLibraryEnvelopeValue env = PObj $ sortOn fst $
   , ("statics", PArr (map encodeIdentity (libStatics env)))
   , ("unit", PStr (libUnit env))
   ] ++ [("lexical_infos",PArr (map (encodeLexicalInfo encodeIdentity) (libLexicalInfos env))) | not (null (libLexicalInfos env))]
+    ++ [("local_function_infos",PArr (map (encodeLocalFunctionInfo encodeIdentity) (libLocalFunctionInfos env))) | not (null (libLocalFunctionInfos env))]
     ++ [("algebraic_infos",PArr (map (encodeAlgebraicInfo encodeIdentity) (libAlgebraicInfos env))) | not (null (libAlgebraicInfos env))]
     ++ [("body_literals",PArr (map (encodeBodyLiteral encodeIdentity) (libBodyLiterals env))) | not (null (libBodyLiterals env))]
 
