@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedStrings #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Focused planner, boundary, and owned-file publication controls.

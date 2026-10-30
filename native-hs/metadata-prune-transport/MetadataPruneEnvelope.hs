@@ -199,12 +199,12 @@ hexVal character
 -- live tree stays bounded by the flush interval, and the scan, escape
 -- resolution and diagnostics are unchanged (same code path, same errors).
 -- Flushes happen only immediately after a complete escape, so no escape is
--- ever split across segments. Every frozen segment is a fresh array, and
--- 'Text.concat' copies segments into one fresh array, so retained results
--- never slice-share (and never pin) the outer transport buffer.
+-- ever split across segments. Explicitly copy the concatenated result:
+-- singleton concatenation may otherwise retain the original Text slice.
 decodeEnvelopeString :: Text -> Either String Text
 decodeEnvelopeString encoded = decode encoded mempty 0 []
   where
+    decodeFlushEvery :: Int
     decodeFlushEvery = 1024
     decode input builder count acc =
       let (ordinary, escaped) = Text.breakOn "\\" input
@@ -212,7 +212,7 @@ decodeEnvelopeString encoded = decode encoded mempty 0 []
       in case Text.uncons escaped of
            Nothing ->
              let !finalPiece = LazyText.toStrict (Builder.toLazyText nextBuilder)
-             in Right (Text.concat (reverse (finalPiece : acc)))
+             in Right (Text.copy (Text.concat (reverse (finalPiece : acc))))
            Just ('\\', afterSlash) -> do
              (character, rest, _) <- parseEscapedText afterSlash
              let nextBuilder' = nextBuilder <> Builder.singleton character

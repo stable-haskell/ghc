@@ -472,7 +472,7 @@ indexPass values = do
     -- detached array from 'decodeEnvelopeString', so no copy is needed here.
     extract acc rawLink =
       let triple = transportLinkSized rawLink
-      in pure (forceTriple triple `seq` triple : acc)
+      in forceTriple triple `seq` pure (triple : acc)
     forceTriple
       :: Either String (String, Text.Text, Integer)
       -> ()
