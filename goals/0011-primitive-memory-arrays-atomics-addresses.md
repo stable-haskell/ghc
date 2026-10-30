@@ -254,3 +254,19 @@ Compilation and all Java/native O0/O1/JVM execution remain UNRUN. Allocator
 coincidence prevents a guaranteed old-code address failure. Shared Make
 wiring and batch integration remain Muse-owned; no runtime qualification,
 new implemented-name count, acceptance change or D-008 closure is claimed.
+
+### Pinned alignment component execution (2026-10-30)
+
+The retained D-008 `AlignedPinnedByteArrayCheck` now executes: 216 assertions
+PASS against the unchanged qualified92b RTS (integrated fixcf897f4a3), strict
+javac25 plus Java256MiB/native-access under the existing restricted controller.
+Evidence: `/private/tmp/jvm-ghc-pinned-bytearray-baseline-check-1` and its owned
+source/test/JDK/RTS binding record. This is component qualification only; the
+compiled-Haskell/native differential remains open. No new primop names.
+
+Pinned `primops.txt.pp:2041-2054` permits resize to allocate a new unpinned
+array and makes old-array use afterwards undefined. Original allocation
+alignment does not establish custom alignment preservation after resize.
+A proposed stronger resize-alignment patch is held as an unqualified proposal,
+not a confirmed D-008 compatibility defect; original overlap/freeze/lifetime
+fixtures can proceed independently. Existing goals and acceptance stay intact.
