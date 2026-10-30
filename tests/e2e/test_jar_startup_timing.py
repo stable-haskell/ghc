@@ -74,6 +74,16 @@ public final class Fixture {
 
 
 class DriverLifecycleTimingCheck(unittest.TestCase):
+    def test_cpu_limit_respects_inherited_hard_ceiling_below_timeout(self) -> None:
+        # The admitted controller gives this driver a 60-second hard cap.
+        # A 120-second wall timeout must not make preexec_fn raise that cap.
+        self.assertEqual(measure_jar_startup.effective_cpu_limits(121, (60, 60)),
+                         (60, 60))
+
+    def test_cpu_limit_preserves_lower_inherited_soft_cap(self) -> None:
+        self.assertEqual(measure_jar_startup.effective_cpu_limits(121, (20, 60)),
+                         (20, 60))
+
     def test_optional_driver_lifecycle_intervals_use_parent_clock_order(self) -> None:
         stages = measure_jar_startup.driver_lifecycle_stages(100, {
             "spawn_return": 110,

@@ -47,6 +47,24 @@ def cap_bytes(value: str) -> int:
     return int(value[:-1]) * multiplier[suffix] if suffix in multiplier else int(value)
 
 
+def effective_cpu_limits(requested_seconds: int,
+                         inherited: tuple[int, int]) -> tuple[int, int]:
+    """Bound child soft/hard CPU limits without raising either inherited cap."""
+    inherited_soft, inherited_hard = inherited
+    infinity = resource.RLIM_INFINITY
+
+    def bounded(value: int) -> int:
+        return requested_seconds if value == infinity else min(requested_seconds, value)
+
+    soft = bounded(inherited_soft)
+    hard = bounded(inherited_hard)
+    # A valid inherited pair has soft <= hard; applying the same requested cap
+    # preserves that ordering.
+    if soft > hard:
+        raise ValueError("inherited CPU soft limit exceeds inherited hard limit")
+    return soft, hard
+
+
 def clean_environment(home: Path, tmp: Path) -> dict[str, str]:
     # Deliberately no inherited Java option variables or unrelated task env.
     return {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": str(home),
@@ -199,8 +217,9 @@ def run_one(java: Path, jdk: Path, jar: Path, outdir: Path, index: int,
     launch = [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile_path), *cmd]
 
     def limits() -> None:
-        cpu_seconds = max(1, int(timeout) + 1)
-        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
+        requested = max(1, int(timeout) + 1)
+        inherited = resource.getrlimit(resource.RLIMIT_CPU)
+        resource.setrlimit(resource.RLIMIT_CPU, effective_cpu_limits(requested, inherited))
 
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     start = time.perf_counter_ns()
@@ -367,6 +386,9 @@ def main(argv: list[str] | None = None) -> int:
     if dirty:
         parser.error("tracked source is dirty; commit or restore it before measurement")
     env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": str(opts.output.resolve())}
+    requested_cpu_seconds = max(1, int(opts.timeout) + 1)
+    effective_cpu_seconds = effective_cpu_limits(
+        requested_cpu_seconds, resource.getrlimit(resource.RLIMIT_CPU))[0]
     summary: dict[str, object] = {
         "schema": 2, "jar": str(jar), "jar_bytes": jar.stat().st_size,
         "jar_sha256": digest(jar), "source_revision": revision,
@@ -374,7 +396,10 @@ def main(argv: list[str] | None = None) -> int:
         "java_version": java_version(java, env),
         "host": {"system": platform.platform(), "machine": platform.machine(),
                  "cpu_count": os.cpu_count()},
-        "resource_caps": {"wall_seconds": opts.timeout, "cpu_seconds": max(1, int(opts.timeout) + 1),
+        "resource_caps": {"wall_seconds": opts.timeout,
+                          "cpu_seconds": effective_cpu_seconds,
+                          "requested_cpu_seconds": requested_cpu_seconds,
+                          "effective_cpu_seconds": effective_cpu_seconds,
                           "observed_rss_cap_bytes": opts.rss_cap_mib * 1024**2,
                           "output_bytes_per_stream": OUTPUT_CAP,
                           "heap_cap_bytes": cap_bytes(opts.heap_cap),
