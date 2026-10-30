@@ -1,0 +1,174 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- Source-derived recursive local-function conversion for upstream cgrun008.
+module Main (main) where
+
+import Control.Monad (unless)
+import Data.List (nub)
+import Jstg.Ast
+import Jstg.Json (parseJson)
+import ModuleLexicalThunkPlan
+import System.Environment (getArgs)
+
+main :: IO ()
+main = do
+  syntheticControls
+  args <- getArgs
+  path <- case args of
+    [] -> pure "tests/e2e/fixtures/upstream-cgrun008/Main.jstg.json"
+    [input] -> pure input
+    _ -> fail "usage: local-function-plan-check [source.jstg.json]"
+  raw <- readFile path
+  doc <- either fail pure (parseJson raw >>= readAstDoc)
+  (owner, body) <- sourceMainSat doc
+  (groups, closures) <- either fail pure (deriveLocalClosureEnvironments body)
+  let functions = concatMap localFunctionGroupMembers groups
+      names = map (identName . localFunctionIdentity) functions
+      sourceCaptures = map (map identName . localFunctionSourceCaptures) functions
+      physicalCaptures = map (map identName . localFunctionPhysicalCaptures) functions
+      functionIds = map localFunctionIdentity functions
+  assert "source has two lexical recursive function groups" (length groups == 2)
+  assert "local function declaration order is source-derived" (names == ["ds", "ds5"])
+  assert "logical source arity remains one for both local functions"
+    (map (length . localFunctionArgs) functions == [1,1])
+  assert "source capture lists retain exact native order"
+    (sourceCaptures == [["ds"],["ds3","ds5","ds4","ds"]])
+  assert "physical function environments remove only proven static targets"
+    (physicalCaptures == [[],["ds3","ds4"]])
+  assert "recursive group paths are unique across nested case scopes"
+    (nub (map localFunctionGroupPath groups) == map localFunctionGroupPath groups)
+  let thunks = [closure | closure <- closures,
+        any (`elem` functionIds) (localClosureSourceCaptures closure)]
+  thunk <- case thunks of
+    [one] -> pure one
+    _ -> fail "expected one updatable thunk that captures a static-known function"
+  assert "captured local function is replaced by its full data environment"
+    (map identName (localClosureSourceCaptures thunk) == ["ds9","ds5"]
+      && map (map identName . physicalCaptureIdentities) (localClosureCaptureMap thunk)
+        == [["ds9"],["ds3","ds4"]]
+      && map identName (localClosurePhysicalCaptures thunk) == ["ds9","ds3","ds4"])
+
+  let outer = localFunctionIdentity (functions !! 0)
+      inner = localFunctionIdentity (functions !! 1)
+      missing = case localFunctionPhysicalCaptures (functions !! 1) of
+        first:_ -> first
+        [] -> inner
+      escaped = mutateOwner owner (rewriteExpr (\expression -> case expression of
+        AstApp fun _ | fun == outer -> AstApp fun [AstVar inner]
+        _ -> expression)) doc
+      missingEnv = mutateOwner owner (editBinding inner (\closure ->
+        closure {closureFree = filter (/= missing) (closureFree closure)})) doc
+      partial = mutateOwner owner (rewriteExpr (\expression -> case expression of
+        AstApp fun [_] | fun == inner -> AstApp fun []
+        _ -> expression)) doc
+  assert "function-as-argument escape is refused" (isLeft (deriveLocalClosureEnvironments =<< bodyFor owner escaped))
+  assert "missing declared transitive capture is refused" (isLeft (deriveLocalClosureEnvironments =<< bodyFor owner missingEnv))
+  assert "partial local call is refused" (isLeft (deriveLocalClosureEnvironments =<< bodyFor owner partial))
+  putStrLn "ModuleLocalFunctionPlanCheck: cgrun008 recursive closure conversion and refusal controls passed"
+
+syntheticControls :: IO ()
+syntheticControls = do
+  let local name ordinal = AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ordinal)
+      binder ident = AstBinder ident [AstRep "lifted"] Nothing
+      closure captures argument body = AstClosure "reentrant" "dont-care" captures [binder argument]
+        body (Just [AstRep "lifted"]) Nothing
+      first = local "first" 0
+      second = local "second" 1
+      dataA = local "data_a" 2
+      dataB = local "data_b" 3
+      argA = local "arg_a" 4
+      argB = local "arg_b" 5
+      fnA = AstBind (binder first) (closure [second,dataA] argA (AstApp second [AstVar argA]))
+      fnB = AstBind (binder second) (closure [first,dataB] argB (AstApp first [AstVar argB]))
+      source = AstLet False [AstBind (binder dataA) (AstConRhs "current" dataA [] Nothing)]
+        (AstLet False [AstBind (binder dataB) (AstConRhs "current" dataB [] Nothing)]
+          (AstLet True [fnA,fnB] (AstApp first [AstVar dataA])))
+  (groups,_) <- either fail pure (deriveLocalClosureEnvironments source)
+  group <- case groups of
+    [one] -> pure one
+    _ -> fail "mutual recursive function group missing"
+  assert "mutual recursive SCC computes the complete ordered data environment"
+    (all ((==[dataA,dataB]) . localFunctionPhysicalCaptures) (localFunctionGroupMembers group))
+  assert "closure allocation refuses an unavailable transitive capture"
+    (isLeft (lowerKnownCaptureList (localFunctionGroupMembers group) [(dataA,[AstRep "lifted"])] [first]))
+  let left = local "left" 6
+      right = local "right" 7
+      leftArg = local "left_arg" 8
+      rightArg = local "right_arg" 9
+      branch ident argument = AstLet True
+        [AstBind (binder ident) (closure [ident] argument (AstApp ident [AstVar argument]))]
+        (AstApp ident [AstVar argument])
+      branched = AstCase (AstLit (NumberLiteral "int" "0")) (AstBinder (local "case_arg" 10) [AstRep "int"] Nothing)
+        (PrimAlt (AstRep "int"))
+        [AstAlt (LitAlt (NumberLiteral "int" "0")) [] (branch left leftArg)
+        ,AstAlt (LitAlt (NumberLiteral "int" "1")) [] (branch right rightArg)]
+  branchGroups <- either fail pure (analyzeLocalFunctionGroups branched)
+  assert "nested recursive groups have distinct case-alt source paths"
+    (length branchGroups==2 && nub (map localFunctionGroupPath branchGroups)==map localFunctionGroupPath branchGroups)
+  let missing = AstLet False [AstBind (binder dataA) (AstConRhs "current" dataA [] Nothing)]
+        (AstLet True [AstBind (binder first) (closure [dataB,first] argA (AstApp first [AstVar argA]))]
+          (AstApp first [AstVar dataA]))
+  assert "missing captured local is refused despite an ambient unrelated local"
+    (isLeft (analyzeLocalFunctionGroups missing))
+
+sourceMainSat :: AstDoc -> IO (AstIdent, AstExpr)
+sourceMainSat doc = case
+  [(binderIdent binder, closureBody closure)
+  | AstBindGroup _ binds <- astItems doc
+  , AstBind binder closure@AstClosure{} <- binds
+  , identUnit (binderIdent binder) == Just (astUnit doc)
+  , identModule (binderIdent binder) == Just (astModule doc)
+  , identName (binderIdent binder) == "main_sat"] of
+  [(owner, body)] -> pure (owner, body)
+  _ -> fail "cgrun008 source must declare one exact owned main_sat entry"
+
+bodyFor :: AstIdent -> AstDoc -> Either String AstExpr
+bodyFor wanted doc = case
+  [closureBody closure
+  | AstBindGroup _ binds <- astItems doc
+  , AstBind binder closure@AstClosure{} <- binds
+  , binderIdent binder == wanted] of
+  [body] -> Right body
+  _ -> Left "mutated source lost its unique owner body"
+
+mutateOwner :: AstIdent -> (AstExpr -> AstExpr) -> AstDoc -> AstDoc
+mutateOwner wanted change doc = doc
+  { astItems = map item (astItems doc) }
+  where
+    item (AstBindGroup recursive binds) = AstBindGroup recursive (map binding binds)
+    item other = other
+    binding (AstBind binder closure@AstClosure{})
+      | binderIdent binder == wanted = AstBind binder closure {closureBody = rewriteExpr change (closureBody closure)}
+    binding other = other
+
+editBinding :: AstIdent -> (AstRhs -> AstRhs) -> AstExpr -> AstExpr
+editBinding wanted edit = rewriteExpr change
+  where
+    change (AstLet recursive binds body) = AstLet recursive (map editOne binds) body
+    change other = other
+    editOne binding@(AstBind binder rhs)
+      | binderIdent binder == wanted = AstBind binder (edit rhs)
+    editOne other = other
+
+rewriteExpr :: (AstExpr -> AstExpr) -> AstExpr -> AstExpr
+rewriteExpr change expression = change (case expression of
+  AstApp fun args -> AstApp fun args
+  AstLit literal -> AstLit literal
+  AstCon con args reps -> AstCon con args reps
+  AstOp operation args reps target -> AstOp operation args reps target
+  AstCase scrut binder typ alts -> AstCase (rewriteExpr change scrut) binder typ
+    [AstAlt con fields (rewriteExpr change body) | AstAlt con fields body <- alts]
+  AstLet recursive binds body -> AstLet recursive (map rewriteBinding binds) (rewriteExpr change body)
+  AstLetNoEscape recursive binds body -> AstLetNoEscape recursive (map rewriteBinding binds) (rewriteExpr change body)
+  AstTick tick body -> AstTick tick (rewriteExpr change body))
+  where
+    rewriteBinding (AstBind binder closure@AstClosure{}) =
+      AstBind binder closure {closureBody = rewriteExpr change (closureBody closure)}
+    rewriteBinding binding = binding
+
+assert :: String -> Bool -> IO ()
+assert label condition = unless condition (fail label)
+
+isLeft :: Either String a -> Bool
+isLeft (Left _) = True
+isLeft _ = False

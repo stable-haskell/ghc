@@ -9,7 +9,8 @@ module ModuleLexicalThunkPlan
  , LexicalLiteral (..), thunkSourceArity, thunkIncomingWords, thunkIncomingRefs
  , LocalFunction (..), LocalFunctionGroup (..), LocalFunctionCapture (..)
  , LocalFunctionPathStep (..)
- , analyzeLocalFunctionGroups, lowerKnownCaptureList
+ , LocalClosureEnvironment (..), analyzeLocalFunctionGroups
+ , deriveLocalClosureEnvironments, lowerKnownCaptureList
  , analyzeLexicalThunkPlan ) where
 import Control.Monad (unless)
 import Data.List (nub)
@@ -75,6 +76,18 @@ data LocalFunctionCapture = LocalFunctionCapture
  , physicalCaptureIdentities :: [AstIdent]
  } deriving (Eq,Show)
 
+-- | Runtime environment for one real closure allocated beneath a static
+-- known-function scope.  The source list and physical vector stay distinct:
+-- known function identities expand to their transitive data captures.
+data LocalClosureEnvironment = LocalClosureEnvironment
+ { localClosureIdentity :: AstIdent
+ , localClosurePath :: [LocalFunctionPathStep]
+ , localClosureSourceCaptures :: [AstIdent]
+ , localClosureCaptureMap :: [LocalFunctionCapture]
+ , localClosurePhysicalCaptures :: [AstIdent]
+ , localClosureBody :: AstExpr
+ } deriving (Eq,Show)
+
 -- | Substitute direct-callee-only known function captures with their complete
 -- typed data environments.  The caller supplies the source-visible local
 -- inventory; missing values and duplicate source captures refuse.
@@ -85,13 +98,12 @@ lowerKnownCaptureList functions visible source = do
  unless (nub source==source) (Left "closure repeats a source capture identity")
  mappings<-mapM one source
  let physical=stableNub (concatMap physicalCaptureIdentities mappings)
- unless (length physical<=128 && nub physical==physical)
-   (Left "closure physical environment is duplicated or exceeds register banks")
+ validatePhysicalLayout visible physical
  pure (mappings,physical)
  where
   one ident=case [fn | fn<-functions,localFunctionIdentity fn==ident] of
    [fn]->do
-    unless (all (\capture -> lookup capture visible `elem` [Just word,Just lifted])
+    unless (all (\physicalIdent -> lookup physicalIdent visible `elem` [Just word,Just lifted])
         (localFunctionPhysicalCaptures fn))
       (Left "known function transitive capture is missing from its allocating lexical scope")
     pure (LocalFunctionCapture ident (localFunctionPhysicalCaptures fn))
@@ -104,13 +116,21 @@ lowerKnownCaptureList functions visible source = do
   go seen (x:xs) | x `elem` seen=go seen xs
                  | otherwise=x:go (x:seen) xs
 
+validatePhysicalLayout :: [(AstIdent,[AstRep])] -> [AstIdent] -> Either String ()
+validatePhysicalLayout visible physical=do
+ unless (nub physical==physical) (Left "closure physical environment repeats an identity")
+ reps<-mapM (\ident->maybe (Left "physical closure capture is absent from its allocating scope") Right (lookup ident visible)) physical
+ unless (all (`elem` [word,lifted]) reps
+     && length (filter (==word) reps)<=64 && length (filter (==lifted) reps)<=64)
+   (Left "closure physical capture layout exceeds an INT/REF bank")
+
 -- | Find bounded recursive reentrant groups whose every use is a saturated
 -- direct call or a statically-known capture by another closure.  The latter
 -- is closure converted by replacing that identity with its typed physical
 -- environment; using a function as an ordinary value refuses.
 analyzeLocalFunctionGroups :: AstExpr -> Either String [LocalFunctionGroup]
 analyzeLocalFunctionGroups expression = do
- checkUses [] expression
+ checkUses [] [] expression
  (groups,_) <- walk [] [] [] expression
  unless (length groups<=256) (Left "local function group inventory exceeds bounds")
  pure groups
@@ -122,7 +142,7 @@ analyzeLocalFunctionGroups expression = do
     group <- localGroup path known visible binds
     let own=localFunctionGroupMembers group
         scope=known++own
-    checkUses scope rest
+    checkUses scope (visible++[(binderIdent b,binderReps b) | AstBind b _<-binds]) rest
     nestedRows <- mapM (\fn -> do
       let fnVisible=visible++[(binderIdent a,binderReps a) | a<-localFunctionArgs fn]
           fnVisible'=fnVisible++[(i,reps) | i<-localFunctionPhysicalCaptures fn,Just reps<-[lookup i visible]]
@@ -132,8 +152,8 @@ analyzeLocalFunctionGroups expression = do
    AstLet False binds rest -> do
     rhsGroups <- fmap concat (mapM (\(AstBind b rhsExpr) -> walkRhs
       (path++[LocalFunctionClosureBody (binderIdent b)]) known visible rhsExpr) binds)
-    mapM_ (checkBindingUse known) binds
-    checkUses known rest
+    mapM_ (checkBindingUse known visible) binds
+    checkUses known (visible++[(binderIdent b,binderReps b) | AstBind b _<-binds]) rest
     (tailGroups,_) <- walk (path++[LocalFunctionLetBody]) known (visible++[(binderIdent b,binderReps b) | AstBind b _<-binds]) rest
     pure (rhsGroups++tailGroups,known)
    AstLetNoEscape _ _ _ -> Left "local function analysis does not admit let-no-escape"
@@ -169,6 +189,7 @@ analyzeLocalFunctionGroups expression = do
    let ident=binderIdent binder
    unless (validLocal ident && binderReps binder==lifted && binderExported binder==Nothing
      && closureUpdate closure=="reentrant" && not (null (closureArgs closure))
+     && length (closureArgs closure)<=64
      && closureDeadEnd closure/=Just True && closureTypeReps closure==Just lifted
      && all validFormal (closureArgs closure))
      (Left "recursive local function is not a fresh lifted reentrant closure")
@@ -186,13 +207,14 @@ analyzeLocalFunctionGroups expression = do
        available=args++localFunctionSourceCaptures fn
    unless (all (`elem` available) needed)
      (Left "recursive local function body has an uncaptured local dependency")
-   checkUses scope (localFunctionBody fn)
+   checkUses scope fnVisible (localFunctionBody fn)
   convertFunction scope ids visible fn = do
    let src=localFunctionSourceCaptures fn
    mapping <- mapM (expandCapture scope ids visible []) src
    let physical=stableNub (concatMap snd mapping)
-   unless (length physical<=128 && nub physical==physical)
-     (Left "recursive function physical environment is duplicated or exceeds register banks")
+   validatePhysicalLayout visible physical
+   unless (length (localFunctionArgs fn)+length [i | i<-physical,lookup i visible==Just lifted]<=64)
+     (Left "recursive function incoming REF bank exceeds capacity")
    pure fn{localFunctionCaptureMap=[LocalFunctionCapture i env | (i,env)<-mapping]
           ,localFunctionPhysicalCaptures=physical}
 
@@ -214,41 +236,55 @@ analyzeLocalFunctionGroups expression = do
       unless (reps `elem` [word,lifted]) (Left "recursive function capture representation is outside INT/REF")
       pure (ident,[ident])
 
-  checkUses scope expr = case expr of
+  checkUses scope visible expr = case expr of
    AstApp fun args -> do
     case lookupFunction scope fun of
      Just target -> unless (length args==length (localFunctionArgs target))
        (Left "known local function use is not saturated")
      Nothing -> pure ()
-    mapM_ (checkValueUse scope) args
-   AstCon _ args _ -> mapM_ (checkValueUse scope) args
-   AstOp _ args _ _ -> mapM_ (checkValueUse scope) args
-   AstCase scrut _ _ alts -> checkUses scope scrut >> mapM_ (checkUses scope . rhs) alts
+    mapM_ (checkValueUse scope visible) args
+   AstCon _ args _ -> mapM_ (checkValueUse scope visible) args
+   AstOp _ args _ _ -> mapM_ (checkValueUse scope visible) args
+   AstCase scrut binder _ alts -> do
+    checkUses scope visible scrut
+    mapM_ (\(AstAlt _ fields body) -> checkUses scope
+      (visible++[(binderIdent b,binderReps b) | b<-binder:fields]) body) alts
    AstLet True binds rest -> do
-    nested<-mapM localCandidate binds
-    let nestedScope=scope++nested
-    mapM_ (checkUses nestedScope . localFunctionBody) nested
-    checkUses nestedScope rest
+    group<-localGroup [] scope visible binds
+    let nested=localFunctionGroupMembers group
+        nestedScope=scope++nested
+        nestedVisible=visible++[(localFunctionIdentity fn,lifted) | fn<-nested]
+    mapM_ (\fn -> do
+      let fnVisible=nestedVisible++[(binderIdent a,binderReps a) | a<-localFunctionArgs fn]
+          fnVisible'=fnVisible++[(i,reps) | i<-localFunctionPhysicalCaptures fn,Just reps<-[lookup i visible]]
+      checkUses nestedScope fnVisible' (localFunctionBody fn)) nested
+    checkUses nestedScope nestedVisible rest
    AstLet False binds rest -> do
-    mapM_ (checkBindingUse scope) binds
-    checkUses scope rest
+    mapM_ (checkBindingUse scope visible) binds
+    let binders=[(binderIdent b,binderReps b) | AstBind b _<-binds]
+    checkUses scope (visible++binders) rest
    AstLetNoEscape _ _ _ -> Left "let-no-escape is outside local function use analysis"
-   AstTick _ body -> checkUses scope body
+   AstTick _ body -> checkUses scope visible body
    _ -> pure ()
-  checkBindingUse scope (AstBind _ AstClosure{closureFree=captures,closureArgs=args,closureBody=body}) = do
+  checkBindingUse scope visible (AstBind _ AstClosure{closureFree=captures,closureArgs=args,closureBody=body}) = do
    -- Function identities in a closure free list are legal only because the
    -- body is separately proven to use them as saturated direct callees.
    mapM_ (\i -> unless (isKnown scope i || validLocal i) (Left "closure free identity is invalid")) captures
-   let needed=filter validLocal (free body)
-       available=captures++map binderIdent args
+   (_,physical)<-lowerKnownCaptureList scope visible captures
+   let staticIds=map localFunctionIdentity scope++recursiveFunctionIds body
+       needed=filter (\i->validLocal i && i `notElem` staticIds) (free body)
+       available=physical++map binderIdent args
    unless (all (`elem` available) needed)
      (Left "closure body has a local dependency absent from its source free list")
-   checkUses scope body
-  checkBindingUse scope (AstBind _ (AstConRhs _ _ args _)) = mapM_ (checkValueUse scope) args
-  checkValueUse scope (AstVar ident)
+   let bodyVisible=visible++[(i,reps) | i<-physical,Just reps<-[lookup i visible]]
+        ++[(binderIdent a,binderReps a) | a<-args]
+   checkUses scope bodyVisible body
+  checkBindingUse scope visible (AstBind _ (AstConRhs _ _ args _)) = mapM_ (checkValueUse scope visible) args
+  checkValueUse scope visible (AstVar ident)
    | isKnown scope ident = Left "local function escapes through an argument, constructor or operation"
+   | validLocal ident && lookup ident visible==Nothing = Left "local value is unavailable at its source use"
    | otherwise = Right ()
-  checkValueUse _ (AstLitArg _) = Right ()
+  checkValueUse _ _ (AstLitArg _) = Right ()
 
   capturedInScope scope ids args visible ident = validLocal ident
    && ident `notElem` args
@@ -264,6 +300,61 @@ analyzeLocalFunctionGroups expression = do
   goNub _ []=[]
   goNub seen (x:xs) | x `elem` seen=goNub seen xs
                     | otherwise=x:goNub (x:seen) xs
+
+-- | Re-derive every actual closure environment under the function groups.
+-- All extra physical captures must already be available at the source
+-- allocation site, and every local body dependency must be accounted for.
+deriveLocalClosureEnvironments
+ :: AstExpr -> Either String ([LocalFunctionGroup],[LocalClosureEnvironment])
+deriveLocalClosureEnvironments expression=do
+ groups<-analyzeLocalFunctionGroups expression
+ closures<-walk groups [] [] [] expression
+ pure (groups,closures)
+ where
+  walk groups known visible path expr=case expr of
+   AstLet True binds rest->do
+    group<-case [g | g<-groups,localFunctionGroupPath g==path] of
+      [one]->Right one
+      _->Left "recursive function source path has no unique planned group"
+    let members=localFunctionGroupMembers group
+        scope=known++members
+        fnVisible=visible++[(localFunctionIdentity fn,lifted) | fn<-members]
+    nested<-fmap concat (mapM (\fn->do
+      let args=[(binderIdent a,binderReps a) | a<-localFunctionArgs fn]
+          saved=[(i,reps) | i<-localFunctionPhysicalCaptures fn,Just reps<-[lookup i visible]]
+      walk groups scope (fnVisible++args++saved)
+        (path++[LocalFunctionClosureBody (localFunctionIdentity fn)]) (localFunctionBody fn)) members)
+    tailClosures<-walk groups scope (fnVisible++[(binderIdent b,binderReps b) | AstBind b _<-binds])
+      (path++[LocalFunctionLetBody]) rest
+    pure (nested++tailClosures)
+   AstLet False binds rest->do
+    rhsClosures<-fmap concat (mapM (\(AstBind binder rhsExpr)->case rhsExpr of
+      AstClosure{closureFree=source,closureArgs=args,closureBody=body}->do
+       (mapping,physical)<-lowerKnownCaptureList known visible source
+       let staticIds=map localFunctionIdentity known++recursiveFunctionIds body
+           needed=filter (\i->validLocal i && i `notElem` staticIds) (free body)
+           available=physical++map binderIdent args
+       unless (all (`elem` available) needed)
+         (Left "allocated closure body has a dependency absent from its source free list")
+       bodyVisible=visible++[(i,reps) | i<-physical,Just reps<-[lookup i visible]]
+         ++[(binderIdent a,binderReps a) | a<-args]
+       inner<-walk groups known bodyVisible
+         (path++[LocalFunctionClosureBody (binderIdent binder)]) body
+       pure (LocalClosureEnvironment (binderIdent binder)
+         (path++[LocalFunctionClosureBody (binderIdent binder)]) source mapping physical body:inner)
+      _->pure []) binds)
+    tailClosures<-walk groups known (visible++[(binderIdent b,binderReps b) | AstBind b _<-binds])
+      (path++[LocalFunctionLetBody]) rest
+    pure (rhsClosures++tailClosures)
+   AstLetNoEscape _ _ _->Left "local closure environment analysis does not admit let-no-escape"
+   AstCase scrut binder _ alts->do
+    scrutClosures<-walk groups known visible (path++[LocalFunctionCaseScrutinee]) scrut
+    branches<-fmap concat (mapM (\(index,AstAlt _ fields body)->
+      walk groups known (visible++[(binderIdent b,binderReps b) | b<-binder:fields])
+        (path++[LocalFunctionCaseAlternative index]) body) (zip [0..] alts))
+    pure (scrutClosures++branches)
+   AstTick _ body->walk groups known visible (path++[LocalFunctionTickBody]) body
+   _->pure []
 
 analyzeLexicalThunkPlan :: AstDoc -> LM.Identity -> Either String LexicalPlan
 analyzeLexicalThunkPlan doc owner=do
@@ -422,9 +513,27 @@ free expression=nub (case expression of
  AstOp _ args _ _->vars args
  AstCon _ args _->vars args
  AstCase scrut b _ alts->free scrut++concat [filter (`notElem` (binderIdent b:map binderIdent fields)) (free body) | AstAlt _ fields body<-alts]
- AstLet _ binds rest->concatMap rhsFree binds++filter (`notElem` [binderIdent b | AstBind b _<-binds]) (free rest)
+ AstLet _ binds rest->let bound=[binderIdent b | AstBind b _<-binds]
+                      in concatMap (filter (`notElem` bound) . rhsFree) binds
+                         ++filter (`notElem` bound) (free rest)
+ AstLetNoEscape _ binds rest->let bound=[binderIdent b | AstBind b _<-binds]
+                               in concatMap (filter (`notElem` bound) . rhsFree) binds
+                                  ++filter (`notElem` bound) (free rest)
  _->[])
  where
  vars args=[v | AstVar v<-args]
  rhsFree (AstBind _ AstClosure{closureFree=captures})=captures
  rhsFree (AstBind _ (AstConRhs _ _ args _))=vars args
+
+recursiveFunctionIds :: AstExpr -> [AstIdent]
+recursiveFunctionIds expression=nub (case expression of
+ AstLet True binds rest->[binderIdent b | AstBind b AstClosure{closureUpdate="reentrant"}<-binds]
+   ++concatMap bindingBodies binds++recursiveFunctionIds rest
+ AstLet False binds rest->concatMap bindingBodies binds++recursiveFunctionIds rest
+ AstLetNoEscape _ binds rest->concatMap bindingBodies binds++recursiveFunctionIds rest
+ AstCase scrut _ _ alts->recursiveFunctionIds scrut++concat [recursiveFunctionIds body | AstAlt _ _ body<-alts]
+ AstTick _ body->recursiveFunctionIds body
+ _->[])
+ where
+  bindingBodies (AstBind _ AstClosure{closureBody=body})=recursiveFunctionIds body
+  bindingBodies _=[]

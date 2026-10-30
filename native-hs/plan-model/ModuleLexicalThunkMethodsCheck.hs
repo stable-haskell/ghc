@@ -10,7 +10,7 @@ import ModuleProduce
 import ModuleRequest
 import ModuleLexicalInfo
 import ModuleLexicalThunkMethods
-import ModuleLexicalThunkPlan (LocalFunction (..), LocalFunctionGroup (..), analyzeLocalFunctionGroups, lowerKnownCaptureList)
+import ModuleLexicalThunkPlan (LocalClosureEnvironment (..), LocalFunction (..), LocalFunctionGroup (..), analyzeLocalFunctionGroups, deriveLocalClosureEnvironments, lowerKnownCaptureList)
 import PlanModel (PJson (PArr),renderJson)
 import System.Environment (getArgs)
 import System.Directory (createDirectoryIfMissing)
@@ -119,6 +119,8 @@ recursiveFunctionControls=do
      source=AstLet False [AstBind dataBinder (AstConRhs "current" dataId [] Nothing)]
        (AstLet True [outer,inner] (AstApp outerId [AstVar dataId]))
  groups<-either fail pure (analyzeLocalFunctionGroups source)
+ (derivedGroups,closures)<-either fail pure (deriveLocalClosureEnvironments source)
+ assert "closure environment walk retains the exact function groups" (derivedGroups==groups)
  group<-case groups of [one]->pure one;_->fail "expected one source recursive local-function group"
  fn<-case [candidate | candidate<-localFunctionGroupMembers group,localFunctionIdentity candidate==innerId] of
    [candidate]->pure candidate
@@ -131,6 +133,13 @@ recursiveFunctionControls=do
    (lowerKnownCaptureList (localFunctionGroupMembers group) [(sinkId,lifted),(dataId,lifted)] [sinkId,innerId])
  assert "nested thunk replaces a static-known target with all transitive captures"
    (map physicalCaptureIdentities thunkMap==[[sinkId],[dataId]] && thunkEnv==[sinkId,dataId])
+ env<-case [entry | entry<-closures,localClosureIdentity entry==thunkId] of
+   [entry]->pure entry
+   _->fail "nested thunk closure environment missing from source walk"
+ assert "nested thunk source vector and physical environment stay distinct"
+   (localClosureSourceCaptures env==[dataId,innerId]
+     && localClosurePhysicalCaptures env==[dataId]
+     && map physicalCaptureIdentities (localClosureCaptureMap env)==[[dataId],[dataId]])
  assert "nested thunk refuses a missing transitive capture"
    (isLeft (lowerKnownCaptureList (localFunctionGroupMembers group) [] [innerId]))
  let escape=case inner of
@@ -141,9 +150,46 @@ recursiveFunctionControls=do
        (AstLet True [outer,escape] (AstApp outerId [AstVar dataId]))
  assert "local function-as-argument use refuses closure conversion"
    (isLeft (analyzeLocalFunctionGroups escapingSource))
+ let escapeTail=AstLet True [outer,inner] (AstApp outerId [AstVar innerId])
+ assert "local function-as-argument in the recursive let tail refuses"
+   (isLeft (analyzeLocalFunctionGroups escapeTail))
+ assert "missing declared transitive data capture refuses"
+   (isLeft (analyzeLocalFunctionGroups (AstLet False [AstBind dataBinder (AstConRhs "current" dataId [] Nothing)]
+     (AstLet True [outer,AstBind (binder innerId lifted) (closure [sinkId,innerId] [binder innerArg lifted]
+       (AstApp innerId [AstVar innerArg]))] (AstApp innerId [AstVar dataId])))))
+ let mutualAId=local "mutual_a" 7
+     mutualBId=local "mutual_b" 8
+     otherId=local "other_data" 9
+     mutualArgA=local "mutual_arg_a" 10
+     mutualArgB=local "mutual_arg_b" 11
+     mutualA=AstBind (binder mutualAId lifted) (closure [mutualBId,dataId] [binder mutualArgA lifted]
+       (AstApp mutualAId [AstVar mutualArgA]))
+     mutualB=AstBind (binder mutualBId lifted) (closure [mutualAId,otherId] [binder mutualArgB lifted]
+       (AstApp mutualBId [AstVar mutualArgB]))
+     mutualSource=AstLet False [AstBind dataBinder (AstConRhs "current" dataId [] Nothing)]
+       (AstLet False [AstBind (binder otherId lifted) (AstConRhs "current" otherId [] Nothing)]
+         (AstLet True [mutualA,mutualB] (AstApp mutualAId [AstVar dataId])))
+ mutualGroups<-either fail pure (analyzeLocalFunctionGroups mutualSource)
+ mutual<-case mutualGroups of [one]->pure one;_->fail "mutual-recursive source group missing"
+ assert "mutual recursive SCC reaches a stable complete physical environment"
+   (all ((==[dataId,otherId]) . localFunctionPhysicalCaptures) (localFunctionGroupMembers mutual))
+ let branchFn ident ordinal=AstLet True
+       [AstBind (binder ident lifted) (closure [ident] [binder (local ("arg_"++identName ident) ordinal) lifted]
+         (AstApp ident [AstVar (local ("arg_"++identName ident) ordinal)]))]
+       (AstApp ident [AstVar (local ("arg_"++identName ident) ordinal)])
+     branchSource=AstCase (AstLit (NumberLiteral "int" "0")) (binder (local "case_value" 12) [AstRep "int"])
+       (PrimAlt (AstRep "int"))
+       [AstAlt (LitAlt (NumberLiteral "int" "0")) [] (branchFn (local "left_fn" 13) 14)
+       ,AstAlt (LitAlt (NumberLiteral "int" "1")) [] (branchFn (local "right_fn" 15) 16)]
+ branchGroups<-either fail pure (analyzeLocalFunctionGroups branchSource)
+ assert "recursive group source paths remain unique across case alternatives"
+   (length branchGroups==2 && distinct (map localFunctionGroupPath branchGroups))
  putStrLn "ModuleLexicalThunkMethodsCheck: recursive local-function capture controls passed"
  where
   local name ordinal=AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ordinal)
+  distinct values=pairwise values
+  pairwise []=True
+  pairwise (value:rest)=value `notElem` rest && pairwise rest
   assert label ok=unless ok (fail label)
   isLeft (Left _)=True
   isLeft _=False
