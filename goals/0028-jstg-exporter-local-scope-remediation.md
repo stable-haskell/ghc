@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 00:05 KST. BUILD; **MUSE-FIRST** remains the latest direct
+Updated 2026-10-31 00:51 KST. BUILD; **MUSE-FIRST** remains the latest direct
 routing instruction (2026-10-30 14:30), superseding late queued Luna directives.
 Root supervises consequential review, integration and the single heavy slot.
 No new Codex implementation/research lanes. Earlier native agents are retired;
@@ -2249,27 +2249,34 @@ establish full compatibility or completion of the compiler migration.
 
 | Owner | Actual work and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root | Sole integration, consequential review and resource scheduling; preserves the qualified candidate | Consume the corrected ByteArray check, review the assembled delta on the accepted base, then execute the real producer and installed program. |
-| Muse memory | Active retained ByteArray outcome. Source through `a1d92a7bd`; native family, producer/request/envelope dispatch, exact static-call mirrors, mechanical Java replay and family Make targets | N1–N8 exposed/fixed actual import, type and decoder-layout errors. Root N9 (9.366 s) compiled the decoder, then failed partial `AstClosure` record selectors. Author now fixes that recognizer, runs changed N10–N24 focused checks and the actual-document gate. Full `PinnedLifecycle` native/JAR fingerprint `122097059465` remains unqualified. |
-| Muse compiler | Active retained `07814c528` closed literal-CAF outcome for actual `cgrun010`; new planner/check/E2E fixtures and `ModuleRefCaseLower.hs` hooks | GHC eliminated the source tuple before JSTG. Fix reviewed Apply return/operands, frame reservation, constructor proof and per-allocation charging, then qualify original output 7 and changed-source twin 11. Source-only until its focused-check slot. |
-| Prior runtime / ledger authors | Completed, not active implementation; runtime component fixes were integrated and packaged at `92b00f346` | Compiled Haskell STM, scheduling and genuinely parked-input qualification remains open. No new confirmed runtime fix is waiting for a writer. |
+| Root | Sole integration, consequential review and resource scheduling; qualified acc382 installation preserved | Integrate the next corrected coherent batch, then run actual producer diagnostics before installation/receipt refresh. |
+| Muse memory | Active retained ByteArray outcome, Main wrapper bridge; own native ByteArray family and producer/request/envelope/scaffold wiring, new `ModuleBoxedWordCall*` helpers/tests | Helper 17/17 controls and actual-method gate pass; full 190-module native/Java build passes (42.249 s). Actual two-module producer still refuses private `Main.main_sat#0` (13.355 s). Implement source-proven generic word-result Apply/resume/boxing for that closed CAF; preserve original expected fingerprint `122097059465`. |
+| Muse compiler | Active retained actual cgrun010 literal-CAF outcome; `ModuleClosedLiteralCafPlan*`, `ModuleRefCaseLower.hs`, fixtures/E2E | Source integrated through `92049e584`; first strict check failed in 38.211 s: do-bound `env` and `owner` are not visible in `where` helpers. Same author is correcting and running the changed focused check, then Root will consume real producer diagnostics. Original output 7 / changed-source twin 11 remain unqualified. |
+| Prior runtime / ledger authors | Completed, not active implementation; runtime component fixes integrated and packaged at `92b00f346` | Compiled Haskell STM, scheduling and genuinely parked-input qualification remains open. No new confirmed runtime fix is waiting for a writer. |
 
-The active heavy reservation belongs to Muse memory until **00:34:21 KST**;
-its retained source window ends **01:34:21 KST**, without resetting time.
-Root and the compiler lane run no competing build/test. Existing NORMAL
-limits remain: 390 s including 90 s cleanup, CPU 60 s, tree RSS 4 GiB,
-24 processes, disk floor 20 GiB, capture 32 MiB, no-output 120 s,
-native heap 384 MiB. Check allocations are finite; no unchanged retry;
-after two failures at the same blocker, diagnose before retrying.
+At this update Root plus two Muse parents are live; zero active children are
+reported. Each parent may use one isolated child on useful disjoint work, with
+no grandchildren (at most five writers including Root). Queued or completed
+workers are not counted. No new Codex author lanes are being filled.
 
-Last author reports: Root plus two Muse parents; zero active children reported.
-Retained child work is integrated and preserved. One isolated check child per
-parent may be used where useful, with no grandchildren; all descendants count
-against the six-writer cap. Requests/queued work are not active implementation.
+The compiler author has the exclusive **focused leaf-check** reservation until
+01:35 KST, releasing it promptly after the result. Memory is source-only.
+Existing NORMAL limits remain: 390 s including 90 s cleanup, CPU 60 s,
+tree RSS 4 GiB, 24 processes, disk floor 20 GiB, capture 32 MiB,
+no-output 120 s, native heap 384 MiB. One heavy job globally. No unchanged
+retry; investigate after two failures at the same blocker. Retained source
+windows end 01:34:21 (memory) and 01:54:59 (compiler), without resetting time.
+
 Memory exclusively owns `ModuleProduce`, `ModuleCandidateRequest`,
-`ModuleRequest`, `ModuleEnvelope`, `FinishedMethod`, `FinishedModuleReplay`
-and family Make wiring for this outcome. The compiler lane is excluded from
-those paths; its literal-CAF helper and REF hooks can proceed independently.
+`ModuleRequest`, `ModuleEnvelope`, `ModuleScaffold`, `FinishedMethod`,
+`FinishedModuleReplay` and family Make wiring. The compiler lane is excluded
+from those paths; its literal-CAF helper and REF hooks proceed independently.
+Memory is syncing exact accepted source base `410af834a`, not mutable Root HEAD.
+Root preserved its qualified lexical/member source during the ByteArray merge.
+A failing-first identity/dead-end refusal regression was fixed as `73a7b133a`;
+all 17 controls passed. ByteArray helpers are integrated, but actual compiled
+Haskell/JAR behavior is still unqualified. Evidence is retained in
+`/private/tmp/jvm-ghc-bytearray-assembled-{build-1,probe-1,probe-2}`.
 
 Source corrections use already-accepted compatible fixes where available.
 A whole-history/base merge or broad historical requalification is not a gate.
