@@ -4972,6 +4972,14 @@ rts-muse-nio-failure-check: ## Run terminal NIO failure, fatal teardown and exac
 rts-muse-stm-snapshot-check: ## Run bounded TVar snapshot fallback and retained R5 oracle against prebuilt classes
 	@ulimit -t 60 && timeout -k 5 60 java --enable-native-access=ALL-UNNAMED -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.MuseStmSnapshotFallbackCheck </dev/null
 
+# Prebuilt classes: compile once with the existing RTS/test build, then
+# select this focused interoperability regression under the shared controller.
+MEMORY_NARROW_MIX_RTS_CP ?= $(BUILD_ROOT)/jvm/rts
+MEMORY_NARROW_MIX_TEST_CP ?= $(BUILD_ROOT)/jvm/rts-test
+.PHONY: rts-memory-narrow-mix-check
+rts-memory-narrow-mix-check: ## Check narrow ByteArray/Addr CAS coherence on shared pinned storage (prebuilt classes)
+	@ulimit -t 60 && timeout -k 5 30 java --enable-native-access=ALL-UNNAMED -Xmx384m -XX:ActiveProcessorCount=4 -Xverify:all -cp "$(MEMORY_NARROW_MIX_RTS_CP):$(MEMORY_NARROW_MIX_TEST_CP)" ghcjvm.rts.MuseMemoryNarrowMixCheck </dev/null
+
 .PHONY: rts-muse-runtime-check
 rts-muse-runtime-check: ## Run the three Muse runtime regressions serially after one admitted RTS/test build
 	@$(MAKE) --no-print-directory rts-muse-stm-retry-check

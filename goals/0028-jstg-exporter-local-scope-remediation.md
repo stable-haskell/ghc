@@ -2252,11 +2252,11 @@ exact48B/stderr0/exit0 PASS4.168 s (`scheduling-native-reference-1`, source
 | Owner | Actual state / paths | Next runnable result and dependency |
 | --- | --- | --- |
 | Root | Reviewed source5c3599745; stablefd1 installation; shared integration/global heavy owner | Consume coherent native producer/consumer batch, then focused captured-source compile diagnostic and installed/copied-JAR scheduling acceptance. |
-| Muse parent | Fresh context915d8512-65dd-4a01-beb0-9d214364857a continuing retained source, isolated `jvm-ghc-wt-muse-local-functions-20261030`; native emitter/request/collection/producer/scaffold and mechanical caller glue | Actual sat/fork/catch emission is still missing/staged. Own implementation and child corrections; sourcea85c0fb70 byte-store44 Java checksPASS3.334 s is preparation, not program qualification. |
+| Muse parent | Fresh source-only context630b1d58-3096-48f8-b963-0025a4737af8 continuing retained source, isolated `jvm-ghc-wt-muse-local-functions-20261030`; native emitter/request/collection/producer/scaffold and mechanical caller glue | Actual sat/fork/catch emission is still missing/staged. Own implementation and child corrections; sourcea85c0fb70 byte-store44 Java checksPASS3.334 s is preparation, not program qualification. |
 | Retained Java author | Delivered68334de43 (parentfa8441cee); correction returned, not counted active until followup starts. Exclusive JavaReplay/Spine/Array helper/tests | Existing explicit API still calls generic verifier whose a891 fallback admits multi-pop without context. Matching source context must select new protocol; default/empty/mismatched context must retain old refusal. Scoped replay must carry context. Held out of Root intake. |
 | Retained catch author | Delivereda66ba1028 (parentcc6da532d), partial helper/control result; correction returned | Implement actual handler trampoline using already-admitted `Fiber.takeR(1)` plus VOID marker beforeapplyRef. Reserve before clearing incoming state. No missing-null-op blocker/new RTS API. Exclusive ModuleSchedCatch/Check. |
 | Sat helper followup | Ready disjoint outcome requested, queued until observed launch; ModuleSchedSat/Check only | Complete capture builder/tags/slots against parent-provided privateInfo/PAPdesc loads. Current original main1 captures are bothREF; broader word support must not delay its first emission. |
-| Muse memory readiness | Fresh13b00a8e, reused clean oracle worktree `jvm-ghc-wt-muse-scheduling-writer-20261031`, branchagent/muse/memory-family-ready-20261031 from5af22d50e. Investigation/test preparation, not active implementation yet; NOchildren/heavy | Reconcile pinned memory/atomic inventory and retained tests; deliver ONE supported gap/regression/repair contract. Exclusive NarrowByteArrayCasOps/NarrowAddrCasOps/SubwordAddrCasOps + newMuseMemorytests/fixtures; shared AtomicStorage/Addr/Fiber/etc and compiler paths excluded. Source window06:26:46–07:26:46,256steps/2GiB/12proc/512MiBjournal/5GiBgrowth. |
+| Muse memory author | Completed355d1af7b + correction3a7d9ca00, retained; no active child/source turn. Narrow ByteArray/borrowedAddr CAS regression and Haskell fixture only; no production fix needed | Java45PASS2.102 s against unchangedRTS421; freshnative16rows captured, two unconfirmed handtable sign errors corrected by source contract. Maintained `rts-memory-narrow-mix-check` + native retainedbinary replay PASS1.042 s finalcohort2. Haskell/JVM leg UNRUN. |
 | Earlier runtime/ledger/oracle authors | Completed and retained, no pending component heavy request | Runtime421 packaged92b; actual compiled STM/scheduling/parked-input qualification still open. No duplicate owner or filler audit. |
 
 **Current source supervision:** existing source/worktree/outcome continues through the original
@@ -2306,6 +2306,34 @@ cgrun009@acc3821a, latestcgrun010@09dcd63d7090cb1e4b3f5dc44168724a58d1497c.
 These are carried artifact results, not5/5 at currentHEAD. Global historical
 total UNAVAILABLE;26 unresolved-profile attempts.227 planning is not denominator.
 Source/profile/JSTG/RTS/JDK/OS bindings remain in the accepted manifests/USAGE.
+
+**Execution safety correction06:49–06:52:** Muse bypassed the shared guard
+with raw javac/tail (hundreds of errors masked by pipelineexit0) and raw
+GHC/head. The exact owned unguarded GHC probePID81035 was still live and
+was stopped; source915parent stoppedSIGINT130 at06:49 after all drafts were
+preserved in `source-safety-checkpoint-064917`. No invalid output qualified.
+The unguarded probe overlapped the original native memory reference cohort;
+that original FAIL/resource breach remains recorded. Root added atomic OS
+exclusion to the existing private shared guard (old bytes preserved), tested
+a second caller refuses before launch; limits unchanged. New Muse630session
+runs `--yolo --parallel-tool-calls --disable-shell`: source editing only,
+Root alone executes compiler/test/build. No new children while three old
+cancelled/uncertain task positions are reconciled; authored drafts are in the
+parent tree. Memory author completed. Root+sourceMuse+old3reservations=5,
+not five active implementation writers. Source deadline still07:27:46,
+current192steps; source/product caps unchanged. Root retains actual end-to-end
+native compiler ownership with Muse source outcome; no per-edit approval.
+
+**Memory regression delivery:** four maintained author files355/3a plus Make
+selector and USAGE are integrated; executable Haskell code equality verified
+across comment-only correction, Javaassertions unchanged. Evidence bundle
+`.build/deliverables/memory-narrow-mix-355-20261031/evidence.json` preserves
+original expected-table failure and mixed-resource attempt, native binary
+hash020e9ad5…, reference16rows, final controlledcohort2, source/tool bindings.
+NativeCompileSource355, docs3a; no claim of freshcompile at newHEAD or Haskell
+JVM/officialharness qualification. SourceRoot Main now has real
+ModuleRefCaseLower WIP; next check is a fixed captured-emission snapshot,
+not another unchanged helper rerun.
 
 Root semantic decisions in the existing external ROOT-SHARED-DECISION.json /
 ROOT-R1-SCOPE-ADOPTION.json:

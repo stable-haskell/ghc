@@ -220,6 +220,27 @@ recipes (prepare emit, validation gate, exact query argv with a `?`
 root, refusal-before-query, stale refusal, old-record preservation)
 with a logging query stub instead of the Nix daemon.
 
+## Narrow-memory interoperability regression
+
+After the pinned RTS/test build, run the focused regression through the
+existing one-heavy controller:
+
+```sh
+nix develop -c make rts-memory-narrow-mix-check BUILD_ROOT=<owned-build-root>
+```
+
+It checks ByteArray/borrowed-Addr narrow CAS on the same pinned storage:
+win/loss witnesses, signed/unsigned views, untouched neighbors and bounded
+mixed contention. The recipe uses prebuilt classes; it does not rebuild RTS.
+`MEMORY_NARROW_MIX_RTS_CP` and `MEMORY_NARROW_MIX_TEST_CP` can select an
+unchanged qualified RTS jar and separately compiled test classes.
+
+The maintained Java case passed45 checks against the qualified421-class RTS.
+The [Haskell fixture](jvm/rts/test/ghcjvm/rts/fixtures/muse-memory/README.md)
+has a fresh pinned-GHC16-row reference capture, with two initial hand-oracle
+sign errors corrected explicitly. Its compiled-Haskell/JVM leg is still unrun;
+these component results are not broader compatibility or official-harness passes.
+
 ## Goal 0005 tooling
 
 These tools read JSTG v2 documents and never run the compiler.
