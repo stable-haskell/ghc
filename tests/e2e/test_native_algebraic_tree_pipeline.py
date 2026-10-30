@@ -178,6 +178,21 @@ def _check_installed_capture(test: unittest.TestCase, capture: Path,
                        row.get("id", {}).get("name")) for row in labelled}
         test.assertIn(("Main", "main"), identities)
         test.assertIn((":Main", "main"), identities)
+        # Constructor callable identity: the labelled binding table carries
+        # proper constructor Info rows — Leaf/Branch as global labelled
+        # function methods with exact arity and representation shape.
+        callables = {(row.get("id", {}).get("module"),
+                      row.get("id", {}).get("name")): row for row in labelled}
+        for name, arity, arg_reps in (("Leaf", 1, ["lifted"]),
+                                      ("Branch", 2, ["lifted", "lifted"])):
+            row = callables.get(("Main", name))
+            test.assertIsNotNone(
+                row, f"constructor worker Main.{name} missing from labelled bindings")
+            test.assertEqual(
+                (row.get("kind"), row.get("arity"),
+                 row.get("arg_reps"), row.get("result_reps")),
+                ("function", arity, arg_reps, ["lifted"]),
+                f"Main.{name} labelled row must carry exact callable identity")
         # No bare local (unit-less) main_sat thunk may own a global row.
         bare = [row for row in rows
                 if row.get("id", {}).get("name") == "main_sat"
