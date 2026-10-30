@@ -221,7 +221,7 @@ public final class ByteArrayLifecycleEnvelopeCheck {
             return Json.str(row.get("kind"), "kind");
           }
         }
-      } catch (RuntimeException e) {
+      } catch (RuntimeException | Json.Refused e) {
         return "unknown (" + e.getMessage() + ")";
       }
     }
