@@ -94,6 +94,7 @@ import ModuleBody
   , UpdateKind (Reentrant, Updatable)
   , validateBodyContract
   )
+import ModuleCandidateRequest (lifecycleCandidate, lifecycleWorkerShape)
 import ModuleCollection
   ( abIdentity
   , admitTopIdentity
@@ -239,7 +240,8 @@ skeletonPlacement tops doc = do
   val <- valTable tops
   extDecl <- extTable doc
   let plannedPairs = [(ident, item) | (ident, _, (item, _)) <- tops, isPlannedItem item]
-  rawSkels <- mapM (\pair@(ident,_) -> if listConstructorLetShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+  rawSkels <- mapM (\pair@(ident,_) -> if lifecycleWorkerShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    else if listConstructorLetShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if closedLetShape doc ident then do
     plan <- closedLetSource doc ident
     pure (ident, [SkBlock EntryBlock [] [] [] | _ <- closedLetMethods plan])
@@ -1211,11 +1213,13 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
   TopClosure cls rhs -> case lookup (LM.identityKey ident) globals of
     Nothing -> Left ("internal: planned binding without a module-global placement: " ++ LM.identityKey ident)
     Just (entryGlobal, blockGlobals) ->
-      -- The closed REF/VOID tail shape rides an explicit AST-derived
-      -- body alternative, never a scalar plan: the probe is the same
-      -- one the envelope classifies with, so producer and envelope
-      -- agree by construction instead of by duplicated shape tests.
-      if listConstructorLetShape doc ident then assembleListAlt ident entryGlobal blockGlobals
+      -- The retained ByteArray lifecycle worker rides its explicit
+      -- family body alternative, never a scalar plan: the probe and
+      -- the candidate are the same ones the envelope agrees
+      -- against, so producer and envelope agree by construction
+      -- instead of by duplicated shape tests.
+      if lifecycleWorkerShape doc ident then assembleLifecycleAlt ident entryGlobal blockGlobals
+      else if listConstructorLetShape doc ident then assembleListAlt ident entryGlobal blockGlobals
       else if closedLetShape doc ident then assembleLetAlt ident entryGlobal blockGlobals
       else if supportedCaseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else if lazyListTakeSourceShape doc ident then assembleLazyAlt ident entryGlobal blockGlobals
@@ -1345,6 +1349,16 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["lifted"]) (Just ["lifted"]) Nothing Nothing refs Nothing
             (Just (BodyInfo ("b"++show label++".info") ["lifted"] [] (Just ident_)))
           alt=RefAlgebraicBodyAlt ident_ label Function 1 (fromInteger label) refs [] ["lifted"] ["lifted"] infos
+      pure (ident_,binding,Nothing,Just alt)
+    assembleLifecycleAlt ident_ label labels = do
+      unless (labels==[label]) (Left "lifecycle global placement disagrees with source")
+      alt<-lifecycleCandidate doc ident_ label globalOwner docHash srcHash
+      -- The retained worker is closed apart from its single int
+      -- formal: no sibling, import, constructor or static reference
+      -- rides the row, and the erased state tokens never materialize.
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1)
+            (Just ["int"]) (Just ["int"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["int"] [] Nothing))
       pure (ident_,binding,Nothing,Just alt)
     assembleListAlt ident_ label labels = do
       refs<-listConstructorLetRefs doc ident_

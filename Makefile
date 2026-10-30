@@ -5975,3 +5975,17 @@ native-prune-stage-native-check-build: ## Build native-planner stage ordering, e
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-stage-native-check \
 	  native-hs/prune-stage/NativePruneStageCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-stage-native-check"
+
+.PHONY: native-bytearray-lifecycle-lower-check-build
+.NOTPARALLEL: native-bytearray-lifecycle-lower-check-build
+native-bytearray-lifecycle-lower-check-build: ## Build and run the native ByteArray lifecycle lowering checks (qualified PINNED_GHC with lane closure; +RTS -M384m; wall backstops; one focused lease)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/lifecycle-lowercheck-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -main-is Main native-hs/plan-bytearray-lifecycle/ByteArrayLifecycleLowerCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/lifecycle-lowercheck-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/bytearray-lifecycle-lower-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/bytearray-lifecycle-lower-check" +RTS -M384m -RTS
