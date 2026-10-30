@@ -41,6 +41,7 @@ memberDetails ctx = do
   (groups, _) <- deriveLocalClosureEnvironments body
   let rows = bodyAltLocalFunctionInfos (alternative ctx)
       fns = [fn | group<-groups, fn<-localFunctionGroupMembers group]
+        ++ map snd (docClosedValueFunctions body)
   mapM (joinMember fns) rows
  where
   joinMember fns row = case [fn | fn<-fns, localFunctionIdentity fn==lfiIdentity row] of
@@ -54,6 +55,18 @@ knownCallees :: Context -> [(AstIdent, Integer, [AstBinder], [LexicalCapture])]
 knownCallees ctx = case memberDetails ctx of
   Right details->[(ident, lfiLabel row, args, lfiPhysicalCaptures row) | (ident, row, args, _) <- details]
   Left _->[]
+-- | A closed function value binds its own member Info reference, never a
+-- thunk. The gate is exact: the source shape must be a closed value and the
+-- joined member must carry an empty physical environment. Anything else
+-- keeps the historical thunk allocation, so 008 and the thunk family are
+-- untouched.
+closedMemberLabel :: Context -> AstBinder -> AstRhs -> Maybe Integer
+closedMemberLabel ctx binder rhs
+  | Just _ <- closedFunctionValue (AstBind binder rhs)
+  , [(memberLabel, physicals)] <- [(memberLabel, physicals)
+      | (ident, memberLabel, _, physicals) <- knownCallees ctx, ident == binderIdent binder]
+  , null physicals = Just memberLabel
+  | otherwise = Nothing
 
 lowerLexicalThunkMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerLexicalThunkMethods doc req alt@RefLexicalBodyAlt{}=do
@@ -258,7 +271,9 @@ emit ctx label locals path expression=case expression of
  AstLet False [AstBind binder rhs] rest->do
    target<-local locals (binderIdent binder)
    allocated<-case rhs of
-     AstClosure{}->thunkAllocation ctx locals path target
+     AstClosure{}->case closedMemberLabel ctx binder rhs of
+       Just memberLabel->pure (ownInfo ctx memberLabel++[store target])
+       Nothing->thunkAllocation ctx locals path target
      AstConRhs _ con args _->constructorAllocation ctx locals target con args
    remaining<-emit ctx label locals (path++[1]) rest
    pure (allocated++remaining)

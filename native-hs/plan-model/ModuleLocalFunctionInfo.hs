@@ -198,6 +198,10 @@ deriveLocalFunctionInfos doc owner publicLabel lexicalRows=do
    _->Left "local-function Info owner body is missing or ambiguous"
  (groups,_)<-deriveLocalClosureEnvironments body
  let members=[(localFunctionGroupPath group,fn) | group<-groups,fn<-localFunctionGroupMembers group]
+       -- Closed first-class values follow the recursive members in source
+       -- order. They carry no captures, so their rows are pure formals with
+       -- an empty physical environment; validation below pins the shape.
+       ++ docClosedValueFunctions body
      first=case reverse lexicalRows of row:_->lexicalInfoLabel row+1; []->publicLabel+1
  rows<-mapM (one first) (zip ([0..] :: [Int]) members)
  unless (null rows) (validateLocalFunctionInfoRows owner first rows)

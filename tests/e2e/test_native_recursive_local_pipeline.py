@@ -241,6 +241,93 @@ def _run_cgrun008_pipeline(test: unittest.TestCase) -> None:
         basics._assert_file_bindings(test, bindings)
 
 
+def _run_cgrun009_pipeline(test: unittest.TestCase) -> None:
+    case = 'cgrun009'
+    fixture = ROOT / 'tests/e2e/fixtures/upstream-cgrun009'
+    source_path = fixture / f'{case}.hs'
+    golden_path = fixture / f'{case}.stdout'
+    license_path = fixture / 'LICENSE'
+    pinned_jstg = fixture / 'Main.jstg.json'
+    frontend_inputs = fixture / 'frontend-inputs.json'
+    frontend_result = fixture / 'frontend-result.json'
+    source = source_path.read_bytes()
+    expected = golden_path.read_bytes()
+    test.assertEqual(_sha(source), CASES[case]['source'])
+    test.assertEqual(_sha(expected), CASES[case]['stdout'])
+    test.assertEqual(_sha(license_path.read_bytes()), LICENSE_SHA256)
+    test.assertEqual(_sha(pinned_jstg.read_bytes()),
+                     '8ac540b3d079695fe0f4d7d048d556f3000d34a02b1c825ac3573763e00f38eb')
+    test.assertEqual(expected, b'5\n')
+
+    pro = basics._prologue(test, 'recursive-local-cgrun009')
+    work = {name: demo.fresh_work(test, f'recursive-local-cgrun009-{name}-')
+            for name in ('installed', 'copy')}
+    (work['installed'] / source_path.name).write_bytes(source)
+    jar = work['installed'] / f'{case}.jar'
+    copied = work['copy'] / jar.name
+    capture = work['installed'] / 'capture'
+    test.assertFalse(capture.exists() or capture.is_symlink())
+    commands = {
+        'installed_compile': [str(pro.cli), '+RTS', '-M384m', '-RTS', '-O0',
+                              '--save-main-jstg', str(capture), source_path.name],
+        'copied_jar_run': [str(pro.java), '-Xmx1g', '-XX:ActiveProcessorCount=4', '-jar', str(copied)],
+    }
+    files = basics._stable_files(pro) | {
+        'test': Path(__file__), 'source': source_path, 'upstream_stdout': golden_path,
+        'upstream_license': license_path, 'qualified_jstg': pinned_jstg,
+        'frontend_inputs': frontend_inputs, 'frontend_result': frontend_result,
+        'capture_provenance': fixture / 'evidence.json',
+        'sandbox_helper': Path(common.jvm_sandbox.__file__),
+        'sandbox_exec': Path(common.jvm_sandbox.SANDBOX_EXEC),
+        'procgroup_helper': ROOT / 'scripts/procgroup.py',
+        'env_helper': ROOT / 'scripts/agent_env.py', 'cpu_shell': Path('/bin/sh'),
+    }
+    bindings = basics._record_inputs(test, pro.logdir, files=files, commands=commands)
+    record = {'installed_compile': 'UNRUN', 'copied_jar_runs': [],
+              'expected_stdout': expected.decode('ascii'), 'source_sha256': _sha(source),
+              'jstg_sha256': _sha(pinned_jstg.read_bytes()),
+              'claim': 'one cgrun009 O0 installed compile and copied-JAR comparison only'}
+    try:
+        print('[recursive-local-cgrun009] compile through installed compiler at original -O0', flush=True)
+        compile_result = basics._compile(test, pro, 'installed-compile', commands['installed_compile'],
+                                         work['installed'])
+        demo.retain_build(pro.logdir, 'installed', work['installed'] / source_path.name, jar)
+        demo.retain_build(pro.logdir, 'capture', capture / 'Main.jstg.json', capture / 'receipt.json')
+        test.assertEqual(compile_result.returncode, 0,
+                         'installed cgrun009 compile refused; no copied-JAR acceptance')
+        test.assertEqual(compile_result.stdout, b'Compiling cgrun009.hs\nLinking cgrun009.jar\n')
+        test.assertIn(compile_result.stderr, (b'', f'Java alias resolves to {pro.java.resolve()}\n'.encode()))
+        test.assertTrue(jar.is_file())
+        _check_installed_capture(test, capture, jar, source, _sha(pinned_jstg.read_bytes()))
+        record['installed_compile'] = {'returncode': 0}
+
+        basics._place_only_jar(test, pro, jar, copied)
+        common.shared._check_process_probe(test, copied.name, work['copy'], pro.env)
+        for attempt in (1, 2):
+            before_tmp = demo.snapshot_tree(pro.tmp)
+            before_home = demo.snapshot_tree(pro.home)
+            print(f'[recursive-local-cgrun009] copied-only JAR launch {attempt}', flush=True)
+            run = basics._run_jar(test, pro, f'copied-jar-{attempt}', commands['copied_jar_run'],
+                                  work['copy'])
+            test.assertEqual((run.returncode, run.stdout, run.stderr), (0, expected, b''),
+                             f'copied JAR launch {attempt} differs from upstream cgrun009 golden')
+            record['copied_jar_runs'].append({'returncode': 0, 'stdout_sha256': _sha(run.stdout),
+                                              'stderr_sha256': _sha(run.stderr)})
+            marker_ok, pids = demo.pgrep_marker(copied.name)
+            test.assertTrue(marker_ok)
+            test.assertEqual(pids, [], 'owned cgrun009 copied-JAR JVM remains live')
+            test.assertEqual(demo.without_jvm_admin(demo.snapshot_tree(pro.tmp) - before_tmp), [])
+            test.assertEqual(demo.snapshot_tree(pro.home) - before_home, set())
+            test.assertEqual(list(work['copy'].iterdir()), [copied])
+            test.assertEqual(_sha(copied.read_bytes()), _sha(jar.read_bytes()))
+        basics._assert_file_bindings(test, bindings)
+        record['acceptance'] = 'PASS'
+    finally:
+        (pro.logdir / 'recursive-local-cgrun009-comparison.json').write_text(
+            json.dumps(record, sort_keys=True, indent=2) + '\n', encoding='utf-8')
+        basics._assert_file_bindings(test, bindings)
+
+
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -402,6 +489,9 @@ class RecursiveLocalSourceControls(unittest.TestCase):
 class NativeRecursiveLocalPipeline(unittest.TestCase):
     def test_cgrun008_installed_o0_and_two_copied_jar_runs(self):
         _run_cgrun008_pipeline(self)
+
+    def test_cgrun009_installed_o0_and_two_copied_jar_runs(self):
+        _run_cgrun009_pipeline(self)
 
 
 def _nested_closure_plan(test: unittest.TestCase, case: str):
