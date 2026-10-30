@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 01:29 KST. BUILD; **MUSE-FIRST** remains the latest direct
+Updated 2026-10-31 01:31 KST. BUILD; **MUSE-FIRST** remains the latest direct
 routing instruction (2026-10-30 14:30), superseding late queued Luna directives.
 Root supervises consequential review, integration and the single heavy slot.
 No new Codex implementation/research lanes. Earlier native agents are retired;
@@ -2263,13 +2263,21 @@ completed normally at 00:57:09 and remains the retained author for corrections.
 It is not counted as active implementation. Each parent may use one isolated
 child on useful disjoint work, with no grandchildren; no Codex lanes are added.
 
-Root owns the single heavy slot, currently FREE after official cgrun010 passed.
-The compiler leaf reservation was released after N5 PASS. Memory stays source-only.
+Root delegated the exclusive focused leaf slot to Memory Muse until 02:00 KST
+for `native-boxed-word-call-check` only. Root runs no competing heavy job.
+After the real changed-leaf result, Root consumes the committed bridge delta,
+integrates it, and runs actual two-module emission before any fresh install.
+No full producer/install was delegated in this leaf reservation.
 Existing NORMAL limits remain: 390 s including 90 s cleanup, CPU 60 s,
 tree RSS 4 GiB, 24 processes, disk floor 20 GiB, capture 32 MiB,
 no-output 120 s, native heap 384 MiB. One heavy job globally. No unchanged
-retry; investigate after two failures at the same blocker. Retained source
-windows end 01:34:21 (memory) and 01:54:59 (compiler), without resetting time.
+retry; investigate after two failures at the same blocker. The Memory source run completed normally at 01:28:39 with an uncommitted
+Main bridge and a completed read-only child. Its private-CAF correction is on
+disk. The retained author now has one prospective continuing source window to
+02:31 KST for exact I# proof, committed source and focused execution (384 steps,
+existing source RSS/process/journal limits). Prior source/model failures remain;
+this source-work allowance does not raise compiler/test caps. The completed
+compiler lane has no new implementation assignment.
 
 Memory exclusively owns `ModuleProduce`, `ModuleCandidateRequest`,
 `ModuleRequest`, `ModuleEnvelope`, `ModuleScaffold`, `FinishedMethod`,
@@ -2277,12 +2285,11 @@ Memory exclusively owns `ModuleProduce`, `ModuleCandidateRequest`,
 from those paths; its literal-CAF helper and REF hooks proceed independently.
 Memory merged exact accepted `410af834a` as `075da64f9`, preserving existing
 interfaces. Its old context ended 01:10:02 after ten model-server failures;
-no implementation was delivered in that run. A clean context continues the
-SAME branch/outcome with the unchanged 01:34:21 source deadline. New bridge
-source is now present but unqualified. Root review is queued in the existing
-ROOT results: the actual private exported=False Main CAF must be accepted,
-and exact I# arity/tag/identity proof needs the maintained source controls.
-Do not claim this review adopted before the author consumes it.
+no implementation was delivered in that run. The clean context delivered new bridge source and its private exported=False
+correction before normal completion. Root consumed that delivery and retained
+the author for exact I# arity/tag/identity proof and actual Main controls.
+Those remaining review corrections are queued in the existing ROOT results;
+new bridge source is unqualified, not yet integrated.
 Root preserved its qualified lexical/member source during the ByteArray merge.
 A failing-first identity/dead-end refusal regression was fixed as `73a7b133a`;
 all 17 controls passed. ByteArray helpers are integrated, but actual compiled
