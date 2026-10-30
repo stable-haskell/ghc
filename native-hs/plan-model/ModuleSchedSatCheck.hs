@@ -96,6 +96,7 @@ checkCaptured path = do
     (all ((== 1) . satArityLeft) plans)
   assert "captured private info names the action with env lanes"
     (all ((== ("main1_sat", 1, 0, 2)) . satPrivateInfo) plans)
+  putStrLn "ModuleSchedSatCheck: captured main1 sat plans passed"
   where
     collectSats site = case schedScrut site of
       ScrutLetSat sat sub _ -> sat : concatMap collectSats sub
