@@ -373,15 +373,15 @@ compactTransientBounds = do
     checkDense n = do
       let doc = "{\"a\":\"" <> Text.replicate n "\\\"" <> "\"}"
           expected = Text.replicate n "\""
-      parsed <- case parseCompactDocument "dense.json" doc of
+      denseValue <- case parseCompactDocument "dense.json" doc of
         Left why -> ioError (userError ("dense leaf refused at " ++ show n ++ ": " ++ why))
         Right value -> pure value
-      case parsed of
+      case denseValue of
         CObj [("a", CStr found)] ->
           assert ("dense leaf byte-exact at " ++ show n) (found == expected)
         _ -> ioError (userError ("dense leaf shape changed at " ++ show n))
       assert ("dense leaf round-trips at " ++ show n)
-        (checkCompactRoundTrip "dense.json" doc parsed == Right parsed)
+        (checkCompactRoundTrip "dense.json" doc denseValue == Right denseValue)
     checkMixed = do
       let raw = Text.replicate 1023 "\\\"" <> "\\u0000" <> "tail-"
              <> Text.replicate 1023 "\\\\"
@@ -407,9 +407,9 @@ compactTransientBounds = do
     checkRoundTripRefusal =
       case parseCompactDocument "rt.json" "{\"a\":\"b\"}" of
         Left why -> ioError (userError ("round-trip fixture refused: " ++ why))
-        Right parsed ->
+        Right originalValue ->
           assert "tampered document still fails the round-trip"
-            (checkCompactRoundTrip "rt.json" "{\"a\":\"c\"}" parsed
+            (checkCompactRoundTrip "rt.json" "{\"a\":\"c\"}" originalValue
               == Left "rt.json: canonical round trip changed document")
     checkDensePlanParity = do
       let denseLink = renderCanonical (JObj
