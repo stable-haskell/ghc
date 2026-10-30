@@ -412,7 +412,8 @@ public final class ModuleCodeWriter {
       List<BodyLiteralContext> bodyLiterals,
       List<ConstructorLayoutContext> constructorLayouts,
       List<AlgebraicInfoContext> algebraicInfos,
-      List<LocalFunctionInfoContext> localFunctionInfos) {}
+      List<LocalFunctionInfoContext> localFunctionInfos,
+      Map<Integer, String> publicInfoNames) {}
 
   /**
    * Builds the module {@code ClassFile} bytes for the given spec.
@@ -534,7 +535,8 @@ public final class ModuleCodeWriter {
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods,
         caf.map(List::of).orElseGet(List::of), spec.ownerModule(), List.of(),
-        List.of(), List.of(), List.of(), List.of(), List.of());
+        List.of(), List.of(), List.of(), List.of(), List.of(),
+        publicInfoNames(methods, Set.of()));
   }
 
   /**
@@ -703,7 +705,8 @@ public final class ModuleCodeWriter {
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs, spec.ownerModule(),
         spec.privateInfos(), spec.lexicalInfos(), spec.bodyLiterals(), spec.constructorLayouts(),
-        spec.algebraicInfos(), spec.localFunctionInfos());
+        spec.algebraicInfos(), spec.localFunctionInfos(),
+        publicInfoNames(methods, nonPublicPositions));
   }
 
   /** Joins every algebraic source row to its physical singleton-Info method. */
@@ -2699,6 +2702,38 @@ public final class ModuleCodeWriter {
   }
 
   /**
+   * Maps each public entry info index to its source-owned public
+   * runtime name. The runtime linker resolves closure slots by
+   * comparing that name against the canonical {@code module.name[#ord]}
+   * rendering of the slot binding, while dispatch, imports, tables
+   * and the CAF registry stay label-keyed; a physical JVM method keeps
+   * its {@code bN} name either way. A method is a public entry exactly
+   * when its position carries no validated private context (private,
+   * lexical, algebraic and local-function positions stay on their
+   * recorded names) and its info is not a return point (continuations
+   * stay addressable by label). Not every method sharing a top binding
+   * is public: resumes keep their recorded names under this rule.
+   */
+  private static Map<Integer, String> publicInfoNames(
+      List<FinishedModuleReplay.FinishedMethod> methods, Set<Integer> nonPublic) {
+    Map<Integer, String> names = new LinkedHashMap<>();
+    for (int n = 0; n < methods.size(); n++) {
+      if (nonPublic.contains(n)) {
+        continue;
+      }
+      var info = methods.get(n).infos().get(0);
+      if (info.kind() == FinishedModuleReplay.InfoKind.RETURN_POINT) {
+        continue;
+      }
+      var binding = methods.get(n).binding();
+      names.put(info.index(),
+          binding.module() + "." + binding.name()
+              + (binding.ord() != null ? "#" + binding.ord() : ""));
+    }
+    return Map.copyOf(names);
+  }
+
+  /**
    * Emits the public {@code (Info[],Object[],Info[])V} constructor. This
    * mirrors {@code Codegen.constructorSingle} (lines 760-801) step for
    * step: superclass call, imports/statics/cons stores, the
@@ -2741,7 +2776,7 @@ public final class ModuleCodeWriter {
       cb.anewarray(CD_INFO); // Line 776.
       for (FinishedModuleReplay.FinishedMethod m : parts.methods()) {
         cb.dup(); // Line 778.
-        emitMethodInfo(cb, thisClass, m); // Line 779.
+        emitMethodInfo(cb, thisClass, m, parts.publicInfoNames()); // Line 779.
       }
       cb.putfield(thisClass, "infos", CD_INFO_ARR); // Line 781.
       // CAF statics (Codegen line 782): one registration per joined slot.
@@ -2774,16 +2809,22 @@ public final class ModuleCodeWriter {
    * shape for the frozen profile.
    */
   private static void emitMethodInfo(
-      CodeBuilder cb, ClassDesc thisClass, FinishedModuleReplay.FinishedMethod method) {
+      CodeBuilder cb, ClassDesc thisClass, FinishedModuleReplay.FinishedMethod method,
+      Map<Integer, String> publicInfoNames) {
     FinishedModuleReplay.MethodInfo info = method.infos().get(0);
     int label = info.index();
+    // The runtime Info carries the source-owned public identity for a
+    // public entry so closure slots resolve by canonical name; every
+    // other position keeps its recorded label name. The physical JVM
+    // method name is untouched by this choice.
+    String runtimeName = publicInfoNames.getOrDefault(label, info.name());
     if (info.kind().equals(FinishedModuleReplay.InfoKind.THUNK)) {
       // Lines 896-906. The factory carries no formal slot; a nonzero
       // formal refuses at the join instead of being silently dropped.
       cb.ldc(label); // Line 896: array slot.
       cb.aload(0); // Line 897.
       cb.ldc(label); // Line 898.
-      cb.ldc(info.name()); // Line 899.
+      cb.ldc(runtimeName); // Line 899.
       cb.ldc(info.incomingW()); // Line 900.
       cb.ldc(info.incomingR()); // Line 901.
       cb.ldc(info.savedW()); // Line 902.
@@ -2797,7 +2838,7 @@ public final class ModuleCodeWriter {
     cb.aload(0); // Line 868.
     cb.ldc(label); // Line 869.
     cb.ldc(kindCode(info.kind())); // Line 870.
-    cb.ldc(info.name()); // Line 871.
+    cb.ldc(runtimeName); // Line 871.
     cb.ldc(info.incomingW()); // Line 872.
     cb.ldc(info.incomingR()); // Line 873.
     if (info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)

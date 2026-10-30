@@ -476,6 +476,12 @@ compiler-boxed-word-call-envelope-check: compiler-build-fast ## Validate capture
 	@test -n "$(BOXED_WORD_CALL_HELPER_JSON)" && test -f "$(BOXED_WORD_CALL_HELPER_JSON)" || { echo "BOXED_WORD_CALL_HELPER_JSON=<captured helper envelope> is required" >&2; exit 2; }
 	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" ghcjvm.compiler.finished.BoxedWordCallEnvelopeCheck "$(BOXED_WORD_CALL_MAIN_JSON)" "$(BOXED_WORD_CALL_HELPER_JSON)"
 
+.PHONY: compiler-boxed-word-call-public-info-check
+compiler-boxed-word-call-public-info-check: compiler-build-fast ## Validate public Info identity (entry public, resume bN) on captured boxed-word-call envelopes
+	@test -n "$(BOXED_WORD_CALL_MAIN_JSON)" && test -f "$(BOXED_WORD_CALL_MAIN_JSON)" || { echo "BOXED_WORD_CALL_MAIN_JSON=<captured Main envelope> is required" >&2; exit 2; }
+	@test -n "$(BOXED_WORD_CALL_HELPER_JSON)" && test -f "$(BOXED_WORD_CALL_HELPER_JSON)" || { echo "BOXED_WORD_CALL_HELPER_JSON=<captured helper envelope> is required" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" ghcjvm.compiler.finished.BoxedWordCallPublicInfoCheck "$(BOXED_WORD_CALL_HELPER_JSON)" "$(BOXED_WORD_CALL_MAIN_JSON)"
+
 validator-build-fast: ## Host-javac independent validator into $(BUILD_ROOT)/jvm/validator (pure JDK, no classpath)
 	@$(PYTHON) scripts/jvm_module_build_fast.py validator
 

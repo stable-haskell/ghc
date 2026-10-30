@@ -625,7 +625,13 @@ public final class ModuleEnvelopeMain {
   // keep that separate contract unchanged. Re-render only this method subtree
   // in the integer domain its existing decoder accepts. That decoder still
   // enforces its byte bound, exact keys, field ranges and instruction whitelist.
-  private static String renderMethodJson(Object value) {
+  /**
+   * Renders one envelope-parsed method row back to canonical JSON for
+   * {@link FinishedModuleReplay#decode}. Package-visible so focused
+   * regression checks replay the exact production rendering (including
+   * long operands) instead of duplicating it.
+   */
+  static String renderMethodJson(Object value) {
     if (value instanceof Integer || value instanceof Long) {
       return value.toString();
     }
