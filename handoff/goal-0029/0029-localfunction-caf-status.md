@@ -243,3 +243,22 @@ Root's batch held the lease, so `native-sched-seq-check` is NOT yet
 run: next step, when the lease is free, is
 /nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/bin/python3.12 /private/tmp/jvm-ghc-apply-batch-supervise.py ABS_UNIQUE_OUT normal /bin/sh -c 'cd YOURWT && exec /usr/bin/make -j1 native-sched-seq-check PINNED_GHC=/nix/store/0rrzas9hvjkyh0qm7aqimc4ks6sxk03x-ghc-jvm-native-oracle-9.14/bin/ghc'
 with YOURWT this worktree path. No push. One writer, no child.
+
+Strict check PASS (Muse, leased slot): `native-sched-seq-check`
+exit 0 on `yvg3dxx4` GHC — synthetic suite (5-site miniature, 13
+refusals, MVar/fork builders, bank-first multi-save emission
+regression, sat formal/ordinal regressions) plus the production
+scheduling capture (`child1` 5 sites/layout/refs/TailCon, `main1`
+8 parent sites with nested sats, `fork#`, `takeMVar#`, bare-`catch#`
+terminal, wrappers outside the family). Fixes since 819f4aef3:
+slash escapes, spineArgs/spineBody rename, external triple, catch
+4th field, tailV renames, missing when/zip4/head-totality, hoisted
+Apply descriptors, putBody signature, dot-typo descriptor, MVar
+tag-drift isolation, Solo# row-removal test, source-proven VOID sat
+formals at any ordinal with renamed/ordinal-free refusals,
+UnboxedLayout Solo#/(##) + Unit# tycon matching the pinned
+frontend, sat-let terminal continuations (walkCont). Makefile
+`SCHEDULING_JSTG ?=` parameterized (no /private/tmp in target).
+Committed 762609365. No push. Next: sat/fork/catch emission slice
+(Pap-capture + exception-handler vehicles are shared-owned; exact
+request to follow) then parked-input analysis.
