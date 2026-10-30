@@ -39,6 +39,7 @@ module ByteArrayLifecycleEmit
 
 import ByteArrayLifecycleChain
   ( ArgShape (..)
+  , ChainAlt (..)
   , ChainLevel (..)
   , HeapCall (..)
   , LevelEmission (..)
@@ -384,11 +385,16 @@ lowerLevel level slots scope = do
     EmitHeapCall _ -> Right ()
     _ -> mapM_ (requireWordLane scope) valueArgs
   let callOps = receiverOps emission ++ argOps ++ fragOps
-  (storeOps, slots', scope') <- bindResult (clPrim level) (clResultReps level)
+  (storeOps, slots', scope') <- bindResult (clPrim level) (clAlt level) (clResultReps level)
     (clCaseBinder level) (clBinders level) slots scope
   Right (callOps ++ storeOps, slots', scope')
   where
-    bindResult prim reps caseBinder binders slotsNow scopeNow = case reps of
+    -- The produced value rides locals both binders name: a Solo
+    -- level binds its value through the single alternative binder,
+    -- a default level through the case binder alone (its
+    -- alternatives bind nothing), and a Unit level binds nothing.
+    -- Anything else is a malformed layout, never a silent drop.
+    bindResult prim alt reps caseBinder binders slotsNow scopeNow = case reps of
       [] -> case binders of
         [] -> Right ([], slotsNow, scopeNow)
         _ -> Left ("lifecycle level binds a value for a void primop: " ++ prim)
@@ -399,17 +405,21 @@ lowerLevel level slots scope = do
           "word" -> let (s, rest) = allocWord slotsNow in Right (s, W, rest)
           "int" -> let (s, rest) = allocWord slotsNow in Right (s, W, rest)
           _ -> Left ("lifecycle level result is outside the word/ref contract: " ++ prim)
-        case binders of
-          [binder]
+        let store = case lane of
+              W -> FStoreWord slot
+              R -> FStoreRef slot
+            found = Local slot lane
+        case (alt, binders) of
+          (AltSolo, [binder])
             | map repSpelling (binderReps binder) == [rep] ->
-                let found = Local slot lane
-                    scoped = (binderIdent caseBinder, found)
-                      : (binderIdent binder, found) : scopeNow
-                    store = case lane of
-                      W -> FStoreWord slot
-                      R -> FStoreRef slot
-                in Right ([store], slotsAfter, scoped)
-          _ -> Left ("lifecycle level binder layout disagrees with its case binder: " ++ prim)
+                Right ([store], slotsAfter,
+                  (binderIdent caseBinder, found) : (binderIdent binder, found) : scopeNow)
+          (AltSolo, _) ->
+            Left ("lifecycle level binder layout disagrees with its case binder: " ++ prim)
+          (_, []) ->
+            Right ([store], slotsAfter, (binderIdent caseBinder, found) : scopeNow)
+          (_, _) ->
+            Left ("lifecycle level binder layout disagrees with its case binder: " ++ prim)
       _ -> Left ("lifecycle level result is outside the single-value contract: " ++ prim)
 
 lowerLevels :: [ChainLevel] -> Slots -> Scope -> Either String ([FinishedOp], Slots, Scope)

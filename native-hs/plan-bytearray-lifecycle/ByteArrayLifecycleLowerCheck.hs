@@ -137,7 +137,7 @@ arrX2 = AstVar (local "x2" 5)
 arrX3 = AstVar (local "x3" 7)
 
 -- Well-formed scrutinees replaying the retained worker's operand shapes.
-allocScrut, writeScrut, touchScrut, readScrut, word2IntScrut, word8ToWordScrut :: AstExpr
+allocScrut, writeScrut, touchScrut, readScrut, word8ToWordScrut :: AstExpr
 allocScrut = AstOp (PrimOp "newAlignedPinnedByteArray#")
   [intLit "5", intLit "64", realWorldVar] [AstRep "unlifted"] Nothing
 writeScrut = AstOp (PrimOp "writeWord8Array#")
@@ -215,7 +215,7 @@ chain3j = soloLevelAs "x1" 3 ["unlifted"] allocScrut
     (defaultLevelAs "s" 0 word2IntScrut' ["int"] goodJoin))
   where
     word2IntScrut' = AstOp (PrimOp "word2Int#")
-      [AstVar (local "arg" 0)] [AstRep "int"] Nothing
+      [AstVar (local "ds" 1)] [AstRep "int"] Nothing
 
 -- Twelve levels exercising every distinct heap triple plus both word
 -- fragments. copyMutable/copyByte share the copy triple and
@@ -228,7 +228,7 @@ chain12j = soloLevelAs "x1" 3 ["unlifted"] allocScrut
       (soloLevelAs "x2" 5 ["unlifted"] freezeScrut
         (unitLevel copyByteScrut
           (soloLevelAs "x3" 7 ["unlifted"] resizeScrut
-            (defaultLevelAs "s1" 8 sizeofScrut ["int"]
+            (soloLevelAs "s1" 8 ["int"] sizeofScrut
               (unitLevel touchScrut
                 (soloLevelAs "w1" 9 ["word8"] readScrut
                   (defaultLevelAs "s2" 10 indexScrut ["word8"]
@@ -267,7 +267,7 @@ nonChainBody = terminal
 -- The lowering input: label 7 becomes name b7; the single [int] formal
 -- replays the join formal; hashes ride into the method for agreement.
 goodFormals :: [AstBinder]
-goodFormals = [intFormal "arg" 0]
+goodFormals = [intFormal "ds" 1]
 
 mkInput :: [ChainLevel] -> AstExpr -> [AstBinder] -> LifecycleMethodInput
 mkInput levels term formals = LifecycleMethodInput

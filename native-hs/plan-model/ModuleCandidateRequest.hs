@@ -119,14 +119,13 @@ requireClosedWorker formals body = checkExpr (map binderIdent formals) body
 -- refuses here instead of emitting under a FUNCTION1 row.
 workerClosure :: AstDoc -> LM.Identity -> Either String ([AstBinder], AstExpr)
 workerClosure doc ident = case
-  [(closureArgs rhs, closureBody rhs)
+  [(args, body)
   | AstBindGroup _ binds <- astItems doc
-  , AstBind binder rhs <- binds
+  , AstBind binder (AstClosure update _ free args body reps _) <- binds
   , identMatches ident (binderIdent binder)
-  , AstClosure{} <- [rhs]
-  , closureUpdate rhs == "reentrant"
-  , closureTypeReps rhs == Just [AstRep "int"]
-  , closureFree rhs == []
+  , update == "reentrant"
+  , reps == Just [AstRep "int"]
+  , free == []
   ] of
   [found] -> Right found
   [] -> Left "lifecycle worker binding is absent from the validated document"
