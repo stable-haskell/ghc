@@ -175,13 +175,15 @@ analyzeLocalFunctionGroups expression = do
      (Left "recursive local function group is empty or exceeds bounds")
    declared <- mapM localCandidate binds
    let ids=map localFunctionIdentity (known++declared)
-       scope=known++declared
+       sourceScope=known++declared
    unless (nub ids==ids && all distinctArgs declared)
      (Left "recursive local function identities/formals are duplicated")
-   -- Validate the complete group before deriving the environment.  This
-   -- rejects a constructor, thunk, dead end or partial function in the Rec.
-   mapM_ (validateFunction scope ids visible) declared
-   converted <- mapM (convertFunction scope ids visible) declared
+   converted <- mapM (convertFunction sourceScope ids visible) declared
+   let scope=known++converted
+   -- Validate exact body uses only after each target's physical capture
+   -- order is known.  Function code sees captures/formals, never allocator
+   -- locals that its source environment did not retain.
+   mapM_ (validateFunction scope ids visible) converted
    pure (LocalFunctionGroup path converted)
 
   localCandidate (AstBind binder closure@AstClosure{}) = do
@@ -199,7 +201,9 @@ analyzeLocalFunctionGroups expression = do
 
   validateFunction scope ids visible fn = do
    let args=map binderIdent (localFunctionArgs fn)
-       fnVisible=visible++[(binderIdent a,binderReps a) | a<-localFunctionArgs fn]
+       physicalVisible=[(i,reps) | i<-localFunctionPhysicalCaptures fn,Just reps<-[lookup i visible]]
+       functionVisible=[(localFunctionIdentity target,lifted) | target<-scope]
+       fnVisible=functionVisible++physicalVisible++[(binderIdent a,binderReps a) | a<-localFunctionArgs fn]
    unless (all (capturedInScope scope ids args fnVisible) (localFunctionSourceCaptures fn))
      (Left "recursive local function capture is outside lexical scope")
    let needed=filter validLocal (scopedLocalFree (localFunctionBody fn))
@@ -254,9 +258,11 @@ analyzeLocalFunctionGroups expression = do
         nestedScope=scope++nested
         nestedVisible=visible++[(localFunctionIdentity fn,lifted) | fn<-nested]
     mapM_ (\fn -> do
-      let fnVisible=nestedVisible++[(binderIdent a,binderReps a) | a<-localFunctionArgs fn]
-          fnVisible'=fnVisible++[(i,reps) | i<-localFunctionPhysicalCaptures fn,Just reps<-[lookup i visible]]
-      checkUses nestedScope fnVisible' (localFunctionBody fn)) nested
+      let functionVisible=[(localFunctionIdentity target,lifted) | target<-nestedScope]
+          fnVisible=functionVisible
+            ++[(i,reps) | i<-localFunctionPhysicalCaptures fn,Just reps<-[lookup i visible]]
+            ++[(binderIdent a,binderReps a) | a<-localFunctionArgs fn]
+      checkUses nestedScope fnVisible (localFunctionBody fn)) nested
     checkUses nestedScope nestedVisible rest
    AstLet False binds rest -> do
     mapM_ (checkBindingUse scope visible) binds
@@ -270,12 +276,16 @@ analyzeLocalFunctionGroups expression = do
    -- body is separately proven to use them as saturated direct callees.
    mapM_ (\i -> unless (isKnown scope i || validLocal i) (Left "closure free identity is invalid")) captures
    (_,physical)<-lowerKnownCaptureList scope visible captures
+   let knownCallees=filter (isKnown scope) (scopedLocalFree body)
+   unless (all (`elem` captures) knownCallees)
+     (Left "known local call target is absent from the closure source free list")
    let staticIds=map localFunctionIdentity scope
        needed=filter (\i->validLocal i && i `notElem` staticIds) (scopedLocalFree body)
        available=physical++map binderIdent args
    unless (all (`elem` available) needed)
      (Left "closure body has a local dependency absent from its source free list")
-   let bodyVisible = visible++[(i,reps) | i<-physical,Just reps<-[lookup i visible]]
+   let functionVisible=[(localFunctionIdentity fn,lifted) | fn<-scope]
+       bodyVisible = functionVisible++[(i,reps) | i<-physical,Just reps<-[lookup i visible]]
          ++[(binderIdent a,binderReps a) | a<-args]
    checkUses scope bodyVisible body
   checkBindingUse scope visible (AstBind _ (AstConRhs _ _ args _)) = mapM_ (checkValueUse scope visible) args
@@ -317,11 +327,12 @@ deriveLocalClosureEnvironments expression=do
       _->Left "recursive function source path has no unique planned group"
     let members=localFunctionGroupMembers group
         scope=known++members
+        functionVisible=[(localFunctionIdentity fn,lifted) | fn<-scope]
         fnVisible=visible++[(localFunctionIdentity fn,lifted) | fn<-members]
     nested<-fmap concat (mapM (\fn->do
       let args=[(binderIdent a,binderReps a) | a<-localFunctionArgs fn]
           saved=[(i,reps) | i<-localFunctionPhysicalCaptures fn,Just reps<-[lookup i visible]]
-      walk groups scope (fnVisible++args++saved)
+      walk groups scope (functionVisible++args++saved)
         (path++[LocalFunctionClosureBody (localFunctionIdentity fn)]) (localFunctionBody fn)) members)
     tailClosures<-walk groups scope (fnVisible++[(binderIdent b,binderReps b) | AstBind b _<-binds])
       (path++[LocalFunctionLetBody]) rest
@@ -335,7 +346,11 @@ deriveLocalClosureEnvironments expression=do
            available=physical++map binderIdent args
        unless (all (`elem` available) needed)
          (Left "allocated closure body has a dependency absent from its source free list")
-       let bodyVisible = visible++[(i,reps) | i<-physical,Just reps<-[lookup i visible]]
+       let knownCallees=filter (\i->i `elem` staticIds) (scopedLocalFree body)
+       unless (all (`elem` source) knownCallees)
+         (Left "known local call target is absent from the closure source free list")
+       let functionVisible=[(i,lifted) | i<-staticIds]
+           bodyVisible = functionVisible++[(i,reps) | i<-physical,Just reps<-[lookup i visible]]
              ++[(binderIdent a,binderReps a) | a<-args]
        inner<-walk groups known bodyVisible
          (path++[LocalFunctionClosureBody (binderIdent binder)]) body

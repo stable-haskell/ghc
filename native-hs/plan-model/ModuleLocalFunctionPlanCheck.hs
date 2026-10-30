@@ -57,11 +57,15 @@ main = do
         AstApp fun _ | fun == outer -> AstApp fun [AstVar inner]
         _ -> expression)) doc
       missingEnv = mutateOwner owner (editBinding inner (removeClosureCapture missing)) doc
+      missingKnownTarget = mutateOwner owner
+        (editBinding (localClosureIdentity thunk) (removeClosureCapture inner)) doc
       partial = mutateOwner owner (rewriteExpr (\expression -> case expression of
         AstApp fun [_] | fun == inner -> AstApp fun []
         _ -> expression)) doc
   assert "function-as-argument escape is refused" (isLeft (deriveLocalClosureEnvironments =<< bodyFor owner escaped))
   assert "missing declared transitive capture is refused" (isLeft (deriveLocalClosureEnvironments =<< bodyFor owner missingEnv))
+  assert "known local call target omitted from the real thunk free list is refused"
+    (isLeft (deriveLocalClosureEnvironments =<< bodyFor owner missingKnownTarget))
   assert "partial local call is refused" (isLeft (deriveLocalClosureEnvironments =<< bodyFor owner partial))
   putStrLn "ModuleLocalFunctionPlanCheck: cgrun008 recursive closure conversion and refusal controls passed"
 
@@ -106,7 +110,7 @@ syntheticControls = do
       rightArg = local "right_arg" 9
       branch ident argument = AstLet True
         [AstBind (binder ident) (closure [ident] argument (AstApp ident [AstVar argument]))]
-        (AstApp ident [AstVar argument])
+        (AstLit (NumberLiteral "int" "0"))
       branched = AstCase (AstLit (NumberLiteral "int" "0")) (AstBinder (local "case_arg" 10) [AstRep "int"] Nothing)
         (PrimAlt (AstRep "int"))
         [AstAlt (LitAlt (NumberLiteral "int" "0")) [] (branch left leftArg)
