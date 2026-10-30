@@ -32,6 +32,7 @@ module MetadataPruneCompact
   , projectCompactDocument
   , extractProjectedLink
   , analyzeProjectedLinks
+  , analyzeProjectedDeferred
   , forceProjectedLink
   , projectedLinkBytes
   , renderSplicedLink
@@ -1230,39 +1231,72 @@ lookupFieldRange rowText depth wanted = case Text.uncons rowText of
 type ProjBindings = Map.Map Text.Text (Text.Text, ProjBinding)
 type ProjStatDefs = Map.Map Text.Text (Map.Map Text.Text (Maybe [ProjStaticArg]))
 
--- | Fold projected links in archive order, refusing duplicates exactly as
--- 'indexCompactLinks' does: duplicate manifests and duplicate binding
--- identities refuse globally, including unreachable bindings.
-buildProjectIndex :: [ProjectedLink] -> Either String (ProjBindings, Set.Set Text.Text, ProjStatDefs)
-buildProjectIndex [] = Left "program contains no link manifests"
-buildProjectIndex links = foldM add (Map.empty, Set.empty, Map.empty) links
+-- | Best-effort declaring-module peek over an already-validated owned
+-- copy. Consulted only on the deferred-refusal arm (never on the hot
+-- path): 'Just' a non-empty module name when the copy carries a string
+-- one, 'Nothing' otherwise (missing, empty, or non-string module, or a
+-- non-object document). Every 'Nothing' case already carries the legacy
+-- stage diagnostic in the stored schema outcome, so callers fall back to
+-- it unchanged.
+projectedLinkModule :: Text.Text -> Maybe Text.Text
+projectedLinkModule copy = case lookupStringField copy 0 "module" of
+  Right (Just name) | not (Text.null name) -> Just name
+  _ -> Nothing
+
+-- | Fold deferred per-link outcomes in archive order, refusing exactly as
+-- 'indexLinks' does: per link, the stored schema outcome is sequenced
+-- first and only a schema-clean link is indexed, so an earlier link's
+-- duplicate manifest or duplicate binding refusal wins over a later
+-- link's schema refusal. One legacy precedence subtlety is preserved:
+-- 'indexLinks' reports a duplicate manifest before the same link's own
+-- schema checks, so on the deferred-refusal arm the owned copy is peeked
+-- for its declaring module and a duplicate module reports the manifest
+-- refusal instead of the stored schema diagnostic.
+indexDeferredLinks :: [(Text.Text, Either String ProjectedLink)]
+                   -> Either String (ProjBindings, Set.Set Text.Text, ProjStatDefs)
+indexDeferredLinks [] = Left "program contains no link manifests"
+indexDeferredLinks items = foldM add (Map.empty, Set.empty, Map.empty) items
   where
-    add (!bindings, !constructors, !statics) link = do
-      let name = plModule link
-      if Map.member name statics
-        then Left ("duplicate manifest for module " ++ Text.unpack name)
-        else pure ()
-      bindingsNext <- foldM (addBinding name) bindings (plBindings link)
-      let constructorsNext = Data.List.foldl' (flip Set.insert) constructors (plConstructors link)
-      pure (bindingsNext, constructorsNext, Map.insert name (plStatics link) statics)
+    add (!bindings, !constructors, !statics) (copy, outcome) = case outcome of
+      Left schemaErr -> case projectedLinkModule copy of
+        Just name | Map.member name statics ->
+          Left ("duplicate manifest for module " ++ Text.unpack name)
+        _ -> Left schemaErr
+      Right link -> do
+        let name = plModule link
+        if Map.member name statics
+          then Left ("duplicate manifest for module " ++ Text.unpack name)
+          else pure ()
+        bindingsNext <- foldM (addBinding name) bindings (plBindings link)
+        let constructorsNext = Data.List.foldl' (flip Set.insert) constructors (plConstructors link)
+        pure (bindingsNext, constructorsNext, Map.insert name (plStatics link) statics)
 
     addBinding name acc (key, binding) =
       if Map.member key acc
         then Left (Text.unpack name ++ ": duplicate binding identity " ++ Text.unpack key)
         else Right (Map.insert key (name, binding) acc)
 
--- | Entry record plus projected links in archive order. Duplicate detection
--- already ran in 'buildProjectIndex'; roots, traversal and diagnostics below
--- mirror 'rootsForCompact' and 'reachCompact' line-for-line.
-analyzeProjectedLinks :: CompactValue -> [ProjectedLink] -> Either String CompactReach
-analyzeProjectedLinks entry links = do
+-- | Entry record plus deferred per-link outcomes in archive order. Roots,
+-- traversal and diagnostics mirror 'rootsForCompact' and 'reachCompact'
+-- line-for-line; only the schema/index interleaving above differs from a
+-- pre-sequenced list, matching the legacy refusal phase and order.
+analyzeProjectedDeferred :: CompactValue -> [(Text.Text, Either String ProjectedLink)]
+                         -> Either String CompactReach
+analyzeProjectedDeferred entry items = do
   (declaring, entryKey) <- compactEntryRoot entry
-  (bindings, constructors, statics) <- buildProjectIndex links
+  (bindings, constructors, statics) <- indexDeferredLinks items
   roots <- rootsForProjected declaring entryKey bindings
   reached <- reachProjected roots bindings constructors statics
   let !forcedRoots = forceKeyList (Set.toAscList roots)
       !forcedReached = forceKeyList (Set.toAscList reached)
   pure (CompactReach forcedRoots forcedReached)
+
+-- | Entry record plus projected links in archive order, via the same
+-- archive-order schema/index interleaving: every supplied link is
+-- schema-clean, so the owned copies paired here are never consulted.
+analyzeProjectedLinks :: CompactValue -> [ProjectedLink] -> Either String CompactReach
+analyzeProjectedLinks entry links =
+  analyzeProjectedDeferred entry [(Text.empty, Right link) | link <- links]
 
 rootsForProjected :: Text.Text -> Text.Text -> ProjBindings -> Either String (Set.Set Text.Text)
 rootsForProjected declaring entryKey bindings = do

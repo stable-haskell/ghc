@@ -58,7 +58,7 @@ import qualified Data.Text.Encoding as Encoding
 import qualified Data.Text.Lazy as LazyText
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
 import MetadataPruneCompact
-  ( CompactValue (..), ProjectedLink, analyzeProjectedLinks
+  ( CompactValue (..), ProjectedLink, analyzeProjectedDeferred
   , compactReachableKeys, extractProjectedLink, forceProjectedLink
   , parseCompactDocument, renderCompactLazy, renderSplicedLink
   , validateCDocument )
@@ -135,12 +135,16 @@ planMetadataTransport raw = do
   -- allocate. Schema/index refusals surface only after the global
   -- decoded-size and duplicate-path stages below, exactly as the legacy
   -- pipeline orders them; canonical-validation refusals fail fast here.
+  -- The deferred per-link schema outcomes are sequenced interleaved with
+  -- the archive-order index (never all sequenced up front), so an
+  -- earlier link's duplicate manifest/binding refusal wins over a later
+  -- link's schema refusal exactly as 'indexLinks' orders them, and every
+  -- refusal keeps the legacy "metadata plan refused: " prefix.
   (paths, deferred, copies, docSizes) <- projectPass rawLinks
   validateDecodedDocumentSizes (entrySize : docSizes)
   ensureUniquePaths paths
-  projs <- sequence deferred
   reached <- either (Left . ("metadata plan refused: " ++)) Right
-    (analyzeProjectedLinks entry projs)
+    (analyzeProjectedDeferred entry (zip (map snd copies) deferred))
   let keys = compactReachableKeys reached
   -- Second pass: splice each owned copy against the resolved reachable
   -- set and render it, dropping it before the next link. The splice
@@ -490,9 +494,10 @@ projectPass values = do
       (path, linkText, size) <- item
       -- Canonical validation fails fast in archive order, exactly as the
       -- legacy per-link parse does. The schema/index outcome is computed
-      -- but only stored: the caller sequences it after the global
-      -- decoded-size and duplicate-path stages, matching the legacy
-      -- refusal phase and order.
+      -- but only stored: the caller sequences it interleaved with the
+      -- archive-order index after the global decoded-size and
+      -- duplicate-path stages, matching the legacy refusal phase and
+      -- order.
       validateCDocument ("link " ++ path) linkText
       -- 'linkText' is already detached and fully evaluated by the
       -- extraction fold; extract directly without another copy.

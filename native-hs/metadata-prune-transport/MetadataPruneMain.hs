@@ -12,7 +12,7 @@ import Control.Exception
   , displayException, evaluate, finally, fromException, throwIO, try )
 import qualified Data.ByteString as BS
 import MetadataPruneCompact
-  ( CompactValue, ProjectedLink, analyzeProjectedLinks
+  ( CompactValue, ProjectedLink, analyzeProjectedDeferred
   , compactReachableKeys, extractProjectedLink, forceProjectedLink
   , parseCompactDocument, projectedLinkBytes, validateCDocument )
 import MetadataPruneEnvelope (EnvelopeValue)
@@ -152,25 +152,27 @@ runTimedPlan timing bytes = do
           -- pass splices each retained owned copy (re-validating while it
           -- walks, then filtering and rendering) instead of co-retaining
           -- every link value. Deferred schema/index outcomes are sequenced
-          -- here, after the global stages, exactly as the legacy pipeline
-          -- orders them; only canonical-validation refusals fail fast
-          -- during the per-link pass. Reachability here resolves the graph
-          -- and key set only; filtering happens inside the render pass.
+          -- here interleaved with the archive-order index (never all
+          -- sequenced up front), after the global stages, exactly as the
+          -- legacy pipeline orders them, and every refusal keeps the
+          -- legacy "metadata plan refused: " prefix; only
+          -- canonical-validation refusals fail fast during the per-link
+          -- pass. Reachability here resolves the graph and key set only;
+          -- filtering happens inside the render pass.
           case validateDecodedDocumentSizes (entrySize : sizes) >> ensureUniquePaths paths of
             Left why -> pure (Left why)
-            Right () -> case sequence deferred of
-              Left why -> pure (Left why)
-              Right projs -> do
-                let programSha = programShaEarly
-                _ <- evaluate (forceStringDeep programSha)
-                keyed <- timedPhase (Just timing) "reachability_filter" inputSize classifyPlanned
-                  (forceStage forceKeySet
-                    (pure (fmap compactReachableKeys (analyzeProjectedLinks entry projs))))
-                case keyed of
-                  Left why -> pure (Left ("metadata plan refused: " ++ why))
-                  Right keys -> timedPhase (Just timing) "render_output" inputSize
-                    classifyBytes (forceStage forceTransportBytes
-                      (pure (renderSplicePhase programSha keys copies)))
+            Right () -> do
+              let programSha = programShaEarly
+              _ <- evaluate (forceStringDeep programSha)
+              keyed <- timedPhase (Just timing) "reachability_filter" inputSize classifyPlanned
+                (forceStage forceKeySet
+                  (pure (fmap compactReachableKeys
+                    (analyzeProjectedDeferred entry (zip (map snd copies) deferred)))))
+              case keyed of
+                Left why -> pure (Left ("metadata plan refused: " ++ why))
+                Right keys -> timedPhase (Just timing) "render_output" inputSize
+                  classifyBytes (forceStage forceTransportBytes
+                    (pure (renderSplicePhase programSha keys copies)))
   where
     classifyOuter result = stageOutcome "parsed" result
     classifyPlanned result = stageOutcome "planned" result

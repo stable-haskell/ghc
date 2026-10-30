@@ -47,6 +47,7 @@ main = do
   documentStageParityAndOrdering
   twoPhaseIndexOrder
   deferredSchemaRefusalOrder
+  deferredIndexInterleaveOrder
   largeDocumentDecodeScale
   compactTransientBounds
   utf8SizeBoundaries
@@ -323,6 +324,62 @@ deferredSchemaRefusalOrder = do
     schemaBadLink = case mainLink of
       JObj fields -> JObj [(key, value) | (key, value) <- fields, key /= "module"]
       other -> other
+
+-- | Archive-order schema/index interleaving for deferred outcomes: the
+-- legacy pipeline indexes each link (schema checks plus duplicate
+-- detection) in archive order before reaching later links, so an
+-- earlier link's duplicate manifest/binding refusal wins over a later
+-- link's schema refusal, and a duplicate manifest wins even over the
+-- same link's own schema refusal. Sequencing every per-link schema
+-- outcome before the global index (or returning bare schema diagnostics
+-- without the legacy prefix) changes the first refusal; both routes must
+-- match the unchanged staged legacy oracle decision-for-decision here.
+deferredIndexInterleaveOrder :: IO ()
+deferredIndexInterleaveOrder = do
+  checkPair "earlier duplicate manifest wins over later schema refusal"
+    [ ("hs/main/Main.link.json", renderCanonical mainLink)
+    , ("hs/main/Copy.link.json", renderCanonical mainLink)
+    , ("hs/main/Bad.link.json", renderCanonical badVersionLink)
+    ]
+    "metadata plan refused: duplicate manifest for module Main"
+  checkPair "earlier duplicate binding wins over later schema refusal"
+    [ ("hs/main/Main.link.json", renderCanonical mainLink)
+    , ("hs/other/Other.link.json", renderCanonical dupBindingLink)
+    , ("hs/main/Bad.link.json", renderCanonical badVersionLink)
+    ]
+    ("metadata plan refused: Other: duplicate binding identity " ++ renderCanonical rootId)
+  checkPair "duplicate manifest wins over the same link's schema refusal"
+    [ ("hs/main/Main.link.json", renderCanonical mainLink)
+    , ("hs/main/Copy.link.json", renderCanonical badVersionDupLink)
+    ]
+    "metadata plan refused: duplicate manifest for module Main"
+  checkPair "single schema refusal keeps the legacy plan prefix"
+    [("hs/main/Bad.link.json", renderCanonical badVersionLink)]
+    "metadata plan refused: Main: expected ghc-jvm-link version 2"
+  where
+    checkPair label pairs expected = do
+      let bytes = encode (validExport defaultEntry pairs)
+      legacy <- legacyStagedPlanBytes bytes
+      assert (label ++ ": legacy stays the refusal oracle") (legacy == Left expected)
+      assert (label ++ ": new route matches legacy staged refusal")
+        (planMetadataTransport bytes == legacy)
+    -- Canonical (validates cleanly) but schema-invalid: the manifest
+    -- declares version 3, which the legacy route refuses only at the
+    -- schema/index stage.
+    badVersionLink = case mainLink of
+      JObj fields -> JObj [(key, if key == "version" then JNum 3 else value) | (key, value) <- fields]
+      other -> other
+    -- Same declaring module (duplicate manifest) and schema-invalid:
+    -- legacy reports the duplicate before this link's own version check.
+    badVersionDupLink = badVersionLink
+    dupBindingLink = JObj
+      [ ("bindings", JArr [JObj [("id", rootId), ("kind", JStr "function"), ("refs", JArr [])]])
+      , ("constructors", JArr [])
+      , ("format", JStr "ghc-jvm-link")
+      , ("module", JStr "Other")
+      , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+      , ("version", JNum 2)
+      ]
 
 -- | Escape-density and scale regression for the bounded-flush envelope
 -- decoder (measured fixed-input mechanism: the link187 Tuple lexeme carries
@@ -1005,9 +1062,25 @@ projectedReachParity = do
       , ("io", JBool True)
       , ("schema", JNum 1)
       ]
+    -- The root binding references a constructor identity while the
+    -- constructors table is empty, so both the legacy and the projected
+    -- reachability analyses must refuse with the missing-constructor
+    -- diagnostic (mirroring the older compact 'noCtorLinkJ' fixture).
+    -- Merely emptying an already-empty constructors array is a no-op that
+    -- both sides accept.
     noCtorLink = case mainLink of
-      JObj fields -> JObj [(key, if key == "constructors" then JArr [] else value) | (key, value) <- fields]
+      JObj fields -> JObj (map replaceField fields)
       other -> other
+    replaceField (key, value)
+      | key == "constructors" = (key, JArr [])
+      | key == "bindings" = (key, JArr [ctorRefBinding, deadBinding])
+      | otherwise = (key, value)
+    ctorId = JObj
+      [ ("entity", JStr "constructor"), ("module", JStr "Main")
+      , ("name", JStr "C"), ("ns", JStr "v"), ("unit", JStr "main")
+      ]
+    ctorRefBinding = JObj
+      [ ("id", rootId), ("kind", JStr "static"), ("refs", JArr [ctorId]) ]
     dupModuleLink = case mainLink of
       JObj fields ->
         JObj [(if key == "module" then ("module", JStr "Other") else (key, value)) | (key, value) <- fields]
