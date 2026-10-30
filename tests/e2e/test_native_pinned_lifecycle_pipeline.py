@@ -221,11 +221,16 @@ def _native_env_with_tools(test: unittest.TestCase, cli: Path,
         candidate = Path(entry)
         test.assertTrue(candidate.is_absolute(), f"recorded tools entry is not absolute: {entry!r}")
         test.assertTrue(candidate.is_dir(), f"recorded tools directory is missing: {entry}")
-    env["PATH"] = text + os.pathsep + env.get("PATH", "/usr/bin:/bin")
     # The pinned Darwin GHC declares -liconv in ghc-internal's package
     # record but omits its search directory. Bind the library GHC itself
     # loads; do not inherit ambient linker flags or change oracle options.
     otool = Path("/nix/store/55dvbw4r7d7kga9l6yvwnn7g2yq8ss7k-cctools-1010.6/bin/otool")
+    # GHC also invokes otool by name after linking. Keep that invocation
+    # on the same bound Nix tool instead of the denied ambient host tool.
+    env["PATH"] = text + os.pathsep + str(otool.parent) + os.pathsep + env.get("PATH", "/usr/bin:/bin")
+    selected_otool = shutil.which("otool", path=env["PATH"])
+    test.assertIsNotNone(selected_otool, "bound otool is missing from native PATH")
+    test.assertEqual(Path(selected_otool).resolve(), otool.resolve())
     probe = subprocess.run([str(otool), "-L", str(PINNED_GHC)],
                            check=True, capture_output=True, text=True, timeout=5)
     iconv = [Path(line.split()[0]) for line in probe.stdout.splitlines()[1:]
