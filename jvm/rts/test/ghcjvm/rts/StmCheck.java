@@ -35,6 +35,44 @@ public final class StmCheck {
     }
   }
 
+  /** Minimal materialized return point; this harness never dispatches it. */
+  private static final class Resume extends Code implements ResumePoint {
+    private final Info frame =
+        Info.block(this, 0, Abi.RETURN_POINT, "<stm-check-resume>", 0, 1, 1, 1);
+
+    @Override
+    public Info info() {
+      return frame;
+    }
+
+    @Override
+    public Info info(int label) {
+      return frame;
+    }
+
+    @Override
+    public int run(int label, Fiber fiber) {
+      return Abi.RETURN;
+    }
+  }
+
+  /**
+   * Parkable fixture fiber (RC-2 / INV-STACK-003): direct parks
+   * ({@link TimerService#arm}, {@link NioWait#waitReadable}) require a
+   * {@link ResumePoint} in {@code next}. Plain {@code newFiber} leaves the
+   * {@code Stop} frame, so stale bare-fiber parks observe the refusal.
+   * {@code Stm.atomically} legs install their own resume and are untouched.
+   */
+  private static Fiber parkableFiber(Scheduler scheduler) {
+    Fiber fiber = scheduler.newFiber(0);
+    Resume resume = new Resume();
+    fiber.pushW(0x123456789abcdefL);
+    fiber.pushR(new Object());
+    fiber.pushInfo(resume.info());
+    fiber.next = resume.info();
+    return fiber;
+  }
+
   public static void main(String[] args) throws Exception {
     if (args.length >= 1 && "--r4-lock-order".equals(args[0])) {
       boolean ok = runR4LockOrderNoDeadlock();
@@ -764,7 +802,7 @@ public final class StmCheck {
     }
     List<String> t = new ArrayList<>();
     Scheduler s = new Scheduler(1);
-    Fiber f = s.newFiber(0);
+    Fiber f = parkableFiber(s);
     TimerService ts = new TimerService(TimerService.Mode.VIRTUAL, t);
     TimerService.Handle h = ts.arm(f, 5);
     check("timer-arm-block", f.blockedOn == h, "");
@@ -774,7 +812,7 @@ public final class StmCheck {
     s.caps.get(0).drainInbox();
     check("timer-fire", t.contains("timer-fire") && f.blockedOn == null, t.toString());
     // cancel
-    Fiber g = s.newFiber(0);
+    Fiber g = parkableFiber(s);
     TimerService.Handle h2 = ts.arm(g, 10);
     check("timer-cancel", ts.cancel(h2) && t.contains("timer-cancel"), t.toString());
     s.caps.get(0).drainInbox();
@@ -788,7 +826,7 @@ public final class StmCheck {
   private static List<String> timerScript(int n) {
     List<String> t = new ArrayList<>();
     Scheduler s = new Scheduler(1);
-    Fiber f = s.newFiber(0);
+    Fiber f = parkableFiber(s);
     TimerService ts = new TimerService(TimerService.Mode.VIRTUAL, t);
     ts.arm(f, n + 1);
     ts.advanceVirtual(n + 1);
@@ -799,7 +837,7 @@ public final class StmCheck {
   private static void timersReal() {
     List<String> t = new ArrayList<>();
     Scheduler s = new Scheduler(1);
-    Fiber f = s.newFiber(0);
+    Fiber f = parkableFiber(s);
     TimerService ts = new TimerService(TimerService.Mode.REAL, t);
     s.attachTimers(ts);
     long start = System.nanoTime();
@@ -826,7 +864,7 @@ public final class StmCheck {
     for (int i = 0; i < 8; i++) {
       List<String> t = new ArrayList<>();
       Scheduler s = new Scheduler(1);
-      Fiber f = s.newFiber(0);
+      Fiber f = parkableFiber(s);
       try (NioWait nio = new NioWait(t)) {
         NioWait.Registration reg = nio.waitReadable(f);
         check("nio-wait " + i, f.blockedOn == reg, "");
@@ -840,7 +878,7 @@ public final class StmCheck {
     // cancel
     List<String> t = new ArrayList<>();
     Scheduler s = new Scheduler(1);
-    Fiber f = s.newFiber(0);
+    Fiber f = parkableFiber(s);
     try (NioWait nio = new NioWait(t)) {
       NioWait.Registration reg = nio.waitReadable(f);
       check("nio-cancel", nio.cancel(reg) && t.contains("nio-cancel"), t.toString());
@@ -853,7 +891,7 @@ public final class StmCheck {
     // Scheduler NIO ingress
     List<String> ti = new ArrayList<>();
     Scheduler si = new Scheduler(1);
-    Fiber fi = si.newFiber(0);
+    Fiber fi = parkableFiber(si);
     try (NioWait nio = new NioWait(ti)) {
       si.attachNio(nio);
       nio.waitReadable(fi);
@@ -898,12 +936,12 @@ public final class StmCheck {
     Stm.cancel(f);
 
     TimerService ts = new TimerService(TimerService.Mode.VIRTUAL, t);
-    Fiber g = s.newFiber(0);
+    Fiber g = parkableFiber(s);
     ts.arm(g, 1);
     check("edge-timer", !ts.waitEdges().isEmpty() && ts.waitEdges().get(0).kind == WaitEdge.Kind.TIMER, "");
     ts.shutdown();
 
-    Fiber h = s.newFiber(0);
+    Fiber h = parkableFiber(s);
     try (NioWait nio = new NioWait(t)) {
       NioWait.Registration reg = nio.waitReadable(h);
       check("edge-nio", !nio.waitEdges().isEmpty() && nio.waitEdges().get(0).kind == WaitEdge.Kind.NIO, "");
