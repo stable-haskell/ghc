@@ -1422,10 +1422,12 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
     FLoadRef slot | slot `elem` map fst arraySlots -> unless (i `elem` allowedLoads) (bad "copied array escape")
     FStoreRef slot | slot `elem` map fst arraySlots -> unless ((slot,i-1) `elem` arraySlots) (bad "copied array overwrite")
     FNew cls -> do
-      unless (cls `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.Con$ConN","ghcjvm.rts.Con$W1","ghcjvm.rts.Con$R2"])
+      unless (cls `elem` "ghcjvm.rts.Thunk" : "ghcjvm.rts.Con$ConN" : map fst directPairs)
         (bad "unadmitted allocation class")
       when (cls `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.Con$ConN"])
         (unless (i+8 `elem` allocations) (bad "unjoined allocation"))
+      when (cls `notElem` ["ghcjvm.rts.Thunk","ghcjvm.rts.Con$ConN"])
+        (checkDirectCtor i cls)
     FInvokeSpecial cls "<init>" d -> unless ((cls,d) `elem` allowedCtors) (bad "constructor descriptor")
     _ -> Right ()) indexed
   where
@@ -1516,9 +1518,47 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
           && index >= 0 && local False slot -> Right ()
       _ -> bad "literal window"
     arrayCtor = "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"
-    allowedCtors = [("ghcjvm.rts.Thunk",arrayCtor),("ghcjvm.rts.Con$ConN",arrayCtor),
-      ("ghcjvm.rts.Con$W1","(Lghcjvm/rts/Info;J)V"),
-      ("ghcjvm.rts.Con$R2","(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V")]
+    allowedCtors = ("ghcjvm.rts.Thunk",arrayCtor) : ("ghcjvm.rts.Con$ConN",arrayCtor) : directPairs
+    -- | Direct constructor shapes derived from the typed constructor
+    -- table, mirroring the lowering's shape map
+    -- (ModuleLexicalThunkMethods.shape): only int/lifted-only rows
+    -- project a direct class/descriptor pair, and only those pairs
+    -- admit an allocation. Rows with other representations, and field
+    -- counts outside the six direct shapes, stay on the captured-array
+    -- Con$ConN carrier whose own window already ties target and layout.
+    directPairs = List.nub
+      [(cls,d) | c <- constructors, all (`elem` ["int","lifted"]) (LM.ctorFieldReps c)
+      , let (cls,d) = directShape
+              (length (filter (=="int") (LM.ctorFieldReps c)))
+              (length (filter (=="lifted") (LM.ctorFieldReps c)))
+      , cls /= "ghcjvm.rts.Con$ConN"]
+    directShape :: Int -> Int -> (String,String)
+    directShape 0 0 = ("ghcjvm.rts.Con$C0","(Lghcjvm/rts/Info;)V")
+    directShape 1 0 = ("ghcjvm.rts.Con$W1","(Lghcjvm/rts/Info;J)V")
+    directShape 2 0 = ("ghcjvm.rts.Con$W2","(Lghcjvm/rts/Info;JJ)V")
+    directShape 0 1 = ("ghcjvm.rts.Con$R1","(Lghcjvm/rts/Info;Ljava/lang/Object;)V")
+    directShape 0 2 = ("ghcjvm.rts.Con$R2","(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V")
+    directShape 1 1 = ("ghcjvm.rts.Con$W1R1","(Lghcjvm/rts/Info;JLjava/lang/Object;)V")
+    directShape _ _ = ("ghcjvm.rts.Con$ConN",arrayCtor)
+    -- | Direct-shape allocations sit in the exact lowering window:
+    -- new/dup, the cons-table load of a typed constructor row whose
+    -- derived pair matches the allocated class, then straight value
+    -- operands into the matching <init>. The surrounding charge window
+    -- stays under the unchanged straight-line and call gates.
+    checkDirectCtor i cls = case drop (i+1) code of
+      FDup : FLoadRef 0 : FGetField o "cons" "[Lghcjvm/rts/Info;" : FLdcInt target : FArrayLoad : rest
+        | o == fmOwner m && target >= 0 && target < length constructors ->
+          let reps = LM.ctorFieldReps (constructors !! target)
+              want = directShape (length (filter (=="int") reps)) (length (filter (=="lifted") reps))
+          in if all (`elem` ["int","lifted"]) reps && want `elem` directPairs && fst want == cls
+            then case break isCtorInit rest of
+              (values, FInvokeSpecial got d : _)
+                | got == cls && (got,d) == want && all straight values -> Right ()
+              _ -> bad "direct constructor transfer"
+            else bad "direct constructor target"
+      _ -> bad "direct constructor window"
+    isCtorInit (FInvokeSpecial _ "<init>" _) = True
+    isCtorInit _ = False
     checkArrayCtor (i,cls) = case drop (i-18) code of
       FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "w" "[J" : FLdcInt w : wc : FStoreRef ws :
         FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;" : FLdcInt r : rc : FStoreRef rs :
