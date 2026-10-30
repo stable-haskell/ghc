@@ -782,7 +782,7 @@ stale historical `42bc` provenance (retained while actual
 | Missing dep, failed fresh | refusal + 38.9s no-final | post-fix missing-module |
 | Prune equivalence | `0aaaa` + NoPy 2 prune (`170` only) | — |
 | Validation parity | `29f` 37+15 while closure same | — |
-| No-Python denial | 4+2 PASS + audit (`170` only) | alias/Goal still gated |
+| Historical no-Python denial | 4+2 PASS + audit (`170` only) | Retired as a Goal 0029 gate; practical acceptance above applies |
 | Auto ONE/ZERO/MULTIPLE (combined 3/3) | product CLI `8e56` / compiler `da22` / prefix `656`: ONE 9-row receipt, ZERO exact Hello, MULTIPLE 1/1 | closed-NoPython proof still owed |
 | Goal29 whole backend | 9 plan lanes + checks wired, scoped family actuals | actuals beyond scoped families, closed proof |
 
