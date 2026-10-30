@@ -2237,22 +2237,31 @@ corrections. Existing source-agent bounds stay distinct from product limits.
 
 | Owner | Actual phase / exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integration/review/resource owner; exact native-plan source-check slot RESERVED to compilerMuse until17:48KST, <=3changed checks through existing normal guard; no concurrent heavy | e2cd133fc intakenf0bc23f4d; count-scope fixed624bdb5e3. Plancheck10/11 fail on real type/signature drift; author has logs. Expensive assembled install/acceptance remain Root-only. |
-| Native Haskell +Java authors | SAFE HANDOFF; original dirty WTs/hash snapshots preserved; no active Codex authors | No new/refilled native implementation/research/ledger lanes under DIRECT14:30 MUSE-FIRST. |
-| Muse compiler | Retained author continuation LIVE17:22:28KST,7200s/512steps, <=2isolatedchildren; earlier window stopped143 at16:38:36 aftere2 commit | Finish native/Java placement, capturebank contract, carrier fixture and real008emission/installed result; owns immediate diagnostics under bounded source-check reservation. Original commits/partial/failed evidence retained. |
-| Muse pruning | NORMAL TERMINAL15:44:34, source26e12bfaf intaken6a0642b9b; no active child | Streaming projection/refusal correction passes full209link384MiB probe and independent oracle/JAR parity; Root qualifying new installed planner. Author retained for any actual correction. |
-| Muse memory | Retained author correction LIVE17:22:28KST,3600s, <=1isolatedchild; original normalterminal16:28:56 source664f2fdd1 NOT integrated | Retract/reconcile unsupported resizealignment requirement; preserve candidate history, deliver defined overlap/originalalignment/freeze/lifetime tests. Root baseline existingalignment component216PASS; native/JAR qualifier pending, no newprimopcount. |
+| Root / Sol | Sole integration/review/resource owner; all heavy execution Root-only, prior source-check exception REVOKED | Native plan PASS5.126s; full187-module producer builds. Actual008 emission3 refuses CAF resume geometry; review/intake retained Muse CAF batch, rebuild once, emit008. |
+| Native Haskell +Java authors | SAFE HANDOFF; original dirty WTs/hash snapshots preserved; no active Codex authors | No new/refilled Codex implementation/research/ledger lanes under DIRECT14:30 MUSE-FIRST. |
+| Muse compiler | Retained LARGE local-function/recursive-capture outcome LIVE18:30:24, PID61292; original deadline19:22:28, <=2isolatedchildren | Previous call ended normally18:19 with uncommitted CAF wrapper/tests preserved. Finish/commit typed CAF filtering plus Java fixture provenance correction; Root returns actual emission/JVM diagnostics. All source execution remains prohibited. |
+| Muse pruning | Delivered, not active implementation | Source6a0642b9b: same209-link export at384MiB, parity/copy-only JAR and fresh/changed installed --prune plus atomicity PASS. Immutable qualified prefix retained; strong whole-CLI Python-denial claim remains UNQUALIFIED. |
+| Muse memory | Retained LARGE lifecycle installed-regression followthrough LIVE18:31:54, <=1isolatedchild, finite3600s source call | Corrected test-only netdelta135dff6e1; component46checks/12refusals PASS and nativeO0/O1 fingerprint122097059465 PASS. Fresh installed -O0 diagnostic11.275s FAIL: canonical container depth/token bound exceeded, noJar. New exclusive tests/e2e/test_native_pinned_lifecycle_pipeline.py; preserve full fixture/goldens, diagnose shape without weakening bound. |
 | Prior ledger/upstream/timing/runtime authors | Delivered/retired, not active implementation | Existing ledger; no duplicate reporting lane. Qualified runtime components retained; compiled scheduler/STM qualification open. |
 
-Actual17:28: both retained Muse roots restarted from delivered cleanbranches;
-children count onlywhenobserved. Earlier compiler sourcewindow stopped at
-its originaldeadline (143/wall), memorynormalcompletion; original prompts,
-journals/results archived before newcalls. No native Codex lanes refilled.
-Root reserved single heavy slot to compiler author ONLY until17:48 for <=3
-changed nativeplan checks via existing exact guard/template in OWNERSHIP;
-Root runs no competingheavy. Cheap typecheck feedback stays with author;
-no broader execution permission/capraise/framework. Expensive assembled
-acceptance still Root after consequential review. Retain unchangedpruningPASS.
+Scheduling reconciliation18:32KST: latest DIRECT14:30 user MUSE-FIRST overrides
+all old queued Luna requests. Root1 +compilerMuse1/<=2children +memoryMuse1/
+<=1child <=6 writers. Children count only when actually observed; no new
+Codex lanes. Compiler18:19 normal terminal was consumed and retained partial
+source returned18:30, not counted as continuously live. Memory17:44 normal
+terminal delivered deba5e438; followthrough starts18:31 after actual installed
+refusal. No concurrent heavy: Root owns guarded builds/tests; source agents
+never bypass guard or run inner GHC/javac/JVM/sandbox commands. Next useful
+compiler milestone: emit current008 envelope, validate real Java consumer,
+then fresh installed008/copied JAR; no source-only or component PASS implies
+that milestone. Pruning qualified acceptance is bound to compiler92b00f346 +
+planner6a0642b9b, not current unqualified local-function HEAD.
+
+Official ledger carried18:32: T7689/normal1/1@e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec;
+cgrun007/normal1/1@92b00f346db164319cef9c3b07bee730d3ec8454;
+cgrun008/normal0/1 and cgrun009/normal0/1 at92b00f346 (compile failures).
+Global historical total UNAVAILABLE;227 planning entries are not denominator.
+No new official pass from plan/component/captured-input diagnostics.
 
 Root consequential placement agreement16:19 (compiler Muse ROOT-CHECKS):
 explicit additive layout is publicentry ->unanchoredlexical ->localFUNCTION
