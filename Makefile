@@ -5653,10 +5653,13 @@ native-word-join-pipeline-check: ## Run the original captured Word-join Haskell/
 
 .PHONY: native-metadata-prune-transport-check-build native-metadata-prune-transport-cli-build
 .NOTPARALLEL: native-metadata-prune-transport-check-build native-metadata-prune-transport-cli-build
+# Default unchanged. Explicit helper-only flags support measured build experiments;
+# use a separate BUILD_ROOT so optimized and control objects never mix.
+NATIVE_METADATA_PRUNE_GHC_FLAGS ?=
 native-metadata-prune-transport-check-build: ## Strict metadata-prune-transport focused checks (no fixture or JVM execution)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunetransportcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunetransport-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
-	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	timeout -k 60 600 "$(PINNED_GHC)" --make $(NATIVE_METADATA_PRUNE_GHC_FLAGS) -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	  -inative-hs/metadata-prune-transport -inative-hs/metadata-reachability -inative-hs/link-metadata -inative-hs/jstg-input \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-transport-check \
@@ -5769,7 +5772,7 @@ native-metadata-prune-timing-check-build: ## Strict metadata-prune timing focuse
 native-metadata-prune-transport-cli-build: ## Strict metadata-prune-transport helper CLI (no fixture or JVM execution)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunetransportcli-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunetransportcli-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
-	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	timeout -k 60 600 "$(PINNED_GHC)" --make $(NATIVE_METADATA_PRUNE_GHC_FLAGS) -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	  -inative-hs/metadata-prune-transport -inative-hs/metadata-reachability -inative-hs/link-metadata -inative-hs/jstg-input \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-transport-cli \
