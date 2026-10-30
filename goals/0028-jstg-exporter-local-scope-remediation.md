@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 01:43 KST. BUILD; **MUSE-FIRST** remains the latest direct
+Updated 2026-10-31 01:54 KST. BUILD; **MUSE-FIRST** remains the latest direct
 routing instruction (2026-10-30 14:30), superseding late queued Luna directives.
 Root supervises consequential review, integration and the single heavy slot.
 No new Codex implementation/research lanes. Earlier native agents are retired;
@@ -2253,28 +2253,31 @@ whole project remain active; selected passes do not prove full compatibility.
 | Owner | Actual work and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Sole integration, consequential review and resource scheduling; qualified acc382 installation preserved | Integrate the next corrected coherent batch, then run actual producer diagnostics before installation/receipt refresh. |
-| Muse memory | Active retained ByteArray/Main bridge implementation. Source `ca6a7c418` + `fa66e35a4` integrated as `f0ba2c6b0` / `0f3902803`; now corrects assembly re-derivation in its reserved `ModuleScaffold` and envelope paths | Strict leaf reported PASS 8.400 s (raw logs deleted by author; journal output retained, limitation explicit). Actual captured Main now passes shape/lowering controls; full producer PASS 19.667 s. Real two-module probe 3 fails 1.057 s because `adaptPlaced` still falls to the old REF-tail re-derivation. Preserve exact comparison; add the source-proven family route and run actual emission + collector/Loader. Installed fingerprint `122097059465` remains unqualified. |
-| Muse compiler | Retained author of qualified literal-CAF work now owns the production scheduling/native-source outcome. `ModuleRefCaseLower.hs`, new scheduling/runtime compiler helpers and maintained scheduling/parked-input tests; excludes Memory/shared wiring and frozen stdin helper | Reconcile exact accepted `014b54943`, then request the smallest native-first/installed scheduling diagnostic (48-byte MVar-gated output). One isolated child may prepare the independent genuine parked-data wakeup path. Currently source reconciliation/diagnosis preparation, not yet a new implementation or qualification claim; heavy waits for Memory's lease. |
+| Muse memory | Active retained original ByteArray/Main outcome. Native assembly fixes `3da0b185e` / `348ac34fe` / `0d3c46175` are integrated as `a0ae7049f` / `6127ed558` / `a482d1e3b`. Exclusive ownership now includes mechanical `ModuleCodeWriter.java` and a new focused profile check | Author full producer PASS 124.248 s. Actual two-module native emission passes; helper production collector/Loader passes. Main now refuses only at the missing Java two-method W1-return CAF profile. Add the distinct closed profile and meaningful mutations, preserving all old profiles, exact assembly equality, runtime and ABI. Original fresh installed fingerprint `122097059465` remains unqualified. |
+| Muse compiler | Retained production-scheduling author completed source reconciliation normally at 01:43:24 (512.29 s); its read-only stdin child also completed. No active implementation or child now | Request: fresh pinned -O1 frontend captures of the exact maintained scheduling and stdin-wakeup fixtures. No retained captures exist. Root prepared `/private/tmp/jvm-ghc-production-runtime-capture.py`; UNRUN pending the single heavy slot. After capture, resume the same author for source-derived implementation/qualification rather than speculative lowering. |
 | Prior runtime / ledger authors | Completed, not active implementation; runtime component fixes integrated and packaged at `92b00f346` | Compiled Haskell STM, scheduling and genuinely parked-input qualification remains open. No new confirmed runtime fix is waiting for a writer. |
 
-At this update Root is integrating/qualifying; the Memory Muse parent is live
-on its Main bridge, with zero active children reported. The compiler parent completed the 010 corrections normally and started the
-new production-scheduling assignment at 01:34:51, confirmed live as PID 61978.
-It is source reconciliation/diagnosis preparation until a concrete gap is
-captured. Memory is actively correcting/qualifying committed Main-bridge
-source (`ca6a7c418`, `fa66e35a4`), with no active child reported. Each parent may use one isolated
-child on useful disjoint work, with no grandchildren; no Codex lanes are added.
+At this update Root supervises/integrates and one Memory Muse parent is live;
+zero active children are reported. The scheduler parent and child completed
+preparation, not implementation. Capacity is unused because its next useful
+step needs the single heavy slot for actual source captures; no new Codex
+writers or speculative work are added. Memory may use one isolated test child
+against the stable mechanical carrier seam, with no child heavy job.
 
 Root delegated the exclusive heavy slot to Memory Muse until 02:30 KST,
-releasing it promptly at result: existing SETUP profile for the coherent full
-producer build, then existing NORMAL profile for actual two-module emission
-and production collector/Loader. No installation or program execution is
-included in that author lease. Root and scheduling author run no competing
-heavy job. Next Root action: consume the committed assembly correction and
-actual result, integrate, then qualify the fresh installed two-file program.
-The failing probe and source diagnosis are retained in
-`/private/tmp/jvm-ghc-bytearray-assembled-probe-3` and the existing
-`muse-memory-20261030/ROOT-PRODUCER-MAIN-RESULT.json`.
+releasing promptly at result: existing SETUP for a coherent Java consumer build
+in a separate owned output, then NORMAL for focused new-profile checks and
+actual native envelopes through production collector/Loader. Native producer
+PASS carries while source is unchanged. No installation or ordinary program
+execution is delegated; no competing heavy job. Next Root actions: consume
+profile delta/results, run the two requested frontend captures, then integrate
+and install the assembled two-file program batch once.
+Actual retained diagnostics: `/private/tmp/jvm-ghc-main-bridge-author-actual-1`
+(native CAF join refused, fixed) and `...-actual-2` (native emission and helper
+Loader PASS, Main Java profile refusal). The original Root probe-3 failure
+and all source/model failures remain. Author deleted earlier leaf raw logs;
+journal output retains that reported PASS/failure, explicitly recorded in
+`ROOT-CHECK-EVIDENCE-NOTE.json`, not presented as original raw logs.
 Existing NORMAL limits remain: 390 s including 90 s cleanup, CPU 60 s,
 tree RSS 4 GiB, 24 processes, disk floor 20 GiB, capture 32 MiB,
 no-output 120 s, native heap 384 MiB. One heavy job globally. No unchanged
