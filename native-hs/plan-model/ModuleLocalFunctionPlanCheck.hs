@@ -10,7 +10,8 @@ import Jstg.Ast
 import Jstg.Json (parseJson)
 import ModuleLexicalInfo
  (LexicalInfo (..), deriveLexicalInfos, deriveMemberLexicalInfos, decodeLexicalInfo, encodeLexicalInfo, lexicalInfoFunction
- , lexicalInfoLabel, lexicalInfoPath, validateLexicalInfoRows)
+ , lexicalInfoLabel, lexicalInfoPath, validateLexicalInfoRows
+ , LiteralUse (..), validateLiteralUses)
 import ModuleLocalFunctionInfo
 import ModuleLexicalThunkPlan
 import ModuleRequest (decodeIdentity, encodeIdentity)
@@ -190,6 +191,11 @@ anchorControls = do
       anchored = LexicalThunkInfo owner 2 (local "u" 2) [0] [] (Just fn)
   assert "absent anchor keeps the public-body numeric path" (lexicalInfoFunction unanchored == Nothing)
   assert "present anchor names the local function body" (lexicalInfoFunction anchored == Just fn)
+  either fail pure (validateLiteralUses 0 [unanchored,anchored]
+    [LiteralUse 1 0 [0,0] "41"])
+  assert "an anchored row cannot own an identical public-body literal path"
+    (isLeft (validateLiteralUses 0 [unanchored,anchored]
+      [LiteralUse 2 0 [0,0] "41"]))
   either fail pure (validateLexicalInfoRows owner 0 [(fn,3)] [unanchored,anchored])
   assert "unknown anchor refuses" (isLeft (validateLexicalInfoRows owner 0 [] [unanchored,anchored]))
   assert "duplicated anchor and path refuses"
