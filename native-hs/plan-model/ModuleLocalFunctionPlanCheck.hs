@@ -30,9 +30,10 @@ main = do
   raw <- readFile path
   doc <- either fail pure (parseJson raw >>= readAstDoc)
   (owner, body) <- sourceMainSat doc
+  ownerKey <- case ownerToIdentity owner of Just k -> pure k; Nothing -> fail "cgrun008 owner lacks a full binding identity"
   (groups, closures) <- either fail pure (deriveLocalClosureEnvironments body)
-  lexicalRows <- either fail pure (deriveLexicalInfos doc owner 0)
-  functionRows <- either fail pure (deriveLocalFunctionInfos doc owner 0 lexicalRows)
+  lexicalRows <- either fail pure (deriveLexicalInfos doc ownerKey 0)
+  functionRows <- either fail pure (deriveLocalFunctionInfos doc ownerKey 0 lexicalRows)
   let functions = concatMap localFunctionGroupMembers groups
       names = map (identName . localFunctionIdentity) functions
       sourceCaptures = map (map identName . localFunctionSourceCaptures) functions
@@ -56,8 +57,8 @@ main = do
   let firstLocal = case reverse lexicalRows of row:_ -> lexicalInfoLabel row + 1; [] -> 1
       anchors = [(lfiIdentity row, lfiLabel row) | row<-functionRows]
       firstMember = firstLocal + toInteger (length functionRows)
-  memberRows <- either fail pure (deriveMemberLexicalInfos doc owner firstMember anchors)
-  (fullRows, fullFunctions) <- either fail pure (deriveLexicalInfosWithMembers doc owner 0)
+  memberRows <- either fail pure (deriveMemberLexicalInfos doc ownerKey firstMember anchors)
+  (fullRows, fullFunctions) <- either fail pure (deriveLexicalInfosWithMembers doc ownerKey 0)
   let memberAnchors = [anchor | Just anchor <- map lexicalInfoFunction memberRows]
       rowLabels = map lexicalInfoLabel memberRows
       memberLabel ident = case [lfiLabel row | row<-functionRows, lfiIdentity row==ident] of [n]->n; _-> -1
@@ -75,10 +76,10 @@ main = do
   assert "composed rows order entry, locals, then anchored members"
     (fullRows == lexicalRows ++ memberRows && fullFunctions == functionRows)
   assert "member rows validate against the member label anchors"
-    (case validateLexicalInfoRowsWithLocals owner 0 (map snd anchors) anchors (lexicalRows ++ memberRows) of
+    (case validateLexicalInfoRowsWithLocals ownerKey 0 (map snd anchors) anchors (lexicalRows ++ memberRows) of
       Right _ -> True; Left _ -> False)
   assert "every member resume enters through its member or a same-member thunk"
-    (all resumeEntryOk memberRows)
+    (all resumeEntryOk [row | row@(LexicalResumeInfo _ _ _ _ _ _) <- memberRows])
   assert "member bodies resolve through binary member-relative paths"
     (all (all (`elem` [0,1]) . lexicalInfoPath) memberRows)
   let thunks = [closure | closure <- closures,
@@ -111,12 +112,14 @@ main = do
   assert "known local call target omitted from the real thunk free list is refused"
     (isLeft (deriveLocalClosureEnvironments =<< bodyFor owner missingKnownTarget))
   assert "partial local call is refused" (isLeft (deriveLocalClosureEnvironments =<< bodyFor owner partial))
-  let sample=head functionRows
-      ownerKey=lfiOwner sample
+  sample <- case functionRows of
+    s:_ -> pure s
+    [] -> fail "local-function Info rows are missing"
+  let sampleOwner=lfiOwner sample
   encoded<-either fail pure (parseJson (renderJson (encodeLocalFunctionInfo encodeIdentity sample)))
   decoded<-either fail pure (decodeLocalFunctionInfo decodeIdentity "local_function_infos[]" encoded)
   assert "strict local-function wire row roundtrips with actual source identities and mappings" (decoded==sample)
-  either fail pure (validateLocalFunctionInfoRows ownerKey (lfiLabel sample) [sample])
+  either fail pure (validateLocalFunctionInfoRows sampleOwner (lfiLabel sample) [sample])
   let capturedFunction=lfiIdentity sample
       overbooked=sample
         { lfiFormalArity=64, lfiFormalReps=replicate 64 "lifted"
@@ -125,7 +128,7 @@ main = do
         , lfiPhysicalCaptures=[LexicalCapture capturedFunction [AstRep "lifted"]]
         , lfiIncomingR=65 }
   assert "wire rejects formal plus capture incoming-bank overflow"
-    (isLeft (validateLocalFunctionInfoRows ownerKey (lfiLabel sample) [overbooked]))
+    (isLeft (validateLocalFunctionInfoRows sampleOwner (lfiLabel sample) [overbooked]))
   putStrLn "ModuleLocalFunctionPlanCheck: cgrun008 recursive closure conversion and refusal controls passed"
 
 syntheticControls :: IO ()
@@ -221,6 +224,13 @@ anchorControls = do
     (isLeft (validateLexicalInfoRows owner 0 [(fn,3)] [thunkInFn,foreignEntry]))
   putStrLn "ModuleLocalFunctionPlanCheck: lexical function_id anchor contract passed"
 
+ownerToIdentity :: AstIdent -> Maybe LM.Identity
+ownerToIdentity (AstIdent BindingEntity (Just u) (Just m) "v" name parent ordinal)
+  | not (null u), not (null m), not (null name)
+  , maybe True (\x -> x >= 0 && x <= 2147483647) ordinal =
+      Just (LM.Identity "binding" u m name "v" (fmap fromInteger ordinal) parent)
+ownerToIdentity _ = Nothing
+
 sourceMainSat :: AstDoc -> IO (AstIdent, AstExpr)
 sourceMainSat doc = case
   [(binderIdent binder, body)
@@ -247,9 +257,9 @@ mutateOwner wanted change doc = doc
   where
     item (AstBindGroup recursive binds) = AstBindGroup recursive (map binding binds)
     item other = other
-    binding (AstBind binder (AstClosure update ccs free args body reps dead))
+    binding (AstBind binder (AstClosure update ccs capList args body reps dead))
       | binderIdent binder == wanted = AstBind binder
-          (AstClosure update ccs free args (rewriteExpr change body) reps dead)
+          (AstClosure update ccs capList args (rewriteExpr change body) reps dead)
     binding other = other
 
 editBinding :: AstIdent -> (AstRhs -> AstRhs) -> AstExpr -> AstExpr
@@ -273,13 +283,13 @@ rewriteExpr change expression = change (case expression of
   AstLetNoEscape recursive binds body -> AstLetNoEscape recursive (map rewriteBinding binds) (rewriteExpr change body)
   AstTick tick body -> AstTick tick (rewriteExpr change body))
   where
-    rewriteBinding (AstBind binder (AstClosure update ccs free args body reps dead)) =
-      AstBind binder (AstClosure update ccs free args (rewriteExpr change body) reps dead)
+    rewriteBinding (AstBind binder (AstClosure update ccs capList args body reps dead)) =
+      AstBind binder (AstClosure update ccs capList args (rewriteExpr change body) reps dead)
     rewriteBinding binding = binding
 
 removeClosureCapture :: AstIdent -> AstRhs -> AstRhs
-removeClosureCapture missing (AstClosure update ccs free args body reps dead) =
-  AstClosure update ccs (filter (/=missing) free) args body reps dead
+removeClosureCapture missing (AstClosure update ccs capList args body reps dead) =
+  AstClosure update ccs (filter (/=missing) capList) args body reps dead
 removeClosureCapture _ rhs = rhs
 
 assert :: String -> Bool -> IO ()
