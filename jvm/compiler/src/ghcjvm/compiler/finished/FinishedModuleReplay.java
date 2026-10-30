@@ -1533,6 +1533,7 @@ public final class FinishedModuleReplay {
               "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
           || !(code.get(j + 7) instanceof LdcIntOp reloadIx)
           || reloadIx.value() < 0 || reloadIx.value() >= FIBER_REGISTER_CAPACITY
+          || stageIx.value() != reloadIx.value()
           || !code.get(j + 8).equals(new ArrayOp("aaload"))
           || !code.get(j + 9).equals(new CheckCastOp(r1))
           || !code.get(j + 10).equals(new FieldOp(

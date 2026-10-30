@@ -1051,6 +1051,16 @@ public final class FinishedModuleReplayCheck {
     expectVerifyRefused("MVar enter refuses staging slot 1",
         doc(enterCode.replace("{\"op\":\"aload\",\"slot\":2}",
             "{\"op\":\"aload\",\"slot\":1}"), "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter reloads its staged register",
+        doc(enterCode.replace(
+            "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"}",
+            "{\"op\":\"ldc_int\",\"value\":1},{\"op\":\"aaload\"}"),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("MVar enter stages its reloaded register",
+        doc(enterCode.replace(
+            "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":2}",
+            "{\"op\":\"ldc_int\",\"value\":1},{\"op\":\"aload\",\"slot\":2}"),
+            "%%LOCALS%%", "4"));
     expectVerifyRefused("MVar enter refuses bank 64",
         doc(enterCode.replace("{\"op\":\"ldc_int\",\"value\":0}",
             "{\"op\":\"ldc_int\",\"value\":64}"), "%%LOCALS%%", "4"));
