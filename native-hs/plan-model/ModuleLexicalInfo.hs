@@ -116,18 +116,18 @@ deriveMemberLexicalInfos doc owner first anchors = do
   unless (null rows) (validateLexicalInfoRows owner (first-1) anchors rows)
   pure rows
  where
-  sameOwner ident key=identEntity ident==BindingEntity && identNamespace ident==LM.identNs key
-   && identUnit ident==Just (LM.identUnit key) && identModule ident==Just (LM.identModule key)
-   && identName ident==LM.identName key && fmap fromInteger (identOrdinal ident)==LM.identOrd key
-   && identParent ident==LM.identParent key
+  sameOwner ident ownerKey=identEntity ident==BindingEntity && identNamespace ident==LM.identNs ownerKey
+   && identUnit ident==Just (LM.identUnit ownerKey) && identModule ident==Just (LM.identModule ownerKey)
+   && identName ident==LM.identName ownerKey && fmap fromInteger (identOrdinal ident)==LM.identOrd ownerKey
+   && identParent ident==LM.identParent ownerKey
   memberEventPath (Left thunk)=thunkPath thunk
   memberEventPath (Right site)=casePath site
-  memberRow anchors indexed (label, (member, event)) = case event of
+  memberRow anchorTable indexed (label, (member, event)) = case event of
     Left thunk->pure (LexicalThunkInfo owner label (thunkLocal thunk)
       (thunkPath thunk) (thunkCaptures thunk) (Just member))
     Right site->do
       entry <- case caseEntry site of
-        Just local | local==member -> case lookup local anchors of
+        Just local | local==member -> case lookup local anchorTable of
           Just fl->Right fl
           _->Left "member resume owner lacks a local-function label"
         Just local -> case [n | (n,(m,Left thunk))<-indexed
@@ -196,6 +196,13 @@ walkMember doc fns entry path scope static expected expr = case expr of
       (Left "member continuation needs unsupported saved representation")
     pure (fst scrutFacts ++ concatMap fst branched,
       LexicalCase entry path lifted saved : snd scrutFacts ++ concatMap snd branched)
+  AstCase scrut b (PrimAlt rep) [AstAlt DefaultAlt [] body] -> do
+    unless (validLocal (binderIdent b) && binderIdent b `notElem` map captureIdentity scope
+      && [rep]==word) (Left "member primop case is not a fresh INT binder")
+    scrutFacts <- walkMember doc fns entry (path++[0]) scope static [rep] scrut
+    (branchThunks, branchCases) <- walkMember doc fns entry (path++[1])
+      (scope++[capture b]) static expected body
+    pure (fst scrutFacts ++ branchThunks, snd scrutFacts ++ branchCases)
   AstCase scrut b typ [AstAlt con fields branch] -> do
     unless (validLocal (binderIdent b) && binderIdent b `notElem` map captureIdentity scope
       && all validLocal (map binderIdent fields)
@@ -218,13 +225,6 @@ walkMember doc fns entry path scope static expected expr = case expr of
       (scope++map capture (b:fields)) static expected branch
     pure (fst scrutFacts ++ branchThunks,
       (if suspends then (LexicalCase entry path incoming saved :) else id) (snd scrutFacts ++ branchCases))
-  AstCase scrut b (PrimAlt rep) [AstAlt DefaultAlt [] body] -> do
-    unless (validLocal (binderIdent b) && binderIdent b `notElem` map captureIdentity scope
-      && [rep]==word) (Left "member primop case is not a fresh INT binder")
-    scrutFacts <- walkMember doc fns entry (path++[0]) scope static [rep] scrut
-    (branchThunks, branchCases) <- walkMember doc fns entry (path++[1])
-      (scope++[capture b]) static expected body
-    pure (fst scrutFacts ++ branchThunks, snd scrutFacts ++ branchCases)
   AstApp fun args -> case lookup fun static of
     Just arity -> do
       unless (length args==arity) (Left "known member function use is not saturated")
@@ -480,7 +480,7 @@ decodeLiteralUse value=do
  pure (LiteralUse entry (fromInteger index) path bytes)
 
 encodeCapture :: LexicalCapture -> PJson
-encodeCapture capture=object [("id",encodeLocal (captureIdentity capture)),("rep",PStr (case captureReps capture of [AstRep r]->r; _->"invalid"))]
+encodeCapture cap=object [("id",encodeLocal (captureIdentity cap)),("rep",PStr (case captureReps cap of [AstRep r]->r; _->"invalid"))]
 decodeCaptures :: JVal -> Either String [LexicalCapture]
 decodeCaptures value=do
  rows<-asArr "lexical captures" value >>= mapM one
