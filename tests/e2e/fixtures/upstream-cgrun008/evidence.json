@@ -12,7 +12,9 @@
   "action": "normal",
   "compiler_action": "compile_and_run",
   "test_options": [],
-  "adapter_flags": ["-O0"],
+  "adapter_flags": [
+    "-O0"
+  ],
   "official_attempt": {
     "status": "COMPILE_FAILURE",
     "installed_implementation_commit": "92b00f346db164319cef9c3b07bee730d3ec8454",
@@ -22,8 +24,10 @@
     "diagnostic": "source-to-jar refused: native envelope declined fresh module; refusing with no fallback: module-envelope: declined: unsupported shape: let is outside the producer scope",
     "runtime_started": false,
     "jar_published": false,
-    "source_capture": "attempted; frontend failed and capture directory remained empty",
-    "claim": "compile refusal reproduced; no JVM execution, JSTG capture, or compatibility pass"
+    "source_capture": "Historical installed --save-main-jstg compile failed and left its capture directory empty; separate qualified frontend capture succeeded.",
+    "claim": "compile refusal reproduced; no JVM execution, JSTG capture, or compatibility pass",
+    "historical_source_capture_returncode": 1,
+    "historical_source_capture_diagnostic": "source-to-jar refused: native envelope declined fresh module; refusing with no fallback: module-envelope: declined: unsupported shape: let is outside the producer scope"
   },
   "native_reference": {
     "status": "PASS",
@@ -39,5 +43,60 @@
     "stderr_bytes": 0,
     "diagnostic_stg_is_normative_jstg": false,
     "claim": "native reference only; no JVM pass"
+  },
+  "frontend_capture": {
+    "status": "CAPTURED_O0",
+    "kind": "qualified pinned frontend capture only; no backend/JAR acceptance",
+    "implementation_commit": "23819223d5ecfecdb7fd61d1120ae3eaec3f86b4",
+    "ghc_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "source_sha256": "f6aa07adc44bb83acfdec15e831d42b9297890cf288ba486a706083512b67db9",
+    "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+    "profile": "/private/tmp/jvm-ghc-0029-admitted/compiler-usererror-capture-frontend.sb",
+    "profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+    "tools_record": "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend-tools-path.txt",
+    "tools_record_sha256": "89ca76ca73f4ffc1398d1a84d6b314de906bc3a9e3d639c3bc5aad2fe9bdaa73",
+    "returncode": 0,
+    "document": "Main.jstg.json",
+    "document_sha256": "ad081073ac69c050513cf29581bddd80565f6c7a97f8e1bc5d4f658f77ca256e",
+    "inputs": "frontend-inputs.json",
+    "inputs_sha256": "c0d1a9b59ed720e564ebd83c5b7735fe0ab30648f19c4e92903333a86c671f77",
+    "result": "frontend-result.json",
+    "result_sha256": "8878125e7f3750a0852231d16df14b1df80f59c6ece2e68c216cd6da4b07610f",
+    "claim": "qualified frontend capture only; not installed source-to-JAR or runtime acceptance",
+    "source_shape": {
+      "top_level_generated_list_bindings": "given_list through given_list17 (18 constructor bindings)",
+      "producer": "Main.main_sat: non-exported, closed updatable CAF",
+      "local_closed_thunk": "main_sat[ord=0]: updatable current closure with empty free set",
+      "recursive_closures": [
+        {
+          "binder": "ds[ord=0]",
+          "update": "reentrant",
+          "arity": 1,
+          "free": [
+            "ds[ord=0]"
+          ]
+        },
+        {
+          "binder": "ds5[ord=0]",
+          "update": "reentrant",
+          "arity": 1,
+          "free": [
+            "ds3[ord=0]",
+            "ds5[ord=0]",
+            "ds4[ord=0]",
+            "ds[ord=0]"
+          ]
+        }
+      ],
+      "cases": {
+        "list": 2,
+        "bool": 2
+      },
+      "calls": [
+        "GHC.Internal.Classes.>=",
+        "GHC.Internal.Classes.<",
+        "GHC.Internal.Data.Foldable.length"
+      ]
+    }
   }
 }

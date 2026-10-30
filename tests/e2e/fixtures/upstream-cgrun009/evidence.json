@@ -12,9 +12,13 @@
   "action": "normal",
   "compiler_action": "compile_and_run",
   "test_options": [],
-  "adapter_flags": ["-O0"],
+  "adapter_flags": [
+    "-O0"
+  ],
   "ways": {
-    "selected": ["normal"],
+    "selected": [
+      "normal"
+    ],
     "all_T_extra_way": "g1",
     "expected_normal_passes": 1,
     "expected_g1_skips": 1
@@ -27,6 +31,42 @@
   "official_attempt_at_fixture_preparation": {
     "status": "NOT_RUN",
     "runtime_started": false,
-    "claim": "fixture and maintained selector only; no compile, runtime, or compatibility result"
+    "claim": "no installed compile, JVM runtime, or compatibility result at fixture preparation; qualified frontend capture is separate",
+    "frontend_capture_only": "Qualified O0 frontend document captured; this is not an official installed compiler/JAR attempt."
+  },
+  "frontend_capture": {
+    "status": "CAPTURED_O0",
+    "kind": "qualified pinned frontend capture only; no backend/JAR acceptance",
+    "implementation_commit": "23819223d5ecfecdb7fd61d1120ae3eaec3f86b4",
+    "ghc_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "source_sha256": "d812655ef46c6bdd17bce56eed277f037a627d2abd2995e7dd3abee9ae2cffcf",
+    "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+    "profile": "/private/tmp/jvm-ghc-0029-admitted/compiler-usererror-capture-frontend.sb",
+    "profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+    "tools_record": "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend-tools-path.txt",
+    "tools_record_sha256": "89ca76ca73f4ffc1398d1a84d6b314de906bc3a9e3d639c3bc5aad2fe9bdaa73",
+    "returncode": 0,
+    "document": "Main.jstg.json",
+    "document_sha256": "8ac540b3d079695fe0f4d7d048d556f3000d34a02b1c825ac3573763e00f38eb",
+    "inputs": "frontend-inputs.json",
+    "inputs_sha256": "5c5eafb145f1f4e728529c3c68595319bb9dbc16be847571d813606fb4510343",
+    "result": "frontend-result.json",
+    "result_sha256": "f0b4f46059dfbea75295f5f3c4d71adbeb2ad6ca2441686344ef1dc3b30e1820",
+    "claim": "qualified frontend capture only; not installed source-to-JAR or runtime acceptance",
+    "source_shape": {
+      "producer": "Main.main_sat: non-exported, closed updatable CAF",
+      "singleton_let_bindings": 21,
+      "local_predicate": {
+        "binder": "main_sat[ord=19]",
+        "update": "reentrant",
+        "arity": 1,
+        "free": []
+      },
+      "calls": [
+        "GHC.Internal.Classes.<",
+        "GHC.Internal.List.takeWhile",
+        "GHC.Internal.Data.Foldable.length"
+      ]
+    }
   }
 }

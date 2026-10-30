@@ -1,0 +1,36 @@
+{
+  "kind": "qualified pinned frontend capture only; no backend/JAR acceptance",
+  "implementation_commit": "23819223d5ecfecdb7fd61d1120ae3eaec3f86b4",
+  "ghc_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "argv": [
+    "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend",
+    "--jstg-out",
+    "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/cgrun009-qualified-frontend-2/jstg",
+    "-O0",
+    "-no-link",
+    "-no-user-package-db",
+    "-package-env",
+    "-",
+    "-outputdir",
+    "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/cgrun009-qualified-frontend-2/ghc",
+    "-i/private/tmp/jvm-ghc-0029-admitted/shell-tmp/cgrun009-qualified-frontend-2/source",
+    "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/cgrun009-qualified-frontend-2/source/cgrun009.hs"
+  ],
+  "env": {
+    "TMPDIR": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/cgrun009-qualified-frontend-2/tmp",
+    "USER": "angerman",
+    "PATH": "/nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin:/usr/bin:/bin",
+    "PWD": "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-0029-recovery-20261028",
+    "SHLVL": "0",
+    "HOME": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/cgrun009-qualified-frontend-2/home",
+    "LC_CTYPE": "C.UTF-8",
+    "XDG_CONFIG_HOME": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/cgrun009-qualified-frontend-2/home/.config",
+    "XDG_CACHE_HOME": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/cgrun009-qualified-frontend-2/home/.cache"
+  },
+  "source_sha256": "d812655ef46c6bdd17bce56eed277f037a627d2abd2995e7dd3abee9ae2cffcf",
+  "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+  "profile": "/private/tmp/jvm-ghc-0029-admitted/compiler-usererror-capture-frontend.sb",
+  "profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+  "tools_record": "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend-tools-path.txt",
+  "tools_record_sha256": "89ca76ca73f4ffc1398d1a84d6b314de906bc3a9e3d639c3bc5aad2fe9bdaa73"
+}

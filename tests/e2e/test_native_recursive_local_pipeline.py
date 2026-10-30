@@ -9,9 +9,12 @@ not launch GHC/JVM or turn a recorded compiler refusal into an acceptance.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
+import sys
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 UPSTREAM_ROOT = Path('/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source')
@@ -30,6 +33,212 @@ CASES = {
         'official_status': 'NOT_RUN',
     },
 }
+FRONTEND_SHA256 = '2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5'
+CAPTURE_PROFILE_SHA256 = 'cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4'
+FRONTEND_TOOLS_SHA256 = '89ca76ca73f4ffc1398d1a84d6b314de906bc3a9e3d639c3bc5aad2fe9bdaa73'
+CAPTURE_RESULT_SHA256 = {
+    'cgrun008': '8878125e7f3750a0852231d16df14b1df80f59c6ece2e68c216cd6da4b07610f',
+    'cgrun009': 'f0b4f46059dfbea75295f5f3c4d71adbeb2ad6ca2441686344ef1dc3b30e1820',
+}
+CAPTURE_INPUTS_SHA256 = {
+    'cgrun008': 'c0d1a9b59ed720e564ebd83c5b7735fe0ab30648f19c4e92903333a86c671f77',
+    'cgrun009': '5c5eafb145f1f4e728529c3c68595319bb9dbc16be847571d813606fb4510343',
+}
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+basics = _load('installed_cli_basics_for_recursive_list', ROOT / 'tests/e2e/test_native_installed_cli_basics.py')
+common, demo = basics.common, basics.demo
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _top_bindings(doc: dict) -> list[dict]:
+    return [binding for group in doc.get('bindings', []) if isinstance(group, dict)
+            and group.get('kind') == 'bind' for binding in group.get('binds', [])]
+
+
+def _walk(value):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from _walk(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _walk(child)
+
+
+def _capture_document(test: unittest.TestCase, case: str) -> tuple[bytes, dict]:
+    fixture = ROOT / f'tests/e2e/fixtures/upstream-{case}'
+    evidence = json.loads((fixture / 'evidence.json').read_text())
+    capture = evidence['frontend_capture']
+    doc_bytes = (fixture / capture['document']).read_bytes()
+    input_bytes = (fixture / capture['inputs']).read_bytes()
+    result_bytes = (fixture / capture['result']).read_bytes()
+    inputs, result = json.loads(input_bytes), json.loads(result_bytes)
+    source_sha = CASES[case]['source']
+    test.assertEqual(_sha(doc_bytes), capture['document_sha256'])
+    test.assertEqual(_sha(input_bytes), capture['inputs_sha256'])
+    test.assertEqual(_sha(result_bytes), capture['result_sha256'])
+    test.assertEqual(_sha(result_bytes), CAPTURE_RESULT_SHA256[case])
+    test.assertEqual(_sha(input_bytes), CAPTURE_INPUTS_SHA256[case])
+    test.assertEqual(capture['status'], 'CAPTURED_O0')
+    test.assertEqual(capture['kind'], 'qualified pinned frontend capture only; no backend/JAR acceptance')
+    test.assertEqual(capture['implementation_commit'], '23819223d5ecfecdb7fd61d1120ae3eaec3f86b4')
+    test.assertEqual(capture['ghc_revision'], '2c2ebfa8a18a017f023d3681efc98e6731281abd')
+    test.assertEqual(capture['source_sha256'], source_sha)
+    test.assertEqual(capture['frontend_sha256'], FRONTEND_SHA256)
+    test.assertEqual(capture['profile_sha256'], CAPTURE_PROFILE_SHA256)
+    test.assertEqual(capture['tools_record_sha256'], FRONTEND_TOOLS_SHA256)
+    test.assertEqual(capture['returncode'], 0)
+    test.assertEqual(inputs['source_sha256'], source_sha)
+    test.assertEqual(result['source_sha256'], source_sha)
+    test.assertEqual(inputs['argv'], result['argv'])
+    test.assertIn('-O0', result['argv'])
+    test.assertIn('--jstg-out', result['argv'])
+    test.assertIn('-no-link', result['argv'])
+    test.assertIn('-no-user-package-db', result['argv'])
+    test.assertIn('-package-env', result['argv'])
+    test.assertEqual(result['frontend_sha256'], FRONTEND_SHA256)
+    test.assertEqual(result['profile_sha256'], CAPTURE_PROFILE_SHA256)
+    test.assertEqual(result['returncode'], 0)
+    test.assertEqual(result['documents'], {'Main.jstg.json': _sha(doc_bytes)})
+    test.assertEqual(result['argv'][2], str((Path(result['output_root']) / 'jstg').resolve()))
+    doc = json.loads(doc_bytes)
+    test.assertEqual((doc.get('format'), doc.get('version'), doc.get('opt')),
+                     ('jstg', '2.2-draft', '-O0'))
+    test.assertEqual(doc.get('module'), {'unit': 'main', 'name': 'Main'})
+    test.assertEqual(doc.get('profile', {}).get('jstg_abi'), 'jstg-2.2-draft')
+    owner = [b for b in _top_bindings(doc)
+             if b.get('binder', {}).get('id', {}).get('name') == 'main_sat']
+    test.assertEqual(len(owner), 1)
+    test.assertIs(owner[0]['binder'].get('exported'), False)
+    return doc_bytes, owner[0]['rhs']
+
+
+def _check_installed_capture(test: unittest.TestCase, capture: Path, jar: Path,
+                             source: bytes, expected_doc_sha: str) -> None:
+    test.assertTrue(capture.is_dir() and not capture.is_symlink())
+    test.assertEqual({path.name for path in capture.iterdir()}, {'Main.jstg.json', 'receipt.json'})
+    doc_path, receipt_path = capture / 'Main.jstg.json', capture / 'receipt.json'
+    test.assertTrue(doc_path.is_file() and not doc_path.is_symlink())
+    test.assertTrue(receipt_path.is_file() and not receipt_path.is_symlink())
+    doc_bytes, receipt_bytes = doc_path.read_bytes(), receipt_path.read_bytes()
+    test.assertLessEqual(len(doc_bytes), 1 << 20)
+    test.assertEqual(_sha(doc_bytes), expected_doc_sha,
+                     'installed compiler JSTG differs from qualified pinned O0 capture')
+    receipt = json.loads(receipt_bytes)
+    test.assertEqual(set(receipt), {'schema_version', 'phase', 'source_sha256', 'jstg_sha256', 'jar_sha256'})
+    test.assertEqual((receipt.get('schema_version'), receipt.get('phase')), (1, 'assembled'))
+    test.assertEqual(receipt.get('source_sha256'), _sha(source))
+    test.assertEqual(receipt.get('jstg_sha256'), _sha(doc_bytes))
+    test.assertEqual(receipt.get('jar_sha256'), _sha(jar.read_bytes()))
+    with zipfile.ZipFile(jar) as archive:
+        link_path = 'hs/main/Main.link.json'
+        test.assertIn(link_path, archive.namelist())
+        link = json.loads(archive.read(link_path))
+        test.assertEqual((link.get('format'), link.get('version'), link.get('unit'), link.get('module')),
+                         ('ghc-jvm-link', 2, 'main', 'Main'))
+        local_identity = {'entity': 'binding', 'name': 'main_sat', 'ns': 'v', 'ord': 0}
+        test.assertNotIn(local_identity, [row.get('id') for row in link.get('bindings', [])],
+                         'private nested local thunk leaked into module link inventory')
+
+
+def _run_cgrun008_pipeline(test: unittest.TestCase) -> None:
+    case = 'cgrun008'
+    fixture = ROOT / 'tests/e2e/fixtures/upstream-cgrun008'
+    source_path = fixture / f'{case}.hs'
+    golden_path = fixture / f'{case}.stdout'
+    license_path = fixture / 'LICENSE'
+    pinned_jstg = fixture / 'Main.jstg.json'
+    frontend_inputs = fixture / 'frontend-inputs.json'
+    frontend_result = fixture / 'frontend-result.json'
+    source = source_path.read_bytes()
+    expected = golden_path.read_bytes()
+    test.assertEqual(_sha(source), CASES[case]['source'])
+    test.assertEqual(_sha(expected), CASES[case]['stdout'])
+    test.assertEqual(_sha(license_path.read_bytes()), LICENSE_SHA256)
+    test.assertEqual(_sha(pinned_jstg.read_bytes()),
+                     'ad081073ac69c050513cf29581bddd80565f6c7a97f8e1bc5d4f658f77ca256e')
+    test.assertEqual(expected, b'12\n')
+
+    pro = basics._prologue(test, 'recursive-local-cgrun008')
+    work = {name: demo.fresh_work(test, f'recursive-local-cgrun008-{name}-')
+            for name in ('installed', 'copy')}
+    (work['installed'] / source_path.name).write_bytes(source)
+    jar = work['installed'] / f'{case}.jar'
+    copied = work['copy'] / jar.name
+    capture = work['installed'] / 'capture'
+    test.assertFalse(capture.exists() or capture.is_symlink())
+    commands = {
+        'installed_compile': [str(pro.cli), '+RTS', '-M384m', '-RTS', '-O0',
+                              '--save-main-jstg', str(capture), source_path.name],
+        'copied_jar_run': [str(pro.java), '-Xmx1g', '-XX:ActiveProcessorCount=4', '-jar', str(copied)],
+    }
+    files = basics._stable_files(pro) | {
+        'test': Path(__file__), 'source': source_path, 'upstream_stdout': golden_path,
+        'upstream_license': license_path, 'qualified_jstg': pinned_jstg,
+        'frontend_inputs': frontend_inputs, 'frontend_result': frontend_result,
+        'capture_provenance': fixture / 'evidence.json',
+        'sandbox_helper': Path(common.jvm_sandbox.__file__),
+        'sandbox_exec': Path(common.jvm_sandbox.SANDBOX_EXEC),
+        'procgroup_helper': ROOT / 'scripts/procgroup.py',
+        'env_helper': ROOT / 'scripts/agent_env.py', 'cpu_shell': Path('/bin/sh'),
+    }
+    bindings = basics._record_inputs(test, pro.logdir, files=files, commands=commands)
+    record = {'installed_compile': 'UNRUN', 'copied_jar_runs': [],
+              'expected_stdout': expected.decode('ascii'), 'source_sha256': _sha(source),
+              'jstg_sha256': _sha(pinned_jstg.read_bytes()),
+              'claim': 'one cgrun008 O0 installed compile and copied-JAR comparison only'}
+    try:
+        print('[recursive-local-cgrun008] compile through installed compiler at original -O0', flush=True)
+        compile_result = basics._compile(test, pro, 'installed-compile', commands['installed_compile'],
+                                         work['installed'])
+        demo.retain_build(pro.logdir, 'installed', work['installed'] / source_path.name, jar)
+        demo.retain_build(pro.logdir, 'capture', capture / 'Main.jstg.json', capture / 'receipt.json')
+        test.assertEqual(compile_result.returncode, 0,
+                         'installed cgrun008 compile refused; no copied-JAR acceptance')
+        test.assertEqual(compile_result.stdout, b'Compiling cgrun008.hs\nLinking cgrun008.jar\n')
+        test.assertIn(compile_result.stderr, (b'', f'Java alias resolves to {pro.java.resolve()}\n'.encode()))
+        test.assertTrue(jar.is_file())
+        _check_installed_capture(test, capture, jar, source, _sha(pinned_jstg.read_bytes()))
+        record['installed_compile'] = {'returncode': 0}
+
+        basics._place_only_jar(test, pro, jar, copied)
+        common.shared._check_process_probe(test, copied.name, work['copy'], pro.env)
+        for attempt in (1, 2):
+            before_tmp = demo.snapshot_tree(pro.tmp)
+            before_home = demo.snapshot_tree(pro.home)
+            print(f'[recursive-local-cgrun008] copied-only JAR launch {attempt}', flush=True)
+            run = basics._run_jar(test, pro, f'copied-jar-{attempt}', commands['copied_jar_run'],
+                                  work['copy'])
+            test.assertEqual((run.returncode, run.stdout, run.stderr), (0, expected, b''),
+                             f'copied JAR launch {attempt} differs from upstream cgrun008 golden')
+            record['copied_jar_runs'].append({'returncode': 0, 'stdout_sha256': _sha(run.stdout),
+                                              'stderr_sha256': _sha(run.stderr)})
+            marker_ok, pids = demo.pgrep_marker(copied.name)
+            test.assertTrue(marker_ok)
+            test.assertEqual(pids, [], 'owned cgrun008 copied-JAR JVM remains live')
+            test.assertEqual(demo.without_jvm_admin(demo.snapshot_tree(pro.tmp) - before_tmp), [])
+            test.assertEqual(demo.snapshot_tree(pro.home) - before_home, set())
+            test.assertEqual(list(work['copy'].iterdir()), [copied])
+            test.assertEqual(_sha(copied.read_bytes()), _sha(jar.read_bytes()))
+        basics._assert_file_bindings(test, bindings)
+        record['acceptance'] = 'PASS'
+    finally:
+        (pro.logdir / 'recursive-local-cgrun008-comparison.json').write_text(
+            json.dumps(record, sort_keys=True, indent=2) + '\n', encoding='utf-8')
+        basics._assert_file_bindings(test, bindings)
 
 
 def _sha(data: bytes) -> str:
@@ -70,13 +279,97 @@ class RecursiveLocalSourceControls(unittest.TestCase):
                                        evidence.get('official_run', evidence.get('official_attempt')))
                 self.assertEqual(attempt['status'], pins['official_status'])
 
-    def test_cgrun008_failure_is_not_promoted_to_pass_or_jstg(self):
+    def test_qualified_captures_bind_inputs_tools_and_frontend_outputs(self):
+        for case in CASES:
+            with self.subTest(case=case):
+                _capture_document(self, case)
+
+    def test_cgrun008_capture_preserves_list_comprehension_producer_shape(self):
+        doc_bytes, rhs = _capture_document(self, 'cgrun008')
+        nodes = list(_walk(rhs.get('body')))
+        lets = [node for node in nodes if node.get('e') == 'let']
+        recursive_closures = [binding for node in lets if node.get('rec') is True
+                              for binding in node.get('binds', [])
+                              if binding.get('rhs', {}).get('kind') == 'closure']
+        self.assertEqual(len(lets), 7)
+        self.assertEqual({binding.get('binder', {}).get('id', {}).get('name')
+                          for binding in recursive_closures}, {'ds', 'ds5'})
+        self.assertEqual({len(binding.get('rhs', {}).get('free', []))
+                          for binding in recursive_closures}, {1, 4})
+        local_thunks = [binding for node in lets for binding in node.get('binds', [])
+                        if binding.get('binder', {}).get('id', {}).get('name') == 'main_sat'
+                        and binding.get('binder', {}).get('id', {}).get('ord') == 0
+                        and binding.get('rhs', {}).get('kind') == 'closure']
+        self.assertEqual(len(local_thunks), 1)
+        self.assertEqual((local_thunks[0]['rhs'].get('update'), local_thunks[0]['rhs'].get('free'),
+                          local_thunks[0]['rhs'].get('args')),
+                         ('updatable', [], []))
+        cases = [node for node in nodes if node.get('e') == 'case']
+        self.assertEqual(len(cases), 4)
+        alt_names = [tuple(alt.get('con', {}).get('con', {}).get('name')
+                           for alt in node.get('alts', [])) for node in cases]
+        self.assertEqual(alt_names.count(('[]', ':')), 2)
+        self.assertEqual(alt_names.count(('False', 'True')), 2)
+        calls = {(node.get('fun', {}).get('module'), node.get('fun', {}).get('name'))
+                 for node in nodes if node.get('e') == 'app'}
+        self.assertIn(('GHC.Internal.Classes', '>='), calls)
+        self.assertIn(('GHC.Internal.Classes', '<'), calls)
+        self.assertIn(('GHC.Internal.Data.Foldable', 'length'), calls)
+        fixture = ROOT / 'tests/e2e/fixtures/upstream-cgrun008'
+        self.assertEqual(_sha(doc_bytes), 'ad081073ac69c050513cf29581bddd80565f6c7a97f8e1bc5d4f658f77ca256e')
+        evidence = json.loads((fixture / 'evidence.json').read_text())
+        doc = json.loads(doc_bytes)
+        generated = [binding for binding in _top_bindings(doc)
+                     if binding.get('binder', {}).get('id', {}).get('name', '').startswith('given_list')]
+        self.assertEqual(len(generated), 18)
+        self.assertEqual(evidence['official_attempt']['status'], 'COMPILE_FAILURE')
+        self.assertEqual(evidence['official_attempt']['runtime_started'], False)
+        self.assertEqual(evidence['official_attempt']['jar_published'], False)
+        # The earlier installed --save-main-jstg attempt failed; the distinct
+        # qualified frontend capture above is genuine and must remain present.
+        self.assertEqual(evidence['official_attempt']['historical_source_capture_returncode'], 1)
+        self.assertIn('capture directory empty', evidence['official_attempt']['source_capture'])
+        self.assertTrue((fixture / 'Main.jstg.json').is_file())
+        self.assertEqual(evidence['frontend_capture']['source_shape']['top_level_generated_list_bindings'],
+                         'given_list through given_list17 (18 constructor bindings)')
+
+    def test_cgrun009_capture_preserves_local_predicate_shape(self):
+        _, rhs = _capture_document(self, 'cgrun009')
+        nodes = list(_walk(rhs.get('body')))
+        lets = [node for node in nodes if node.get('e') == 'let']
+        local_bindings = [binding for node in lets for binding in node.get('binds', [])]
+        self.assertEqual(len(lets), 21)
+        self.assertTrue(all(len(node.get('binds', [])) == 1 for node in lets))
+        ordinals = sorted(binding.get('binder', {}).get('id', {}).get('ord')
+                           for binding in local_bindings)
+        self.assertEqual(ordinals, list(range(21)))
+        predicates = [binding for binding in local_bindings
+                      if binding.get('binder', {}).get('id', {}).get('ord') == 19]
+        self.assertEqual(len(predicates), 1)
+        predicate = predicates[0]['rhs']
+        self.assertEqual((predicate.get('kind'), predicate.get('update'), len(predicate.get('args', [])),
+                          predicate.get('free')),
+                         ('closure', 'reentrant', 1, []))
+        calls = {(node.get('fun', {}).get('module'), node.get('fun', {}).get('name'))
+                 for node in nodes if node.get('e') == 'app'}
+        self.assertIn(('GHC.Internal.Classes', '<'), calls)
+        self.assertIn(('GHC.Internal.List', 'takeWhile'), calls)
+        self.assertIn(('GHC.Internal.Data.Foldable', 'length'), calls)
+        evidence = json.loads((ROOT / 'tests/e2e/fixtures/upstream-cgrun009/evidence.json').read_text())
+        self.assertEqual(evidence['official_attempt_at_fixture_preparation']['status'], 'NOT_RUN')
+        self.assertEqual(evidence['frontend_capture']['source_shape']['singleton_let_bindings'], 21)
+
+    def test_cgrun008_official_refusal_stays_separate_from_frontend_capture(self):
         fixture = ROOT / 'tests/e2e/fixtures/upstream-cgrun008'
         evidence = json.loads((fixture / 'evidence.json').read_text())
-        self.assertFalse((fixture / 'Main.jstg.json').exists())
+        self.assertTrue((fixture / 'Main.jstg.json').is_file())
         self.assertEqual(evidence['official_attempt']['runtime_started'], False)
         self.assertEqual(evidence['official_attempt']['jar_published'], False)
         self.assertIn('no JVM execution', evidence['official_attempt']['claim'])
+        self.assertEqual(evidence['official_attempt']['historical_source_capture_returncode'], 1)
+        self.assertIn('capture directory empty', evidence['official_attempt']['source_capture'])
+        self.assertEqual(evidence['frontend_capture']['status'], 'CAPTURED_O0')
+        self.assertIn('no backend/JAR acceptance', evidence['frontend_capture']['kind'])
         reference = evidence['native_reference']
         self.assertEqual(reference['status'], 'PASS')
         self.assertEqual(reference['stdout_hex'], '31320a')
@@ -90,6 +383,11 @@ class RecursiveLocalSourceControls(unittest.TestCase):
         self.assertEqual(evidence['ways']['selected'], ['normal'])
         self.assertEqual(evidence['ways']['expected_normal_passes'], 1)
         self.assertEqual(evidence['ways']['expected_g1_skips'], 1)
+
+
+class NativeRecursiveLocalPipeline(unittest.TestCase):
+    def test_cgrun008_installed_o0_and_two_copied_jar_runs(self):
+        _run_cgrun008_pipeline(self)
 
 
 if __name__ == '__main__':
