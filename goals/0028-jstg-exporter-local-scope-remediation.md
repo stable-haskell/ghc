@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 00:51 KST. BUILD; **MUSE-FIRST** remains the latest direct
+Updated 2026-10-31 01:02 KST. BUILD; **MUSE-FIRST** remains the latest direct
 routing instruction (2026-10-30 14:30), superseding late queued Luna directives.
 Root supervises consequential review, integration and the single heavy slot.
 No new Codex implementation/research lanes. Earlier native agents are retired;
@@ -2251,16 +2251,17 @@ establish full compatibility or completion of the compiler migration.
 | --- | --- | --- |
 | Root | Sole integration, consequential review and resource scheduling; qualified acc382 installation preserved | Integrate the next corrected coherent batch, then run actual producer diagnostics before installation/receipt refresh. |
 | Muse memory | Active retained ByteArray outcome, Main wrapper bridge; own native ByteArray family and producer/request/envelope/scaffold wiring, new `ModuleBoxedWordCall*` helpers/tests | Helper 17/17 controls and actual-method gate pass; full 190-module native/Java build passes (42.249 s). Actual two-module producer still refuses private `Main.main_sat#0` (13.355 s). Implement source-proven generic word-result Apply/resume/boxing for that closed CAF; preserve original expected fingerprint `122097059465`. |
-| Muse compiler | Active retained actual cgrun010 literal-CAF outcome; `ModuleClosedLiteralCafPlan*`, `ModuleRefCaseLower.hs`, fixtures/E2E | Source integrated through `92049e584`; first strict check failed in 38.211 s: do-bound `env` and `owner` are not visible in `where` helpers. Same author is correcting and running the changed focused check, then Root will consume real producer diagnostics. Original output 7 / changed-source twin 11 remain unqualified. |
+| Muse compiler | Retained author delivered correction `b412c2ed6`, integrated as `69592657a`; source turn completed normally, not active implementation | Strict leaf PASS 6.222 s; full producer PASS 11.357 s; actual captured 010 native emission + production collector/Loader PASS 1.058 s (one class, six methods). Root is installing new prefix for original output 7 / changed-source twin 11 copied-JAR acceptance; runtime still UNRUN. |
 | Prior runtime / ledger authors | Completed, not active implementation; runtime component fixes integrated and packaged at `92b00f346` | Compiled Haskell STM, scheduling and genuinely parked-input qualification remains open. No new confirmed runtime fix is waiting for a writer. |
 
-At this update Root plus two Muse parents are live; zero active children are
-reported. Each parent may use one isolated child on useful disjoint work, with
-no grandchildren (at most five writers including Root). Queued or completed
-workers are not counted. No new Codex author lanes are being filled.
+At this update Root is integrating/qualifying; the Memory Muse parent is live
+on its Main bridge, with zero active children reported. The compiler parent
+completed normally at 00:57:09 and remains the retained author for corrections.
+It is not counted as active implementation. Each parent may use one isolated
+child on useful disjoint work, with no grandchildren; no Codex lanes are added.
 
-The compiler author has the exclusive **focused leaf-check** reservation until
-01:35 KST, releasing it promptly after the result. Memory is source-only.
+Root owns the single heavy slot for installation and fresh installed acceptance.
+The compiler leaf reservation was released after N5 PASS. Memory stays source-only.
 Existing NORMAL limits remain: 390 s including 90 s cleanup, CPU 60 s,
 tree RSS 4 GiB, 24 processes, disk floor 20 GiB, capture 32 MiB,
 no-output 120 s, native heap 384 MiB. One heavy job globally. No unchanged
