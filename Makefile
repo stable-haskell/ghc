@@ -5665,9 +5665,10 @@ native-word-join-pipeline-check: ## Run the original captured Word-join Haskell/
 
 .PHONY: native-metadata-prune-transport-check-build native-metadata-prune-transport-cli-build
 .NOTPARALLEL: native-metadata-prune-transport-check-build native-metadata-prune-transport-cli-build
-# Default unchanged. Explicit helper-only flags support measured build experiments;
-# use a separate BUILD_ROOT so optimized and control objects never mix.
-NATIVE_METADATA_PRUNE_GHC_FLAGS ?=
+# Qualified native planner profile: the streaming projection and installed
+# fresh/changed-source regressions pass at -O1 with the unchanged 384 MiB heap.
+# Overrides are helper-only; use a separate BUILD_ROOT for comparison builds.
+NATIVE_METADATA_PRUNE_GHC_FLAGS ?= -O1
 native-metadata-prune-transport-check-build: ## Strict metadata-prune-transport focused checks (no fixture or JVM execution)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunetransportcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunetransport-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
