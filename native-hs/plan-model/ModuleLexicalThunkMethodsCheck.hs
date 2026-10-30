@@ -10,6 +10,7 @@ import ModuleProduce
 import ModuleRequest
 import ModuleLexicalInfo
 import ModuleLexicalThunkMethods
+import ModuleLexicalThunkPlan (LocalFunction (..), LocalFunctionGroup (..), analyzeLocalFunctionGroups, lowerKnownCaptureList)
 import PlanModel (PJson (PArr),renderJson)
 import System.Environment (getArgs)
 import System.Directory (createDirectoryIfMissing)
@@ -17,6 +18,7 @@ import System.FilePath ((</>))
 
 main :: IO ()
 main=do
+ recursiveFunctionControls
  args<-getArgs
  output<-case args of []->pure Nothing;[directory]->pure (Just directory);_->fail "usage: lexical-thunk-methods-check [output-directory]"
  raw<-readFile "tests/e2e/fixtures/upstream-T7689/T7689.jstg.json"
@@ -95,3 +97,53 @@ main=do
  assert label ok=unless ok (fail label)
  isLeft (Left _)=True
  isLeft _=False
+
+recursiveFunctionControls :: IO ()
+recursiveFunctionControls=do
+ let dataId=local "data" 0
+     outerId=local "outer" 1
+     innerId=local "inner" 2
+     outerArg=local "outer_arg" 3
+     innerArg=local "inner_arg" 4
+     thunkId=local "deferred" 5
+     sinkId=local "sink" 6
+     binder ident reps=AstBinder ident reps Nothing
+     lifted=[AstRep "lifted"]
+     closure free args body=AstClosure "reentrant" "dont-care" free args body (Just lifted) Nothing
+     dataBinder=binder dataId lifted
+     outer=AstBind (binder outerId lifted) (closure [outerId] [binder outerArg lifted] (AstApp outerId [AstVar outerArg]))
+     thunk=AstBind (binder thunkId lifted) (AstClosure "updatable" "current" [dataId,innerId] []
+       (AstApp innerId [AstVar dataId]) (Just lifted) Nothing)
+     inner=AstBind (binder innerId lifted) (closure [dataId,innerId,outerId] [binder innerArg lifted]
+       (AstLet False [thunk] (AstApp innerId [AstVar innerArg])))
+     source=AstLet False [AstBind dataBinder (AstConRhs "current" dataId [] Nothing)]
+       (AstLet True [outer,inner] (AstApp outerId [AstVar dataId]))
+ groups<-either fail pure (analyzeLocalFunctionGroups source)
+ group<-case groups of [one]->pure one;_->fail "expected one source recursive local-function group"
+ fn<-case [candidate | candidate<-localFunctionGroupMembers group,localFunctionIdentity candidate==innerId] of
+   [candidate]->pure candidate
+   _->fail "nested recursive local function missing from plan"
+ assert "recursive function source captures retain closure order" (localFunctionSourceCaptures fn==[dataId,innerId,outerId])
+ assert "self and outer code identities lower to the exact data environment"
+   (localFunctionPhysicalCaptures fn==[dataId]
+     && map physicalCaptureIdentities (localFunctionCaptureMap fn)==[[dataId],[],[]])
+ (thunkMap,thunkEnv)<-either fail pure
+   (lowerKnownCaptureList (localFunctionGroupMembers group) [(sinkId,lifted),(dataId,lifted)] [sinkId,innerId])
+ assert "nested thunk replaces a static-known target with all transitive captures"
+   (map physicalCaptureIdentities thunkMap==[[sinkId],[dataId]] && thunkEnv==[sinkId,dataId])
+ assert "nested thunk refuses a missing transitive capture"
+   (isLeft (lowerKnownCaptureList (localFunctionGroupMembers group) [] [innerId]))
+ let escape=case inner of
+       AstBind b AstClosure{closureBody=_}->AstBind b (closure [dataId,innerId,outerId] [binder innerArg lifted]
+         (AstApp outerId [AstVar innerId]))
+       _->inner
+     escapingSource=AstLet False [AstBind dataBinder (AstConRhs "current" dataId [] Nothing)]
+       (AstLet True [outer,escape] (AstApp outerId [AstVar dataId]))
+ assert "local function-as-argument use refuses closure conversion"
+   (isLeft (analyzeLocalFunctionGroups escapingSource))
+ putStrLn "ModuleLexicalThunkMethodsCheck: recursive local-function capture controls passed"
+ where
+  local name ordinal=AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ordinal)
+  assert label ok=unless ok (fail label)
+  isLeft (Left _)=True
+  isLeft _=False
