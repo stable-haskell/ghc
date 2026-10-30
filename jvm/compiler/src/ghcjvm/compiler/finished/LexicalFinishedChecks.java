@@ -492,6 +492,12 @@ final class LexicalFinishedChecks {
           throw refused("lexical module allocates an unadmitted RTS class");
         }
         if (op instanceof FinishedModuleReplay.NewOp fresh
+            && !fresh.cls().equals("ghcjvm.rts.Thunk")
+            && !fresh.cls().equals("ghcjvm.rts.Con$ConN")
+            && admittedAllocationClasses(constructorLayouts).contains(fresh.cls())) {
+          checkDirectAllocationWindow(method, code, i, fresh.cls(), constructorLayouts);
+        }
+        if (op instanceof FinishedModuleReplay.NewOp fresh
             && (fresh.cls().equals("ghcjvm.rts.Thunk") || fresh.cls().equals("ghcjvm.rts.Con$ConN"))
             && !constructedArrayClosures.contains(new OpPosition(method, i))) {
           throw refused("captured closure allocation has no matching typed constructor call");
@@ -504,6 +510,92 @@ final class LexicalFinishedChecks {
         throw refused("source lexical Thunk lacks one constructor allocation site");
       }
     }
+  }
+
+  /**
+   * Per-allocation direct constructor window, mirroring native {@code checkDirectCtor}:
+   * new/dup, the own cons-table load of a typed constructor row whose derived pair
+   * matches the allocated class, then straight value operands into the matching
+   * {@code <init>}. A class admitted elsewhere in the table never authorizes a wrong
+   * target, an out-of-range target, a mismatched layout, or a windowless allocation.
+   * Captured-array Thunk/Con$ConN windows above are unchanged.
+   */
+  private static void checkDirectAllocationWindow(FinishedModuleReplay.FinishedMethod method,
+      List<FinishedModuleReplay.Op> code, int at, String cls,
+      List<ConstructorLayoutContext> constructorLayouts) {
+    if (at + 6 >= code.size()
+        || !code.get(at + 1).equals(new FinishedModuleReplay.DupOp())
+        || !code.get(at + 2).equals(new FinishedModuleReplay.LoadOp("aload", 0))
+        || !(code.get(at + 3) instanceof FinishedModuleReplay.FieldOp table)
+        || !table.op().equals("getfield") || !table.owner().equals(method.owner())
+        || !table.name().equals("cons") || !table.descriptor().equals("[Lghcjvm/rts/Info;")
+        || !(code.get(at + 4) instanceof FinishedModuleReplay.LdcIntOp target)
+        || !code.get(at + 5).equals(new FinishedModuleReplay.ArrayOp("aaload"))) {
+      throw refused("direct constructor allocation is not the exact cons-table window");
+    }
+    if (constructorLayouts == null
+        || target.value() < 0 || target.value() >= constructorLayouts.size()) {
+      throw refused("direct constructor target index is outside the source constructor table");
+    }
+    String[] want = directShapeFor(constructorLayouts.get(target.value()));
+    if (want == null || !want[0].equals(cls)) {
+      throw refused("direct constructor target layout does not derive the allocated class");
+    }
+    int end = -1;
+    for (int j = at + 6; j < code.size(); j++) {
+      if (code.get(j) instanceof FinishedModuleReplay.InvokeOp init
+          && init.op().equals("invokespecial") && init.name().equals("<init>")) {
+        end = j;
+        break;
+      }
+    }
+    if (end < 0) {
+      throw refused("direct constructor allocation has no constructor transfer");
+    }
+    FinishedModuleReplay.InvokeOp init = (FinishedModuleReplay.InvokeOp) code.get(end);
+    if (!init.owner().equals(cls) || !init.descriptor().equals(want[1])) {
+      throw refused("direct constructor transfer disagrees with the derived class and descriptor");
+    }
+    for (int j = at + 6; j < end; j++) {
+      if (!isStraightValueOp(code.get(j))) {
+        throw refused("direct constructor transfer is not straight");
+      }
+    }
+  }
+
+  /** Direct class/descriptor derived from one int/lifted-only layout, else null. */
+  private static String[] directShapeFor(ConstructorLayoutContext layout) {
+    if (layout.fieldReps().stream()
+        .anyMatch(rep -> !rep.equals("int") && !rep.equals("lifted"))) {
+      return null;
+    }
+    int words = layout.wordFields();
+    int refs = layout.referenceFields();
+    if (words == 0 && refs == 0) {
+      return new String[]{"ghcjvm.rts.Con$C0", "(Lghcjvm/rts/Info;)V"};
+    } else if (words == 1 && refs == 0) {
+      return new String[]{"ghcjvm.rts.Con$W1", "(Lghcjvm/rts/Info;J)V"};
+    } else if (words == 2 && refs == 0) {
+      return new String[]{"ghcjvm.rts.Con$W2", "(Lghcjvm/rts/Info;JJ)V"};
+    } else if (words == 0 && refs == 1) {
+      return new String[]{"ghcjvm.rts.Con$R1", "(Lghcjvm/rts/Info;Ljava/lang/Object;)V"};
+    } else if (words == 0 && refs == 2) {
+      return new String[]{"ghcjvm.rts.Con$R2",
+          "(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V"};
+    } else if (words == 1 && refs == 1) {
+      return new String[]{"ghcjvm.rts.Con$W1R1", "(Lghcjvm/rts/Info;JLjava/lang/Object;)V"};
+    }
+    return null;
+  }
+
+  /** Straight value operands admit no label, branch, or method-return op. */
+  private static boolean isStraightValueOp(FinishedModuleReplay.Op op) {
+    return !(op instanceof FinishedModuleReplay.LabelOp)
+        && !(op instanceof FinishedModuleReplay.GotoOp)
+        && !(op instanceof FinishedModuleReplay.IfNeOp)
+        && !(op instanceof FinishedModuleReplay.IfEqOp)
+        && !(op instanceof FinishedModuleReplay.IfLtOp)
+        && !(op instanceof FinishedModuleReplay.AReturnOp);
   }
 
   private static boolean isWordCapture(FinishedModuleReplay.InvokeOp call) {

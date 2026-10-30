@@ -52,7 +52,7 @@ public final class LexicalFinishedChecksCheck {
     checkActualRefusals(methods, contexts, literals, layouts);
     System.out.println("PASS actual source and " + methods.size() + " physical methods join "
         + contexts.size() + " lexical contexts and " + literals.size() + " body literals");
-    System.out.println("PASS 17 actual-method lexical refusal controls");
+    System.out.println("PASS actual-method lexical refusal controls (see count above)");
   }
 
   private static void checkActualEnvelope(Path path) throws Exception {
@@ -177,15 +177,16 @@ public final class LexicalFinishedChecksCheck {
         break;
       }
     }
-    if (copyAt < 1 || literalAt < 0 || constructorMethod < 0 || conC0At < 0
-        || resumeLabel < 0) {
+    if (copyAt < 1 || literalAt < 0 || constructorMethod < 0 || resumeLabel < 0) {
       throw new AssertionError("actual method fixture lacks a required discriminating shape");
     }
 
-    // Positive: the actual zero-field constructor layout admits its Con$C0 allocation
-    // through the exact cons-table Info window.
+    // Positive: the whole actual module joins; the C0-specific positives below run only
+    // in the new actual008 mode where a Con$C0 allocation exists. Legacy fixtures
+    // without one keep their 14 controls plus the layout-independent underived-class
+    // control, with no blind C0 assumption.
     LexicalFinishedChecks.verifyModule(methods, contexts, literals, layouts);
-    System.out.println("PASS actual zero-field layout admits its Con$C0 allocation");
+    System.out.println("PASS actual module joins source contexts, literals, and layouts");
 
     List<FinishedModuleReplay.FinishedMethod> badCopies = new ArrayList<>(methods);
     List<FinishedModuleReplay.Op> copyCode = new ArrayList<>(methods.get(copyMethod).code());
@@ -345,6 +346,42 @@ public final class LexicalFinishedChecksCheck {
         badUnderived, contexts, literals, layouts),
         "underived Con$W3 allocation refuses");
 
+    if (conC0At < 0) {
+      System.out.println("SKIP direct-constructor window controls: "
+          + "actual method fixture has no Con$C0 allocation; legacy controls only");
+      System.out.println("PASS 15 actual-method lexical refusal controls");
+      return;
+    }
+    checkDirectWindowControls(methods, contexts, literals, layouts, conC0Method, conC0At);
+    System.out.println("PASS 21 actual-method lexical refusal controls");
+  }
+
+  /**
+   * New actual008 mode: the actual Con$C0 allocation carries its per-allocation
+   * target/window proof, mirroring native {@code checkDirectCtor}. Refusals cover
+   * a foreign descriptor, a wrong in-range target, an out-of-range target, a
+   * mismatched target layout, and a windowless allocation. Runs only when the
+   * actual fixture has a Con$C0 allocation; legacy fixtures return earlier.
+   */
+  private static void checkDirectWindowControls(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<LexicalInfoContext> contexts, List<BodyLiteralContext> literals,
+      List<ConstructorLayoutContext> layouts, int conC0Method, int conC0At) {
+    System.out.println("PASS actual zero-field layout admits its Con$C0 allocation");
+    int conC0New = -1;
+    List<FinishedModuleReplay.Op> conC0Code = methods.get(conC0Method).code();
+    for (int i = 0; i + 6 <= conC0At && i < conC0Code.size(); i++) {
+      if (conC0Code.get(i) instanceof FinishedModuleReplay.NewOp fresh
+          && fresh.cls().equals("ghcjvm.rts.Con$C0")
+          && conC0Code.get(i + 1).equals(new FinishedModuleReplay.DupOp())) {
+        conC0New = i;
+      }
+    }
+    if (conC0New < 0 || !(conC0Code.get(conC0New + 4)
+        instanceof FinishedModuleReplay.LdcIntOp conC0Target)) {
+      throw new AssertionError("actual Con$C0 allocation window missing");
+    }
+    int targetRow = conC0Target.value();
+
     List<FinishedModuleReplay.FinishedMethod> badDescriptor = new ArrayList<>(methods);
     FinishedModuleReplay.FinishedMethod descriptorTarget = methods.get(conC0Method);
     List<FinishedModuleReplay.Op> descriptorCode = new ArrayList<>(descriptorTarget.code());
@@ -356,6 +393,57 @@ public final class LexicalFinishedChecksCheck {
     expectRefusal(() -> LexicalFinishedChecks.verifyModule(
         badDescriptor, contexts, literals, layouts),
         "Con$C0 with a foreign constructor descriptor refuses");
+
+    int wrongRow = -1;
+    for (int i = 0; i < layouts.size(); i++) {
+      if (i == targetRow) continue;
+      ConstructorLayoutContext layout = layouts.get(i);
+      boolean sameZero = layout.fieldReps().isEmpty();
+      if (!sameZero) {
+        wrongRow = i;
+        break;
+      }
+    }
+    if (wrongRow < 0) throw new AssertionError("actual fixture lacks a differing constructor row");
+    List<FinishedModuleReplay.FinishedMethod> badTarget = new ArrayList<>(methods);
+    FinishedModuleReplay.FinishedMethod wrongTarget = methods.get(conC0Method);
+    List<FinishedModuleReplay.Op> wrongCode = new ArrayList<>(wrongTarget.code());
+    wrongCode.set(conC0New + 4, new FinishedModuleReplay.LdcIntOp(wrongRow));
+    badTarget.set(conC0Method, withCode(wrongTarget, wrongCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        badTarget, contexts, literals, layouts),
+        "Con$C0 with a wrong in-range constructor target refuses");
+
+    List<FinishedModuleReplay.FinishedMethod> badRange = new ArrayList<>(methods);
+    FinishedModuleReplay.FinishedMethod rangeTarget = methods.get(conC0Method);
+    List<FinishedModuleReplay.Op> rangeCode = new ArrayList<>(rangeTarget.code());
+    rangeCode.set(conC0New + 4, new FinishedModuleReplay.LdcIntOp(layouts.size()));
+    badRange.set(conC0Method, withCode(rangeTarget, rangeCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        badRange, contexts, literals, layouts),
+        "Con$C0 with an out-of-range constructor target refuses");
+
+    List<ConstructorLayoutContext> wordLayouts = new ArrayList<>();
+    for (int i = 0; i < layouts.size(); i++) {
+      ConstructorLayoutContext layout = layouts.get(i);
+      if (i == targetRow) {
+        wordLayouts.add(new ConstructorLayoutContext(layout.identity(), layout.tag(),
+            List.of("int")));
+      } else {
+        wordLayouts.add(layout);
+      }
+    }
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(methods, contexts, literals, wordLayouts),
+        "Con$C0 against a word-field target layout refuses");
+
+    List<FinishedModuleReplay.FinishedMethod> badWindow = new ArrayList<>(methods);
+    FinishedModuleReplay.FinishedMethod windowTarget = methods.get(conC0Method);
+    List<FinishedModuleReplay.Op> windowCode = new ArrayList<>(windowTarget.code());
+    windowCode.set(conC0New + 1, new FinishedModuleReplay.PopOp());
+    badWindow.set(conC0Method, withCode(windowTarget, windowCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        badWindow, contexts, literals, layouts),
+        "windowless Con$C0 allocation refuses");
 
     List<ConstructorLayoutContext> addrLayouts = new ArrayList<>();
     boolean changedAddr = false;
