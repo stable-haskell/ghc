@@ -2237,11 +2237,23 @@ allowances are separate from compiler/test limits. Routine fixes need no packets
 
 | Owner | Actual phase / owned paths | Next result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integration, consequential review and heavy execution. Integrated compiler batch through0577e9f27; fresh native+Java build PASS22.725s | NEW install PASS271.520s; fresh cgrun007 native/installed compile and two copied-JAR launches PASS5LF/empty stderr/0. Official normal PASS1/1. Now consume runtime fixture corrections; keep qualified install stable. |
-| Codex ledger / Luna | Completed/retired; maintained ledger integrated,44 focused controls PASS | Official named `ghc-testsuite:T7689:normal` selection1/1 on implementation `e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec`. Historical global total unavailable;227 is planning pool, not denominator. Official PASS and later outer-fixture error retained separately. |
-| Codex Java / Luna; native / Sol | Completed/retired; author commits preserved and six-commit Muse batch integrated | No active Codex source turns. Fresh combined compiler builds PASS; actual new-family installed execution pending. |
-| Muse runtime +<=1child | Same retained root LIVE09:04:35KST, remaining2189s within ORIGINAL09:41 deadline; prior continuation ended normally08:44. No child counted active without observation | Corrected3702025 test integrated. Executed corrected cohort: Muse retry27 PASS, multi-TVar71 PASS, retry/cancel24 PASS; inherited `StmOrElseResumeCheck` FAIL(expected initial blockedOn TVar), later checks UNRUN. Author consumes exact result and D005 fatal-suppression review finding. D005/D007 + fatal correction + canonical park identity integrated throughb2d61cc5f after selected Sol review. Component results below; author owns two returned fixture failures, no compiled-Haskell/runtime completion claim. |
-| Muse compiler +<=2children | Same retained root LIVE09:04:37KST, remaining2905s within ORIGINAL09:52:56 deadline; prior continuation ended normally08:41 | Six-commit batch integrated; retained author finalizes maintained cgrun007 acceptance/Make commit and owns returned failures. First free useful child:0011/0024 memory-family contract/oracle inputs/path reservation using existing inventory, no runtime collisions. cgrun006 already qualified, no duplicate implementation. |
+| Root / Sol | Sole integration, consequential review, global heavy lease; lease FREE after runtime terminal PASS | Fresh renamed tree/pattern-match source through next assembled native install, bundling new RTS; waits for two compiler child deliveries and retained parent integration. Passing0577 install remains immutable. |
+| Muse compiler parent | LIVE logged session01a18a30, original09:52:56 source deadline; owns new fixture/acceptance, child integration and valid memory-family prep | Reconcile source-derived constructor/function spellings across existing carrier, preserve refusals/ABI. Parent retains fixes; no self heavy execution. |
+| Muse native child | ACTIVE isolated WT ending01a18a31-b2ca; actual edits observed in ModuleAlgebraicBranchContext/TreeMainMethods/TreePlan/TreePlanCheck | Identity-driven existing algebraic shape and discriminating native regression; no shared Java/ABI/Make edits. |
+| Muse Java child | ACTIVE isolated WT ending01a18a31-d28e; actual edits observed in AlgebraicFinishedChecks and three owned check files | Source-driven guard/refusal checks over existing carrier; no native/shared ABI/Make edits. |
+| Muse runtime | COMPLETED normal09:25:52, actual passing results consumed; no live child | D005/D007 plus canonical STM park identity integrated, all11 selected harnesses passing. Runtime public REPORT/REQUEST now current; compiler/Haskell qualification remains separate next-batch work. |
+| Native Codex authors | Completed/retired; commits and worktrees preserved | No refill under MUSE-FIRST. Ledger named T7689 normal1/1@e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec and cgrun007 normal1/1@0577e9f27c1e23c910ef799a6432fcfc6733faf4. Historical global total unavailable. |
+
+Observed allocation09:28KST: Root + Muse compiler parent +2 actual writing
+children =4 roles, <=6 total. Runtime and earlier delivered children are not
+active writers. Unused slots have no reserved ready independent source outcome:
+next runtime compiled-Haskell/package result depends on the assembled compiler
+batch; no filler or competing Codex owner. ONE heavy job remains serialized.
+Compiler child paths are isolated below its WT `.muse/worktrees/` under parent
+session01a18a30-d2d9-7ce3-a447-c20bd857e032, with distinct native/Java ownership.
+
+Following paragraphs retain this window's bound evidence/history; current
+owners and next command are the table above.
 
 Latest functional milestone (09:12KST): product0577e9f27 fresh build
 PASS22.725s, new install PASS271.520s. Fresh native and installed cgrun007
