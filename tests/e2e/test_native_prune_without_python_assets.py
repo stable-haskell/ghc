@@ -98,7 +98,7 @@ EXPECTED = b"Hello JVM!\n"
 CHANGED_OUT = b"Hello Again!\n"
 
 COMPILE_ARGV_TAIL = ["+RTS", "-M384m", "-RTS", "-O1",
-                     "--prune", "Main.hs", "-o", "Main.jar"]
+                     "--timings", "--prune", "Main.hs", "-o", "Main.jar"]
 
 
 def _compile_argv(cli: Path) -> list[str]:
@@ -348,7 +348,7 @@ class PruneWithoutAssetsPureControls(unittest.TestCase):
         argv = _compile_argv(Path("/owned/copy/bin/jvm-unknown-java25-ghc-native"))
         self.assertEqual(argv, ["/owned/copy/bin/jvm-unknown-java25-ghc-native",
                                 "+RTS", "-M384m", "-RTS", "-O1",
-                                "--prune", "Main.hs", "-o", "Main.jar"])
+                                "--timings", "--prune", "Main.hs", "-o", "Main.jar"])
         self.assertEqual(argv.count("--prune"), 1)
         self.assertNotIn("sandbox-exec", argv[0])
         self.assertFalse(Path(argv[0]).name.startswith("sandbox"))
