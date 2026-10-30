@@ -2321,6 +2321,19 @@ at link187/GHC.Internal.Tuple decode (15.681s outer). Hypothesis insufficient;
 no successful memory/throughput claim. Isolated same4,531,288-byte Tuple
 metadata decodes/parses/roundtrips then expected missing-entry refusal
 (12.899s); deliberately incomplete diagnostic, NOT acceptance.
+Independent functional result (11:58KST): maintained
+NativeInstalledCliBasics.test_03_program_args PASS82.064s outer/80.871s test
+on qualified installed92b00f346. Fresh external getArgs/mapM_ source compiled;
+copied standalone JAR printed exactlyalphaLFbetaLF, empty stderr, exit0.
+Artifact `.build/deliverables/renamed-spelling-92b0/arguments/Main.jar`, SHA
+fcfd89948c8c5456a1f5f2345e4ee2950bffa630040b9935ba27fe3aaccb8cd0;
+source/recorded IO entry/run argv/outputs retained. No native lowering receipt
+present, so this is installed-command functional acceptance, NOT proof all
+lowering was native. Evidence `/private/tmp/jvm-ghc-spelling-installed-args-1`.
+Retained pruning author now has a bounded decoder delta in progress; Root
+reviewed type annotation/array-ownership wording before compilation, focused
+flush-boundary refusal/parity tests requested. No new source commit yet as
+of12:00KST. Heavy slot FREE for coherent author delivery. No active children.
 Root alternative c303aa36b exposes default-empty helper build flags, separate
 BUILD_ROOT. Same c62 sources compiled with explicit-O1 PASS40.342s; focused
 checks PASS; full input stillOOM at link194/Types17,387,977-byte decode
