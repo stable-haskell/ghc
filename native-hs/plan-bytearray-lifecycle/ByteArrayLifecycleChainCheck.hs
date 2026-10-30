@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Focused source-only checks of the ByteArray lifecycle chain contract.
+-- | Focused source-only checks of the ByteArray lifecycle native contract.
 -- Source-only and UNRUN: this file has never been compiled or executed here;
 -- no toolchain was launched to author it (no ghc, runghc, make, nix, or java).
 -- It builds synthetic 'AstExpr' chains only: no fixture files, no JSON parsing.
@@ -27,23 +27,45 @@ local :: String -> Integer -> AstIdent
 local name ordinal =
   AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ordinal)
 
-con :: String -> AstIdent
-con name =
-  AstIdent ConstructorEntity (Just "ghc-prim") (Just "GHC.Prim") "d" name Nothing Nothing
-
 caseBinder :: [String] -> AstBinder
 caseBinder reps = AstBinder (local "s" 0) (map AstRep reps) Nothing
 
-primScrut :: String -> AstExpr
-primScrut name = AstOp (PrimOp name) [] [AstRep "void"] Nothing
+intLit :: String -> AstArg
+intLit value = AstLitArg (NumberLiteral "int" value)
 
-solo, unit :: AstAltCon
-solo = DataAlt (con "MkSolo#")
-unit = DataAlt (con "(##)")
+word8Lit :: String -> AstArg
+word8Lit value = AstLitArg (NumberLiteral "word8" value)
 
-level :: String -> [String] -> AstAltCon -> AstExpr -> AstExpr
-level prim caseReps altCon rhs = AstCase (primScrut prim) (caseBinder caseReps)
-  (PrimAlt (AstRep "void")) [AstAlt altCon [] rhs]
+stateVar :: AstArg
+stateVar = AstVar voidTokenIdent
+
+realWorldVar :: AstArg
+realWorldVar = AstVar realWorldTokenIdent
+
+-- Well-formed scrutinees replaying the retained worker's operand shapes.
+allocScrut, writeScrut, touchScrut, readScrut, word2IntScrut :: AstExpr
+allocScrut = AstOp (PrimOp "newAlignedPinnedByteArray#")
+  [intLit "5", intLit "64", realWorldVar] [AstRep "unlifted"] Nothing
+writeScrut = AstOp (PrimOp "writeWord8Array#")
+  [AstVar (local "a" 1), intLit "0", word8Lit "1", stateVar] [] Nothing
+touchScrut = AstOp (PrimOp "touch#")
+  [AstVar (local "a" 1), stateVar] [] Nothing
+readScrut = AstOp (PrimOp "readWord8Array#")
+  [AstVar (local "a" 1), intLit "0", stateVar] [AstRep "word8"] Nothing
+word2IntScrut = AstOp (PrimOp "word2Int#")
+  [AstVar (local "w" 2)] [AstRep "int"] Nothing
+
+soloBinder :: [String] -> AstBinder
+soloBinder reps = AstBinder (local "x" 3) (map AstRep reps) Nothing
+
+soloLevel, unitLevel :: AstExpr -> AstExpr -> AstExpr
+defaultLevel :: AstExpr -> [String] -> AstExpr -> AstExpr
+soloLevel scrut rhs = AstCase scrut (caseBinder ["unlifted"]) (MultiAlt 1)
+  [AstAlt (DataAlt soloConIdent) [soloBinder ["unlifted"]] rhs]
+unitLevel scrut rhs = AstCase scrut (caseBinder []) (MultiAlt 0)
+  [AstAlt (DataAlt unitConIdent) [] rhs]
+defaultLevel scrut reps rhs = AstCase scrut (caseBinder reps) (PrimAlt (AstRep (head reps)))
+  [AstAlt DefaultAlt [] rhs]
 
 terminal :: AstExpr
 terminal = AstLit (NumberLiteral "int" "1")
@@ -55,88 +77,181 @@ refusedWith :: String -> Either String a -> Bool
 refusedWith fragment (Left why) = fragment `isInfixOf` why
 refusedWith _ (Right _) = False
 
--- (1) Positive 3-level mixed Solo/Unit/Default chain: 3 ordered levels plus
--- the terminal, with the shape predicate holding. Case binders: Solo carries
--- the produced value (['unlifted']), Unit binds state only ([] for VOID),
--- Default carries the pure value (['word8']).
+-- (1) Positive mixed Solo/Unit/Default chain with proved rows: the levels
+-- carry their verified signature rows and consumed alternative kinds.
 checkMixed :: Bool
 checkMixed = case classifyLifecycleChain chain of
   Right (levels, term) ->
-    map clPrim levels
-      == ["newAlignedPinnedByteArray#", "writeWord8Array#", "word2Int#"]
+    map clPrim levels == ["newAlignedPinnedByteArray#", "writeWord8Array#", "word2Int#"]
       && map clAlt levels == [AltSolo, AltUnit, AltDefault]
-      && map caseRepsOf levels == [["unlifted"], [], ["word8"]]
+      && map (psName . clSig) levels == map clPrim levels
+      && map caseRepsOf levels == [["unlifted"], [], ["int"]]
       && term == terminal
       && lifecycleChainShape chain
   Left _ -> False
   where
-    chain = level "newAlignedPinnedByteArray#" ["unlifted"] solo
-      (level "writeWord8Array#" [] unit
-        (level "word2Int#" ["word8"] DefaultAlt terminal))
+    chain = soloLevel allocScrut
+      (unitLevel writeScrut
+        (defaultLevel word2IntScrut ["int"] terminal))
 
--- (2) Positive single default-alt pure level (word2Int#), case binder ['word8'].
+-- (2) Positive single Solo read level with a value binder.
 checkSingle :: Bool
 checkSingle = case classifyLifecycleChain body of
   Right (levels, term) -> length levels == 1
-    && clAlt (head levels) == AltDefault
-    && clPrim (head levels) == "word2Int#"
-    && caseRepsOf (head levels) == ["word8"]
+    && clAlt (head levels) == AltSolo
+    && clPrim (head levels) == "readWord8Array#"
+    && map repSpelling (binderReps (head (clBinders (head levels)))) == ["word8"]
     && term == terminal
     && lifecycleChainShape body
   Left _ -> False
-  where body = level "word2Int#" ["word8"] DefaultAlt terminal
+  where
+    body = AstCase readScrut (caseBinder ["word8"]) (MultiAlt 1)
+      [AstAlt (DataAlt soloConIdent) [soloBinder ["word8"]] terminal]
 
 -- (3) Negative: foreign scrutinee refused with the level named.
 checkForeign :: Bool
 checkForeign = refusedWith "level 1" (classifyLifecycleChain body)
   where
     scrut = AstOp (ForeignStatic "ccall" "unsafe" "myPrim" True) [] [AstRep "void"] Nothing
-    body = AstCase scrut (caseBinder []) (PrimAlt (AstRep "void")) [AstAlt unit terminal]
+    body = AstCase scrut (caseBinder []) (MultiAlt 0) [AstAlt (DataAlt unitConIdent) [] terminal]
 
 -- (4) Negative: multi-alternative case refused.
 checkMulti :: Bool
 checkMulti = refusedWith "single-alternative" (classifyLifecycleChain body)
   where
-    alts = [AstAlt solo [] terminal, AstAlt unit [] terminal]
-    body = AstCase (primScrut "touch#") (caseBinder [])
-      (PrimAlt (AstRep "void")) alts
+    alts = [AstAlt (DataAlt unitConIdent) [] terminal, AstAlt (DataAlt unitConIdent) [] terminal]
+    body = AstCase touchScrut (caseBinder []) (MultiAlt 0) alts
 
 -- (5) Negative: non-case body refused, with the shape predicate false.
 checkNonCase :: Bool
 checkNonCase = refusedWith "not a primop case chain" (classifyLifecycleChain terminal)
   && not (lifecycleChainShape terminal)
 
--- (6) Boundary: let-no-escape value returned as the terminal, never admitted
--- as a level.
-checkLetNoEscape :: Bool
-checkLetNoEscape = case classifyLifecycleChain body of
-  Right (levels, term) -> length levels == 1
-    && clPrim (head levels) == "touch#"
-    && term == join
-    && lifecycleChainShape body
+-- (6) Boundary: exactly 128 levels admitted; 129 levels refused. Both use
+-- well-formed touch# levels so only the bound is exercised.
+touchLevel :: AstExpr -> AstExpr
+touchLevel = unitLevel touchScrut
+
+deepChain :: Int -> AstExpr
+deepChain n = foldr ($) terminal (replicate n touchLevel)
+
+checkBound128 :: Bool
+checkBound128 = case classifyLifecycleChain (deepChain 128) of
+  Right (levels, term) -> length levels == 128 && term == terminal
+  Left _ -> False
+
+checkBound129 :: Bool
+checkBound129 = refusedWith "exceeds 128" (classifyLifecycleChain (deepChain 129))
+
+-- (7) Negative: foreign same-name constructor refused despite the matching
+-- short name; full identity proof replaces the old short-name check.
+checkForeignCon :: Bool
+checkForeignCon = refusedWith "unadmitted constructor identity"
+  (classifyLifecycleChain body)
+  where
+    evil = AstIdent ConstructorEntity (Just "evil-unit") (Just "Evil.Module") "d" "MkSolo#" Nothing Nothing
+    body = AstCase allocScrut (caseBinder ["unlifted"]) (MultiAlt 1)
+      [AstAlt (DataAlt evil) [soloBinder ["unlifted"]] terminal]
+
+-- (8) Negative: per-primop signature mismatches refuse with level named.
+checkArity :: Bool
+checkArity = refusedWith "expects 2 arguments" (classifyLifecycleChain body)
+  where
+    bad = AstOp (PrimOp "touch#") [AstVar (local "a" 1), stateVar, stateVar] [] Nothing
+    body = unitLevel bad terminal
+
+checkResultReps :: Bool
+checkResultReps = refusedWith "result disagrees" (classifyLifecycleChain body)
+  where
+    bad = AstOp (PrimOp "writeWord8Array#")
+      [AstVar (local "a" 1), intLit "0", word8Lit "1", stateVar] [AstRep "word8"] Nothing
+    body = AstCase bad (caseBinder ["word8"]) (MultiAlt 0)
+      [AstAlt (DataAlt unitConIdent) [] terminal]
+
+checkAltType :: Bool
+checkAltType = refusedWith "alternative layout disagrees" (classifyLifecycleChain body)
+  where
+    body = AstCase allocScrut (caseBinder ["unlifted"]) (MultiAlt 0)
+      [AstAlt (DataAlt soloConIdent) [soloBinder ["unlifted"]] terminal]
+
+checkBinderLayout :: Bool
+checkBinderLayout = refusedWith "binder layout disagrees" (classifyLifecycleChain body)
+  where
+    body = AstCase allocScrut (caseBinder ["unlifted"]) (MultiAlt 1)
+      [AstAlt (DataAlt soloConIdent) [] terminal]
+
+checkCaseBinder :: Bool
+checkCaseBinder = refusedWith "case binder disagrees" (classifyLifecycleChain body)
+  where
+    body = AstCase allocScrut (caseBinder []) (MultiAlt 1)
+      [AstAlt (DataAlt soloConIdent) [AstBinder (local "x" 3) [] Nothing] terminal]
+
+checkStateToken :: Bool
+checkStateToken = refusedWith "state token is not void#"
+    (classifyLifecycleChain badVoid)
+  && refusedWith "state token is not realWorld#"
+    (classifyLifecycleChain badRealWorld)
+  where
+    badTouch = AstOp (PrimOp "touch#") [AstVar (local "a" 1), realWorldVar] [] Nothing
+    badVoid = unitLevel badTouch terminal
+    badAlloc = AstOp (PrimOp "newAlignedPinnedByteArray#")
+      [intLit "5", intLit "64", stateVar] [AstRep "unlifted"] Nothing
+    badRealWorld = soloLevel badAlloc terminal
+
+checkLitType :: Bool
+checkLitType = refusedWith "expects an int literal operand"
+  (classifyLifecycleChain body)
+  where
+    badWrite = AstOp (PrimOp "writeWord8Array#")
+      [AstVar (local "a" 1), AstLitArg (NumberLiteral "word" "0"), word8Lit "1", stateVar] [] Nothing
+    body = unitLevel badWrite terminal
+
+-- (9) Word-fragment reuse: word8ToWord# carries the SizedWordCast mask
+-- contract, word2Int# is identity, heap primops need no Java emitter here.
+checkFragments :: Bool
+checkFragments =
+  lifecycleWordFragment "word8ToWord#"
+    == Just (WordFragment "word8ToWord#" "word8" "word" (Just 255))
+  && lifecycleWordFragment "word2Int#"
+    == Just (WordFragment "word2Int#" "word" "int" Nothing)
+  && lifecycleWordFragment "writeWord8Array#" == Nothing
+  && lifecycleWordFragment "plusWord#" == Nothing
+
+-- (10) Emission contract: word levels and keep-alive need no extension;
+-- heap levels name exact triples and stay blocked.
+checkEmission :: Bool
+checkEmission = case classifyLifecycleChain chain of
+  Right (levels, _) ->
+    map (levelBlocked . lifecycleEmission) levels == [True, True, False, False]
+      && chainHeapCalls levels ==
+        [ (1, HeapCall "ghcjvm.rts.ByteArrayOps" "newAlignedPinnedByteArray" "(JJ)Lghcjvm/rts/ByteArray;")
+        , (2, HeapCall "ghcjvm.rts.ByteArrayOps" "writeWord8" "(Ljava/lang/Object;JJ)V")
+        ]
   Left _ -> False
   where
-    join = AstLetNoEscape False [] terminal
-    body = level "touch#" [] unit join
+    chain = soloLevel allocScrut
+      (unitLevel writeScrut
+        (unitLevel touchScrut
+          (defaultLevel word2IntScrut ["int"] terminal)))
 
--- (7) Boundary: literal-alternative and primcall-scrutinee refusals.
-checkLitAlt :: Bool
-checkLitAlt = refusedWith "literal"
-  (classifyLifecycleChain (level "touch#" [] (LitAlt (NumberLiteral "int" "0")) terminal))
-
-checkPrimCall :: Bool
-checkPrimCall = refusedWith "primcall or foreign" (classifyLifecycleChain body)
+-- (11) Terminal gate: the recognized let-no-escape join stays blocked as
+-- the milestone-2 boundary; anything else is an unexpected terminal.
+-- Both refuse downstream; the verdict names the follow-up.
+joinTerminal :: AstExpr
+joinTerminal = AstLetNoEscape False [joinBind] terminal
   where
-    scrut = AstOp (PrimCall "f" "u") [] [AstRep "void"] Nothing
-    body = AstCase scrut (caseBinder []) (PrimAlt (AstRep "void")) [AstAlt unit terminal]
+    joinBind = AstBind
+      (AstBinder (local "$j" 0) [AstRep "lifted"] Nothing)
+      (AstClosure "reentrant" "" [] [AstBinder (local "arg" 0) [AstRep "int"] Nothing]
+        terminal Nothing Nothing)
 
--- Unadmitted PrimOp name refused with the primop and level named.
-checkUnadmitted :: Bool
-checkUnadmitted = refusedWith "plusWord#" (classifyLifecycleChain body)
-  && refusedWith "level 1" (classifyLifecycleChain body)
-  where body = level "plusWord#" ["unlifted"] solo terminal
+checkTerminal :: Bool
+checkTerminal =
+  classifyLifecycleTerminal joinTerminal == FingerprintJoinBlocked
+  && classifyLifecycleTerminal terminal == UnexpectedTerminal
+  && classifyLifecycleTerminal (AstLetNoEscape False [] terminal) == UnexpectedTerminal
 
--- (8) The admitted set is exactly the twelve documented names.
+-- (12) The admitted set is exactly the twelve documented names.
 checkAdmitted :: Bool
 checkAdmitted = admittedChainPrimops ==
   [ "newAlignedPinnedByteArray#"
@@ -155,15 +270,24 @@ checkAdmitted = admittedChainPrimops ==
 
 checks :: [(String, Bool)]
 checks =
-  [ ("mixed 3-level Solo/Unit/Default chain", checkMixed)
-  , ("single default-alt pure level", checkSingle)
+  [ ("mixed Solo/Unit/Default chain with proved rows", checkMixed)
+  , ("single Solo read level with value binder", checkSingle)
   , ("foreign scrutinee refused with level", checkForeign)
   , ("multi-alternative case refused", checkMulti)
   , ("non-case body refused with shape False", checkNonCase)
-  , ("let-no-escape returned as terminal", checkLetNoEscape)
-  , ("literal alternative refused", checkLitAlt)
-  , ("primcall scrutinee refused", checkPrimCall)
-  , ("unadmitted primop name refused", checkUnadmitted)
+  , ("exactly 128 levels admitted", checkBound128)
+  , ("129 levels refused", checkBound129)
+  , ("foreign same-name constructor refused", checkForeignCon)
+  , ("arity mismatch refused", checkArity)
+  , ("result reps mismatch refused", checkResultReps)
+  , ("alt-type mismatch refused", checkAltType)
+  , ("alt binder layout mismatch refused", checkBinderLayout)
+  , ("case binder mismatch refused", checkCaseBinder)
+  , ("wrong state token refused", checkStateToken)
+  , ("wrong literal type refused", checkLitType)
+  , ("word fragments reuse native contracts", checkFragments)
+  , ("emission triples exact and heap-blocked", checkEmission)
+  , ("fingerprint join blocked, other terminals unexpected", checkTerminal)
   , ("admitted set is exactly the 12 names", checkAdmitted)
   ]
 
