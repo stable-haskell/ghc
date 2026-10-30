@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 07:40 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 08:10 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2252,16 +2252,17 @@ results; they do not qualify actual scheduling Haskell execution.
 | Owner | Actual state / owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Active integration/qualification; shared files and sole heavy executor | Check corrected final native scheduling snapshot, production request/lowering, then installed/copied-JAR scheduling acceptance. Preserve passing fd1 installation. |
-| Muse630b1d58 | Active source-only retained outcome in `jvm-ghc-wt-muse-local-functions-20261030`; native producer/collection/lowering plus retained mechanical Java/catch/sat drafts | Correct final compile errors and full-identity private-row matching; then complete source-derived Java resume context and producer/consumer wiring. Current source has real sat/fork/catch glue, uncommitted/UNQUALIFIED. Root runs checks. |
-| Prior915 child authors (3) | Cancelled/uncertain cleanup reservations; drafts preserved in parent and `source-safety-checkpoint-064917`; NOT active implementation | Retained JavaReplay/Spine/Array, ModuleSchedCatch/Check, ModuleSchedSat/Check changes need coherent parent correction/review. No new children until reservations reconciled. |
-| Muse STM acceptance03532b6f | Active source-only native-installed catchSTM acceptance author, isolated `jvm-ghc-wt-muse-native-stm-acceptance-20261031` based9dd7bd7f2; exclusive packaged/native catchSTM acceptance/control paths | Replace old Python-driver setup with actual native installed route, preserve original four-row protected Haskell fixtures and native flags, submit runnable reference/installed/two-copied-JAR selectors. Root executes all checks. Deadline08:36:56,192steps,2GiB/process12; no children. |
+| Muse scheduling dee33907 | Live clean source-only workflow in `jvm-ghc-wt-muse-scheduling-clean-20261031`, retained-source checkpointb43e43f50 basedRoot7ca; parent owns classifier/placement/context/wiring | Workflow launch confirmed, two isolated child worktrees created: forwarding family and captured-module regression. First current production envelope then installed/copied-JAR48B acceptance. Neither source checkpoint nor child setup is a qualification pass. Root executes checks. |
+| Prior915/630 authors | Terminal source hosts; exact drafts retained in old worktree, safety snapshots and clean checkpointb43 | Old writer reservations released after terminal hosts/process inspection; worktree/cleanup uncertainty remains historical. Not active writers. |
+| Muse native raise03532b6f | Live source-only implementation in `jvm-ghc-wt-muse-native-stm-acceptance-20261031`; new ModuleRaiseTail/Check and RaiseOps/Check only; maxone isolated RTS child | Implement actual captured one-REF terminal raise# semantics. Stable RTS bridge `RaiseOps.raise(Fiber,Object):int` mirrors existing `Fiber.raise(new HsException(USER,payload))`; no forcing/Java throw/stack or mask change. Existing shared native/Java integration files remain excluded; Root serializes proposals. |
 | Memory/runtime component/ledger/oracle authors | Completed/retained | Runtime defects/component work already integrated and packaged92b/fd1; old runtime worktree/untracked reports preserved. Only new acceptance author above is active. |
 
-Allocation: Root1 + compiler sourceMuse1 + STM acceptance sourceMuse1 +
-three old reserved compiler-child positions =6 positions, **three active
-owners**, zero observed active children. No new writer/child while old
-reservations remain; no native Codex source lanes. New STM acceptance path
-is disjoint from current compiler/scheduler work and all runtime product files.
+Allocation: Root1 + scheduling Muse1/up2children + native-raise Muse1/up1child
+=6 maximum writers. Both parent handles are live. Scheduling workflow launch
+and two isolated worktrees observed; child file writes/finishes must be
+reported from actual state, not inferred from directories. Raise child still
+planned until observed. Parent waiting/integration is distinct from active
+child implementation. No new Codex authors or competing heavy jobs.
 
 **Current diagnostics:** retained Muse typing/hygiene correction strict compile
 and native33-module helper/captured-AST controls PASS7.283s
@@ -2296,6 +2297,21 @@ keep generic malformed/missing-context refusal, exact owner/Info/input binding,
 ordered payload preservation and no-safe-point invariants. Do not infer a
 universal language guarantee from miniature helper tests.
 
+**Compiled STM acceptance:** integrated7ca7e9231 adds maintained
+`native-catch-stm-controls-check` and `native-installed-catch-stm-check`.
+Author corrected three copied pin typos and made controls read actual
+protected files; original fixtures/oracle unchanged. Actual guarded batch
+`native-stm-current-acceptance-2` FAIL28.031s: controls9 PASS and fresh native
+GHC-O0/-O1 exact70B/stderr0/exit0 PASS; installedfd1 refuses fresh
+CatchStmEntry.$wbomb dead-end body; noJAR/copied execution UNRUN. Maintained
+controls target PASS1.069s. This is NOT official-harness/JVM qualification.
+Qualified frontend capture PASS3.238s retains two source documents in
+`/private/tmp/jvm-ghc-0029-admitted/shell-tmp/production-catch-stm-frontend-capture-1/`.
+CatchStmEntry SHA00f3bcc630685bbb3d42604c818f23c13832781f44d617afa0de25c290b2f248;
+actual worker is a reentrant dead_end=true one-REF formal, direct raise# of
+that same full source variable. Native-raise Muse now owns this independent
+ready family; whole catchSTM behavior remains unqualified.
+
 **Next functional milestone:** original fresh scheduling Haskell through
 native installed compiler and two copied standalone JAR launches exact48B
 `sched:start\nsched:child\nsched:parent\nsched:done\n`, stderr0/exit0/cleanup.
@@ -2303,17 +2319,20 @@ Implementation owner Muse; integration/execution owner Root. Still UNRUN.
 Then genuine parked-input wakeup BEFORE EOF. No official-harness pass from
 component/direct probes, no new registered primop names.
 
-**Source execution boundary:** prior bounded source window ended07:27:50,
-wallstop143; full patch/logs retained, not product failure/qualification.
-Next retained large source block began07:28:29, finite deadline08:28:29 KST,
-256steps; sourceRSS4GiB/process24/cumulativejournal2GiB/growth25GiB/
-no-output1200 unchanged, distinct from unchanged product limits. Context
-630b1d58 continues, no new owner/children. Prior window's deadline/evidence
-not reset. Muse runs `exec --yolo --parallel-tool-calls --disable-shell`;
-Root alone executes checks/commits. Next Root command is guarded production
-probe on the next immutable author snapshot, reusing current object cache,
-then the maintained installed scheduling acceptance once envelope generation
-and consumer wiring work. Read external ROOT-CHECK-SLOT.json/REQUEST first.
+**Source execution boundary:** source630's next window was interrupted
+07:53:16 by source-monitor `du -sk`30s timeout; exit143, original result has
+stop_reason:null plus retained exception trace. Not normal completion or
+product failure. Root preserved old WT/commits/untracked files, copied exact
+ten retained drafts into clean isolated checkpointb43, and restarted source
+contextdee33907 at08:02:42. No cleanup of unproven worktrees. Existing deadline
+08:28:29 KST/256steps/RSS4GiB/proc24/cumulativejournal2GiB/growth25GiB/no-output1200
+unchanged. Native raise context03532b6f continues through08:36:56/256steps,
+RSS2GiB/proc12/journal512MiB/growth5GiB/no-output1200; no source cap raised.
+Both run `muse exec --yolo --parallel-tool-calls --disable-shell`; all children
+source-only, no grandchildren. Root alone executes compiler/test/build and
+integration. Root attempted one new-context live path-correction message;
+external_agent_ingress_closed, no receipts. Existing external Root inbox and
+exact task files preserve it; no repeated unchanged relay attempts.
 
 Prior raw javac/tail masked753errors and raw GHC/head bypassed the guard;
 no invalid output qualified. Root stopped only verified owned compiler
@@ -2323,8 +2342,8 @@ telemetry records signal permission errors/group_cleanup_proven:null;
 no tracked owned pids live is not global detached-process absence proof.
 Old startup hydration UncertainLeaseState and original failures remain.
 
-**Upstream ledger:** report `.build/ghc-testsuite/ledger-report-20261031T0556.json`
-on11c74c5325415d67ecbd1a6ca6bc9b8d9b4a3c03. No new passes/regressions.
+**Upstream ledger:** report `.build/ghc-testsuite/ledger-report-20261031T0742.json`
+on9fbdb0dbb242a974978f2797a272ad6ad95b4a36. No new passes/regressions.
 Named pinned discovered selections each1/1 at OWN implementation commits:
 T7689@e8e7c673, cgrun007@92b00f346, cgrun008@0145767017,
 cgrun009@acc3821a, cgrun010@09dcd63d7090cb1e4b3f5dc44168724a58d1497c.
