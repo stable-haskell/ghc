@@ -1329,6 +1329,18 @@ native-local-function-plan-check: ## Check source-derived recursive local-functi
 	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-plan-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/local-function-plan-check" +RTS -M384m -RTS
 
+.PHONY: native-closed-literal-caf-check
+.NOTPARALLEL: native-closed-literal-caf-check
+native-closed-literal-caf-check: ## Check source-derived closed I#-literal CAF entries and refusals without rebuilding the envelope CLI
+	@mkdir -p "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan-model/ModuleClosedLiteralCafPlanCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/literal-caf-check"
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/literal-caf-check" +RTS -M384m -RTS
+
 .PHONY: native-local-function-caf-check
 .NOTPARALLEL: native-local-function-caf-check
 native-local-function-caf-check: ## Check private local-function CAF ownership and refusal geometry

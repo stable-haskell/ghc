@@ -14,8 +14,8 @@
 -- Laziness is preserved by construction, never by forcing: each @I#@
 -- cell is allocated with its literal payload unevaluated as a value (no
 -- primop, no unboxing, no case), and only the proven tail call reaches
--- the generic Apply consumer. Non-literal @I#@ arguments, primop, thunk,
--- foreign, or recursive bindings, non-@I#@ constructors, ticked
+-- the generic Apply consumer. Non-literal @I#@ arguments, thunk
+-- closures, recursive bindings, non-@I#@ constructors, ticked
 -- right-hand sides, and non-external tail callees refuse with a precise
 -- diagnostic that names the missing lane.
 module ModuleClosedLiteralCafPlan
@@ -211,28 +211,25 @@ closedLiteralCafPlan doc entry = do
       Left "literal CAF body is outside the let-chain plus saturated application shape"
 
 -- | Check one construction let: a current unticked @I#@ of exactly one
--- @INT@ literal with a lifted local binder. Any other @I#@ argument
--- shape, primop, thunk, or foreign right-hand side refuses here and
--- names its own lane.
+-- @INT@ literal with a lifted local binder. Any other right-hand side
+-- refuses here: non-@I#@ constructors and non-literal arguments name
+-- this lane, thunk closures name the thunk lane. (The 'AstRhs' type has
+-- exactly these two constructors, so the match is total.)
 checkLiteralLet :: (AstBinder, AstRhs) -> Either String (AstBinder, Integer)
-checkLiteralLet (b, AstConRhs ccsLet con [AstLitArg lit@(NumberLiteral "int" _)] ticks) = do
+checkLiteralLet (b, AstConRhs ccsLet con args ticks) = do
+  unless (toIdentity con == Just intConstructor)
+    (Left "literal CAF construction is not the source I# constructor")
   unless (ccsLet == "current" && (ticks == Nothing || ticks == Just []))
     (Left "literal CAF construction must preserve current CCS without ticks")
   unless (binderReps b == [AstRep "lifted"] && validLocal (binderIdent b))
     (Left "literal CAF local must be one lifted local identity")
-  unless (toIdentity con == Just intConstructor)
-    (Left "literal CAF construction is not the source I# constructor")
-  word <- staticWordLiteral lit
-  pure (b, word)
-checkLiteralLet (_, AstConRhs _ con _ _)
-  | toIdentity con == Just intConstructor =
-      Left "non-literal I# construction is outside the literal CAF family"
-checkLiteralLet (_, AstConRhs {}) =
-  Left "non-I# construction is outside the literal CAF family"
+  case args of
+    [AstLitArg lit@(NumberLiteral "int" _)] -> do
+      word <- staticWordLiteral lit
+      pure (b, word)
+    _ -> Left "non-literal I# argument is outside the literal CAF family"
 checkLiteralLet (_, AstClosure {}) =
   Left "local thunk closure is outside the literal CAF construction lane"
-checkLiteralLet _ =
-  Left "primop or foreign construction is outside the literal CAF construction lane"
 
 -- | Split the saturated tail application. The callee must be a unique
 -- lifted non-dead external of any arity; dictionary-passing applications
@@ -329,7 +326,7 @@ closedLiteralCafIndex doc table entry = do
 -- entry block, no resume blocks, no saved words or references.
 closedLiteralCafEntryInfo :: ClosedLiteralCaf -> Integer -> MethodInfo
 closedLiteralCafEntryInfo _ label =
-  MethodInfo label Thunk ("b" ++ show label) 0 0 0 0 0 False
+  MethodInfo (fromInteger label) Thunk ("b" ++ show label) 0 0 0 0 0 False
 
 -- | Emit one suspension-free closed literal-CAF method. Each @I#@ cell is
 -- allocated from its source literal word and rooted in Fiber bank slot
@@ -355,8 +352,11 @@ lowerClosedLiteralCafMethods doc req alt label = do
   refSlots <- mapM (slotOf env . binderIdent . fst) lits
   calleeKey <- maybe (Left "literal CAF tail callee lacks a full source identity") Right
     (toIdentity (clcTailCallee plan))
-  calleeCode <- staticCode calleeKey (clcTailCallee plan)
-  tailCodes <- mapM valueCode (clcTailArgs plan)
+  calleeCode <- staticCode owner calleeKey (clcTailCallee plan)
+  tailCodes <- mapM (valueCode owner env) (clcTailArgs plan)
+  (firstCode, surplusCodes) <- case tailCodes of
+    (first : rest) -> Right (first, rest)
+    [] -> Left "literal CAF tail application is empty after validation"
   -- Each @I#@ cell is allocated, rooted, and charged immediately after
   -- its own constructor succeeds, before the next allocation can fail:
   -- the exact per-cell fragment of the existing constructor-let lane.
@@ -375,17 +375,17 @@ lowerClosedLiteralCafMethods doc req alt label = do
           ]
         | ((_, word), (slot, root)) <- zip lits (zip refSlots [0..])
         ]
-      frames = concatMap pushFrame (reverse (tail tailCodes))
+      frames = concatMap pushFrame (reverse surplusCodes)
       -- The stack carries Fiber, callee, then the first argument; the
       -- helper returns its status int directly. This mirrors the
       -- existing lifted-apply protocol argument for argument.
       applyTail =
-        [FLoadRef 1] ++ calleeCode ++ head tailCodes ++
+        [FLoadRef 1] ++ calleeCode ++ firstCode ++
         [ FInvokeStatic "ghcjvm.rts.Apply" "applyRef" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
         , FIReturn
         ]
       code = FLabel ("b" ++ show label)
-        : reserveSpace (length (tail tailCodes)) ++ prologue ++ frames ++ applyTail
+        : reserveSpace (length surplusCodes) ++ prologue ++ frames ++ applyTail
   pure [FinishedMethod (rbaIdent alt) owner ("b" ++ show label) descriptor
     (mrDocHash req) (mrSrcHash req) (clcMaxLocals plan) [info] code]
   where
@@ -419,16 +419,16 @@ lowerClosedLiteralCafMethods doc req alt label = do
     -- Operand values are in-scope lifted locals (one slot each) or proven
     -- lifted external globals (one static slot each); anything else was
     -- already refused by the plan.
-    valueCode :: AstArg -> Either String [FinishedOp]
-    valueCode (AstVar v) = case [slot | (ident, slot) <- env, ident == v] of
+    valueCode :: String -> [(AstIdent, Int)] -> AstArg -> Either String [FinishedOp]
+    valueCode ownerPath slotEnv (AstVar v) = case [slot | (ident, slot) <- slotEnv, ident == v] of
       [slot] -> Right [FLoadRef slot]
       _ -> case toIdentity v of
-        Just key -> staticCode key v
+        Just key -> staticCode ownerPath key v
         Nothing -> Left "literal CAF operand is outside the proven slot environment"
-    valueCode _ = Left "literal CAF operand is not a source variable reference"
+    valueCode _ _ _ = Left "literal CAF operand is not a source variable reference"
 
-    staticCode :: LM.Identity -> AstIdent -> Either String [FinishedOp]
-    staticCode key ident = do
+    staticCode :: String -> LM.Identity -> AstIdent -> Either String [FinishedOp]
+    staticCode ownerPath key ident = do
       declaration <- case [e | e@(AstExternal i _ _ _ _ _) <- astExternals doc, i == ident] of
         [e@(AstExternal _ _ _ _ (Just [AstRep "lifted"]) dead)] | dead /= Just True -> Right e
         _ -> Left "literal CAF tail value lacks a unique lifted external declaration"
@@ -442,4 +442,4 @@ lowerClosedLiteralCafMethods doc req alt label = do
       slot <- case [n | (n, row) <- zip [0..] (mrStatics req), LM.staticEntryId row == key] of
         [n] -> Right n
         _ -> Left "literal CAF tail value lacks one static slot"
-      pure [FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLdcInt slot, FArrayLoad]
+      pure [FLoadRef 0, FGetField ownerPath "statics" "[Ljava/lang/Object;", FLdcInt slot, FArrayLoad]
