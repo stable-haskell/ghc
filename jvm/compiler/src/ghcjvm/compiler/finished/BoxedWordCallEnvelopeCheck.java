@@ -6,6 +6,7 @@ import ghcjvm.rts.Json;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -269,6 +270,29 @@ public final class BoxedWordCallEnvelopeCheck {
         }
       }
       throw new Json.Refused("no charge in resume");
+    }, "boxed-word-call resume does not read, box, charge, root and return");
+    // Charging before the allocation keeps every operation count
+    // intact, so only the exact after-init ordering gate can refuse.
+    refuses("charge before allocation refuses", fresh(root), (tree) -> {
+      List<Object> code = code(method(methodsOf(tree), group(methodsOf(tree))[1]));
+      int box = -1;
+      int charge = -1;
+      for (int i = 0; i < code.size(); i++) {
+        Map<String, Object> o = op(code, i);
+        if (Json.str(Json.get(o, "op", "op"), "op").equals("new")) {
+          box = i;
+        }
+        if (Json.str(Json.get(o, "op", "op"), "op").equals("invokestatic")
+            && Json.str(Json.get(o, "name", "name"), "name").equals("chargeAfterSuccess")) {
+          charge = i;
+        }
+      }
+      if (box < 0 || charge < 0 || charge - 2 < box) {
+        throw new Json.Refused("no box/charge window in resume");
+      }
+      List<Object> triple = new ArrayList<>(code.subList(charge - 2, charge + 1));
+      code.subList(charge - 2, charge + 1).clear();
+      code.addAll(box, triple);
     }, "boxed-word-call resume does not read, box, charge, root and return");
     refuses("resume missing charge refuses", fresh(root), (tree) -> {
       List<Object> code = code(method(methodsOf(tree), group(methodsOf(tree))[1]));

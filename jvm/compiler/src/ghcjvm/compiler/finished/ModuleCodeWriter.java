@@ -1435,6 +1435,8 @@ public final class ModuleCodeWriter {
     int charges = 0;
     int chargeAt = -1;
     int roots = 0;
+    int rootAt = -1;
+    int storeAt = -1;
     int cons = 0;
     for (int i = 0; i < code.size(); i++) {
       if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
@@ -1476,14 +1478,26 @@ public final class ModuleCodeWriter {
           && code.get(i + 3).equals(new FinishedModuleReplay.LoadOp("aload", 4))
           && code.get(i + 4).equals(new FinishedModuleReplay.ArrayOp("aastore"))) {
         roots++;
+        rootAt = i;
       }
       if (code.get(i) instanceof FinishedModuleReplay.FieldOp field
           && field.op().equals("getfield") && field.owner().equals(method.owner())
           && field.name().equals("cons") && field.descriptor().equals("[Lghcjvm/rts/Info;")) {
         cons++;
       }
+      if (code.get(i) instanceof FinishedModuleReplay.StoreOp store
+          && store.op().equals("astore") && store.slot() == 4) {
+        storeAt = i;
+      }
     }
+    // The charge runs exactly after the successful constructor init
+    // (new, dup, receiver, cons window, field load, init, receiver,
+    // charge literal, charge: ten ops), and the box store plus the
+    // bank root stay ordered after the charge: charging before the
+    // allocation, or rooting before the charge, refuses here rather
+    // than merely counting the operations.
     if (pop < 0 || reads != 1 || boxes != 1 || charges != 1 || roots != 1 || cons != 1
+        || chargeAt != boxAt + 10 || storeAt < chargeAt || rootAt < storeAt
         || !boxedWordCallPopWindow(code, pop)
         || !boxedWordCallBoxWindow(method, code, boxAt)
         || !boxedWordCallChargeWindow(code, chargeAt)
