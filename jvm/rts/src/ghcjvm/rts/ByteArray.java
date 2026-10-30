@@ -778,11 +778,11 @@ public final class ByteArray {
       logical.value = newLogical;
       return this;
     }
-    // GHC permits resize to return a fresh unpinned array when growth cannot
-    // happen in place. Keep this fresh-allocation path at the ordinary
-    // minimum alignment; only replacement of the same live pinned view
-    // retains the requested alignment.
-    ByteArray grown = new ByteArray(newLogical, pin.pinned);
+    // GHC permits resize to return a fresh array when growth cannot happen in
+    // place. A fresh pinned result retains the source allocation's effective
+    // alignment (D-008 lifecycle); only a fresh unpinned result falls back to
+    // the ordinary minimum alignment via the shared Pin's 8-byte gate value.
+    ByteArray grown = new ByteArray(newLogical, pin.pinned, pin.alignment);
     copyBytesLocked(this, 0, grown, 0, logical.value);
     grown.logical.value = newLogical;
     return grown;
