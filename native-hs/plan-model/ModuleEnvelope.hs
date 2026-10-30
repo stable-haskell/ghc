@@ -155,6 +155,7 @@ import ModuleCollection
 import Data.Maybe (isNothing)
 import ModuleProduce (BlockPlans, ProducedModule (..), bindingPlacement, produceModule)
 import ModuleRefCaseLower (caseShape, lowerRefCaseMethods, unboxedCaseConstructor)
+import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
 import StaticImportSource (sourceStaticReference)
 import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (staticWordLiteral)
@@ -464,7 +465,7 @@ collectionEnvelope docHash srcHash raw doc = do
   -- their body alternative from the same probe, so the two agree by
   -- construction. Nullary CAFs still need the scalar/frame plan
   -- first: only probe-claimed bodies take this lane.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
@@ -570,6 +571,11 @@ collectionEnvelope docHash srcHash raw doc = do
           either (Left . InvalidDocument) Right (lowerLexicalThunkMethods doc req alt)
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, constructorWorkerShape doc ident || algebraicTreeMainShape doc ident || algebraicFunctionShape doc ident ->
           either (Left . InvalidDocument) Right (lowerAlgebraicEntryMethods doc req alt)
+        -- The imported word-call CAF family is disjoint from the
+        -- established case lane and routes before it; its resume claim
+        -- is the existing word-result carrier, not a new version.
+        (_, _, Nothing, _) | Just alt <- lookupAlt ident, boxedWordCallShape doc ident ->
+          either (Left . InvalidDocument) Right (lowerBoxedWordCallMethods doc req alt)
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, caseShape doc ident ->
           either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
         (_, _, Nothing, _) -> case (lookupAlt ident, refBodyShape doc ident) of
@@ -660,7 +666,7 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
   -- classified before any scalar selection query.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
@@ -722,6 +728,8 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
       either (Left . InvalidDocument) Right (lowerLexicalThunkMethods doc req alt)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, constructorWorkerShape doc ident || algebraicTreeMainShape doc ident || algebraicFunctionShape doc ident] =
       either (Left . InvalidDocument) Right (lowerAlgebraicEntryMethods doc req alt)
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] =
+      either (Left . InvalidDocument) Right (lowerBoxedWordCallMethods doc req alt)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] =
       either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
   | otherwise = helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,infos)

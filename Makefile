@@ -1351,6 +1351,18 @@ native-local-function-caf-check: ## Check private local-function CAF ownership a
 	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check" +RTS -M384m -RTS
 
+.PHONY: native-boxed-word-call-check
+.NOTPARALLEL: native-boxed-word-call-check
+native-boxed-word-call-check: ## Check source-derived imported word-call CAF lowering, I# boxing and refusals without rebuilding the envelope CLI
+	@mkdir -p "$(BUILD_ROOT)/native-cli/boxed-word-call-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan-model/ModuleBoxedWordCallCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/boxed-word-call-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/boxed-word-call-check"
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/boxed-word-call-check" +RTS -M384m -RTS
+
 .PHONY: native-lexical-thunk-check compiler-native-lexical-thunk-check
 .NOTPARALLEL: native-lexical-thunk-check compiler-native-lexical-thunk-check
 native-lexical-thunk-check: native-module-envelope-build ## Check source-owned captured thunks, mixed resumes and complete T7689 assembly refusals
