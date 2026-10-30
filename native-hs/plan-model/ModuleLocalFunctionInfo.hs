@@ -3,7 +3,8 @@
 -- | Strict additive wire rows for source-derived local function Infos.
 module ModuleLocalFunctionInfo
  ( LocalFunctionInfo (..), encodeLocalFunctionInfo, decodeLocalFunctionInfo
- , validateLocalFunctionInfoRows, deriveLocalFunctionInfos, localFunctionMethodInfo
+ , validateLocalFunctionInfoRows, deriveLocalFunctionInfos, deriveLexicalInfosWithMembers
+ , lexicalRouteIsStandalone, localFunctionMethodInfo
  ) where
 
 import Control.Monad (unless)
@@ -12,7 +13,8 @@ import FinishedMethod (InfoKind (Function), MethodInfo (..))
 import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json (JVal (..))
-import ModuleLexicalInfo (LexicalCapture (..), LexicalInfo, lexicalInfoLabel, encodeLocal, decodeLocal)
+import ModuleLexicalInfo (LexicalCapture (..), LexicalInfo, lexicalInfoFunction, lexicalInfoLabel, encodeLocal, decodeLocal
+ , deriveLexicalInfos, deriveMemberLexicalInfos, validateLexicalInfoRows)
 import ModuleLexicalThunkPlan
 import PlanModel (PJson (..), asArr, asInt, asObj, asStr, planField)
 
@@ -218,3 +220,36 @@ deriveLocalFunctionInfos doc owner publicLabel lexicalRows=do
    && identUnit ident==Just (LM.identUnit key) && identModule ident==Just (LM.identModule key)
    && identName ident==LM.identName key && fmap fromInteger (identOrdinal ident)==LM.identOrd key
    && identParent ident==LM.identParent key
+
+-- | A lexical owner routes through the lexical family while no static
+-- local-function group is present, or while every static group derives
+-- anchored member rows for the emission slice. Group owners whose
+-- members refuse derivation keep the scalar refusal; presence alone no
+-- longer decides once a group is fully covered.
+lexicalRouteIsStandalone :: AstDoc -> LM.Identity -> Bool
+lexicalRouteIsStandalone doc owner =
+ case deriveLexicalInfosWithMembers doc owner 0 of
+  Right (_, locals)->not (ownerHasStaticGroups doc owner) || not (null locals)
+  Left _->False
+
+-- | Entry-body lexical rows plus anchored member-body rows plus local
+-- function rows, in the module-global label order the collection join
+-- and method emission consume: entry, entry rows, locals, member rows.
+-- Callers that only need the entry-body range keep using
+-- 'deriveLexicalInfos' directly.
+deriveLexicalInfosWithMembers :: AstDoc -> LM.Identity -> Integer
+ -> Either String ([LexicalInfo], [LocalFunctionInfo])
+deriveLexicalInfosWithMembers doc owner base = do
+  entryRows <- deriveLexicalInfos doc owner base
+  let afterEntry = base + toInteger (length entryRows)
+  (memberRows, anchors) <- deriveMemberLexicalInfos doc owner (afterEntry+1)
+  let afterMembers = afterEntry + toInteger (length memberRows)
+  locals <- deriveLocalFunctionInfos doc owner base (entryRows ++ memberRows)
+  unless (length anchors == length locals
+    && all (`elem` map lfiIdentity locals) (map fst anchors))
+    (Left "member anchors disagree with planned local functions")
+  unless (null locals || lfiLabel (head locals) == afterMembers+1)
+    (Left "local-function labels are not dense after the anchored member range")
+  let full = entryRows ++ memberRows
+  unless (null full) (validateLexicalInfoRows owner base anchors full)
+  pure (full, locals)

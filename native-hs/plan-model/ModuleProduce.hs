@@ -104,7 +104,8 @@ import ModuleCollection
   )
 import StaticImportSource
 import ModuleRequest
-import ModuleLocalFunctionInfo (LocalFunctionInfo (lfiLabel), deriveLocalFunctionInfos)
+import ModuleLocalFunctionInfo (LocalFunctionInfo (lfiLabel), deriveLexicalInfosWithMembers, lexicalRouteIsStandalone)
+import Data.Maybe (isNothing, isJust)
 import ModuleListConstructorLetLower
 import ModuleAlgebraicInfo
 import ModuleAlgebraicSource
@@ -248,10 +249,13 @@ skeletonPlacement tops doc = do
     rs <- caseResumeLayout doc ident
     pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- rs])
     else if lexicalShape doc ident then do
-      infos<-deriveLexicalInfos doc ident 0
-      locals<-deriveLocalFunctionInfos doc ident 0 infos
+      (infos, locals)<-deriveLexicalInfosWithMembers doc ident 0
+      let entryRows=[row | row<-infos, isNothing (lexicalInfoFunction row)]
+          memberRows=[row | row<-infos, isJust (lexicalInfoFunction row)]
+          rowBlock row=SkBlock (case row of LexicalThunkInfo{}->EntryBlock;LexicalResumeInfo{}->ResumeBlock) [] [] []
       pure (ident,SkBlock EntryBlock [] [] []
-        :[SkBlock (case row of LexicalThunkInfo{}->EntryBlock;LexicalResumeInfo{}->ResumeBlock) [] [] [] | row<-infos]
+        :map rowBlock entryRows
+        ++map rowBlock memberRows
         ++replicate (length locals) (SkBlock EntryBlock [] [] []))
     else if constructorWorkerShape doc ident || algebraicTreeMainShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if algebraicFunctionShape doc ident then do
@@ -1309,11 +1313,12 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
           alt=RefLetBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"] rows
       pure (ident_,binding,Nothing,Just alt)
     assembleLexicalAlt ident_ label labels = do
-      infos<-deriveLexicalInfos doc ident_ label
-      localFunctions<-deriveLocalFunctionInfos doc ident_ label infos
+      (infos, localFunctions)<-deriveLexicalInfosWithMembers doc ident_ label
+      let entryRows=[row | row<-infos, isNothing (lexicalInfoFunction row)]
+          memberRows=[row | row<-infos, isJust (lexicalInfoFunction row)]
       uses<-deriveLiteralUses doc ident_ label
       refs<-lexicalGlobalRefs doc ident_
-      unless (labels==[label]++map lexicalInfoLabel infos++map lfiLabel localFunctions) (Left "lexical/local-function global placement disagrees with source")
+      unless (labels==[label]++map lexicalInfoLabel entryRows++map lexicalInfoLabel memberRows++map lfiLabel localFunctions) (Left "lexical/local-function global placement disagrees with source")
       let binding=ModuleBinding ident_ LM.KindCaf (Just label) Nothing Nothing Nothing Nothing Nothing refs Nothing
             (Just (BodyInfo ("b"++show label++".info") [] [] Nothing))
           alt=RefLexicalBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"] infos localFunctions uses

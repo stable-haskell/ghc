@@ -12,7 +12,8 @@ module ModuleLexicalThunkPlan
  , LocalClosureEnvironment (..), analyzeLocalFunctionGroups
  , analyzeLocalFunctionGroupsIn, docLocalFunctionGroups, ownerHasStaticGroups
  , deriveLocalClosureEnvironments, lowerKnownCaptureList
- , analyzeLexicalThunkPlan ) where
+ , analyzeLexicalThunkPlan
+ , lifted, word, capture, lookupLocal, canonical, free ) where
 import Control.Monad (unless)
 import Data.List (nub)
 import qualified LinkMetadata as LM

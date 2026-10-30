@@ -11,18 +11,49 @@ module ModuleLexicalThunkMethods
  , packArrays, tailCall, loadVar, clearRefs, bankRead, bankWrite
  , ownInfo, local, load, store, slot, temps, reserve ) where
 import Control.Monad (unless)
+import Data.List (nub)
+import Data.Maybe (isJust, isNothing)
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
 import ModuleApplyTailLower (staticWordLiteral)
 import ModuleLexicalThunkPlan
 import ModuleLexicalInfo
+import ModuleLocalFunctionInfo (LocalFunctionInfo, lfiIdentity, lfiLabel, lfiPhysicalCaptures, localFunctionMethodInfo)
 import ModuleProduce (bindingPlacement)
 import ModuleRequest
 
 data Lane=W | R | A deriving (Eq,Show)
 data Local=Local AstIdent Lane Int deriving (Eq,Show)
 data Context=Context AstDoc ModuleRequest RefBodyAlt AstExpr [LexicalInfo]
+
+-- | Static local-function members of the alternative's owner, joined to
+-- their source rows: identity, global label, formals, materialized
+-- physical captures and body. Re-derived wherever lowering needs it;
+-- the collection join pins the same rows, so disagreement refuses.
+memberDetails :: Context -> Either String [(AstIdent, LocalFunctionInfo, [AstBinder], AstExpr)]
+memberDetails ctx = do
+  let doc = document ctx
+      owner = rbaIdent (alternative ctx)
+  body <- case [b | AstBindGroup _ bs<-astItems doc,AstBind binder AstClosure{closureBody=b}<-bs,key (binderIdent binder)==Just owner] of
+    [b]->Right b
+    _->Left "member method owner body is missing or ambiguous"
+  (groups, _) <- deriveLocalClosureEnvironments body
+  let rows = bodyAltLocalFunctionInfos (alternative ctx)
+      fns = [fn | group<-groups, fn<-localFunctionGroupMembers group]
+  mapM (one fns) rows
+ where
+  one fns row = case [fn | fn<-fns, localFunctionIdentity fn==lfiIdentity row] of
+    [fn]->Right (lfiIdentity row, row, localFunctionArgs fn, localFunctionBody fn)
+    _->Left "member method lacks a unique local-function row"
+
+-- | Known static callees visible to one method: every planned group
+-- member. Scope discipline is proven by the closure analysis before
+-- lowering; the row walk rejects unsaturated or escaped uses.
+knownCallees :: Context -> [(AstIdent, Integer, [AstBinder], [LexicalCapture])]
+knownCallees ctx = case memberDetails ctx of
+  Right details->[(ident, lfiLabel row, args, lfiPhysicalCaptures row) | (ident, row, args, _) <- details]
+  Left _->[]
 
 lowerLexicalThunkMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerLexicalThunkMethods doc req alt@RefLexicalBodyAlt{}=do
@@ -32,17 +63,53 @@ lowerLexicalThunkMethods doc req alt@RefLexicalBodyAlt{}=do
  unless (mrConstructors req==expectedConstructors) (Left "lexical constructor request order/layout/tag disagrees with source")
  (base,labels,_)<-bindingPlacement doc (rbaIdent alt)
  let rows=bodyAltLexicalInfos alt
+     entryRows=[row | row<-rows, isNothing (lexicalInfoFunction row)]
+     memberRows=[row | row<-rows, isJust (lexicalInfoFunction row)]
+     locals=bodyAltLocalFunctionInfos alt
  unless (alt `elem` mrBodyAlts req && mrUnit req==astUnit doc && mrModule req==astModule doc
    && rbaLabel alt==base && rbaInfoIndex alt==fromInteger base
-   && labels==base:map lexicalInfoLabel rows) (Left "lexical method placement is not source-derived")
+   && labels==[base]++map lexicalInfoLabel entryRows++map lexicalInfoLabel memberRows++map lfiLabel locals)
+   (Left "lexical method placement is not source-derived")
  body<-case [b | AstBindGroup _ bs<-astItems doc,AstBind binder AstClosure{closureBody=b}<-bs,key (binderIdent binder)==Just (rbaIdent alt)] of
    [b]->Right b
    _->Left "lexical method owner source is ambiguous"
- let ctx=Context doc req alt body rows
+ let ctx=Context doc req alt body entryRows
  root<-entryMethod ctx base [] [] body (MethodInfo (fromInteger base) Thunk (name base) 0 0 0 0 0 False)
- rest<-mapM (one ctx) rows
- pure (root:rest)
+ rest<-mapM (one ctx) entryRows
+ details<-memberDetails ctx
+ memberRowMethods<-concat <$> mapM (lowerMemberRowMethods ctx details) (anchorsInOrder memberRows)
+ localEntries<-mapM (lowerMemberEntry ctx) details
+ pure (root : rest ++ memberRowMethods ++ localEntries)
+ where
+  anchorsInOrder anchoredRows=[anchor | anchor<-nub [member | LexicalThunkInfo _ _ _ _ _ (Just member)<-anchoredRows]
+    ++[member | LexicalResumeInfo _ _ _ _ _ (Just member)<-anchoredRows], any (anchored anchor) anchoredRows]
+  anchored anchor row=lexicalInfoFunction row==Just anchor
 lowerLexicalThunkMethods _ _ _=Left "lexical methods require the explicit lexical alternative"
+
+-- | One member entry method over a member-rooted context: the
+-- explicit-stack prelude reads the formals then the materialized
+-- physical captures from the banks the caller stages, then the member
+-- body runs. Entries follow the placed local-function row order, ahead
+-- of every member row method, matching the collection claim order.
+lowerMemberEntry :: Context -> (AstIdent, LocalFunctionInfo, [AstBinder], AstExpr) -> Either String FinishedMethod
+lowerMemberEntry ctx (_, row, args, memberBody) = do
+  let memberRows=[r | r<-bodyAltLexicalInfos (alternative ctx), lexicalInfoFunction r==Just (lfiIdentity row)]
+      memberCtx=Context (document ctx) (request ctx) (alternative ctx) memberBody memberRows
+      caps=[LexicalCapture (binderIdent a) (binderReps a) | a<-args]++lfiPhysicalCaptures row
+  entryMethodAt memberCtx (lfiLabel row) True [] caps memberBody (localFunctionMethodInfo row)
+
+-- | All methods for one anchored member's rows, in row order: ordinary
+-- thunks and single-way resumes reuse the entry-body lowering over a
+-- member-rooted context; two-way data suspensions lower a tag-dispatch
+-- resume below.
+lowerMemberRowMethods :: Context -> [(AstIdent, LocalFunctionInfo, [AstBinder], AstExpr)] -> AstIdent -> Either String [FinishedMethod]
+lowerMemberRowMethods ctx details member = do
+  memberBody<-case [body | (ident, _, _, body)<-details, ident==member] of
+    [found]->Right found
+    _->Left "member rows lack a unique planned function"
+  let memberRows=[r | r<-bodyAltLexicalInfos (alternative ctx), lexicalInfoFunction r==Just member]
+      memberCtx=Context (document ctx) (request ctx) (alternative ctx) memberBody memberRows
+  mapM (oneMember memberCtx) memberRows
 
 one :: Context -> LexicalInfo -> Either String FinishedMethod
 one ctx row=case row of
@@ -71,25 +138,120 @@ one ctx row=case row of
    code<-emit ctx label locals (path++[1]) branch
    pure (method ctx label locals (lexicalMethodInfo row) (prefix++code))
 
+-- | Member rows over a member-rooted context: ordinary thunks and
+-- single-way suspensions reuse the entry-body lowering unchanged; a
+-- two-way data suspension lowers a tag-dispatch resume below.
+oneMember :: Context -> LexicalInfo -> Either String FinishedMethod
+oneMember ctx row@(LexicalResumeInfo _ _ _ path _ (Just _)) = do
+  node<-atPath (rootBody ctx) path
+  case node of
+    AstCase _ _ (AlgAlt _) [_, _]->lowerMemberResume ctx row node
+    _->one ctx row
+oneMember ctx row = one ctx row
+
+-- | Two-way data resume: restore the pushed continuation, dispatch on
+-- the scrutinee tag with the exact window the validator pins, then run
+-- the matching alternative. Both alternatives are straight-line
+-- segments ending in their own transfer; nested suspensions lower to
+-- their own resume methods and never nest a dispatch.
+lowerMemberResume :: Context -> LexicalInfo -> AstExpr -> Either String FinishedMethod
+lowerMemberResume ctx (LexicalResumeInfo _ label entry path saved _) node = do
+  (binder, con0, fields0, branch0, con1, fields1, branch1) <- case node of
+    AstCase _ binder (AlgAlt _) [AstAlt (DataAlt c0) f0 b0, AstAlt (DataAlt c1) f1 b1]->Right (binder, c0, f0, b0, c1, f1, b1)
+    _->Left "member two-way resume is not two data alternatives"
+  (captures, body)<-entrySource ctx entry
+  locals<-localsFor captures body
+  cost0<-reservation ctx locals (path++[1,0]) branch0
+  cost1<-reservation ctx locals (path++[1,1]) branch1
+  let (w, r)=addCost cost0 cost1
+      addCost (a, b) (c, d)=(a+c, b+d)
+  restore<-concat <$> mapM (popSaved locals) (reverse [c | c<-saved, captureReps c==[AstRep "lifted"]]
+    ++reverse [c | c<-saved, captureReps c==[AstRep "int"]])
+  bindSlot<-slot <$> local locals (binderIdent binder)
+  tagA<-memberAltTag ctx con0
+  _<-memberAltTag ctx con1
+  let (wordTemp, _, _)=temps locals
+  fieldStores0<-memberAltFields locals bindSlot fields0
+  fieldStores1<-memberAltFields locals bindSlot fields1
+  code0<-emit ctx label locals (path++[1,0]) branch0
+  code1<-emit ctx label locals (path++[1,1]) branch1
+  let dispatch=[FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0, FArrayLoad
+        , FCheckCast "ghcjvm.rts.Con", FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;"
+        , FGetField "ghcjvm.rts.Info" "tag" "I", FStoreInt wordTemp, FLoadInt wordTemp
+        , FI2L, FLdcLong tagA, FLCmp, FIfEq "alt0", FGoto "alt1"]
+      prefix=reserve "reserveCurrentSegment" (w, r)
+        ++[FLoadRef 1, FInvokeVirtual fiber "popR" "()Ljava/lang/Object;", FPop]++restore++dispatch
+  pure (method ctx label locals (lexicalMethodInfo row)
+    (prefix++[FLabel "alt0"]++fieldStores0++code0++[FLabel "alt1"]++fieldStores1++code1))
+lowerMemberResume _ _ _ = Left "member two-way resume needs its exact lexical row"
+
+-- | Source constructor tag for one dispatch alternative, drawn from the
+-- module's constructor table rather than any spelled constant. The
+-- tag must be positive, unique, and parented by exactly one type
+-- constructor, mirroring the entry-body constructor layout proof.
+memberAltTag :: Context -> AstIdent -> Either String Integer
+memberAltTag ctx con = case [(tc, tag) | AstConstructor i tc tag _ _<-astConstructors (document ctx), i==con] of
+  [(tc, tag)] | tag>0 && tag<=2147483647
+    && [tags | AstTycon t tags<-astTycons (document ctx), t==tc]/=[]
+    && case [tags | AstTycon t tags<-astTycons (document ctx), t==tc] of
+      [tags]->length [() | (c, n)<-tags, c==con, n==tag]==1
+      _->False -> Right tag
+  _->Left "member two-way alternative lacks a unique source constructor tag"
+
+-- | Alternative entry stores: the scrutinee value lands in the case
+-- binder, then absent or lifted-pair fields are extracted in source
+-- order. Anything else is outside the two-way member slice.
+memberAltFields :: [Local] -> Int -> [AstBinder] -> Either String [FinishedOp]
+memberAltFields locals bindSlot fields = case fields of
+  []->pure (bankRead R 0++[FStoreRef bindSlot])
+  [field0, field1]->do
+    slot0<-slot <$> local locals (binderIdent field0)
+    slot1<-slot <$> local locals (binderIdent field1)
+    unless (binderReps field0==[AstRep "lifted"] && binderReps field1==[AstRep "lifted"])
+      (Left "member two-way alternative fields are not a lifted pair")
+    pure (bankRead R 0++[FStoreRef bindSlot]
+      ++bankRead R 0++[FCheckCast "ghcjvm.rts.Con$R2", FGetField "ghcjvm.rts.Con$R2" "r0" "Ljava/lang/Object;", FStoreRef slot0]
+      ++bankRead R 0++[FCheckCast "ghcjvm.rts.Con$R2", FGetField "ghcjvm.rts.Con$R2" "r1" "Ljava/lang/Object;", FStoreRef slot1])
+  _->Left "member two-way alternative fields are not absent or a lifted pair"
+
 entryMethod :: Context -> Integer -> [Int] -> [LexicalCapture] -> AstExpr -> MethodInfo -> Either String FinishedMethod
-entryMethod ctx label path captures body info=do
+entryMethod ctx label path captures body info=
+ entryMethodAt ctx label (label==rbaLabel (alternative ctx)) path captures body info
+
+-- | Entry lowering with an explicit root flag. Owner entries and member
+-- roots stage from the body root; nested thunks stage from their source
+-- path. Member roots read formals then physical captures, matching the
+-- staged bank order the known-call protocol establishes.
+entryMethodAt :: Context -> Integer -> Bool -> [Int] -> [LexicalCapture] -> AstExpr -> MethodInfo -> Either String FinishedMethod
+entryMethodAt ctx label isRoot path captures body info=do
  locals<-localsFor captures body
- cost<-reservation ctx locals (if label==rbaLabel (alternative ctx) then [] else path++[0]) body
+ let root=if isRoot then [] else path++[0]
+ cost<-reservation ctx locals root body
  loads<-concat <$> mapM (\(c,index)->do
    l<-local locals (captureIdentity c)
    pure (bankRead (lane l) index++[store l])) (captureIndices captures)
- code<-emit ctx label locals (if label==rbaLabel (alternative ctx) then [] else path++[0]) body
+ code<-emit ctx label locals root body
  pure (method ctx label locals info (reserve "reserve" cost++loads++code))
 
 entrySource :: Context -> Integer -> Either String ([LexicalCapture],AstExpr)
 entrySource ctx label
  | label==rbaLabel (alternative ctx)=Right ([],rootBody ctx)
- | otherwise=case [row | row@(LexicalThunkInfo _ n _ _ _ _)<-infos ctx,n==label] of
-   [LexicalThunkInfo _ _ ident path captures _]->do
-     node<-atPath (rootBody ctx) path
-     case node of AstLet False [AstBind b AstClosure{closureBody=body}] _ | binderIdent b==ident->Right (captures,body)
-                  _->Left "lexical entry source path changed"
-   _->Left "lexical resume has no unique execution entry"
+ | otherwise=case memberEntry label of
+   Just found->Right found
+   Nothing->case [row | row@(LexicalThunkInfo _ n _ _ _ _)<-infos ctx,n==label] of
+     [LexicalThunkInfo _ _ ident path captures _]->do
+       node<-atPath (rootBody ctx) path
+       case node of AstLet False [AstBind b AstClosure{closureBody=body}] _ | binderIdent b==ident->Right (captures,body)
+                    _->Left "lexical entry source path changed"
+     _->Left "lexical resume has no unique execution entry"
+ where
+  memberEntry target=case memberDetails ctx of
+    Right details->case [(argCaps args (lfiPhysicalCaptures row), memberBody)
+      | (_, row, args, memberBody)<-details, lfiLabel row==target] of
+        [found]->Just found
+        _->Nothing
+    Left _->Nothing
+  argCaps args physical=[LexicalCapture (binderIdent a) (binderReps a) | a<-args]++physical
 
 emit :: Context -> Integer -> [Local] -> [Int] -> AstExpr -> Either String [FinishedOp]
 emit ctx label locals path expression=case expression of
@@ -116,11 +278,55 @@ emit ctx label locals path expression=case expression of
      _->Left "lexical suspension lacks its exact resume row"
    saved<-case row of LexicalResumeInfo _ _ _ _ saved _->Right saved; _->Left "expected resume"
    payload<-concat <$> mapM (pushSaved locals) ([c | c<-saved,captureReps c==[AstRep "int"]]++[c | c<-saved,captureReps c==[AstRep "lifted"]])
-   call<-tailCall ctx locals fun args
+   call<-tailTransfer ctx locals fun args
    pure (payload++[FLoadRef 1]++ownInfo ctx (lexicalInfoLabel row)
      ++[FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"]++call)
- AstApp fun args->tailCall ctx locals fun args
+ AstApp fun args->tailTransfer ctx locals fun args
+ AstCon con args _->tailCon ctx locals con args
+ AstLet True _ rest->emit ctx label locals (path++[1]) rest
  _->Left "lexical block emission encountered unsupported source flow"
+
+-- | Tail transfer: saturated static-known callees stage their formals
+-- then physical captures straight into the explicit banks and continue
+-- into the callee Info, which the scheduler enters with banks intact;
+-- every other callee follows the established Apply protocol. No JVM
+-- recursion is introduced on either path.
+tailTransfer :: Context -> [Local] -> AstIdent -> [AstArg] -> Either String [FinishedOp]
+tailTransfer ctx locals fun args =
+ case [(calleeLabel, formals, physicals) | (ident, calleeLabel, formals, physicals)<-knownCallees ctx, ident==fun] of
+  [(calleeLabel, formals, physicals)]->knownTailCall ctx locals calleeLabel formals physicals args
+  _->tailCall ctx locals fun args
+
+-- | Bounded direct call into a statically known local function: formals
+-- then physical captures are staged into the INT/REF banks in source
+-- order, matching the callee prelude reads, and control continues into
+-- the callee Info. The scheduler bounce keeps the Java stack out of
+-- Haskell correctness; recursion still suspends through Apply frames.
+knownTailCall :: Context -> [Local] -> Integer -> [AstBinder] -> [LexicalCapture] -> [AstArg] -> Either String [FinishedOp]
+knownTailCall ctx locals calleeLabel formals physicals args = do
+  unless (length args==length formals) (Left "known local call arity disagrees with source")
+  actuals<-mapM (loadArg ctx locals) args
+  staged<-mapM (loadVar ctx locals . captureIdentity) physicals
+  clear<-clearRefs locals
+  let lanes=map formalLane formals++map physicalLane physicals
+      values=actuals++staged
+      stage kind=[bankWrite kind i value | (i, value)<-zip [0..] [value | (bank, value)<-zip lanes values, bank==kind]]
+  pure (clear++stage W++stage R++[FLoadRef 1]++ownInfo ctx calleeLabel
+    ++[FPutField fiber "next" "Lghcjvm/rts/Info;",FLdcInt 0,FIReturn])
+ where
+  formalLane binder=if binderReps binder==[AstRep "int"] then W else R
+  physicalLane capture=if captureReps capture==[AstRep "int"] then W else R
+
+-- | Tail constructor value: allocate the cell, publish it as the
+-- incoming result word, and ENTER it. The dispatcher converts an
+-- ENTER of evaluated data into a RETURN to the pushed continuation,
+-- so no Apply frame is needed for a produced value.
+tailCon :: Context -> [Local] -> AstIdent -> [AstArg] -> Either String [FinishedOp]
+tailCon ctx locals con args = do
+  let (_, _, scratch)=temps locals
+      target=Local con R scratch
+  allocated<-constructorAllocation ctx locals target con args
+  pure (allocated++bankWrite R 0 [FLoadRef scratch]++[FLdcInt 1,FIReturn])
 
 thunkAllocation :: Context -> [Local] -> [Int] -> Local -> Either String [FinishedOp]
 thunkAllocation ctx locals path target=do
@@ -206,13 +412,18 @@ reservation ctx locals path expression=case expression of
    saved<-case [saved | LexicalResumeInfo _ _ _ p saved _<-infos ctx,p==path] of [s]->Right s;_->Left "reservation has no source resume"
    tailCost<-callCost args
    pure (plus tailCost (length [() | c<-saved,captureReps c==[AstRep "int"]],1+length [() | c<-saved,captureReps c==[AstRep "lifted"]]))
- AstApp _ args->callCost args
+ AstApp fun args->callCost fun args
+ AstCon _ _ _->Right (0,0)
+ AstLet True _ rest->reservation ctx locals (path++[1]) rest
  _->Left "reservation source flow changed"
  where
- callCost []=Right (0,0)
- callCost (_:rest)=do
-   lanes<-mapM (argLane ctx locals) rest
-   pure (length (filter (==W) lanes),sum [if l==W then 1 else 2 | l<-lanes])
+ callCost fun args
+  | fun `elem` map (\(ident, _, _, _)->ident) (knownCallees ctx)=Right (0,0)
+  | otherwise=case args of
+     []->Right (0,0)
+     (_:rest)->do
+       lanes<-mapM (argLane ctx locals) rest
+       pure (length (filter (==W) lanes),sum [if l==W then 1 else 2 | l<-lanes])
  plus (a,b) (c,d)=(a+c,b+d)
 
 wordOp :: Context -> [Local] -> String -> [AstArg] -> Either String [FinishedOp]
@@ -313,9 +524,14 @@ atPath :: AstExpr -> [Int] -> Either String AstExpr
 atPath body []=Right body
 atPath (AstLet False [AstBind _ AstClosure{closureBody=body}] _) (0:rest)=atPath body rest
 atPath (AstLet False _ body) (1:rest)=atPath body rest
+atPath (AstLet True _ body) (1:rest)=atPath body rest
 atPath (AstCase scrut _ _ _) (0:rest)=atPath scrut rest
+atPath (AstCase _ _ _ alts) (1:n:rest) | n>=0 && n<length alts && length alts>1=atPath (altBody (alts!!n)) rest
 atPath (AstCase _ _ _ [AstAlt _ _ body]) (1:rest)=atPath body rest
 atPath _ _=Left "lexical source path does not resolve"
+
+altBody :: AstAlt -> AstExpr
+altBody (AstAlt _ _ body)=body
 shape :: Int -> Int -> (String,String)
 shape wordCount refs=case (wordCount,refs) of
  (0,0)->("ghcjvm.rts.Con$C0","(Lghcjvm/rts/Info;)V")

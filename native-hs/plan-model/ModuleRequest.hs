@@ -67,8 +67,9 @@ import FinishedMethod (InfoKind (..))
 import Jstg.Json (JVal (..), parseJson)
 import Jstg.Ast (AstDoc, AstIdent (..), Entity (BindingEntity))
 import ModuleLexicalInfo
+import Data.Maybe (isNothing)
 import ModuleLocalFunctionInfo
-  ( LocalFunctionInfo (..), decodeLocalFunctionInfo, deriveLocalFunctionInfos
+  ( LocalFunctionInfo (..), decodeLocalFunctionInfo, deriveLexicalInfosWithMembers
   , encodeLocalFunctionInfo, validateLocalFunctionInfoRows
   )
 import ModuleAlgebraicInfo
@@ -709,7 +710,7 @@ decodeRefBodyAlt ctx val = do
           literals<-case lookup "literal_uses" kvs of
             Nothing->pure []
             Just uses->asArr (ctx++".literal_uses") uses >>= mapM decodeLiteralUse
-          validateLiteralUses label infos literals
+          validateLiteralUses label [row | row<-infos, isNothing (lexicalInfoFunction row)] literals
           pure (RefLexicalBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps infos localFunctions literals)
         Nothing -> do
           unless (lookup "literal_uses" kvs==Nothing && lookup "local_function_infos" kvs==Nothing) (Left "literal uses and local-function Infos require lexical infos")
@@ -1001,8 +1002,7 @@ validateSourceModuleRequest doc r = do
       Right _->Left "source-owned algebraic declarations are missing"
       Left _->Right ()
     checkLexical alt@RefLexicalBodyAlt{}=do
-      expected<-deriveLexicalInfos doc (rbaIdent alt) (rbaLabel alt)
-      expectedLocal<-deriveLocalFunctionInfos doc (rbaIdent alt) (rbaLabel alt) expected
+      (expected, expectedLocal)<-deriveLexicalInfosWithMembers doc (rbaIdent alt) (rbaLabel alt)
       uses<-deriveLiteralUses doc (rbaIdent alt) (rbaLabel alt)
       refs<-lexicalGlobalRefs doc (rbaIdent alt)
       unless (bodyAltLexicalInfos alt==expected && bodyAltLocalFunctionInfos alt==expectedLocal
@@ -1390,7 +1390,8 @@ validateBodyAlt r providedIds importIds alt = do
       validateLexicalInfoRows (rbaIdent alt) (rbaLabel alt)
         [(lfiIdentity row,lfiLabel row) | row<-bodyAltLocalFunctionInfos alt]
         (bodyAltLexicalInfos alt)
-      validateLiteralUses (rbaLabel alt) (bodyAltLexicalInfos alt) (bodyAltLiteralUses alt)
+      let entryRows=[row | row<-bodyAltLexicalInfos alt, isNothing (lexicalInfoFunction row)]
+      validateLiteralUses (rbaLabel alt) entryRows (bodyAltLiteralUses alt)
       unless (null (bodyAltLocalFunctionInfos alt)) $ do
         let firstLocal=case reverse (bodyAltLexicalInfos alt) of
               row:_->lexicalInfoLabel row+1

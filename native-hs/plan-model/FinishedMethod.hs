@@ -1335,10 +1335,14 @@ refCopy = FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/
 -- intact, then a bounded straight-line region with no semantic safe point.
 -- Source replay separately proves every operand and local's lexical meaning.
 checkLexicalWindows :: [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [FinishedMethod] -> FinishedMethod -> Either String ()
-checkLexicalWindows = checkLexicalWindowsWithParents [Thunk]
+checkLexicalWindows = checkLexicalWindowsWithParents [Thunk,Function]
 
--- The new algebraic branch calls this only after splitting and validating its
--- tag dispatcher. Old lexical callers retain the original THUNK parent rule.
+-- Member resumes enter through their member function, so FUNCTION parents
+-- are admitted alongside the original THUNK rule. Entry-body rows can
+-- only record thunk or base entries, so the straight-line rule below is
+-- unchanged for them; member-anchored two-way cases take the exact
+-- tag-dispatch shape instead. The new algebraic branch calls the parents
+-- variant only after splitting and validating its own tag dispatcher.
 checkLexicalWindowsWithParents :: [InfoKind] -> [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [FinishedMethod] -> FinishedMethod -> Either String ()
 checkLexicalWindowsWithParents parentKinds scope literals constructors methods m = do
   row <- one "method source scope" [r | r <- scope, lmsOwner r == fmBinding m, fmInfos m == [lmsInfo r]]
@@ -1364,8 +1368,7 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
         && w == pushW && r == pushR + pushInfo) (bad "reservation budget/prefix")
     _ -> bad "reservation prefix"
   unless (count (virtual "reserve" "(II)Z") + count (virtual "reserveCurrentSegment" "(II)Z") == 1
-    && count FIReturn == 2 && not (null code) && last code == FIReturn
-    && all straight (drop 10 code) && all allowedCall (zip [0::Int ..] code)) (bad "non-straight allocation region")
+    && not (null code) && last code == FIReturn) (bad "reservation count/tail")
   if isResume then do
     unless (miIncomingW info == 0 && miIncomingR info == 1 && miFormalArity info == 1
       && not (miCaptureFullWidth info)) (bad "resume incoming geometry")
@@ -1374,14 +1377,17 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
     unless (miIndex (lmsInfo parent) < miIndex info) (bad "resume precedes entry")
     rest <- prefix [FLoadRef 1,virtual "popR" "()Ljava/lang/Object;",FPop] (drop 10 code)
     (refSlots,afterRefs) <- popLocals False (miSavedR info) rest
-    (wordSlots,_) <- popLocals True (miSavedW info) afterRefs
+    (wordSlots,afterWords) <- popLocals True (miSavedW info) afterRefs
     unless (popsR == miSavedR info + 1 && popsW == miSavedW info
       && length (nub (refSlots ++ concatMap (\n->[n,n+1]) wordSlots)) == length refSlots + 2*length wordSlots)
       (bad "mixed saved lanes overlap/count")
-  else unless (miKind info == Thunk && miFormalArity info == miIncomingW info + miIncomingR info
-    && miIncomingW info == miSavedW info && miIncomingR info == miSavedR info
-    && miCaptureFullWidth info == (miIncomingW info /= 0) && popsR == 0 && popsW == 0)
-      (bad "thunk capture geometry")
+    if miKind (lmsInfo parent) == Function then checkMemberResumeFlow afterWords else checkStraightFlow
+  else do
+    unless (miKind info == Thunk && miFormalArity info == miIncomingW info + miIncomingR info
+      && miIncomingW info == miSavedW info && miIncomingR info == miSavedR info
+      && miCaptureFullWidth info == (miIncomingW info /= 0) && popsR == 0 && popsW == 0)
+        (bad "thunk capture geometry")
+    checkStraightFlow
   let actualLiterals = [(fmBinding m,miIndex info,index) |
         (i,FGetField _ "bodyLiterals" _) <- indexed,
         FLdcInt index : _ <- [drop (i+1) code]]
@@ -1431,6 +1437,50 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
           ("ghcjvm.rts.ApplyFrame","ref"),("ghcjvm.rts.ApplyFrame","word"),("ghcjvm.rts.ApplyFrame","voidFrame"),
           ("ghcjvm.rts.HeapClosureOps","constructorSizeWords"),("ghcjvm.rts.AllocationCharge","chargeAfterSuccess")]
       _ -> True
+    checkStraightFlow =
+      unless (count FIReturn == 2 && all straight (drop 10 code) && all allowedCall (zip [0::Int ..] code))
+        (bad "non-straight allocation region")
+    -- | Two-way member dispatch: the exact tag window the lowering pins,
+    -- then one straight transfer-ending segment per alternative. Only
+    -- reachable through member-anchored resumes, whose lowering derives
+    -- the alternatives from source; entry-body resumes keep the straight
+    -- rule above bit for bit.
+    checkMemberResumeFlow tailOps = do
+      (tagA, leaf, branch, first, second) <- case splitDispatch tailOps of
+        Just found -> Right found
+        _ -> bad "member dispatch shape"
+      unless (tagA `elem` [toInteger (LM.ctorTag c) | c <- constructors]
+        && leaf /= branch && length (nub [leaf, branch]) == 2
+        && all straight first && all straight second
+        && endsTransfer first && endsTransfer second
+        && count FIReturn == 3 && all allowedDispatch (zip [0::Int ..] code)) (bad "member dispatch region")
+      where
+        splitDispatch ops = case [(before, window) | (before, window) <- zip (List.inits ops) (List.tails ops), isWindow window] of
+          [(before, window)] -> case window of
+            FLoadRef 1:FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;":FLdcInt 0:FArrayLoad:
+              FCheckCast "ghcjvm.rts.Con":FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;":
+              FGetField "ghcjvm.rts.Info" "tag" "I":FStoreInt s1:FLoadInt s2:FI2L:FLdcLong tagA:FLCmp:
+              FIfEq leaf:FGoto branch:FLabel first:rest
+              | s1 == s2 && leaf /= branch && first == leaf && null (filter isLabel before) ->
+                case break (== FLabel branch) rest of
+                  (seg0, FLabel _ : seg1) | null (filter isLabel (seg0 ++ seg1)) ->
+                    Just (tagA, leaf, branch, seg0, seg1)
+                  _ -> Nothing
+            _ -> Nothing
+          _ -> Nothing
+        isWindow (FLoadRef 1:FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;":FLdcInt 0:FArrayLoad:
+          FCheckCast "ghcjvm.rts.Con":FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;":
+          FGetField "ghcjvm.rts.Info" "tag" "I":FStoreInt _:FLoadInt _:FI2L:FLdcLong _:FLCmp:
+          FIfEq _:FGoto _:_:_:_) = True
+        isWindow _ = False
+        isLabel (FLabel _) = True
+        isLabel _ = False
+        endsTransfer segment = not (null segment) && last segment == FIReturn
+        allowedDispatch (i, op) = case op of
+          FInvokeStatic owner name _
+            | owner == "ghcjvm.rts.Apply" -> name `elem` ["applyRef", "applyWord", "applyVoid"]
+              && i + 1 < length code && code !! (i + 1) == FIReturn
+          _ -> allowedCall (i, op)
     prefix expected xs = if take (length expected) xs == expected then Right (drop (length expected) xs) else bad "saved prefix"
     popLocals _ 0 xs = Right ([],xs)
     popLocals word n xs | bounded n = case xs of

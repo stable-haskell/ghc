@@ -143,7 +143,7 @@ import ModuleBody (decodeIdentity, encodeIdentity)
 import ModuleLexicalInfo
 import ModuleAlgebraicInfo
 import ModulePrivateInfo
-import ModuleLocalFunctionInfo (deriveLocalFunctionInfos, localFunctionMethodInfo)
+import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, localFunctionMethodInfo)
 import ModuleRefCaseLower (caseMethodInfos)
 import ModuleRequest
   ( ModuleBinding (..)
@@ -531,11 +531,9 @@ collectEntryMethods doc req = do
             unless (null (bodyAltAlgebraicInfos alt)) $ do
               validateAlgebraicSourceRows doc (cmBinding cm) (cmLabel cm) (bodyAltAlgebraicInfos alt)
             unless (null (bodyAltLexicalInfos alt)) $ do
-              expected<-deriveLexicalInfos doc (cmBinding cm) (cmLabel cm)
-              unless (bodyAltLexicalInfos alt==expected) (Left "collection lexical Info claims disagree with source")
-            unless (null (bodyAltLocalFunctionInfos alt)) $ do
-              expected<-deriveLocalFunctionInfos doc (cmBinding cm) (cmLabel cm) (bodyAltLexicalInfos alt)
-              unless (bodyAltLocalFunctionInfos alt==expected) (Left "collection local-function Info claims disagree with source")
+              (expected, expectedLocal)<-deriveLexicalInfosWithMembers doc (cmBinding cm) (cmLabel cm)
+              unless (bodyAltLexicalInfos alt==expected && bodyAltLocalFunctionInfos alt==expectedLocal)
+                (Left "collection lexical/local-function Info claims disagree with source")
             unless (null (bodyAltPrivateInfos alt)) $ do
               expected<-sourcePrivateInfos doc (cmBinding cm) (cmLabel cm)
               unless (bodyAltPrivateInfos alt==expected) (Left "collection private Info claims disagree with source")

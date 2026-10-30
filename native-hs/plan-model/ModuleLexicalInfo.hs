@@ -5,7 +5,8 @@
 module ModuleLexicalInfo
  ( LexicalInfo (..), LiteralUse (..), lexicalInfoLabel, lexicalInfoOwner
  , lexicalInfoPath, lexicalInfoFunction, lexicalMethodInfo, deriveLexicalInfos
- , deriveLiteralUses, lexicalRouteIsStandalone
+ , deriveMemberLexicalInfos
+ , deriveLiteralUses
  , lexicalLiteralPool, lexicalGlobalRefs
  , encodeLexicalInfo, decodeLexicalInfo, encodeLiteralUse, decodeLiteralUse
  , validateLexicalInfoRows, validateLiteralUses
@@ -16,6 +17,7 @@ import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json (JVal (..))
 import FinishedMethod (MethodInfo (..),InfoKind (Thunk,ReturnPoint))
+import ModuleApplyTailLower (staticWordLiteral)
 import ModuleLexicalThunkPlan
 import PlanModel (PJson (..),asObj,asArr,asStr,asInt,planField)
 
@@ -76,16 +78,230 @@ deriveLexicalInfos doc owner base=do
  where eventPath (Left thunk)=thunkPath thunk
        eventPath (Right site)=casePath site
 
--- | A lexical owner routes through the lexical family only while no static
--- local-function group is present. Group owners keep the scalar refusal
--- until the local-function emission slice lands their methods. Presence
--- is syntactic, so routing cannot regress on documents the closure
--- analysis does not cover.
-lexicalRouteIsStandalone :: AstDoc -> LM.Identity -> Bool
-lexicalRouteIsStandalone doc owner=
- case deriveLexicalInfos doc owner 0 of
-  Right _->not (ownerHasStaticGroups doc owner)
-  Left _->False
+-- | Source-derived lexical rows for static local-function bodies. Each
+-- member body is walked with its materialized physical environment plus
+-- its formals in scope, known group members as saturated-only callees,
+-- and thunk captures expanded through the accepted closure analysis
+-- (functions never become values). Rows anchor to the member identity,
+-- carry member-relative numeric paths, and take globally dense labels
+-- from @first@ in anchor order, so local-function rows always land
+-- after the full anchored range. Only two-way data suspensions, single
+-- boxed-Int suspensions, ordinary updatable thunks and current
+-- constructors are admitted; anything else refuses loudly. Also returns
+-- the member-to-local-label anchors the collection join validates.
+deriveMemberLexicalInfos :: AstDoc -> LM.Identity -> Integer
+ -> Either String ([LexicalInfo], [(AstIdent, Integer)])
+deriveMemberLexicalInfos doc owner first = do
+  body <- case
+    [body | AstBindGroup _ bindings<-astItems doc
+          ,AstBind binder AstClosure{closureBody=body}<-bindings
+          ,sameOwner (binderIdent binder) owner] of
+     [one]->Right one
+     _->Left "member lexical Info owner body is missing or ambiguous"
+  (groups, _) <- deriveLocalClosureEnvironments body
+  let fns = localFunctionGroupMembers =<< groups
+  specs <- mapM (\fn -> pure (localFunctionIdentity fn
+    , localFunctionPhysicalCaptureReps fn, localFunctionArgs fn, localFunctionBody fn)) fns
+  unless (nub (map (\(i,_,_,_) -> i) specs)==map (\(i,_,_,_) -> i) specs)
+    (Left "member lexical rows repeat a source identity")
+  events <- concat <$> mapM (memberEvents doc fns) specs
+  let ordered = sortOn (\(ident, event) -> (anchorKey (Just ident), memberEventPath event)) events
+      labels = [first..]
+      anchors = zip (nub (map fst ordered)) [first + toInteger (length ordered)..]
+  rows <- mapM (memberRow anchors (zip labels ordered)) (zip labels ordered)
+  unless (null rows) (validateLexicalInfoRows owner (first-1) anchors rows)
+  pure (rows, anchors)
+ where
+  sameOwner ident key=identEntity ident==BindingEntity && identNamespace ident==LM.identNs key
+   && identUnit ident==Just (LM.identUnit key) && identModule ident==Just (LM.identModule key)
+   && identName ident==LM.identName key && fmap fromInteger (identOrdinal ident)==LM.identOrd key
+   && identParent ident==LM.identParent key
+  memberEventPath (Left thunk)=thunkPath thunk
+  memberEventPath (Right site)=casePath site
+  memberRow anchors indexed (label, (member, event)) = case event of
+    Left thunk->pure (LexicalThunkInfo owner label (thunkLocal thunk)
+      (thunkPath thunk) (thunkCaptures thunk) (Just member))
+    Right site->do
+      entry <- case caseEntry site of
+        Just local | local==member -> case lookup local anchors of
+          Just fl->Right fl
+          _->Left "member resume owner lacks a local-function label"
+        Just local -> case [n | (n,(m,Left thunk))<-indexed
+                             , m==member, thunkLocal thunk==local] of
+          [n]->Right n
+          _->Left "member resume entry is missing or ambiguous"
+        Nothing->Left "member resume lacks a source entry"
+      pure (LexicalResumeInfo owner label entry (casePath site) (caseSaved site) (Just member))
+
+memberEvents :: AstDoc -> [LocalFunction] -> (AstIdent, [LexicalCapture], [AstBinder], AstExpr)
+ -> Either String [(AstIdent, Either LexicalThunk LexicalCase)]
+memberEvents doc fns (member, physical, args, body) = do
+  let seed = physical ++ [LexicalCapture (binderIdent a) (binderReps a) | a<-args]
+      static = [(localFunctionIdentity fn, length (localFunctionArgs fn)) | fn<-fns]
+  (thunks, cases) <- walkMember doc fns (Just member) [] seed static lifted body
+  pure ([(member, Left thunk) | thunk<-thunks] ++ [(member, Right site) | site<-cases])
+
+-- | Row walk over one member body. Mirrors the entry-body lexical walk
+-- case for case, except thunk captures expand through the accepted
+-- closure analysis, multi-way data suspensions record per-alternative
+-- branches, string literals refuse (no member literal pool exists),
+-- and bare constructor tails validate without recording facts.
+walkMember :: AstDoc -> [LocalFunction] -> Maybe AstIdent -> [Int] -> [LexicalCapture]
+ -> [(AstIdent, Int)] -> [AstRep] -> AstExpr -> Either String ([LexicalThunk], [LexicalCase])
+walkMember doc fns entry path scope static expected expr = case expr of
+  AstLet False [AstBind b r] rest -> do
+    unless (validLocal (binderIdent b) && binderReps b==lifted
+      && binderExported b==Nothing && binderIdent b `notElem` map captureIdentity scope)
+      (Left "member let binder is not one fresh lifted local")
+    nested <- case r of
+      AstClosure "updatable" "current" captures [] cbody (Just reps) dead
+        | reps==lifted && dead/=Just True -> do
+          unless (nub captures==captures) (Left "member local thunk repeats a capture")
+          let visible = [(captureIdentity c, captureReps c) | c<-scope]
+          (_, physical) <- lowerKnownCaptureList fns visible captures
+          captured <- mapM (lookupLocal scope) physical
+          unless (all ((`elem` [lifted,word]) . captureReps) captured
+            && length [() | c<-captured, captureReps c==word]<=64
+            && length [() | c<-captured, captureReps c==lifted]<=64)
+            (Left "member local thunk capture layout is outside INT/REF banks")
+          (thunks, cases) <- walkMember doc fns (Just (binderIdent b)) (path++[0]) captured static lifted cbody
+          pure (LexicalThunk (binderIdent b) path captured cbody : thunks, cases)
+      AstConRhs "current" con args ticks | ticks==Nothing || ticks==Just [] -> do
+        memberConstructor doc scope con args
+        pure ([], [])
+      _ -> Left "member let is not an ordinary updatable thunk or current constructor"
+    (tailThunks, tailCases) <- walkMember doc fns entry (path++[1]) (scope++[capture b]) static expected rest
+    pure (fst nested ++ tailThunks, snd nested ++ tailCases)
+  AstLet True _ rest -> do
+    (tailThunks, tailCases) <- walkMember doc fns entry (path++[1]) scope static expected rest
+    pure (tailThunks, tailCases)
+  AstCase scrut b (AlgAlt _) alts | length alts==2 -> do
+    unless (validLocal (binderIdent b) && binderIdent b `notElem` map captureIdentity scope
+      && binderReps b==lifted && all validMemberAlt alts
+      && nub (map altCon alts)==map altCon alts)
+      (Left "member two-way case binders/constructors are not fresh distinct data")
+    unless (case scrut of AstApp{}->True; _->False)
+      (Left "member two-way case scrutinee is not a suspended application")
+    scrutFacts <- walkMember doc fns entry (path++[0]) scope static lifted scrut
+    branched <- mapM (\(n, AstAlt _ fields branch) ->
+      walkMember doc fns entry (path++[1,n]) (scope++map capture (b:fields)) static expected branch) (zip [0..] alts)
+    let saved = [c | c<-scope, captureIdentity c `elem` concatMap (altFree b) alts]
+    unless (length [() | c<-saved, captureReps c==word]<=64
+      && length [() | c<-saved, captureReps c==lifted]<=64
+      && all ((`elem` [word,lifted]) . captureReps) saved)
+      (Left "member continuation needs unsupported saved representation")
+    pure (fst scrutFacts ++ concatMap fst branched,
+      LexicalCase entry path lifted saved : snd scrutFacts ++ concatMap snd branched)
+  AstCase scrut b typ [AstAlt con fields branch] -> do
+    unless (validLocal (binderIdent b) && binderIdent b `notElem` map captureIdentity scope
+      && all validLocal (map binderIdent fields)
+      && nub (binderIdent b:map binderIdent fields)==binderIdent b:map binderIdent fields
+      && all ((`notElem` map captureIdentity scope) . binderIdent) fields)
+      (Left "member case binder/fields are not fresh source locals")
+    (incoming, suspends) <- case (typ, con, fields, scrut) of
+      (AlgAlt tc, DataAlt dc, [field], AstApp{}) | canonical TyconEntity "Int" tc
+        && canonical ConstructorEntity "I#" dc && binderReps field==word ->
+          Right (lifted, True)
+      _ -> Left "member single case is outside single boxed-Int alternatives"
+    unless (binderReps b==incoming) (Left "member case binder representation disagrees")
+    scrutFacts <- walkMember doc fns entry (path++[0]) scope static incoming scrut
+    let saved = [c | c<-scope, captureIdentity c `elem` free branch]
+    unless (length [() | c<-saved, captureReps c==word]<=64
+      && length [() | c<-saved, captureReps c==lifted]<=64
+      && all ((`elem` [word,lifted]) . captureReps) saved)
+      (Left "member continuation needs unsupported saved representation")
+    (branchThunks, branchCases) <- walkMember doc fns entry (path++[1])
+      (scope++map capture (b:fields)) static expected branch
+    pure (fst scrutFacts ++ branchThunks,
+      (if suspends then (LexicalCase entry path incoming saved :) else id) (snd scrutFacts ++ branchCases))
+  AstCase scrut b (PrimAlt rep) [AstAlt DefaultAlt [] body] -> do
+    unless (validLocal (binderIdent b) && binderIdent b `notElem` map captureIdentity scope
+      && [rep]==word) (Left "member primop case is not a fresh INT binder")
+    scrutFacts <- walkMember doc fns entry (path++[0]) scope static rep scrut
+    (branchThunks, branchCases) <- walkMember doc fns entry (path++[1])
+      (scope++[capture b]) static expected body
+    pure (fst scrutFacts ++ branchThunks, snd scrutFacts ++ branchCases)
+  AstApp fun args -> case lookup fun static of
+    Just arity -> do
+      unless (length args==arity) (Left "known member function use is not saturated")
+      actuals <- mapM (memberArgReps doc scope) args
+      unless (length args<=64 && all (`elem` [word,lifted,[AstRep "addr"],[]]) actuals)
+        (Left "member call has an unsupported actual representation")
+      pure ([], [])
+    Nothing -> do
+      funRep <- memberValueReps doc scope fun
+      unless (funRep==lifted && expected==lifted) (Left "member value call is not a lifted result")
+      actuals <- mapM (memberArgReps doc scope) args
+      unless (length args<=64 && all (`elem` [word,lifted,[AstRep "addr"],[]]) actuals)
+        (Left "member call has an unsupported actual representation")
+      pure ([], [])
+  AstOp (PrimOp op) args reps Nothing -> do
+    let arity = if op=="notI#" then 1 else 2
+    unless (op `elem` ["andI#","orI#","xorI#","notI#"] && length args==arity
+      && reps==word && expected==word) (Left "member primitive is not an exact INT bit operation")
+    actuals <- mapM (memberArgReps doc scope) args
+    unless (all (==word) actuals) (Left "member INT bit operation has a non-INT operand")
+    pure ([], [])
+  AstCon _ args _ -> do
+    actuals <- mapM (memberArgReps doc scope) args
+    unless (all (`elem` [word,lifted]) actuals) (Left "member constructor tail disagrees with source operand representations")
+    pure ([], [])
+  AstTick _ body -> walkMember doc fns entry path scope static expected body
+  _ -> Left "member body has unsupported control/value flow"
+ where
+  validMemberAlt (AstAlt (DataAlt _) fields _) =
+    all validLocal (map binderIdent fields) && all ((==lifted) . binderReps) fields
+  validMemberAlt _ = False
+  altCon (AstAlt con _ _) = con
+  altFree binder (AstAlt _ fields branch) =
+    filter (`notElem` map binderIdent (binder:fields)) (free branch)
+
+memberArgReps :: AstDoc -> [LexicalCapture] -> AstArg -> Either String [AstRep]
+memberArgReps doc scope (AstVar v) = memberValueReps doc scope v
+memberArgReps _ (AstLitArg literal@(NumberLiteral "int" _)) = do
+  _ <- staticWordLiteral literal
+  pure word
+memberArgReps _ _ = Left "member literal actual is outside source INT"
+
+memberValueReps :: AstDoc -> [LexicalCapture] -> AstIdent -> Either String [AstRep]
+memberValueReps doc scope ident
+  | validLocal ident = captureReps <$> lookupLocal scope ident
+  | otherwise = do
+      full <- maybe (Left "member global value lacks a full identity") Right (key ident)
+      let externals = [(reps, dead) | AstExternal i _ _ _ reps dead<-astExternals doc, i==ident]
+      if LM.identUnit full==astUnit doc && LM.identModule full==astModule doc
+        then case ([binderReps b | AstBindGroup _ bs<-astItems doc, AstBind b _<-bs, binderIdent b==ident]
+              ++[binderReps b | AstString b _<-astItems doc, binderIdent b==ident], externals) of
+          ([r], []) -> Right r
+          _ -> Left "member owned value is missing or has conflicting declarations"
+        else case externals of
+          ([(Just r, dead)]) | dead/=Just True -> Right r
+          _ -> Left "member external value lacks a unique typed nondead declaration"
+
+memberConstructor :: AstDoc -> [LexicalCapture] -> AstIdent -> [AstArg] -> Either String ()
+memberConstructor doc scope ident args = do
+  reps <- memberConstructorLayout doc ident
+  actuals <- mapM (memberArgReps doc scope) args
+  unless (actuals==map (:[]) reps) (Left "member constructor fields disagree with source operand representations")
+
+memberConstructorLayout :: AstDoc -> AstIdent -> Either String [AstRep]
+memberConstructorLayout doc ident = do
+  (tc, tag) <- case [(tc, tag) | AstConstructor i tc tag arity (FieldReps layout)<-astConstructors doc
+                      , i==ident, arity==toInteger (length layout)] of
+    [(tc, tag)] | tag>0 && tag<=2147483647 -> Right (tc, tag)
+    _ -> Left "member constructor lacks one exact source field layout"
+  unless ([tags | AstTycon t tags<-astTycons doc, t==tc] /= []
+    && case [tags | AstTycon t tags<-astTycons doc, t==tc] of
+      [tags] -> length [() | (c,n)<-tags, c==ident, n==tag]==1
+      _ -> False) (Left "member constructor parent/tag is ambiguous")
+  reps <- case [layout | AstConstructor i _ _ arity (FieldReps layout)<-astConstructors doc
+                      , i==ident, arity==toInteger (length layout)] of
+    [layout] -> Right layout
+    _ -> Left "member constructor lacks one exact source field layout"
+  unless (length (filter (==AstRep "int") reps)<=64 && length (filter (==AstRep "lifted") reps)<=64
+    && all ((`elem` ["int","lifted"]) . repSpelling) reps)
+    (Left "member constructor has unsupported field representation")
+  pure reps
 
 -- | Anchor identities render as binding/v/name/ord/parent on both the
 -- Haskell and Java sides of the wire contract.

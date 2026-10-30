@@ -10,6 +10,7 @@ import Jstg.Ast (AstDoc)
 import FinishedMethod
 import ModuleCollection (collectionPlacements,collectionInfo,cmBinding)
 import ModuleLexicalInfo
+import ModuleLocalFunctionInfo (lexicalRouteIsStandalone)
 import ModuleAlgebraicInfo
 import ModuleAlgebraicBranchContext (TreePathStep (TreeCaseAlternative))
 import ModulePrivateInfo (piOwner,piLabel)
