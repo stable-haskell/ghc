@@ -8,7 +8,7 @@
 module ModuleRefCaseLower
   ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods ) where
 
-import ModuleLexicalInfo (deriveLexicalInfos)
+import ModuleLexicalInfo (deriveLexicalInfos, lexicalRouteIsStandalone)
 import ModulePrivateInfo (closedLetSource, closedLetMethods)
 import Control.Monad (unless)
 import Data.List (elemIndex, nub)
@@ -234,9 +234,11 @@ sourceLabel doc wanted = go 0 (astItems doc)
           Right plan -> pure (length (closedLetMethods plan))
           Left _ -> case caseResumeLayout doc ident of
             Right resumes->pure (1+length resumes)
-            Left _->case deriveLexicalInfos doc ident 0 of
-              Right infos->pure (1+length infos)
-              Left _->pure (case bodyOf rhs of AstCase _ _ _ as -> 1+length as; _ -> 1)
+            Left _->if lexicalRouteIsStandalone doc ident
+              then case deriveLexicalInfos doc ident 0 of
+                Right infos->pure (1+length infos)
+                Left _->pure (case bodyOf rhs of AstCase _ _ _ as -> 1+length as; _ -> 1)
+              else pure (case bodyOf rhs of AstCase _ _ _ as -> 1+length as; _ -> 1)
         if ident == wanted then Right next else go (next+toInteger count) rest
       AstString{} -> go next rest
       AstBindGroup _ [AstBind _ AstConRhs{}] -> go next rest

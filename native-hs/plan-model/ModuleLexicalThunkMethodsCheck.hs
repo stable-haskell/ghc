@@ -34,7 +34,7 @@ main=do
  [entryInfo]<-pure (fmInfos first)
  let owner=rbaIdent alt
      scope=LexicalMethodScope owner entryInfo 0 False :
-       [LexicalMethodScope owner (lexicalMethodInfo row) (case row of LexicalThunkInfo _ label _ _ _->fromInteger label; LexicalResumeInfo _ _ entry _ _->fromInteger entry)
+       [LexicalMethodScope owner (lexicalMethodInfo row) (case row of LexicalThunkInfo _ label _ _ _ _->fromInteger label; LexicalResumeInfo _ _ entry _ _ _->fromInteger entry)
          (case row of LexicalThunkInfo{}->True;_->False) | row<-bodyAltLexicalInfos alt]
      literals=[(owner,fromInteger (luEntryLabel u),luIndex u) | u<-bodyAltLiteralUses alt]
      labels=[(owner,toInteger (miIndex info)) | m<-methods,info<-fmInfos m]

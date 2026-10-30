@@ -1441,4 +1441,4 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
           Left ("internal: block without a plan: " ++ LM.identityKey binding ++ " " ++ blockLabel)
 
 lexicalShape :: AstDoc -> LM.Identity -> Bool
-lexicalShape doc ident=either (const False) (const True) (deriveLexicalInfos doc ident 0)
+lexicalShape doc ident=lexicalRouteIsStandalone doc ident

@@ -10,6 +10,7 @@ module ModuleLexicalThunkPlan
  , LocalFunction (..), LocalFunctionGroup (..), LocalFunctionCapture (..)
  , LocalFunctionPathStep (..)
  , LocalClosureEnvironment (..), analyzeLocalFunctionGroups
+ , analyzeLocalFunctionGroupsIn, docLocalFunctionGroups, ownerHasStaticGroups
  , deriveLocalClosureEnvironments, lowerKnownCaptureList
  , analyzeLexicalThunkPlan ) where
 import Control.Monad (unless)
@@ -130,9 +131,15 @@ validatePhysicalLayout visible physical=do
 -- is closure converted by replacing that identity with its typed physical
 -- environment; using a function as an ordinary value refuses.
 analyzeLocalFunctionGroups :: AstExpr -> Either String [LocalFunctionGroup]
-analyzeLocalFunctionGroups expression = do
- checkUses [] [] expression
- (groups,_) <- walk [] [] [] expression
+analyzeLocalFunctionGroups = analyzeLocalFunctionGroupsIn []
+
+-- | Group analysis with an explicit allocating lexical scope. The outer
+-- lexical walk supplies its live captures so functions closing over
+-- outer thunk locals validate against the scope that allocates them.
+analyzeLocalFunctionGroupsIn :: [(AstIdent,[AstRep])] -> AstExpr -> Either String [LocalFunctionGroup]
+analyzeLocalFunctionGroupsIn visible expression = do
+ checkUses [] visible expression
+ (groups,_) <- walk [] [] visible expression
  unless (length groups<=256) (Left "local function group inventory exceeds bounds")
  pure groups
  where
@@ -315,6 +322,46 @@ analyzeLocalFunctionGroups expression = do
   goNub seen (x:xs) | x `elem` seen=goNub seen xs
                     | otherwise=x:goNub (x:seen) xs
 
+-- | Syntactic group presence: any recursive let in the owner body routes
+-- away from the lexical family. This never fails, so routing cannot
+-- regress on documents the closure analysis does not cover.
+ownerHasStaticGroups :: AstDoc -> LM.Identity -> Bool
+ownerHasStaticGroups doc owner=case
+ [body | AstBindGroup _ binds<-astItems doc
+       ,AstBind binder AstClosure{closureBody=body}<-bindings
+       ,sameOwner (binderIdent binder) owner] of
+  [one]->containsRec one
+  _->False
+ where
+  sameOwner ident key=identEntity ident==BindingEntity && identNamespace ident==LM.identNs key
+   && identUnit ident==Just (LM.identUnit key) && identModule ident==Just (LM.identModule key)
+   && identName ident==LM.identName key && fmap fromInteger (identOrdinal ident)==LM.identOrd key
+   && identParent ident==LM.identParent key
+  containsRec expression=case expression of
+   AstLet True _ _->True
+   AstLet False binds rest->any (containsRhs . (\(AstBind _ rhs)->rhs)) binds || containsRec rest
+   AstLetNoEscape _ binds rest->any (containsRhs . (\(AstBind _ rhs)->rhs)) binds || containsRec rest
+   AstCase scrut _ _ alts->containsRec scrut || any (containsRec . (\(AstAlt _ _ body)->body)) alts
+   AstTick _ body->containsRec body
+   _->False
+  containsRhs (AstClosure _ _ _ _ body _ _)=containsRec body
+  containsRhs _=False
+
+-- | Top-level local-function groups for one public owner body. Lexical
+-- routing uses the inventory without re-deriving labels or methods.
+docLocalFunctionGroups :: AstDoc -> LM.Identity -> Either String [LocalFunctionGroup]
+docLocalFunctionGroups doc owner=case
+ [body | AstBindGroup _ bindings<-astItems doc
+       ,AstBind binder AstClosure{closureBody=body}<-bindings
+       ,sameOwner (binderIdent binder) owner] of
+  [one]->fst <$> deriveLocalClosureEnvironments one
+  _->Left "local-function owner body is missing or ambiguous"
+ where
+  sameOwner ident key=identEntity ident==BindingEntity && identNamespace ident==LM.identNs key
+   && identUnit ident==Just (LM.identUnit key) && identModule ident==Just (LM.identModule key)
+   && identName ident==LM.identName key && fmap fromInteger (identOrdinal ident)==LM.identOrd key
+   && identParent ident==LM.identParent key
+
 -- | Re-derive every actual closure environment under the function groups.
 -- All extra physical captures must already be available at the source
 -- allocation site, and every local body dependency must be accounted for.
@@ -387,14 +434,14 @@ analyzeLexicalThunkPlan doc owner=do
  body<-case rhs of
    AstClosure "updatable" "caf" [] [] e (Just reps) dead | reps==lifted && dead/=Just True->Right e
    _->Left "lexical thunk owner is not a closed updatable lifted CAF"
- (thunks,cases,literals)<-walk Nothing [] [] lifted body
+ (thunks,cases,literals)<-walk Nothing [] [] [] lifted body
  unless (not (null thunks) && length thunks<=256 && length cases<=256
      && nub (map thunkLocal thunks)==map thunkLocal thunks
      && nub (map thunkPath thunks)==map thunkPath thunks)
    (Left "lexical thunk inventory is empty, duplicated or outside bounds")
  pure (LexicalPlan owner thunks cases literals)
  where
- walk entry path scope expected expression=case expression of
+ walk entry path scope static expected expression=case expression of
    AstLet False [AstBind b r] rest->do
      unless (validLocal (binderIdent b) && binderReps b==lifted
        && binderExported b==Nothing && binderIdent b `notElem` map captureIdentity scope)
@@ -407,14 +454,25 @@ analyzeLexicalThunkPlan doc owner=do
            unless (all ((`elem` [lifted,word]) . captureReps) captured
              && count word captured<=64 && count lifted captured<=64)
              (Left "local thunk capture layout is outside INT/REF banks")
-           facts<-walk (Just (binderIdent b)) (path++[0]) captured lifted body
+           facts<-walk (Just (binderIdent b)) (path++[0]) captured static lifted body
            pure (append ([LexicalThunk (binderIdent b) path captured body],[],[]) facts)
        AstConRhs "current" con args ticks | ticks==Nothing || ticks==Just []->do
          constructor scope con args
          pure empty
        _->Left "lexical let is not an ordinary updatable thunk or current constructor"
-     tailFacts<-walk entry (path++[1]) (scope++[LexicalCapture (binderIdent b) lifted]) expected rest
+     tailFacts<-walk entry (path++[1]) (scope++[LexicalCapture (binderIdent b) lifted]) static expected rest
      pure (append nested tailFacts)
+   -- Static local-function groups are opaque to the lexical row walk:
+   -- the group analysis validates every nested body and the tail uses,
+   -- while lexical rows cover only the surrounding thunk chain. The
+   -- tail continues with the group members as saturated-only callees.
+   AstLet True binds rest->do
+     groups<-analyzeLocalFunctionGroupsIn
+       [(captureIdentity c,captureReps c) | c<-scope] (AstLet True binds rest)
+     let top=[fn | group<-groups,null (localFunctionGroupPath group)
+                 ,fn<-localFunctionGroupMembers group]
+         static'=static++[(localFunctionIdentity fn,length (localFunctionArgs fn)) | fn<-top]
+     walk entry (path++[1]) scope static' expected rest
    AstCase scrut b typ [AstAlt con fields branch]->do
      unless (validLocal (binderIdent b) && binderIdent b `notElem` map captureIdentity scope
        && all (validLocal . binderIdent) fields
@@ -433,21 +491,28 @@ analyzeLexicalThunkPlan doc owner=do
        (PrimAlt (AstRep "addr"),DefaultAlt,[],AstLit StringLiteral{})->pure ([AstRep "addr"],False)
        _->Left "lexical case is outside single Int/INT/ADDR alternatives"
      unless (binderReps b==incoming) (Left "lexical case binder representation disagrees")
-     scrutFacts<-walk entry (path++[0]) scope incoming scrut
+     scrutFacts<-walk entry (path++[0]) scope static incoming scrut
      let saved=[c | c<-scope,captureIdentity c `elem` free branch]
      unless (count word saved<=64 && count lifted saved<=64
        && all ((`elem` [word,lifted]) . captureReps) saved)
        (Left "lexical continuation needs unsupported saved representation")
-     branchFacts<-walk entry (path++[1]) (scope++map capture (b:fields)) expected branch
+     branchFacts<-walk entry (path++[1]) (scope++map capture (b:fields)) static expected branch
      pure (append (if suspends then ([],[LexicalCase entry path incoming saved],[]) else empty)
        (append scrutFacts branchFacts))
-   AstApp fun args->do
-     funRep<-valueReps scope fun
-     unless (funRep==lifted && expected==lifted) (Left "lexical value call is not a lifted result")
-     actuals<-mapM (argReps scope) args
-     unless (length args<=64 && all (`elem` [word,lifted,[AstRep "addr"],[]]) actuals)
-       (Left "lexical call has an unsupported actual representation")
-     pure empty
+   AstApp fun args->case lookup fun static of
+     Just arity->do
+       unless (length args==arity) (Left "known local function use is not saturated")
+       actuals<-mapM (argReps scope) args
+       unless (length args<=64 && all (`elem` [word,lifted,[AstRep "addr"],[]]) actuals)
+         (Left "lexical call has an unsupported actual representation")
+       pure empty
+     Nothing->do
+       funRep<-valueReps scope fun
+       unless (funRep==lifted && expected==lifted) (Left "lexical value call is not a lifted result")
+       actuals<-mapM (argReps scope) args
+       unless (length args<=64 && all (`elem` [word,lifted,[AstRep "addr"],[]]) actuals)
+         (Left "lexical call has an unsupported actual representation")
+       pure empty
    AstOp (PrimOp op) args reps Nothing->do
      let arity=if op=="notI#" then 1 else 2
      unless (op `elem` ["andI#","orI#","xorI#","notI#"] && length args==arity

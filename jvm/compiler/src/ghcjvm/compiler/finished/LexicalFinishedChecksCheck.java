@@ -215,7 +215,7 @@ public final class LexicalFinishedChecksCheck {
         List<LexicalInfoContext.Slot> saved = resume.saved().subList(1, resume.saved().size());
         badResume.set(i, new LexicalInfoContext(context.owner(), context.path(), context.label(),
             context.infoIndex(), new LexicalInfoContext.Resume(resume.entryLabel(),
-                resume.incoming(), saved)));
+                resume.incoming(), saved), context.functionId()));
         break;
       }
     }

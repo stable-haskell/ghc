@@ -37,7 +37,7 @@ public final class LexicalInfoMethodGeometryCheck {
         List.of(slot("a", LexicalInfoContext.Rep.INT), slot("b", LexicalInfoContext.Rep.INT),
             slot("c", LexicalInfoContext.Rep.LIFTED)));
     LexicalInfoContext resumeContext = new LexicalInfoContext(OWNER, List.of(1, 0),
-        2, 2, resume);
+        2, 2, resume, null);
     ModuleCodeWriter.validateLexicalMethodGeometry(resumeContext,
         info(2, FinishedModuleReplay.InfoKind.RETURN_POINT, 1, 0, 1, 2, 1, false));
     pass("resume mixed saved banks agree");
@@ -49,7 +49,7 @@ public final class LexicalInfoMethodGeometryCheck {
         "resume kind is pinned");
 
     LexicalInfoContext publicTailResume = new LexicalInfoContext(OWNER, List.of(1),
-        2, 2, new LexicalInfoContext.Resume(0, List.of(LexicalInfoContext.Rep.LIFTED), List.of()));
+        2, 2, new LexicalInfoContext.Resume(0, List.of(LexicalInfoContext.Rep.LIFTED), List.of()), null);
     List<FinishedModuleReplay.FinishedMethod> methods = List.of(
         method(0, FinishedModuleReplay.InfoKind.THUNK, 0, 0, 0, 0, 0, false),
         method(1, FinishedModuleReplay.InfoKind.THUNK, 0, 0, 0, 0, 0, false),
@@ -73,7 +73,7 @@ public final class LexicalInfoMethodGeometryCheck {
     PrivateInfoContext.LocalKey local =
         new PrivateInfoContext.LocalKey("binding", "v", "thunk", 3, null);
     return new LexicalInfoContext(OWNER, List.of(0), 1, 1,
-        new LexicalInfoContext.Thunk(local, 0, captures));
+        new LexicalInfoContext.Thunk(local, 0, captures), null);
   }
 
   private static LexicalInfoContext.Slot slot(String name, LexicalInfoContext.Rep rep) {

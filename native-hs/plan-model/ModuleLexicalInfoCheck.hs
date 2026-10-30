@@ -34,11 +34,11 @@ main=do
  let rows=bodyAltLexicalInfos alt
  assert "complete 136 private/4 resume table" (length [() | LexicalThunkInfo{}<-rows]==136 && length [() | LexicalResumeInfo{}<-rows]==4)
  assert "source-preorder dense labels" (map lexicalInfoLabel rows==[1..140])
- assert "all four boxed cases remain owned by the public entry" ([entry | LexicalResumeInfo _ _ entry _ _<-rows]==[0,0,0,0])
+ assert "all four boxed cases remain owned by the public entry" ([entry | LexicalResumeInfo _ _ entry _ _ _<-rows]==[0,0,0,0])
  assert "all literal occurrences mapped to four interned module slots" (length (bodyAltLiteralUses alt)==4 && map luIndex (bodyAltLiteralUses alt)==[0,1,2,3])
  placed<-right "actual source projection" (collectEntryMethods doc req)
  assert "all public and lexical info claims projected" ([(label,length infos) | (_,label,_,infos)<-placed]==[(0,141),(141,1)])
- let complex=[lexicalMethodInfo row | row@(LexicalThunkInfo _ _ _ _ captures)<-rows,length captures==8]
+ let complex=[lexicalMethodInfo row | row@(LexicalThunkInfo _ _ _ _ captures _)<-rows,length captures==8]
  assert "execution geometry is not source argument arity" (not (null complex) && all (\i->miKind i==Thunk && miFormalArity i==8 && miIncomingW i==4 && miIncomingR i==4 && miSavedW i==4 && miSavedR i==4 && miCaptureFullWidth i) complex)
  let rebound a=req{mrBodyAlts=[if rbaIdent b==rbaIdent alt then a else b | b<-mrBodyAlts req]}
      sourceRefuses label a=assert label (isLeft (validateSourceModuleRequest doc (rebound a)))
@@ -67,8 +67,8 @@ main=do
  assert label ok=unless ok (fail label)
  isLeft (Left _)=True
  isLeft _=False
- changeCapture (LexicalThunkInfo owner label local path (capture:rest)) | captureReps capture==[AstRep "int"]=
-   LexicalThunkInfo owner label local path (capture{captureReps=[AstRep "lifted"]}:rest)
+ changeCapture (LexicalThunkInfo owner label local path (capture:rest) anchor) | captureReps capture==[AstRep "int"]=
+   LexicalThunkInfo owner label local path (capture{captureReps=[AstRep "lifted"]}:rest) anchor
  changeCapture row=row
  canonicalKeys (JObj fields)=map fst fields==sort (map fst fields) && all (canonicalKeys.snd) fields
  canonicalKeys (JArr values)=all canonicalKeys values

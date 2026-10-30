@@ -4,7 +4,8 @@
 -- factory's execution extent is the captured word/reference bank geometry.
 module ModuleLexicalInfo
  ( LexicalInfo (..), LiteralUse (..), lexicalInfoLabel, lexicalInfoOwner
- , lexicalInfoPath, lexicalMethodInfo, deriveLexicalInfos, deriveLiteralUses
+ , lexicalInfoPath, lexicalInfoFunction, lexicalMethodInfo, deriveLexicalInfos
+ , deriveLiteralUses, lexicalRouteIsStandalone
  , lexicalLiteralPool, lexicalGlobalRefs
  , encodeLexicalInfo, decodeLexicalInfo, encodeLiteralUse, decodeLiteralUse
  , validateLexicalInfoRows, validateLiteralUses
@@ -19,31 +20,39 @@ import ModuleLexicalThunkPlan
 import PlanModel (PJson (..),asObj,asArr,asStr,asInt,planField)
 
 data LexicalInfo
- = LexicalThunkInfo LM.Identity Integer AstIdent [Int] [LexicalCapture]
- | LexicalResumeInfo LM.Identity Integer Integer [Int] [LexicalCapture]
+ = LexicalThunkInfo LM.Identity Integer AstIdent [Int] [LexicalCapture] (Maybe AstIdent)
+ | LexicalResumeInfo LM.Identity Integer Integer [Int] [LexicalCapture] (Maybe AstIdent)
  deriving (Eq,Show)
 data LiteralUse=LiteralUse
  { luEntryLabel :: Integer,luIndex :: Int,luPath :: [Int],luBytes :: String }
  deriving (Eq,Show)
 lexicalInfoLabel :: LexicalInfo -> Integer
-lexicalInfoLabel (LexicalThunkInfo _ label _ _ _)=label
-lexicalInfoLabel (LexicalResumeInfo _ label _ _ _)=label
+lexicalInfoLabel (LexicalThunkInfo _ label _ _ _ _)=label
+lexicalInfoLabel (LexicalResumeInfo _ label _ _ _ _)=label
 lexicalInfoOwner :: LexicalInfo -> LM.Identity
-lexicalInfoOwner (LexicalThunkInfo owner _ _ _ _)=owner
-lexicalInfoOwner (LexicalResumeInfo owner _ _ _ _)=owner
+lexicalInfoOwner (LexicalThunkInfo owner _ _ _ _ _)=owner
+lexicalInfoOwner (LexicalResumeInfo owner _ _ _ _ _)=owner
 lexicalInfoPath :: LexicalInfo -> [Int]
-lexicalInfoPath (LexicalThunkInfo _ _ _ path _)=path
-lexicalInfoPath (LexicalResumeInfo _ _ _ path _)=path
+lexicalInfoPath (LexicalThunkInfo _ _ _ path _ _)=path
+lexicalInfoPath (LexicalResumeInfo _ _ _ path _ _)=path
+-- | The local-function body a row is allocated under. Absent rows keep
+-- the historical public-body numeric path; present rows anchor the same
+-- numeric path relative to the named same-owner function body.
+lexicalInfoFunction :: LexicalInfo -> Maybe AstIdent
+lexicalInfoFunction (LexicalThunkInfo _ _ _ _ _ anchor)=anchor
+lexicalInfoFunction (LexicalResumeInfo _ _ _ _ _ anchor)=anchor
 lexicalMethodInfo :: LexicalInfo -> MethodInfo
 lexicalMethodInfo row=case row of
- LexicalThunkInfo _ label _ _ captures->let (w,r)=banks captures in
+ LexicalThunkInfo _ label _ _ captures _->let (w,r)=banks captures in
    MethodInfo (fromInteger label) Thunk (name label) (w+r) w r w r (w/=0)
- LexicalResumeInfo _ label _ _ saved->let (w,r)=banks saved in
+ LexicalResumeInfo _ label _ _ saved _->let (w,r)=banks saved in
    MethodInfo (fromInteger label) ReturnPoint (name label) 1 0 1 w r False
  where name label="b"++show label
 
 -- Source preorder is lexical path order; a thunk's allocating let precedes
 -- its RHS's case nodes, and both precede the let tail. No naming heuristics.
+-- Rows anchored to a local function keep the same numeric path relative
+-- to that function body; the composite (anchor, path) key stays unique.
 deriveLexicalInfos :: AstDoc -> LM.Identity -> Integer -> Either String [LexicalInfo]
 deriveLexicalInfos doc owner base=do
  plan<-analyzeLexicalThunkPlan doc owner
@@ -55,33 +64,67 @@ deriveLexicalInfos doc owner base=do
        [label]->Right label
        _->Left "lexical resume owner is missing or ambiguous"
  rows<-mapM (\(label,event)->case event of
-   Left thunk->pure (LexicalThunkInfo owner label (thunkLocal thunk) (thunkPath thunk) (thunkCaptures thunk))
+   Left thunk->pure (LexicalThunkInfo owner label (thunkLocal thunk) (thunkPath thunk) (thunkCaptures thunk) Nothing)
    Right site->do labelOwner<-entry (caseEntry site)
-                  pure (LexicalResumeInfo owner label labelOwner (casePath site) (caseSaved site))) indexed
- validateLexicalInfoRows owner base rows
+                  pure (LexicalResumeInfo owner label labelOwner (casePath site) (caseSaved site) Nothing)) indexed
+ let firstLocal=base+toInteger (length rows)
+     allowed=case docLocalFunctionGroups doc owner of
+       Right groups->zip (concatMap (map localFunctionIdentity . localFunctionGroupMembers) groups) [firstLocal..]
+       Left _->[]
+ validateLexicalInfoRows owner base allowed rows
  pure rows
  where eventPath (Left thunk)=thunkPath thunk
        eventPath (Right site)=casePath site
 
-validateLexicalInfoRows :: LM.Identity -> Integer -> [LexicalInfo] -> Either String ()
-validateLexicalInfoRows owner base rows=do
+-- | A lexical owner routes through the lexical family only while no static
+-- local-function group is present. Group owners keep the scalar refusal
+-- until the local-function emission slice lands their methods. Presence
+-- is syntactic, so routing cannot regress on documents the closure
+-- analysis does not cover.
+lexicalRouteIsStandalone :: AstDoc -> LM.Identity -> Bool
+lexicalRouteIsStandalone doc owner=
+ case deriveLexicalInfos doc owner 0 of
+  Right _->not (ownerHasStaticGroups doc owner)
+  Left _->False
+
+-- | Anchor identities render as binding/v/name/ord/parent on both the
+-- Haskell and Java sides of the wire contract.
+anchorKey :: Maybe AstIdent -> String
+anchorKey Nothing=""
+anchorKey (Just ident)="binding/v/"++identName ident
+ ++"/"++maybe "-1" show (identOrdinal ident)++"/"++maybe "" id (identParent ident)
+
+validateLexicalInfoRows :: LM.Identity -> Integer -> [(AstIdent,Integer)] -> [LexicalInfo] -> Either String ()
+validateLexicalInfoRows owner base anchors rows=do
  unless (validOwner owner && validLabel base && not (null rows) && length rows<=512 && map lexicalInfoOwner rows==replicate (length rows) owner
    && map lexicalInfoLabel rows==[base+1..base+toInteger (length rows)]
-   && map lexicalInfoPath rows==sortOn id (map lexicalInfoPath rows)
-   && nub (map lexicalInfoPath rows)==map lexicalInfoPath rows)
+   && orderedKeys==sortOn id orderedKeys
+   && nub orderedKeys==orderedKeys
+   && nub [(lexicalInfoFunction row,local) | row@(LexicalThunkInfo _ _ local _ _ _)<-rows]
+     ==[(lexicalInfoFunction row,local) | row@(LexicalThunkInfo _ _ local _ _ _)<-rows])
    (Left "lexical Info rows are not the complete dense source preorder")
  mapM_ one rows
  where
+ orderedKeys=[(anchorKey (lexicalInfoFunction row),lexicalInfoPath row) | row<-rows]
  one row=do
+   let anchor=lexicalInfoFunction row
+   unless (maybe True validLocal anchor)
+     (Left "lexical Info function anchor is not a local value-binding identity")
+   unless (maybe True (`elem` map fst anchors) anchor)
+     (Left "lexical Info function anchor is outside the owner's local functions")
    unless (validLabel (lexicalInfoLabel row) && all (`elem` [0,1]) (lexicalInfoPath row))
      (Left "lexical Info path/label is invalid")
    case row of
-     LexicalThunkInfo _ _ local _ captures->unless (validLocal local && validCaptures captures)
+     LexicalThunkInfo _ _ local _ captures _->unless (validLocal local && validCaptures captures)
        (Left "lexical thunk capture layout is invalid")
-     LexicalResumeInfo _ label entry path saved->do
+     LexicalResumeInfo _ label entry path saved anchor_->do
        unless (validCaptures saved && entry<label) (Left "lexical resume capture/entry layout is invalid")
-       let ancestors=sortOn (length . fst) [(p,n) | LexicalThunkInfo _ n _ p _<-rows,(p++[0]) `prefixOf` path]
-           expectedEntry=case reverse ancestors of (_,n):_->n; []->base
+       let ancestors=sortOn (length . fst) [(p,n) | LexicalThunkInfo _ n _ p _ anchor'<-rows,anchor'==anchor_,(p++[0]) `prefixOf` path]
+           expectedEntry=case reverse ancestors of
+             (_,n):_->n
+             []->case anchor_ of
+               Nothing->base
+               Just fn->case lookup fn anchors of Just fl->fl; Nothing->base
        unless (entry==expectedEntry) (Left "lexical resume does not belong to its nearest RHS entry")
 
 -- Identical document byte payloads in one module share one static Addr.
@@ -149,24 +192,28 @@ lexicalGlobalRefs doc owner=do
  rhsGlobals (AstBind _ (AstConRhs _ _ args _))=vars args
 
 encodeLexicalInfo :: (LM.Identity -> PJson) -> LexicalInfo -> PJson
-encodeLexicalInfo identity row=object (common++case row of
- LexicalThunkInfo _ _ local _ captures->
+encodeLexicalInfo identity row=object (common row++case row of
+ LexicalThunkInfo _ _ local _ captures _->
    [("role",PStr "thunk"),("local",encodeLocal local),("source_arity",PInt 0),("captures",PArr (map encodeCapture captures))]
- LexicalResumeInfo _ _ entry _ saved->
+ LexicalResumeInfo _ _ entry _ saved _->
    [("role",PStr "resume"),("entry_label",PInt entry),("incoming",PArr [PStr "lifted"]),("saved",PArr (map encodeCapture saved))])
- where common=[("owner",identity (lexicalInfoOwner row)),("label",PInt (lexicalInfoLabel row))
-              ,("info_index",PInt (lexicalInfoLabel row)),("path",encodePath (lexicalInfoPath row))]
+ where common info=[("owner",identity (lexicalInfoOwner info)),("label",PInt (lexicalInfoLabel info))
+              ,("info_index",PInt (lexicalInfoLabel info)),("path",encodePath (lexicalInfoPath info))]
+              ++[("function_id",encodeLocal fn) | Just fn<-[lexicalInfoFunction info]]
 
 decodeLexicalInfo :: (String -> JVal -> Either String LM.Identity) -> String -> JVal -> Either String LexicalInfo
 decodeLexicalInfo identity ctx value=do
  fields<-asObj ctx value
  role<-fieldStr fields "role"
  let common=["owner","label","info_index","path","role"]
- keys ctx (common++case role of "thunk"->["local","source_arity","captures"]; "resume"->["entry_label","incoming","saved"]; _->[]) [] fields
+ keys ctx (common++case role of "thunk"->["local","source_arity","captures"]; "resume"->["entry_label","incoming","saved"]; _->[]) ["function_id"] fields
  owner<-planField "owner" fields >>= identity (ctx++".owner")
  label<-fieldInt fields "label"
  index<-fieldInt fields "info_index"
  path<-planField "path" fields >>= decodePath
+ anchor<-case lookup "function_id" fields of
+   Nothing->pure Nothing
+   Just raw->Just <$> (decodeLocal raw)
  unless (validOwner owner && validLabel label && index==label) (Left "lexical label/index mismatch")
  case role of
    "thunk"->do
@@ -174,13 +221,13 @@ decodeLexicalInfo identity ctx value=do
      arity<-fieldInt fields "source_arity"
      captures<-planField "captures" fields >>= decodeCaptures
      unless (arity==0) (Left "captured source thunk must remain nullary")
-     pure (LexicalThunkInfo owner label local path captures)
+     pure (LexicalThunkInfo owner label local path captures anchor)
    "resume"->do
      entry<-fieldInt fields "entry_label"
      incoming<-planField "incoming" fields >>= asArr "lexical incoming" >>= mapM (asStr "lexical incoming[]")
      saved<-planField "saved" fields >>= decodeCaptures
      unless (validLabel entry && entry<label && incoming==["lifted"]) (Left "lexical resume incoming/entry contract is invalid")
-     pure (LexicalResumeInfo owner label entry path saved)
+     pure (LexicalResumeInfo owner label entry path saved anchor)
    _->Left "unknown lexical Info role"
 
 encodeLiteralUse :: LiteralUse -> PJson

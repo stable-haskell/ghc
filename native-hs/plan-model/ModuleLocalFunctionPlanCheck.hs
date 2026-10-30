@@ -4,10 +4,13 @@
 module Main (main) where
 
 import Control.Monad (unless)
-import Data.List (nub)
+import Data.List (isInfixOf, nub)
+import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json (parseJson)
-import ModuleLexicalInfo (deriveLexicalInfos)
+import ModuleLexicalInfo
+ (deriveLexicalInfos, decodeLexicalInfo, encodeLexicalInfo, lexicalInfoFunction
+ , validateLexicalInfoRows)
 import ModuleLocalFunctionInfo
 import ModuleLexicalThunkPlan
 import ModuleRequest (decodeIdentity, encodeIdentity)
@@ -17,6 +20,7 @@ import System.Environment (getArgs)
 main :: IO ()
 main = do
   syntheticControls
+  anchorControls
   args <- getArgs
   path <- case args of
     [] -> pure "tests/e2e/fixtures/upstream-cgrun008/Main.jstg.json"
@@ -149,6 +153,39 @@ syntheticControls = do
           (AstApp first [AstVar dataA]))
   assert "missing captured local is refused despite an ambient unrelated local"
     (isLeft (analyzeLocalFunctionGroups missing))
+
+anchorControls :: IO ()
+anchorControls = do
+  let owner = LM.Identity "binding" "main" "Main" "main_sat" "v" (Just 0) Nothing
+      fn = AstIdent BindingEntity Nothing Nothing "v" "ds" Nothing (Just 0)
+      other = AstIdent BindingEntity Nothing Nothing "v" "ds5" Nothing (Just 0)
+      local name ord = AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ord)
+      unanchored = LexicalThunkInfo owner 1 (local "t" 1) [0] [] Nothing
+      anchored = LexicalThunkInfo owner 2 (local "u" 2) [0] [] (Just fn)
+  assert "absent anchor keeps the public-body numeric path" (lexicalInfoFunction unanchored == Nothing)
+  assert "present anchor names the local function body" (lexicalInfoFunction anchored == Just fn)
+  either fail pure (validateLexicalInfoRows owner 0 [(fn,3)] [unanchored,anchored])
+  assert "unknown anchor refuses" (isLeft (validateLexicalInfoRows owner 0 [] [unanchored,anchored]))
+  assert "duplicated anchor and path refuses"
+    (isLeft (validateLexicalInfoRows owner 0 [(fn,3)] [unanchored,anchored,anchored]))
+  let clashing = LexicalThunkInfo owner 3 (local "w" 3) [0] [] (Just other)
+  assert "distinct anchors may share the numeric path"
+    (case validateLexicalInfoRows owner 0 [(fn,4),(other,5)] [unanchored,anchored,clashing] of
+      Right _ -> True; Left _ -> False)
+  let publicJson = renderJson (encodeLexicalInfo encodeIdentity unanchored)
+      anchoredJson = renderJson (encodeLexicalInfo encodeIdentity anchored)
+  assert "absent anchor omits the wire key" (not ("function_id" `isInfixOf` publicJson))
+  assert "present anchor carries the wire key" ("function_id" `isInfixOf` anchoredJson)
+  encoded <- either fail pure (parseJson anchoredJson)
+  decoded <- either fail pure (decodeLexicalInfo decodeIdentity "lexical_infos[]" encoded)
+  assert "anchored wire row roundtrips with its function identity" (decoded == anchored)
+  let thunkInFn = LexicalThunkInfo owner 1 (local "t" 1) [0] [] (Just fn)
+      resumeInFn = LexicalResumeInfo owner 2 1 [0,0,1] [] (Just fn)
+  either fail pure (validateLexicalInfoRows owner 0 [(fn,3)] [thunkInFn,resumeInFn])
+  let foreignEntry = LexicalResumeInfo owner 2 0 [0,0,1] [] (Just fn)
+  assert "anchored resume with a foreign entry refuses"
+    (isLeft (validateLexicalInfoRows owner 0 [(fn,3)] [thunkInFn,foreignEntry]))
+  putStrLn "ModuleLocalFunctionPlanCheck: lexical function_id anchor contract passed"
 
 sourceMainSat :: AstDoc -> IO (AstIdent, AstExpr)
 sourceMainSat doc = case

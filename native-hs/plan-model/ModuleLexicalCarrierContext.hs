@@ -16,9 +16,7 @@ import ModulePrivateInfo (piOwner,piLabel)
 import ModuleRequest
 
 lexicalSourceShape :: AstDoc -> LM.Identity -> Bool
-lexicalSourceShape doc ident = case deriveLexicalInfos doc ident 0 of
-  Right _ -> True
-  Left _ -> False
+lexicalSourceShape doc ident = lexicalRouteIsStandalone doc ident
 
 requestLexicalScopes :: ModuleRequest -> Either String [LexicalMethodScope]
 requestLexicalScopes req = do
@@ -34,9 +32,9 @@ requestLexicalScopes req = do
           rows = bodyAltLexicalInfos alt
       pure (LexicalMethodScope owner primary (miIndex primary) False : map scope rows)
     scope row = case row of
-      LexicalThunkInfo owner label _ _ _ ->
+      LexicalThunkInfo owner label _ _ _ _ ->
         LexicalMethodScope owner (lexicalMethodInfo row) (fromInteger label) True
-      LexicalResumeInfo owner _ entry _ _ ->
+      LexicalResumeInfo owner _ entry _ _ _ ->
         LexicalMethodScope owner (lexicalMethodInfo row) (fromInteger entry) False
 
 validateRequestFinishedMethods

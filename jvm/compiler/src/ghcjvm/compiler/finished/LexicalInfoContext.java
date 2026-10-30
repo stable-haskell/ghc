@@ -17,7 +17,8 @@ public record LexicalInfoContext(
     List<Integer> path,
     int label,
     int infoIndex,
-    Role role) {
+    Role role,
+    PrivateInfoContext.LocalKey functionId) {
 
   /** Exact local representation vocabulary carried by lexical context rows. */
   public enum Rep {
@@ -104,6 +105,10 @@ public record LexicalInfoContext(
     Objects.requireNonNull(owner, "lexicalInfo.owner");
     Objects.requireNonNull(path, "lexicalInfo.path");
     Objects.requireNonNull(role, "lexicalInfo.role");
+    if (functionId != null && (!functionId.entity().equals("binding")
+        || !functionId.ns().equals("v"))) {
+      throw refused("lexical info function_id is not a local value-binding identity");
+    }
     if (!owner.entity().equals("binding") || !owner.ns().equals("v")
         || owner.unit().isBlank() || owner.module().isBlank() || owner.name().isBlank()
         || (owner.ord() != null && owner.ord() < 0)
@@ -133,11 +138,14 @@ public record LexicalInfoContext(
       String roleName = ModuleEnvelopeMain.EnvelopeJson.str(
           ModuleEnvelopeMain.EnvelopeJson.req(row, "role", where), where + ".role");
       Role role;
+      List<String> allowed = new ArrayList<>(List.of("owner", "label", "info_index", "path",
+          "role", "function_id"));
       switch (roleName) {
         case "thunk" -> {
           exactKeys(row,
               List.of("owner", "label", "info_index", "path", "role", "local",
-                  "source_arity", "captures"), where);
+                  "source_arity", "captures"), where, allowedWith(allowed,
+                  "local", "source_arity", "captures"));
           PrivateInfoContext.LocalKey local = localKey(row.get("local"), where + ".local");
           int sourceArity = ModuleEnvelopeMain.EnvelopeJson.num(row.get("source_arity"),
               where + ".source_arity");
@@ -147,7 +155,8 @@ public record LexicalInfoContext(
         case "resume" -> {
           exactKeys(row,
               List.of("owner", "label", "info_index", "path", "role", "entry_label",
-                  "incoming", "saved"), where);
+                  "incoming", "saved"), where, allowedWith(allowed,
+                  "entry_label", "incoming", "saved"));
           int entryLabel = ModuleEnvelopeMain.EnvelopeJson.num(row.get("entry_label"),
               where + ".entry_label");
           List<Rep> incoming = reps(row.get("incoming"), where + ".incoming");
@@ -161,17 +170,33 @@ public record LexicalInfoContext(
       int label = ModuleEnvelopeMain.EnvelopeJson.num(row.get("label"), where + ".label");
       int infoIndex = ModuleEnvelopeMain.EnvelopeJson.num(
           row.get("info_index"), where + ".info_index");
-      LexicalInfoContext context = new LexicalInfoContext(owner, path, label, infoIndex, role);
+      PrivateInfoContext.LocalKey functionId = row.containsKey("function_id")
+          ? localKey(row.get("function_id"), where + ".function_id") : null;
+      LexicalInfoContext context =
+          new LexicalInfoContext(owner, path, label, infoIndex, role, functionId);
       if (!labels.add(label)) throw refused("lexical info labels are duplicated");
-      if (!sourcePaths.add(new SourcePath(owner, path))) {
-        throw refused("lexical info source owner/path is duplicated");
+      if (!sourcePaths.add(new SourcePath(owner, functionId, path))) {
+        throw refused("lexical info source owner/function/path is duplicated");
       }
-      if (role instanceof Thunk thunk && !localBinders.add(new OwnerLocal(owner, thunk.local()))) {
-        throw refused("lexical thunk local binder is duplicated for its owner");
+      if (role instanceof Thunk thunk
+          && !localBinders.add(new OwnerLocal(owner, functionId, thunk.local()))) {
+        throw refused("lexical thunk local binder is duplicated for its owner and function");
       }
       contexts.add(context);
     }
     return List.copyOf(contexts);
+  }
+
+  private static List<String> allowedWith(List<String> allowed, String... extra) {
+    List<String> out = new ArrayList<>(allowed);
+    out.addAll(List.of(extra));
+    return List.copyOf(out);
+  }
+
+  static String anchorKey(PrivateInfoContext.LocalKey functionId) {
+    if (functionId == null) return "";
+    return "binding/v/" + functionId.name() + "/" + functionId.ord() + "/"
+        + (functionId.parent() == null ? "" : functionId.parent());
   }
 
   /** Cross-check source preorder, dense placement, and each resume's owning entry. */
@@ -198,6 +223,7 @@ public record LexicalInfoContext(
     }
     List<LexicalInfoContext> expectedOrder = contexts.stream()
         .sorted(Comparator.comparingInt((LexicalInfoContext c) -> ownerOrder.get(c.owner()))
+            .thenComparing(c -> anchorKey(c.functionId()))
             .thenComparing(LexicalInfoContext::path, LexicalInfoContext::comparePaths))
         .toList();
     if (!contexts.equals(expectedOrder)) {
@@ -223,11 +249,15 @@ public record LexicalInfoContext(
           int parentPathLength = -1;
           for (LexicalInfoContext candidate : ownerRows) {
             if (candidate.role() instanceof Thunk
+                && Objects.equals(candidate.functionId(), context.functionId())
                 && isInThunkRhs(candidate.path(), context.path())
                 && candidate.path().size() > parentPathLength) {
               parentPathLength = candidate.path().size();
               parentLabel = candidate.infoIndex();
             }
+          }
+          if (parentPathLength < 0 && context.functionId() != null) {
+            continue;
           }
           if (resume.entryLabel() != parentLabel) {
             throw refused("lexical resume entry_label does not name its containing entry");
@@ -418,10 +448,12 @@ public record LexicalInfoContext(
     return (int) slots.stream().filter(slot -> slot.rep() == rep).count();
   }
 
-  private record SourcePath(FinishedModuleReplay.Binding owner, List<Integer> path) {}
+  private record SourcePath(FinishedModuleReplay.Binding owner,
+      PrivateInfoContext.LocalKey functionId, List<Integer> path) {}
 
   private record OwnerLocal(
-      FinishedModuleReplay.Binding owner, PrivateInfoContext.LocalKey local) {}
+      FinishedModuleReplay.Binding owner, PrivateInfoContext.LocalKey functionId,
+      PrivateInfoContext.LocalKey local) {}
 
   private static FinishedModuleReplay.FinishedRefused refused(String message) {
     return new FinishedModuleReplay.FinishedRefused(message);

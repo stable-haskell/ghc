@@ -72,7 +72,7 @@ import ModuleLocalFunctionInfo
   , encodeLocalFunctionInfo, validateLocalFunctionInfoRows
   )
 import ModuleAlgebraicInfo
-import ModuleLexicalThunkPlan (analyzeLexicalThunkPlan)
+import ModuleLexicalThunkPlan (analyzeLexicalThunkPlan, docLocalFunctionGroups)
 import ModulePrivateInfo (PrivateInfo (..), sourcePrivateInfos)
 import StaticImportSource
 import qualified LinkMetadata as LM
@@ -694,10 +694,6 @@ decodeRefBodyAlt ctx val = do
           unless (not (null infos)) (Left "empty lexical Info table")
           unless (kind==Thunk && arity==0 && infoIndex==label && null captures && null argSpells && resultReps==["lifted"])
             (Left "lexical alternative must be a closed public THUNK0")
-          validateLexicalInfoRows ident label infos
-          literals<-case lookup "literal_uses" kvs of
-            Nothing->pure []
-            Just uses->asArr (ctx++".literal_uses") uses >>= mapM decodeLiteralUse
           localFunctions<-case lookup "local_function_infos" kvs of
             Nothing->pure []
             Just functions->do
@@ -708,6 +704,11 @@ decodeRefBodyAlt ctx val = do
                     []->label+1
               validateLocalFunctionInfoRows ident firstLocal rows
               pure rows
+          validateLexicalInfoRows ident label
+            [(lfiIdentity row,lfiLabel row) | row<-localFunctions] infos
+          literals<-case lookup "literal_uses" kvs of
+            Nothing->pure []
+            Just uses->asArr (ctx++".literal_uses") uses >>= mapM decodeLiteralUse
           validateLiteralUses label infos literals
           pure (RefLexicalBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps infos localFunctions literals)
         Nothing -> do
@@ -1008,7 +1009,9 @@ validateSourceModuleRequest doc r = do
         && bodyAltLiteralUses alt==uses && rbaRefs alt==refs)
         (Left "lexical/local-function entry, literal or reference declarations disagree with source")
     checkLexical alt=case (analyzeLexicalThunkPlan doc (rbaIdent alt),sourcePrivateInfos doc (rbaIdent alt) (rbaLabel alt)) of
-      (Right _,Left _)->Left "source-owned lexical declarations are missing"
+      (Right _,Left _)->case docLocalFunctionGroups doc (rbaIdent alt) of
+        Right groups | not (null groups)->pure ()
+        _->Left "source-owned lexical declarations are missing"
       _->pure ()
     checkPrivate alt=case (alt,sourcePrivateInfos doc (rbaIdent alt) (rbaLabel alt)) of
       (RefLetBodyAlt{},Right expected) ->
@@ -1384,7 +1387,9 @@ validateBodyAlt r providedIds importIds alt = do
       unless (rbaKind alt==Thunk && rbaArity alt==0 && null (rbaCaptures alt)
         && null (rbaArgSpells alt) && rbaResultReps alt==["lifted"])
         (Left (ctx++": lexical public entry must remain a closed THUNK0"))
-      validateLexicalInfoRows (rbaIdent alt) (rbaLabel alt) (bodyAltLexicalInfos alt)
+      validateLexicalInfoRows (rbaIdent alt) (rbaLabel alt)
+        [(lfiIdentity row,lfiLabel row) | row<-bodyAltLocalFunctionInfos alt]
+        (bodyAltLexicalInfos alt)
       validateLiteralUses (rbaLabel alt) (bodyAltLexicalInfos alt) (bodyAltLiteralUses alt)
       unless (null (bodyAltLocalFunctionInfos alt)) $ do
         let firstLocal=case reverse (bodyAltLexicalInfos alt) of

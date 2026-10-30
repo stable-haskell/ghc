@@ -46,13 +46,13 @@ lowerLexicalThunkMethods _ _ _=Left "lexical methods require the explicit lexica
 
 one :: Context -> LexicalInfo -> Either String FinishedMethod
 one ctx row=case row of
- LexicalThunkInfo _ label localId path captures->do
+ LexicalThunkInfo _ label localId path captures _->do
    node<-atPath (rootBody ctx) path
    body<-case node of
      AstLet False [AstBind b AstClosure{closureBody=body}] _ | binderIdent b==localId->Right body
      _->Left "lexical thunk source allocation path changed"
    entryMethod ctx label path captures body (lexicalMethodInfo row)
- LexicalResumeInfo _ label entry path saved->do
+ LexicalResumeInfo _ label entry path saved _->do
    (captures,body)<-entrySource ctx entry
    locals<-localsFor captures body
    node<-atPath (rootBody ctx) path
@@ -84,8 +84,8 @@ entryMethod ctx label path captures body info=do
 entrySource :: Context -> Integer -> Either String ([LexicalCapture],AstExpr)
 entrySource ctx label
  | label==rbaLabel (alternative ctx)=Right ([],rootBody ctx)
- | otherwise=case [row | row@(LexicalThunkInfo _ n _ _ _)<-infos ctx,n==label] of
-   [LexicalThunkInfo _ _ ident path captures]->do
+ | otherwise=case [row | row@(LexicalThunkInfo _ n _ _ _ _)<-infos ctx,n==label] of
+   [LexicalThunkInfo _ _ ident path captures _]->do
      node<-atPath (rootBody ctx) path
      case node of AstLet False [AstBind b AstClosure{closureBody=body}] _ | binderIdent b==ident->Right (captures,body)
                   _->Left "lexical entry source path changed"
@@ -111,10 +111,10 @@ emit ctx label locals path expression=case expression of
    branch<-emit ctx label locals (path++[1]) body
    pure (value++[store target]++branch)
  AstCase (AstApp fun args) _ (AlgAlt _) _->do
-   row<-case [r | r@(LexicalResumeInfo _ _ _ p _)<-infos ctx,p==path] of
+   row<-case [r | r@(LexicalResumeInfo _ _ _ p _ _)<-infos ctx,p==path] of
      [r]->Right r
      _->Left "lexical suspension lacks its exact resume row"
-   saved<-case row of LexicalResumeInfo _ _ _ _ saved->Right saved; _->Left "expected resume"
+   saved<-case row of LexicalResumeInfo _ _ _ _ saved _->Right saved; _->Left "expected resume"
    payload<-concat <$> mapM (pushSaved locals) ([c | c<-saved,captureReps c==[AstRep "int"]]++[c | c<-saved,captureReps c==[AstRep "lifted"]])
    call<-tailCall ctx locals fun args
    pure (payload++[FLoadRef 1]++ownInfo ctx (lexicalInfoLabel row)
@@ -124,7 +124,7 @@ emit ctx label locals path expression=case expression of
 
 thunkAllocation :: Context -> [Local] -> [Int] -> Local -> Either String [FinishedOp]
 thunkAllocation ctx locals path target=do
- (label,captures)<-case [(label,caps) | LexicalThunkInfo _ label ident p caps<-infos ctx,p==path,ident==identity target] of
+ (label,captures)<-case [(label,caps) | LexicalThunkInfo _ label ident p caps _<-infos ctx,p==path,ident==identity target] of
    [(label,caps)]->Right (label,caps)
    _->Left "fresh thunk allocation lacks its exact source entry/captures"
  wordsCode<-mapM (\c->loadVar ctx locals (captureIdentity c)) [c | c<-captures,captureReps c==[AstRep "int"]]
@@ -203,7 +203,7 @@ reservation ctx locals path expression=case expression of
  AstLet _ _ body->reservation ctx locals (path++[1]) body
  AstCase _ _ (PrimAlt _) [AstAlt _ _ body]->reservation ctx locals (path++[1]) body
  AstCase (AstApp _ args) _ (AlgAlt _) _->do
-   saved<-case [saved | LexicalResumeInfo _ _ _ p saved<-infos ctx,p==path] of [s]->Right s;_->Left "reservation has no source resume"
+   saved<-case [saved | LexicalResumeInfo _ _ _ p saved _<-infos ctx,p==path] of [s]->Right s;_->Left "reservation has no source resume"
    tailCost<-callCost args
    pure (plus tailCost (length [() | c<-saved,captureReps c==[AstRep "int"]],1+length [() | c<-saved,captureReps c==[AstRep "lifted"]]))
  AstApp _ args->callCost args

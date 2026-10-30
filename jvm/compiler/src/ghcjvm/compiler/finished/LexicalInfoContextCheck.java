@@ -373,6 +373,45 @@ public final class LexicalInfoContextCheck {
     placementRefused("lexical labels must remain dense", labelHole, publicEntries);
     placementRefused("owner must join public entry inventory", valid, Map.of());
 
+    Map<String, Object> anchoredThunk = copy(localThunk);
+    anchoredThunk.put("function_id", local("ds", 0));
+    anchoredThunk.put("label", 4);
+    anchoredThunk.put("info_index", 4);
+    List<LexicalInfoContext> anchored = parse(List.of(localThunk, nestedResume, publicResume,
+        anchoredThunk));
+    check("absent anchor keeps the public-body numeric path",
+        anchored.get(0).functionId() == null);
+    check("present anchor names the local function body",
+        anchored.get(3).functionId() != null
+            && anchored.get(3).functionId().name().equals("ds"));
+    LexicalInfoContext.validatePlacement(anchored, publicEntries);
+    check("anchored rows ride the dense label range after the public body", true);
+
+    Map<String, Object> samePathOtherAnchor = copy(anchoredThunk);
+    samePathOtherAnchor.put("function_id", local("ds5", 1));
+    samePathOtherAnchor.put("label", 5);
+    samePathOtherAnchor.put("info_index", 5);
+    List<LexicalInfoContext> shared = parse(List.of(localThunk, nestedResume, publicResume,
+        anchoredThunk, samePathOtherAnchor));
+    check("distinct anchors may share the numeric path", shared.size() == 5);
+
+    Map<String, Object> duplicateAnchorPath = copy(anchoredThunk);
+    refused("duplicate anchor and path refuses",
+        List.of(localThunk, anchoredThunk, duplicateAnchorPath));
+    Map<String, Object> duplicateAnchorLocal = copy(anchoredThunk);
+    duplicateAnchorLocal.put("path", List.of(0, 1));
+    duplicateAnchorLocal.put("label", 5);
+    duplicateAnchorLocal.put("info_index", 5);
+    refused("duplicate anchor and local binder refuses",
+        List.of(localThunk, anchoredThunk, duplicateAnchorLocal));
+    Map<String, Object> badAnchorEntity = copy(anchoredThunk);
+    badAnchorEntity.put("function_id",
+        Map.of("entity", "constructor", "name", "ds", "ns", "d", "ord", 0));
+    refused("anchor must be a local value-binding identity", List.of(badAnchorEntity));
+    Map<String, Object> missingAnchorOrd = copy(anchoredThunk);
+    missingAnchorOrd.put("function_id", Map.of("entity", "binding", "name", "ds", "ns", "v"));
+    refused("anchor without ordinal refuses", List.of(missingAnchorOrd));
+
     if (args.length == 2 && args[0].equals("--actual-request")) {
       actualT7689(Path.of(args[1]));
     } else if (args.length != 0) {

@@ -77,6 +77,7 @@ public final class LocalFunctionInfoContextCheck {
 
     testMethodJoin(context);
     testAfterLexicalInfo();
+    testLexicalAnchors();
     System.out.println("PASS " + checks + " local Function context and Info join checks");
   }
 
@@ -120,7 +121,7 @@ public final class LocalFunctionInfoContextCheck {
     PrivateInfoContext.LocalKey localThunk = new PrivateInfoContext.LocalKey(
         "binding", "v", "outerThunk", 2, null);
     LexicalInfoContext lexical = new LexicalInfoContext(owner, List.of(0), 9, 9,
-        new LexicalInfoContext.Thunk(localThunk, 0, List.of()));
+        new LexicalInfoContext.Thunk(localThunk, 0, List.of()), null);
     List<FinishedModuleReplay.FinishedMethod> methods = List.of(
         method(owner, 8, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1),
         method(owner, 9, FinishedModuleReplay.InfoKind.THUNK, 0, 0, 0),
@@ -137,6 +138,49 @@ public final class LocalFunctionInfoContextCheck {
       throw new AssertionError("accepted " + name);
     } catch (FinishedModuleReplay.FinishedRefused expected) {
       // Expected refusal at the source-to-Info join.
+    }
+  }
+
+  private static void testLexicalAnchors() {
+    LocalFunctionInfoContext fn =
+        LocalFunctionInfoContext.parse(List.of(row(11, "ds", 0))).getFirst();
+    FinishedModuleReplay.Binding owner = fn.owner();
+    PrivateInfoContext.LocalKey anchor = localKey("ds", 0);
+    PrivateInfoContext.LocalKey thunkLocal = localKey("t", 9);
+    LexicalInfoContext anchoredThunk = new LexicalInfoContext(owner, List.of(0), 9, 9,
+        new LexicalInfoContext.Thunk(thunkLocal, 0, List.of()), anchor);
+    LexicalInfoContext anchoredResume = new LexicalInfoContext(owner, List.of(0, 0, 1), 10, 10,
+        new LexicalInfoContext.Resume(9, List.of(LexicalInfoContext.Rep.LIFTED), List.of()),
+        anchor);
+    List<FinishedModuleReplay.FinishedMethod> methods = List.of(
+        method(owner, 8, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1),
+        method(owner, 9, FinishedModuleReplay.InfoKind.THUNK, 0, 0, 0),
+        method(owner, 10, FinishedModuleReplay.InfoKind.RETURN_POINT, 1, 0, 1),
+        method(owner, 11, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1));
+    check("anchored lexical rows join the same-owner local function",
+        LocalFunctionFinishedChecks.validate(methods, List.of(fn),
+            List.of(anchoredThunk, anchoredResume)).equals(Set.of(3)));
+    LexicalInfoContext foreignAnchor = new LexicalInfoContext(owner, List.of(0, 0, 1), 10, 10,
+        new LexicalInfoContext.Resume(9, List.of(LexicalInfoContext.Rep.LIFTED), List.of()),
+        new PrivateInfoContext.LocalKey("binding", "v", "unknown", 7, null));
+    refusesAnchoredJoin("lexical anchor outside the owner's local functions", methods,
+        List.of(fn), List.of(anchoredThunk, foreignAnchor));
+    LexicalInfoContext foreignEntry = new LexicalInfoContext(owner, List.of(0, 0, 1), 10, 10,
+        new LexicalInfoContext.Resume(8, List.of(LexicalInfoContext.Rep.LIFTED), List.of()),
+        anchor);
+    refusesAnchoredJoin("anchored resume with a foreign entry", methods,
+        List.of(fn), List.of(anchoredThunk, foreignEntry));
+  }
+
+  private static void refusesAnchoredJoin(String name,
+      List<FinishedModuleReplay.FinishedMethod> methods,
+      List<LocalFunctionInfoContext> functions, List<LexicalInfoContext> lexical) {
+    checks++;
+    try {
+      LocalFunctionFinishedChecks.validate(methods, functions, lexical);
+      throw new AssertionError("accepted " + name);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // Expected refusal at the anchor-to-function join.
     }
   }
 

@@ -70,6 +70,7 @@ final class LocalFunctionFinishedChecks {
         if (!positions.add(position)) throw refused("local Function Info method is claimed more than once");
       }
     }
+    checkLexicalAnchors(byOwner, lexicalInfos);
     return Set.copyOf(positions);
   }
 
@@ -120,6 +121,53 @@ final class LocalFunctionFinishedChecks {
     }
     if (found < 0) throw refused("local Function method binding/label/Info is missing");
     return found;
+  }
+
+  /**
+   * Every lexical function_id must name a same-owner local function, and an
+   * anchored resume must resolve to a same-anchor thunk or its function entry.
+   */
+  private static void checkLexicalAnchors(
+      Map<FinishedModuleReplay.Binding, List<LocalFunctionInfoContext>> byOwner,
+      List<LexicalInfoContext> lexicalInfos) {
+    for (LexicalInfoContext lexical : lexicalInfos) {
+      if (lexical.functionId() == null) continue;
+      List<LocalFunctionInfoContext> rows = byOwner.get(lexical.owner());
+      LocalFunctionInfoContext anchor = null;
+      if (rows != null) {
+        for (LocalFunctionInfoContext row : rows) {
+          if (row.id().equals(lexical.functionId())) anchor = row;
+        }
+      }
+      if (anchor == null) {
+        throw refused("lexical function_id is outside the owner's local functions");
+      }
+      if (lexical.role() instanceof LexicalInfoContext.Resume resume) {
+        boolean resolved = resume.entryLabel() == anchor.label();
+        for (LexicalInfoContext candidate : lexicalInfos) {
+          if (candidate.role() instanceof LexicalInfoContext.Thunk
+              && candidate.owner().equals(lexical.owner())
+              && candidate.functionId() != null
+              && candidate.functionId().equals(lexical.functionId())
+              && candidate.path().size() < lexical.path().size()
+              && lexical.path().subList(0, candidate.path().size() + 1)
+                  .equals(appendZero(candidate.path()))
+              && candidate.label() == resume.entryLabel()) {
+            resolved = true;
+          }
+        }
+        if (!resolved) {
+          throw refused(
+              "anchored lexical resume does not name its function body or entry thunk");
+        }
+      }
+    }
+  }
+
+  private static List<Integer> appendZero(List<Integer> path) {
+    List<Integer> out = new ArrayList<>(path);
+    out.add(0);
+    return List.copyOf(out);
   }
 
   private static FinishedModuleReplay.FinishedRefused refused(String message) {
