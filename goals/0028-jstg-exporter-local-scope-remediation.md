@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 05:12 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** remains
+Updated 2026-10-31 05:29 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** remains
 the latest routing directive (2026-10-30 14:30). Root is senior integration,
 consequential review and single-heavy owner. No new Codex authors/research
 lanes. Practical policy af5c1feb4 adopted as fd0685a92; docs reservation released.
@@ -2266,27 +2266,36 @@ Historical failed native tool setups remain recorded.
 
 | Owner | Actual state and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root | Integration43ece447d; stable qualifiedfd1 installation; consequential R1–R4 review and single heavy ownership | Consume coherent scheduler/profile delivery; focused native-producer diagnostic then one assembled installed scheduler/JAR batch. |
-| Muse scheduler | Retained context7ddaeca5, PID62202 started05:10:53; owns native REF/ModuleSched*/ModuleRuntime*/necessary collection/request/emitter wiring and loaned FinishedMethod/profile paths. Sat/catch children delivered, zero active at last observation | Native array/capture helpers afac587a2/c3cc65892 passed all3 helper checks. R1 resume-profile WIP UNCOMPILED. Compile it under existing NORMAL guard, fix actual diagnostics and wire emitter. Root returned a concrete payload-pop offset/adjacency concern plus reference-bank live-extent risk. Independent bounded-array Java codec/replay child explicitly requested now; not counted active until started. |
-| Muse native-reference author | Completed8c1890e9b, normal terminal04:53:07; child0, not active implementation. Owns only scheduling test/native tool helper; R2 writer work retained | Native reference qualification now PASS; no repeated check. Full installed test waits for compiler implementation. Retained for concrete corrections. |
-| Earlier runtime/ledger authors | Completed, no active writers; fixes packaged in unchanged RTS421 | Actual JVM scheduling/STM/parked-input qualification remains open. No filler audit or invented runtime fix. |
+| Root | Integration43ece447d; stable qualifiedfd1 installation; consequential R1–R4 review and single heavy ownership | Review/consume coherent compiler batch; focused actual native-producer diagnostic then assembled installed scheduling/JAR acceptance. |
+| Muse scheduler | Retained context7ddaeca5 resumed05:27:53 after normal terminal05:25:54 consumed. Isolated native scheduler/REF/request/collection/scaffold and mechanical Java ownership; loaned FinishedMethod/profile paths | Source2f3aec5aa validator PASS9.356 s after retained initial17.648 s failure. cf847f69f bank-clear admission PASS4.171 s after unreserved-fixture failure36.299 s (frame checks preserved). Both source components; source-bound prefix adjacency/real entry-label review remains unresolved and NOT integrated. Consume Java delivery and finish actual emitter: sat/fork/catch currently still staged. |
+| Muse Java child | Delivered057dc93c7 in isolated child branch; completed, not active implementation. Owns FinishedModuleReplay.java/new FinishedModuleArrayCheck.java; Root reviewed bounded count codec/replay delta | Parent must merge and run focused Java array + existing replay checks; retain author through corrections. Existing native array/sat/catch helper passes carry at their bindings. No Java execution claimed yet. |
+| Muse native-reference author | Completed8c1890e9b, integrated43ece447d; no active child. Scheduling test ownership released back to main workflow | Native reference PASS above; do not rerun unchanged. JVM full program remains UNRUN pending actual compiler emission. |
+| Earlier runtime/ledger authors | Completed, no active writers; fixes packaged in unchanged RTS421 | Actual JVM scheduling/STM/parked-input qualification remains open. No filler audits. |
 
-At this update one Muse implementation parent is live, its delivered sat/catch
-children and native-reference author are not counted active. Up to three
-isolated disjoint children are available for genuine independent compiler
-outcomes, within six writers including Root/all descendants and actual host
-capacity. The bounded-array Java interface is ready and does not wait for R1;
-parent has instructions to fill that useful slot. One heavy job only. Scheduler
-has affected NORMAL-check permission after the now-terminal reference cohort,
-through its unchanged05:30:05 source window; no full producer/install run yet.
+One Muse implementation parent is live at this update; completed sat/catch/
+Java/oracle authors are retained and not counted active. Parent is instructed
+to use up to three useful isolated child outcomes (native sat/catch helpers
+and mechanical Java mirror after stable interface), Root+parent+3<=5 within
+six-writer hard cap. Shared native emitter/context still belongs to parent;
+no competing writers. Actual child refills must be observed, not inferred.
 
-Latest native scheduler source c3cc65892 contains real source-derived sat
-capture planning and bounded array IR; all3 focused seq/sat/catch helpers PASS.
-This proves components, not full emitted sat/fork/catch execution. Previous
-normal terminal05:02:16 was consumed before retained continuation05:10:53.
-Source-run model accounting retains113 distinct prior-run tasks; the earlier
-zero-usage timestamp filter was invalid. Each invocation has a finite CLI
-ceiling and the unchanged source wall deadline; product caps were not raised.
+New finite source window05:27:46–07:27:46 KST, per-call512 model-step ceiling,
+owned source RSS4GiB/process24/journal2GiB/worktree-growth25GiB/no-output1200
+unchanged. This prospective source allocation follows a normal completed
+run, preserves prior usage/failures, and does not reset compiler/test budgets.
+Affected NORMAL checks may run serially when global guard FREE; full producer/
+install/program waits for coherent batch and Root review. Parent retains
+large end-to-end ownership and author fixes; no per-edit approval loop.
+
+Root review asks the selected R1 prologue to rule out an intervening call
+between moving incoming state to a local and the stack pops, and to accept the
+actual emitted leading label. This is a concrete changed-protocol check, not
+an added universal proof requirement. Bank clearing must preserve live values;
+its opcode admission pass alone is not checking-enabled execution evidence.
+The next observable JVM milestone is still fresh compiled scheduling source
+through native producer/installed command and two copied JAR launches exact48B,
+then genuine parked-input wakeup before EOF. Current lowerer still explicitly
+refuses capturing sat/fork/catch paths; helper deliveries do not close them.
 
 Root semantic decisions in the existing external ROOT-SHARED-DECISION.json /
 ROOT-R1-SCOPE-ADOPTION.json:
