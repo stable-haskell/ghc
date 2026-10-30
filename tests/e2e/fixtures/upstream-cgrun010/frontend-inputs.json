@@ -1,0 +1,37 @@
+{
+  "implementation_source": "9f757f18f077483a61f5ed6fe87e700309d48a17 (frontend capture only); pinned2c2ebfa8",
+  "argv": [
+    "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend",
+    "--jstg-out",
+    "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/tuple010-frontend-capture-1/jstg",
+    "-O0",
+    "-no-link",
+    "-no-user-package-db",
+    "-package-env",
+    "-",
+    "-outputdir",
+    "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/tuple010-frontend-capture-1/ghc",
+    "-i/private/tmp/jvm-ghc-0029-admitted/shell-tmp/tuple010-frontend-capture-1/source",
+    "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/tuple010-frontend-capture-1/source/cgrun010.hs"
+  ],
+  "env": {
+    "TMPDIR": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/tuple010-frontend-capture-1/tmp",
+    "USER": "angerman",
+    "PATH": "/nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin:/nix/store/0y55d4qc8fmdhmn3c890m0zbaksprycj-coreutils-9.11/bin:/usr/bin:/bin",
+    "PWD": "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-0029-recovery-20261028",
+    "SHLVL": "0",
+    "HOME": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/tuple010-frontend-capture-1/home",
+    "LC_CTYPE": "C.UTF-8",
+    "XDG_CONFIG_HOME": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/tuple010-frontend-capture-1/home/.config",
+    "XDG_CACHE_HOME": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/tuple010-frontend-capture-1/home/.cache"
+  },
+  "files": {
+    "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+    "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend-tools-path.txt": "89ca76ca73f4ffc1398d1a84d6b314de906bc3a9e3d639c3bc5aad2fe9bdaa73",
+    "/private/tmp/jvm-ghc-0029-admitted/compiler-usererror-capture-frontend.sb": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+    "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/testsuite/tests/codeGen/should_run/all.T": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+    "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/testsuite/tests/codeGen/should_run/cgrun010.stdout": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58",
+    "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/tuple010-frontend-capture-1/source/cgrun010.hs": "461806d9f0f46b8c38a61cf74accad2ce1aba32c67cb064c965d24d35b96358a"
+  },
+  "scope": "frontend-only source-shape diagnosis; no backend/JAR qualification"
+}

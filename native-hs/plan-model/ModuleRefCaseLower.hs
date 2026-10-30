@@ -24,6 +24,8 @@ import ModuleIntConstructorLetLower
 import ModuleFpFmaCallLower
 import ModuleDoubleFmaCallLower
 import ModuleFpFmaLower (fpFmaShape, lowerFpFmaMethod)
+import ModuleClosedLiteralCafPlan
+  (closedLiteralCafEntryInfo, closedLiteralCafPlan, closedLiteralCafShape, lowerClosedLiteralCafMethods)
 
 key :: AstIdent -> Maybe LM.Identity
 key (AstIdent BindingEntity (Just u) (Just m) "v" n p o)
@@ -53,6 +55,7 @@ caseShape doc ident = case source doc ident of
     , [()] == [() | AstExternal target _ _ _ _ _ <- astExternals doc,target==fun]
     , externalFunctionValue doc fun || (not (null actuals) && applyValueCallee doc fun (length actuals))
     , all (\arg -> case arg of AstVar v -> key v /= Nothing || v == voidPrimIdentity; AstLitArg _ -> False) actuals -> True
+  Just _ | closedLiteralCafShape doc ident -> True
   Just (_,AstClosure _ _ _ _ AstLet{} _ _) -> either (const False) (const True) (constructorPlan doc ident)
   Just (_,AstClosure "updatable" "caf" [] [] body@AstCase{} (Just [AstRep "lifted"]) Nothing) -> intCase body
   _ -> False
@@ -189,6 +192,7 @@ caseResumeLayout doc ident | fpFmaCallShape doc ident || doubleFmaCallShape doc 
 caseResumeLayout doc ident | fpFmaShape doc ident = Right []
 caseResumeLayout doc ident | boxedDoubleCaseShape doc ident = Right [(1,0,0)]
 caseResumeLayout doc ident | boxedFpCaseShape doc ident = Right []
+caseResumeLayout doc ident | closedLiteralCafShape doc ident = Right []
 caseResumeLayout doc ident | Right _ <- constructorPlan doc ident = Right []
 caseResumeLayout doc ident = do
   (_,rhs) <- maybe (Left "REF case source binding missing") Right (source doc ident)
@@ -328,6 +332,11 @@ validateSource doc rhs = walk (argsOf rhs) (maybe [] id (repsOf rhs)) (bodyOf rh
 -- result/saved lane and all emitted operations from the complete source.
 lowerRefCaseMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerRefCaseMethods doc req alt
+  | closedLiteralCafShape doc (rbaIdent alt) = do
+      expectedLabel <- sourceLabel doc (rbaIdent alt)
+      unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel)
+        (Left "literal CAF placement disagrees with source block allocation")
+      lowerClosedLiteralCafMethods doc req alt expectedLabel
   | fpFmaCallShape doc (rbaIdent alt) || doubleFmaCallShape doc (rbaIdent alt) = do
       expected <- sourceLabel doc (rbaIdent alt)
       unless (rbaLabel alt==expected && rbaInfoIndex alt==fromInteger expected)
@@ -361,6 +370,12 @@ lowerRefCaseMethods doc req alt
       unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel)
         (Left "boxed Float CAF placement disagrees with source block allocation")
       lowerBoxedFpCaseMethods doc req alt
+  | closedLiteralCafShape doc (rbaIdent alt) = do
+      expectedLabel <- sourceLabel doc (rbaIdent alt)
+      unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel)
+        (Left "literal CAF placement disagrees with source block allocation")
+      plan <- closedLiteralCafPlan doc (rbaIdent alt)
+      pure [closedLiteralCafEntryInfo plan expectedLabel]
   | Just (_,AstClosure _ _ _ _ AstLet{} _ _) <- source doc (rbaIdent alt) =
       lowerConstructorLetMethod doc req alt
 lowerRefCaseMethods doc req alt = do
