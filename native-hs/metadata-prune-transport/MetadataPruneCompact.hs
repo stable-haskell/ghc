@@ -1320,7 +1320,7 @@ reachProjected roots bindings constructors definitions = go Set.empty (Set.toLis
         Nothing -> Left ("static definition " ++ Text.unpack key ++ " has no args array")
       foldM (staticArgCompact key) work args
 
-    staticArgCompact key work arg = case arg of
+    staticArgCompact _key work arg = case arg of
       ProjStaticDep dep -> Right (dep : work)
       ProjStaticIgnore -> Right work
 
@@ -1509,7 +1509,7 @@ spliceRowArray :: (Text.Text -> Either String Bool) -> Text.Text -> Int
                -> Either String (Builder.Builder, Integer, Integer, Integer, Text.Text, Int)
 spliceRowArray decide arrText arrOff = do
   (rows, rest, off) <- arrayElements arrText arrOff 0 (spliceOneRow decide)
-  let keptPieces = [(builder, width) | Just (builder, width) <- rows]
+  let keptPieces = [(rowBuilder, rowWidth) | Just (rowBuilder, rowWidth) <- rows]
       orig = toInteger (length rows)
       kept = toInteger (length keptPieces)
       builder = Builder.fromText "["
