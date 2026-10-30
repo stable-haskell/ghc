@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 03:04 KST. BUILD; **MUSE-FIRST** remains the latest
+Updated 2026-10-31 03:19 KST. BUILD; **MUSE-FIRST** remains the latest
 routing instruction (2026-10-30 14:30), superseding late queued Luna messages.
 Root owns integration, consequential review and the single heavy slot.
 No new native Codex implementation/research lanes. Completed authors are not
@@ -2255,14 +2255,16 @@ Earlier qualified literal-CAF source `09dcd63d7` retains installed Hello/010/
 changed twin (exact Hello JVM!,7,11, two launches each); official cgrun010
 normal/-O0 1/1. Its three-case deadline after two passes and separate twin
 completion remain recorded. Prior qualified acc382 and 0145767017 prefixes
-and runnable artifacts are unchanged. New-prefix fresh Hello is next Root
-check after the author releases the focused slot. Goal0029 remains active;
+and runnable artifacts are unchanged. New-prefix fresh external Hello now also passes90.413 s, exact
+Hello JVM! LF/stderr0/exit0, two copied-JAR launches and maintained cleanup;
+`/private/tmp/jvm-ghc-public-info-fresh-hello-1/`. Its source/JAR are retained
+in the same current artifact directory. Goal0029 remains active;
 selected results are not full compatibility or whole-project completion.
 
 | Owner | Actual work and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root | Integration/review, stable passing fd1fc2f01 prefix, CURRENT/USAGE/result retention | Fresh Hello on the new consumer prefix after the focused lease releases; review coherent scheduler resume protocol before integration. |
-| Muse compiler | Active retained context7ddaeca5, isolated local-functions worktree. Owns ModuleRefCaseLower, ModuleSchedSeq/ModuleRuntime helpers and focused tests; additive native-sched-seq-check Make target loan | Correct incoming REF overwritten by saved-payload r0 publishing; strict -Wall/-Werror check of synthetic and actual captured O1 source. Exclusive NORMAL check lease to03:15 or earlier release. Full sat/fork/catch and parked-input source still incomplete. |
+| Root | Integration/review, stable passing fd1fc2f01 prefix, CURRENT/USAGE/result retention | Fresh Hello PASS90.413 s; review coherent scheduler resume protocol before integration. |
+| Muse compiler | Active retained context7ddaeca5, isolated local-functions worktree. Owns ModuleRefCaseLower, ModuleSchedSeq/ModuleRuntime helpers and focused tests; additive native-sched-seq-check Make target loan | Correct incoming REF overwritten by saved-payload r0 publishing; strict -Wall/-Werror check of synthetic and actual captured O1 source. Initial check slot to03:15 went unused; after fresh Hello, exclusive NORMAL check slot to03:27 or earlier release. Full sat/fork/catch and parked-input source still incomplete. |
 | Muse memory | Completed public-Info repair0cf18f6b7, integratedfd1fc2f01 and now full-program qualified. Retained for corrections; not active | No pending source fix. ByteArray result delivered in existing ROOT-INTEGRATED-ACCEPTANCE.json. |
 | Runtime / ledger authors | Completed, not active; runtime fixes packaged in unchanged RTS421; ledger retained | Compiled scheduling/STM/genuine parked-input qualification remains open; no ready independent confirmed RTS defect is invented to fill capacity. |
 

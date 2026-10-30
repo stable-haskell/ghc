@@ -672,6 +672,11 @@ one-heavy bounded project controller. Setup used existing
 `prepare-boot-archive-data` / `install-native-command` targets via the retained
 `/private/tmp/jvm-ghc-public-info-install-batch.py` command; the actual bound
 argv and results are in `/private/tmp/jvm-ghc-public-info-installed-setup-1/`.
+A further fresh external Hello compile on the same installation passed in
+90.413 s: two copied-JAR launches, exact `Hello JVM!\n`, empty runtime
+stderr, exit 0 and maintained cleanup assertions. `Hello.hs` / `Hello.jar`
+are preserved in the same artifact directory; evidence is
+`/private/tmp/jvm-ghc-public-info-fresh-hello-1/`.
 That setup took 480.872 s and rebuilt the mint helper through recursive Make;
 no skipped-build or startup-speedup claim is made. Previous native tool and
 public-Info linker failures remain recorded in acceptance attempts 1–3.
