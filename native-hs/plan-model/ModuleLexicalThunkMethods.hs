@@ -11,6 +11,7 @@ module ModuleLexicalThunkMethods
  , packArrays, tailCall, loadVar, clearRefs, bankRead, bankWrite
  , ownInfo, local, load, store, slot, temps, reserve ) where
 import Control.Monad (unless)
+import Data.List (nub)
 import Data.Maybe (isJust, isNothing)
 import qualified LinkMetadata as LM
 import FinishedMethod
