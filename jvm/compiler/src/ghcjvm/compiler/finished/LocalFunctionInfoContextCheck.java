@@ -74,8 +74,11 @@ public final class LocalFunctionInfoContextCheck {
     reverseLabels.put("info_index", 8);
     reverseLabels.put("path", List.of(Map.of("kind", "tick_body")));
     refused("source-order labels are strictly increasing", List.of(row, reverseLabels));
+    refused("source capture count above 64", List.of(oversizeCaptures()));
+    refused("physical capture count above 64", List.of(oversizePhysical()));
 
     testMethodJoin(context);
+    testSameOwnerGroup(context);
     testAfterLexicalInfo();
     testLexicalAnchors();
     System.out.println("PASS " + checks + " local Function context and Info join checks");
@@ -112,6 +115,76 @@ public final class LocalFunctionInfoContextCheck {
     } catch (FinishedModuleReplay.FinishedRefused expected) {
       // The ordinary binding-group gate must not silently accept a missing local-context row.
     }
+  }
+
+  private static void testSameOwnerGroup(LocalFunctionInfoContext first) {
+    Map<String, Object> secondRow = row(10, "ds5", 1);
+    secondRow.put("path", List.of(Map.of("kind", "tick_body")));
+    LocalFunctionInfoContext second =
+        LocalFunctionInfoContext.parse(List.of(secondRow)).getFirst();
+    FinishedModuleReplay.Binding owner = first.owner();
+    FinishedModuleReplay.FinishedMethod entry =
+        method(owner, 8, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1);
+    FinishedModuleReplay.FinishedMethod firstLocal =
+        method(owner, 9, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1);
+    FinishedModuleReplay.FinishedMethod secondLocal =
+        method(owner, 10, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1);
+    List<FinishedModuleReplay.FinishedMethod> methods =
+        List.of(entry, firstLocal, secondLocal);
+    check("two same-owner local rows join dense labels after the public entry",
+        LocalFunctionFinishedChecks.validate(methods, List.of(first, second), List.of())
+            .equals(Set.of(1, 2)));
+    checks++;
+    // Actual source profile: the owning public carrier is a THUNK0 entry
+    // (cgrun008-style lexical owners), while local rows stay FUNCTION.
+    FinishedModuleReplay.FinishedMethod thunkEntry =
+        method(owner, 8, FinishedModuleReplay.InfoKind.THUNK, 0, 0, 0);
+    check("same-owner local rows join under a public THUNK0 entry",
+        LocalFunctionFinishedChecks.validate(
+                List.of(thunkEntry, firstLocal, secondLocal), List.of(first, second), List.of())
+            .equals(Set.of(1, 2)));
+    checks++;
+    try {
+      ModuleCodeWriter.buildCollection(new ModuleCodeWriter.ModuleSpec("hs.main.Main",
+          methods, List.of(owner, owner, owner), List.of(), List.of(), List.of(), 8, "Main",
+          List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+          List.of(first, second)));
+      // Narrow exclusion accepted: duplicate owner only at validated local positions.
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      throw new AssertionError("refused same-owner local group in the collection writer: "
+          + e.getMessage());
+    }
+    checks++;
+    try {
+      ModuleCodeWriter.buildCollection(new ModuleCodeWriter.ModuleSpec("hs.main.Main",
+          methods, List.of(owner, owner, owner), List.of(), List.of(), List.of(), 8, "Main"));
+      throw new AssertionError("accepted same-owner group without local_function_infos");
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // Without the validated contexts the duplicate owner must still refuse.
+    }
+  }
+
+  private static Map<String, Object> oversizeCaptures() {
+    Map<String, Object> base = row(9, "ds", 0);
+    List<Object> sources = new ArrayList<>();
+    List<Object> mappings = new ArrayList<>();
+    for (int i = 0; i < 65; i++) {
+      Map<String, Object> local = local("v" + i, i);
+      sources.add(local);
+      mappings.add(Map.of("source", local, "physical", List.of()));
+    }
+    base.put("source_captures", sources);
+    base.put("capture_map", mappings);
+    return base;
+  }
+
+  private static Map<String, Object> oversizePhysical() {
+    Map<String, Object> base = row(9, "ds", 0);
+    List<Object> physical = new ArrayList<>();
+    for (int i = 0; i < 65; i++) physical.add(physical("r" + i, i));
+    base.put("physical_captures", physical);
+    base.put("incoming_r", 66);
+    return base;
   }
 
   private static void testAfterLexicalInfo() {

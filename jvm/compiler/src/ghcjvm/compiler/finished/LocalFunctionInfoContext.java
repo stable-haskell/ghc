@@ -88,6 +88,8 @@ public record LocalFunctionInfoContext(
         || formalArity != formalReps.size() || formalReps.stream().anyMatch(rep -> !rep.equals("lifted"))
         || !resultReps.equals(List.of("lifted")) || incomingW < 0 || incomingR < 0
         || incomingW > 64 || incomingR > 64
+        || sourceCaptures.size() > 64 || physicalCaptures.size() > 64
+        || captureMap.stream().anyMatch(row -> row.physical().size() > 64)
         || new HashSet<>(sourceCaptures).size() != sourceCaptures.size()
         || new HashSet<>(physicalCaptures.stream().map(PhysicalCapture::id).toList()).size()
             != physicalCaptures.size()) {

@@ -87,14 +87,18 @@ final class LocalFunctionFinishedChecks {
     }
     Map<FinishedModuleReplay.Binding, Integer> entries = new HashMap<>();
     for (FinishedModuleReplay.Binding owner : nonpublic.keySet()) {
+      // The owning public binding is unique, but its profile is the actual
+      // source carrier: cgrun008-style lexical owners are a public THUNK0
+      // entry, not a FUNCTION. Local rows themselves stay FUNCTION.
       List<FinishedModuleReplay.MethodInfo> candidates = methods.stream()
           .filter(method -> method.binding().equals(owner))
           .flatMap(method -> method.infos().stream())
           .filter(info -> !nonpublic.get(owner).contains(info.index()))
-          .filter(info -> info.kind() == FinishedModuleReplay.InfoKind.FUNCTION)
+          .filter(info -> info.kind() == FinishedModuleReplay.InfoKind.FUNCTION
+              || (info.kind() == FinishedModuleReplay.InfoKind.THUNK && info.formalArity() == 0))
           .toList();
       if (candidates.size() != 1) {
-        throw refused("local Function owner needs exactly one public FUNCTION Info");
+        throw refused("local Function owner needs exactly one public FUNCTION or THUNK0 entry Info");
       }
       entries.put(owner, candidates.getFirst().index());
     }
