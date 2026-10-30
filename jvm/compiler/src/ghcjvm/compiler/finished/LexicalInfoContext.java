@@ -320,6 +320,9 @@ public record LexicalInfoContext(
           .add(local.label());
     }
     methodPositions(contexts, methods);
+    // A Java record is not proof that its private role matches a physical method.
+    // Validate owner, FUNCTION kind, arity, capture banks and placement before hiding it.
+    LocalFunctionFinishedChecks.validate(methods, localFunctions, contexts);
     Map<FinishedModuleReplay.Binding, Integer> publicEntries = new LinkedHashMap<>();
     for (FinishedModuleReplay.Binding owner : privateByOwner.keySet()) {
       Integer entry = null;

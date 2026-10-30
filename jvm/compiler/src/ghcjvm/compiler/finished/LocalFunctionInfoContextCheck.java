@@ -226,6 +226,13 @@ public final class LocalFunctionInfoContextCheck {
     } catch (FinishedModuleReplay.FinishedRefused expected) {
       // Expected refusal at the source-to-Info join.
     }
+    checks++;
+    try {
+      LexicalInfoContext.publicEntryIndices(List.of(), methods, List.of(context));
+      throw new AssertionError("entry discovery accepted " + name);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // Entry discovery must validate the declaration before hiding a method.
+    }
   }
 
   private static void testLexicalAnchors() {
@@ -288,6 +295,9 @@ public final class LocalFunctionInfoContextCheck {
     check("complete private FUNCTION member joins contiguously with member resume geometry",
         LocalFunctionFinishedChecks.validate(methods, List.of(fn),
             List.of(memberThunk, memberResume)).equals(Set.of(1)));
+    check("entry discovery excludes only the validated private member",
+        LexicalInfoContext.publicEntryIndices(List.of(memberThunk, memberResume),
+            methods, List.of(fn)).get(owner) == 8);
   }
 
   /** Positive THUNK case: local FUNCTION rows join under a public THUNK0 owner entry. */
