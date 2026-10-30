@@ -15,7 +15,7 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
 import MetadataPruneCompact
-  ( CompactValue (..), ProjectedLink (..), analyzeCompactLinks, analyzeProjectedLinks
+  ( CompactValue (..), analyzeCompactLinks, analyzeProjectedLinks
   , compactReachableKeys, filterCompactLinks, parseCompactDocument
   , projectCompactDocument, renderCompactCanonical, renderCompactLink
   , renderSplicedLink )
@@ -1150,15 +1150,15 @@ splicedLinkRenderParity = do
   reach <- case analyzeProjectedLinks entryC [mainProjection, unusedProjection] of
     Left why -> ioError (userError ("projected fixture reachability refused: " ++ why))
     Right value -> pure value
-  let keys = compactReachableKeys reach
+  let reachedKeys = compactReachableKeys reach
   -- Compare the splice against the independently filtered DOM, preserving
   -- exact byte equality rather than comparing against unpruned inputs.
   filtered <- either (ioError . userError) (pure . fst)
-    (filterCompactLinks keys [mainC, unusedC])
+    (filterCompactLinks reachedKeys [mainC, unusedC])
   case filtered of
     [filteredMain, filteredUnused] -> do
-      checkLink keys "hs/main/Main.link.json" filteredMain mainLink
-      checkLink keys "hs/unused/Unused.link.json" filteredUnused unusedLink
+      checkLink reachedKeys "hs/main/Main.link.json" filteredMain mainLink
+      checkLink reachedKeys "hs/unused/Unused.link.json" filteredUnused unusedLink
     _ -> ioError (userError "DOM filter changed link coverage")
   where
     checkLink linkKeys path compact legacy = do
@@ -1237,6 +1237,7 @@ scaleExport nLinks helpers dead =
   where
     scalePath 0 = "hs/scale/Main.link.json"
     scalePath i = "hs/scale/ScaleM" ++ show i ++ ".link.json"
+    scaleModule :: Int -> String
     scaleModule 0 = "Main"
     scaleModule i = "ScaleM" ++ show i
     scaleLink i = JObj
