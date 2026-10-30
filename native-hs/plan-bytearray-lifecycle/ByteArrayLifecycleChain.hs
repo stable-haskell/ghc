@@ -50,9 +50,19 @@
 -- @word8@-to-@word@ zero-extension with mask 255 of
 -- @native-hs/plan-sized-word-cast/SizedWordCast.hs@ (@CastRow
 -- @"word8ToWord#"@, @OLdcLong 255@/@OLAnd@ fragment), and @word2Int#@ is
--- identity bits (the @Word2Int@ lane, @projectWord2IntPlan@). @touch#@ is
--- a keep-alive fence with no value traffic. The nine ByteArray heap
--- operations name their exact @ghcjvm.rts.ByteArrayOps@ triples but stay
+-- identity bits (the @Word2Int@ lane, @projectWord2IntPlan@).
+-- @newAlignedPinnedByteArray#@ names the charged guest-accounting wrapper
+-- @ghcjvm.rts.AllocationCharge.newAlignedPinnedByteArrayCharged(Fiber,long,long)@
+-- (descriptor @(Lghcjvm/rts/Fiber;JJ)Lghcjvm/rts/ByteArray;@): Fiber is the
+-- implicit slot-1 receiver, source VOID state is erased, and the wrapper
+-- allocates THEN debits once after success (no charge-before-failure, no new
+-- quota semantics). @touch#@ names the RTS fence helper
+-- @ghcjvm.rts.Thunk.touch(Object)@ (descriptor @(Ljava/lang/Object;)V@),
+-- which runs @Reference.reachabilityFence@ inside the RTS package so
+-- generated code never names @java.lang.ref.Reference@ under the Loader
+-- allowlist. Mutable @readWord8Array#@ reuses the same existing storage API
+-- triple (@ByteArrayOps.indexWord8@); remaining copy/freeze/resize/sizeof
+-- triples preserve existing runtime behavior. All heap/fence levels stay
 -- BLOCKED ('levelBlocked') until Root admits the specified mechanical
 -- writer extension: no Java semantic lowering is invented or assumed
 -- here. No new IR, ABI, carrier or runtime behavior.
@@ -152,10 +162,13 @@ data StateToken = VoidToken | RealWorldToken
 -- | Admitted operand shape classes. Variables other than the state token
 -- check shape only (scope threading replays downstream); literals check
 -- their type tag only (values are program data); the state token checks
--- the exact full identity.
+-- the exact full identity. 'ArgStateAny' admits either pinned identity
+-- ('void#' or 'realWorld#'): the retained worker allocates twice, at level
+-- 1 with 'realWorld#' and at level 10 with the threaded 'void#' token.
 data ArgShape
   = ArgVar
   | ArgState StateToken
+  | ArgStateAny
   | ArgIntLit
   | ArgWord8Lit
   deriving (Eq, Show)
@@ -209,6 +222,9 @@ wordFragment prim inputRep outputRep mask =
 heapCall :: String -> String -> LevelEmission
 heapCall name desc = EmitHeapCall (HeapCall "ghcjvm.rts.ByteArrayOps" name desc)
 
+heapCallOwner :: String -> String -> String -> LevelEmission
+heapCallOwner owner name desc = EmitHeapCall (HeapCall owner name desc)
+
 -- | The closed admitted signature table: exactly the twelve primops
 -- threaded by the retained @PinnedLifecycle.entry@ chain, in
 -- first-appearance order, with per-primop arities, operand shapes,
@@ -217,8 +233,9 @@ heapCall name desc = EmitHeapCall (HeapCall "ghcjvm.rts.ByteArrayOps" name desc)
 primSigTable :: [PrimSig]
 primSigTable =
   [ PrimSig "newAlignedPinnedByteArray#"
-      [ArgIntLit, ArgIntLit, ArgState RealWorldToken] ["unlifted"] AltSolo
-      (heapCall "newAlignedPinnedByteArray" "(JJ)Lghcjvm/rts/ByteArray;")
+      [ArgIntLit, ArgIntLit, ArgStateAny] ["unlifted"] AltSolo
+      (heapCallOwner "ghcjvm.rts.AllocationCharge" "newAlignedPinnedByteArrayCharged"
+        "(Lghcjvm/rts/Fiber;JJ)Lghcjvm/rts/ByteArray;")
   , PrimSig "writeWord8Array#"
       [ArgVar, ArgIntLit, ArgWord8Lit, ArgState VoidToken] [] AltUnit
       (heapCall "writeWord8" "(Ljava/lang/Object;JJ)V")
@@ -242,7 +259,7 @@ primSigTable =
       (heapCall "sizeof" "(Ljava/lang/Object;)J")
   , PrimSig "touch#"
       [ArgVar, ArgState VoidToken] [] AltUnit
-      EmitKeepAlive
+      (heapCallOwner "ghcjvm.rts.Thunk" "touch" "(Ljava/lang/Object;)V")
   , PrimSig "indexWord8Array#"
       [ArgVar, ArgIntLit] ["word8"] AltDefault
       (heapCall "indexWord8" "(Ljava/lang/Object;J)J")
@@ -350,6 +367,12 @@ classifyLifecycleChain = go 1
       (ArgState RealWorldToken, _) ->
         Left ("lifecycle chain level " ++ show depth ++ " primop " ++ name
           ++ " state token is not realWorld#")
+      (ArgStateAny, AstVar ident)
+        | ident == voidTokenIdent -> Right ()
+        | ident == realWorldTokenIdent -> Right ()
+      (ArgStateAny, _) ->
+        Left ("lifecycle chain level " ++ show depth ++ " primop " ++ name
+          ++ " state token is neither void# nor realWorld#")
       (ArgIntLit, AstLitArg (NumberLiteral typ _))
         | typ == "int" -> Right ()
       (ArgWord8Lit, AstLitArg (NumberLiteral typ _))
@@ -395,10 +418,14 @@ classifyLifecycleChain = go 1
           _ ->
             Left ("lifecycle chain level " ++ show depth
               ++ " alternative is not the pinned MkSolo# constructor")
-        unless (length binders == 1
-            && map repSpelling (binderReps (head binders)) == psResultReps sig)
-          (Left ("lifecycle chain level " ++ show depth
-            ++ " MkSolo# binder layout disagrees with the admitted signature"))
+        case binders of
+          [binder] ->
+            unless (map repSpelling (binderReps binder) == psResultReps sig)
+              (Left ("lifecycle chain level " ++ show depth
+                ++ " MkSolo# binder layout disagrees with the admitted signature"))
+          _ ->
+            Left ("lifecycle chain level " ++ show depth
+              ++ " MkSolo# binder layout disagrees with the admitted signature")
         Right AltSolo
       AltUnit -> do
         unless (altType == MultiAlt 0)
@@ -418,9 +445,14 @@ classifyLifecycleChain = go 1
             ++ " (##) binder layout disagrees with the admitted signature"))
         Right AltUnit
       AltDefault -> do
-        unless (altType == PrimAlt (AstRep (head (psResultReps sig))))
-          (Left ("lifecycle chain level " ++ show depth ++ " alternative layout disagrees"
-            ++ " with the admitted default signature"))
+        case psResultReps sig of
+          [rep] ->
+            unless (altType == PrimAlt (AstRep rep))
+              (Left ("lifecycle chain level " ++ show depth ++ " alternative layout disagrees"
+                ++ " with the admitted default signature"))
+          _ ->
+            Left ("lifecycle chain level " ++ show depth ++ " admitted default signature"
+              ++ " is not a single primitive representation")
         case con of
           DefaultAlt -> Right ()
           _ ->
@@ -444,13 +476,14 @@ lifecycleWordFragment _ = Nothing
 
 -- | Typed emission of one verified level: it rides the proved row, so no
 -- name acts as an unchecked dispatcher. Word fragments replay existing
--- word ops only; heap calls name exact runtime triples and stay blocked.
+-- word ops only; heap/fence calls name exact runtime triples and stay blocked.
 lifecycleEmission :: ChainLevel -> LevelEmission
 lifecycleEmission = psEmission . clSig
 
 -- | Whether a level needs the Root-admitted mechanical writer extension
--- before it can emit: exactly the heap-call levels. Word fragments and
--- the keep-alive fence need no extension.
+-- before it can emit: exactly the heap-call levels (including the charged
+-- allocation wrapper and the Thunk.touch fence). Word fragments need no
+-- extension.
 levelBlocked :: LevelEmission -> Bool
 levelBlocked (EmitHeapCall _) = True
 levelBlocked _ = False

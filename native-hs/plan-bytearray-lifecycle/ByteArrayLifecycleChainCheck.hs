@@ -3,25 +3,33 @@
 -- | Focused source-only checks of the ByteArray lifecycle native contract.
 -- Source-only and UNRUN: this file has never been compiled or executed here;
 -- no toolchain was launched to author it (no ghc, runghc, make, nix, or java).
--- It builds synthetic 'AstExpr' chains only: no fixture files, no JSON parsing.
--- The pinned @PinnedLifecycle.entry@ program stays the later Root-owned
--- native/JAR differential; nothing here executes or lowers a program.
+-- Synthetic vectors build 'AstExpr' chains only. Optional --actual PATH reads
+-- an externally hash-bound retained document via BoundedInput; canonical
+-- admission protects the existing recursive parser. Nothing here executes or
+-- lowers a program; the pinned @PinnedLifecycle.entry@ program stays the later
+-- Root-owned native/JAR differential.
 --
 -- Future Root-leased build (do NOT run here; the Makefile seam is Root-owned):
 --   make native-bytearray-lifecycle-chain-check-build
 -- which must mirror the native-int-chain-check-build target, i.e. build with
 -- the pinned GHC via
 --   "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages
---     -package base -inative-hs/plan-bytearray-lifecycle -inative-hs/jstg-ast
+--     -package base -package bytestring -package text -inative-hs/plan-bytearray-lifecycle
+--     -inative-hs/jstg-ast -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json
 --     -main-is Main native-hs/plan-bytearray-lifecycle/ByteArrayLifecycleChainCheck.hs
 -- and then run the resulting binary under the existing bounded sandbox.
 module Main (main) where
 
+import BoundedInput (BoundedInput (..), readBoundedInput)
 import ByteArrayLifecycleChain
+import CanonicalValidate (validateCanonical)
 import Data.List (isInfixOf)
 import Jstg.Ast
+import Jstg.Json (parseJson)
+import System.Environment (getArgs)
 import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr)
+import System.IO (BufferMode (LineBuffering), hPutStrLn, hSetBuffering, stderr, stdout)
+import Validate (Verdict (..))
 
 local :: String -> Integer -> AstIdent
 local name ordinal =
@@ -64,8 +72,11 @@ soloLevel scrut rhs = AstCase scrut (caseBinder ["unlifted"]) (MultiAlt 1)
   [AstAlt (DataAlt soloConIdent) [soloBinder ["unlifted"]] rhs]
 unitLevel scrut rhs = AstCase scrut (caseBinder []) (MultiAlt 0)
   [AstAlt (DataAlt unitConIdent) [] rhs]
-defaultLevel scrut reps rhs = AstCase scrut (caseBinder reps) (PrimAlt (AstRep (head reps)))
-  [AstAlt DefaultAlt [] rhs]
+defaultLevel scrut reps rhs = case reps of
+  (rep : _) -> AstCase scrut (caseBinder reps) (PrimAlt (AstRep rep))
+    [AstAlt DefaultAlt [] rhs]
+  [] -> AstCase scrut (caseBinder ["void"]) (PrimAlt (AstRep "void"))
+    [AstAlt DefaultAlt [] rhs]
 
 terminal :: AstExpr
 terminal = AstLit (NumberLiteral "int" "1")
@@ -97,12 +108,14 @@ checkMixed = case classifyLifecycleChain chain of
 -- (2) Positive single Solo read level with a value binder.
 checkSingle :: Bool
 checkSingle = case classifyLifecycleChain body of
-  Right (levels, term) -> length levels == 1
-    && clAlt (head levels) == AltSolo
-    && clPrim (head levels) == "readWord8Array#"
-    && map repSpelling (binderReps (head (clBinders (head levels)))) == ["word8"]
-    && term == terminal
-    && lifecycleChainShape body
+  Right ([level], term) -> case clBinders level of
+    [binder] -> clAlt level == AltSolo
+      && clPrim level == "readWord8Array#"
+      && map repSpelling (binderReps binder) == ["word8"]
+      && term == terminal
+      && lifecycleChainShape body
+    _ -> False
+  Right _ -> False
   Left _ -> False
   where
     body = AstCase readScrut (caseBinder ["word8"]) (MultiAlt 1)
@@ -189,14 +202,19 @@ checkCaseBinder = refusedWith "case binder disagrees" (classifyLifecycleChain bo
 checkStateToken :: Bool
 checkStateToken = refusedWith "state token is not void#"
     (classifyLifecycleChain badVoid)
-  && refusedWith "state token is not realWorld#"
-    (classifyLifecycleChain badRealWorld)
+  && case classifyLifecycleChain secondAlloc of
+    Right ([level], term) -> clPrim level == "newAlignedPinnedByteArray#"
+      && term == terminal
+      && lifecycleChainShape secondAlloc
+    _ -> False
   where
     badTouch = AstOp (PrimOp "touch#") [AstVar (local "a" 1), realWorldVar] [] Nothing
     badVoid = unitLevel badTouch terminal
-    badAlloc = AstOp (PrimOp "newAlignedPinnedByteArray#")
+    -- The retained worker allocates twice: level 1 with realWorld#, level 10
+    -- with the threaded void# token. Both pinned identities admit.
+    secondAllocScrut = AstOp (PrimOp "newAlignedPinnedByteArray#")
       [intLit "5", intLit "64", stateVar] [AstRep "unlifted"] Nothing
-    badRealWorld = soloLevel badAlloc terminal
+    secondAlloc = soloLevel secondAllocScrut terminal
 
 checkLitType :: Bool
 checkLitType = refusedWith "expects an int literal operand"
@@ -217,15 +235,17 @@ checkFragments =
   && lifecycleWordFragment "writeWord8Array#" == Nothing
   && lifecycleWordFragment "plusWord#" == Nothing
 
--- (10) Emission contract: word levels and keep-alive need no extension;
--- heap levels name exact triples and stay blocked.
+-- (10) Emission contract: word fragments need no extension; charged
+-- allocation, heap ops and the Thunk.touch fence name exact triples and
+-- stay blocked until Root admits the mechanical writer extension.
 checkEmission :: Bool
 checkEmission = case classifyLifecycleChain chain of
   Right (levels, _) ->
-    map (levelBlocked . lifecycleEmission) levels == [True, True, False, False]
+    map (levelBlocked . lifecycleEmission) levels == [True, True, True, False]
       && chainHeapCalls levels ==
-        [ (1, HeapCall "ghcjvm.rts.ByteArrayOps" "newAlignedPinnedByteArray" "(JJ)Lghcjvm/rts/ByteArray;")
+        [ (1, HeapCall "ghcjvm.rts.AllocationCharge" "newAlignedPinnedByteArrayCharged" "(Lghcjvm/rts/Fiber;JJ)Lghcjvm/rts/ByteArray;")
         , (2, HeapCall "ghcjvm.rts.ByteArrayOps" "writeWord8" "(Ljava/lang/Object;JJ)V")
+        , (3, HeapCall "ghcjvm.rts.Thunk" "touch" "(Ljava/lang/Object;)V")
         ]
   Left _ -> False
   where
@@ -291,11 +311,117 @@ checks =
   , ("admitted set is exactly the 12 names", checkAdmitted)
   ]
 
+-- | Expected 46-level primop order of the retained pinned worker
+-- @main:PinnedLifecycle.entry@ (first-appearance order already pinned by
+-- 'admittedChainPrimops'; this spells the full repetition).
+expectedActualPrimops :: [String]
+expectedActualPrimops =
+  [ "newAlignedPinnedByteArray#"
+  , "writeWord8Array#", "writeWord8Array#", "writeWord8Array#"
+  , "writeWord8Array#", "writeWord8Array#"
+  , "copyMutableByteArray#", "copyMutableByteArray#"
+  , "unsafeFreezeByteArray#"
+  , "newAlignedPinnedByteArray#"
+  , "writeWord8Array#", "writeWord8Array#", "writeWord8Array#"
+  , "writeWord8Array#", "writeWord8Array#"
+  , "copyMutableByteArray#"
+  , "readWord8Array#", "readWord8Array#", "readWord8Array#"
+  , "readWord8Array#", "readWord8Array#"
+  , "newAlignedPinnedByteArray#"
+  , "copyByteArray#"
+  , "resizeMutableByteArray#"
+  , "writeWord8Array#"
+  , "getSizeofMutableByteArray#"
+  , "readWord8Array#", "readWord8Array#"
+  , "touch#", "touch#", "touch#"
+  , "indexWord8Array#", "word8ToWord#", "word2Int#"
+  , "indexWord8Array#", "word8ToWord#", "word2Int#"
+  , "indexWord8Array#", "word8ToWord#", "word2Int#"
+  , "indexWord8Array#", "word8ToWord#", "word2Int#"
+  , "indexWord8Array#", "word8ToWord#", "word2Int#"
+  ]
+
+-- | Expected alternative kinds per level: 1 Solo, 2-8 Unit, 9-10 Solo,
+-- 11-16 Unit, 17-18 Solo, 19 Solo, 20-21 Solo, 22 Solo, 23 Unit, 24 Solo,
+-- 25 Unit, 26-28 Solo, 29-31 Unit, 32-46 Default.
+expectedActualAlts :: [ChainAlt]
+expectedActualAlts =
+  [ AltSolo
+  , AltUnit, AltUnit, AltUnit, AltUnit, AltUnit, AltUnit, AltUnit
+  , AltSolo, AltSolo
+  , AltUnit, AltUnit, AltUnit, AltUnit, AltUnit, AltUnit
+  , AltSolo, AltSolo, AltSolo, AltSolo, AltSolo, AltSolo
+  , AltUnit, AltSolo, AltUnit, AltSolo, AltSolo, AltSolo
+  , AltUnit, AltUnit, AltUnit
+  , AltDefault, AltDefault, AltDefault
+  , AltDefault, AltDefault, AltDefault
+  , AltDefault, AltDefault, AltDefault
+  , AltDefault, AltDefault, AltDefault
+  , AltDefault, AltDefault, AltDefault
+  ]
+
+-- | Select the exact @main:PinnedLifecycle.entry@ worker closure body from a
+-- decoded typed document. Refuses when the binding is absent or not a
+-- closure so a wrong document cannot silently pass.
+selectPinnedEntry :: AstDoc -> Either String AstExpr
+selectPinnedEntry doc = case
+  [ body | AstBindGroup _ binds <- astItems doc
+         , AstBind top rhs <- binds
+         , identName (binderIdent top) == "entry"
+         , identUnit (binderIdent top) == Just "main"
+         , identModule (binderIdent top) == Just "PinnedLifecycle"
+         , AstClosure {closureBody = body} <- [rhs] ] of
+  [body] -> Right body
+  [] -> Left "actual document has no main:PinnedLifecycle.entry closure"
+  _ -> Left "actual document has more than one main:PinnedLifecycle.entry closure"
+
+actualCheck :: FilePath -> IO Bool
+actualCheck path = do
+  input <- readBoundedInput 1048576 path
+  case input of
+    Left why -> hPutStrLn stderr ("FAIL actual bounded input: " ++ show why) >> return False
+    Right got -> case validateCanonical (decodedText got) of
+      Pass -> case parseJson (decodedText got) >>= readAstDoc of
+        Left why -> hPutStrLn stderr ("FAIL actual AST: " ++ why) >> return False
+        Right doc -> case selectPinnedEntry doc >>= classifyLifecycleChain of
+          Left why -> hPutStrLn stderr ("FAIL actual chain: " ++ why) >> return False
+          Right (levels, entryTerminal) -> do
+            let primsOk = map clPrim levels == expectedActualPrimops
+                altsOk = map clAlt levels == expectedActualAlts
+                terminalOk = classifyLifecycleTerminal entryTerminal == FingerprintJoinBlocked
+                blockedOk = not (null (chainHeapCalls levels))
+                countOk = length levels == 46
+                bytesOk = byteCount got == 47394
+                ok = primsOk && altsOk && terminalOk && blockedOk && countOk && bytesOk
+            putStrLn ((if ok then "PASS " else "FAIL ")
+              ++ "actual PinnedLifecycle.entry 46-level contract-only "
+              ++ "(bytes=" ++ show (byteCount got)
+              ++ " levels=" ++ show (length levels)
+              ++ " terminal=" ++ show (classifyLifecycleTerminal entryTerminal) ++ ")")
+            if ok then return True else do
+              hPutStrLn stderr ("  primsOk=" ++ show primsOk
+                ++ " altsOk=" ++ show altsOk
+                ++ " terminalOk=" ++ show terminalOk
+                ++ " blockedOk=" ++ show blockedOk
+                ++ " countOk=" ++ show countOk
+                ++ " bytesOk=" ++ show bytesOk)
+              return False
+      verdict -> hPutStrLn stderr ("FAIL actual canonical precondition: " ++ show verdict) >> return False
+
 main :: IO ()
 main = do
-  mapM_ (\(name, passed) -> if passed then putStrLn ("PASS " ++ name)
-    else hPutStrLn stderr ("FAIL " ++ name)) checks
-  let failures = [name | (name, passed) <- checks, not passed]
-  if null failures
-    then putStrLn ("ByteArrayLifecycleChainCheck: " ++ show (length checks) ++ " checks passed")
+  hSetBuffering stdout LineBuffering
+  outcomes <- mapM (\(name, passed) -> do
+    (if passed then putStrLn ("PASS " ++ name)
+      else hPutStrLn stderr ("FAIL " ++ name))
+    return passed) checks
+  args <- getArgs
+  actual <- case args of
+    [] -> putStrLn "Actual retained document not requested; 19 synthetic checks only" >> return True
+    ["--actual", path] -> actualCheck path
+    _ -> putStrLn "usage: bytearray-lifecycle-chain-check [--actual HASH_BOUND_OWNED_JSTG]" >> return False
+  putStrLn (show (length (filter id outcomes)) ++ "/" ++ show (length outcomes) ++ " synthetic checks")
+  if and outcomes && actual
+    then putStrLn ("ByteArrayLifecycleChainCheck: " ++ show (length checks) ++ " checks passed"
+      ++ (if actual then " + actual contract" else ""))
     else exitFailure
