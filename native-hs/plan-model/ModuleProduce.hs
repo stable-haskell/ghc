@@ -104,6 +104,7 @@ import ModuleCollection
   )
 import StaticImportSource
 import ModuleRequest
+import ModuleLocalFunctionInfo (LocalFunctionInfo (lfiLabel), deriveLocalFunctionInfos)
 import ModuleListConstructorLetLower
 import ModuleAlgebraicInfo
 import ModuleAlgebraicSource
@@ -248,7 +249,10 @@ skeletonPlacement tops doc = do
     pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- rs])
     else if lexicalShape doc ident then do
       infos<-deriveLexicalInfos doc ident 0
-      pure (ident,SkBlock EntryBlock [] [] []:[SkBlock (case row of LexicalThunkInfo{}->EntryBlock;LexicalResumeInfo{}->ResumeBlock) [] [] [] | row<-infos])
+      locals<-deriveLocalFunctionInfos doc ident 0 infos
+      pure (ident,SkBlock EntryBlock [] [] []
+        :[SkBlock (case row of LexicalThunkInfo{}->EntryBlock;LexicalResumeInfo{}->ResumeBlock) [] [] [] | row<-infos]
+        ++replicate (length locals) (SkBlock EntryBlock [] [] []))
     else if constructorWorkerShape doc ident || algebraicTreeMainShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if algebraicFunctionShape doc ident then do
       infos<-deriveAlgebraicFunctionInfos doc ident 0
@@ -1306,12 +1310,13 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       pure (ident_,binding,Nothing,Just alt)
     assembleLexicalAlt ident_ label labels = do
       infos<-deriveLexicalInfos doc ident_ label
+      localFunctions<-deriveLocalFunctionInfos doc ident_ label infos
       uses<-deriveLiteralUses doc ident_ label
       refs<-lexicalGlobalRefs doc ident_
-      unless (labels==label:map lexicalInfoLabel infos) (Left "lexical global placement disagrees with source")
+      unless (labels==[label]++map lexicalInfoLabel infos++map lfiLabel localFunctions) (Left "lexical/local-function global placement disagrees with source")
       let binding=ModuleBinding ident_ LM.KindCaf (Just label) Nothing Nothing Nothing Nothing Nothing refs Nothing
             (Just (BodyInfo ("b"++show label++".info") [] [] Nothing))
-          alt=RefLexicalBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"] infos [] uses
+          alt=RefLexicalBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"] infos localFunctions uses
       pure (ident_,binding,Nothing,Just alt)
     assembleConstructorWorkerAlt ident_ label = do
       rows<-workerConstructorRows doc

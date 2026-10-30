@@ -3,15 +3,16 @@
 -- | Strict additive wire rows for source-derived local function Infos.
 module ModuleLocalFunctionInfo
  ( LocalFunctionInfo (..), encodeLocalFunctionInfo, decodeLocalFunctionInfo
- , validateLocalFunctionInfoRows
+ , validateLocalFunctionInfoRows, deriveLocalFunctionInfos, localFunctionMethodInfo
  ) where
 
 import Control.Monad (unless)
 import Data.List (nub, sortOn)
+import FinishedMethod (InfoKind (Function), MethodInfo (..))
 import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json (JVal (..))
-import ModuleLexicalInfo (LexicalCapture (..), encodeLocal, decodeLocal)
+import ModuleLexicalInfo (LexicalCapture (..), LexicalInfo, lexicalInfoLabel, encodeLocal, decodeLocal)
 import ModuleLexicalThunkPlan
 import PlanModel (PJson (..), asArr, asInt, asObj, asStr, planField)
 
@@ -65,7 +66,7 @@ decodeLocalFunctionInfo :: (String -> JVal -> Either String LM.Identity) -> Stri
 decodeLocalFunctionInfo decodeIdentity ctx value=do
  fields<-asObj ctx value
  keys ctx ["capture_map","formal_arity","formal_reps","id","incoming_r","incoming_w",
-           "info_index","label","owner","path","physical_captures","result_reps","source_captures"] fields
+           "info_index","label","owner","path","physical_captures","result_reps","source_captures"] [] fields
  owner<-planField "owner" fields >>= decodeIdentity (ctx++".owner")
  ident<-planField "id" fields >>= decodeLocal
  path<-planField "path" fields >>= asArr (ctx++".path") >>= mapM decodeStep
@@ -140,15 +141,17 @@ validateOne ctx row=do
      expectedR=length (filter (=="lifted") (formal++reps))
  unless (validOwner (lfiOwner row) && localIdentity (lfiIdentity row) && lfiLabel row>=0 && lfiLabel row<=2147483647
    && lfiInfoIndex row>=0 && toInteger (lfiInfoIndex row)==lfiLabel row
-   && lfiFormalArity row==length formal && not (null formal) && all (=="lifted") formal
+   && lfiFormalArity row==length formal && lfiFormalArity row<=64
+   && not (null formal) && all (=="lifted") formal
    && lfiResultReps row==["lifted"] && not (null (lfiPath row)) && all validStep (lfiPath row)
    && nub (lfiSourceCaptures row)==lfiSourceCaptures row
    && all validLocal (lfiSourceCaptures row)
    && map sourceCaptureIdentity (lfiCaptureMap row)==lfiSourceCaptures row
    && all (validLocal . sourceCaptureIdentity) (lfiCaptureMap row)
    && nub (map captureIdentity physical)==map captureIdentity physical
+   && all (validLocal . captureIdentity) physical
    && all (validPhysical . captureReps) physical
-   && length (filter (=="int") reps)<=64 && length (filter (=="lifted") reps)<=64
+   && expectedW<=64 && expectedR<=64
    && lfiIncomingW row==expectedW && lfiIncomingR row==expectedR)
    (Left (ctx++": invalid source arity, capture layout, path or bank counts"))
  unless (all (\mapping->all (`elem` map captureIdentity physical) (physicalCaptureIdentities mapping)) (lfiCaptureMap row)
@@ -170,7 +173,48 @@ validateOne ctx row=do
   go _ []=[]
   go seen (x:xs) | x `elem` seen=go seen xs | otherwise=x:go (x:seen) xs
 
+localFunctionMethodInfo :: LocalFunctionInfo -> MethodInfo
+localFunctionMethodInfo row=MethodInfo (lfiInfoIndex row) Function ("b"++show (lfiLabel row))
+  (lfiFormalArity row) (lfiIncomingW row) (lfiIncomingR row) 0 0 False
+
 keys :: String -> [String] -> [String] -> [(String,JVal)] -> Either String ()
 keys ctx required optional fields=unless (nub names==names && all (`elem` names) required
   && all (`elem` (required++optional)) names) (Left (ctx++": missing, duplicate or unknown field"))
  where names=map fst fields
+
+-- | Source derive statically-known local-function Info rows after the
+-- existing lexical thunk/return-point range. The owner remains the public
+-- top-level binding; these identities are only code targets.
+deriveLocalFunctionInfos :: AstDoc -> LM.Identity -> Integer -> [LexicalInfo]
+ -> Either String [LocalFunctionInfo]
+deriveLocalFunctionInfos doc owner publicLabel lexicalRows=do
+ body<-case
+  [body | AstBindGroup _ bindings<-astItems doc
+        ,AstBind binder AstClosure{closureBody=body}<-bindings
+        ,sameOwner (binderIdent binder) owner] of
+   [one]->Right one
+   _->Left "local-function Info owner body is missing or ambiguous"
+ (groups,_)<-deriveLocalClosureEnvironments body
+ let members=[(localFunctionGroupPath group,fn) | group<-groups,fn<-localFunctionGroupMembers group]
+     first=case reverse lexicalRows of row:_->lexicalInfoLabel row+1; []->publicLabel+1
+ rows<-mapM (one first) (zip [0..] members)
+ unless (null rows) (validateLocalFunctionInfoRows owner first rows)
+ pure rows
+ where
+  one first (offset,(path,fn))=do
+   let args=localFunctionArgs fn
+       formals=concatMap (map repSpelling . binderReps) args
+       physical=localFunctionPhysicalCaptureReps fn
+       physicalReps=concatMap (map repSpelling . captureReps) physical
+       label=first+toInteger offset
+       incomingW=length (filter (=="int") (formals++physicalReps))
+       incomingR=length (filter (=="lifted") (formals++physicalReps))
+       row=LocalFunctionInfo owner (localFunctionIdentity fn) path label (fromInteger label)
+         (length args) formals ["lifted"] (localFunctionSourceCaptures fn)
+         (localFunctionCaptureMap fn) physical incomingW incomingR
+   unless (label<=2147483647) (Left "local-function Info label exceeds signed INT bounds")
+   pure row
+  sameOwner ident key=identEntity ident==BindingEntity && identNamespace ident==LM.identNs key
+   && identUnit ident==Just (LM.identUnit key) && identModule ident==Just (LM.identModule key)
+   && identName ident==LM.identName key && fmap fromInteger (identOrdinal ident)==LM.identOrd key
+   && identParent ident==LM.identParent key

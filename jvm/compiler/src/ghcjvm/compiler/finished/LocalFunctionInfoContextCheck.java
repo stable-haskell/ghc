@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+package ghcjvm.compiler.finished;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Pure parser, geometry, and Function Info join controls for local function metadata. */
+public final class LocalFunctionInfoContextCheck {
+  private LocalFunctionInfoContextCheck() {}
+
+  private static int checks;
+
+  public static void main(String[] args) {
+    Map<String, Object> row = row(9, "ds", 0);
+    List<LocalFunctionInfoContext> parsed = LocalFunctionInfoContext.parse(List.of(row));
+    LocalFunctionInfoContext context = parsed.getFirst();
+    check("source capture may map to no physical capture slots",
+        context.sourceCaptures().size() == 1 && context.captureMap().getFirst().physical().isEmpty()
+            && context.physicalCaptures().isEmpty());
+    check("lifted formal/result and incoming reference geometry are preserved",
+        context.formalArity() == 1 && context.formalReps().equals(List.of("lifted"))
+            && context.resultReps().equals(List.of("lifted"))
+            && context.incomingW() == 0 && context.incomingR() == 1);
+    check("tagged local path is retained without inventing module/unit on local ids",
+        context.path().equals(List.of(new LocalFunctionInfoContext.PathStep("let_body", null, null)))
+            && context.id().name().equals("ds") && context.id().ord() == 0);
+    Map<String, Object> mapped = row(10, "ds5", 1);
+    mapped.put("capture_map", List.of(capture("ds", 0, "w0", 2)));
+    mapped.put("physical_captures", List.of(Map.of("id", local("w0", 2), "rep", "int")));
+    mapped.put("incoming_w", 1);
+    LocalFunctionInfoContext mappedContext = LocalFunctionInfoContext.parse(List.of(mapped)).getFirst();
+    check("capture map preserves materialized integer slot order and bank counts",
+        mappedContext.captureMap().getFirst().physical().equals(List.of(localKey("w0", 2)))
+            && mappedContext.incomingW() == 1 && mappedContext.incomingR() == 1);
+    refused("empty local_function_infos is omitted", List.of());
+
+    Map<String, Object> unknown = copy(row);
+    unknown.put("future", true);
+    refused("unknown row key", List.of(unknown));
+    Map<String, Object> missing = copy(row);
+    missing.remove("incoming_r");
+    refused("missing required row key", List.of(missing));
+    Map<String, Object> nonLiftedFormal = copy(row);
+    nonLiftedFormal.put("formal_reps", List.of("int"));
+    refused("unsupported formal representation", List.of(nonLiftedFormal));
+    Map<String, Object> wrongBank = copy(row);
+    wrongBank.put("incoming_r", 2);
+    refused("incoming bank count disagreement", List.of(wrongBank));
+    Map<String, Object> wrongPath = copy(row);
+    wrongPath.put("path", List.of(Map.of("kind", "let_body", "index", 0)));
+    refused("tagged path exact keys", List.of(wrongPath));
+    Map<String, Object> duplicatePhysical = copy(row);
+    duplicatePhysical.put("physical_captures", List.of(
+        physical("r0", 1), physical("r0", 1)));
+    duplicatePhysical.put("incoming_r", 3);
+    refused("duplicate physical capture identity", List.of(duplicatePhysical));
+    Map<String, Object> foreignCapture = copy(row);
+    foreignCapture.put("capture_map", List.of(capture("ds", 0, "foreign", 1)));
+    refused("capture map cannot name an undeclared physical slot", List.of(foreignCapture));
+    Map<String, Object> reorderedMap = copy(row);
+    reorderedMap.put("source_captures", List.of(local("ds", 0), local("ds5", 1)));
+    reorderedMap.put("capture_map", List.of(capture("ds", 0, "r1", 2), capture("ds5", 1, "r0", 3)));
+    reorderedMap.put("physical_captures", List.of(physical("r0", 3), physical("r1", 2)));
+    reorderedMap.put("incoming_r", 3);
+    refused("physical capture slots follow stable first-use order", List.of(reorderedMap));
+    Map<String, Object> duplicatePath = row(10, "ds5", 1);
+    refused("duplicate owner/source path", List.of(row, duplicatePath));
+    Map<String, Object> reverseLabels = row(10, "ds5", 1);
+    reverseLabels.put("label", 8);
+    reverseLabels.put("info_index", 8);
+    reverseLabels.put("path", List.of(Map.of("kind", "tick_body")));
+    refused("source-order labels are strictly increasing", List.of(row, reverseLabels));
+
+    testMethodJoin(context);
+    testAfterLexicalInfo();
+    System.out.println("PASS " + checks + " local Function context and Info join checks");
+  }
+
+  private static void testMethodJoin(LocalFunctionInfoContext context) {
+    FinishedModuleReplay.Binding owner = context.owner();
+    FinishedModuleReplay.FinishedMethod entry = method(owner, 8, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1);
+    FinishedModuleReplay.FinishedMethod local = method(owner, 9, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1);
+    Set<Integer> positions = LocalFunctionFinishedChecks.validate(List.of(entry, local),
+        List.of(context), List.of());
+    check("local Function row joins one same-owner b9 Function Info", positions.equals(Set.of(1)));
+
+    refusesJoin("Info arity mismatch", List.of(entry,
+        method(owner, 9, FinishedModuleReplay.InfoKind.FUNCTION, 2, 0, 1)), context);
+    refusesJoin("wrong physical Info kind", List.of(entry,
+        method(owner, 9, FinishedModuleReplay.InfoKind.THUNK, 1, 0, 1)), context);
+    refusesJoin("duplicate module Info label", List.of(entry,
+        method(owner, 8, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1), local), context);
+    refusesJoin("label gap after public entry", List.of(entry,
+        method(owner, 10, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1)), context);
+    refusesJoin("missing local Function method", List.of(entry), context);
+    FinishedModuleReplay.Binding foreign = new FinishedModuleReplay.Binding(
+        "binding", "main", "Main", "other", "v", null, null);
+    refusesJoin("foreign local Function method binding", List.of(entry,
+        method(foreign, 9, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1)), context);
+    refusesJoin("counterfeit second public Function entry", List.of(entry, local,
+        method(owner, 10, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1)), context);
+    checks++;
+    try {
+      ModuleCodeWriter.buildCollection(new ModuleCodeWriter.ModuleSpec("hs.main.Main",
+          List.of(entry, local), List.of(owner, owner), List.of(), List.of(), List.of(), 8, "Main"));
+      throw new AssertionError("accepted extra same-owner Function method without local_function_infos");
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // The ordinary binding-group gate must not silently accept a missing local-context row.
+    }
+  }
+
+  private static void testAfterLexicalInfo() {
+    Map<String, Object> shiftedRow = row(10, "ds", 0);
+    LocalFunctionInfoContext local = LocalFunctionInfoContext.parse(List.of(shiftedRow)).getFirst();
+    FinishedModuleReplay.Binding owner = local.owner();
+    PrivateInfoContext.LocalKey localThunk = new PrivateInfoContext.LocalKey(
+        "binding", "v", "outerThunk", 2, null);
+    LexicalInfoContext lexical = new LexicalInfoContext(owner, List.of(0), 9, 9,
+        new LexicalInfoContext.Thunk(localThunk, 0, List.of()));
+    List<FinishedModuleReplay.FinishedMethod> methods = List.of(
+        method(owner, 8, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1),
+        method(owner, 9, FinishedModuleReplay.InfoKind.THUNK, 0, 0, 0),
+        method(owner, 10, FinishedModuleReplay.InfoKind.FUNCTION, 1, 0, 1));
+    check("local Function labels follow the existing lexical Info range",
+        LocalFunctionFinishedChecks.validate(methods, List.of(local), List.of(lexical)).equals(Set.of(2)));
+  }
+
+  private static void refusesJoin(String name, List<FinishedModuleReplay.FinishedMethod> methods,
+      LocalFunctionInfoContext context) {
+    checks++;
+    try {
+      LocalFunctionFinishedChecks.validate(methods, List.of(context), List.of());
+      throw new AssertionError("accepted " + name);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // Expected refusal at the source-to-Info join.
+    }
+  }
+
+  private static FinishedModuleReplay.FinishedMethod method(FinishedModuleReplay.Binding owner,
+      int label, FinishedModuleReplay.InfoKind kind, int arity, int incomingW, int incomingR) {
+    FinishedModuleReplay.MethodInfo info = new FinishedModuleReplay.MethodInfo(label, kind,
+        "b" + label, arity, incomingW, incomingR, 0, 0, false);
+    return new FinishedModuleReplay.FinishedMethod(owner, "hs/main/Main", "b" + label,
+        "(Lghcjvm/rts/Fiber;)I", "doc", "source", 1, List.of(info), List.of(
+            new FinishedModuleReplay.LabelOp("b" + label), new FinishedModuleReplay.LdcIntOp(0),
+            new FinishedModuleReplay.IReturnOp()));
+  }
+
+  private static Map<String, Object> row(int label, String local, int ord) {
+    Map<String, Object> localId = local(local, ord);
+    return new HashMap<>(Map.ofEntries(
+        Map.entry("owner", Map.of("entity", "binding", "unit", "main", "module", "Main",
+            "name", "main_sat", "ns", "v")),
+        Map.entry("id", localId),
+        Map.entry("path", List.of(Map.of("kind", "let_body"))),
+        Map.entry("label", label), Map.entry("info_index", label),
+        Map.entry("formal_arity", 1), Map.entry("formal_reps", List.of("lifted")),
+        Map.entry("result_reps", List.of("lifted")), Map.entry("source_captures", List.of(localId)),
+        Map.entry("capture_map", List.of(Map.of("source", localId, "physical", List.of()))),
+        Map.entry("physical_captures", List.of()), Map.entry("incoming_w", 0),
+        Map.entry("incoming_r", 1)));
+  }
+
+  private static Map<String, Object> local(String name, int ord) {
+    return Map.of("entity", "binding", "name", name, "ns", "v", "ord", ord);
+  }
+
+  private static PrivateInfoContext.LocalKey localKey(String name, int ord) {
+    return new PrivateInfoContext.LocalKey("binding", "v", name, ord, null);
+  }
+
+  private static Map<String, Object> physical(String name, int ord) {
+    return Map.of("id", local(name, ord), "rep", "lifted");
+  }
+
+  private static Map<String, Object> capture(String source, int sourceOrd,
+      String physical, int physicalOrd) {
+    return Map.of("source", local(source, sourceOrd),
+        "physical", List.of(local(physical, physicalOrd)));
+  }
+
+  private static Map<String, Object> copy(Map<String, Object> row) {
+    return new HashMap<>(row);
+  }
+
+  private static void refused(String name, Object rows) {
+    checks++;
+    try {
+      LocalFunctionInfoContext.parse(rows);
+      throw new AssertionError("accepted " + name);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // Expected strict parser refusal.
+    }
+  }
+
+  private static void check(String name, boolean condition) {
+    checks++;
+    if (!condition) throw new AssertionError(name);
+  }
+}

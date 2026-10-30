@@ -5,9 +5,9 @@ module Main (main) where
 
 import Control.Monad (unless)
 import Data.List (nub)
-import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json (parseJson)
+import ModuleLexicalInfo (deriveLexicalInfos)
 import ModuleLocalFunctionInfo
 import ModuleLexicalThunkPlan
 import ModuleRequest (decodeIdentity, encodeIdentity)
@@ -26,6 +26,8 @@ main = do
   doc <- either fail pure (parseJson raw >>= readAstDoc)
   (owner, body) <- sourceMainSat doc
   (groups, closures) <- either fail pure (deriveLocalClosureEnvironments body)
+  lexicalRows <- either fail pure (deriveLexicalInfos doc owner 0)
+  functionRows <- either fail pure (deriveLocalFunctionInfos doc owner 0 lexicalRows)
   let functions = concatMap localFunctionGroupMembers groups
       names = map (identName . localFunctionIdentity) functions
       sourceCaptures = map (map identName . localFunctionSourceCaptures) functions
@@ -41,6 +43,11 @@ main = do
     (physicalCaptures == [[],["ds3","ds4"]])
   assert "recursive group paths are unique across nested case scopes"
     (nub (map localFunctionGroupPath groups) == map localFunctionGroupPath groups)
+  assert "source Function Info rows retain exact IDs and physical representation counts"
+    (map (identName . lfiIdentity) functionRows == ["ds","ds5"]
+      && map (map (identName . captureIdentity) . lfiPhysicalCaptures) functionRows == [[],["ds3","ds4"]]
+      && map lfiFormalArity functionRows == [1,1]
+      && map (\row -> (lfiIncomingW row,lfiIncomingR row)) functionRows == [(0,1),(0,3)])
   let thunks = [closure | closure <- closures,
         any (`elem` functionIds) (localClosureSourceCaptures closure)]
   thunk <- case thunks of
@@ -71,16 +78,21 @@ main = do
   assert "known local call target omitted from the real thunk free list is refused"
     (isLeft (deriveLocalClosureEnvironments =<< bodyFor owner missingKnownTarget))
   assert "partial local call is refused" (isLeft (deriveLocalClosureEnvironments =<< bodyFor owner partial))
-  let localIdent=localFunctionIdentity (head functions)
-      ownerKey=LM.Identity "binding" (maybe "" id (identUnit owner))
-        (maybe "" id (identModule owner)) (identName owner) "v"
-        (fmap fromInteger (identOrdinal owner)) (identParent owner)
-      sample=LocalFunctionInfo ownerKey localIdent [LocalFunctionLetBody] 9 9 1 ["lifted"] ["lifted"]
-        (localFunctionSourceCaptures (head functions)) (localFunctionCaptureMap (head functions)) [] 0 1
+  let sample=head functionRows
+      ownerKey=lfiOwner sample
   encoded<-either fail pure (parseJson (renderJson (encodeLocalFunctionInfo encodeIdentity sample)))
   decoded<-either fail pure (decodeLocalFunctionInfo decodeIdentity "local_function_infos[]" encoded)
-  assert "strict local-function wire row roundtrips with actual local identity form" (decoded==sample)
-  either fail pure (validateLocalFunctionInfoRows ownerKey 9 [sample])
+  assert "strict local-function wire row roundtrips with actual source identities and mappings" (decoded==sample)
+  either fail pure (validateLocalFunctionInfoRows ownerKey (lfiLabel sample) [sample])
+  let capturedFunction=lfiIdentity sample
+      overbooked=sample
+        { lfiFormalArity=64, lfiFormalReps=replicate 64 "lifted"
+        , lfiSourceCaptures=[capturedFunction]
+        , lfiCaptureMap=[LocalFunctionCapture capturedFunction [capturedFunction]]
+        , lfiPhysicalCaptures=[LexicalCapture capturedFunction [AstRep "lifted"]]
+        , lfiIncomingR=65 }
+  assert "wire rejects formal plus capture incoming-bank overflow"
+    (isLeft (validateLocalFunctionInfoRows ownerKey (lfiLabel sample) [overbooked]))
   putStrLn "ModuleLocalFunctionPlanCheck: cgrun008 recursive closure conversion and refusal controls passed"
 
 syntheticControls :: IO ()

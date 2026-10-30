@@ -68,6 +68,9 @@ import Jstg.Json (JVal (..), parseJson)
 import Jstg.Ast (AstDoc, AstIdent (..), Entity (BindingEntity))
 import ModuleLexicalInfo
 import ModuleLocalFunctionInfo
+  ( LocalFunctionInfo (..), decodeLocalFunctionInfo, deriveLocalFunctionInfos
+  , encodeLocalFunctionInfo, validateLocalFunctionInfoRows
+  )
 import ModuleAlgebraicInfo
 import ModuleLexicalThunkPlan (analyzeLexicalThunkPlan)
 import ModulePrivateInfo (PrivateInfo (..), sourcePrivateInfos)
@@ -998,10 +1001,12 @@ validateSourceModuleRequest doc r = do
       Left _->Right ()
     checkLexical alt@RefLexicalBodyAlt{}=do
       expected<-deriveLexicalInfos doc (rbaIdent alt) (rbaLabel alt)
+      expectedLocal<-deriveLocalFunctionInfos doc (rbaIdent alt) (rbaLabel alt) expected
       uses<-deriveLiteralUses doc (rbaIdent alt) (rbaLabel alt)
       refs<-lexicalGlobalRefs doc (rbaIdent alt)
-      unless (bodyAltLexicalInfos alt==expected && bodyAltLiteralUses alt==uses && rbaRefs alt==refs)
-        (Left "lexical entry/literal/reference declarations disagree with source")
+      unless (bodyAltLexicalInfos alt==expected && bodyAltLocalFunctionInfos alt==expectedLocal
+        && bodyAltLiteralUses alt==uses && rbaRefs alt==refs)
+        (Left "lexical/local-function entry, literal or reference declarations disagree with source")
     checkLexical alt=case (analyzeLexicalThunkPlan doc (rbaIdent alt),sourcePrivateInfos doc (rbaIdent alt) (rbaLabel alt)) of
       (Right _,Left _)->Left "source-owned lexical declarations are missing"
       _->pure ()

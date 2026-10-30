@@ -186,7 +186,8 @@ public final class ModuleCodeWriter {
       List<LexicalInfoContext> lexicalInfos,
       List<BodyLiteralContext> bodyLiterals,
       List<ConstructorLayoutContext> constructorLayouts,
-      List<AlgebraicInfoContext> algebraicInfos) {
+      List<AlgebraicInfoContext> algebraicInfos,
+      List<LocalFunctionInfoContext> localFunctionInfos) {
     /** Existing internal callers have no private-info context. */
     public ModuleSpec(String ownerBinaryName,
         List<FinishedModuleReplay.FinishedMethod> methods,
@@ -196,7 +197,7 @@ public final class ModuleCodeWriter {
         List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
         String ownerModule, List<FinishedModuleReplay.Binding> constructorBindings) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
-          entryLabel, ownerModule, constructorBindings, List.of(), List.of(), List.of(), List.of(), List.of());
+          entryLabel, ownerModule, constructorBindings, List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
     /** Existing typed-context callers without constructor-layout consumers. */
@@ -211,7 +212,7 @@ public final class ModuleCodeWriter {
         List<BodyLiteralContext> bodyLiterals) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
           entryLabel, ownerModule, constructorBindings, privateInfos, lexicalInfos,
-          bodyLiterals, List.of(), List.of());
+          bodyLiterals, List.of(), List.of(), List.of());
     }
 
     public ModuleSpec(String ownerBinaryName,
@@ -225,7 +226,23 @@ public final class ModuleCodeWriter {
         List<BodyLiteralContext> bodyLiterals, List<ConstructorLayoutContext> constructorLayouts) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
           entryLabel, ownerModule, constructorBindings, privateInfos, lexicalInfos,
-          bodyLiterals, constructorLayouts, List.of());
+          bodyLiterals, constructorLayouts, List.of(), List.of());
+    }
+
+    /** Existing algebraic-context callers carry no local Function rows. */
+    public ModuleSpec(String ownerBinaryName,
+        List<FinishedModuleReplay.FinishedMethod> methods,
+        List<FinishedModuleReplay.Binding> methodBindings,
+        List<FinishedModuleReplay.Binding> imports,
+        List<FinishedModuleReplay.Binding> statics,
+        List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
+        String ownerModule, List<FinishedModuleReplay.Binding> constructorBindings,
+        List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos,
+        List<BodyLiteralContext> bodyLiterals, List<ConstructorLayoutContext> constructorLayouts,
+        List<AlgebraicInfoContext> algebraicInfos) {
+      this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
+          entryLabel, ownerModule, constructorBindings, privateInfos, lexicalInfos,
+          bodyLiterals, constructorLayouts, algebraicInfos, List.of());
     }
 
     /** Existing callers carrying closed thunk contexts have no lexical metadata. */
@@ -280,6 +297,7 @@ public final class ModuleCodeWriter {
       Objects.requireNonNull(bodyLiterals, "spec.bodyLiterals");
       Objects.requireNonNull(constructorLayouts, "spec.constructorLayouts");
       Objects.requireNonNull(algebraicInfos, "spec.algebraicInfos");
+      Objects.requireNonNull(localFunctionInfos, "spec.localFunctionInfos");
       methods = List.copyOf(methods);
       methodBindings = List.copyOf(methodBindings);
       imports = List.copyOf(imports);
@@ -291,11 +309,16 @@ public final class ModuleCodeWriter {
       bodyLiterals = List.copyOf(bodyLiterals);
       constructorLayouts = List.copyOf(constructorLayouts);
       algebraicInfos = List.copyOf(algebraicInfos);
+      localFunctionInfos = List.copyOf(localFunctionInfos);
       int contextModes = (privateInfos.isEmpty() ? 0 : 1) + (lexicalInfos.isEmpty() ? 0 : 1)
           + (algebraicInfos.isEmpty() ? 0 : 1);
       if (contextModes > 1) {
         throw new FinishedModuleReplay.FinishedRefused(
             "private, lexical, and algebraic info contexts are mutually exclusive");
+      }
+      if (!localFunctionInfos.isEmpty() && (!privateInfos.isEmpty() || !algebraicInfos.isEmpty())) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "local function infos may coexist with lexical infos only");
       }
       if (lexicalInfos.isEmpty() && !bodyLiterals.isEmpty()) {
         throw new FinishedModuleReplay.FinishedRefused(
@@ -340,6 +363,9 @@ public final class ModuleCodeWriter {
       if (!algebraicInfos.isEmpty()) {
         AlgebraicInfoContext.validatePlacement(algebraicInfos,
             AlgebraicInfoContext.publicEntryIndices(algebraicInfos, methods));
+      }
+      if (!localFunctionInfos.isEmpty()) {
+        LocalFunctionFinishedChecks.validate(methods, localFunctionInfos, lexicalInfos);
       }
     }
   }
@@ -600,12 +626,15 @@ public final class ModuleCodeWriter {
             "collection method binding disagrees at position " + n);
       }
     }
-    Set<Integer> lexicalPositions = validateLexicalContexts(spec, methods);
+    Set<Integer> localFunctionPositions = LocalFunctionFinishedChecks.validate(
+        methods, spec.localFunctionInfos(), spec.lexicalInfos());
+    Set<Integer> lexicalPositions = validateLexicalContexts(spec, methods, localFunctionPositions);
     Set<Integer> privatePositions = checkPrivateInfoContexts(spec, methods);
     Set<Integer> algebraicPositions = validateAlgebraicContexts(spec, methods);
     Set<Integer> nonPublicPositions = new LinkedHashSet<>(privatePositions);
     nonPublicPositions.addAll(lexicalPositions);
     nonPublicPositions.addAll(algebraicPositions);
+    nonPublicPositions.addAll(localFunctionPositions);
     Set<FinishedModuleReplay.Binding> algebraicOwners = spec.algebraicInfos().stream()
         .map(AlgebraicInfoContext::owner).collect(java.util.stream.Collectors.toSet());
     BindingGroups groups = checkBindingIdentities(
@@ -686,7 +715,8 @@ public final class ModuleCodeWriter {
 
   /** Recheck lexical placement and physical body-literal reader labels at the writer boundary. */
   private static Set<Integer> validateLexicalContexts(
-      ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
+      ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods,
+      Set<Integer> localFunctionPositions) {
     if (spec.lexicalInfos().isEmpty()) {
       if (!spec.bodyLiterals().isEmpty()) {
         throw new FinishedModuleReplay.FinishedRefused(
@@ -701,8 +731,12 @@ public final class ModuleCodeWriter {
             .add(info.index());
       }
     }
+    List<FinishedModuleReplay.FinishedMethod> publicCandidates = new ArrayList<>(methods.size());
+    for (int i = 0; i < methods.size(); i++) {
+      if (!localFunctionPositions.contains(i)) publicCandidates.add(methods.get(i));
+    }
     LexicalInfoContext.validatePlacement(spec.lexicalInfos(),
-        LexicalInfoContext.publicEntryIndices(spec.lexicalInfos(), methods));
+        LexicalInfoContext.publicEntryIndices(spec.lexicalInfos(), publicCandidates));
     BodyLiteralContext.validatePhysicalMethods(spec.bodyLiterals(), physicalLabels);
     Set<Integer> lexicalPositions = new LinkedHashSet<>();
     for (LexicalInfoContext context : spec.lexicalInfos()) {

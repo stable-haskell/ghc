@@ -50,6 +50,7 @@ data LocalFunction = LocalFunction
  , localFunctionSourceCaptures :: [AstIdent]
  , localFunctionCaptureMap :: [LocalFunctionCapture]
  , localFunctionPhysicalCaptures :: [AstIdent]
+ , localFunctionPhysicalCaptureReps :: [LexicalCapture]
  , localFunctionBody :: AstExpr
  } deriving (Eq,Show)
 
@@ -196,7 +197,7 @@ analyzeLocalFunctionGroups expression = do
      (Left "recursive local function is not a fresh lifted reentrant closure")
    unless (nub (closureFree closure)==closureFree closure)
      (Left "recursive local function repeats a source capture")
-   pure (LocalFunction ident (closureArgs closure) (closureFree closure) [] [] (closureBody closure))
+   pure (LocalFunction ident (closureArgs closure) (closureFree closure) [] [] [] (closureBody closure))
   localCandidate _=Left "recursive group contains a non-function binding"
 
   validateFunction scope ids visible fn = do
@@ -218,8 +219,12 @@ analyzeLocalFunctionGroups expression = do
    validatePhysicalLayout visible physical
    unless (length (localFunctionArgs fn)+length [i | i<-physical,lookup i visible==Just lifted]<=64)
      (Left "recursive function incoming REF bank exceeds capacity")
+   physicalReps<-mapM (\ident->case lookup ident visible of
+     Just reps | reps `elem` [word,lifted]->Right (LexicalCapture ident reps)
+     _->Left "recursive function physical capture has no source representation") physical
    pure fn{localFunctionCaptureMap=[LocalFunctionCapture i env | (i,env)<-mapping]
-          ,localFunctionPhysicalCaptures=physical}
+          ,localFunctionPhysicalCaptures=physical
+          ,localFunctionPhysicalCaptureReps=physicalReps}
 
   expandCapture scope ids visible visiting ident
    | ident `elem` ids =
