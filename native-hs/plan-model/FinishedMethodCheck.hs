@@ -30,6 +30,7 @@ main = do
   applicationCarrierControls
   mvarForkAdmission
   catchPushAdmission
+  byteStoreRow
   putStrLn "FinishedMethodCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -957,3 +958,19 @@ replaceOp before after = map (\op -> if op == before then after else op)
 -- lists above, so an out-of-range index is a test bug.
 replaceAt :: Int -> FinishedOp -> [FinishedOp] -> [FinishedOp]
 replaceAt n op code = take n code ++ [op] ++ drop (n + 1) code
+
+-- | The byte-store row for sat Pap @argReps@ tags: @bastore@ decodes
+-- to its own op and re-encodes byte-identically through the carrier.
+-- Validation is per-op unconditional (as for @aastore@/@lastore@), so
+-- the carrier round-trip is the discriminating row here. The tag-fill
+-- emission itself is owned by the sat lane with its word-rep proofs.
+byteStoreRow :: IO ()
+byteStoreRow = do
+  let text = encodeFinishedMethod sampleMethod
+      swapped = swap "\"op\":\"aastore\"" "\"op\":\"bastore\"" text
+  case parseFinishedMethod swapped of
+    Left why -> ioError (userError ("bastore method refused: " ++ why))
+    Right back -> do
+      assert "bastore op decodes" (FArrayStoreByte `elem` fmCode back)
+      assert "bastore method re-encodes byte-identically"
+        (encodeFinishedMethod back == swapped)

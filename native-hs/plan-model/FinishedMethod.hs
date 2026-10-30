@@ -169,6 +169,7 @@ data FinishedOp
   | FArrayLoadLong
   | FArrayStore
   | FArrayStoreLong
+  | FArrayStoreByte
   | FNew String
   -- | Bounded guest-array allocation for source-bound capture
   -- environments (scheduling sat Pap vectors). Counts are explicit
@@ -293,6 +294,7 @@ encodeOp op = case op of
   FArrayLoadLong -> PObj [("op", PStr "laload")]
   FArrayStore -> PObj [("op", PStr "aastore")]
   FArrayStoreLong -> PObj [("op", PStr "lastore")]
+  FArrayStoreByte -> PObj [("op", PStr "bastore")]
   FNew cls -> PObj [("class", PStr cls), ("op", PStr "new")]
   FNewWordArray count -> PObj [("count", PInt (toInteger count)), ("op", PStr "new_word_array")]
   FNewRefArray count -> PObj [("count", PInt (toInteger count)), ("op", PStr "new_ref_array")]
@@ -476,6 +478,7 @@ decodeOp ctx val = do
     "laload" -> bare ctx kvs FArrayLoadLong
     "aastore" -> bare ctx kvs FArrayStore
     "lastore" -> bare ctx kvs FArrayStoreLong
+    "bastore" -> bare ctx kvs FArrayStoreByte
     "new" -> do
       checkKeys ctx ["class", "op"] [] kvs
       FNew <$> (planField "class" kvs >>= reqNonempty (ctx ++ ".class"))
@@ -1708,6 +1711,7 @@ checkOp ctx owner maxLocals op = case op of
   FArrayLoadLong -> Right ()
   FArrayStore -> Right ()
   FArrayStoreLong -> Right ()
+  FArrayStoreByte -> Right ()
   FNew cls -> checkRtsClass cls
   FNewWordArray count -> arrayCountOk count
   FNewRefArray count -> arrayCountOk count

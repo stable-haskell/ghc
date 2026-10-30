@@ -553,6 +553,7 @@ public final class FinishedModuleReplay {
         case "laload" -> cb.laload();
         case "aastore" -> cb.aastore();
         case "lastore" -> cb.lastore();
+        case "bastore" -> cb.bastore();
         default -> throw new FinishedRefused("replay unknown array " + array.op());
       }
     } else if (op instanceof NewOp n) {
@@ -2083,7 +2084,7 @@ public final class FinishedModuleReplay {
       // reference.
     } else if (op instanceof ArrayOp array) {
       switch (array.op()) {
-        case "aaload", "laload", "aastore", "lastore" -> {
+        case "aaload", "laload", "aastore", "lastore", "bastore" -> {
           // Array lane admitted by the decode whitelist.
         }
         default -> throw new FinishedRefused("unknown array at " + ctx + ": " + array.op());
@@ -2253,7 +2254,7 @@ public final class FinishedModuleReplay {
   private static final Set<String> KNOWN_OPS = Set.of(
       "label", "goto", "ifne", "ifeq", "iflt", "lload", "aload", "iload",
       "lstore", "astore", "istore", "ldc_int", "ldc_long", "getfield",
-      "putfield", "aaload", "laload", "aastore", "lastore", "new", "checkcast", "dup",
+      "putfield", "aaload", "laload", "aastore", "lastore", "bastore", "new", "checkcast", "dup",
       "new_word_array", "new_ref_array", "new_byte_array",
       "pop", "pop2", "invokespecial", "invokestatic", "invokevirtual",
       "iadd", "i2l", "lmul", "ladd", "lsub", "lcmp", "land", "lor",
@@ -2448,7 +2449,7 @@ public final class FinishedModuleReplay {
             nonEmpty(str(m.get("descriptor"), where + ".descriptor"),
                 where + ".descriptor"));
       }
-      case "aaload", "laload", "aastore", "lastore" -> {
+      case "aaload", "laload", "aastore", "lastore", "bastore" -> {
         exactKeys(m, BARE_KEYS, BARE_KEYS, where);
         yield new ArrayOp(name);
       }

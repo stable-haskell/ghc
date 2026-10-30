@@ -94,6 +94,10 @@ public final class FinishedModuleArrayCheck {
     return "{\"count\":" + count + ",\"op\":\"new_byte_array\"}";
   }
 
+  private static String ldc(int value) {
+    return "{\"op\":\"ldc_int\",\"value\":" + value + "}";
+  }
+
   private static void check(String name, boolean ok) {
     checks++;
     if (!ok) {
@@ -189,6 +193,25 @@ public final class FinishedModuleArrayCheck {
         + " sized " + count + " then areturn", ok);
   }
 
+  /**
+   * Pins a store op with its operand stack: exactly one {@code opcode}
+   * with the reference body returned. Used for {@code bastore}, the sat
+   * Pap tag store, whose array, index and value ride the stack.
+   */
+  private static void expectStoreReplay(String field, String bodyJson, Opcode opcode) {
+    boolean ok = false;
+    try {
+      List<CodeElement> elements = replayElements(bodyJson + "," + ARETURN);
+      long hits = elements.stream().filter(e -> e instanceof Instruction in
+          && in.opcode() == opcode).count();
+      List<String> names = instructionNames(elements);
+      ok = hits == 1 && !names.isEmpty() && names.get(names.size() - 1).equals("ARETURN");
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // Reported by check below.
+    }
+    check("replay " + field + " emits one " + opcode.name() + " then areturn", ok);
+  }
+
   private static FinishedModuleReplay.FinishedMethod methodOf(
       FinishedModuleReplay.Op op) {
     FinishedModuleReplay.Binding binding = new FinishedModuleReplay.Binding(
@@ -250,6 +273,14 @@ public final class FinishedModuleArrayCheck {
     expectArrayReplay("new_ref_array/64", refOp(64), 64, Opcode.ANEWARRAY);
     expectArrayReplay("new_byte_array/0", byteOp(0), 0, Opcode.NEWARRAY);
     expectArrayReplay("new_byte_array/64", byteOp(64), 64, Opcode.NEWARRAY);
+
+    // Sat Pap tag store: decode round-trips and replay emits BASTORE
+    // off a real operand stack (array, index, value).
+    expectDecodeRoundtrip(
+        "bastore", "{\"op\":\"bastore\"}", new FinishedModuleReplay.ArrayOp("bastore"));
+    expectStoreReplay("bastore",
+        byteOp(1) + ",{\"op\":\"dup\"}," + ldc(0) + "," + ldc(2) + ",{\"op\":\"bastore\"}",
+        Opcode.BASTORE);
 
     // Bound refusals.
     expectDecodeRefused("new_word_array/-1 refuses", wordOp(-1));
