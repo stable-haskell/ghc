@@ -2233,10 +2233,10 @@ Goal0030 research waits behind current0029 functional work.
 
 | Owner | Actual phase / exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Integration/review; ONE heavy FREE after fresh native oracle PASS47.855s; tree jvm-ghc-wt-0029-recovery-20261028 | Review first complete compiler delta, promptly run focused typecheck/regressions then assembled installed/official acceptance; preserve92b passing installation. |
+| Root / Sol | Integration/review; ONE heavy RUNNING native lexical check at4cc3b1fb3; tree jvm-ghc-wt-0029-recovery-20261028 | Review first complete compiler delta, promptly run focused typecheck/regressions then assembled installed/official acceptance; preserve92b passing installation. |
 | luna_native_let_family / gpt-6-luna | ACTIVE compiler-family implementation, isolated WT jvm-ghc-wt-luna-native-let-20261030; native plan-model/lowerer/encoder, relevant Java finished consumer | Source-derived recursive local reentrant closure/capture plan for actual cgrun008 normal-O0; exact explicit-stack/capture/lifetime semantics; request Root focused lexical check at typecheckable boundary. No other compiler writer. |
-| luna_native_oracle_tools / gpt-6-luna | ACTIVE diagnosis/fixture work, WT jvm-ghc-wt-luna-native-oracle-tools-20261030; native_reference_tools.py, native-reference test/unit controls | Reconcile actual PATH/libiconv failures vs passing pinned Nix/otool route; deliver only a meaningful missing bound environment/refusal improvement. Existing native smoke and fresh cgrun008 PASS carried, no duplicate rerun just for role change. |
-| luna_upstream_reproducers / gpt-6-luna | ACTIVE test implementation/preparation, WT jvm-ghc-wt-luna-upstream-next-cases-20261030; new upstream-cgrun008 and one009/010 fixture/tests | Exact upstream recursive-local acceptance and next concrete source-shaped reproducer; retained flags/goldens/license, genuine capture via Root if needed. No compiler/harness/ledger writes or fabricated JSTG. |
+| luna_native_oracle_tools / gpt-6-luna | ACTIVE startup evidence analysis, WT jvm-ghc-wt-luna-native-oracle-tools-20261030; measure_jar_startup.py and focused timing tests; reference paths now unchanged | Reference/tool route resolved, no duplicate repair. Retained author now analyzes actual startup3launch PASS at immutable92b; timer CPU-limit correction36d23 integrated927f32. No optimization before measured attribution. |
+| luna_upstream_reproducers / gpt-6-luna | ACTIVE test implementation/preparation, WT jvm-ghc-wt-luna-upstream-next-cases-20261030; new upstream-cgrun008 and one009/010 fixture/tests | Fixture commit eb843 intaken23819223d, purecontrolsPASS. Both real-O0 frontend captures PASS2.099s; author retaining bound JSTG ad081073(008)/8ac540b3(009) and actual installed/copy acceptance. No compiler/harness/ledger writes. |
 | Muse pruning | Retained source LIVE13:43:57KST through original14:46:47deadline, max1child/none observed; WT jvm-ghc-wt-muse-no-python-20261030; metadata-prune-transport/**, metadata-reachability/**, prune-assets test | Root8f92e80ef build/expanded regressions PASS; full fixedexport stillOOM384 at Types194parse. Author owns measured compact-index/lifetime correction then full-plan/oracle/installed--prune acceptance; source-only so far. |
 | Muse native-let | SAFE HANDOFF terminal13:51:54exit143, original clean03ff357f8/no child/no heavy; logs/diagnosis/branch preserved externally | Latest explicit native routing handed coherent outcome to Luna, not competing writers. No source edits discarded. OWNERSHIP implementation_allowed=false. |
 | Prior authors/runtime Muse | Completed/retired, not active | All11 selected corrected runtime component checks PASS,421 packaged RTS classes matched. Compiled Haskell STM/parked-input qualification OPEN. Earlier Sol/algebraic/ledger deliveries integrated; preserve authors/commits. |
@@ -2244,9 +2244,12 @@ Goal0030 research waits behind current0029 functional work.
 Actual native slots4/4 occupied (Root+3Luna); external pruning root1, zero
 children observed, hence5actual writer sessions with one external child maximum.
 Implementation, fixture diagnosis and acceptance preparation are distinct; idle,
-research/queued/completed workers do not count as implementation. Heavy slot is
-free awaiting first complete changed batch/capture request; no expensive unchanged
-rerun to occupy it. No new Goal0030/backlog work merely to fill capacity.
+research/queued/completed workers do not count as implementation. Heavy slot now runs first complete local-function plan/typecheck snapshot; no
+expensive unchanged rerun. Startup measured3accepted launches73.093s overall,
+exactHello/empty stderr/0, evidence /private/tmp/jvm-ghc-startup-92b0-3runs-2;
+analysis pending. Initial preexec failure preserved, inherited CPU limit respected
+by correction (requested121/effective60); caps not raised. Source/setup
+corrections and focused checks do not establish compiler/runtime compatibility. No new Goal0030/backlog work merely to fill capacity.
 
 Qualified installation remains92b00f346db164319cef9c3b07bee730d3ec8454 at
 /private/tmp/jvm-ghc-install-0029-spelling-92b0. Fresh external Hello/two copied
