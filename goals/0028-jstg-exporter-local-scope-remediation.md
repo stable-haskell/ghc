@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 01:02 KST. BUILD; **MUSE-FIRST** remains the latest direct
+Updated 2026-10-31 01:29 KST. BUILD; **MUSE-FIRST** remains the latest direct
 routing instruction (2026-10-30 14:30), superseding late queued Luna directives.
 Root supervises consequential review, integration and the single heavy slot.
 No new Codex implementation/research lanes. Earlier native agents are retired;
@@ -2231,27 +2231,30 @@ installed compilation must not depend on Python. The practical shims, absent
 assets and native dependency/command review replace global OS-level denial.
 Retain failures and independent expectations; reuse unchanged passed evidence.
 
-**Qualified result:** integrated source
-`acc3821aac4653ad47193ac9c7e7a2237c2d3ddd` passed fresh installed Hello,
-`cgrun008` and `cgrun009`, with two copied standalone JAR launches each:
-exact `Hello JVM!\n`, `12\n`, `5\n`, empty runtime stderr, exit 0.
-Build 19.674 s; captured 009 production collector/Loader 2.103 s;
-installation 400.906 s; three-program acceptance 293.690 s.
-Official pinned `cgrun009(normal)/-O0` subsequently passed in 84.505 s:
-1/1 normal, g1 skipped, zero unexpected/framework failures.
+**Latest qualified source:** `09dcd63d7090cb1e4b3f5dc44168724a58d1497c`.
+Fresh installed Hello, original cgrun010 and changed-source twin passed two
+copied standalone JAR launches EACH: exact `Hello JVM!\n`, `7\n`, `11\n`,
+empty runtime stderr, exit 0 and maintained cleanup assertions. The three-case
+batch reached its 300 s work deadline after the first two cases passed;
+only the unfinished twin was rerun, PASS 90.111 s. No hard limit was raised.
+Prior stale-archive refusal is preserved; the boot archive was genuinely rebuilt
+with the current consumer (33.324 s), then freshly installed (398.955 s).
+Producer build 11.357 s; captured 010 production collector/Loader 1.058 s.
+Official pinned cgrun010(normal)/-O0 PASS 1/1 in 72.290 s, g1 skipped,
+zero unexpected/framework failures. This is closed literal-CAF support:
+GHC eliminated the source tuple before JSTG.
 
-Qualified prefix: `/private/tmp/jvm-ghc-install-0029-closed-predicate-acc382`.
-The 668-file bindings, component lineage, sources and runnable Hello/008/009
-JARs are in `.build/deliverables/closed-predicate-acc382-20261030/`.
-The earlier qualified `0145767017` installation remains intact.
-Goal 0029 and the overall project remain active; these selected results do not
-establish full compatibility or completion of the compiler migration.
+Qualified prefix: `/private/tmp/jvm-ghc-install-0029-literal-caf-current-09dcd63`.
+Its 668-file bindings, source programs and runnable Hello/010/twin JARs are in
+`.build/deliverables/literal-caf-09dcd63-20261031/`. Prior qualified acc382
+Hello/008/009 and 0145767017 installations remain intact. Goal 0029 and the
+whole project remain active; selected passes do not prove full compatibility.
 
 | Owner | Actual work and owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Sole integration, consequential review and resource scheduling; qualified acc382 installation preserved | Integrate the next corrected coherent batch, then run actual producer diagnostics before installation/receipt refresh. |
 | Muse memory | Active retained ByteArray outcome, Main wrapper bridge; own native ByteArray family and producer/request/envelope/scaffold wiring, new `ModuleBoxedWordCall*` helpers/tests | Helper 17/17 controls and actual-method gate pass; full 190-module native/Java build passes (42.249 s). Actual two-module producer still refuses private `Main.main_sat#0` (13.355 s). Implement source-proven generic word-result Apply/resume/boxing for that closed CAF; preserve original expected fingerprint `122097059465`. |
-| Muse compiler | Retained author delivered correction `b412c2ed6`, integrated as `69592657a`; source turn completed normally, not active implementation | Strict leaf PASS 6.222 s; full producer PASS 11.357 s; actual captured 010 native emission + production collector/Loader PASS 1.058 s (one class, six methods). Root is installing new prefix for original output 7 / changed-source twin 11 copied-JAR acceptance; runtime still UNRUN. |
+| Muse compiler | Retained author delivered correction `b412c2ed6`, integrated as `69592657a`; source turn completed normally, not active implementation | Strict leaf PASS 6.222 s; full producer PASS 11.357 s; actual captured 010 native emission + production collector/Loader PASS 1.058 s (one class, six methods). Original 7 and twin 11 now pass fresh installed compilation and two copied-JAR launches each. Official original 010 also passes 1/1 at 09dcd63d7; this source turn is completed, not active implementation. |
 | Prior runtime / ledger authors | Completed, not active implementation; runtime component fixes integrated and packaged at `92b00f346` | Compiled Haskell STM, scheduling and genuinely parked-input qualification remains open. No new confirmed runtime fix is waiting for a writer. |
 
 At this update Root is integrating/qualifying; the Memory Muse parent is live
@@ -2260,7 +2263,7 @@ completed normally at 00:57:09 and remains the retained author for corrections.
 It is not counted as active implementation. Each parent may use one isolated
 child on useful disjoint work, with no grandchildren; no Codex lanes are added.
 
-Root owns the single heavy slot for installation and fresh installed acceptance.
+Root owns the single heavy slot, currently FREE after official cgrun010 passed.
 The compiler leaf reservation was released after N5 PASS. Memory stays source-only.
 Existing NORMAL limits remain: 390 s including 90 s cleanup, CPU 60 s,
 tree RSS 4 GiB, 24 processes, disk floor 20 GiB, capture 32 MiB,
@@ -2272,7 +2275,14 @@ Memory exclusively owns `ModuleProduce`, `ModuleCandidateRequest`,
 `ModuleRequest`, `ModuleEnvelope`, `ModuleScaffold`, `FinishedMethod`,
 `FinishedModuleReplay` and family Make wiring. The compiler lane is excluded
 from those paths; its literal-CAF helper and REF hooks proceed independently.
-Memory is syncing exact accepted source base `410af834a`, not mutable Root HEAD.
+Memory merged exact accepted `410af834a` as `075da64f9`, preserving existing
+interfaces. Its old context ended 01:10:02 after ten model-server failures;
+no implementation was delivered in that run. A clean context continues the
+SAME branch/outcome with the unchanged 01:34:21 source deadline. New bridge
+source is now present but unqualified. Root review is queued in the existing
+ROOT results: the actual private exported=False Main CAF must be accepted,
+and exact I# arity/tag/identity proof needs the maintained source controls.
+Do not claim this review adopted before the author consumes it.
 Root preserved its qualified lexical/member source during the ByteArray merge.
 A failing-first identity/dead-end refusal regression was fixed as `73a7b133a`;
 all 17 controls passed. ByteArray helpers are integrated, but actual compiled
@@ -2286,15 +2296,15 @@ that actual assembled candidate. Authors retain ownership through corrections.
 Current commands and result paths are in the existing external
 `muse-memory-20261030/ROOT-CHECKS-FULL-LOWER.json` and the two lanes' REQUESTs.
 
-**Upstream ledger:** new `cgrun009/normal` 1/1 at `acc3821aa`; carried named
-selections are T7689 1/1 at `e8e7c673`, cgrun007 1/1 at `92b00f346`,
-cgrun008 1/1 at `0145767017`, cgrun010 0/1 at `92b00f346` (compile failure).
-These are separate named pinned selections, not a combined current-HEAD total.
-Global historical N/M is unavailable: 12 records lack execution identity.
-The 227 planning entries are not a denominator. The new official attempt,
-including its implementation hash, is retained in `state/ghc-testsuite/ledger.json`.
-Ingestion reported new pass cgrun009 and no regressions; component/direct probes
-stay separate. Historical failed attempts remain.
+**Upstream ledger:** new cgrun010/normal 1/1 at `09dcd63d7`; carried named
+selections T7689 1/1 at e8e7c673, cgrun007 1/1 at 92b00f346,
+cgrun008 1/1 at 0145767017, cgrun009 1/1 at acc3821aa.
+These are separate named pinned selections, not a current-HEAD combined total.
+Global historical N/M remains unavailable; the current report has 26 unresolved
+profile attempts. The 227 planning entries are not a denominator. The new
+attempt is committed in `state/ghc-testsuite/ledger.json` with source/tool/profile
+bindings; ingestion reported new pass cgrun010 and no regressions. Historical
+failures remain; component and direct probes are not official passes.
 
 **Primop registry only:** generated table SHA
 `f7a583e986d4ddf0218d44ddab17ab44ec8fe5809812f1d768b1c5f7afeff21d` has
