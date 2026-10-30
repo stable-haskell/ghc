@@ -2240,7 +2240,8 @@ allowances are separate from compiler/test limits. Routine fixes need no packets
 | Root / Sol | Sole integration/heavy owner; immutable installed92b00f346 Hello/renamed/arguments PASS; current pruning source not yet qualified | Heavy slot FREE after all209 decoder traversal and original expanded checks PASS-O1, but full planner OOM in retained index159. Consume next coherent Muse index-memory correction; no unchanged rerun. |
 | Muse compiler parent +two isolated children | Completed/retired; originals31dbce051/90a12cb76/0257561e5/94919b2cb preserved and integrated; no live source root/children | New install `/private/tmp/jvm-ghc-install-0029-spelling-92b0`: renamed source/native reference +two copied JARs PASS5LF/empty stderr/0; original official cgrun007 normal1/1 PASS. |
 | Muse runtime | Completed/retired after successful qualification consumed; no live child | D005/D007/canonical park identity integrated, all11 harnesses passing.421 new RTS classes byte-identical to qualified component inputs; results carried into new full build. |
-| Muse Goal29 no-Python/pruning outcome | ACTIVE retained isolated author; follow-on measured large-document outcome began11:41:51KST, finite3600work+25cleanup/512steps; previous window CLOSED11:38:56 wallstop143 retained | Owns metadata-prune-transport/**, metadata-reachability/** and prune-assets test. Full export stillOOM at link187 Tuple decode; isolated exact Tuple decodes/parses successfully. Deliver bounded full-input fix+oracle parity, then installed --prune. Up to2 isolated children only after diagnosed workflow launch repair; zero active children at launch. |
+| Muse Goal29 pruning outcome | Retained author ACTIVE12:46:47KST,7200s source window/medium reasoning; max1isolated child, zero observed | Compact index memory fix with actual heap census: largest sample374MB, ARR_WORDS253MB/Text52MB. Existing all209 decoder traversal and-O1original expanded checks PASS; full planner stillOOM159. Prior3600s window closed12:41:55; incomplete3export patch preserved, not intaken. Source implementation resuming, no new qualified result. |
+| Muse native-let/compiler outcome | ACTIVE initial reconciliation since12:41:04KST, isolated jvm-ghc-wt-muse-native-let-20261030/agent/muse/0029-native-let-20261030,7200s; max2isolated children, zero observed | Owns plan-model/lowering/encoder/Javafinished/newlet regressions; excludes allpruning paths, shared Make/driver/RTS patches to Root. First runnable: original official cgrun008 normal passes via freshly installed native path and copied JAR; current compile refusal let outsideproducer. No implementation/child delivery claimed yet. |
 | Native Codex authors | Completed/retired, no refill under MUSE-FIRST | Ledger cgrun007 normal1/1@92b00f346db164319cef9c3b07bee730d3ec8454; T7689 separate normal1/1@e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec. Historical global total unavailable;227 is not a denominator. |
 
 Latest completed batch: native tag Int/Integer compile error was corrected;
@@ -2309,6 +2310,23 @@ source-family outcome, assignment-to-verified elapsed 2542.870s
 focused13negative/18context/Loader checks1.044s, install434.867s,
 renamed-source full acceptance101.958s, original official normal59.480s.
 These are observed workflow durations; no agent-count speedup inference.
+
+Current independent compiler gap (12:33KST): official original cgrun008
+normal-O0 FAIL COMPILE14.416s outer/13.003s harness at installed92b00f346:
+`native envelope declined fresh module; refusing with no fallback` /
+`unsupported shape: let is outside the producer scope`. No framework failure;
+original source/flags/expected output unchanged. Ledger03ff357f8 records exact
+source/artifact/profile/physical-execution bindings: named cgrun008 normal0/1
+@92b00f346, separate g1skip; existing cgrun007normal1/1@92b and
+T7689normal1/1@e8e7c673 remain. Historical global total unavailable.
+Evidence `/private/tmp/jvm-ghc-upstream-cgrun008-official-1`. Diagnostic
+--save-main-jstg also refused/cleaned outputs,13.389s; no JSTG capture/JAR,
+not claimed as success. Existing qualified frontend route needed if author
+requests capture, no second pipeline. New retained native-let Muse outcome
+starts from this actual source gap, independently of pruning. Static writer
+caps now Root1+pruningroot1+child1+nativeletroot1+children2=6; ONE heavyjob,
+no native Codex refill/push/newgoal. Actual observed: two live Muse roots,
+zero child writers; native-let still reconciliation, pruning resuming partial.
 
 Current pruning blocker (11:41KST): actual installed NativePlanning exits251
 at384MiB. Fixed unpruned compile PASS53.521s; JAR SHA
