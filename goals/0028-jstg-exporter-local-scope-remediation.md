@@ -2237,10 +2237,10 @@ allowances are separate from compiler/test limits. Routine fixes need no packets
 
 | Owner | Actual phase / owned paths | Next result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integration, consequential review and heavy execution. Integrated compiler batch through0577e9f27; fresh native+Java build PASS22.725s | NEW install `/private/tmp/jvm-ghc-install-0029-algebraic-0577` currently minting bound boot receipt under existing600CPU/1800wall limits. Next: maintained fresh cgrun007 native/installed/two copied-JAR acceptance (`5\n`), currently UNRUN. |
+| Root / Sol | Sole integration, consequential review and heavy execution. Integrated compiler batch through0577e9f27; fresh native+Java build PASS22.725s | NEW install PASS271.520s; fresh cgrun007 native/installed compile and two copied-JAR launches PASS5LF/empty stderr/0. Official normal PASS1/1. Now consume runtime fixture corrections; keep qualified install stable. |
 | Codex ledger / Luna | Completed/retired; maintained ledger integrated,44 focused controls PASS | Official named `ghc-testsuite:T7689:normal` selection1/1 on implementation `e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec`. Historical global total unavailable;227 is planning pool, not denominator. Official PASS and later outer-fixture error retained separately. |
 | Codex Java / Luna; native / Sol | Completed/retired; author commits preserved and six-commit Muse batch integrated | No active Codex source turns. Fresh combined compiler builds PASS; actual new-family installed execution pending. |
-| Muse runtime +<=1child | Same retained root LIVE09:04:35KST, remaining2189s within ORIGINAL09:41 deadline; prior continuation ended normally08:44. No child counted active without observation | Corrected3702025 test integrated. Executed corrected cohort: Muse retry27 PASS, multi-TVar71 PASS, retry/cancel24 PASS; inherited `StmOrElseResumeCheck` FAIL(expected initial blockedOn TVar), later checks UNRUN. Author consumes exact result and D005 fatal-suppression review finding. D005/D007 source commits NOT integrated/qualified; next available heavy slot after compiler acceptance, only corrected batch. |
+| Muse runtime +<=1child | Same retained root LIVE09:04:35KST, remaining2189s within ORIGINAL09:41 deadline; prior continuation ended normally08:44. No child counted active without observation | Corrected3702025 test integrated. Executed corrected cohort: Muse retry27 PASS, multi-TVar71 PASS, retry/cancel24 PASS; inherited `StmOrElseResumeCheck` FAIL(expected initial blockedOn TVar), later checks UNRUN. Author consumes exact result and D005 fatal-suppression review finding. D005/D007 + fatal correction + canonical park identity integrated throughb2d61cc5f after selected Sol review. Component results below; author owns two returned fixture failures, no compiled-Haskell/runtime completion claim. |
 | Muse compiler +<=2children | Same retained root LIVE09:04:37KST, remaining2905s within ORIGINAL09:52:56 deadline; prior continuation ended normally08:41 | Six-commit batch integrated; retained author finalizes maintained cgrun007 acceptance/Make commit and owns returned failures. First free useful child:0011/0024 memory-family contract/oracle inputs/path reservation using existing inventory, no runtime collisions. cgrun006 already qualified, no duplicate implementation. |
 
 Latest functional milestone (09:12KST): product0577e9f27 fresh build
@@ -2263,6 +2263,26 @@ DEMO_CMD prefix mismatch) retained alongside corrected attempt; no product
 change. Evidence `/private/tmp/jvm-ghc-upstream-cgrun007-official-2`.
 Historical global total remains unavailable. These
 are scoped results, not whole Goal29 or broad compatibility completion.
+
+Runtime executed batch (b2d61cc5f, 09:15KST): strict javac of changed
+NioWait/TVar/StmTxn +11 affected harnesses PASS. Component results:
+retry27, multi-TVar71, cancel24, orElse129, wake-generation2,
+NioBlocker122, stale-close21, snapshot-fallback9 (includes protected R5),
+child-log45 PASS. Full StmCheck FAIL at inherited timerScript fixture missing
+required ResumePoint after STM sections passed. New NIO failure check20PASS/
+4FAIL: owner/replay assertions, actual fibers READY/inbox empty; author must
+resolve exact contract/diagnostics without weakening single-winner assertions.
+Both failures returned to retained runtime Muse; StmCheck timer fixture path
+reserved to it for this bounded repair. Evidence
+`/private/tmp/jvm-ghc-runtime-integrated-component-1`,
+`/private/tmp/jvm-ghc-runtime-remaining-checks-1`,
+`/private/tmp/jvm-ghc-runtime-final-unrun-1`. Heavy lease free after terminal;
+no repeated passes needed for test-only corrections. Runtime root active,
+compiler root active; no current children reported live (three observed roles
+inclRoot; remaining child slots require ready disjoint work, not counted active).
+Compiler next-family prep is qualification-only unsafe-thaw round-trip/identity:
+old immutable-handle reuse is under semantic review before oracle adoption;
+predicted bytes are not observed evidence. No new primop implementation claimed.
 
 Runtime design decisions: terminal NioWait IOException must post exact-token closed
 outcomes outside transport/Rts locks before rethrow; fatal/invariant teardown
