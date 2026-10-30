@@ -1293,11 +1293,19 @@ projectedScaleParity = do
       expect "original_static_defs" totalStatics
       expect "kept_static_defs" totalStatics
     assertScaleSpots plan = do
-      let planBytes = encode plan
-          rootRendered = encodeText (renderCanonical rootId)
-          deadRendered = encodeText (renderCanonical (scaleBindingId "ScaleM2" "d3"))
-      assert "scale plan keeps the entry root" (rootRendered `BS.isInfixOf` planBytes)
-      assert "scale plan drops unreachable bindings" (not (deadRendered `BS.isInfixOf` planBytes))
+      links <- case lookup "links" (objectFields plan) of
+        Just (JArr rows) -> pure rows
+        _ -> ioError (userError "scale plan links are missing")
+      documents <- mapM decodedMetadata links
+      let bindingIds = [ident | document <- documents
+            , Just (JArr rows) <- [lookup "bindings" (objectFields document)]
+            , row <- rows, Just ident <- [lookup "id" (objectFields row)]]
+      assert "scale plan keeps the entry root" (rootId `elem` bindingIds)
+      assert "scale plan drops unreachable bindings"
+        (scaleBindingId "ScaleM2" "d3" `notElem` bindingIds)
+    decodedMetadata row = case lookup "metadata" (objectFields row) of
+      Just (JStr bytes) -> parsed bytes
+      _ -> ioError (userError "scale plan metadata is not a string")
 
 -- | Synthetic Types-shaped export: link 0 declares Main with the entry
 -- root, helpers form per-module reference chains joined by cross-module
