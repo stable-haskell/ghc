@@ -2277,6 +2277,39 @@ the stronger denied interpreter/assets/closure path, boot validation/reuse and
 pruning requirement. Independent tooling Python remains allowed. Old denial
 failure stays preserved and diagnosis is required before another product run.
 
+Current no-Python proof split (Root decision,2026-10-30): strong whole-CLI
+execution/read denial remains unchanged and UNQUALIFIED. Existing native
+single-level stage wrapper makes outer derived Python-denial policy plus
+inner schema-digest policy a nested changed-policy request; trial2 EPERM is
+confirmed, trial1 protocol126 same-cause attribution is only inference.
+No new general policy/extra-denies/controller seam is being added now, and
+no observed failure is converted into accepted unsupported/PASS. Diagnostic
+childB's no-nesting conclusion was rejected because it omitted native inner
+wrapping; exact child payloads retained externally. Children were research,
+not implementation; both completed.
+
+Useful functional qualification nevertheless progressed: CURRENT92b prefix
+copied through maintained native-only fixture (legacy Python assets absent),
+freshHello +changedgreeting, bound source/JSTG/JAR receipts, FOUR copied JAR
+launches and focused cleanup/inventory checks PASS166.169s (163.235s unittest).
+Evidence `/private/tmp/jvm-ghc-native-only-assets-92b0-1`; retained inputs,
+fixture and artifacts `.build/deliverables/renamed-spelling-92b0/native-only-assets/`.
+This is assets absence/relocation evidence, not stronger global exclusion or
+Goal29 closure. Same Muse owner continued10:28:46 within original11:38:54
+source deadline, remaining4208s, to deliver separate native-prune assets
+acceptance and atomicity checks; no duplicate root/budget reset. Root heavy
+lease now FREE; next runnable result is maintained --prune selector using
+SAME authenticated fixture, no ordinary rerun or duplicate copy. Common
+ordinary runner may expose a small optional compile-args seam, default
+behavior unchanged; parent owns seam, prune child owns consumer in isolation.
+
+Measured spelling-family batch, not project-wide performance: one bounded
+source-family outcome, assignment-to-verified elapsed 2542.870s
+(controller timestamp+duration), no new primop external names. Build20.784s,
+focused13negative/18context/Loader checks1.044s, install434.867s,
+renamed-source full acceptance101.958s, original official normal59.480s.
+These are observed workflow durations; no agent-count speedup inference.
+
 Following paragraphs retain prior bound evidence/history; the table above is
 current, and later historical activity is not counted as live implementation.
 
