@@ -121,21 +121,25 @@ workerClosure :: AstDoc -> LM.Identity -> Either String ([AstBinder], AstExpr)
 workerClosure doc ident = case
   [(args, body)
   | AstBindGroup _ binds <- astItems doc
-  , AstBind binder (AstClosure update _ free args body reps _) <- binds
+  , AstBind binder (AstClosure update _ free args body reps dead) <- binds
   , identMatches ident (binderIdent binder)
   , update == "reentrant"
   , reps == Just [AstRep "int"]
   , free == []
+  , dead /= Just True
   ] of
   [found] -> Right found
   [] -> Left "lifecycle worker binding is absent from the validated document"
   _ -> Left "lifecycle worker binding is duplicated in the validated document"
   where
     identMatches want got =
-      identUnit got == Just (LM.identUnit want)
+      LM.identEntity want == "binding" && identEntity got == BindingEntity
+        && identUnit got == Just (LM.identUnit want)
         && identModule got == Just (LM.identModule want)
         && identName got == LM.identName want
         && identNamespace got == LM.identNs want
+        && fmap fromInteger (identOrdinal got) == LM.identOrd want
+        && identParent got == LM.identParent want
 
 -- | Build the agreed request row: the body alternative carrying the
 -- per-level claims plus the entry method minted from the same

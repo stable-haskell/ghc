@@ -330,6 +330,24 @@ checkWorkerArity = not (lifecycleWorkerShape (workerDoc [intFormal "ds" 1] arity
 checkWorkerNonChain :: Bool
 checkWorkerNonChain = not (lifecycleWorkerShape (workerDoc [intFormal "ds" 1] nonChainBody) entryIdent)
 
+-- Exact entry identity matters even when display names agree.
+checkWorkerIdentity :: Bool
+checkWorkerIdentity = all (not . lifecycleWorkerShape doc)
+  [ entryIdent { LM.identOrd = Just 1 }
+  , entryIdent { LM.identParent = Just "other" }
+  , entryIdent { LM.identEntity = "constructor" }
+  ]
+  where
+    doc = workerDoc goodFormals chain3j
+
+checkWorkerDeadEnd :: Bool
+checkWorkerDeadEnd = not (lifecycleWorkerShape doc entryIdent)
+  where
+    doc = AstDoc "2.2" "main" "PinnedLifecycle" []
+      [AstBindGroup False [AstBind topBinder
+        (AstClosure "reentrant" "" [] goodFormals chain3j
+          (Just [AstRep "int"]) (Just True))]] [] [] []
+
 -- (5) Lowering positive: the method descriptor and b<label> name.
 checkMethodIdentity :: Bool
 checkMethodIdentity = withClassified chain3j (\levels term ->
@@ -534,6 +552,8 @@ checks =
   , ("worker-shape refuses foreign primop", checkWorkerForeign)
   , ("worker-shape refuses wrong arity", checkWorkerArity)
   , ("worker-shape refuses non-chain body", checkWorkerNonChain)
+  , ("worker-shape refuses a different full entry identity", checkWorkerIdentity)
+  , ("worker-shape refuses a dead-ending closure", checkWorkerDeadEnd)
   , ("lowering method descriptor and b<label> name", checkMethodIdentity)
   , ("lowering FUNCTION info with formal arity 1 and incoming 1", checkMethodInfo)
   , ("lowering labels defined and unique ending FLdcInt 2/FIReturn", checkMethodTail)
