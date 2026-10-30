@@ -2219,27 +2219,34 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-MUSE-FIRST: Root/Sol supervises and solely integrates/owns the ONE heavy job.
-Give Muse substantial outcomes and retain authors through corrections. No new
-native Codex author lanes, goal/packet/review-clock ceremony or push. At most
-six writers INCLUDING every descendant: Root1 +pruningroot1/child1 +native-let
-root1/children2. Actual child launches must use isolated, disjoint worktrees.
-Current BUILD instructions adopted in AGENTS.md at57d67ba52; all25 invariant
-IDs preserved. Read relevant source/CONTEXT, not all historical plans.
+Current user scheduling override (2026-10-30 13:54KST): Sol Root supervises,
+reviews consequential deltas, solely integrates and owns ONE heavy job. Use
+native gpt-6-luna authors for useful coherent independent outcomes, normally
+Root+3authors within four native session slots. This supersedes conflicting
+MUSE-FIRST/no-native-author text in earlier notes; retained Muse pruning stays
+with its author. Count all native/external roots/descendants: current maximum
+Root1+Luna3+Musepruning1/child1=6. No new descendants from native authors.
+Keep existing semantic authors/fixes, isolated disjoint paths, passing candidate
+immutable, batched shared refreshes and valid evidence. No new process layers,
+caps/oracle changes/push. Startup changes require existing-timer measurement;
+Goal0030 research waits behind current0029 functional work.
 
 | Owner | Actual phase / exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Integration/qualification; heavy FREE after transient candidate probe30.123s. Root tree jvm-ghc-wt-0029-recovery-20261028 | Consume coherent author delta; focused build, real-input probe, then warranted assembled acceptance. Keep passing installation immutable. |
-| Muse pruning | Retained source RESUMED13:43:57KST,3770s remaining through original14:46:47 deadline. Prior13:25:57 normal delivery consumed; max1child, zero observed. WT jvm-ghc-wt-muse-no-python-20261030; metadata-prune-transport/**, metadata-reachability/**, prune-assets test | Root8f92e80ef builds and expanded controls PASS; full fixed export stillOOM384 at Types194parse. Diagnose retained prefix/document representation and deliver coherent correction, full plan/oracle parity then installed--prune acceptance. |
-| Muse native-let | Live source diagnosis since12:41:04KST; no code delivered as of13:43,7200s ending14:41:04; max2children, none observed. WT jvm-ghc-wt-muse-native-let-20261030; plan-model/lowering/encoder/Javafinished/newlet fixtures | Original official cgrun008 normal-O0 currently refuses native let. Implement reusable let/closure family through native producer+mechanical consumer, then installed/official copied-JAR behavior. Independent of pruning. No new code delivered yet. |
-| Prior authors | Native Codex, algebraic Muse and runtime Muse completed/retired; none counted active | Preserve commits/fixes. D005/D007 component requests consumed, all11 selected harnesses PASS.421 packaged RTS classes matched component inputs. Compiled Haskell STM/parked-input qualification OPEN. |
+| Root / Sol | Integration/review; ONE heavy FREE after fresh native oracle PASS47.855s; tree jvm-ghc-wt-0029-recovery-20261028 | Review first complete compiler delta, promptly run focused typecheck/regressions then assembled installed/official acceptance; preserve92b passing installation. |
+| luna_native_let_family / gpt-6-luna | ACTIVE compiler-family implementation, isolated WT jvm-ghc-wt-luna-native-let-20261030; native plan-model/lowerer/encoder, relevant Java finished consumer | Source-derived recursive local reentrant closure/capture plan for actual cgrun008 normal-O0; exact explicit-stack/capture/lifetime semantics; request Root focused lexical check at typecheckable boundary. No other compiler writer. |
+| luna_native_oracle_tools / gpt-6-luna | ACTIVE diagnosis/fixture work, WT jvm-ghc-wt-luna-native-oracle-tools-20261030; native_reference_tools.py, native-reference test/unit controls | Reconcile actual PATH/libiconv failures vs passing pinned Nix/otool route; deliver only a meaningful missing bound environment/refusal improvement. Existing native smoke and fresh cgrun008 PASS carried, no duplicate rerun just for role change. |
+| luna_upstream_reproducers / gpt-6-luna | ACTIVE test implementation/preparation, WT jvm-ghc-wt-luna-upstream-next-cases-20261030; new upstream-cgrun008 and one009/010 fixture/tests | Exact upstream recursive-local acceptance and next concrete source-shaped reproducer; retained flags/goldens/license, genuine capture via Root if needed. No compiler/harness/ledger writes or fabricated JSTG. |
+| Muse pruning | Retained source LIVE13:43:57KST through original14:46:47deadline, max1child/none observed; WT jvm-ghc-wt-muse-no-python-20261030; metadata-prune-transport/**, metadata-reachability/**, prune-assets test | Root8f92e80ef build/expanded regressions PASS; full fixedexport stillOOM384 at Types194parse. Author owns measured compact-index/lifetime correction then full-plan/oracle/installed--prune acceptance; source-only so far. |
+| Muse native-let | SAFE HANDOFF terminal13:51:54exit143, original clean03ff357f8/no child/no heavy; logs/diagnosis/branch preserved externally | Latest explicit native routing handed coherent outcome to Luna, not competing writers. No source edits discarded. OWNERSHIP implementation_allowed=false. |
+| Prior authors/runtime Muse | Completed/retired, not active | All11 selected corrected runtime component checks PASS,421 packaged RTS classes matched. Compiled Haskell STM/parked-input qualification OPEN. Earlier Sol/algebraic/ledger deliveries integrated; preserve authors/commits. |
 
-Observed allocation: two live Muse ROOT processes, zero child writers.
-Diagnosis/queued/idle/completed are not active implementation. Workflow's
-previous failure was no effective host.agent/pipeline/parallel call, NOT proven
-host capacity exhaustion. Native-let acceptance-child work is ready/disjoint;
-parent directed to launch it through a working actual workflow API or name the
-concrete limitation. No blind workflow retries or fake child refs.
+Actual native slots4/4 occupied (Root+3Luna); external pruning root1, zero
+children observed, hence5actual writer sessions with one external child maximum.
+Implementation, fixture diagnosis and acceptance preparation are distinct; idle,
+research/queued/completed workers do not count as implementation. Heavy slot is
+free awaiting first complete changed batch/capture request; no expensive unchanged
+rerun to occupy it. No new Goal0030/backlog work merely to fill capacity.
 
 Qualified installation remains92b00f346db164319cef9c3b07bee730d3ec8454 at
 /private/tmp/jvm-ghc-install-0029-spelling-92b0. Fresh external Hello/two copied
