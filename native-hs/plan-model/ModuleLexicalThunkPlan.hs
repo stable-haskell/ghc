@@ -169,7 +169,6 @@ analyzeLocalFunctionGroups expression = do
    (groups,_) <- walk path known visible body
    pure groups
   walkRhs _ _ _ _ = pure []
-  rhs (AstAlt _ _ body)=body
 
   localGroup path known visible binds = do
    unless (not (null binds) && length binds<=64)
