@@ -2236,7 +2236,7 @@ corrections. Existing source-agent bounds stay distinct from product limits.
 
 | Owner | Actual phase / exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root / Sol | Sole integration/review/heavy owner; NEW pruning install RUNNING /private/tmp/jvm-ghc-pruning-6a064-installed-setup-1 | All668 accepted92b files rehashed unchanged; reuse native driver/envelope/RTS/Java artifacts plus new qualified planner, existing Make installer/mint. Fresh installed--prune acceptance next. |
+| Root / Sol | Sole integration/review/heavy owner; heavy FREE after installed-prune fresh/changed PASS211.264s and atomicity PASS137.426s | Qualified composed92b compiler +6a064 planner installed separately. Next consume retained compiler correction; no repeated pruning broad gate. |
 | Native Haskell +Java authors | SAFE HANDOFF; original dirty WTs/hash snapshots preserved; no active Codex authors | No new/refilled native implementation/research/ledger lanes under DIRECT14:30 MUSE-FIRST. |
 | Muse compiler | Retained continuation LIVE15:29:38KST; original absolute deadline16:38:36; <=2children, none observed at launch | Large end-to-end local-function emission/consumer/installed008 outcome. Prior call ended normally15:16:09 delivering source-only040c790bb; no008 emitted/runtime success. Native/Java/test child boundaries remain disjoint; Root returns actual checks. |
 | Muse pruning | NORMAL TERMINAL15:44:34, source26e12bfaf intaken6a0642b9b; no active child | Streaming projection/refusal correction passes full209link384MiB probe and independent oracle/JAR parity; Root qualifying new installed planner. Author retained for any actual correction. |
@@ -2244,8 +2244,8 @@ corrections. Existing source-agent bounds stay distinct from product limits.
 
 Actual at15:54: compiler Muse process51398 confirmed live; its two workflow
 children have completed (Java delivery integrated, regression child no changes).
-Pruning Muse call completed normally15:44:34; not counted live. Root uses the
-single heavy slot for install/qualification. No new Codex lanes. Ready compiler
+Pruning Muse call completed normally15:44:34; not counted live. Root finished the
+single heavy install/qualification batch; its lease is now FREE. No new Codex lanes. Ready compiler
 capture/constructor fixes and native method emission remain with that author;
 unused child capacity has no new unrelated filler work. Original deadlines,
 source journals, prior failures and immutable92b prefix preserved.
@@ -2318,11 +2318,18 @@ archive payload parity PASS40.181s, /private/tmp/jvm-ghc-prune-projection-parity
 Native-applied JAR SHAc74d53f3bb8e3574f3f59314467a068c8406aa077a9b544ba3a342d7ef25951d;
 counts55858->2013bindings,34797->520statics. Two copied-onlyJAR launches PASS
 21.532s: exactHello/empty stderr/0, owned process/extracted-asset checks pass;
-/private/tmp/jvm-ghc-prune-projection-launch-1. These are fixed-input pruning
-qualification; fresh installed--prune remains UNRUN. New prefix setup running
-at /private/tmp/jvm-ghc-install-0029-pruning-6a064 using existing installer,
-unchanged qualified92b components plus new planner; no uncompiledlocal-function
-artifacts substituted. Prior OOM Types194/30.123s and failed new fixtures remain
+/private/tmp/jvm-ghc-prune-projection-launch-1. Installed--prune now QUALIFIED FOR THIS SCOPED PROFILE: new prefix
+/private/tmp/jvm-ghc-install-0029-pruning-6a064 installed/minted PASS157.044s,
+using unchanged qualified92b compiler components +new planner (no uncompiled
+local-function artifacts substituted). Maintained Python-ASSETS-ABSENT fresh
+external Main+Greeting/changedHelloAgain and FOUR copied-onlyJARs PASS211.264s;
+failedfreshnooutput/failedrebuildpreservesrunnablebytes PASS137.426s. Evidence
+/private/tmp/jvm-ghc-pruning-6a064-{fresh-changed,atomicity}-1. Runnable JARs,
+sources and668 installedbindings retained .build/deliverables/pruning-6a064-20261030/.
+Helper-only -O1 is now the default build profile, same effective flags already
+executed (fb4470348); dry-run confirms, no startup speedupclaim. Strong global
+Python exec/read denial remains unchangedUNQUALIFIED; fullGoal29/native lowering
+completion notclaimed. Prior OOM Types194/30.123s and failed new fixtures remain
 in original logs /private/tmp/jvm-ghc-prune-transient-profile-1 and projection
 profiles1/2. No capraise/unchanged heavy retry; no wholeGoal29 completion.
 
