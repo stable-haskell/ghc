@@ -4030,6 +4030,22 @@ native-canonical-reader-check: native-canonical-depth-check-build native-jstg-as
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/canonical-depth-check" +RTS -M384m -RTS "$(SCHEMA_JSON)" "$(ACTUAL_JSTG)"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/ast-check" +RTS -M384m -RTS
 
+.PHONY: native-bytearray-lifecycle-chain-check-build
+native-bytearray-lifecycle-chain-check-build: ## Build the focused native ByteArray chain check and typecheck its emission helper (one heavy lease)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/bytearray-chain-obj" "$(BUILD_ROOT)/native-cli/bytearray-emit-check" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 5 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text \
+	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate \
+	  native-hs/plan-bytearray-lifecycle/ByteArrayLifecycleChainCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/bytearray-chain-obj" -o "$(BUILD_ROOT)/native-cli/bin/bytearray-lifecycle-chain-check"
+	@timeout -k 5 120 "$(PINNED_GHC)" --make -fno-code -Wall -Werror -hide-all-packages \
+	  -package base -package bytestring -package text \
+	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	  native-hs/plan-bytearray-lifecycle/ByteArrayLifecycleEmit.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/bytearray-emit-check"
+
 native-schema-probe-build: ## Strict single-job build of the recurring schema-evaluation probe (pinned GHC argv with owned dumps; recurring command: $(BUILD_ROOT)/native-cli/bin/schema-probe [--stats|--timings] SCHEMA DOC with caller-bound bytes; exact -i closure schema-probe, jstg-validate, jstg-reader, jstg-input; separate owned obj/dumps; source-only until F batch)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/schemaprobe-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/schemaprobe-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
