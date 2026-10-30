@@ -33,7 +33,17 @@
 -- two-way alternative dispatch, reference array store, @pop@,
 -- int-to-long conversion and long multiplication for the verified
 -- @main1@ shape, plus whole-collection @doc_sha256@/@source_sha256@
--- provenance. The Hello tail-call vocabulary additionally admits reads
+-- provenance. The
+-- MVar/fork scheduling slice admits the exact RTS triples the
+-- MVar-sequencing spine emits (@MVar.\<init\>@, @MVar.put@\/@take@,
+-- @ForkOps.fork@, the blocking-resume frames, the @Con$R1.r0@ read),
+-- each inside its narrow helper/receiver-local/bank window. Pure
+-- publishes return @RETURN@; transfers install their blocking resume
+-- in @Fiber.next@ before the call and convert @CONTINUE@ to @RETURN@
+-- while returning @BLOCK@ untouched; the @checkcast MVar@ admits only
+-- inside the transfer windows.
+--
+-- Hello tail-call vocabulary additionally admits reads
 -- of the scaffold-owned @imports@/@statics@ module tables and
 -- @Pap.ofFunction@ construction, each with the exact triple the
 -- current Codegen emits. Field writes are opcode-sensitive: only fiber
@@ -642,6 +652,15 @@ admittedStatics =
   , ("ghcjvm.rts.ByteArrayOps", "resize", "(Ljava/lang/Object;J)Lghcjvm/rts/ByteArray;")
   , ("ghcjvm.rts.ByteArrayOps", "sizeof", "(Ljava/lang/Object;)J")
   , ("ghcjvm.rts.Thunk", "touch", "(Ljava/lang/Object;)V")
+  -- Additive MVar/fork scheduling slice: the exact runtime triple the
+  -- MVar-sequencing spine emits for @fork#@, verified against
+  -- @ghcjvm.rts.ForkOps.fork@. No other ForkOps entry admits.
+  , ("ghcjvm.rts.ForkOps", "fork", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;")
+  -- Blocking-resume frames the scheduler installs in @Fiber.next@
+  -- before an MVar park, verified against @ContinueResume.frame@ and
+  -- @MVarPutResume.frame@. No other frame constructor admits here.
+  , ("ghcjvm.rts.ContinueResume", "frame", "()Lghcjvm/rts/Info;")
+  , ("ghcjvm.rts.MVarPutResume", "frame", "()Lghcjvm/rts/Info;")
   ]
 
 -- | Module-class tables the scaffold owns, read exactly as the
@@ -681,6 +700,12 @@ admittedVirtuals =
   , ("ghcjvm.rts.Fiber", "takeR", "(I)Ljava/lang/Object;")
   , ("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;")
   , ("ghcjvm.rts.Fiber", "popW", "()J")
+  -- Additive MVar/fork scheduling slice: the exact blocking transfer
+  -- triples, verified against @ghcjvm.rts.MVar.put@\/@take@ (value in
+  -- @f.r[1]@, take delivers @f.r[0]@, both return the @Abi@ status for
+  -- direct return). No other MVar entry admits.
+  , ("ghcjvm.rts.MVar", "put", "(Lghcjvm/rts/Fiber;)I")
+  , ("ghcjvm.rts.MVar", "take", "(Lghcjvm/rts/Fiber;)I")
   ]
 
 -- | Closed frame operations governed by the reserve-before-mutation
@@ -772,11 +797,17 @@ validateFinishedMethodContext algebraicProfiles scope literals constructors priv
   checkTableWindows ctx (fmOwner m) (fmCode m)
   checkConstructorTagWindows ctx (fmCode m)
   checkR2ReadWindows ctx (fmMaxLocals m) (fmCode m)
+  checkR1ReadWindows ctx (fmMaxLocals m) (fmCode m)
+  checkMVarEnterWindows ctx (fmMaxLocals m) (fmCode m)
   checkW1ReadWindows ctx (fmMaxLocals m) (fmCode m)
   unless (lexical || algebraic) (checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m))
   checkApplyStatusWindows ctx (fmCode m)
   checkApplyFrameWindows ctx (fmCode m)
   checkTakeRWindows ctx (fmMaxLocals m) (fmCode m)
+  checkMVarAllocWindows ctx (fmMaxLocals m) (fmCode m)
+  checkMVarTransferWindows ctx (fmMaxLocals m) (fmCode m)
+  checkNextResumeWindows ctx (fmCode m)
+  checkForkWindows ctx (fmMaxLocals m) (fmCode m)
   checkModuleUnique ctx moduleMethods
   checkPapOperand ctx (fmOwner m) moduleMethods (fmCode m)
   unless algebraic (checkFrameDiscipline ctx (fmCode m))
@@ -897,10 +928,12 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
     rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
     castOwner = "ghcjvm.rts.Con"
     r2Owner = "ghcjvm.rts.Con$R2"
+    r1Owner = "ghcjvm.rts.Con$R1"
+    mvarOwner = "ghcjvm.rts.MVar"
     conInfo = FGetField castOwner "info" "Lghcjvm/rts/Info;"
     infoTag = FGetField "ghcjvm.rts.Info" "tag" "I"
     checkAt i = case drop i code of
-      FCheckCast cls : _ | cls `elem` [r2Owner, "ghcjvm.rts.Con$W1"] -> Right ()
+      FCheckCast cls : _ | cls `elem` [r1Owner, r2Owner, "ghcjvm.rts.Con$W1", mvarOwner] -> Right ()
       FCheckCast cls : rest -> do
         unless (cls == castOwner)
           (Left ("checkcast target is not ghcjvm.rts.Con at " ++ ctx))
@@ -956,6 +989,71 @@ checkR2ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
     isRefArrayLoad start = case drop start code of
       FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
         field == rBank && 0 <= index && index < fiberRegisterCapacity
+      _ -> False
+
+-- | Bounded single-reference extraction from Fiber.r: only the literal bank
+-- element may be cast to Con.R1, then exactly r0:Object is stored
+-- in an ordinary reference local. Mirrors 'checkR2ReadWindows' for the
+-- one-field MVar carrier (@Con.java@ @R1@); no reference escapes through
+-- another cast, field, or descriptor.
+checkR1ReadWindows :: String -> Int -> [FinishedOp] -> Either String ()
+checkR1ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
+  where
+    rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    r1Owner = "ghcjvm.rts.Con$R1"
+    checkAt i = case drop i code of
+      FCheckCast cls : _ | cls == r1Owner -> do
+        unless (i >= 4 && isRefArrayLoad (i - 4))
+          (Left ("R1 cast is not fed by a bounded Fiber.r array load at " ++ ctx))
+        case drop (i + 1) code of
+          FGetField o n "Ljava/lang/Object;" : FStoreRef slot : _
+            | o == r1Owner && n == "r0" ->
+                unless (2 <= slot && slot < maxLocals)
+                  (Left ("R1 field is not stored to a bounded reference local at " ++ ctx))
+          _ -> Left ("R1 cast lacks the exact r0 reference-local window at " ++ ctx)
+      FGetField o n d : _
+        | o == r1Owner && n == "r0" && d == "Ljava/lang/Object;" ->
+            unless (i > 0 && code !! (i - 1) == FCheckCast r1Owner
+                && case drop (i + 1) code of
+                  FStoreRef slot : _ -> 2 <= slot && slot < maxLocals
+                  _ -> False)
+              (Left ("R1 field read is outside the exact reference-local window at " ++ ctx))
+      _ -> Right ()
+    isRefArrayLoad start = case drop start code of
+      FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
+        field == rBank && 0 <= index && index < fiberRegisterCapacity
+      _ -> False
+
+-- | MVar enter: the staged constructor value reloads from @Fiber.r@,
+-- casts to the single-reference carrier, unwraps @r0@ into a bounded
+-- reference local, publishes that local to @Fiber.r[0]@ for the resume,
+-- and returns @RETURN@. The staged object code the spine selects is a
+-- single reference-local load; the publish bank is always @r[0]@. Every
+-- @Con$R1@ cast must sit in this window; a stale @CONTINUE@ publish,
+-- an unpublished payload, or a mismatched publish root refuses.
+checkMVarEnterWindows :: String -> Int -> [FinishedOp] -> Either String ()
+checkMVarEnterWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
+  where
+    rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    r1Owner = "ghcjvm.rts.Con$R1"
+    checkAt i = case drop i code of
+      FCheckCast cls : _ | cls == r1Owner ->
+        unless (i >= 9 && isEnterWindow (drop (i - 9) code))
+          (Left ("R1 enter is outside the exact stage/read/publish window at " ++ ctx))
+      _ -> Right ()
+    isEnterWindow ops = case ops of
+      FLoadRef 1 : field0 : FLdcInt stageIx : FLoadRef s : FArrayStore
+        : FLoadRef 1 : field1 : FLdcInt reloadIx : FArrayLoad
+        : FCheckCast cls : FGetField o n d : FStoreRef f
+        : FLoadRef 1 : field2 : FLdcInt 0 : FLoadRef root : FArrayStore
+        : FLdcInt 2 : FIReturn : _
+        | field0 == rBank && field1 == rBank && field2 == rBank
+        , 0 <= stageIx && stageIx < fiberRegisterCapacity
+        , 0 <= reloadIx && reloadIx < fiberRegisterCapacity
+        , stageIx == reloadIx
+        , cls == r1Owner && (o, n, d) == (r1Owner, "r0", "Ljava/lang/Object;")
+        , 2 <= s && s < maxLocals
+        , 2 <= f && f < maxLocals && root == f -> True
       _ -> False
 
 -- | A boxed single-word constructor returns in the REF bank. Extract its
@@ -1091,6 +1189,146 @@ checkTakeRWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
               && 2 <= slot && slot < maxLocals -> Right ()
         _ -> Left ("takeR is outside the exact bounded register read window at " ++ ctx)
       _ -> Right ()
+
+-- | MVar allocation for @newMVar#@: @new@, @dup@, the exact void
+-- @MVar.\<init\>@, a bounded reference-local store, then the stored
+-- local published to @Fiber.r[0]@ for the resume with a @RETURN@
+-- word return (a @CONTINUE@ here would re-enter the stale @f.next@).
+-- The bank publish runs off the stored local, so no scratch slot is
+-- needed. Every @new MVar@ and every @MVar.\<init\>@ call must sit in
+-- this window. This pins the constructor shape only; no guest
+-- allocation counter is invented here.
+checkMVarAllocWindows :: String -> Int -> [FinishedOp] -> Either String ()
+checkMVarAllocWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
+  where
+    mvar = "ghcjvm.rts.MVar"
+    initOp = FInvokeSpecial mvar "<init>" "()V"
+    rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    checkAt i = case drop i code of
+      FNew cls : rest | cls == mvar ->
+        unless (isAllocWindow rest)
+          (Left ("MVar allocation is outside the exact constructor window at " ++ ctx))
+      FInvokeSpecial o n d : _ | (o, n, d) == (mvar, "<init>", "()V") ->
+        unless (i >= 2 && code !! (i - 2) == FNew mvar && isAllocWindow (drop (i - 1) code))
+          (Left ("MVar constructor is outside the exact allocation window at " ++ ctx))
+      _ -> Right ()
+    isAllocWindow rest = case rest of
+      FDup : op : FStoreRef slot : FLoadRef 1 : field : FLdcInt 0 : FLoadRef root
+        : FArrayStore : FLdcInt 2 : FIReturn : _
+        | op == initOp && field == rBank
+        , 2 <= slot && slot < maxLocals && root == slot -> True
+      _ -> False
+
+-- | Blocking MVar transfers: the installed blocking resume, the
+-- staged banks, the receiver-local cast, the Fiber receiver, the exact
+-- @put@\/@take@ triple, and the exact status conversion. @take@
+-- installs @ContinueResume@, @put@ installs @MVarPutResume@, both in
+-- @Fiber.next@ before any staging; the call returns @CONTINUE@ on
+-- immediate success or @BLOCK@ on park. @BLOCK@ (and any nonzero
+-- status) returns untouched with nothing after the call but the
+-- return; @CONTINUE@ converts to @RETURN@ so dispatch pops to the
+-- caller's frame instead of re-entering the consumed resume. The
+-- object and value code the spine selects are single reference-local
+-- loads; the conversion label is writer-selected but must be the
+-- immediately following label. Every @put@\/@take@ call and every
+-- @checkcast MVar@ must sit in these windows; a stale @CONTINUE@
+-- publish, an unconsumed status, or a rewritten terminal refuses.
+checkMVarTransferWindows :: String -> Int -> [FinishedOp] -> Either String ()
+checkMVarTransferWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
+  where
+    mvar = "ghcjvm.rts.MVar"
+    rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    putTriple = (mvar, "put", "(Lghcjvm/rts/Fiber;)I")
+    takeTriple = (mvar, "take", "(Lghcjvm/rts/Fiber;)I")
+    putResume = ("ghcjvm.rts.MVarPutResume", "frame", "()Lghcjvm/rts/Info;")
+    takeResume = ("ghcjvm.rts.ContinueResume", "frame", "()Lghcjvm/rts/Info;")
+    nextPut = FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
+    checkAt i = case drop i code of
+      FInvokeVirtual o n d : _ | (o, n, d) == putTriple ->
+        unless (i >= 16 && isPutWindow (drop (i - 16) code))
+          (Left ("MVar put is outside the exact bank-stage window at " ++ ctx))
+      FInvokeVirtual o n d : _ | (o, n, d) == takeTriple ->
+        unless (i >= 6 && isTakeWindow (drop (i - 6) code))
+          (Left ("MVar take is outside the exact receiver window at " ++ ctx))
+      FCheckCast cls : _ | cls == mvar ->
+        unless ((i >= 14 && isPutWindow (drop (i - 14) code))
+            || (i >= 4 && isTakeWindow (drop (i - 4) code)))
+          (Left ("MVar cast is outside the exact transfer window at " ++ ctx))
+      _ -> Right ()
+    isPutWindow ops = case ops of
+      FLoadRef 1 : FInvokeStatic ro rn rd : putNext
+        : FLoadRef 1 : field0 : FLdcInt 0 : FLoadRef ms : FArrayStore
+        : FLoadRef 1 : field1 : FLdcInt 1 : FLoadRef vs : FArrayStore
+        : FLoadRef msAgain : FCheckCast cls : FLoadRef 1
+        : FInvokeVirtual o n d : FDup : FIfEq lbl : FIReturn : FLabel lblAgain
+        : FPop : FLdcInt 2 : FIReturn : _
+        | (ro, rn, rd) == putResume && putNext == nextPut
+        , field0 == rBank && field1 == rBank && cls == mvar && (o, n, d) == putTriple
+        , 2 <= ms && ms < maxLocals && msAgain == ms
+        , 2 <= vs && vs < maxLocals
+        , lbl == lblAgain -> True
+      _ -> False
+    isTakeWindow ops = case ops of
+      FLoadRef 1 : FInvokeStatic ro rn rd : takeNext
+        : FLoadRef ms : FCheckCast cls : FLoadRef 1
+        : FInvokeVirtual o n d : FDup : FIfEq lbl : FIReturn : FLabel lblAgain
+        : FPop : FLdcInt 2 : FIReturn : _
+        | (ro, rn, rd) == takeResume && takeNext == nextPut
+        , cls == mvar && (o, n, d) == takeTriple && 2 <= ms && ms < maxLocals
+        , lbl == lblAgain -> True
+      _ -> False
+
+-- | Blocking-resume placement: in a method that calls @put@\/@take@,
+-- every @Fiber.next@ write must be the exact selected resume frame
+-- installed before the blocking call, never an arbitrary info. Methods
+-- without a transfer call keep the pre-existing @next@ discipline
+-- (owned infos-table publishes) untouched.
+checkNextResumeWindows :: String -> [FinishedOp] -> Either String ()
+checkNextResumeWindows ctx code
+  | not (any isTransferInvoke code) = Right ()
+  | otherwise = mapM_ checkAt [0 .. length code - 1]
+  where
+    nextPut = FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
+    resumes =
+      [ ("ghcjvm.rts.ContinueResume", "frame", "()Lghcjvm/rts/Info;")
+      , ("ghcjvm.rts.MVarPutResume", "frame", "()Lghcjvm/rts/Info;")
+      ]
+    isTransferInvoke (FInvokeVirtual o n d) =
+      (o, n, d) == ("ghcjvm.rts.MVar", "put", "(Lghcjvm/rts/Fiber;)I")
+        || (o, n, d) == ("ghcjvm.rts.MVar", "take", "(Lghcjvm/rts/Fiber;)I")
+    isTransferInvoke _ = False
+    checkAt i = case drop i code of
+      FPutField fo fn fd : _ | FPutField fo fn fd == nextPut ->
+        unless (i >= 2 && code !! (i - 2) == FLoadRef 1
+            && isResumeFrame (code !! (i - 1)))
+          (Left ("Fiber.next write is outside the exact resume-frame window at " ++ ctx))
+      _ -> Right ()
+    isResumeFrame (FInvokeStatic o n d) = (o, n, d) `elem` resumes
+    isResumeFrame _ = False
+
+-- | @fork#@: the Fiber receiver, one action-closure local load, the
+-- exact @ForkOps.fork@ triple, a bounded handle store, then the handle
+-- published to @Fiber.r[0]@ for the resume with a @RETURN@ word
+-- return. Never blocks. Every @fork@ call must sit in this window.
+checkForkWindows :: String -> Int -> [FinishedOp] -> Either String ()
+checkForkWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
+  where
+    forkTriple =
+      ("ghcjvm.rts.ForkOps", "fork", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;")
+    rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    checkAt i = case drop i code of
+      FInvokeStatic o n d : _ | (o, n, d) == forkTriple ->
+        unless (i >= 2 && isForkWindow (drop (i - 2) code))
+          (Left ("fork is outside the exact spawn window at " ++ ctx))
+      _ -> Right ()
+    isForkWindow ops = case ops of
+      FLoadRef 1 : FLoadRef action : FInvokeStatic o n d : FStoreRef result
+        : FLoadRef 1 : field : FLdcInt 0 : FLoadRef root : FArrayStore
+        : FLdcInt 2 : FIReturn : _
+        | (o, n, d) == forkTriple && field == rBank
+        , 2 <= action && action < maxLocals
+        , 2 <= result && result < maxLocals && root == result -> True
+      _ -> False
 
 -- | Module info uniqueness: every declared info belongs to exactly one
 -- @(module owner, index)@ declaration across the supplied native
@@ -1263,7 +1501,7 @@ checkOp ctx owner maxLocals op = case op of
   FLdcLong _ -> Right ()
   FGetField o n d -> checkField False o n d
   FPutField o n d -> checkField True o n d
-  FCheckCast cls -> unless (cls `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Con$R2", "ghcjvm.rts.Con$W1"])
+  FCheckCast cls -> unless (cls `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Con$R1", "ghcjvm.rts.Con$R2", "ghcjvm.rts.Con$W1", "ghcjvm.rts.MVar"])
     (Left ("checkcast target is not an admitted constructor at " ++ ctx))
   FArrayLoad -> Right ()
   FArrayLoadLong -> Right ()
@@ -1328,6 +1566,7 @@ checkOp ctx owner maxLocals op = case op of
       | (o, n, d) == ("ghcjvm.rts.Info", "tag", "I") = Right ()
       | o == "ghcjvm.rts.Con$R2"
           && (n, d) `elem` [("r0", "Ljava/lang/Object;"), ("r1", "Ljava/lang/Object;")] = Right ()
+      | (o, n, d) == ("ghcjvm.rts.Con$R1", "r0", "Ljava/lang/Object;") = Right ()
       | (o, n, d) == ("ghcjvm.rts.Con$W1", "w0", "J") = Right ()
       | o == owner && n == "infos" && d == "[Lghcjvm/rts/Info;" = Right ()
       | o == owner && (n, d) `elem` admittedModuleFields = Right ()

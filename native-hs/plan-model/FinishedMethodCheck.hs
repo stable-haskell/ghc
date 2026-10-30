@@ -27,6 +27,7 @@ main = do
   refusalRows
   validationRows
   applicationCarrierControls
+  mvarForkAdmission
   putStrLn "FinishedMethodCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -609,6 +610,202 @@ savedRefPopWindows = do
          method = sampleMethod { fmInfos = [wrongKind], fmCode = prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn], fmMaxLocals = 3 }
      in isLeft (validateFinishedMethod provided labelMap [method] method))
 
+-- | MVar/fork scheduling admission against the Root-corrected
+-- transfer contract (the original helper's @CONTINUE@-0 publishes are
+-- unqualified, not normative): pure publishes return @RETURN@, blocking
+-- transfers install their exact resume frame in @Fiber.next@ before the
+-- call and convert @CONTINUE@ to @RETURN@ while returning @BLOCK@
+-- untouched. Each refusal flips exactly one window rule (receiver,
+-- resume, descriptor, bank, local, constructor shape, order, status
+-- use), and unlisted MVar/ForkOps entries keep refusing. Methods carry
+-- no saved-pop frame: complete scheduling still waits for the
+-- Root-owned resume seam, and frame validation is not weakened to
+-- manufacture that pass.
+mvarForkAdmission :: IO ()
+mvarForkAdmission = do
+  let (provided, labelMap) = pools
+      mvar = "ghcjvm.rts.MVar"
+      r1 = "ghcjvm.rts.Con$R1"
+      rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+      nextPut = FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
+      putFrame = FInvokeStatic "ghcjvm.rts.MVarPutResume" "frame" "()Lghcjvm/rts/Info;"
+      takeFrame = FInvokeStatic "ghcjvm.rts.ContinueResume" "frame" "()Lghcjvm/rts/Info;"
+      putCall = FInvokeVirtual mvar "put" "(Lghcjvm/rts/Fiber;)I"
+      takeCall = FInvokeVirtual mvar "take" "(Lghcjvm/rts/Fiber;)I"
+      forkCall = FInvokeStatic "ghcjvm.rts.ForkOps" "fork"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;"
+      convert label =
+        [ FDup, FIfEq label, FIReturn, FLabel label, FPop, FLdcInt 2, FIReturn ]
+      install frame = [ FLoadRef 1, frame, nextPut ]
+      valid code locals =
+        let method = sampleMethod { fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethod provided labelMap [method] method == Right ()
+      refused code locals = not (valid code locals)
+      alloc =
+        [ FNew mvar, FDup
+        , FInvokeSpecial mvar "<init>" "()V"
+        , FStoreRef 2
+        , FLoadRef 1, rBank, FLdcInt 0
+        , FLoadRef 2, FArrayStore
+        , FLdcInt 2, FIReturn
+        ]
+      field =
+        [ FLoadRef 1, rBank, FLdcInt 0
+        , FLoadRef 2, FArrayStore
+        , FLoadRef 1, rBank, FLdcInt 0
+        , FArrayLoad
+        , FCheckCast r1
+        , FGetField r1 "r0" "Ljava/lang/Object;"
+        , FStoreRef 3
+        , FLoadRef 1, rBank, FLdcInt 0
+        , FLoadRef 3, FArrayStore
+        , FLdcInt 2, FIReturn
+        ]
+      put = install putFrame
+        ++ [ FLoadRef 1, rBank, FLdcInt 0
+           , FLoadRef 2, FArrayStore
+           , FLoadRef 1, rBank, FLdcInt 1
+           , FLoadRef 3, FArrayStore
+           , FLoadRef 2
+           , FCheckCast mvar, FLoadRef 1
+           , putCall
+           ]
+        ++ convert "ok"
+      takeM = install takeFrame
+        ++ [ FLoadRef 2
+           , FCheckCast mvar, FLoadRef 1
+           , takeCall
+           ]
+        ++ convert "ok"
+      stalePut =
+        [ FLoadRef 1, rBank, FLdcInt 0
+        , FLoadRef 2, FArrayStore
+        , FLoadRef 1, rBank, FLdcInt 1
+        , FLoadRef 3, FArrayStore
+        , FLoadRef 2
+        , FCheckCast mvar, FLoadRef 1
+        , putCall, FIReturn
+        ]
+      staleTake =
+        [ FLoadRef 2
+        , FCheckCast mvar, FLoadRef 1
+        , takeCall, FIReturn
+        ]
+      fork =
+        [ FLoadRef 1, FLoadRef 2
+        , forkCall
+        , FStoreRef 3
+        , FLoadRef 1, rBank, FLdcInt 0
+        , FLoadRef 3, FArrayStore
+        , FLdcInt 2, FIReturn
+        ]
+      prefixedPut =
+        [ FLabel "b0", FLoadRef 1, FLdcInt 0, FLdcInt 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z", FIfNe "go"
+        , FLoadRef 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+        , FIReturn, FLabel "go"
+        , FLoadRef 1
+        , FInvokeStatic "ghcjvm.rts.ApplyFrame" "voidFrame" "()Lghcjvm/rts/Info;"
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+        ] ++ put
+  assert "MVar allocation window validates" (valid alloc 3)
+  assert "R1 single-reference enter window validates" (valid field 4)
+  assert "R1 enter at final register validates"
+    (valid (replaceAt 2 (FLdcInt 63) (replaceAt 7 (FLdcInt 63) field)) 4)
+  assert "MVar put resume-stage-convert window validates" (valid put 4)
+  assert "MVar take resume-convert window validates" (valid takeM 3)
+  assert "fork spawn window validates" (valid fork 4)
+  assert "put coexists with caller reserve and resume push" (valid prefixedPut 4)
+  assert "stale CONTINUE allocation publish refuses"
+    (refused (replaceAt 9 (FLdcInt 0) alloc) 3)
+  assert "stale CONTINUE enter publish refuses"
+    (refused (replaceAt 17 (FLdcInt 0) field) 4)
+  assert "stale CONTINUE fork publish refuses"
+    (refused (replaceAt 9 (FLdcInt 0) fork) 4)
+  assert "stale unconverted put status refuses" (refused stalePut 4)
+  assert "stale unconverted take status refuses" (refused staleTake 3)
+  assert "put with unconverted status refuses"
+    (refused (take 17 put ++ [FIReturn]) 4)
+  assert "take with unconverted status refuses"
+    (refused (take 7 takeM ++ [FIReturn]) 3)
+  assert "put with rewritten terminal refuses"
+    (refused (replaceAt 22 (FLdcInt 1) put) 4)
+  assert "take with stale terminal refuses"
+    (refused (replaceAt 12 (FLdcInt 0) takeM) 3)
+  assert "put without its blocking resume refuses"
+    (refused (drop 3 put) 4)
+  assert "take without its blocking resume refuses"
+    (refused (drop 3 takeM) 3)
+  assert "put with the take resume refuses"
+    (refused (replaceAt 1 takeFrame put) 4)
+  assert "take with the put resume refuses"
+    (refused (replaceAt 1 putFrame takeM) 3)
+  assert "put with late resume install refuses"
+    (refused (take 13 put ++ install putFrame ++ drop 13 put) 4)
+  assert "put with a fiber write after the call refuses"
+    (refused (take 17 put
+      ++ [FLoadRef 1, rBank, FLdcInt 0, FLoadRef 2, FArrayStore]
+      ++ drop 17 put) 4)
+  assert "put with wrong Fiber receiver refuses"
+    (refused (replaceAt 15 (FLoadRef 0) put) 4)
+  assert "take with forged status descriptor refuses"
+    (refused (replaceAt 6 (FInvokeVirtual mvar "take" "(Lghcjvm/rts/Fiber;)J") takeM) 3)
+  assert "put with unbounded bank index refuses"
+    (refused (replaceAt 5 (FLdcInt 64) put) 4)
+  assert "put cannot overwrite the Fiber local"
+    (refused (replaceAt 13 (FLoadRef 1) put) 4)
+  assert "take with wrong constructor cast refuses"
+    (refused (replaceAt 4 (FCheckCast "ghcjvm.rts.Con$R2") takeM) 3)
+  assert "R1 enter with wrong bank receiver refuses"
+    (refused (replaceAt 5 (FLoadRef 0) field) 4)
+  assert "R1 enter without its local store refuses"
+    (refused (replaceAt 11 FPop field) 4)
+  assert "R1 enter with unbounded bank index refuses"
+    (refused (replaceAt 7 (FLdcInt 64) field) 4)
+  assert "R1 admits only the r0 field"
+    (refused (replaceAt 10 (FGetField r1 "r1" "Ljava/lang/Object;") field) 4)
+  assert "R1 enter must publish its unwrapped local"
+    (refused (take 12 field ++ drop 17 field) 4)
+  assert "R1 enter publishes the unwrapped local, not another"
+    (refused (replaceAt 15 (FLoadRef 2) field) 4)
+  assert "R1 enter stages a bounded reference local"
+    (refused (replaceAt 3 (FLoadRef 1) field) 4)
+  assert "R1 enter reloads its staged register"
+    (refused (replaceAt 7 (FLdcInt 1) field) 4)
+  assert "R1 enter stages its reloaded register"
+    (refused (replaceAt 2 (FLdcInt 1) field) 4)
+  assert "MVar allocation without dup refuses"
+    (refused (take 1 alloc ++ drop 2 alloc) 3)
+  assert "MVar allocation with forged init descriptor refuses"
+    (refused (replaceAt 2 (FInvokeSpecial mvar "<init>" "(I)V") alloc) 3)
+  assert "MVar allocation cannot overwrite the Fiber local"
+    (refused (replaceAt 3 (FStoreRef 1) alloc) 3)
+  assert "MVar allocation must publish its stored local"
+    (valid alloc 3 && refused (replaceAt 7 (FLoadRef 3) alloc) 4)
+  assert "fork with wrong Fiber receiver refuses"
+    (refused (replaceAt 0 (FLoadRef 0) fork) 4)
+  assert "fork with forged handle descriptor refuses"
+    (refused (replaceAt 2 (FInvokeStatic "ghcjvm.rts.ForkOps" "fork"
+      "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Ljava/lang/Object;") fork) 4)
+  assert "fork cannot overwrite the Fiber local"
+    (refused (replaceAt 3 (FStoreRef 1) fork) 4)
+  assert "MVar cast outside a transfer window refuses"
+    (refused [FLoadRef 2, FCheckCast mvar, FPop, FLdcInt 0, FIReturn] 3)
+  assert "arbitrary Fiber.next write in a transfer method refuses"
+    (refused (take 3 put
+      ++ [FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt 0
+         , FArrayLoad, nextPut]
+      ++ drop 3 put) 4)
+  assert "unlisted MVar read refuses"
+    (refused [FLoadRef 2, FCheckCast mvar, FLoadRef 1,
+      FInvokeVirtual mvar "read" "(Lghcjvm/rts/Fiber;)I", FIReturn] 3)
+  assert "unlisted forkOn refuses"
+    (refused [FLoadRef 1, FLdcLong 0, FLoadRef 2,
+      FInvokeStatic "ghcjvm.rts.ForkOps" "forkOn"
+        "(Lghcjvm/rts/Fiber;JLjava/lang/Object;)Lghcjvm/rts/ThreadId;",
+      FStoreRef 3, FLdcInt 0, FIReturn] 4)
+
 -- | Single textual substitution; the test inputs are fixed strings,
 -- so a missing needle is a test bug, not a refusal case.
 swap :: String -> String -> String -> String
@@ -619,3 +816,8 @@ swap needle replacement hay@(c : cs)
 
 replaceOp :: FinishedOp -> FinishedOp -> [FinishedOp] -> [FinishedOp]
 replaceOp before after = map (\op -> if op == before then after else op)
+
+-- | Single-position substitution; indices count into the fixed fixture
+-- lists above, so an out-of-range index is a test bug.
+replaceAt :: Int -> FinishedOp -> [FinishedOp] -> [FinishedOp]
+replaceAt n op code = take n code ++ [op] ++ drop (n + 1) code
