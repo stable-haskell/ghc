@@ -128,9 +128,11 @@ runTimedPlan timing bytes = do
       -- Tuple lexeme carries 923,982 escapes (3,555,926 in the link194 Types
       -- lexeme; 9,229,566 escaped quotes in total), and the previous decoder
       -- accumulated one builder node per escape for the whole document. The
-      -- bounded-flush decoder plus the removal of redundant per-link copies
-      -- is the tested hypothesis pending same-input remeasurement (NOT an
-      -- established peak reduction). No semantics, caps or limits change;
+      -- bounded-flush decoders (envelope and compact string parser), the
+      -- removal of redundant per-link copies, the streaming round-trip
+      -- comparison and the out-of-payload index forcing form the tested
+      -- hypothesis pending same-input remeasurement (NOT an established
+      -- peak reduction). No semantics, caps or limits change;
       -- instrumentation stays default-off.
       let programShaEarly = programShaOf outerValue
       _ <- evaluate (forceStringDeep programShaEarly)

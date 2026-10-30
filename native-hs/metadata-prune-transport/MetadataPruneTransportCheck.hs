@@ -43,6 +43,7 @@ main = do
   documentStageParityAndOrdering
   twoPhaseIndexOrder
   largeDocumentDecodeScale
+  compactTransientBounds
   utf8SizeBoundaries
   outerParserParity
   exactSizeBoundaries
@@ -352,6 +353,84 @@ largeDocumentDecodeScale = do
       , ("version", JNum 2)
       , ("zz_padding", JStr (replicate 2097152 'x'))
       ])
+
+-- | Flush-boundary and streaming round-trip regression for the bounded
+-- compact string builder: escape counts straddling the 1024-escape flush
+-- interval (plus mixed quote/backslash/control escapes) must decode
+-- byte-exactly with unchanged diagnostics, tampered documents must still
+-- fail the round-trip with the identical diagnostic, and an escape-dense
+-- multi-link export must keep normal/legacy byte parity. This guards
+-- correctness of the bounded transient, not a heap bound: the 384 MiB
+-- verdict belongs to the admitted fixed-export probe.
+compactTransientBounds :: IO ()
+compactTransientBounds = do
+  mapM_ checkDense [0, 1, 1023, 1024, 1025, 2049, 3000]
+  checkMixed
+  checkRefusals
+  checkRoundTripRefusal
+  checkDensePlanParity
+  where
+    checkDense n = do
+      let doc = "{\"a\":\"" <> Text.replicate n "\\\"" <> "\"}"
+          expected = Text.replicate n "\""
+      parsed <- case parseCompactDocument "dense.json" doc of
+        Left why -> ioError (userError ("dense leaf refused at " ++ show n ++ ": " ++ why))
+        Right value -> pure value
+      case parsed of
+        CObj [("a", CStr found)] ->
+          assert ("dense leaf byte-exact at " ++ show n) (found == expected)
+        _ -> ioError (userError ("dense leaf shape changed at " ++ show n))
+      assert ("dense leaf round-trips at " ++ show n)
+        (checkCompactRoundTrip "dense.json" doc parsed == Right parsed)
+    checkMixed = do
+      let raw = Text.replicate 1023 "\\\"" <> "\\u0000" <> "tail-"
+             <> Text.replicate 1023 "\\\\"
+          doc = "{\"a\":\"" <> raw <> "\"}"
+          expected = Text.replicate 1023 "\"" <> "\x00" <> "tail-"
+                  <> Text.replicate 1023 "\\"
+      case parseCompactDocument "mixed.json" doc of
+        Left why -> ioError (userError ("mixed escape leaf refused: " ++ why))
+        Right (CObj [("a", CStr found)]) ->
+          assert "mixed escapes byte-exact across flushes" (found == expected)
+        Right _ -> ioError (userError "mixed escape leaf shape changed")
+    checkRefusals = do
+      let dense n = Text.replicate n "\\\""
+      assert "unterminated dense leaf keeps its diagnostic"
+        (parseCompactDocument "dense.json" ("{\"a\":\"" <> dense 2000)
+          == Left "dense.json: V1.1: unterminated string")
+      assert "raw control after flushes keeps its diagnostic"
+        (parseCompactDocument "dense.json" ("{\"a\":\"" <> dense 2000 <> "\x01\"}")
+          == Left "dense.json: V1.1: raw control character in string")
+      assert "late non-canonical escape keeps its diagnostic"
+        (parseCompactDocument "dense.json" ("{\"a\":\"" <> dense 3000 <> "\\q\"}")
+          == Left "dense.json: V1.1: non-canonical escape \\q")
+    checkRoundTripRefusal =
+      case parseCompactDocument "rt.json" "{\"a\":\"b\"}" of
+        Left why -> ioError (userError ("round-trip fixture refused: " ++ why))
+        Right parsed ->
+          assert "tampered document still fails the round-trip"
+            (checkCompactRoundTrip "rt.json" "{\"a\":\"c\"}" parsed
+              == Left "rt.json: canonical round trip changed document")
+    checkDensePlanParity = do
+      let denseLink = renderCanonical (JObj
+            [ ("bindings", JArr [JObj
+                [ ("id", JObj [ ("entity", JStr "binding")
+                              , ("module", JStr "SynthDense")
+                              , ("name", JStr "pad"), ("ns", JStr "v"), ("unit", JStr "u") ])
+                , ("kind", JStr "function") ]])
+            , ("constructors", JArr [])
+            , ("format", JStr "ghc-jvm-link")
+            , ("module", JStr "SynthDense")
+            , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+            , ("version", JNum 2)
+            , ("zz_dense", JStr (replicate 60000 '"' ++ "\x00\x1f" ++ replicate 60000 '\\'))
+            ])
+          bytes = encode (validExport defaultEntry
+            [ ("hs/main/Main.link.json", renderCanonical mainLink)
+            , ("hs/synth/Dense.link.json", denseLink) ])
+      legacy <- legacyStagedPlanBytes bytes
+      assert "escape-dense export keeps normal/legacy byte parity"
+        (planMetadataTransport bytes == legacy && not (isLeft legacy))
 
 utf8SizeBoundaries :: IO ()
 utf8SizeBoundaries = do

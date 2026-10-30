@@ -18,6 +18,7 @@ module MetadataPruneCompact
   , parseCompactDocument
   , compactCanonicalSize
   , renderCompactCanonical
+  , renderCompactLazy
   , analyzeCompactLinks
   , compactReachableKeys
   , filterCompactLinks
@@ -116,26 +117,44 @@ parseCNumber input offset =
 
 -- | Canonical strings: raw control characters refused; only @\"@,
 -- @\\\\@ and @\\u00xx@ (lowercase hex, control characters only) escapes.
--- Escape-free leaves share the owned document buffer. Only escaped leaves
--- need a builder; small plain leaves must not retain separate builder arrays.
+-- Escape-free leaves stay slices of the input (no builder, no copy). Leaves
+-- bearing escapes share the bounded-flush discipline of
+-- 'decodeEnvelopeString': the live builder tree spans at most 1024 escapes,
+-- and frozen segments are concatenated once at the closing quote. Scan,
+-- escape resolution, offsets and diagnostics are unchanged.
 parseCText :: Text.Text -> Int -> Either String (Text.Text, Text.Text, Int)
-parseCText input offset = scan input offset input offset mempty False
+parseCText input offset = scan input offset input offset mempty 0 []
   where
-    scan rest off runStart runOff acc escaped = case Text.uncons rest of
+    -- Flush bound shared with 'decodeEnvelopeString': the live builder tree
+    -- never spans more than this many escapes, so one escape-dense leaf
+    -- cannot accumulate a leaf-scale builder tree on top of the retained
+    -- per-link copies. Flushes happen only immediately after a complete
+    -- escape, so no escape is ever split across segments.
+    parseFlushEvery :: Int
+    parseFlushEvery = 1024
+    scan rest off runStart runOff acc count segs = case Text.uncons rest of
       Nothing -> Left "V1.1: unterminated string"
       Just (c, after)
         | c == '"' ->
             let chunk = Text.take (off - runOff) runStart
-            in if escaped
-                 then Right (LazyText.toStrict (Builder.toLazyText (acc <> Builder.fromText chunk)), after, off + 1)
-                 else Right (chunk, after, off + 1)
+            in case segs of
+                 -- No escape seen: stay a slice of the input.
+                 [] | count == 0 -> Right (chunk, after, off + 1)
+                 _ ->
+                   let finalPiece = LazyText.toStrict (Builder.toLazyText (acc <> Builder.fromText chunk))
+                   in Right (Text.concat (reverse (finalPiece : segs)), after, off + 1)
         | c < '\x20' -> Left "V1.1: raw control character in string"
         | c == '\\' -> do
             (ech, afterEsc, consumed) <- parseCEscape after
             let chunk = Text.take (off - runOff) runStart
                 off' = off + 1 + consumed
-            scan afterEsc off' afterEsc off' (acc <> Builder.fromText chunk <> Builder.singleton ech) True
-        | otherwise -> scan after (off + 1) runStart runOff acc escaped
+                acc' = acc <> Builder.fromText chunk <> Builder.singleton ech
+                count' = count + 1
+            if count' >= parseFlushEvery
+              then let !frozen = LazyText.toStrict (Builder.toLazyText acc')
+                   in scan afterEsc off' afterEsc off' mempty 0 (frozen : segs)
+              else scan afterEsc off' afterEsc off' acc' count' segs
+        | otherwise -> scan after (off + 1) runStart runOff acc count segs
 
 parseCEscape :: Text.Text -> Either String (Char, Text.Text, Int)
 parseCEscape input = case Text.uncons input of
@@ -240,6 +259,13 @@ parseCArray input depth offset
 renderCompactCanonical :: CompactValue -> BS.ByteString
 renderCompactCanonical value =
   Encoding.encodeUtf8 (LazyText.toStrict (Builder.toLazyText (renderCValue value)))
+
+-- | Canonical rendering as lazy chunks for streaming comparisons:
+-- byte-identical to 'renderCompactCanonical' once forced, but chunks are
+-- released as the consumer proceeds instead of materializing one strict
+-- copy of big documents.
+renderCompactLazy :: CompactValue -> LazyText.Text
+renderCompactLazy = Builder.toLazyText . renderCValue
 
 renderCValue :: CompactValue -> Builder.Builder
 renderCValue CNull = Builder.fromText "null"

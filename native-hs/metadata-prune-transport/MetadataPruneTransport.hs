@@ -56,10 +56,11 @@ import Data.Char (ord)
 import qualified Data.Set as Set
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
+import qualified Data.Text.Lazy as LazyText
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
 import MetadataPruneCompact
   ( CompactValue (..), analyzeCompactLinks, compactReachableKeys
-  , filterCompactLinks, parseCompactDocument, renderCompactCanonical
+  , filterCompactLinks, parseCompactDocument, renderCompactLazy
   , renderCompactLink )
 import MetadataPrunePlan
   ( PruneCounts (..), PrunePlan (..), addCounts, filterPrunedLinks
@@ -159,11 +160,17 @@ exactCompactObject what (CObj fields) expected
 exactCompactObject what _ _ = Left (what ++ ": expected an object")
 
 -- | Round-trip check on a compact parse: the canonical rendering must
--- reproduce the decoded document byte-exactly. The validated value is
--- forced so parse thunks never outlive their source text.
+-- reproduce the decoded document exactly. The comparison consumes the
+-- lazy rendering chunks incrementally against the expected text, so a
+-- multi-megabyte document never materializes a second strict copy
+-- (rendered bytes plus re-encoded input) on top of the retained per-link
+-- copies; compared chunks are released as comparison proceeds. Comparing
+-- texts decides the same equality as comparing their UTF-8 encodings, and
+-- the refusal diagnostic is unchanged. The validated value is forced so
+-- parse thunks never outlive their source text.
 checkCompactRoundTrip :: String -> Text.Text -> CompactValue -> Either String CompactValue
 checkCompactRoundTrip what text value = do
-  unless (renderCompactCanonical value == Encoding.encodeUtf8 text)
+  unless (renderCompactLazy value == LazyText.fromStrict text)
     (Left (what ++ ": canonical round trip changed document"))
   pure (forceCompactDeep value `seq` value)
 
@@ -453,11 +460,15 @@ renderLinkBytes path metadata = do
 -- of the retained outer array plus owned copies. The bounded-flush decoder
 -- in 'decodeEnvelopeString' keeps that tree bounded; this pass additionally
 -- consumes the envelope spine strictly (processed lexemes are released link
--- by link) and no longer copies already-detached decoded texts. Whether the
--- full input now fits 384 MiB is UNPROVEN until the corrected same-input
--- measurement: this is the tested hypothesis, not an established peak
--- reduction. No JSON/plan/root/CAF/BC semantics, caps, or accepted limits
--- change; instrumentation stays default-off.
+-- by link) and no longer copies already-detached decoded texts. The compact
+-- string parser shares the same flush bound, the round-trip check compares
+-- lazy rendering chunks instead of a second strict copy, and each link's
+-- projection is forced outside the accumulated payload so full validated
+-- DOMs never outlive their iteration. Whether the full input now fits
+-- 384 MiB is UNPROVEN until the corrected same-input measurement: this is
+-- the tested hypothesis, not an established peak reduction. No JSON/plan/
+-- root/CAF/BC semantics, caps, or accepted limits change; instrumentation
+-- stays default-off.
 indexPass :: [EnvelopeValue] -> Either String ([String], [CompactValue], [(String, Text.Text)], [Integer])
 indexPass values = do
   stored <- foldM extract [] values
@@ -472,7 +483,10 @@ indexPass values = do
     -- detached array from 'decodeEnvelopeString', so no copy is needed here.
     extract acc rawLink =
       let triple = transportLinkSized rawLink
-      in forceTriple triple `seq` pure (triple : acc)
+      -- Force outside the accumulated payload so each decoded copy is
+      -- detached before it is retained, never as a thunk inside it.
+      in case forceTriple triple of
+           () -> pure (triple : acc)
     forceTriple
       :: Either String (String, Text.Text, Integer)
       -> ()
@@ -494,9 +508,17 @@ indexPass values = do
       metadataParsed <- parseCompactDocument ("link " ++ path) metadataText
       metadata <- checkCompactRoundTrip ("link " ++ path) metadataText metadataParsed
       let skeleton = slimCompactForIndex metadata
-      pure (forceLinkText metadataText `seq` forceCompactDeep skeleton `seq`
-        forceStringDeep path `seq` size `seq`
-        (path : paths, skeleton : skeletons, (path, metadataText) : copies, size : sizes))
+      -- Force the projection before accumulating, outside the returned
+      -- payload: forcing inside it would carry the full validated DOM's
+      -- thunks into the next iteration's closure. After this case only
+      -- the slim skeleton (sharing leaves with the retained copy, never
+      -- the outer buffer) is live; 'metadata' is dead before the
+      -- accumulator is built. The copy, path and size arrive fully
+      -- evaluated from the extraction fold and are retained by design.
+      -- Refusal order is unchanged: per-link size/parse/round-trip still
+      -- precede total-size and duplicate-path checks.
+      case forceCompactDeep skeleton of
+        () -> pure (path : paths, skeleton : skeletons, (path, metadataText) : copies, size : sizes)
 
 -- | Reachability skeleton of one validated compact link manifest.
 -- Reachability only reads the module/format/version/rts_abi envelope,
