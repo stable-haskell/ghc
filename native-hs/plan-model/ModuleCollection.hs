@@ -145,6 +145,13 @@ import ModuleAlgebraicInfo
 import ModulePrivateInfo
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, localFunctionMethodInfo)
 import ModuleRefCaseLower (caseMethodInfos)
+-- Shared-seam touch for the imported word-call CAF family (author
+-- retained through fixes; flagged for Root consequential review):
+-- the family carries the existing word-result carrier with
+-- placement-derived labels, so its Info claims are agreed against the
+-- authoritative placement here while the AST proof stays at produce
+-- and lowering. ModuleRefCaseLower is untouched.
+import ModuleBoxedWordCall (boxedWordCallResumeInfos, boxedWordCallShape)
 import ModuleRequest
   ( ModuleBinding (..)
   , ModuleRequest
@@ -541,7 +548,9 @@ collectEntryMethods doc req = do
               expected<-sourcePrivateInfos doc (cmBinding cm) (cmLabel cm)
               unless (bodyAltPrivateInfos alt==expected) (Left "collection private Info claims disagree with source")
             unless (null (bodyAltResumes alt)) $ do
-              expected <- caseMethodInfos doc (cmBinding cm)
+              expected <- if boxedWordCallShape doc (cmBinding cm)
+                then Right (collectionInfo cm : boxedWordCallResumeInfos (cmLabel cm))
+                else caseMethodInfos doc (cmBinding cm)
               unless (claims == expected) (Left "collection REF case info claims disagree with source")
             Right (cmBinding cm, cmLabel cm, Nothing, claims)
           _ -> Left ("collection placement without an embedded entry plan or body alternative: "

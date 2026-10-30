@@ -2,7 +2,26 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Fresh native differential and copied-JAR acceptance for the pinned lifecycle.
 
-Full case status: BLOCKED (retained; not active implementation). The original two-file program
+Full case status: PASS for the original pinned program at fd1fc2f01.
+
+Current evidence (2026-10-31): fresh independent native -O0 and -O1
+references, fresh installed original two-source -O0 compilation, and two
+copied standalone-JAR launches all pass. Exact stdout is 122097059465 LF,
+empty runtime stderr, exit 0, with maintained cleanup assertions. Evidence:
+/private/tmp/jvm-ghc-pinned-lifecycle-installed-acceptance-4 (92.266 s).
+The bound installation is /private/tmp/jvm-ghc-install-0029-public-info.
+The public runtime Info name correction preserves strict Linker admission;
+no source, optimization flag, golden or runtime sandbox was weakened.
+
+Historical runtime blocker at e3ef3dcd1: both original sources compiled,
+but the first copied-JAR run refused "closure slot PinnedLifecycle.entry
+label resolves to b0" (exit 3, empty stdout). Preserved evidence:
+/private/tmp/jvm-ghc-pinned-lifecycle-installed-acceptance-3.
+The maintained native-reference fixture now binds libiconv and otool from
+the exact pinned toolchain. Earlier parser/lowering failures below remain
+historical evidence, not current blockers or additional qualified families.
+
+Historical diagnosis: The original two-file program
 (conformance/bytearray/PinnedLifecycle/Main.hs +
 PinnedLifecycle.hs) prints ``122097059465`` under fresh pinned native
 GHC at both -O0 and -O1 (admitted reference 6.125s, stdout
@@ -12,11 +31,11 @@ diagnostic at -O0 (11.275s, returncode 1, no JAR) refuses before codegen::
   source-to-jar refused: canonical: Uncovered
   "canonical container depth/token bound exceeded"
 
-That refusal is a current producer/validator restriction on the
+That historical refusal was a producer/validator restriction on the
 captured source shape, NOT a proven ByteArray behavior bug. No bound
 is raised and no oracle is weakened here: this file keeps the full
-lifecycle claim BLOCKED until a real installed -O0 compile + two
-copied-JAR runs agree exactly with the independent native oracle.
+historical lifecycle claim BLOCKED pending a real installed -O0 compile +
+two copied-JAR runs. That acceptance now passes against the native oracle.
 Only -O0 is the observed refusal recipe; installed -O1 is unobserved
 here and is not claimed. Observed bindings: frontend capture PASS
 (3.217s) at /private/tmp/jvm-ghc-pinned-lifecycle-frontend-capture-1,
@@ -41,9 +60,8 @@ tests/e2e/test_native_pinned_lifecycle_pipeline.py; no child used):
          elsewhere (hash equality, single-entry run dir); two
          deny-default sandboxed copied-JAR launches with exact output,
          empty stderr, rc 0, native/JVM agreement, and owned-dir
-         cleanup. UNRUN until Root grants the normal resource
-         admission; a missing prerequisite is a failure, never
-         acceptance.
+         cleanup. Run under the exclusive normal resource admission;
+         a missing prerequisite is a failure, never acceptance.
   pure   PinnedLifecyclePureControls -- fast source-only checks that run
          here: fixture/golden hashes intact, fingerprint decomposition,
          recorded capture classification (depth NOT token, exact
@@ -78,6 +96,7 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import sys
 import unittest
 import uuid
@@ -220,12 +239,34 @@ def _native_env_with_tools(test: unittest.TestCase, cli: Path,
         candidate = Path(entry)
         test.assertTrue(candidate.is_absolute(), f"recorded tools entry is not absolute: {entry!r}")
         test.assertTrue(candidate.is_dir(), f"recorded tools directory is missing: {entry}")
-    env["PATH"] = text + os.pathsep + env.get("PATH", "/usr/bin:/bin")
+    # The pinned Darwin GHC declares -liconv in ghc-internal's package
+    # record but omits its search directory. Bind the library GHC itself
+    # loads; do not inherit ambient linker flags or change oracle options.
+    otool = Path("/nix/store/55dvbw4r7d7kga9l6yvwnn7g2yq8ss7k-cctools-1010.6/bin/otool")
+    # GHC also invokes otool by name after linking. Keep that invocation
+    # on the same bound Nix tool instead of the denied ambient host tool.
+    env["PATH"] = text + os.pathsep + str(otool.parent) + os.pathsep + env.get("PATH", "/usr/bin:/bin")
+    selected_otool = shutil.which("otool", path=env["PATH"])
+    test.assertIsNotNone(selected_otool, "bound otool is missing from native PATH")
+    test.assertEqual(Path(selected_otool).resolve(), otool.resolve())
+    probe = subprocess.run([str(otool), "-L", str(PINNED_GHC)],
+                           check=True, capture_output=True, text=True, timeout=5)
+    iconv = [Path(line.split()[0]) for line in probe.stdout.splitlines()[1:]
+             if line.split() and Path(line.split()[0]).name == "libiconv.2.dylib"]
+    test.assertEqual(len(iconv), 1, "pinned GHC must bind exactly one libiconv")
+    library = iconv[0].resolve(strict=True)
+    test.assertTrue(str(library).startswith("/nix/store/"))
+    env["NIX_LDFLAGS_arm64_apple_darwin"] = "-L" + str(library.parent)
     binding = common._file_binding(record)
     return env, {"frontend_tools_record": str(record),
                  "frontend_tools_binding": binding,
                  "frontend_tools_text": text,
-                 "frontend_tools_sha256": binding["sha256"]}
+                 "frontend_tools_sha256": binding["sha256"],
+                 "native_linker_flags": env["NIX_LDFLAGS_arm64_apple_darwin"],
+                 "native_iconv": common._file_binding(library),
+                 "native_otool": common._file_binding(otool),
+                 "native_otool_argv": [str(otool), "-L", str(PINNED_GHC)],
+                 "native_otool_stdout": probe.stdout}
 
 
 def _installed_argv(cli: Path, jar: Path) -> list[str]:
@@ -233,7 +274,7 @@ def _installed_argv(cli: Path, jar: Path) -> list[str]:
 
 
 class NativePinnedLifecyclePipeline(unittest.TestCase):
-    """Full lifecycle E2E. BLOCKED until the installed compile succeeds."""
+    """Full lifecycle E2E: fresh native references and installed copied JARs."""
 
     def test_pinned_lifecycle(self) -> None:
         main_src, module_src = _read_fixtures(self)
@@ -322,8 +363,8 @@ class NativePinnedLifecyclePipeline(unittest.TestCase):
             "observed_frontend_capture": OBSERVED_FRONTEND_CAPTURE,
             "observed_installed_diagnostic": OBSERVED_INSTALLED_DIAGNOSTIC,
             "observed_native_reference": OBSERVED_NATIVE_REFERENCE,
-            "known_blocker": f"installed -O0 source-to-jar refused: canonical: Uncovered {REFUSAL_NEEDLE!r}; "
-                             "full case BLOCKED until the installed -O0 compile succeeds",
+            "historical_blocker": f"installed -O0 source-to-jar refused: canonical: Uncovered {REFUSAL_NEEDLE!r}; "
+                                  "fixed before fd1fc2f01 acceptance; original evidence retained",
             "jar_copy_rule": "only the compiled jar is copied to the isolated run area",
         }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
@@ -404,10 +445,10 @@ class NativePinnedLifecyclePipeline(unittest.TestCase):
 class PinnedLifecyclePureControls(unittest.TestCase):
     """Fast source-only checks. No compiler, JVM, sandbox, or capture runs."""
 
-    def test_full_case_is_recorded_blocked(self) -> None:
+    def test_current_result_and_historical_refusal_are_distinct(self) -> None:
         doc = ast.get_docstring(ast.parse(Path(__file__).read_text(encoding="utf-8")))
         assert doc is not None
-        for marker in ("BLOCKED", REFUSAL_NEEDLE, "NOT a proven ByteArray",
+        for marker in ("Full case status: PASS", "Historical", "BLOCKED", REFUSAL_NEEDLE, "NOT a proven ByteArray",
                        "No bound", "no oracle is weakened"):
             self.assertIn(marker, doc)
 

@@ -470,6 +470,18 @@ compiler-native-local-function-envelope-check: compiler-build-fast ## Validate a
 	@test -n "$(LOCAL_FUNCTION_ENVELOPE_JSON)" && test -f "$(LOCAL_FUNCTION_ENVELOPE_JSON)" || { echo "LOCAL_FUNCTION_ENVELOPE_JSON=<native-produced executable envelope> is required" >&2; exit 2; }
 	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" ghcjvm.compiler.finished.LocalFunctionEnvelopeCheck "$(LOCAL_FUNCTION_ENVELOPE_JSON)"
 
+.PHONY: compiler-boxed-word-call-envelope-check
+compiler-boxed-word-call-envelope-check: compiler-build-fast ## Validate captured boxed-word-call envelopes through the new consumer lane with mutation controls
+	@test -n "$(BOXED_WORD_CALL_MAIN_JSON)" && test -f "$(BOXED_WORD_CALL_MAIN_JSON)" || { echo "BOXED_WORD_CALL_MAIN_JSON=<captured Main envelope> is required" >&2; exit 2; }
+	@test -n "$(BOXED_WORD_CALL_HELPER_JSON)" && test -f "$(BOXED_WORD_CALL_HELPER_JSON)" || { echo "BOXED_WORD_CALL_HELPER_JSON=<captured helper envelope> is required" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" ghcjvm.compiler.finished.BoxedWordCallEnvelopeCheck "$(BOXED_WORD_CALL_MAIN_JSON)" "$(BOXED_WORD_CALL_HELPER_JSON)"
+
+.PHONY: compiler-boxed-word-call-public-info-check
+compiler-boxed-word-call-public-info-check: compiler-build-fast ## Validate public Info identity (entry public, resume bN) on captured boxed-word-call envelopes
+	@test -n "$(BOXED_WORD_CALL_MAIN_JSON)" && test -f "$(BOXED_WORD_CALL_MAIN_JSON)" || { echo "BOXED_WORD_CALL_MAIN_JSON=<captured Main envelope> is required" >&2; exit 2; }
+	@test -n "$(BOXED_WORD_CALL_HELPER_JSON)" && test -f "$(BOXED_WORD_CALL_HELPER_JSON)" || { echo "BOXED_WORD_CALL_HELPER_JSON=<captured helper envelope> is required" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" ghcjvm.compiler.finished.BoxedWordCallPublicInfoCheck "$(BOXED_WORD_CALL_HELPER_JSON)" "$(BOXED_WORD_CALL_MAIN_JSON)"
+
 validator-build-fast: ## Host-javac independent validator into $(BUILD_ROOT)/jvm/validator (pure JDK, no classpath)
 	@$(PYTHON) scripts/jvm_module_build_fast.py validator
 
@@ -1398,6 +1410,17 @@ native-sched-catch-check: ## Check catch-frame emission helpers
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-catch-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/sched-catch-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-catch-check" +RTS -M384m -RTS
+.PHONY: native-boxed-word-call-check
+.NOTPARALLEL: native-boxed-word-call-check
+native-boxed-word-call-check: ## Check source-derived imported word-call CAF lowering, I# boxing and refusals without rebuilding the envelope CLI
+	@mkdir -p "$(BUILD_ROOT)/native-cli/boxed-word-call-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan-model/ModuleBoxedWordCallCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/boxed-word-call-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/boxed-word-call-check"
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/boxed-word-call-check" +RTS -M384m -RTS
 
 .PHONY: native-lexical-thunk-check compiler-native-lexical-thunk-check
 .NOTPARALLEL: native-lexical-thunk-check compiler-native-lexical-thunk-check

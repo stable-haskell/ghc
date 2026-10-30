@@ -93,11 +93,13 @@ import FinishedMethod
   , FinishedOp
     ( FArrayLoad
     , FArrayLoadLong
+    , FArrayStore
     , FArrayStoreLong
     , FGetField
     , FGoto
     , FIfEq
     , FIfNe
+    , FInvokeStatic
     , FInvokeVirtual
     , FIReturn
     , FLabel
@@ -105,6 +107,7 @@ import FinishedMethod
     , FLoadInt
     , FLoadRef
     , FLoadWord
+    , FNew
     , FPop
     , FPutField
     , FStoreInt
@@ -184,6 +187,7 @@ import ModuleLocalFunctionInfo (LocalFunctionInfo (..), localFunctionMethodInfo)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
 import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, rbaIdent, mrBodyAlts)
 import ModuleRefCaseLower (lowerRefCaseMethods, caseShape)
+import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry)
 import PlanModel
   ( MethodRef (mName)
@@ -661,6 +665,12 @@ adaptPlaced doc geo req placed (ident, label, mplan, infos)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, lazyListTakeSourceShape doc ident] = lowerLazyListTakeMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, not (null (bodyAltLexicalInfos a))] = lowerLexicalThunkMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, constructorWorkerShape doc ident || algebraicTreeMainShape doc ident || algebraicFunctionShape doc ident] = lowerAlgebraicEntryMethods doc req alt
+  -- The imported word-call CAF family re-derives through the SAME
+  -- source-proven lowering as the envelope dispatch, before the
+  -- established case lane: the assembly equality then compares the
+  -- identical derivation, never a foreign-lane fallback. The generic
+  -- REF fallback below stays strict and untouched.
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] = lowerBoxedWordCallMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] = lowerRefCaseMethods doc req alt
   | otherwise = case mplan of
     Nothing -> do
@@ -1195,7 +1205,25 @@ joinCafRegistrations statics methods = do
               && length (filter (==FArrayStoreLong) (fmCode entry)) == 3
               && length (filter (==FArrayLoadLong) (fmCode resume)) == 1
               && reservePrefix "reserveCurrentSegment" 0 2 (fmCode resume)
-        unless ((doubleProfile || wordProfile) && contiguous && null foreignRefs
+            -- The imported word-call CAF profile: the entry applies one
+            -- imported value to a source literal through the generic
+            -- word transfer (no bank staging, hence no word stores),
+            -- and the resume boxes the single result word into one
+            -- constructor cell with the exact charge, roots it once,
+            -- and returns through the CAF update. Every count replays
+            -- the family lowering exactly; the two established
+            -- profiles are untouched.
+            boxedWordProfile = validWordResume entry label resume && fmMaxLocals entry == 2 && fmMaxLocals resume == 5
+              && wordRead `notElem` fmCode entry && wordRead `notElem` fmCode resume
+              && null (filter (==FArrayStoreLong) (fmCode entry))
+              && length (filter (==FArrayLoadLong) (fmCode resume)) == 1
+              && length [() | FInvokeStatic "ghcjvm.rts.Apply" "applyWord" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I" <- fmCode entry] == 1
+              && length [() | FNew "ghcjvm.rts.Con$W1" <- fmCode resume] == 1
+              && length [() | FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V" <- fmCode resume] == 1
+              && length (filter (==FArrayStore) (fmCode resume)) == 1
+              && take 2 (reverse (fmCode resume)) == [FIReturn, FLdcInt 1]
+              && reservePrefix "reserveCurrentSegment" 0 0 (fmCode resume)
+        unless ((doubleProfile || wordProfile || boxedWordProfile) && contiguous && null foreignRefs
             && map frameRefs [entry,resume] == [[label],[]]
             && null (pops entry) && pops resume == ["popR"]
             && reservePrefix "reserve" 0 1 (fmCode entry))

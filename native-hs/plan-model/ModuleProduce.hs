@@ -114,6 +114,7 @@ import ModuleConstructorWorkerPlan (constructorWorkerShape,lowerConstructorWorke
 import ModuleLexicalInfo
 import ModulePrivateInfo
 import ModuleRefCaseLower (caseShape, supportedCaseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor)
+import ModuleBoxedWordCall (analyzeBoxedWordCall, boxedWordCallShape, bwcCallee)
 import ModuleFpFmaCallLower (fpFmaCallShape)
 import ModuleDoubleFmaCallLower (doubleFmaCallShape)
 import ModuleLazyListTakePlan (lazyListTakeSourceShape, lowerLazyListTakePlan, lazyListTakeSourceConstructors, lazyListTakeRefs)
@@ -247,6 +248,12 @@ skeletonPlacement tops doc = do
     pure (ident, [SkBlock EntryBlock [] [] [] | _ <- closedLetMethods plan])
     else if lazyListTakeSourceShape doc ident then
     pure (ident, [SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] []])
+    -- The imported word-call CAF family is disjoint from the
+    -- established case lanes (a PrimAlt-Int DEFAULT/I# body, never an
+    -- algebraic or unboxed shape): it takes exactly one entry plus one
+    -- word-result resume block, ahead of the scalar pair selection.
+    else if boxedWordCallShape doc ident then
+      pure (ident, [SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] []])
     else if supportedCaseShape doc ident then do
     rs <- caseResumeLayout doc ident
     pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- rs])
@@ -1221,6 +1228,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       if lifecycleWorkerShape doc ident then assembleLifecycleAlt ident entryGlobal blockGlobals
       else if listConstructorLetShape doc ident then assembleListAlt ident entryGlobal blockGlobals
       else if closedLetShape doc ident then assembleLetAlt ident entryGlobal blockGlobals
+      else if boxedWordCallShape doc ident then assembleBoxedWordCallAlt ident entryGlobal blockGlobals
       else if supportedCaseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else if lazyListTakeSourceShape doc ident then assembleLazyAlt ident entryGlobal blockGlobals
       else if lexicalShape doc ident then assembleLexicalAlt ident entryGlobal blockGlobals
@@ -1376,6 +1384,23 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
             (Just (BodyInfo ("b"++show label++".info") [] [] Nothing))
           alt=RefLetBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"] rows
       pure (ident_,binding,Nothing,Just alt)
+    -- | Assemble the imported word-call CAF alternative: the entry
+    -- label plus exactly one word-result resume label from the
+    -- authoritative block placement, the single imported callee as the
+    -- only reference, and a CAF row with no arity or spellings. The
+    -- analyzer re-proves the source shape, so producer and envelope
+    -- agree by construction.
+    assembleBoxedWordCallAlt ident_ label labels = do
+      source <- analyzeBoxedWordCall doc ident_
+      unless (labels == [label, label + 1])
+        (Left "boxed word call global block placement disagrees")
+      let refs = [bwcCallee source]
+          binding = ModuleBinding ident_ LM.KindCaf (Just label) Nothing Nothing
+            Nothing Nothing Nothing refs Nothing
+            (Just (BodyInfo ("b" ++ show label ++ ".info") [] [] (Just ident_)))
+          alt = RefCaseBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"]
+            [CaseWordResultResume (label + 1) 0 0 1]
+      pure (ident_, binding, Nothing, Just alt)
     assembleCaseAlt ident_ label labels cls_ rhs_ = do
       (_,_,formals,argSpells,resultReps) <- closureShape cls_
       layout <- caseResumeLayout doc ident_
