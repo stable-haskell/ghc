@@ -1780,13 +1780,17 @@ public final class FinishedModuleReplayCheck {
       }
     }
     check("atomic entry replays the push and entry calls in order",
-        atomicStatics.size() == 2
+        atomicStatics.size() == 3
             && atomicStatics.get(0).method().owner().asInternalName()
-                .equals("ghcjvm/rts/AtomicallyFrame")
-            && atomicStatics.get(0).method().name().stringValue().equals("push")
+                .equals("ghcjvm/rts/Pap")
+            && atomicStatics.get(0).method().name().stringValue()
+                .equals("ofFunction")
             && atomicStatics.get(1).method().owner().asInternalName()
+                .equals("ghcjvm/rts/AtomicallyFrame")
+            && atomicStatics.get(1).method().name().stringValue().equals("push")
+            && atomicStatics.get(2).method().owner().asInternalName()
                 .equals("ghcjvm/rts/Stm")
-            && atomicStatics.get(1).method().name().stringValue()
+            && atomicStatics.get(2).method().name().stringValue()
                 .equals("enterNullaryAction")
             && !atomicNames.isEmpty()
             && atomicNames.get(atomicNames.size() - 1).equals("IRETURN"));

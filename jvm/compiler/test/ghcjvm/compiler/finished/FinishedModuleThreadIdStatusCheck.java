@@ -351,7 +351,7 @@ public final class FinishedModuleThreadIdStatusCheck {
         resumedCastAt >= 0 && resumedFirstLoadAt == resumedCastAt + 3
             && resumedNames.stream().filter(n -> n.equals("IALOAD")).count() == 3
             && resumedCast != null
-            && resumedCast.type().descriptorString().equals("[I"));
+            && resumedCast.type().asSymbol().descriptorString().equals("[I"));
 
     // Changed-stream legs: the first-lane assertion above pins the
     // DUP/index/IALOAD triple. A lone trailing lane without DUP
