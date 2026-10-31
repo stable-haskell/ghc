@@ -609,16 +609,6 @@ public final class ModuleCodeWriterCheck {
     checkFactoryFills(initCode, spec);
   }
 
-  /**
-   * Builds the expected token window for one {@code infos} fill,
-   * mirroring the operand order and count of the writer's
-   * {@code emitMethodInfo} (the {@code Codegen.emitBlockInfo} lines
-   * 862-907 shape, except the pair resume half takes the explicit-formal
-   * factory with its recorded closed-profile formal): the DUP opening the fill,
-   * the slot label, the receiver, the info label, the kind or name
-   * head, the lane counts, the formal or slots, the factory call, and
-   * the aastore close.
-   */
   /** Accepted public runtime name mirroring the writer's publicInfoNames. */
   private static String runtimeInfoName(
       FinishedModuleReplay.Binding binding, FinishedModuleReplay.MethodInfo info) {
@@ -646,6 +636,14 @@ public final class ModuleCodeWriterCheck {
     return expectedFill(info, info.name());
   }
 
+  /**
+   * Builds the expected token window for one {@code infos} fill,
+   * mirroring the operand order and count of the writer's
+   * {@code emitMethodInfo}: the DUP opening the fill, the slot label,
+   * the receiver, the info label, the kind or name head, the lane
+   * counts, the formal or slots, the factory call, and the aastore
+   * close.
+   */
   private static List<String> expectedFill(FinishedModuleReplay.MethodInfo info, String runtimeName) {
     List<String> tokens = new ArrayList<>();
     tokens.add("OP:DUP");
@@ -806,6 +804,35 @@ public final class ModuleCodeWriterCheck {
         renamed, base.owner(), base.name(), base.descriptor(),
         base.docHash(), base.srcHash(), base.maxLocals(), base.infos(), base.code()));
     return withMethods(spec, methods);
+  }
+
+  /**
+   * Copies the spec with one method's binding renamed in both the method
+   * record and the bindings table: the coordinated rename shape (unlike
+   * {@link #withBindingName}, which renames only the record and keeps the
+   * table disagreeing). The admission gates require position-wise
+   * record/table agreement, so only the coordinated shape still builds;
+   * the fidelity rows use this helper while the refusal rows keep the
+   * disagreeing {@link #withBindingName} shape.
+   */
+  private static ModuleCodeWriter.ModuleSpec withBindingRename(
+      ModuleCodeWriter.ModuleSpec spec, int method, String name) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(method);
+    FinishedModuleReplay.Binding renamed = new FinishedModuleReplay.Binding(
+        base.binding().entity(), base.binding().unit(), base.binding().module(),
+        name, base.binding().ns(), base.binding().ord(), base.binding().parent());
+    methods.set(method, new FinishedModuleReplay.FinishedMethod(
+        renamed, base.owner(), base.name(), base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(), base.infos(), base.code()));
+    List<FinishedModuleReplay.Binding> bindings = new ArrayList<>(spec.methodBindings());
+    bindings.set(method, renamed);
+    return new ModuleCodeWriter.ModuleSpec(
+        spec.ownerBinaryName(), methods, List.copyOf(bindings), spec.imports(),
+        spec.statics(), spec.dataBindings(), spec.entryLabel(), spec.ownerModule(),
+        spec.constructorBindings(), spec.privateInfos(), spec.lexicalInfos(),
+        spec.bodyLiterals(), spec.constructorLayouts(), spec.algebraicInfos(),
+        spec.localFunctionInfos(), spec.spineScopes());
   }
 
   /** Copies the spec with one method carrying another method's binding. */
@@ -1517,7 +1544,7 @@ public final class ModuleCodeWriterCheck {
   private static void collectionFidelity(ModuleCodeWriter.ModuleSpec spec) {
     FinishedModuleReplay.Binding baseBinding = spec.methods().get(2).binding();
     String renamedBinding = baseBinding.name() + "MUT";
-    ModuleCodeWriter.ModuleSpec named = withBindingName(spec, 2, renamedBinding);
+    ModuleCodeWriter.ModuleSpec named = withBindingRename(spec, 2, renamedBinding);
     ModuleCodeWriter.ModuleSpec widened = withCounts(spec, 1, 2, 3, 0);
     byte[] base;
     byte[] mutNamed;
@@ -2846,7 +2873,7 @@ public final class ModuleCodeWriterCheck {
    * mutant documents that pin by refusing.
    */
   private static void fidelityMutants(ModuleCodeWriter.ModuleSpec spec) {
-    ModuleCodeWriter.ModuleSpec mutant = withBindingName(spec, 2, "mainMUT");
+    ModuleCodeWriter.ModuleSpec mutant = withBindingRename(spec, 2, "mainMUT");
     byte[] baseBytes;
     byte[] mutBytes;
     try {

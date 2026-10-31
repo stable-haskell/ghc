@@ -659,10 +659,11 @@ public final class ModuleCodeWriter {
     nonPublicPositions.addAll(lexicalPositions);
     nonPublicPositions.addAll(algebraicPositions);
     nonPublicPositions.addAll(localFunctionPositions);
+    nonPublicPositions.addAll(FinishedModuleReplay.spinePrivatePositions(spec.spineScopes(), methods));
     Set<FinishedModuleReplay.Binding> algebraicOwners = spec.algebraicInfos().stream()
         .map(AlgebraicInfoContext::owner).collect(java.util.stream.Collectors.toSet());
     BindingGroups groups = checkBindingIdentities(
-        methods, spec.methodBindings(), nonPublicPositions, algebraicOwners);
+        methods, spec.methodBindings(), nonPublicPositions, algebraicOwners, spec.spineScopes());
     Set<Integer> indices = new LinkedHashSet<>();
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       indices.add(m.infos().get(0).index());
@@ -717,12 +718,13 @@ public final class ModuleCodeWriter {
       boolean wordCase = containsPosition(groups.wordCases(), n);
       boolean doubleCase = containsPosition(groups.doubleCases(), n);
       boolean wordResultCase = containsPosition(groups.wordResultCases(), n);
+      boolean scheduling = containsPosition(groups.schedulingGroups(), n);
       checkCollectionAgreement(
           m, spec.statics().contains(m.binding())
               && !((wordCase || doubleCase || wordResultCase)
                   && m.infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT),
           pairEntryInfo(methods, groups.all(), n),
-          containsPosition(groups.refCases(), n), wordCase, doubleCase, wordResultCase);
+          containsPosition(groups.refCases(), n), wordCase, doubleCase, wordResultCase, scheduling);
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs, spec.ownerModule(),
         spec.privateInfos(), spec.lexicalInfos(), spec.bodyLiterals(), spec.constructorLayouts(),
@@ -936,7 +938,8 @@ public final class ModuleCodeWriter {
       List<FinishedModuleReplay.FinishedMethod> methods,
       List<FinishedModuleReplay.Binding> bindings,
       Set<Integer> privatePositions,
-      Set<FinishedModuleReplay.Binding> algebraicOwners) {
+      Set<FinishedModuleReplay.Binding> algebraicOwners,
+      List<FinishedModuleReplay.SpineMethodScope> spineScopes) {
     Map<FinishedModuleReplay.Binding, List<Integer>> byBinding = new LinkedHashMap<>();
     for (int n = 0; n < bindings.size(); n++) {
       if (privatePositions.contains(n)) continue;
@@ -947,6 +950,7 @@ public final class ModuleCodeWriter {
     List<List<Integer>> wordCases = new ArrayList<>();
     List<List<Integer>> doubleCases = new ArrayList<>();
     List<List<Integer>> wordResultCases = new ArrayList<>();
+    List<List<Integer>> schedulingGroups = new ArrayList<>();
     for (List<Integer> positions : byBinding.values()) {
       boolean algebraicOwner = algebraicOwners.contains(bindings.get(positions.getFirst()));
       if (!algebraicOwner && isDoubleCaseCandidate(methods, positions)) {
@@ -986,6 +990,12 @@ public final class ModuleCodeWriter {
         refCases.add(List.copyOf(positions));
         continue;
       }
+      if (!algebraicOwner && isSchedulingGroupCandidate(methods, positions, spineScopes)) {
+        checkSchedulingGroup(methods, positions, spineScopes);
+        pairs.add(List.copyOf(positions));
+        schedulingGroups.add(List.copyOf(positions));
+        continue;
+      }
       if (positions.size() == 1) {
         continue;
       }
@@ -1000,15 +1010,83 @@ public final class ModuleCodeWriter {
     }
     return new BindingGroups(
         List.copyOf(pairs), List.copyOf(refCases), List.copyOf(wordCases),
-        List.copyOf(doubleCases), List.copyOf(wordResultCases));
+        List.copyOf(doubleCases), List.copyOf(wordResultCases), List.copyOf(schedulingGroups));
   }
 
   private record BindingGroups(
       List<List<Integer>> all, List<List<Integer>> refCases, List<List<Integer>> wordCases,
-      List<List<Integer>> doubleCases, List<List<Integer>> wordResultCases) {}
+      List<List<Integer>> doubleCases, List<List<Integer>> wordResultCases,
+      List<List<Integer>> schedulingGroups) {}
 
   private static boolean containsPosition(List<List<Integer>> groups, int position) {
     return groups.stream().anyMatch(group -> group.contains(position));
+  }
+
+  /**
+   * Scheduling-spine collection group, selected only through source-owned
+   * spine scopes (never by name or label shape). The native envelope proves
+   * one entry FUNCTION plus resume RETURN_POINTs sharing one full binding;
+   * sat-action and catch rows are already excluded as spine-private
+   * positions, so this gate sees only the public entry and resumes.
+   * Lifetime: grouping only decides which positions share one manifest key;
+   * per-method scope verification still runs later and owns geometry.
+   */
+  private static boolean isSchedulingGroupCandidate(
+      List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions,
+      List<FinishedModuleReplay.SpineMethodScope> spineScopes) {
+    if (positions.size() <= 2 || spineScopes == null || spineScopes.isEmpty()) {
+      return false;
+    }
+    java.util.Set<String> scopedOwners = new java.util.HashSet<>();
+    for (FinishedModuleReplay.SpineMethodScope scope : spineScopes) {
+      scopedOwners.add(scope.owner());
+    }
+    int functions = 0;
+    for (int n : positions) {
+      var info = methods.get(n).infos().get(0);
+      if (methods.get(n).infos().size() != 1) {
+        return false;
+      }
+      if (info.kind() == FinishedModuleReplay.InfoKind.FUNCTION) {
+        functions++;
+      } else if (info.kind() != FinishedModuleReplay.InfoKind.RETURN_POINT) {
+        return false;
+      }
+      if (!scopedOwners.contains(FinishedModuleReplay.bindingId(methods.get(n).binding()))) {
+        return false;
+      }
+    }
+    return functions == 1;
+  }
+
+  private static void checkSchedulingGroup(
+      List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions,
+      List<FinishedModuleReplay.SpineMethodScope> spineScopes) {
+    String ctx = "collection scheduling " + methods.get(positions.get(0)).name();
+    var entry = methods.get(positions.get(0)).infos().get(0);
+    if (entry.kind() != FinishedModuleReplay.InfoKind.FUNCTION) {
+      throw new FinishedModuleReplay.FinishedRefused("scheduling entry is not FUNCTION at " + ctx);
+    }
+    for (int k = 0; k < positions.size(); k++) {
+      int position = positions.get(k);
+      var method = methods.get(position);
+      var info = method.infos().get(0);
+      if (position != positions.get(0) + k || info.index() != entry.index() + k) {
+        throw new FinishedModuleReplay.FinishedRefused("scheduling labels are not one ordered group at " + ctx);
+      }
+      if (k == 0) {
+        continue;
+      }
+      if (info.kind() != FinishedModuleReplay.InfoKind.RETURN_POINT) {
+        throw new FinishedModuleReplay.FinishedRefused("scheduling resume is not RETURN_POINT at " + ctx);
+      }
+    }
+    java.util.Set<Integer> seen = new java.util.HashSet<>();
+    for (int n : positions) {
+      if (!seen.add(methods.get(n).infos().get(0).index())) {
+        throw new FinishedModuleReplay.FinishedRefused("scheduling labels repeat at " + ctx);
+      }
+    }
   }
 
   /** Additive REF case profile. The owned-info push distinguishes it from
@@ -2250,11 +2328,11 @@ public final class ModuleCodeWriter {
   private static void checkCollectionAgreement(
       FinishedModuleReplay.FinishedMethod method, boolean isCafStatic,
       FinishedModuleReplay.MethodInfo entryInfo, boolean refCase, boolean wordCase,
-      boolean doubleCase, boolean wordResultCase) {
+      boolean doubleCase, boolean wordResultCase, boolean scheduling) {
     String ctx = "collection." + method.name();
     FinishedModuleReplay.MethodInfo info = method.infos().get(0);
     if (info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
-      if (entryInfo == null && !wordCase && !doubleCase && !wordResultCase) {
+      if (entryInfo == null && !wordCase && !doubleCase && !wordResultCase && !scheduling) {
         throw new FinishedModuleReplay.FinishedRefused(
             "info kind is a frame resume at " + ctx
                 + ": v1.11 reserve/resume frames join on a later seam");
@@ -2272,6 +2350,10 @@ public final class ModuleCodeWriter {
           throw new FinishedModuleReplay.FinishedRefused(
               "word-result CAF resume geometry disagrees at " + ctx);
         }
+      } else if (scheduling) {
+        // Scheduling resume geometry is owned by the source-bound spine
+        // scope verification that runs per method below; the collection
+        // gate only pins placement, entry linkage and non-negativity here.
       } else {
         checkResumeGeometry(info, entryInfo, ctx);
       }

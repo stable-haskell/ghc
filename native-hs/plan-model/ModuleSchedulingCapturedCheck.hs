@@ -509,7 +509,7 @@ checkCapturedSpineScopes doc env childIdent childResumes = do
     [child1Identity, child2Identity, main1Identity, main2Identity, mainIdentity]
   putStrLn "scheduling-captured: envelope spine scopes, placement and wire presence passed"
   where
-    assertScopeGeometry scopes (name, saved, savedR, incomingR) =
+    assertScopeGeometry scopes (name, saved, savedR, physicalR) =
       case [scope | scope <- scopes, miName (smsInfo scope) == name] of
         [scope] -> do
           assert ("captured scope " ++ name ++ " payload geometry")
@@ -517,9 +517,10 @@ checkCapturedSpineScopes doc env childIdent childResumes = do
               && smsSavedR scope == savedR
               && miSavedR (smsInfo scope) == savedR
               && miSavedW (smsInfo scope) == 0
-              && length (smsIncoming scope) == incomingR
-              && (incomingR == 0 || miIncomingR (smsInfo scope) > 0)
-              && (incomingR /= 0 || miIncomingR (smsInfo scope) == 0)
+              && miIncomingR (smsInfo scope) == physicalR
+              && length (smsIncoming scope) <= 2
+              && (null (smsIncoming scope) || physicalR > 0)
+              && (physicalR /= 0 || null (smsIncoming scope))
               && all (`elem` smsLiveLocals scope) (smsSavedLocals scope ++ map incomingSlot (smsIncoming scope)))
           assert ("captured scope " ++ name ++ " is live") (not (null (smsLiveLocals scope)))
         _ -> fail ("captured scope is missing or ambiguous in the envelope: " ++ name)

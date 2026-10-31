@@ -3467,6 +3467,9 @@ public final class FinishedModuleReplay {
     if (v instanceof Long n) {
       return n;
     }
+    if (v instanceof Integer n) {
+      return n.longValue();
+    }
     throw new FinishedRefused(what + " must be a JSON integer");
   }
 

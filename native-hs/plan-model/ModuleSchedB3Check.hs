@@ -8,8 +8,9 @@
 -- (MVar-enter) resume pins the reserve/incoming/discard/pops/cont
 -- order and its incoming info lane alongside it. Reserve-first and
 -- the maxLocals cap are checked against the actual lowered methods;
--- the transfer window itself is oracle-checked with 'mvarPutOps',
--- never reimplemented. No installed JVM qualification.
+-- the transfer window itself is structurally compared against the
+-- admitted 'mvarPutOps' shape (consistency, not an independent
+-- oracle), never reimplemented. No installed JVM qualification.
 module Main (main) where
 
 import Control.Monad (unless)
