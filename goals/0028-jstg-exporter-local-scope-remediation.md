@@ -2281,7 +2281,7 @@ stage/guest sandboxing/oracles unchanged. Source controls finite192steps:
 compiler NEW source deadline2026-11-01 00:33:36, parked original23:49:32; within4h reference, cumulative
 2GiBjournal/RSS4GiB/proc24/growth25GiB/nooutput1200 unchanged. Old failures,
 partial prefixes, source trees and windows retained; no product retry reset.
-Current review/status/REQUEST/REPORT are the existing external
+Source model allowance resized prospectively192→512 for the remaining SAME00:33 deadline after192endednormally31min/partial; no wall reset or product cap/retry change. Current review/status/REQUEST/REPORT are the existing external
 `~/.local/share/jvm-ghc-hourly-progress/muse-{compiler-20261030,native-frontend-20261031}/`.
 Read ROOT-LIVE-REVIEW-MESSAGE at correction/check boundaries, not directory listings.
 Parent-only observers caused compiler21:38 and parked22:30 source stops while
