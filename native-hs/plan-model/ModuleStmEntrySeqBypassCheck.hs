@@ -208,6 +208,8 @@ positiveLower = case lowerStmEntrySeqBypassMethods synthDoc synthReq entryAlt of
         (let code = concatMap show (fmCode force)
          in all (`isInfixOf` code) ["pushInfo", "FLdcInt 1"]
             && not ("CheckCast" `isInfixOf` code))
+    , assert "force stages array,index,value in order"
+        (bypassStageWindow `bypassSublistOf` fmCode force)
     , assert "terminal publishes the unboxed word"
         (all (`isInfixOf` concatMap show (fmCode terminal)) ["Con$W1", "FArrayStoreLong"])
     , assert "terminal carries no arithmetic"
@@ -217,6 +219,32 @@ positiveLower = case lowerStmEntrySeqBypassMethods synthDoc synthReq entryAlt of
           && FLdcInt 2 `elem` fmCode terminal)
     ]
   Right _ -> assert "retry-bypass lowers exactly three methods" False
+
+-- | The exact ordered stage window (@aastore@ consumes
+-- array,index,value in that order).
+bypassStageWindow :: [FinishedOp]
+bypassStageWindow =
+  [ FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FArrayLoad
+  , FArrayStore
+  ]
+
+bypassSublistOf :: Eq a => [a] -> [a] -> Bool
+bypassSublistOf needle haystack = any (bypassIsPrefixOf needle) (bypassTails haystack)
+
+bypassIsPrefixOf :: Eq a => [a] -> [a] -> Bool
+bypassIsPrefixOf [] _ = True
+bypassIsPrefixOf _ [] = False
+bypassIsPrefixOf (x : xs) (y : ys) = x == y && bypassIsPrefixOf xs ys
+
+bypassTails :: [a] -> [[a]]
+bypassTails [] = [[]]
+bypassTails l@(_ : xs) = l : bypassTails xs
 
 joinRoundTrip :: IO Bool
 joinRoundTrip = case lowerStmEntrySeqBypassMethods synthDoc synthReq entryAlt of

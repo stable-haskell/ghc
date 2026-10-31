@@ -226,6 +226,13 @@ positiveLower =
             ["descriptor", "pushInfo", "applyWord", "applyVoid"])
       , assert "force returns the void-transfer status"
           (last (fmCode force) == FIReturn)
+      , assert "force guards the prefix word apply to RETURN"
+          (let code = fmCode force
+           in FDup `elem` code
+              && FLdcInt (-2) `elem` code
+              && FIAdd `elem` code
+              && length [() | FIfEq _ <- code] == 1
+              && FPop `elem` code)
       , assert "result stages the delivered word without casting"
           (let code = concatMap show (fmCode resume)
            in "FArrayLoadLong" `isInfixOf` code

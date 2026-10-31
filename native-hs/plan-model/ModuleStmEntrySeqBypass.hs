@@ -819,6 +819,7 @@ lowerStmEntrySeqBypassEntry doc req alt = do
 
 -- | Lower the force resume @b\<R\>@: pop the frame point, install
 -- the terminal resume, stage the atomically result box from @r[0]@
+-- (array,index,value — the canonical @storeRef0 bankRef0@ window)
 -- and ENTER it through the existing explicit case ENTER\/resume
 -- protocol. The box is never cast here: the terminal unboxes only
 -- after this entry returns the forced WHNF value. Reserve budget
@@ -851,10 +852,10 @@ lowerStmEntrySeqBypassForce doc req alt = do
            , FLoadRef 1
            , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
            , FLdcInt 0
-           , FArrayLoad
            , FLoadRef 1
            , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
            , FLdcInt 0
+           , FArrayLoad
            , FArrayStore
            , FLdcInt 1
            , FIReturn

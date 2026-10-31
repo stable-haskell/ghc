@@ -922,16 +922,18 @@ lowerStmEntrySeqEntry doc req alt = do
     (mrDocHash req) (mrSrcHash req) 7 [info] code)
 
 -- | Stage the incoming @r[0]@ box for entry: the exact local-enter
--- window the sibling Main continuation pins (@storeRef0 bankRef0@).
+-- window the sibling Main continuation pins (@storeRef0 bankRef0@:
+-- array and index first, the staged value last — @aastore@ consumes
+-- array,index,value in that order).
 stageBox :: [FinishedOp]
 stageBox =
   [ FLoadRef 1
   , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
   , FLdcInt 0
-  , FArrayLoad
   , FLoadRef 1
   , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
   , FLdcInt 0
+  , FArrayLoad
   , FArrayStore
   ]
 
@@ -1014,11 +1016,12 @@ lowerStmEntrySeqForceAtom doc req alt = do
 
 -- | Lower the force-read resume @b\<F1\>@: pop the frame point and
 -- the saved @TVar#@, unbox the forced atom value (WHNF: the @R@
--- entry returned it), run the @readTVarIO#@ observe, save the
--- @TVar#@ and the atom word across the force, install the terminal
--- resume, stage the observed box and ENTER it. The read box is never
--- cast here. Reserve budget @(1,2)@: one pushed word, one pushed ref,
--- plus the pushed resume @Info@.
+-- entry returned it), run the @readTVarIO#@ observe over the saved
+-- @TVar#@ local (checkcast to @TVar@ first — the local rides @popR@
+-- as @Object@), save the atom word across the force, install the
+-- terminal resume, stage the observed box and ENTER it. The read box
+-- is never cast here. Reserve budget @(1,2)@: one pushed word, one
+-- pushed ref, plus the pushed resume @Info@.
 lowerStmEntrySeqForceRead :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String FinishedMethod
 lowerStmEntrySeqForceRead doc req alt = do
   (shape, _, _, forceRead, terminal, _, _) <- seqPrelude doc req alt
@@ -1037,6 +1040,7 @@ lowerStmEntrySeqForceRead doc req alt = do
            , FGetField "ghcjvm.rts.Con$W1" "w0" "J"
            , FStoreWord atomWordSlot
            , FLoadRef tvSlot
+           , FCheckCast "ghcjvm.rts.TVar"
            , FInvokeStatic "ghcjvm.rts.Stm" "readTVarIO" readDesc
            , FStoreRef readSlot
            , FLoadRef 1

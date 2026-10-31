@@ -752,6 +752,22 @@ lowerStmEntrySeqHandlerEntry doc req alt = do
     ("b" ++ show label) "(Lghcjvm/rts/Fiber;)I"
     (mrDocHash req) (mrSrcHash req) 2 [info] code)
 
+-- | Guard the prefix @Apply@ status: @DUP@ the status, subtract the
+-- expected @RETURN@ (2), return the untouched status when the
+-- difference is nonzero, and @POP@ the tested copy only on the
+-- expected path. The source @Pap@ arity proof guarantees no
+-- saturation on this prefix, so only status 2 continues.
+guardApply :: String -> [FinishedOp]
+guardApply ok =
+  [ FDup
+  , FLdcInt (-2)
+  , FIAdd
+  , FIfEq ok
+  , FIReturn
+  , FLabel ok
+  , FPop
+  ]
+
 -- | Lower the force resume @b\<F\>@: reserve the result install,
 -- discard the ENTER marker, unbox the forced WHNF box (sound only
 -- after the entry ENTERs it — a thunk never reaches the checkcast),
@@ -760,13 +776,17 @@ lowerStmEntrySeqHandlerEntry doc req alt = do
 -- result resume point on the Haskell stack, and Pap-enter the worker
 -- with the unwrapped word then the void token through the generic
 -- @Apply@ sequence (the word stages the larger @Pap@ in @r[0]@; the
--- void transfer enters it). Reserve budget @(0,1)@: the single pushed
--- resume @Info@, no pushed words or refs.
+-- void transfer enters it). The prefix word apply carries the
+-- 'guardApply' window, so only the expected @RETURN@ (2) continues
+-- and any other status returns untouched; the final void transfer
+-- returns its status directly. Reserve budget @(0,1)@: the single
+-- pushed resume @Info@, no pushed words or refs.
 lowerStmEntrySeqHandlerForce :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String FinishedMethod
 lowerStmEntrySeqHandlerForce doc req alt = do
   (shape, _, force, result, workerLabel, _) <- handlerPrelude doc req alt
   let owner = ownerOf doc
       okLabel = "b" ++ show force ++ "ok"
+      wordOk = "b" ++ show force ++ "g1"
       info = MethodInfo force ReturnPoint ("b" ++ show force) 1 0 1 0 0 False
       site = SatCaptureSite
         (loadInfo owner workerLabel
@@ -802,8 +822,9 @@ lowerStmEntrySeqHandlerForce doc req alt = do
         ++ [ FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
            , FLoadRef 1, FLoadRef actionSlot, FLoadWord wordSlot
            , FInvokeStatic wordOwner wordName wordDesc
-           , FPop
-           , FLoadRef 1
+           ]
+        ++ guardApply wordOk
+        ++ [ FLoadRef 1
            ]
         ++ bankRef 0
         ++ [ FInvokeStatic voidOwner voidName voidDesc
@@ -894,7 +915,8 @@ the generic reserve-before-push entry role (explicit reserve plus the
 force pushInfo, no pops) and the force resume passes the generic
 entry-plus-resume role (explicit @reserveCurrentSegment@ before the
 first push, the ENTER-marker pop, the admitted word-then-void @Apply@
-pair with the intermediate status pop) and the result resume passes
+pair with the prefix status guarded to @RETURN@ (2) via the
+@DUP@\/@IADD@\/@IFEQ@ window) and the result resume passes
 the generic pop\/no-cast word-resume window exactly like the sibling
 word-call resume (Root review confirms these windows against
 'FinishedMethod.checkFrameDiscipline').

@@ -325,10 +325,12 @@ pushResume owner idx =
 -- the two pushed Haskell-stack slots (the staged tv plus the force
 -- resume point), the tv staged below the force resume install, the
 -- applied exception moved into @r[0]@, and the ENTER transfer into
--- it. The tv is never checkcast here (it is already a @TVar@ cell
--- the capture installed); the exception is never checkcast here (it
--- may be a thunk, and only the force resume unboxes the WHNF value
--- the source case scrutinizes). No continuation runs here: the
+-- it. The tv stage loads the fiber twice: once as the @pushR@
+-- receiver and once for the bank read of the staged value. The tv
+-- is never checkcast here (it is already a @TVar@ cell the capture
+-- installed); the exception is never checkcast here (it may be a
+-- thunk, and only the force resume unboxes the WHNF value the
+-- source case scrutinizes). No continuation runs here: the
 -- dispatcher evaluates the staged closure and runs the force resume
 -- with the forced box in @r[0]@.
 lowerNestedPrivateHandlerEntry :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String FinishedMethod
@@ -349,6 +351,7 @@ lowerNestedPrivateHandlerEntry doc req alt = do
            , FLabel resLabel
            ]
         ++ [ FLoadRef 1
+           , FLoadRef 1
            , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
            , FLdcInt 0
            , FArrayLoad
@@ -380,13 +383,34 @@ lowerNestedPrivateHandlerEntry doc req alt = do
 -- the worker with the entry tv then the unwrapped word then the void
 -- token through the generic @Apply@ sequence (the tv stages the
 -- larger @Pap@ in @r[0]@; the word stages it again; the void transfer
--- enters it). Reserve budget @(0,1)@: the single pushed resume
--- @Info@, no pushed words or refs.
+-- enters it). Each prefix apply (ref, word) carries the
+-- 'guardApply' window, so only the expected @RETURN@ (2) continues
+-- and any other status returns untouched; the final void transfer
+-- returns its status directly. Reserve budget @(0,1)@: the single
+-- pushed resume @Info@, no pushed words or refs.
+
+-- | Guard one prefix @Apply@ status: @DUP@ the status, subtract the
+-- expected @RETURN@ (2), return the untouched status when the
+-- difference is nonzero, and @POP@ the tested copy only on the
+-- expected path. The source @Pap@ arity proof guarantees no
+-- saturation on these prefixes, so only status 2 continues.
+guardApply :: String -> [FinishedOp]
+guardApply ok =
+  [ FDup
+  , FLdcInt (-2)
+  , FIAdd
+  , FIfEq ok
+  , FIReturn
+  , FLabel ok
+  , FPop
+  ]
 lowerNestedPrivateHandlerForce :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String FinishedMethod
 lowerNestedPrivateHandlerForce doc req alt = do
   (shape, label, _, force, result, workerLabel, _) <- handlerPrelude doc req alt
   let owner = ownerOf doc
       okLabel = "b" ++ show force ++ "ok"
+      refOk = "b" ++ show force ++ "g1"
+      wordOk = "b" ++ show force ++ "g2"
   info <- case nestedHandlerResumeInfos (toInteger label) of
     [forceInfo, _] -> Right forceInfo
     _ -> Left (family ++ " handler resume rows disagree with the private family")
@@ -430,14 +454,16 @@ lowerNestedPrivateHandlerForce doc req alt = do
         ++ [ FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
            , FLoadRef 1, FLoadRef actionSlot, FLoadRef tvSlot
            , FInvokeStatic refOwner refName refDesc
-           , FPop
-           , FLoadRef 1
+           ]
+        ++ guardApply refOk
+        ++ [ FLoadRef 1
            ]
         ++ bankRef 0
         ++ [ FLoadWord wordSlot
            , FInvokeStatic wordOwner wordName wordDesc
-           , FPop
-           , FLoadRef 1
+           ]
+        ++ guardApply wordOk
+        ++ [ FLoadRef 1
            ]
         ++ bankRef 0
         ++ [ FInvokeStatic voidOwner voidName voidDesc
@@ -529,8 +555,9 @@ checkNestedPrivateHandlerJoin doc req alt supplied = do
 -- reserve plus the force pushInfo, no pops) and the force resume
 -- passes the generic entry-plus-resume role (explicit
 -- @reserveCurrentSegment@ before the first push, the ENTER-marker
--- pop, the admitted word-then-void @Apply@ pair with the intermediate
--- status pops) and the result resume passes the generic
+-- pop, the admitted ref-word-void @Apply@ triple with each prefix
+-- status guarded to @RETURN@ (2) via the @DUP@\/@IADD@\/@IFEQ@
+-- window) and the result resume passes the generic
 -- pop\/no-cast word-resume window exactly like the sibling word-call
 -- resume (Root review confirms these windows against
 -- 'FinishedMethod.checkFrameDiscipline').

@@ -334,6 +334,7 @@ positiveLower = case lowerNestedPrivateHandlerMethods synthDoc synthReq nestAlt 
           , FIReturn
           , FLabel "b43res"
           , FLoadRef 1
+          , FLoadRef 1
           , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
           , FLdcInt 0
           , FArrayLoad
@@ -415,6 +416,12 @@ positiveLower = case lowerNestedPrivateHandlerMethods synthDoc synthReq nestAlt 
           , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
           , FLoadRef 1, FLoadRef 7, FLoadRef 8
           , FInvokeStatic "ghcjvm.rts.Apply" "applyRef" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+          , FDup
+          , FLdcInt (-2)
+          , FIAdd
+          , FIfEq "b44g1"
+          , FIReturn
+          , FLabel "b44g1"
           , FPop
           , FLoadRef 1
           , FLoadRef 1
@@ -423,6 +430,12 @@ positiveLower = case lowerNestedPrivateHandlerMethods synthDoc synthReq nestAlt 
           , FArrayLoad
           , FLoadWord 2
           , FInvokeStatic "ghcjvm.rts.Apply" "applyWord" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"
+          , FDup
+          , FLdcInt (-2)
+          , FIAdd
+          , FIfEq "b44g2"
+          , FIReturn
+          , FLabel "b44g2"
           , FPop
           , FLoadRef 1
           , FLoadRef 1
