@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 12:19 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 12:27 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2275,35 +2275,43 @@ catchSTM acceptance. No unchanged broad rerun. Heavy lease currently free.
 | --- | --- | --- |
 | Root | Sole final integration/review and heavy executor; frozen source2e3c220f1 | Scheduling and fresh Hello installed PASS; consume catchSTM source batch; return actual failures to retained Muse author. |
 | Muse compiler e68451d5 | Live source-only retained outcome in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native terminal forwarding / source pipeline and focused checks | Retain scheduling through actual qualification. Independently finish catchSTM owned terminal-callee forwarding from captured `CatchStmEntry.bomb`, with native/Java wiring and maintained regression. At most2 isolated children/no grandchildren; status outside Git. |
-| Runtime Muse84b2c92f | Completed/integrated83b4e5296; no live child | New boundary47/47 + original14/14 PASS2.0993s, including actual in-run restart reserve failure; full D002 remains open. No unrelated runtime filler assignment. |
+| Runtime Muse84b2c92f | Live new isolated `jvm-ghc-wt-muse-catchretry-abort-20261031`; exclusive AsyncUnwind.java CatchRetry arm and new CatchRetryAsyncAbortBoundaryCheck.java; at most1 isolated child | Implement pinned nested-abort read retention, preserving child-write discard/parent restore; strict baseline-vs-fixed boundary regression next. No compiler/shared RTS files. Previous47+14 outcome integrated83b4e5296 stays carried; full D002 still open. |
 | Prior compiler/component/ledger authors | Completed, commits and evidence retained; no new Codex dispatch | Consume unchanged evidence; no idle or queued worker counted active. |
 
 MUSE-FIRST remains current, superseding late older Luna-primary messages.
-Observed12:10: Root1 + compiler Muse1 + one isolated helper author writing
-ModuleTerminalForward.hs/Check.hs =3 active owners; allowance up to2 children
-(no grandchildren), not a claim that queued children are implementing; project
-cap6 includes all descendants. Runtime completed, not counted live. Extra
-slots are not filled with unrelated research before actual installed feedback.
-Source-only Muse controller started11:58:34, deadline12:58:31 KST,
-192 parent model steps, max2 children/no grandchildren, existing cumulative
-journal/host caps; all compiler/test commands remain under Root's single heavy
-lease. Source allowances are distinct from compiler/test limits. No push.
+Actual routing12:27: Root integration/heavy owner + compiler Muse parent
+live + runtime Muse parent live, children only counted when executing actual
+source work. Compiler max2 isolated children; runtime max1; no grandchildren;
+Root1+compiler3+runtime2 <=6 including all descendants. No Codex writer refill.
+Source-only actors; one Root heavy job globally. Compiler current deadline
+12:58:31/192parentsteps; runtime new bounded block deadline13:23:20,
+192parentsteps/RSS2GiB/proc12/growth5GiB/cumulativejournal512MiB/no-output1200.
+Source allowances remain distinct from unchanged product caps.
 
-Current catchSTM source757db5ab8 committed in retained Muse branch; not
-final-integrated into the passing Root candidate. Early fixture failure33.2427s
-(two missing parentheses) was corrected. Next strict fixture attempt1.0484s
-exposed11 partial AstRhs record updates under -Wall/-Werror. Cause diagnosed;
-author must make transforms total without changing assertions/warning flags.
-Independent actual captured-helper producer build7.2303s reached ModuleEnvelope
-and exposed GHC pmcheck30-model limit in expanded adaptPairPlaced dispatch;
-refactor small total helper preserving order/refusals. Actual capture execution
-still UNRUN. Evidence `terminal-forward-{early-1212,corrected-1217,actual-1218}-check-1`
-under/private/tmp. Same retained Muse owner resumed12:19 within original
-12:58:31 source deadline; no new author/goal/cap/oracle. Next: corrected focused
-checks and actual captured helper envelope, then native-first70B installed
-catchSTM. Preserve caches/failed diagnostics; heavy lease free. Terminal.app
-demo blocked by computer-use tool app restriction; no fabricated screenshot
-or bypass. Real transcripts/JARs retained.
+**Next source batch integrated:** retained terminal-forward243f214df now
+merged into Root; accepted installation still frozen2e3c220 (source additions
+not yet installed-qualified). Strict new helper positive/refusal checks PASS;
+strict198-module full helper producer build PASS. Actual pinned helper capture
+gets pastbomb and now refusesdiscardBody,8.3043s (`terminal-forward-final-1224-check-1`).
+Prior fixture parentheses/partial-record-update and pmcheck model failures
+preserved, corrected without suppressing warnings/changing assertions/caps.
+Muse compiler retains whole native STM worker/Main source-to-JAR outcome:
+writeTVar-before-raise and remaining captured catchSTM/atomically/retry cases,
+then original70B installed acceptance. No broad dead-end waiver or name guessing.
+Do not rebuild installation before coherent captured helper/Main probes pass.
+
+**Independent runtime decision:** pinned RaiseAsync.c1045-1064 uses identical
+nested transaction abort for CATCH_STM/CATCH_RETRY; pinned STM.c915-950 retains
+nested reads in parent. Existing CatchStm arm matches, CatchRetry omits it.
+Reserved runtime outcome mirrors existing StmCatchOps.abortChild before cancel/
+restore in CatchRetry, with left/right/parent read/write/validation boundaries.
+No StmTxn/JMM/representation/handler/stack layout changes. Inner UPDATE crossing
+child boundary and full D002/compiled-Haskell qualification remain explicit
+future work. Runtime authors/source-only independent from compiler families;
+Root will serialize focused JVM qualification after consequential review.
+
+Terminal.app demo blocked by computer-use tool app restriction; no fabricated
+screenshot or bypass. Real transcripts/JARs retained.
 
 **Current catchSTM source input:** retained
 `production-catch-stm-frontend-capture-1/jstg/CatchStmEntry.jstg.json`
