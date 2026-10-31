@@ -1242,7 +1242,7 @@ packaged-stdin-data-wakeup-check: ## Prove compiled Haskell fd0 wakeup and exit 
 	  test -n "$${GHC_JVM_WAKEUP_NATIVE_GHC:-}" && \
 	  test -n "$${GHC_JVM_WAKEUP_COMPILER_PROFILE:-}" || \
 	  { echo "packaged-stdin-data-wakeup-check: requires qualified native install, pinned GHC, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
-	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_packaged_stdin_data_wakeup.py PackagedStdinDataWakeup.test_data_wakeup_before_eof -v
+	@PYTHONPATH="$(CURDIR)$${PYTHONPATH:+:$$PYTHONPATH}" timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_packaged_stdin_data_wakeup.py PackagedStdinDataWakeup.test_data_wakeup_before_eof -v
 
 native-jar-build: ## Strict single-job build of the experimental native source-to-JAR CLI (qualified PINNED_GHC argv incl owned dumps; wall 600s TERM + 60s KILL backstop; outputs under $(BUILD_ROOT)/native-cli)
 	@set -eu; \
