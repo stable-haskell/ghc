@@ -2590,6 +2590,23 @@ native-ref-case-check-build: ## Source-derived REF case and continuation checks 
 native-ref-case-check: native-ref-case-check-build ## Run source-derived REF case/source-layout/frame-rooting and refusal regressions (component checks, not compiled-Haskell qualification)
 	@ulimit -t 60 && timeout -k 5 30 "$(BUILD_ROOT)/native-cli/bin/ref-case-check" +RTS -M384m -RTS
 
+PARKED_INPUT_JSTG ?= tests/e2e/fixtures/source-to-jar-demo/stdin-wakeup/Main.jstg.json
+.PHONY: native-parked-input-check-build
+native-parked-input-check-build: ## Source-derived parked-input nested-case family checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleParkedInputLowerCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/parked-input-check"
+
+.PHONY: native-parked-input-check
+native-parked-input-check: native-parked-input-check-build ## Run source-derived parked-input nested-case family and refusal regressions (component checks, not compiled-Haskell qualification)
+	@ulimit -t 60 && timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/parked-input-check" "$(PARKED_INPUT_JSTG)" +RTS -M384m -RTS
+
 .PHONY: native-module-tail-lower-check-build
 native-module-tail-lower-check-build: ## Strict Hello tail-call producer checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
