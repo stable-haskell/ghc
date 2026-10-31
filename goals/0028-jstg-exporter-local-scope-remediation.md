@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 12:09 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 12:10 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2261,21 +2261,27 @@ without a global detached-process absence claim. Pinned GHC9.14/base4.22,
 Temurin25.0.3/macOS26.5.2arm64/64bitnative/JSTG2.2draft/RTS0.4draft only.
 No full scheduling/timer/parked-input/Goal0029 qualification claimed.
 
-**Next functional milestone:** retain this accepted installation; fresh Hello
-regression of changed compiler/RTS is RUNNING in
-`/private/tmp/jvm-ghc-scheduling-fresh-hello-check-1/`. Then consume retained
-Muse catchSTM terminal-forwarding source batch, focused native/Java checks,
-and actual native-first installed catchSTM acceptance. No unchanged broad rerun.
+**Fresh Hello regression PASS90.390s** (guard91.2779s), same new installation,
+fresh external source/native compiler +two copied standalone JAR runs: exact
+`Hello JVM!\n`, stderr0/exit0/maintained cleanup. Evidence
+`/private/tmp/jvm-ghc-scheduling-fresh-hello-check-1/`; retained Hello.hs/JAR and
+inputs in the same native-scheduling deliverables directory.
+
+**Next functional milestone:** consume retained Muse catchSTM terminal-forwarding
+source batch, focused native/Java checks, then actual native-first installed
+catchSTM acceptance. No unchanged broad rerun. Heavy lease currently free.
 
 | Owner | Actual state / owned paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root | Sole final integration/review and heavy executor; frozen source2e3c220f1 | Scheduling installed PASS; consume current fresh Hello result and then catchSTM source batch; return actual failures to retained Muse author. |
+| Root | Sole final integration/review and heavy executor; frozen source2e3c220f1 | Scheduling and fresh Hello installed PASS; consume catchSTM source batch; return actual failures to retained Muse author. |
 | Muse compiler e68451d5 | Live source-only retained outcome in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native terminal forwarding / source pipeline and focused checks | Retain scheduling through actual qualification. Independently finish catchSTM owned terminal-callee forwarding from captured `CatchStmEntry.bomb`, with native/Java wiring and maintained regression. At most2 isolated children/no grandchildren; status outside Git. |
 | Runtime Muse84b2c92f | Completed/integrated83b4e5296; no live child | New boundary47/47 + original14/14 PASS2.0993s, including actual in-run restart reserve failure; full D002 remains open. No unrelated runtime filler assignment. |
 | Prior compiler/component/ledger authors | Completed, commits and evidence retained; no new Codex dispatch | Consume unchanged evidence; no idle or queued worker counted active. |
 
 MUSE-FIRST remains current, superseding late older Luna-primary messages.
-Root1 + compiler Muse1 + up to2 isolated children <=4 active actors; project
+Observed12:10: Root1 + compiler Muse1 + one isolated helper author writing
+ModuleTerminalForward.hs/Check.hs =3 active owners; allowance up to2 children
+(no grandchildren), not a claim that queued children are implementing; project
 cap6 includes all descendants. Runtime completed, not counted live. Extra
 slots are not filled with unrelated research before actual installed feedback.
 Source-only Muse controller started11:58:34, deadline12:58:31 KST,
@@ -2291,8 +2297,8 @@ source-proven terminal forwarding, never a universal dead_end waiver. Existing
 native-first installed catchSTM acceptance expects original70B and two copied
 JAR launches. Previous source/strict fixture failures remain as history.
 
-Hourly ledger `.build/ghc-testsuite/ledger-report-20261031T1100.json` at Root
-71f290ec871d3198968cc82599e1f05dc029b640: no new official passes/regressions,
+Hourly ledger `.build/ghc-testsuite/ledger-report-20261031T1200.json` at Root
+bbbeacc4a09a62f6524120fa4ed925693c0a84b3: no new official passes/regressions,
 26 unresolved-profile attempts; latest attributable implementation remains
 09dcd63d7090cb1e4b3f5dc44168724a58d1497c. Five separate named discovered
 selections are1/1 at their OWN earlier commits (T7689/cgrun007/008/009/010),
