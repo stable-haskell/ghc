@@ -18,8 +18,8 @@ import ModuleCollection (collectEntryMethods)
 import ModuleRefCaseLower (sourceLabel)
 import Jstg.Ast
   ( AstAlt (AstAlt)
-  , AstAltCon (DefaultAlt)
-  , AstAltType (PrimAlt)
+  , AstAltCon (DataAlt, DefaultAlt)
+  , AstAltType (MultiAlt, PrimAlt)
   , AstArg (AstLitArg, AstVar)
   , AstBinder (AstBinder)
   , AstBind (AstBind)
@@ -55,6 +55,7 @@ import ModuleProduce
   , assembleImports
   , produceModule
   , refImportSites
+  , refValueStatics
   , skeletonPlacement
   , topBindings
   )
@@ -114,6 +115,7 @@ fullChecks = do
   parkedRoutingAssembly
 
   wrunImportAssembly
+  printDriverAssembly
   parkedCollectionAssembly
   refusalRows
   putStrLn "ModuleProduceCheck: focused checks passed"
@@ -765,3 +767,288 @@ probeRoles req = mapM_ probe (mrBindings req)
     probe b = case [a | a <- mrBodyAlts req, rbaIdent a == mbId b] of
       [a] -> hPutStrLn stderr (LM.identName (mbId b) ++ " resumes=" ++ show (length (bodyAltResumes a)))
       _ -> hPutStrLn stderr (LM.identName (mbId b) ++ " no-alt")
+
+-- | The Main @$wmain@ print driver joins its three print imports and
+-- its three value statics through the producer: the nested
+-- @itos@\/@unpackAppendCString#@\/@hPutStr2@ calls the scalar skeleton
+-- never sees still agree through every existing import gate, and the
+-- @[]@ nil, @stdout@ handle and @True@ flag still resolve to their
+-- declaration-derived static kinds. One worker keeps the fixture
+-- small; the sibling proof pins the multi-level shape. Source-only:
+-- the document below is synthetic and hand-built (unit @main@,
+-- module @Main@), mirroring the proven one-level print finale; no
+-- fixture files, no JVM execution.
+printWrunIdent :: AstIdent
+printWrunIdent = AstIdent BindingEntity (Just "main") (Just "Main") "v" "$wrunP" Nothing Nothing
+
+printWrunKey :: LM.Identity
+printWrunKey = LM.Identity "binding" "main" "Main" "$wrunP" "v" Nothing Nothing
+
+printEntryIdent :: AstIdent
+printEntryIdent = AstIdent BindingEntity (Just "main") (Just "PrintHelper") "v" "$wentryP" Nothing Nothing
+
+printEntryKey :: LM.Identity
+printEntryKey = LM.Identity "binding" "main" "PrintHelper" "$wentryP" "v" Nothing Nothing
+
+printEntryExternal :: AstExternal
+printEntryExternal = AstExternal printEntryIdent 1 "function" "other" (Just [rep "lifted"]) Nothing
+
+printVoidPrim :: AstIdent
+printVoidPrim = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Prim") "v" "void#" Nothing Nothing
+
+printVoid0 :: AstBinder
+printVoid0 = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)) [] Nothing
+
+printVoid1 :: AstBinder
+printVoid1 = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 1)) [] Nothing
+
+printWrunItem :: AstItem
+printWrunItem = AstBindGroup False [AstBind (AstBinder printWrunIdent [rep "lifted"] (Just True))
+  (AstClosure "reentrant" "dont-care" [] [printVoid0, printVoid1]
+    (AstApp printEntryIdent [AstVar printVoidPrim]) (Just [rep "int"]) Nothing)]
+
+printItosIdent :: AstIdent
+printItosIdent = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Show") "v" "itos" Nothing Nothing
+
+printItosKey :: LM.Identity
+printItosKey = LM.Identity "binding" "ghc-internal" "GHC.Internal.Show" "itos" "v" Nothing Nothing
+
+printItosExternal :: AstExternal
+printItosExternal = AstExternal printItosIdent 2 "function" "other" (Just [rep "lifted"]) Nothing
+
+printUnpackIdent :: AstIdent
+printUnpackIdent = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.CString") "v" "unpackAppendCString#" Nothing Nothing
+
+printUnpackKey :: LM.Identity
+printUnpackKey = LM.Identity "binding" "ghc-internal" "GHC.Internal.CString" "unpackAppendCString#" "v" Nothing Nothing
+
+printUnpackExternal :: AstExternal
+printUnpackExternal = AstExternal printUnpackIdent 2 "function" "other" (Just [rep "lifted"]) Nothing
+
+printHPutIdent :: AstIdent
+printHPutIdent = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.IO.Handle.Text") "v" "hPutStr2" Nothing Nothing
+
+printHPutKey :: LM.Identity
+printHPutKey = LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.Text" "hPutStr2" "v" Nothing Nothing
+
+printHPutExternal :: AstExternal
+printHPutExternal = AstExternal printHPutIdent 4 "function" "other" (Just [rep "lifted"]) Nothing
+
+printNilIdent :: AstIdent
+printNilIdent = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "v" "[]" Nothing Nothing
+
+printNilKey :: LM.Identity
+printNilKey = LM.Identity "binding" "ghc-internal" "GHC.Internal.Types" "[]" "v" Nothing Nothing
+
+printNilExternal :: AstExternal
+printNilExternal = AstExternal printNilIdent 0 "constructor" "con-worker" (Just [rep "lifted"]) Nothing
+
+printStdoutIdent :: AstIdent
+printStdoutIdent = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.IO.Handle.FD") "v" "stdout" Nothing Nothing
+
+printStdoutKey :: LM.Identity
+printStdoutKey = LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.FD" "stdout" "v" Nothing Nothing
+
+printStdoutExternal :: AstExternal
+printStdoutExternal = AstExternal printStdoutIdent 0 "thunk" "other" (Just [rep "lifted"]) Nothing
+
+printTrueIdent :: AstIdent
+printTrueIdent = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "v" "True" Nothing Nothing
+
+printTrueKey :: LM.Identity
+printTrueKey = LM.Identity "binding" "ghc-internal" "GHC.Internal.Types" "True" "v" Nothing Nothing
+
+printTrueExternal :: AstExternal
+printTrueExternal = AstExternal printTrueIdent 0 "constructor" "con-worker" (Just [rep "lifted"]) Nothing
+
+printUnitHashVar :: AstIdent
+printUnitHashVar = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "v" "(##)" Nothing Nothing
+
+printUnitHashCon :: AstIdent
+printUnitHashCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "(##)" Nothing Nothing
+
+printUnitHashExternal :: AstExternal
+printUnitHashExternal = AstExternal printUnitHashVar 0 "constructor" "con-worker" (Just []) Nothing
+
+printMkSoloCon :: AstIdent
+printMkSoloCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "MkSolo#" Nothing Nothing
+
+printPrefixIdent :: AstIdent
+printPrefixIdent = AstIdent BindingEntity (Just "main") (Just "Main") "v" "mainP" Nothing Nothing
+
+printPrefixKey :: LM.Identity
+printPrefixKey = LM.Identity "binding" "main" "Main" "mainP" "v" Nothing Nothing
+
+printPrefixItem :: AstItem
+printPrefixItem = AstString (AstBinder printPrefixIdent [rep "addr"] (Just True)) "7072696e7420"
+
+printWw :: AstIdent
+printWw = AstIdent BindingEntity Nothing Nothing "v" "wwP" Nothing (Just 0)
+
+printWild :: AstIdent
+printWild = AstIdent BindingEntity Nothing Nothing "v" "wildP" Nothing (Just 0)
+
+printSatEven :: AstIdent
+printSatEven = AstIdent BindingEntity Nothing Nothing "v" "satEven" Nothing (Just 0)
+
+printSatOdd :: AstIdent
+printSatOdd = AstIdent BindingEntity Nothing Nothing "v" "satOdd" Nothing (Just 0)
+
+printDs :: AstIdent
+printDs = AstIdent BindingEntity Nothing Nothing "v" "dsP" Nothing (Just 0)
+
+printIpv :: AstIdent
+printIpv = AstIdent BindingEntity Nothing Nothing "v" "ipvP" Nothing (Just 0)
+
+printDriverIdent :: AstIdent
+printDriverIdent = AstIdent BindingEntity (Just "main") (Just "Main") "v" "$wdrvP" Nothing Nothing
+
+printDriverKey :: LM.Identity
+printDriverKey = LM.Identity "binding" "main" "Main" "$wdrvP" "v" Nothing Nothing
+
+printDriverRhs :: AstRhs
+printDriverRhs = AstClosure "reentrant" "dont-care" [] [printVoid0]
+  (AstCase (AstApp printWrunIdent [AstVar printVoidPrim, AstVar printUnitHashVar])
+    (AstBinder printWild [rep "int"] Nothing) (MultiAlt 0)
+    [AstAlt (DataAlt printMkSoloCon) [AstBinder printWw [rep "int"] Nothing]
+      (AstLet False
+        [AstBind (AstBinder printSatEven [rep "lifted"] Nothing)
+          (AstClosure "updatable" "current" [printWw] []
+            (AstLet False
+              [AstBind (AstBinder printSatOdd [rep "lifted"] Nothing)
+                (AstClosure "single-entry" "current" [printWw] []
+                  (AstApp printItosIdent [AstVar printWw, AstVar printNilIdent]) (Just [rep "lifted"]) Nothing)]
+              (AstApp printUnpackIdent [AstVar printPrefixIdent, AstVar printSatOdd]))
+            (Just [rep "lifted"]) Nothing)]
+        (AstCase (AstApp printHPutIdent [AstVar printStdoutIdent, AstVar printSatEven, AstVar printTrueIdent, AstVar printVoidPrim])
+          (AstBinder printDs [rep "lifted"] Nothing) (MultiAlt 1)
+          [AstAlt (DataAlt printMkSoloCon) [AstBinder printIpv [rep "lifted"] Nothing]
+            (AstCon printUnitHashCon [] [])]))])
+  (Just []) Nothing
+
+printDriverItem :: AstItem
+printDriverItem = AstBindGroup False [AstBind (AstBinder printDriverIdent [rep "lifted"] (Just True)) printDriverRhs]
+
+printDoc :: AstDoc
+printDoc = AstDoc "2.2-draft" "main" "Main" []
+  [printWrunItem, printPrefixItem, printDriverItem] [] []
+  [ printEntryExternal
+  , printUnitHashExternal
+  , printItosExternal
+  , printUnpackExternal
+  , printHPutExternal
+  , printNilExternal
+  , printStdoutExternal
+  , printTrueExternal
+  ]
+
+-- | The direct-tail companion: the same worker nest with an imported
+-- final dispatch instead of the print finale, while the print
+-- externals stay declared but unused. It pins the direct branch of
+-- the print union: a direct tail owes no print row and stages no
+-- print static, and the sibling contracts stay unconsulted.
+printDirectTargetIdent :: AstIdent
+printDirectTargetIdent = AstIdent BindingEntity (Just "main") (Just "PrintHelper") "v" "printResult" Nothing Nothing
+
+printDirectTargetExternal :: AstExternal
+printDirectTargetExternal = AstExternal printDirectTargetIdent 2 "function" "other" (Just [rep "lifted"]) Nothing
+
+printDirectDriverRhs :: AstRhs
+printDirectDriverRhs = AstClosure "reentrant" "dont-care" [] [printVoid0]
+  (AstCase (AstApp printWrunIdent [AstVar printVoidPrim, AstVar printUnitHashVar])
+    (AstBinder printWild [rep "int"] Nothing) (MultiAlt 0)
+    [AstAlt (DataAlt printMkSoloCon) [AstBinder printWw [rep "int"] Nothing]
+      (AstApp printDirectTargetIdent [AstVar printWw, AstVar printVoidPrim])])
+  (Just []) Nothing
+
+printDirectDriverItem :: AstItem
+printDirectDriverItem = AstBindGroup False [AstBind (AstBinder printDriverIdent [rep "lifted"] (Just True)) printDirectDriverRhs]
+
+printDirectDoc :: AstDoc
+printDirectDoc = AstDoc "2.2-draft" "main" "Main" []
+  [printWrunItem, printDirectDriverItem] [] []
+  [ printEntryExternal
+  , printUnitHashExternal
+  , printDirectTargetExternal
+  , printItosExternal
+  , printUnpackExternal
+  , printHPutExternal
+  , printNilExternal
+  , printStdoutExternal
+  , printTrueExternal
+  ]
+
+printDriverAssembly :: IO ()
+printDriverAssembly = do
+  assert "print void token matches the reserved erasure"
+    (printVoidPrim == voidPrimIdentity)
+  case produceModule printDoc docHash srcHash [] of
+    Left why -> ioError (userError ("print driver module refused: " ++ why))
+    Right pm -> do
+      let request = pmRequest pm
+      assert "print driver keeps its $wrun import row beside the three print rows"
+        (mrImports request
+          == [ LM.Import printEntryKey 1 ["void"] (Just ["lifted"])
+             , LM.Import printItosKey 2 ["int", "lifted"] (Just ["lifted"])
+             , LM.Import printUnpackKey 2 ["addr", "lifted"] (Just ["lifted"])
+             , LM.Import printHPutKey 4 ["lifted", "lifted", "lifted", "void"] (Just ["lifted"])
+             ])
+      assert "print nil keeps its declaration-derived static row"
+        (LM.StaticEntry printNilKey "static" `elem` mrStatics request)
+      assert "print stdout keeps its declaration-derived CAF row"
+        (LM.StaticEntry printStdoutKey "caf" `elem` mrStatics request)
+      assert "print True keeps its declaration-derived static row"
+        (LM.StaticEntry printTrueKey "static" `elem` mrStatics request)
+      assert "print prefix keeps its owned address row"
+        (LM.StaticEntry printPrefixKey "addr" `elem` mrStatics request)
+  printTops <- expectRight "print tops" (topBindings printDoc)
+  (_, printSkels, _, printExtDecl) <- expectRight "print placement" (skeletonPlacement printTops printDoc)
+  printRefCalls <- expectRight "print ref calls" (refImportSites printDoc printTops printExtDecl)
+  let forgedResult =
+        [(fun, arity, argReps, if fun == printItosIdent then ["int"] else expected)
+        | (fun, arity, argReps, expected) <- printRefCalls]
+  assert "forged print result refuses"
+    (isLeft (assembleImports printDoc printExtDecl printSkels forgedResult))
+  let forgedArity =
+        [(fun, if fun == printUnpackIdent then 3 else arity, argReps, expected)
+        | (fun, arity, argReps, expected) <- printRefCalls]
+  assert "forged print arity refuses"
+    (isLeft (assembleImports printDoc printExtDecl printSkels forgedArity))
+  let doubled =
+        printRefCalls
+        ++ [(fun, arity, ["lifted", "lifted", "lifted", "lifted"], expected)
+           | (fun, arity, _, expected) <- printRefCalls, fun == printHPutIdent]
+  assert "disagreeing print sites refuse"
+    (isLeft (assembleImports printDoc printExtDecl printSkels doubled))
+  let scalarDoc = miniDoc
+        { astExternals = astExternals miniDoc
+          ++ [ printItosExternal
+             , printUnpackExternal
+             , printHPutExternal
+             , printNilExternal
+             , printStdoutExternal
+             , printTrueExternal
+             ]
+        }
+  case produceModule scalarDoc docHash srcHash miniPlans of
+    Left why -> ioError (userError ("scalar module refused: " ++ why))
+    Right pm -> do
+      let request = pmRequest pm
+          importKeys = map LM.importId (mrImports request)
+      assert "scalar module leaks no print import"
+        (printItosKey `notElem` importKeys
+          && printUnpackKey `notElem` importKeys
+          && printHPutKey `notElem` importKeys)
+      assert "scalar module leaks no print static"
+        (LM.StaticEntry printNilKey "static" `notElem` mrStatics request
+          && LM.StaticEntry printStdoutKey "caf" `notElem` mrStatics request
+          && LM.StaticEntry printTrueKey "static" `notElem` mrStatics request)
+  directTops <- expectRight "direct tops" (topBindings printDirectDoc)
+  (_, _, _, directExtDecl) <- expectRight "direct placement" (skeletonPlacement directTops printDirectDoc)
+  directRows <- expectRight "direct ref calls" (refImportSites printDirectDoc directTops directExtDecl)
+  assert "direct-tail driver owes no print row"
+    (all (\(fun, _, _, _) -> fun /= printItosIdent && fun /= printUnpackIdent && fun /= printHPutIdent) directRows)
+  directKeys <- expectRight "direct value statics" (refValueStatics printDirectDoc directTops)
+  assert "direct-tail driver stages no print static"
+    (all (`notElem` directKeys) [printNilKey, printStdoutKey, printTrueKey])
+  putStrLn "ModuleProduceCheck: print driver assembly and refusals passed"

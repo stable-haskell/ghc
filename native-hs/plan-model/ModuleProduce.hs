@@ -135,7 +135,7 @@ import ModuleStmEntrySeqHandler (handlerFacts, handlerOperandRefs, handlerResume
 import ModuleStmEntrySeqRebox (reboxFacts, reboxOperandRefs, reboxResumes, reboxShape)
 import ModuleStmEntrySeqLiteral (literalFacts, literalOperandRefs, literalShape)
 import ModuleStmEntrySeqWorker (StmWordForwardShape (..), StmWriteWordShape (..), entrySeqWordForwardFacts, entrySeqWorkerShape, entrySeqWriteWordFacts)
-import ModuleStmMainLower (MainBindingKind (..), classifyMainBinding, mainMain1Proof, mainMain1Shape, mainRunContProof, mainRunContinuationShape, mainRunForwardShape, mainWMainProof, mainWMainShape, mainWRunCallee, mainWRunImportShape, mwmLevels, owedRunContinuationMessage, owedWRunFormalsMessage)
+import ModuleStmMainLower (MainBindingKind (..), MainWMainProof (..), MainWMainTail (..), classifyMainBinding, mainMain1Proof, mainMain1Shape, mainRunContProof, mainRunContinuationShape, mainRunForwardShape, mainWMainProof, mainWMainShape, mainWRunCallee, mainWRunImportShape, mwmLevels, owedRunContinuationMessage, owedWRunFormalsMessage, printCallImportContracts, printValueStaticKeys)
 import ModuleStmSatNest (satNestFacts, satNestOperandRefs, satNestShape)
 import ModuleStmApp (catchRetryAppFacts, catchRetryAppShape, catchStmAppDiagnosis, catchStmAppShape, summarizeStmAppDiagnosis)
 import ModuleStmAppLower (catchRetryAppOperandRefs, catchStmDirectDiagnosis, catchStmDirectOperandRefs, catchStmSatOperandRefs, entryClosureFormals, formalSpell)
@@ -1094,14 +1094,37 @@ assembleImports doc extDecl skels refCalls = do
 -- skeleton (call-free single-block skeleton, no emitter plan), so
 -- without this lane the agreed import row is never emitted. A
 -- @$wrun*@ site records the WRAPPER's own declared result (see
--- 'wrunExpected'), never the callee's declared value reps.
+-- 'wrunExpected'), never the callee's declared value reps. The Main
+-- $wmain print drivers ride this pass too: each proven print driver
+-- contributes its 'printCallImportContracts' rows (the nested
+-- @itos@/@unpackAppendCString#@/@hPutStr2@ calls the scalar skeleton
+-- never sees, since the driver owns a call-free multi-resume
+-- skeleton with no emitter plan), so the lowering's import gate
+-- finds every print callee. Selection is the proven driver shape
+-- ('mainWMainShape' plus 'mainWMainProof'), never a name spelling;
+-- non-driver bindings contribute no print row.
 refImportSites
   :: AstDoc
   -> [(LM.Identity, [String], (TopItem, Bool))]
   -> [(LM.Identity, Integer, [String])]
   -> Either String [(AstIdent, Int, [String], [String])]
-refImportSites doc tops extDecl = concat <$> mapM siteOf (refBodies ++ wrunBodies)
+refImportSites doc tops extDecl = do
+  refRows <- concat <$> mapM siteOf (refBodies ++ wrunBodies)
+  printRows <- concat <$> mapM printSiteOf printDrivers
+  pure (refRows ++ printRows)
   where
+    printDrivers =
+      [ident | (ident, _, (TopClosure _ _, _)) <- tops, mainWMainShape doc ident]
+    printSiteOf ident = do
+      proof <- mainWMainProof doc ident
+      case mwmTail proof of
+        -- A direct tail performs no print calls: the union owes no
+        -- row, and the sibling contracts stay unconsulted, so
+        -- direct-tail drivers assemble byte-identical to before.
+        WMainDirect _ -> pure []
+        WMainPrint _ -> do
+          contracts <- printCallImportContracts doc ident
+          pure [(fun, fromInteger arity, argReps, expected) | (fun, arity, argReps, expected) <- contracts]
     refBodies =
       [(ident, rhs) | (ident, _, (TopClosure _ rhs, _)) <- tops, isRefBody ident]
     -- The wrapper set is derived from the document shapes
@@ -1282,8 +1305,17 @@ refValueStatics doc tops = do
   -- whose skeleton carries no calls: its global values (external calls,
   -- CAF workers, constructor cells) still need exact static rows, so
   -- the lane's own global-reference traversal joins the used set.
+  -- The Main $wmain print drivers lower through their source-derived
+  -- finale lane, whose skeleton carries no calls and whose print
+  -- operands never appear as body operands: the proven per-driver
+  -- 'printValueStaticKeys' join the used set, so the @[]@ nil, the
+  -- @stdout@ handle, the @True@ flag and the per-level prefix slots
+  -- get their declaration-derived kinds. Selection is the proven
+  -- driver shape ('mainWMainShape' plus 'mainWMainProof'), never a
+  -- name spelling; non-driver bindings contribute no print key.
+  printKeys <- concat <$> mapM printKeysOf printDrivers
   let schedUsed = concat [caseGlobalRefs (closureBodyOf rhs) | (ident, rhs) <- refBodies, schedSeqShape doc ident]
-      usedAll = used ++ schedUsed
+      usedAll = used ++ schedUsed ++ printKeys
   let letUsed=concat [closedLetRefs plan | (ident,_)<-refBodies,Right plan<-[closedLetSource doc ident]]
         ++concat [refs | (ident,_)<-refBodies,Right refs<-[listConstructorLetRefs doc ident]]
         ++concat [lazyListTakeRefs plan | (ident,_)<-refBodies,Right plan<-[lowerLazyListTakePlan doc (lazyListTakeSourceConstructors doc) ident]]
@@ -1306,6 +1338,14 @@ refValueStatics doc tops = do
       pure (ext, arity, lf, fmap (map repSpelling) reps)
     refBodies =
       [(ident, rhs) | (ident, _, (TopClosure _ rhs, _)) <- tops]
+    printDrivers = [ident | (ident, _) <- refBodies, mainWMainShape doc ident]
+    printKeysOf ident = do
+      proof <- mainWMainProof doc ident
+      case mwmTail proof of
+        -- A direct tail stages no print values: the used set stays
+        -- exactly as before for direct-tail drivers.
+        WMainDirect _ -> pure []
+        WMainPrint _ -> printValueStaticKeys doc ident
     bodyOperands (ident, rhs) = do
       body <- closureBody ident rhs
       pure (operands body)
