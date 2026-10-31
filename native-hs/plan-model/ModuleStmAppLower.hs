@@ -377,6 +377,9 @@ module ModuleStmAppLower
   , lowerCatchRetryAppMethod
   , lowerCatchStmDirectMethod
   , lowerCatchStmSatMethod
+  , stmSatPrivateMethodInfos
+  , entryClosureFormals
+  , formalSpell
   , lowerCatchStmAppMethod
   , lowerAtomicallyAppMethod
   , lowerNewTVarAppMethod
@@ -438,6 +441,7 @@ import ModuleStmApp
   , atomicallyAppDiagnosis
   , catchRetryAppDiagnosis
   , catchStmAppDiagnosis
+  , catchStmAppShape
   , newTVarAppDiagnosis
   , readTVarIOAppDiagnosis
   )
@@ -1125,6 +1129,43 @@ bindRefOp bank slotEnv ident = do
   Right [FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt idx, FArrayLoad, FStoreRef slot]
 
 -- ------------------------------------------- fail-closed owed families
+
+-- | The sat private FUNCTION row at request @entryLabel+1@: the sibling
+-- action method's method info, derived from the same capture plan as
+-- the entry lowering. The name, formal arity and env lanes come from
+-- 'satPrivateInfo' exactly as the scheduling @schedPrivateRows@ do;
+-- the label is the request entry label plus one (the assembler places
+-- the sibling slot contiguously and the collection join proves the
+-- method names against these placed infos). Empty unless the identity
+-- proves a sat-family @catchSTM#@ application. The sibling action
+-- method owns this row; the entry must not double-file it (its own
+-- infos carry only the entry row, or the module uniqueness gate
+-- trips). The sibling action method itself stays owed: it binds the
+-- captured TVar from the incoming reference bank, replays the
+-- write-then-value worker spine (inline write plus @I#@\/@MkSolo#@
+-- construction for the lifted result) and returns the dispatcher
+-- status.
+stmSatPrivateMethodInfos :: AstDoc -> LM.Identity -> Integer -> Either String [MethodInfo]
+stmSatPrivateMethodInfos doc wanted entryLabel = case catchStmAppShape doc wanted of
+  False -> Right []
+  True -> do
+    shape <- catchStmAppDiagnosis doc wanted
+    satIdent <- case csaSats shape of
+      [one] -> Right one
+      _ -> Left "stm catchSTM# sat private row needs exactly one sat action"
+    unless (csaChild shape == satIdent)
+      (Left "stm catchSTM# sat private row child is not the single sat action")
+    formals <- entryClosureFormals "stm catchSTM# sat private row" doc wanted
+    satFormal <- satVoidFormal doc wanted satIdent
+    capture <- case satCapturePlan formals (SchedSat satIdent (csaCaptures shape) satFormal) of
+      Right cap -> Right cap
+      Left why -> Left ("stm catchSTM# sat private capture disagrees with source: " ++ why)
+    let (actionName, actionArity, actionW, actionR) = satPrivateInfo capture
+    unless (actionArity == 1)
+      (Left "stm catchSTM# sat private action arity disagrees with source")
+    unless (entryLabel + 1 <= 2147483647)
+      (Left "stm catchSTM# sat private placement exceeds Info-index bounds")
+    Right [MethodInfo (fromInteger (entryLabel + 1)) Function actionName 1 actionW actionR 0 0 False]
 
 -- | Owed-work message for a proven @catchSTM#@ sat-family shape: the
 -- child is a local sat whose capturing @Pap@ materialization is the
