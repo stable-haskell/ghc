@@ -2358,11 +2358,12 @@ checkFrameDiscipline ctx code
                 (FLoadRef s : FInvokeStatic qo qn qd : rest)
                   | (qo, qn, qd) == atomicPushTriple, s >= 2 -> Right (Right s, rest)
                 (FLoadRef 0 : FGetField go gn gd : FLdcInt gi : FArrayLoad
-                  : FInvokeStatic qo qn qd : rest)
-                  | (qo, qn, qd) == atomicPushTriple
+                  : FInvokeStatic po pn pd : FInvokeStatic qo qn qd : rest)
+                  | (po, pn, pd) == papTriple
+                  , (qo, qn, qd) == atomicPushTriple
                   , (gn, gd) == ("infos", "[Lghcjvm/rts/Info;") ->
                       Right (Left [FLoadRef 0, FGetField go gn gd, FLdcInt gi
-                                  , FArrayLoad, FInvokeStatic qo qn qd], rest)
+                                  , FArrayLoad, FInvokeStatic po pn pd], rest)
                 _ -> Left ("combined atomic entry bool install lacks its exact fiber and action at " ++ ctx)
         _ -> Left ("combined atomic entry resume install is outside its exact window at " ++ ctx)
       case afterAction of

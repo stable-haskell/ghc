@@ -1505,6 +1505,10 @@ atomicEntryAdmission = do
     (isLeft (run [entryInfo, resumeInfoOnce] (replaceAt 22 (FLdcInt 0) install) 7))
   assert "combined atomic entry with a truncated tail refuses"
     (isLeft (run [entryInfo, resumeInfoOnce] (take 27 install) 7))
+  assert "combined atomic entry with a forged action Pap triple refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce, workerInfo]
+      (replaceAt 21 (FInvokeStatic "ghcjvm.rts.Apply" "applyVoid"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I") papInstall) 2))
   assert "two-operand atomically install with reserve still refuses"
     (isLeft (run [entryInfo, resumeInfoOnce, workerInfo, workerInfoFour] twoOpAtomic 2))
   assert "legacy explicit-reserve refusal stays byte-identical"
