@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 11:34 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 11:43 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2262,7 +2262,7 @@ results; they do not qualify actual scheduling Haskell execution.
 | --- | --- | --- |
 | Root | Active final integration/review and sole heavy executor; Root branch6fa455756 | Consume current b16 compiler fix, validate actual captured module, then build/install once and execute original scheduling source/copied-JAR acceptance. Preserve qualifiedfd1 installation. |
 | Muse compiler e68451d5 | Live fresh context continuing retained outcome, isolated `jvm-ghc-wt-muse-scheduling-current-20261031` at source checkpoint2c72f8276 plus retained corrected WIP; native emitter/validation/producer plus mechanical consumer and additive Make/USAGE | Actual native envelope AND Java module emission PASS; finish maintained new tests, unused-scope join and full-table-context fixture, then installed source-to-JAR qualification; at most2 isolated children, no grandchildren; actual child identities/status in external status file. |
-| Runtime Muse84b2c92f | Active retained independent ATOMICALLY restart boundary outcome in `jvm-ghc-wt-muse-atomic-restart-20261031` basedd1d2e6661; exclusive AsyncUnwind ATOMICALLY / AtomicallyRestartFrame and new boundary test paths; no compiler collision | New42/42 + original14/14 JVM checks PASS2.1005s, no production edit. Harvest child fixture and finish actual in-run push-reserve failure case; pre-entry reserve case alone is not that branch. Max1isolated child/no grandchildren; Root qualifies. Earlier D015c49 actor completed, fix6fa455756 integrated. |
+| Runtime Muse84b2c92f | Completed normally11:34:38; parent harvested boundary fixture, source-only actors/child terminal; integrated83b4e5296 (test + Make/USAGE/ledger, no production change) | Strict javac/new47/47 + original14/14 PASS2.0993s, including pre-claim AND real in-run restart push reserve failure. No current runtime author; broader CatchRetry child-boundary semantics require their own concrete contract/reproducer, not filler dispatch. |
 | Prior compiler dee33907 / authors | Completed normally10:35:09; all delivered source retained inbbd4fef01, including child-only helper/docs. No signal sent to ended CLI; no old children counted active | Prior contexts and incomplete coordination mirrors retained externally/old worktrees. Fresh context avoids stale shared-worktree workflow instructions. |
 | Other component/ledger/oracle authors | Completed/retained; no new Codex author dispatch | Reuse unchanged evidence. Extra writer capacity is unused while closing the concrete scheduling source contract, not occupied with unrelated research. |
 
@@ -2274,14 +2274,30 @@ fixture author. Initializing/diagnosing/queued/completed actors are not active
 implementation. Actual process/child state in existing external status under
 `~/.local/share/jvm-ghc-hourly-progress/muse-{compiler,runtime}-20261030/`.
 All actors source-only; source allowances separate from product limits. Compiler
-original deadline11:42:59 remains; latest per-parent-call allowance128steps,
-4GiB/proc24/growth25GiB/journal2GiB/no-output1200. Runtime deadline12:18:42,
-192parent steps per invocation/2GiB/proc12/growth5GiB/journal512MiB/no-output1200.
+latest20min source continuation ends11:59:57;96parent steps per invocation,
+4GiB/proc24/growth25GiB/journal2GiB/no-output1200. Completed runtime block retained its12:18:42 deadline and192parent-step/2GiB/proc12/growth5GiB/journal512MiB/no-output1200 limits; no actor currently uses it.
 Earlier202 was wrongly described as aggregate remaining: Root's complete
 parent+child tally found288 created response IDs. Preserve that accounting;
 CLI model-step limit is per parent invocation, not a measured total child budget.
 No compiler/test/resource/retry cap changed. Each writer isolation:true and
 own-worktree-relative paths; no shared-parent child writes, no push.
+
+**Current continuing source block:** prior compiler commands completed normally,
+latest11:32:47; source six-file partial delivery retained atop2c72f8276. Root
+returned actual new maintained-mode4/82 failures: three privateFUNCTION name
+EXPECTATION errors(b24/b25/b26), one wrong refusal substring (missing b3 scope
+DOES refuse earlier at ordered-group guard). Preserve expected behavior; use
+source manifest public entry labels and exact actual missing-scope diagnostic.
+Together with unused-owner-scope join and full-table-context native fixture,
+these are the remaining current batch corrections. Same Muse owner resumed
+11:39:59, PID59258, prospectively bounded20minutes to11:59:57/96parent steps,
+same cumulativejournal/RSS/proc/growth/no-output caps. This is continuing source
+allocation after normal deliveries, not a compiler/test/capture/time/retry cap
+increase or automatic retry after a resource failure. Parent implements directly
+because prior child lease setup timed out; no idle/queued child counted active.
+After coherent corrected checks, Root integrates and performs one fresh
+build/install + original Haskell scheduling/copied-JAR acceptance. Passingfd1
+installation preserved. No native Codex implementation lane/refill.
 
 **Latest executed milestones:** source2c72f8276 + author corrected scheduling
 collection group/order/ownership and exact Integer/Info.name/Pap.descriptor
@@ -4125,3 +4141,15 @@ Division deliveries INTAKEN author-preserved (projector ece4881a8: FloatDiv/Doub
 | LANE Y INTEGRATED, PRODUCTION BINDING SOURCE-ONLY (Muse integrator) | New native-hs/installed-resources/ProjectedProductionOps.hs (520) + InstalledResources.hs (+68/-: tree staging via projectedTreeRelpath, dest/relpath receipt) + InstalledResourcesCheck.hs (+262/-: relpath + tree E2E + production-ops legs) + Makefile proc-adapter -i wiring; byte-identical to lane commits e36c6e1 + fix 8dc699e, integrated as M b51de6c1b, wiring as 5a9d52283 | Retained author delivered the missing production binding as real code: validated config (canonical supervisor + executable bit, existing-dir work root, ProcAdapter timeout/cpu/adapter bounds), hardened file ops (canonicalize + allowed-roots/minted-staging containment, symlink refusal incl. broken, minted-set publish gate, parent creation, 0700 mint, best-effort cleanup), provider-discipline rehash, runSupervised recache (ghc-pkg basename gate, package.conf.d presence + .conf checks, package.cache rehash receipt). Integrator inspection caught two gaps the author fixed retained: receipt rehashed the tool instead of package.cache (vacuous attestation; now cache-hash with bootstrap-pin comment) and / accepted as allowed root (now dropped fail-closed). Tree-structured staging closes the structural gap (flat names left no db dir to recache and no libdir tree to publish); oracle-lib convention is fail-closed on mismatch. Import discipline held: base/directory/filepath/unix only, no new packages. Vectors run no subprocesses (recache ProcOk path review-covered, recipe explicitly flagged for heavy differential). diff-check clean. SOURCE ONLY: uncompiled/unexecuted (host hold); Root heavy window owns -Wall -Werror build + check run + live recache proof + production call-site selection. Production route unchanged; installed-source/copied-JAR/no-Python UNRUN; installed command still Python. Lane-Y author completed/idle-retained. Active writers Root + runner + Muse = 3/4. No push. |
 | LANE Y REVIEW FIX INTEGRATED (Muse integrator) | ProjectedProductionOps.hs + InstalledResourcesCheck.hs (+97/-17), byte-identical to lane fix 00e745a8c, integrated as M 75cc46b0b | Both read-only findings resolved by the retained author: isSymbolLink (nonexistent) corrected to isSymbolicLink at import + use, matching every compiled repo consumer; check-then-rename TOCTOU closed by atomic createDirectory destination claim (any existing form refuses, no private-API/FFI widening, single-operator bound documented), per-entry moves with post-claim failure removing the claimed dest to restore pre-state. New race-boundary regressions: sequential newly-created empty-dir dest refuses with dest preserved + staging cleaned; forkIO double-publish yields exactly one success + one InvalidResourcePath refusal with the winner tree intact. diff-check clean. SOURCE ONLY, still uncompiled/unexecuted; -Wall -Werror + real-operation testing owed to Root heavy admission (0o700 literal + new concurrent legs watched). Projection stays inactive/unwired; no-overwrite guarantee kept, no test weakened. Installed-source/copied-JAR/no-Python UNRUN; installed command still Python. Lane-Y author completed/idle-retained. Active writers Root + runner + Muse = 3/4. No push. |
 | LANE Y ATOMICITY FIX INTEGRATED, PRIOR CLAIM CORRECTED (Muse integrator) | ProjectedProductionOps.hs + InstalledResourcesCheck.hs (+86/-58), byte-identical to lane fix 21219e19f, integrated as M c81ec2620 | CORRECTION: the 75cc46b0b claim-then-move publish closed only the overwrite race; concurrent readers could observe an empty/partial destination, so atomic publication was NOT achieved and must not have been represented as fixed. The retained author replaced it with single-syscall symlink-atomic no-replace publish: one createDirectoryLink(dest -> staging) either lands complete or fails EEXIST, so readers see only absent-or-complete. Darwin renamex_np/RENAME_EXCL was investigated and rejected (needs handwritten FFI, barred by INV-FFI-001 + no-FFI discipline without a Root ADR). Consequences documented: staging retained as the live tree, receipt paths resolve through the link, recache already ran pre-publish, symlinked-libdir acceptance owed to heavy differential. Vectors pin the mechanism deterministically (dest is a symlink to staging, staged tree intact, content served both ways — all fail on move-code) plus a supplementary absent-or-complete reader loop; empty-dir + double-publish legs kept meaningful. Import discipline held (closure unchanged). diff-check clean. SOURCE ONLY, uncompiled/unexecuted; -Wall -Werror + real-operation testing owed to Root heavy admission. Projection inactive/unwired; no-overwrite kept, no test weakened. Installed-source/copied-JAR/no-Python UNRUN; installed command still Python. Lane-Y author completed/idle-retained. Active writers Root + runner + Muse = 3/4. No push. |
+
+CURRENT runtime follow-through addition (2026-10-31 11:43KST):83b4e5296
+integrates the maintained ATOMICALLY boundary suite47, prebuilt Make selector,
+USAGE command and corrected D002 ledger row. Strict47+14 PASS2.09932175s at
+`/private/tmp/jvm-ghc-atomic-boundary-inrun-1139-check-1`, exact source/RTS
+bindings under`atomic-boundary-inrun-1139-source`. NewR2 executes real restart
+frame via Dispatcher with tight valid5R setup, fails the subsequent1W3R push,
+asserts canonical stack-overflow payload, original parent identity and no action
+entry. Existing original14-case reproducer untouched; production unchanged.
+Only session-prose removal/human copyright differs from tested fixture bytes;
+predicates/code same. Component result, not fullD002/0010/23/compiledHaskell.
+All runtime actors terminal, no new research/filler owner.
