@@ -171,6 +171,8 @@ import ModuleStmSeq (lowerStmRaiseCafMethod, lowerStmRetryMethod, lowerStmWriteT
 import ModuleStmEntrySeqWorker (checkStmEntrySeqWorkerJoin, entrySeqWorkerShape, lowerStmEntrySeqWorkerMethod)
 import ModuleStmEntrySeq (checkStmEntrySeqJoin, entrySeqShape, lowerStmEntrySeqMethods)
 import ModuleStmEntrySeqBypass (bypassBranchShape, bypassShape, checkStmEntrySeqBypassBranchJoin, checkStmEntrySeqBypassJoin, lowerBypassBranchMethods, lowerStmEntrySeqBypassMethods)
+import ModuleStmEntrySeqForward (checkStmEntrySeqForwardJoin, forwardShape, lowerStmEntrySeqForwardMethods)
+import ModuleStmEntrySeqLiteral (checkStmEntrySeqLiteralJoin, literalShape, lowerStmEntrySeqLiteralMethods)
 import ModuleStmMainLower (checkStmMainJoin, mainBindingItem, mainMain1Shape, mainRunContinuationShape, mainRunForwardShape, mainWMainShape, mainWRunImportShape)
 import ModuleStmApp (catchRetryAppShape, catchStmAppShape)
 import ModuleStmAppLower (catchStmDirectDiagnosis, lowerCatchRetryAppMethod, lowerCatchStmDirectMethod, lowerCatchStmSatMethod)
@@ -489,7 +491,7 @@ collectionEnvelope docHash srcHash raw doc = do
   -- their body alternative from the same probe, so the two agree by
   -- construction. Nullary CAFs still need the scalar/frame plan
   -- first: only probe-claimed bodies take this lane.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || entrySeqWorkerShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || isDirectCatchStm doc (docIdent binding) || satNestShape doc (docIdent binding) || catchStmAppShape doc (docIdent binding) || bypassBranchShape doc (docIdent binding) || bypassShape doc (docIdent binding) || entrySeqShape doc (docIdent binding) || mainWRunImportShape doc (docIdent binding) || mainRunForwardShape doc (docIdent binding) || mainRunContinuationShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || entrySeqWorkerShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || isDirectCatchStm doc (docIdent binding) || satNestShape doc (docIdent binding) || catchStmAppShape doc (docIdent binding) || bypassBranchShape doc (docIdent binding) || bypassShape doc (docIdent binding) || forwardShape doc (docIdent binding) || literalShape doc (docIdent binding) || entrySeqShape doc (docIdent binding) || mainWRunImportShape doc (docIdent binding) || mainRunForwardShape doc (docIdent binding) || mainRunContinuationShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> case refBodyShape doc (docIdent binding) of
           Just _ -> True
@@ -710,7 +712,7 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
   -- classified before any scalar selection query.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || entrySeqWorkerShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || isDirectCatchStm doc (docIdent binding) || satNestShape doc (docIdent binding) || catchStmAppShape doc (docIdent binding) || bypassBranchShape doc (docIdent binding) || bypassShape doc (docIdent binding) || entrySeqShape doc (docIdent binding) || mainWRunImportShape doc (docIdent binding) || mainRunForwardShape doc (docIdent binding) || mainRunContinuationShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || entrySeqWorkerShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || isDirectCatchStm doc (docIdent binding) || satNestShape doc (docIdent binding) || catchStmAppShape doc (docIdent binding) || bypassBranchShape doc (docIdent binding) || bypassShape doc (docIdent binding) || forwardShape doc (docIdent binding) || literalShape doc (docIdent binding) || entrySeqShape doc (docIdent binding) || mainWRunImportShape doc (docIdent binding) || mainRunForwardShape doc (docIdent binding) || mainRunContinuationShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> case refBodyShape doc (docIdent binding) of
           Just _ -> True
@@ -843,6 +845,23 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
           Right () -> Right bypassMethods
           Left why -> Left (InvalidDocument ("library STM retry-bypass entry contradicts its source shape: " ++ why))
         Left why -> Left (InvalidDocument ("library STM retry-bypass entry contradicts its source shape: " ++ why))
+  -- The int-forward wrapper lowers through its source-proven
+  -- whole-wrapper lowering: the entry method plus the single
+  -- word-result resume method under the shared entry binding.
+  | [forwardAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, forwardShape doc ident] =
+      case lowerStmEntrySeqForwardMethods doc req forwardAlt of
+        Right forwardMethods -> case checkStmEntrySeqForwardJoin doc req forwardAlt forwardMethods of
+          Right () -> Right forwardMethods
+          Left why -> Left (InvalidDocument ("library STM int-forward wrapper contradicts its source shape: " ++ why))
+        Left why -> Left (InvalidDocument ("library STM int-forward wrapper contradicts its source shape: " ++ why))
+  -- The nullary literal worker lowers through its source-proven
+  -- single-method lowering under the shared entry binding.
+  | [literalAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, literalShape doc ident] =
+      case lowerStmEntrySeqLiteralMethods doc req literalAlt of
+        Right literalMethods -> case checkStmEntrySeqLiteralJoin doc req literalAlt literalMethods of
+          Right () -> Right literalMethods
+          Left why -> Left (InvalidDocument ("library STM literal worker contradicts its source shape: " ++ why))
+        Left why -> Left (InvalidDocument ("library STM literal worker contradicts its source shape: " ++ why))
   | [seqAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, entrySeqShape doc ident] =
       case lowerStmEntrySeqMethods doc req seqAlt of
         Right seqMethods -> Right seqMethods
@@ -935,6 +954,20 @@ helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,inf
       case lowerStmEntrySeqBypassMethods doc req bypassAlt of
         Right bypassMethods -> Right bypassMethods
         Left why -> Left (InvalidDocument ("library STM retry-bypass entry contradicts its source shape: " ++ why))
+    -- The int-forward wrapper re-derives through the same
+    -- whole-wrapper lowering as the library lane above, so lowering
+    -- and assembly agree by construction.
+    Nothing | Just forwardAlt <- lookupAlt ident, forwardShape doc ident ->
+      case lowerStmEntrySeqForwardMethods doc req forwardAlt of
+        Right forwardMethods -> Right forwardMethods
+        Left why -> Left (InvalidDocument ("library STM int-forward wrapper contradicts its source shape: " ++ why))
+    -- The nullary literal worker re-derives through the same
+    -- single-method lowering as the library lane above, so lowering
+    -- and assembly agree by construction.
+    Nothing | Just literalAlt <- lookupAlt ident, literalShape doc ident ->
+      case lowerStmEntrySeqLiteralMethods doc req literalAlt of
+        Right literalMethods -> Right literalMethods
+        Left why -> Left (InvalidDocument ("library STM literal worker contradicts its source shape: " ++ why))
     -- The STM Main families re-derive through the coordinator-derived
     -- attempt, beside the forwarding attempt below (library and
     -- collection routes alike). The lane engages only the three
@@ -1023,6 +1056,8 @@ runLibraryJoin doc req placed methods = do
   mapM_ joinEntrySeq placed
   mapM_ joinBypassBranch placed
   mapM_ joinBypass placed
+  mapM_ joinForward placed
+  mapM_ joinLiteral placed
   mapM_ joinWorker placed
   mapM_ (joinMainMethod placedTriples docHash srcHash) methods
   placements <- collectionPlacements req
@@ -1084,6 +1119,28 @@ runLibraryJoin doc req placed methods = do
           _ -> Left ("library STM retry-bypass entry binding without exactly three joined methods: "
             ++ LM.prettyIdentity ident)
         _ -> Left ("library STM retry-bypass entry binding without exactly one body alternative: "
+          ++ LM.prettyIdentity ident)
+    joinForward (ident, _, _, _) =
+      case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, forwardShape doc ident] of
+        [] -> Right ()
+        [alt] -> case [m | m <- methods, fmBinding m == ident] of
+          slice@[_, _] -> case checkStmEntrySeqForwardJoin doc req alt slice of
+            Right () -> Right ()
+            Left why -> Left ("library STM int-forward wrapper join contradicts its source shape: " ++ why)
+          _ -> Left ("library STM int-forward wrapper binding without exactly two joined methods: "
+            ++ LM.prettyIdentity ident)
+        _ -> Left ("library STM int-forward wrapper binding without exactly one body alternative: "
+          ++ LM.prettyIdentity ident)
+    joinLiteral (ident, _, _, _) =
+      case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, literalShape doc ident] of
+        [] -> Right ()
+        [alt] -> case [m | m <- methods, fmBinding m == ident] of
+          slice@[_] -> case checkStmEntrySeqLiteralJoin doc req alt slice of
+            Right () -> Right ()
+            Left why -> Left ("library STM literal worker join contradicts its source shape: " ++ why)
+          _ -> Left ("library STM literal worker binding without exactly one joined method: "
+            ++ LM.prettyIdentity ident)
+        _ -> Left ("library STM literal worker binding without exactly one body alternative: "
           ++ LM.prettyIdentity ident)
     joinWorker (ident, _, _, _) =
       case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, entrySeqWorkerShape doc ident] of

@@ -129,6 +129,8 @@ import ModuleTerminalForward (TerminalForwardShape (tfsSpells), terminalForwardF
 import ModuleStmSeq (StmRetryShape (srsSpells), StmWriteSeqShape (swsSpells), StmWriteValueShape (swvSpells), stmRaiseCafShape, stmRetryFacts, stmRetryShape, stmWriteSeqFacts, stmWriteSeqShape, stmWriteValueFacts, stmWriteValueShape)
 import ModuleStmEntrySeq (entrySeqFacts, entrySeqOperandRefs, entrySeqResumes, entrySeqShape)
 import ModuleStmEntrySeqBypass (bypassBranchFacts, bypassBranchOperandRefs, bypassBranchShape, bypassFacts, bypassOperandRefs, bypassResumes, bypassShape)
+import ModuleStmEntrySeqForward (forwardFacts, forwardOperandRefs, forwardResumes, forwardShape)
+import ModuleStmEntrySeqLiteral (literalFacts, literalOperandRefs, literalShape)
 import ModuleStmEntrySeqWorker (StmWordForwardShape (..), StmWriteWordShape (..), entrySeqWordForwardFacts, entrySeqWorkerShape, entrySeqWriteWordFacts)
 import ModuleStmMainLower (MainBindingKind (..), classifyMainBinding, mainMain1Proof, mainMain1Shape, mainRunContProof, mainRunContinuationShape, mainRunForwardShape, mainWMainProof, mainWMainShape, mainWRunCallee, mainWRunImportShape, mwmLevels, owedRunContinuationMessage, owedWRunFormalsMessage)
 import ModuleStmSatNest (satNestFacts, satNestOperandRefs, satNestShape)
@@ -356,6 +358,27 @@ skeletonPlacement tops doc = do
     -- family (atomically scrutinee versus worker-application
     -- scrutinee), so neither lane swallows the other.
     else if bypassShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] [], SkBlock ResumeBlock [] [] []])
+    -- The int-forward wrapper owns the entry block plus its single
+    -- word-result resume row at @L+1@: the entry applies the owned
+    -- $w worker to the void token and the resume publishes the
+    -- delivered word (see 'forwardDiagnosis'). The assembler pins
+    -- @labels == [label, label + 1]@ against this reservation,
+    -- beside the bypass guards and ahead of the STM diagnosis
+    -- refusal and the caseShape fallthrough. The discriminator is
+    -- disjoint from the bypass lanes by proven family (direct worker
+    -- application versus atomically scrutinee or worker-case
+    -- scrutinee), so no lane can swallow another.
+    else if forwardShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] []])
+    -- The nullary literal worker owns one entry block: the method
+    -- stages the source literal into the word lane and returns
+    -- (see 'literalDiagnosis'). The assembler pins
+    -- @labels == [label]@ against this reservation, beside the
+    -- forward guard and ahead of the STM diagnosis refusal and the
+    -- caseShape fallthrough. The discriminator is disjoint from the
+    -- other STM lanes by proven family (nullary literal con versus
+    -- worker application or scrutinee case), so no lane can swallow
+    -- another.
+    else if literalShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     -- The STM Main wrapper and forward families ride single-block
     -- entries: each takes exactly one global and pins
     -- @labels == [label]@. A @run*1@ continuation entry reserves its
@@ -1411,6 +1434,16 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       -- discriminator is disjoint from the branch lane by proven
       -- family, so order between the two cannot misroute.
       else if bypassShape doc ident then assembleBypassAlt ident entryGlobal blockGlobals
+      -- The int-forward wrapper assembles beside the bypass lanes
+      -- and ahead of the STM diagnosis refusal below. Its
+      -- discriminator is disjoint from the bypass lanes by proven
+      -- family, so order between them carries no misroute meaning.
+      else if forwardShape doc ident then assembleIntForwardAlt ident entryGlobal blockGlobals
+      -- The nullary literal worker assembles beside the forward lane
+      -- and ahead of the STM diagnosis refusal below. Its
+      -- discriminator is disjoint from the other STM lanes by proven
+      -- family, so order between them carries no misroute meaning.
+      else if literalShape doc ident then assembleLiteralAlt ident entryGlobal blockGlobals
       -- The STM Main families assemble beside the STM application
       -- lane, ahead of the REF probes below: the wrappers would
       -- otherwise match the VOID-only REF probe. Each discriminator
@@ -1772,6 +1805,47 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
             (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
           alt=RefCaseBodyAlt ident_ label Function 1 (fromInteger label) operandRefs [] ["void"] ["int"]
             (bypassResumes (toInteger label))
+      pure (ident_,binding,Nothing,Just alt)
+    -- Int-forward wrapper: the entry plus its single word-result
+    -- resume row at @L+1@ own two contiguous module-global labels.
+    -- The shape re-proves from source through 'forwardDiagnosis'
+    -- (exactly two formals — a provably dead int word plus one
+    -- erased void — int result, direct owned-worker application on
+    -- the void token, no sat/newTVar/readTVarIO/arithmetic sites);
+    -- the entry body alternative carries the single case-resume row
+    -- of the resume protocol. No skeleton, plan or contract is
+    -- consulted.
+    assembleIntForwardAlt ident_ label labels = do
+      unless (labels==[label,label+1]) (Left "STM int-forward wrapper placement needs the entry plus its resume label")
+      shape <- case forwardFacts doc ident_ of
+        Just shape -> Right shape
+        Nothing -> Left ("internal: STM int-forward placement without a source-proven shape: " ++ LM.identityKey ident_)
+      operandRefs <- case forwardOperandRefs shape of
+        Just refs -> Right refs
+        Nothing -> Left ("internal: STM int-forward operands are not top-level values: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 2) (Just ["int","void"]) (Just ["int"]) Nothing Nothing operandRefs Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["int","void"] [] Nothing))
+          alt=RefCaseBodyAlt ident_ label Function 2 (fromInteger label) operandRefs [] ["int","void"] ["int"]
+            (forwardResumes (toInteger label))
+      pure (ident_,binding,Nothing,Just alt)
+    -- Nullary literal worker: the entry owns one module-global
+    -- label. The shape re-proves from source through
+    -- 'literalDiagnosis' (exactly one erased void formal, int
+    -- result, direct @MkSolo#@ application over exactly one int
+    -- number literal, no free variables or primop sites); the entry
+    -- body alternative is a plain resumeless alternative. No
+    -- skeleton, plan or contract is consulted.
+    assembleLiteralAlt ident_ label labels = do
+      unless (labels==[label]) (Left "STM literal worker placement needs exactly its entry label")
+      shape <- case literalFacts doc ident_ of
+        Just shape -> Right shape
+        Nothing -> Left ("internal: STM literal placement without a source-proven shape: " ++ LM.identityKey ident_)
+      operandRefs <- case literalOperandRefs shape of
+        Just refs -> Right refs
+        Nothing -> Left ("internal: STM literal operands are not top-level values: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["int"]) Nothing Nothing operandRefs Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
+          alt=RefBodyAlt ident_ label Function 1 (fromInteger label) operandRefs [] ["void"] ["int"]
       pure (ident_,binding,Nothing,Just alt)
     assembleEntrySeqAlt ident_ label labels = do
       unless (labels==[label,label+1,label+2,label+3]) (Left "STM entry-seq placement needs the entry plus its three resume labels")
