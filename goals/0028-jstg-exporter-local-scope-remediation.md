@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 15:19 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
+Updated 2026-10-31 15:39 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in live
 AGENTS.md and11 goal markdown paths; temporary docs reservation released.
 No prose-triggered semantic rerun, approval packet or new goal. Retain authors,
@@ -2232,7 +2232,7 @@ child authors remain source-only. Max6 writers including all descendants, one he
 | Root | Integration/review/one heavy lease in `jvm-ghc-wt-0029-recovery-20261028`; CURRENT, manifests, shared artifacts | Consume corrected STM snapshot, strict focused native checks + actual captured helper envelope; install original70B program once helper/Main compile. |
 | Muse compiler d6d819b2 | Fresh continuing owner since14:49:24 in SAME dirty compiler worktree, old e684 session/children preserved terminal/read-only | Fix result-bank/signed64 ABI, necessary native/Java STM frame roles, actual helper/Main/S4 to unchanged70B program. Parent may run focused checks via Root normal guard only; max2 fresh isolated source-only children/no grandchildren. No old uncertain child-tree reuse/cleanup. |
 | Muse performance84b2c92f | Completed normally13:51:38; `jvm-ghc-wt-muse-hello-startup-20261031`; progress/probe/entropy fix integrated | Focused15 tests and same-JAR post-change measurement PASS; no pending heavy request/live child. |
-| Muse runtime84b2c92f | Completed normally14:37:18, child terminal/harvested; no active runtime writer | NativeO0/O1 observations and real Java component44/44 PASS, integrated24ab58e1e. No production mismatch reproduced; compiled-Haskell target comparison remains pending. |
+| Muse runtime9d720d2b | Active address byte-read candidate in isolated `jvm-ghc-wt-muse-addr-wrap-current-20261031`, base8cde38732; Addr.java/new byte-read regression paths only | NativeO0/O1 byte-load reference65/65 vs boundRTS char65/Int8refusal mismatch. Prepare candidate + independent regressions, retain existing two conflicting StaticRead8Check assertions for explicit reconciliation; max1 isolated child. Parent normalguard focusedchecks only. |
 | Earlier ledger/compiler authors | Completed deliveries retained; no native Codex refill | Do not count queued/research/terminal workers as implementation. |
 
 Actual active allocation: Root integration/review plus fresh compiler Muse parent;
@@ -2287,6 +2287,27 @@ no envelope execution. Returned same-author correction; parent now runs guarded
 native checks directly (1520/1521 have concrete type errors, not resource stops).
 Next: coherent strict checks and actual helper/Main, then installed70B.
 Runtime authors are terminal, not active.
+
+Current source progress: four maintained native targets PASS54.276s at
+`e8167f38f`; directcatchSTM producer/envelope wiring and200module strict build
+PASS64.355s at `000561bfe`. Root actual helper on e816 builds201modules
+PASS9.918s, then refuses captured sat-let shape (0.042s); Java strict leaf
+compile finds dangling Javadoc. No installedSTM pass. Root review still owes
+native receiver parity/Java truncated-tail bounds; concise current feedback
+now replaces the growing historical file, whose complete bytes are archived.
+
+Independent memory lane launched15:37:47, PID73410/session9d720d2b-c9b4-498a-9673-b97fa66399f9,
+source deadline16:37:47,192parentsteps/RSS2GiB/proc12/growth5GiB/cumulative512MiBjournal/
+nooutput1200 unchanged prior runtime caps. New one-hour outcome within4h hard
+reference; one globalguard, no fullbuild/install byauthors. Root captured two
+native source cases atO0/O1 and a boundRTS component in2.054s/2.052s/1.033s;
+D011 blanketinvalid-wrap premise is contradicted, but currentSTATIC Int8load
+mismatch is observed. Original two overflow-refusal assertions remain intact;
+no oracle/contract change or defectclosure claimed. Bindings in
+`.build/deliverables/runtime-addr-wrap-native-20261031/accepted-bindings.json`.
+Actual allocation at launch: Root integration +compilerMuse +runtimeMuse;
+child starts not yet verified. Max compiler2children/runtime1child leaves
+six-writer total; queued/terminal authors are not active implementation.
 
 **Qualified executable baseline:** source2e3c220f1, frozen installed prefix
 `/private/tmp/jvm-ghc-install-0029-scheduling-2e3c220`. Build/install PASS798.446s.
