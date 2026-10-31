@@ -645,6 +645,53 @@ public final class FinishedModuleReplayCheck {
         doc(reserveR.replace("{\"op\":\"ireturn\"}", "{\"op\":\"pop\"}") + payloadR,
             "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
 
+    // Force-read TVar observe window: the saved TVar payload stays
+    // banked while the paired atom unboxes from Fiber.r[0] through
+    // Con$W1/w0 into a bounded word local, then the same stored local
+    // feeds the required checkcast TVar into exactly one pinned
+    // Stm.readTVarIO static whose result stores to a bounded local.
+    String observePayload = ALOAD1 + ","
+        + virtualCall("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;") + ","
+        + "{\"op\":\"astore\",\"slot\":2}," + ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"},"
+        + "{\"class\":\"ghcjvm.rts.Con$W1\",\"op\":\"checkcast\"},"
+        + "{\"descriptor\":\"J\",\"name\":\"w0\",\"op\":\"getfield\","
+        + "\"owner\":\"ghcjvm.rts.Con$W1\"},"
+        + "{\"op\":\"lstore\",\"slot\":4},{\"op\":\"aload\",\"slot\":2},"
+        + "{\"class\":\"ghcjvm.rts.TVar\",\"op\":\"checkcast\"},"
+        + staticCall("ghcjvm.rts.Stm", "readTVarIO",
+            "(Lghcjvm/rts/TVar;)Ljava/lang/Object;") + ","
+        + "{\"op\":\"astore\",\"slot\":3},{\"op\":\"ldc_int\",\"value\":0},"
+        + "{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("saved REF force-read observes its stored TVar",
+        doc(reserveR + observePayload, "%%INFOS%%", INFO_REF_RESUME,
+            "%%LOCALS%%", "6"));
+    expectVerifyRefused("observe window needs its checkcast TVar",
+        doc(reserveR + observePayload.replace(
+            "{\"class\":\"ghcjvm.rts.TVar\",\"op\":\"checkcast\"},", ""),
+            "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "6"));
+    expectVerifyRefused("observe window needs the stored TVar payload",
+        doc(reserveR + observePayload.replace(
+            "{\"op\":\"aload\",\"slot\":2},"
+                + "{\"class\":\"ghcjvm.rts.TVar\",\"op\":\"checkcast\"}",
+            "{\"op\":\"aload\",\"slot\":3},"
+                + "{\"class\":\"ghcjvm.rts.TVar\",\"op\":\"checkcast\"}"),
+            "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "6"));
+    expectVerifyRefused("observe window needs a bounded result local",
+        doc(reserveR + observePayload.replace(
+            "{\"op\":\"astore\",\"slot\":3},", "{\"op\":\"astore\",\"slot\":1},"),
+            "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "6"));
+    expectVerifyRefused("TVar cast tolerates no op before its observe call",
+        doc(reserveR + observePayload.replace(
+            "{\"class\":\"ghcjvm.rts.TVar\",\"op\":\"checkcast\"},"
+                + staticCall("ghcjvm.rts.Stm", "readTVarIO",
+                    "(Lghcjvm/rts/TVar;)Ljava/lang/Object;"),
+            "{\"class\":\"ghcjvm.rts.TVar\",\"op\":\"checkcast\"},"
+                + "{\"op\":\"dup\"},"
+                + staticCall("ghcjvm.rts.Stm", "readTVarIO",
+                    "(Lghcjvm/rts/TVar;)Ljava/lang/Object;")),
+            "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "6"));
+
     // The seven-field binding identity maps positionally: entity,
     // unit, module, name, ns, ord, parent. All seven values are
     // distinct so a transposition fails loudly.
@@ -845,6 +892,69 @@ public final class FinishedModuleReplayCheck {
     expectVerifyAccepted("Apply.applyRef status validates", doc(applyRef));
     expectVerifyAccepted("Apply.applyWord status validates", doc(applyWord));
     expectVerifyAccepted("Apply.applyVoid status validates", doc(applyVoid));
+    // Expected-RETURN guarded staged Apply: a value-producing stage
+    // continues only on Abi.RETURN through the exact dup/ldc(-2)/
+    // iadd/ifeq/ireturn/label/pop window, and the chain ends in a
+    // final applyVoid returned immediately.
+    String applyGuard = "{\"op\":\"dup\"},{\"op\":\"ldc_int\",\"value\":-2},"
+        + "{\"op\":\"iadd\"},{\"op\":\"ifeq\",\"target\":\"staged\"},"
+        + "{\"op\":\"ireturn\"},{\"name\":\"staged\",\"op\":\"label\"},"
+        + "{\"op\":\"pop\"},";
+    String stageBank0 = ALOAD1 + ","
+        + "{\"descriptor\":\"[Ljava/lang/Object;\",\"name\":\"r\",\"op\":\"getfield\",\"owner\":\"ghcjvm.rts.Fiber\"},"
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"}";
+    String stageFinal = ALOAD1 + "," + stageBank0 + ","
+        + staticCall("ghcjvm.rts.Apply", "applyVoid", applyVoidTriple)
+        + ",{\"op\":\"ireturn\"}";
+    String stagedRef = ALOAD1 + "," + papWindow(2) + "," + ALOAD0 + ","
+        + staticCall("ghcjvm.rts.Apply", "applyRef", applyRefTriple)
+        + "," + applyGuard + ALOAD1 + "," + stageBank0
+        + ",{\"op\":\"ldc_long\",\"value\":1},"
+        + staticCall("ghcjvm.rts.Apply", "applyWord", applyWordTriple) + ","
+        + applyGuard.replace("staged", "wordStaged") + stageFinal;
+    String stagedWord = ALOAD1 + "," + papWindow(2) + ","
+        + "{\"op\":\"ldc_long\",\"value\":1},"
+        + staticCall("ghcjvm.rts.Apply", "applyWord", applyWordTriple)
+        + "," + applyGuard + stageFinal;
+    String refInfos = INFO0 + "," + INFO2.replace("\"formal_arity\":1", "\"formal_arity\":3");
+    String wordInfos = INFO0 + "," + INFO2.replace("\"formal_arity\":1", "\"formal_arity\":2");
+    String stagedRefDoc = doc(stagedRef, "%%INFOS%%", refInfos);
+    String stagedWordDoc = doc(stagedWord, "%%INFOS%%", wordInfos);
+    expectVerifyAccepted("staged applyRef/word continues on RETURN into applyVoid", stagedRefDoc);
+    expectVerifyAccepted("staged applyWord continues on RETURN into applyVoid", stagedWordDoc);
+    expectVerifyRefused("staged Apply guard needs the exact -2 decrement",
+        stagedRefDoc.replace("\"value\":-2", "\"value\":-1"));
+    expectVerifyRefused("staged Apply guard needs ifeq, not ifne",
+        stagedRefDoc.replace("\"op\":\"ifeq\"", "\"op\":\"ifne\""));
+    expectVerifyRefused("staged Apply guard needs its trailing pop",
+        stagedRefDoc.replace(
+            "{\"name\":\"staged\",\"op\":\"label\"},{\"op\":\"pop\"},",
+            "{\"name\":\"staged\",\"op\":\"label\"},"));
+    expectVerifyRefused("staged Apply guard cannot stage applyVoid",
+        stagedRefDoc.replace(staticCall("ghcjvm.rts.Apply", "applyRef", applyRefTriple),
+            staticCall("ghcjvm.rts.Apply", "applyVoid", applyVoidTriple)));
+    expectVerifyRefused("staged Apply chain needs a final applyVoid",
+        stagedRefDoc.replace(staticCall("ghcjvm.rts.Apply", "applyVoid", applyVoidTriple),
+            staticCall("ghcjvm.rts.Apply", "applyRef", applyRefTriple)));
+    String unrelatedPap = papWindow(2) + ",{\"op\":\"pop\"},"
+        + ALOAD1 + "," + ALOAD0 + ",{\"op\":\"ldc_long\",\"value\":1},"
+        + staticCall("ghcjvm.rts.Apply", "applyWord", applyWordTriple)
+        + "," + applyGuard + stageFinal;
+    expectVerifyRefused("an unrelated Pap does not prove the staged target",
+        doc(unrelatedPap, "%%INFOS%%", wordInfos));
+    expectVerifyRefused("the final void must consume the preceding Pap result",
+        doc(stagedWord.replace(stageFinal, ALOAD1 + "," + ALOAD0 + ","
+            + staticCall("ghcjvm.rts.Apply", "applyVoid", applyVoidTriple)
+            + ",{\"op\":\"ireturn\"}"), "%%INFOS%%", wordInfos));
+    List<String> stagedNames = instructionNames(replayElements(stagedRef, "%%INFOS%%", refInfos));
+    int stagedDupAt = stagedNames.indexOf("DUP");
+    check("staged guard replays dup/const/iadd/ifeq/ireturn/pop in order",
+        stagedDupAt >= 0 && stagedDupAt + 4 < stagedNames.size()
+            && stagedNames.get(stagedDupAt + 2).equals("IADD")
+            && stagedNames.get(stagedDupAt + 3).equals("IFEQ")
+            && stagedNames.get(stagedDupAt + 4).equals("IRETURN")
+            && stagedNames.contains("POP")
+            && stagedNames.get(stagedNames.size() - 1).equals("IRETURN"));
     check("Apply.applyRef replays with immediate IRETURN",
         instructionNames(replayElements(applyRef)).get(3).equals("INVOKESTATIC")
             && instructionNames(replayElements(applyRef)).get(4).equals("IRETURN"));
@@ -1002,6 +1112,45 @@ public final class FinishedModuleReplayCheck {
         + "{\"op\":\"ireturn\"}";
     expectVerifyAccepted("fork spawn verifies",
         doc(forkSpawn, "%%LOCALS%%", "4"));
+    // Parked awaitPark snapshot seam: an aload reference-slot load feeds
+    // the ThreadId checkcast, which feeds the exact ThreadOps.status
+    // static; the returned int[] snapshot stages into a reference local
+    // and unpacks through the typed iaload carrier. Word (lload) and
+    // int (iload) feeds refuse, matching the native FLoadRef-only feed.
+    String castThreadId =
+        "{\"class\":\"ghcjvm.rts.ThreadId\",\"op\":\"checkcast\"}";
+    String statusCall = staticCall("ghcjvm.rts.ThreadOps", "status",
+        "(Lghcjvm/rts/ThreadId;)[I");
+    String statusSnapshot = "{\"op\":\"aload\",\"slot\":2}," + castThreadId + ","
+        + statusCall + ","
+        + "{\"op\":\"astore\",\"slot\":3},{\"op\":\"aload\",\"slot\":3},"
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"iaload\"},"
+        + "{\"op\":\"istore\",\"slot\":4},"
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("ThreadId status snapshot verifies",
+        doc(statusSnapshot, "%%LOCALS%%", "5"));
+    List<FinishedModuleReplay.Op> statusOps =
+        FinishedModuleReplay.decode(doc(statusSnapshot, "%%LOCALS%%", "5")).code();
+    check("status snapshot unpacks through the typed iaload carrier",
+        statusOps.size() == 10
+            && statusOps.get(1).equals(
+                new FinishedModuleReplay.CheckCastOp("ghcjvm.rts.ThreadId"))
+            && statusOps.get(2).equals(new FinishedModuleReplay.InvokeOp(
+                "invokestatic", "ghcjvm.rts.ThreadOps", "status",
+                "(Lghcjvm/rts/ThreadId;)[I"))
+            && statusOps.get(6).equals(new FinishedModuleReplay.ArrayOp("iaload")));
+    expectVerifyRefused("word-fed ThreadId cast refuses",
+        doc(statusSnapshot.replace("{\"op\":\"aload\",\"slot\":2}," + castThreadId,
+            "{\"op\":\"lload\",\"slot\":2}," + castThreadId), "%%LOCALS%%", "5"));
+    expectVerifyRefused("int-fed ThreadId cast refuses",
+        doc(statusSnapshot.replace("{\"op\":\"aload\",\"slot\":2}," + castThreadId,
+            "{\"op\":\"iload\",\"slot\":2}," + castThreadId), "%%LOCALS%%", "5"));
+    expectVerifyRefused("ThreadId status needs the exact int-array descriptor",
+        doc(statusSnapshot.replace("(Lghcjvm/rts/ThreadId;)[I",
+            "(Lghcjvm/rts/ThreadId;)[J"), "%%LOCALS%%", "5"));
+    expectVerifyRefused("unlisted ThreadOps entry refuses",
+        doc(statusSnapshot.replace("\"name\":\"status\"", "\"name\":\"fork\""),
+            "%%LOCALS%%", "5"));
     String infoNextWrite = ALOAD1 + "," + ALOAD0 + "," + INFOS_GET + ","
         + "{\"op\":\"ldc_int\",\"value\":1},{\"op\":\"aaload\"}," + nextPut + ","
         + "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}";
@@ -1584,6 +1733,80 @@ public final class FinishedModuleReplayCheck {
     expectVerifyAccepted("bool-push sibling CatchStmFrame push verifies",
         boolGood.replace("ghcjvm.rts.CatchRetryFrame",
             "ghcjvm.rts.CatchStmFrame"));
+
+    // Combined atomic-entry role: the retry-bypass entry carries one
+    // explicit ordinary reserve, one resume pushInfo, and the
+    // single-operand AtomicallyFrame bool-push through the
+    // IfNe/reserveFailed branch, re-entered through
+    // Stm.enterNullaryAction of the same slot action. The
+    // reserve-free dispatch frames keep the bool-push role above;
+    // this role fires only for the reserve-carrying combination.
+    String atomicPush = staticCall("ghcjvm.rts.AtomicallyFrame", "push",
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Z");
+    String atomicEntry = "{\"name\":\"b0\",\"op\":\"label\"}," + papWindow(3) + ","
+        + "{\"op\":\"astore\",\"slot\":2}," + ALOAD1 + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ldc_int\",\"value\":1},"
+        + virtualCall("ghcjvm.rts.Fiber", "reserve", "(II)Z") + ","
+        + "{\"op\":\"ifne\",\"target\":\"b0res\"}," + ALOAD1 + "," + RESERVE_FAILED + ","
+        + "{\"op\":\"ireturn\"},{\"name\":\"b0res\",\"op\":\"label\"}," + ALOAD1 + ","
+        + ALOAD0 + "," + INFOS_GET + "," + "{\"op\":\"ldc_int\",\"value\":5},"
+        + "{\"op\":\"aaload\"}," + PUSH_INFO + "," + ALOAD1 + ","
+        + "{\"op\":\"aload\",\"slot\":2}," + atomicPush + ","
+        + "{\"op\":\"ifne\",\"target\":\"b0ok\"}," + ALOAD1 + "," + RESERVE_FAILED + ","
+        + "{\"op\":\"ireturn\"},{\"name\":\"b0ok\",\"op\":\"label\"}," + ALOAD1 + ","
+        + "{\"op\":\"aload\",\"slot\":2}," + ENTER_NULLARY + ","
+        + "{\"op\":\"ireturn\"}";
+    String atomicGood = doc(atomicEntry,
+        "%%INFOS%%", INFO0 + "," + INFO3, "%%LOCALS%%", "3");
+    expectVerifyAccepted("atomic entry combines reserve, pushInfo, and atomic push",
+        atomicGood);
+    expectVerifyRefused("atomic entry needs the atomic install",
+        doc(atomicEntry.replace("ghcjvm.rts.AtomicallyFrame",
+            "ghcjvm.rts.CatchRetryFrame"),
+            "%%INFOS%%", INFO0 + "," + INFO3, "%%LOCALS%%", "3"));
+    expectVerifyRefused("atomic entry needs the ordinary reserve",
+        doc(atomicEntry.replace(
+            virtualCall("ghcjvm.rts.Fiber", "reserve", "(II)Z"),
+            virtualCall("ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z")),
+            "%%INFOS%%", INFO0 + "," + INFO3, "%%LOCALS%%", "3"));
+    expectVerifyRefused("atomic entry re-enters its pushed action",
+        doc(atomicEntry.replace(
+            ALOAD1 + ",{\"op\":\"aload\",\"slot\":2}," + ENTER_NULLARY,
+            ALOAD1 + ",{\"op\":\"aload\",\"slot\":1}," + ENTER_NULLARY),
+            "%%INFOS%%", INFO0 + "," + INFO3, "%%LOCALS%%", "3"));
+    expectVerifyRefused("atomic entry carries no TVar save",
+        doc(atomicEntry.replace(ENTER_NULLARY + ",{\"op\":\"ireturn\"}",
+            ENTER_NULLARY + ","
+                + staticCall("ghcjvm.rts.Stm", "writeTVar",
+                    "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V")
+                + ",{\"op\":\"ireturn\"}"),
+            "%%INFOS%%", INFO0 + "," + INFO3, "%%LOCALS%%", "3"));
+    List<CodeElement> atomicElements =
+        replayElements(atomicEntry, "%%INFOS%%", INFO0 + "," + INFO3,
+            "%%LOCALS%%", "3");
+    List<String> atomicNames = instructionNames(atomicElements);
+    List<InvokeInstruction> atomicStatics = new ArrayList<>();
+    for (CodeElement element : atomicElements) {
+      if (element instanceof InvokeInstruction in
+          && in.opcode().name().equals("INVOKESTATIC")) {
+        atomicStatics.add(in);
+      }
+    }
+    check("atomic entry replays the push and entry calls in order",
+        atomicStatics.size() == 3
+            && atomicStatics.get(0).method().owner().asInternalName()
+                .equals("ghcjvm/rts/Pap")
+            && atomicStatics.get(0).method().name().stringValue()
+                .equals("ofFunction")
+            && atomicStatics.get(1).method().owner().asInternalName()
+                .equals("ghcjvm/rts/AtomicallyFrame")
+            && atomicStatics.get(1).method().name().stringValue().equals("push")
+            && atomicStatics.get(2).method().owner().asInternalName()
+                .equals("ghcjvm/rts/Stm")
+            && atomicStatics.get(2).method().name().stringValue()
+                .equals("enterNullaryAction")
+            && !atomicNames.isEmpty()
+            && atomicNames.get(atomicNames.size() - 1).equals("IRETURN"));
 
     // Replay refusals.
     expectReplayRefused("replay of refused method refuses",

@@ -191,7 +191,7 @@ writeBinding = ModuleBinding writeKey LM.KindFunction (Just 7) (Just 2)
 
 raiseBinding :: ModuleBinding
 raiseBinding = ModuleBinding raiseKey LM.KindCaf (Just 3) Nothing
-  Nothing (Just ["lifted"]) Nothing Nothing [] Nothing
+  Nothing Nothing Nothing Nothing [] Nothing
   (Just (BodyInfo "b3.info" [] [] Nothing))
 
 retryBinding :: ModuleBinding

@@ -2411,6 +2411,32 @@ native-stm-sat-nest-check-build: ## Strict nested-sat STM lowering checks (exact
 	  native-hs/plan-model/ModuleStmSatNestCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-sat-nest-check"
 
+.PHONY: native-stm-nested-private-child-check-build
+.NOTPARALLEL: native-stm-nested-private-child-check-build
+native-stm-nested-private-child-check-build: ## Strict nested private child-action checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmnestedprivatechildcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-nested-private-child-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-nested-private-child-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmNestedPrivateChildCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-nested-private-child-check"
+
+.PHONY: native-stm-nested-private-handler-check-build
+.NOTPARALLEL: native-stm-nested-private-handler-check-build
+native-stm-nested-private-handler-check-build: ## Strict nested private handler-triple checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmnestedprivatehandlercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-nested-private-handler-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-nested-private-handler-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmNestedPrivateHandlerCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-nested-private-handler-check"
+
 .PHONY: native-stm-sat-action-check-build
 .NOTPARALLEL: native-stm-sat-action-check-build
 native-stm-sat-action-check-build: ## Strict STM sat-action lowering checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
@@ -2436,6 +2462,24 @@ native-stm-app-lower-check-build: ## Strict STM application lowering checks (exa
 	  -main-is Main \
 	  native-hs/plan-model/ModuleStmAppLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-app-lower-check"
+
+STM_CAPTURED_JSTG ?=
+.PHONY: native-stm-app-captured-check-build
+native-stm-app-captured-check-build: ## Build-only: compile the strict captured-STM-helper check (no capture execution; use native-stm-app-captured-check to run)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmappcapturedcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmapp-captured-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-app-captured-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmAppCapturedCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-app-captured-check"
+
+.PHONY: native-stm-app-captured-check
+native-stm-app-captured-check: native-stm-app-captured-check-build ## Run the strict captured-STM-helper check against the real admitted helper capture (requires STM_CAPTURED_JSTG)
+	@test -n "$(STM_CAPTURED_JSTG)" || { echo "native-stm-app-captured-check: set STM_CAPTURED_JSTG to the admitted captured CatchStmEntry.jstg.json" >&2; exit 2; }
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/stm-app-captured-check" "$(STM_CAPTURED_JSTG)" +RTS -M384m -RTS
 
 .PHONY: native-stm-main-lower-check-build
 .NOTPARALLEL: native-stm-main-lower-check-build
@@ -2514,6 +2558,71 @@ native-stm-entry-seq-literal-check-build: ## Strict literal-worker checks (exact
 	  -main-is Main \
 	  native-hs/plan-model/ModuleStmEntrySeqLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-literal-check"
+
+.PHONY: native-stm-entry-seq-handler-check-build
+.NOTPARALLEL: native-stm-entry-seq-handler-check-build
+native-stm-entry-seq-handler-check-build: ## Strict discard-handler checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqhandlercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-handler-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-handler-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmEntrySeqHandlerCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-handler-check"
+
+.PHONY: native-stm-sat-direct-app-check-build
+.NOTPARALLEL: native-stm-sat-direct-app-check-build
+native-stm-sat-direct-app-check-build: ## Strict direct-application sat checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmsatdirectappcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-sat-direct-app-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-sat-direct-app-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmSatDirectAppCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-sat-direct-app-check"
+
+.PHONY: native-stm-entry-seq-rebox-check-build
+.NOTPARALLEL: native-stm-entry-seq-rebox-check-build
+native-stm-entry-seq-rebox-check-build: ## Strict solo-rebox wrapper checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqreboxcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-rebox-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-rebox-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmEntrySeqReboxCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-rebox-check"
+
+.PHONY: native-parked-input-lower-check-build
+.NOTPARALLEL: native-parked-input-lower-check-build
+native-parked-input-lower-check-build: ## Strict parked awaitPark/readerChild checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputlowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-lower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-lower-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleParkedInputLowerCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/parked-input-lower-check"
+
+.PHONY: native-parked-input-foreign-check-build
+.NOTPARALLEL: native-parked-input-foreign-check-build
+native-parked-input-foreign-check-build: ## Strict parked foreign-leaf checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputforeigncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-foreign-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-foreign-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleParkedInputForeignCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/parked-input-foreign-check"
 
 .PHONY: native-module-body-check-build
 .NOTPARALLEL: native-module-body-check-build

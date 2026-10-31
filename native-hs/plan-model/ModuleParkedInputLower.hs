@@ -41,17 +41,12 @@
 --   (@ModuleRefCaseLower.hs:672-683@: bank actuals, @f.next@ to the
 --   callee entry, @CONTINUE@), and the @$wprog@ sat capture reuses
 --   @ModuleSchedSat.satCaptureOps@ read-only.
--- * @awaitPark@ lowers end to end except one named cell: the entry
---   performs the synchronous @ThreadOps.status@ snapshot and hands
---   the array to the first resume through the reference bank; the
---   first resume unpacks the lanes and branches to the void hit or
---   the yield resume; the yield resume re-enters through a sibling
---   self call. The lane unpack needs an int-array lane load
---   (@iaload@) that @FinishedMethod@ does not carry (@FArrayLoad@ is
---   @aaload@, @FArrayLoadLong@ is @laload@). The separate minimal
---   proposal 'proposedParkedAdmission' unblocks exactly that op; the
---   companion @ThreadId@ cast window and the two static-call rows
---   the envelope gate requires are proposed in @REQUEST.md@.
+-- * @awaitPark@ lowers end to end: the entry performs the
+--   synchronous @ThreadOps.status@ snapshot and hands the array to
+--   the first resume through the reference bank; the first resume
+--   unpacks the lanes with the approved @FArrayLoadInt@ (@iaload@)
+--   carrier and branches to the void hit or the yield resume; the
+--   yield resume re-enters through a sibling self call.
 -- * Roles are body proofs, never fixture spellings: every caller and
 --   the route guard resolve a callee by running its shape proof
 --   ('parkedProves'), and the checks prove a renamed program still
@@ -848,13 +843,12 @@ parkedIntReturnOps n =
   [FLoadRef 1, FGetField fiber "w" "[J", FLdcInt 0, FLdcInt (fromInteger n), FI2L, FArrayStoreLong]
   ++ [FLdcInt 2, FIReturn]
 
--- | The separate minimal proposal unblocking @awaitPark@: @FinishedMethod@
--- carries @FArrayLoad@ (@aaload@) and @FArrayLoadLong@ (@laload@) but no
--- int-array load, so the @ThreadOps.status@ snapshot unpack
--- (@dup@\/@bipush i@\/@iaload@\/@i2l@\/@lstore@ per int lane, per
--- @ThreadFamily.unpack@ at @ThreadFamily.java:149-157@) cannot spell.
--- Nothing else is proposed: the yield, wait, MVar, fork, sat and call
--- transfers all spell with the existing vocabulary.
+-- | Historical record of the minimal admission that unblocked
+-- @awaitPark@: @FArrayLoadInt@ (@iaload@) for the @ThreadOps.status@
+-- snapshot unpack. Landed in the integration base (checkpoint
+-- @8007ad112@) with the @ThreadId@ cast window and the four
+-- runtime static rows; kept so the envelope owner can audit what
+-- the parked slice required beyond the closed vocabulary.
 proposedParkedAdmission :: [(String, String, String)]
 proposedParkedAdmission =
   [("FArrayLoadInt", "iaload", "int-array lane load for the ThreadOps.status snapshot unpack")]
@@ -1225,17 +1219,22 @@ awaitStatusCallOps tidSlot =
   , FInvokeStatic threadOps "status" "(Lghcjvm/rts/ThreadId;)[I"
   ]
 
--- | The single named hole of the parked slice: unpacking the three
--- @ThreadOps.status@ int lanes needs an int-array lane load
--- (@iaload@) that @FinishedMethod@ does not carry (@FArrayLoad@ is
--- @aaload@, @FArrayLoadLong@ is @laload@). The post-integration
--- right-hand side is the @ThreadFamily.unpack@ shape
+-- | The snapshot unpack, mirroring @ThreadFamily.unpack@
 -- (@ThreadFamily.java:149-157@): per @(index, slot)@ lane @dup@
--- (all but the last), @bipush index@, @FArrayLoadInt@, @FI2L@,
--- @FStoreWord slot@. Until the carrier lands, the binding fails
--- closed here naming exactly that op.
+-- (all but the last, which consumes the array), the lane index,
+-- @FArrayLoadInt@ (@iaload@, approved carrier), @FI2L@ onto the
+-- word lane, and @FStoreWord slot@ into the width-aware local.
+-- The array arrives on the operand stack (read from the reference
+-- bank by the caller); the lanes leave it empty, so the bank
+-- discard that follows stays balanced.
 awaitUnpackLanes :: [(Int, Int)] -> Either String [FinishedOp]
-awaitUnpackLanes _ = Left "parked awaitPark threadStatus# snapshot needs an int-array lane load outside FinishedMethod (ghcjvm.rts.ThreadOps.status (Lghcjvm/rts/ThreadId;)[I unpack needs iaload); see proposedParkedAdmission"
+awaitUnpackLanes lanes = case lanes of
+  [] -> Left "parked awaitPark snapshot unpack needs at least one lane"
+  _ -> Right (concat (zipWith unpackLane lanes (replicate (length lanes - 1) True ++ [False])))
+  where
+    unpackLane (index, slot) dupFirst =
+      (if dupFirst then [FDup] else [])
+        ++ [FLdcInt index, FArrayLoadInt, FI2L, FStoreWord slot]
 
 -- | @awaitPark@: the entry performs the synchronous snapshot, hands
 -- the array to the first resume through the reference bank and
@@ -1243,9 +1242,7 @@ awaitUnpackLanes _ = Left "parked awaitPark threadStatus# snapshot needs an int-
 -- 'awaitUnpackLanes'), restores the parked thread and either returns
 -- the void hit or arms the yield resume; the yield resume discards
 -- its incoming, restores the thread and re-enters through a sibling
--- self call. The only unspellable cell is the snapshot unpack, so a
--- missing @FArrayLoadInt@ fails the whole binding closed with its
--- exact name; every surrounding transfer is real.
+-- self call.
 lowerAwaitPark :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerAwaitPark doc req alt = do
   (base, resumes) <- parkedPlacement req alt 2
@@ -1298,7 +1295,10 @@ lowerAwaitPark doc req alt = do
             (mrDocHash req) (mrSrcHash req) maxLocals [resumeInfo1]
             (FLabel ("b" ++ show (base + 1))
               : reserveFor "reserveCurrentSegment" sv2
-              ++ parkedBankRef 0 ++ unpack
+              -- The bank erases the snapshot to @Object@: restore the
+              -- exact @int[]@ type before the first indexed load, or
+              -- the JVM verifier rejects @iaload@ on @Object@.
+              ++ parkedBankRef 0 ++ [FCheckCast "[I"] ++ unpack
               ++ parkedDiscard
               ++ pops1
               ++ [FLoadWord l1s, FLdcLong 3, FLCmp, FIfEq "parked_await_hit"]

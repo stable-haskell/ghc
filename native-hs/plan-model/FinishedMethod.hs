@@ -175,6 +175,7 @@ data FinishedOp
   | FCheckCast String
   | FArrayLoad
   | FArrayLoadLong
+  | FArrayLoadInt
   | FArrayStore
   | FArrayStoreLong
   | FArrayStoreByte
@@ -300,6 +301,7 @@ encodeOp op = case op of
   FCheckCast cls -> PObj [("class", PStr cls), ("op", PStr "checkcast")]
   FArrayLoad -> PObj [("op", PStr "aaload")]
   FArrayLoadLong -> PObj [("op", PStr "laload")]
+  FArrayLoadInt -> PObj [("op", PStr "iaload")]
   FArrayStore -> PObj [("op", PStr "aastore")]
   FArrayStoreLong -> PObj [("op", PStr "lastore")]
   FArrayStoreByte -> PObj [("op", PStr "bastore")]
@@ -484,6 +486,7 @@ decodeOp ctx val = do
       FCheckCast <$> (planField "class" kvs >>= reqNonempty (ctx ++ ".class"))
     "aaload" -> bare ctx kvs FArrayLoad
     "laload" -> bare ctx kvs FArrayLoadLong
+    "iaload" -> bare ctx kvs FArrayLoadInt
     "aastore" -> bare ctx kvs FArrayStore
     "lastore" -> bare ctx kvs FArrayStoreLong
     "bastore" -> bare ctx kvs FArrayStoreByte
@@ -738,9 +741,11 @@ admittedStatics =
   -- readTVarIO# lowerings emit, verified against
   -- @AtomicallyFrame.push@ (atomic 1W3R reserve), @Stm.newTVar@
   -- (fresh TVar for an initial value) and @Stm.readTVarIO@
-  -- (transactional read outside @atomically#@). The closed bool-push
-  -- role in 'checkFrameDiscipline' pins the exact atomically window;
-  -- no other frame or nesting entry admits here.
+  -- (transactional read outside @atomically#@, verified against
+  -- @Stm.java@). The closed bool-push role in 'checkFrameDiscipline'
+  -- pins the exact reserve-free atomically window while the combined
+  -- atomic-entry role pins the explicit-reserve bypass entry; no other
+  -- frame or nesting entry admits here.
   , ("ghcjvm.rts.AtomicallyFrame", "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Z")
   , ("ghcjvm.rts.Stm", "newTVar", "(Ljava/lang/Object;)Lghcjvm/rts/TVar;")
   , ("ghcjvm.rts.Stm", "readTVarIO", "(Lghcjvm/rts/TVar;)Ljava/lang/Object;")
@@ -753,6 +758,18 @@ admittedStatics =
   -- static target admits here.
   , ("ghcjvm.rts.HeapClosureOps", "captureWords", "([JI)[J")
   , ("ghcjvm.rts.HeapClosureOps", "captureRefs", "([Ljava/lang/Object;I)[Ljava/lang/Object;")
+  -- Additive parked-input scheduling slice: the exact runtime
+  -- triples the parked awaitPark/readerChild transfers and the
+  -- parked foreign leaves emit, verified against
+  -- @ghcjvm.rts.ThreadOps.status@ (atomic int[] snapshot),
+  -- @ghcjvm.rts.FdWaitOps.waitRead@ (synchronous fd park),
+  -- @ghcjvm.rts.FdWrite.write@ (synchronous unsafe fd write) and
+  -- @ghcjvm.rts.ErrorBelchOps.errorBelch2@ (frozen belch leg).
+  -- No other ThreadOps/FdWaitOps/FdWrite/ErrorBelchOps entry admits.
+  , ("ghcjvm.rts.ThreadOps", "status", "(Lghcjvm/rts/ThreadId;)[I")
+  , ("ghcjvm.rts.FdWaitOps", "waitRead", "(Lghcjvm/rts/Fiber;J)I")
+  , ("ghcjvm.rts.FdWrite", "write", "(JLjava/lang/Object;J)J")
+  , ("ghcjvm.rts.ErrorBelchOps", "errorBelch2", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)V")
   ]
 
 -- | Module-class tables the scaffold owns, read exactly as the
@@ -951,6 +968,7 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
   mapM_ (\op -> if (lexical || algebraic) && contextualOp m op then Right () else checkOp ctx (fmOwner m) (fmMaxLocals m) op) (fmCode m)
   checkTableWindows ctx (fmOwner m) (fmCode m)
   checkConstructorTagWindows ctx (fmCode m)
+  checkIntArrayCastWindows ctx (fmCode m)
   checkTVarCastWindows ctx (fmOwner m) (fmCode m)
   checkR2ReadWindows ctx (fmMaxLocals m) (fmCode m)
   checkR1ReadWindows ctx (fmMaxLocals m) (fmCode m)
@@ -977,7 +995,7 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
       checkMVarEnterWindows ctx (fmMaxLocals m) (fmCode m)
       unless (lexical || algebraic) (checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m))
   checkW1ReadWindows ctx (fmMaxLocals m) (fmCode m)
-  checkApplyStatusWindows ctx (fmCode m)
+  checkApplyStatusWindows ctx (fmOwner m) moduleMethods (fmCode m)
   checkRaiseStatusWindows ctx (fmCode m)
   checkApplyFrameWindows ctx (fmCode m)
   checkTakeRWindows ctx (fmMaxLocals m) (fmCode m)
@@ -1268,10 +1286,27 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
     r2Owner = "ghcjvm.rts.Con$R2"
     r1Owner = "ghcjvm.rts.Con$R1"
     mvarOwner = "ghcjvm.rts.MVar"
+    tvarOwner = "ghcjvm.rts.TVar"
+    intArrayOwner = "[I"
+    threadIdOwner = "ghcjvm.rts.ThreadId"
+    statusCall = FInvokeStatic "ghcjvm.rts.ThreadOps" "status" "(Lghcjvm/rts/ThreadId;)[I"
+    isSlotLoad j = case code !! j of
+      FLoadRef _ -> True
+      _ -> False
     conInfo = FGetField castOwner "info" "Lghcjvm/rts/Info;"
     infoTag = FGetField "ghcjvm.rts.Info" "tag" "I"
     checkAt i = case drop i code of
-      FCheckCast cls : _ | cls `elem` [r1Owner, r2Owner, "ghcjvm.rts.Con$W1", mvarOwner] -> Right ()
+      -- R1/R2/W1/MVar/TVar casts admit their own bounded windows below;
+      -- the exact int-array restore admits its own bank-fed unpack
+      -- window in 'checkIntArrayCastWindows', never the Con.info/Info.tag
+      -- branch that follows.
+      FCheckCast cls : _ | cls `elem` [r1Owner, r2Owner, "ghcjvm.rts.Con$W1", mvarOwner, tvarOwner, intArrayOwner] -> Right ()
+      FCheckCast cls : rest | cls == threadIdOwner -> do
+        unless (i >= 1 && isSlotLoad (i - 1))
+          (Left ("ThreadId cast is not fed by a slot load at " ++ ctx))
+        case rest of
+          op : _ | op == statusCall -> Right ()
+          _ -> Left ("ThreadId cast does not feed the exact ThreadOps.status call at " ++ ctx)
       FCheckCast cls : rest -> do
         unless (cls == castOwner)
           (Left ("checkcast target is not ghcjvm.rts.Con at " ++ ctx))
@@ -1297,15 +1332,48 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
         field == rBank && 0 <= index && index < fiberRegisterCapacity
       _ -> False
 
+-- | Bounded int-array restore across the Fiber reference-bank erasure.
+-- The bank yields @Object@, so the resumed snapshot must be restored to
+-- the exact @int[]@ (@[I@) before the first indexed load, or the JVM
+-- verifier rejects @iaload@ on @Object@. Only the immediately loaded
+-- bank element may be cast, and the cast must feed an indexed
+-- @iaload@ lane (@bipush index@, @FArrayLoadInt@, with @dup@ for every
+-- lane but the last). Any other array target fails closed in 'checkOp';
+-- the bank feed and the indexed use fail closed here.
+checkIntArrayCastWindows :: String -> [FinishedOp] -> Either String ()
+checkIntArrayCastWindows ctx code = mapM_ checkAt [0 .. length code - 1]
+  where
+    rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    intArrayOwner = "[I"
+    checkAt i = case drop i code of
+      FCheckCast cls : rest | cls == intArrayOwner -> do
+        unless (i >= 4 && isRefArrayLoad (i - 4))
+          (Left ("int-array cast is not fed by Fiber.r array load at " ++ ctx))
+        case rest of
+          FDup : FLdcInt _ : FArrayLoadInt : _ -> Right ()
+          FLdcInt _ : FArrayLoadInt : _ -> Right ()
+          _ -> Left ("int-array cast does not feed indexed iaload at " ++ ctx)
+      _ -> Right ()
+    isRefArrayLoad start = case drop start code of
+      FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
+        field == rBank && 0 <= index && index < fiberRegisterCapacity
+      _ -> False
+
 -- | Bounded TVar cast window for the STM worker slice. The Fiber reference
 -- bank yields Object; only its immediately loaded element may be cast to
 -- TVar, and the cast must feed the exact @Stm.writeTVar@ static through
 -- the OWN module's statics table (whose triple is verified separately
 -- in 'admittedStatics'). A forged TVar reference fails closed at the JVM
 -- checkcast before any transaction state is touched; TVar is never
--- tag-dispatched, so no Con.info/tag tail is required. S4
--- entry/dispatch lowerings extend this window with their own reviewed
--- shapes, never by broadening this one.
+-- tag-dispatched, so no Con.info/tag tail is required. The saved-ref
+-- force-read observe feeds the second admitted shape: the stored TVar
+-- payload reloads from its local through @checkcast TVar@ into exactly
+-- one @Stm.readTVarIO@ call whose result is stored, directly after the
+-- atom unbox (the full pop\/store\/unbox\/reload\/store shape stays pinned
+-- in 'checkSavedRefPopWindows'). Without the cast the JVM stream is
+-- unverifiable (Object where TVar is required), so the unguarded shape
+-- refuses. S4 entry/dispatch lowerings extend this window with their own
+-- reviewed shapes, never by broadening this one.
 checkTVarCastWindows :: String -> String -> [FinishedOp] -> Either String ()
 checkTVarCastWindows ctx owner code = mapM_ checkAt [0 .. length code - 1]
   where
@@ -1313,15 +1381,26 @@ checkTVarCastWindows ctx owner code = mapM_ checkAt [0 .. length code - 1]
     tvarOwner = "ghcjvm.rts.TVar"
     writeTVar = FInvokeStatic "ghcjvm.rts.Stm" "writeTVar" "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V"
     checkAt i = case drop i code of
-      FCheckCast cls : _ | cls == tvarOwner -> do
-        unless (i >= 4 && isRefArrayLoad (i - 4))
-          (Left ("TVar cast is not fed by Fiber.r array load at " ++ ctx))
-        case drop (i + 1) code of
-          FLoadRef 0 : FGetField o n d : FLdcInt _ : FArrayLoad : op : _
-            | (o, n, d) == (owner, "statics", "[Ljava/lang/Object;")
-            , op == writeTVar -> Right ()
-          _ -> Left ("TVar cast does not feed the exact Stm.writeTVar window at " ++ ctx)
+      FCheckCast cls : _ | cls == tvarOwner ->
+        if isObserveCast i then Right () else do
+          unless (i >= 4 && isRefArrayLoad (i - 4))
+            (Left ("TVar cast is not fed by Fiber.r array load at " ++ ctx))
+          case drop (i + 1) code of
+            FLoadRef 0 : FGetField o n d : FLdcInt _ : FArrayLoad : op : _
+              | (o, n, d) == (owner, "statics", "[Ljava/lang/Object;")
+              , op == writeTVar -> Right ()
+            _ -> Left ("TVar cast does not feed the exact Stm.writeTVar window at " ++ ctx)
       _ -> Right ()
+    isObserveCast j =
+      j >= 3
+      && isObserveFeed (take 3 (drop (j - 3) code))
+      && case drop (j + 1) code of
+        FInvokeStatic o n d : FStoreRef _ : _ ->
+          (o, n, d) == ("ghcjvm.rts.Stm", "readTVarIO", "(Lghcjvm/rts/TVar;)Ljava/lang/Object;")
+        _ -> False
+    isObserveFeed [FGetField o n d, FStoreWord _, FLoadRef _] =
+      (o, n, d) == ("ghcjvm.rts.Con$W1", "w0", "J")
+    isObserveFeed _ = False
     isRefArrayLoad start = case drop start code of
       FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
         field == rBank && 0 <= index && index < fiberRegisterCapacity
@@ -1671,6 +1750,41 @@ checkSavedRefPopWindows ctx maxLocals infos code =
             (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
           unless (2 <= local && local < maxLocals && root == local)
             (Left ("saved REF payload is not restored from its bounded local root at " ++ ctx))
+      -- Two-channel force resumes re-root the saved payload on the
+      -- fiber operand stack (for the paired resume to pop) instead of
+      -- restoring it to Fiber.r[0]: pop, store, and immediately push
+      -- back the same bounded local behind the fiber receiver, with no
+      -- intervening call. The payload never sits as the sole Java-local
+      -- root: the first call after the pop already sees it fiber-rooted.
+      FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
+        : FLoadRef 1 : FLoadRef local'
+        : FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V" : _ -> do
+          unless (payloadPop == infoPop + 3 && code !! (payloadPop - 1) == FLoadRef 1)
+            (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
+          unless (2 <= local && local < maxLocals && local' == local)
+            (Left ("saved REF payload is not pushed back from its bounded local root at " ++ ctx))
+      -- Force-read resumes observe the saved TVar through exactly one
+      -- pinned Stm.readTVarIO call: pop, store, the atom unbox to a
+      -- word local (no calls), then the stored TVar reloaded through
+      -- checkcast TVar as the call's sole argument with the result
+      -- stored. No other call may appear between the store and the
+      -- observe call, and the observed TVar must be the stored payload.
+      -- The cast keeps the JVM stream verifiable (Object to TVar); the
+      -- unguarded shape without it refuses. The lane pins this exact
+      -- shape in its own force-read checks.
+      FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
+        : FLoadRef 1
+        : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+        : FLdcInt 0 : FArrayLoad
+        : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
+        : FStoreWord _ : FLoadRef local'
+        : FCheckCast "ghcjvm.rts.TVar"
+        : FInvokeStatic "ghcjvm.rts.Stm" "readTVarIO" "(Lghcjvm/rts/TVar;)Ljava/lang/Object;"
+        : FStoreRef _ : _ -> do
+          unless (payloadPop == infoPop + 3 && code !! (payloadPop - 1) == FLoadRef 1)
+            (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
+          unless (2 <= local && local < maxLocals && local' == local)
+            (Left ("saved REF observe is not fed by its stored TVar payload at " ++ ctx))
       _ -> Left ("saved REF payload pop is outside the immediate local-root window at " ++ ctx)
     when hasReserve $ case (ordinaryAt, stableAt) of
       ([], [reserveIndex]) -> do
@@ -1688,19 +1802,200 @@ checkSavedRefPopWindows ctx maxLocals infos code =
 
 -- | Apply statuses are RTS transfer codes. They must leave the method
 -- unchanged and be returned immediately, exactly as generated callers do.
-checkApplyStatusWindows :: String -> [FinishedOp] -> Either String ()
-checkApplyStatusWindows ctx code = mapM_ checkAt [0 .. length code - 1]
+-- Staged prefix applies are the single exception: a prefix 'applyRef' or
+-- 'applyWord' with a source-proven Pap of formal arityLeft>1 (the
+-- word-only worker2 chain of one 'applyWord', or the ref+word worker3
+-- chain of 'applyRef' then 'applyWord') may guard its status through the
+-- exact DUP\/LDC(-2)\/IADD\/IFEQ\/IRETURN\/LABEL\/POP window: an
+-- unexpected status returns untouched while only the expected RETURN (2)
+-- pops the duplicate and continues. The Pap proof is either the owned
+-- 'Pap.ofFunction' window against a declared formal FUNCTION row (the
+-- legacy staged shape), or the exact Handler\/NestedHandler
+-- constructed-Pap staging the force methods emit: NEW 'Pap' via the
+-- constructor with the descriptor 'Info' derived from the owned FUNCTION
+-- worker row, empty word\/ref\/tag environments, the explicit arityLeft
+-- immediate (2 for word+void, 3 for ref+word+void) and the ASTORE of the
+-- action slot (never 'Pap.ofFunction'). The constructed proof ties the
+-- Pap to the actual first-apply action slot, the matching worker formal
+-- count, and the contiguous guarded chain tail below. The final
+-- 'applyVoid' status is still returned immediately, and the generic
+-- immediate-return rule stays for everything else.
+checkApplyStatusWindows :: String -> String -> [FinishedMethod] -> [FinishedOp] -> Either String ()
+checkApplyStatusWindows ctx owner moduleMethods code = mapM_ checkAt [0 .. length code - 1]
   where
-    triples =
-      [ ("ghcjvm.rts.Apply", "applyRef", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
-      , ("ghcjvm.rts.Apply", "applyWord", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")
-      , ("ghcjvm.rts.Apply", "applyVoid", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
+    applyRefTriple =
+      ("ghcjvm.rts.Apply", "applyRef", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
+    applyWordTriple =
+      ("ghcjvm.rts.Apply", "applyWord", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")
+    applyVoidTriple =
+      ("ghcjvm.rts.Apply", "applyVoid", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
+    triples = [applyRefTriple, applyWordTriple, applyVoidTriple]
+    papTriple = ("ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
+    -- | The exact Handler\/NestedHandler worker-Pap constructor the force
+    -- methods emit: the descriptor 'Info' derived from the owned worker
+    -- row name plus the worker row itself, empty environments, the
+    -- explicit arityLeft immediate and the action-slot store.
+    papInitTriple =
+      ("ghcjvm.rts.Pap", "<init>", "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V")
+    papDescTriple =
+      ("ghcjvm.rts.Pap", "descriptor", "(Ljava/lang/String;)Lghcjvm/rts/Info;")
+    pushInfoTriple =
+      ("ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V")
+    decls = [(fmOwner mm, miIndex info, miKind info, miFormalArity info)
+            | mm <- moduleMethods, info <- fmInfos mm]
+    guardedKind j = case drop j code of
+      (FInvokeStatic o n d : FDup : FLdcInt v : FIAdd : FIfEq ok : FIReturn : FLabel ok' : FPop : _)
+        | (o, n, d) `elem` triples, v == -2, ok == ok' -> Just (o, n, d)
+      _ -> Nothing
+    guardedChain = [(j, t) | j <- [0 .. length code - 1], Just t <- [guardedKind j]]
+    -- | Constructed-Pap staging sites: the 24-op NEW-Pap window with its
+    -- action-slot store position, arityLeft immediate and worker row. The
+    -- descriptor row and the worker row are the same owned infos entry
+    -- (the descriptor is derived from the worker row name), the
+    -- environments are empty, and the stored arrays are the ones the
+    -- constructor consumes. An unrelated Pap elsewhere never proves a
+    -- chain on its own: the tail match below ties the store to the
+    -- actual first-apply action slot.
+    constructedPaps =
+      [(i + 23, action, arity, funIdx)
+      | i <- [0 .. length code - 1]
+      , Just (action, arity, funIdx) <- [constructedAt i]]
+    constructedAt i = case drop i code of
+      (FNewWordArray 0 : FStoreRef ws
+        : FNewRefArray 0 : FStoreRef rs
+        : FNewByteArray 0 : FStoreRef ts
+        : FNew pap : FDup
+        : FLoadRef 0 : FGetField o1 n1 d1 : FLdcInt descIdx : FArrayLoad
+        : FGetField oName nName dName : FInvokeStatic po pn pd
+        : FLoadRef 0 : FGetField o2 n2 d2 : FLdcInt funIdx : FArrayLoad
+        : FLoadRef ws' : FLoadRef rs' : FLoadRef ts' : FLdcInt arity
+        : FInvokeSpecial qo qn qd : FStoreRef action : _)
+        | pap == "ghcjvm.rts.Pap"
+        , (o1, n1, d1) == (owner, "infos", "[Lghcjvm/rts/Info;")
+        , (o2, n2, d2) == (owner, "infos", "[Lghcjvm/rts/Info;")
+        , (oName, nName, dName) == ("ghcjvm.rts.Info", "name", "Ljava/lang/String;")
+        , (po, pn, pd) == papDescTriple
+        , (qo, qn, qd) == papInitTriple
+        , descIdx == funIdx
+        , ws' == ws && rs' == rs && ts' == ts
+        , all (>= 2) [ws,rs,ts,action]
+        , length (nub [ws,rs,ts,action]) == 4 -> Just (action, arity, funIdx)
+      _ -> Nothing
+    workerFormal funIdx =
+      case [(k, a) | (o', idx, k, a) <- decls, o' == owner, idx == funIdx] of
+        [(Function, a)] -> Just a
+        _ -> Nothing
+    -- | The exact Apply-chain tail from one constructed-Pap store: the
+    -- owned resume pushInfo, then the arityLeft-2 [word] or arityLeft-3
+    -- [ref,word] prefix applies with exact guards, the actual actionSlot
+    -- feeding the FIRST apply, Fiber.r[0] staging every subsequent apply
+    -- from the prior one, and the final applyVoid returned immediately
+    -- at the end of the method. No overwrite or call may sit between the
+    -- store and the first stage or between stages: the tail is
+    -- contiguous. Returns the covered guarded-apply positions.
+    chainCover s action arity
+      | arity == 2 = case drop (s + 1) code of
+          (FLoadRef 1 : FLoadRef 0 : FGetField o n d : FLdcInt _ : FArrayLoad
+            : FInvokeVirtual po pn pd
+            : FLoadRef 1 : FLoadRef action' : FLoadWord _
+            : FInvokeStatic wo wn wd
+            : FDup : FLdcInt v : FIAdd : FIfEq g : FIReturn : FLabel g' : FPop
+            : FLoadRef 1 : FLoadRef 1 : FGetField ro rn rd : FLdcInt 0 : FArrayLoad
+            : FInvokeStatic vo vn vd : FIReturn : [])
+            | (o, n, d) == (owner, "infos", "[Lghcjvm/rts/Info;")
+            , (po, pn, pd) == pushInfoTriple
+            , action' == action
+            , (wo, wn, wd) == applyWordTriple
+            , v == -2 && g == g'
+            , (ro, rn, rd) == ("ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;")
+            , (vo, vn, vd) == applyVoidTriple -> Just [(s + 10, applyWordTriple)]
+          _ -> Nothing
+      | arity == 3 = case drop (s + 1) code of
+          (FLoadRef 1 : FLoadRef 0 : FGetField o n d : FLdcInt _ : FArrayLoad
+            : FInvokeVirtual po pn pd
+            : FLoadRef 1 : FLoadRef action' : FLoadRef _
+            : FInvokeStatic fo fn fd
+            : FDup : FLdcInt v1 : FIAdd : FIfEq g1 : FIReturn : FLabel g1' : FPop
+            : FLoadRef 1 : FLoadRef 1 : FGetField bo bn bd : FLdcInt 0 : FArrayLoad
+            : FLoadWord _
+            : FInvokeStatic wo wn wd
+            : FDup : FLdcInt v2 : FIAdd : FIfEq g2 : FIReturn : FLabel g2' : FPop
+            : FLoadRef 1 : FLoadRef 1 : FGetField co cn cd : FLdcInt 0 : FArrayLoad
+            : FInvokeStatic vo vn vd : FIReturn : [])
+            | (o, n, d) == (owner, "infos", "[Lghcjvm/rts/Info;")
+            , (po, pn, pd) == pushInfoTriple
+            , action' == action
+            , (fo, fn, fd) == applyRefTriple
+            , v1 == -2 && g1 == g1'
+            , (bo, bn, bd) == ("ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;")
+            , (wo, wn, wd) == applyWordTriple
+            , v2 == -2 && g2 == g2'
+            , (co, cn, cd) == ("ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;")
+            , (vo, vn, vd) == applyVoidTriple ->
+                Just [(s + 10, applyRefTriple), (s + 24, applyWordTriple)]
+          _ -> Nothing
+      | otherwise = Nothing
+    validChainCover = concat
+      [ cover
+      | (s, action, arity, funIdx) <- constructedPaps
+      , length [() | FNew cls <- code, cls == "ghcjvm.rts.Pap"] == 1
+      , length [() | FInvokeSpecial o n d <- code, (o,n,d) == papInitTriple] == 1
+      , Just formal <- [workerFormal funIdx]
+      , formal == arity
+      , arity == 2 || arity == 3
+      , Just cover <- [chainCover s action arity]
       ]
+    -- An ofFunction Pap must be the actual first target, not merely
+    -- an unrelated construction elsewhere in the method. Every later
+    -- application consumes the Pap returned in r[0] by its predecessor.
+    legacyFirst j triple need
+      | j < 7 = False
+      | otherwise = case take 8 (drop (j - 7) code) of
+          [FLoadRef 1, FLoadRef 0, FGetField o n d, FLdcInt idx,
+            FArrayLoad, FInvokeStatic po pn pd, value, FInvokeStatic ao an ad] ->
+              (o, n, d) == (owner, "infos", "[Lghcjvm/rts/Info;")
+              && (po, pn, pd) == papTriple && (ao, an, ad) == triple
+              && workerFormal idx == Just need
+              && (if triple == applyWordTriple then wordValue value else refValue value)
+          _ -> False
+    wordValue (FLoadWord _) = True
+    wordValue (FLdcLong _) = True
+    wordValue _ = False
+    refValue (FLoadRef _) = True
+    refValue _ = False
+    legacySecond first second = second == first + 14 &&
+      case take 7 (drop (first + 8) code) of
+        [FLoadRef 1, FLoadRef 1, FGetField o n d, FLdcInt 0,
+          FArrayLoad, value, FInvokeStatic ao an ad] ->
+            (o, n, d) == ("ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;")
+            && wordValue value && (ao, an, ad) == applyWordTriple
+        _ -> False
+    legacyVoid lastStage = case drop (lastStage + 8) code of
+      [FLoadRef 1, FLoadRef 1, FGetField o n d, FLdcInt 0,
+        FArrayLoad, FInvokeStatic ao an ad, FIReturn] ->
+          (o, n, d) == ("ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;")
+          && (ao, an, ad) == applyVoidTriple
+      _ -> False
+    validLegacyCover = case guardedChain of
+      [(j, t)] | t == applyWordTriple, legacyFirst j t 2, legacyVoid j -> [(j,t)]
+      [(j, t), (k, u)] | t == applyRefTriple, u == applyWordTriple,
+        legacyFirst j t 3, legacySecond j k, legacyVoid k -> [(j,t),(k,u)]
+      _ -> []
     checkAt i = case drop i code of
       FInvokeStatic o n d : rest | (o, n, d) `elem` triples -> case rest of
         FIReturn : _ -> Right ()
+        FDup : FLdcInt v : FIAdd : FIfEq ok : FIReturn : FLabel ok' : FPop : _
+          | v == -2, ok == ok' -> checkStagedPrefix (o, n, d) i
         _ -> Left ("Apply status is not returned immediately at " ++ ctx)
       _ -> Right ()
+    checkStagedPrefix triple i = do
+      unless (triple == applyRefTriple || triple == applyWordTriple)
+        (Left ("Apply staged guard does not continue through applyVoid at " ++ ctx))
+      let kinds = map snd guardedChain
+      unless (kinds == [applyWordTriple] || kinds == [applyRefTriple, applyWordTriple])
+        (Left ("Apply staged prefix is not the worker2 or worker3 chain at " ++ ctx))
+      unless ((i, triple) `elem` validChainCover || (i, triple) `elem` validLegacyCover)
+        (Left ("Apply staged Pap target/arity or continuation disagrees with its closed chain at " ++ ctx))
 
 -- | The terminal raise bridge returns the existing RTS transfer status.
 -- It must not be discarded or replaced by a normal-return status.
@@ -1985,6 +2280,7 @@ checkPapOperand ctx owner moduleMethods = go
 -- count.
 checkFrameDiscipline :: String -> [FinishedOp] -> Either String ()
 checkFrameDiscipline ctx code
+  | hasBoolPush && hasReserve && isAtomicSinglePush = checkCombinedAtomicEntryRole
   | hasBoolPush = checkBoolPushRole
   | not (any isFrameInvoke code) = Right ()
   | hasApplicationPush && not hasReserve =
@@ -2048,6 +2344,16 @@ checkFrameDiscipline ctx code
     papTriple = ("ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
     boolPushAt = [i | (i, FInvokeStatic o n d) <- indexed, (o, n, d) `elem` boolPushTriples]
     hasBoolPush = not (null boolPushAt)
+    atomicPushTriple =
+      ("ghcjvm.rts.AtomicallyFrame", "push"
+      , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Z")
+    newTVarTriple =
+      ("ghcjvm.rts.Stm", "newTVar", "(Ljava/lang/Object;)Lghcjvm/rts/TVar;")
+    isAtomicSinglePush = case boolPushAt of
+      [p] -> case drop p code of
+        (FInvokeStatic o n d : _) -> (o, n, d) == atomicPushTriple
+        _ -> False
+      _ -> False
     checkBoolPushRole = do
       unless (length boolPushAt == 1)
         (Left ("bool frame push is not exactly one install at " ++ ctx))
@@ -2138,6 +2444,126 @@ checkFrameDiscipline ctx code
             | (po, pn, pd) == papTriple -> True
           _ -> False
       ]
+    -- | Combined atomic-entry role for the STM bypass entry: one
+    -- explicit outer-continuation reserve with the exact @(0,1)@
+    -- payload-free or @(0,2)@ saved-payload word\/ref budget and its
+    -- untouched @reserveFailed@ return, the exact
+    -- saved-payload\/owned-resume @Info@ install, then exactly one
+    -- @AtomicallyFrame.push@ bool install with its own atomic reserve
+    -- (the push failure edge returns @reserveFailed@ untouched) and the
+    -- success edge re-entering the SAME slot action or @Pap@ window
+    -- through @Stm.enterNullaryAction@. The @(0,2)@ variant admits
+    -- exactly one TVar save (@FLoadRef 1, FLoadRef tvSlot, pushR@)
+    -- between the outer reserve-failure edge and @pushInfo@, where the
+    -- saved slot must equal the slot stored from the method's single
+    -- @Stm.newTVar@ call result; every other check stays identical
+    -- (exactly one ordinary outer reserve, two untouched
+    -- @reserveFailed@ returns, one resume @pushInfo@, no other raw
+    -- push\/pop, exactly one @AtomicallyFrame.push@ plus one
+    -- @Stm.enterNullaryAction@ re-entering the SAME slot action or
+    -- @Pap@ window, labeled control-flow-free capture prologue). Only
+    -- @AtomicallyFrame.push@ with an explicit reserve reaches this
+    -- role, so the reserve-free bool-push role above and its
+    -- byte-identical 'explicit reserve refuses' negative for the
+    -- sibling dispatch frames are untouched. A @Fiber.reserve@
+    -- failure surfaces through @reserveFailed@ (RAISE\/FAULT), never
+    -- as a resumable yield: both failure edges return immediately.
+    checkCombinedAtomicEntryRole = do
+      unless (length boolPushAt == 1)
+        (Left ("combined atomic entry carries more than one frame push at " ++ ctx))
+      unless (length reserveAt == 1 && length (at reserveTriple) == 1)
+        (Left ("combined atomic entry outer reserve is not exactly one at " ++ ctx))
+      unless (null popRAt && null popWAt)
+        (Left ("combined atomic entry carries raw pop effects at " ++ ctx))
+      r <- case reserveAt of
+        [r'] -> Right r'
+        _ -> Left ("combined atomic entry outer reserve is not exactly one at " ++ ctx)
+      (resLabel, budget) <- case drop (r - 3) code of
+        (FLoadRef 1 : FLdcInt 0 : FLdcInt w : FInvokeVirtual o n d : FIfNe res
+          : FLoadRef 1 : FInvokeVirtual o2 n2 d2 : FIReturn : FLabel res' : _)
+          | (o, n, d) == reserveTriple
+          , (o2, n2, d2) == failedTriple
+          , res == res'
+          , w == 1 || w == 2 -> Right (res, w)
+        _ -> Left ("combined atomic entry outer reserve lacks its exact budget and failure edge at " ++ ctx)
+      case budget of
+        1 -> unless (null (at pushWTriple) && null (at pushRTriple))
+          (Left ("combined atomic entry carries raw push effects at " ++ ctx))
+        _ -> do
+          unless (null (at pushWTriple))
+            (Left ("combined atomic entry carries raw push effects at " ++ ctx))
+          unless (length (at pushRTriple) == 1)
+            (Left ("combined atomic entry carries raw push effects at " ++ ctx))
+      unless (length (at pushInfoTriple) == 1)
+        (Left ("combined atomic entry resume install is not exactly one pushInfo at " ++ ctx))
+      unless (not (any isApplyFrame code))
+        (Left ("combined atomic entry carries an ApplyFrame push at " ++ ctx))
+      unless (length failedAt == 2)
+        (Left ("combined atomic entry lacks its outer and push reserve_failed returns at " ++ ctx))
+      unless (length [() | FInvokeStatic o n d <- code, (o, n, d) == enterTriple] == 1)
+        (Left ("combined atomic entry carries more than its entry call at " ++ ctx))
+      savedSlot <- case budget of
+        1 -> Right Nothing
+        _ -> case [i | (i, FInvokeStatic o n d) <- indexed, (o, n, d) == newTVarTriple] of
+          [i] | i < r - 3 -> case drop (i + 1) code of
+            (FStoreRef slot : _) | slot >= 2 -> Right (Just slot)
+            _ -> Left ("combined atomic entry TVar save lacks its exact newTVar store at " ++ ctx)
+          _ -> Left ("combined atomic entry TVar save lacks its exact newTVar store at " ++ ctx)
+      case take (r - 3) code of
+        (FLabel _ : middle) -> mapM_ forbidPrologueControl middle
+        _ -> Left ("combined atomic entry prefix is not a labeled entry prologue at " ++ ctx)
+      (action, afterAction) <- case drop (r + 1) code of
+        (FIfNe res2 : FLoadRef 1 : FInvokeVirtual o2 n2 d2 : FIReturn : FLabel res2'
+          : FLoadRef 1 : rest1)
+          | res2 == resLabel
+          , res2' == resLabel
+          , (o2, n2, d2) == failedTriple -> do
+              afterSave <- case (budget, savedSlot) of
+                (1, _) -> Right rest1
+                (_, Just slot) -> case rest1 of
+                  (FLoadRef slot' : FInvokeVirtual qo qn qd : FLoadRef 1 : rest')
+                    | slot' == slot
+                    , (qo, qn, qd) == pushRTriple -> Right rest'
+                  _ -> Left ("combined atomic entry TVar save is outside its exact window at " ++ ctx)
+                _ -> Left ("combined atomic entry TVar save is outside its exact window at " ++ ctx)
+              case afterSave of
+                (FLoadRef 0 : FGetField _ fn fd : FLdcInt _ : FArrayLoad
+                  : FInvokeVirtual po pn pd : FLoadRef 1 : operand)
+                  | (fn, fd) == ("infos", "[Lghcjvm/rts/Info;")
+                  , (po, pn, pd) == pushInfoTriple ->
+                      case operand of
+                        (FLoadRef s : FInvokeStatic qo qn qd : rest)
+                          | (qo, qn, qd) == atomicPushTriple, s >= 2 -> Right (Right s, rest)
+                        (FLoadRef 0 : FGetField go gn gd : FLdcInt gi : FArrayLoad
+                          : FInvokeStatic ao an ad : FInvokeStatic qo qn qd : rest)
+                          | (ao, an, ad) == papTriple
+                          , (qo, qn, qd) == atomicPushTriple
+                          , (gn, gd) == ("infos", "[Lghcjvm/rts/Info;") ->
+                              Right (Left [FLoadRef 0, FGetField go gn gd, FLdcInt gi
+                                          , FArrayLoad, FInvokeStatic ao an ad], rest)
+                        _ -> Left ("combined atomic entry bool install lacks its exact fiber and action at " ++ ctx)
+                _ -> Left ("combined atomic entry resume install is outside its exact window at " ++ ctx)
+        _ -> Left ("combined atomic entry resume install is outside its exact window at " ++ ctx)
+      case afterAction of
+        (FIfNe ok : FLoadRef 1 : FInvokeVirtual fo2 fn2 fd2 : FIReturn : FLabel ok'
+          : FLoadRef 1 : reentry)
+          | ok == ok'
+          , (fo2, fn2, fd2) == failedTriple -> case reentry of
+              (FLoadRef s' : FInvokeStatic eo en ed : FIReturn : [])
+                | (eo, en, ed) == enterTriple -> case action of
+                    Right s | s' == s -> Right ()
+                    _ -> Left ("combined atomic entry success edge does not re-enter the first frame operand at " ++ ctx)
+              (FLoadRef 0 : FGetField go gn gd : FLdcInt gi : FArrayLoad
+                : FInvokeStatic po2 pn2 pd2 : FInvokeStatic eo en ed : FIReturn : [])
+                | (po2, pn2, pd2) == papTriple
+                , (gn, gd) == ("infos", "[Lghcjvm/rts/Info;")
+                , (eo, en, ed) == enterTriple -> case action of
+                    Left w
+                      | w == [FLoadRef 0, FGetField go gn gd, FLdcInt gi
+                             , FArrayLoad, FInvokeStatic po2 pn2 pd2] -> Right ()
+                    _ -> Left ("combined atomic entry success edge does not re-enter the first frame operand at " ++ ctx)
+              _ -> Left ("combined atomic entry success edge does not re-enter through enterNullaryAction at " ++ ctx)
+        _ -> Left ("combined atomic entry bool install lacks its exact push failure edge at " ++ ctx)
     checkEntryRole = do
       unless (length reserveAt == 1)
         (Left ("frame reserve is not exactly one reserve before mutation at " ++ ctx))
@@ -2207,11 +2633,14 @@ checkOp ctx owner maxLocals op = case op of
   FPutField o n d -> checkField True o n d
   -- TVar is a transaction cell, not a constructor: it is admitted here
   -- only as a cast target, while 'checkTVarCastWindows' carries the
-  -- exact feed/use window for the STM slice.
-  FCheckCast cls -> unless (cls `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Con$R1", "ghcjvm.rts.Con$R2", "ghcjvm.rts.Con$W1", "ghcjvm.rts.MVar", "ghcjvm.rts.TVar"])
+  -- exact feed/use window for the STM slice. The exact int-array
+  -- target is admitted here only for the bank-erasure restore, while
+  -- 'checkIntArrayCastWindows' carries its bounded feed/use window.
+  FCheckCast cls -> unless (cls `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Con$R1", "ghcjvm.rts.Con$R2", "ghcjvm.rts.Con$W1", "ghcjvm.rts.MVar", "ghcjvm.rts.TVar", "ghcjvm.rts.ThreadId", "[I"])
     (Left ("checkcast target is not an admitted constructor at " ++ ctx))
   FArrayLoad -> Right ()
   FArrayLoadLong -> Right ()
+  FArrayLoadInt -> Right ()
   FArrayStore -> Right ()
   FArrayStoreLong -> Right ()
   FArrayStoreByte -> Right ()

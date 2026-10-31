@@ -58,9 +58,12 @@
 -- void formals ride no bank; word-lane frees ride @Fiber.w@ and
 -- reference-lane frees ride @Fiber.r@.
 --
--- Method set: the entry method alone (@b\<E\>@, @Function@). The two
--- sat private FUNCTION rows (@E+1@ for the child, @E+2@ for the
--- handler) are sibling-placed; the entry only reads those
+-- Method set: the entry method alone (@b\<E\>@, @Function@). The
+-- four sibling-owned private rows (@E+1@ child action @Function@,
+-- @E+2@ handler entry @Function@, @E+3@ handler force @ReturnPoint@,
+-- @E+4@ handler word-result @ReturnPoint@) are sibling-placed
+-- through 'stmSatNestPrivateMethodInfos' (row constructors shared
+-- with 'ModuleStmNestedPrivate'); the entry only reads those
 -- module-table slots through its @loadInfo@ prefixes and must not
 -- double-file the rows in its own infos, or the module uniqueness
 -- gate trips once the sibling methods land.
@@ -108,7 +111,11 @@ import ModuleSchedSat
   , captureSlotEnv
   , satCaptureOps
   , satCapturePlan
-  , satPrivateInfo
+  )
+import ModuleStmNestedPrivate
+  ( nestedChildInfo
+  , nestedHandlerEntryInfo
+  , nestedHandlerResumeInfos
   )
 import ModuleSchedSeq (SchedSat (..))
 import ModuleStmApp
@@ -435,7 +442,7 @@ lowerCatchStmSatNestMethod doc req alt = do
       siteFor (wordsSlot, refsSlot, tagsSlot, actionSlot) idx = SatCaptureSite
         (loadInfo owner idx
           ++ [ FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;"
-             , FInvokeStatic "ghcjvm.rts.Pap" "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Pap;"
+             , FInvokeStatic "ghcjvm.rts.Pap" "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Info;"
              ])
         (loadInfo owner idx)
         wordsSlot refsSlot tagsSlot actionSlot maxLocals
@@ -469,19 +476,21 @@ lowerCatchStmSatNestMethod doc req alt = do
     ("b" ++ show label) "(Lghcjvm/rts/Fiber;)I"
     (mrDocHash req) (mrSrcHash req) maxLocals [entryInfo] code)
 
--- | The two sat private FUNCTION rows at request @entryLabel+1@
--- (child) and @entryLabel+2@ (handler): each sibling action method's
--- method info, derived from the same capture plan as the entry
--- lowering. The formal arity is the source formal count (one for
--- the action-form child, one or two for the proven handler form)
--- and the env lanes come from 'satPrivateInfo' exactly as the
--- scheduling @schedPrivateRows@ do. The call refuses unless the
--- identity proves the nested-sat shape. The sibling action methods own these rows;
--- the entry must not double-file them (its own infos carry only the
--- entry row, or the module uniqueness gate trips). The sat action
--- methods themselves stay sibling-owned: they bind the captured
--- environment from the incoming banks and replay their source
--- bodies through the existing REF tail lowering.
+-- | The four sibling-owned private rows at request @entryLabel+1@
+-- (child action) through @entryLabel+4@ (handler word-result
+-- resume): the child @Function@ row and the handler entry @Function@
+-- row, derived from the same capture plan as the entry lowering
+-- through the shared 'ModuleStmNestedPrivate' row constructors, plus
+-- the handler force and word-result @ReturnPoint@ rows. The formal
+-- arity is the source formal count (one for the action-form child,
+-- two for the proven handler form); the handler entry additionally
+-- counts the applied exception the RTS delivers through the
+-- saturated handler @Pap@ (@Pap.enter@ installs capture refs ahead
+-- of applied refs, so the entry reads one more incoming ref than the
+-- capture environment holds). The call refuses unless the identity
+-- proves the nested-sat shape. The sibling private lanes own these
+-- rows; the entry must not double-file them (its own infos carry
+-- only the entry row, or the module uniqueness gate trips).
 stmSatNestPrivateMethodInfos :: AstDoc -> LM.Identity -> Integer -> Either String [MethodInfo]
 stmSatNestPrivateMethodInfos doc wanted entryLabel = do
   shape <- satNestDiagnosis doc wanted
@@ -491,18 +500,19 @@ stmSatNestPrivateMethodInfos doc wanted entryLabel = do
   handlerQuad <- findQuad (csaHandler shape) quads
   (_, childCapture) <- planSatCapture formals childQuad
   (_, handlerCapture) <- planSatCapture formals handlerQuad
-  unless (entryLabel + 2 <= 2147483647)
+  unless (entryLabel + 4 <= 2147483647)
     (Left (family ++ " nested sat private placement exceeds Info-index bounds"))
-  let (childName, _, childW, childR) = satPrivateInfo childCapture
-      (handlerName, _, handlerW, handlerR) = satPrivateInfo handlerCapture
   unless (satArityLeft childCapture == 1)
     (Left (family ++ " nested sat child arity disagrees with its action form"))
-  let handlerArity = satArityLeft handlerCapture
-  unless (handlerArity == 1 || handlerArity == 2)
+  unless (satArityLeft handlerCapture == 2)
     (Left (family ++ " nested sat handler arity disagrees with its proven form"))
-  Right [ MethodInfo (fromInteger (entryLabel + 1)) Function childName 1 childW childR 0 0 False
-        , MethodInfo (fromInteger (entryLabel + 2)) Function handlerName handlerArity handlerW handlerR 0 0 False
-        ]
+  childInfo <- case nestedChildInfo childCapture entryLabel of
+    Right proven -> Right proven
+    Left why -> Left (family ++ " nested sat child row disagrees with source: " ++ why)
+  handlerInfo <- case nestedHandlerEntryInfo handlerCapture entryLabel of
+    Right proven -> Right proven
+    Left why -> Left (family ++ " nested sat handler row disagrees with source: " ++ why)
+  Right ([childInfo, handlerInfo] ++ nestedHandlerResumeInfos entryLabel)
 
 -- | Assembly re-derivation: re-lower the bound entry through the
 -- nested-sat lowering and demand exact method equality, so a
@@ -522,11 +532,12 @@ chain beside the stmRetryShape line; import ModuleStmSatNest
 
       else if satNestShape doc ident then assembleSatNestAlt ident entryGlobal blockGlobals
 
-   Assembler (beside assembleEntrySeqAlt; placement owns three
-   contiguous labels, the entry plus its two sat private rows):
+   Assembler (beside assembleEntrySeqAlt; placement owns five
+   contiguous labels: the entry plus the child action, the handler
+   entry, the handler force and the handler word-result resumes):
 
     assembleSatNestAlt ident_ label labels = do
-      unless (labels == [label, label + 1, label + 2]) (Left "STM nested-sat placement needs the entry plus its two sat private labels")
+      unless (labels == [label, label + 1, label + 2, label + 3, label + 4]) (Left "STM nested-sat placement needs the entry plus its four private labels")
       shape <- case satNestFacts doc ident_ of
         Just shape -> Right shape
         Nothing -> Left ("internal: STM nested-sat placement without a source-proven shape: " ++ LM.identityKey ident_)
@@ -545,16 +556,21 @@ chain beside the stmRetryShape line; import ModuleStmSatNest
 2. Envelope collection\/assembly gates
 (native-hs\/plan-model\/ModuleEnvelope.hs; import ModuleStmSatNest
 (satNestShape, lowerCatchStmSatNestMethod, checkStmSatNestJoin,
-stmSatNestPrivateMethodInfos)):
+stmSatNestPrivateMethodInfos); import ModuleStmNestedPrivateChild
+(lowerNestedPrivateChildMethod, checkNestedPrivateChildJoin);
+import ModuleStmNestedPrivateHandler
+(lowerNestedPrivateHandlerMethods, checkNestedPrivateHandlerJoin)):
 
    helperLowerOne, beside the sat-lane guard: a nested-sat lane
    guarded by satNestShape through lowerCatchStmSatNestMethod
-   (@Right [method]@ on success; the entry method alone — the two
-   sat action methods lower under the sibling-owned private rows
-   through the existing REF tail lowering). helperLowerOrdinary
-   repeats the lane beside the sat-lane fallback guard. The
-   @isRefBinding@ partitions admit the shape beside the existing
-   STM application shapes.
+   (@Right [method]@ on success; the entry method alone — the child
+   action method lowers through 'lowerNestedPrivateChildMethod' at
+   @entryLabel+1@ and the handler triple through
+   'lowerNestedPrivateHandlerMethods' at
+   @entryLabel+2..entryLabel+4@ under the same entry binding).
+   helperLowerOrdinary repeats the lane beside the sat-lane fallback
+   guard. The @isRefBinding@ partitions admit the shape beside the
+   existing STM application shapes.
 
    Collection join: beside the sat-lane method-equality gate that
    compares re-derived methods, add:
@@ -563,10 +579,21 @@ stmSatNestPrivateMethodInfos)):
         Right () -> Right ()
         Left why -> Left (InvalidDocument ("library STM nested-sat join contradicts its source shape: " ++ why))
 
-   The collection files the two private FUNCTION rows from
-   'stmSatNestPrivateMethodInfos' (child at @entryLabel+1@, handler
-   at @entryLabel+2@) and proves the entry method's infos carry
-   only the entry row.
+   plus the child and handler joins over the sibling-owned slices:
+
+      case checkNestedPrivateChildJoin doc req appAlt childMethod of
+        Right () -> Right ()
+        Left why -> Left (InvalidDocument ("library STM nested-sat child join contradicts its source shape: " ++ why))
+      case checkNestedPrivateHandlerJoin doc req appAlt handlerMethods of
+        Right () -> Right ()
+        Left why -> Left (InvalidDocument ("library STM nested-sat handler join contradicts its source shape: " ++ why))
+
+   The collection files the four private rows from
+   'stmSatNestPrivateMethodInfos' (child action at @entryLabel+1@,
+   handler entry at @entryLabel+2@, handler force at @entryLabel+3@,
+   handler word-result at @entryLabel+4@) and proves the entry
+   method's infos carry only the entry row. All five supplied methods
+   join under the one binding (one entry, one child, three handler).
 
 3. Validator (native-hs\/plan-model\/FinishedMethod.hs; Root
 review): admit exactly 'proposedStmSatNestAdmissions' into

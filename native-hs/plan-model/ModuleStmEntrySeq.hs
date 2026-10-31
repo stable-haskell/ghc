@@ -727,26 +727,30 @@ proposedStmEntrySeqAdmissions =
 -- the force-read @CaseResume@ at @entryLabel+2@ with one incoming
 -- ref (the forced atom value in @r[0]@) and one saved ref (the
 -- @TVar#@), and the terminal @CaseWordResume@ at @entryLabel+3@
--- with one incoming ref (the forced read value in @r[0]@), one saved
--- ref (the @TVar#@) and one saved word (the atom int).
+-- with one incoming ref (the forced read value in @r[0]@) and one
+-- saved word (the atom int). The terminal frame carries no saved
+-- ref: the @TVar#@ is live only through the force resumes (the
+-- terminal pops it nowhere and loads it nowhere), so the word
+-- resume claims exactly the frozen @CaseWordResume@ shape
+-- (1 incoming ref, 0 saved refs, 1 saved word).
 entrySeqResumes :: Integer -> [CaseResume]
 entrySeqResumes entryLabel =
   [ CaseResume (entryLabel + 1) 1 1
   , CaseResume (entryLabel + 2) 1 1
-  , CaseWordResume (entryLabel + 3) 1 1 1
+  , CaseWordResume (entryLabel + 3) 1 0 1
   ]
 
 -- | The entry @Function@ row plus the three resume @ReturnPoint@
 -- rows the parent files. The resume derivation matches the
 -- collection rule for @CaseResume@\/@CaseWordResume@ rows
 -- byte-for-byte (arity @1@; @R@\/@F1@: @0W1R@ incoming, @0W1R@
--- saved; @F2@: @0W1R@ incoming, @1W1R@ saved).
+-- saved; @F2@: @0W1R@ incoming, @1W0R@ saved).
 entrySeqMethodInfos :: Integer -> [MethodInfo]
 entrySeqMethodInfos entryLabel =
   [ MethodInfo (fromInteger entryLabel) Function ("b" ++ show entryLabel) 1 0 0 0 0 False
   , MethodInfo (fromInteger (entryLabel + 1)) ReturnPoint ("b" ++ show (entryLabel + 1)) 1 0 1 0 1 False
   , MethodInfo (fromInteger (entryLabel + 2)) ReturnPoint ("b" ++ show (entryLabel + 2)) 1 0 1 0 1 False
-  , MethodInfo (fromInteger (entryLabel + 3)) ReturnPoint ("b" ++ show (entryLabel + 3)) 1 0 1 1 1 False
+  , MethodInfo (fromInteger (entryLabel + 3)) ReturnPoint ("b" ++ show (entryLabel + 3)) 1 0 1 1 0 False
   ]
 
 -- | The sibling-owned resume @ReturnPoint@ rows alone (the rows the
@@ -918,16 +922,18 @@ lowerStmEntrySeqEntry doc req alt = do
     (mrDocHash req) (mrSrcHash req) 7 [info] code)
 
 -- | Stage the incoming @r[0]@ box for entry: the exact local-enter
--- window the sibling Main continuation pins (@storeRef0 bankRef0@).
+-- window the sibling Main continuation pins (@storeRef0 bankRef0@:
+-- array and index first, the staged value last — @aastore@ consumes
+-- array,index,value in that order).
 stageBox :: [FinishedOp]
 stageBox =
   [ FLoadRef 1
   , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
   , FLdcInt 0
-  , FArrayLoad
   , FLoadRef 1
   , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
   , FLdcInt 0
+  , FArrayLoad
   , FArrayStore
   ]
 
@@ -1010,11 +1016,12 @@ lowerStmEntrySeqForceAtom doc req alt = do
 
 -- | Lower the force-read resume @b\<F1\>@: pop the frame point and
 -- the saved @TVar#@, unbox the forced atom value (WHNF: the @R@
--- entry returned it), run the @readTVarIO#@ observe, save the
--- @TVar#@ and the atom word across the force, install the terminal
--- resume, stage the observed box and ENTER it. The read box is never
--- cast here. Reserve budget @(1,2)@: one pushed word, one pushed ref,
--- plus the pushed resume @Info@.
+-- entry returned it), run the @readTVarIO#@ observe over the saved
+-- @TVar#@ local (checkcast to @TVar@ first — the local rides @popR@
+-- as @Object@), save the atom word across the force, install the
+-- terminal resume, stage the observed box and ENTER it. The read box
+-- is never cast here. Reserve budget @(1,2)@: one pushed word, one
+-- pushed ref, plus the pushed resume @Info@.
 lowerStmEntrySeqForceRead :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String FinishedMethod
 lowerStmEntrySeqForceRead doc req alt = do
   (shape, _, _, forceRead, terminal, _, _) <- seqPrelude doc req alt
@@ -1022,7 +1029,7 @@ lowerStmEntrySeqForceRead doc req alt = do
       info = MethodInfo forceRead ReturnPoint ("b" ++ show forceRead) 1 0 1 0 1 False
       (_, _, readDesc) = readTVarIOTriple
       code = [FLabel ("b" ++ show forceRead)]
-        ++ reserveSegment ("b" ++ show forceRead ++ "ok") 1 2
+        ++ reserveSegment ("b" ++ show forceRead ++ "ok") 1 1
         ++ popFrameHead
         ++ [ FLoadRef 1
            , FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
@@ -1033,11 +1040,9 @@ lowerStmEntrySeqForceRead doc req alt = do
            , FGetField "ghcjvm.rts.Con$W1" "w0" "J"
            , FStoreWord atomWordSlot
            , FLoadRef tvSlot
+           , FCheckCast "ghcjvm.rts.TVar"
            , FInvokeStatic "ghcjvm.rts.Stm" "readTVarIO" readDesc
            , FStoreRef readSlot
-           , FLoadRef 1
-           , FLoadRef tvSlot
-           , FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"
            , FLoadRef 1
            , FLoadWord atomWordSlot
            , FInvokeVirtual "ghcjvm.rts.Fiber" "pushW" "(J)V"
@@ -1056,25 +1061,24 @@ lowerStmEntrySeqForceRead doc req alt = do
     ("b" ++ show forceRead) "(Lghcjvm/rts/Fiber;)I"
     (mrDocHash req) (mrSrcHash req) 7 [info] code)
 
--- | Lower the terminal resume @b\<F2\>@: pop the frame point, the
--- saved atom word and the saved @TVar#@, unbox the forced read value
--- (WHNF: the @F1@ entry returned it), replay the source arithmetic
--- on the word lane, publish the final word into @Fiber.w[0]@ and
--- return the dispatcher status @Abi.RETURN@ (2). No reserve: the
--- terminal pushes nothing and enters nothing.
+-- | Lower the terminal resume @b\<F2\>@: pop the frame point and
+-- the saved atom word, unbox the forced read value (WHNF: the @F1@
+-- entry returned it), replay the source arithmetic on the word lane,
+-- publish the final word into @Fiber.w[0]@ and return the
+-- dispatcher status @Abi.RETURN@ (2). The @TVar#@ rides no terminal
+-- frame: it is live only through the force resumes, so the word
+-- resume claims the frozen shape with zero saved refs. No reserve:
+-- the terminal pushes nothing and enters nothing.
 lowerStmEntrySeqTerminal :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String FinishedMethod
 lowerStmEntrySeqTerminal doc req alt = do
   (shape, _, _, _, terminal, _, _) <- seqPrelude doc req alt
   let owner = ownerOf doc
-      info = MethodInfo terminal ReturnPoint ("b" ++ show terminal) 1 0 1 1 1 False
+      info = MethodInfo terminal ReturnPoint ("b" ++ show terminal) 1 0 1 1 0 False
       code = [FLabel ("b" ++ show terminal)]
         ++ popFrameHead
         ++ [ FLoadRef 1
            , FInvokeVirtual "ghcjvm.rts.Fiber" "popW" "()J"
            , FStoreWord atomWordSlot
-           , FLoadRef 1
-           , FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
-           , FStoreRef tvSlot
            ]
         ++ bankRef 0
         ++ [ FCheckCast "ghcjvm.rts.Con$W1"
@@ -1156,7 +1160,7 @@ resume claim rows for entry-seq alternatives derive from
 alternative: expected claims are the entry info plus
 'entrySeqResumeInfos' for the proven shape — two @CaseResume@ rows
 (@R@, @F1@: 1 incoming ref, 1 saved ref) plus one @CaseWordResume@
-row (@F2@: 1 incoming ref, 1 saved ref, 1 saved word) — and all four
+row (@F2@: 1 incoming ref, 0 saved refs, 1 saved word) — and all four
 supplied methods join under the one binding through
 'checkStmEntrySeqJoin'). The entry method must not double-file the
 resume rows: its infos carry only the entry row. The worker label

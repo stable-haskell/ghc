@@ -123,13 +123,16 @@ import ModuleRefTailLower
 import ModuleStmMainLower
   ( MainBindingKind (..)
   , MainContTail (..)
+  , MainMain1Proof (..)
+  , MainMain1Tail (..)
   , MainRunContProof (..)
   , MainWMainProof (..)
   , MainWMainTail (..)
   , classifyMainBinding
-  , lowerMainBindingMethod
+  , lowerMainBindingMethodWith
   , mainBindingItem
   , mainDriverResumeKey
+  , mainMain1Proof
   , mainMain1ResumeKey
   , mainMain1Shape
   , mainPrintResumeKey
@@ -143,6 +146,7 @@ import ModuleStmMainLower
   , mainWMainShape
   , mainWRunImportShape
   )
+import ModuleStmMainTables (mkMainTables)
 
 -- | Routing-only shape facts for one closed REF\/VOID candidate: the
 -- validated source item plus its caller kind and formal count. The
@@ -645,11 +649,15 @@ refForwardTailAttempt doc imports statics entries (ident, _, _) docHash srcHash 
 -- entry declaration, its owned-tail result-target declaration (an
 -- imported tail resolves through the imports table instead), and its
 -- two coordinator-placed resume declarations at entry-index +1/+2.
--- A driver needs one entry declaration per worker level, one
--- coordinator-placed resume declaration per level at entry-index
--- +level, and three coordinator-placed print-finale declarations per
--- print level; a unit main1 needs its single resume declaration at
--- entry-index +1.
+-- A driver needs one entry declaration per worker level, its direct
+-- owned-tail result-target declaration (an imported tail resolves
+-- through the imports table instead), one coordinator-placed resume
+-- declaration per level at entry-index +level, and three
+-- coordinator-placed print-finale declarations per print level; a
+-- unit main1 needs its proven driver entry declaration, its direct
+-- owned-tail result-target declaration (imported and rebuild tails
+-- resolve through the imports and constructor tables instead), and
+-- its single resume declaration at entry-index +1.
 -- Every placed row is resolved through 'refDeclFor' over the placed
 -- entry triples, so a missing or disagreeing row refuses here with
 -- its precise message instead of reaching the lowering undeclared.
@@ -691,6 +699,11 @@ mainExtraDecls doc entries ident entryIdx = do
           ("STM Main driver resume placement exceeds Info-index bounds: "
             ++ LM.prettyIdentity ident)))
       workerDecls <- mapM (placedDecl "driver worker" . fst) levels
+      targetDecls <- case mwmTail proof of
+        WMainDirect (ContTailOwned target _) ->
+          (: []) <$> placedDecl "driver result target" target
+        WMainDirect _ -> Right []
+        WMainPrint _ -> Right []
       printDecls <- case mwmTail proof of
         WMainDirect _ -> Right []
         WMainPrint _ ->
@@ -706,11 +719,25 @@ mainExtraDecls doc entries ident entryIdx = do
                        [("outer", Thunk, 0, 1), ("inner", Thunk, 0, 2), ("hput", ReturnPoint, 1, 3)] ]
       let resumeDecl level = RefInfoDecl (mainDriverResumeKey ident level)
             ReturnPoint 1 (entryIdx + level) ("b" ++ show (entryIdx + level))
-      Right (workerDecls ++ map resumeDecl [1 .. count] ++ printDecls)
+      Right (workerDecls ++ targetDecls ++ map resumeDecl [1 .. count] ++ printDecls)
     KindMain1Unit -> do
+      proof <- case mainMain1Proof doc ident of
+        Right found -> Right found
+        Left why -> Left (RefJoinContradiction
+          ("STM Main unit proof disagrees with source: " ++ why))
+      driverDecl <- placedDecl "main1 driver" (mm1Driver proof)
+      targetDecls <- case mm1Tail proof of
+        Main1TailOwned target _ ->
+          (: []) <$> placedDecl "main1 result target" target
+        Main1TailImport _ _ -> Right []
+        Main1TailUnit _ -> Right []
+      unless (toInteger entryIdx + 1 <= 2147483647)
+        (Left (RefJoinContradiction
+          ("STM Main unit resume placement exceeds Info-index bounds: "
+            ++ LM.prettyIdentity ident)))
       let resumeDecl = RefInfoDecl (mainMain1ResumeKey ident)
             ReturnPoint 1 (entryIdx + 1) ("b" ++ show (entryIdx + 1))
-      Right [resumeDecl]
+      Right ([driverDecl] ++ targetDecls ++ [resumeDecl])
     _ -> Left (RefJoinContradiction
       ("STM Main attempt engages a non-lowered Main family: " ++ LM.prettyIdentity ident))
   where
@@ -751,29 +778,38 @@ mainJoinContext doc imports statics entries ident = do
 -- | Attempt one placed entry through the STM Main lane: engage it,
 -- derive the context from the validated request tables plus the
 -- entry declaration and the lowering-verified extra declarations,
--- and lower. Engagement is the three lowered shapes only
--- ('mainWRunImportShape', 'mainRunForwardShape',
--- 'mainRunContinuationShape'); anything else keeps the caller's own
--- verdict with 'Nothing'. 'Just' carries the lane verdict. Lowering
--- refusals classify through 'classifyMainJoin' (parent-owned
--- mapping: unprovable-source refusals stay scope declines,
--- placement and declaration disagreements refuse as join
+-- prove the request constructor table against the source document's
+-- boxed rows ('ModuleStmMainTables.mkMainTables'), and lower through
+-- the tables-carrying dispatch. Engagement is the five lowered
+-- shapes only ('mainWRunImportShape', 'mainRunForwardShape',
+-- 'mainRunContinuationShape', 'mainWMainShape', 'mainMain1Shape');
+-- anything else keeps the caller's own verdict with 'Nothing'.
+-- 'Just' carries the lane verdict. A tables-agreement failure
+-- contradicts the bound request itself and refuses as a join
+-- contradiction; lowering refusals classify through
+-- 'classifyMainJoin' (unprovable-source refusals stay scope
+-- declines, placement and declaration disagreements refuse as join
 -- contradictions).
 mainAttempt
   :: AstDoc
   -> [LM.Import]
   -> [LM.StaticEntry]
+  -> [LM.Constructor]
   -> [(LM.Identity, Integer, [MethodInfo])]
   -> (LM.Identity, Integer, [MethodInfo])
   -> String
   -> String
   -> Maybe (Either RefJoinRefusal [FinishedMethod])
-mainAttempt doc imports statics entries (ident, _, _) docHash srcHash
+mainAttempt doc imports statics ctors entries (ident, _, _) docHash srcHash
   | not (mainWRunImportShape doc ident || mainRunForwardShape doc ident
       || mainRunContinuationShape doc ident || mainWMainShape doc ident
       || mainMain1Shape doc ident) = Nothing
   | otherwise = Just $ do
       (ctx, item) <- mainJoinContext doc imports statics entries ident
-      case lowerMainBindingMethod ctx docHash srcHash doc item of
+      mctx <- case mkMainTables doc ctors of
+        Right tables -> Right tables
+        Left why -> Left (RefJoinContradiction
+          ("STM Main constructor tables disagree with source: " ++ why))
+      case lowerMainBindingMethodWith ctx mctx docHash srcHash doc item of
         Right methods -> Right methods
         Left why -> Left (classifyMainJoin why)

@@ -172,12 +172,19 @@ import ModuleStmEntrySeqWorker (checkStmEntrySeqWorkerJoin, entrySeqWorkerShape,
 import ModuleStmEntrySeq (checkStmEntrySeqJoin, entrySeqShape, lowerStmEntrySeqMethods)
 import ModuleStmEntrySeqBypass (bypassBranchShape, bypassShape, checkStmEntrySeqBypassBranchJoin, checkStmEntrySeqBypassJoin, lowerBypassBranchMethods, lowerStmEntrySeqBypassMethods)
 import ModuleStmEntrySeqForward (checkStmEntrySeqForwardJoin, forwardShape, lowerStmEntrySeqForwardMethods)
+import ModuleStmEntrySeqHandler (checkStmEntrySeqHandlerJoin, handlerShape, lowerStmEntrySeqHandlerMethods)
+import ModuleStmEntrySeqRebox (checkStmEntrySeqReboxJoin, lowerStmEntrySeqReboxMethods, reboxShape)
 import ModuleStmEntrySeqLiteral (checkStmEntrySeqLiteralJoin, literalShape, lowerStmEntrySeqLiteralMethods)
-import ModuleStmMainLower (checkStmMainJoin, mainBindingItem, mainMain1Shape, mainRunContinuationShape, mainRunForwardShape, mainWMainShape, mainWRunImportShape)
+import ModuleStmMainLower (checkStmMainJoinWith, mainBindingItem, mainMain1Shape, mainRunContinuationShape, mainRunForwardShape, mainWMainShape, mainWRunImportShape)
+import ModuleStmMainTables (mkMainTables)
+import ModuleParkedInputLower (lowerParkedInputMethods, parkedInputShape)
 import ModuleStmApp (catchRetryAppShape, catchStmAppShape)
 import ModuleStmAppLower (catchStmDirectDiagnosis, lowerCatchRetryAppMethod, lowerCatchStmDirectMethod, lowerCatchStmSatMethod)
 import ModuleStmSatActionLower (lowerCatchStmSatActionMethod)
+import ModuleStmSatDirectApp (directAppShape, lowerCatchStmSatDirectAppMethod)
 import ModuleStmSatNest (checkStmSatNestJoin, lowerCatchStmSatNestMethod, satNestShape)
+import ModuleStmNestedPrivateChild (checkNestedPrivateChildJoin, lowerNestedPrivateChildMethod)
+import ModuleStmNestedPrivateHandler (checkNestedPrivateHandlerJoin, lowerNestedPrivateHandlerMethods)
 import ModuleListConstructorLetLower (listConstructorLetShape)
 import ModuleLazyListTakePlan (lazyListTakeSourceShape)
 import ModuleLazyListTakeMethods (lowerLazyListTakeMethods)
@@ -490,8 +497,12 @@ collectionEnvelope docHash srcHash raw doc = do
   -- selection, planning and block plans entirely; the producer emits
   -- their body alternative from the same probe, so the two agree by
   -- construction. Nullary CAFs still need the scalar/frame plan
-  -- first: only probe-claimed bodies take this lane.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || entrySeqWorkerShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || isDirectCatchStm doc (docIdent binding) || satNestShape doc (docIdent binding) || catchStmAppShape doc (docIdent binding) || bypassBranchShape doc (docIdent binding) || bypassShape doc (docIdent binding) || forwardShape doc (docIdent binding) || literalShape doc (docIdent binding) || entrySeqShape doc (docIdent binding) || mainWRunImportShape doc (docIdent binding) || mainRunForwardShape doc (docIdent binding) || mainRunContinuationShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
+  -- first: only probe-claimed bodies take this lane. The Main
+  -- sequencing driver, the Main unit continuation and the parked
+  -- input families skip selection the same way: they lower through
+  -- their proof-carrying lanes below ('lowerOne'), never through a
+  -- scalar plan.
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || entrySeqWorkerShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || isDirectCatchStm doc (docIdent binding) || satNestShape doc (docIdent binding) || catchStmAppShape doc (docIdent binding) || bypassBranchShape doc (docIdent binding) || bypassShape doc (docIdent binding) || forwardShape doc (docIdent binding) || literalShape doc (docIdent binding) || handlerShape doc (docIdent binding) || reboxShape doc (docIdent binding) || entrySeqShape doc (docIdent binding) || mainWRunImportShape doc (docIdent binding) || mainRunForwardShape doc (docIdent binding) || mainRunContinuationShape doc (docIdent binding) || mainWMainShape doc (docIdent binding) || mainMain1Shape doc (docIdent binding) || parkedInputShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> case refBodyShape doc (docIdent binding) of
           Just _ -> True
@@ -604,8 +615,56 @@ collectionEnvelope docHash srcHash raw doc = do
         -- is the existing word-result carrier, not a new version.
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, boxedWordCallShape doc ident ->
           either (Left . InvalidDocument) Right (lowerBoxedWordCallMethods doc req alt)
+    -- The discard handler re-derives through the same
+    -- whole-handler lowering as the library lane above, so lowering
+    -- and assembly agree by construction.
+    -- The discard handler preempts the generic case alternative
+    -- below for the same reason as the library lane above: the
+    -- generic case classifier accepts the handler unwrap shape
+    -- structurally but cannot lower the worker delegate.
+        (_, _, Nothing, _) | Just handlerAlt <- lookupAlt ident, handlerShape doc ident ->
+          case lowerStmEntrySeqHandlerMethods doc req handlerAlt of
+            Right handlerMethods -> Right handlerMethods
+            Left why -> Left (InvalidDocument ("library STM discard handler contradicts its source shape: " ++ why))
+        -- The solo-rebox wrapper re-derives through the same
+        -- whole-wrapper lowering as the library lane above, so
+        -- lowering and assembly agree by construction.
+        (_, _, Nothing, _) | Just reboxAlt <- lookupAlt ident, reboxShape doc ident ->
+          case lowerStmEntrySeqReboxMethods doc req reboxAlt of
+            Right reboxMethods -> Right reboxMethods
+            Left why -> Left (InvalidDocument ("library STM solo-rebox contradicts its source shape: " ++ why))
+        -- The STM Main families lower through the coordinator-derived
+        -- attempt with the validated source-bound constructor tables
+        -- ('ModuleStmMainTables.mkMainTables' over 'mrConstructors'),
+        -- exactly as on the library lane. The arm sits ahead of the
+        -- generic case arm below: the generic case classifier accepts
+        -- the Main continuation and driver case spines structurally
+        -- but cannot lower them, while the Main classifier proves
+        -- each engaged binding exactly. Handler and rebox keep
+        -- priority above, as on the library lane.
+        (_, _, Nothing, _)
+          | mainWRunImportShape doc ident || mainRunForwardShape doc ident
+              || mainRunContinuationShape doc ident || mainWMainShape doc ident
+              || mainMain1Shape doc ident ->
+          case mainAttempt doc (mrImports req) (mrStatics req) (mrConstructors req) placedTriples entryTriple docHash srcHash of
+            Nothing -> Left (InvalidDocument ("collection STM Main entry does not engage: " ++ LM.prettyIdentity ident))
+            Just res -> case res of
+              Right mainMethods -> Right mainMethods
+              Left (RefScopeDecline why) -> Left (UnsupportedShape why)
+              Left (RefJoinContradiction why) -> Left (InvalidDocument why)
+        -- The parked input families lower through their source-proven
+        -- whole-program lowering against the verified RTS legs,
+        -- selected by body proof ('parkedInputShape'), never by
+        -- fixture spelling. The arm sits just before the generic
+        -- case fallback, which spuriously admits some parked shapes
+        -- it cannot lower; the shapes are disjoint from every other
+        -- lane by construction.
+        (_, _, Nothing, _) | Just parkedAlt <- lookupAlt ident, parkedInputShape doc ident ->
+          case lowerParkedInputMethods doc req parkedAlt of
+            Right parkedMethods -> Right parkedMethods
+            Left why -> Left (InvalidDocument ("collection parked input contradicts its source shape: " ++ why))
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, caseShape doc ident ->
-          either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
+          either (Left . InvalidDocument . ((LM.prettyIdentity ident ++ ": ") ++)) Right (lowerRefCaseMethods doc req alt)
         -- The exact terminal raise# worker lowers through its
         -- already-checked source lowering.
         (_, _, Nothing, _) | Just raiseAlt <- lookupAlt ident, raiseTailShape doc ident ->
@@ -696,6 +755,17 @@ helperEntryPresent doc =
       not (null reps) && deadEnd /= Just True
     isPlannedRhs _ = False
 
+-- | Route the sat tail for one single-sat @catchSTM#@ entry: a
+-- direct-application sat lowers through the direct-app action, every
+-- other sat shape through the case-analysis action. Both envelope
+-- lanes (library and re-derivation) use this route, so they agree by
+-- construction; each action refuses the other's family precisely.
+lowerSatTailMethod :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String FinishedMethod
+lowerSatTailMethod doc req satAlt =
+  if directAppShape doc (rbaIdent satAlt)
+    then lowerCatchStmSatDirectAppMethod doc req satAlt
+    else lowerCatchStmSatActionMethod doc req satAlt
+
 -- | The entryless collection join for one helper document: the same
 -- stages as 'collectionEnvelope' — admission, placements, the REF
 -- partition, scalar selection, per-block plans, the validated request
@@ -711,8 +781,12 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   let codeBindings = [binding | binding@(DocCode _ _ _ _ _) <- classified]
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
-  -- classified before any scalar selection query.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || entrySeqWorkerShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || isDirectCatchStm doc (docIdent binding) || satNestShape doc (docIdent binding) || catchStmAppShape doc (docIdent binding) || bypassBranchShape doc (docIdent binding) || bypassShape doc (docIdent binding) || forwardShape doc (docIdent binding) || literalShape doc (docIdent binding) || entrySeqShape doc (docIdent binding) || mainWRunImportShape doc (docIdent binding) || mainRunForwardShape doc (docIdent binding) || mainRunContinuationShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
+  -- classified before any scalar selection query. The Main
+  -- sequencing driver, the Main unit continuation and the parked
+  -- input families skip selection the same way: they lower through
+  -- their proof-carrying lanes below ('helperLowerOne'), never
+  -- through a scalar plan.
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || entrySeqWorkerShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || isDirectCatchStm doc (docIdent binding) || satNestShape doc (docIdent binding) || catchStmAppShape doc (docIdent binding) || bypassBranchShape doc (docIdent binding) || bypassShape doc (docIdent binding) || forwardShape doc (docIdent binding) || literalShape doc (docIdent binding) || handlerShape doc (docIdent binding) || reboxShape doc (docIdent binding) || entrySeqShape doc (docIdent binding) || mainWRunImportShape doc (docIdent binding) || mainRunForwardShape doc (docIdent binding) || mainRunContinuationShape doc (docIdent binding) || mainWMainShape doc (docIdent binding) || mainMain1Shape doc (docIdent binding) || parkedInputShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> case refBodyShape doc (docIdent binding) of
           Just _ -> True
@@ -778,8 +852,46 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
       either (Left . InvalidDocument) Right (lowerAlgebraicEntryMethods doc req alt)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] =
       either (Left . InvalidDocument) Right (lowerBoxedWordCallMethods doc req alt)
+  -- The discard handler lowers through its source-proven
+  -- whole-handler lowering: the entry method plus the single
+  -- word-result resume method under the shared entry binding. This
+  -- arm sits ahead of the generic case arm below as well as the Main
+  -- run-continuation arm: the generic case classifier accepts the
+  -- handler unwrap shape structurally but cannot lower the worker
+  -- delegate, while the Main classifier matches the same outer
+  -- family. Family plus order keeps all three sides.
+  | [handlerAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, handlerShape doc ident] =
+      case lowerStmEntrySeqHandlerMethods doc req handlerAlt of
+        Right handlerMethods -> case checkStmEntrySeqHandlerJoin doc req handlerAlt handlerMethods of
+          Right () -> Right handlerMethods
+          Left why -> Left (InvalidDocument ("library STM discard handler contradicts its source shape: " ++ why))
+        Left why -> Left (InvalidDocument ("library STM discard handler contradicts its source shape: " ++ why))
+  -- The solo-rebox wrapper lowers through its source-proven
+  -- whole-wrapper lowering: the entry method plus the single
+  -- word-result resume method under the shared entry binding. This
+  -- arm sits beside the handler arm above, ahead of the generic case
+  -- arm below as well as the Main run-continuation arm: the generic
+  -- case classifier accepts the rebox shape structurally but cannot
+  -- lower the worker delegate, while the Main classifier matches the
+  -- same inner family. Family plus order keeps all three sides.
+  | [reboxAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, reboxShape doc ident] =
+      case lowerStmEntrySeqReboxMethods doc req reboxAlt of
+        Right reboxMethods -> case checkStmEntrySeqReboxJoin doc req reboxAlt reboxMethods of
+          Right () -> Right reboxMethods
+          Left why -> Left (InvalidDocument ("library STM solo-rebox contradicts its source shape: " ++ why))
+        Left why -> Left (InvalidDocument ("library STM solo-rebox contradicts its source shape: " ++ why))
+  -- The parked input families lower through their source-proven
+  -- whole-program lowering against the verified RTS legs, selected
+  -- by body proof ('parkedInputShape'), never by fixture spelling.
+  -- The arm sits just before the generic case fallback, which
+  -- spuriously admits some parked shapes it cannot lower; the
+  -- shapes are disjoint from every other lane by construction.
+  | [parkedAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, parkedInputShape doc ident] =
+      case lowerParkedInputMethods doc req parkedAlt of
+        Right parkedMethods -> Right parkedMethods
+        Left why -> Left (InvalidDocument ("library parked input contradicts its source shape: " ++ why))
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] =
-      either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
+      either (Left . InvalidDocument . ((LM.prettyIdentity ident ++ ": ") ++)) Right (lowerRefCaseMethods doc req alt)
   | [raiseAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, raiseTailShape doc ident] =
       case lowerRaiseTailMethod doc req raiseAlt of
         Right raiseMethod -> Right [raiseMethod]
@@ -819,11 +931,19 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
   | [satAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, satNestShape doc ident] =
       case lowerCatchStmSatNestMethod doc req satAlt of
         Right nestMethod -> case checkStmSatNestJoin doc req satAlt nestMethod of
-          Right () -> Right [nestMethod]
+          Right () -> case lowerNestedPrivateChildMethod doc req satAlt of
+            Right childMethod -> case checkNestedPrivateChildJoin doc req satAlt childMethod of
+              Right () -> case lowerNestedPrivateHandlerMethods doc req satAlt of
+                Right handlerMethods -> case checkNestedPrivateHandlerJoin doc req satAlt handlerMethods of
+                  Right () -> Right (nestMethod : childMethod : handlerMethods)
+                  Left why -> Left (InvalidDocument ("library STM nested-sat handler join contradicts its source shape: " ++ why))
+                Left why -> Left (InvalidDocument ("library STM nested-sat handler contradicts its source shape: " ++ why))
+              Left why -> Left (InvalidDocument ("library STM nested-sat child join contradicts its source shape: " ++ why))
+            Left why -> Left (InvalidDocument ("library STM nested-sat child contradicts its source shape: " ++ why))
           Left why -> Left (InvalidDocument ("library STM nested-sat contradicts its source shape: " ++ why))
         Left why -> Left (InvalidDocument ("library STM nested-sat contradicts its source shape: " ++ why))
   | [satAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, catchStmAppShape doc ident] =
-      case (,) <$> lowerCatchStmSatMethod doc req satAlt <*> lowerCatchStmSatActionMethod doc req satAlt of
+      case (,) <$> lowerCatchStmSatMethod doc req satAlt <*> lowerSatTailMethod doc req satAlt of
         Right (entryMethod, actionMethod) -> Right [entryMethod, actionMethod]
         Left why -> Left (InvalidDocument ("library STM catchSTM# sat contradicts its source shape: " ++ why))
   -- The transact-then-observe entry-seq spine lowers through its
@@ -867,13 +987,15 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
         Right seqMethods -> Right seqMethods
         Left why -> Left (InvalidDocument ("library STM entry-seq contradicts its source shape: " ++ why))
   -- The STM Main families lower through the coordinator-derived
-  -- attempt beside the REF attempts below. The lane engages only
-  -- the three lowered shapes; anything else keeps its own verdict.
+  -- attempt beside the REF attempts below, with the validated
+  -- source-bound constructor tables ('ModuleStmMainTables.mkMainTables'
+  -- over 'mrConstructors'). The lane engages only the five lowered
+  -- shapes; anything else keeps its own verdict.
   | isNothing mplan
   , mainWRunImportShape doc ident || mainRunForwardShape doc ident
       || mainRunContinuationShape doc ident || mainWMainShape doc ident
       || mainMain1Shape doc ident =
-      case mainAttempt doc (mrImports req) (mrStatics req) placedTriples (ident, label, infos) docHash srcHash of
+      case mainAttempt doc (mrImports req) (mrStatics req) (mrConstructors req) placedTriples (ident, label, infos) docHash srcHash of
         Nothing -> Left (InvalidDocument ("library STM Main entry does not engage: " ++ LM.prettyIdentity ident))
         Just res -> case res of
           Right mainMethods -> Right mainMethods
@@ -887,6 +1009,26 @@ helperLowerOrdinary
   -> String -> String -> (LM.Identity,Integer,Maybe Plan,[MethodInfo])
   -> Either EnvelopeRefusal [FinishedMethod]
 helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,infos) = case mplan of
+    -- The discard handler and the solo-rebox wrapper re-derive through
+    -- the same lowerings as the library lane above, ahead of every
+    -- older arm exactly as there: the Main arm below matches the same
+    -- outer unbox-case family structurally but cannot place a
+    -- handler/rebox-owned binding.
+    Nothing | Just handlerAlt <- lookupAlt ident, handlerShape doc ident ->
+      case lowerStmEntrySeqHandlerMethods doc req handlerAlt of
+        Right handlerMethods -> Right handlerMethods
+        Left why -> Left (InvalidDocument ("library STM discard handler contradicts its source shape: " ++ why))
+    Nothing | Just reboxAlt <- lookupAlt ident, reboxShape doc ident ->
+      case lowerStmEntrySeqReboxMethods doc req reboxAlt of
+        Right reboxMethods -> Right reboxMethods
+        Left why -> Left (InvalidDocument ("library STM solo-rebox contradicts its source shape: " ++ why))
+    -- The parked input families re-derive through the same
+    -- proof-selected lowering as the library lane above, so
+    -- lowering and assembly agree by construction.
+    Nothing | Just parkedAlt <- lookupAlt ident, parkedInputShape doc ident ->
+      case lowerParkedInputMethods doc req parkedAlt of
+        Right parkedMethods -> Right parkedMethods
+        Left why -> Left (InvalidDocument ("library parked input contradicts its source shape: " ++ why))
     Nothing | Just raiseAlt <- lookupAlt ident, raiseTailShape doc ident ->
       case lowerRaiseTailMethod doc req raiseAlt of
         Right raiseMethod -> Right [raiseMethod]
@@ -926,11 +1068,19 @@ helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,inf
     Nothing | Just satAlt <- lookupAlt ident, satNestShape doc ident ->
       case lowerCatchStmSatNestMethod doc req satAlt of
         Right nestMethod -> case checkStmSatNestJoin doc req satAlt nestMethod of
-          Right () -> Right [nestMethod]
+          Right () -> case lowerNestedPrivateChildMethod doc req satAlt of
+            Right childMethod -> case checkNestedPrivateChildJoin doc req satAlt childMethod of
+              Right () -> case lowerNestedPrivateHandlerMethods doc req satAlt of
+                Right handlerMethods -> case checkNestedPrivateHandlerJoin doc req satAlt handlerMethods of
+                  Right () -> Right (nestMethod : childMethod : handlerMethods)
+                  Left why -> Left (InvalidDocument ("library STM nested-sat handler join contradicts its source shape: " ++ why))
+                Left why -> Left (InvalidDocument ("library STM nested-sat handler contradicts its source shape: " ++ why))
+              Left why -> Left (InvalidDocument ("library STM nested-sat child join contradicts its source shape: " ++ why))
+            Left why -> Left (InvalidDocument ("library STM nested-sat child contradicts its source shape: " ++ why))
           Left why -> Left (InvalidDocument ("library STM nested-sat contradicts its source shape: " ++ why))
         Left why -> Left (InvalidDocument ("library STM nested-sat contradicts its source shape: " ++ why))
     Nothing | Just satAlt <- lookupAlt ident, catchStmAppShape doc ident ->
-      case (,) <$> lowerCatchStmSatMethod doc req satAlt <*> lowerCatchStmSatActionMethod doc req satAlt of
+      case (,) <$> lowerCatchStmSatMethod doc req satAlt <*> lowerSatTailMethod doc req satAlt of
         Right (entryMethod, actionMethod) -> Right [entryMethod, actionMethod]
         Left why -> Left (InvalidDocument ("library STM catchSTM# sat contradicts its source shape: " ++ why))
     -- The transact-then-observe entry-seq spine re-derives through
@@ -970,13 +1120,14 @@ helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,inf
         Left why -> Left (InvalidDocument ("library STM literal worker contradicts its source shape: " ++ why))
     -- The STM Main families re-derive through the coordinator-derived
     -- attempt, beside the forwarding attempt below (library and
-    -- collection routes alike). The lane engages only the three
-    -- lowered shapes; scope declines stay scope declines and
-    -- derivation contradictions refuse as invalid documents.
+    -- collection routes alike), with the validated source-bound
+    -- constructor tables. The lane engages only the five lowered
+    -- shapes; scope declines stay scope declines and derivation
+    -- contradictions refuse as invalid documents.
     Nothing | mainWRunImportShape doc ident || mainRunForwardShape doc ident
             || mainRunContinuationShape doc ident || mainWMainShape doc ident
             || mainMain1Shape doc ident ->
-      case mainAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
+      case mainAttempt doc (mrImports req) (mrStatics req) (mrConstructors req) placedTriples entryTriple docHash srcHash of
         Nothing -> Left (InvalidDocument ("library STM Main entry does not engage: " ++ LM.prettyIdentity ident))
         Just res -> case res of
           Right mainMethods -> Right mainMethods
@@ -1049,16 +1200,23 @@ runLibraryJoin doc req placed methods = do
     (Left "library methods are not the re-derivation of the bound entry plans")
   -- The multi-method STM lanes join beside the method-equality gate
   -- above: both entry-seq methods join under the one binding through
-  -- 'checkStmEntrySeqJoin', and every Main-family supplied method
-  -- joins through 'checkStmMainJoin' against the coordinator-derived
-  -- context, so a caller-supplied method can never slip in
+  -- 'checkStmEntrySeqJoin', the nested-sat child action joins through
+  -- 'checkNestedPrivateChildJoin' and the nested-sat handler triple
+  -- through 'checkNestedPrivateHandlerJoin', and every Main-family
+  -- supplied method joins through 'checkStmMainJoinWith' against the
+  -- coordinator-derived context with the validated source-bound
+  -- constructor tables, so a caller-supplied method can never slip in
   -- uncompared.
   mapM_ joinEntrySeq placed
   mapM_ joinBypassBranch placed
   mapM_ joinBypass placed
   mapM_ joinForward placed
   mapM_ joinLiteral placed
+  mapM_ joinHandler placed
+  mapM_ joinRebox placed
   mapM_ joinWorker placed
+  mapM_ joinNestedPrivateChild placed
+  mapM_ joinNestedPrivateHandler placed
   mapM_ (joinMainMethod placedTriples docHash srcHash) methods
   placements <- collectionPlacements req
   let methodLabels cm = case [infos | (i,_,Nothing,infos) <- placed,i==cmBinding cm] of
@@ -1067,7 +1225,8 @@ runLibraryJoin doc req placed methods = do
       expectedNames = ["b"++show label | cm <- placements,label <- methodLabels cm]
       libraryExpectedBindings = [cmBinding cm | cm <- placements,_ <- methodLabels cm]
   unless (map fmName methods == expectedNames)
-    (Left "library methods are not the complete placed entry/resume labels in module-global order")
+    (Left ("library methods are not the complete placed entry/resume labels in module-global order: got "
+      ++ show (map fmName methods) ++ " want " ++ show expectedNames))
   unless (map fmBinding methods == libraryExpectedBindings)
     (Left "library bindings disagree with the placed methods")
   mapM_ (checkPairMethodOwner owner) methods
@@ -1087,6 +1246,21 @@ runLibraryJoin doc req placed methods = do
       Right ms -> Right ms
       Left refusal -> Left ("library assembly re-derivation disagrees: " ++ refusalMessage refusal)
     checkOne staticIds_ (cm, m) = checkPairSingleMethod cm (cmBinding cm `elem` staticIds_) m
+    -- A binding owned end to end by an STM lane whose library arm
+    -- precedes the Main arm: the Main join stands down for it, exactly
+    -- as the library lane never engages the Main attempt there. The
+    -- predicate list mirrors the library arm order above, so a method
+    -- the STM lanes lowered can never be re-derived as Main.
+    stmLaneOwns :: AstDoc -> LM.Identity -> Bool
+    stmLaneOwns doc_ ident_ = handlerShape doc_ ident_ || reboxShape doc_ ident_
+      || raiseTailShape doc_ ident_ || terminalForwardShape doc_ ident_
+      || stmWriteSeqShape doc_ ident_ || stmRaiseCafShape doc_ ident_
+      || stmRetryShape doc_ ident_ || stmWriteValueShape doc_ ident_
+      || entrySeqWorkerShape doc_ ident_ || catchRetryAppShape doc_ ident_
+      || isDirectCatchStm doc_ ident_ || satNestShape doc_ ident_
+      || catchStmAppShape doc_ ident_ || bypassBranchShape doc_ ident_
+      || bypassShape doc_ ident_ || forwardShape doc_ ident_
+      || literalShape doc_ ident_ || entrySeqShape doc_ ident_
     joinEntrySeq (ident, _, _, _) =
       case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, entrySeqShape doc ident] of
         [] -> Right ()
@@ -1098,7 +1272,15 @@ runLibraryJoin doc req placed methods = do
             ++ LM.prettyIdentity ident)
         _ -> Left ("library STM entry-seq binding without exactly one body alternative: "
           ++ LM.prettyIdentity ident)
-    joinBypassBranch (ident, _, _, _) =
+    -- A dual-matching ident is owned end to end by the solo-rebox
+    -- lane: Produce assembles the rebox alt and the library lane
+    -- above lowers the rebox methods ahead of the bypass arm, and
+    -- 'joinRebox' already validates that pair. Family plus order
+    -- keeps both sides, so this join stands down for rebox-owned
+    -- idents instead of re-deriving a competing pair.
+    joinBypassBranch (ident, _, _, _)
+      | reboxShape doc ident = Right ()
+      | otherwise =
       case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, bypassBranchShape doc ident] of
         [] -> Right ()
         [alt] -> case [m | m <- methods, fmBinding m == ident] of
@@ -1142,6 +1324,28 @@ runLibraryJoin doc req placed methods = do
             ++ LM.prettyIdentity ident)
         _ -> Left ("library STM literal worker binding without exactly one body alternative: "
           ++ LM.prettyIdentity ident)
+    joinHandler (ident, _, _, _) =
+      case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, handlerShape doc ident] of
+        [] -> Right ()
+        [alt] -> case [m | m <- methods, fmBinding m == ident] of
+          slice@[_, _, _] -> case checkStmEntrySeqHandlerJoin doc req alt slice of
+            Right () -> Right ()
+            Left why -> Left ("library STM discard handler join contradicts its source shape: " ++ why)
+          _ -> Left ("library STM discard handler binding without exactly three joined methods: "
+            ++ LM.prettyIdentity ident)
+        _ -> Left ("library STM discard handler binding without exactly one body alternative: "
+          ++ LM.prettyIdentity ident)
+    joinRebox (ident, _, _, _) =
+      case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, reboxShape doc ident] of
+        [] -> Right ()
+        [alt] -> case [m | m <- methods, fmBinding m == ident] of
+          slice@[_, _] -> case checkStmEntrySeqReboxJoin doc req alt slice of
+            Right () -> Right ()
+            Left why -> Left ("library STM solo-rebox join contradicts its source shape: " ++ why)
+          _ -> Left ("library STM solo-rebox binding without exactly two joined methods: "
+            ++ LM.prettyIdentity ident)
+        _ -> Left ("library STM solo-rebox binding without exactly one body alternative: "
+          ++ LM.prettyIdentity ident)
     joinWorker (ident, _, _, _) =
       case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, entrySeqWorkerShape doc ident] of
         [] -> Right ()
@@ -1153,18 +1357,51 @@ runLibraryJoin doc req placed methods = do
             ++ LM.prettyIdentity ident)
         _ -> Left ("library STM entry-seq worker binding without exactly one body alternative: "
           ++ LM.prettyIdentity ident)
+    -- The nested-sat child action joins under the one binding through
+    -- 'checkNestedPrivateChildJoin': the entry-adjacent slice position
+    -- is the child at @E+1@, so the five-method slice destructures to
+    -- exactly one child between the entry and the handler triple.
+    joinNestedPrivateChild (ident, _, _, _) =
+      case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, satNestShape doc ident] of
+        [] -> Right ()
+        [alt] -> case [m | m <- methods, fmBinding m == ident] of
+          [_entry, child, _, _, _] -> case checkNestedPrivateChildJoin doc req alt child of
+            Right () -> Right ()
+            Left why -> Left ("library STM nested-sat child join contradicts its source shape: " ++ why)
+          _ -> Left ("library STM nested-sat binding without exactly five joined methods: "
+            ++ LM.prettyIdentity ident)
+        _ -> Left ("library STM nested-sat binding without exactly one body alternative: "
+          ++ LM.prettyIdentity ident)
+    -- The nested-sat handler triple joins under the one binding
+    -- through 'checkNestedPrivateHandlerJoin': the slice positions
+    -- past the entry and the child are the handler entry, force and
+    -- word-result at @E+2@/@E+3@/@E+4@.
+    joinNestedPrivateHandler (ident, _, _, _) =
+      case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, satNestShape doc ident] of
+        [] -> Right ()
+        [alt] -> case [m | m <- methods, fmBinding m == ident] of
+          [_entry, _child, h1, h2, h3] -> case checkNestedPrivateHandlerJoin doc req alt [h1, h2, h3] of
+            Right () -> Right ()
+            Left why -> Left ("library STM nested-sat handler join contradicts its source shape: " ++ why)
+          _ -> Left ("library STM nested-sat binding without exactly five joined methods: "
+            ++ LM.prettyIdentity ident)
+        _ -> Left ("library STM nested-sat binding without exactly one body alternative: "
+          ++ LM.prettyIdentity ident)
     joinMainMethod placedTriples_ docHash_ srcHash_ m =
       let ident = fmBinding m
       in case mainBindingItem doc ident of
         Just item | mainWRunImportShape doc ident || mainRunForwardShape doc ident
             || mainRunContinuationShape doc ident || mainWMainShape doc ident
-            || mainMain1Shape doc ident ->
-          case mainJoinContext doc (mrImports req) (mrStatics req) placedTriples_ ident of
-            Left (RefScopeDecline why) -> Left ("library STM Main join contradicts its source shape: " ++ why)
-            Left (RefJoinContradiction why) -> Left ("library STM Main join contradicts its source shape: " ++ why)
-            Right (docCtx, _) -> case checkStmMainJoin docCtx docHash_ srcHash_ doc item m of
-              Right () -> Right ()
-              Left why -> Left ("library STM Main join contradicts its source shape: " ++ why)
+            || mainMain1Shape doc ident
+          , not (stmLaneOwns doc ident) ->
+          case mkMainTables doc (mrConstructors req) of
+            Left why -> Left ("library STM Main join contradicts its source shape: STM Main constructor tables disagree with source: " ++ why)
+            Right mctx -> case mainJoinContext doc (mrImports req) (mrStatics req) placedTriples_ ident of
+              Left (RefScopeDecline why) -> Left ("library STM Main join contradicts its source shape: " ++ why)
+              Left (RefJoinContradiction why) -> Left ("library STM Main join contradicts its source shape: " ++ why)
+              Right (docCtx, _) -> case checkStmMainJoinWith docCtx mctx docHash_ srcHash_ doc item m of
+                Right () -> Right ()
+                Left why -> Left ("library STM Main join contradicts its source shape: " ++ why)
         _ -> Right ()
 
 -- | Table placement for the library join: every table carries distinct

@@ -64,8 +64,8 @@
 --   USER-exception geometry, not the STM child-transaction
 --   geometry). The sat-let @I#@ rebox tail allocates the reboxed
 --   object through the source-bound @cons@ window
---   ('lowerMainRunContinuationMethodsWith' with a validated
---   'MainContext' from 'ModuleStmMainContext') and returns it with
+--   ('lowerMainRunContinuationMethodsWith' with validated
+--   'MainTables' from 'ModuleStmMainTables') and returns it with
 --   @Abi.RETURN@. Anything the three tail shapes cannot carry (an
 --   arithmetic or non-@I#@ constructor combination) fails closed
 --   with 'owedRunContInnerMessage'.
@@ -107,7 +107,7 @@
 --   the proven driver; the resume pops its frame and implements the
 --   proven direct tail, or allocates the source-declared nullary
 --   constructor through the source-bound @cons@ window
---   ('lowerMainMain1MethodsWith' with a 'MainContext') and returns it
+--   ('lowerMainMain1MethodsWith' with 'MainTables') and returns it
 --   with @Abi.RETURN@.
 --
 -- Fail-closed (exact current messages, kept byte-identical):
@@ -461,6 +461,50 @@ driver @N+1@ info-slot discipline, the @main1@ @2@-slot (entry
 plus resume) discipline and the THUNK rows (saved (1, 0))
 unchanged. No shared Produce\/Envelope\/Collection\/
 FinishedMethod\/Java edits in this change.
+
+8. Round-6 correction (real-table constructor agreement; this module
+plus the new owned helper native-hs\/plan-model\/ModuleStmMainTables.hs).
+The production Main capture declares eight constructor rows, two of
+which -- @(##)@ and @MkSolo#@ -- decode as @UnboxedLayout "tuple"@
+(they carry no field representations and no runtime value). The strict
+'ModuleStmMainContext.mkMainContext' agreement maps every source row
+and refuses unboxed layouts, so it can never agree with the real
+document: the four real @run*1@ sat-let rebox tails and the real
+@main1@ @()@ rebuild (every one proved above) stayed owed on the
+table-free entry points with the tables messages. The new leaf helper
+'ModuleStmMainTables' proves the same agreement over the source
+BOXED rows only (order\/identity\/tag\/field-layout, exactly as
+before): unboxed rows are skipped because they are never
+@cons@-allocated (the coordinator request 'LM.Constructor' row
+carries only an identity, a tag and field representations, so the
+request table can never represent them). The @With@ entry points
+below now take 'MainTables'; every other family, every emitted
+method and every owed refusal is unchanged. PROPOSED PARENT PATCH
+(parent applies to shared\/coordinator files; this module applies
+nothing itself): (a) in 'ModuleRefTailJoin.mainAttempt' (and the
+matching 'ModuleEnvelope' collection join gate), thread the request
+constructors (@mrConstructors req@) through
+'ModuleStmMainTables.mkMainTables' over the source document and
+dispatch every engaged Main item through
+'lowerMainBindingMethodWith'\/'checkStmMainJoinWith' with the
+resulting tables (mapping a tables-agreement failure to
+'RefJoinContradiction'); the table-free entry points stay for
+table-free shapes but the real rebox\/rebuild tails need the tables
+path. The @With@ migration renames no function and changes no
+emitted method and no owed refusal; only the two tables-guidance
+messages ('mainReboxTablesMessage', 'mainMain1TablesMessage') now
+name the tables module the @With@ entry points take. (b) In
+'ModuleRefTailJoin.mainExtraDecls', the @KindMain1Unit@
+branch must additionally prove 'mainMain1Proof' and resolve the
+proven driver entry decl through @placedDecl@ (returning
+@[driverDecl, resumeDecl]@ in document order): 'lowerMainMain1General'
+requires the driver decl, so the real @main1@ fails without it even
+on the tables path. No other shared edits: Produce skeletons and
+alternatives ('assembleMainWMainDriver', 'assembleMainMain1'), the
+'FinishedMethod' vocabulary and the Java RTS are unchanged, and the
+new helper needs no Makefile change (the existing
+@native-stm-main-lower-check-build@ target follows imports with
+@--make@ under the same @-i@ closure).
 -}
 module ModuleStmMainLower
   ( MainBindingKind (..)
@@ -519,9 +563,9 @@ module ModuleStmMainLower
 
 import Control.Monad (unless)
 import qualified LinkMetadata as LM
-import ModuleStmMainContext
-  ( MainContext
-  , mainContextConIndex
+import ModuleStmMainTables
+  ( MainTables
+  , mainTablesConIndex
   )
 import FinishedMethod
   ( FinishedMethod (FinishedMethod)
@@ -595,10 +639,15 @@ mainRunForwardShape doc wanted = case classifyMainBinding doc wanted of
   _ -> False
 
 -- | Recognize a @run*1@ case continuation by its full inventory
--- identity.
+-- identity. Engagement additionally requires the continued worker to
+-- carry the wrapper header: a self-recursive loop (or any case nest
+-- with no proven wrapper to suspend on) keeps the header verdict but
+-- never engages dispatch, so unrelated families keep their own route.
 mainRunContinuationShape :: AstDoc -> LM.Identity -> Bool
 mainRunContinuationShape doc wanted = case classifyMainBinding doc wanted of
-  Right (KindRunContinuation _) -> True
+  Right (KindRunContinuation worker) -> case classifyMainBinding doc worker of
+    Right (KindWRunImport _) -> True
+    _ -> False
   _ -> False
 
 -- | Recognize a sequencing-driver body by its full inventory
@@ -610,10 +659,31 @@ mainWMainShape doc wanted = case classifyMainBinding doc wanted of
 
 -- | Recognize a unit-continuation body by its full inventory
 -- identity. Generated names play no role in selecting this lane.
+-- Engagement additionally requires the cased driver to carry the
+-- driver header: a unit case over a non-driver (including the
+-- bad-driver fragment the proof refuses with its owed message) keeps
+-- the header verdict but never engages dispatch, so unrelated
+-- families keep their own route.
 mainMain1Shape :: AstDoc -> LM.Identity -> Bool
 mainMain1Shape doc wanted = case classifyMainBinding doc wanted of
-  Right KindMain1Unit -> True
+  Right KindMain1Unit -> case unitDriverFun doc wanted of
+    Just fun -> case bindingIdentity fun of
+      Just key
+        | LM.identUnit key == astUnit doc
+        , LM.identModule key == astModule doc ->
+            classifyMainBinding doc key == Right KindWMainDriver
+      _ -> False
+    Nothing -> False
   _ -> False
+
+-- | The driver application a unit continuation cases on, header-only:
+-- the scrutinee function of the unit case. 'Nothing' when the bound
+-- item lacks the unit spine (classification already refused it).
+unitDriverFun :: AstDoc -> LM.Identity -> Maybe AstIdent
+unitDriverFun doc wanted = case mainBindingItem doc wanted of
+  Just (AstBindGroup False [AstBind _ (AstClosure _ _ _ [_] (AstCase (AstApp fun _) _ _ _) _ _)]) ->
+    Just fun
+  _ -> Nothing
 
 -- | Recognize an implemented Main tail (@main@, @main6@, @:Main.main@)
 -- by its full inventory identity.
@@ -774,6 +844,40 @@ mainGlobalApps doc expr =
   , LM.identModule key == astModule doc
   ]
 
+-- | A scrutinee head applying an owned Main global: the suspension
+-- shape a continuation parks on. Compared on full inventory identity
+-- (unit and module of this document), never a bare name, so an
+-- imported call or a local variable never selects this lane.
+isOwnedScrutinee :: AstDoc -> AstIdent -> Bool
+isOwnedScrutinee doc fun = case bindingIdentity fun of
+  Just key -> LM.identUnit key == astUnit doc && LM.identModule key == astModule doc
+  Nothing -> False
+
+-- | Every case-scrutinee head function in a body, outermost first: the
+-- suspension points a continuation parks on. Recurses through
+-- scrutinees, alternatives, lets and ticks; applications contribute
+-- only their own heads, never their arguments.
+caseScrutineeFuns :: AstExpr -> [AstIdent]
+caseScrutineeFuns expr = case expr of
+  AstApp _ _ -> []
+  AstLit _ -> []
+  AstCon _ _ _ -> []
+  AstOp _ _ _ _ -> []
+  AstCase scrut _ _ alts ->
+    scrutHead scrut ++ caseScrutineeFuns scrut ++ concatMap altFuns alts
+  AstLet _ binds body ->
+    concatMap (rhsFuns . unBind) binds ++ caseScrutineeFuns body
+  AstLetNoEscape _ binds body ->
+    concatMap (rhsFuns . unBind) binds ++ caseScrutineeFuns body
+  AstTick _ body -> caseScrutineeFuns body
+  where
+    scrutHead (AstApp fun _) = [fun]
+    scrutHead _ = []
+    altFuns (AstAlt _ _ rhs) = caseScrutineeFuns rhs
+    unBind (AstBind _ rhs) = rhs
+    rhsFuns (AstClosure _ _ _ _ body _ _) = caseScrutineeFuns body
+    rhsFuns (AstConRhs _ _ _ _) = []
+
 -- | Every primop name occurring anywhere in an expression body.
 collectPrimopNames :: AstExpr -> [String]
 collectPrimopNames expr = case expr of
@@ -824,12 +928,12 @@ classifyMainBinding doc wanted = do
     AstBindGroup False [AstBind binder rhs] -> do
       unless (bindingIdentity (binderIdent binder) == Just wanted)
         (Left "stm-main entry is not unique in the source document")
-      classifyRhs doc binder rhs
+      classifyRhs doc wanted binder rhs
     AstBindGroup False _ ->
       Left "stm-main entry is not a single binding"
 
-classifyRhs :: AstDoc -> AstBinder -> AstRhs -> Either String MainBindingKind
-classifyRhs doc binder rhs = case rhs of
+classifyRhs :: AstDoc -> LM.Identity -> AstBinder -> AstRhs -> Either String MainBindingKind
+classifyRhs doc wanted binder rhs = case rhs of
   AstConRhs _ con args _
     | con == trNameSConIdent && length args == 1 -> Right KindTrNameCon
     | con == moduleConIdent && length args == 2 -> Right KindModuleCon
@@ -842,29 +946,29 @@ classifyRhs doc binder rhs = case rhs of
       (Left "stm-main entry captures free variables")
     unless (binderReps binder == [AstRep "lifted"])
       (Left "stm-main entry binder is not lifted")
-    classifyBody doc args body typeReps
+    classifyBody doc wanted args body typeReps
 
-classifyBody :: AstDoc -> [AstBinder] -> AstExpr -> Maybe [AstRep] -> Either String MainBindingKind
-classifyBody doc [f0, f1] (AstApp callee [AstVar voidArg]) (Just [AstRep "int"])
+classifyBody :: AstDoc -> LM.Identity -> [AstBinder] -> AstExpr -> Maybe [AstRep] -> Either String MainBindingKind
+classifyBody doc _wanted [f0, f1] (AstApp callee [AstVar voidArg]) (Just [AstRep "int"])
   | isErasedFormal f0 && isErasedFormal f1 && voidArg == voidPrimIdentity
   , Just calleeKey <- bindingIdentity callee
   , LM.identUnit calleeKey == astUnit doc
   , calleeKey `elem` importedFunctionKeys doc =
       Right (KindWRunImport calleeKey)
-classifyBody doc [f0, f1] (AstApp callee [AstVar a0, AstVar a1]) (Just [AstRep "lifted"])
+classifyBody doc _wanted [f0, f1] (AstApp callee [AstVar a0, AstVar a1]) (Just [AstRep "lifted"])
   | isLiftedLocal f0 && isErasedFormal f1
   , a0 == binderIdent f0 && a1 == voidPrimIdentity
   , Just calleeKey <- bindingIdentity callee
   , LM.identUnit calleeKey == astUnit doc
   , LM.identModule calleeKey == astModule doc =
       Right (KindRunForward calleeKey)
-classifyBody doc [f0] (AstApp callee [AstVar voidArg]) (Just [AstRep "lifted"])
+classifyBody doc _wanted [f0] (AstApp callee [AstVar voidArg]) (Just [AstRep "lifted"])
   | isErasedFormal f0 && voidArg == voidPrimIdentity
   , Just calleeKey <- bindingIdentity callee
   , LM.identUnit calleeKey == astUnit doc
   , LM.identModule calleeKey == astModule doc =
       Right (KindMainTail calleeKey)
-classifyBody doc [f0] (AstApp callee [AstVar operand, AstVar voidArg]) (Just [AstRep "lifted"])
+classifyBody doc _wanted [f0] (AstApp callee [AstVar operand, AstVar voidArg]) (Just [AstRep "lifted"])
   | isErasedFormal f0 && voidArg == voidPrimIdentity
   , Just calleeKey <- bindingIdentity callee
   , calleeKey `elem` importedFunctionKeys doc
@@ -872,24 +976,30 @@ classifyBody doc [f0] (AstApp callee [AstVar operand, AstVar voidArg]) (Just [As
   , LM.identUnit operandKey == astUnit doc
   , LM.identModule operandKey == astModule doc =
       Right (KindMain6Import calleeKey operandKey)
-classifyBody doc [f0] (AstCase (AstApp callee [AstVar voidArg]) _ _ [AstAlt (DataAlt con) [] _]) (Just [AstRep "lifted"])
+classifyBody doc _wanted [f0] (AstCase (AstApp callee [AstVar voidArg]) _ _ [AstAlt (DataAlt con) [] _]) (Just [AstRep "lifted"])
   | isErasedFormal f0 && voidArg == voidPrimIdentity
   , con == unitHashConIdent
   , Just calleeKey <- bindingIdentity callee
   , LM.identUnit calleeKey == astUnit doc
   , LM.identModule calleeKey == astModule doc =
       Right KindMain1Unit
-classifyBody doc [f0, f1] body@(AstCase (AstApp scrutFun scrutArgs) _ _ _) (Just [AstRep "lifted"])
+classifyBody doc wanted [f0, f1] body@(AstCase (AstApp scrutFun scrutArgs) _ _ _) (Just [AstRep "lifted"])
   | isLiftedLocal f0 && isErasedFormal f1
   , scrutFun == binderIdent f0 && null scrutArgs =
       case mainGlobalApps doc body of
-        (scrutinee : _) -> Right (KindRunContinuation scrutinee)
-        [] -> Left "stm-main run continuation scrutinizes no Main worker"
-classifyBody doc [f0] body@(AstCase _ _ _ _) (Just [])
+        (scrutinee : _)
+          | scrutinee /= wanted
+          , any (isOwnedScrutinee doc) (caseScrutineeFuns body) ->
+              Right (KindRunContinuation scrutinee)
+        _ -> Left "stm-main run continuation scrutinizes no Main worker"
+classifyBody doc _wanted [f0] (AstCase (AstApp scrutFun _) _ _ _) (Just [])
   | isErasedFormal f0
-  , not (null (mainGlobalApps doc body)) =
+  , Just scrutKey <- bindingIdentity scrutFun
+  , LM.identUnit scrutKey == astUnit doc
+  , LM.identModule scrutKey == astModule doc
+  , identParent scrutFun == Nothing =
       Right KindWMainDriver
-classifyBody _ _ _ _ =
+classifyBody _ _ _ _ _ =
   Left "stm-main entry body matches no Main family"
 
 -- | Resolve one @$wrun*@ wrapper to its helper callee through the
@@ -1864,8 +1974,8 @@ checkTailPosition doc target ww2 (rep, arg) = case (rep, arg) of
 -- Java locals or frames across a safe point. All three methods carry
 -- declared FUNCTION\/resume infos with validated formals and labels.
 -- The rebox tail needs the source constructor table: use
--- 'lowerMainRunContinuationMethodsWith' with a validated
--- 'MainContext' (see 'ModuleStmMainContext.mkMainContext'); the
+-- 'lowerMainRunContinuationMethodsWith' with validated
+-- 'MainTables' (see 'ModuleStmMainTables.mkMainTables'); the
 -- table-free entrypoint below reports that precisely instead of
 -- emitting against a guessed index.
 lowerMainRunContinuationMethods :: RefContext -> String -> String -> AstDoc -> AstItem -> Either String [FinishedMethod]
@@ -1875,12 +1985,12 @@ lowerMainRunContinuationMethods ctx docHash srcHash doc item =
 -- | See 'lowerMainRunContinuationMethods': the full continuation
 -- family including the sat-let rebox tail, whose @cons[]@ index
 -- resolves through the validated source-bound constructor table.
-lowerMainRunContinuationMethodsWith :: RefContext -> MainContext -> String -> String -> AstDoc -> AstItem -> Either String [FinishedMethod]
+lowerMainRunContinuationMethodsWith :: RefContext -> MainTables -> String -> String -> AstDoc -> AstItem -> Either String [FinishedMethod]
 lowerMainRunContinuationMethodsWith ctx mctx docHash srcHash doc item =
   lowerMainRunContinuationGeneral ctx (Just mctx) docHash srcHash doc item
 
 -- | Shared continuation lowering: direct tails lower without tables;
--- the rebox tail lowers only with a validated 'MainContext' and
+-- the rebox tail lowers only with validated 'MainTables' and
 -- reports 'mainReboxTablesMessage' without one. The rebox fragment is
 -- the existing @Con$W1@ allocation window op-for-op
 -- ('ModuleIntConstructorLetLower.emitIntConstructorAllocation' as
@@ -1891,7 +2001,7 @@ lowerMainRunContinuationMethodsWith ctx mctx docHash srcHash doc item =
 -- boxed lifted value (never the word as the JVM status). The worker
 -- word arrives through the explicit resume's incoming word lane, from
 -- no invented RTS factory and no Java-stack-carried Haskell state.
-lowerMainRunContinuationGeneral :: RefContext -> Maybe MainContext -> String -> String -> AstDoc -> AstItem -> Either String [FinishedMethod]
+lowerMainRunContinuationGeneral :: RefContext -> Maybe MainTables -> String -> String -> AstDoc -> AstItem -> Either String [FinishedMethod]
 lowerMainRunContinuationGeneral ctx maybeTables docHash srcHash doc item = do
   validateRefContext doc ctx
   owner <- ownerOf doc
@@ -1912,7 +2022,7 @@ lowerMainRunContinuationGeneral ctx maybeTables docHash srcHash doc item = do
     ContTailRebox _ -> case maybeTables of
       Nothing -> Left (mainReboxTablesMessage key)
       Just mctx -> do
-        conIdx <- mainContextConIndex mctx intConIdent ["int"]
+        conIdx <- mainTablesConIndex mctx intConIdent ["int"]
         Right (reboxReturnCode owner conIdx, [FLdcInt 2, FIReturn], 5)
   let entryInfo =
         MethodInfo (ridInfoIndex entry) Function (ridLabel entry) 2 0 1 0 0 False
@@ -1981,7 +2091,7 @@ mainReboxTablesMessage entry =
   "stm-main run continuation at " ++ LM.identName entry
   ++ " reboxes its $wrun word through a sat-let I# allocation but the lowering"
   ++ " entrypoint carries no source constructor table: resolve the I# cons[] index"
-  ++ " through ModuleStmMainContext.mkMainContext over the request constructors"
+  ++ " through ModuleStmMainTables.mkMainTables over the request constructors"
   ++ " and lower through lowerMainRunContinuationMethodsWith; entry stays owed on"
   ++ " this entrypoint, never silently admitted"
 
@@ -3288,8 +3398,8 @@ checkMain1TailPosition doc _wanted target (rep, arg) = case (rep, arg) of
 -- dispatch with @CONTINUE@; the nullary rebuild allocates the @()@
 -- object through the source-bound @cons@ window as @Con$C0@ and
 -- returns it with @Abi.RETURN@. The rebuild needs the source
--- constructor table: use 'lowerMainMain1MethodsWith' with a
--- validated 'MainContext'; the table-free entrypoint reports that
+-- constructor table: use 'lowerMainMain1MethodsWith' with
+-- validated 'MainTables'; the table-free entrypoint reports that
 -- precisely instead of emitting against a guessed index.
 lowerMainMain1Methods :: RefContext -> String -> String -> AstDoc -> AstItem -> Either String [FinishedMethod]
 lowerMainMain1Methods ctx docHash srcHash doc item =
@@ -3298,7 +3408,7 @@ lowerMainMain1Methods ctx docHash srcHash doc item =
 -- | See 'lowerMainMain1Methods': the full unit family including the
 -- nullary constructor rebuild, whose @cons[]@ index resolves through
 -- the validated source-bound constructor table.
-lowerMainMain1MethodsWith :: RefContext -> MainContext -> String -> String -> AstDoc -> AstItem -> Either String [FinishedMethod]
+lowerMainMain1MethodsWith :: RefContext -> MainTables -> String -> String -> AstDoc -> AstItem -> Either String [FinishedMethod]
 lowerMainMain1MethodsWith ctx mctx docHash srcHash doc item =
   lowerMainMain1General ctx (Just mctx) docHash srcHash doc item
 
@@ -3310,7 +3420,7 @@ lowerMainMain1MethodsWith ctx mctx docHash srcHash doc item =
 -- successful construction (one header word, no payload -- cf. 16 B
 -- for the header-plus-payload @Con$W1@), a Fiber @r[0]@ root before
 -- any safe point, then @Abi.RETURN@ with the boxed lifted value.
-lowerMainMain1General :: RefContext -> Maybe MainContext -> String -> String -> AstDoc -> AstItem -> Either String [FinishedMethod]
+lowerMainMain1General :: RefContext -> Maybe MainTables -> String -> String -> AstDoc -> AstItem -> Either String [FinishedMethod]
 lowerMainMain1General ctx maybeTables docHash srcHash doc item = do
   validateRefContext doc ctx
   owner <- ownerOf doc
@@ -3330,7 +3440,7 @@ lowerMainMain1General ctx maybeTables docHash srcHash doc item = do
     Main1TailUnit con -> case maybeTables of
       Nothing -> Left (mainMain1TablesMessage key)
       Just mctx -> do
-        conIdx <- mainContextConIndex mctx con []
+        conIdx <- mainTablesConIndex mctx con []
         Right (unitReturnCode owner conIdx, [FLdcInt 2, FIReturn], 3)
   let entryInfo =
         MethodInfo (ridInfoIndex entry) Function (ridLabel entry) 1 0 0 0 0 False
@@ -3382,7 +3492,7 @@ mainMain1TablesMessage entry =
   "stm-main unit continuation at " ++ LM.identName entry
   ++ " rebuilds its unit result through a nullary constructor allocation but the lowering"
   ++ " entrypoint carries no source constructor table: resolve the cons[] index"
-  ++ " through ModuleStmMainContext.mkMainContext over the request constructors"
+  ++ " through ModuleStmMainTables.mkMainTables over the request constructors"
   ++ " and lower through lowerMainMain1MethodsWith; entry stays owed on"
   ++ " this entrypoint, never silently admitted"
 
@@ -3393,7 +3503,7 @@ mainMain1TablesMessage entry =
 -- owed piece and mints nothing. The table-free dispatch lowers every
 -- family whose placement resolves without constructor tables; tails
 -- needing a @cons[]@ index report their tables message here (use
--- 'lowerMainBindingMethodWith' with a validated 'MainContext' for
+-- 'lowerMainBindingMethodWith' with validated 'MainTables' for
 -- the full dispatch).
 lowerMainBindingMethod :: RefContext -> String -> String -> AstDoc -> AstItem -> Either String [FinishedMethod]
 lowerMainBindingMethod ctx docHash srcHash doc item = do
@@ -3414,7 +3524,7 @@ lowerMainBindingMethod ctx docHash srcHash doc item = do
 -- | See 'lowerMainBindingMethod': the full dispatch including the
 -- tails whose @cons[]@ index resolves through the validated
 -- source-bound constructor table.
-lowerMainBindingMethodWith :: RefContext -> MainContext -> String -> String -> AstDoc -> AstItem -> Either String [FinishedMethod]
+lowerMainBindingMethodWith :: RefContext -> MainTables -> String -> String -> AstDoc -> AstItem -> Either String [FinishedMethod]
 lowerMainBindingMethodWith ctx mctx docHash srcHash doc item = do
   key <- singleItemKey item
   kind <- classifyMainBinding doc key
@@ -3438,7 +3548,7 @@ lowerMainBindingMethodWith ctx mctx docHash srcHash doc item = do
 -- @ModuleStmAppLower.checkStmAppJoin@ and
 -- @ModuleStmSeq.checkStmSeqJoin@ over the lane inputs). Tails
 -- needing a @cons[]@ index re-derive only through
--- 'checkStmMainJoinWith' with a validated 'MainContext'.
+-- 'checkStmMainJoinWith' with validated 'MainTables'.
 checkStmMainJoin :: RefContext -> String -> String -> AstDoc -> AstItem -> FinishedMethod -> Either String ()
 checkStmMainJoin ctx docHash srcHash doc item supplied = do
   fresh <- case lowerMainBindingMethod ctx docHash srcHash doc item of
@@ -3450,7 +3560,7 @@ checkStmMainJoin ctx docHash srcHash doc item supplied = do
 -- | See 'checkStmMainJoin': the full join including the tails whose
 -- @cons[]@ index resolves through the validated source-bound
 -- constructor table.
-checkStmMainJoinWith :: RefContext -> MainContext -> String -> String -> AstDoc -> AstItem -> FinishedMethod -> Either String ()
+checkStmMainJoinWith :: RefContext -> MainTables -> String -> String -> AstDoc -> AstItem -> FinishedMethod -> Either String ()
 checkStmMainJoinWith ctx mctx docHash srcHash doc item supplied = do
   fresh <- case lowerMainBindingMethodWith ctx mctx docHash srcHash doc item of
     Right methods -> Right methods

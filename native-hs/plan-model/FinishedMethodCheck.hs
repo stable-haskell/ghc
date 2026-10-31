@@ -36,7 +36,13 @@ main = do
   strictAllocTargetGeometry
   catchPushAdmission
   boolPushAdmission
+  atomicEntryAdmission
+  stagedApplyGuard
+  constructedPapStaging
+  tvarObserveWindow
   byteStoreRow
+  threadIdStatusCarrier
+  intArrayBankRestore
   putStrLn "FinishedMethodCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -1311,3 +1317,543 @@ strictAllocTargetGeometry = do
     (validateFinishedMethodWithPrivateInfos privates provided labels [primary, caller, closed] caller == Right ())
   assert "strict allocation retargeted at a captured row refuses"
     (isLeft (validateFinishedMethodWithPrivateInfos privates provided labels [primary, caller, captured] caller))
+
+-- | Typed ThreadId/status carrier: the parked awaitPark snapshot seam.
+-- An @aload@ reference-slot load (@FLoadRef@) feeds the @ThreadId@
+-- checkcast, which must feed the exact @ThreadOps.status@ static; the
+-- returned @int[]@ snapshot stages into a reference local and unpacks
+-- through the typed @iaload@ carrier into an int local. A word
+-- (@FLoadWord@) or int (@FLoadInt@) feed refuses here exactly as in the
+-- Java windows (which pin @aload@), and forged status descriptors or
+-- unlisted ThreadOps entries refuse. No JVM execution: structural
+-- validation facts only.
+threadIdStatusCarrier :: IO ()
+threadIdStatusCarrier = do
+  let (provided, labelMap) = pools
+      tid = "ghcjvm.rts.ThreadId"
+      status = FInvokeStatic "ghcjvm.rts.ThreadOps" "status" "(Lghcjvm/rts/ThreadId;)[I"
+      snapshot =
+        [ FLoadRef 2
+        , FCheckCast tid
+        , status
+        , FStoreRef 3
+        , FLoadRef 3, FLdcInt 0, FArrayLoadInt, FStoreInt 4
+        , FLdcInt 0, FIReturn
+        ]
+      method = sampleMethod { fmCode = snapshot, fmMaxLocals = 5 }
+      run code locals =
+        let m = sampleMethod { fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethod provided labelMap [m] m
+  assert "ThreadId status snapshot window validates" (run snapshot 5 == Right ())
+  let text = encodeFinishedMethod method
+  case parseFinishedMethod text of
+    Left why -> ioError (userError ("snapshot method refused: " ++ why))
+    Right back -> do
+      assert "snapshot method round-trips" (back == method)
+      assert "snapshot method re-encodes byte-identically"
+        (encodeFinishedMethod back == text)
+      assert "snapshot unpack rides the typed iaload carrier"
+        (FArrayLoadInt `elem` fmCode back)
+  assert "word-fed ThreadId cast refuses"
+    (isLeft (run (replaceAt 0 (FLoadWord 2) snapshot) 5))
+  assert "int-fed ThreadId cast refuses"
+    (isLeft (run (replaceAt 0 (FLoadInt 2) snapshot) 5))
+  assert "forged ThreadOps.status descriptor refuses"
+    (isLeft (run (replaceAt 2
+      (FInvokeStatic "ghcjvm.rts.ThreadOps" "status" "(Lghcjvm/rts/ThreadId;)[J") snapshot) 5))
+  assert "unlisted ThreadOps entry refuses"
+    (isLeft (run (replaceAt 2
+      (FInvokeStatic "ghcjvm.rts.ThreadOps" "fork" "(Lghcjvm/rts/ThreadId;)[I") snapshot) 5))
+  assert "iaload with an operand key refuses"
+    (isLeft (parseFinishedMethod (swap "\"op\":\"iaload\"" "\"op\":\"iaload\",\"slot\":0" text)))
+
+-- | The resumed bank-fed int-array restore: the reference bank erases the
+-- snapshot to @Object@, so the exact @[I@ cast must precede the indexed
+-- @iaload@ lanes (mirroring the parked first-resume unpack). The direct
+-- status-on-stack positive above misses this erasure: only the bank-fed
+-- window exercises the cast. A forged array target, a non-bank feed, or
+-- a cast that does not feed an indexed lane all refuse. No JVM
+-- execution: structural validation facts only.
+intArrayBankRestore :: IO ()
+intArrayBankRestore = do
+  let (provided, labelMap) = pools
+      bankLoad =
+        [ FLoadRef 1
+        , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+        , FLdcInt 0
+        , FArrayLoad
+        ]
+      restore =
+        bankLoad
+          ++ [ FCheckCast "[I"
+             , FDup, FLdcInt 0, FArrayLoadInt, FI2L, FStoreWord 2
+             , FDup, FLdcInt 1, FArrayLoadInt, FI2L, FStoreWord 4
+             , FLdcInt 2, FArrayLoadInt, FI2L, FStoreWord 6
+             , FLdcInt 0, FIReturn
+             ]
+      run code locals =
+        let m = sampleMethod { fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethod provided labelMap [m] m
+      method = sampleMethod { fmCode = restore, fmMaxLocals = 8 }
+  assert "bank-fed int-array restore validates" (run restore 8 == Right ())
+  let text = encodeFinishedMethod method
+  case parseFinishedMethod text of
+    Left why -> ioError (userError ("restore method refused: " ++ why))
+    Right back -> do
+      assert "restore method round-trips" (back == method)
+      assert "restore method re-encodes byte-identically"
+        (encodeFinishedMethod back == text)
+      assert "restore carries the exact int-array cast into indexed iaload"
+        (FCheckCast "[I" `elem` fmCode back && FArrayLoadInt `elem` fmCode back)
+  assert "forged long-array cast refuses"
+    (isLeft (run (replaceOp (FCheckCast "[I") (FCheckCast "[J") restore) 8))
+  assert "int-array cast without the bank feed refuses"
+    (isLeft (run (FLoadRef 3 : FCheckCast "[I"
+      : drop 4 restore) 8))
+  assert "int-array cast without an indexed iaload use refuses"
+    (isLeft (run (bankLoad ++ [FCheckCast "[I", FPop, FLdcInt 0, FIReturn]) 8))
+  assert "int-array cast from an out-of-capacity bank index refuses"
+    (isLeft (run (replaceOp (FLdcInt 0) (FLdcInt 64) restore) 8))
+
+-- | Combined atomic-entry admission: the STM bypass entry carries one
+-- explicit outer-continuation reserve with the exact (0,1)
+-- payload-free or (0,2) saved-payload word\/ref budget and its
+-- untouched reserveFailed return, the exact saved-payload\/owned-resume
+-- Info install, then exactly one AtomicallyFrame.push bool install
+-- whose success edge re-enters the SAME slot action or Pap window
+-- through Stm.enterNullaryAction. The (0,2) variant carries exactly
+-- one TVar save between the outer failure edge and pushInfo, loading
+-- the slot stored from the method's single newTVar call. Each refusal
+-- flips exactly one window rule (budget, outer failure edge, install,
+-- re-entry identity, branch target, stray push, receiver, push failure
+-- terminal, truncation, operand count, save budget, missing save,
+-- save slot, save window, doubled save), and the legacy two-operand
+-- explicit-reserve refusal keeps its byte-identical message. No JVM
+-- execution: structural facts about validation only.
+atomicEntryAdmission :: IO ()
+atomicEntryAdmission = do
+  let (provided, labelMap) = pools
+      reserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
+      failed = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+      pushInfo = FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+      pushR = FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"
+      newTVar = FInvokeStatic "ghcjvm.rts.Stm" "newTVar" "(Ljava/lang/Object;)Lghcjvm/rts/TVar;"
+      pushW = FInvokeVirtual "ghcjvm.rts.Fiber" "pushW" "(J)V"
+      atomicPush = FInvokeStatic "ghcjvm.rts.AtomicallyFrame" "push"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Z"
+      retryPush = FInvokeStatic "ghcjvm.rts.CatchRetryFrame" "push"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"
+      enterNullary = FInvokeStatic "ghcjvm.rts.Stm" "enterNullaryAction"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
+      pap idx =
+        [ FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt idx, FArrayLoad
+        , FInvokeStatic "ghcjvm.rts.Pap" "ofFunction" "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
+        ]
+      entryInfo = MethodInfo 0 Function "b0" 1 0 0 0 0 False
+      resumeInfoOnce = MethodInfo 1 ReturnPoint "b0res" 1 0 1 0 0 False
+      workerInfo = MethodInfo 3 Function "w" 1 0 0 0 0 False
+      workerInfoFour = MethodInfo 4 Function "w4" 1 0 0 0 0 False
+      install =
+        [ FLabel "b0", FLoadRef 1, FLdcInt 0, FLdcInt 1, reserve, FIfNe "b0res"
+        , FLoadRef 1, failed, FIReturn, FLabel "b0res"
+        , FLoadRef 1
+        , FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt 1, FArrayLoad, pushInfo
+        , FLoadRef 1, FLoadRef 6, atomicPush, FIfNe "b0ok"
+        , FLoadRef 1, failed, FIReturn, FLabel "b0ok"
+        , FLoadRef 1, FLoadRef 6, enterNullary, FIReturn
+        ]
+      papInstall =
+        [ FLabel "b0", FLoadRef 1, FLdcInt 0, FLdcInt 1, reserve, FIfNe "b0res"
+        , FLoadRef 1, failed, FIReturn, FLabel "b0res"
+        , FLoadRef 1
+        , FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt 1, FArrayLoad, pushInfo
+        , FLoadRef 1 ] ++ pap 3 ++
+        [ atomicPush, FIfNe "b0ok"
+        , FLoadRef 1, failed, FIReturn, FLabel "b0ok"
+        , FLoadRef 1 ] ++ pap 3 ++
+        [ enterNullary, FIReturn ]
+      legacyShape =
+        [ FLabel "b0", FLoadRef 1, FLdcInt 0, FLdcInt 1, reserve, FIfNe "go"
+        , FLoadRef 1, failed, FIReturn, FLabel "go", FLoadRef 1 ] ++ pap 3 ++ pap 4 ++
+        [ retryPush, FIfNe "b0ok", FLoadRef 1, failed
+        , FIReturn, FLabel "b0ok", FLoadRef 1 ] ++ pap 3 ++
+        [ enterNullary, FIReturn ]
+      twoOpAtomic =
+        [ FLabel "b0", FLoadRef 1, FLdcInt 0, FLdcInt 1, reserve, FIfNe "go"
+        , FLoadRef 1, failed, FIReturn, FLabel "go", FLoadRef 1 ] ++ pap 3 ++ pap 4 ++
+        [ atomicPush, FIfNe "b0ok", FLoadRef 1, failed
+        , FIReturn, FLabel "b0ok", FLoadRef 1 ] ++ pap 3 ++
+        [ enterNullary, FIReturn ]
+      -- The (0,2) saved-payload shape mirrors the real entry lowering:
+      -- the statics-fed newTVar effect stored to local 2, the sat
+      -- capture of that TVar into the action Pap in local 6 (empty
+      -- words, one ref, one tag), the outer (0,2) reserve, the TVar
+      -- save between the outer failure edge and pushInfo, then the
+      -- same resume install, AtomicallyFrame.push and slot re-entry.
+      ldInfo idx =
+        [ FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt idx, FArrayLoad ]
+      tvarSave =
+        [ FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLdcInt 0, FArrayLoad
+        , newTVar, FStoreRef 2
+        ]
+      capture =
+        [ FNewWordArray 0, FStoreRef 3
+        , FNewRefArray 1, FDup, FLdcInt 0, FLoadRef 2, FArrayStore, FStoreRef 4
+        , FNewByteArray 1, FDup, FLdcInt 0, FLdcInt 0, FArrayStoreByte, FStoreRef 5
+        , FNew "ghcjvm.rts.Pap", FDup
+        ] ++ ldInfo 3 ++
+        [ FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;"
+        , FInvokeStatic "ghcjvm.rts.Pap" "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Info;"
+        ] ++ ldInfo 3 ++
+        [ FLoadRef 3, FLoadRef 4, FLoadRef 5, FLdcInt 1
+        , FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
+            "(Lghcjvm.rts.Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+        , FStoreRef 6
+        ]
+      savedPrologue = [FLabel "b0"] ++ tvarSave ++ capture
+      savedReserve =
+        [ FLoadRef 1, FLdcInt 0, FLdcInt 2, reserve, FIfNe "b0res"
+        , FLoadRef 1, failed, FIReturn, FLabel "b0res"
+        ]
+      savedTail =
+        [ FLoadRef 1
+        , FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt 1, FArrayLoad, pushInfo
+        , FLoadRef 1, FLoadRef 6, atomicPush, FIfNe "b0ok"
+        , FLoadRef 1, failed, FIReturn, FLabel "b0ok"
+        , FLoadRef 1, FLoadRef 6, enterNullary, FIReturn
+        ]
+      savedInstall = savedPrologue ++ savedReserve
+        ++ [FLoadRef 1, FLoadRef 2, pushR] ++ savedTail
+      method infos code locals = FinishedMethod
+        vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" docHash srcHash locals infos code
+      run infos code locals =
+        let m = method infos code locals
+        in validateFinishedMethod provided labelMap [m] m
+  assert "combined atomic entry installs the owned resume and re-enters the same slot action"
+    (run [entryInfo, resumeInfoOnce] install 7 == Right ())
+  assert "combined atomic entry admits the Pap-window action with same re-entry"
+    (run [entryInfo, resumeInfoOnce, workerInfo] papInstall 2 == Right ())
+  assert "combined atomic entry with an altered word budget refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce] (replaceAt 3 (FLdcInt 2) install) 7))
+  assert "combined atomic entry with a rewritten outer failure return refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce] (replaceAt 8 FPop install) 7))
+  assert "combined atomic entry without its resume install refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce] (take 15 install ++ drop 16 install) 7))
+  assert "combined atomic entry with a mismatched re-entry slot refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce] (replaceAt 25 (FLoadRef 7) install) 7))
+  assert "combined atomic entry with a retargeted push branch refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce] (replaceAt 19 (FIfNe "b0") install) 7))
+  assert "combined atomic entry with a stray word push refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce]
+      (take 26 install ++ [FLoadRef 1, FLdcLong 4, pushW] ++ drop 26 install) 7))
+  assert "combined atomic entry with a wrong outer receiver refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce] (replaceAt 1 (FLoadRef 0) install) 7))
+  assert "combined atomic entry with a rewritten push failure terminal refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce] (replaceAt 22 (FLdcInt 0) install) 7))
+  assert "combined atomic entry with a truncated tail refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce] (take 27 install) 7))
+  assert "combined atomic entry with a forged action Pap triple refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce, workerInfo]
+      (replaceAt 21 (FInvokeStatic "ghcjvm.rts.Apply" "applyVoid"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I") papInstall) 2))
+  assert "two-operand atomically install with reserve still refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce, workerInfo, workerInfoFour] twoOpAtomic 2))
+  assert "combined atomic entry admits the (0,2) TVar-save shape of the real entry lowering"
+    (run [entryInfo, resumeInfoOnce] savedInstall 7 == Right ())
+  assert "combined atomic entry with a (0,1) budget and a TVar save refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce]
+      (take 11 install ++ [FLoadRef 2, pushR, FLoadRef 1] ++ drop 11 install) 7))
+  assert "combined atomic entry with a (0,2) budget and no TVar save refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce] (savedPrologue ++ savedReserve ++ savedTail) 7))
+  assert "combined atomic entry with a save loading a non-newTVar slot refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce] (savedPrologue ++ savedReserve
+      ++ [FLoadRef 1, FLoadRef 3, pushR] ++ savedTail) 7))
+  assert "combined atomic entry with the save outside the failure-edge window refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce] (savedPrologue
+      ++ [FLoadRef 1, FLoadRef 2, pushR] ++ savedReserve ++ savedTail) 7))
+  assert "combined atomic entry with a doubled TVar save refuses"
+    (isLeft (run [entryInfo, resumeInfoOnce] (savedPrologue ++ savedReserve
+      ++ [FLoadRef 1, FLoadRef 2, pushR, FLoadRef 1, FLoadRef 2, pushR] ++ savedTail) 7))
+  assert "legacy explicit-reserve refusal stays byte-identical"
+    (checkFrameDiscipline "ctx" legacyShape
+      == Left ("bool frame push carries an explicit reserve at ctx"))
+
+-- | Expected-RETURN guarded staged-Apply admission: a prefix 'applyRef'
+-- or 'applyWord' whose Pap is source-proven constructed with formal
+-- arityLeft>1 (the word-only worker2 chain of one 'applyWord', or the
+-- ref+word worker3 chain of 'applyRef' then 'applyWord') may guard its
+-- status through the exact DUP\/LDC(-2)\/IADD\/IFEQ\/IRETURN\/LABEL\/POP
+-- window: an unexpected status returns untouched while only the
+-- expected RETURN (2) pops the duplicate and continues. The final
+-- 'applyVoid' status is still returned immediately, and the generic
+-- immediate-return rule stays for everything else. Each refusal flips
+-- exactly one window rule (guard constant, edge label, dropped
+-- unexpected status, unguarded void, chain shape, formal arity).
+-- No JVM execution: structural facts about validation only.
+stagedApplyGuard :: IO ()
+stagedApplyGuard = do
+  let (provided, labelMap) = pools
+      applyRef = FInvokeStatic "ghcjvm.rts.Apply" "applyRef"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+      applyWord = FInvokeStatic "ghcjvm.rts.Apply" "applyWord"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"
+      applyVoid = FInvokeStatic "ghcjvm.rts.Apply" "applyVoid"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
+      papWindow idx =
+        [ FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt idx, FArrayLoad
+        , FInvokeStatic "ghcjvm.rts.Pap" "ofFunction" "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
+        ]
+      guard ok = [FDup, FLdcInt (-2), FIAdd, FIfEq ok, FIReturn, FLabel ok, FPop]
+      entryInfo = MethodInfo 0 Function "b0" 1 0 0 0 0 False
+      w2Info = MethodInfo 1 Function "w2" 2 0 0 0 0 False
+      w3Info = MethodInfo 1 Function "w3" 3 0 0 0 0 False
+      bank0 = [FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0, FArrayLoad]
+      voidTail = [FLoadRef 1] ++ bank0 ++ [applyVoid, FIReturn]
+      w2Code = [FLabel "b0", FLoadRef 1] ++ papWindow 1 ++ [FLdcLong 7, applyWord]
+        ++ guard "ok1" ++ voidTail
+      w3Code = [FLabel "b0", FLoadRef 1] ++ papWindow 1 ++ [FLoadRef 2, applyRef]
+        ++ guard "ok1" ++ [FLoadRef 1] ++ bank0 ++ [FLdcLong 9, applyWord]
+        ++ guard "ok2" ++ voidTail
+      unrelated = [FLabel "b0"] ++ papWindow 1 ++ [FPop, FLoadRef 1, FLoadRef 2, FLdcLong 7, applyWord]
+        ++ guard "ok1" ++ voidTail
+      recreated = [FLabel "b0", FLoadRef 1] ++ papWindow 1 ++ [FLoadRef 2, applyRef]
+        ++ guard "ok1" ++ [FLoadRef 1] ++ papWindow 1 ++ [FLdcLong 9, applyWord]
+        ++ guard "ok2" ++ voidTail
+      w2Double = take 16 w2Code ++ [FLoadRef 1] ++ papWindow 1 ++ [FLdcLong 9, applyWord]
+        ++ guard "ok2" ++ [FLoadRef 1, FLoadRef 2, applyVoid, FIReturn]
+      wSwap = [FLabel "b0", FLoadRef 1] ++ papWindow 1 ++ [FLdcLong 7, applyWord]
+        ++ guard "ok1" ++ [FLoadRef 1] ++ papWindow 1 ++ [FLoadRef 2, applyRef]
+        ++ guard "ok2" ++ [FLoadRef 1, FLoadRef 2, applyVoid, FIReturn]
+      method infos code locals = FinishedMethod
+        vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" docHash srcHash locals infos code
+      run infos code locals =
+        let m = method infos code locals
+        in validateFinishedMethod provided labelMap [m] m
+  assert "staged word-only worker2 guards one applyWord and returns the final void"
+    (run [entryInfo, w2Info] w2Code 3 == Right ())
+  assert "staged ref+word worker3 guards applyRef then applyWord and returns the final void"
+    (run [entryInfo, w3Info] w3Code 3 == Right ())
+  assert "an unrelated Pap does not prove the actual staged target"
+    (isLeft (run [entryInfo, w2Info] unrelated 3))
+  assert "a later stage cannot recreate the original unsaturated Pap"
+    (isLeft (run [entryInfo, w3Info] recreated 3))
+  assert "the final void consumes the preceding Pap result"
+    (isLeft (run [entryInfo, w2Info]
+      (take 16 w2Code ++ [FLoadRef 1, FLoadRef 2, applyVoid, FIReturn]) 3))
+  assert "staged guard with an altered constant refuses"
+    (isLeft (run [entryInfo, w2Info] (replaceOp (FLdcInt (-2)) (FLdcInt (-3)) w2Code) 3))
+  assert "staged guard with a retargeted edge refuses"
+    (isLeft (run [entryInfo, w2Info] (replaceOp (FIfEq "ok1") (FIfEq "b0") w2Code) 3))
+  assert "staged guard that drops the unexpected status refuses"
+    (isLeft (run [entryInfo, w2Info] (replaceAt 13 FPop w2Code) 3))
+  assert "staged applyVoid still returns immediately"
+    (isLeft (run [entryInfo, w2Info] (replaceAt (length w2Code - 1) FPop w2Code) 3))
+  assert "staged guard never continues through applyVoid"
+    (isLeft (run [entryInfo, w2Info] (take (length w2Code - 1) w2Code ++ guard "ok2") 3))
+  assert "staged double-word chain refuses"
+    (isLeft (run [entryInfo, w2Info] w2Double 3))
+  assert "staged swapped chain refuses"
+    (isLeft (run [entryInfo, w3Info] wSwap 3))
+  assert "staged word-only formal without arityLeft refuses"
+    (isLeft (run [entryInfo, w2Info { miFormalArity = 1 }] w2Code 3))
+  assert "staged ref+word formal without arityLeft refuses"
+    (isLeft (run [entryInfo, w3Info { miFormalArity = 2 }] w3Code 3))
+
+-- | Constructed-Pap staged-Apply admission: the Handler/NestedHandler
+-- force methods build the worker Pap with NEW (never 'Pap.ofFunction')
+-- through the exact descriptor/worker/empty-env/arityLeft/ASTORE window,
+-- then stage it through the [word] (arityLeft 2) or [ref,word]
+-- (arityLeft 3) Apply chain with exact guards, Fiber.r[0] stage targets
+-- and an immediately returned final applyVoid. The standalone positives
+-- below mirror the actual force streams (the full Handler force with
+-- its reserve/unbox prologue, the NestedHandler Apply tail); the
+-- worker FUNCTION row rides in-method because the standalone run
+-- supplies no sibling module methods, while the real join resolves it
+-- across the module. Each refusal flips exactly one new-window rule
+-- (first-apply target, arityLeft, operand feed, guard edge/constant,
+-- final void, store-to-target gap, inter-stage gap, subsequent target,
+-- worker kind/formal/declaration, missing constructor). No JVM
+-- execution: structural facts about validation only.
+constructedPapStaging :: IO ()
+constructedPapStaging = do
+  let (provided, labelMap) = pools
+      reserveSegment = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
+      failed = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+      pushInfo = FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+      popR = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+      applyRef = FInvokeStatic "ghcjvm.rts.Apply" "applyRef"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+      applyWord = FInvokeStatic "ghcjvm.rts.Apply" "applyWord"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"
+      applyVoid = FInvokeStatic "ghcjvm.rts.Apply" "applyVoid"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
+      rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+      w1 = "ghcjvm.rts.Con$W1"
+      papInit = FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
+        "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+      papDesc = FInvokeStatic "ghcjvm.rts.Pap" "descriptor"
+        "(Ljava/lang/String;)Lghcjvm/rts/Info;"
+      guard ok = [FDup, FLdcInt (-2), FIAdd, FIfEq ok, FIReturn, FLabel ok, FPop]
+      ldInfo idx =
+        [ FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt idx, FArrayLoad ]
+      construct worker arity ws rs ts action =
+        [ FNewWordArray 0, FStoreRef ws, FNewRefArray 0, FStoreRef rs
+        , FNewByteArray 0, FStoreRef ts, FNew "ghcjvm.rts.Pap", FDup
+        ] ++ ldInfo worker ++
+        [ FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;", papDesc
+        ] ++ ldInfo worker ++
+        [ FLoadRef ws, FLoadRef rs, FLoadRef ts, FLdcInt arity, papInit, FStoreRef action
+        ]
+      bankRef0 = [FLoadRef 1, rBank, FLdcInt 0, FArrayLoad]
+      forceInfo = MethodInfo 0 ReturnPoint "b0" 1 0 1 0 0 False
+      entryInfo = MethodInfo 0 Function "b0" 1 0 0 0 0 False
+      worker2 = MethodInfo 7 Function "w" 2 0 0 0 0 False
+      worker3 = MethodInfo 7 Function "w" 3 0 0 0 0 False
+      handlerForce =
+        [ FLabel "b0"
+        , FLoadRef 1, FLdcInt 0, FLdcInt 1, reserveSegment, FIfNe "b0ok"
+        , FLoadRef 1, failed, FIReturn, FLabel "b0ok"
+        , FLoadRef 1, popR, FPop
+        ] ++ bankRef0 ++
+        [ FCheckCast w1, FGetField w1 "w0" "J", FStoreWord 2
+        ] ++ construct 7 2 4 5 6 7 ++
+        [ FLoadRef 1 ] ++ ldInfo 3 ++ [ pushInfo
+        , FLoadRef 1, FLoadRef 7, FLoadWord 2, applyWord
+        ] ++ guard "b0g1" ++
+        [ FLoadRef 1 ] ++ bankRef0 ++
+        [ applyVoid, FIReturn ]
+      nestedTail =
+        [ FLabel "b0" ] ++ construct 7 3 4 5 6 7 ++
+        [ FLoadRef 1 ] ++ ldInfo 3 ++ [ pushInfo
+        , FLoadRef 1, FLoadRef 7, FLoadRef 8, applyRef
+        ] ++ guard "b0g1" ++
+        [ FLoadRef 1 ] ++ bankRef0 ++ [ FLoadWord 2, applyWord
+        ] ++ guard "b0g2" ++
+        [ FLoadRef 1 ] ++ bankRef0 ++
+        [ applyVoid, FIReturn ]
+      noPapTail =
+        [ FLabel "b0", FLoadRef 1, FLoadRef 7, FLoadWord 2, applyWord
+        ] ++ guard "b0g1" ++
+        [ FLoadRef 1 ] ++ bankRef0 ++
+        [ applyVoid, FIReturn ]
+      method infos code locals = FinishedMethod
+        vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" docHash srcHash locals infos code
+      run infos code locals =
+        let m = method infos code locals
+        in validateFinishedMethod provided labelMap [m] m
+      runH = run [forceInfo, worker2]
+      runN = run [entryInfo, worker3]
+  assert "constructed Pap admits the full Handler force with its word chain"
+    (runH handlerForce 8 == Right ())
+  assert "constructed Pap admits the NestedHandler ref+word Apply tail"
+    (runN nestedTail 9 == Right ())
+  assert "constructed chain with an altered first-apply target refuses"
+    (isLeft (runH (replaceAt 51 (FLoadRef 5) handlerForce) 8))
+  assert "constructed chain with an altered arityLeft refuses"
+    (isLeft (runH (replaceAt 41 (FLdcInt 4) handlerForce) 8))
+  assert "constructed chain with an altered word operand refuses"
+    (isLeft (runH (replaceAt 52 (FLoadRef 2) handlerForce) 8))
+  assert "constructed chain with a retargeted guard edge refuses"
+    (isLeft (runH (replaceAt 57 (FIfEq "b0ok") handlerForce) 8))
+  assert "constructed chain with an altered guard constant refuses"
+    (isLeft (runH (replaceOp (FLdcInt (-2)) (FLdcInt (-3)) handlerForce) 8))
+  assert "constructed chain with a non-immediate final void refuses"
+    (isLeft (runH (replaceAt 67 FPop handlerForce) 8))
+  assert "constructed chain without its resume install refuses"
+    (isLeft (runH (take 44 handlerForce ++ drop 50 handlerForce) 8))
+  assert "constructed chain with its action slot overwritten before the stage refuses"
+    (isLeft (runH (take 44 handlerForce ++ [FStoreRef 7] ++ drop 44 handlerForce) 8))
+  assert "constructed chain with a non-r0 subsequent target refuses"
+    (isLeft (runH (replaceAt 64 (FLdcInt 1) handlerForce) 8))
+  assert "constructed chain with a non-FUNCTION worker refuses"
+    (isLeft (run [forceInfo, worker2 { miKind = ReturnPoint }] handlerForce 8))
+  assert "constructed chain with a mismatched worker formal refuses"
+    (isLeft (run [forceInfo, worker2 { miFormalArity = 3 }] handlerForce 8))
+  assert "constructed chain with an undeclared worker row refuses"
+    (isLeft (runH (replaceOp (FLdcInt 7) (FLdcInt 9) handlerForce) 8))
+  assert "constructed chain with split descriptor and worker rows refuses"
+    (isLeft (runH (replaceAt 36 (FLdcInt 9) handlerForce) 8))
+  assert "constructed chain with an unrelated first-apply action refuses"
+    (isLeft (runN (replaceAt 32 (FLoadRef 4) nestedTail) 9))
+  assert "constructed chain with a swapped prefix order refuses"
+    (isLeft (runN (replaceAt 34 applyWord nestedTail) 9))
+  assert "constructed chain with a gap between stages refuses"
+    (isLeft (runN (take 42 nestedTail ++ [FLoadRef 2] ++ drop 42 nestedTail) 9))
+  assert "constructed chain with an altered second-stage feed refuses"
+    (isLeft (runN (replaceAt 47 (FLoadRef 2) nestedTail) 9))
+  assert "constructed ref chain with an altered guard constant refuses"
+    (isLeft (runN (replaceAt 36 (FLdcInt (-3)) nestedTail) 9))
+  assert "constructed ref chain with a non-immediate final void refuses"
+    (isLeft (runN (replaceAt 62 FPop nestedTail) 9))
+  assert "guarded applies without any Pap construction refuse"
+    (isLeft (run [entryInfo, worker2] noPapTail 8))
+
+-- | Saved-ref TVar observe window: force-read resumes observe the saved
+-- TVar through checkcast TVar into exactly one Stm.readTVarIO call
+-- whose result is stored, straight-line or after the stable reserve.
+-- The unguarded shape without the cast refuses (the JVM stream would
+-- be unverifiable), a reload from another local refuses, a dropped
+-- result refuses, and the push-back alternative still validates after
+-- the stable reserve. No JVM execution: structural facts about
+-- validation only.
+tvarObserveWindow :: IO ()
+tvarObserveWindow = do
+  let (provided, labelMap) = pools
+      popR = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+      pushR = FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"
+      stableReserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
+      reserveFailed = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+      rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+      w1 = "ghcjvm.rts.Con$W1"
+      tvar = "ghcjvm.rts.TVar"
+      readTVarIO = FInvokeStatic "ghcjvm.rts.Stm" "readTVarIO" "(Lghcjvm/rts/TVar;)Ljava/lang/Object;"
+      savedInfo = resumeInfo { miIncomingW = 0, miIncomingR = 1, miSavedR = 1 }
+      observe reload =
+        [ FLoadRef 1, popR, FStoreRef 2
+        , FLoadRef 1, rBank, FLdcInt 0, FArrayLoad
+        , FCheckCast w1, FGetField w1 "w0" "J", FStoreWord 4
+        , FLoadRef reload, FCheckCast tvar, readTVarIO, FStoreRef 3
+        ]
+      straight = [FLoadRef 1, popR, FPop] ++ observe 2 ++ [FLdcInt 0, FIReturn]
+      reservedPrefix =
+        [ FLoadRef 1, FLdcInt 1, FLdcInt 0, stableReserve, FIfNe "resume"
+        , FLoadRef 1, reserveFailed, FIReturn, FLabel "resume"
+        , FLoadRef 1, popR, FPop
+        ]
+      reserved = reservedPrefix ++ observe 2 ++ [FLdcInt 0, FIReturn]
+      unguarded =
+        [ FLoadRef 1, popR, FPop
+        , FLoadRef 1, popR, FStoreRef 2
+        , FLoadRef 1, rBank, FLdcInt 0, FArrayLoad
+        , FCheckCast w1, FGetField w1 "w0" "J", FStoreWord 4
+        , FLoadRef 2, readTVarIO, FStoreRef 3
+        , FLdcInt 0, FIReturn
+        ]
+      dropped =
+        [ FLoadRef 1, popR, FPop
+        , FLoadRef 1, popR, FStoreRef 2
+        , FLoadRef 1, rBank, FLdcInt 0, FArrayLoad
+        , FCheckCast w1, FGetField w1 "w0" "J", FStoreWord 4
+        , FLoadRef 2, FCheckCast tvar, readTVarIO, FPop
+        , FLdcInt 0, FIReturn
+        ]
+      pushBack = reservedPrefix
+        ++ [ FLoadRef 1, popR, FStoreRef 2, FLoadRef 1, FLoadRef 2, pushR
+           , FLdcInt 0, FIReturn
+           ]
+      method code locals = sampleMethod { fmInfos = [savedInfo], fmCode = code, fmMaxLocals = locals }
+      run code locals =
+        let m = method code locals
+        in validateFinishedMethod provided labelMap [m] m
+  assert "saved TVar observe validates straight-line with its checkcast"
+    (run straight 6 == Right ())
+  assert "saved TVar observe validates after the stable reserve with its checkcast"
+    (run reserved 6 == Right ())
+  assert "saved TVar observe without its TVar checkcast refuses"
+    (isLeft (run unguarded 6))
+  assert "saved TVar observe reloaded from another local refuses"
+    (isLeft (run ([FLoadRef 1, popR, FPop] ++ observe 3 ++ [FLdcInt 0, FIReturn]) 6))
+  assert "saved TVar observe with a dropped result refuses"
+    (isLeft (run dropped 6))
+  assert "saved REF push-back alternative still validates after the stable reserve"
+    (run pushBack 3 == Right ())

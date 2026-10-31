@@ -130,6 +130,8 @@ import ModuleStmSeq (StmRetryShape (srsSpells), StmWriteSeqShape (swsSpells), St
 import ModuleStmEntrySeq (entrySeqFacts, entrySeqOperandRefs, entrySeqResumes, entrySeqShape)
 import ModuleStmEntrySeqBypass (bypassBranchFacts, bypassBranchOperandRefs, bypassBranchShape, bypassFacts, bypassOperandRefs, bypassResumes, bypassShape)
 import ModuleStmEntrySeqForward (forwardFacts, forwardOperandRefs, forwardResumes, forwardShape)
+import ModuleStmEntrySeqHandler (handlerFacts, handlerOperandRefs, handlerResumes, handlerShape)
+import ModuleStmEntrySeqRebox (reboxFacts, reboxOperandRefs, reboxResumes, reboxShape)
 import ModuleStmEntrySeqLiteral (literalFacts, literalOperandRefs, literalShape)
 import ModuleStmEntrySeqWorker (StmWordForwardShape (..), StmWriteWordShape (..), entrySeqWordForwardFacts, entrySeqWorkerShape, entrySeqWriteWordFacts)
 import ModuleStmMainLower (MainBindingKind (..), classifyMainBinding, mainMain1Proof, mainMain1Shape, mainRunContProof, mainRunContinuationShape, mainRunForwardShape, mainWMainProof, mainWMainShape, mainWRunCallee, mainWRunImportShape, mwmLevels, owedRunContinuationMessage, owedWRunFormalsMessage)
@@ -316,15 +318,17 @@ skeletonPlacement tops doc = do
     -- @labels == [label, label + 1]@ against this reservation.
     --
     -- The nested-sat @catchSTM#@ entry reserves its entry block plus
-    -- TWO sibling sat-action private slots at @L+1@ (child) and @L+2@
-    -- (handler): the two sat action MethodInfos live at the private
-    -- slots (see 'stmSatNestPrivateMethodInfos'), so the single-sat
-    -- reservation would hand the next top-level entry the same @L+2@
-    -- global. This guard precedes the single-sat guard: the lanes
-    -- are disjoint by sat count (two versus one). The assembler pins
-    -- @labels == [label, label + 1, label + 2]@ against this
-    -- reservation.
-    else if satNestShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] []])
+    -- FOUR sibling private slots at @L+1@ (child action), @L+2@
+    -- (handler entry), @L+3@ (handler force) and @L+4@ (handler
+    -- word-result): the four private MethodInfos live at the private
+    -- slots (see 'stmSatNestPrivateMethodInfos'), so a shorter
+    -- reservation would hand the next top-level entry a global a
+    -- private row already claims. This guard precedes the single-sat
+    -- guard: the lanes are disjoint by sat count (two versus one).
+    -- The assembler pins
+    -- @labels == [label, label + 1, label + 2, label + 3, label + 4]@
+    -- against this reservation.
+    else if satNestShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] []])
     else if catchStmAppShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] []])
     -- The transact-then-observe entry-seq spine reserves its entry
     -- block plus its three resume blocks at @L+1@/@L+2@/@L+3@: the
@@ -379,6 +383,24 @@ skeletonPlacement tops doc = do
     -- worker application or scrutinee case), so no lane can swallow
     -- another.
     else if literalShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    -- The discard handler owns the entry block plus its single
+    -- word-result resume row at @L+1@: the entry unwraps the lifted
+    -- formal, enters the owned worker with the word, and the resume
+    -- reboxes the delivered word (see 'handlerDiagnosis'). The
+    -- assembler pins @labels == [label, label + 1]@ against this
+    -- reservation. This guard sits AHEAD of the Main run-continuation
+    -- guard below: the Main classifier matches the same outer
+    -- unbox-case family, but the handler requires the inner direct
+    -- worker-application case plus the sat rebox terminal, which the
+    -- Main sat-let tails lack (verified per binding against the Main
+    -- capture). Family plus order keeps both sides.
+    else if handlerShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] [], SkBlock ResumeBlock [] [] []])
+    -- The solo-rebox wrapper owns the entry block plus its single
+    -- word-result resume row at @L+1@: the void-only worker case with
+    -- the sat rebox let and the @MkSolo#@ terminal, which the Main
+    -- rebox tails lack (their worker takes @[void#, (##)]@). Family
+    -- plus order keeps both sides.
+    else if reboxShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] []])
     -- The STM Main wrapper and forward families ride single-block
     -- entries: each takes exactly one global and pins
     -- @labels == [label]@. A @run*1@ continuation entry reserves its
@@ -1405,6 +1427,14 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       else if listConstructorLetShape doc ident then assembleListAlt ident entryGlobal blockGlobals
       else if closedLetShape doc ident then assembleLetAlt ident entryGlobal blockGlobals
       else if boxedWordCallShape doc ident then assembleBoxedWordCallAlt ident entryGlobal blockGlobals
+      -- The solo-rebox wrapper claims its exact shape before the
+      -- generic case assembler below: the generic case classifier
+      -- accepts the rebox structurally (worker case, sat let,
+      -- terminal) but builds a plain alternative with no resume
+      -- claim, which the envelope then refuses. The rebox
+      -- discriminator (lone void formal plus direct worker case)
+      -- keeps every other case out.
+      else if reboxShape doc ident then assembleReboxAlt ident entryGlobal blockGlobals
       else if supportedCaseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else if lazyListTakeSourceShape doc ident then assembleLazyAlt ident entryGlobal blockGlobals
       else if lexicalShape doc ident then assembleLexicalAlt ident entryGlobal blockGlobals
@@ -1444,6 +1474,10 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       -- discriminator is disjoint from the other STM lanes by proven
       -- family, so order between them carries no misroute meaning.
       else if literalShape doc ident then assembleLiteralAlt ident entryGlobal blockGlobals
+      -- The discard handler assembles beside the STM lanes and ahead
+      -- of the Main guards below, preempting the Main
+      -- run-continuation claim for this exact worker-delegate shape.
+      else if handlerShape doc ident then assembleHandlerAlt ident entryGlobal blockGlobals
       -- The STM Main families assemble beside the STM application
       -- lane, ahead of the REF probes below: the wrappers would
       -- otherwise match the VOID-only REF probe. Each discriminator
@@ -1646,7 +1680,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
     assembleStmRaiseCafAlt ident_ label labels = do
       unless (labels==[label]) (Left "STM raise-CAF global placement disagrees with source")
       unless (stmRaiseCafShape doc ident_) (Left ("internal: STM raise-CAF placement without a source-proven shape: " ++ LM.identityKey ident_))
-      let binding=ModuleBinding ident_ LM.KindCaf (Just label) Nothing Nothing (Just ["lifted"]) Nothing Nothing [] Nothing
+      let binding=ModuleBinding ident_ LM.KindCaf (Just label) Nothing Nothing Nothing Nothing Nothing [] Nothing
             (Just (BodyInfo ("b"++show label++".info") [] [] Nothing))
           alt=RefBodyAlt ident_ label Thunk 0 (fromInteger label) [] [] [] ["lifted"]
       pure (ident_,binding,Nothing,Just alt)
@@ -1732,16 +1766,17 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
             (Just (BodyInfo ("b"++show label++".info") spells [] Nothing))
           alt=RefBodyAlt ident_ label Function (length formals) (fromInteger label) [handlerKey] [] spells ["lifted"]
       pure (ident_,binding,Nothing,Just alt)
-    -- Nested-sat STM @catchSTM#@: the entry plus its two sat private
-    -- rows (child at @L+1@, handler at @L+2@) own three contiguous
-    -- module-global labels. The shape re-proves from source through
-    -- the nested-sat diagnosis (exactly two sats, disjoint from the
-    -- single-sat lane by sat count); both frame operands are
+    -- Nested-sat STM @catchSTM#@: the entry plus its four private
+    -- rows (child action at @L+1@, handler entry at @L+2@, handler
+    -- force at @L+3@, handler word-result at @L+4@) own five
+    -- contiguous module-global labels. The shape re-proves from source
+    -- through the nested-sat diagnosis (exactly two sats, disjoint
+    -- from the single-sat lane by sat count); both frame operands are
     -- capture-materialized sat @Pap@ values, so the body alternative
     -- carries no operand refs. No skeleton, plan or contract is
     -- consulted.
     assembleSatNestAlt ident_ label labels = do
-      unless (labels==[label,label+1,label+2]) (Left "STM nested-sat placement needs the entry plus its two sat private labels")
+      unless (labels==[label,label+1,label+2,label+3,label+4]) (Left "STM nested-sat placement needs the entry plus its four private labels")
       shape <- case satNestFacts doc ident_ of
         Just shape -> Right shape
         Nothing -> Left ("internal: STM nested-sat placement without a source-proven shape: " ++ LM.identityKey ident_)
@@ -1835,6 +1870,41 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
     -- number literal, no free variables or primop sites); the entry
     -- body alternative is a plain resumeless alternative. No
     -- skeleton, plan or contract is consulted.
+    -- Discard handler: the entry plus its single word-result resume
+    -- row at @L+1@ own two contiguous module-global labels. The
+    -- shape re-proves from source through 'handlerDiagnosis'
+    -- (lifted reentrant closure of a lifted formal plus an erased
+    -- void, lifted result, outer I# unbox case over the applied
+    -- formal, inner direct worker-application case with the sat I#
+    -- rebox let and the MkSolo# terminal); the entry body
+    -- alternative carries the single case-resume row of the resume
+    -- protocol. No skeleton, plan or contract is consulted.
+    assembleHandlerAlt ident_ label labels = do
+      unless (labels==[label,label+1,label+2]) (Left "STM discard handler placement needs the entry plus its two resume labels")
+      shape <- case handlerFacts doc ident_ of
+        Just shape -> Right shape
+        Nothing -> Left ("internal: STM handler placement without a source-proven shape: " ++ LM.identityKey ident_)
+      operandRefs <- case handlerOperandRefs shape of
+        Just refs -> Right refs
+        Nothing -> Left ("internal: STM handler operands are not top-level values: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 2) (Just ["lifted","void"]) (Just ["lifted"]) Nothing Nothing operandRefs Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["lifted","void"] [] Nothing))
+          alt=RefCaseBodyAlt ident_ label Function 2 (fromInteger label) operandRefs [] ["lifted","void"] ["lifted"]
+            (handlerResumes (toInteger label))
+      pure (ident_,binding,Nothing,Just alt)
+    assembleReboxAlt ident_ label labels = do
+      unless (labels==[label,label+1]) (Left "STM solo-rebox placement needs the entry plus its one resume label")
+      shape <- case reboxFacts doc ident_ of
+        Just shape -> Right shape
+        Nothing -> Left ("internal: STM rebox placement without a source-proven shape: " ++ LM.identityKey ident_)
+      operandRefs <- case reboxOperandRefs shape of
+        Just refs -> Right refs
+        Nothing -> Left ("internal: STM rebox operands are not top-level values: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["lifted"]) Nothing Nothing operandRefs Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
+          alt=RefCaseBodyAlt ident_ label Function 1 (fromInteger label) operandRefs [] ["void"] ["lifted"]
+            (reboxResumes (toInteger label))
+      pure (ident_,binding,Nothing,Just alt)
     assembleLiteralAlt ident_ label labels = do
       unless (labels==[label]) (Left "STM literal worker placement needs exactly its entry label")
       shape <- case literalFacts doc ident_ of

@@ -54,7 +54,7 @@ import ModuleRequest
   , ModuleBinding (..)
   , ModuleRequest (..)
   , RefBodyAlt (..)
-  , CaseResume (..)
+  , CaseResume (CaseResume, CaseWordResume)
   )
 import ModuleStmEntrySeq
 import qualified ModuleStmAppLower as AppLower
@@ -209,7 +209,7 @@ lazyBoxDoc = case synthDoc of
 
 entryAlt :: RefBodyAlt
 entryAlt = RefCaseBodyAlt entryKey 41 Function 1 41 [workerKey, initialKey] [] ["void"] ["int"]
-  [CaseResume 42 1 1, CaseResume 43 1 1, CaseWordResume 44 1 1 1]
+  (entrySeqResumes 41)
 
 synthReq :: ModuleRequest
 synthReq = ModuleRequest "test-unit" "Worker"
@@ -250,9 +250,11 @@ positiveLower = case lowerStmEntrySeqMethods synthDoc synthReq entryAlt of
          in all (`isInfixOf` code) ["pushInfo", "FLdcInt 1"]
             && not ("CheckCast" `isInfixOf` code)
             && not ("readTVarIO" `isInfixOf` code))
+    , assert "force-atom stages array,index,value in order"
+        (entrySeqStageWindow `entrySeqSublistOf` fmCode forceAtom)
     , assert "force-read observes then stages the second ENTER with one unbox"
         (let code = concatMap show (fmCode forceRead)
-         in all (`isInfixOf` code) ["readTVarIO", "pushW", "pushInfo", "FLdcInt 1", "CheckCast"])
+         in all (`isInfixOf` code) ["readTVarIO", "pushW", "pushInfo", "FLdcInt 1", "CheckCast", "ghcjvm.rts.TVar"])
     , assert "terminal replays source arithmetic and publishes the word"
         (all (`isInfixOf` concatMap show (fmCode terminal)) ["FLMul", "FLAdd", "FArrayStoreLong"])
     , assert "terminal returns the dispatcher status"
@@ -260,6 +262,32 @@ positiveLower = case lowerStmEntrySeqMethods synthDoc synthReq entryAlt of
           && FLdcInt 2 `elem` fmCode terminal)
     ]
   Right _ -> assert "entry-seq lowers exactly four methods" False
+
+-- | The exact ordered stage window (@aastore@ consumes
+-- array,index,value in that order).
+entrySeqStageWindow :: [FinishedOp]
+entrySeqStageWindow =
+  [ FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FArrayLoad
+  , FArrayStore
+  ]
+
+entrySeqSublistOf :: Eq a => [a] -> [a] -> Bool
+entrySeqSublistOf needle haystack = any (entrySeqIsPrefixOf needle) (entrySeqTails haystack)
+
+entrySeqIsPrefixOf :: Eq a => [a] -> [a] -> Bool
+entrySeqIsPrefixOf [] _ = True
+entrySeqIsPrefixOf _ [] = False
+entrySeqIsPrefixOf (x : xs) (y : ys) = x == y && entrySeqIsPrefixOf xs ys
+
+entrySeqTails :: [a] -> [[a]]
+entrySeqTails [] = [[]]
+entrySeqTails l@(_ : xs) = l : entrySeqTails xs
 
 joinRoundTrip :: IO Bool
 joinRoundTrip = case lowerStmEntrySeqMethods synthDoc synthReq entryAlt of
@@ -273,6 +301,8 @@ refusalTable = and <$> sequence
       (isLeft (lowerStmEntrySeqMethods synthDoc synthReq plainAlt))
   , assert "wrong resume claim refuses"
       (isLeft (lowerStmEntrySeqMethods synthDoc synthReq badResumeAlt))
+  , assert "word resume with a saved ref refuses (frozen CaseWordResume shape)"
+      (isLeft (lowerStmEntrySeqMethods synthDoc synthReq savedRefWordAlt))
   , assert "retry-bypass skeleton is not the family"
       (isLeft (entrySeqDiagnosis synthDoc bypassKey))
   , assert "pre-correction MultiAlt multiply tail refuses"
@@ -302,6 +332,8 @@ refusalTable = and <$> sequence
     plainAlt = RefBodyAlt entryKey 41 Function 1 41 [workerKey, initialKey] [] ["void"] ["int"]
     badResumeAlt = RefCaseBodyAlt entryKey 41 Function 1 41 [workerKey, initialKey] [] ["void"] ["int"]
       [CaseResume 43 1 1]
+    savedRefWordAlt = RefCaseBodyAlt entryKey 41 Function 1 41 [workerKey, initialKey] [] ["void"] ["int"]
+      [CaseResume 42 1 1, CaseResume 43 1 1, CaseWordResume 44 1 1 1]
     bypassKey = LM.Identity "binding" "test-unit" "Worker" "seqCont" "v" (Just 0) Nothing
     mulScrut = AstOp (PrimOp "*#") [AstVar (binderIdent rBind), AstLitArg (NumberLiteral "int" "100")] [AstRep "int"] Nothing
     addScrut = AstOp (PrimOp "+#") [AstVar (binderIdent mBind), AstVar (binderIdent cBind)] [AstRep "int"] Nothing
