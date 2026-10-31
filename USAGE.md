@@ -1218,6 +1218,14 @@ mini cases):
 nix develop -c make native-scheduling-captured-check-build
 nix develop -c make native-scheduling-captured-check SCHEDULING_CAPTURED_JSTG=/abs/captured-Main.jstg.json
 ```
+
+The terminal-forward family (owned dispatch of a lifted formal to a proven
+terminal @raise#@ worker, e.g. the CatchStmEntry @bomb@ wrapper) is pinned
+by a focused source-only check with no fixture or JVM execution:
+
+```sh
+nix develop -c make native-terminal-forward-check-build
+```
 These component controls do not qualify a fresh Haskell program or prove
 general atomic-move behavior. The maintained original-program acceptance
 selector is `NativePlanCollectionPipeline.test_two_return_workers` in

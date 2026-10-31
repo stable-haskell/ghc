@@ -2346,6 +2346,19 @@ native-module-request-check-build: ## Strict finished-module request contract ch
 	  native-hs/plan-model/ModuleRequestCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-request-check"
 
+.PHONY: native-terminal-forward-check-build
+.NOTPARALLEL: native-terminal-forward-check-build
+native-terminal-forward-check-build: ## Strict terminal-forward shape/lowering checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/terminalforwardcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/terminalforward-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix terminal-forward-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleTerminalForwardCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/terminal-forward-check"
+
 .PHONY: native-module-body-check-build
 .NOTPARALLEL: native-module-body-check-build
 native-module-body-check-build: ## Strict additive body/block contract checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
