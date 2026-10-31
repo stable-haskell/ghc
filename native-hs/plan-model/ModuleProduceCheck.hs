@@ -983,7 +983,7 @@ printDriverAssembly = do
       let request = pmRequest pm
       assert "print driver keeps its $wrun import row beside the three print rows"
         (mrImports request
-          == [ LM.Import printEntryKey 1 ["void"] (Just ["lifted"])
+          == [ LM.Import printEntryKey 1 ["void"] (Just ["int"])
              , LM.Import printItosKey 2 ["int", "lifted"] (Just ["lifted"])
              , LM.Import printUnpackKey 2 ["addr", "lifted"] (Just ["lifted"])
              , LM.Import printHPutKey 4 ["lifted", "lifted", "lifted", "void"] (Just ["lifted"])
