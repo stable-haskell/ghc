@@ -234,6 +234,27 @@ in-span controls. It is not registered and has not been compiled or
 run; native O0/O1 and JVM comparisons remain UNRUN. D-011 stays OPEN.
 No acceptance criterion, ADR, oracle, or manifest is changed.
 
+### D-011 native observations and current Int8 discrepancy (2026-10-31)
+
+The original `AddrWordWrapRestore` source now ran freshly with the pinned
+GHC at both `-O0` and `-O1`: stdout `(1,65,65,65,66,65)\n`, empty stderr,
+exit0. A separate maintained `AddrWordWrapLoads/Main.hs` compares character
+and Int8 reads through the same restored effective address. Both native
+builds print `(65,65)\n`, empty stderr, exit0. No intermediate displaced
+address is dereferenced. Thus the report's blanket premise that every
+modulo-restored final address is invalid does not match this native profile.
+
+A bound current RTS component returns character65 but refuses the equivalent
+Int8 read with `static addr+offset overflow`. The two existing
+`StaticRead8Check` negative-add-overflow assertions explicitly require that
+refusal. They remain unchanged: a candidate fix and any proposed expectation
+delta must distinguish selected native semantics from an intentional target
+restriction before integration. Do not apply the held blanket `addExact`
+candidate or weaken unrelated range, lifetime, profile or alignment controls.
+This is native-reference/component evidence, not installed Haskell/JVM
+qualification or D-011 closure. Exact source/tool/artifact/output bindings:
+`.build/deliverables/runtime-addr-wrap-native-20261031/accepted-bindings.json`.
+
 ### D-008 source repair and qualification queue (2026-10-21)
 
 The [single defect ledger](../DEFECTS.md) records the supported-input
