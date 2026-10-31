@@ -947,6 +947,19 @@ helperLowerOrdinary
   -> String -> String -> (LM.Identity,Integer,Maybe Plan,[MethodInfo])
   -> Either EnvelopeRefusal [FinishedMethod]
 helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,infos) = case mplan of
+    -- The discard handler and the solo-rebox wrapper re-derive through
+    -- the same lowerings as the library lane above, ahead of every
+    -- older arm exactly as there: the Main arm below matches the same
+    -- outer unbox-case family structurally but cannot place a
+    -- handler/rebox-owned binding.
+    Nothing | Just handlerAlt <- lookupAlt ident, handlerShape doc ident ->
+      case lowerStmEntrySeqHandlerMethods doc req handlerAlt of
+        Right handlerMethods -> Right handlerMethods
+        Left why -> Left (InvalidDocument ("library STM discard handler contradicts its source shape: " ++ why))
+    Nothing | Just reboxAlt <- lookupAlt ident, reboxShape doc ident ->
+      case lowerStmEntrySeqReboxMethods doc req reboxAlt of
+        Right reboxMethods -> Right reboxMethods
+        Left why -> Left (InvalidDocument ("library STM solo-rebox contradicts its source shape: " ++ why))
     Nothing | Just raiseAlt <- lookupAlt ident, raiseTailShape doc ident ->
       case lowerRaiseTailMethod doc req raiseAlt of
         Right raiseMethod -> Right [raiseMethod]
@@ -1129,7 +1142,8 @@ runLibraryJoin doc req placed methods = do
       expectedNames = ["b"++show label | cm <- placements,label <- methodLabels cm]
       libraryExpectedBindings = [cmBinding cm | cm <- placements,_ <- methodLabels cm]
   unless (map fmName methods == expectedNames)
-    (Left "library methods are not the complete placed entry/resume labels in module-global order")
+    (Left ("library methods are not the complete placed entry/resume labels in module-global order: got "
+      ++ show (map fmName methods) ++ " want " ++ show expectedNames))
   unless (map fmBinding methods == libraryExpectedBindings)
     (Left "library bindings disagree with the placed methods")
   mapM_ (checkPairMethodOwner owner) methods
@@ -1149,6 +1163,21 @@ runLibraryJoin doc req placed methods = do
       Right ms -> Right ms
       Left refusal -> Left ("library assembly re-derivation disagrees: " ++ refusalMessage refusal)
     checkOne staticIds_ (cm, m) = checkPairSingleMethod cm (cmBinding cm `elem` staticIds_) m
+    -- A binding owned end to end by an STM lane whose library arm
+    -- precedes the Main arm: the Main join stands down for it, exactly
+    -- as the library lane never engages the Main attempt there. The
+    -- predicate list mirrors the library arm order above, so a method
+    -- the STM lanes lowered can never be re-derived as Main.
+    stmLaneOwns :: AstDoc -> LM.Identity -> Bool
+    stmLaneOwns doc_ ident_ = handlerShape doc_ ident_ || reboxShape doc_ ident_
+      || raiseTailShape doc_ ident_ || terminalForwardShape doc_ ident_
+      || stmWriteSeqShape doc_ ident_ || stmRaiseCafShape doc_ ident_
+      || stmRetryShape doc_ ident_ || stmWriteValueShape doc_ ident_
+      || entrySeqWorkerShape doc_ ident_ || catchRetryAppShape doc_ ident_
+      || isDirectCatchStm doc_ ident_ || satNestShape doc_ ident_
+      || catchStmAppShape doc_ ident_ || bypassBranchShape doc_ ident_
+      || bypassShape doc_ ident_ || forwardShape doc_ ident_
+      || literalShape doc_ ident_ || entrySeqShape doc_ ident_
     joinEntrySeq (ident, _, _, _) =
       case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, entrySeqShape doc ident] of
         [] -> Right ()
@@ -1160,7 +1189,15 @@ runLibraryJoin doc req placed methods = do
             ++ LM.prettyIdentity ident)
         _ -> Left ("library STM entry-seq binding without exactly one body alternative: "
           ++ LM.prettyIdentity ident)
-    joinBypassBranch (ident, _, _, _) =
+    -- A dual-matching ident is owned end to end by the solo-rebox
+    -- lane: Produce assembles the rebox alt and the library lane
+    -- above lowers the rebox methods ahead of the bypass arm, and
+    -- 'joinRebox' already validates that pair. Family plus order
+    -- keeps both sides, so this join stands down for rebox-owned
+    -- idents instead of re-deriving a competing pair.
+    joinBypassBranch (ident, _, _, _)
+      | reboxShape doc ident = Right ()
+      | otherwise =
       case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, bypassBranchShape doc ident] of
         [] -> Right ()
         [alt] -> case [m | m <- methods, fmBinding m == ident] of
@@ -1242,7 +1279,8 @@ runLibraryJoin doc req placed methods = do
       in case mainBindingItem doc ident of
         Just item | mainWRunImportShape doc ident || mainRunForwardShape doc ident
             || mainRunContinuationShape doc ident || mainWMainShape doc ident
-            || mainMain1Shape doc ident ->
+            || mainMain1Shape doc ident
+          , not (stmLaneOwns doc ident) ->
           case mainJoinContext doc (mrImports req) (mrStatics req) placedTriples_ ident of
             Left (RefScopeDecline why) -> Left ("library STM Main join contradicts its source shape: " ++ why)
             Left (RefJoinContradiction why) -> Left ("library STM Main join contradicts its source shape: " ++ why)

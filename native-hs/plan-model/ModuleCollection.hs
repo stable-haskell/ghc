@@ -577,6 +577,11 @@ collectEntryMethods doc req = do
                   Just _ -> Right (collectionInfo cm : entrySeqResumeInfos (cmLabel cm))
                   Nothing -> Left ("collection STM entry-seq placement without a source-proven shape: "
                     ++ LM.prettyIdentity (cmBinding cm))
+                else if reboxShape doc (cmBinding cm)
+                then case reboxFacts doc (cmBinding cm) of
+                  Just _ -> Right (collectionInfo cm : reboxResumeInfos (cmLabel cm))
+                  Nothing -> Left ("collection STM solo-rebox placement without a source-proven shape: "
+                    ++ LM.prettyIdentity (cmBinding cm))
                 else if bypassBranchShape doc (cmBinding cm)
                 then case bypassBranchFacts doc (cmBinding cm) of
                   Just _ -> Right (collectionInfo cm : bypassBranchResumeInfos (cmLabel cm))
@@ -596,11 +601,6 @@ collectEntryMethods doc req = do
                 then case handlerFacts doc (cmBinding cm) of
                   Just _ -> Right (collectionInfo cm : handlerResumeInfos (cmLabel cm))
                   Nothing -> Left ("collection STM discard handler placement without a source-proven shape: "
-                    ++ LM.prettyIdentity (cmBinding cm))
-                else if reboxShape doc (cmBinding cm)
-                then case reboxFacts doc (cmBinding cm) of
-                  Just _ -> Right (collectionInfo cm : reboxResumeInfos (cmLabel cm))
-                  Nothing -> Left ("collection STM solo-rebox placement without a source-proven shape: "
                     ++ LM.prettyIdentity (cmBinding cm))
                 else caseMethodInfos doc (cmBinding cm)
               unless (claims ++ schedPrivs == expected) (Left "collection REF case info claims disagree with source")
