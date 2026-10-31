@@ -707,6 +707,15 @@ admittedStatics =
   -- install, verified against @CatchFrame.pushCompiled@ (CURRENT mask,
   -- handler closure, trampoline; atomic 1W3R reserve inside).
   , ("ghcjvm.rts.CatchFrame", "pushCompiled", "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Info;Ljava/lang/Object;I)Z")
+  -- Additive STM worker slice: the exact transaction effect and retry
+  -- signal the STM terminal lowerings emit, verified against
+  -- @Stm.writeTVar@ (Stm.java:44, deferred write into
+  -- @Fiber.currentTxn@, faults outside @atomically#@) and @Stm.retry@
+  -- (Stm.java:53, marks the txn and raises @HsException.STM_RETRY@).
+  -- No other Stm entry admits here; dispatch frames (AtomicallyFrame,
+  -- CatchRetryFrame) and txn nesting ride the S4 lowering, not this list.
+  , ("ghcjvm.rts.Stm", "writeTVar", "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V")
+  , ("ghcjvm.rts.Stm", "retry", "(Lghcjvm/rts/Fiber;)I")
   ]
 
 -- | Module-class tables the scaffold owns, read exactly as the
@@ -905,6 +914,7 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
   mapM_ (\op -> if (lexical || algebraic) && contextualOp m op then Right () else checkOp ctx (fmOwner m) (fmMaxLocals m) op) (fmCode m)
   checkTableWindows ctx (fmOwner m) (fmCode m)
   checkConstructorTagWindows ctx (fmCode m)
+  checkTVarCastWindows ctx (fmOwner m) (fmCode m)
   checkR2ReadWindows ctx (fmMaxLocals m) (fmCode m)
   checkR1ReadWindows ctx (fmMaxLocals m) (fmCode m)
   -- Duplicate source scopes never fall back to the generic lane: two
@@ -1085,6 +1095,36 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
       _ -> Right ()
     isIntStore (FStoreInt _) = True
     isIntStore _ = False
+    isRefArrayLoad start = case drop start code of
+      FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
+        field == rBank && 0 <= index && index < fiberRegisterCapacity
+      _ -> False
+
+-- | Bounded TVar cast window for the STM worker slice. The Fiber reference
+-- bank yields Object; only its immediately loaded element may be cast to
+-- TVar, and the cast must feed the exact @Stm.writeTVar@ static through
+-- the OWN module's statics table (whose triple is verified separately
+-- in 'admittedStatics'). A forged TVar reference fails closed at the JVM
+-- checkcast before any transaction state is touched; TVar is never
+-- tag-dispatched, so no Con.info/tag tail is required. S4
+-- entry/dispatch lowerings extend this window with their own reviewed
+-- shapes, never by broadening this one.
+checkTVarCastWindows :: String -> String -> [FinishedOp] -> Either String ()
+checkTVarCastWindows ctx owner code = mapM_ checkAt [0 .. length code - 1]
+  where
+    rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    tvarOwner = "ghcjvm.rts.TVar"
+    writeTVar = FInvokeStatic "ghcjvm.rts.Stm" "writeTVar" "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V"
+    checkAt i = case drop i code of
+      FCheckCast cls : _ | cls == tvarOwner -> do
+        unless (i >= 4 && isRefArrayLoad (i - 4))
+          (Left ("TVar cast is not fed by Fiber.r array load at " ++ ctx))
+        case drop (i + 1) code of
+          FLoadRef 0 : FGetField o n d : FLdcInt _ : FArrayLoad : op : _
+            | (o, n, d) == (owner, "statics", "[Ljava/lang/Object;")
+            , op == writeTVar -> Right ()
+          _ -> Left ("TVar cast does not feed the exact Stm.writeTVar window at " ++ ctx)
+      _ -> Right ()
     isRefArrayLoad start = case drop start code of
       FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
         field == rBank && 0 <= index && index < fiberRegisterCapacity
@@ -1852,7 +1892,10 @@ checkOp ctx owner maxLocals op = case op of
   FLdcLong _ -> Right ()
   FGetField o n d -> checkField False o n d
   FPutField o n d -> checkField True o n d
-  FCheckCast cls -> unless (cls `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Con$R1", "ghcjvm.rts.Con$R2", "ghcjvm.rts.Con$W1", "ghcjvm.rts.MVar"])
+  -- TVar is a transaction cell, not a constructor: it is admitted here
+  -- only as a cast target, while 'checkTVarCastWindows' carries the
+  -- exact feed/use window for the STM slice.
+  FCheckCast cls -> unless (cls `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Con$R1", "ghcjvm.rts.Con$R2", "ghcjvm.rts.Con$W1", "ghcjvm.rts.MVar", "ghcjvm.rts.TVar"])
     (Left ("checkcast target is not an admitted constructor at " ++ ctx))
   FArrayLoad -> Right ()
   FArrayLoadLong -> Right ()

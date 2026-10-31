@@ -983,7 +983,15 @@ public final class FinishedModuleReplay {
       // inside). Provenance of the mask operand is pinned separately
       // by checkCatchInstallWindows; no other CatchFrame entry admits.
       new String[] {"ghcjvm.rts.CatchFrame", "pushCompiled",
-          "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Info;Ljava/lang/Object;I)Z"});
+          "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Info;Ljava/lang/Object;I)Z"},
+      // Additive STM worker slice: the exact transaction effect and retry
+      // signal the STM terminal lowerings emit, verified against
+      // Stm.writeTVar (deferred write into Fiber.currentTxn, faults
+      // outside atomically#) and Stm.retry (marks the txn and raises
+      // HsException.STM_RETRY). No other Stm entry admits here.
+      new String[] {"ghcjvm.rts.Stm", "writeTVar",
+          "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V"},
+      new String[] {"ghcjvm.rts.Stm", "retry", "(Lghcjvm/rts/Fiber;)I"});
 
   /**
    * Scaffold-owned module tables, read exactly as the current Codegen
@@ -1200,6 +1208,7 @@ public final class FinishedModuleReplay {
     }
     checkTableWindows(ctx, method.owner(), method.code());
     checkConstructorTagWindows(ctx, method.code());
+    checkTVarCastWindows(ctx, method.owner(), method.code());
     checkR2ReadWindows(ctx, method.maxLocals(), method.code());
     checkW1ReadWindows(ctx, method.maxLocals(), method.code());
     if (lexical || algebraicOwnerMethod) {
@@ -1987,9 +1996,10 @@ public final class FinishedModuleReplay {
         if (cast.cls().equals("ghcjvm.rts.Con$R2")
             || cast.cls().equals("ghcjvm.rts.Con$W1")
             || cast.cls().equals("ghcjvm.rts.Con$R1")
-            || cast.cls().equals("ghcjvm.rts.MVar")) {
-          // R1/R2/W1/MVar casts admit their own bounded reference/word
-          // windows below; R1 and MVar never enter the Con.info/Info.tag
+            || cast.cls().equals("ghcjvm.rts.MVar")
+            || cast.cls().equals("ghcjvm.rts.TVar")) {
+          // R1/R2/W1/MVar/TVar casts admit their own bounded reference/word
+          // windows below; R1, MVar and TVar never enter the Con.info/Info.tag
           // branch that follows.
           continue;
         }
@@ -2044,6 +2054,60 @@ public final class FinishedModuleReplay {
                 "Lghcjvm/rts/Info;")) {
           throw new FinishedRefused(
               "Info.tag read is not immediately preceded by Con.info at " + ctx);
+        }
+      }
+    }
+  }
+
+  /**
+   * Bounded TVar cast window for the STM worker slice. Mirrors the native
+   * {@code checkTVarCastWindows}: the Fiber reference bank yields Object;
+   * only its immediately loaded element may be cast to TVar, and the cast
+   * must feed the exact {@code Stm.writeTVar} static through the OWN
+   * module's statics table. A forged TVar reference fails closed at the
+   * JVM checkcast before any transaction state is touched; TVar is never
+   * tag-dispatched, so no Con.info/Info.tag tail is required. S4
+   * entry/dispatch lowerings extend this window with their own reviewed
+   * shapes, never by broadening it.
+   */
+  private static void checkTVarCastWindows(String ctx, String owner, List<Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      Op op = code.get(i);
+      if (op instanceof CheckCastOp cast && cast.cls().equals("ghcjvm.rts.TVar")) {
+        boolean bankObject = i >= 4
+            && code.get(i - 4) instanceof LoadOp load
+            && load.op().equals("aload") && load.slot() == 1
+            && code.get(i - 3) instanceof FieldOp bank
+            && isField(bank, "getfield", "ghcjvm.rts.Fiber", "r",
+                "[Ljava/lang/Object;")
+            && code.get(i - 2) instanceof LdcIntOp bankIndex
+            && bankIndex.value() >= 0
+            && bankIndex.value() < FIBER_REGISTER_CAPACITY
+            && code.get(i - 1) instanceof ArrayOp array
+            && array.op().equals("aaload");
+        if (!bankObject) {
+          throw new FinishedRefused(
+              "TVar cast is not fed by Fiber.r array load at " + ctx);
+        }
+        boolean writeWindow = i + 5 < code.size()
+            && code.get(i + 1) instanceof LoadOp selfLoad
+            && selfLoad.op().equals("aload") && selfLoad.slot() == 0
+            && code.get(i + 2) instanceof FieldOp statics
+            && isField(statics, "getfield", owner, "statics",
+                "[Ljava/lang/Object;")
+            && code.get(i + 3) instanceof LdcIntOp slot
+            && slot.value() >= 0
+            && code.get(i + 4) instanceof ArrayOp value
+            && value.op().equals("aaload")
+            && code.get(i + 5) instanceof InvokeOp call
+            && call.op().equals("invokestatic")
+            && call.owner().equals("ghcjvm.rts.Stm")
+            && call.name().equals("writeTVar")
+            && call.descriptor().equals(
+                "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V");
+        if (!writeWindow) {
+          throw new FinishedRefused(
+              "TVar cast does not feed the exact Stm.writeTVar window at " + ctx);
         }
       }
     }
@@ -2927,7 +2991,8 @@ public final class FinishedModuleReplay {
           && !cast.cls().equals("ghcjvm.rts.Con$R2")
           && !cast.cls().equals("ghcjvm.rts.Con$W1")
           && !cast.cls().equals("ghcjvm.rts.Con$R1")
-          && !cast.cls().equals("ghcjvm.rts.MVar")) {
+          && !cast.cls().equals("ghcjvm.rts.MVar")
+          && !cast.cls().equals("ghcjvm.rts.TVar")) {
         throw new FinishedRefused(
             "checkcast target is not an admitted constructor at " + ctx);
       }

@@ -1012,6 +1012,10 @@ compiler-plan-collection-check: ## Collection decode/replay/second-member refusa
 compiler-module-code-writer-check: compiler-test-build ## Focused ModuleCodeWriterCheck over the hello-tail vectors (existing driver build; heavy, run batched under owned lease)
 	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.finished.ModuleCodeWriterCheck
 
+.PHONY: compiler-module-stm-seq-check
+compiler-module-stm-seq-check: compiler-test-build ## Focused StmSeqMethodsCheck over the STM terminal-worker vectors (existing driver build; heavy, run batched under owned lease)
+	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.finished.StmSeqMethodsCheck
+
 SCHEDULING_ENVELOPE ?=
 .PHONY: compiler-module-scheduling-envelope-check
 compiler-module-scheduling-envelope-check: compiler-test-build ## Actual 31-method scheduling envelope positive/refusal regression (requires SCHEDULING_ENVELOPE; heavy, run batched under owned lease)
@@ -1514,6 +1518,17 @@ compiler-native-fma-worker-check: native-fma-worker-check compiler-build-fast ##
 	@timeout -k 5 60 java -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" \
 	  ghcjvm.compiler.finished.NativeFmaExecutionCheck --all8 "$(BUILD_ROOT)/native-cli/fma-worker-library-envelope.json" \
 	  tests/primops/fixtures/fma-exact-oracle/native-exact385.expected tests/e2e/fixtures/native-fma-workers/NativeFma.hs
+
+.PHONY: native-stm-app-check-build
+.NOTPARALLEL: native-stm-app-check-build
+native-stm-app-check-build: ## Build the source-bound STM application-shape regression (synthetic fixtures only, no JVM)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/stm-app-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmAppCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/stm-app-check-obj" -o "$(BUILD_ROOT)/native-cli/bin/stm-app-check"
 
 .PHONY: native-module-envelope-check-build
 .NOTPARALLEL: native-module-envelope-check-build
@@ -2358,6 +2373,19 @@ native-terminal-forward-check-build: ## Strict terminal-forward shape/lowering c
 	  -main-is Main \
 	  native-hs/plan-model/ModuleTerminalForwardCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/terminal-forward-check"
+
+.PHONY: native-stm-seq-check-build
+.NOTPARALLEL: native-stm-seq-check-build
+native-stm-seq-check-build: ## Strict STM terminal-worker shape/lowering checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmseqcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmseq-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-seq-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmSeqCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-seq-check"
 
 .PHONY: native-module-body-check-build
 .NOTPARALLEL: native-module-body-check-build

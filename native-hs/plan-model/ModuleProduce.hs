@@ -114,7 +114,7 @@ import ModuleCollection
 import StaticImportSource
 import ModuleRequest
 import ModuleLocalFunctionInfo (LocalFunctionInfo (lfiLabel), deriveLexicalInfosWithMembers, lexicalRouteIsStandalone)
-import Data.Maybe (isNothing, isJust)
+import Data.Maybe (isNothing, isJust, fromMaybe)
 import ModuleListConstructorLetLower
 import ModuleAlgebraicInfo
 import ModuleAlgebraicSource
@@ -125,7 +125,9 @@ import ModuleRefCaseLower (caseShape, supportedCaseShape, caseResumeLayout, case
 import ModuleSchedSeq (schedSeqShape)
 import ModuleRefTailLower (refForwardShape)
 import ModuleRaiseTail (raiseTailShape)
-import ModuleTerminalForward (terminalForwardShape)
+import ModuleTerminalForward (TerminalForwardShape (tfsSpells), terminalForwardFacts, terminalForwardShape)
+import ModuleStmSeq (StmRetryShape (srsSpells), StmWriteSeqShape (swsSpells), stmRaiseCafShape, stmRetryFacts, stmRetryShape, stmWriteSeqFacts, stmWriteSeqShape)
+import ModuleStmApp (summarizeStmAppDiagnosis)
 import ModuleBoxedWordCall (analyzeBoxedWordCall, boxedWordCallShape, bwcCallee)
 import ModuleFpFmaCallLower (fpFmaCallShape)
 import ModuleDoubleFmaCallLower (doubleFmaCallShape)
@@ -275,6 +277,14 @@ skeletonPlacement tops doc = do
     -- alternative as the raise worker it forwards to: one entry block,
     -- no resume blocks, no emitter plan.
     else if terminalForwardShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    -- The STM terminal-worker shapes ride exact single-block body
+    -- alternatives with no emitter plan (like the raise/forward
+    -- workers): their case scrutinee carries no result
+    -- representations, so they must never reach the scalar skeleton
+    -- extraction below, which would refuse the VOID-result primop.
+    else if stmWriteSeqShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    else if stmRaiseCafShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    else if stmRetryShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if supportedCaseShape doc ident then do
     rs <- caseResumeLayout doc ident
     if schedSeqShape doc ident then do
@@ -1184,9 +1194,12 @@ classifyRhs doc ident rhs = case rhs of
     pure (TopStatic con args)
   AstClosure update ccs _ args _ reps deadEnd -> do
     -- The generic dead-end refusal stands: only the exact source-proven
-    -- terminal raise# shape and the terminal-forward shape that dispatches
-    -- to a proven raise worker (dead_end true) are admitted past this gate.
-    unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
+    -- terminal raise# shape, the terminal-forward shape that dispatches
+    -- to a proven raise worker, and the STM worker shapes (write-seq
+    -- tail, terminal raise CAF, terminal retry) are admitted past this
+    -- gate. STM application dispatch (catchSTM#/catchRetry#/atomically#)
+    -- stays outside the producer scope until its S4 lowering lands.
+    unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident || stmWriteSeqShape doc ident || stmRaiseCafShape doc ident || stmRetryShape doc ident) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
     argSpells <- formalArgReps ident args
     case (update, ccs, args) of
       ("reentrant", _, _ : _) -> do
@@ -1273,6 +1286,10 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       else if algebraicFunctionShape doc ident then assembleAlgebraicAlt ident entryGlobal blockGlobals
       else if raiseTailShape doc ident then assembleRaiseAlt ident entryGlobal blockGlobals
       else if terminalForwardShape doc ident then assembleTerminalForwardAlt ident entryGlobal blockGlobals
+      else if stmWriteSeqShape doc ident then assembleStmWriteTailAlt ident entryGlobal blockGlobals
+      else if stmRaiseCafShape doc ident then assembleStmRaiseCafAlt ident entryGlobal blockGlobals
+      else if stmRetryShape doc ident then assembleStmRetryAlt ident entryGlobal blockGlobals
+      else if isJust (summarizeStmAppDiagnosis doc ident) then Left ("STM application dispatch is outside the producer scope: " ++ LM.identityKey ident ++ ": " ++ fromMaybe "internal: STM diagnosis vanished" (summarizeStmAppDiagnosis doc ident))
       else if caseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else case refForwardShape doc ident of
         Just (_, _) -> assembleForwardAlt ident entryGlobal cls rhs
@@ -1405,10 +1422,52 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
     -- 'lowerTerminalForwardMethod'; no skeleton, plan or contract is consulted.
     assembleTerminalForwardAlt ident_ label labels = do
       unless (labels==[label]) (Left "terminal forward global placement disagrees with source")
-      unless (terminalForwardShape doc ident_) (Left ("internal: terminal forward placement without a source-proven shape: " ++ LM.identityKey ident_))
-      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["lifted"]) (Just ["lifted"]) Nothing Nothing [] Nothing
-            (Just (BodyInfo ("b"++show label++".info") ["lifted"] [] Nothing))
-          alt=RefBodyAlt ident_ label Function 1 (fromInteger label) [] [] ["lifted"] ["lifted"]
+      spells <- case terminalForwardFacts doc ident_ of
+        Just shape -> Right (tfsSpells shape)
+        Nothing -> Left ("internal: terminal forward placement without a source-proven shape: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just (toInteger (length spells))) (Just spells) (Just ["lifted"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") spells [] Nothing))
+          alt=RefBodyAlt ident_ label Function (length spells) (fromInteger label) [] [] spells ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- | Assemble the STM write-seq tail alternative: the single entry
+    -- label, a FUNCTION row of physical arity 1 over the unlifted TVar
+    -- formal (the VOID formal is erased and banks nothing), no refs or
+    -- captures. The envelope lowers it through the already-checked
+    -- 'lowerStmWriteTailMethod'; no skeleton, plan or contract is consulted.
+    assembleStmWriteTailAlt ident_ label labels = do
+      unless (labels==[label]) (Left "STM write-seq global placement disagrees with source")
+      spells <- case stmWriteSeqFacts doc ident_ of
+        Just shape -> Right (swsSpells shape)
+        Nothing -> Left ("internal: STM write-seq placement without a source-proven shape: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just (toInteger (length spells))) (Just spells) (Just ["lifted"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") spells [] Nothing))
+          alt=RefBodyAlt ident_ label Function (length spells) (fromInteger label) [] [] spells ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- | Assemble the STM terminal raise-CAF alternative: the single
+    -- entry label, a CAF row with no formals whose code is an exact
+    -- raise of an owned constructor static. The envelope lowers it
+    -- through the already-checked 'lowerStmRaiseCafMethod'; no
+    -- skeleton, plan or contract is consulted.
+    assembleStmRaiseCafAlt ident_ label labels = do
+      unless (labels==[label]) (Left "STM raise-CAF global placement disagrees with source")
+      unless (stmRaiseCafShape doc ident_) (Left ("internal: STM raise-CAF placement without a source-proven shape: " ++ LM.identityKey ident_))
+      let binding=ModuleBinding ident_ LM.KindCaf (Just label) Nothing Nothing (Just ["lifted"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") [] [] Nothing))
+          alt=RefBodyAlt ident_ label Thunk 0 (fromInteger label) [] [] [] ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- | Assemble the STM terminal retry alternative: the single entry
+    -- label, a FUNCTION row of physical arity 0 (the sole VOID formal
+    -- is erased and banks nothing). The envelope lowers it through the
+    -- already-checked 'lowerStmRetryMethod'; no skeleton, plan or
+    -- contract is consulted.
+    assembleStmRetryAlt ident_ label labels = do
+      unless (labels==[label]) (Left "STM retry global placement disagrees with source")
+      spells <- case stmRetryFacts doc ident_ of
+        Just shape -> Right (srsSpells shape)
+        Nothing -> Left ("internal: STM retry placement without a source-proven shape: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just (toInteger (length spells))) (Just spells) (Just ["lifted"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") spells [] Nothing))
+          alt=RefBodyAlt ident_ label Function (length spells) (fromInteger label) [] [] spells ["lifted"]
       pure (ident_,binding,Nothing,Just alt)
     assembleLazyAlt ident_ label labels = do
       plan <- lowerLazyListTakePlan doc ctors ident_
