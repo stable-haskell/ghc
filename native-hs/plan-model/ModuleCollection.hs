@@ -145,6 +145,7 @@ import ModuleAlgebraicInfo
 import ModulePrivateInfo
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, localFunctionMethodInfo)
 import ModuleRefCaseLower (caseMethodInfos, casePrivateInfos)
+import ModuleParkedInputLower (parkedBlockLayout, parkedInputShape, parkedMethodInfos)
 import ModuleStmAppLower (stmSatPrivateMethodInfos)
 import ModuleStmEntrySeq (entrySeqFacts, entrySeqResumeInfos, entrySeqShape)
 import ModuleStmEntrySeqBypass (bypassBranchFacts, bypassBranchResumeInfos, bypassBranchShape, bypassFacts, bypassResumeInfos, bypassShape)
@@ -558,7 +559,27 @@ collectEntryMethods doc req = do
             satPrivs <- if satNestShape doc (cmBinding cm)
               then stmSatNestPrivateMethodInfos doc (cmBinding cm) (cmLabel cm)
               else stmSatPrivateMethodInfos doc (cmBinding cm) (cmLabel cm)
-            unless (null (bodyAltResumes alt)) $ do
+            -- Parked roles carry their source-proven entry, resume
+            -- and ($wprog sat-action) private rows: the claims
+            -- prefix (entry plus alt-derived resumes) must equal
+            -- the source-derived head, and no spine/sat private row
+            -- may ride along. Foreign leaves (no resumes) skip
+            -- this; their entry row is verified at lowering, like
+            -- every other resumeless lane.
+            parkedTail <- if parkedInputShape doc (cmBinding cm) && not (null (bodyAltResumes alt))
+              then do
+                layout <- parkedBlockLayout doc (cmBinding cm)
+                unless (length (bodyAltResumes alt) == length layout)
+                  (Left "collection parked resume count disagrees with source")
+                infos <- parkedMethodInfos doc (cmBinding cm) (cmLabel cm)
+                let (prefix, privates) = splitAt (length claims) infos
+                unless (claims == prefix)
+                  (Left "collection parked info claims disagree with source")
+                unless (null schedPrivs && null satPrivs)
+                  (Left "collection parked entry carries no spine/sat private rows")
+                pure privates
+              else pure []
+            unless (null (bodyAltResumes alt) || parkedInputShape doc (cmBinding cm)) $ do
               expected <- if boxedWordCallShape doc (cmBinding cm)
                 then Right (collectionInfo cm : boxedWordCallResumeInfos (cmLabel cm))
                 -- The transact-then-observe entry-seq spine claims its
@@ -604,7 +625,7 @@ collectEntryMethods doc req = do
                     ++ LM.prettyIdentity (cmBinding cm))
                 else caseMethodInfos doc (cmBinding cm)
               unless (claims ++ schedPrivs == expected) (Left "collection REF case info claims disagree with source")
-            Right (cmBinding cm, cmLabel cm, Nothing, claims ++ schedPrivs ++ satPrivs)
+            Right (cmBinding cm, cmLabel cm, Nothing, claims ++ schedPrivs ++ satPrivs ++ parkedTail)
           _ -> Left ("collection placement without an embedded entry plan or body alternative: "
             ++ LM.prettyIdentity (cmBinding cm))
       _ -> Left ("collection placement without exactly one binding row: "

@@ -68,6 +68,7 @@ module ModuleParkedInputLower
   , parkedResumeLayout
   , parkedMethodInfos
   , parkedBlockLayout
+  , parkedPrivateCount
   , lowerParkedInputMethods
   , parkedYieldOps
   , parkedWaitReadOps
@@ -593,6 +594,18 @@ parkedBlockLayout doc ident = case parkedResumeLayout doc ident of
   Right found -> Right found
   Left why
     | parkedForeignShape doc ident -> Right []
+    | otherwise -> Left why
+
+-- | Private-block count for the producer: the $wprog sat-capture
+-- action owns one private FUNCTION global after its resumes; every
+-- other parked role owns none. Foreign leaves never reach the
+-- skeleton query (they prove no suspension sites), so they count
+-- zero here; anything neither lane proves fails closed.
+parkedPrivateCount :: AstDoc -> LM.Identity -> Either String Int
+parkedPrivateCount doc ident = case parkedSkeleton doc ident of
+  Right skel -> Right (skPrivates skel)
+  Left why
+    | parkedForeignShape doc ident -> Right 0
     | otherwise -> Left why
 
 -- | Re-derived info rows, mirroring @caseMethodInfos@
