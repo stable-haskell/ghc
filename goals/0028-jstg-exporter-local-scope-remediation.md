@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 14:54 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
+Updated 2026-10-31 15:12 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in live
 AGENTS.md and12 goal markdown paths; temporary docs reservation released.
 No prose-triggered semantic rerun, approval packet or new goal. Retain authors,
@@ -2267,6 +2267,19 @@ with full signed64 literals independent of the written static value. Existing
 ModuleSchedSat capture helpers already provide canonical cloning Pap envs;
 reuse them rather than claiming a missing runtime bridge. No install before
 corrected focused checks and actual captured helper/Main pass.
+
+Latest compiler delivery: `ca7a97740` corrects the independent signed64
+write/value result-bank ABI; `39866b5d4` adds native/Java bool-push validation.
+Both remain author-branch deliveries, not Root-integrated qualification.
+Parent guarded native worker/validator checks PASS21.421s (`/private/tmp/jvm-ghc-stm-parent-check-1504`).
+Root's narrow bound discriminator then observed malformed missing-failure-edge
+and missing-handler-operand windows both wrongly return `Right ()` (1.032s,
+`/private/tmp/jvm-ghc-stm-validator-negative-1517-check`). Returned to same
+Muse author in existing feedback files; read/adoption not yet confirmed.
+Fix role activation and exact descriptor operand counts, then actual captured
+helper/Main diagnostics. Earlier probe-only shadowing warning is retained;
+no expensive build or installed STM pass is claimed. Muse PID81343 remains
+live with application/Main work. Runtime authors are terminal, not active.
 
 **Qualified executable baseline:** source2e3c220f1, frozen installed prefix
 `/private/tmp/jvm-ghc-install-0029-scheduling-2e3c220`. Build/install PASS798.446s.
