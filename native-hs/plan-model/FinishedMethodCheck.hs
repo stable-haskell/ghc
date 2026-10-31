@@ -12,9 +12,10 @@
 module Main (main) where
 
 import Control.Monad (unless)
-import Data.List (isPrefixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import qualified LinkMetadata as LM
 import FinishedMethod
+import PlanModel (renderJson)
 
 main :: IO ()
 main = do
@@ -24,6 +25,7 @@ main = do
   w1ReadWindows
   savedRefPopWindows
   spinePopWindows
+  spineScopeEncoding
   moduleTablesAdmit
   refusalRows
   validationRows
@@ -613,9 +615,10 @@ savedRefPopWindows = do
          method = sampleMethod { fmInfos = [wrongKind], fmCode = prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn], fmMaxLocals = 3 }
      in isLeft (validateFinishedMethod provided labelMap [method] method))
 
--- | Source-bound scheduling-spine resume: the incoming result is bound
--- out of bank slot zero before any pop, then the info pop and exactly
--- the scope-declared payload pops restore the dense bank in order.
+-- | Source-bound scheduling-spine resume: the declared incoming
+-- bindings stage out of bank slot zero before the info pop, then the
+-- info pop and exactly the scope-declared LIFO payload pops. Payload
+-- values stay in their source locals: no bank republish is forced.
 -- Each refusal flips exactly one window rule (bind presence, order,
 -- count, local, slot, reserve, scope ambiguity); the legacy one-REF
 -- windows stay untouched for methods without a spine scope.
@@ -627,9 +630,20 @@ spinePopWindows = do
       stableReserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
       reserveFailed = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
       rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
-      spineInfo = resumeInfo { miIncomingW = 0, miIncomingR = 1 }
-      scopeTwo = SpineMethodScope vIdent spineInfo 2 [2, 3, 4]
-      scopeZero = SpineMethodScope vIdent spineInfo 0 [2]
+      r1 = "ghcjvm.rts.Con$R1"
+      spineInfo = resumeInfo { miIncomingW = 0, miIncomingR = 1, miSavedR = 2 }
+      scopeTwo = SpineMethodScope vIdent spineInfo 2 [2, 3, 4] [2, 3] [SpineRef 4]
+      scopeZero = SpineMethodScope vIdent (spineInfo { miSavedR = 0 }) 0 [2] [] [SpineRef 2]
+      sparseInfo = spineInfo { miSavedR = 1 }
+      scopeSparse = SpineMethodScope vIdent sparseInfo 1 [6, 7] [6] [SpineRef 7]
+      scopeSparseTwo = SpineMethodScope vIdent spineInfo 2 [6, 7, 8] [6, 8] [SpineRef 7]
+      voidInfo = resumeInfo { miIncomingW = 0, miIncomingR = 0, miSavedR = 1 }
+      scopeVoid = SpineMethodScope vIdent voidInfo 1 [3] [3] []
+      scopeDead = SpineMethodScope vIdent sparseInfo 1 [8] [8] []
+      scopeMVar = SpineMethodScope vIdent sparseInfo 1 [5, 8] [8] [SpineMVar 5]
+      mvarBind slot =
+        [ FLoadRef 1, rBank, FLdcInt 0, FArrayLoad
+        , FCheckCast r1, FGetField r1 "r0" "Ljava/lang/Object;", FStoreRef slot ]
       bind incoming =
         [ FLoadRef 1, rBank, FLdcInt 0, FArrayLoad, FStoreRef incoming ]
       infoPop = [ FLoadRef 1, popR, FPop ]
@@ -651,8 +665,12 @@ spinePopWindows = do
           ++ restore 0 2 ++ restore 1 3 ++ body
       run scope code locals =
         let method = sampleMethod
-              { fmInfos = [spineInfo], fmCode = code, fmMaxLocals = locals }
+              { fmInfos = [smsInfo scope], fmCode = code, fmMaxLocals = locals }
         in validateFinishedMethodWithSpineScopes [scope] [] [] provided labelMap [method] method
+      runAll scopes code locals =
+        let method = sampleMethod
+              { fmInfos = [spineInfo], fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethodWithSpineScopes scopes [] [] provided labelMap [method] method
       valid scope code locals = run scope code locals == Right ()
       refused scope code locals = isLeft (run scope code locals)
   assert "spine resume binds incoming before two payload pops and restores the bank"
@@ -682,14 +700,57 @@ spinePopWindows = do
       == Left ("scheduling spine incoming result is not in a safe live local at " ++ ctx))
   assert "spine resume with swapped payload locals refuses the dense window"
     (refused scopeTwo (bind 4 ++ infoPop ++ pay 3 ++ pay 2 ++ restore 0 2 ++ restore 1 3 ++ body) 5)
-  assert "spine resume with a payload restored to the wrong slot refuses"
-    (refused scopeTwo (bind 4 ++ infoPop ++ pay 2 ++ pay 3 ++ restore 1 2 ++ restore 1 3 ++ body) 5)
+  assert "spine resume with a payload popped to the wrong local refuses"
+    (refused scopeTwo (bind 4 ++ infoPop ++ pay 2 ++ pay 4 ++ body) 5)
+  assert "spine resume needs no bank republish after its payload pops"
+    (valid scopeTwo (bind 4 ++ infoPop ++ pay 2 ++ pay 3 ++ body) 5)
+  assert "spine resume with a sparse single payload local validates"
+    (valid scopeSparse (bind 7 ++ infoPop ++ pay 6 ++ body) 8)
+  assert "spine resume with sparse payload locals validates"
+    (valid scopeSparseTwo (bind 7 ++ infoPop ++ pay 6 ++ pay 8 ++ body) 9)
+  assert "spine resume with no incoming lanes binds nothing"
+    (valid scopeVoid (infoPop ++ pay 3 ++ body) 4)
+  assert "spine resume with a dead incoming lane binds nothing"
+    (valid scopeDead (infoPop ++ pay 8 ++ body) 9)
+  assert ("spine resume may project its incoming lane through Con$R1: " ++ show (run scopeMVar (mvarBind 5 ++ infoPop ++ pay 8 ++ body) 9))
+    (valid scopeMVar (mvarBind 5 ++ infoPop ++ pay 8 ++ body) 9)
+  assert "spine resume with a forged projection field refuses"
+    (refused scopeMVar
+      ([FLoadRef 1, rBank, FLdcInt 0, FArrayLoad
+       , FCheckCast r1, FGetField r1 "r1" "Ljava/lang/Object;", FStoreRef 5]
+        ++ infoPop ++ pay 8 ++ body) 9)
   assert "spine resume with an extra pop beyond the scope refuses"
     (refused scopeTwo (bind 4 ++ infoPop ++ pay 2 ++ pay 3 ++ pay 4 ++ restore 0 2 ++ restore 1 3 ++ body) 5)
-  assert "ambiguous spine scope falls back to the refusing generic resume"
-    (let method = sampleMethod
-           { fmInfos = [spineInfo], fmCode = prologueTwo 4, fmMaxLocals = 5 }
-     in isLeft (validateFinishedMethodWithSpineScopes [scopeTwo, scopeTwo] [] [] provided labelMap [method] method))
+  assert "duplicate spine scopes refuse explicitly"
+    (runAll [scopeTwo, scopeTwo] (prologueTwo 4) 5
+      == Left ("duplicate scheduling spine scope at " ++ ctx))
+  assert "duplicate spine scopes with differing vectors refuse explicitly"
+    (runAll [scopeTwo, scopeTwo { smsSavedLocals = [2, 4], smsLiveLocals = [2, 3, 4] }] (prologueTwo 4) 5
+      == Left ("duplicate scheduling spine scope at " ++ ctx))
+  assert "ambiguous spine scopes across infos refuse explicitly"
+    (let otherInfo = spineInfo { miIndex = 9, miName = "s9" }
+         scopeOther = SpineMethodScope vIdent otherInfo 0 [2] [] [SpineRef 2]
+         method = sampleMethod
+           { fmInfos = [spineInfo, otherInfo], fmCode = prologueTwo 4, fmMaxLocals = 5 }
+     in validateFinishedMethodWithSpineScopes [scopeTwo, scopeOther] [] [] provided labelMap [method] method
+       == Left ("ambiguous spine scope at " ++ ctx))
+
+-- | Declared spine scopes encode through the existing @PJson@ carrier
+-- in the finished-method key style: profile tag, full canonical
+-- binding, exact canonical info, ordered LIFO payload locals and
+-- ordered incoming bindings.
+spineScopeEncoding :: IO ()
+spineScopeEncoding = do
+  let info = resumeInfo { miIncomingW = 0, miIncomingR = 1, miSavedR = 1 }
+      scope = SpineMethodScope vIdent info 1 [6, 7] [6] [SpineRef 7]
+      text = renderJson (encodeSpineMethodScope scope)
+  assert "scope profile tag" ("\"profile\":\"mplan-spine-scope-v1\"" `isInfixOf` text)
+  assert "scope profile tag matches the exported constant"
+    (("\"profile\":\"" ++ spineScopeProfile ++ "\"") `isInfixOf` text)
+  assert "scope saved vector" ("\"saved_r_locals\":[6]" `isInfixOf` text)
+  assert "scope incoming vector"
+    ("\"incoming_bindings\":[{\"kind\":\"ref\",\"slot\":7}]" `isInfixOf` text)
+  assert "scope info is canonical" ("\"saved_r\":1" `isInfixOf` text)
 
 -- | MVar/fork scheduling admission against the Root-corrected
 -- transfer contract (the original helper's @CONTINUE@-0 publishes are

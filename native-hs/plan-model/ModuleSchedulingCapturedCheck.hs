@@ -9,30 +9,39 @@
 -- and never a synthetic miniature. The capture path is a required
 -- argument, so there is no fake acceptance from mini cases.
 --
--- Current status (pre-fix): the production envelope REFUSES the capture.
--- The mechanism is pinned below: the general reentrant-@AstCase@ clause
--- of 'caseShape' matches the three-formal @child1@ spine and returns
--- @False@ on its arity guard, so evaluation never falls through to the
--- @_ -> schedSeqShape@ alternative even though 'schedSeqSites' already
--- accepts @child1@. The trailing production gate therefore FAILS with
--- the recorded refusal until the lowerer fix lands; every preceding
--- source-level assertion passes on the real capture. No runtime PASS is
+-- Current status (post-fix): the production envelope ACCEPTS the capture.
+-- The intended mechanism is pinned below: the general reentrant-@AstCase@
+-- clause of 'caseShape' refuses the three-formal @child1@ spine on its
+-- arity guard, so evaluation falls through to the @_ -> schedSeqShape@
+-- alternative, which accepts @child1@. The trailing production gate
+-- therefore asserts @Right@ with the admitted hashes. No runtime PASS is
 -- claimed anywhere in this file.
 module Main (main) where
 
 import Control.Monad (unless)
 import Data.List (isInfixOf, nub, sort)
 import qualified LinkMetadata as LM
-import FinishedMethod (InfoKind (..), MethodInfo (..), fmInfos, fmName, fmOwner)
+import FinishedMethod
+  ( InfoKind (..)
+  , MethodInfo (..)
+  , SpineMethodScope (..)
+  , fmBinding
+  , fmInfos
+  , fmName
+  , fmOwner
+  , incomingSlot
+  )
 import Jstg.Ast
 import Jstg.Json (parseJson)
-import ModuleEnvelope (Envelope (..), produceEnvelopeNative, refusalMessage)
+import ModuleEnvelope (Envelope (..), encodeEnvelope, produceEnvelopeNative, refusalMessage)
+import ModuleRaiseTail (raiseTailShape)
 import ModuleRefCaseLower
   ( caseGlobalRefs
   , caseMethodInfos
   , casePrivateInfos
   , caseResumeLayout
   , caseShape
+  , caseSpineScopes
   , lowerRefCaseMethods
   )
 import ModuleRequest (CaseResume (..), ModuleBinding (..), ModuleRequest (..), RefBodyAlt (..))
@@ -354,9 +363,9 @@ checkCaptured capturePath = do
   assert "captured child1 body opens a case"
     (case body of AstCase{} -> True; _ -> False)
   assert "scheduling spine admits captured child1" (schedSeqShape doc child1Identity)
-  assert "general case probe shadows captured child1 (three args refuse, no spine fallthrough)"
-    (not (caseShape doc child1Identity))
-  putStrLn "scheduling-captured: production-refusal mechanism pinned (caseShape False, schedSeqShape True)"
+  assert "general case probe admits captured child1 via the spine fallthrough"
+    (caseShape doc child1Identity)
+  putStrLn "scheduling-captured: post-fix mechanism pinned (caseShape True via schedSeqShape fallthrough)"
   scope <- right "captured child1 scope" (capturedScope doc child1Identity)
   assert "captured child1 scope binds printed, done and void"
     (all (`elem` map identName scope) ["printed", "done", "void"])
@@ -400,17 +409,95 @@ checkCaptured capturePath = do
     (let decls = [(fmOwner m, miIndex info) | m <- lowered, info <- fmInfos m]
      in nub decls == decls)
   putStrLn "scheduling-captured: source inventory/entry/private/resumeInfo placement and emission passed"
-  case produceEnvelopeNative capturedDocHash capturedSrcHash value doc of
-    Left refusal -> fail
-      ("captured production refusal (expected FAIL until the scheduling lowerer falls through to the spine family): "
-        ++ refusalMessage refusal)
-    Right env -> do
-      assert "captured envelope carries the admitted hashes"
-        (envDocHash env == capturedDocHash && envSrcHash env == capturedSrcHash)
-      assert "captured envelope entry declares Main" (envEntryModule env == "Main")
-      assert "captured envelope covers the child1 entry and resumes"
-        (all (`elem` map fmName (envMethods env)) ["b" ++ show i | i <- [base .. base + toInteger n]])
-      putStrLn "ModuleSchedulingCapturedCheck: captured production envelope accepted"
+  env <- right "captured production envelope (intended post-fix Right)" (mapLeft refusalMessage
+    (produceEnvelopeNative capturedDocHash capturedSrcHash value doc))
+  assert "captured envelope carries the admitted hashes"
+    (envDocHash env == capturedDocHash && envSrcHash env == capturedSrcHash)
+  assert "captured envelope entry declares Main" (envEntryModule env == "Main")
+  assert "captured envelope covers the child1 entry and resumes"
+    (all (`elem` map fmName (envMethods env)) ["b" ++ show i | i <- [base .. base + toInteger n]])
+  checkCapturedSpineScopes doc env child1Identity n
+  putStrLn "ModuleSchedulingCapturedCheck: captured production envelope accepted"
+
+-- | Intended post-fix scope contract over the ACTUAL capture, checked
+-- through the REAL production envelope ('produceEnvelopeNative').
+-- The historical bug refused the capture; this check asserts the fixed
+-- behavior: a @Right@ envelope whose @spine_scopes@ encoding carries
+-- source-bound scopes with the admitted payload geometry, unique
+-- entry/private/resume placement and unique info indices.
+checkCapturedSpineScopes :: AstDoc -> Envelope -> LM.Identity -> Int -> IO ()
+checkCapturedSpineScopes doc env childIdent childResumes = do
+  childScopes <- right "captured child1 spine scopes" (caseSpineScopes doc childIdent)
+  assert "captured child1 scopes cover its resumes" (length childScopes == childResumes)
+  mainScopes <- right "captured main1 spine scopes" (caseSpineScopes doc main1Identity)
+  mainLayout <- right "captured main1 spine layout" (schedSeqLayout doc main1Identity)
+  assert "captured main1 scopes cover its resumes" (length mainScopes == length mainLayout)
+  let envScopes = envSpineScopes env
+  assert "captured envelope carries spine scopes" (not (null envScopes))
+  assert "captured child1 scopes ride the envelope" (all (`elem` envScopes) childScopes)
+  assert "captured main1 scopes ride the envelope" (all (`elem` envScopes) mainScopes)
+  -- Admitted payload geometry from the actual captured probe
+  -- (b14 locals [6]; b15/b17/b20 [6,8]; b18 incoming0 [8]; b21/b22 [8]):
+  -- pop-order-insensitive so the assertion pins the source slot sets,
+  -- not an incidental vector order.
+  mapM_ (assertScopeGeometry envScopes)
+    [ ("b14", [6], 1, 1)
+    , ("b15", [6, 8], 2, 1)
+    , ("b17", [6, 8], 2, 1)
+    , ("b18", [8], 1, 0)
+    , ("b20", [6, 8], 2, 1)
+    , ("b21", [8], 1, 1)
+    , ("b22", [8], 1, 1)
+    ]
+  -- No duplicate/ambiguous scope keys: (full owner, exact info) is unique
+  -- even across differing payload vectors.
+  let scopeKeys = [(smsOwner scope, smsInfo scope) | scope <- envScopes]
+  assert "captured envelope scope keys are unique" (nub scopeKeys == scopeKeys)
+  -- Every scope info agrees with its placed method info and saved counts.
+  mapM_ assertScopeInfoAgreement envScopes
+  -- Entry/private/resume placement uniqueness across the envelope.
+  let methodNames = map fmName (envMethods env)
+  assert "captured envelope method names are unique" (nub methodNames == methodNames)
+  let allInfos = concatMap fmInfos (envMethods env)
+  assert "captured envelope info indices are unique" (nub (map miIndex allInfos) == map miIndex allInfos)
+  let decls = [(fmBinding m, miIndex info) | m <- envMethods env, info <- fmInfos m]
+  assert "captured envelope method declarations are unique" (nub decls == decls)
+  -- The wire encoding carries the scopes under @spine_scopes@.
+  assert "captured envelope wire carries spine_scopes"
+    ("spine_scopes" `isInfixOf` encodeEnvelope env)
+  -- The scheduling spine bindings are not terminal raise workers; this
+  -- read-only selector needs no 'ModuleRaiseTail' changes.
+  mapM_ (\ident -> assert ("captured scheduling binding is not a raise tail: " ++ LM.prettyIdentity ident)
+    (not (raiseTailShape doc ident)))
+    [child1Identity, child2Identity, main1Identity, main2Identity, mainIdentity]
+  putStrLn "scheduling-captured: envelope spine scopes, placement and wire presence passed"
+  where
+    assertScopeGeometry scopes (name, saved, savedR, incomingR) =
+      case [scope | scope <- scopes, miName (smsInfo scope) == name] of
+        [scope] -> do
+          assert ("captured scope " ++ name ++ " payload geometry")
+            (sort (smsSavedLocals scope) == sort saved
+              && smsSavedR scope == savedR
+              && miSavedR (smsInfo scope) == savedR
+              && miSavedW (smsInfo scope) == 0
+              && length (smsIncoming scope) == incomingR
+              && (incomingR == 0 || miIncomingR (smsInfo scope) > 0)
+              && (incomingR /= 0 || miIncomingR (smsInfo scope) == 0)
+              && all (`elem` smsLiveLocals scope) (smsSavedLocals scope ++ map incomingSlot (smsIncoming scope)))
+          assert ("captured scope " ++ name ++ " is live") (not (null (smsLiveLocals scope)))
+        _ -> fail ("captured scope is missing or ambiguous in the envelope: " ++ name)
+    assertScopeInfoAgreement scope = do
+      assert ("captured scope info agrees with its saved lanes: " ++ miName (smsInfo scope))
+        (smsSavedR scope == length (smsSavedLocals scope)
+          && miSavedR (smsInfo scope) == smsSavedR scope
+          && miSavedW (smsInfo scope) == 0)
+      assert ("captured scope incoming agrees with its placed info: " ++ miName (smsInfo scope))
+        (if miIncomingR (smsInfo scope) == 0
+          then null (smsIncoming scope)
+          else length (smsIncoming scope) <= 2)
+
+mapLeft :: (e -> f) -> Either e a -> Either f a
+mapLeft f = either (Left . f) Right
 
 right :: String -> Either String a -> IO a
 right label = either (fail . ((label ++ ": ") ++)) pure

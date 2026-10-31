@@ -78,6 +78,10 @@ module FinishedMethod
   , validateFinishedMethodWithPrivateInfos
   , LexicalMethodScope (..)
   , SpineMethodScope (..)
+  , SpineIncomingBinding (..)
+  , incomingSlot
+  , spineScopeProfile
+  , encodeSpineMethodScope
   , validateFinishedMethodWithLexicalInfos
   , validateFinishedMethodWithSpineScopes
   , AlgebraicProfile (..)
@@ -796,17 +800,58 @@ data LexicalMethodScope = LexicalMethodScope
   , lmsPrivate :: Bool
   } deriving (Eq, Show)
 
+-- | One incoming result binding of a scheduling-spine resume, in
+-- source order. @SpineRef@ stages the incoming @f.r[0]@ value into a
+-- reference local; @SpineMVar@ projects it through the existing
+-- @Con$R1.r0@ window into a reference local. The list may be empty
+-- when the result is dead (or VOID-erased): no store is then emitted.
+data SpineIncomingBinding = SpineRef Int | SpineMVar Int
+  deriving (Eq, Show)
+
+incomingSlot :: SpineIncomingBinding -> Int
+incomingSlot (SpineRef slot) = slot
+incomingSlot (SpineMVar slot) = slot
+
 -- | Source-bound scheduling-spine scope. Unlike the generic one-REF
--- resume, a spine method restores a source-declared number of saved
--- reference payloads into the dense physical bank after VOID erasure:
--- the first @smsSavedR@ locals. One live value enters in the incoming
--- result register; the scope records the locals that may hold it.
+-- resume, a spine method pops exactly the declared LIFO payload
+-- locals (@smsSavedLocals@, in pop order) and binds the declared
+-- incoming result bindings before the info pop. Payload locals are
+-- explicit source slots (not a dense prefix): real resumes keep
+-- sparse banks such as @[6]@ or @[6,8]@. @smsSavedR@ must equal the
+-- vector length (which must equal the placed info's @saved_r@); the
+-- scope records the live locals that may hold values.
 data SpineMethodScope = SpineMethodScope
   { smsOwner :: LM.Identity
   , smsInfo :: MethodInfo
   , smsSavedR :: Int
   , smsLiveLocals :: [Int]
+  , smsSavedLocals :: [Int]
+  , smsIncoming :: [SpineIncomingBinding]
   } deriving (Eq, Show)
+
+-- | Required wire profile tag for a declared spine scope, distinct
+-- from the method profile. The envelope carries scopes under the
+-- optional top-level @spine_scopes@ array; each record conforms to
+-- the @encodeFinishedMethodValue@ conventions below.
+spineScopeProfile :: String
+spineScopeProfile = "mplan-spine-scope-v1"
+
+-- | Canonical scope encoding, using the existing @PJson@ carrier in
+-- the @encodeFinishedMethodValue@ key style (sorted keys, full
+-- canonical binding identity, exact canonical info record).
+encodeSpineMethodScope :: SpineMethodScope -> PJson
+encodeSpineMethodScope scope = PObj
+  [ ("binding", encodeIdent (smsOwner scope))
+  , ("incoming_bindings", PArr (map encodeIncoming (smsIncoming scope)))
+  , ("info", encodeInfo (smsInfo scope))
+  , ("profile", PStr spineScopeProfile)
+  , ("saved_r_locals", PArr (map (PInt . toInteger) (smsSavedLocals scope)))
+  ]
+  where
+    encodeIncoming (SpineRef slot) =
+      PObj [("kind", PStr "ref"), ("slot", PInt (toInteger slot))]
+    encodeIncoming (SpineMVar slot) =
+      PObj [("kind", PStr "mvar"), ("slot", PInt (toInteger slot))]
 
 -- | Literal triples retain occurrence multiplicity. Constructor rows retain
 -- the validated source table order and complete layouts.
@@ -862,14 +907,29 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
   checkConstructorTagWindows ctx (fmCode m)
   checkR2ReadWindows ctx (fmMaxLocals m) (fmCode m)
   checkR1ReadWindows ctx (fmMaxLocals m) (fmCode m)
-  checkMVarEnterWindows ctx (fmMaxLocals m) (fmCode m)
-  checkW1ReadWindows ctx (fmMaxLocals m) (fmCode m)
+  -- Duplicate source scopes never fall back to the generic lane: two
+  -- records sharing one (owner, exact info) key are ambiguous, even
+  -- when their payload/local vectors differ. Absent scopes keep the
+  -- exact generic one-REF behaviour below.
+  let scopeKeys = [(smsOwner s, smsInfo s) | s <- spineScopes]
+      scopeMatches = [s | s <- spineScopes, smsOwner s == fmBinding m, smsInfo s `elem` fmInfos m]
+  unless (nub scopeKeys == scopeKeys)
+    (Left ("duplicate scheduling spine scope at " ++ ctx))
+  unless (length scopeMatches <= 1)
+    (Left ("ambiguous spine scope at " ++ ctx))
   case spineScopeFor spineScopes m of
     Just spine -> do
       checkSpineEnterWindows ctx spine (fmMaxLocals m) (fmCode m)
       checkSpinePopWindows ctx spine (fmMaxLocals m) (fmInfos m) (fmCode m)
-    Nothing ->
+      -- The scope-declared incoming projection already passed the exact
+      -- scoped prologue above; exempt exactly its @Con$R1@ casts from
+      -- the generic enter window so scoped resumes pass while stray
+      -- projections still refuse there.
+      checkMVarEnterWindowsExcept ctx (fmMaxLocals m) (spineMVarCastPositions spine (fmCode m)) (fmCode m)
+    Nothing -> do
+      checkMVarEnterWindows ctx (fmMaxLocals m) (fmCode m)
       unless (lexical || algebraic) (checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m))
+  checkW1ReadWindows ctx (fmMaxLocals m) (fmCode m)
   checkApplyStatusWindows ctx (fmCode m)
   checkRaiseStatusWindows ctx (fmCode m)
   checkApplyFrameWindows ctx (fmCode m)
@@ -1104,100 +1164,131 @@ checkR1ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
 -- an unpublished payload, or a mismatched publish root refuses.
 checkMVarEnterWindows :: String -> Int -> [FinishedOp] -> Either String ()
 -- | A spine scope matches by owner binding with its entry info
--- present. Ambiguous or absent scopes fall back to the generic
--- one-REF resume, which then refuses multi-payload methods.
+-- present. Duplicate keys and multiple matches refuse explicitly at
+-- the call site before this lookup; only zero matches fall back to
+-- the generic one-REF resume, which then refuses multi-payload methods.
 spineScopeFor :: [SpineMethodScope] -> FinishedMethod -> Maybe SpineMethodScope
 spineScopeFor scopes m = case [s | s <- scopes, smsOwner s == fmBinding m, smsInfo s `elem` fmInfos m] of
   [one] -> Just one
   _ -> Nothing
 
 -- | Spine resume entry: the method opens on the Fiber reference bank
--- and the scope-declared payload bank fits in max_locals. Payload
--- locals are the dense prefix starting at 2 and must be live.
+-- and every scope-declared local fits in max_locals. Payload and
+-- incoming locals must be live; owner and exact info agreement is
+-- checked by the pop window below.
 checkSpineEnterWindows :: String -> SpineMethodScope -> Int -> [FinishedOp] -> Either String ()
 checkSpineEnterWindows ctx spine maxLocals code = do
   let saved = smsSavedR spine
-      payloadLocals = [2 .. 1 + saved]
-  unless (0 <= saved && 2 + saved <= maxLocals)
-    (Left ("scheduling spine saved count is outside max_locals at " ++ ctx))
-  unless (all (\local -> 2 <= local && local < maxLocals) (smsLiveLocals spine)
-      && all (`elem` smsLiveLocals spine) payloadLocals)
+      payloadLocals = smsSavedLocals spine
+      incomingLocals = map incomingSlot (smsIncoming spine)
+  unless (0 <= saved && saved == length payloadLocals)
+    (Left ("scheduling spine saved count disagrees with its payload vector at " ++ ctx))
+  unless (all (\local -> 2 <= local && local < maxLocals) (payloadLocals ++ incomingLocals)
+      && all (`elem` smsLiveLocals spine) (payloadLocals ++ incomingLocals)
+      && length (nub (payloadLocals ++ incomingLocals)) == length payloadLocals + length incomingLocals)
     (Left ("scheduling spine live locals do not cover the payload bank at " ++ ctx))
   case code of
     FLabel _ : rest -> entryRest rest
     _ -> entryRest code
   where
+    popTriple = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
     entryRest (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;" : _) = Right ()
     entryRest (FLoadRef 1 : _ : _ : FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z" : _) = Right ()
+    entryRest (FLoadRef 1 : pop : FPop : _)
+      | null (smsIncoming spine) && pop == popTriple = Right ()
     entryRest _ = Left ("scheduling spine resume does not open on the bank bind or stable reserve at " ++ ctx)
 
--- | Spine resume prologue: the incoming result is bound out of bank
--- slot zero before any pop, then the info pop and exactly the
--- scope-declared payload pops restore the dense bank in order, and
--- each payload is published back to its bank slot. The prologue is
--- straight-line with exact positions, so no allocation, call, or
--- safe point can sit between live-locals-only values. Methods
--- without a spine scope keep the legacy one-REF windows untouched.
+-- | Spine resume prologue: the declared incoming bindings stage out
+-- of bank slot zero (a plain REF store or the existing @Con$R1.r0@
+-- projection), then the info pop and exactly the scope-declared
+-- payload pops in LIFO order. The prologue is straight-line with
+-- exact positions, so no allocation, call, or safe point can sit
+-- between live-locals-only values. Payload values stay in their
+-- source locals: no bank republish is forced. Methods without a
+-- spine scope keep the legacy one-REF windows untouched.
 checkSpinePopWindows :: String -> SpineMethodScope -> Int -> [MethodInfo] -> [FinishedOp] -> Either String ()
 checkSpinePopWindows ctx spine maxLocals infos code = do
   let saved = smsSavedR spine
-      payloadLocals = [2 .. 1 + saved]
+      payloadLocals = smsSavedLocals spine
       popTriple = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+      rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
       popAt = [i | (i, op) <- zip [0 :: Int ..] code, op == popTriple]
       off = case code of (FLabel _ : _) -> 1; _ -> 0
+  unless (saved == length payloadLocals)
+    (Left ("scheduling spine saved count disagrees with its payload vector at " ++ ctx))
+  unless (miSavedR (smsInfo spine) == saved && miSavedW (smsInfo spine) == 0)
+    (Left ("scheduling spine scope saved lanes disagree with its info at " ++ ctx))
   unless (infos == [smsInfo spine])
     (Left ("scheduling spine resume does not carry its scope info at " ++ ctx))
-  unless (miKind (smsInfo spine) == ReturnPoint && miIncomingR (smsInfo spine) == 1)
+  unless (miKind (smsInfo spine) == ReturnPoint
+      && miIncomingR (smsInfo spine) `elem` [0, 1])
     (Left ("scheduling spine info is not the single-incoming resume at " ++ ctx))
+  unless (if miIncomingR (smsInfo spine) == 0 then null (smsIncoming spine)
+          else length (smsIncoming spine) <= 2)
+    (Left ("scheduling spine incoming bindings disagree with its info at " ++ ctx))
   unless (length popAt == saved + 1)
     (Left ("scheduling spine resume does not pop the info plus saved payloads at " ++ ctx))
   infoPop <- case popAt of
     firstPop : _ -> Right firstPop
     _ -> Left ("scheduling spine resume has no info pop at " ++ ctx)
-  unless (infoPop > 5 && infoPop + 1 < length code
+  unless (infoPop > 0 && infoPop + 1 < length code
       && code !! (infoPop - 1) == FLoadRef 1 && code !! (infoPop + 1) == FPop)
     (Left ("scheduling spine resume does not begin with its exact Info pop at " ++ ctx))
-  let bindStarts =
-        [ i
-        | i <- [0 .. infoPop - 6]
-        , code !! i == FLoadRef 1
-        , code !! (i + 1) == FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
-        , code !! (i + 2) == FLdcInt 0
-        , code !! (i + 3) == FArrayLoad
-        , case code !! (i + 4) of FStoreRef _ -> True; _ -> False
-        ]
-  bindStart <- case bindStarts of
-    [one] -> Right one
+  unless (off <= infoPop - 1)
+    (Left ("scheduling spine resume does not bind the incoming result once at " ++ ctx))
+  let parseFrom pos = matchIncoming code rBank (smsIncoming spine) pos
+  found <- case (parseFrom off, parseFrom (off + 9)) of
+    (Right found@(end, _), _) | end == infoPop - 1 -> Right (off, found)
+    (_, Right found@(end, _)) | end == infoPop - 1 -> do
+      checkSpinePrefix ctx code off
+      Right (off + 9, found)
+    (Right _, _) ->
+      Left ("scheduling spine incoming bind is not adjacent to the info pop at " ++ ctx)
+    (_, Right _) ->
+      Left ("scheduling spine incoming bind is not adjacent to the info pop at " ++ ctx)
     _ -> Left ("scheduling spine resume does not bind the incoming result once at " ++ ctx)
-  unless (bindStart == off || bindStart == off + 9)
-    (Left ("scheduling spine incoming bind is outside the exact prefix at " ++ ctx))
-  when (bindStart == off + 9) (checkSpinePrefix ctx code off)
-  unless (bindStart + 4 == infoPop - 2)
-    (Left ("scheduling spine incoming bind is not adjacent to the info pop at " ++ ctx))
-  incomingLocal <- case code !! (bindStart + 4) of
-    FStoreRef local -> Right local
-    _ -> Left ("scheduling spine incoming bind stores nowhere at " ++ ctx)
-  unless (2 <= incomingLocal && incomingLocal < maxLocals
-      && incomingLocal `notElem` payloadLocals
-      && incomingLocal `elem` smsLiveLocals spine)
+  let (_, (_, parsed)) = found
+      declared = [(kindOf b, incomingSlot b) | b <- smsIncoming spine]
+  unless (parsed == declared)
+    (Left ("scheduling spine incoming result is not in a safe live local at " ++ ctx))
+  let incomingLocals = map incomingSlot (smsIncoming spine)
+  unless (all (\local -> 2 <= local && local < maxLocals
+        && local `notElem` payloadLocals
+        && local `elem` smsLiveLocals spine) incomingLocals
+      && length (nub incomingLocals) == length incomingLocals)
     (Left ("scheduling spine incoming result is not in a safe live local at " ++ ctx))
   mapM_ (checkPayloadPop code infoPop) (zip [0 :: Int ..] payloadLocals)
-  mapM_ (checkPayloadRestore code infoPop saved) (zip [0 :: Int ..] payloadLocals)
   where
+    kindOf (SpineRef _) = "ref"
+    kindOf (SpineMVar _) = "mvar"
+    matchIncoming _ops _bank [] pos = Right (pos, [])
+    matchIncoming ops bank (SpineRef _ : rest) pos
+      | pos + 4 < length ops
+      , ops !! pos == FLoadRef 1
+      , ops !! (pos + 1) == bank
+      , ops !! (pos + 2) == FLdcInt 0
+      , ops !! (pos + 3) == FArrayLoad
+      , FStoreRef slot <- ops !! (pos + 4) = do
+        (end, parsed) <- matchIncoming ops bank rest (pos + 5)
+        Right (end, ("ref", slot) : parsed)
+    matchIncoming ops bank (SpineMVar _ : rest) pos
+      | pos + 6 < length ops
+      , ops !! pos == FLoadRef 1
+      , ops !! (pos + 1) == bank
+      , ops !! (pos + 2) == FLdcInt 0
+      , ops !! (pos + 3) == FArrayLoad
+      , ops !! (pos + 4) == FCheckCast "ghcjvm.rts.Con$R1"
+      , ops !! (pos + 5) == FGetField "ghcjvm.rts.Con$R1" "r0" "Ljava/lang/Object;"
+      , FStoreRef slot <- ops !! (pos + 6) = do
+        (end, parsed) <- matchIncoming ops bank rest (pos + 7)
+        Right (end, ("mvar", slot) : parsed)
+    matchIncoming _ _ _ _ =
+      Left ("scheduling spine incoming bind is not adjacent to the info pop at " ++ ctx)
     checkPayloadPop ops base (i, local) = do
       let p = base + 3 + 3 * i
       unless (p + 1 < length ops && ops !! p == FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
           && ops !! (p - 1) == FLoadRef 1 && ops !! (p + 1) == FStoreRef local)
         (Left ("scheduling spine payload pop is outside its dense window at " ++ ctx))
-    checkPayloadRestore ops base count (i, local) = do
-      let r = base + 2 + 3 * count + 5 * i
-      unless (r + 4 < length ops
-          && ops !! r == FLoadRef 1
-          && ops !! (r + 1) == FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
-          && ops !! (r + 2) == FLdcInt i
-          && ops !! (r + 3) == FLoadRef local
-          && ops !! (r + 4) == FArrayStore)
-        (Left ("scheduling spine payload restore is outside its dense window at " ++ ctx))
 
 -- | The optional exact reserve prefix abuts the incoming bind: the
 -- stable current-segment call with its immediate untouched failure
@@ -1216,12 +1307,19 @@ checkSpinePrefix ctx code off =
         (Left ("scheduling spine reserve failure path is not untouched at " ++ ctx))
     _ -> Left ("scheduling spine reserve prefix is not exact at " ++ ctx)
 
-checkMVarEnterWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
+checkMVarEnterWindows ctx maxLocals = checkMVarEnterWindowsExcept ctx maxLocals []
+
+-- | Generic enter check with exact exemptions: cast positions parsed by
+-- 'checkSpinePopWindows' as the scope-declared incoming projection skip
+-- the generic stage/read/publish window (the scoped prologue already
+-- validated them). Every other cast keeps the exact generic refusal.
+checkMVarEnterWindowsExcept :: String -> Int -> [Int] -> [FinishedOp] -> Either String ()
+checkMVarEnterWindowsExcept ctx maxLocals exempt code = mapM_ checkAt [0 .. length code - 1]
   where
     rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
     r1Owner = "ghcjvm.rts.Con$R1"
     checkAt i = case drop i code of
-      FCheckCast cls : _ | cls == r1Owner ->
+      FCheckCast cls : _ | cls == r1Owner, i `notElem` exempt ->
         unless (i >= 9 && isEnterWindow (drop (i - 9) code))
           (Left ("R1 enter is outside the exact stage/read/publish window at " ++ ctx))
       _ -> Right ()
@@ -1239,6 +1337,35 @@ checkMVarEnterWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
         , 2 <= s && s < maxLocals
         , 2 <= f && f < maxLocals && root == f -> True
       _ -> False
+
+-- | Cast positions of the scope-declared @MVar@ incoming projections at
+-- the validated prologue site (after the optional leading label and the
+-- optional exact stable reserve prefix). Only casts at the exact bind
+-- site the scoped prologue validated are reported: a stray projection
+-- elsewhere yields no exemption and still refuses in the generic enter
+-- window.
+spineMVarCastPositions :: SpineMethodScope -> [FinishedOp] -> [Int]
+spineMVarCastPositions spine code =
+  let popTriple = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+      infoPop = case [i | (i, op) <- zip [0 :: Int ..] code, op == popTriple] of
+        (p : _) -> p
+        _ -> -1
+      off = case code of (FLabel _ : _) -> 1; _ -> 0
+      lens = [if isMVar b then 7 else 5 | b <- smsIncoming spine]
+      total = sum lens
+      start
+        | off + total == infoPop - 1 = off
+        | off + 9 + total == infoPop - 1 = off + 9
+        | otherwise = -1
+      offsets = take (length lens) (scanl (+) 0 lens)
+      castsAt s = [s + k + 4 | (k, b) <- zip offsets (smsIncoming spine), isMVar b]
+      casts = if start < 0 then [] else castsAt start
+  in if all (\p -> p < length code && code !! p == FCheckCast "ghcjvm.rts.Con$R1") casts
+    then casts
+    else []
+  where
+    isMVar (SpineMVar _) = True
+    isMVar _ = False
 
 -- | A boxed single-word constructor returns in the REF bank. Extract its
 -- payload only through the exact W1 cast/field window, consuming the long

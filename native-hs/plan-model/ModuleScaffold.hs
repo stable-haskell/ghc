@@ -185,10 +185,12 @@ import ModuleListConstructorLetMethods (lowerListConstructorLetMethods)
 import ModulePrivateInfo (PrivateInfo (..), privateInfoMethodInfo, closedLetShape)
 import ModuleLocalFunctionInfo (LocalFunctionInfo (..), localFunctionMethodInfo)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
-import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, rbaIdent, mrBodyAlts)
+import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, mrImports, mrStatics, rbaIdent, mrBodyAlts)
 import ModuleRefCaseLower (lowerRefCaseMethods, caseShape)
 import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
-import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry)
+import ModuleRefTailLower (refForwardShape)
+import ModuleRaiseTail (lowerRaiseTailMethod, raiseTailShape)
+import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refForwardTailAttempt)
 import PlanModel
   ( MethodRef (mName)
   , Op (..)
@@ -672,6 +674,20 @@ adaptPlaced doc geo req placed (ident, label, mplan, infos)
   -- REF fallback below stays strict and untouched.
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] = lowerBoxedWordCallMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] = lowerRefCaseMethods doc req alt
+  -- The exact terminal raise# worker re-derives through its checked
+  -- lowering, exactly as on the envelope dispatch.
+  | [raiseAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, raiseTailShape doc ident] = case lowerRaiseTailMethod doc req raiseAlt of
+      Right raiseMethod -> Right [raiseMethod]
+      Left why -> Left ("scaffold raise tail contradicts its source shape: " ++ why)
+  -- The REF/REF/VOID forwarding tail re-derives through its own lane,
+  -- mirroring the envelope dispatch; the VOID-only REF fallback below
+  -- stays strict and untouched.
+  | Just _ <- refForwardShape doc ident =
+      case refForwardTailAttempt doc (mrImports req) (mrStatics req) [(i, l, inss) | (i, l, _, inss) <- placed] (ident, label, infos) (mrDocHash req) (mrSrcHash req) of
+        Just (Right fwdMethods) -> Right fwdMethods
+        Just (Left (RefScopeDecline why)) -> Left ("scaffold forwarding entry scope-declines: " ++ why)
+        Just (Left (RefJoinContradiction why)) -> Left ("scaffold forwarding entry contradicts: " ++ why)
+        Nothing -> Left ("scaffold forwarding entry does not engage: " ++ LM.prettyIdentity ident)
   | otherwise = case mplan of
     Nothing -> do
       -- A plan-less entry re-derives through the REF lane against the

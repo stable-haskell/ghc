@@ -6,7 +6,7 @@
 -- stack payloads. External callable shapes are never guessed: Apply consumes
 -- source-proven lifted values and the source case proves its result lanes.
 module ModuleRefCaseLower
-  ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, casePrivateInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods, schedPrivateCount ) where
+  ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, casePrivateInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods, schedPrivateCount, caseSpineScopes, requestSpineScopes ) where
 
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, lexicalRouteIsStandalone)
 import ModulePrivateInfo (closedLetSource, closedLetMethods)
@@ -302,6 +302,80 @@ schedPrivateCount doc ident = do
         ScrutLetSat _ sub subTail -> collectCatches sub subTail
         _ -> []) sites
       ++ case topTail of TailCatch{} -> [topTail]; _ -> []
+
+-- | Source-bound scheduling-spine scopes, one per flat resume site in
+-- layout order, derived from the AST, liveness and the placed infos
+-- only. Each scope carries the full canonical owner identity, the
+-- exact canonical resume info, the LIFO payload pop locals (reverse
+-- source-saved order mapped to source slots) and the ordered incoming
+-- bindings (a plain REF stage, or the existing @Con$R1@ projection
+-- for MVar enters plus the entered-local alias). Dead or VOID-erased
+-- results bind nothing. The placed info must agree: @saved_r@ equals
+-- the vector length and @incoming_r@ admits the bindings (0 forces
+-- @[]@). No liveness framework beyond the site free-variable sets the
+-- emitter already uses.
+caseSpineScopes :: AstDoc -> LM.Identity -> Either String [SpineMethodScope]
+caseSpineScopes doc ident = do
+  (_, rhs) <- maybe (Left "scheduling spine source binding missing") Right (source doc ident)
+  unless (schedSeqShape doc ident) (Left "scheduling spine scope needs the sequencing family")
+  (sites, tailV) <- walkSites doc 0 (map binderIdent (argsOf rhs)) (argsOf rhs) (bodyOf rhs)
+  base <- sourceLabel doc ident
+  infos <- caseMethodInfos doc ident
+  let flat = flatSpineSites sites
+      allIds = nub (map binderIdent (argsOf rhs) ++ schedTreeBinders sites)
+      schedEnv = zip allIds [2..]
+      liveAfters = [nub (concatMap schedSiteFrees (drop (i + 1) flat) ++ schedTailFrees tailV
+        ++ concat [schedTailFrees st | st <- allSubTails])
+        | i <- [0 .. length flat - 1]]
+      allSubTails = subTails sites
+      subTails = concatMap (\site -> case schedScrut site of
+        ScrutLetSat _ sub subTail -> subTail : subTails sub
+        _ -> [])
+  unless (length infos >= 1 + length flat) (Left "scheduling spine scope count disagrees with placed infos")
+  mapM (one schedEnv base) (zip [0 :: Int ..] (zip3 flat liveAfters (take (length flat) (drop 1 infos))))
+  where
+    slotOf env v = maybe (Left "scheduling spine local has no source slot") Right (lookup v env)
+    one env start (j, (site, live, info)) = do
+      unless (miKind info == ReturnPoint) (Left "scheduling spine scope info is not a resume")
+      unless (miName info == "b" ++ show (start + 1 + toInteger j)
+          && miIndex info == fromInteger (start + 1 + toInteger j))
+        (Left "scheduling spine scope label disagrees with source block allocation")
+      savedSlots <- mapM (slotOf env) (reverse (schedSaved site))
+      incoming <- spineIncoming env live site
+      unless (miSavedR info == length savedSlots && miSavedW info == 0)
+        (Left "scheduling spine scope saved lanes disagree with placed info")
+      unless (if miIncomingR info == 0 then null incoming else length incoming <= 2)
+        (Left "scheduling spine scope incoming lanes disagree with placed info")
+      pure (SpineMethodScope ident info (length savedSlots) (nub (savedSlots ++ map incomingSlot incoming ++ liveSlots live env)) savedSlots incoming)
+    liveSlots live env = [slot | v <- live, Just slot <- [lookup v env]]
+    spineIncoming env live site = case (schedScrut site, schedCase site) of
+      (ScrutLetSat sat _ _, _) ->
+        let binder = schedSatBinder sat
+        in if binder `elem` live then (:[]) . SpineRef <$> slotOf env binder else pure []
+      (ScrutMVarEnter _, AstCase _ _ _ [AstAlt _ [field] _]) -> do
+        proj <- if binderIdent field `elem` live
+          then (:[]) . SpineMVar <$> slotOf env (binderIdent field) else pure []
+        alias <- case schedCase site of
+          AstCase _ b _ _ | binderReps b /= [], binderIdent b `elem` live ->
+            (:[]) . SpineRef <$> slotOf env (binderIdent b)
+          _ -> pure []
+        pure (proj ++ alias)
+      (_, AstCase _ b _ [AstAlt _ bs _]) ->
+        mapM (fmap SpineRef . slotOf env . binderIdent)
+          [x | x <- b : bs, binderReps x /= [], binderIdent x `elem` live]
+      _ -> Left "scheduling spine resume source is not a single-alternative case"
+
+-- | Envelope fan-out over requested bindings: one scope vector per
+-- sequencing-spine binding in request order. Bindings outside the
+-- sequencing family (including absent bindings, which carry no sched
+-- sites) contribute no scopes; genuine derivation errors refuse as
+-- @Left@.
+requestSpineScopes :: AstDoc -> [LM.Identity] -> Either String [SpineMethodScope]
+requestSpineScopes doc idents = concat <$> mapM one idents
+  where
+    one ident
+      | schedSeqShape doc ident = caseSpineScopes doc ident
+      | otherwise = Right []
 
 sourceLabel :: AstDoc -> LM.Identity -> Either String Integer
 sourceLabel doc wanted = go 0 (astItems doc)
@@ -761,9 +835,10 @@ lowerSchedSpineMethods doc req alt = do
       liveAfters = [nub (concatMap schedSiteFrees (drop (i + 1) flat) ++ schedTailFrees tailV
         ++ concat [schedTailFrees st | st <- allSubTails sites])
         | i <- [0 .. length flat - 1]]
-      allSubTails = concatMap (\site -> case schedScrut site of
-        ScrutLetSat _ sub subTail -> subTail : allSubTails sub
-        _ -> [])
+      allSubTails = concatMap collectSubTails
+      collectSubTails site = case schedScrut site of
+        ScrutLetSat _ sub subTail -> subTail : concatMap collectSubTails sub
+        _ -> concatMap collectSubTails (schedSubSites site)
       spines = concatMap (\site -> case schedScrut site of
         ScrutLetSat sat sub subTail -> (sat, sub, subTail) : concatMap inSub sub
         _ -> [])

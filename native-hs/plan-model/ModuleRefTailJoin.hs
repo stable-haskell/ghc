@@ -424,18 +424,23 @@ refAdaptEntry doc req entries target@(ident, label, _) = do
     _ -> Left (RefJoinContradiction
       ("assembly REF entry without exactly one body alternative: "
         ++ LM.prettyIdentity ident))
-  shape <- case refBodyShape doc ident of
-    Just s -> Right s
-    Nothing -> Left (RefJoinContradiction
-      ("assembly REF alternative disagrees with the AST probe: "
-        ++ LM.prettyIdentity ident))
+  shape <- case refForwardShape doc ident of
+    Just (item, _) -> Right (RefBodyShape item Function 3)
+    Nothing -> case refBodyShape doc ident of
+      Just s -> Right s
+      Nothing -> Left (RefJoinContradiction
+        ("assembly REF alternative disagrees with the AST probe: "
+          ++ LM.prettyIdentity ident))
   unless (rbaKind alt == rbsKind shape
       && rbaArity alt == rbsArity shape
       && rbaLabel alt == label)
     (Left (RefJoinContradiction
       ("assembly REF alternative disagrees with the placed entry: "
         ++ LM.prettyIdentity ident)))
-  case refTailAttempt doc (mrImports req) (mrStatics req) entries target
+  let attempt = case refForwardShape doc ident of
+        Just _ -> refForwardTailAttempt
+        Nothing -> refTailAttempt
+  case attempt doc (mrImports req) (mrStatics req) entries target
        (mrDocHash req) (mrSrcHash req) of
     Nothing -> Left (RefJoinContradiction
       ("assembly REF entry does not engage: " ++ LM.prettyIdentity ident))
@@ -567,4 +572,5 @@ refForwardTailAttempt doc imports statics entries (ident, _, _) docHash srcHash 
   where
     decls = [decl | entry <- entries, Just decl <- [entryDecl entry]]
     ctx = refBuildContext imports statics decls
-    entryDecl (i,l,infs) = refDeclFor i l infs
+    entryDecl (i,l,infs) = refDeclFor i l
+      [info | info <- infs, miName info == "b" ++ show l, miIndex info == fromInteger l, miKind info == Function]

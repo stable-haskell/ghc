@@ -48,6 +48,12 @@ public final class FinishedModuleSpineCheck {
           + "\"incoming_r\":1,\"incoming_w\":0,\"index\":0,\"kind\":\"return-point\","
           + "\"name\":\"s\",\"saved_r\":0,\"saved_w\":0}";
 
+  /** Two-saved-REF resume info mirroring the native scopeTwo fixture. */
+  private static final String INFO_SPINE2 =
+      "{\"capture_words_full_width\":false,\"formal_arity\":0,"
+          + "\"incoming_r\":1,\"incoming_w\":0,\"index\":0,\"kind\":\"return-point\","
+          + "\"name\":\"s\",\"saved_r\":2,\"saved_w\":0}";
+
   /** Single-saved-REF resume info for the legacy generic one-REF lane. */
   private static final String INFO_ONE =
       "{\"capture_words_full_width\":false,\"formal_arity\":0,"
@@ -71,6 +77,9 @@ public final class FinishedModuleSpineCheck {
   private static final FinishedModuleReplay.MethodInfo SPINE_INFO_REC =
       new FinishedModuleReplay.MethodInfo(0,
           FinishedModuleReplay.InfoKind.RETURN_POINT, "s", 0, 0, 1, 0, 0, false);
+  private static final FinishedModuleReplay.MethodInfo SPINE_INFO_REC2 =
+      new FinishedModuleReplay.MethodInfo(0,
+          FinishedModuleReplay.InfoKind.RETURN_POINT, "s", 0, 0, 1, 0, 2, false);
 
   private static String docWith(String code, String infos, int locals) {
     Map<String, String> m = new LinkedHashMap<>();
@@ -146,6 +155,20 @@ public final class FinishedModuleSpineCheck {
   private static String forgedMaskGet() {
     return "{\"descriptor\":\"J\",\"name\":\"mask\","
         + "\"op\":\"getfield\",\"owner\":\"ghcjvm.rts.Fiber\"}";
+  }
+
+  private static String castR1() {
+    return "{\"class\":\"ghcjvm.rts.Con$R1\",\"op\":\"checkcast\"}";
+  }
+
+  private static String r0Get() {
+    return "{\"descriptor\":\"Ljava/lang/Object;\",\"name\":\"r0\","
+        + "\"op\":\"getfield\",\"owner\":\"ghcjvm.rts.Con$R1\"}";
+  }
+
+  private static String r1Get() {
+    return "{\"descriptor\":\"Ljava/lang/Object;\",\"name\":\"r1\","
+        + "\"op\":\"getfield\",\"owner\":\"ghcjvm.rts.Con$R1\"}";
   }
 
   private static String popR() {
@@ -309,9 +332,11 @@ public final class FinishedModuleSpineCheck {
     String body = ldc(0) + ",{\"op\":\"ireturn\"}";
     String spineTwo = String.join(",",
         List.of(bind4, infoPop, pay2, pay3, restore0, restore1, body));
-    String spineDoc = docWith(spineTwo, INFO_SPINE, 5);
+    String spineDoc = docWith(spineTwo, INFO_SPINE2, 5);
     FinishedModuleReplay.SpineMethodScope two =
-        scopeOf(2, 2, 3, 4);
+        FinishedModuleReplay.SpineMethodScope.of(BINDING_REC, SPINE_INFO_REC2,
+            List.of(2, 3), Set.of(2, 3, 4),
+            List.of(new FinishedModuleReplay.IncomingBinding("ref", 4)));
 
     expectSpineAccepted(
         "spine scope binds incoming before two payload pops and restores",
@@ -329,19 +354,23 @@ public final class FinishedModuleSpineCheck {
             "{\"op\":\"ireturn\"}", labelOp("resume")));
     expectSpineAccepted(
         "spine scope keeps the exact prologue behind the stable prefix",
-        docWith(reservePrefix + "," + spineTwo, INFO_SPINE, 5), two);
+        docWith(reservePrefix + "," + spineTwo, INFO_SPINE2, 5), two);
     expectDocRefused("default generic verify refuses the two-payload prologue",
         spineDoc);
     expectSpineRefused("empty scope list keeps the generic one-REF refusal",
         spineDoc, List.of());
     FinishedModuleReplay.SpineMethodScope foreignOwner =
         new FinishedModuleReplay.SpineMethodScope(
-            "binding(foreign)", two.entryInfo(), 2, Set.of(2, 3, 4));
+            "binding(foreign)", two.entryInfo(), 2, Set.of(2, 3, 4),
+            List.of(2, 3),
+            List.of(new FinishedModuleReplay.IncomingBinding("ref", 4)));
     expectSpineRefused("spine scope with a foreign owner refuses",
         spineDoc, List.of(foreignOwner));
     FinishedModuleReplay.SpineMethodScope foreignEntry =
         new FinishedModuleReplay.SpineMethodScope(
-            two.owner(), "info(foreign)", 2, Set.of(2, 3, 4));
+            two.owner(), "info(foreign)", 2, Set.of(2, 3, 4),
+            List.of(2, 3),
+            List.of(new FinishedModuleReplay.IncomingBinding("ref", 4)));
     expectSpineRefused("spine scope with a foreign entry refuses",
         spineDoc, List.of(foreignEntry));
     String oneRefDoc = docWith(String.join(",",
@@ -357,23 +386,98 @@ public final class FinishedModuleSpineCheck {
     expectSpineRefused("spine scope with a late bind refuses",
         docWith(String.join(",",
             List.of(bind4, aload(2), infoPop, pay2, pay3, restore0, restore1, body)),
-            INFO_SPINE, 5),
+            INFO_SPINE2, 5),
         List.of(two));
     expectSpineRefused("spine scope with an inserted call refuses",
         docWith(String.join(",",
             List.of(bind4, infoPop, pay2, aload(1),
                 vc("ghcjvm.rts.Fiber", "clearResultBank", "()V"),
                 pay3, restore0, restore1, body)),
-            INFO_SPINE, 6),
+            INFO_SPINE2, 6),
         List.of(two));
     expectSpineRefused("spine scope with a payload-local incoming refuses",
         docWith(String.join(",",
             List.of(aload(1), rGet(), ldc(0), "{\"op\":\"aaload\"}", astore(2),
                 infoPop, pay2, pay3, restore0, restore1, body)),
-            INFO_SPINE, 5),
+            INFO_SPINE2, 5),
         List.of(two));
+    FinishedModuleReplay.SpineMethodScope twoDup =
+        FinishedModuleReplay.SpineMethodScope.of(BINDING_REC, SPINE_INFO_REC2,
+            List.of(2, 4), Set.of(2, 3, 4),
+            List.of(new FinishedModuleReplay.IncomingBinding("ref", 4)));
+    expectSpineRefused("duplicate spine scopes refuse",
+        spineDoc, List.of(two, two));
+    expectSpineRefused("duplicate spine scopes with differing vectors refuse",
+        spineDoc, List.of(two, twoDup));
+    String infoOther =
+        "{\"capture_words_full_width\":false,\"formal_arity\":0,"
+            + "\"incoming_r\":1,\"incoming_w\":0,\"index\":1,\"kind\":\"return-point\","
+            + "\"name\":\"s9\",\"saved_r\":0,\"saved_w\":0}";
+    FinishedModuleReplay.MethodInfo otherRec =
+        new FinishedModuleReplay.MethodInfo(1,
+            FinishedModuleReplay.InfoKind.RETURN_POINT, "s9", 0, 0, 1, 0, 0, false);
+    FinishedModuleReplay.SpineMethodScope other =
+        FinishedModuleReplay.SpineMethodScope.of(BINDING_REC, otherRec,
+            List.of(), Set.of(4),
+            List.of(new FinishedModuleReplay.IncomingBinding("ref", 4)));
     expectSpineRefused("ambiguous spine scopes refuse",
-        spineDoc, List.of(two, scopeOf(2, 2, 3, 4)));
+        docWith(spineTwo, INFO_SPINE2 + "," + infoOther, 5),
+        List.of(two, other));
+
+    String infoSaved1 =
+        "{\"capture_words_full_width\":false,\"formal_arity\":0,"
+            + "\"incoming_r\":1,\"incoming_w\":0,\"index\":0,\"kind\":\"return-point\","
+            + "\"name\":\"s\",\"saved_r\":1,\"saved_w\":0}";
+    FinishedModuleReplay.MethodInfo saved1Rec =
+        new FinishedModuleReplay.MethodInfo(0,
+            FinishedModuleReplay.InfoKind.RETURN_POINT, "s", 0, 0, 1, 0, 1, false);
+    String bind7 = aload(1) + "," + rGet() + "," + ldc(0) + ","
+        + "{\"op\":\"aaload\"}," + astore(7);
+    String pay6 = aload(1) + "," + popR() + "," + astore(6);
+    String pay8 = aload(1) + "," + popR() + "," + astore(8);
+    expectSpineAccepted("spine scope with a sparse single payload local validates",
+        docWith(bind7 + "," + infoPop + "," + pay6 + "," + body, infoSaved1, 8),
+        FinishedModuleReplay.SpineMethodScope.of(BINDING_REC, saved1Rec,
+            List.of(6), Set.of(6, 7),
+            List.of(new FinishedModuleReplay.IncomingBinding("ref", 7))));
+    expectSpineAccepted("spine scope with sparse payload locals validates",
+        docWith(bind7 + "," + infoPop + "," + pay6 + "," + pay8 + "," + body,
+            INFO_SPINE2, 9),
+        FinishedModuleReplay.SpineMethodScope.of(BINDING_REC, SPINE_INFO_REC2,
+            List.of(6, 8), Set.of(6, 7, 8),
+            List.of(new FinishedModuleReplay.IncomingBinding("ref", 7))));
+    String infoVoid =
+        "{\"capture_words_full_width\":false,\"formal_arity\":0,"
+            + "\"incoming_r\":0,\"incoming_w\":0,\"index\":0,\"kind\":\"return-point\","
+            + "\"name\":\"s\",\"saved_r\":1,\"saved_w\":0}";
+    FinishedModuleReplay.MethodInfo voidRec =
+        new FinishedModuleReplay.MethodInfo(0,
+            FinishedModuleReplay.InfoKind.RETURN_POINT, "s", 0, 0, 0, 0, 1, false);
+    expectSpineAccepted("spine scope with no incoming lanes binds nothing",
+        docWith(infoPop + "," + pay3 + "," + body, infoVoid, 4),
+        FinishedModuleReplay.SpineMethodScope.of(BINDING_REC, voidRec,
+            List.of(3), Set.of(3), List.of()));
+    expectSpineAccepted("spine scope with a dead incoming lane binds nothing",
+        docWith(infoPop + "," + pay8 + "," + body, infoSaved1, 9),
+        FinishedModuleReplay.SpineMethodScope.of(BINDING_REC, saved1Rec,
+            List.of(8), Set.of(8), List.of()));
+    String mvarBind5 = aload(1) + "," + rGet() + "," + ldc(0) + ","
+        + "{\"op\":\"aaload\"}," + castR1() + "," + r0Get() + "," + astore(5);
+    FinishedModuleReplay.SpineMethodScope mvarScope =
+        FinishedModuleReplay.SpineMethodScope.of(BINDING_REC, saved1Rec,
+            List.of(8), Set.of(5, 8),
+            List.of(new FinishedModuleReplay.IncomingBinding("mvar", 5)));
+    String mvarDoc = docWith(mvarBind5 + "," + infoPop + "," + pay8 + "," + body,
+        infoSaved1, 9);
+    expectSpineAccepted("spine scope may project its incoming lane through Con$R1",
+        mvarDoc, mvarScope);
+    expectSpineRefused("scoped projection without its context keeps the generic refusal",
+        mvarDoc, List.of());
+    expectSpineRefused("spine scope with a forged projection field refuses",
+        docWith(aload(1) + "," + rGet() + "," + ldc(0) + ","
+            + "{\"op\":\"aaload\"}," + castR1() + "," + r1Get() + "," + astore(5)
+            + "," + infoPop + "," + pay8 + "," + body, infoSaved1, 9),
+        List.of(mvarScope));
 
     String maskRead = aload(1) + "," + maskGet() + ",{\"op\":\"pop\"}," + body;
     String maskDoc = docWith(maskRead, INFO0, 2);

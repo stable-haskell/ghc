@@ -187,7 +187,8 @@ public final class ModuleCodeWriter {
       List<BodyLiteralContext> bodyLiterals,
       List<ConstructorLayoutContext> constructorLayouts,
       List<AlgebraicInfoContext> algebraicInfos,
-      List<LocalFunctionInfoContext> localFunctionInfos) {
+      List<LocalFunctionInfoContext> localFunctionInfos,
+      List<FinishedModuleReplay.SpineMethodScope> spineScopes) {
     /** Existing internal callers have no private-info context. */
     public ModuleSpec(String ownerBinaryName,
         List<FinishedModuleReplay.FinishedMethod> methods,
@@ -197,7 +198,7 @@ public final class ModuleCodeWriter {
         List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
         String ownerModule, List<FinishedModuleReplay.Binding> constructorBindings) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
-          entryLabel, ownerModule, constructorBindings, List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+          entryLabel, ownerModule, constructorBindings, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
     /** Existing typed-context callers without constructor-layout consumers. */
@@ -212,7 +213,7 @@ public final class ModuleCodeWriter {
         List<BodyLiteralContext> bodyLiterals) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
           entryLabel, ownerModule, constructorBindings, privateInfos, lexicalInfos,
-          bodyLiterals, List.of(), List.of(), List.of());
+          bodyLiterals, List.of(), List.of(), List.of(), List.of());
     }
 
     public ModuleSpec(String ownerBinaryName,
@@ -226,7 +227,7 @@ public final class ModuleCodeWriter {
         List<BodyLiteralContext> bodyLiterals, List<ConstructorLayoutContext> constructorLayouts) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
           entryLabel, ownerModule, constructorBindings, privateInfos, lexicalInfos,
-          bodyLiterals, constructorLayouts, List.of(), List.of());
+          bodyLiterals, constructorLayouts, List.of(), List.of(), List.of());
     }
 
     /** Existing algebraic-context callers carry no local Function rows. */
@@ -242,7 +243,7 @@ public final class ModuleCodeWriter {
         List<AlgebraicInfoContext> algebraicInfos) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
           entryLabel, ownerModule, constructorBindings, privateInfos, lexicalInfos,
-          bodyLiterals, constructorLayouts, algebraicInfos, List.of());
+          bodyLiterals, constructorLayouts, algebraicInfos, List.of(), List.of());
     }
 
     /** Existing callers carrying closed thunk contexts have no lexical metadata. */
@@ -255,7 +256,7 @@ public final class ModuleCodeWriter {
         String ownerModule, List<FinishedModuleReplay.Binding> constructorBindings,
         List<PrivateInfoContext> privateInfos) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
-          entryLabel, ownerModule, constructorBindings, privateInfos, List.of(), List.of());
+          entryLabel, ownerModule, constructorBindings, privateInfos, List.of(), List.of(), List.of());
     }
 
     /** Existing internal callers have no constructor-read context. */
@@ -267,7 +268,7 @@ public final class ModuleCodeWriter {
         List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
         String ownerModule) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
-          entryLabel, ownerModule, List.of());
+          entryLabel, ownerModule, List.of(), List.of());
     }
 
     /** Legacy exact-profile API retains its historical CAF key bytes. */
@@ -298,6 +299,7 @@ public final class ModuleCodeWriter {
       Objects.requireNonNull(constructorLayouts, "spec.constructorLayouts");
       Objects.requireNonNull(algebraicInfos, "spec.algebraicInfos");
       Objects.requireNonNull(localFunctionInfos, "spec.localFunctionInfos");
+      Objects.requireNonNull(spineScopes, "spec.spineScopes");
       methods = List.copyOf(methods);
       methodBindings = List.copyOf(methodBindings);
       imports = List.copyOf(imports);
@@ -310,6 +312,7 @@ public final class ModuleCodeWriter {
       constructorLayouts = List.copyOf(constructorLayouts);
       algebraicInfos = List.copyOf(algebraicInfos);
       localFunctionInfos = List.copyOf(localFunctionInfos);
+      spineScopes = List.copyOf(spineScopes);
       int contextModes = (privateInfos.isEmpty() ? 0 : 1) + (lexicalInfos.isEmpty() ? 0 : 1)
           + (algebraicInfos.isEmpty() ? 0 : 1);
       if (contextModes > 1) {
@@ -413,6 +416,7 @@ public final class ModuleCodeWriter {
       List<ConstructorLayoutContext> constructorLayouts,
       List<AlgebraicInfoContext> algebraicInfos,
       List<LocalFunctionInfoContext> localFunctionInfos,
+      List<FinishedModuleReplay.SpineMethodScope> spineScopes,
       Map<Integer, String> publicInfoNames) {}
 
   /**
@@ -535,7 +539,7 @@ public final class ModuleCodeWriter {
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods,
         caf.map(List::of).orElseGet(List::of), spec.ownerModule(), List.of(),
-        List.of(), List.of(), List.of(), List.of(), List.of(),
+        List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
         publicInfoNames(methods, Set.of()));
   }
 
@@ -686,9 +690,9 @@ public final class ModuleCodeWriter {
         groups.wordResultCases(), nonPublicPositions);
     checkOperandBounds(spec, methods);
     for (FinishedModuleReplay.FinishedMethod m : methods) {
-      FinishedModuleReplay.verify(m, methods, spec.privateInfos(), spec.lexicalInfos(),
+      FinishedModuleReplay.verifyWithSpineScopes(m, methods, spec.privateInfos(), spec.lexicalInfos(),
           spec.bodyLiterals(), spec.constructorLayouts(), spec.algebraicInfos(),
-          spec.localFunctionInfos());
+          spec.localFunctionInfos(), spec.spineScopes());
     }
     for (int n = 0; n < methods.size(); n++) {
       FinishedModuleReplay.FinishedMethod m = methods.get(n);
@@ -705,7 +709,7 @@ public final class ModuleCodeWriter {
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs, spec.ownerModule(),
         spec.privateInfos(), spec.lexicalInfos(), spec.bodyLiterals(), spec.constructorLayouts(),
-        spec.algebraicInfos(), spec.localFunctionInfos(),
+        spec.algebraicInfos(), spec.localFunctionInfos(), spec.spineScopes(),
         publicInfoNames(methods, nonPublicPositions));
   }
 
@@ -2692,9 +2696,10 @@ public final class ModuleCodeWriter {
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       MethodTypeDesc mt = MethodTypeDesc.ofDescriptor(m.descriptor());
       clb.withMethodBody(m.name(), mt, ClassFile.ACC_PRIVATE,
-          cb -> FinishedModuleReplay.replay(
+          cb -> FinishedModuleReplay.replayWithSpineScopes(
               cb, m, methods, parts.privateInfos(), parts.lexicalInfos(), parts.bodyLiterals(),
-              parts.constructorLayouts(), parts.algebraicInfos(), parts.localFunctionInfos()));
+              parts.constructorLayouts(), parts.algebraicInfos(), parts.localFunctionInfos(),
+              parts.spineScopes()));
     }
     emitConstructor(clb, parts);
     emitRun(clb, parts);

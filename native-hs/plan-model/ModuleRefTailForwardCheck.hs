@@ -42,6 +42,7 @@ import ModuleRefTailJoin
   , classifyRefForward
   , refBodyShape
   , refForwardAttempt
+  , refForwardTailAttempt
   )
 import ModuleRefTailLower
   ( RefContext (..)
@@ -58,7 +59,7 @@ import System.IO (hPutStrLn, stderr)
 
 main :: IO ()
 main = do
-  ok <- and <$> sequence [positive, oldPriority, taxonomy, emitter, refusals, totality]
+  ok <- and <$> sequence [positive, oldPriority, taxonomy, emitter, multiRowCallee, refusals, totality]
   unless ok (hPutStrLn stderr "ModuleRefTailForwardCheck: FAILED" >> ioError (userError "forward family checks failed"))
   putStrLn "ModuleRefTailForwardCheck: focused checks passed"
 
@@ -234,6 +235,48 @@ emitter = do
           , FIReturn
           ])
       ]
+
+-- | Multi-row callee: the placed entry carries the entry FUNCTION row
+-- plus resume rows (entry last, so a first/head guess would miss it)
+-- and a same-label non-FUNCTION decoy. The attempt must resolve the
+-- unique FUNCTION row by exact placed label, name and index and mint
+-- the same method as the singleton direct lowering. A stale entry row
+-- (no exact match) and duplicate entry rows (ambiguous match) must
+-- both refuse instead of guessing.
+multiRowEntry :: MethodInfo
+multiRowEntry = MethodInfo 0 Function "b0" 3 0 2 0 0 False
+
+multiRowInfos :: [MethodInfo]
+multiRowInfos =
+  [ MethodInfo 2 Function "b2" 3 0 2 0 0 False
+  , MethodInfo 1 Function "b1" 3 0 2 0 0 False
+  , MethodInfo 0 Thunk "b0" 0 0 0 0 0 False
+  , multiRowEntry
+  ]
+
+multiRowCallee :: IO Bool
+multiRowCallee = do
+  let ha = replicate 64 'a'
+      hb = replicate 64 'b'
+      singleCtx = RefContext [] [] [] [RefInfoDecl childKey Function 3 0 "b0"] [] []
+      target infs = (childKey, 0, infs)
+  resolved <- case refForwardTailAttempt childDoc [] [] [target multiRowInfos] (target multiRowInfos) ha hb of
+    Just (Right [viaJoin]) -> case lowerRefForwardMethod singleCtx ha hb childDoc childItem of
+      Right direct -> assert "multi-row callee resolves the unique FUNCTION entry row" (viaJoin == direct)
+      Left err -> assert ("singleton direct lowering unexpectedly refused: " ++ err) False
+    other -> assert ("multi-row callee attempt refused: " ++ show other) False
+  wrong <- assertAttemptRefusal "stale entry row refuses without a declared info"
+    [target [MethodInfo 9 Function "b9" 3 0 2 0 0 False]] ha hb
+  ambiguous <- assertAttemptRefusal "duplicate entry rows refuse without a declared info"
+    [target [multiRowEntry, multiRowEntry]] ha hb
+  pure (resolved && wrong && ambiguous)
+  where
+    assertAttemptRefusal label entries ha hb =
+      case refForwardTailAttempt childDoc [] [] entries (childKey, 0, []) ha hb of
+        Just (Left (RefJoinContradiction got)) ->
+          assert (label ++ " (got: " ++ got ++ ")")
+            (got == "ref forward caller has no declared info: " ++ LM.prettyIdentity childKey)
+        other -> assert (label ++ " unexpectedly resolved: " ++ show other) False
 
 -- | One named deviation: the document, the selected item, and its exact
 -- diagnosis. Rows needing a second binding carry their own document.

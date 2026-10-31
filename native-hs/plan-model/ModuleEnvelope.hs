@@ -154,13 +154,15 @@ import ModuleCollection
   )
 import Data.Maybe (isNothing)
 import ModuleProduce (BlockPlans, ProducedModule (..), bindingPlacement, produceModule)
-import ModuleRefCaseLower (caseShape, lowerRefCaseMethods, unboxedCaseConstructor)
+import ModuleRefCaseLower (caseShape, caseSpineScopes, lowerRefCaseMethods, unboxedCaseConstructor)
+import ModuleSchedSeq (schedSeqShape)
 import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
 import StaticImportSource (sourceStaticReference)
 import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (staticWordLiteral)
-import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refForwardLower, refForwardTailAttempt, refTailAttempt)
+import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refForwardTailAttempt, refTailAttempt)
 import ModuleRefTailLower (refForwardShape)
+import ModuleRaiseTail (lowerRaiseTailMethod, raiseTailShape)
 import ModuleListConstructorLetLower (listConstructorLetShape)
 import ModuleLazyListTakePlan (lazyListTakeSourceShape)
 import ModuleLazyListTakeMethods (lowerLazyListTakeMethods)
@@ -280,6 +282,7 @@ data Envelope = Envelope
   , envStaticRows :: [LM.StaticEntry]
   , envCtors :: [LM.Constructor]
   , envStaticDefs :: [LM.StaticDef]
+  , envSpineScopes :: [SpineMethodScope]
   } deriving (Eq, Show)
 
 -- | One admitted library envelope: the same carriers as 'Envelope'
@@ -306,6 +309,7 @@ data LibraryEnvelope = LibraryEnvelope
   , libStaticRows :: [LM.StaticEntry]
   , libCtors :: [LM.Constructor]
   , libStaticDefs :: [LM.StaticDef]
+  , libSpineScopes :: [SpineMethodScope]
   } deriving (Eq, Show)
 
 -- | How the producer refused a document. An unsupported shape is
@@ -466,7 +470,7 @@ collectionEnvelope docHash srcHash raw doc = do
   -- their body alternative from the same probe, so the two agree by
   -- construction. Nullary CAFs still need the scalar/frame plan
   -- first: only probe-claimed bodies take this lane.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> case refBodyShape doc (docIdent binding) of
           Just _ -> True
@@ -581,6 +585,12 @@ collectionEnvelope docHash srcHash raw doc = do
           either (Left . InvalidDocument) Right (lowerBoxedWordCallMethods doc req alt)
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, caseShape doc ident ->
           either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
+        -- The exact terminal raise# worker lowers through its
+        -- already-checked source lowering.
+        (_, _, Nothing, _) | Just raiseAlt <- lookupAlt ident, raiseTailShape doc ident ->
+          case lowerRaiseTailMethod doc req raiseAlt of
+            Right raiseMethod -> Right [raiseMethod]
+            Left why -> Left (InvalidDocument ("collection raise tail contradicts its source shape: " ++ why))
         (_, _, Nothing, _) | Just _ <- lookupAlt ident, Just _ <- refForwardShape doc ident ->
           case refForwardTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
             Just (Right fwdMethods) -> Right fwdMethods
@@ -675,7 +685,7 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
   -- classified before any scalar selection query.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> case refBodyShape doc (docIdent binding) of
           Just _ -> True
@@ -743,6 +753,10 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
       either (Left . InvalidDocument) Right (lowerBoxedWordCallMethods doc req alt)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] =
       either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
+  | [raiseAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, raiseTailShape doc ident] =
+      case lowerRaiseTailMethod doc req raiseAlt of
+        Right raiseMethod -> Right [raiseMethod]
+        Left why -> Left (InvalidDocument ("library raise tail contradicts its source shape: " ++ why))
   | otherwise = helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,infos)
 
 -- Separate the ordinary fallback from accumulated family-pattern guards.
@@ -751,6 +765,10 @@ helperLowerOrdinary
   -> String -> String -> (LM.Identity,Integer,Maybe Plan,[MethodInfo])
   -> Either EnvelopeRefusal [FinishedMethod]
 helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,infos) = case mplan of
+    Nothing | Just raiseAlt <- lookupAlt ident, raiseTailShape doc ident ->
+      case lowerRaiseTailMethod doc req raiseAlt of
+        Right raiseMethod -> Right [raiseMethod]
+        Left why -> Left (InvalidDocument ("library raise tail contradicts its source shape: " ++ why))
     Nothing | Just _ <- lookupAlt ident, Just _ <- refForwardShape doc ident ->
       case refForwardTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
         Just (Right fwdMethods) -> Right fwdMethods
@@ -902,8 +920,9 @@ buildLibraryEnvelope doc req methods = do
       staticRows =
         [LM.StaticEntry ident (collectionStaticKindOf classified doc ident) | ident <- statics]
   bodyLiterals <- invalid (deriveBodyLiterals doc req)
+  spineScopes <- deriveSpineScopes doc (mrBodyAlts req)
   Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) bodyLiterals methods
-    libraries statics (libraryDataBindings req) bindings (runtimeImportRows req) staticRows ctors defs)
+    libraries statics (libraryDataBindings req) bindings (runtimeImportRows req) staticRows ctors defs spineScopes)
 
 -- | Request call sites retain a "void" placeholder per erased formal so
 -- their logical arity and source argument agreement remain checkable. The
@@ -1216,6 +1235,11 @@ adaptPairPlaced doc geo req placed pairs entry@(ident, label, mplan, infos) =
       -- imported word-call CAF family re-derives through its own
       -- source-proven lowering instead, never through the generic
       -- tail fallback, which stays strict for its own lane.
+      -- A plan-less non-pair entry re-derives through its own lane:
+      -- the exact raise# worker through its checked lowering.
+      Nothing | [raiseAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, raiseTailShape doc ident] -> case lowerRaiseTailMethod doc req raiseAlt of
+        Right m -> Right [m]
+        Left why -> Left ("pair assembly REF re-derivation contradicts: " ++ why)
       Nothing -> case [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] of
         [familyAlt] -> case lowerBoxedWordCallMethods doc req familyAlt of
           Right ms -> Right ms
@@ -1456,6 +1480,21 @@ nativeBanks ident spells = do
 -- static-definition coverage), and any disagreement refuses as a
 -- self-contradiction: the consumer invents nothing and re-lowers
 -- nothing.
+-- | Source-proven spine scopes for the envelope seam: one record per
+-- sequencing-spine body alternative, derived from the AST, liveness
+-- and placed infos only. Non-spine modules yield @[]@ (the key is
+-- then omitted from the wire). A derivation failure on a
+-- spine-shaped alternative contradicts the placed envelope itself.
+deriveSpineScopes :: AstDoc -> [RefBodyAlt] -> Either EnvelopeRefusal [SpineMethodScope]
+deriveSpineScopes doc alts =
+  case mapM one [rbaIdent a | a <- alts, schedSeqShape doc (rbaIdent a)] of
+    Right scopess -> Right (concat scopess)
+    Left why -> Left (InvalidDocument ("envelope spine scope disagrees with its placed info: " ++ why))
+  where
+    one ident = case caseSpineScopes doc ident of
+      Right scopes -> Right scopes
+      Left why -> Left why
+
 buildCollectionEnvelope :: AstDoc -> ModuleRequest -> CollectionAssembly -> Either EnvelopeRefusal Envelope
 buildCollectionEnvelope doc req casm = do
   classified <- unsupported (classifyItems doc)
@@ -1482,9 +1521,10 @@ buildCollectionEnvelope doc req casm = do
   let staticRows =
         [LM.StaticEntry ident (collectionStaticKindOf classified doc ident) | ident <- cgStatics geo]
   bodyLiterals <- invalid (deriveBodyLiterals doc req)
+  spineScopes <- deriveSpineScopes doc (mrBodyAlts req)
   Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) bodyLiterals methods
     (cgImports geo) (cgStatics geo) (cgData geo)
-    entryId (peDeclaringModule entry) entryLabel bindings (runtimeImportRows req) staticRows ctors defs)
+    entryId (peDeclaringModule entry) entryLabel bindings (runtimeImportRows req) staticRows ctors defs spineScopes)
 
 -- | Manifest binding rows for the generic collection join, in
 -- document order. String items are address rows with the validated
@@ -1671,7 +1711,9 @@ classifyItems doc = mapM classify (astItems doc)
         (ident, _) <- topIdent binder
         case rhs of
           AstClosure update _ _ args body typeReps deadEnd -> do
-            unless (deadEnd /= Just True)
+            -- The generic dead-end refusal stands: only the exact
+            -- source-proven terminal raise# shape is admitted past it.
+            unless (deadEnd /= Just True || raiseTailShape doc ident)
               (Left ("envelope dead-end body is outside the producer scope: "
                 ++ LM.identityKey ident))
             case typeReps of
@@ -1792,7 +1834,7 @@ buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
     modul -> Right modul
   Right (Envelope (astUnit doc) (astModule doc) (asmOwner asm) docHash srcHash [] [] [] [] [] methods
     (asmImports asm) (asmStatics asm) (sfDataOrder facts)
-    entryId entryModule entryLabel bindings imports staticRows ctors defs)
+    entryId entryModule entryLabel bindings imports staticRows ctors defs [])
 
 -- | Identity of one classified top-level item.
 docIdent :: DocBinding -> LM.Identity
@@ -2252,6 +2294,7 @@ encodeEnvelopeValue env = PObj $ sortOn fst $
     ++ [("local_function_infos",PArr (map (encodeLocalFunctionInfo encodeIdentity) (envLocalFunctionInfos env))) | not (null (envLocalFunctionInfos env))]
     ++ [("algebraic_infos",PArr (map (encodeAlgebraicInfo encodeIdentity) (envAlgebraicInfos env))) | not (null (envAlgebraicInfos env))]
     ++ [("body_literals",PArr (map (encodeBodyLiteral encodeIdentity) (envBodyLiterals env))) | not (null (envBodyLiterals env))]
+    ++ [("spine_scopes",PArr (map encodeSpineMethodScope (envSpineScopes env))) | not (null (envSpineScopes env))]
 
 encodeEntry :: LM.Identity -> String -> PJson
 encodeEntry ident modul = PObj
@@ -2298,6 +2341,7 @@ encodeLibraryEnvelopeValue env = PObj $ sortOn fst $
     ++ [("local_function_infos",PArr (map (encodeLocalFunctionInfo encodeIdentity) (libLocalFunctionInfos env))) | not (null (libLocalFunctionInfos env))]
     ++ [("algebraic_infos",PArr (map (encodeAlgebraicInfo encodeIdentity) (libAlgebraicInfos env))) | not (null (libAlgebraicInfos env))]
     ++ [("body_literals",PArr (map (encodeBodyLiteral encodeIdentity) (libBodyLiterals env))) | not (null (libBodyLiterals env))]
+    ++ [("spine_scopes",PArr (map encodeSpineMethodScope (libSpineScopes env))) | not (null (libSpineScopes env))]
 
 encodeLibraryManifest :: LibraryEnvelope -> PJson
 encodeLibraryManifest env = PObj

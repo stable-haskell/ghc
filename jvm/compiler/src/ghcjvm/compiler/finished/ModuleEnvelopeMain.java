@@ -373,6 +373,8 @@ public final class ModuleEnvelopeMain {
         ? AlgebraicInfoContext.parse(env.get("algebraic_infos")) : List.of();
     List<LocalFunctionInfoContext> localFunctionInfos = env.containsKey("local_function_infos")
         ? LocalFunctionInfoContext.parse(env.get("local_function_infos")) : List.of();
+    List<FinishedModuleReplay.SpineMethodScope> spineScopes = env.containsKey("spine_scopes")
+        ? FinishedModuleReplay.parseSpineScopes(env.get("spine_scopes")) : List.of();
     if (env.containsKey("algebraic_infos") && algebraicInfos.isEmpty()) {
       throw new FinishedModuleReplay.FinishedRefused(
           "envelope.algebraic_infos must be omitted when empty");
@@ -384,6 +386,10 @@ public final class ModuleEnvelopeMain {
     if (env.containsKey("local_function_infos") && localFunctionInfos.isEmpty()) {
       throw new FinishedModuleReplay.FinishedRefused(
           "envelope.local_function_infos must be omitted when empty");
+    }
+    if (env.containsKey("spine_scopes") && spineScopes.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "envelope.spine_scopes must be omitted when empty");
     }
     if (!localFunctionInfos.isEmpty() && (!privateInfos.isEmpty() || !algebraicInfos.isEmpty())) {
       throw new FinishedModuleReplay.FinishedRefused(
@@ -429,7 +435,7 @@ public final class ModuleEnvelopeMain {
         "envelope.manifest");
     List<Map<String, Object>> bindingRows =
         bindingRows(manifestObj.get("bindings"), methods, privateInfos, lexicalInfos,
-            algebraicInfos, localFunctionPositions);
+            algebraicInfos, localFunctionPositions, spineScopes);
     List<FinishedModuleReplay.Binding> imports =
         identities(env.get("imports"), "envelope.imports");
     List<Map<String, Object>> importRows = importRows(manifestObj.get("imports"));
@@ -458,7 +464,7 @@ public final class ModuleEnvelopeMain {
     ModuleCodeWriter.ModuleSpec spec = new ModuleCodeWriter.ModuleSpec(
         ownerBinary, methods, bindings, imports, statics, data, specLabel, module,
         constructorBindings(constructors), privateInfos, lexicalInfos, bodyLiterals,
-        constructorLayouts(constructors), algebraicInfos, localFunctionInfos);
+        constructorLayouts(constructors), algebraicInfos, localFunctionInfos, spineScopes);
     byte[] cls = ModuleCodeWriter.buildCollection(spec);
     String manifest = renderManifest(
         unit, module, className, bindingRows, importRows, staticRows,
@@ -492,6 +498,7 @@ public final class ModuleEnvelopeMain {
     allowed.add("body_literals");
     allowed.add("algebraic_infos");
     allowed.add("local_function_infos");
+    allowed.add("spine_scopes");
     return List.copyOf(allowed);
   }
 
@@ -709,7 +716,8 @@ public final class ModuleEnvelopeMain {
   private static List<Map<String, Object>> bindingRows(
       Object value, List<FinishedModuleReplay.FinishedMethod> methods,
       List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos,
-      List<AlgebraicInfoContext> algebraicInfos, Set<Integer> localFunctionPositions) {
+      List<AlgebraicInfoContext> algebraicInfos, Set<Integer> localFunctionPositions,
+      List<FinishedModuleReplay.SpineMethodScope> spineScopes) {
     List<Object> raw = EnvelopeJson.arr(value, "envelope.manifest.bindings");
     List<Map<String, Object>> rows = new ArrayList<>();
     List<String> methodKeys = new ArrayList<>();
@@ -738,6 +746,7 @@ public final class ModuleEnvelopeMain {
     privatePositions.addAll(LexicalInfoContext.methodPositions(lexicalInfos, methods));
     privatePositions.addAll(AlgebraicInfoContext.methodPositions(algebraicInfos, methods));
     privatePositions.addAll(localFunctionPositions);
+    privatePositions.addAll(FinishedModuleReplay.spinePrivatePositions(spineScopes, methods));
     for (int n = 0; n < methods.size(); n++) {
       if (privatePositions.contains(n)) continue;
       FinishedModuleReplay.FinishedMethod method = methods.get(n);
