@@ -76,6 +76,9 @@ module FinishedMethod
   , decodeFinishedMethod
   , validateFinishedMethod
   , validateFinishedMethodWithPrivateInfos
+  , isCapturedThunkMethod
+  , isCaptureGeometry
+  , checkCaptureThunkWindows
   , LexicalMethodScope (..)
   , SpineMethodScope (..)
   , SpineIncomingBinding (..)
@@ -730,6 +733,26 @@ admittedStatics =
   , ("ghcjvm.rts.CatchRetryFrame", "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z")
   , ("ghcjvm.rts.CatchStmFrame", "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z")
   , ("ghcjvm.rts.Stm", "enterNullaryAction", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
+  -- Additive STM effects slice: the exact dispatch-frame install and
+  -- building-block calls the implemented atomically#/newTVar#/
+  -- readTVarIO# lowerings emit, verified against
+  -- @AtomicallyFrame.push@ (atomic 1W3R reserve), @Stm.newTVar@
+  -- (fresh TVar for an initial value) and @Stm.readTVarIO@
+  -- (transactional read outside @atomically#@). The closed bool-push
+  -- role in 'checkFrameDiscipline' pins the exact atomically window;
+  -- no other frame or nesting entry admits here.
+  , ("ghcjvm.rts.AtomicallyFrame", "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Z")
+  , ("ghcjvm.rts.Stm", "newTVar", "(Ljava/lang/Object;)Lghcjvm/rts/TVar;")
+  , ("ghcjvm.rts.Stm", "readTVarIO", "(Lghcjvm/rts/TVar;)Ljava/lang/Object;")
+  -- Additive Main print slice: the exact captured-array prefix copies
+  -- the lazy print-finale lowering emits at every captured-closure
+  -- allocation site, verified against @HeapClosureOps.captureWords@
+  -- (@([JI)[J@) and @HeapClosureOps.captureRefs@
+  -- (@([Ljava/lang/Object;I)[Ljava/lang/Object;@). Only the exact
+  -- captured-thunk window below may carry these calls; no other
+  -- static target admits here.
+  , ("ghcjvm.rts.HeapClosureOps", "captureWords", "([JI)[J")
+  , ("ghcjvm.rts.HeapClosureOps", "captureRefs", "([Ljava/lang/Object;I)[Ljava/lang/Object;")
   ]
 
 -- | Module-class tables the scaffold owns, read exactly as the
@@ -968,7 +991,9 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
   unless algebraic (checkFrameDiscipline ctx (fmCode m))
   if algebraic then checkAlgebraicWindows algebraicProfiles constructors moduleMethods m
     else if lexical then checkLexicalWindows scope literals constructors moduleMethods m
-    else checkPrivateThunkWindows ctx privateInfos provided labelMap moduleMethods m
+    else if isCapturedThunkMethod m
+      then checkCaptureThunkWindows ctx privateInfos provided labelMap moduleMethods m
+      else checkPrivateThunkWindows ctx privateInfos provided labelMap moduleMethods m
   where
     checkTarget labels c target =
       unless (target `elem` labels)
@@ -1044,6 +1069,144 @@ checkPrivateThunkWindows ctx privateInfos provided labels methods method = do
           , 2 <= slot && slot < fmMaxLocals method && root == slot
           , target > current && (fmBinding method,toInteger target) `elem` privateInfos -> Right ()
       _ -> Left ("ordinary Thunk allocation is not a declared private constructor with immediate REF-frame rooting at " ++ ctx)
+
+-- | A method belongs to the captured-word print-closure family when at
+-- least one of its @Thunk@ constructions uses the captured-array
+-- @(Info, words, refs)@ initializer, or when its sole info row is a
+-- captured-geometry @Thunk@ (the entered inner body allocates
+-- nothing: the caller stages its cell). Ordinary closed-THUNK0
+-- methods use the @(Info)@ initializer and never this one, so the
+-- dispatch above routes the two families apart by construction.
+captureThunkInitDesc :: String
+captureThunkInitDesc = "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"
+
+isCapturedThunkMethod :: FinishedMethod -> Bool
+isCapturedThunkMethod m =
+  FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" captureThunkInitDesc `elem` fmCode m
+  || case fmInfos m of
+    [info] -> isCaptureGeometry info
+    _ -> False
+
+-- | The exact capture geometry one entered print-closure @Thunk@ row
+-- keeps: formal arity 1, one word in and saved, no refs, full width.
+isCaptureGeometry :: MethodInfo -> Bool
+isCaptureGeometry info = miKind info == Thunk && miFormalArity info == 1
+  && miIncomingW info == 1 && miIncomingR info == 0
+  && miSavedW info == 1 && miSavedR info == 0
+  && miCaptureFullWidth info
+
+-- | The captured-word print-closure family may construct a
+-- @Thunk(Info, words, refs)@ only through the exact captured-array
+-- window the lazy print-finale lowering emits: an 8-op bank scratch
+-- stage, the 5-op @HeapClosureOps.captureWords@ prefix copy, the 5-op
+-- @HeapClosureOps.captureRefs@ prefix copy (18 ops before @FNew@),
+-- then @FNew@\/@FDup@, the owned @infos@ window at the declared
+-- private target index, and the capture initializer into local 2.
+-- Every @Thunk@ initializer in an allocating method must be this
+-- capture initializer (no mixing with the strict @(Info)@ initializer
+-- the ordinary private-thunk lane pins); every allocation target must
+-- resolve to a unique declared same-owner private @Thunk@ row with
+-- the exact capture geometry (never a public, undeclared or
+-- wrong-kind row); single-info private closure bodies keep the
+-- straight-line transfer discipline (no reserve, push or pop, no
+-- allocation in the entered inner body, at most the allocation-site
+-- locals). Source provenance stays in the envelope re-derivation
+-- join; this gate pins the opcode window plus target provenance.
+checkCaptureThunkWindows :: String -> [(LM.Identity,Integer)] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+checkCaptureThunkWindows ctx privateInfos provided labelMap moduleMethods method = do
+  let code = fmCode method
+      owner = fmOwner method
+      entry = fmBinding method
+      news = [i | (i, FNew cls) <- zip [0 :: Int ..] code, cls == thunkClass]
+      inits = [d | FInvokeSpecial cls op d <- code, cls == thunkClass, op == "<init>"]
+  unless (all (== captureThunkInitDesc) inits)
+    (Left ("captured-thunk method mixes thunk initializers at " ++ ctx))
+  mapM_ (allocationWindow entry owner code) news
+  mapM_ infoGeometry (fmInfos method)
+  case fmInfos method of
+    [info] | miKind info == Thunk -> do
+      unless (isCaptureGeometry info)
+        (Left ("captured-thunk info row disagrees with the capture geometry at " ++ ctx))
+      captureDeclaration entry info
+      let frame op = case op of
+            FInvokeVirtual "ghcjvm.rts.Fiber" name _ ->
+              name `elem` ["reserve", "reserveCurrentSegment", "pushW", "pushR", "pushInfo", "popW", "popR"]
+            _ -> False
+      unless (not (any frame code) && fmMaxLocals method `elem` [2, 5])
+        (Left ("captured-thunk private body leaves its straight-line transfer discipline at " ++ ctx))
+      unless (miName info == fmName method)
+        (Left ("captured-thunk private body disagrees with its method label at " ++ ctx))
+    _ -> Right ()
+  where
+    thunkClass = "ghcjvm.rts.Thunk"
+    infoGeometry info = case miKind info of
+      Thunk -> unless (isCaptureGeometry info)
+        (Left ("captured-thunk info row disagrees with the capture geometry at " ++ ctx))
+      _ -> Right ()
+    -- The declared provenance of one captured private row: an owned
+    -- recorded label after the public primary, carried by exactly one
+    -- same-owner method whose sole info row is that capture-geometry
+    -- @Thunk@ under the row label. Adapts the ordinary private-thunk
+    -- declaration rule to the capture geometry.
+    captureDeclaration entry info = do
+      let target = toInteger (miIndex info)
+      unless (entry `elem` provided && (entry, target) `elem` privateInfos
+        && (entry, target) `elem` labelMap && target >= 0)
+        (Left ("captured-thunk row lacks an owned recorded private label at " ++ ctx))
+      case [n | (binding, n) <- labelMap, binding == entry] of
+        first : rest -> unless (target > foldr min first rest)
+          (Left ("captured-thunk row aliases its public primary at " ++ ctx))
+        [] -> Left ("captured-thunk row has no public primary at " ++ ctx)
+      case [m | m <- moduleMethods, fmBinding m == entry
+              , target `elem` map (toInteger . miIndex) (fmInfos m)] of
+        [targetMethod] -> do
+          unless (fmInfos targetMethod == [info] && isCaptureGeometry info
+            && miName info == fmName targetMethod
+            && fmName targetMethod == "b" ++ show target
+            && fmOwner targetMethod == fmOwner method)
+            (Left ("captured-thunk row is not one declared capture-geometry THUNK method at " ++ ctx))
+        _ -> Left ("captured-thunk row lacks a unique declared target method at " ++ ctx)
+    allocationWindow entry owner code i = do
+      unless (i >= 18)
+        (Left ("captured-thunk allocation leaves its exact captured-array window at " ++ ctx))
+      target <- case drop (i - 18) code of
+        FLoadRef 1 : FGetField fc1 "w" "[J" : FLdcInt 0
+          : FLoadRef 1 : FGetField fc2 "w" "[J" : FLdcInt _lane
+          : FArrayLoadLong : FArrayStoreLong
+          : FLoadRef 1 : FGetField fc3 "w" "[J" : FLdcInt 1
+          : FInvokeStatic oc1 "captureWords" dc1 : FStoreRef 3
+          : FLoadRef 1 : FGetField fc4 "r" "[Ljava/lang/Object;" : FLdcInt 0
+          : FInvokeStatic oc2 "captureRefs" dc2 : FStoreRef 4
+          : FNew cls : FDup
+          : FLoadRef 0 : FGetField own "infos" "[Lghcjvm/rts/Info;" : FLdcInt idx
+          : FArrayLoad
+          : FLoadRef 3 : FLoadRef 4
+          : FInvokeSpecial ic "<init>" d : FStoreRef 2 : _
+            | fc1 == fiber && fc2 == fiber && fc3 == fiber && fc4 == fiber
+            , oc1 == "ghcjvm.rts.HeapClosureOps" && dc1 == "([JI)[J"
+            , oc2 == "ghcjvm.rts.HeapClosureOps"
+            , dc2 == "([Ljava/lang/Object;I)[Ljava/lang/Object;"
+            , cls == thunkClass && ic == thunkClass && d == captureThunkInitDesc
+            , own == owner -> Right (toInteger idx)
+        _ -> Left ("captured-thunk allocation leaves its exact captured-array window at " ++ ctx)
+      captureTarget entry target
+      where fiber = "ghcjvm.rts.Fiber"
+    -- The allocation target provenance: the constructor target index
+    -- must be the declared private capture-geometry @Thunk@ row of
+    -- this same entry (never a public, undeclared or wrong-kind row).
+    captureTarget entry target = do
+      unless (entry `elem` provided && (entry, target) `elem` privateInfos
+        && (entry, target) `elem` labelMap)
+        (Left ("captured-thunk allocation targets an undeclared row at " ++ ctx))
+      case [m | m <- moduleMethods, fmBinding m == entry
+              , target `elem` map (toInteger . miIndex) (fmInfos m)] of
+        [targetMethod] -> case [info | info <- fmInfos targetMethod
+                                     , toInteger (miIndex info) == target] of
+          [info] -> unless (isCaptureGeometry info && miName info == fmName targetMethod
+            && fmOwner targetMethod == fmOwner method)
+            (Left ("captured-thunk allocation targets a non-captured row at " ++ ctx))
+          _ -> Left ("captured-thunk allocation targets an ambiguous row at " ++ ctx)
+        _ -> Left ("captured-thunk allocation lacks a unique declared target method at " ++ ctx)
 
 -- | Table-read windows: a module-table array load (the owned @infos@
 -- array, @imports@, @cons@ or @statics@) must be immediately consumed by

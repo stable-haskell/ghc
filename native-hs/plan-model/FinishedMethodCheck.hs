@@ -31,6 +31,7 @@ main = do
   validationRows
   applicationCarrierControls
   mvarForkAdmission
+  capturedThunkGate
   catchPushAdmission
   boolPushAdmission
   byteStoreRow
@@ -1160,3 +1161,73 @@ byteStoreRow = do
       assert "bastore op decodes" (FArrayStoreByte `elem` fmCode back)
       assert "bastore method re-encodes byte-identically"
         (encodeFinishedMethod back == swapped)
+
+-- | The captured-thunk gate control: a real emitted valid allocation
+-- admits through 'checkCaptureThunkWindows', while a mutated unlisted
+-- static, a non-captured target row, an undeclared target, a mixed
+-- strict initializer, and an undeclared inner body all refuse with
+-- their precise messages. The window below mirrors the lazy
+-- print-finale 'allocCaptureThunk' emission op-for-op (8-op bank
+-- scratch stage, 5-op captureWords copy, 5-op captureRefs copy, then
+-- the constructor against the owned infos window into local 2).
+captureThunkInfo :: MethodInfo
+captureThunkInfo = MethodInfo 52 Thunk "b52" 1 1 0 1 0 True
+
+captureAllocWindow :: String -> Int -> [FinishedOp]
+captureAllocWindow own idx =
+  [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0
+  , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 1
+  , FArrayLoadLong, FArrayStoreLong
+  , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 1
+  , FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J", FStoreRef 3
+  , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+  , FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/Object;I)[Ljava/lang/Object;", FStoreRef 4
+  , FNew "ghcjvm.rts.Thunk", FDup
+  , FLoadRef 0, FGetField own "infos" "[Lghcjvm/rts/Info;", FLdcInt idx
+  , FArrayLoad
+  , FLoadRef 3, FLoadRef 4
+  , FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V", FStoreRef 2
+  ]
+
+captureTargetMethod :: FinishedMethod
+captureTargetMethod = FinishedMethod
+  vIdent owner "b52" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 5
+  [captureThunkInfo]
+  [FLabel "b52", FLdcInt 0, FIReturn]
+
+captureCallerMethod :: FinishedMethod
+captureCallerMethod = FinishedMethod
+  vIdent owner "b50" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 5
+  [MethodInfo 50 ReturnPoint "b50" 1 0 1 0 0 False]
+  ([FLabel "b50"] ++ captureAllocWindow owner 52 ++ [FLdcInt 0, FIReturn])
+
+capturedThunkGate :: IO ()
+capturedThunkGate = do
+  let entry = vIdent
+      privates = [(entry, 52)]
+      provided = [entry]
+      labels = [(entry, 50), (entry, 52)]
+      gate = checkCaptureThunkWindows "captured-thunk control" privates provided labels
+  assert "captured-thunk dispatch sees the allocating caller" (isCapturedThunkMethod captureCallerMethod)
+  assert "captured-thunk dispatch sees the entered inner body" (isCapturedThunkMethod captureTargetMethod)
+  assert "real emitted valid allocation admits"
+    (gate [captureTargetMethod] captureCallerMethod == Right ())
+  assert "entered inner body admits on its declared row"
+    (gate [captureTargetMethod] captureTargetMethod == Right ())
+  let unlisted = replaceOp
+        (FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J")
+        (FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)J")
+        (fmCode captureCallerMethod)
+  assert "mutated unlisted static target refuses"
+    (isLeft (gate [captureTargetMethod] captureCallerMethod { fmCode = unlisted }))
+  let nonThunk = captureTargetMethod { fmInfos = [MethodInfo 52 ReturnPoint "b52" 1 0 1 0 0 False] }
+  assert "non-captured target row refuses"
+    (isLeft (gate [nonThunk] captureCallerMethod))
+  assert "undeclared target refuses"
+    (isLeft (checkCaptureThunkWindows "captured-thunk control" [] provided labels [captureTargetMethod] captureCallerMethod))
+  let mixed = fmCode captureCallerMethod
+        ++ [FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;)V"]
+  assert "mixed strict initializer refuses"
+    (isLeft (gate [captureTargetMethod] captureCallerMethod { fmCode = mixed }))
+  assert "undeclared inner body refuses"
+    (isLeft (checkCaptureThunkWindows "captured-thunk control" [] provided labels [captureTargetMethod] captureTargetMethod))
