@@ -114,10 +114,32 @@ main = do
                    , MethodInfo 11 ReturnPoint "b11" 1 0 1 0 1 False
                    , MethodInfo 12 ReturnPoint "b12" 1 0 1 0 1 False
                    ])
-  case lowerParkedInputMethods awaitDoc awaitReq awaitAlt of
-    Left got -> assert "awaitPark refuses on the snapshot unpack"
-      (got == "parked awaitPark threadStatus# snapshot needs an int-array lane load outside FinishedMethod (ghcjvm.rts.ThreadOps.status (Lghcjvm/rts/ThreadId;)[I unpack needs iaload); see proposedParkedAdmission")
-    Right _ -> fail "awaitPark lowering unexpectedly admitted"
+  awaitMethods <- right "awaitPark lowering" (lowerParkedInputMethods awaitDoc awaitReq awaitAlt)
+  case awaitMethods of
+    [entry, first, second] -> do
+      assert "awaitPark lowers to entry plus two resumes"
+        (map fmName awaitMethods == ["b10", "b11", "b12"])
+      assert "awaitPark methods carry the request infos"
+        (concatMap fmInfos awaitMethods == awaitInfos)
+      assert "entry publishes the status snapshot and returns"
+        ([ FLoadRef 2
+         , FCheckCast "ghcjvm.rts.ThreadId"
+         , FInvokeStatic "ghcjvm.rts.ThreadOps" "status" "(Lghcjvm/rts/ThreadId;)[I"
+         , FArrayStore, FLdcInt 2, FIReturn
+         ] `isInfixOf` fmCode entry)
+      assert "first resume unpacks the lanes with iaload into width-aware slots"
+        ([ FDup, FLdcInt 0, FArrayLoadInt, FI2L, FStoreWord 9
+         , FDup, FLdcInt 1, FArrayLoadInt, FI2L, FStoreWord 11
+         , FLdcInt 2, FArrayLoadInt, FI2L, FStoreWord 13
+         ] `isInfixOf` fmCode first)
+      assert "first resume branches on the status lane"
+        ([ FLoadWord 9, FLdcLong 3, FLCmp, FIfEq "parked_await_hit"
+         ] `isInfixOf` fmCode first)
+      assert "yield resume re-enters the entry"
+        ([ FLoadRef 0, FGetField "hs/parksynth/ParkMini" "infos" "[Lghcjvm/rts/Info;"
+         , FLdcInt 10, FArrayLoad
+         ] `isInfixOf` fmCode second)
+    _ -> fail "awaitPark did not lower to exactly three methods"
   case lowerParkedInputMethods awaitDoc awaitReq awaitAltBadLabel of
     Left got -> assert "placement disagreement refuses"
       (got == "parked placement disagrees with source block allocation")
@@ -139,10 +161,21 @@ main = do
   assert "renamed awaitPark admits by body" (parkedInputShape awaitDocR awaitIdentityR)
   assert "old spelling resolves nothing in the renamed doc"
     (not (parkedInputShape awaitDocR awaitIdentity))
-  case lowerParkedInputMethods awaitDocR awaitReqR awaitAltR of
-    Left got -> assert "renamed pipeline refuses on the same unpack cell"
-      (got == "parked awaitPark threadStatus# snapshot needs an int-array lane load outside FinishedMethod (ghcjvm.rts.ThreadOps.status (Lghcjvm/rts/ThreadId;)[I unpack needs iaload); see proposedParkedAdmission")
-    Right _ -> fail "renamed awaitPark lowering unexpectedly admitted"
+  awaitMethodsR <- right "renamed awaitPark lowering" (lowerParkedInputMethods awaitDocR awaitReqR awaitAltR)
+  case awaitMethodsR of
+    [entryR, firstR, secondR] -> do
+      assert "renamed pipeline lowers the same three methods"
+        (map fmName awaitMethodsR == ["b10", "b11", "b12"])
+      assert "renamed unpack uses the same width-aware slots"
+        ([ FDup, FLdcInt 0, FArrayLoadInt, FI2L, FStoreWord 9
+         , FDup, FLdcInt 1, FArrayLoadInt, FI2L, FStoreWord 11
+         , FLdcInt 2, FArrayLoadInt, FI2L, FStoreWord 13
+         ] `isInfixOf` fmCode firstR)
+      assert "renamed entry and back edge match"
+        ([ FCheckCast "ghcjvm.rts.ThreadId"
+         ] `isInfixOf` fmCode entryR
+          && [ FLdcInt 10, FArrayLoad ] `isInfixOf` fmCode secondR)
+    _ -> fail "renamed awaitPark did not lower to exactly three methods"
   assert "non-3 literal refuses" (not (parkedInputShape awaitDocBadLit awaitIdentity))
   assert "non-self back edge refuses" (not (parkedInputShape awaitDocBadSelf awaitIdentity))
   assert "renamed status primop refuses" (not (parkedInputShape awaitDocBadPrim awaitIdentity))
