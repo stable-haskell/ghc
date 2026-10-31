@@ -128,6 +128,7 @@ import ModuleRaiseTail (raiseTailShape)
 import ModuleTerminalForward (TerminalForwardShape (tfsSpells), terminalForwardFacts, terminalForwardShape)
 import ModuleStmSeq (StmRetryShape (srsSpells), StmWriteSeqShape (swsSpells), StmWriteValueShape (swvSpells), stmRaiseCafShape, stmRetryFacts, stmRetryShape, stmWriteSeqFacts, stmWriteSeqShape, stmWriteValueFacts, stmWriteValueShape)
 import ModuleStmEntrySeq (entrySeqFacts, entrySeqOperandRefs, entrySeqResumes, entrySeqShape)
+import ModuleStmEntrySeqBypass (bypassBranchFacts, bypassBranchOperandRefs, bypassBranchShape, bypassFacts, bypassOperandRefs, bypassResumes, bypassShape)
 import ModuleStmEntrySeqWorker (StmWordForwardShape (..), StmWriteWordShape (..), entrySeqWordForwardFacts, entrySeqWorkerShape, entrySeqWriteWordFacts)
 import ModuleStmMainLower (MainBindingKind (..), classifyMainBinding, mainMain1Proof, mainMain1Shape, mainRunContProof, mainRunContinuationShape, mainRunForwardShape, mainWMainProof, mainWMainShape, mainWRunCallee, mainWRunImportShape, mwmLevels, owedRunContinuationMessage, owedWRunFormalsMessage)
 import ModuleStmSatNest (satNestFacts, satNestOperandRefs, satNestShape)
@@ -332,6 +333,29 @@ skeletonPlacement tops doc = do
     -- global a resume row already claims and trip the pair/global
     -- uniqueness gate.
     else if entrySeqShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] [], SkBlock ResumeBlock [] [] [], SkBlock ResumeBlock [] [] []])
+    -- The retry-bypass branch value owns the entry block plus its
+    -- single worker-case resume row at @L+1@: the box let is a
+    -- constructor RHS allocated inline (see 'bypassBranchDiagnosis'),
+    -- so no private row admits. The assembler pins
+    -- @labels == [label, label + 1]@ against this reservation, beside
+    -- the entry-seq guard and ahead of the STM diagnosis refusal and
+    -- the caseShape fallthrough. The discriminator is disjoint from
+    -- 'entrySeqShape' by proven family (worker-case branch versus
+    -- transact-then-observe spine), so neither lane swallows the
+    -- other.
+    else if bypassBranchShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] []])
+    -- The no-newTVar retry-bypass entry owns the entry block plus
+    -- its force resume row at @L+1@ and its terminal resume row at
+    -- @L+2@: the force resume enters the owned worker's STM action
+    -- and the terminal reboxes the unboxed int (see
+    -- 'bypassDiagnosis'). The assembler pins
+    -- @labels == [label, label + 1, label + 2]@ against this
+    -- reservation, beside the branch guard and ahead of the STM
+    -- diagnosis refusal and the caseShape fallthrough. The
+    -- discriminator is disjoint from 'bypassBranchShape' by proven
+    -- family (atomically scrutinee versus worker-application
+    -- scrutinee), so neither lane swallows the other.
+    else if bypassShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] [], SkBlock ResumeBlock [] [] []])
     -- The STM Main wrapper and forward families ride single-block
     -- entries: each takes exactly one global and pins
     -- @labels == [label]@. A @run*1@ continuation entry reserves its
@@ -833,13 +857,21 @@ skeletonOf _sib val ext (ident, item) = case item of
   TopClosure (FunClass _ args _ resultReps) rhs -> do
     scope <- formalScope args
     body <- closureBody ident rhs
-    blocks <- extractSkeleton (RepEnv scope val ext) resultReps body
+    blocks <- withBinding ident (extractSkeleton (RepEnv scope val ext) resultReps body)
     pure (ident, blocks)
   TopClosure (CafClass _ resultReps) rhs -> do
     body <- closureBody ident rhs
-    blocks <- extractSkeleton (RepEnv [] val ext) resultReps body
+    blocks <- withBinding ident (extractSkeleton (RepEnv [] val ext) resultReps body)
     pure (ident, blocks)
   _ -> Left ("internal: skeleton of an unplanned binding: " ++ LM.identityKey ident)
+
+-- | Prefix a skeleton refusal with the planned binding key, so the
+-- envelope diagnostic names the concrete poisoner instead of
+-- reporting an anonymous scope violation. Admission behavior is
+-- unchanged: failures still refuse, only with provenance.
+withBinding :: LM.Identity -> Either String a -> Either String a
+withBinding ident (Left e) = Left (LM.identityKey ident ++ ": " ++ e)
+withBinding _ (Right x) = Right x
 
 formalScope :: [AstBinder] -> Either String Scope
 formalScope args = mapM entry args
@@ -1373,6 +1405,12 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       -- fallthrough. Its discriminator is disjoint from the Main
       -- run*1 shapes, so neither lane can swallow the other.
       else if entrySeqShape doc ident then assembleEntrySeqAlt ident entryGlobal blockGlobals
+      else if bypassBranchShape doc ident then assembleBypassBranchAlt ident entryGlobal blockGlobals
+      -- The no-newTVar retry-bypass entry assembles beside the branch
+      -- lane above and ahead of the STM diagnosis refusal below. Its
+      -- discriminator is disjoint from the branch lane by proven
+      -- family, so order between the two cannot misroute.
+      else if bypassShape doc ident then assembleBypassAlt ident entryGlobal blockGlobals
       -- The STM Main families assemble beside the STM application
       -- lane, ahead of the REF probes below: the wrappers would
       -- otherwise match the VOID-only REF probe. Each discriminator
@@ -1690,6 +1728,51 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
     -- re-prove from source; the body alternative carries the three
     -- case-resume rows of the resume protocol. No skeleton, plan or
     -- contract is consulted.
+    -- Retry-bypass branch value: the entry plus its single
+    -- worker-case resume row own two contiguous module-global
+    -- labels. The shape re-proves from source through
+    -- 'bypassBranchDiagnosis' (exactly one MkSolo# alternative over
+    -- the owned worker application, one non-recursive constructor
+    -- box let, the MkSolo# terminal); the entry body alternative
+    -- carries only the worker operand ref (the box constructor flows
+    -- through the lowering request, never the body plan). No
+    -- skeleton, plan or contract is consulted.
+    assembleBypassBranchAlt ident_ label labels = do
+      unless (labels==[label,label+1]) (Left "STM retry-bypass branch placement needs the entry plus its resume label")
+      shape <- case bypassBranchFacts doc ident_ of
+        Just shape -> Right shape
+        Nothing -> Left ("internal: STM retry-bypass branch placement without a source-proven shape: " ++ LM.identityKey ident_)
+      operandRefs <- case bypassBranchOperandRefs shape of
+        Just refs -> Right refs
+        Nothing -> Left ("internal: STM retry-bypass branch operands are not top-level values: " ++ LM.identityKey ident_)
+      formals <- entryClosureFormals "stm retry-bypass branch" doc ident_
+      let spells = map formalSpell formals
+          binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just (toInteger (length formals))) (Just spells) (Just ["lifted"]) Nothing Nothing operandRefs Nothing
+            (Just (BodyInfo ("b"++show label++".info") spells [] Nothing))
+          alt=RefBodyAlt ident_ label Function (length formals) (fromInteger label) operandRefs [] spells ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- Retry-bypass entry: the entry plus its force resume row at
+    -- @L+1@ and its terminal resume row at @L+2@ own three
+    -- contiguous module-global labels. The shape re-proves from
+    -- source through 'bypassDiagnosis' (exactly one erased void
+    -- formal, int result, one atomically# site over the owned
+    -- worker, the int unbox, the MkSolo# terminal, no newTVar /
+    -- readTVarIO / int-arithmetic sites); the entry body
+    -- alternative carries the two case-resume rows of the resume
+    -- protocol. No skeleton, plan or contract is consulted.
+    assembleBypassAlt ident_ label labels = do
+      unless (labels==[label,label+1,label+2]) (Left "STM retry-bypass entry placement needs the entry plus its two resume labels")
+      shape <- case bypassFacts doc ident_ of
+        Just shape -> Right shape
+        Nothing -> Left ("internal: STM retry-bypass entry placement without a source-proven shape: " ++ LM.identityKey ident_)
+      operandRefs <- case bypassOperandRefs shape of
+        Just refs -> Right refs
+        Nothing -> Left ("internal: STM retry-bypass entry operands are not top-level values: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["int"]) Nothing Nothing operandRefs Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
+          alt=RefCaseBodyAlt ident_ label Function 1 (fromInteger label) operandRefs [] ["void"] ["int"]
+            (bypassResumes (toInteger label))
+      pure (ident_,binding,Nothing,Just alt)
     assembleEntrySeqAlt ident_ label labels = do
       unless (labels==[label,label+1,label+2,label+3]) (Left "STM entry-seq placement needs the entry plus its three resume labels")
       shape <- case entrySeqFacts doc ident_ of
