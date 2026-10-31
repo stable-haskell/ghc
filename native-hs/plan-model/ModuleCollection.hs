@@ -145,6 +145,9 @@ import ModuleAlgebraicInfo
 import ModulePrivateInfo
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, localFunctionMethodInfo)
 import ModuleRefCaseLower (caseMethodInfos, casePrivateInfos)
+import ModuleStmAppLower (stmSatPrivateMethodInfos)
+import ModuleStmEntrySeq (entrySeqFacts, entrySeqResumeInfos, entrySeqShape)
+import ModuleStmSatNest (satNestShape, stmSatNestPrivateMethodInfos)
 -- Shared-seam touch for the imported word-call CAF family (author
 -- retained through fixes; flagged for Root consequential review):
 -- the family carries the existing word-result carrier with
@@ -548,12 +551,31 @@ collectEntryMethods doc req = do
               expected<-sourcePrivateInfos doc (cmBinding cm) (cmLabel cm)
               unless (bodyAltPrivateInfos alt==expected) (Left "collection private Info claims disagree with source")
             schedPrivs <- casePrivateInfos doc (cmBinding cm)
+            satPrivs <- if satNestShape doc (cmBinding cm)
+              then stmSatNestPrivateMethodInfos doc (cmBinding cm) (cmLabel cm)
+              else stmSatPrivateMethodInfos doc (cmBinding cm) (cmLabel cm)
             unless (null (bodyAltResumes alt)) $ do
               expected <- if boxedWordCallShape doc (cmBinding cm)
                 then Right (collectionInfo cm : boxedWordCallResumeInfos (cmLabel cm))
+                -- The transact-then-observe entry-seq spine claims its
+                -- entry row plus exactly the three sibling-owned
+                -- resume rows for the proven shape (force-atom,
+                -- force-read, word-terminal): the resume claim rows
+                -- derive from 'bodyAltResumes' exactly like REF-case
+                -- resumes ('CaseWordResume' carries its saved word
+                -- count through 'crSavedW'), and the entry method
+                -- never double-files a resume row (its infos carry
+                -- only the entry row). All four supplied methods join
+                -- under the one binding through
+                -- 'checkStmEntrySeqJoin' at the assembly gate.
+                else if entrySeqShape doc (cmBinding cm)
+                then case entrySeqFacts doc (cmBinding cm) of
+                  Just _ -> Right (collectionInfo cm : entrySeqResumeInfos (cmLabel cm))
+                  Nothing -> Left ("collection STM entry-seq placement without a source-proven shape: "
+                    ++ LM.prettyIdentity (cmBinding cm))
                 else caseMethodInfos doc (cmBinding cm)
               unless (claims ++ schedPrivs == expected) (Left "collection REF case info claims disagree with source")
-            Right (cmBinding cm, cmLabel cm, Nothing, claims ++ schedPrivs)
+            Right (cmBinding cm, cmLabel cm, Nothing, claims ++ schedPrivs ++ satPrivs)
           _ -> Left ("collection placement without an embedded entry plan or body alternative: "
             ++ LM.prettyIdentity (cmBinding cm))
       _ -> Left ("collection placement without exactly one binding row: "

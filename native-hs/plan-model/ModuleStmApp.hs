@@ -13,6 +13,22 @@
 -- the child action, the second is the handler, and the third is the
 -- erased @void#@ token.
 --
+-- Nested-sat geometry (production @writeProtected@: @tv@, @void@): the
+-- entry body is a spine of nested non-recursive single-purpose sat
+-- lets ending in the @catchSTM#@ primop application. The outer let
+-- binds @writeProtected_sat@ (ord 0) to the handler closure of two
+-- formals (the lifted exception plus one erased void) whose body is a
+-- case tree ending in a constructor; the inner let rebinds
+-- @writeProtected_sat@ (ord 2) to the child-action closure of one
+-- erased void formal whose body applies the owned worker; the primop
+-- reads @[child, handler, void#]@. 'flattenCatchSats' follows exactly
+-- this spine (nested recursive groups and @let-no-escape@ bodies
+-- refuse); each sat is classified by 'catchSatForm' into the
+-- existing single-void action form or the two-formal exception-plus-
+-- void handler form, and 'checkCatchOp' admits the primop only when
+-- the child is an action-form sat and the handler is a sat or an
+-- owned global.
+--
 -- Capture deviations from the brief, implemented truthfully:
 --
 -- * @bypassLeft@ applies @catchSTM#@ directly to two owned globals
@@ -46,10 +62,14 @@
 module ModuleStmApp
   ( StmAppKind (..)
   , CatchStmAppShape (..)
+  , CatchSatForm (..)
   , CatchRetryAppShape (..)
   , AtomicallyAppShape (..)
   , NewTVarAppShape (..)
   , ReadTVarIOAppShape (..)
+  , flattenCatchSats
+  , catchSatForm
+  , catchStmNestedSats
   , catchStmAppShape
   , catchStmAppFacts
   , catchStmAppDiagnosis
@@ -457,6 +477,30 @@ isOwned owned ident = case bindingIdentity ident of
 -- facts; 'Left' names the first source deviation.
 catchStmAppDiagnosis :: AstDoc -> LM.Identity -> Either String CatchStmAppShape
 catchStmAppDiagnosis doc wanted = do
+  (formals, owned, binds, finalBody) <- catchStmSpine doc wanted
+  satFacts <- mapM (catchSatForm formals owned) binds
+  checkCatchOp wanted owned satFacts finalBody
+
+-- | The flattened classified sat spine of one @catchSTM#@ entry: each
+-- sat identity with its captures, proven form and source binding, in
+-- source order (outermost first). Runs the same spine proof and the
+-- same per-sat classification as 'catchStmAppDiagnosis', so sibling
+-- lowerings never re-derive scope.
+catchStmNestedSats :: AstDoc -> LM.Identity -> Either String [(AstIdent, [AstIdent], CatchSatForm, AstBind)]
+catchStmNestedSats doc wanted = do
+  (formals, owned, binds, _finalBody) <- catchStmSpine doc wanted
+  mapM (classifySat formals owned) binds
+  where
+    classifySat :: [AstIdent] -> [LM.Identity] -> AstBind -> Either String (AstIdent, [AstIdent], CatchSatForm, AstBind)
+    classifySat formals owned bind = do
+      (satIdent, satFree, satForm) <- catchSatForm formals owned bind
+      Right (satIdent, satFree, satForm, bind)
+
+-- | The shared spine proof behind 'catchStmAppDiagnosis' and
+-- 'catchStmNestedSats': the entry formals, the owned-worker set, the
+-- flattened sat bindings in source order, and the final primop body.
+catchStmSpine :: AstDoc -> LM.Identity -> Either String ([AstIdent], [LM.Identity], [AstBind], AstExpr)
+catchStmSpine doc wanted = do
   unless (inModule doc wanted)
     (Left "stm catchSTM# entry identity is outside the source module inventory")
   (binder, rhs) <- lookupEntry "stm catchSTM#" doc wanted
@@ -472,8 +516,8 @@ catchStmAppDiagnosis doc wanted = do
       formals <- entryIdents args
       case body of
         AstLet False sats opBody -> do
-          satFacts <- mapM (checkCatchSat formals owned) sats
-          checkCatchOp wanted owned satFacts opBody
+          (allSats, finalBody) <- flattenCatchSats sats opBody
+          Right (formals, owned, allSats, finalBody)
         AstLet True _ _ ->
           Left "stm catchSTM# sat group is recursive"
         AstLetNoEscape _ _ _ ->
@@ -533,8 +577,76 @@ checkCatchSat formals owned (AstBind satBinder satRhs) = case satRhs of
       (Left "stm catchSTM# sat does not reference an owned worker")
     Right (satIdent, satFree)
 
+-- | The proven form of one flattened sat binding: the action form
+-- takes exactly one erased void formal (the existing 'checkCatchSat'
+-- rule); the handler form takes the lifted exception formal plus one
+-- erased void formal (production @writeProtected@ outer sat).
+data CatchSatForm = CatchSatAction | CatchSatHandler
+  deriving (Eq, Show)
+
+-- | Follow the nested non-recursive sat spine: an outer sat let whose
+-- body is another non-recursive sat let contributes both binders in
+-- source order (outermost first) and the walk continues into the
+-- inner body, ending at the final primop body. A nested recursive
+-- group or a @let-no-escape@ body refuses: neither is a proven
+-- capture geometry.
+flattenCatchSats :: [AstBind] -> AstExpr -> Either String ([AstBind], AstExpr)
+flattenCatchSats sats body = go sats body
+  where
+    go :: [AstBind] -> AstExpr -> Either String ([AstBind], AstExpr)
+    go acc (AstLet False more rest) = go (acc ++ more) rest
+    go _ (AstLet True _ _) =
+      Left "stm catchSTM# nested sat group is recursive"
+    go _ (AstLetNoEscape _ _ _) =
+      Left "stm catchSTM# body is not an enclosing sat let"
+    go acc final = Right (acc, final)
+
+-- | Classify one flattened sat binding into its proven form: a
+-- two-formal closure takes the handler rule, anything else takes the
+-- existing action rule (which fails closed on non-closures and on
+-- non-single-void formals).
+catchSatForm :: [AstIdent] -> [LM.Identity] -> AstBind -> Either String (AstIdent, [AstIdent], CatchSatForm)
+catchSatForm formals owned bind@(AstBind _ rhs) = case rhs of
+  AstClosure _ _ _ args _ _ _
+    | length args == 2 -> do
+        (satIdent, satFree) <- checkCatchSatHandler formals owned bind
+        Right (satIdent, satFree, CatchSatHandler)
+  _ -> do
+    (satIdent, satFree) <- checkCatchSat formals owned bind
+    Right (satIdent, satFree, CatchSatAction)
+
+-- | Check one handler-form sat binding: a closed reentrant closure of
+-- exactly two formals (the lifted exception formal plus one erased
+-- void formal) whose body transitively applies an owned worker.
+-- Every property except the formal count matches 'checkCatchSat'.
+checkCatchSatHandler :: [AstIdent] -> [LM.Identity] -> AstBind -> Either String (AstIdent, [AstIdent])
+checkCatchSatHandler formals owned (AstBind satBinder satRhs) = case satRhs of
+  AstConRhs _ _ _ _ -> Left "stm catchSTM# sat is not a closure"
+  AstClosure satUpdate _ satFree satArgs satBody satReps _ -> do
+    unless (satUpdate == "reentrant")
+      (Left "stm catchSTM# sat is not reentrant")
+    unless (isLiftedResult satReps)
+      (Left "stm catchSTM# sat result is not lifted")
+    unless (binderReps satBinder == [AstRep "lifted"])
+      (Left "stm catchSTM# sat binder is not lifted")
+    case satArgs of
+      [excFormal, voidFormal] -> do
+        unless (isLiftedLocal excFormal)
+          (Left "stm catchSTM# handler sat does not take the exception formal plus one erased void formal")
+        unless (isVoidFormal voidFormal)
+          (Left "stm catchSTM# handler sat does not take the exception formal plus one erased void formal")
+      _ -> Left "stm catchSTM# handler sat does not take the exception formal plus one erased void formal"
+    let satIdent = binderIdent satBinder
+    unless (isLocalIdent satIdent)
+      (Left "stm catchSTM# sat binder is not a local identity")
+    unless (all (`elem` formals) satFree)
+      (Left "stm catchSTM# sat captures an out-of-scope variable")
+    unless (any (isOwned owned) (collectAppFuns satBody))
+      (Left "stm catchSTM# sat does not reference an owned worker")
+    Right (satIdent, satFree)
+
 -- | Check the @catchSTM#@ application against its enclosing sats.
-checkCatchOp :: LM.Identity -> [LM.Identity] -> [(AstIdent, [AstIdent])] -> AstExpr -> Either String CatchStmAppShape
+checkCatchOp :: LM.Identity -> [LM.Identity] -> [(AstIdent, [AstIdent], CatchSatForm)] -> AstExpr -> Either String CatchStmAppShape
 checkCatchOp wanted owned satFacts opBody = case opBody of
   AstOp op args reps _ -> case op of
     PrimOp name
@@ -551,7 +663,7 @@ checkCatchOp wanted owned satFacts opBody = case opBody of
   AstLetNoEscape _ _ _ -> Left "stm catchSTM# body is not a catchSTM# primop application"
   AstTick _ _ -> Left "stm catchSTM# body is not a catchSTM# primop application"
 
-checkCatchArgs :: LM.Identity -> [LM.Identity] -> [(AstIdent, [AstIdent])] -> [AstArg] -> [AstRep] -> Either String CatchStmAppShape
+checkCatchArgs :: LM.Identity -> [LM.Identity] -> [(AstIdent, [AstIdent], CatchSatForm)] -> [AstArg] -> [AstRep] -> Either String CatchStmAppShape
 checkCatchArgs wanted owned satFacts args reps = case args of
   [childArg, handlerArg, voidArg] -> do
     unless (reps == [AstRep "lifted"])
@@ -567,15 +679,21 @@ checkCatchArgs wanted owned satFacts args reps = case args of
         unless (ident == voidGlobal)
           (Left "stm catchSTM# void token is not the erased void#")
       AstLitArg _ -> Left "stm catchSTM# void token is not the erased void#"
-    unless (child `elem` satIdents)
+    unless (child `elem` actionIdents)
       (Left "stm catchSTM# child is not a sat action")
     unless (handler `elem` satIdents || isOwned owned handler)
       (Left "stm catchSTM# handler is neither a sat nor an owned global")
-    Right (CatchStmAppShape wanted satIdents (concatMap snd satFacts) child handler)
+    Right (CatchStmAppShape wanted satIdents (concatMap sndOf satFacts) child handler)
   _ -> Left "stm catchSTM# application does not take exactly three operands"
   where
     satIdents :: [AstIdent]
-    satIdents = map fst satFacts
+    satIdents = map fstOf satFacts
+    actionIdents :: [AstIdent]
+    actionIdents = [ident | (ident, _, form) <- satFacts, form == CatchSatAction]
+    fstOf :: (AstIdent, [AstIdent], CatchSatForm) -> AstIdent
+    fstOf (ident, _, _) = ident
+    sndOf :: (AstIdent, [AstIdent], CatchSatForm) -> [AstIdent]
+    sndOf (_, captures, _) = captures
 
 -- ------------------------------------------------ catchRetry# shape
 

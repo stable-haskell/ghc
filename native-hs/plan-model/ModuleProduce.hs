@@ -127,8 +127,12 @@ import ModuleRefTailLower (refForwardShape)
 import ModuleRaiseTail (raiseTailShape)
 import ModuleTerminalForward (TerminalForwardShape (tfsSpells), terminalForwardFacts, terminalForwardShape)
 import ModuleStmSeq (StmRetryShape (srsSpells), StmWriteSeqShape (swsSpells), StmWriteValueShape (swvSpells), stmRaiseCafShape, stmRetryFacts, stmRetryShape, stmWriteSeqFacts, stmWriteSeqShape, stmWriteValueFacts, stmWriteValueShape)
-import ModuleStmApp (catchRetryAppFacts, catchRetryAppShape, summarizeStmAppDiagnosis)
-import ModuleStmAppLower (catchRetryAppOperandRefs, catchStmDirectDiagnosis, catchStmDirectOperandRefs)
+import ModuleStmEntrySeq (entrySeqFacts, entrySeqOperandRefs, entrySeqResumes, entrySeqShape)
+import ModuleStmEntrySeqWorker (StmWordForwardShape (..), StmWriteWordShape (..), entrySeqWordForwardFacts, entrySeqWorkerShape, entrySeqWriteWordFacts)
+import ModuleStmMainLower (MainBindingKind (..), classifyMainBinding, mainMain1Proof, mainMain1Shape, mainRunContProof, mainRunContinuationShape, mainRunForwardShape, mainWMainProof, mainWMainShape, mainWRunCallee, mainWRunImportShape, mwmLevels, owedRunContinuationMessage, owedWRunFormalsMessage)
+import ModuleStmSatNest (satNestFacts, satNestOperandRefs, satNestShape)
+import ModuleStmApp (catchRetryAppFacts, catchRetryAppShape, catchStmAppDiagnosis, catchStmAppShape, summarizeStmAppDiagnosis)
+import ModuleStmAppLower (catchRetryAppOperandRefs, catchStmDirectDiagnosis, catchStmDirectOperandRefs, catchStmSatOperandRefs, entryClosureFormals, formalSpell)
 import ModuleBoxedWordCall (analyzeBoxedWordCall, boxedWordCallShape, bwcCallee)
 import ModuleFpFmaCallLower (fpFmaCallShape)
 import ModuleDoubleFmaCallLower (doubleFmaCallShape)
@@ -291,10 +295,67 @@ skeletonPlacement tops doc = do
     -- extraction below, which would refuse the VOID-result primop.
     else if stmWriteSeqShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if stmWriteValueShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    -- The transact-then-observe worker bodies (write-word and
+    -- word-forward) ride single-block entries: their void-result
+    -- primop scrutinee must never reach the scalar skeleton
+    -- extraction below, exactly like the sibling write guards above.
+    else if entrySeqWorkerShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if stmRaiseCafShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if stmRetryShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if catchRetryAppShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if isDirectCatchStm doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    -- The sat-family @catchSTM#@ entry reserves its entry block plus
+    -- the sibling sat-action private slot at @L+1@: the sat action
+    -- MethodInfo lives at the private slot (see
+    -- 'stmSatPrivateMethodInfos'), so a single-block skeleton would
+    -- hand the next top-level entry the same @L+1@ global and trip
+    -- the pair/global uniqueness gate. The assembler pins
+    -- @labels == [label, label + 1]@ against this reservation.
+    --
+    -- The nested-sat @catchSTM#@ entry reserves its entry block plus
+    -- TWO sibling sat-action private slots at @L+1@ (child) and @L+2@
+    -- (handler): the two sat action MethodInfos live at the private
+    -- slots (see 'stmSatNestPrivateMethodInfos'), so the single-sat
+    -- reservation would hand the next top-level entry the same @L+2@
+    -- global. This guard precedes the single-sat guard: the lanes
+    -- are disjoint by sat count (two versus one). The assembler pins
+    -- @labels == [label, label + 1, label + 2]@ against this
+    -- reservation.
+    else if satNestShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] []])
+    else if catchStmAppShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] []])
+    -- The transact-then-observe entry-seq spine reserves its entry
+    -- block plus its three resume blocks at @L+1@/@L+2@/@L+3@: the
+    -- force-atom, force-read and terminal resume MethodInfos live at
+    -- the resume slots (see 'entrySeqResumeInfos'), so the assembler
+    -- pins @labels == [label, label + 1, label + 2, label + 3]@
+    -- here. A shorter skeleton would hand a later top-level entry a
+    -- global a resume row already claims and trip the pair/global
+    -- uniqueness gate.
+    else if entrySeqShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] [], SkBlock ResumeBlock [] [] [], SkBlock ResumeBlock [] [] []])
+    -- The STM Main wrapper and forward families ride single-block
+    -- entries: each takes exactly one global and pins
+    -- @labels == [label]@. A @run*1@ continuation entry reserves its
+    -- entry block plus its two resume blocks at @L+1@/@L+2@: the
+    -- coordinator-placed resume declarations (see 'mainExtraDecls')
+    -- name the resume methods @b\<L+1\>@/@b\<L+2\>@, so a
+    -- single-block skeleton would hand the next top-level entry the
+    -- same @L+1@ global and trip the pair/global uniqueness gate.
+    -- The assembler pins @labels == [label, label + 1, label + 2]@
+    -- against this reservation.
+    else if mainWRunImportShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    else if mainRunForwardShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    else if mainRunContinuationShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] [], SkBlock ResumeBlock [] [] []])
+    -- The sequencing driver reserves its entry block plus N worker
+    -- resume blocks at @L+1..L+N@ plus three print rows per level
+    -- after them (outer THUNK, inner THUNK, hput resume), so each
+    -- level owns @L+N+3*(i-1)+{1,2,3}@. A shorter skeleton would hand
+    -- a later top-level entry a global a resume row already claims.
+    else if mainWMainShape doc ident then case mainWMainProof doc ident of
+      Left why -> Left ("STM Main driver placement disagrees with source: " ++ why)
+      Right proof -> pure (ident, SkBlock EntryBlock [] [] [] : replicate (4 * length (mwmLevels proof)) (SkBlock ResumeBlock [] [] []))
+    -- The unit continuation keeps its entry block plus its single
+    -- resume block at @L+1@ for the same uniqueness reason.
+    else if mainMain1Shape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] []])
     else if supportedCaseShape doc ident then do
     rs <- caseResumeLayout doc ident
     if schedSeqShape doc ident then do
@@ -1210,7 +1271,7 @@ classifyRhs doc ident rhs = case rhs of
     -- are admitted past this gate. STM application dispatch
     -- (catchSTM#/catchRetry#/atomically#) stays outside the producer
     -- scope until its S4 lowering lands.
-    unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident || stmWriteSeqShape doc ident || stmWriteValueShape doc ident || stmRaiseCafShape doc ident || stmRetryShape doc ident || catchRetryAppShape doc ident || isDirectCatchStm doc ident) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
+    unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident || stmWriteSeqShape doc ident || stmWriteValueShape doc ident || stmRaiseCafShape doc ident || stmRetryShape doc ident || catchRetryAppShape doc ident || isDirectCatchStm doc ident || catchStmAppShape doc ident) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
     argSpells <- formalArgReps ident args
     case (update, ccs, args) of
       ("reentrant", _, _ : _) -> do
@@ -1299,10 +1360,28 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       else if terminalForwardShape doc ident then assembleTerminalForwardAlt ident entryGlobal blockGlobals
       else if stmWriteSeqShape doc ident then assembleStmWriteTailAlt ident entryGlobal blockGlobals
       else if stmWriteValueShape doc ident then assembleStmWriteValueAlt ident entryGlobal blockGlobals
+      else if entrySeqWorkerShape doc ident then assembleStmEntrySeqWorkerAlt ident entryGlobal blockGlobals
       else if stmRaiseCafShape doc ident then assembleStmRaiseCafAlt ident entryGlobal blockGlobals
       else if stmRetryShape doc ident then assembleStmRetryAlt ident entryGlobal blockGlobals
       else if catchRetryAppShape doc ident then assembleCatchRetryAppAlt ident entryGlobal blockGlobals
       else if isDirectCatchStm doc ident then assembleCatchStmDirectAlt ident entryGlobal blockGlobals
+      else if satNestShape doc ident then assembleSatNestAlt ident entryGlobal blockGlobals
+      else if catchStmAppShape doc ident then assembleCatchStmSatAlt ident entryGlobal blockGlobals
+      -- The transact-then-observe entry-seq spine assembles before
+      -- the STM diagnosis refusal below (which names these entries
+      -- as outside the producer scope) and before the caseShape
+      -- fallthrough. Its discriminator is disjoint from the Main
+      -- run*1 shapes, so neither lane can swallow the other.
+      else if entrySeqShape doc ident then assembleEntrySeqAlt ident entryGlobal blockGlobals
+      -- The STM Main families assemble beside the STM application
+      -- lane, ahead of the REF probes below: the wrappers would
+      -- otherwise match the VOID-only REF probe. Each discriminator
+      -- is disjoint by classification.
+      else if mainWRunImportShape doc ident then assembleMainWRunImport ident entryGlobal blockGlobals
+      else if mainRunForwardShape doc ident then assembleMainRunForward ident entryGlobal blockGlobals
+      else if mainRunContinuationShape doc ident then assembleMainRunContinuation ident entryGlobal blockGlobals
+      else if mainWMainShape doc ident then assembleMainWMainDriver ident entryGlobal blockGlobals
+      else if mainMain1Shape doc ident then assembleMainMain1 ident entryGlobal blockGlobals
       else if isJust (summarizeStmAppDiagnosis doc ident) then Left ("STM application dispatch is outside the producer scope: " ++ LM.identityKey ident ++ ": " ++ fromMaybe "internal: STM diagnosis vanished" (summarizeStmAppDiagnosis doc ident))
       else if caseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else case refForwardShape doc ident of
@@ -1472,6 +1551,22 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
             (Just (BodyInfo ("b"++show label++".info") spells [] Nothing))
           alt=RefBodyAlt ident_ label Function (length spells) (fromInteger label) [] [] spells ["int"]
       pure (ident_,binding,Nothing,Just alt)
+    -- Assemble the STM entry-seq worker alternative: the single entry
+    -- label, a FUNCTION row over the worker formals returning @int@,
+    -- no refs or captures. The envelope lowers it through the
+    -- already-checked 'lowerStmEntrySeqWorkerMethod'; no skeleton,
+    -- plan or contract is consulted.
+    assembleStmEntrySeqWorkerAlt ident_ label labels = do
+      unless (labels==[label]) (Left "STM entry-seq worker global placement disagrees with source")
+      spells <- case entrySeqWriteWordFacts doc ident_ of
+        Just shape -> Right (swwSpells shape)
+        Nothing -> case entrySeqWordForwardFacts doc ident_ of
+          Just shape -> Right (swfSpells shape)
+          Nothing -> Left ("internal: STM entry-seq worker placement without a source-proven shape: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just (toInteger (length spells))) (Just spells) (Just ["int"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") spells [] Nothing))
+          alt=RefBodyAlt ident_ label Function (length spells) (fromInteger label) [] [] spells ["int"]
+      pure (ident_,binding,Nothing,Just alt)
     -- | Assemble the STM terminal raise-CAF alternative: the single
     -- entry label, a CAF row with no formals whose code is an exact
     -- raise of an owned constructor static. The envelope lowers it
@@ -1538,6 +1633,162 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["lifted"]) Nothing Nothing operandRefs Nothing
             (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
           alt=RefBodyAlt ident_ label Function 1 (fromInteger label) operandRefs [] ["void"] ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- Sat-family @catchSTM#@ application: the same contract shape as
+    -- the direct lane, but the scrutinee is the sat-let spine and the
+    -- handler is the single owned-global operand. The operand worker
+    -- must be placed with a label by its owning outcome first; absence
+    -- refuses in the assembler. The envelope lowers the entry through
+    -- the already-checked 'lowerCatchStmSatMethod' and the sibling
+    -- action through the new 'lowerCatchStmSatActionMethod'; the
+    -- collection files the sibling private row at @L+1@. The skeleton
+    -- reserves the entry plus the private slot, and the labels pin
+    -- both: a single-block placement (which would hand the next top
+    -- entry the same @L+1@ global the sat action MethodInfo claims)
+    -- refuses here. No plan or contract is consulted.
+    assembleCatchStmSatAlt ident_ label labels = do
+      unless (labels==[label,label+1]) (Left "STM catchSTM# sat global placement disagrees with source")
+      shape <- case catchStmAppDiagnosis doc ident_ of
+        Right shape -> Right shape
+        Left why -> Left ("internal: STM catchSTM# sat placement without a source-proven shape: " ++ LM.identityKey ident_ ++ ": " ++ why)
+      handlerKey <- case catchStmSatOperandRefs shape of
+        Just [key] -> Right key
+        Just _ -> Left ("internal: STM catchSTM# sat handler refs disagree with the single owned global: " ++ LM.identityKey ident_)
+        Nothing -> Left ("internal: STM catchSTM# sat handler is not an owned global: " ++ LM.identityKey ident_)
+      formals <- entryClosureFormals "stm catchSTM# sat" doc ident_
+      let spells = map formalSpell formals
+          binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just (toInteger (length formals))) (Just spells) (Just ["lifted"]) Nothing Nothing [handlerKey] Nothing
+            (Just (BodyInfo ("b"++show label++".info") spells [] Nothing))
+          alt=RefBodyAlt ident_ label Function (length formals) (fromInteger label) [handlerKey] [] spells ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- Nested-sat STM @catchSTM#@: the entry plus its two sat private
+    -- rows (child at @L+1@, handler at @L+2@) own three contiguous
+    -- module-global labels. The shape re-proves from source through
+    -- the nested-sat diagnosis (exactly two sats, disjoint from the
+    -- single-sat lane by sat count); both frame operands are
+    -- capture-materialized sat @Pap@ values, so the body alternative
+    -- carries no operand refs. No skeleton, plan or contract is
+    -- consulted.
+    assembleSatNestAlt ident_ label labels = do
+      unless (labels==[label,label+1,label+2]) (Left "STM nested-sat placement needs the entry plus its two sat private labels")
+      shape <- case satNestFacts doc ident_ of
+        Just shape -> Right shape
+        Nothing -> Left ("internal: STM nested-sat placement without a source-proven shape: " ++ LM.identityKey ident_)
+      operandRefs <- case satNestOperandRefs shape of
+        Just refs -> Right refs
+        Nothing -> Left ("internal: STM nested-sat operands are not top-level values: " ++ LM.identityKey ident_)
+      formals <- entryClosureFormals "stm catchSTM# nested sat" doc ident_
+      let spells = map formalSpell formals
+          binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just (toInteger (length formals))) (Just spells) (Just ["lifted"]) Nothing Nothing operandRefs Nothing
+            (Just (BodyInfo ("b"++show label++".info") spells [] Nothing))
+          alt=RefBodyAlt ident_ label Function (length formals) (fromInteger label) operandRefs [] spells ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- Transact-then-observe entry-seq spine: the entry plus its
+    -- three resumes (force-atom, force-read, terminal) own four
+    -- contiguous module-global labels. The shape and the operand
+    -- pair (action worker, con-static initial value, in spine order)
+    -- re-prove from source; the body alternative carries the three
+    -- case-resume rows of the resume protocol. No skeleton, plan or
+    -- contract is consulted.
+    assembleEntrySeqAlt ident_ label labels = do
+      unless (labels==[label,label+1,label+2,label+3]) (Left "STM entry-seq placement needs the entry plus its three resume labels")
+      shape <- case entrySeqFacts doc ident_ of
+        Just shape -> Right shape
+        Nothing -> Left ("internal: STM entry-seq placement without a source-proven shape: " ++ LM.identityKey ident_)
+      operandRefs <- case entrySeqOperandRefs shape of
+        Just refs -> Right refs
+        Nothing -> Left ("internal: STM entry-seq operands are not top-level values: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["int"]) Nothing Nothing operandRefs Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
+          alt=RefCaseBodyAlt ident_ label Function 1 (fromInteger label) operandRefs [] ["void"] ["int"]
+            (entrySeqResumes (toInteger label))
+      pure (ident_,binding,Nothing,Just alt)
+    -- STM Main @$wrun*@ import wrapper: a saturated imported
+    -- FUNCTION tail with two erased VOID formals and @int@ result.
+    -- The import proof resolves the helper callee; a wrapper whose
+    -- proof fails refuses at once with its exact owed message
+    -- instead of falling into the generic closure path. The envelope
+    -- lowers it through the new bounded native family. No skeleton,
+    -- plan or contract is consulted.
+    assembleMainWRunImport ident_ label labels = do
+      unless (labels==[label]) (Left "STM Main $wrun placement disagrees with source")
+      case mainWRunCallee doc ident_ of
+        Right _ -> pure ()
+        Left _ -> case classifyMainBinding doc ident_ of
+          Right (KindWRunImport found) -> Left (owedWRunFormalsMessage ident_ found)
+          _ -> Left ("internal: STM Main $wrun lacks its import proof: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 2) (Just ["void","void"]) (Just ["int"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["void","void"] [] Nothing))
+          alt=RefBodyAlt ident_ label Function 2 (fromInteger label) [] [] ["void","void"] ["int"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- STM Main @run*@ forward: the single-reference parallel of the
+    -- existing REF/REF/VOID forward tail. The incoming lifted value
+    -- rides @Fiber.r[0]@ through unchanged; the continuation key
+    -- resolves from the classification payload and rides the refs so
+    -- the envelope agrees it against the proven entry. No skeleton,
+    -- plan or contract is consulted.
+    assembleMainRunForward ident_ label labels = do
+      unless (labels==[label]) (Left "STM Main run forward placement disagrees with source")
+      contKey <- case classifyMainBinding doc ident_ of
+        Right (KindRunForward found) -> Right found
+        Right _ -> Left ("internal: STM Main run forward placement without a source-proven shape: " ++ LM.identityKey ident_)
+        Left why -> Left ("internal: STM Main run forward placement without a source-proven shape: " ++ LM.identityKey ident_ ++ ": " ++ why)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 2) (Just ["lifted","void"]) (Just ["lifted"]) Nothing Nothing [contKey] Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["lifted","void"] [] Nothing))
+          alt=RefBodyAlt ident_ label Function 2 (fromInteger label) [contKey] [] ["lifted","void"] ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- STM Main @run*1@ continuation: records the entry alternative
+    -- only (arity 2, @["lifted","void"]@ formals, @["lifted"]@
+    -- result). The two resume rows are coordinator-placed decls, never
+    -- Produce bindings, but the skeleton reserves their blocks so the
+    -- assembler pins @labels == [label, label + 1, label + 2]@: a
+    -- single-block placement (which would hand the next top entry
+    -- the same @L+1@ global the outer resume MethodInfo claims)
+    -- refuses here. A continuation whose proof fails refuses at once
+    -- with its exact owed message instead of falling into the
+    -- generic closure path. No skeleton, plan or contract is
+    -- consulted.
+    assembleMainRunContinuation ident_ label labels = do
+      unless (labels==[label,label+1,label+2]) (Left "STM Main run continuation placement disagrees with source")
+      case mainRunContProof doc ident_ of
+        Right _ -> pure ()
+        Left why -> case classifyMainBinding doc ident_ of
+          Right (KindRunContinuation scrut) -> Left (owedRunContinuationMessage ident_ scrut)
+          _ -> Left ("internal: STM Main run continuation placement without a source-proven shape: " ++ LM.identityKey ident_ ++ ": " ++ why)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 2) (Just ["lifted","void"]) (Just ["lifted"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["lifted","void"] [] Nothing))
+          alt=RefBodyAlt ident_ label Function 2 (fromInteger label) [] [] ["lifted","void"] ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- STM Main sequencing driver: the entry plus N worker resumes
+    -- plus three print-stage resumes per level own 1+4N contiguous
+    -- module-global labels. The worker count re-proves from source
+    -- through the driver proof; the body alternative carries the
+    -- worker idents as operand refs so the collection join sees the
+    -- call edges. No skeleton, plan or contract is consulted.
+    assembleMainWMainDriver ident_ label labels = do
+      count <- case mainWMainProof doc ident_ of
+        Right proof -> Right (length (mwmLevels proof))
+        Left why -> Left ("internal: STM Main driver placement without a source-proven shape: " ++ LM.identityKey ident_ ++ ": " ++ why)
+      unless (labels==[label..label+4*toInteger count]) (Left "STM Main driver placement disagrees with source")
+      workers <- case mainWMainProof doc ident_ of
+        Right proof -> Right (map fst (mwmLevels proof))
+        Left why -> Left ("internal: STM Main driver placement without source-proven workers: " ++ LM.identityKey ident_ ++ ": " ++ why)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["lifted"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
+          alt=RefBodyAlt ident_ label Function 1 (fromInteger label) workers [] ["void"] ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- STM Main unit continuation: the entry plus its single resume
+    -- own two contiguous module-global labels. The shape re-proves
+    -- from source through the unit proof. No skeleton, plan or
+    -- contract is consulted.
+    assembleMainMain1 ident_ label labels = do
+      unless (labels==[label,label+1]) (Left "STM Main unit continuation placement disagrees with source")
+      case mainMain1Proof doc ident_ of
+        Right _ -> pure ()
+        Left why -> Left ("internal: STM Main unit placement without a source-proven shape: " ++ LM.identityKey ident_ ++ ": " ++ why)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["lifted"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
+          alt=RefBodyAlt ident_ label Function 1 (fromInteger label) [] [] ["void"] ["lifted"]
       pure (ident_,binding,Nothing,Just alt)
     assembleLazyAlt ident_ label labels = do
       plan <- lowerLazyListTakePlan doc ctors ident_
