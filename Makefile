@@ -2387,6 +2387,19 @@ native-stm-seq-check-build: ## Strict STM terminal-worker shape/lowering checks 
 	  native-hs/plan-model/ModuleStmSeqCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-seq-check"
 
+.PHONY: native-stm-sat-nest-check-build
+.NOTPARALLEL: native-stm-sat-nest-check-build
+native-stm-sat-nest-check-build: ## Strict nested-sat STM lowering checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmsatnestcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-sat-nest-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-sat-nest-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmSatNestCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-sat-nest-check"
+
 .PHONY: native-stm-sat-action-check-build
 .NOTPARALLEL: native-stm-sat-action-check-build
 native-stm-sat-action-check-build: ## Strict STM sat-action lowering checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
@@ -2443,6 +2456,45 @@ native-stm-main-lower-check-build: ## Strict STM Main lowering checks (exact -i 
 	  -main-is Main \
 	  native-hs/plan-model/ModuleStmMainLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-main-lower-check"
+
+.PHONY: native-stm-entry-seq-check-build
+.NOTPARALLEL: native-stm-entry-seq-check-build
+native-stm-entry-seq-check-build: ## Strict whole-entry STM sequencing checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmEntrySeqCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-check"
+
+.PHONY: native-stm-entry-seq-worker-check-build
+.NOTPARALLEL: native-stm-entry-seq-worker-check-build
+native-stm-entry-seq-worker-check-build: ## Strict entry-seq worker-body checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqworkercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-worker-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-worker-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmEntrySeqWorkerCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-worker-check"
+
+.PHONY: native-stm-entry-seq-bypass-check-build
+.NOTPARALLEL: native-stm-entry-seq-bypass-check-build
+native-stm-entry-seq-bypass-check-build: ## Strict no-newTVar retry-bypass entry checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqbypasscheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-bypass-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-bypass-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmEntrySeqBypassCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-bypass-check"
 
 .PHONY: native-module-body-check-build
 .NOTPARALLEL: native-module-body-check-build
