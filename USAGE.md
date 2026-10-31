@@ -1345,6 +1345,20 @@ These are a baseline, with no cache flush or startup-speedup claim. Linking
 includes class loading; much of the outer launch time is outside the current
 image-phase timers. Both runs preserved exact Hello streams/status, same-PID
 re-exec, clean owned process groups and empty extracted-asset directories.
+Later attribution (2026-10-31) showed an important sandbox effect: first
+JDK UUID/SecureRandom seeding took about8 seconds when the standard entropy
+devices were unreadable. The maintained sandbox now permits only read-only
+literals `/dev/random` and `/dev/urandom`; network/fork/write confinement stays
+unchanged. On the same newer native-produced Hello JAR (SHA `6e9b3c6a…`,
+source `2e3c220f1`), original-profile untraced launches took12.190/12.525s;
+controlled entropy-readable launches took4.114/4.037s. Tracing also seeds UUIDs,
+so earlier ~22s traced measurements were not ordinary startup or isolated JVM
+boot cost. After the maintained correction, two traced launches took2.750/2.752s
+with exact Hello stdout, empty stderr and exit0. Samples used no cache flush;
+these observations are specific to this artifact, JDK25 and macOS arm64, not a
+portable benchmark or a JAR/code-size improvement claim. Retained bindings:
+`.build/deliverables/hello-startup-entropy-20261031/accepted-bindings.json`.
+
 The native `--save-main-jstg DIR` flag is default-off diagnostics:
 DIR must be absolute and fresh (any preexisting object refuses);
 it receives the exact validated `Main.jstg.json` supplied to

@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 13:51 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 13:54 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2251,6 +2251,23 @@ review/integration precedes post-change measurement. No runtime/ABI rewrite.
 Actual source writers now Root+performance Muse; compiler delivered and awaiting
 check feedback, no live children counted. Unused slots: next compiler work
 needs this coherent diagnostic; perf policy seam is small/single-owner, no filler.
+
+**Consumed latest results (13:54 KST):** corrected STM batch1355 FAIL10.247s:
+actual200-module helper strict compile PASS and Java42/42 PASS; TerminalCheck
+and SeqCheck missing selector imports, AppCheck10 assertion failures, actual
+helper still refusesdiscardBody. Narrow diagnostic1356 confirms all three real
+STM source shapes recognize successfully; ModuleEnvelope's separate dead-end
+whitelist/isRefBinding route omitted them. Same author resumed13:52:27 with
+these complete findings, not a new owner. Its added op-order/arity assertion is
+synthetic carrier coverage, not actual executable PAP formation.
+Performance source command completed13:51:38; correction integrateddc75d6183,
+15 maintained tests PASS4.091s after committing the source (original dirty-tree
+fixture refusal retained). Two post-change traced launches of the SAME frozen
+Hello JAR PASS2.750/2.752s, exact stdout/stderr0/exit0 and maintained cleanup.
+Evidence `hello-startup-2e3-1359-check-1` plus accepted startup bindings above.
+Performance outcome complete at this bounded scope; no active child or optimizer
+claim. Current source writer: compiler Muse, Root supervision/integration; next
+heavy slot consumes its corrected helper/STM application batch.
 
 **Qualified installed baseline:** fd1fc2f01db1fd774bd7aec30d14969831da3712 at
 `/private/tmp/jvm-ghc-install-0029-public-info`. Fresh two-source ByteArray
