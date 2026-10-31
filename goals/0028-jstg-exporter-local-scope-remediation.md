@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 20:15 KST. BUILD/ITERATE_FAST, **MUSE-FIRST**. Root is
+Updated 2026-10-31 20:20 KST. BUILD/ITERATE_FAST, **MUSE-FIRST**. Root is
 senior supervisor/final integrator and full-build/install owner. Muse owns
 large implementation outcomes, decomposition, isolated writers, integration
 in its branch and author fixes. Practical policy af5c1feb4 adopted fd0685a92;
@@ -2234,17 +2234,23 @@ and all descendants; one shared heavy job. Previous CURRENT details are in
 | Main continuation author01a19199-5ce9 | Round3 delivered, retained isolated `ModuleStmMain*.hs` changes | Parent integrates frame-word preservation/source-independent import proof; new eager print chain needs lazy-closure correction before acceptance. |
 | Whole-entry author01a19199-902c | Round3 delivered, retained separate `ModuleStmEntrySeq*.hs` changes | Parent wires four-method entry/three-method bypass forcing and actual capture checks; source-only, execution still owed. |
 | Placement/wiring author01a19169-652f | Round2 terminal; Produce/Envelope/Collection/RefTailJoin delivery harvested | Parent owns remaining source-derived private/resume placement and shared wiring. |
+| Frontend Musebb1fc246 | PID46735 live in `jvm-ghc-wt-muse-native-frontend-20261031`, base d27fbb237; initial diagnosis/decomposition, at most one isolated child | Fix concrete pinned clang `/dev/fd/63` frontend-stage denial; source/check ownership CompilerPolicy, CompilerFrontendPolicyCheck, StagePolicyIO and new frontend-FD helper checks. Deliver coherent batch for Root's installed parked-input result. |
 | Runtime Muse9d720d2b | Terminal; candidate38b8d6625 retained in `jvm-ghc-wt-muse-addr-wrap-current-20261031`; no live child |26componentPASS and nativeO0/O1(-128,128); user choice pending for two conflicting old assertions (proposed bytes0/127). Not integrated. |
 | Older source/performance/ledger workers | Terminal retained deliveries, no native Codex refill | Do not count queued/completed workers as active implementation. |
 
-Actual allocation at this boundary: Root plus Muse parent integrating both
-round3 deliveries; both implementation authors are terminal, not active writers.
-Shared placement/integration remains the parent's exclusive responsibility.
-Retained Main corrections await its next author dispatch. Runtime remains
-terminal on its behavior decision, with no runtime child. Do not count
-queued/terminal workers as active.
+Actual allocation at this boundary: Root plus compiler Muse integrating both
+round3 deliveries, plus frontend Muse starting its separate outcome. Both prior
+implementation authors are terminal, not active writers. Compiler Muse now has
+at most TWO children; frontend Muse at most ONE: Root1+compiler1+children2+
+frontend1+child1=6 maximum. No grandchildren. Frontend startup/diagnosis is not
+claimed as active implementation before its writer/code work is observed.
+Shared compiler placement/integration remains compiler Muse's exclusive
+responsibility; frontend policy paths are separately reserved. Retained Main
+corrections await its next author dispatch. Runtime remains terminal on its
+behavior decision, with no runtime child. Do not count queued/terminal workers
+as active.
 Parent waits for/composes actual deliveries rather than counting itself as
-another implementation writer while awaiting the workflow. Max3 source-only
+another implementation writer while awaiting the workflow. Source-only
 children/no grandchildren. Verify in-process authors with subagent control and
 terminal records, not `ps`. Retain each author/source through corrections.
 
@@ -2313,6 +2319,13 @@ No heavy/user process interrupted. Main's new eager print chain is held on
 a concrete lazy-inner/ignored-tail counterexample; existing captured Thunk
 representation is available and its source-bound admission seam may be extended.
 That review is queued for the parent, not yet an executed semantic result.
+Frontend outcome uses the same established finite source controller, one
+prospective2h/192-step invocation ending22:19:07; source RSS4GiB/proc24/
+growth25GiB/journal2GiB/nooutput1200 unchanged and distinct from product caps.
+It may run narrow checks through the existing immutable global normal guard;
+Root alone does fullbuild/install/final qualification. Existing external
+`muse-native-frontend-20261031/{OWNERSHIP,status,REQUEST,REPORT}` records actual
+states. No new framework, resource-cap raise or second heavy job.
 
 **Accepted source component:** author269a77246 integrated59ed181bd, helper
 exports repaired8148dff22. Source-bound boxed captured STM action and maintained
