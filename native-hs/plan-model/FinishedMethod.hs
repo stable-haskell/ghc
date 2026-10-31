@@ -1729,8 +1729,9 @@ checkSavedRefPopWindows ctx owner maxLocals infos code =
     info <- case infos of
       [one] -> Right one
       _ -> Left ("saved REF resume does not have exactly one info at " ++ ctx)
+    let voidIncoming = miIncomingR info == 0 && miIncomingW info == 0
     unless (miKind info == ReturnPoint && miSavedR info == 1
-        && miSavedW info == 0 && miIncomingR info == 1)
+        && miSavedW info == 0 && (miIncomingR info == 1 || voidIncoming))
       (Left ("saved REF pop is not the exact one-REF resume info at " ++ ctx))
     unless (length popAt == 2 && length savedAt == 1)
       (Left ("saved REF resume does not have one Info pop and one payload pop at " ++ ctx))
@@ -1741,6 +1742,20 @@ checkSavedRefPopWindows ctx owner maxLocals infos code =
         && code !! (infoPop - 1) == FLoadRef 1
         && code !! (infoPop + 1) == FPop)
       (Left ("saved REF resume does not begin with its exact Info pop at " ++ ctx))
+    -- A wait/yield can return VOID while preserving one saved REF.
+    -- It has no incoming reference to observe or force: admit only
+    -- the two immediate re-rooting windows, with the same receiver,
+    -- local bounds and reserve checks enforced below.
+    let simpleRoot = case drop payloadPop code of
+          FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
+            : FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+            : FLdcInt 0 : FLoadRef root : FArrayStore : _ -> local == root
+          FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
+            : FLoadRef 1 : FLoadRef root
+            : FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V" : _ -> local == root
+          _ -> False
+    when (voidIncoming && not simpleRoot)
+      (Left ("VOID saved REF payload lacks its immediate local-root window at " ++ ctx))
     case drop payloadPop code of
       FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
         : FLoadRef 1
