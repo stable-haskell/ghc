@@ -2104,7 +2104,7 @@ public final class FinishedModuleReplay {
       throw new FinishedRefused(
           "captured-thunk allocation leaves its exact captured-array window at " + ctx);
     }
-    checkCaptureTarget(ctx, entry, target.value(), method, scope, privateInfos);
+    checkCaptureTarget(ctx, entry, target.value(), owner, scope, privateInfos);
   }
 
   /**
@@ -2112,7 +2112,7 @@ public final class FinishedModuleReplay {
    * be the declared private capture-geometry Thunk row of this same
    * entry (never a public, undeclared or wrong-kind row).
    */
-  private static void checkCaptureTarget(String ctx, Binding entry, int target, FinishedMethod method,
+  private static void checkCaptureTarget(String ctx, Binding entry, int target, String owner,
       List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos) {
     if (privateInfos.stream().noneMatch(p -> p.owner().equals(entry) && p.label() == target)) {
       throw new FinishedRefused("captured-thunk allocation targets an undeclared row at " + ctx);
@@ -2131,7 +2131,7 @@ public final class FinishedModuleReplay {
     }
     MethodInfo row = rows.get(0);
     if (!isCaptureGeometry(row) || !row.name().equals(targetMethod.name())
-        || !targetMethod.owner().equals(method.owner())) {
+        || !targetMethod.owner().equals(owner)) {
       throw new FinishedRefused("captured-thunk allocation targets a non-captured row at " + ctx);
     }
   }
