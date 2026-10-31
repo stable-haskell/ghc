@@ -7,16 +7,23 @@ RDY and waits on fd0 without consuming data. This stronger host protocol keeps
 stdin OPEN after writing x, until exact wakeup:ok LF AND successful process
 completion. Only then may cleanup close the pipe. This proves return before
 EOF, not byte consumption. The historical 1916911e JAR does not qualify this
-new assertion. Actual fresh native/installed CLI/copied-JAR execution is UNRUN.
+new assertion. Native-reference success alone does not qualify the installed
+compiler or copied-JAR wakeup behavior; retain those results separately.
 
 Reuse the original fresh native-FIRST/nonthreaded GHC-O1, installed native CLI,
 recorded JDK, copied plain JAR, clean environment, sandbox and owned cleanup
-setup verbatim. The trusted controller requires the existing outer heavy lease
-and complete-tree caps; profile existence does not admit execution. No worker,
+setup. The native reference alone uses the existing qualified tool binding for
+the pinned GHC's libiconv and compiler tools; installed compilation and JAR
+execution retain their original clean environments. The trusted controller
+requires the existing outer heavy lease and complete-tree caps; profile
+existence does not admit execution. The authenticated native driver applies
+per-stage sandboxes, while native GHC and runtime children retain their own
+profiles. No worker,
 source, golden, normalizer, RTS, compiler or protected-test mutation.
 
 After qualification admission, select exactly:
   GHC_JVM_WAKEUP_COMPILER=native GHC_JVM_WAKEUP_INSTALL_HOME=<qualified-prefix>
+  GHC_JVM_DEMO_CMD=<qualified-prefix>/bin/jvm-unknown-java25-ghc
   GHC_JVM_WAKEUP_NATIVE_GHC=<pinned-GHC>
   GHC_JVM_WAKEUP_COMPILER_PROFILE=<absolute-caller-bound-compiler.sb>
   <pinned-python> -B tests/e2e/test_packaged_stdin_data_wakeup.py \
@@ -156,9 +163,46 @@ class PackagedStdinDataWakeup(unittest.TestCase):
     def test_data_wakeup_before_eof(self):
         if base.COMPILER_MODE != "native":
             self.skipTest("NOT ACCEPTANCE: explicit GHC_JVM_WAKEUP_COMPILER=native required")
-        # Unbound invocation reuses setup verbatim, without inheriting/discovering
-        # the weaker test or replacing its globals, fixtures or expected bytes.
-        base.PackagedStdinWakeup.test_01_park_gated_wakeup(self)
+        # Keep the frozen helper and its assertions intact. Only the exact
+        # native-reference compile receives the already qualified native tools;
+        # those linker flags must not leak into installed compilation or runs.
+        from tests.e2e import native_oracle_tools, test_native_installed_cli_basics
+
+        run = base.procgroup.run
+        compiler_argv = base.compiler_argv
+        cli = test_native_installed_cli_basics.need_native_cmd(self, base.log_root())
+        self.assertEqual(cli, (Path(base.INSTALL_HOME) / "bin/jvm-unknown-java25-ghc").resolve())
+
+        def role_argv(argv, profile):
+            # The authenticated native driver applies its own per-stage
+            # sandboxes. Darwin cannot nest those inside a whole-CLI sandbox.
+            # Native GHC, profile builders and JVM probes retain their sandbox.
+            if argv and Path(argv[0]).is_absolute() and Path(argv[0]).resolve() == cli:
+                return list(argv)
+            return compiler_argv(argv, profile)
+
+        native_prefix = base.compiler_argv(
+            [str(base.PINNED_GHC), "--make", "-O1", "-fforce-recomp", "-rtsopts"],
+            Path(base.COMPILER_PROFILE) if base.COMPILER_PROFILE else None,
+        )
+
+        def run_with_native_tools(argv, **kwargs):
+            if argv[:len(native_prefix)] == native_prefix:
+                env = kwargs["env"]
+                native_env, record = native_oracle_tools.sealed_native_env_with_tools(
+                    self, Path(base.INSTALL_HOME) / "bin/jvm-unknown-java25-ghc",
+                    Path(env["TMPDIR"]), Path(env["HOME"]),
+                )
+                kwargs["env"] = native_env
+                (base.log_root() / "native-tool-record.json").write_text(
+                    json.dumps(record, sort_keys=True, indent=2, default=str) + "\n",
+                    encoding="utf-8",
+                )
+            return run(argv, **kwargs)
+
+        with (patch.object(base.procgroup, "run", side_effect=run_with_native_tools),
+              patch.object(base, "compiler_argv", side_effect=role_argv)):
+            base.PackagedStdinWakeup.test_01_park_gated_wakeup(self)
 
     def _live_pipe_run(self, logdir, exec_argv, elsewhere, run_env, events, t0):
         def note(kind, detail=""):

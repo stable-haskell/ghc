@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 20:00 KST. BUILD/ITERATE_FAST, **MUSE-FIRST**. Root is
+Updated 2026-10-31 20:15 KST. BUILD/ITERATE_FAST, **MUSE-FIRST**. Root is
 senior supervisor/final integrator and full-build/install owner. Muse owns
 large implementation outcomes, decomposition, isolated writers, integration
 in its branch and author fixes. Practical policy af5c1feb4 adopted fd0685a92;
@@ -2231,18 +2231,18 @@ and all descendants; one shared heavy job. Previous CURRENT details are in
 | --- | --- | --- |
 | Root | `jvm-ghc-wt-0029-recovery-20261028`; final integration/review, CURRENT/manifests/full install | Consume actual helper/Main candidate, assemble once, installed original70B acceptance. Keep qualified prefix stable. |
 | Muse parent2e0809ee | PID19296 continuing in the same session; `jvm-ghc-wt-muse-scheduling-current-20261031`, shared Produce/Envelope/Collection/AppLower/native+Java validation wiring | Reserve entry/private labels correctly; actual captured helper thenMain envelope diagnostic. |
-| Main continuation author01a19199-5ce9 | Running round3 in isolated tree; retained `ModuleStmMain*.hs` delivery/context seeded with parent fixes | Explicit frame-word preservation across imported calls, actual print finale and source-independent import proof. |
-| Whole-entry author01a19199-902c | Running round3 in separate isolated tree; retained `ModuleStmEntrySeq*.hs` delivery/context seeded with parent fixes | Force strict lifted cases through explicit ENTER/resume and bind bypass proof to actual capture. |
+| Main continuation author01a19199-5ce9 | Round3 delivered, retained isolated `ModuleStmMain*.hs` changes | Parent integrates frame-word preservation/source-independent import proof; new eager print chain needs lazy-closure correction before acceptance. |
+| Whole-entry author01a19199-902c | Round3 delivered, retained separate `ModuleStmEntrySeq*.hs` changes | Parent wires four-method entry/three-method bypass forcing and actual capture checks; source-only, execution still owed. |
 | Placement/wiring author01a19169-652f | Round2 terminal; Produce/Envelope/Collection/RefTailJoin delivery harvested | Parent owns remaining source-derived private/resume placement and shared wiring. |
 | Runtime Muse9d720d2b | Terminal; candidate38b8d6625 retained in `jvm-ghc-wt-muse-addr-wrap-current-20261031`; no live child |26componentPASS and nativeO0/O1(-128,128); user choice pending for two conflicting old assertions (proposed bytes0/127). Not integrated. |
 | Older source/performance/ledger workers | Terminal retained deliveries, no native Codex refill | Do not count queued/completed workers as active implementation. |
 
-Actual allocation at this boundary: Root plus Muse parent and two confirmed
-running isolated implementation authors, four occupied slots. All round2 authors
-are terminal. Parent's workflow awaits the two concrete corrections; shared
-placement/integration remains its exclusive responsibility. No third independent
-source outcome is currently reserved; runtime remains terminal on its behavior
-decision, with no runtime child. Do not count queued/terminal workers as active.
+Actual allocation at this boundary: Root plus Muse parent integrating both
+round3 deliveries; both implementation authors are terminal, not active writers.
+Shared placement/integration remains the parent's exclusive responsibility.
+Retained Main corrections await its next author dispatch. Runtime remains
+terminal on its behavior decision, with no runtime child. Do not count
+queued/terminal workers as active.
 Parent waits for/composes actual deliveries rather than counting itself as
 another implementation writer while awaiting the workflow. Max3 source-only
 children/no grandchildren. Verify in-process authors with subagent control and
@@ -2294,6 +2294,25 @@ Remaining concrete dependencies:
   round2 source review found both omissions. Actual Main print finale and all
   source-derived private/resume reservations remain owed.
 - Actual captured helper/Main envelopes, then one assembled install/70B run.
+
+**New independent qualification diagnostic:** the stronger maintained
+parked-input test now reuses existing native-oracle tool bindings and the
+authenticated direct native-driver route (per-stage sandboxing preserved).
+All13 protocol controls PASS; the original native GHC-O1 source produces
+exact10B and exits0 while stdin is open. Installed2e3 compilation fails at
+pinned clang's `/dev/fd/63` read in the frontend C stage; no JAR/JVM wakeup
+pass. Guard2014:19.803s, no resource stop. Earlier libiconv/outer-sandbox setup
+failures remain. Bindings: existing baseline directory,
+`stdin-data-blocker-20261031.json`. Root owns this additive fixture correction;
+original protected helper/source/assertions unchanged.
+
+Round3 delivery was delayed by the entry author's background whole-filesystem
+`find /` after its normal terminal. Root verified owned shell34206/find34252
+and stopped only that search; source remained intact and delivery resumed.
+No heavy/user process interrupted. Main's new eager print chain is held on
+a concrete lazy-inner/ignored-tail counterexample; existing captured Thunk
+representation is available and its source-bound admission seam may be extended.
+That review is queued for the parent, not yet an executed semantic result.
 
 **Accepted source component:** author269a77246 integrated59ed181bd, helper
 exports repaired8148dff22. Source-bound boxed captured STM action and maintained

@@ -1236,6 +1236,7 @@ official-smoke-check: ## Run the one official pinned-GHC-harness cgrun003 case t
 packaged-stdin-data-wakeup-check: ## Prove compiled Haskell fd0 wakeup and exit before EOF inside an admitted native controller
 	@set -eu; \
 	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && \
 	  test "$${GHC_JVM_WAKEUP_COMPILER:-}" = native && \
 	  test -n "$${GHC_JVM_WAKEUP_INSTALL_HOME:-}" && \
 	  test -n "$${GHC_JVM_WAKEUP_NATIVE_GHC:-}" && \

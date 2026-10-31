@@ -1874,7 +1874,8 @@ The stronger parked-input regression is `packaged-stdin-data-wakeup-check`.
 Inside the admitted one-heavy controller, it uses the existing
 `GHC_JVM_WAKEUP_COMPILER=native`, `GHC_JVM_WAKEUP_INSTALL_HOME`,
 `GHC_JVM_WAKEUP_NATIVE_GHC` and `GHC_JVM_WAKEUP_COMPILER_PROFILE` selectors,
-plus the same `GHC_JVM_NATIVE_PLAN_LEASED=1` admission marker. These values
+plus `GHC_JVM_DEMO_CMD` naming that install's native command and the same
+`GHC_JVM_NATIVE_PLAN_LEASED=1` admission marker. These values
 select an admitted run; they do not establish admission. Run:
 
 ```sh
@@ -1886,7 +1887,13 @@ stdout, then print the exact wakeup result and exit successfully while stdin
 remains open. The controller closes stdin only after exit. This tests
 data-triggered wakeup before EOF; it does not assert byte consumption.
 The original protected wakeup test and Haskell source remain unchanged.
-Fresh native/compiler/JAR qualification of this stronger assertion is pending.
+The native reference passed this protocol on 2026-10-31. The installed
+`2e3c220f1` candidate then failed in its frontend C stage: pinned clang could
+not read `/dev/fd/63`. No JAR was published, and JVM data-before-EOF wakeup
+remains unqualified. The test reuses the qualified native tool bindings and
+authenticated native-driver route; generated stages and guest runs stay
+sandboxed. Exact results are in CURRENT and
+`.build/deliverables/native-installed-cli-baseline-20261031/stdin-data-blocker-20261031.json`.
 
 
 The native signed Int# quotient/remainder slice has focused build leaves
