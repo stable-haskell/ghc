@@ -1806,6 +1806,7 @@ checkSavedRefPopWindows ctx owner maxLocals infos code =
             (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
           unless (2 <= local && local < maxLocals)
             (Left ("saved REF force carry is not fed by its bounded tv local at " ++ ctx))
+          checkForceTvCarryPins ctx local rest
       _ -> Left ("saved REF payload pop is outside the immediate local-root window at " ++ ctx)
     when hasReserve $ case (ordinaryAt, stableAt) of
       ([], [reserveIndex]) -> do
@@ -1834,7 +1835,10 @@ checkSavedRefPopWindows ctx owner maxLocals infos code =
 -- and the same tv local. Only the three pinned calls may appear
 -- between the store and the reload (descriptor static, Pap @\<init\>@,
 -- result @pushInfo@, each matched by triple); the tv bound itself is
--- checked by the caller so the refusal names the tv local.
+-- checked by the caller so the refusal names the tv local. Local-flow
+-- pins (a JVM long occupies two locals) are checked separately in
+-- 'checkForceTvCarryPins' so each aliasing shape refuses with its own
+-- message.
 isForceTvCarryTail :: String -> Int -> Int -> [FinishedOp] -> Bool
 isForceTvCarryTail owner maxLocals tv rest = case rest of
   (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
@@ -1874,6 +1878,52 @@ isForceTvCarryTail owner maxLocals tv rest = case rest of
     , length (nub [ws, rs, ts, action]) == 4
     , tv `notElem` [ws, rs, ts, action] -> True
   _ -> False
+
+-- | Local-flow pins for the force-resume TVar-carry tail. The tail
+-- matched by 'isForceTvCarryTail' keeps the unboxed word in its local
+-- across the empty-env @Pap@ capture and the guarded @Apply@ chain, so
+-- a forged scratch alias could overwrite the word before its use. The
+-- pins close that window against the emitter slot plan (word long in
+-- 2\/3, capture scratch\/action in 4\/5\/6\/7, tv in 8): the stored tv
+-- must avoid BOTH word locals (a long occupies two slots), every
+-- capture slot (words, refs, tags, action) must avoid BOTH live long
+-- slots (the generic constructed-Pap pairwise scratch check is not
+-- enough), and the later @Apply.applyWord@ must reload the SAME
+-- earlier unboxed word local. Each shape refuses with its own message.
+checkForceTvCarryPins :: String -> Int -> [FinishedOp] -> Either String ()
+checkForceTvCarryPins ctx tv rest = case rest of
+  (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    : FLdcInt 0 : FArrayLoad
+    : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
+    : FStoreWord word
+    : FNewWordArray 0 : FStoreRef ws
+    : FNewRefArray 0 : FStoreRef rs
+    : FNewByteArray 0 : FStoreRef ts
+    : FNew _ : FDup
+    : FLoadRef 0 : FGetField _ _ _ : FLdcInt _ : FArrayLoad
+    : FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;"
+    : FInvokeStatic _ _ _
+    : FLoadRef 0 : FGetField _ _ _ : FLdcInt _ : FArrayLoad
+    : FLoadRef _ : FLoadRef _ : FLoadRef _ : FLdcInt _
+    : FInvokeSpecial _ _ _ : FStoreRef action
+    : FLoadRef 1 : FLoadRef 0 : FGetField _ _ _ : FLdcInt _ : FArrayLoad
+    : FInvokeVirtual _ _ _
+    : FLoadRef 1 : FLoadRef _ : FLoadRef _
+    : FInvokeStatic _ _ _
+    : FDup : FLdcInt negTwo : FIAdd : FIfEq g1 : FIReturn : FLabel g1' : FPop
+    : FLoadRef 1 : FLoadRef 1 : FGetField bo bn bd : FLdcInt 0 : FArrayLoad
+    : FLoadWord wordReload
+    : FInvokeStatic wo wn wd : _)
+    | negTwo == -2 && g1 == g1'
+    , (bo, bn, bd) == ("ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;")
+    , (wo, wn, wd) == ("ghcjvm.rts.Apply", "applyWord", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I") -> do
+        unless (tv /= word && tv /= word + 1)
+          (Left ("saved REF force carry tv aliases the unboxed word locals at " ++ ctx))
+        unless (all (\s -> s /= word && s /= word + 1) [ws, rs, ts, action])
+          (Left ("saved REF force carry capture slot aliases the live word locals at " ++ ctx))
+        unless (wordReload == word)
+          (Left ("saved REF force carry applyWord does not reload the unboxed word local at " ++ ctx))
+  _ -> Left ("saved REF force carry tail leaves its pinned applyWord window at " ++ ctx)
 
 -- | Apply statuses are RTS transfer codes. They must leave the method
 -- unchanged and be returned immediately, exactly as generated callers do.

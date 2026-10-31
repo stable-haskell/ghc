@@ -1941,3 +1941,12 @@ forceTvCarryWindow = do
     (isLeft (run (replaceAt 55 (FLoadWord 2) force) 9))
   assert "saved REF force carry with a mismatched arity refuses"
     (isLeft (run (replaceAt 44 (FLdcInt 2) force) 9))
+  assert "saved REF force carry with tv aliased onto the word second half refuses"
+    (run (replaceOp (FStoreRef 8) (FStoreRef 3) (replaceOp (FLoadRef 8) (FLoadRef 3) force)) 9
+      == Left ("saved REF force carry tv aliases the unboxed word locals at method(hs/u/M.b0)"))
+  assert "saved REF force carry with a capture scratch aliased onto the live word slot refuses"
+    (run (replaceOp (FStoreRef 4) (FStoreRef 2) (replaceOp (FLoadRef 4) (FLoadRef 2) force)) 9
+      == Left ("saved REF force carry capture slot aliases the live word locals at method(hs/u/M.b0)"))
+  assert "saved REF force carry with applyWord loading a different word local refuses"
+    (run (replaceOp (FLoadWord 2) (FLoadWord 3) force) 9
+      == Left ("saved REF force carry applyWord does not reload the unboxed word local at method(hs/u/M.b0)"))
