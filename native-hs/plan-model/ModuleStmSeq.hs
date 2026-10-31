@@ -7,7 +7,9 @@
 -- on @writeTVar# tv value token@ and continues with a direct nullary
 -- application of a proven raise CAF; a @lvl3@-style nullary CAF whose
 -- only body raises a top-level con-static payload; and a @retryBody@-style
--- worker whose only body applies @retry#@ to the void token. Each helper
+-- worker whose only body applies @retry#@ to the void token, plus the
+-- @$wsuccessBody@-style write-then-value sibling returning the inline
+-- literal payload. Each helper
 -- recognizes exactly its closed, source-derived shape and emits its
 -- complete one-method tail through the exact RTS triples
 -- @Stm.writeTVar@, @RaiseOps.raise@ and @Stm.retry@. Dispatch is on the
@@ -29,10 +31,25 @@
 --   @GHC.Internal.Prim@, externals row @reps []@), NOT the erased @void@
 --   formal. Both spellings name the same void token, so both are
 --   admitted; anything else refuses.
--- * A @writeTVar#@ case with a non-raise continuation (e.g.
---   @$wsuccessBody@, whose continuation builds @MkSolo#@) keeps the
---   scrutinee shape but is NOT a member: lowering reports the deferred
---   value-continuation message and points at 'stmWriteSeqScrutShape'.
+-- * @$wsuccessBody@ shares the reentrant @[tv, void]@ formals, the exact
+--   @writeTVar# (tv, lvl, void#)@ scrutinee with empty result reps and
+--   the single binderless @(##)@ alternative, but returns the VALUE
+--   @MkSolo# n@ (an inline literal con application, @type_reps ["int"]@,
+--   no @dead_end@ field): the write-then-value sibling. Its tail
+--   performs the same @Stm.writeTVar@ effect through the con-static
+--   window, then delivers the independent signed64 literal as the word
+--   result in @Fiber.w[0]@ and returns the dispatcher status
+--   @Abi.RETURN@ (2) via @FLdcInt 2@ + @ireturn@; no RTS static mints
+--   values. The written operand is an independently chosen lifted
+--   con-static reference while the returned value is the independently
+--   chosen inline literal: no rule couples them, and the written
+--   constructor is never required to be @I#@. Never generalized by
+--   binder-name guessing; the existing write-seq predicate is untouched.
+-- * A @writeTVar#@ case with any other non-raise continuation keeps the
+--   scrutinee shape but is NOT a write-seq member: that lowering
+--   reports the deferred value-continuation message and points at
+--   'stmWriteSeqScrutShape'. Literal-@MkSolo#@ continuations belong to
+--   the write-value family instead.
 --
 -- Validator status: the two @Stm@ triples below are proposed in
 -- 'proposedStmAdmissions' (signatures verified against @Stm.java@
@@ -52,6 +69,12 @@ module ModuleStmSeq
   , stmWriteSeqDiagnosis
   , stmWriteSeqScrutShape
   , lowerStmWriteTailMethod
+  , StmWriteValueShape (..)
+  , stmWriteValueShape
+  , stmWriteValueFacts
+  , stmWriteValueDiagnosis
+  , sourceWriteValueParts
+  , lowerStmWriteValueMethod
   , StmRaiseCafShape (..)
   , stmRaiseCafShape
   , stmRaiseCafFacts
@@ -67,6 +90,7 @@ module ModuleStmSeq
   ) where
 
 import Control.Monad (unless)
+import Text.Read (readMaybe)
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod (FinishedMethod)
@@ -75,16 +99,17 @@ import FinishedMethod
   , MethodInfo (MethodInfo)
   )
 import Jstg.Ast
-  ( AstArg (AstVar)
+  ( AstArg (AstVar, AstLitArg)
   , AstBind (AstBind)
   , AstBinder (..)
   , AstDoc (..)
-  , AstExpr (AstApp, AstCase, AstOp)
+  , AstExpr (AstApp, AstCase, AstOp, AstCon)
   , AstIdent (..)
   , AstItem (AstBindGroup)
   , AstOperation (PrimOp)
   , AstRep (AstRep, repSpelling)
   , AstRhs (AstClosure, AstConRhs)
+  , AstLiteral (NumberLiteral)
   , AstAlt (AstAlt)
   , AstAltCon (DataAlt)
   , AstAltType (MultiAlt)
@@ -432,6 +457,212 @@ lowerStmWriteTailMethod doc req alt = do
           (Left "stm write-seq body metadata disagrees with its tv-formal source closure")
         Nothing -> Left "stm write-seq binding placement lacks body metadata"
 
+-- ------------------------------------------------------ write-then-value
+
+-- | The @$wsuccessBody@-style write-then-value sibling: the same
+-- reentrant @[tv, void]@ formals, the exact @writeTVar# (tv, lvl,
+-- void#)@ scrutinee with empty result reps and the single binderless
+-- @(##)@ alternative as the write-seq worker, but the continuation is
+-- the VALUE @MkSolo# n@ (an inline literal con application) with
+-- @type_reps ["int"]@ and NO @dead_end@ field. The written operand is
+-- an independently chosen lifted con-static reference (never required
+-- to be @I#@); the returned literal is the independently chosen
+-- signed64 @MkSolo#@ payload. The tail writes the con-static slot,
+-- stores the literal in @Fiber.w[0]@ and returns @Abi.RETURN@. Never
+-- generalized by binder-name guessing; the existing write-seq
+-- predicate is untouched.
+data StmWriteValueShape = StmWriteValueShape
+  { swvEntry :: LM.Identity
+  , swvTv :: AstIdent
+  , swvValue :: LM.Identity
+  -- | The independently chosen returned payload: the inline @MkSolo#@
+  -- literal as a full signed64 @Int@. The tail stores it in
+  -- @Fiber.w[0]@ via @FLdcLong@ + @lastore@; no RTS static mints values.
+  , swvPayload :: Integer
+  -- | Formal spells derived from the source binders: the tv formal
+  -- spelling plus @"void"@ for the erased token (the
+  -- @ModuleProduce.formalArgReps@ rule for @[]@ reps). The declared
+  -- formal arity is @length@ of this list, never a mirrored constant.
+  , swvSpells :: [String]
+  } deriving (Eq, Show)
+
+-- | Recognize a write-then-value worker by its full inventory identity.
+stmWriteValueShape :: AstDoc -> LM.Identity -> Bool
+stmWriteValueShape doc wanted = either (const False) (const True) (sourceWriteValueShape doc wanted)
+
+-- | Total recognition over 'stmWriteValueDiagnosis'.
+stmWriteValueFacts :: AstDoc -> LM.Identity -> Maybe StmWriteValueShape
+stmWriteValueFacts doc wanted = either (const Nothing) Just (sourceWriteValueShape doc wanted)
+
+-- | Diagnose one identity against the write-then-value family.
+stmWriteValueDiagnosis :: AstDoc -> LM.Identity -> Either String StmWriteValueShape
+stmWriteValueDiagnosis = sourceWriteValueShape
+
+sourceWriteValueShape :: AstDoc -> LM.Identity -> Either String StmWriteValueShape
+sourceWriteValueShape doc wanted = do
+  (_, tvB, valKey, payload) <- sourceWriteValueParts doc wanted
+  tvSpell <- case binderReps tvB of
+    [rep] -> Right (repSpelling rep)
+    _ -> Left "stm write-value tv formal carries no single representation"
+  Right (StmWriteValueShape wanted (binderIdent tvB) valKey payload [tvSpell, "void"])
+
+-- | The unboxed-tuple value constructor (@MkSolo#@) carried by the
+-- inline literal continuation.
+mkSoloIdent :: AstIdent
+mkSoloIdent = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "MkSolo#" Nothing Nothing
+
+-- | Validate the closed closure header and the full @writeTVar#@ case
+-- spine, returning the entry binder, the tv formal, the con-static
+-- value key and the independent signed64 literal payload. The header
+-- is the value/worker dual of 'sourceWriteParts': @type_reps ["int"]@
+-- with the @dead_end@ field ABSENT (a value worker returns normally).
+-- The written operand is an independently chosen lifted con-static
+-- reference (its constructor is never constrained); the continuation
+-- is the exact inline @MkSolo# n@ literal carrying the independently
+-- chosen signed64 result.
+sourceWriteValueParts :: AstDoc -> LM.Identity -> Either String (AstBinder, AstBinder, LM.Identity, Integer)
+sourceWriteValueParts doc wanted = do
+  checkTopIdentity "stm write-value" doc wanted
+  (binder, rhs) <- singletonClosure "stm write-value" doc wanted
+  case rhs of
+    AstClosure update _ free args body typeReps deadEnd -> do
+      unless (update == "reentrant")
+        (Left "stm write-value entry is not a closed value-returning reentrant closure")
+      unless (null free)
+        (Left "stm write-value entry closes over free variables")
+      (tvB, voidB) <- case args of
+        [first, second]
+          | validUnliftedLocal first && validVoidBinder second -> Right (first, second)
+        _ -> Left "stm write-value formals are not one unlifted tv plus one erased void token"
+      unless (typeReps == Just [AstRep "int"])
+        (Left "stm write-value result is not int")
+      unless (deadEnd == Nothing)
+        (Left "stm write-value entry carries a dead-end marker")
+      unless (binderReps binder == [AstRep "lifted"])
+        (Left "stm write-value source entry is not a lifted function closure")
+      case body of
+        AstCase scrut caseBinder (MultiAlt 0) [alt] -> do
+          unless (validVoidBinder caseBinder)
+            (Left "stm write-value case binder is not an erased void token")
+          valKey <- case scrut of
+            AstOp (PrimOp "writeTVar#") [AstVar tvVar, AstVar valVar, AstVar tokVar] [] Nothing -> do
+              unless (tvVar == binderIdent tvB)
+                (Left "stm write-value operation does not write its own tv formal")
+              key <- case bindingIdentity valVar of
+                Just key -> Right key
+                Nothing -> Left "stm write-value value is not a top-level binding"
+              unless (isConStatic doc valVar)
+                (Left "stm write-value value is not a top-level con-static binding")
+              unless (isVoidToken (binderIdent voidB) tokVar)
+                (Left "stm write-value state token is not the void token")
+              Right key
+            AstOp (PrimOp "writeTVar#") _ _ _ ->
+              Left "stm write-value scrutinee is not the exact direct primop shape"
+            AstOp (PrimOp name) _ _ _ ->
+              Left ("stm write-value scrutinee is not the writeTVar# primop: " ++ name)
+            _ -> Left "stm write-value scrutinee is not the exact direct primop shape"
+          payload <- case alt of
+            AstAlt (DataAlt conIdent) [] cont_
+              | conIdent == unitConIdent -> valuePayload cont_
+            AstAlt (DataAlt _) [] _ ->
+              Left "stm write-value alternative is not the single empty (##) unit alternative"
+            AstAlt (DataAlt _) (_ : _) _ ->
+              Left "stm write-value unit alternative carries binders"
+            _ -> Left "stm write-value alternative is not the single empty (##) unit alternative"
+          Right (binder, tvB, valKey, payload)
+        _ -> Left "stm write-value body is not the writeTVar# unit case"
+    _ -> Left "stm write-value entry is not a closure"
+
+-- | Prove the continuation is the exact inline @MkSolo# n@ literal
+-- carrying the independently chosen signed64 result. The tail stores
+-- this literal in @Fiber.w[0]@ via @FLdcLong@ + @lastore@: only
+-- already-admitted ops, no invented value allocator.
+valuePayload :: AstExpr -> Either String Integer
+valuePayload (AstCon solo [AstLitArg (NumberLiteral "int" text)] [])
+  | solo == mkSoloIdent = case readMaybe text of
+      Just n | n >= -9223372036854775808 && n <= 9223372036854775807 -> Right n
+      _ -> Left "stm write-value value literal is not a signed64 number literal"
+valuePayload _ = Left "stm write-value continuation is not the exact literal MkSolo# value"
+
+-- | Re-derive the exact source closure and all request placement metadata,
+-- then emit its complete value method: the @TVar@ bank read, the
+-- exact @Stm.writeTVar@ effect through the module @statics@ window,
+-- then the independent signed64 literal stored as the word result in
+-- @Fiber.w[0]@ with the dispatcher status @Abi.RETURN@ (2) returned.
+-- All generated @(Fiber)I@ methods return dispatcher statuses, never
+-- Haskell values. The tail never loads a body @Info@ or sets
+-- @Fiber.next@ directly and pushes no frames, so no explicit reserve
+-- precedes it. The descriptor stays @(Lghcjvm/rts/Fiber;)I@: the word
+-- result rides @w[0]@ while the status is the @int@ answer, whose
+-- boxing belongs to the calling wrapper.
+--
+-- ADR 0018 counts every post-unarise formal, including the erased
+-- @VOID@ token: the declared formal arity is 2 (@[tvRep, void]@) while
+-- the incoming physical lanes stay 0W1R (only the @TVar@ rides @r[0]@),
+-- distinct from the outgoing 1W0R word result, so a REF-only
+-- application stays a PAP at any conforming @Apply@ caller.
+lowerStmWriteValueMethod :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String FinishedMethod
+lowerStmWriteValueMethod doc req alt = do
+  unless (mrUnit req == astUnit doc && mrModule req == astModule doc)
+    (Left "stm write-value request module differs from its source document")
+  checkHashes "stm write-value" req
+  checkPlacementCounts "stm write-value" req alt
+  shape <- stmWriteValueDiagnosis doc (rbaIdent alt)
+  let spells = swvSpells shape
+  label <- checkLabelIndex "stm write-value" alt
+  unless (rbaKind alt == Function && rbaArity alt == length spells
+      && rbaArgSpells alt == spells
+      && rbaResultReps alt == ["int"]
+      && null (rbaRefs alt) && null (rbaCaptures alt))
+    (Left "stm write-value body alternative disagrees with the source contract")
+  row <- case [binding | binding <- mrBindings req, mbId binding == swvEntry shape] of
+    [binding] -> Right binding
+    [] -> Left "stm write-value request has no binding placement row"
+    _ -> Left "stm write-value request has duplicate binding placement rows"
+  checkWriteValuePlacement shape alt row
+  valueSlot <- conStaticSlot "stm write-value" req (swvValue shape)
+  let owner = ownerOf doc
+      info = MethodInfo label Function ("b" ++ show label) (length spells) 0 1 0 0 False
+      (writeOwner, writeName, writeDesc) = writeTVarTriple
+      code = [FLabel ("b" ++ show label)]
+        ++ [ FLoadRef 1
+           , FLoadRef 1
+           , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+           , FLdcInt 0
+           , FArrayLoad
+           , FCheckCast "ghcjvm.rts.TVar"
+           , FLoadRef 0
+           , FGetField owner "statics" "[Ljava/lang/Object;"
+           , FLdcInt valueSlot
+           , FArrayLoad
+           , FInvokeStatic writeOwner writeName writeDesc
+           , FLoadRef 1
+           , FGetField "ghcjvm.rts.Fiber" "w" "[J"
+           , FLdcInt 0
+           , FLdcLong (swvPayload shape)
+           , FArrayStoreLong
+           , FLdcInt 2
+           , FIReturn
+           ]
+  Right (FinishedMethod
+    (swvEntry shape)
+    owner
+    ("b" ++ show label) "(Lghcjvm/rts/Fiber;)I"
+    (mrDocHash req) (mrSrcHash req) 2 [info] code)
+  where
+    checkWriteValuePlacement shape_ alt_ row = do
+      unless (mbKind row == LM.KindFunction && mbLabel row == Just (rbaLabel alt_)
+          && mbArity row == Just (toInteger (length (swvSpells shape_))) && mbArgReps row == Just (swvSpells shape_)
+          && mbResultReps row == Just ["int"]
+          && null (mbRefs row) && mbBody row == Nothing)
+        (Left "stm write-value binding placement disagrees with source or body alternative")
+      case mbInfo row of
+        Just metadata -> unless (biDescriptor metadata == "b" ++ show (rbaLabel alt_) ++ ".info"
+            && biFormals metadata == swvSpells shape_
+            && null (biCaptures metadata) && biResume metadata == Nothing)
+          (Left "stm write-value body metadata disagrees with its tv-formal source closure")
+        Nothing -> Left "stm write-value binding placement lacks body metadata"
+
 -- ------------------------------------------------------------ raise CAF
 
 data StmRaiseCafShape = StmRaiseCafShape
@@ -658,10 +889,11 @@ lowerStmRetryMethod doc req alt = do
 -- method can never slip in uncompared.
 checkStmSeqJoin :: AstDoc -> ModuleRequest -> RefBodyAlt -> FinishedMethod -> Either String ()
 checkStmSeqJoin doc req alt supplied = do
-  fresh <- case (lowerStmWriteTailMethod doc req alt, lowerStmRaiseCafMethod doc req alt, lowerStmRetryMethod doc req alt) of
-    (Right method, _, _) -> Right method
-    (_, Right method, _) -> Right method
-    (_, _, Right method) -> Right method
-    (Left _, Left _, Left _) -> Left "stm-seq supplied alternative matches no closed terminal-worker family"
+  fresh <- case (lowerStmWriteTailMethod doc req alt, lowerStmWriteValueMethod doc req alt, lowerStmRaiseCafMethod doc req alt, lowerStmRetryMethod doc req alt) of
+    (Right method, _, _, _) -> Right method
+    (_, Right method, _, _) -> Right method
+    (_, _, Right method, _) -> Right method
+    (_, _, _, Right method) -> Right method
+    (Left _, Left _, Left _, Left _) -> Left "stm-seq supplied alternative matches no closed terminal-worker family"
   unless (fresh == supplied)
     (Left "stm-seq supplied method disagrees with the re-derived method")
