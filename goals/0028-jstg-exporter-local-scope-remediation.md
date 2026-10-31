@@ -2300,7 +2300,11 @@ All copied successful/preserved program streams match, runtime stderr0/exit0;
 actual GHC parse diagnostics retained for both failures. Guard batches53.522s,
 94.359s,62.505s. No newbuild or currentRoot/STMqualification inferred. Bindings
 `.build/deliverables/native-installed-cli-baseline-20261031/accepted-bindings.json`.
-Other baseline acceptance requirements remain explicit; no fullGoal29 claim.
+Four further maintained option cases PASS on the same prefix: help, version,
+unknown flag and missing output argument (guard2.070s; tests1.659s). No compiler
+rebuild. Followup `options-bindings-20261031.json` preserves all input/stream
+hashes beside the earlier immutable bindings. Other baseline acceptance
+requirements remain explicit; no fullGoal29 claim.
 
 **Execution limits:** authors may run focused checks ONLY through immutable
 `/private/tmp/jvm-ghc-apply-batch-supervise.py UNIQUE_OUT normal <argv>` and

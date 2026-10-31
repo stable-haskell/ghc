@@ -1375,6 +1375,12 @@ these observations are specific to this artifact, JDK25 and macOS arm64, not a
 portable benchmark or a JAR/code-size improvement claim. Retained bindings:
 `.build/deliverables/hello-startup-entropy-20261031/accepted-bindings.json`.
 
+The same installed native2e3c220f1 compiler also passes the four maintained
+option cases: exact `--help`, truthful `--version`, unknown-option refusal and
+missing `-o` value refusal, with no work artifacts left. The guarded batch took
+2.070s (four tests1.659s), with no rebuild. Exact bindings:
+`.build/deliverables/native-installed-cli-baseline-20261031/options-bindings-20261031.json`.
+
 The native `--save-main-jstg DIR` flag is default-off diagnostics:
 DIR must be absolute and fresh (any preexisting object refuses);
 it receives the exact validated `Main.jstg.json` supplied to
