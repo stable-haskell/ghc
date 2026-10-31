@@ -26,6 +26,7 @@
 -- a tool, consults ambient PATH, or guesses a layout.
 module FrontendExecBinding
   ( assemblerName
+  , linkerMergeName
   , maxChainDepth
   , ChainStep (..)
   , chainStep
@@ -41,6 +42,15 @@ import System.FilePath (isAbsolute, takeFileName)
 -- the chain itself are established by the caller per run.
 assemblerName :: String
 assemblerName = "clang"
+
+-- | Declared GHC merge-objects driver spawned by the accepted frontend
+-- through the @Merge objects command@ setting. The pinned value is the
+-- bare name @ld@, resolved through the same PATH-order first hit across
+-- the recorded tools dirs as the assembler. Existence, usability, and
+-- the chain itself are established by the caller per run with the same
+-- 'chainStep' and 'maxChainDepth' machinery.
+linkerMergeName :: String
+linkerMergeName = "ld"
 
 -- | Maximum chain links: the tool invocation plus at most three
 -- interpreters. The observed pinned chain is two (clang wrapper plus

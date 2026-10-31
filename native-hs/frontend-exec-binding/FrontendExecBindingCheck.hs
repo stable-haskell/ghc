@@ -15,9 +15,11 @@ import FrontendExecBinding
   ( ChainStep (..)
   , assemblerName
   , chainStep
+  , linkerMergeName
   , maxChainDepth
   )
 import System.Exit (exitFailure)
+import FrontendLinkerSupportCheck (linkerSupportChecks)
 import FrontendWrapperSupportCheck (wrapperSupportChecks)
 
 check :: String -> Bool -> IO Int
@@ -35,6 +37,8 @@ main = do
   failures <- sequence
     [ check "pinned assembler name is clang"
         (assemblerName == "clang")
+    , check "pinned linker merge name is ld"
+        (linkerMergeName == "ld")
     , check "chain depth bound is tool plus three interpreters"
         (maxChainDepth == 4)
     , check "binary bytes without a bang line terminate the chain"
@@ -63,5 +67,5 @@ main = do
     , check "CRLF carriage does not become part of the interpreter"
         (chainStep "#!/bin/sh\r\n" == Right (ChainNext "/bin/sh"))
     ]
-  supportFailures <- mapM (uncurry check) wrapperSupportChecks
+  supportFailures <- mapM (uncurry check) (wrapperSupportChecks ++ linkerSupportChecks)
   if sum (failures ++ supportFailures) == 0 then pure () else exitFailure

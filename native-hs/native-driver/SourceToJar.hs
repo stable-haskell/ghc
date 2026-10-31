@@ -276,7 +276,8 @@ import Data.Word (Word8)
 import DriverBinding (readToolRecord)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Marshal.Array (peekArray)
-import FrontendExecBinding (ChainStep (..), assemblerName, chainStep, maxChainDepth)
+import FrontendExecBinding (ChainStep (..), assemblerName, chainStep, linkerMergeName, maxChainDepth)
+import FrontendLinkerSupport (linkerSupportExecutables, linkerSupportFiles)
 import FrontendWrapperSupport
   ( maxWrapperBytes, supportPathBound, wrapperSupportExecutables, wrapperSupportFiles )
 import qualified FullValidation
@@ -3090,6 +3091,95 @@ resolveAssemblerExecs dirs toolReads = do
         Left why -> Left why
         Right xs -> Right (inv : canon : xs))
 
+-- | Caller-side IO: the finite linker exec chain for the recorded pinned
+-- tools dirs. GHC's pinned \"Merge objects command\" is the bare name
+-- 'linkerMergeName' (@ld@): the accepted verbose link shows
+-- @*** Merge objects:@ before @*** Linker:@, and the ghc binary itself
+-- reports @ld: builderMainLoop: posix_spawnp@ when the spawn is denied,
+-- so the same PATH-order first hit across the tools dirs mirrors the
+-- exact resolution. Each link contributes its invocation spelling plus
+-- the canonical target from 'resolveExecTarget'. Chain shape -- binary
+-- terminus, direct and @env@ interpreters, depth bound -- is the pure
+-- 'FrontendExecBinding.chainStep' policy; the wrapper's absolute
+-- spawns, its PATH-pinned rpath helper, and the shared response
+-- helper are the pure 'FrontendLinkerSupport' recognizer over
+-- caller-observed head bytes.
+-- The assembler flow above is untouched. A missing, unusable, or
+-- overlong chain refuses fail-closed at the call site; it never
+-- surfaces as a sandbox spawn EPERM. Unknown shapes or unrecorded
+-- roots refuse before launch. No ambient PATH or executable-directory
+-- grant supplies a missing dependency.
+resolveLinkerExecs :: [FilePath] -> [FilePath] -> IO (Either String [FilePath])
+resolveLinkerExecs dirs toolReads = do
+  start <- firstHit dirs linkerMergeName
+  case start of
+    Left why -> pure (Left why)
+    Right invocation -> do
+      chain <- go maxChainDepth invocation
+      case chain of
+        Left why -> pure (Left why)
+        Right base@(_ : canonical : _) -> do
+          headResult <- readHeadBytes canonical 2048
+          case headResult >>= chainStep of
+            Left why -> pure (Left why)
+            Right ChainBinary -> pure (Right base)
+            Right _ -> addLinkerSupport base canonical
+        Right _ -> pure (Left "linker chain has no canonical executable")
+  where
+    -- The pinned ld wrapper is a script with absolute spawns, a
+    -- PATH-pinned rpath helper, and the shared response helper.
+    -- Observe its existing metadata and literal call sites, then
+    -- validate each invocation/target exactly as the linker itself
+    -- is validated.
+    addLinkerSupport base canonical = do
+      wrapperResult <- readSupportFile canonical maxWrapperBytes
+      case wrapperResult of
+        Left why -> pure (Left why)
+        Right wrapperText -> do
+          utilsResult <- case linkerSupportFiles toolReads canonical of
+            Left why -> pure (Left why)
+            Right (_, utilsPath) -> readSupportFile utilsPath maxWrapperBytes
+          case utilsResult of
+            Left why -> pure (Left why)
+            Right utilsText ->
+              case linkerSupportExecutables toolReads canonical wrapperText utilsText of
+                Left why -> pure (Left why)
+                Right paths -> addChains base paths
+    addChains acc [] = pure (Right (nub acc))
+    addChains acc (path : paths) = do
+      result <- go maxChainDepth path
+      case result of
+        Left why -> pure (Left why)
+        Right chain
+          | all (supportPathBound toolReads) chain -> addChains (acc ++ chain) paths
+          | otherwise -> pure (Left "ld support target/interpreter is outside recorded runtime roots")
+    go depth probe
+      | depth <= 0 = pure (Left ("linker interpreter chain exceeds bound, refusing: " ++ probe))
+      | otherwise = do
+          target <- resolveExecTarget probe
+          case target of
+            Left why -> pure (Left why)
+            Right canonical -> do
+              headBytes <- readHeadBytes canonical 2048
+              case headBytes of
+                Left why -> pure (Left why)
+                Right bytes -> case chainStep bytes of
+                  Left why -> pure (Left (why ++ " in " ++ canonical))
+                  Right ChainBinary -> pure (Right [probe, canonical])
+                  Right (ChainNext interp) -> cons probe canonical (go (depth - 1) interp)
+                  Right (ChainEnvPayload payload)
+                    | isAbsolute payload -> cons probe canonical (go (depth - 1) payload)
+                    | otherwise -> do
+                        hit <- firstHit dirs payload
+                        case hit of
+                          Left why -> pure (Left why)
+                          Right found -> cons probe canonical (go (depth - 1) found)
+    cons inv canon m = do
+      r <- m
+      pure (case r of
+        Left why -> Left why
+        Right xs -> Right (inv : canon : xs))
+
 -- Support metadata is immutable store input, never a workspace script or an
 -- alias. Bound the strict read including one overflow byte; a truncated file
 -- cannot accidentally satisfy a recognized call-site prefix.
@@ -3147,10 +3237,13 @@ readHeadBytes path limit =
 -- (the frontend argv carries -i/-o flags that must not widen the
 -- policy: confused deputy). Toolchain-readable paths and the pinned
 -- PATH arrive as the install-record-derived stage env (see
--- 'stagePolicyEnv'); ambient PATH is never consulted. The assembler
+-- 'stagePolicyEnv'); ambient PATH is never consulted. The toolchain
 -- chain (@asmExecs@) is the exact 'resolveAssemblerExecs' output for
--- the recorded pinned tools dirs, deduplicated defensively (the
--- inputs require duplicate-free paths).
+-- the recorded pinned tools dirs; the link-running call site appends
+-- the exact 'resolveLinkerExecs' output, deduplicated defensively
+-- (the inputs require duplicate-free paths). Discovery and envelope
+-- stages keep the assembler-only chain: only the compile/link stage
+-- runs GHC merge and link.
 compilerStageInputs
   :: FilePath -> FilePath -> FilePath -> FilePath -> JarRequest
   -> FilePath -> FilePath -> FilePath -> [FilePath] -> StageEnv
@@ -3232,15 +3325,17 @@ runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage tools
       feT <- resolveExecTarget (frontendExe layout)
       supT <- resolveExecTarget (jrSupervisor req)
       asmT <- resolveAssemblerExecs toolsDirs (fst env)
-      case (feT, supT, asmT) of
-        (Left why, _, _) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend executable unresolvable: " ++ why)))
-        (_, Left why, _) -> pure (Left (ToolUnbound (jrSupervisor req) ("supervisor unresolvable: " ++ why)))
-        (_, _, Left why) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend assembler unbound: " ++ why)))
-        (Right fe, Right supTarget, Right asmExecs) -> do
+      linkT <- resolveLinkerExecs toolsDirs (fst env)
+      case (feT, supT, asmT, linkT) of
+        (Left why, _, _, _) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend executable unresolvable: " ++ why)))
+        (_, Left why, _, _) -> pure (Left (ToolUnbound (jrSupervisor req) ("supervisor unresolvable: " ++ why)))
+        (_, _, Left why, _) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend assembler unbound: " ++ why)))
+        (_, _, _, Left why) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend linker unbound: " ++ why)))
+        (Right fe, Right supTarget, Right asmExecs, Right linkExecs) -> do
           let feInvocation = frontendExe layout
               supInvocation = jrSupervisor req
               inputs = compilerStageInputs feInvocation fe supInvocation supTarget
-                req jstgDir ghcDir stage asmExecs env
+                req jstgDir ghcDir stage (nub (asmExecs ++ linkExecs)) env
               policyDir = stage </> "frontend-policy"
           madeTmp <- makeOwnedDir (stage </> "child-tmp")
           case madeTmp of
