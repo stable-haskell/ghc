@@ -1009,7 +1009,29 @@ public final class FinishedModuleReplay {
       new String[] {"ghcjvm.rts.CatchStmFrame", "push",
           "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"},
       new String[] {"ghcjvm.rts.Stm", "enterNullaryAction",
-          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"});
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"},
+      // Additive STM effects slice: the exact dispatch-frame install
+      // and building-block calls the implemented atomically#/
+      // newTVar#/readTVarIO# lowerings emit. The closed bool-push role
+      // pins the exact atomically window; no other frame or nesting
+      // entry admits here.
+      new String[] {"ghcjvm.rts.AtomicallyFrame", "push",
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Z"},
+      new String[] {"ghcjvm.rts.Stm", "newTVar",
+          "(Ljava/lang/Object;)Lghcjvm/rts/TVar;"},
+      new String[] {"ghcjvm.rts.Stm", "readTVarIO",
+          "(Lghcjvm/rts/TVar;)Ljava/lang/Object;"},
+      // Additive Main print slice: the exact captured-array prefix copies
+      // the lazy print-finale lowering emits at every captured-closure
+      // allocation site, verified against HeapClosureOps.captureWords
+      // (([JI)[J) and HeapClosureOps.captureRefs
+      // (([Ljava/lang/Object;I)[Ljava/lang/Object;). Only the exact
+      // captured-thunk window below may carry these calls; no other
+      // static target admits here.
+      new String[] {"ghcjvm.rts.HeapClosureOps", "captureWords",
+          "([JI)[J"},
+      new String[] {"ghcjvm.rts.HeapClosureOps", "captureRefs",
+          "([Ljava/lang/Object;I)[Ljava/lang/Object;"});
 
   /**
    * Scaffold-owned module tables, read exactly as the current Codegen
@@ -1262,6 +1284,8 @@ public final class FinishedModuleReplay {
     checkFrameDiscipline(ctx, method.code());
     if (lexical || algebraicOwnerMethod) {
       // Allocation, capture-copy and pool-read windows are source-bound as one strict profile.
+    } else if (isCapturedThunkMethod(method)) {
+      checkCaptureThunkWindows(ctx, method, moduleMethods, privateInfos);
     } else {
       checkPrivateThunkWindows(ctx, method, moduleMethods, privateInfos);
     }
@@ -1799,10 +1823,17 @@ public final class FinishedModuleReplay {
       declarations.add(key);
       List<FinishedMethod> targets = scope.stream().filter(m -> m.binding().equals(p.owner())
           && m.infos().size() == 1 && m.infos().get(0).index() == p.label()).toList();
-      if (targets.size() != 1 || !closedThunkInfo(targets.get(0).infos().get(0))
+      // Family split: closed THUNK0 rows keep the closed rule, while
+      // captured W1 rows validate through the captured-thunk gate below.
+      // The module carrier passes every private row to every non-spine
+      // method, so an ordinary sibling shares a module with captured
+      // rows; anything neither closed nor captured still refuses.
+      if (targets.size() != 1
           || !targets.get(0).owner().equals(method.owner())
           || !targets.get(0).name().equals("b" + p.label())
-          || !targets.get(0).infos().get(0).name().equals(targets.get(0).name())) {
+          || !targets.get(0).infos().get(0).name().equals(targets.get(0).name())
+          || !(closedThunkInfo(targets.get(0).infos().get(0))
+              || isCaptureGeometry(targets.get(0).infos().get(0)))) {
         throw new FinishedRefused("private Info is not one declared closed THUNK0 method at " + ctx);
       }
       int primary = scope.stream().filter(m -> m.binding().equals(p.owner()))
@@ -1876,7 +1907,14 @@ public final class FinishedModuleReplay {
           || !code.get(i + 12).equals(new InvokeOp("invokestatic", "ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;"))
           || !code.get(i + 13).equals(new InvokeOp("invokevirtual", "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"))
           || target.value() <= current || privateInfos.stream().noneMatch(p ->
-              p.owner().equals(method.binding()) && p.label() == target.value())) {
+              p.owner().equals(method.binding()) && p.label() == target.value())
+          // A strict Thunk(Info) allocation target must resolve to a
+          // closed-geometry row: captured W1 rows are declared private
+          // for their own family but a strict site stages no capture
+          // arrays, so targeting one would misdescribe the built cell.
+          || scope.stream().filter(m -> m.binding().equals(method.binding())
+              && m.infos().size() == 1 && m.infos().get(0).index() == target.value())
+            .filter(m -> closedThunkInfo(m.infos().get(0))).count() != 1) {
         throw new FinishedRefused("ordinary Thunk allocation is not a declared private constructor with immediate REF-frame rooting at " + ctx);
       }
     }
@@ -1886,6 +1924,216 @@ public final class FinishedModuleReplay {
     return info.kind() == InfoKind.THUNK && info.formalArity() == 0
         && info.incomingW() == 0 && info.incomingR() == 0 && info.savedW() == 0
         && info.savedR() == 0 && !info.captureWordsFullWidth();
+  }
+
+  /**
+   * The exact captured-array Thunk initializer the lazy print-finale
+   * lowering emits: {@code Thunk(Info, words, refs)}. Ordinary
+   * closed-THUNK0 methods use the {@code (Info)} initializer and never
+   * this one, so the two families stay apart by construction.
+   */
+  private static final String CAPTURE_THUNK_INIT_DESC =
+      "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V";
+
+  /** The exact capture geometry one entered print-closure Thunk row keeps. */
+  private static boolean isCaptureGeometry(MethodInfo info) {
+    return info.kind() == InfoKind.THUNK && info.formalArity() == 1
+        && info.incomingW() == 1 && info.incomingR() == 0
+        && info.savedW() == 1 && info.savedR() == 0
+        && info.captureWordsFullWidth();
+  }
+
+  /**
+   * A method belongs to the captured-word print-closure family when at
+   * least one of its Thunk constructions uses the captured-array
+   * initializer, or when its sole info row is a captured-geometry
+   * Thunk (the entered inner body allocates nothing: the caller stages
+   * its cell).
+   */
+  private static boolean isCapturedThunkMethod(FinishedMethod method) {
+    for (Op op : method.code()) {
+      if (op.equals(new InvokeOp("invokespecial", "ghcjvm.rts.Thunk", "<init>",
+          CAPTURE_THUNK_INIT_DESC))) {
+        return true;
+      }
+    }
+    return method.infos().size() == 1 && isCaptureGeometry(method.infos().get(0));
+  }
+
+  /**
+   * The captured-word print-closure family may construct a
+   * {@code Thunk(Info, words, refs)} only through the exact
+   * captured-array window the lazy print-finale lowering emits: an 8-op
+   * bank scratch stage, the 5-op {@code HeapClosureOps.captureWords}
+   * prefix copy, the 5-op {@code HeapClosureOps.captureRefs} prefix
+   * copy (18 ops before {@code new}), then {@code new}/{@code dup},
+   * the owned infos window at the declared private target index, and
+   * the capture initializer into local 2. Every Thunk initializer in an
+   * allocating method must be this capture initializer (never the
+   * strict {@code (Info)} initializer the ordinary private-thunk lane
+   * pins); every allocation target must resolve to a unique declared
+   * same-owner private Thunk row with the exact capture geometry
+   * (never a public, undeclared or wrong-kind row); single-info private
+   * closure bodies keep the straight-line transfer discipline (no
+   * reserve, push or pop, no allocation in the entered inner body, at
+   * most the allocation-site locals).
+   */
+  private static void checkCaptureThunkWindows(String ctx, FinishedMethod method,
+      List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos) {
+    List<Op> code = method.code();
+    String owner = method.owner();
+    Binding entry = method.binding();
+    List<Integer> news = new ArrayList<>();
+    List<String> inits = new ArrayList<>();
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i).equals(new NewOp("ghcjvm.rts.Thunk"))) {
+        news.add(i);
+      }
+      if (code.get(i) instanceof InvokeOp call && call.op().equals("invokespecial")
+          && call.owner().equals("ghcjvm.rts.Thunk") && call.name().equals("<init>")) {
+        inits.add(call.descriptor());
+      }
+    }
+    if (!inits.stream().allMatch(CAPTURE_THUNK_INIT_DESC::equals)) {
+      throw new FinishedRefused("captured-thunk method mixes thunk initializers at " + ctx);
+    }
+    for (int i : news) {
+      checkCaptureAllocationWindow(ctx, entry, owner, code, i, scope, privateInfos);
+    }
+    for (MethodInfo info : method.infos()) {
+      if (info.kind() == InfoKind.THUNK && !isCaptureGeometry(info)) {
+        throw new FinishedRefused(
+            "captured-thunk info row disagrees with the capture geometry at " + ctx);
+      }
+    }
+    if (method.infos().size() == 1 && method.infos().get(0).kind() == InfoKind.THUNK) {
+      MethodInfo info = method.infos().get(0);
+      if (!isCaptureGeometry(info)) {
+        throw new FinishedRefused(
+            "captured-thunk info row disagrees with the capture geometry at " + ctx);
+      }
+      checkCapturedPrivateRow(ctx, entry, info, method, scope, privateInfos);
+      boolean frame = code.stream().anyMatch(op -> op instanceof InvokeOp call
+          && call.op().equals("invokevirtual") && call.owner().equals("ghcjvm.rts.Fiber")
+          && (call.name().equals("reserve") || call.name().equals("reserveCurrentSegment")
+              || call.name().equals("pushW") || call.name().equals("pushR")
+              || call.name().equals("pushInfo") || call.name().equals("popW")
+              || call.name().equals("popR")));
+      if (frame || (method.maxLocals() != 2 && method.maxLocals() != 5)) {
+        throw new FinishedRefused(
+            "captured-thunk private body leaves its straight-line transfer discipline at " + ctx);
+      }
+      if (!info.name().equals(method.name())) {
+        throw new FinishedRefused(
+            "captured-thunk private body disagrees with its method label at " + ctx);
+      }
+    }
+  }
+
+  /**
+   * The declared provenance of one captured private row: an owned
+   * recorded label after the public primary, carried by exactly one
+   * same-owner method whose sole info row is that capture-geometry
+   * Thunk under the row label. The module assembler owns the
+   * provided/label tables, so the primary here is the least same-owner
+   * info index in the supplied module scope, exactly as the ordinary
+   * private-thunk declaration computes it.
+   */
+  private static void checkCapturedPrivateRow(String ctx, Binding entry, MethodInfo info,
+      FinishedMethod method, List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos) {
+    int target = info.index();
+    if (privateInfos.stream().noneMatch(p -> p.owner().equals(entry) && p.label() == target)) {
+      throw new FinishedRefused("captured-thunk row lacks an owned recorded private label at " + ctx);
+    }
+    int primary = scope.stream().filter(m -> m.binding().equals(entry))
+        .flatMap(m -> m.infos().stream()).mapToInt(MethodInfo::index).min().orElse(target);
+    if (target <= primary) {
+      throw new FinishedRefused("captured-thunk row aliases its public primary at " + ctx);
+    }
+    List<FinishedMethod> targets = scope.stream().filter(m -> m.binding().equals(entry)
+        && m.infos().size() == 1 && m.infos().get(0).index() == target).toList();
+    if (targets.size() != 1) {
+      throw new FinishedRefused("captured-thunk row lacks a unique declared target method at " + ctx);
+    }
+    FinishedMethod targetMethod = targets.get(0);
+    if (!targetMethod.infos().get(0).equals(info) || !isCaptureGeometry(info)
+        || !info.name().equals(targetMethod.name())
+        || !targetMethod.name().equals("b" + target)
+        || !targetMethod.owner().equals(method.owner())) {
+      throw new FinishedRefused(
+          "captured-thunk row is not one declared capture-geometry THUNK method at " + ctx);
+    }
+  }
+
+  /** The exact 18-op captured-array prefix plus constructor against the owned infos window. */
+  private static void checkCaptureAllocationWindow(String ctx, Binding entry, String owner,
+      List<Op> code, int i, List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos) {
+    if (i < 18 || code.size() < i + 10
+        || !code.get(i - 18).equals(new LoadOp("aload", 1))
+        || !code.get(i - 17).equals(new FieldOp("getfield", "ghcjvm.rts.Fiber", "w", "[J"))
+        || !code.get(i - 16).equals(new LdcIntOp(0))
+        || !code.get(i - 15).equals(new LoadOp("aload", 1))
+        || !code.get(i - 14).equals(new FieldOp("getfield", "ghcjvm.rts.Fiber", "w", "[J"))
+        || !(code.get(i - 13) instanceof LdcIntOp)
+        || !code.get(i - 12).equals(new ArrayOp("laload"))
+        || !code.get(i - 11).equals(new ArrayOp("lastore"))
+        || !code.get(i - 10).equals(new LoadOp("aload", 1))
+        || !code.get(i - 9).equals(new FieldOp("getfield", "ghcjvm.rts.Fiber", "w", "[J"))
+        || !code.get(i - 8).equals(new LdcIntOp(1))
+        || !code.get(i - 7).equals(new InvokeOp("invokestatic", "ghcjvm.rts.HeapClosureOps",
+            "captureWords", "([JI)[J"))
+        || !code.get(i - 6).equals(new StoreOp("astore", 3))
+        || !code.get(i - 5).equals(new LoadOp("aload", 1))
+        || !code.get(i - 4).equals(new FieldOp("getfield", "ghcjvm.rts.Fiber", "r",
+            "[Ljava/lang/Object;"))
+        || !code.get(i - 3).equals(new LdcIntOp(0))
+        || !code.get(i - 2).equals(new InvokeOp("invokestatic", "ghcjvm.rts.HeapClosureOps",
+            "captureRefs", "([Ljava/lang/Object;I)[Ljava/lang/Object;"))
+        || !code.get(i - 1).equals(new StoreOp("astore", 4))
+        || !code.get(i).equals(new NewOp("ghcjvm.rts.Thunk"))
+        || !code.get(i + 1).equals(new DupOp())
+        || !code.get(i + 2).equals(new LoadOp("aload", 0))
+        || !code.get(i + 3).equals(new FieldOp("getfield", owner, "infos", "[Lghcjvm/rts/Info;"))
+        || !(code.get(i + 4) instanceof LdcIntOp target)
+        || !code.get(i + 5).equals(new ArrayOp("aaload"))
+        || !code.get(i + 6).equals(new LoadOp("aload", 3))
+        || !code.get(i + 7).equals(new LoadOp("aload", 4))
+        || !code.get(i + 8).equals(new InvokeOp("invokespecial", "ghcjvm.rts.Thunk", "<init>",
+            CAPTURE_THUNK_INIT_DESC))
+        || !code.get(i + 9).equals(new StoreOp("astore", 2))) {
+      throw new FinishedRefused(
+          "captured-thunk allocation leaves its exact captured-array window at " + ctx);
+    }
+    checkCaptureTarget(ctx, entry, target.value(), method, scope, privateInfos);
+  }
+
+  /**
+   * The allocation target provenance: the constructor target index must
+   * be the declared private capture-geometry Thunk row of this same
+   * entry (never a public, undeclared or wrong-kind row).
+   */
+  private static void checkCaptureTarget(String ctx, Binding entry, int target, FinishedMethod method,
+      List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos) {
+    if (privateInfos.stream().noneMatch(p -> p.owner().equals(entry) && p.label() == target)) {
+      throw new FinishedRefused("captured-thunk allocation targets an undeclared row at " + ctx);
+    }
+    List<FinishedMethod> targets = scope.stream().filter(m -> m.binding().equals(entry)
+        && m.infos().stream().anyMatch(info -> info.index() == target)).toList();
+    if (targets.size() != 1) {
+      throw new FinishedRefused(
+          "captured-thunk allocation lacks a unique declared target method at " + ctx);
+    }
+    FinishedMethod targetMethod = targets.get(0);
+    List<MethodInfo> rows = targetMethod.infos().stream()
+        .filter(info -> info.index() == target).toList();
+    if (rows.size() != 1) {
+      throw new FinishedRefused("captured-thunk allocation targets an ambiguous row at " + ctx);
+    }
+    MethodInfo row = rows.get(0);
+    if (!isCaptureGeometry(row) || !row.name().equals(targetMethod.name())
+        || !targetMethod.owner().equals(method.owner())) {
+      throw new FinishedRefused("captured-thunk allocation targets a non-captured row at " + ctx);
+    }
   }
 
   /**
