@@ -2400,6 +2400,24 @@ native-stm-app-lower-check-build: ## Strict STM application lowering checks (exa
 	  native-hs/plan-model/ModuleStmAppLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-app-lower-check"
 
+STM_CAPTURED_JSTG ?=
+.PHONY: native-stm-app-captured-check-build
+native-stm-app-captured-check-build: ## Build-only: compile the strict captured-STM-helper check (no capture execution; use native-stm-app-captured-check to run)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmappcapturedcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmapp-captured-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-app-captured-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmAppCapturedCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-app-captured-check"
+
+.PHONY: native-stm-app-captured-check
+native-stm-app-captured-check: native-stm-app-captured-check-build ## Run the strict captured-STM-helper check against the real admitted helper capture (requires STM_CAPTURED_JSTG)
+	@test -n "$(STM_CAPTURED_JSTG)" || { echo "native-stm-app-captured-check: set STM_CAPTURED_JSTG to the admitted captured CatchStmEntry.jstg.json" >&2; exit 2; }
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/stm-app-captured-check" "$(STM_CAPTURED_JSTG)" +RTS -M384m -RTS
+
 .PHONY: native-stm-main-lower-check-build
 .NOTPARALLEL: native-stm-main-lower-check-build
 native-stm-main-lower-check-build: ## Strict STM Main lowering checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
