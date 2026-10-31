@@ -78,6 +78,7 @@ main = do
   erasedVoidImportAssembly
   externalRoleRefusals
   emptyResultAssembly
+  wrunImportAssembly
   refusalRows
   putStrLn "ModuleProduceCheck: focused checks passed"
 
@@ -466,3 +467,76 @@ refusalRows = do
       [ ((LM.Identity "binding" unit ":Main" "main" "v" Nothing Nothing, "b0"), miniPlan (WorkerIdent unit ":Main" "main" "v") "b0")
       , ((LM.Identity "binding" unit ":Main" "main" "v" Nothing Nothing, "b1"), miniPlan (WorkerIdent unit ":Main" "main" "v") "b1")
       ]
+
+-- | The STM Main @$wrun*@ import wrapper contributes its saturated
+-- call site to the import rows. The scalar skeleton never sees the
+-- wrapper body (call-free single-block skeleton, no emitter plan),
+-- so without the @$wrun*@ lane the agreed row is missing and the
+-- lowering refuses the wrapper at its import-declaration gate. The
+-- agreed row replays the declared contract exactly as the lowering
+-- pins it: arity 1, @[void]@ actuals, @int@ result.
+wrunImportAssembly :: IO ()
+wrunImportAssembly = do
+  case produceModule wrunDoc docHash srcHash [] of
+    Left why -> ioError (userError ("wrun module refused: " ++ why))
+    Right pm -> do
+      assert "one wrun binding assembled" (length (mrBindings (pmRequest pm)) == 1)
+      assert "wrun wrapper yields its exact declared import row"
+        (mrImports (pmRequest pm) == [LM.Import wrunEntryKey 1 ["void"] (Just ["int"])])
+  assert "wrun body over an undeclared external refuses"
+    (isLeft (produceModule wrunUndeclaredDoc docHash srcHash []))
+  case produceModule wrunDroppedDoc docHash srcHash wrunDroppedPlans of
+    Left why -> ioError (userError ("dropped-call module refused: " ++ why))
+    Right pm -> assert "dropped call site removes the import row"
+      (mrImports (pmRequest pm) == [])
+  where
+    wrunTop name = AstIdent BindingEntity (Just "main") (Just "Main") "v" name Nothing Nothing
+    wrunVoid n = AstBinder
+      (AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just n)) [] Nothing
+    wrunRhs callee = AstClosure "reentrant" "dont-care" [] [wrunVoid 0, wrunVoid 1]
+      (AstApp callee [AstVar voidPrimIdentity]) (Just [rep "int"]) Nothing
+    wrunItem callee = AstBindGroup False
+      [AstBind (AstBinder (wrunTop "$wrunSuccess") [rep "lifted"] (Just True)) (wrunRhs callee)]
+    wrunDoc = AstDoc "2.2" "main" "Main" []
+      [wrunItem wrunEntryIdent] [] [] [wrunExternal]
+    wrunUndeclaredDoc = AstDoc "2.2" "main" "Main" []
+      [wrunItem wrunGhostIdent] [] [] [voidErasedExternal]
+    wrunDroppedDoc = AstDoc "2.2" "main" "Main" []
+      [AstBindGroup False [AstBind wrunPlainBinder wrunPlainRhs]] [] [] [wrunExternal]
+    wrunDroppedPlans =
+      [ ((wrunTopKey "plain", "b0"), miniPlan (WorkerIdent "main" "Main" "plain" "v") "b0")
+      ]
+    wrunPlainBinder = AstBinder (wrunTop "plain") [rep "lifted"] (Just True)
+    wrunPlainFormal = AstBinder
+      (AstIdent BindingEntity Nothing Nothing "v" "x" Nothing (Just 0)) [rep "int"] Nothing
+    wrunPlainRhs = AstClosure "reentrant" "dont-care" [] [wrunPlainFormal]
+      (AstOp (PrimOp "+#")
+        [AstVar (binderIdent wrunPlainFormal), AstLitArg (NumberLiteral "int" "1")]
+        [rep "int"] Nothing)
+      (Just [rep "int"]) Nothing
+
+-- | The declared @$wentry*@ helper: arity 1, function lifecycle,
+-- @int@ result reps (the contract the wrapper's saturated spine and
+-- the lowering's int protocol agree against).
+wrunEntryIdent :: AstIdent
+wrunEntryIdent = AstIdent BindingEntity (Just "main") (Just "CatchStmEntry") "v" "$wentrySuccess" Nothing Nothing
+
+wrunEntryKey :: LM.Identity
+wrunEntryKey = LM.Identity "binding" "main" "CatchStmEntry" "$wentrySuccess" "v" Nothing Nothing
+
+wrunExternal :: AstExternal
+wrunExternal = AstExternal wrunEntryIdent 1 "function" "other" (Just [rep "int"]) Nothing
+
+-- | A callee with no external declaration: the @$wrun*@ shape proof
+-- needs declared-import membership, so the wrapper lane never claims
+-- it and the scalar lane refuses the unnamable target.
+wrunGhostIdent :: AstIdent
+wrunGhostIdent = AstIdent BindingEntity (Just "b") (Just "Ext") "v" "$wentryGhost" Nothing Nothing
+
+-- | The exact compiler-reserved erased token declaration, so the
+-- refusal names the undeclared callee rather than the erased actual.
+voidErasedExternal :: AstExternal
+voidErasedExternal = AstExternal voidPrimIdentity 0 "absent" "other" (Just []) Nothing
+
+wrunTopKey :: String -> LM.Identity
+wrunTopKey name = LM.Identity "binding" "main" "Main" name "v" Nothing Nothing

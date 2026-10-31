@@ -1030,16 +1030,27 @@ assembleImports doc extDecl skels refCalls = do
 -- reps; the existing agreement ('agree') and declaration checks then
 -- validate REF sites exactly like scalar ones. Owned callees need no
 -- row and emit none; unproven callees emit none here and refuse later
--- at request validation through the alternative's refs.
+-- at request validation through the alternative's refs. The STM Main
+-- @$wrun*@ import wrappers ride this pass too: their saturated
+-- @(callee [void#])@ spine is likewise invisible to the scalar
+-- skeleton (call-free single-block skeleton, no emitter plan), so
+-- without this lane the agreed import row is never emitted.
 refImportSites
   :: AstDoc
   -> [(LM.Identity, [String], (TopItem, Bool))]
   -> [(LM.Identity, Integer, [String])]
   -> Either String [(AstIdent, Int, [String], [String])]
-refImportSites doc tops extDecl = concat <$> mapM siteOf refBodies
+refImportSites doc tops extDecl = concat <$> mapM siteOf (refBodies ++ wrunBodies)
   where
     refBodies =
       [(ident, rhs) | (ident, _, (TopClosure _ rhs, _)) <- tops, isRefBody ident]
+    -- The wrapper set is derived from the document shapes
+    -- ('mainWRunImportShape', hence 'classifyMainBinding'), never a
+    -- generated name; resolution reuses 'siteOf' unchanged, so the
+    -- spine agreement and the declaration checks below validate
+    -- @$wrun*@ sites exactly like scalar ones.
+    wrunBodies =
+      [(ident, rhs) | (ident, _, (TopClosure _ rhs, _)) <- tops, mainWRunImportShape doc ident]
     isRefBody ident = case refBodyShape doc ident of
       Just _ -> True
       Nothing -> False
