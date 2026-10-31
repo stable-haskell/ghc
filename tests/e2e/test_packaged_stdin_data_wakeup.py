@@ -170,6 +170,7 @@ class PackagedStdinDataWakeup(unittest.TestCase):
 
         run = base.procgroup.run
         compiler_argv = base.compiler_argv
+        native_sandboxed_argv = base.native_sandboxed_argv
         cli = test_native_installed_cli_basics.need_native_cmd(self, base.log_root())
         self.assertEqual(cli, (Path(base.INSTALL_HOME) / "bin/jvm-unknown-java25-ghc").resolve())
 
@@ -200,8 +201,22 @@ class PackagedStdinDataWakeup(unittest.TestCase):
                 )
             return run(argv, **kwargs)
 
+        def native_profile_with_tools(test, logdir, binary, cwd, env, profile):
+            # Profile construction invokes otool too. Bind the same qualified
+            # native tools as the reference compile; keep the program's run
+            # environment and the frozen profile/cleanup protocol unchanged.
+            native_env, record = native_oracle_tools.sealed_native_env_with_tools(
+                test, cli, Path(env["TMPDIR"]), Path(env["HOME"]),
+            )
+            (logdir / "native-profile-tools.json").write_text(
+                json.dumps(record, sort_keys=True, indent=2, default=str) + "\n",
+                encoding="utf-8",
+            )
+            return native_sandboxed_argv(test, logdir, binary, cwd, native_env, profile)
+
         with (patch.object(base.procgroup, "run", side_effect=run_with_native_tools),
-              patch.object(base, "compiler_argv", side_effect=role_argv)):
+              patch.object(base, "compiler_argv", side_effect=role_argv),
+              patch.object(base, "native_sandboxed_argv", side_effect=native_profile_with_tools)):
             base.PackagedStdinWakeup.test_01_park_gated_wakeup(self)
 
     def _live_pipe_run(self, logdir, exec_argv, elsewhere, run_env, events, t0):
