@@ -111,7 +111,8 @@ main = do
     ["--parked-routing-only"] -> parkedRoutingAssembly >> parkedCollectionAssembly
     ["--wrun-import-only"] -> wrunImportAssembly
     ["--print-driver-only"] -> printDriverAssembly
-    _ -> fail "expected no arguments, --parked-routing-only, --wrun-import-only or --print-driver-only"
+    ["--main1-case-only"] -> main1CaseExclusion
+    _ -> fail "expected no arguments, --parked-routing-only, --wrun-import-only, --print-driver-only or --main1-case-only"
 
 fullChecks :: IO ()
 fullChecks = do
