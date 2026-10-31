@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 09:41 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 09:48 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2340,6 +2340,24 @@ needs the legacy15-argument ModuleCodeWriter.ModuleSpec constructor after
 the new canonical spine argument. No Java tests ran. Earlier frozen09:23
 Array44/0 and Spine23/3 failures remain; those positive fixture descriptors
 were corrected in99fc, not reclassified as passes.
+
+Diagnostic compatibility overload in frozen99fc Java (author tree untouched)
+then strict package compile SUCCESS and Array44/0, Spine32/0, Replay228/0,
+EnvelopeMain51 PASS. ModuleCodeWriterCheck still16/353 FAIL; whole cohort
+`scheduler-java-corrected-compat-check-1` FAIL5.247s. Same exact16 failures
+reproduced on the qualifiedfd1 compiler/RTS JARs in1.068s
+(`module-writer-public-info-baseline-check-1`): old public Info-name expected
+strings/mutants predate acceptedfd1 public naming, not a scheduler regression.
+Retained consumer may repair those maintained expectations for the accepted
+source-binding public name, preserving exact opcode/count assertions and
+verbatim private/resume names. No native/oracle/golden weakening authorized.
+
+Root consequential review of native-context WIP found privateRows context
+would be dropped by the first WithScopes wrapper, including empty scopes.
+Returned in ROOT-CHECK-SLOT.json.NATIVE_CONTEXT_REVIEW_0947: preserve existing
+private validation or carry its metadata explicitly; mixed profiles must
+refuse rather than forget context. This is current source correction, not
+a reason to rerun a known failing installed build. Muse remains live owner.
 
 Last actual production diagnostic strict197-module compile/link SUCCESS,
 then REFUSES Main.b2 generic one-REF frame validation
