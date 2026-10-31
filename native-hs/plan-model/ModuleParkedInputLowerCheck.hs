@@ -115,6 +115,20 @@ main = do
                    , MethodInfo 12 ReturnPoint "b12" 1 0 1 0 1 False
                    ])
   awaitMethods <- right "awaitPark lowering" (lowerParkedInputMethods awaitDoc awaitReq awaitAlt)
+  checkFinishedContracts awaitReq awaitMethods
+  -- Dropping the bank restore leaves the popped payload as the sole
+  -- Java-local root: the contract must refuse at the saved-root
+  -- window rather than admit an unverifiable stream.
+  firstResume <- case [m | m <- awaitMethods, fmName m == "b" ++ show (rbaLabel awaitAlt + 1)] of
+    [m] -> pure m
+    _ -> fail "awaitPark first resume"
+  let forged = firstResume { fmCode = filter (/= FArrayStore) (fmCode firstResume) }
+  case validateFinishedMethod [mbId b | b <- mrBindings awaitReq]
+        (contractLabels awaitMethods)
+        awaitMethods forged of
+    Left got -> assert "missing bank restore refuses at the saved-root window"
+      ("local-root window" `isInfixOf` got)
+    Right _ -> fail "restoreless first resume unexpectedly validated"
   case awaitMethods of
     [entry, first, second] -> do
       assert "awaitPark lowers to entry plus two resumes"
@@ -164,6 +178,7 @@ main = do
   assert "old spelling resolves nothing in the renamed doc"
     (not (parkedInputShape awaitDocR awaitIdentity))
   awaitMethodsR <- right "renamed awaitPark lowering" (lowerParkedInputMethods awaitDocR awaitReqR awaitAltR)
+  checkFinishedContracts awaitReqR awaitMethodsR
   case awaitMethodsR of
     [entryR, firstR, secondR] -> do
       assert "renamed pipeline lowers the same three methods"
@@ -204,6 +219,28 @@ assert label condition = unless condition (fail label)
 
 right :: String -> Either String a -> IO a
 right label = either (fail . ((label ++ ": ") ++)) pure
+
+-- | Every emitted parked method must satisfy the exact
+-- finished-method contract (saved-root windows, W1/array/cast
+-- windows, call/return status): the envelope replays this same
+-- validator, so a green check here is the envelope gate in
+-- miniature. The awaitPark negative below proves the saved-root
+-- window discriminates (a dropped bank restore refuses).
+checkFinishedContracts :: ModuleRequest -> [FinishedMethod] -> IO ()
+checkFinishedContracts req methods = mapM_ checkOne methods
+  where
+    -- The request rows name each placed entry; every method info
+    -- index rides along so resume/private names resolve exactly as
+    -- the envelope's placement label map does (entry plus
+    -- continuation globals per binding).
+    provided = [mbId b | b <- mrBindings req]
+    checkOne m = case validateFinishedMethod provided (contractLabels methods) methods m of
+      Right () -> pure ()
+      Left why -> fail ("finished-method contract rejects " ++ fmName m ++ ": " ++ why)
+
+contractLabels :: [FinishedMethod] -> [(LM.Identity, Integer)]
+contractLabels methods =
+  [(fmBinding m, toInteger (miIndex info)) | m <- methods, info <- fmInfos m]
 
 unit, modul :: String
 unit = "parksynth"
@@ -519,6 +556,7 @@ checkReader = do
     (map miIndex infos == [20, 21, 22, 23]
       && [miKind i | i <- infos] == [Function, ReturnPoint, ReturnPoint, ReturnPoint])
   methods <- right "readerChild lowering" (lowerParkedInputMethods readerDoc readerReq readerAlt)
+  checkFinishedContracts readerReq methods
   assert "readerChild lowers to entry plus three resumes"
     (map fmName methods == ["b20", "b21", "b22", "b23"])
   assert "readerChild methods carry the request hashes and descriptor"
@@ -544,6 +582,7 @@ checkReader = do
   assert "renamed emit callee admits by body"
     (parkedInputShape readerDocR readerIdentity)
   methodsR <- right "renamed emit lowering" (lowerParkedInputMethods readerDocR readerReqR readerAltR)
+  checkFinishedContracts readerReqR methodsR
   assert "renamed emit call targets the placed sibling entry"
     ([ FLoadRef 0, FGetField "hs/parksynth/ParkMini" "infos" "[Lghcjvm/rts/Info;"
      , FLdcInt 40, FArrayLoad
@@ -692,6 +731,22 @@ checkWorkProg = do
     (map miIndex infos == [30, 31, 32, 33, 34, 35, 36, 37]
       && miFormalArity (last infos) == 1 && miIncomingR (last infos) == 1)
   methods <- right "$wprog lowering" (lowerParkedInputMethods workDoc workReq workAlt)
+  checkFinishedContracts workReq methods
+  -- The fifth resume pops the saved MVar# with no live successor
+  -- save to re-push (the take reads it from its local; the sat
+  -- action runs on the forked child): only the immediate bank
+  -- restore re-roots it. Dropping that store must refuse at the
+  -- VOID saved-root window, not validate a dangling payload.
+  fifthResume <- case [m | m <- methods, fmName m == "b" ++ show (rbaLabel workAlt + 5)] of
+    [m] -> pure m
+    _ -> fail "$wprog fifth resume"
+  let forgedFifth = fifthResume { fmCode = filter (/= FArrayStore) (fmCode fifthResume) }
+  case validateFinishedMethod [mbId b | b <- mrBindings workReq]
+        (contractLabels methods)
+        methods forgedFifth of
+    Left got -> assert "restoreless fifth take refuses at the VOID window"
+      ("local-root window" `isInfixOf` got)
+    Right _ -> fail "restoreless fifth take unexpectedly validated"
   let codes = concatMap fmCode methods
   assert "$wprog lowers to entry, six resumes and the sat action"
     (map fmName methods == ["b30", "b31", "b32", "b33", "b34", "b35", "b36", "b37"])
