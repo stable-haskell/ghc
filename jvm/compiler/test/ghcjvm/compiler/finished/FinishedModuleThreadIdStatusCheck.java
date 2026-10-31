@@ -332,8 +332,10 @@ public final class FinishedModuleThreadIdStatusCheck {
             "14"));
 
     // Resumed replay legs: the real bytes order the int-array
-    // CHECKCAST before the three IALOAD lanes, proving the mechanical
-    // descriptor path emits the restore the verifier needs.
+    // CHECKCAST before the three IALOAD lanes (the first lane's DUP
+    // plus its index sit between the cast and its IALOAD), proving
+    // the mechanical descriptor path emits the restore the verifier
+    // needs.
     List<CodeElement> resumedElements = replayElements(resumedDoc);
     List<String> resumedNames = instructionNames(resumedElements);
     int resumedCastAt = resumedNames.indexOf("CHECKCAST");
@@ -346,10 +348,37 @@ public final class FinishedModuleThreadIdStatusCheck {
       }
     }
     check("replay orders int-array checkcast before indexed iaload",
-        resumedCastAt >= 0 && resumedFirstLoadAt == resumedCastAt + 1
+        resumedCastAt >= 0 && resumedFirstLoadAt == resumedCastAt + 3
             && resumedNames.stream().filter(n -> n.equals("IALOAD")).count() == 3
             && resumedCast != null
             && resumedCast.type().descriptorString().equals("[I"));
+
+    // Changed-stream legs: the first-lane assertion above pins the
+    // DUP/index/IALOAD triple. A lone trailing lane without DUP
+    // verifies and replays with its IALOAD immediately after its
+    // index, while a DUP lane with no index or no IALOAD refuses.
+    String singleLane = BANK_LOAD + "," + CAST_INT_ARRAY + ","
+        + "{\"op\":\"ldc_int\",\"value\":1},{\"op\":\"iaload\"},"
+        + "{\"op\":\"istore\",\"slot\":5},"
+        + "{\"op\":\"ldc_int\",\"value\":0}," + IRETURN;
+    String singleDoc = doc(singleLane, "6");
+    expectVerifyAccepted("single no-dup int-array lane verifies", singleDoc);
+    List<CodeElement> singleElements = replayElements(singleDoc);
+    List<String> singleNames = instructionNames(singleElements);
+    int singleCastAt = singleNames.indexOf("CHECKCAST");
+    int singleLoadAt = singleNames.indexOf("IALOAD");
+    check("replay orders int-array checkcast before single indexed iaload",
+        singleCastAt >= 0 && singleLoadAt == singleCastAt + 2
+            && singleNames.stream().filter(n -> n.equals("IALOAD")).count() == 1);
+    expectVerifyRefused("dup int-array lane without an index refuses",
+        doc(BANK_LOAD + "," + CAST_INT_ARRAY + ","
+            + "{\"op\":\"dup\"},{\"op\":\"iaload\"},"
+            + "{\"op\":\"istore\",\"slot\":5},"
+            + "{\"op\":\"ldc_int\",\"value\":0}," + IRETURN, "6"));
+    expectVerifyRefused("dup int-array lane without its iaload refuses",
+        doc(BANK_LOAD + "," + CAST_INT_ARRAY + ","
+            + "{\"op\":\"dup\"},{\"op\":\"ldc_int\",\"value\":1},{\"op\":\"pop\"},"
+            + "{\"op\":\"ldc_int\",\"value\":0}," + IRETURN, "6"));
 
     System.out.println("checks=" + checks + " failures=" + failures);
     if (failures != 0) {

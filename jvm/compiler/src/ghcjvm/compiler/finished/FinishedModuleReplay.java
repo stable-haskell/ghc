@@ -1302,7 +1302,7 @@ public final class FinishedModuleReplay {
     checkCatchInstallWindows(ctx, method.code());
     checkModuleUnique(ctx, moduleMethods);
     checkPapOperand(ctx, method.owner(), moduleMethods, method.code());
-    checkFrameDiscipline(ctx, method.code());
+    checkFrameDiscipline(ctx, method.owner(), method.maxLocals(), method.code());
     if (lexical || algebraicOwnerMethod) {
       // Allocation, capture-copy and pool-read windows are source-bound as one strict profile.
     } else if (isCapturedThunkMethod(method)) {
@@ -2378,11 +2378,14 @@ public final class FinishedModuleReplay {
    * {@code checkTVarCastWindows}: the Fiber reference bank yields Object;
    * only its immediately loaded element may be cast to TVar, and the cast
    * must feed the exact {@code Stm.writeTVar} static through the OWN
-   * module's statics table. A forged TVar reference fails closed at the
-   * JVM checkcast before any transaction state is touched; TVar is never
-   * tag-dispatched, so no Con.info/Info.tag tail is required. S4
-   * entry/dispatch lowerings extend this window with their own reviewed
-   * shapes, never by broadening it.
+   * module's statics table. The force-read observe lane instead feeds a
+   * stored payload local through the required {@code checkcast TVar}
+   * into the exact {@code Stm.readTVarIO} static. A forged TVar
+   * reference fails closed at the JVM checkcast before any transaction
+   * state is touched; TVar is never tag-dispatched, so no
+   * Con.info/Info.tag tail is required. S4 entry/dispatch lowerings
+   * extend this window with their own reviewed shapes, never by
+   * broadening it.
    */
   private static void checkTVarCastWindows(String ctx, String owner, List<Op> code) {
     for (int i = 0; i < code.size(); i++) {
@@ -2399,30 +2402,47 @@ public final class FinishedModuleReplay {
             && bankIndex.value() < FIBER_REGISTER_CAPACITY
             && code.get(i - 1) instanceof ArrayOp array
             && array.op().equals("aaload");
-        if (!bankObject) {
+        if (bankObject) {
+          boolean writeWindow = i + 5 < code.size()
+              && code.get(i + 1) instanceof LoadOp selfLoad
+              && selfLoad.op().equals("aload") && selfLoad.slot() == 0
+              && code.get(i + 2) instanceof FieldOp statics
+              && isField(statics, "getfield", owner, "statics",
+                  "[Ljava/lang/Object;")
+              && code.get(i + 3) instanceof LdcIntOp slot
+              && slot.value() >= 0
+              && code.get(i + 4) instanceof ArrayOp value
+              && value.op().equals("aaload")
+              && code.get(i + 5) instanceof InvokeOp call
+              && call.op().equals("invokestatic")
+              && call.owner().equals("ghcjvm.rts.Stm")
+              && call.name().equals("writeTVar")
+              && call.descriptor().equals(
+                  "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V");
+          if (!writeWindow) {
+            throw new FinishedRefused(
+                "TVar cast does not feed the exact Stm.writeTVar window at " + ctx);
+          }
+          continue;
+        }
+        boolean slotFed = i >= 1
+            && code.get(i - 1) instanceof LoadOp payload
+            && payload.op().equals("aload") && payload.slot() >= 2;
+        boolean observeWindow = i + 1 < code.size()
+            && code.get(i + 1) instanceof InvokeOp call
+            && call.op().equals("invokestatic")
+            && call.owner().equals("ghcjvm.rts.Stm")
+            && call.name().equals("readTVarIO")
+            && call.descriptor().equals("(Lghcjvm/rts/TVar;)Ljava/lang/Object;");
+        if (slotFed && observeWindow) {
+          continue;
+        }
+        if (!slotFed) {
           throw new FinishedRefused(
               "TVar cast is not fed by Fiber.r array load at " + ctx);
         }
-        boolean writeWindow = i + 5 < code.size()
-            && code.get(i + 1) instanceof LoadOp selfLoad
-            && selfLoad.op().equals("aload") && selfLoad.slot() == 0
-            && code.get(i + 2) instanceof FieldOp statics
-            && isField(statics, "getfield", owner, "statics",
-                "[Ljava/lang/Object;")
-            && code.get(i + 3) instanceof LdcIntOp slot
-            && slot.value() >= 0
-            && code.get(i + 4) instanceof ArrayOp value
-            && value.op().equals("aaload")
-            && code.get(i + 5) instanceof InvokeOp call
-            && call.op().equals("invokestatic")
-            && call.owner().equals("ghcjvm.rts.Stm")
-            && call.name().equals("writeTVar")
-            && call.descriptor().equals(
-                "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V");
-        if (!writeWindow) {
-          throw new FinishedRefused(
-              "TVar cast does not feed the exact Stm.writeTVar window at " + ctx);
-        }
+        throw new FinishedRefused(
+            "TVar cast does not feed the exact Stm.readTVarIO window at " + ctx);
       }
     }
   }
@@ -2642,7 +2662,7 @@ public final class FinishedModuleReplay {
       throw new FinishedRefused("saved REF resume does not begin with its Info pop at " + ctx);
     }
     int local = ((StoreOp) code.get(payloadPop + 1)).slot();
-    boolean exact = payloadPop == infoPop + 3 && payloadPop > 0
+    boolean immediate = payloadPop == infoPop + 3 && payloadPop > 0
         && code.get(payloadPop - 1) instanceof LoadOp recv
         && recv.op().equals("aload") && recv.slot() == 1
         && payloadPop + 6 < code.size()
@@ -2654,7 +2674,9 @@ public final class FinishedModuleReplay {
         && code.get(payloadPop + 5) instanceof LoadOp root
         && root.op().equals("aload") && root.slot() == local
         && code.get(payloadPop + 6) instanceof ArrayOp store && store.op().equals("aastore");
-    if (!exact || local < 2 || local >= maxLocals) {
+    boolean observed =
+        isObserveWindow(code, payloadPop, infoPop, maxLocals, local);
+    if ((!immediate && !observed) || local < 2 || local >= maxLocals) {
       throw new FinishedRefused("saved REF payload lacks its bounded immediate local-root window at " + ctx);
     }
     if (!ordinaryReserves.isEmpty() || !stableReserves.isEmpty()) {
@@ -2679,17 +2701,140 @@ public final class FinishedModuleReplay {
     }
   }
 
-  /** Apply status codes transfer control and therefore return untouched. */
+  /**
+   * Force-read observe window for the saved TVar payload: the stored
+   * TVar is left banked while the paired atom unboxes from
+   * {@code Fiber.r[0]} through {@code Con$W1}/{@code w0} into a
+   * bounded two-slot word local (no calls), then the SAME stored
+   * local feeds the required {@code checkcast TVar} into exactly one
+   * pinned {@code Stm.readTVarIO} static whose result stores to a
+   * bounded reference local. No other call may appear between the
+   * store and the observe call, and the observed TVar must be the
+   * stored payload.
+   */
+  private static boolean isObserveWindow(
+      List<Op> code, int payloadPop, int infoPop, int maxLocals, int local) {
+    if (payloadPop != infoPop + 3 || payloadPop < 1
+        || payloadPop + 12 >= code.size()) {
+      return false;
+    }
+    if (!(code.get(payloadPop - 1) instanceof LoadOp recv
+        && recv.op().equals("aload") && recv.slot() == 1)) {
+      return false;
+    }
+    if (!(code.get(payloadPop + 1) instanceof StoreOp stored
+        && stored.op().equals("astore") && stored.slot() == local)) {
+      return false;
+    }
+    if (!code.get(payloadPop + 2).equals(new LoadOp("aload", 1))
+        || !(code.get(payloadPop + 3) instanceof FieldOp bank
+            && isField(bank, "getfield", "ghcjvm.rts.Fiber", "r",
+                "[Ljava/lang/Object;"))
+        || !(code.get(payloadPop + 4) instanceof LdcIntOp zero
+            && zero.value() == 0)
+        || !code.get(payloadPop + 5).equals(new ArrayOp("aaload"))
+        || !code.get(payloadPop + 6)
+            .equals(new CheckCastOp("ghcjvm.rts.Con$W1"))
+        || !(code.get(payloadPop + 7) instanceof FieldOp word
+            && isField(word, "getfield", "ghcjvm.rts.Con$W1", "w0", "J"))
+        || !(code.get(payloadPop + 8) instanceof StoreOp unboxed
+            && unboxed.op().equals("lstore")
+            && unboxed.slot() >= 2 && unboxed.slot() < maxLocals - 1)
+        || !(code.get(payloadPop + 9) instanceof LoadOp payload
+            && payload.op().equals("aload") && payload.slot() == local)
+        || !code.get(payloadPop + 10)
+            .equals(new CheckCastOp("ghcjvm.rts.TVar"))
+        || !(code.get(payloadPop + 11) instanceof InvokeOp observe
+            && observe.op().equals("invokestatic")
+            && isTriple(new String[] {"ghcjvm.rts.Stm", "readTVarIO",
+                "(Lghcjvm/rts/TVar;)Ljava/lang/Object;"},
+                observe.owner(), observe.name(), observe.descriptor()))
+        || !(code.get(payloadPop + 12) instanceof StoreOp result
+            && result.op().equals("astore")
+            && result.slot() >= 2 && result.slot() < maxLocals)) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Apply status codes transfer control and therefore return untouched:
+   * every {@code Apply} call is either returned immediately or, for
+   * the value-producing {@code applyRef}/{@code applyWord} stages, an
+   * expected-{@code RETURN} guarded stage whose seven-op window
+   * ({@code dup}, {@code ldc -2}, {@code iadd}, {@code ifeq}, the
+   * immediate non-{@code RETURN} return, the joined label, and
+   * {@code pop}) continues staging only on {@code Abi.RETURN}. A
+   * method with a guarded stage must end the chain in a final
+   * {@code applyVoid} returned immediately.
+   */
   private static void checkApplyStatusWindows(String ctx, List<Op> code) {
+    List<Integer> staged = new ArrayList<>();
     for (int i = 0; i < code.size(); i++) {
       if (!(code.get(i) instanceof InvokeOp call) || !call.op().equals("invokestatic")
           || !isApplyStatus(call)) {
         continue;
       }
-      if (i + 1 >= code.size() || !(code.get(i + 1) instanceof IReturnOp)) {
-        throw new FinishedRefused("Apply status is not returned immediately at " + ctx);
+      if (i + 1 < code.size() && code.get(i + 1) instanceof IReturnOp) {
+        continue;
+      }
+      if ((call.name().equals("applyRef") || call.name().equals("applyWord"))
+          && isReturnGuard(code, i + 1)) {
+        staged.add(i);
+        continue;
+      }
+      throw new FinishedRefused("Apply status is not returned immediately at " + ctx);
+    }
+    if (!staged.isEmpty()) {
+      int last = -1;
+      for (int i = code.size() - 1; i >= 0; i--) {
+        if (code.get(i) instanceof InvokeOp call && call.op().equals("invokestatic")
+            && isApplyStatus(call)) {
+          last = i;
+          break;
+        }
+      }
+      if (last < 0 || !(code.get(last) instanceof InvokeOp lastCall)
+          || !lastCall.name().equals("applyVoid") || last + 1 >= code.size()
+          || !(code.get(last + 1) instanceof IReturnOp)) {
+        throw new FinishedRefused(
+            "staged Apply chain lacks its final immediate applyVoid at " + ctx);
       }
     }
+  }
+
+  /**
+   * The exact expected-{@code RETURN} stage guard rooted at {@code j}:
+   * the duplicated status minus two is zero exactly for
+   * {@code Abi.RETURN} (2), so the {@code ifeq} edge rejoins staging
+   * at the following label (popping the spare copy) while any other
+   * status returns immediately.
+   */
+  private static boolean isReturnGuard(List<Op> code, int j) {
+    if (j + 6 >= code.size()) {
+      return false;
+    }
+    if (!(code.get(j) instanceof DupOp)) {
+      return false;
+    }
+    if (!(code.get(j + 1) instanceof LdcIntOp minus
+        && minus.value() == -2)) {
+      return false;
+    }
+    if (!(code.get(j + 2) instanceof IAddOp)) {
+      return false;
+    }
+    if (!(code.get(j + 3) instanceof IfEqOp branch)) {
+      return false;
+    }
+    if (!(code.get(j + 4) instanceof IReturnOp)) {
+      return false;
+    }
+    if (!(code.get(j + 5) instanceof LabelOp label)
+        || !label.name().equals(branch.target())) {
+      return false;
+    }
+    return code.get(j + 6) instanceof PopOp;
   }
 
   private static boolean isApplyStatus(InvokeOp call) {
@@ -3173,7 +3318,8 @@ public final class FinishedModuleReplay {
   private static final String[] PAP_OF_FUNCTION = {"ghcjvm.rts.Pap", "ofFunction",
       "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"};
 
-  private static void checkFrameDiscipline(String ctx, List<Op> code) {
+  private static void checkFrameDiscipline(
+      String ctx, String owner, int maxLocals, List<Op> code) {
     List<Integer> reserves = new ArrayList<>();
     List<Integer> failed = new ArrayList<>();
     List<Integer> pushes = new ArrayList<>();
@@ -3224,9 +3370,12 @@ public final class FinishedModuleReplay {
     }
     // The closed STM-family bool-push role fires on its exact install
     // statics alone; every legacy reserve/pop refusal below is
-    // untouched. A method carrying a bool push never reaches the
-    // generic roles: the atomic reserve lives inside the push, so an
-    // explicit reserve would be a second claim, not a missing one.
+    // untouched. A reserve-free method carrying a bool push runs the
+    // unchanged bool-push role: the atomic reserve lives inside the
+    // push, so an explicit reserve would be a second claim, not a
+    // missing one. A method combining a bool push with an explicit
+    // reserve is the bypass entry and runs the combined atomic-entry
+    // role beside it, never the reserve-free role.
     List<Integer> boolPush = new ArrayList<>();
     for (int i = 0; i < code.size(); i++) {
       if (code.get(i) instanceof InvokeOp call && call.op().equals("invokestatic")
@@ -3238,6 +3387,10 @@ public final class FinishedModuleReplay {
       }
     }
     if (!boolPush.isEmpty()) {
+      if (!reserves.isEmpty()) {
+        checkAtomicEntryRole(ctx, owner, maxLocals, code, boolPush);
+        return;
+      }
       checkBoolPushRole(ctx, code, boolPush);
       return;
     }
@@ -3423,6 +3576,200 @@ public final class FinishedModuleReplay {
     }
     if (papWindows != papOperands + papActions) {
       throw new FinishedRefused("bool frame push carries a stray Pap window at " + ctx);
+    }
+  }
+
+  /**
+   * Combined atomic-entry role for the STM retry-bypass entry: the
+   * explicit ordinary reserve, the resume {@code pushInfo} install,
+   * and the single-operand {@code AtomicallyFrame.push} bool-push
+   * through the {@code IfNe}/{@code reserveFailed} branch, re-entered
+   * through {@code Stm.enterNullaryAction} of the same slot action.
+   * The reserve-free dispatch frames keep the unchanged bool-push
+   * role; this role fires only when a bool push carries an explicit
+   * reserve. It pins exactly one ordinary reserve (no stable
+   * reserve), two untouched {@code reserveFailed} returns (one per
+   * branch), exactly one resume {@code pushInfo} with no other raw
+   * push or pop, exactly one atomic install and one entry call, and
+   * no {@code Stm.writeTVar} save; the capture prologue stays a
+   * labeled control-flow-free prefix whose {@code Pap} windows never
+   * leak past it.
+   */
+  private static void checkAtomicEntryRole(String ctx, String owner,
+      int maxLocals, List<Op> code, List<Integer> boolPush) {
+    if (boolPush.size() != 1) {
+      throw new FinishedRefused(
+          "atomic entry is not exactly one bool push install at " + ctx);
+    }
+    int p = boolPush.get(0);
+    InvokeOp push = (InvokeOp) code.get(p);
+    if (!push.op().equals("invokestatic")
+        || !isTriple(BOOL_PUSH_ATOMIC, push.owner(), push.name(),
+            push.descriptor())) {
+      throw new FinishedRefused(
+          "atomic entry bool push is not the atomic install at " + ctx);
+    }
+    int reserves = 0;
+    int stableReserves = 0;
+    int pushInfos = 0;
+    int rawEffects = 0;
+    int failed = 0;
+    int enters = 0;
+    int tvarSaves = 0;
+    for (Op op : code) {
+      if (!(op instanceof InvokeOp call)) {
+        continue;
+      }
+      if (call.op().equals("invokevirtual")
+          && call.owner().equals("ghcjvm.rts.Fiber")) {
+        if (call.name().equals("reserve")
+            && call.descriptor().equals("(II)Z")) {
+          reserves++;
+        } else if (call.name().equals("reserveCurrentSegment")
+            && call.descriptor().equals("(II)Z")) {
+          stableReserves++;
+        } else if (call.name().equals("reserveFailed")
+            && call.descriptor().equals("()I")) {
+          failed++;
+        } else if (call.name().equals("pushW")
+            || call.name().equals("pushR")
+            || call.name().equals("popR")
+            || call.name().equals("popW")) {
+          rawEffects++;
+        } else if (call.name().equals("pushInfo")
+            && call.descriptor().equals("(Lghcjvm/rts/Info;)V")) {
+          pushInfos++;
+        }
+      } else if (call.op().equals("invokestatic")
+          && isTriple(ENTER_NULLARY, call.owner(), call.name(),
+              call.descriptor())) {
+        enters++;
+      } else if (call.op().equals("invokestatic")
+          && call.owner().equals("ghcjvm.rts.Stm")
+          && call.name().equals("writeTVar")
+          && call.descriptor().equals(
+              "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V")) {
+        tvarSaves++;
+      }
+    }
+    if (reserves != 1 || stableReserves != 0) {
+      throw new FinishedRefused(
+          "atomic entry lacks exactly one explicit reserve at " + ctx);
+    }
+    if (failed != 2) {
+      throw new FinishedRefused(
+          "atomic entry lacks exactly two reserve_failed returns at " + ctx);
+    }
+    if (pushInfos != 1) {
+      throw new FinishedRefused(
+          "atomic entry lacks exactly one resume pushInfo at " + ctx);
+    }
+    if (rawEffects != 0) {
+      throw new FinishedRefused(
+          "atomic entry carries raw push or pop effects at " + ctx);
+    }
+    if (enters != 1) {
+      throw new FinishedRefused(
+          "atomic entry carries more than its entry call at " + ctx);
+    }
+    if (tvarSaves != 0) {
+      throw new FinishedRefused("atomic entry carries a TVar save at " + ctx);
+    }
+    int r = -1;
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof InvokeOp call
+          && call.op().equals("invokevirtual")
+          && isTriple(new String[] {"ghcjvm.rts.Fiber", "reserve", "(II)Z"},
+              call.owner(), call.name(), call.descriptor())) {
+        r = i;
+        break;
+      }
+    }
+    // Truncated inputs refuse here, never as an out-of-bounds read.
+    if (r < 3 || code.size() < p + 10) {
+      throw new FinishedRefused(
+          "atomic entry lacks its exact reserve edge at " + ctx);
+    }
+    if (p != r + 14) {
+      throw new FinishedRefused(
+          "atomic entry lacks its exact resume install at " + ctx);
+    }
+    if (!(code.get(0) instanceof LabelOp)) {
+      throw new FinishedRefused(
+          "atomic entry prefix is not a labeled entry prologue at " + ctx);
+    }
+    for (int k = 1; k < r - 3; k++) {
+      Op op = code.get(k);
+      if (op instanceof LabelOp || op instanceof GotoOp
+          || op instanceof IfNeOp || op instanceof IfEqOp
+          || op instanceof IfLtOp || op instanceof IReturnOp
+          || op instanceof AReturnOp || op instanceof ReturnOp) {
+        throw new FinishedRefused(
+            "atomic entry prologue carries control flow at " + ctx);
+      }
+    }
+    for (int k = 0; k + 4 < code.size(); k++) {
+      if (k >= r - 3 && isPapWindow(code, k)) {
+        throw new FinishedRefused(
+            "atomic entry carries a Pap window outside its capture prologue at "
+                + ctx);
+      }
+    }
+    if (!code.get(r - 3).equals(new LoadOp("aload", 1))
+        || !(code.get(r - 2) instanceof LdcIntOp)
+        || !(code.get(r - 1) instanceof LdcIntOp)
+        || !(code.get(r + 1) instanceof IfNeOp reserveBranch)
+        || !code.get(r + 2).equals(new LoadOp("aload", 1))
+        || !code.get(r + 3).equals(new InvokeOp("invokevirtual",
+            "ghcjvm.rts.Fiber", "reserveFailed", "()I"))
+        || !(code.get(r + 4) instanceof IReturnOp)
+        || !(code.get(r + 5) instanceof LabelOp reserveReady)
+        || !reserveReady.name().equals(reserveBranch.target())) {
+      throw new FinishedRefused(
+          "atomic entry lacks its exact reserve edge at " + ctx);
+    }
+    if (!code.get(r + 6).equals(new LoadOp("aload", 1))
+        || !code.get(r + 7).equals(new LoadOp("aload", 0))
+        || !(code.get(r + 8) instanceof FieldOp resumeInfo
+            && isField(resumeInfo, "getfield", owner, "infos",
+                "[Lghcjvm/rts/Info;"))
+        || !(code.get(r + 9) instanceof LdcIntOp)
+        || !code.get(r + 10).equals(new ArrayOp("aaload"))
+        || !code.get(r + 11).equals(new InvokeOp("invokevirtual",
+            "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"))
+        || !code.get(r + 12).equals(new LoadOp("aload", 1))
+        || !(code.get(r + 13) instanceof LoadOp action
+            && action.op().equals("aload")
+            && action.slot() >= 2 && action.slot() < maxLocals)) {
+      throw new FinishedRefused(
+          "atomic entry lacks its exact resume install at " + ctx);
+    }
+    int actionSlot = ((LoadOp) code.get(r + 13)).slot();
+    if (!(code.get(p + 1) instanceof IfNeOp installBranch)
+        || !code.get(p + 2).equals(new LoadOp("aload", 1))
+        || !code.get(p + 3).equals(new InvokeOp("invokevirtual",
+            "ghcjvm.rts.Fiber", "reserveFailed", "()I"))
+        || !(code.get(p + 4) instanceof IReturnOp)
+        || !(code.get(p + 5) instanceof LabelOp installReady)
+        || !installReady.name().equals(installBranch.target())
+        || !code.get(p + 6).equals(new LoadOp("aload", 1))
+        || !(code.get(p + 7) instanceof LoadOp reentry
+            && reentry.op().equals("aload") && reentry.slot() == actionSlot)
+        || !(code.get(p + 8) instanceof InvokeOp enter
+            && enter.op().equals("invokestatic")
+            && isTriple(ENTER_NULLARY, enter.owner(), enter.name(),
+                enter.descriptor()))
+        || !(code.get(p + 9) instanceof IReturnOp)
+        || p + 9 != code.size() - 1) {
+      throw new FinishedRefused(
+          "atomic entry lacks its exact success re-entry at " + ctx);
+    }
+    for (int index : new int[] {r + 3, p + 3}) {
+      if (index + 1 >= code.size()
+          || !(code.get(index + 1) instanceof IReturnOp)) {
+        throw new FinishedRefused(
+            "atomic entry reserve_failed is not returned untouched at " + ctx);
+      }
     }
   }
 
