@@ -6,9 +6,18 @@
 -- @catchSTM#@ application entry (two owned globals, same frame role
 -- over @CatchStmFrame.push@), the @catchSTM#@ sat-family entry (one
 -- sat, owned-global handler, capture through the existing
--- sat-capture interface), the fail-closed owed lanes (@atomically#@,
--- @newTVar#@, @readTVarIO#@, multi-sat families and sat-handlers),
--- the proposed RTS admissions and the join re-derivation.
+-- sat-capture interface), the @atomically#@ skeleton entry with an
+-- owned-global action (capture witness @$wentryRetryBypass@: one
+-- object operand through @AtomicallyFrame.push@, same closed
+-- bool-push window), the @newTVar#@ building block (capture witness
+-- @$wentrySuccess@: con-static initial through the module @statics@
+-- window, minted @TVar@ published to @Fiber.r[0]@, @Abi.RETURN@
+-- status), the @readTVarIO#@ building block (entry @tv@ formal staged
+-- from @r[0]@ through @checkcast TVar@, lifted result published back
+-- to @r[0]@), the fail-closed remainder lanes (sat-action
+-- @atomically#@, non-con-static @newTVar#@, non-formal @readTVarIO#@,
+-- multi-sat families and sat-handlers), the proposed RTS admissions
+-- and the join re-derivation.
 --
 -- Source-only: every document below is synthetic and built in code
 -- (unit @test-unit@, module @Worker@); no fixture files, no JVM
@@ -16,21 +25,22 @@
 -- (@-O1@): binder representations, @dont-care@ cost centres,
 -- @MkSolo#@ constructor identities, @catchRetry#@\/@catchSTM#@\/
 -- @atomically#@\/@newTVar#@\/@readTVarIO#@ primop names, the global
--- @void#@ token, and the absent @dead_end@ on application entries.
--- Operand and sat sub-bodies that the front end never inspects are
--- minimal synthetic closures; every SPINE field the classification or
--- lowering reads (closure headers, formal lists, primop operands,
--- result representations, cost centres, dead-end markers) mirrors the
--- capture field-for-field. The positives pin recognition facts, the
--- exact emitted op list, the closed lane infos and the join
--- re-derivation; the refusal tables pin the first deviation of every
--- non-member shape.
+-- @void#@ token, con-static @I#@ payloads, and the absent @dead_end@
+-- on application entries. Operand and sat sub-bodies that the front
+-- end never inspects are minimal synthetic closures; every SPINE
+-- field the classification or lowering reads (closure headers, formal
+-- lists, primop operands, result representations, cost centres,
+-- dead-end markers) mirrors the capture field-for-field. The
+-- positives pin recognition facts, the exact emitted op list, the
+-- closed lane infos and the join re-derivation; the refusal tables
+-- pin the first deviation of every non-member shape.
 --
 -- Main-document coverage: @Main.jstg.json@ exists under the expected
 -- name and carries no primop sites (only cross-module @App@ wrappers
 -- of the helper @$wentry*@ workers), so there is no Main-side
--- application fixture to pin; the helper-side @bypassProtected@
--- fixture below is the positive lane.
+-- application fixture to pin; the helper-side @bypassProtected@,
+-- @$wentryRetryBypass@ and @$wentrySuccess@ fixtures below are the
+-- positive lanes.
 module Main (main) where
 
 import Control.Monad (unless)
@@ -43,16 +53,17 @@ import FinishedMethod
   , MethodInfo (MethodInfo, miFormalArity)
   )
 import Jstg.Ast
-  ( AstArg (AstVar)
+  ( AstArg (AstVar, AstLitArg)
   , AstBind (AstBind)
   , AstBinder (..)
   , AstDoc (..)
   , AstExpr (AstApp, AstCase, AstLet, AstOp)
   , AstIdent (..)
   , AstItem (AstBindGroup)
+  , AstLiteral (NumberLiteral)
   , AstOperation (PrimOp)
   , AstRep (AstRep)
-  , AstRhs (AstClosure)
+  , AstRhs (AstClosure, AstConRhs)
   , AstAlt (AstAlt)
   , AstAltCon (DataAlt)
   , AstAltType (MultiAlt)
@@ -65,15 +76,24 @@ import ModuleRequest
   , RefBodyAlt (..)
   )
 import ModuleStmApp
-  ( CatchRetryAppShape (..)
+  ( AtomicallyAppShape (..)
+  , CatchRetryAppShape (..)
   , CatchStmAppShape (..)
+  , NewTVarAppShape (..)
+  , ReadTVarIOAppShape (..)
   , atomicallyAppDiagnosis
+  , atomicallyAppFacts
+  , atomicallyAppShape
   , catchRetryAppDiagnosis
   , catchRetryAppFacts
   , catchRetryAppShape
   , catchStmAppDiagnosis
   , newTVarAppDiagnosis
+  , newTVarAppFacts
+  , newTVarAppShape
   , readTVarIOAppDiagnosis
+  , readTVarIOAppFacts
+  , readTVarIOAppShape
   )
 import ModuleStmAppLower
 
@@ -89,7 +109,15 @@ main = do
     , satPositive
     , satRefusals
     , satPrivateRow
-    , failClosedSkeletons
+    , atomicallyPositive
+    , atomicallyRefusals
+    , atomicallyRequestRefusals
+    , newTVarPositive
+    , newTVarRefusals
+    , newTVarRequestRefusals
+    , readTVarIOPositive
+    , readTVarIORefusals
+    , readTVarIORequestRefusals
     , admissionsPin
     , joins
     ]
@@ -1139,6 +1167,8 @@ satPrivateRow = and <$> sequence
 
 -- --------------------------------------- fail-closed skeleton lanes
 
+-- --------------------------------------- atomically# skeleton lane
+
 skelActionIdent :: AstIdent
 skelActionIdent = AstIdent BindingEntity (Just "test-unit") (Just "Worker") "v" "act" Nothing (Just 0)
 
@@ -1157,10 +1187,26 @@ dsIdent = AstIdent BindingEntity Nothing Nothing "v" "ds" Nothing (Just 0)
 ipvIdent :: AstIdent
 ipvIdent = AstIdent BindingEntity Nothing Nothing "v" "ipv" Nothing (Just 0)
 
+intCon :: AstIdent
+intCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "I#" Nothing Nothing
+
 trivialRhs :: AstRhs
 trivialRhs = AstClosure "reentrant" "dont-care" [] [AstBinder voidIdent [] Nothing]
   (AstOp (PrimOp "retry#") [AstVar voidPrim] [lifted] Nothing)
   (Just [lifted]) (Just True)
+
+-- | Replace the scrutinee of the entry case body (the skeleton
+-- lanes all case on their primop scrutinee).
+setScrut :: AstExpr -> AstRhs -> AstRhs
+setScrut val (AstClosure update ccs free args (AstCase _ binder altTy alts) typeReps deadEnd) =
+  AstClosure update ccs free args (AstCase val binder altTy alts) typeReps deadEnd
+setScrut _ rhs = rhs
+
+-- | Replace the case binder of the entry case body.
+setCaseBinder :: AstBinder -> AstRhs -> AstRhs
+setCaseBinder val (AstClosure update ccs free args (AstCase scrut _ altTy alts) typeReps deadEnd) =
+  AstClosure update ccs free args (AstCase scrut val altTy alts) typeReps deadEnd
+setCaseBinder _ rhs = rhs
 
 -- | A minimal @atomically#@ skeleton, mirroring the @$wentryRetryBypass@
 -- spine (void formal, lifted binder, single @atomically#@ scrutinee
@@ -1187,17 +1233,322 @@ atomicDoc = AstDoc "2.2-draft" "test-unit" "Worker" []
   , AstBindGroup False [AstBind (AstBinder skelContIdent [lifted] (Just True)) trivialRhs]
   ] [] [] []
 
+atomicActionKey :: LM.Identity
+atomicActionKey = LM.Identity "binding" "test-unit" "Worker" "act" "v" (Just 0) Nothing
+
+-- | The atomically entry keeps its owned-global action as the only
+-- request reachability edge; the case continuation is sibling-owned.
 atomicAlt :: RefBodyAlt
-atomicAlt = RefBodyAlt atomicEntryKey 31 Function 1 31 [] [] ["void"] ["int"]
+atomicAlt = RefBodyAlt atomicEntryKey 31 Function 1 31 [atomicActionKey] [] ["void"] ["int"]
+
+atomicEntryBinding :: ModuleBinding
+atomicEntryBinding = ModuleBinding atomicEntryKey LM.KindFunction (Just 31) (Just 1)
+  (Just ["void"]) (Just ["int"]) Nothing Nothing [atomicActionKey] Nothing
+  (Just (BodyInfo "b31.info" ["void"] [] Nothing))
+
+atomicActionBinding :: ModuleBinding
+atomicActionBinding = ModuleBinding atomicActionKey LM.KindFunction (Just 32) (Just 1)
+  (Just ["void"]) (Just ["lifted"]) Nothing Nothing [] Nothing Nothing
+
+atomicReq :: ModuleRequest
+atomicReq = ModuleRequest "test-unit" "Worker" (replicate 64 'a') (replicate 64 'b')
+  [atomicEntryKey, atomicActionKey] Nothing
+  [] [] [] [] []
+  [atomicEntryBinding, atomicActionBinding]
+  [atomicEntryKey, atomicActionKey] [] []
+  [atomicAlt]
+
+atomicPushOp :: FinishedOp
+atomicPushOp = FInvokeStatic "ghcjvm.rts.AtomicallyFrame" "push" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Z"
+
+atomicEnterOp :: FinishedOp
+atomicEnterOp = FInvokeStatic "ghcjvm.rts.Stm" "enterNullaryAction" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
+
+-- | The atomically entry lowers to the same closed bool-push window
+-- as the catchRetry lane with ONE object operand: the action Pap,
+-- the install, the untouched @reserveFailed@ failure edge, then the
+-- re-entry of the SAME action Pap.
+atomicExpectedCode :: [FinishedOp]
+atomicExpectedCode =
+  [ FLabel "b31"
+  , FLoadRef 1
+  , FLoadRef 0
+  , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+  , FLdcInt 32
+  , FArrayLoad
+  , FInvokeStatic "ghcjvm.rts.Pap" "ofFunction" "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
+  , atomicPushOp
+  , FIfNe "b31ok"
+  , FLoadRef 1
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+  , FIReturn
+  , FLabel "b31ok"
+  , FLoadRef 1
+  , FLoadRef 0
+  , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+  , FLdcInt 32
+  , FArrayLoad
+  , FInvokeStatic "ghcjvm.rts.Pap" "ofFunction" "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
+  , atomicEnterOp
+  , FIReturn
+  ]
+
+atomicExpected :: FinishedMethod
+atomicExpected = FinishedMethod atomicEntryKey owner "b31" "(Lghcjvm/rts/Fiber;)I"
+  (replicate 64 'a') (replicate 64 'b') 2 [MethodInfo 31 Function "b31" 1 0 0 0 0 False] atomicExpectedCode
+
+atomicallyPositive :: IO Bool
+atomicallyPositive = do
+  shapeOk <- assert "atomically source shape selects the entry" (atomicallyAppShape atomicDoc atomicEntryKey)
+  factsOk <- case atomicallyAppFacts atomicDoc atomicEntryKey of
+    Just shape -> assert "atomically facts carry entry, action and skeleton flags"
+      (shape == AtomicallyAppShape atomicEntryKey skelActionIdent False False False)
+    Nothing -> assert "atomically facts recognize the entry" False
+  refsOk <- case atomicallyAppFacts atomicDoc atomicEntryKey of
+    Just shape -> assert "atomically operand refs resolve to the owned action"
+      (atomicallyAppOperandRefs shape == Just [atomicActionKey])
+    Nothing -> assert "atomically operand refs resolve" False
+  crossOk <- and <$> sequence
+    [ assert "atomically shape does not claim an unknown identity"
+        (not (atomicallyAppShape atomicDoc otherKey))
+    , assert "catchRetry diagnosis refuses the atomically body"
+        (isLeft (catchRetryAppDiagnosis atomicDoc atomicEntryKey))
+    , assert "catchSTM diagnosis refuses the atomically body"
+        (catchStmAppDiagnosis atomicDoc atomicEntryKey
+          == Left "stm catchSTM# entry result is not lifted")
+    , assert "newTVar diagnosis refuses the atomically scrutinee"
+        (newTVarAppDiagnosis atomicDoc atomicEntryKey
+          == Left "stm newTVar# scrutinee names a different primop: atomically#")
+    , assert "readTVarIO diagnosis refuses the atomically scrutinee"
+        (readTVarIOAppDiagnosis atomicDoc atomicEntryKey
+          == Left "stm readTVarIO# scrutinee names a different primop: atomically#")
+    ]
+  case lowerAtomicallyAppMethod atomicDoc atomicReq atomicAlt of
+    Left err -> assert ("atomically lowering refused: " ++ err) False
+    Right method -> and <$> sequence
+      [ assert "atomically emits the exact expected method field-for-field" (method == atomicExpected)
+      , assert "atomically installs the one-object AtomicallyFrame push triple" (atomicPushOp `elem` fmCode method)
+      , assert "atomically installs no two-object push"
+          (FInvokeStatic "ghcjvm.rts.CatchRetryFrame" "push" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z" `notElem` fmCode method
+            && FInvokeStatic "ghcjvm.rts.CatchStmFrame" "push" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z" `notElem` fmCode method)
+      , assert "atomically enters through Stm.enterNullaryAction" (atomicEnterOp `elem` fmCode method)
+      , assert "atomically reads no reference bank slots" (countReads (fmCode method) == 0)
+      , assert "atomically materializes exactly two Pap windows" (countInfosLoads (fmCode method) == 2)
+      , assert "atomically failure branch returns reserveFailed untouched"
+          (drop (length (fmCode method) - 14) (fmCode method)
+            == [ atomicPushOp
+               , FIfNe "b31ok", FLoadRef 1
+               , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I", FIReturn, FLabel "b31ok"
+               , FLoadRef 1
+               , FLoadRef 0
+               , FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt 32, FArrayLoad
+               , FInvokeStatic "ghcjvm.rts.Pap" "ofFunction" "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
+               , atomicEnterOp
+               , FIReturn ])
+      , assert "atomically writes no Fiber.next dispatch cell"
+          (not (any isNextPut (fmCode method)))
+      , assert "atomically join re-derives the minted method"
+          (checkStmAppJoin atomicDoc atomicReq atomicAlt method == Right ())
+      , assert "atomically join refuses a method with the push removed"
+          (isLeft (checkStmAppJoin atomicDoc atomicReq atomicAlt (method { fmCode = filter (/= atomicPushOp) (fmCode method) })))
+      , assert "atomically join refuses an altered push triple"
+          (isLeft (checkStmAppJoin atomicDoc atomicReq atomicAlt (method { fmCode = map alterPush (fmCode method) })))
+      , assert "atomically join refuses a malformed re-entry operand"
+          (isLeft (checkStmAppJoin atomicDoc atomicReq atomicAlt (method { fmCode = alterReentry (fmCode method) })))
+      , pure shapeOk
+      , pure factsOk
+      , pure refsOk
+      , pure crossOk
+      ]
+  where
+    isNextPut (FPutField "ghcjvm.rts.Fiber" "next" _) = True
+    isNextPut _ = False
+    alterPush op
+      | op == atomicPushOp = FInvokeStatic "ghcjvm.rts.CatchRetryFrame" "push" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"
+      | otherwise = op
+    alterReentry code = prefix ++ map alter suffix
+      where
+        (prefix, suffix) = break (== FLabel "b31ok") code
+        alter (FLdcInt 32) = FLdcInt 33
+        alter op = op
+
+onAtomicRhs :: (AstRhs -> AstRhs) -> AstDoc -> AstDoc
+onAtomicRhs f = onTopRhs f "wentry"
+
+atomicMkOpBody :: [AstArg] -> [AstRep] -> AstExpr
+atomicMkOpBody args reps = AstOp (PrimOp "atomically#") args reps Nothing
+
+-- | A two-site entry: the outer @atomically#@ continuation cases on a
+-- second @atomically#@ scrutinee. Diagnosis refuses the second site;
+-- lowering never runs.
+atomicTwoRhs :: AstRhs
+atomicTwoRhs = AstClosure "reentrant" "dont-care" [] [AstBinder voidIdent [] Nothing]
+  (AstCase
+    (AstOp (PrimOp "atomically#") [AstVar skelActionIdent, AstVar voidPrim] [lifted] Nothing)
+    (AstBinder dsIdent [lifted] Nothing) (MultiAlt 1)
+    [AstAlt (DataAlt mkSoloCon) [AstBinder ipvIdent [unlifted] Nothing]
+      (AstCase
+        (AstOp (PrimOp "atomically#") [AstVar skelActionIdent, AstVar voidPrim] [lifted] Nothing)
+        (AstBinder dsIdent [lifted] Nothing) (MultiAlt 1)
+        [AstAlt (DataAlt mkSoloCon) [AstBinder ipvIdent [lifted] Nothing] (AstApp skelContIdent [])])])
+  (Just [intRep]) Nothing
+
+atomicTwoDoc :: AstDoc
+atomicTwoDoc = AstDoc "2.2-draft" "test-unit" "Worker" []
+  [ AstBindGroup False [AstBind (AstBinder atomicEntryIdent [lifted] (Just True)) atomicTwoRhs]
+  , AstBindGroup False [AstBind (AstBinder skelActionIdent [lifted] (Just True)) trivialRhs]
+  , AstBindGroup False [AstBind (AstBinder skelContIdent [lifted] (Just True)) trivialRhs]
+  ] [] [] []
+
+-- | A sat-action entry, mirroring the production @$wentrySuccess@
+-- skeleton shape at the action position: the action is a local, so no
+-- entry-time Pap exists and lowering stays fail-closed with the owed
+-- message.
+satAtomEntryIdent :: AstIdent
+satAtomEntryIdent = AstIdent BindingEntity (Just "test-unit") (Just "Worker") "v" "wentrySat" Nothing (Just 0)
+
+satAtomEntryKey :: LM.Identity
+satAtomEntryKey = LM.Identity "binding" "test-unit" "Worker" "wentrySat" "v" (Just 0) Nothing
+
+satAtomRhs :: AstRhs
+satAtomRhs = AstClosure "reentrant" "dont-care" [] [AstBinder voidIdent [] Nothing]
+  (AstCase
+    (AstOp (PrimOp "atomically#") [AstVar skelTvIdent, AstVar voidPrim] [lifted] Nothing)
+    (AstBinder dsIdent [lifted] Nothing) (MultiAlt 1)
+    [AstAlt (DataAlt mkSoloCon) [AstBinder ipvIdent [lifted] Nothing] (AstApp skelContIdent [])])
+  (Just [intRep]) Nothing
+
+satAtomDoc :: AstDoc
+satAtomDoc = AstDoc "2.2-draft" "test-unit" "Worker" []
+  [ AstBindGroup False [AstBind (AstBinder satAtomEntryIdent [lifted] (Just True)) satAtomRhs]
+  , AstBindGroup False [AstBind (AstBinder skelContIdent [lifted] (Just True)) trivialRhs]
+  ] [] [] []
+
+satAtomAlt :: RefBodyAlt
+satAtomAlt = RefBodyAlt satAtomEntryKey 34 Function 1 34 [] [] ["void"] ["int"]
+
+atomicallyRefusals :: IO Bool
+atomicallyRefusals = and <$> sequence
+  [ assert "wrong full entry identity refuses"
+      (not (atomicallyAppShape atomicDoc otherKey))
+  , assert "missing entry refuses"
+      (atomicallyAppDiagnosis (dropTop "wentry" atomicDoc) atomicEntryKey
+        == Left "stm atomically# entry is missing from the source document")
+  , assert "recursive group refuses"
+      (atomicallyAppDiagnosis (setRecTop "wentry" True atomicDoc) atomicEntryKey
+        == Left "stm atomically# source entry belongs to a recursive binding group")
+  , assert "duplicate entry refuses"
+      (isLeft (atomicallyAppDiagnosis (dupTop "wentry" atomicDoc) atomicEntryKey))
+  , assert "non-reentrant closure refuses"
+      (not (atomicallyAppShape (onAtomicRhs (setUpdate "updatable") atomicDoc) atomicEntryKey))
+  , assert "two formals refuse"
+      (not (atomicallyAppShape (onAtomicRhs (setArgs [voidBinder, voidBinder]) atomicDoc) atomicEntryKey))
+  , assert "non-erased formal refuses"
+      (not (atomicallyAppShape (onAtomicRhs (setArgs [liftedBinder]) atomicDoc) atomicEntryKey))
+  , assert "non-lifted entry binder refuses"
+      (not (atomicallyAppShape (onTopBinder (setBinderReps []) "wentry" atomicDoc) atomicEntryKey))
+  , assert "different primop refuses"
+      (atomicallyAppDiagnosis (onAtomicRhs (setScrut (AstOp (PrimOp "catchRetry#") [AstVar skelActionIdent, AstVar voidPrim] [lifted] Nothing)) atomicDoc) atomicEntryKey
+        == Left "stm atomically# entry has no atomically# case scrutinee")
+  , assert "application body refuses"
+      (atomicallyAppDiagnosis (onAtomicRhs (setBody (AstApp skelActionIdent [])) atomicDoc) atomicEntryKey
+        == Left "stm atomically# entry has no atomically# case scrutinee")
+  , assert "two-site body refuses"
+      (atomicallyAppDiagnosis atomicTwoDoc atomicEntryKey
+        == Left "stm atomically# entry has more than one atomically# site")
+  , assert "three operands refuse"
+      (atomicallyAppDiagnosis (onAtomicRhs (setScrut (atomicMkOpBody [AstVar skelActionIdent, AstVar voidPrim, AstVar voidPrim] [lifted])) atomicDoc) atomicEntryKey
+        == Left "stm atomically# application does not take exactly two operands")
+  , assert "local void token refuses"
+      (atomicallyAppDiagnosis (onAtomicRhs (setScrut (atomicMkOpBody [AstVar skelActionIdent, AstVar voidIdent] [lifted])) atomicDoc) atomicEntryKey
+        == Left "stm atomically# void token is not the erased void#")
+  , assert "non-lifted scrutinee result refuses"
+      (atomicallyAppDiagnosis (onAtomicRhs (setScrut (atomicMkOpBody [AstVar skelActionIdent, AstVar voidPrim] [])) atomicDoc) atomicEntryKey
+        == Left "stm atomically# result is not lifted")
+  , case atomicallyAppDiagnosis satAtomDoc satAtomEntryKey of
+      Right shape -> assert "sat-action entry proves but stays fail-closed with the owed message"
+        (lowerAtomicallyAppMethod satAtomDoc satAtomReq satAtomAlt
+          == Left (owedAtomicallyMessage shape))
+      Left err -> assert ("sat-action proof refused: " ++ err) False
+  , case atomicallyAppDiagnosis ghostActionDoc atomicEntryKey of
+      Right _ -> assert "unowned global action stays fail-closed with the owed message"
+        (isLeft (lowerAtomicallyAppMethod ghostActionDoc atomicReq atomicAlt))
+      Left err -> assert ("unowned-action proof refused: " ++ err) False
+  ]
+  where
+    satAtomReq = ModuleRequest "test-unit" "Worker" (replicate 64 'a') (replicate 64 'b')
+      [satAtomEntryKey] Nothing [] [] [] [] []
+      [ModuleBinding satAtomEntryKey LM.KindFunction (Just 34) (Just 1)
+        (Just ["void"]) (Just ["int"]) Nothing Nothing [] Nothing
+        (Just (BodyInfo "b34.info" ["void"] [] Nothing))]
+      [satAtomEntryKey] [] [] [satAtomAlt]
+    ghostActionDoc = onAtomicRhs (setScrut (atomicMkOpBody [AstVar ghostIdent, AstVar voidPrim] [lifted])) atomicDoc
+
+atomicallyRequestRefusals :: IO Bool
+atomicallyRequestRefusals = and <$> sequence
+  [ assert "non-plain alternative refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc atomicReq caseAtomicAlt))
+  , assert "module mismatch refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc (atomicReq { mrModule = "Other" }) atomicAlt))
+  , assert "empty hashes refuse"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc (atomicReq { mrDocHash = "", mrSrcHash = "" }) atomicAlt))
+  , assert "inventory gap refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc (atomicReq { mrInventory = filter (/= atomicEntryKey) (mrInventory atomicReq) }) atomicAlt))
+  , assert "block entry gap refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc (atomicReq { mrBlockEntries = [] }) atomicAlt))
+  , assert "alternative gap refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc (atomicReq { mrBodyAlts = [] }) atomicAlt))
+  , assert "label mismatch refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc atomicReq (atomicAlt { rbaLabel = 32 })))
+  , assert "info index mismatch refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc atomicReq (atomicAlt { rbaInfoIndex = 30 })))
+  , assert "arity mismatch refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc atomicReq (atomicAlt { rbaArity = 2, rbaArgSpells = ["void", "void"] })))
+  , assert "spell mismatch refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc atomicReq (atomicAlt { rbaArgSpells = ["lifted"] })))
+  , assert "result mismatch refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc atomicReq (atomicAlt { rbaResultReps = ["lifted"] })))
+  , assert "dropped action ref refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc atomicReq (atomicAlt { rbaRefs = [] })))
+  , assert "captures refuse"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc atomicReq (atomicAlt { rbaCaptures = [atomicActionKey] })))
+  , assert "missing entry row refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc (atomicReq { mrBindings = [atomicActionBinding] }) atomicAlt))
+  , assert "duplicate entry row refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc (atomicReq { mrBindings = mrBindings atomicReq ++ [atomicEntryBinding] }) atomicAlt))
+  , assert "non-function entry row refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc (atomicReq { mrBindings = [atomicEntryBinding { mbKind = LM.KindCaf }, atomicActionBinding] }) atomicAlt))
+  , assert "missing action row refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc (atomicReq { mrBindings = [atomicEntryBinding] }) atomicAlt))
+  , assert "nullary action operand refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc (atomicReq { mrBindings = [atomicEntryBinding, atomicActionBinding { mbArity = Just 0 }] }) atomicAlt))
+  , assert "non-lifted action operand refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc (atomicReq { mrBindings = [atomicEntryBinding, atomicActionBinding { mbResultReps = Just ["int"] }] }) atomicAlt))
+  , assert "uncovered action operand refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc (atomicReq { mrInventory = [atomicEntryKey] }) atomicAlt))
+  , assert "labelless action operand refuses"
+      (isLeft (lowerAtomicallyAppMethod atomicDoc (atomicReq { mrBindings = [atomicEntryBinding, atomicActionBinding { mbLabel = Nothing }] }) atomicAlt))
+  ]
+  where
+    caseAtomicAlt = RefCaseBodyAlt atomicEntryKey 31 Function 1 31 [atomicActionKey] [] ["void"] ["int"] []
+
+-- --------------------------------------- newTVar# building block
 
 -- | A minimal @newTVar#@ skeleton: the entry body itself is a case on
--- @newTVar#@ over an owned static, mirroring the outer step of the
--- @$wentry*@ transact skeleton.
+-- @newTVar#@ over an owned con-static, mirroring the outer step of
+-- the production @$wentrySuccess@ transact skeleton (initial @lvl1@,
+-- an @I#@ con static).
 tvarEntryIdent :: AstIdent
 tvarEntryIdent = AstIdent BindingEntity (Just "test-unit") (Just "Worker") "v" "wnew" Nothing (Just 0)
 
 tvarEntryKey :: LM.Identity
 tvarEntryKey = LM.Identity "binding" "test-unit" "Worker" "wnew" "v" (Just 0) Nothing
+
+tvarStaticKey :: LM.Identity
+tvarStaticKey = LM.Identity "binding" "test-unit" "Worker" "lvl" "v" (Just 0) Nothing
+
+tvarStaticRhs :: AstRhs
+tvarStaticRhs = AstConRhs "dont-care" intCon [AstLitArg (NumberLiteral "int" "0")] Nothing
 
 tvarRhs :: AstRhs
 tvarRhs = AstClosure "reentrant" "dont-care" [] [AstBinder voidIdent [] Nothing]
@@ -1210,15 +1561,211 @@ tvarRhs = AstClosure "reentrant" "dont-care" [] [AstBinder voidIdent [] Nothing]
 tvarDoc :: AstDoc
 tvarDoc = AstDoc "2.2-draft" "test-unit" "Worker" []
   [ AstBindGroup False [AstBind (AstBinder tvarEntryIdent [lifted] (Just True)) tvarRhs]
-  , AstBindGroup False [AstBind (AstBinder skelStaticIdent [lifted] (Just True)) trivialRhs]
+  , AstBindGroup False [AstBind (AstBinder skelStaticIdent [lifted] (Just True)) tvarStaticRhs]
   , AstBindGroup False [AstBind (AstBinder skelContIdent [lifted] (Just True)) trivialRhs]
   ] [] [] []
 
+-- | The newTVar entry keeps no operand refs: the initial value rides
+-- the sibling-placed module @statics@ row, and the minted @TVar@
+-- rides @Fiber.r[0]@. The declared result is the banked scrutinee
+-- result (@unlifted@), not the entry closure @type_reps@.
 tvarAlt :: RefBodyAlt
-tvarAlt = RefBodyAlt tvarEntryKey 32 Function 1 32 [] [] ["void"] ["lifted"]
+tvarAlt = RefBodyAlt tvarEntryKey 32 Function 1 32 [] [] ["void"] ["unlifted"]
 
--- | A minimal @readTVarIO#@ skeleton: the entry body is a case on
--- @readTVarIO#@ over a local @TVar@.
+tvarReq :: ModuleRequest
+tvarReq = (skelReq tvarDoc tvarEntryKey 32 ["unlifted"] tvarAlt)
+  { mrStatics = [LM.StaticEntry tvarStaticKey "static"]
+  , mrInventory = [tvarEntryKey, tvarStaticKey]
+  }
+
+tvarNewOp :: FinishedOp
+tvarNewOp = FInvokeStatic "ghcjvm.rts.Stm" "newTVar" "(Ljava/lang/Object;)Lghcjvm/rts/TVar;"
+
+-- | The newTVar block mints the @TVar@ from the con-static @statics@
+-- window, publishes it to @Fiber.r[0]@ through one bounded reference
+-- local, and returns @Abi.RETURN@.
+tvarExpectedCode :: [FinishedOp]
+tvarExpectedCode =
+  [ FLabel "b32"
+  , FLoadRef 0
+  , FGetField owner "statics" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FArrayLoad
+  , tvarNewOp
+  , FStoreRef 2
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FLoadRef 2
+  , FArrayStore
+  , FLdcInt 2
+  , FIReturn
+  ]
+
+tvarExpected :: FinishedMethod
+tvarExpected = FinishedMethod tvarEntryKey owner "b32" "(Lghcjvm/rts/Fiber;)I"
+  (replicate 64 'a') (replicate 64 'b') 3 [MethodInfo 32 Function "b32" 1 0 0 0 0 False] tvarExpectedCode
+
+newTVarPositive :: IO Bool
+newTVarPositive = do
+  shapeOk <- assert "newTVar source shape selects the entry" (newTVarAppShape tvarDoc tvarEntryKey)
+  factsOk <- case newTVarAppFacts tvarDoc tvarEntryKey of
+    Just shape -> assert "newTVar facts carry entry, initial and binder"
+      (shape == NewTVarAppShape tvarEntryKey skelStaticIdent dsIdent)
+    Nothing -> assert "newTVar facts recognize the entry" False
+  crossOk <- and <$> sequence
+    [ assert "newTVar shape does not claim an unknown identity"
+        (not (newTVarAppShape tvarDoc otherKey))
+    , assert "catchRetry diagnosis refuses the newTVar body"
+        (isLeft (catchRetryAppDiagnosis tvarDoc tvarEntryKey))
+    , assert "atomically diagnosis refuses the newTVar body"
+        (isLeft (atomicallyAppDiagnosis tvarDoc tvarEntryKey))
+    , assert "readTVarIO diagnosis refuses the newTVar scrutinee"
+        (readTVarIOAppDiagnosis tvarDoc tvarEntryKey
+          == Left "stm readTVarIO# scrutinee names a different primop: newTVar#")
+    ]
+  case lowerNewTVarAppMethod tvarDoc tvarReq tvarAlt of
+    Left err -> assert ("newTVar lowering refused: " ++ err) False
+    Right method -> and <$> sequence
+      [ assert "newTVar emits the exact expected method field-for-field" (method == tvarExpected)
+      , assert "newTVar mints through the Stm.newTVar triple" (tvarNewOp `elem` fmCode method)
+      , assert "newTVar reads the module statics window once"
+          (length [() | FGetField _ "statics" _ <- fmCode method] == 1)
+      , assert "newTVar mints no Pap window" (countInfosLoads (fmCode method) == 0)
+      , assert "newTVar performs no frame install"
+          (not (any isFrameInstall (fmCode method)))
+      , assert "newTVar publishes the TVar to Fiber.r[0] and returns Abi.RETURN"
+          (drop (length (fmCode method) - 7) (fmCode method)
+            == [ FLoadRef 1
+               , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+               , FLdcInt 0
+               , FLoadRef 2
+               , FArrayStore
+               , FLdcInt 2
+               , FIReturn ])
+      , assert "newTVar join re-derives the minted method"
+          (checkStmAppJoin tvarDoc tvarReq tvarAlt method == Right ())
+      , assert "newTVar join refuses a method with the mint removed"
+          (isLeft (checkStmAppJoin tvarDoc tvarReq tvarAlt (method { fmCode = filter (/= tvarNewOp) (fmCode method) })))
+      , assert "newTVar join refuses an altered mint triple"
+          (isLeft (checkStmAppJoin tvarDoc tvarReq tvarAlt (method { fmCode = map alterMint (fmCode method) })))
+      , assert "newTVar join refuses a missing statics row"
+          (isLeft (checkStmAppJoin tvarDoc (tvarReq { mrStatics = [] }) tvarAlt method))
+      , pure shapeOk
+      , pure factsOk
+      , pure crossOk
+      ]
+  where
+    isFrameInstall (FInvokeStatic o n _) = n == "push" && o `elem`
+      ["ghcjvm.rts.CatchRetryFrame", "ghcjvm.rts.CatchStmFrame", "ghcjvm.rts.AtomicallyFrame"]
+    isFrameInstall _ = False
+    alterMint op
+      | op == tvarNewOp = FInvokeStatic "ghcjvm.rts.Stm" "readTVarIO" "(Lghcjvm/rts/TVar;)Ljava/lang/Object;"
+      | otherwise = op
+
+onTvarRhs :: (AstRhs -> AstRhs) -> AstDoc -> AstDoc
+onTvarRhs f = onTopRhs f "wnew"
+
+tvarMkOpBody :: [AstArg] -> [AstRep] -> AstExpr
+tvarMkOpBody args reps = AstOp (PrimOp "newTVar#") args reps Nothing
+
+newTVarRefusals :: IO Bool
+newTVarRefusals = and <$> sequence
+  [ assert "wrong full entry identity refuses"
+      (not (newTVarAppShape tvarDoc otherKey))
+  , assert "missing entry refuses"
+      (newTVarAppDiagnosis (dropTop "wnew" tvarDoc) tvarEntryKey
+        == Left "stm newTVar# entry is missing from the source document")
+  , assert "recursive group refuses"
+      (newTVarAppDiagnosis (setRecTop "wnew" True tvarDoc) tvarEntryKey
+        == Left "stm newTVar# source entry belongs to a recursive binding group")
+  , assert "duplicate entry refuses"
+      (isLeft (newTVarAppDiagnosis (dupTop "wnew" tvarDoc) tvarEntryKey))
+  , assert "non-reentrant closure refuses"
+      (not (newTVarAppShape (onTvarRhs (setUpdate "updatable") tvarDoc) tvarEntryKey))
+  , assert "non-lifted entry binder refuses"
+      (not (newTVarAppShape (onTopBinder (setBinderReps []) "wnew" tvarDoc) tvarEntryKey))
+  , assert "application body refuses"
+      (newTVarAppDiagnosis (onTvarRhs (setBody (AstApp skelContIdent [])) tvarDoc) tvarEntryKey
+        == Left "stm newTVar# skeleton is not a case")
+  , assert "different scrutinee primop refuses"
+      (newTVarAppDiagnosis (onTvarRhs (setScrut (AstOp (PrimOp "atomically#") [AstVar skelActionIdent, AstVar voidPrim] [lifted] Nothing)) tvarDoc) tvarEntryKey
+        == Left "stm newTVar# scrutinee names a different primop: atomically#")
+  , assert "three operands refuse"
+      (newTVarAppDiagnosis (onTvarRhs (setScrut (tvarMkOpBody [AstVar skelStaticIdent, AstVar voidPrim, AstVar voidPrim] [unlifted])) tvarDoc) tvarEntryKey
+        == Left "stm newTVar# application does not take exactly two operands")
+  , assert "local initial value refuses"
+      (newTVarAppDiagnosis (onTvarRhs (setScrut (tvarMkOpBody [AstVar voidIdent, AstVar voidPrim] [unlifted])) tvarDoc) tvarEntryKey
+        == Left "stm newTVar# initial value is not an owned static")
+  , assert "unowned global initial proves but refuses lowering with a precise message"
+      (lowerNewTVarAppMethod (onTvarRhs (setScrut (tvarMkOpBody [AstVar ghostIdent, AstVar voidPrim] [unlifted])) tvarDoc) tvarReq tvarAlt
+        == Left "stm newTVar# initial value is not a top-level con-static binding")
+  , assert "non-con-static initial proves but refuses lowering with a precise message"
+      (lowerNewTVarAppMethod closureInitDoc tvarReq tvarAlt
+        == Left "stm newTVar# initial value is not a top-level con-static binding")
+  , assert "local void token refuses"
+      (newTVarAppDiagnosis (onTvarRhs (setScrut (tvarMkOpBody [AstVar skelStaticIdent, AstVar voidIdent] [unlifted])) tvarDoc) tvarEntryKey
+        == Left "stm newTVar# void token is not the erased void#")
+  , assert "non-unlifted scrutinee result refuses"
+      (newTVarAppDiagnosis (onTvarRhs (setScrut (tvarMkOpBody [AstVar skelStaticIdent, AstVar voidPrim] [lifted])) tvarDoc) tvarEntryKey
+        == Left "stm newTVar# result is not unlifted")
+  , assert "non-unlifted case binder refuses"
+      (newTVarAppDiagnosis (onTvarRhs (setCaseBinder (AstBinder dsIdent [lifted] Nothing)) tvarDoc) tvarEntryKey
+        == Left "stm newTVar# binder is not an unlifted local")
+  ]
+  where
+    closureInitDoc = AstDoc "2.2-draft" "test-unit" "Worker" []
+      [ AstBindGroup False [AstBind (AstBinder tvarEntryIdent [lifted] (Just True))
+          (setScrut (tvarMkOpBody [AstVar skelContIdent, AstVar voidPrim] [unlifted]) tvarRhs)]
+      , AstBindGroup False [AstBind (AstBinder skelStaticIdent [lifted] (Just True)) tvarStaticRhs]
+      , AstBindGroup False [AstBind (AstBinder skelContIdent [lifted] (Just True)) trivialRhs]
+      ] [] [] []
+
+newTVarRequestRefusals :: IO Bool
+newTVarRequestRefusals = and <$> sequence
+  [ assert "non-plain alternative refuses"
+      (isLeft (lowerNewTVarAppMethod tvarDoc tvarReq caseTvarAlt))
+  , assert "module mismatch refuses"
+      (isLeft (lowerNewTVarAppMethod tvarDoc (tvarReq { mrModule = "Other" }) tvarAlt))
+  , assert "empty hashes refuse"
+      (isLeft (lowerNewTVarAppMethod tvarDoc (tvarReq { mrDocHash = "", mrSrcHash = "" }) tvarAlt))
+  , assert "inventory gap refuses"
+      (isLeft (lowerNewTVarAppMethod tvarDoc (tvarReq { mrInventory = filter (/= tvarEntryKey) (mrInventory tvarReq) }) tvarAlt))
+  , assert "block entry gap refuses"
+      (isLeft (lowerNewTVarAppMethod tvarDoc (tvarReq { mrBlockEntries = [] }) tvarAlt))
+  , assert "alternative gap refuses"
+      (isLeft (lowerNewTVarAppMethod tvarDoc (tvarReq { mrBodyAlts = [] }) tvarAlt))
+  , assert "label mismatch refuses"
+      (isLeft (lowerNewTVarAppMethod tvarDoc tvarReq (tvarAlt { rbaLabel = 33 })))
+  , assert "info index mismatch refuses"
+      (isLeft (lowerNewTVarAppMethod tvarDoc tvarReq (tvarAlt { rbaInfoIndex = 31 })))
+  , assert "arity mismatch refuses"
+      (isLeft (lowerNewTVarAppMethod tvarDoc tvarReq (tvarAlt { rbaArity = 2, rbaArgSpells = ["void", "void"] })))
+  , assert "spell mismatch refuses"
+      (isLeft (lowerNewTVarAppMethod tvarDoc tvarReq (tvarAlt { rbaArgSpells = ["lifted"] })))
+  , assert "result mismatch refuses"
+      (isLeft (lowerNewTVarAppMethod tvarDoc tvarReq (tvarAlt { rbaResultReps = ["lifted"] })))
+  , assert "operand refs refuse"
+      (isLeft (lowerNewTVarAppMethod tvarDoc tvarReq (tvarAlt { rbaRefs = [tvarStaticKey] })))
+  , assert "captures refuse"
+      (isLeft (lowerNewTVarAppMethod tvarDoc tvarReq (tvarAlt { rbaCaptures = [tvarStaticKey] })))
+  , assert "missing entry row refuses"
+      (isLeft (lowerNewTVarAppMethod tvarDoc (tvarReq { mrBindings = [] }) tvarAlt))
+  , assert "missing con-static slot refuses"
+      (isLeft (lowerNewTVarAppMethod tvarDoc (tvarReq { mrStatics = [] }) tvarAlt))
+  , assert "wrong-lifetime con-static row refuses"
+      (isLeft (lowerNewTVarAppMethod tvarDoc (tvarReq { mrStatics = [LM.StaticEntry tvarStaticKey "caf"] }) tvarAlt))
+  , assert "duplicate con-static rows refuse"
+      (isLeft (lowerNewTVarAppMethod tvarDoc (tvarReq { mrStatics = mrStatics tvarReq ++ [LM.StaticEntry tvarStaticKey "static"] }) tvarAlt))
+  ]
+  where
+    caseTvarAlt = RefCaseBodyAlt tvarEntryKey 32 Function 1 32 [] [] ["void"] ["unlifted"] []
+
+-- --------------------------------------- readTVarIO# building block
+
+-- | A minimal @readTVarIO#@ block: the transact-worker shape with one
+-- unlifted @tv@ formal plus the erased @VOID@ token, casing on
+-- @readTVarIO#@ over the entry @tv@ formal itself.
 tioEntryIdent :: AstIdent
 tioEntryIdent = AstIdent BindingEntity (Just "test-unit") (Just "Worker") "v" "wread" Nothing (Just 0)
 
@@ -1226,7 +1773,8 @@ tioEntryKey :: LM.Identity
 tioEntryKey = LM.Identity "binding" "test-unit" "Worker" "wread" "v" (Just 0) Nothing
 
 tioRhs :: AstRhs
-tioRhs = AstClosure "reentrant" "dont-care" [] [AstBinder voidIdent [] Nothing]
+tioRhs = AstClosure "reentrant" "dont-care" []
+  [AstBinder skelTvIdent [unlifted] Nothing, AstBinder voidIdent [] Nothing]
   (AstCase
     (AstOp (PrimOp "readTVarIO#") [AstVar skelTvIdent, AstVar voidPrim] [lifted] Nothing)
     (AstBinder dsIdent [lifted] Nothing) (MultiAlt 1)
@@ -1239,8 +1787,257 @@ tioDoc = AstDoc "2.2-draft" "test-unit" "Worker" []
   , AstBindGroup False [AstBind (AstBinder skelContIdent [lifted] (Just True)) trivialRhs]
   ] [] [] []
 
+-- | The readTVarIO entry keeps no operand refs: the @TVar@ rides
+-- @Fiber.r[0]@ and the lifted result is published back to @r[0]@.
 tioAlt :: RefBodyAlt
-tioAlt = RefBodyAlt tioEntryKey 33 Function 1 33 [] [] ["void"] ["lifted"]
+tioAlt = RefBodyAlt tioEntryKey 33 Function 2 33 [] [] ["unlifted", "void"] ["lifted"]
+
+tioReq :: ModuleRequest
+tioReq = ModuleRequest "test-unit" "Worker" (replicate 64 'a') (replicate 64 'b')
+  [tioEntryKey] Nothing [] [] [] [] []
+  [ModuleBinding tioEntryKey LM.KindFunction (Just 33) (Just 2)
+    (Just ["unlifted", "void"]) (Just ["lifted"]) Nothing Nothing [] Nothing
+    (Just (BodyInfo "b33.info" ["unlifted", "void"] [] Nothing))]
+  [tioEntryKey] [] [] [tioAlt]
+
+tioReadOp :: FinishedOp
+tioReadOp = FInvokeStatic "ghcjvm.rts.Stm" "readTVarIO" "(Lghcjvm/rts/TVar;)Ljava/lang/Object;"
+
+-- | The readTVarIO block stages the incoming @TVar@ from @r[0]@
+-- through @checkcast TVar@, observes it, publishes the lifted result
+-- back to @Fiber.r[0]@ through one bounded reference local, and
+-- returns @Abi.RETURN@.
+tioExpectedCode :: [FinishedOp]
+tioExpectedCode =
+  [ FLabel "b33"
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FArrayLoad
+  , FCheckCast "ghcjvm.rts.TVar"
+  , FStoreRef 2
+  , FLoadRef 2
+  , tioReadOp
+  , FStoreRef 2
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FLoadRef 2
+  , FArrayStore
+  , FLdcInt 2
+  , FIReturn
+  ]
+
+tioExpected :: FinishedMethod
+tioExpected = FinishedMethod tioEntryKey owner "b33" "(Lghcjvm/rts/Fiber;)I"
+  (replicate 64 'a') (replicate 64 'b') 3 [MethodInfo 33 Function "b33" 2 0 1 0 0 False] tioExpectedCode
+
+readTVarIOPositive :: IO Bool
+readTVarIOPositive = do
+  shapeOk <- assert "readTVarIO source shape selects the entry" (readTVarIOAppShape tioDoc tioEntryKey)
+  factsOk <- case readTVarIOAppFacts tioDoc tioEntryKey of
+    Just shape -> assert "readTVarIO facts carry entry, TVar and binder"
+      (shape == ReadTVarIOAppShape tioEntryKey skelTvIdent dsIdent)
+    Nothing -> assert "readTVarIO facts recognize the entry" False
+  crossOk <- and <$> sequence
+    [ assert "readTVarIO shape does not claim an unknown identity"
+        (not (readTVarIOAppShape tioDoc otherKey))
+    , assert "catchRetry diagnosis refuses the readTVarIO body"
+        (isLeft (catchRetryAppDiagnosis tioDoc tioEntryKey))
+    , assert "atomically diagnosis refuses the readTVarIO body"
+        (isLeft (atomicallyAppDiagnosis tioDoc tioEntryKey))
+    , assert "newTVar diagnosis refuses the readTVarIO scrutinee"
+        (newTVarAppDiagnosis tioDoc tioEntryKey
+          == Left "stm newTVar# scrutinee names a different primop: readTVarIO#")
+    ]
+  case lowerReadTVarIOAppMethod tioDoc tioReq tioAlt of
+    Left err -> assert ("readTVarIO lowering refused: " ++ err) False
+    Right method -> and <$> sequence
+      [ assert "readTVarIO emits the exact expected method field-for-field" (method == tioExpected)
+      , assert "readTVarIO observes through the Stm.readTVarIO triple" (tioReadOp `elem` fmCode method)
+      , assert "readTVarIO stages the TVar through the exact checkcast feed"
+          (take 6 (fmCode method)
+            == [ FLabel "b33"
+               , FLoadRef 1
+               , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+               , FLdcInt 0
+               , FArrayLoad
+               , FCheckCast "ghcjvm.rts.TVar" ])
+      , assert "readTVarIO mints no Pap window" (countInfosLoads (fmCode method) == 0)
+      , assert "readTVarIO performs no frame install"
+          (not (any isFrameInstall (fmCode method)))
+      , assert "readTVarIO publishes the result to Fiber.r[0] and returns Abi.RETURN"
+          (drop (length (fmCode method) - 7) (fmCode method)
+            == [ FLoadRef 1
+               , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+               , FLdcInt 0
+               , FLoadRef 2
+               , FArrayStore
+               , FLdcInt 2
+               , FIReturn ])
+      , assert "readTVarIO join re-derives the minted method"
+          (checkStmAppJoin tioDoc tioReq tioAlt method == Right ())
+      , assert "readTVarIO join refuses a method with the observe removed"
+          (isLeft (checkStmAppJoin tioDoc tioReq tioAlt (method { fmCode = filter (/= tioReadOp) (fmCode method) })))
+      , assert "readTVarIO join refuses an altered observe triple"
+          (isLeft (checkStmAppJoin tioDoc tioReq tioAlt (method { fmCode = map alterRead (fmCode method) })))
+      , assert "readTVarIO join refuses a malformed bank slot"
+          (isLeft (checkStmAppJoin tioDoc tioReq tioAlt (method { fmCode = map alterSlot (fmCode method) })))
+      , pure shapeOk
+      , pure factsOk
+      , pure crossOk
+      ]
+  where
+    isFrameInstall (FInvokeStatic o n _) = n == "push" && o `elem`
+      ["ghcjvm.rts.CatchRetryFrame", "ghcjvm.rts.CatchStmFrame", "ghcjvm.rts.AtomicallyFrame"]
+    isFrameInstall _ = False
+    alterRead op
+      | op == tioReadOp = FInvokeStatic "ghcjvm.rts.Stm" "newTVar" "(Ljava/lang/Object;)Lghcjvm/rts/TVar;"
+      | otherwise = op
+    alterSlot (FStoreRef 2) = FStoreRef 3
+    alterSlot op = op
+
+onTioRhs :: (AstRhs -> AstRhs) -> AstDoc -> AstDoc
+onTioRhs f = onTopRhs f "wread"
+
+tioMkOpBody :: [AstArg] -> [AstRep] -> AstExpr
+tioMkOpBody args reps = AstOp (PrimOp "readTVarIO#") args reps Nothing
+
+-- | A non-formal-TVar entry: the @tv@ formal is a different local, so
+-- the observed @TVar@ only exists mid-entry and lowering stays
+-- fail-closed with the owed message.
+tioFreeTvIdent :: AstIdent
+tioFreeTvIdent = AstIdent BindingEntity Nothing Nothing "v" "stv2" Nothing (Just 0)
+
+tioFreeRhs :: AstRhs
+tioFreeRhs = AstClosure "reentrant" "dont-care" []
+  [AstBinder tioFreeTvIdent [unlifted] Nothing, AstBinder voidIdent [] Nothing]
+  (AstCase
+    (AstOp (PrimOp "readTVarIO#") [AstVar skelTvIdent, AstVar voidPrim] [lifted] Nothing)
+    (AstBinder dsIdent [lifted] Nothing) (MultiAlt 1)
+    [AstAlt (DataAlt mkSoloCon) [AstBinder ipvIdent [lifted] Nothing] (AstApp skelContIdent [])])
+  (Just [lifted]) Nothing
+
+tioFreeDoc :: AstDoc
+tioFreeDoc = AstDoc "2.2-draft" "test-unit" "Worker" []
+  [ AstBindGroup False [AstBind (AstBinder tioEntryIdent [lifted] (Just True)) tioFreeRhs]
+  , AstBindGroup False [AstBind (AstBinder skelContIdent [lifted] (Just True)) trivialRhs]
+  ] [] [] []
+
+tioFreeAlt :: RefBodyAlt
+tioFreeAlt = RefBodyAlt tioEntryKey 35 Function 2 35 [] [] ["unlifted", "void"] ["lifted"]
+
+readTVarIORefusals :: IO Bool
+readTVarIORefusals = and <$> sequence
+  [ assert "wrong full entry identity refuses"
+      (not (readTVarIOAppShape tioDoc otherKey))
+  , assert "missing entry refuses"
+      (readTVarIOAppDiagnosis (dropTop "wread" tioDoc) tioEntryKey
+        == Left "stm readTVarIO# entry is missing from the source document")
+  , assert "recursive group refuses"
+      (readTVarIOAppDiagnosis (setRecTop "wread" True tioDoc) tioEntryKey
+        == Left "stm readTVarIO# source entry belongs to a recursive binding group")
+  , assert "duplicate entry refuses"
+      (isLeft (readTVarIOAppDiagnosis (dupTop "wread" tioDoc) tioEntryKey))
+  , assert "non-reentrant closure refuses"
+      (not (readTVarIOAppShape (onTioRhs (setUpdate "updatable") tioDoc) tioEntryKey))
+  , assert "non-lifted entry binder refuses"
+      (not (readTVarIOAppShape (onTopBinder (setBinderReps []) "wread" tioDoc) tioEntryKey))
+  , assert "application body refuses"
+      (readTVarIOAppDiagnosis (onTioRhs (setBody (AstApp skelContIdent [])) tioDoc) tioEntryKey
+        == Left "stm readTVarIO# skeleton is not a case")
+  , assert "different scrutinee primop refuses"
+      (readTVarIOAppDiagnosis (onTioRhs (setScrut (AstOp (PrimOp "newTVar#") [AstVar skelStaticIdent, AstVar voidPrim] [unlifted] Nothing)) tioDoc) tioEntryKey
+        == Left "stm readTVarIO# scrutinee names a different primop: newTVar#")
+  , assert "three operands refuse"
+      (readTVarIOAppDiagnosis (onTioRhs (setScrut (tioMkOpBody [AstVar skelTvIdent, AstVar voidPrim, AstVar voidPrim] [lifted])) tioDoc) tioEntryKey
+        == Left "stm readTVarIO# application does not take exactly two operands")
+  , assert "global TVar refuses"
+      (readTVarIOAppDiagnosis (onTioRhs (setScrut (tioMkOpBody [AstVar skelActionIdent, AstVar voidPrim] [lifted])) tioDoc) tioEntryKey
+        == Left "stm readTVarIO# TVar is not a local")
+  , assert "local void token refuses"
+      (readTVarIOAppDiagnosis (onTioRhs (setScrut (tioMkOpBody [AstVar skelTvIdent, AstVar voidIdent] [lifted])) tioDoc) tioEntryKey
+        == Left "stm readTVarIO# void token is not the erased void#")
+  , assert "non-lifted scrutinee result refuses"
+      (readTVarIOAppDiagnosis (onTioRhs (setScrut (tioMkOpBody [AstVar skelTvIdent, AstVar voidPrim] [unlifted])) tioDoc) tioEntryKey
+        == Left "stm readTVarIO# result is not lifted")
+  , assert "non-lifted case binder refuses"
+      (readTVarIOAppDiagnosis (onTioRhs (setCaseBinder (AstBinder dsIdent [unlifted] Nothing)) tioDoc) tioEntryKey
+        == Left "stm readTVarIO# binder is not a lifted local")
+  , assert "void-only formals refuse lowering with a precise message"
+      (lowerReadTVarIOAppMethod voidOnlyDoc tioVoidReq tioVoidAlt
+        == Left "stm readTVarIO# entry does not take one unlifted tv plus one erased void formal")
+  , case readTVarIOAppDiagnosis tioFreeDoc tioEntryKey of
+      Right shape -> assert "non-formal TVar proves but stays fail-closed with the owed message"
+        (lowerReadTVarIOAppMethod tioFreeDoc tioFreeReq tioFreeAlt
+          == Left (owedReadTVarIOMessage shape))
+      Left err -> assert ("non-formal TVar proof refused: " ++ err) False
+  ]
+  where
+    voidOnlyRhs = AstClosure "reentrant" "dont-care" [] [AstBinder voidIdent [] Nothing]
+      (AstCase
+        (AstOp (PrimOp "readTVarIO#") [AstVar skelTvIdent, AstVar voidPrim] [lifted] Nothing)
+        (AstBinder dsIdent [lifted] Nothing) (MultiAlt 1)
+        [AstAlt (DataAlt mkSoloCon) [AstBinder ipvIdent [lifted] Nothing] (AstApp skelContIdent [])])
+      (Just [lifted]) Nothing
+    voidOnlyDoc = AstDoc "2.2-draft" "test-unit" "Worker" []
+      [ AstBindGroup False [AstBind (AstBinder tioEntryIdent [lifted] (Just True)) voidOnlyRhs]
+      , AstBindGroup False [AstBind (AstBinder skelContIdent [lifted] (Just True)) trivialRhs]
+      ] [] [] []
+    tioVoidAlt = RefBodyAlt tioEntryKey 36 Function 1 36 [] [] ["void"] ["lifted"]
+    tioVoidReq = ModuleRequest "test-unit" "Worker" (replicate 64 'a') (replicate 64 'b')
+      [tioEntryKey] Nothing [] [] [] [] []
+      [ModuleBinding tioEntryKey LM.KindFunction (Just 36) (Just 1)
+        (Just ["void"]) (Just ["lifted"]) Nothing Nothing [] Nothing
+        (Just (BodyInfo "b36.info" ["void"] [] Nothing))]
+      [tioEntryKey] [] [] [tioVoidAlt]
+    tioFreeReq = ModuleRequest "test-unit" "Worker" (replicate 64 'a') (replicate 64 'b')
+      [tioEntryKey] Nothing [] [] [] [] []
+      [ModuleBinding tioEntryKey LM.KindFunction (Just 35) (Just 2)
+        (Just ["unlifted", "void"]) (Just ["lifted"]) Nothing Nothing [] Nothing
+        (Just (BodyInfo "b35.info" ["unlifted", "void"] [] Nothing))]
+      [tioEntryKey] [] [] [tioFreeAlt]
+
+readTVarIORequestRefusals :: IO Bool
+readTVarIORequestRefusals = and <$> sequence
+  [ assert "non-plain alternative refuses"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc tioReq caseTioAlt))
+  , assert "module mismatch refuses"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc (tioReq { mrModule = "Other" }) tioAlt))
+  , assert "empty hashes refuse"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc (tioReq { mrDocHash = "", mrSrcHash = "" }) tioAlt))
+  , assert "inventory gap refuses"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc (tioReq { mrInventory = filter (/= tioEntryKey) (mrInventory tioReq) }) tioAlt))
+  , assert "block entry gap refuses"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc (tioReq { mrBlockEntries = [] }) tioAlt))
+  , assert "alternative gap refuses"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc (tioReq { mrBodyAlts = [] }) tioAlt))
+  , assert "label mismatch refuses"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc tioReq (tioAlt { rbaLabel = 34 })))
+  , assert "info index mismatch refuses"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc tioReq (tioAlt { rbaInfoIndex = 32 })))
+  , assert "arity mismatch refuses"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc tioReq (tioAlt { rbaArity = 1, rbaArgSpells = ["void"] })))
+  , assert "spell mismatch refuses"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc tioReq (tioAlt { rbaArgSpells = ["lifted", "void"] })))
+  , assert "result mismatch refuses"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc tioReq (tioAlt { rbaResultReps = ["int"] })))
+  , assert "operand refs refuse"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc tioReq (tioAlt { rbaRefs = [tioEntryKey] })))
+  , assert "captures refuse"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc tioReq (tioAlt { rbaCaptures = [tioEntryKey] })))
+  , assert "missing entry row refuses"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc (tioReq { mrBindings = [] }) tioAlt))
+  , assert "non-function entry row refuses"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc (tioReq { mrBindings = [tioEntryBinding { mbKind = LM.KindCaf }] }) tioAlt))
+  , assert "missing entry metadata refuses"
+      (isLeft (lowerReadTVarIOAppMethod tioDoc (tioReq { mrBindings = [tioEntryBinding { mbInfo = Nothing }] }) tioAlt))
+  ]
+  where
+    tioEntryBinding = ModuleBinding tioEntryKey LM.KindFunction (Just 33) (Just 2)
+      (Just ["unlifted", "void"]) (Just ["lifted"]) Nothing Nothing [] Nothing
+      (Just (BodyInfo "b33.info" ["unlifted", "void"] [] Nothing))
+    caseTioAlt = RefCaseBodyAlt tioEntryKey 33 Function 2 33 [] [] ["unlifted", "void"] ["lifted"] []
 
 skelReq :: AstDoc -> LM.Identity -> Integer -> [String] -> RefBodyAlt -> ModuleRequest
 skelReq _ key label spells alt = ModuleRequest "test-unit" "Worker"
@@ -1249,33 +2046,6 @@ skelReq _ key label spells alt = ModuleRequest "test-unit" "Worker"
     (Just ["void"]) (Just spells) Nothing Nothing [] Nothing
     (Just (BodyInfo ("b" ++ show label ++ ".info") ["void"] [] Nothing))]
   [key] [] [] [alt]
-
-failClosedSkeletons :: IO Bool
-failClosedSkeletons = do
-  atomicOk <- case atomicallyAppDiagnosis atomicDoc atomicEntryKey of
-    Right shape -> assert "atomically lowering fails closed with the owed message"
-      (lowerAtomicallyAppMethod atomicDoc (skelReq atomicDoc atomicEntryKey 31 ["int"] atomicAlt) atomicAlt
-        == Left (owedAtomicallyMessage shape))
-    Left err -> assert ("atomically proof refused: " ++ err) False
-  tvarOk <- case newTVarAppDiagnosis tvarDoc tvarEntryKey of
-    Right shape -> assert "newTVar lowering fails closed with the owed message"
-      (lowerNewTVarAppMethod tvarDoc (skelReq tvarDoc tvarEntryKey 32 ["lifted"] tvarAlt) tvarAlt
-        == Left (owedNewTVarMessage shape))
-    Left err -> assert ("newTVar proof refused: " ++ err) False
-  tioOk <- case readTVarIOAppDiagnosis tioDoc tioEntryKey of
-    Right shape -> assert "readTVarIO lowering fails closed with the owed message"
-      (lowerReadTVarIOAppMethod tioDoc (skelReq tioDoc tioEntryKey 33 ["lifted"] tioAlt) tioAlt
-        == Left (owedReadTVarIOMessage shape))
-    Left err -> assert ("readTVarIO proof refused: " ++ err) False
-  crossOk <- and <$> sequence
-    [ assert "atomically proof refuses a two-site body"
-        (isLeft (atomicallyAppDiagnosis doc entryKey))
-    , assert "newTVar proof refuses a non-case body"
-        (isLeft (newTVarAppDiagnosis doc entryKey))
-    , assert "readTVarIO proof refuses a non-case body"
-        (isLeft (readTVarIOAppDiagnosis doc entryKey))
-    ]
-  and <$> sequence [pure atomicOk, pure tvarOk, pure tioOk, pure crossOk]
 
 admissionsPin :: IO Bool
 admissionsPin = assert "proposed admissions name the exact verified RTS triples"
@@ -1300,10 +2070,18 @@ joins = and <$> sequence
       (checkStmAppJoin dirDoc dirRequest dirAlt dirExpected == Right ())
   , assert "join re-derives the sat catchSTM lane"
       (checkStmAppJoin satDoc satFullReq satFullAlt satExpected == Right ())
-  , assert "join refuses a method for an owed atomically skeleton"
-      (isLeft (checkStmAppJoin atomicDoc (skelReq atomicDoc atomicEntryKey 31 ["int"] atomicAlt) atomicAlt expected))
-  , assert "join refuses a method for an owed newTVar skeleton"
-      (isLeft (checkStmAppJoin tvarDoc (skelReq tvarDoc tvarEntryKey 32 ["lifted"] tvarAlt) tvarAlt expected))
+  , assert "join re-derives the atomically lane"
+      (checkStmAppJoin atomicDoc atomicReq atomicAlt atomicExpected == Right ())
+  , assert "join re-derives the newTVar lane"
+      (checkStmAppJoin tvarDoc tvarReq tvarAlt tvarExpected == Right ())
+  , assert "join re-derives the readTVarIO lane"
+      (checkStmAppJoin tioDoc tioReq tioAlt tioExpected == Right ())
+  , assert "join refuses a cross-lane supplied method"
+      (isLeft (checkStmAppJoin atomicDoc atomicReq atomicAlt tvarExpected))
+  , assert "join refuses a method for an owed sat-action atomically entry"
+      (isLeft (checkStmAppJoin satAtomDoc satAtomJoinReq satAtomAlt atomicExpected))
+  , assert "join refuses a method for an owed non-formal readTVarIO entry"
+      (isLeft (checkStmAppJoin tioFreeDoc tioFreeJoinReq tioFreeAlt tioExpected))
   ]
   where
     satJoinReq = ModuleRequest "test-unit" "Worker" (replicate 64 'a') (replicate 64 'b')
@@ -1312,3 +2090,15 @@ joins = and <$> sequence
         (Just ["unlifted", "void"]) (Just ["lifted"]) Nothing Nothing [] Nothing
         (Just (BodyInfo "b21.info" ["unlifted", "void"] [] Nothing))]
       [satEntryKey] [] [] [satAlt]
+    satAtomJoinReq = ModuleRequest "test-unit" "Worker" (replicate 64 'a') (replicate 64 'b')
+      [satAtomEntryKey] Nothing [] [] [] [] []
+      [ModuleBinding satAtomEntryKey LM.KindFunction (Just 34) (Just 1)
+        (Just ["void"]) (Just ["int"]) Nothing Nothing [] Nothing
+        (Just (BodyInfo "b34.info" ["void"] [] Nothing))]
+      [satAtomEntryKey] [] [] [satAtomAlt]
+    tioFreeJoinReq = ModuleRequest "test-unit" "Worker" (replicate 64 'a') (replicate 64 'b')
+      [tioEntryKey] Nothing [] [] [] [] []
+      [ModuleBinding tioEntryKey LM.KindFunction (Just 35) (Just 2)
+        (Just ["unlifted", "void"]) (Just ["lifted"]) Nothing Nothing [] Nothing
+        (Just (BodyInfo "b35.info" ["unlifted", "void"] [] Nothing))]
+      [tioEntryKey] [] [] [tioFreeAlt]

@@ -53,6 +53,7 @@ import ModuleRequest
   , CaseResume (..)
   )
 import ModuleStmApp (CatchStmAppShape (..), catchStmAppShape)
+import ModuleSchedSat (captureSlotEnv)
 import ModuleStmSatNest
 import qualified ModuleStmAppLower as AppLower
 
@@ -61,6 +62,7 @@ main = do
   ok <- and <$> sequence
     [ positiveShape
     , positiveLower
+    , slotWidthLayout
     , privateRows
     , joinRoundTrip
     , refusalTable
@@ -211,6 +213,10 @@ positiveLower = case lowerCatchStmSatNestMethod synthDoc synthReq nestAlt of
           && fmInfos method == [MethodInfo 41 Function "b41" 2 0 1 0 0 False])
     , assert "entry method bound covers both capture sites"
         (fmMaxLocals method == 11)
+    , assert "sole ref env slot packs at 2 with no word stores anywhere"
+        (FStoreRef 2 `elem` fmCode method
+          && FLoadRef 2 `elem` fmCode method
+          && null [() | FStoreWord _ <- fmCode method])
     , assert "entry emits the two proposed effects"
         (all (`isInfixOf` concatMap show (fmCode method))
           ["CatchStmFrame", "enterNullaryAction", "descriptor"])
@@ -220,6 +226,21 @@ positiveLower = case lowerCatchStmSatNestMethod synthDoc synthReq nestAlt of
         (last (fmCode method) == FIReturn
           && "reserveFailed" `isInfixOf` concatMap show (fmCode method))
     ]
+
+-- | The shared width-correct layout: words stride by two (JVM
+-- longs), refs follow after the last word half. Two words plus one
+-- ref land on 2/4/6 with five consumed slots, so the second word
+-- never overlaps the first ref; a lone word takes slot 2 alone.
+slotWidthLayout :: IO Bool
+slotWidthLayout = and <$> sequence
+  [ assert "two words plus one ref stride without overlap"
+      (captureSlotEnv [localIdent "w0" 20, localIdent "w1" 21] [localIdent "r0" 22]
+        == ([(localIdent "w0" 20, 2), (localIdent "w1" 21, 4), (localIdent "r0" 22, 6)], 5))
+  , assert "a lone word takes slot 2 with two consumed slots"
+      (captureSlotEnv [tvIdent] [] == ([(tvIdent, 2)], 2))
+  , assert "no words leaves refs packed from slot 2"
+      (captureSlotEnv [] [localIdent "r0" 22] == ([(localIdent "r0" 22, 2)], 1))
+  ]
 
 privateRows :: IO Bool
 privateRows = assert "nested-sat files the child and handler private rows"
