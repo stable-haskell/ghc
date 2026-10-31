@@ -124,6 +124,11 @@ import ModuleRefTailLower
   , RefStaticKind (..)
   , lowerRefTailMethod
   )
+import ModuleRefTailJoin
+  ( RefJoinRefusal (..)
+  , mainAttempt
+  , mainJoinContext
+  )
 import ModuleStmMainLower
 import ModuleStmMainTables (mkMainTables, mainTablesConIndex)
 
@@ -148,6 +153,7 @@ main = do
     , positiveDriverPrintLazy
     , positiveDriverPrintTwoLevel
     , positiveMain1Direct
+    , positiveMainJoinTables
     , positiveMain1Unit
     , positiveConString
     , positiveWrunWritesBypass
@@ -2697,6 +2703,48 @@ positiveMain1Direct = do
       , pure shapeOk
       , pure shapeOk2
       ]
+
+-- --------------------------------------- coordinator join wiring
+
+-- | The placed triples the coordinator derives for the direct unit
+-- continuation: one single-method entry per binding, so 'refDeclFor'
+-- resolves each declaration exactly.
+joinTriples :: [(LM.Identity, Integer, [MethodInfo])]
+joinTriples =
+  [ (main1Key, 51, [MethodInfo 51 Function "b51" 1 0 0 0 0 False])
+  , (drvKey, 41, [MethodInfo 41 Function "b41" 1 0 0 0 0 False])
+  , (doneStepKey, 24, [MethodInfo 24 Function "b24" 1 0 0 0 0 False])
+  ]
+
+-- | The coordinator-owned Main join path for the direct unit
+-- continuation: the join context resolves the entry declaration plus
+-- the proven driver, owned-tail target and resume declarations (the
+-- driver declaration was missing before this slice, so the lowering
+-- below refused with a contradiction); the tables-carrying attempt
+-- lowers the exact entry/resume pair over the validated empty
+-- tables; a disagreeing constructor table contradicts the join
+-- instead of resolving an index; and the With join re-derives every
+-- pair member.
+positiveMainJoinTables :: IO Bool
+positiveMainJoinTables = and <$> sequence
+  [ assert "main1 join context resolves entry, driver, target and resume decls"
+      (case mainJoinContext docMain1Direct [] [] joinTriples main1Key of
+        Right (ctx, item) -> item == main1DirectItem
+          && rcDecls ctx == [main1EntryDecl, drvEntryDecl, doneStepDecl, main1ResumeDecl]
+        Left _ -> False)
+  , case mainAttempt docMain1Direct [] [] [] joinTriples (main1Key, 51, [MethodInfo 51 Function "b51" 1 0 0 0 0 False]) docHash srcHash of
+      Just (Right methods) -> assert "main1 attempt lowers the exact pair through validated tables"
+        (methods == [expectedMain1Entry, expectedMain1ResumeDirect])
+      _ -> assert "main1 attempt lowers the exact pair through validated tables" False
+  , case mainAttempt docMain1Direct [] [] unitTable joinTriples (main1Key, 51, [MethodInfo 51 Function "b51" 1 0 0 0 0 False]) docHash srcHash of
+      Just (Left (RefJoinContradiction _)) -> assert "tables disagreement contradicts the join" True
+      _ -> assert "tables disagreement contradicts the join" False
+  , case (mainJoinContext docMain1Direct [] [] joinTriples main1Key, mkMainTables docMain1Direct []) of
+      (Right (ctx, _), Right mctx) -> assert "With join re-derives every pair member"
+        (and [ checkStmMainJoinWith ctx mctx docHash srcHash docMain1Direct main1DirectItem m == Right ()
+             | m <- [expectedMain1Entry, expectedMain1ResumeDirect] ])
+      _ -> assert "With join re-derives every pair member" False
+  ]
 
 -- --------------------------------------- unit nullary rebuild
 
