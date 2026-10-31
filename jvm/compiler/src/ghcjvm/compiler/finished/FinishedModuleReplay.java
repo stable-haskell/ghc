@@ -996,14 +996,17 @@ public final class FinishedModuleReplay {
           "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V"},
       new String[] {"ghcjvm.rts.Stm", "retry", "(Lghcjvm/rts/Fiber;)I"},
       // Additive STM application slice: the exact dispatch-frame
-      // install and action entry the direct catchRetry# application
-      // lowering emits, verified against CatchRetryFrame.push (atomic
-      // 2W4R reserve, begins the left child) and
-      // Stm.enterNullaryAction (void-step entry of the action Pap
-      // through Apply.applyVoid). The closed bool-push role in
-      // checkFrameDiscipline pins the exact window; no other frame or
-      // nesting entry admits here.
+      // install and action entry the direct catchRetry# and catchSTM#
+      // application lowerings emit, verified against
+      // CatchRetryFrame.push (atomic 2W4R reserve, begins the left
+      // child), CatchStmFrame.push (atomic 1W4R reserve, same
+      // two-object window) and Stm.enterNullaryAction (void-step
+      // entry of the action Pap through Apply.applyVoid). The closed
+      // bool-push role in checkFrameDiscipline pins the exact window;
+      // no other frame or nesting entry admits here.
       new String[] {"ghcjvm.rts.CatchRetryFrame", "push",
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"},
+      new String[] {"ghcjvm.rts.CatchStmFrame", "push",
           "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"},
       new String[] {"ghcjvm.rts.Stm", "enterNullaryAction",
           "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"});
