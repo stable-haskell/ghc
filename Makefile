@@ -5005,6 +5005,10 @@ rts-post-owner-migration-check: ## Run PostToOwnerMigrationCheck D-015 atomic-pu
 rts-migration-ownership-check: ## Run MigrationOwnershipCheck D-015 deferred-migration regression against prebuilt RTS/test artifacts (no rebuild here; one batched rts-test-build after admission, then focused runs)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.MigrationOwnershipCheck </dev/null
 
+.PHONY: rts-migration-abort-multi-pending-check
+rts-migration-abort-multi-pending-check: ## Run D-015 multi-pending abort regression against prebuilt RTS/test artifacts (one admitted build, no implicit rebuild)
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.MuseMigrationAbortMultiPendingCheck </dev/null
+
 .PHONY: rts-migration-executing-repro-check
 rts-migration-executing-repro-check: ## Run MigrationExecutingRepro old-API witness standalone against prebuilt RTS/test artifacts (parent RED builds only this file against old RTS; no rebuild here)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.MigrationExecutingRepro </dev/null

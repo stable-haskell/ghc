@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 09:58 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 10:46 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2260,17 +2260,34 @@ results; they do not qualify actual scheduling Haskell execution.
 
 | Owner | Actual state / owned paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root | Active integration/qualification; shared files and sole heavy executor | Check corrected final native scheduling snapshot, production request/lowering, then installed/copied-JAR scheduling acceptance. Preserve passing fd1 installation. |
-| Muse combined native production dee33907 | Live retained source-only workflow in `jvm-ghc-wt-muse-scheduling-clean-20261031`, clean source checkpoint54fd312fa (99fc fourteen-path correction plus native context/Java compatibility); source implementation/integration owner | Finish producer/forwarding/source resume scope/mechanical consumer chain, actual module validation, then Root fresh compiler/install/copied-JAR qualification. All shared feature writes explicitly loaned in its branch; Root executes and final-integrates. |
-| Four Muse child lanes (max) | Forwarding; actual-source scope/emitter plus native+Java validators; producer Envelope/Produce (both scheduler and raise); captured-module regressions. Disjoint file groups, no grandchildren | All four correction children completed and their changes are preserved in99fc. No children counted active at09:41; same parent assignment live. Future child workflows explicitly isolation:true, own-worktree-relative paths, no grandchildren. Parent owns the concrete native validation seam; useful Java compatibility/maintained-target work may proceed independently within actual slots. |
-| Prior source authors | Earlier children and raise actor completed; exact drafts and old worktrees retained, no duplicate active owners | Retained work assembled into source checkpoint; unfinished production wiring now under combined workflow, old writer reservations released. |
-| Memory/runtime component/ledger/oracle authors | Completed/retained | Runtime defects/component work already integrated and packaged92b/fd1; old runtime worktree/untracked reports preserved. No separate acceptance/runtime writer is active. |
+| Root | Active final integration/review and sole heavy executor; Root branch6fa455756 | Consume current b16 compiler fix, validate actual captured module, then build/install once and execute original scheduling source/copied-JAR acceptance. Preserve qualifiedfd1 installation. |
+| Muse compiler e68451d5 | Live fresh context continuing retained outcome, isolated `jvm-ghc-wt-muse-scheduling-current-20261031` at source checkpointbbd4fef01; native emitter/validation/producer plus mechanical consumer and additive Make/USAGE | Actual captured module now reaches Main.b16 reserve-order refusal. Own coherent source-to-JAR correction through Root execution; at most2 isolated children, no grandchildren; actual child identities/status in external status file. |
+| Runtime Muse c49dda6a | Completed normally10:25:55; D-015 source integrated6fa455756; no live child | New abort regression RED on old RTS, GREEN on corrected Scheduler; full MigrationOwnershipCheck and active-inbox29 PASS, cohort3.136s. No current runtime writer. |
+| Prior compiler dee33907 / authors | Completed normally10:35:09; all delivered source retained inbbd4fef01, including child-only helper/docs. No signal sent to ended CLI; no old children counted active | Prior contexts and incomplete coordination mirrors retained externally/old worktrees. Fresh context avoids stale shared-worktree workflow instructions. |
+| Other component/ledger/oracle authors | Completed/retained; no new Codex author dispatch | Reuse unchanged evidence. Extra writer capacity is unused while closing the concrete scheduling source contract, not occupied with unrelated research. |
 
-Allocation: Root1 + Muse integration owner1 + up4 isolated child authors =6
-maximum including all descendants; no other active external or Codex authors.
-Source-only authors cannot execute compilers/tests. One shared heavy job,
-Root-owned. Native/Java scope interface and producer dependencies are explicit;
-use fewer writers while a concrete interface or delivery is pending.
+Allocation: Root1 + compiler Muse1 + at most2 isolated children =4 potential
+writers, actual child status reported externally; at launch0 children. The two
+runtime slots are free after delivered correction. No queued/idle author counts
+as implementation. One heavy job Root-owned; all Muse source-only. Fresh finite
+source block ends11:42:59KST,256steps/4GiB/proc24/growth25GiB/journal2GiB/no-output1200;
+product caps unchanged. Every child must use isolation:true and worktree-relative
+write paths; no shared-parent edits. External retained status/REQUEST/OWNERSHIP:
+`~/.local/share/jvm-ghc-hourly-progress/muse-compiler-20261030/`.
+
+**Latest actual feedback:** native strict197-module build/link succeeded. Original
+captured scheduling now passes b3 prologue and exact MVar transfer, then refuses
+`frame reserve is not exactly one reserve before mutation at hs/main/Main.b16`
+(`native-scheduling-scratch-1038-check-1`,FAIL12.3828s). This is production module
+validation, not successful emission/JAR qualification. Latest maintained writer
+check stopped at javac dangling-doc-comment warning under-Werror
+(`writer-maintained-1044-check-1`,FAIL3.1486s); test execution UNRUN. Both findings
+are returned to continuing Muse ownership; no validation waiver. Earlier bound
+Array44/Spine32/Replay228/Envelope51 results remain distinct and carried.
+New RaiseOps and corrected Scheduler are source-integrated but require inclusion
+in the next assembled RTS/install refresh. No additional registered primop names
+or official upstream passes from these component checks. Practical policy adoption
+fd0685a92 remains effective; no docs semantic rerun or extra approval cycle.
 
 **Current diagnostics:** retained Muse typing/hygiene correction strict compile
 and native33-module helper/captured-AST controls PASS7.283s

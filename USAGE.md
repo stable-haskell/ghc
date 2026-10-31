@@ -1837,3 +1837,16 @@ Build the maintained component check with
 `nix develop -c make native-prune-stage-native-check-build`; its execution
 requires the explicitly bound supervisor/runtime inputs and owned work root
 documented in `native-hs/prune-stage/NativePruneStageCheck.hs`.
+
+### Deferred migration abort regression
+
+After one admitted `rts-test-build`, run the focused prebuilt-artifact selector
+under the existing bounded heavy lease:
+
+```sh
+nix develop -c make rts-migration-abort-multi-pending-check
+```
+
+It checks multiple affected pending migrations and preservation of an unrelated
+owner queue across abort. This JVM component check does not qualify compiled
+Haskell scheduling or full Goal0023.
