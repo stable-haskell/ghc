@@ -1043,7 +1043,15 @@ lowerReaderChild doc req alt facts = do
               : reserveFor "reserveCurrentSegment" sv3
               ++ binds2
               ++ parkedDiscard
-              ++ pops2 ++ push2
+              ++ pops2
+              -- The popped payload is dead after the pop (the put
+              -- below reads it from its local), but the VOID resume
+              -- must still re-root it before any later operation:
+              -- restore it to the bank slot at once (admitted
+              -- restore tail). The clear drops the dead root before
+              -- the transfer, so no stale bank value crosses it.
+              ++ parkedStoreRef 0 [FLoadRef doneSlot]
+              ++ push2
               ++ parkedClearBank
               ++ [FLoadRef 1] ++ parkedInfo owner (base + 3) ++ parkedPushInfo
               ++ lvlCode ++ [FStoreRef scratchSlot]
@@ -1192,7 +1200,16 @@ lowerWorkProg doc req alt facts = do
               ++ binds5
               ++ parkedDiscard
               ++ pops5 ++ push5
-              ++ parkedClearBank
+              -- The popped MVar# is dead on this fiber past the pop
+              -- (the take below reads it from its local; the sat
+              -- action runs on the forked child, fed by its Pap
+              -- captures), but the VOID resume must still re-root
+              -- the payload before any later operation: restore it
+              -- to the dead bank slot at once (admitted restore
+              -- tail). The take resume declares one incoming
+              -- reference, so the banked payload stays declared
+              -- across the suspension; no bank clear may follow.
+              ++ parkedStoreRef 0 [FLoadRef mvarSlot]
               ++ [FLoadRef 1] ++ parkedInfo owner (base + 6) ++ parkedPushInfo
               ++ mvarTakeOps [FLoadRef mvarSlot])
           sixth = FinishedMethod ident owner ("b" ++ show (base + 6)) parkedDescriptor
@@ -1327,6 +1344,14 @@ lowerAwaitPark doc req alt = do
               ++ parkedBankRef 0 ++ [FCheckCast "[I"] ++ unpack
               ++ parkedDiscard
               ++ pops1
+              -- The popped payload is dead after the pop (the
+              -- snapshot array was fully unpacked above; the thread
+              -- lives on in its local), but the VOID resume must
+              -- still re-root it before any later operation: restore
+              -- it to the bank slot at once (admitted restore tail).
+              -- The clear below drops the dead root before the VOID
+              -- yield transfer, which declares no incoming bank.
+              ++ parkedStoreRef 0 [FLoadRef tidSlot]
               ++ [FLoadWord l1s, FLdcLong 3, FLCmp, FIfEq "parked_await_hit"]
               ++ push2
               ++ parkedClearBank
