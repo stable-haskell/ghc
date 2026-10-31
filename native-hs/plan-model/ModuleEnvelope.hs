@@ -108,6 +108,9 @@ import FinishedMethod
   , InfoKind (..)
   , MethodInfo (..)
   , encodeFinishedMethodValue
+  , SpineMethodScope
+  , encodeSpineMethodScope
+  , fmBinding
   )
 import Jstg.Ast
   ( AstArg (..)
@@ -154,7 +157,7 @@ import ModuleCollection
   )
 import Data.Maybe (isNothing)
 import ModuleProduce (BlockPlans, ProducedModule (..), bindingPlacement, produceModule)
-import ModuleRefCaseLower (caseShape, caseSpineScopes, lowerRefCaseMethods, unboxedCaseConstructor)
+import ModuleRefCaseLower (caseShape, caseSpineScopes, lowerRefCaseMethods, requestSpineScopes, unboxedCaseConstructor)
 import ModuleSchedSeq (schedSeqShape)
 import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
 import StaticImportSource (sourceStaticReference)
@@ -171,7 +174,7 @@ import ModuleAlgebraicCaseMethods (lowerAlgebraicEntryMethods)
 import ModuleAlgebraicInfo
 import ModuleAlgebraicSource
 import ModuleConstructorWorkerPlan (constructorWorkerShape)
-import ModuleLexicalCarrierContext (lexicalSourceShape, validateRequestFinishedMethods)
+import ModuleLexicalCarrierContext (lexicalSourceShape, validateRequestFinishedMethodsWithScopes)
 import ModuleLexicalInfo (LexicalInfo, encodeLexicalInfo)
 import ModuleLocalFunctionInfo (LocalFunctionInfo (..), encodeLocalFunctionInfo)
 import ModuleBodyLiteralPool (BodyLiteral, deriveBodyLiterals, encodeBodyLiteral)
@@ -854,7 +857,8 @@ runLibraryJoin doc req placed methods = do
       _ -> Left "library binding has no unique placed entry method") placements
   let provided = map cmBinding placements
       labelMap = [(cmBinding cm,label) | cm <- placements,label <- methodLabels cm]
-  validateRequestFinishedMethods req provided labelMap methods
+  spineScopes <- requestSpineScopes doc (nub (map fmBinding methods))
+  validateRequestFinishedMethodsWithScopes req provided labelMap spineScopes methods
   where
     rederive placedTriples docHash srcHash entry = case helperLowerOne doc req placedTriples docHash srcHash entry of
       Right ms -> Right ms
@@ -1158,7 +1162,8 @@ assemblePairCollection doc req pairs methods = do
   mapM_ (checkPairPlacedMethod doc geo placed pairs) grouped
   let provided = map cmBinding (cgMethods geo)
       labelMap = [(cmBinding cm, l) | cm <- cgMethods geo, l <- pairMethodLabels pairs cm]
-  validateRequestFinishedMethods req provided labelMap methods
+  spineScopes <- requestSpineScopes doc (nub (map fmBinding methods))
+  validateRequestFinishedMethodsWithScopes req provided labelMap spineScopes methods
   unless (freshMethods == methods)
     (Left "collection methods are not the adaptation of the bound entry plans")
   pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods caf)

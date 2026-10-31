@@ -246,6 +246,23 @@ public final class ModuleCodeWriter {
           bodyLiterals, constructorLayouts, algebraicInfos, List.of(), List.of());
     }
 
+    /** Existing local-function callers carry no spine scopes. */
+    public ModuleSpec(String ownerBinaryName,
+        List<FinishedModuleReplay.FinishedMethod> methods,
+        List<FinishedModuleReplay.Binding> methodBindings,
+        List<FinishedModuleReplay.Binding> imports,
+        List<FinishedModuleReplay.Binding> statics,
+        List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
+        String ownerModule, List<FinishedModuleReplay.Binding> constructorBindings,
+        List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos,
+        List<BodyLiteralContext> bodyLiterals, List<ConstructorLayoutContext> constructorLayouts,
+        List<AlgebraicInfoContext> algebraicInfos,
+        List<LocalFunctionInfoContext> localFunctionInfos) {
+      this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
+          entryLabel, ownerModule, constructorBindings, privateInfos, lexicalInfos,
+          bodyLiterals, constructorLayouts, algebraicInfos, localFunctionInfos, List.of());
+    }
+
     /** Existing callers carrying closed thunk contexts have no lexical metadata. */
     public ModuleSpec(String ownerBinaryName,
         List<FinishedModuleReplay.FinishedMethod> methods,
