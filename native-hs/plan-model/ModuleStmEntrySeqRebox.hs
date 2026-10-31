@@ -429,7 +429,7 @@ workerRowLabel req key = do
 applyVoidTriple :: (String, String, String)
 applyVoidTriple =
   ("ghcjvm.rts.Apply", "applyVoid"
-  , "(Lghcjvm.rts.Fiber;Ljava/lang/Object;)I")
+  , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
 
 -- | The proposed STM admissions this spine emits: none. The entry
 -- enters a pure worker through the already-admitted generic void

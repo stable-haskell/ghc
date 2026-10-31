@@ -302,6 +302,77 @@ public final class FinishedModuleReplayCheck {
     check(name, accepted);
   }
 
+  // Two-method module harness for the nested private-handler force
+  // window: the force method files ONLY its owned INFO_REF_RESUME
+  // (the saved-ref gate demands infos.size() == 1), while the
+  // constructed-Pap staged-Apply gate resolves the worker FUNCTION
+  // formal-3 info at the captured index across moduleMethods. The
+  // decode-only stub below carries exactly that worker info under a
+  // distinct b-label; verify and replay validate only the force
+  // target, using the stub as lookup context.
+  private static FinishedModuleReplay.FinishedMethod forceWorkerStub(String workerInfo) {
+    return FinishedModuleReplay.decode(doc(SAMPLE_CODE,
+        "%%INFOS%%", workerInfo,
+        "%%LOCALS%%", "2",
+        "%%NAME%%", "\"b9\""));
+  }
+
+  private static void expectForceAccepted(String name, String json,
+      FinishedModuleReplay.FinishedMethod stub) {
+    boolean accepted = false;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(json);
+      FinishedModuleReplay.verify(method, List.of(method, stub));
+      accepted = true;
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // Reported by check below.
+    }
+    check(name, accepted);
+  }
+
+  private static void expectForceRefused(String name, String json,
+      FinishedModuleReplay.FinishedMethod stub) {
+    boolean refused = false;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(json);
+      FinishedModuleReplay.verify(method, List.of(method, stub));
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      refused = true;
+    }
+    check(name, refused);
+  }
+
+  private static void expectForceRefusedWith(String name, String json,
+      FinishedModuleReplay.FinishedMethod stub, String message) {
+    String refused = null;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(json);
+      FinishedModuleReplay.verify(method, List.of(method, stub));
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      refused = expected.getMessage();
+    }
+    check(name, message.equals(refused));
+  }
+
+  private static List<CodeElement> forceReplayElements(String code,
+      FinishedModuleReplay.FinishedMethod stub, String... kv) {
+    FinishedModuleReplay.FinishedMethod method =
+        FinishedModuleReplay.decode(doc(code, kv));
+    ClassDesc owner = ClassDesc.of("finishedcheck.Echo");
+    MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int,
+        ClassDesc.of("ghcjvm.rts.Fiber"));
+    byte[] bytes = ClassFile.of().build(owner, clb -> clb.withMethodBody("b0",
+        mt, ClassFile.ACC_PRIVATE,
+        cb -> FinishedModuleReplay.replay(cb, method, List.of(method, stub))));
+    MethodModel parsed = ClassFile.of().parse(bytes)
+        .methods().stream().filter(mm -> mm.methodName().stringValue().equals("b0"))
+        .findFirst().orElseThrow();
+    return parsed.code().orElseThrow().elementList();
+  }
+
   private static void expectReplayRefused(String name, String json) {
     boolean refused = false;
     try {
@@ -691,6 +762,173 @@ public final class FinishedModuleReplayCheck {
                 + staticCall("ghcjvm.rts.Stm", "readTVarIO",
                     "(Lghcjvm/rts/TVar;)Ljava/lang/Object;")),
             "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "6"));
+
+    // Nested private-handler force window: the saved TVar payload is
+    // stored to a bounded local, the forced atom unboxes from
+    // Fiber.r[0] through Con$W1/w0 into a bounded word local, the
+    // empty-env worker Pap is captured (Pap.descriptor static over
+    // the worker FUNCTION info, Pap.<init>, action-slot store with
+    // arityLeft 3), the result resume is pinned with pushInfo, and
+    // Apply.applyRef stages the fiber plus the built action plus the
+    // SAME tv local into the exact expected-RETURN guard. The
+    // word/void tail stages through the admitted guarded chain, and
+    // no TVar checkcast appears anywhere: the TVar feeds the staged
+    // transfer directly as the reference argument.
+    String forceRefTriple =
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I";
+    String forceWordTriple = "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I";
+    String forceVoidTriple = "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I";
+    String forceGuard1 = "{\"op\":\"dup\"},{\"op\":\"ldc_int\",\"value\":-2},"
+        + "{\"op\":\"iadd\"},{\"op\":\"ifeq\",\"target\":\"g1\"},"
+        + "{\"op\":\"ireturn\"},{\"name\":\"g1\",\"op\":\"label\"},"
+        + "{\"op\":\"pop\"},";
+    String forceGuard2 = forceGuard1.replace("\"g1\"", "\"g2\"");
+    String forceBank0 = ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"}";
+    String forceUnbox = forceBank0 + ","
+        + "{\"class\":\"ghcjvm.rts.Con$W1\",\"op\":\"checkcast\"},"
+        + "{\"descriptor\":\"J\",\"name\":\"w0\",\"op\":\"getfield\","
+        + "\"owner\":\"ghcjvm.rts.Con$W1\"},"
+        + "{\"op\":\"lstore\",\"slot\":2}";
+    String forceCapture = "{\"count\":0,\"op\":\"new_word_array\"},"
+        + "{\"op\":\"astore\",\"slot\":4},"
+        + "{\"count\":0,\"op\":\"new_ref_array\"},"
+        + "{\"op\":\"astore\",\"slot\":5},"
+        + "{\"count\":0,\"op\":\"new_byte_array\"},"
+        + "{\"op\":\"astore\",\"slot\":6},"
+        + "{\"class\":\"ghcjvm.rts.Pap\",\"op\":\"new\"},"
+        + "{\"op\":\"dup\"},"
+        + ALOAD0 + "," + INFOS_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"aaload\"},"
+        + "{\"descriptor\":\"Ljava/lang/String;\",\"name\":\"name\",\"op\":\"getfield\","
+        + "\"owner\":\"ghcjvm.rts.Info\"},"
+        + staticCall("ghcjvm.rts.Pap", "descriptor",
+            "(Ljava/lang/String;)Lghcjvm/rts/Info;") + ","
+        + ALOAD0 + "," + INFOS_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"aaload\"},"
+        + "{\"op\":\"aload\",\"slot\":4},{\"op\":\"aload\",\"slot\":5},"
+        + "{\"op\":\"aload\",\"slot\":6},{\"op\":\"ldc_int\",\"value\":3},"
+        + "{\"descriptor\":\"(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V\","
+        + "\"name\":\"<init>\",\"op\":\"invokespecial\",\"owner\":\"ghcjvm.rts.Pap\"},"
+        + "{\"op\":\"astore\",\"slot\":7}";
+    String forcePushResult = ALOAD1 + "," + ALOAD0 + "," + INFOS_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"}," + PUSH_INFO;
+    String forceApplyRef = ALOAD1 + ",{\"op\":\"aload\",\"slot\":7},"
+        + "{\"op\":\"aload\",\"slot\":8},"
+        + staticCall("ghcjvm.rts.Apply", "applyRef", forceRefTriple);
+    String forceApplyWord = ALOAD1 + "," + forceBank0 + ","
+        + "{\"op\":\"lload\",\"slot\":2},"
+        + staticCall("ghcjvm.rts.Apply", "applyWord", forceWordTriple);
+    String forceApplyVoid = ALOAD1 + "," + forceBank0 + ","
+        + staticCall("ghcjvm.rts.Apply", "applyVoid", forceVoidTriple)
+        + ",{\"op\":\"ireturn\"}";
+    String forceHead = "{\"name\":\"b0\",\"op\":\"label\"}," + ALOAD1 + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ldc_int\",\"value\":1},"
+        + virtualCall("ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z") + ","
+        + "{\"op\":\"ifne\",\"target\":\"b0ok\"}," + ALOAD1 + ","
+        + virtualCall("ghcjvm.rts.Fiber", "reserveFailed", "()I") + ","
+        + "{\"op\":\"ireturn\"},{\"name\":\"b0ok\",\"op\":\"label\"}," + ALOAD1 + ","
+        + virtualCall("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;") + ","
+        + "{\"op\":\"pop\"}," + ALOAD1 + ","
+        + virtualCall("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;") + ","
+        + "{\"op\":\"astore\",\"slot\":8},";
+    String forceCode = forceHead + forceUnbox + "," + forceCapture + ","
+        + forcePushResult + "," + forceApplyRef + "," + forceGuard1
+        + forceApplyWord + "," + forceGuard2 + forceApplyVoid;
+    String forceWorker =
+        INFO2.replace("\"formal_arity\":1", "\"formal_arity\":3");
+    FinishedModuleReplay.FinishedMethod forceStub = forceWorkerStub(forceWorker);
+    String forceGood = doc(forceCode,
+        "%%INFOS%%", INFO_REF_RESUME,
+        "%%LOCALS%%", "9");
+    expectForceAccepted("saved REF nested force stages tv-word-void through the worker Pap",
+        forceGood, forceStub);
+    expectForceRefused("nested force applyRef needs the stored tv payload",
+        forceGood.replace(
+            "{\"op\":\"aload\",\"slot\":7},{\"op\":\"aload\",\"slot\":8},"
+                + staticCall("ghcjvm.rts.Apply", "applyRef", forceRefTriple),
+            "{\"op\":\"aload\",\"slot\":7},{\"op\":\"aload\",\"slot\":2},"
+                + staticCall("ghcjvm.rts.Apply", "applyRef", forceRefTriple)),
+        forceStub);
+    expectForceRefused("nested force capture keeps arityLeft 3",
+        forceGood.replace("{\"op\":\"ldc_int\",\"value\":3}",
+            "{\"op\":\"ldc_int\",\"value\":2}"),
+        forceStub);
+    expectForceRefused("nested force capture needs the Pap descriptor triple",
+        forceGood.replace(
+            staticCall("ghcjvm.rts.Pap", "descriptor",
+                "(Ljava/lang/String;)Lghcjvm/rts/Info;"),
+            staticCall("ghcjvm.rts.Pap", "ofFunction",
+                "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")),
+        forceStub);
+    expectForceRefused("nested force needs its pinned result pushInfo",
+        forceGood.replace(PUSH_INFO,
+            virtualCall("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")),
+        forceStub);
+    expectForceRefused("nested force keeps the exact atom unbox prefix",
+        forceGood.replace(
+            "{\"class\":\"ghcjvm.rts.Con$W1\",\"op\":\"checkcast\"},", ""),
+        forceStub);
+    String nestedWindowRefusal = "finished-method refused: saved REF payload lacks"
+        + " its bounded immediate local-root window at method(hs/u/M.b0)";
+    expectForceRefusedWith("nested force capture scratch cannot alias the live long slot",
+        forceGood.replace("{\"op\":\"astore\",\"slot\":4},",
+            "{\"op\":\"astore\",\"slot\":2},"),
+        forceStub, nestedWindowRefusal);
+    expectForceRefusedWith("nested force applyWord reloads the unboxed word slot",
+        forceGood.replace("{\"op\":\"lload\",\"slot\":2}",
+            "{\"op\":\"lload\",\"slot\":3}"),
+        forceStub, nestedWindowRefusal);
+    FinishedModuleReplay.FinishedMethod forceMethod =
+        FinishedModuleReplay.decode(forceGood);
+    List<FinishedModuleReplay.Op> forceOps = forceMethod.code();
+    check("nested force method carries 85 ops", forceOps.size() == 85);
+    check("nested force orders pop/unbox/capture/applyRef in order",
+        forceOps.get(11) instanceof FinishedModuleReplay.InvokeOp firstPop
+            && firstPop.name().equals("popR")
+            && forceOps.get(14) instanceof FinishedModuleReplay.InvokeOp secondPop
+            && secondPop.name().equals("popR")
+            && forceOps.get(15) instanceof FinishedModuleReplay.StoreOp tvStore
+            && tvStore.op().equals("astore") && tvStore.slot() == 8
+            && forceOps.get(20) instanceof FinishedModuleReplay.CheckCastOp unboxCast
+            && unboxCast.cls().equals("ghcjvm.rts.Con$W1")
+            && forceOps.get(45) instanceof FinishedModuleReplay.InvokeOp papInit
+            && papInit.name().equals("<init>")
+            && forceOps.get(56) instanceof FinishedModuleReplay.InvokeOp stagedApply
+            && stagedApply.name().equals("applyRef"));
+    check("nested force carries no TVar checkcast",
+        forceOps.stream().noneMatch(op ->
+            op instanceof FinishedModuleReplay.CheckCastOp tvarCast
+                && tvarCast.cls().equals("ghcjvm.rts.TVar")));
+    check("nested force capture scratch avoids the live long slots",
+        ((FinishedModuleReplay.StoreOp) forceOps.get(24)).slot() == 4
+            && ((FinishedModuleReplay.StoreOp) forceOps.get(26)).slot() == 5
+            && ((FinishedModuleReplay.StoreOp) forceOps.get(28)).slot() == 6
+            && ((FinishedModuleReplay.StoreOp) forceOps.get(46)).slot() == 7);
+    check("nested force applyWord reloads the unboxed word slot",
+        forceOps.get(69) instanceof FinishedModuleReplay.LoadOp wordReload
+            && wordReload.op().equals("lload")
+            && wordReload.slot()
+                == ((FinishedModuleReplay.StoreOp) forceOps.get(22)).slot());
+    List<CodeElement> forceElements =
+        forceReplayElements(forceCode, forceStub, "%%INFOS%%", INFO_REF_RESUME,
+            "%%LOCALS%%", "9");
+    List<String> forceNames = instructionNames(forceElements);
+    List<InvokeInstruction> forceStatics = new ArrayList<>();
+    for (CodeElement element : forceElements) {
+      if (element instanceof InvokeInstruction in
+          && in.opcode().name().equals("INVOKESTATIC")) {
+        forceStatics.add(in);
+      }
+    }
+    check("nested force replays descriptor/applyRef/applyWord/applyVoid in order",
+        forceStatics.size() == 4
+            && forceStatics.get(0).method().name().stringValue().equals("descriptor")
+            && forceStatics.get(1).method().name().stringValue().equals("applyRef")
+            && forceStatics.get(2).method().name().stringValue().equals("applyWord")
+            && forceStatics.get(3).method().name().stringValue().equals("applyVoid")
+            && !forceNames.isEmpty()
+            && forceNames.get(forceNames.size() - 1).equals("IRETURN"));
 
     // The seven-field binding identity maps positionally: entity,
     // unit, module, name, ns, ord, parent. All seven values are

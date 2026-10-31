@@ -40,6 +40,7 @@ main = do
   stagedApplyGuard
   constructedPapStaging
   tvarObserveWindow
+  forceTvCarryWindow
   byteStoreRow
   threadIdStatusCarrier
   intArrayBankRestore
@@ -1857,3 +1858,95 @@ tvarObserveWindow = do
     (isLeft (run dropped 6))
   assert "saved REF push-back alternative still validates after the stable reserve"
     (run pushBack 3 == Right ())
+
+-- | Saved-REF force TVar carry window: the nested private handler
+-- force resume keeps its saved TVar in the Java local across the
+-- atom unbox and the empty-env worker capture into the guarded
+-- ref+word Apply chain. Both whole-method positives mirror the real
+-- force lowering (with the stable reserve, and straight-line);
+-- each refusal flips exactly one new rule. No JVM execution:
+-- structural facts about validation only.
+forceTvCarryWindow :: IO ()
+forceTvCarryWindow = do
+  let (provided, labelMap) = pools
+      popR = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+      reserveSegment = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
+      failed = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+      pushInfo = FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+      applyRef = FInvokeStatic "ghcjvm.rts.Apply" "applyRef"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+      applyWord = FInvokeStatic "ghcjvm.rts.Apply" "applyWord"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"
+      applyVoid = FInvokeStatic "ghcjvm.rts.Apply" "applyVoid"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
+      rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+      w1 = "ghcjvm.rts.Con$W1"
+      papInit = FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
+        "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+      papDesc = FInvokeStatic "ghcjvm.rts.Pap" "descriptor"
+        "(Ljava/lang/String;)Lghcjvm/rts/Info;"
+      guard ok = [FDup, FLdcInt (-2), FIAdd, FIfEq ok, FIReturn, FLabel ok, FPop]
+      ldInfo idx =
+        [ FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt idx, FArrayLoad ]
+      construct fun arity ws rs ts action =
+        [ FNewWordArray 0, FStoreRef ws, FNewRefArray 0, FStoreRef rs
+        , FNewByteArray 0, FStoreRef ts, FNew "ghcjvm.rts.Pap", FDup
+        ] ++ ldInfo fun ++
+        [ FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;", papDesc
+        ] ++ ldInfo fun ++
+        [ FLoadRef ws, FLoadRef rs, FLoadRef ts, FLdcInt arity, papInit, FStoreRef action
+        ]
+      bankRef0 = [FLoadRef 1, rBank, FLdcInt 0, FArrayLoad]
+      forceInfo = MethodInfo 3 ReturnPoint "b3" 1 0 1 0 1 False
+      worker3 = MethodInfo 7 Function "w" 3 0 0 0 0 False
+      method code locals = FinishedMethod
+        vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" docHash srcHash locals [forceInfo] code
+      worker = FinishedMethod
+        vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 2 [worker3]
+        [FLabel "w", FLdcInt 1, FIReturn]
+      force =
+        [ FLabel "b0"
+        , FLoadRef 1, FLdcInt 0, FLdcInt 1, reserveSegment, FIfNe "b0ok"
+        , FLoadRef 1, failed, FIReturn, FLabel "b0ok"
+        , FLoadRef 1, popR, FPop
+        , FLoadRef 1, popR, FStoreRef 8
+        ] ++ bankRef0 ++
+        [ FCheckCast w1, FGetField w1 "w0" "J", FStoreWord 2
+        ] ++ construct 7 3 4 5 6 7 ++
+        [ FLoadRef 1 ] ++ ldInfo 3 ++ [ pushInfo
+        , FLoadRef 1, FLoadRef 7, FLoadRef 8, applyRef
+        ] ++ guard "b0g1" ++
+        [ FLoadRef 1 ] ++ bankRef0 ++
+        [ FLoadWord 2, applyWord
+        ] ++ guard "b0g2" ++
+        [ FLoadRef 1 ] ++ bankRef0 ++
+        [ applyVoid, FIReturn ]
+      straight = [FLabel "b0", FLoadRef 1, popR, FPop] ++ drop 13 force
+      run code locals =
+        let m = method code locals
+        in validateFinishedMethod provided labelMap [worker, m] m
+  assert "saved REF force carry validates the reserved force shape"
+    (run force 9 == Right ())
+  assert "saved REF force carry validates the straight-line force shape"
+    (run straight 9 == Right ())
+  assert "saved REF force carry reloaded from another local refuses"
+    (isLeft (run (replaceAt 55 (FLoadRef 6) force) 9))
+  assert "saved REF force carry with a forged intervening call refuses"
+    (isLeft (run (take 36 force ++ [papDesc] ++ drop 36 force) 9))
+  assert "saved REF force carry without the atom unbox refuses"
+    (isLeft (run (take 20 force ++ drop 22 force) 9))
+  assert "saved REF force carry feeding a different action refuses"
+    (isLeft (run (replaceAt 54 (FLoadRef 4) force) 9))
+  assert "saved REF force carry with a non-tv ref operand refuses"
+    (isLeft (run (replaceAt 55 (FLoadWord 2) force) 9))
+  assert "saved REF force carry with a mismatched arity refuses"
+    (isLeft (run (replaceAt 44 (FLdcInt 2) force) 9))
+  assert "saved REF force carry with tv aliased onto the word second half refuses"
+    (run (replaceOp (FStoreRef 8) (FStoreRef 3) (replaceOp (FLoadRef 8) (FLoadRef 3) force)) 9
+      == Left ("saved REF force carry tv aliases the unboxed word locals at method(hs/u/M.b0)"))
+  assert "saved REF force carry with a capture scratch aliased onto the live word slot refuses"
+    (run (replaceOp (FStoreRef 4) (FStoreRef 2) (replaceOp (FLoadRef 4) (FLoadRef 2) force)) 9
+      == Left ("saved REF force carry capture slot aliases the live word locals at method(hs/u/M.b0)"))
+  assert "saved REF force carry with applyWord loading a different word local refuses"
+    (run (replaceOp (FLoadWord 2) (FLoadWord 3) force) 9
+      == Left ("saved REF force carry applyWord does not reload the unboxed word local at method(hs/u/M.b0)"))
