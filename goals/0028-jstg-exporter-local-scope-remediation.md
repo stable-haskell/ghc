@@ -2304,7 +2304,7 @@ query `.build/ghc-testsuite/ledger-report-20261031T1455.json`.
 The following is historical evidence/status; the single CURRENT table above
 supersedes its owner/process/next-command statements.
 
-## CURRENT roster (one table; no new framework)
+#### Historical roster at 2026-10-31 15:39
 
 Updated 2026-10-31 15:39 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in live
