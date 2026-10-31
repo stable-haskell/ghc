@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 11:43 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 12:04 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2234,111 +2234,45 @@ and668-file bindings: `.build/deliverables/pinned-lifecycle-public-info-20261031
 Setup480.872s rebuilt the mint helper. Do not rebuild or requalify unchanged
 baseline inputs. Whole Goal0029/project remains active.
 
-**Integrated product:** c5af6570a adds Muse terminal one-REF raise# source
-lowering, RTS RaiseOps bridge, focused checks and exact native/Java static
-call admission with immediate status return. Native21-module strict build,
-source/refusal/status controls and real captured-worker selector PASS3.1245s
-(`raise-native-integrated-check-4`); RTS31 PASS2.1015s (`raise-rts-check-1`)
-against unchanged qualified RTS JAR; Java strict build/Replay228 PASS4.2084s
-(`raise-java-mirror-check-1`). Original strict fixture typing/import/shadow
-failures remain. New RaiseOps class is NOT yet packaged; producer routing
-and actual installed catchSTM remain pending. No new primop registrations.
-Earlier9dd7bd7f2 adds the retained a85c0fb70 bounded byte-store
-carrier/Java replay prerequisite for capture tags. Native carrier checks PASS
-within the original27.143s cohort (laterJava fixture compile failed: missing
-localldc helper); repaired fixture then strictJava array32/0 PASS4.178s.
-No oracle assertions or runtime semantics changed; original failure retained.
-Native/Java scope and complete scheduler family remain source-only.
-Earlier9717317ff includes the maintained cross-entrypoint
-narrow-CAS regression (45 Java checks, independent native16-row reference),
-Make selector and USAGE. No RTS production change/new registered primop.
-Native compiled source355d1af7b; comment/handtable correction3a7d9ca00;
-controlled final target/native-binary replay PASS1.042s. Original handtable
-failure and resource-overlap attempt remain. Haskell/JVM fixture leg UNRUN.
-Scheduler source8551557ce + exact catch admission5c3599745 remain component
-results; they do not qualify actual scheduling Haskell execution.
+**Current integrated candidate:** 2e3c220f1 merges retained Muse scheduling
+family c6bc0f24f. Strict native production-envelope checks + Java emission,
+84 scheduling checks, writer353/spine32 and seven malformed-envelope refusals
+PASS14.5266s as one final batch (`scheduling-final-batch-1150-check-1`).
+No new primop registrations; component results are not installed acceptance.
+New bounded build/install is RUNNING, single heavy owner, in
+`/private/tmp/jvm-ghc-scheduling-current-build-install-1`, prefix
+`/private/tmp/jvm-ghc-install-0029-scheduling-2e3c220`. Native compiler build
+PASS267.579s; Java RTS/compiler PASS15.279s; boot archive PASS17.234s;
+receipt mint/install still running. Preserve qualified fd1 prefix unchanged.
+Next command after successful install: maintained
+`NativePackagedHaskellScheduling.test_scheduling_native_first_installed_cli_copied_jar_twice`
+with this new installed command and its bound compiler profile. Require original
+48B scheduling stdout, native oracle first, stderr0/exit0 and copied JAR twice.
+Current installed scheduling result: UNRUN.
 
 | Owner | Actual state / owned paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root | Active final integration/review and sole heavy executor; Root branch6fa455756 | Consume current b16 compiler fix, validate actual captured module, then build/install once and execute original scheduling source/copied-JAR acceptance. Preserve qualifiedfd1 installation. |
-| Muse compiler e68451d5 | Live fresh context continuing retained outcome, isolated `jvm-ghc-wt-muse-scheduling-current-20261031` at source checkpoint2c72f8276 plus retained corrected WIP; native emitter/validation/producer plus mechanical consumer and additive Make/USAGE | Actual native envelope AND Java module emission PASS; finish maintained new tests, unused-scope join and full-table-context fixture, then installed source-to-JAR qualification; at most2 isolated children, no grandchildren; actual child identities/status in external status file. |
-| Runtime Muse84b2c92f | Completed normally11:34:38; parent harvested boundary fixture, source-only actors/child terminal; integrated83b4e5296 (test + Make/USAGE/ledger, no production change) | Strict javac/new47/47 + original14/14 PASS2.0993s, including pre-claim AND real in-run restart push reserve failure. No current runtime author; broader CatchRetry child-boundary semantics require their own concrete contract/reproducer, not filler dispatch. |
-| Prior compiler dee33907 / authors | Completed normally10:35:09; all delivered source retained inbbd4fef01, including child-only helper/docs. No signal sent to ended CLI; no old children counted active | Prior contexts and incomplete coordination mirrors retained externally/old worktrees. Fresh context avoids stale shared-worktree workflow instructions. |
-| Other component/ledger/oracle authors | Completed/retained; no new Codex author dispatch | Reuse unchanged evidence. Extra writer capacity is unused while closing the concrete scheduling source contract, not occupied with unrelated research. |
+| Root | Sole final integration/review and heavy executor; frozen source2e3c220f1 | Consume current install exit and run installed scheduling acceptance; return actual failures to retained Muse author. |
+| Muse compiler e68451d5 | Live source-only retained outcome in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native terminal forwarding / source pipeline and focused checks | Retain scheduling through actual qualification. Independently finish catchSTM owned terminal-callee forwarding from captured `CatchStmEntry.bomb`, with native/Java wiring and maintained regression. At most2 isolated children/no grandchildren; status outside Git. |
+| Runtime Muse84b2c92f | Completed/integrated83b4e5296; no live child | New boundary47/47 + original14/14 PASS2.0993s, including actual in-run restart reserve failure; full D002 remains open. No unrelated runtime filler assignment. |
+| Prior compiler/component/ledger authors | Completed, commits and evidence retained; no new Codex dispatch | Consume unchanged evidence; no idle or queued worker counted active. |
 
-Allocation ceiling: Root1 + compiler Muse1 +up2compilerchildren +runtime
-Muse1 +up1runtimechild =6 including all descendants; one Root heavy job.
-Current compiler parent implements directly after isolated helper lease setup
-timeout (no writes); old children terminal. Runtime parent retains completed
-fixture author. Initializing/diagnosing/queued/completed actors are not active
-implementation. Actual process/child state in existing external status under
-`~/.local/share/jvm-ghc-hourly-progress/muse-{compiler,runtime}-20261030/`.
-All actors source-only; source allowances separate from product limits. Compiler
-latest20min source continuation ends11:59:57;96parent steps per invocation,
-4GiB/proc24/growth25GiB/journal2GiB/no-output1200. Completed runtime block retained its12:18:42 deadline and192parent-step/2GiB/proc12/growth5GiB/journal512MiB/no-output1200 limits; no actor currently uses it.
-Earlier202 was wrongly described as aggregate remaining: Root's complete
-parent+child tally found288 created response IDs. Preserve that accounting;
-CLI model-step limit is per parent invocation, not a measured total child budget.
-No compiler/test/resource/retry cap changed. Each writer isolation:true and
-own-worktree-relative paths; no shared-parent child writes, no push.
+MUSE-FIRST remains current, superseding late older Luna-primary messages.
+Root1 + compiler Muse1 + up to2 isolated children <=4 active actors; project
+cap6 includes all descendants. Runtime completed, not counted live. Extra
+slots are not filled with unrelated research before actual installed feedback.
+Source-only Muse controller started11:58:34, deadline12:58:31 KST,
+192 parent model steps, max2 children/no grandchildren, existing cumulative
+journal/host caps; all compiler/test commands remain under Root's single heavy
+lease. Source allowances are distinct from compiler/test limits. No push.
 
-**Current continuing source block:** prior compiler commands completed normally,
-latest11:32:47; source six-file partial delivery retained atop2c72f8276. Root
-returned actual new maintained-mode4/82 failures: three privateFUNCTION name
-EXPECTATION errors(b24/b25/b26), one wrong refusal substring (missing b3 scope
-DOES refuse earlier at ordered-group guard). Preserve expected behavior; use
-source manifest public entry labels and exact actual missing-scope diagnostic.
-Together with unused-owner-scope join and full-table-context native fixture,
-these are the remaining current batch corrections. Same Muse owner resumed
-11:39:59, PID59258, prospectively bounded20minutes to11:59:57/96parent steps,
-same cumulativejournal/RSS/proc/growth/no-output caps. This is continuing source
-allocation after normal deliveries, not a compiler/test/capture/time/retry cap
-increase or automatic retry after a resource failure. Parent implements directly
-because prior child lease setup timed out; no idle/queued child counted active.
-After coherent corrected checks, Root integrates and performs one fresh
-build/install + original Haskell scheduling/copied-JAR acceptance. Passingfd1
-installation preserved. No native Codex implementation lane/refill.
-
-**Latest executed milestones:** source2c72f8276 + author corrected scheduling
-collection group/order/ownership and exact Integer/Info.name/Pap.descriptor
-parity passes actual Java mechanical emission. Strict javac + ORIGINAL native
-31method/17scope envelope -> owned module JAR +writer353 +spine32 PASS5.25104s
-(`scheduling-mechanical-1129-check-1`; complete exact Java bindings in
-`scheduling-mechanical-1129-source/bindings.json`). Native original production
-envelope PASS13.5167s carried unchanged. This is module emission/components,
-NOT a fresh current compiler/install/copied-JAR run. Qualifiedfd1 prefix stays
-untouched. Source not yet final-integrated into Root pending complete batch.
-New RaiseOps and corrected Scheduler must enter next assembled RTS/install.
-
-Seven small actual-envelope refusal probes (`scheduling-negatives-1132-check-1`,
-results in`/private/tmp/jvm-ghc-scheduling-negatives-1132/results.json`) show6
-correct refusals (fractional/duplicate/missing-scope, foreign continuation owner,
-Info.name write, wrong Pap descriptor),1 gap: unused foreign-owner scope accepted.
-Author has exact missing scope->physical-method join and maintained mutant.
-This bounds the changed-risk fix; no universal malformed-input campaign.
-Original first1120-check attempt exit126 was Root's mistyped pinned Python path
-before compilation, retained. Corrected check compiled and found Info.name;
-subsequent author parity fix produced the actual1129PASS.
-
-Maintained native captured-check strict build passes and exact physical/live
-scope table now passes. Next assertion FAIL5.2043s only at full code equality
-(`native-scheduling-exact-fixture-1122-check-1`): standalone child lowering uses
-child-only statics/empty imports while actual module uses complete ordered
-tables. Author must compare lowering under identical production table context,
-preserving exact ops/indices, not remove comparison. Native producer itself
-already validates original full module. New maintained Java actual-envelope
-positive/negative tests are being added; public/private Info naming in their
-expectations must use source manifest entry labels, not production mapping.
-
-Independent runtime suite source-only delivery executed strictly against bound
-qualifiedfd1 RTS, relevant AsyncUnwind/AtomicallyRestartFrame sources identical
-to currentRoot:42/42 new inner-UPDATE/mask/underflow/pre-entry reserve checks
-plus14/14 original AsyncStmThunkRecoveryCheck PASS2.1005348s
-(`atomic-boundary-1127-check-1`, exactbindings`atomic-boundary-1127-source/`).
-Author estimated45; actual42 is authoritative. No production edit or fullD002/
-Goal0010/23/compiled-Haskell claim. In-run restart-push reserve branch remains
-for retained author; original independent reproducer untouched. Source stale
-UNRUN output/prose labels being corrected before maintained intake.
+**Current catchSTM source input:** retained
+`production-catch-stm-frontend-capture-1/jstg/CatchStmEntry.jstg.json`
+SHA00f3bcc630685bbb3d42604c818f23c13832781f44d617afa0de25c290b2f248.
+`bomb` forwards its lifted formal to owned terminal `$wbomb`; implement narrow
+source-proven terminal forwarding, never a universal dead_end waiver. Existing
+native-first installed catchSTM acceptance expects original70B and two copied
+JAR launches. Previous source/strict fixture failures remain as history.
 
 Hourly ledger `.build/ghc-testsuite/ledger-report-20261031T1100.json` at Root
 71f290ec871d3198968cc82599e1f05dc029b640: no new official passes/regressions,
