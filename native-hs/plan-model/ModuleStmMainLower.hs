@@ -376,8 +376,10 @@ at info-index entry+N+3*(level-1)+{1,2,3}:
   +3 the hput ReturnPoint row keyed by (mainPrintResumeKey ident
      level "hput"): ridKind ReturnPoint, ridArity 1, info row
      @MethodInfo idx ReturnPoint label 1 0 1 savedW 0 False@ with
-     savedW = N-i-1 for level i<N (the words the frame preserves
-     past this level's call) and savedW = 0 for the last level.
+     savedW = N-i for level i<N (the words the CURRENT frame
+     carries: the predecessor pushed [i+1..N] and this resume pops
+     exactly those; the reserve for the NEXT frame stays N-i-1 for
+     the kept [i+2..N]) and savedW = 0 for the last level (N-N).
 The old "unpack"\/"next" role keys are retired: no method files
 them anymore. The coordinator files each THUNK row through
 'Info.thunkBlock' with (wordArgs=1, refArgs=0, wordSlots=1,
@@ -438,6 +440,27 @@ Java: no change ('Thunk(Info,long[],Object[])' staging into
 exist). No Apply, no Pap, no Java-local unique state across any
 bounce: every suspension still crosses on explicit frame words
 plus the pushed resume.
+
+7. Round-5 correction (print @savedW@ geometry; this module only).
+The non-last @hPutStr2@ resume MethodInfo @savedW@ was @N-i-1@
+(the NEXT frame's kept count) but the resume pops the CURRENT
+frame's @N-i@ words (@live = [i+1..N]@), so an async unwind
+through 'Fiber.popFrameSlots'\/'snapAndPop' (which read
+'Info.wordSlots') would misread the stack. Fixed here to
+@savedW = N-i@; the reserve for the next frame stays @N-i-1@
+and every other family (driver mid\/final, worker final) already
+carried its current-frame count. PROPOSED PARENT PATCH (parent
+applies to shared\/coordinator files; this module applies
+nothing itself): in the coordinator-placed print rows and any
+parent-side expected-'MethodInfo' pins for (@$wmain@, hput @i@,
+@i<N@), change the hput ReturnPoint @savedW@ from @N-i-1@ to
+@N-i@; leave the placement (entry @FUNCTION@ plus @N@ resumes
+plus @3N@ print rows at entry+N+3*(i-1)+{1,2,3}), the reserve
+counts (@N-i-1@ for the next frame, none for the last), the
+driver @N+1@ info-slot discipline, the @main1@ @2@-slot (entry
+plus resume) discipline and the THUNK rows (saved (1, 0))
+unchanged. No shared Produce\/Envelope\/Collection\/
+FinishedMethod\/Java edits in this change.
 -}
 module ModuleStmMainLower
   ( MainBindingKind (..)
@@ -2978,7 +3001,7 @@ lowerDriverPrintFinal ctx docHash srcHash owner key entryIdx levels resumeDecls 
 
 -- | Mint the three print rows for one finale level: the @hPutStr2@
 -- stager resume plus the level's two private captured-closure
--- bodies. The resume pops the @count - i + 1@ words its predecessor
+-- bodies. The resume pops the @count - i@ words its predecessor
 -- frame-preserved, consumes word @i + 1@ into the next level's outer
 -- thunk, carries @count - i - 1@ words across its own call, and
 -- pushes the next level's resume; the last level's resume instead
@@ -3001,7 +3024,13 @@ printLevelMethods owner docHash srcHash key count i staticSlot nilSlot stdoutSlo
   where
     live = [i + 1 .. count]
     kept = [i + 2 .. count]
+    -- The reserve covers the NEXT frame the resume pushes (the
+    -- kept words plus the pushed resume), while the MethodInfo
+    -- @savedW@ below describes the CURRENT frame the resume pops
+    -- (the live words the predecessor pushed): the two differ by
+    -- the consumed lane @i + 1@.
     saved = count - i - 1
+    incoming = count - i
     nextHputDecl = case drop i printDecls of
       ((_, _, nextHput) : _) -> nextHput
       _ -> hputDecl
@@ -3010,7 +3039,7 @@ printLevelMethods owner docHash srcHash key count i staticSlot nilSlot stdoutSlo
       _ -> ridInfoIndex outerDecl
     hputMethod
       | i < count = mkMainMethod owner docHash srcHash key hputDecl
-          (MethodInfo (ridInfoIndex hputDecl) ReturnPoint (ridLabel hputDecl) 1 0 1 saved 0 False)
+          (MethodInfo (ridInfoIndex hputDecl) ReturnPoint (ridLabel hputDecl) 1 0 1 incoming 0 False)
           ( reserveBlock "reserveCurrentSegment" saved 1 (ridLabel hputDecl ++ "_ok")
             ++ popFrameInfo
             ++ restoreFrameWords live
