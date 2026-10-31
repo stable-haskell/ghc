@@ -56,10 +56,22 @@ public record LocalFunctionInfoContext(
     public PhysicalCapture {
       Objects.requireNonNull(id, "localFunction.physicalCapture.id");
       Objects.requireNonNull(rep, "localFunction.physicalCapture.rep");
-      if (!rep.equals("int") && !rep.equals("lifted")) {
+      if (!rep.equals("int") && !rep.equals("lifted") && !rep.equals("unlifted")) {
         throw refused("local function physical capture representation is unsupported");
       }
     }
+  }
+
+  /**
+   * A parked private sat action: its single formal is the erased VOID
+   * application, so it carries no physical formal reps. Lexical rows
+   * always carry at least one lifted formal, so this shape is
+   * unambiguous and never loosens the lexical contract. Only call on
+   * fully constructed records: compact-constructor bodies must test
+   * the parameters directly.
+   */
+  public boolean isParkedPrivate() {
+    return formalReps.isEmpty() && formalArity == 1;
   }
 
   public LocalFunctionInfoContext {
@@ -85,17 +97,37 @@ public record LocalFunctionInfoContext(
     physicalCaptures = List.copyOf(physicalCaptures);
     if (label < 0 || infoIndex < 0 || label != infoIndex || path.isEmpty()
         || formalArity < 1 || formalArity > 64
-        || formalArity != formalReps.size() || formalReps.stream().anyMatch(rep -> !rep.equals("lifted"))
-        || !resultReps.equals(List.of("lifted")) || incomingW < 0 || incomingR < 0
+        || incomingW < 0 || incomingR < 0
         || incomingW > 64 || incomingR > 64
         || new HashSet<>(sourceCaptures).size() != sourceCaptures.size()
         || new HashSet<>(physicalCaptures.stream().map(PhysicalCapture::id).toList()).size()
             != physicalCaptures.size()) {
-      throw refused("local Function Info has invalid label, lifted formal/result, or bank geometry");
+      throw refused("local Function Info has invalid label, path, or bank geometry");
+    }
+    // Compact-constructor parameters are locals until the implicit
+    // field assignment completes, so the parked shape is tested on
+    // the parameters here; the isParkedPrivate accessor below serves
+    // fully constructed records only.
+    boolean parkedPrivate = formalReps.isEmpty() && formalArity == 1;
+    if (parkedPrivate) {
+      // A parked private sat action rides the same wire shape with a
+      // narrower contract: the erased VOID formal contributes no
+      // physical reps, the result rides the word bank, and captures
+      // ride their banks by rep. The lexical lifted-only contract
+      // below is untouched.
+      if (!resultReps.equals(List.of("int"))) {
+        throw refused("parked private Function result is not the word-bank int");
+      }
+    } else if (formalArity != formalReps.size()
+        || formalReps.stream().anyMatch(rep -> !rep.equals("lifted"))
+        || !resultReps.equals(List.of("lifted"))
+        || physicalCaptures.stream().anyMatch(c -> c.rep().equals("unlifted"))) {
+      throw refused("local Function Info has invalid lifted formal/result");
     }
     int expectedW = (int) physicalCaptures.stream().filter(c -> c.rep().equals("int")).count();
-    int expectedR = formalArity + (int) physicalCaptures.stream()
-        .filter(c -> c.rep().equals("lifted")).count();
+    int expectedR = (parkedPrivate ? 0 : formalArity)
+        + (int) physicalCaptures.stream()
+            .filter(c -> c.rep().equals("lifted") || c.rep().equals("unlifted")).count();
     if (incomingW != expectedW || incomingR != expectedR) {
       throw refused("local Function Info incoming banks disagree with formals and physical captures");
     }

@@ -62,7 +62,15 @@ final class LocalFunctionFinishedChecks {
       List<LocalFunctionInfoContext> rows = entry.getValue();
       for (int i = 0; i < rows.size(); i++) {
         LocalFunctionInfoContext context = rows.get(i);
-        if (context.label() != base + i + 1 || context.infoIndex() != context.label()) {
+        if (context.isParkedPrivate()) {
+          // A parked private sat action sits after its owner's
+          // suspension resumes, not dense after the entry: the label
+          // must clear the entry while findMethod below pins the
+          // exact method and Info.
+          if (context.infoIndex() != context.label() || context.label() <= base) {
+            throw refused("parked private Function label/index is not after its entry");
+          }
+        } else if (context.label() != base + i + 1 || context.infoIndex() != context.label()) {
           throw refused("local Function Info labels are not dense after the owner's lexical Info range");
         }
         if (!allIndices.contains(context.infoIndex())) {

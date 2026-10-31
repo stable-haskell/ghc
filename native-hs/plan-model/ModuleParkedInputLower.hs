@@ -69,6 +69,8 @@ module ModuleParkedInputLower
   , parkedMethodInfos
   , parkedBlockLayout
   , parkedPrivateCount
+  , parkedPrivateFunctionRow
+  , checkParkedPrivateFunctionRow
   , lowerParkedInputMethods
   , parkedYieldOps
   , parkedWaitReadOps
@@ -98,6 +100,9 @@ import ModuleParkedInputForeign
    widthSlotEnv)
 import ModuleRuntimeMVar (forkOps, mvarAllocOps, mvarPutOps, mvarTakeOps)
 import ModuleSchedSat (SatCapture (..), SatCaptureSite (..), satCaptureOps)
+import ModuleLocalFunctionInfo (LocalFunctionInfo (..))
+import ModuleLexicalThunkPlan
+  (LexicalCapture (..), LocalFunctionCapture (..), LocalFunctionPathStep (..))
 
 -- | Mechanical owner of emitted methods, mirroring the established
 -- @hs\/\<unit\>\/\<module slash\>@ identity.
@@ -607,6 +612,54 @@ parkedPrivateCount doc ident = case parkedSkeleton doc ident of
   Left why
     | parkedForeignShape doc ident -> Right 0
     | otherwise -> Left why
+
+-- | The source-proven private sat-action row for the Java row-ownership
+-- gate, reusing the local-function wire shape with a parked-specific
+-- contract (never the lexical lifted-function contract): the @$wprog@
+-- sat takes its single erased VOID formal, captures exactly the new
+-- MVar#, and returns the reader's @Int#@. Identity, path, label,
+-- Info, arity and capture facts come from the 'checkWorkProg' proof
+-- and the placed private row; anything else refuses. The row travels
+-- the @local_function_infos@ seam so the Java side can exclude the
+-- private action method from row ownership; the lexical lifted-only
+-- validation never sees it.
+parkedPrivateFunctionRow :: AstDoc -> LM.Identity -> Integer -> Either String LocalFunctionInfo
+parkedPrivateFunctionRow doc ident base = do
+  facts <- checkWorkProg doc ident
+  infos <- parkedMethodInfos doc ident base
+  actionInfo <- case drop 7 infos of
+    (info : _) -> Right info
+    _ -> Left "parked private action info is missing from source"
+  unless (miKind actionInfo == Function
+      && miFormalArity actionInfo == 1
+      && miIncomingW actionInfo == 0 && miIncomingR actionInfo == 1
+      && miSavedW actionInfo == 0 && miSavedR actionInfo == 0
+      && toInteger (miIndex actionInfo) == base + 7
+      && miName actionInfo == "b" ++ show (base + 7))
+    (Left "parked private action info disagrees with the sat capture contract")
+  let mvar = wpMVar facts
+      sat = wpSatBinder facts
+  unless (isLocalIdent sat && isLocalIdent mvar)
+    (Left "parked private action identity is not a local value binding")
+  let label = base + 7
+  Right (LocalFunctionInfo ident sat
+    [LocalFunctionCaseAlternative 0, LocalFunctionLetBody]
+    label (fromInteger label) 1 [] ["int"] [mvar]
+    [LocalFunctionCapture mvar [mvar]] [LexicalCapture mvar [AstRep "unlifted"]] 0 1)
+  where
+    isLocalIdent (AstIdent BindingEntity Nothing Nothing "v" name _ (Just ordinal)) =
+      not (null name) && ordinal >= 0
+    isLocalIdent _ = False
+
+-- | The parked private-function agreement: the supplied row must equal
+-- the source-derived sat row exactly. Equality pins owner, identity,
+-- path, label, Info, arity, result and capture geometry at once; every
+-- forged aspect refuses.
+checkParkedPrivateFunctionRow :: AstDoc -> LM.Identity -> Integer -> LocalFunctionInfo -> Either String ()
+checkParkedPrivateFunctionRow doc ident base row = do
+  expected <- parkedPrivateFunctionRow doc ident base
+  unless (row == expected)
+    (Left "parked private-function row disagrees with the source-proven sat contract")
 
 -- | Re-derived info rows, mirroring @caseMethodInfos@
 -- (@ModuleRefCaseLower.hs:252@): the entry row plus one

@@ -64,6 +64,9 @@ import Jstg.Json (parseJson)
 import ModuleRequest
 import ModuleParkedInputLower
 import ModuleRuntimeMVar (mvarPutOps)
+import ModuleLocalFunctionInfo (LocalFunctionInfo (..))
+import ModuleLexicalThunkPlan
+  (LexicalCapture (..), LocalFunctionCapture (..), LocalFunctionPathStep (..))
 import System.Environment (getArgs)
 
 main :: IO ()
@@ -732,6 +735,38 @@ checkWorkProg = do
       && miFormalArity (last infos) == 1 && miIncomingR (last infos) == 1)
   methods <- right "$wprog lowering" (lowerParkedInputMethods workDoc workReq workAlt)
   checkFinishedContracts workReq methods
+  let mvarIdent = binderIdent (localB "ipv1" 0 [unliftedR])
+      satIdent = binderIdent workSatB
+  workRow <- right "$wprog private-function row" (parkedPrivateFunctionRow workDoc workIdentity 30)
+  assert "$wprog private row pins the source-proven sat contract"
+    (workRow == LocalFunctionInfo workIdentity satIdent
+      [LocalFunctionCaseAlternative 0, LocalFunctionLetBody]
+      37 37 1 [] ["int"] [mvarIdent]
+      [LocalFunctionCapture mvarIdent [mvarIdent]]
+      [LexicalCapture mvarIdent [AstRep "unlifted"]] 0 1)
+  right "$wprog private row validates"
+    (checkParkedPrivateFunctionRow workDoc workIdentity 30 workRow)
+  -- Every forged aspect refuses: wrong placement, owner, identity,
+  -- formal, result, capture and bank geometry.
+  let forged label formalReps resultReps captures physical incomingW incomingR =
+        LocalFunctionInfo workIdentity satIdent
+          [LocalFunctionCaseAlternative 0, LocalFunctionLetBody]
+          label (fromInteger label) 1 formalReps resultReps captures
+          [LocalFunctionCapture mvarIdent [mvarIdent]] physical incomingW incomingR
+      badOwnerRow = workRow { lfiOwner = awaitIdentity }
+      badIdentRow = workRow { lfiIdentity = binderIdent (localB "stray" 9 [liftedR]) }
+  mapM_ (\(name, bad) -> case checkParkedPrivateFunctionRow workDoc workIdentity 30 bad of
+      Left _ -> pure ()
+      Right _ -> fail ("forged parked private row unexpectedly admitted: " ++ name))
+    [ ("label", forged 38 [] ["int"] [mvarIdent] [LexicalCapture mvarIdent [unliftedR]] 0 1)
+    , ("owner", badOwnerRow)
+    , ("identity", badIdentRow)
+    , ("formal", forged 37 ["lifted"] ["int"] [mvarIdent] [LexicalCapture mvarIdent [unliftedR]] 0 1)
+    , ("result", forged 37 [] ["lifted"] [mvarIdent] [LexicalCapture mvarIdent [unliftedR]] 0 1)
+    , ("capture", forged 37 [] ["int"] [binderIdent (localB "stray" 9 [liftedR])] [LexicalCapture mvarIdent [unliftedR]] 0 1)
+    , ("capture-rep", forged 37 [] ["int"] [mvarIdent] [LexicalCapture mvarIdent [intR]] 0 1)
+    , ("banks", forged 37 [] ["int"] [mvarIdent] [LexicalCapture mvarIdent [unliftedR]] 1 2)
+    ]
   -- The fifth resume pops the saved MVar# with no live successor
   -- save to re-push (the take reads it from its local; the sat
   -- action runs on the forked child): only the immediate bank

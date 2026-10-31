@@ -1332,7 +1332,10 @@ public final class ModuleEnvelopeMainCheck {
     }
     // The pinned producer also spells reference-bank arguments
     // unlifted (unboxed-but-heap carriers such as MVar#) and addr:
-    // both stay admitted in a zero-incomingW row at the same count.
+    // both stay recorded in link metadata in a zero-incomingW row
+    // at the same count. These positives pin metadata admission
+    // only; runtime publication is a separate installed-program
+    // acceptance.
     for (String carrier : List.of("unlifted", "addr")) {
       Map<String, Object> admitted = sourceEnvelope(source);
       refCaseBinding(admitted).put("arg_reps", List.of(carrier));
@@ -1343,7 +1346,7 @@ public final class ModuleEnvelopeMainCheck {
       } catch (FinishedModuleReplay.FinishedRefused refused) {
         admittedEntries = null;
       }
-      check("native REF entry admits the " + carrier + " reference carrier",
+      check("native REF link metadata records the " + carrier + " reference carrier",
           admittedEntries != null && admittedEntries.containsKey("hs/main/Main.class"));
     }
     // Word/int ride the word bank, a wrong count breaks the
@@ -1360,7 +1363,7 @@ public final class ModuleEnvelopeMainCheck {
     } catch (FinishedModuleReplay.FinishedRefused refused) {
       intEntries = null;
     }
-    check("native REF entry admits the word-bank int result",
+    check("native REF link metadata records the word-bank int result",
         intEntries != null && intEntries.containsKey("hs/main/Main.class"));
     // Word/int args stay refused in a zero-incomingW row.
     for (Map.Entry<String, Object> forged : List.of(
@@ -1393,6 +1396,76 @@ public final class ModuleEnvelopeMainCheck {
     List<Object> methods = Json.arr(extraResume.get("methods"), "methods");
     methods.add(3, methods.get(3));
     expectSourceEnvelopeRefused("native REF extra resume refuses at mechanical join", extraResume);
+  }
+
+  /**
+   * Parked private-function ownership: the exact parked envelope plus
+   * the source-proven sat row admits the single $wprog entry (the
+   * private action method leaves row ownership), while every forged
+   * aspect refuses. The row values mirror the native derivation
+   * exactly; source identity itself is pinned natively.
+   */
+  private static void sourceParkedPrivateChecks(Path path) throws Exception {
+    byte[] source = Files.readAllBytes(path);
+    Map<String, Object> envelope = sourceEnvelope(source);
+    // The private row carries $wprog past its row-ownership gate
+    // (previously refused as multiple executable FUNCTIONs); the
+    // pipeline now reaches the writer's word-frame gate at b0, a
+    // separately reported seam (source-proven mixed lanes). Pin that
+    // exact handoff: ownership passes, writer b0 refuses. When the
+    // writer seam resolves, this becomes a success assertion.
+    try {
+      Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(
+          Json.render(envelope).getBytes(StandardCharsets.UTF_8));
+      Map<String, Object> link = Json.obj(
+          Json.parse(entries.get("hs/main/Main.link.json")), "link");
+      boolean wprogEntry = false;
+      for (Object value : Json.arr(link.get("bindings"), "link.bindings")) {
+        Map<String, Object> row = Json.obj(value, "binding");
+        if ("function".equals(row.get("kind"))
+            && "$wprog".equals(Json.obj(row.get("id"), "id").get("name"))) {
+          wprogEntry = row.get("label").equals(11);
+        }
+      }
+      check("parked $wprog link row keeps its entry label", wprogEntry);
+    } catch (FinishedModuleReplay.FinishedRefused refused) {
+      check("parked private sat action passes row ownership to the writer gate",
+          refused.getMessage().contains("REF case mixes a word-frame profile")
+              && refused.getMessage().contains("b0"));
+    }
+    Map<String, Object> noRow = sourceEnvelope(source);
+    noRow.remove("local_function_infos");
+    expectSourceEnvelopeRefused("parked envelope without the private row refuses", noRow);
+    Map<String, Object> base = sourceEnvelope(source);
+    Map<String, Object> row = parkedPrivateRow(base);
+    row.put("label", 19);
+    row.put("info_index", 19);
+    expectSourceEnvelopeRefused("parked private row rejects a wrong placement", base);
+    Map<String, Object> owner = sourceEnvelope(source);
+    Json.obj(parkedPrivateRow(owner).get("owner"), "owner").put("name", "prog");
+    expectSourceEnvelopeRefused("parked private row rejects a wrong owner", owner);
+    Map<String, Object> formal = sourceEnvelope(source);
+    parkedPrivateRow(formal).put("formal_reps", List.of("lifted"));
+    expectSourceEnvelopeRefused("parked private row rejects a lifted formal", formal);
+    Map<String, Object> result = sourceEnvelope(source);
+    parkedPrivateRow(result).put("result_reps", List.of("lifted"));
+    expectSourceEnvelopeRefused("parked private row rejects a lifted result", result);
+    Map<String, Object> capture = sourceEnvelope(source);
+    Json.obj(Json.arr(parkedPrivateRow(capture).get("physical_captures"),
+        "physical_captures").get(0), "capture").put("rep", "int");
+    expectSourceEnvelopeRefused("parked private row rejects a word capture", capture);
+    Map<String, Object> banks = sourceEnvelope(source);
+    parkedPrivateRow(banks).put("incoming_r", 2);
+    expectSourceEnvelopeRefused("parked private row rejects wrong banks", banks);
+    Map<String, Object> journey = sourceEnvelope(source);
+    parkedPrivateRow(journey).put("path", List.of());
+    expectSourceEnvelopeRefused("parked private row rejects an empty path", journey);
+  }
+
+  private static Map<String, Object> parkedPrivateRow(Map<String, Object> envelope) throws Json.Refused {
+    List<Object> rows = Json.arr(envelope.get("local_function_infos"), "local_function_infos");
+    if (rows.size() != 1) throw new AssertionError("parked envelope lacks exactly one private-function row");
+    return Json.obj(rows.get(0), "private row");
   }
 
   private static Map<String, Object> refCaseBinding(Map<String, Object> envelope) throws Json.Refused {
@@ -1598,6 +1671,12 @@ public final class ModuleEnvelopeMainCheck {
       sourceRefCaseEnvelopeChecks(Path.of(args[1]));
       if (failures != 0) throw new AssertionError(failures + " of " + checks + " native REF case envelope checks failed");
       System.out.println("ModuleEnvelopeMainCheck: " + checks + " native REF case checks passed");
+      return;
+    }
+    if (args.length == 2 && args[0].equals("--parked-private-function-envelope")) {
+      sourceParkedPrivateChecks(Path.of(args[1]));
+      if (failures != 0) throw new AssertionError(failures + " of " + checks + " parked private-function checks failed");
+      System.out.println("ModuleEnvelopeMainCheck: " + checks + " parked private-function checks passed");
       return;
     }
     if (args.length == 2 && args[0].equals("--caf-owner-envelope")) {
