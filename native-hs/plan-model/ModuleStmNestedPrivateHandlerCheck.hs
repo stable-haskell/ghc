@@ -558,7 +558,7 @@ refusalTable = and <$> sequence
       (Just [lifted]) Nothing
     bareForceSatRhs = AstClosure "reentrant" "current" [tvIdent]
       [excBinder, voidFormal 1]
-      (AstCase (AstVar (binderIdent excBinder)) (local "wild" 0 ["lifted"]) (AlgAlt intTycon)
+      (AstCase (AstApp (binderIdent excBinder) []) (local "wild" 0 ["lifted"]) (AlgAlt intTycon)
         [AstAlt (DataAlt intCon) [wwBinder]
           (AstApp wordWorkerIdent [AstVar tvIdent, AstVar (binderIdent wwBinder), AstVar voidPrim])])
       (Just [lifted]) Nothing
