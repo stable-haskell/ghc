@@ -8,7 +8,7 @@
 -- Document SHA256 f19875c63e7aad2718c74b2ef65ac774a1333e5461d05119e3b42a7a42fe58cd.
 -- Original args source SHA256 960f20ff8152b20470aea78516fd30ff620d9d0c32a540f7b68169c52a14783b.
 module Main (main) where
-import Control.Monad (mapM_, unless)
+import Control.Monad (unless)
 import Data.List (isInfixOf)
 import qualified LinkMetadata as LM
 import FinishedMethod
