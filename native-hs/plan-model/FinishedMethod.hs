@@ -993,7 +993,7 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
       checkMVarEnterWindowsExcept ctx (fmMaxLocals m) (spineMVarCastPositions spine (fmCode m)) (fmCode m)
     Nothing -> do
       checkMVarEnterWindows ctx (fmMaxLocals m) (fmCode m)
-      unless (lexical || algebraic) (checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m))
+      unless (lexical || algebraic) (checkSavedRefPopWindows ctx (fmOwner m) (fmMaxLocals m) (fmInfos m) (fmCode m))
   checkW1ReadWindows ctx (fmMaxLocals m) (fmCode m)
   checkApplyStatusWindows ctx (fmOwner m) moduleMethods (fmCode m)
   checkRaiseStatusWindows ctx (fmCode m)
@@ -1715,8 +1715,8 @@ checkW1ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
 -- its own Info. The payload is immediately copied into its source local
 -- and restored to Fiber.r[0] before any other operation or call can
 -- expose it as the sole Java-local root.
-checkSavedRefPopWindows :: String -> Int -> [MethodInfo] -> [FinishedOp] -> Either String ()
-checkSavedRefPopWindows ctx maxLocals infos code =
+checkSavedRefPopWindows :: String -> String -> Int -> [MethodInfo] -> [FinishedOp] -> Either String ()
+checkSavedRefPopWindows ctx owner maxLocals infos code =
   let popTriple = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
       ordinaryReserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
       stableReserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
@@ -1785,6 +1785,27 @@ checkSavedRefPopWindows ctx maxLocals infos code =
             (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
           unless (2 <= local && local < maxLocals && local' == local)
             (Left ("saved REF observe is not fed by its stored TVar payload at " ++ ctx))
+      -- Force resumes carry the saved TVar in its Java local across the
+      -- atom unbox and the empty-env worker capture into the guarded
+      -- ref+word Apply chain: pop, store, the exact W1 unbox to a word
+      -- local (no calls), the exact empty-env Pap capture (empty word,
+      -- ref and tag arrays, the Pap descriptor static on the worker Info
+      -- name, the Pap <init> with arityLeft 3, stored to the action
+      -- slot), the result-resume pushInfo, then Apply.applyRef fed by
+      -- the fiber, the captured action slot and the SAME tv local. The
+      -- first call that can suspend is the applyRef with the tv as an
+      -- explicit operand, so the tv stays host-GC-rooted in its local
+      -- throughout. Every call between the store and the reload is
+      -- pinned by triple; anything else falls through to the refusal
+      -- below. The guarded ref+word chain past the applyRef stays
+      -- owned by the Apply status windows.
+      (FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
+        : rest)
+        | isForceTvCarryTail owner maxLocals local rest -> do
+          unless (payloadPop == infoPop + 3 && code !! (payloadPop - 1) == FLoadRef 1)
+            (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
+          unless (2 <= local && local < maxLocals)
+            (Left ("saved REF force carry is not fed by its bounded tv local at " ++ ctx))
       _ -> Left ("saved REF payload pop is outside the immediate local-root window at " ++ ctx)
     when hasReserve $ case (ordinaryAt, stableAt) of
       ([], [reserveIndex]) -> do
@@ -1799,6 +1820,60 @@ checkSavedRefPopWindows ctx maxLocals infos code =
                 (Left ("saved REF reserve failure path is not untouched at " ++ ctx))
           _ -> Left ("saved REF reserve lacks its immediate failure return at " ++ ctx)
       _ -> Left ("saved REF pop requires one stable current-segment reserve at " ++ ctx)
+
+-- | Force-resume TVar carry tail: the exact op sequence the nested
+-- private handler force method emits between the saved-payload store
+-- and the @Apply.applyRef@ reload. The stored local is the tv; the
+-- tail must hold the atom unbox of @Fiber.r[0]@ to a bounded word
+-- local (no calls), the exact empty-env @Pap@ capture (empty word,
+-- ref and tag arrays into pairwise-distinct bounded scratch slots,
+-- the worker @Info@ name through @Pap.descriptor@, the worker @Info@
+-- through @Pap.\<init\>@ with arityLeft 3, stored to a bounded action
+-- slot disjoint from the scratch), the result-resume @pushInfo@, and
+-- finally @Apply.applyRef@ fed by the fiber, the captured action slot
+-- and the same tv local. Only the three pinned calls may appear
+-- between the store and the reload (descriptor static, Pap @\<init\>@,
+-- result @pushInfo@, each matched by triple); the tv bound itself is
+-- checked by the caller so the refusal names the tv local.
+isForceTvCarryTail :: String -> Int -> Int -> [FinishedOp] -> Bool
+isForceTvCarryTail owner maxLocals tv rest = case rest of
+  (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    : FLdcInt 0 : FArrayLoad
+    : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
+    : FStoreWord word
+    : FNewWordArray 0 : FStoreRef ws
+    : FNewRefArray 0 : FStoreRef rs
+    : FNewByteArray 0 : FStoreRef ts
+    : FNew pap : FDup
+    : FLoadRef 0 : FGetField o1 n1 d1 : FLdcInt funIdx : FArrayLoad
+    : FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;"
+    : FInvokeStatic po pn pd
+    : FLoadRef 0 : FGetField o2 n2 d2 : FLdcInt funIdx2 : FArrayLoad
+    : FLoadRef ws2 : FLoadRef rs2 : FLoadRef ts2 : FLdcInt arity
+    : FInvokeSpecial qo qn qd : FStoreRef action
+    : FLoadRef 1 : FLoadRef 0 : FGetField o3 n3 d3 : FLdcInt resultIdx : FArrayLoad
+    : FInvokeVirtual vo vn vd
+    : FLoadRef 1 : FLoadRef action2 : FLoadRef tv2
+    : FInvokeStatic fo fn fd : _)
+    | pap == "ghcjvm.rts.Pap"
+    , (o1, n1, d1) == (owner, "infos", "[Lghcjvm/rts/Info;")
+    , (o2, n2, d2) == (owner, "infos", "[Lghcjvm/rts/Info;")
+    , (o3, n3, d3) == (owner, "infos", "[Lghcjvm/rts/Info;")
+    , (po, pn, pd) == ("ghcjvm.rts.Pap", "descriptor", "(Ljava/lang/String;)Lghcjvm/rts/Info;")
+    , (qo, qn, qd) == ("ghcjvm.rts.Pap", "<init>", "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V")
+    , (vo, vn, vd) == ("ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V")
+    , (fo, fn, fd) == ("ghcjvm.rts.Apply", "applyRef", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
+    , funIdx == funIdx2
+    , ws2 == ws && rs2 == rs && ts2 == ts
+    , arity == 3
+    , action2 == action
+    , tv2 == tv
+    , resultIdx >= 0
+    , 2 <= word && word < maxLocals - 1
+    , all (\s -> 2 <= s && s < maxLocals) [ws, rs, ts, action]
+    , length (nub [ws, rs, ts, action]) == 4
+    , tv `notElem` [ws, rs, ts, action] -> True
+  _ -> False
 
 -- | Apply statuses are RTS transfer codes. They must leave the method
 -- unchanged and be returned immediately, exactly as generated callers do.
