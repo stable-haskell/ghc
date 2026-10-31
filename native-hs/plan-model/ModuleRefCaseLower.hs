@@ -6,7 +6,7 @@
 -- stack payloads. External callable shapes are never guessed: Apply consumes
 -- source-proven lifted values and the source case proves its result lanes.
 module ModuleRefCaseLower
-  ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, casePrivateInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods, schedPrivateCount, caseSpineScopes, requestSpineScopes ) where
+  ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, casePrivateInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods, schedPrivateCount, caseSpineScopes, requestSpineScopes, sourceLabel ) where
 
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, lexicalRouteIsStandalone)
 import ModulePrivateInfo (closedLetSource, closedLetMethods)
@@ -38,6 +38,7 @@ import ModuleSchedCatch
   ( CatchPush (..), CatchTrampoline (..)
   , catchEnterOps, catchPopOps, catchPushOps, catchTrampolineOps, catchTrampolinePrefix
   , checkCatchEnter, checkCatchPop, checkCatchPush, checkCatchTrampoline )
+import ModuleStmMainLower (mainMain1Shape, mainRunContinuationShape, mainWMainProof, mainWMainShape, mwmLevels)
 
 key :: AstIdent -> Maybe LM.Identity
 key (AstIdent BindingEntity (Just u) (Just m) "v" n p o)
@@ -386,6 +387,19 @@ sourceLabel doc wanted = go 0 (astItems doc)
         ident <- maybe (Left "REF source placement lacks full identity") Right (key (binderIdent b))
         count <- case closedLetSource doc ident of
           Right plan -> pure (length (closedLetMethods plan))
+          -- Sequencing-driver lanes mirror the coordinator placement
+          -- reservation in 'skeletonPlacement' exactly: a run
+          -- continuation owns its entry plus two resume blocks, the
+          -- driver owns its entry plus four resume blocks per proven
+          -- worker level, and the unit continuation owns its entry
+          -- plus one resume block. These guards precede the
+          -- sequencing-spine and legacy walks, matching the placement
+          -- guard order ahead of the supported-case skeleton.
+          Left _ | mainRunContinuationShape doc ident -> pure 3
+          Left _ | mainWMainShape doc ident -> case mainWMainProof doc ident of
+            Left why -> Left ("STM Main driver placement disagrees with source: " ++ why)
+            Right proof -> pure (1 + 4 * length (mwmLevels proof))
+          Left _ | mainMain1Shape doc ident -> pure 2
           Left _ | schedSeqShape doc ident -> do
             layout <- caseResumeLayout doc ident
             privates <- schedPrivateCount doc ident

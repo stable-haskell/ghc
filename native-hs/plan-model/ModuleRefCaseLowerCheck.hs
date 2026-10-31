@@ -8,7 +8,7 @@
 -- Document SHA256 f19875c63e7aad2718c74b2ef65ac774a1333e5461d05119e3b42a7a42fe58cd.
 -- Original args source SHA256 960f20ff8152b20470aea78516fd30ff620d9d0c32a540f7b68169c52a14783b.
 module Main (main) where
-import Control.Monad (unless)
+import Control.Monad (mapM_, unless)
 import Data.List (isInfixOf)
 import qualified LinkMetadata as LM
 import FinishedMethod
@@ -20,6 +20,8 @@ import ModuleProduce
 import ModuleRequest
 import ModuleRefCaseLower
 import ModuleScaffold (assembleCollection)
+import ModuleStmMainLower (mainMain1Shape, mainRunContinuationShape, mainWMainProof, mainWMainShape, mwmLevels)
+import System.Environment (getArgs)
 
 main :: IO ()
 main = do
@@ -107,6 +109,11 @@ main = do
   helper <- right "entryless case envelope" (either (Left . show) Right
     (produceHelperEnvelope docHash srcHash helperRaw helperDoc))
   assert "full library retains every entry and resume" (length (libMethods helper) == 11)
+  argv <- getArgs
+  driverPath <- case argv of
+    [path] -> pure path
+    _ -> pure admittedDriverCapture
+  checkDriverLanes doc driverPath
   putStrLn "ModuleRefCaseLowerCheck: actual args native entry/library envelopes and source/layout refusals passed"
   where
     docHash = "f19875c63e7aad2718c74b2ef65ac774a1333e5461d05119e3b42a7a42fe58cd"
@@ -150,3 +157,100 @@ right :: String -> Either String a -> IO a
 right label = either (fail . ((label++": ")++)) pure
 assert :: String -> Bool -> IO ()
 assert label ok = unless ok (fail label)
+
+-- | Admitted frozen frontend capture carrying the sequencing-driver
+-- Main document. The walk below must reproduce its coordinator
+-- placement labels exactly. The path travels as an optional argument
+-- (usage: ref-case-check [captured-driver-Main.jstg.json]); the
+-- admitted capture is the default so the stock gate pins it.
+admittedDriverCapture :: FilePath
+admittedDriverCapture = "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/production-catch-stm-frontend-capture-1/jstg/Main.jstg.json"
+
+-- | Sequencing-driver walk pins over the REAL frozen capture: the
+-- four-level @$wmain@ owns its entry plus four resume blocks per
+-- proven worker level (17 labels), each @run*1@ continuation owns
+-- its entry plus two resume blocks, and the unit continuation owns
+-- its entry plus one resume block, so the deep @main1@ case sits at
+-- base 37 with resume 38. Every span is cross-checked against the
+-- coordinator 'skeletonPlacement' reservation, never invented.
+checkDriverLanes :: AstDoc -> FilePath -> IO ()
+checkDriverLanes argsDoc capturePath = do
+  raw <- readFile capturePath
+  value <- right "driver capture raw" (parseJson raw)
+  doc <- right "driver capture source" (readAstDoc value)
+  tops <- right "driver capture bindings" (topBindings doc)
+  (_, _, globals, _) <- right "driver capture placement" (skeletonPlacement tops doc)
+  let placed ident = case lookup (LM.identityKey ident) globals of
+        Just found -> pure found
+        Nothing -> fail ("driver capture placement misses " ++ LM.prettyIdentity ident)
+      walked ident = right ("driver walk " ++ LM.prettyIdentity ident) (sourceLabel doc ident)
+      wmainIdent = LM.Identity "binding" "main" "Main" "$wmain" "v" Nothing Nothing
+      main1Ident = LM.Identity "binding" "main" "Main" "main1" "v" Nothing Nothing
+      runContIdents =
+        [ LM.Identity "binding" "main" "Main" name "v" Nothing Nothing
+        | name <- ["runSuccess1", "runDiscards1", "runWrites1", "runBypass1"] ]
+  proof <- right "driver proof" (mainWMainProof doc wmainIdent)
+  assert "driver proves four worker levels" (length (mwmLevels proof) == 4)
+  assert "driver engages the sequencing lane" (mainWMainShape doc wmainIdent)
+  (wmainBase, wmainLabels) <- placed wmainIdent
+  wmainWalk <- walked wmainIdent
+  assert "driver walk reproduces the placed base" (wmainWalk == wmainBase)
+  assert "driver span is entry plus four per level" (wmainLabels == [wmainBase .. wmainBase + 16])
+  mapM_ (\ident -> do
+    assert ("continuation engages the driver lane: " ++ LM.prettyIdentity ident)
+      (mainRunContinuationShape doc ident)
+    (base, labels) <- placed ident
+    walk <- walked ident
+    assert ("continuation walk reproduces the placed base: " ++ LM.prettyIdentity ident)
+      (walk == base)
+    assert ("continuation span is entry plus two resumes: " ++ LM.prettyIdentity ident)
+      (labels == [base, base + 1, base + 2])) runContIdents
+  assert "unit continuation engages the driver lane" (mainMain1Shape doc main1Ident)
+  (main1Base, main1Labels) <- placed main1Ident
+  main1Walk <- walked main1Ident
+  assert "unit walk reproduces the placed base" (main1Walk == main1Base)
+  assert "captured main1 base is 37 with resume 38" (main1Base == 37 && main1Labels == [37, 38] && main1Walk == 37)
+  -- Non-driver bindings never engage the driver lanes: the args
+  -- fixture worker scrutinizes an imported allocator (not an owned
+  -- driver worker) and its unit case scrutinizes that non-driver, so
+  -- both keep the legacy walk.
+  assert "args worker case refuses the sequencing lane" (not (mainWMainShape argsDoc wmainIdent))
+  assert "args unit case over a non-driver refuses the driver lane" (not (mainMain1Shape argsDoc main1Ident))
+  argsWmainWalk <- right "args worker walk" (sourceLabel argsDoc wmainIdent)
+  assert "args worker walk keeps the legacy base" (argsWmainWalk == 4)
+  -- A driver missing a worker is no driver: the proof (and with it
+  -- the walk) refuses instead of guessing a span.
+  let withoutBypass = doc { astItems = [item | item <- astItems doc, not (isNamedBinding "$wrunBypass" item)] }
+  assert "driver missing a worker refuses the walk" (isLeft (sourceLabel withoutBypass wmainIdent))
+  -- A continuation parked on a non-wrapper forward loses the lane:
+  -- the three-block reservation no longer engages and the main1 walk
+  -- shifts off 37.
+  let runSuccess1Ident = LM.Identity "binding" "main" "Main" "runSuccess1" "v" Nothing Nothing
+      retargeted = doc { astItems = map (retargetContinuation doc "runSuccess1" "runSuccess") (astItems doc) }
+  assert "continuation over a non-wrapper refuses the driver lane" (not (mainRunContinuationShape retargeted runSuccess1Ident))
+  assert "retargeted continuation shifts the main1 walk off 37" (sourceLabel retargeted main1Ident /= Right 37)
+  putStrLn "ModuleRefCaseLowerCheck: frozen driver-capture walk reproduces placement (main1 37/38)"
+
+-- | True exactly when a top-level item binds the named global.
+isNamedBinding :: String -> AstItem -> Bool
+isNamedBinding name (AstBindGroup _ binds) =
+  any (\(AstBind b _) -> identName (binderIdent b) == name) binds
+isNamedBinding _ _ = False
+
+-- | Retarget one continuation binding at its outermost case
+-- scrutinee head, preserving actuals, binders and alternatives: the
+-- forged continuation parks on the named owned global instead of its
+-- proven worker.
+retargetContinuation :: AstDoc -> String -> String -> AstItem -> AstItem
+retargetContinuation doc cont target (AstBindGroup rec binds)
+  | any (\(AstBind b _) -> identName (binderIdent b) == cont) binds =
+      AstBindGroup rec (map retarget binds)
+  | otherwise = AstBindGroup rec binds
+  where
+    targetFun = AstIdent BindingEntity (Just (astUnit doc)) (Just (astModule doc)) "v" target Nothing Nothing
+    retarget (AstBind b rhs) = AstBind b (retargetRhs rhs)
+    retargetRhs rhs = case rhs of
+      AstClosure u c f as (AstCase (AstApp _ sargs) cb ctyp calts) creps cdead ->
+        AstClosure u c f as (AstCase (AstApp targetFun sargs) cb ctyp calts) creps cdead
+      _ -> rhs
+retargetContinuation _ _ _ item = item
