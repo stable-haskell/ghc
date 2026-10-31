@@ -8,6 +8,7 @@
 -- IO performed is printing results.
 module Main (main) where
 
+import CompilerFrontendPipePolicy (frontendPipeFdReadRule)
 import CompilerPolicy
   ( StageInputs (..)
   , compilerPolicy
@@ -48,10 +49,17 @@ frontendInputs = StageInputs
       ]
   }
 
+-- | The single frontend-only pipe-FD read line, mirrored as a
+-- test-local literal so the production helper cannot self-approve
+-- a widened grant.
+fdLine :: String
+fdLine = "(allow file-read-data (regex #\"^/dev/fd/[0-9]+$\"))"
+
 -- | Fixed independent expectation: the exact Darwin runtime
 -- rendering for the fixture above (header, fixed macOS baseline,
--- read/write/exec lines) plus exactly one fork line last. This
--- literal (not a production export) fixes the expected bytes, so
+-- read/write/exec lines) plus exactly one fork line followed by
+-- exactly one pipe-FD read line last. This literal (not a
+-- production export) fixes the expected bytes, so
 -- a grant widening in the implementation cannot self-approve.
 expectedFrontendPolicy :: String
 expectedFrontendPolicy = unlines
@@ -75,6 +83,7 @@ expectedFrontendPolicy = unlines
   , "(allow process-exec (literal \"/usr/bin/sandbox-exec\"))"
   , "(allow process-exec (literal \"/private/tmp/frontend stage/frontend\"))"
   , "(allow process-fork)"
+  , "(allow file-read-data (regex #\"^/dev/fd/[0-9]+$\"))"
   ]
 
 -- | Fixed deny-only bytes shared by the generic fallback.
@@ -179,6 +188,7 @@ main = do
         compilerPolicyWithDarwinFrontend bad == compilerPolicy bad
           && compilerPolicy bad == denyOnlyPolicy
           && not ("fork" `isInfixOf` compilerPolicyWithDarwinFrontend bad)
+          && not ("dev/fd" `isInfixOf` compilerPolicyWithDarwinFrontend bad)
           && not ("allow file-read*" `isInfixOf` compilerPolicyWithDarwinFrontend bad)
           && not ("allow process-exec" `isInfixOf` compilerPolicyWithDarwinFrontend bad)
       readPaths = readablePaths wiredInputs
@@ -187,9 +197,26 @@ main = do
       childTmp = frontendStage </> "child-tmp"
       execLines = [line | line <- lines frontendRendered, "(allow process-exec" `isInfixOf` line]
       checks =
-        [ ("frontend renderer appends exactly one fork line",
+        [ ("frontend renderer appends fork then exactly one fd line",
             frontendRendered == darwinRendered ++ "(allow process-fork)\n"
+              ++ "(allow file-read-data (regex #\"^/dev/fd/[0-9]+$\"))\n"
               && frontendRendered == expectedFrontendPolicy)
+        , ("pipe helper carries exactly the one fd line",
+            frontendPipeFdReadRule == [fdLine])
+        , ("fd read occurs exactly once in the frontend rendering",
+            length (filter (== fdLine) (lines frontendRendered)) == 1)
+        , ("fd read absent from generic, darwin-runtime, and deny-only renderings",
+            not (fdLine `elem` lines genericRendered)
+              && not (fdLine `elem` lines darwinRendered)
+              && not ("dev/fd" `isInfixOf` genericRendered)
+              && not ("dev/fd" `isInfixOf` darwinRendered)
+              && not ("dev/fd" `isInfixOf` denyOnlyPolicy)
+              && all (\bad -> not ("dev/fd" `isInfixOf` compilerPolicy bad)
+                && not ("dev/fd" `isInfixOf` compilerPolicyWithDarwinRuntime bad)
+                && not ("dev/fd" `isInfixOf` compilerPolicyWithDarwinFrontend bad)) badFrontendInputs)
+        , ("frontend rendering retains the network denial",
+            "(deny network*)" `isInfixOf` frontendRendered
+              && not ("allow network" `isInfixOf` frontendRendered))
         , ("original renderers carry no fork grant",
             not ("(allow process-fork)" `isInfixOf` darwinRendered)
               && not ("(allow process-fork)" `isInfixOf` genericRendered))

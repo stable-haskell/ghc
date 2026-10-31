@@ -2146,6 +2146,11 @@ native-compiler-frontend-policy-check-build: ## Strict single-job build of the f
 	  native-hs/boot-validator-sandbox/CompilerFrontendPolicyCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/compiler-frontend-policy-check"
 
+.PHONY: native-compiler-frontend-fd-policy-check
+.NOTPARALLEL: native-compiler-frontend-fd-policy-check
+native-compiler-frontend-fd-policy-check: native-compiler-frontend-policy-check-build ## Run the frontend-only compiler policy seam check incl. the pipe-FD grant (owned binary, stdin closed, no tools needed)
+	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/compiler-frontend-policy-check" </dev/null
+
 .PHONY: native-pipeline-verifier-check-build
 .NOTPARALLEL: native-pipeline-verifier-check-build
 native-pipeline-verifier-check-build: ## Strict single-job build of the pipeline verifier wiring check (same qualified argv/closure as native-jar-check-build; separate owned obj/dumps/bin; spawn-free legs, no tools needed)

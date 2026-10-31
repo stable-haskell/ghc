@@ -23,6 +23,7 @@ module CompilerPolicy
   , wrapStageArgv
   ) where
 
+import CompilerFrontendPipePolicy (frontendPipeFdReadRule)
 import Data.Char (isControl, isAscii)
 import Data.List (nub)
 import System.FilePath (isAbsolute, normalise, splitDirectories)
@@ -301,15 +302,18 @@ compilerPolicyWithDarwinRuntime inputs
 
 -- | Frontend-only macOS current-profile renderer: EXACTLY the Darwin
 -- runtime policy above plus one appended @(allow process-fork)@
--- line. Valid inputs render the same bytes as
--- 'compilerPolicyWithDarwinRuntime' with the fork line last;
+-- line followed by the single pipe-FD read line from
+-- 'frontendPipeFdReadRule'. Valid inputs render the same bytes as
+-- 'compilerPolicyWithDarwinRuntime' with the fork line followed by
+-- the pipe-FD line last;
 -- invalid inputs render the existing deny-only fallback with NO
--- fork line. Reversible candidate: the generic 'compilerPolicy' and
+-- fork line and NO pipe-FD line. Reversible candidate: the generic
+-- 'compilerPolicy' and
 -- 'compilerPolicyWithDarwinRuntime' outputs are byte-unchanged, and
 -- only the frontend staging call selects this renderer.
 compilerPolicyWithDarwinFrontend :: StageInputs -> String
 compilerPolicyWithDarwinFrontend inputs
-  | validStageInputs inputs = renderDarwinRuntimePolicy inputs ++ "(allow process-fork)\n"
+  | validStageInputs inputs = renderDarwinRuntimePolicy inputs ++ "(allow process-fork)\n" ++ unlines frontendPipeFdReadRule
   | otherwise = denyOnlyPolicy
 
 -- | Prefix the tool argv with a clean environment and one sandbox invocation.
