@@ -58,7 +58,11 @@
 -- driver chain never enters them. The companion strict-entering
 -- variant (@docPrintStrictInner@, whose outer body scrutinizes the
 -- inner sat instead of passing it to @unpackAppendCString#@) is
--- refused as owed by both the proof and the lowering. The positives
+-- refused as owed by both the proof and the lowering. A two-level
+-- print driver (@docPrint2@) pins the non-last @hPutStr2@ @savedW@
+-- to the current-frame count (@N-i@, with the next-frame reserve
+-- staying @N-i-1@) plus per-level frame preservation, and refuses
+-- the stale next-frame count at the join. The positives
 -- pin recognition facts, callee identities, the exact emitted op
 -- lists and the join re-derivation; the refusal tables pin the first
 -- deviation of every non-member shape.
@@ -127,6 +131,7 @@ main = do
     , positiveDriverOwed
     , positiveDriverPrint
     , positiveDriverPrintLazy
+    , positiveDriverPrintTwoLevel
     , positiveMain1Direct
     , positiveMain1Unit
     , positiveConString
@@ -2341,6 +2346,219 @@ docPrintStrictInner = AstDoc "2.2-draft" "main" "Main" []
   , stdoutExternal
   , trueExternal
   ]
+
+-- --------------------------------------- two-level print finale
+--
+-- A two-worker driver with a two-level print finale: the
+-- discriminating savedW regression. The non-last @hPutStr2@ resume
+-- pops the CURRENT frame's @N-i@ words (here @i=1@, @N=2@: the one
+-- word the worker-final resume pushed), so its info row must carry
+-- @savedW=1@; the reserve for the NEXT frame stays @0@. A row
+-- carrying the stale next-frame count (@0@) fails the join, and an
+-- async unwind through @Fiber.popFrameSlots@\/@snapAndPop@ would
+-- misread the stack.
+entryAKey :: LM.Identity
+entryAKey = LM.Identity "binding" "main" "CatchStmEntry" "$wentryA" "v" Nothing Nothing
+
+entryBKey :: LM.Identity
+entryBKey = LM.Identity "binding" "main" "CatchStmEntry" "$wentryB" "v" Nothing Nothing
+
+mainQIdent :: AstIdent
+mainQIdent = topMain "mainQ"
+
+mainQKey :: LM.Identity
+mainQKey = topKey "mainQ"
+
+mainQItem :: AstItem
+mainQItem = AstString (AstBinder mainQIdent [addrRep] (Just True)) "7072696e7431"
+
+satEven2Ident :: AstIdent
+satEven2Ident = AstIdent BindingEntity Nothing Nothing "v" "satEven2" Nothing (Just 0)
+
+satOdd2Ident :: AstIdent
+satOdd2Ident = AstIdent BindingEntity Nothing Nothing "v" "satOdd2" Nothing (Just 0)
+
+ipv2Ident :: AstIdent
+ipv2Ident = AstIdent BindingEntity Nothing Nothing "v" "ipvP2" Nothing (Just 0)
+
+drv2PIdent :: AstIdent
+drv2PIdent = topMain "$wdrv2P"
+
+drv2PKey :: LM.Identity
+drv2PKey = topKey "$wdrv2P"
+
+-- | One print level over its worker word: the sat-let pair around
+-- one @hPutStr2@ case, ending in the given tail. Every callee is
+-- the shared print import; only the word, sats, prefix and tail
+-- vary per level.
+printLevelTail :: AstIdent -> AstIdent -> AstIdent -> AstIdent -> AstIdent -> AstExpr -> AstExpr
+printLevelTail ww satEven satOdd ipv prefix next =
+  AstLet False
+    [AstBind (AstBinder satEven [lifted] Nothing)
+      (AstClosure "updatable" "current" [ww] []
+        (AstLet False
+          [AstBind (AstBinder satOdd [lifted] Nothing)
+            (AstClosure "single-entry" "current" [ww] []
+              (AstApp itosIdent [AstVar ww, AstVar nilIdent]) (Just [lifted]) Nothing)]
+          (AstApp unpackIdent [AstVar prefix, AstVar satOdd]))
+        (Just [lifted]) Nothing)]
+    (AstCase (AstApp hputIdent [AstVar stdoutIdent, AstVar satEven, AstVar trueIdent, AstVar voidPrim])
+      (AstBinder dsPIdent [lifted] Nothing) (MultiAlt 1)
+      [AstAlt (DataAlt mkSoloCon) [AstBinder ipv [lifted] Nothing] next])
+
+drv2PRhs :: AstRhs
+drv2PRhs = AstClosure "reentrant" "dont-care" [] [void0]
+  (AstCase (AstApp wrunAIdent [AstVar voidPrim, AstVar unitHashVar])
+    (AstBinder wildAIdent [intRep] Nothing) (MultiAlt 0)
+    [AstAlt (DataAlt mkSoloCon) [AstBinder wwAIdent [intRep] Nothing]
+      (AstCase (AstApp wrunBIdent [AstVar voidPrim, AstVar unitHashVar])
+        (AstBinder wildBIdent [intRep] Nothing) (MultiAlt 0)
+        [AstAlt (DataAlt mkSoloCon) [AstBinder wwBIdent [intRep] Nothing]
+          (printLevelTail wwAIdent satEvenIdent satOddIdent ipvPIdent mainPIdent
+            (printLevelTail wwBIdent satEven2Ident satOdd2Ident ipv2Ident mainQIdent
+              (AstCon unitHashCon [] [])))])])
+  (Just []) Nothing
+
+drv2PItem :: AstItem
+drv2PItem = AstBindGroup False [AstBind (AstBinder drv2PIdent [lifted] (Just True)) drv2PRhs]
+
+docPrint2 :: AstDoc
+docPrint2 = AstDoc "2.2-draft" "main" "Main" []
+  [wrunAItem, wrunBItem, mainPItem, mainQItem, drv2PItem] [] []
+  [ AstExternal entryAIdent 1 "function" "other" (Just [lifted]) Nothing
+  , AstExternal entryBIdent 1 "function" "other" (Just [lifted]) Nothing
+  , unitHashExternal
+  , itosExternal
+  , unpackExternal
+  , hputExternal
+  , nilExternal
+  , stdoutExternal
+  , trueExternal
+  ]
+
+drv2PEntryDecl :: RefInfoDecl
+drv2PEntryDecl = RefInfoDecl drv2PKey Function 1 61 "b61"
+
+drv2PResume1Decl :: RefInfoDecl
+drv2PResume1Decl = RefInfoDecl
+  (LM.Identity "binding" "main" "Main" "$wdrv2P" "v" Nothing (Just "resume-1"))
+  ReturnPoint 1 62 "b62"
+
+drv2PResume2Decl :: RefInfoDecl
+drv2PResume2Decl = RefInfoDecl
+  (LM.Identity "binding" "main" "Main" "$wdrv2P" "v" Nothing (Just "resume-2"))
+  ReturnPoint 1 63 "b63"
+
+drv2POuter1Decl :: RefInfoDecl
+drv2POuter1Decl = RefInfoDecl
+  (LM.Identity "binding" "main" "Main" "$wdrv2P" "v" Nothing (Just "print-1-outer"))
+  Thunk 0 64 "b64"
+
+drv2PInner1Decl :: RefInfoDecl
+drv2PInner1Decl = RefInfoDecl
+  (LM.Identity "binding" "main" "Main" "$wdrv2P" "v" Nothing (Just "print-1-inner"))
+  Thunk 0 65 "b65"
+
+drv2PHPut1Decl :: RefInfoDecl
+drv2PHPut1Decl = RefInfoDecl
+  (LM.Identity "binding" "main" "Main" "$wdrv2P" "v" Nothing (Just "print-1-hput"))
+  ReturnPoint 1 66 "b66"
+
+drv2POuter2Decl :: RefInfoDecl
+drv2POuter2Decl = RefInfoDecl
+  (LM.Identity "binding" "main" "Main" "$wdrv2P" "v" Nothing (Just "print-2-outer"))
+  Thunk 0 67 "b67"
+
+drv2PInner2Decl :: RefInfoDecl
+drv2PInner2Decl = RefInfoDecl
+  (LM.Identity "binding" "main" "Main" "$wdrv2P" "v" Nothing (Just "print-2-inner"))
+  Thunk 0 68 "b68"
+
+drv2PHPut2Decl :: RefInfoDecl
+drv2PHPut2Decl = RefInfoDecl
+  (LM.Identity "binding" "main" "Main" "$wdrv2P" "v" Nothing (Just "print-2-hput"))
+  ReturnPoint 1 69 "b69"
+
+ctxPrint2 :: RefContext
+ctxPrint2 = RefContext [itosKey, unpackKey, hputKey, entryAKey, entryBKey]
+  [nilKey, stdoutKey, trueKey, mainPKey, mainQKey]
+  [(nilKey, RefConValue), (stdoutKey, RefCafCell), (trueKey, RefConValue)
+  , (mainPKey, RefAddressBytes), (mainQKey, RefAddressBytes)]
+  [drv2PEntryDecl, drv2PResume1Decl, drv2PResume2Decl, wrunADecl, wrunBDecl
+  , drv2POuter1Decl, drv2PInner1Decl, drv2PHPut1Decl
+  , drv2POuter2Decl, drv2PInner2Decl, drv2PHPut2Decl]
+  [ LM.Import itosKey 2 ["int", "lifted"] (Just ["lifted"])
+  , LM.Import unpackKey 2 ["addr", "lifted"] (Just ["lifted"])
+  , LM.Import hputKey 4 ["lifted", "lifted", "lifted", "void"] (Just ["lifted"])
+  ]
+  [(itosKey, 0), (unpackKey, 1), (hputKey, 2)]
+
+expectedPrintFinale2 :: MainPrintFinale
+expectedPrintFinale2 = MainPrintFinale itosIdent unpackIdent hputIdent nilIdent stdoutIdent trueIdent
+  [ MainPrintLevel wwAIdent mainPIdent satEvenIdent satOddIdent ipvPIdent
+  , MainPrintLevel wwBIdent mainQIdent satEven2Ident satOdd2Ident ipv2Ident
+  ]
+
+positiveDriverPrintTwoLevel :: IO Bool
+positiveDriverPrintTwoLevel =
+  case lowerMainWMainMethods ctxPrint2 docHash srcHash docPrint2 drv2PItem of
+    Left err -> assert ("two-level print lowering refused: " ++ err) False
+    Right methods -> and <$> sequence
+      [ assert "two-level print proves its worker nest and print finale"
+          (mainWMainProof docPrint2 drv2PKey
+            == Right (MainWMainProof [(wrunAKey, wwAIdent), (wrunBKey, wwBIdent)]
+              (WMainPrint expectedPrintFinale2)))
+      , assert "two-level print mints entry, two resumes and three rows per level"
+          (length methods == 9)
+      , assert "non-last hput savedW counts the CURRENT frame words (N-i = 1)"
+          (fmInfos (methods !! 3) == [MethodInfo 66 ReturnPoint "b66" 1 0 1 1 0 False])
+      , assert "worker-final resume savedW counts its incoming frame words"
+          (fmInfos (methods !! 2) == [MethodInfo 63 ReturnPoint "b63" 1 1 0 1 0 False])
+      , assert "last hput resume carries no frame words"
+          (fmInfos (methods !! 6) == [MethodInfo 69 ReturnPoint "b69" 1 0 1 0 0 False])
+      , assert "private thunk bodies carry truthful capture rows"
+          (fmInfos (methods !! 4) == [MethodInfo 64 Thunk "b64" 1 1 0 1 0 True]
+            && fmInfos (methods !! 5) == [MethodInfo 65 Thunk "b65" 1 1 0 1 0 True]
+            && fmInfos (methods !! 7) == [MethodInfo 67 Thunk "b67" 1 1 0 1 0 True]
+            && fmInfos (methods !! 8) == [MethodInfo 68 Thunk "b68" 1 1 0 1 0 True])
+      , assert "non-last hput reserves only the NEXT frame (kept count 0)"
+          (take 5 (fmCode (methods !! 3))
+            == [ FLabel "b66", FLoadRef 1, FLdcInt 0, FLdcInt 1
+               , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z" ])
+      , assert "non-last hput pops its one frame word and pushes none"
+          (countOp (FInvokeVirtual "ghcjvm.rts.Fiber" "popW" "()J") (fmCode (methods !! 3)) == 1
+            && not (FInvokeVirtual "ghcjvm.rts.Fiber" "pushW" "(J)V" `elem` fmCode (methods !! 3)))
+      , assert "stale next-frame savedW no longer joins"
+          (isLeft (checkStmMainJoin ctxPrint2 docHash srcHash docPrint2 drv2PItem (staleHput1 methods)))
+      , assert "driver chain dispatches only hPutStr2, thunk bodies only their own import"
+          (map importPositions methods == [[], [], [2], [2], [1], [0], [], [1], [0]])
+      , assert "heap Thunks are born only at the source sat sites"
+          (map hasThunkNew methods == [False, False, True, True, True, False, False, True, False])
+      , assert "print role keys match the coordinator role mapping"
+          (mainPrintThunkKey drv2PKey 1 "outer" == ridIdentity drv2POuter1Decl
+            && mainPrintThunkKey drv2PKey 1 "inner" == ridIdentity drv2PInner1Decl
+            && mainPrintResumeKey drv2PKey 1 "hput" == ridIdentity drv2PHPut1Decl
+            && mainPrintThunkKey drv2PKey 2 "outer" == ridIdentity drv2POuter2Decl
+            && mainPrintThunkKey drv2PKey 2 "inner" == ridIdentity drv2PInner2Decl
+            && mainPrintResumeKey drv2PKey 2 "hput" == ridIdentity drv2PHPut2Decl
+            && mainDriverResumeKey drv2PKey 1 == ridIdentity drv2PResume1Decl
+            && mainDriverResumeKey drv2PKey 2 == ridIdentity drv2PResume2Decl)
+      , assert "join re-derives every chain member"
+          (and [ checkStmMainJoin ctxPrint2 docHash srcHash docPrint2 drv2PItem m == Right ()
+               | m <- methods ])
+      ]
+  where
+    staleHput1 ms = (ms !! 3) { fmInfos = [MethodInfo 66 ReturnPoint "b66" 1 0 1 0 0 False] }
+    importPositions method = collectOps (fmCode method)
+      where
+        collectOps (FGetField _ "imports" _ : FLdcInt pos : restOps) = pos : collectOps restOps
+        collectOps (_ : restOps) = collectOps restOps
+        collectOps [] = []
+    hasThunkNew method = any isThunkBirth (fmCode method)
+      where
+        isThunkBirth (FNew "ghcjvm.rts.Thunk") = True
+        isThunkBirth _ = False
+    countOp op = length . filter (== op)
 
 -- --------------------------------------- unit continuation
 
