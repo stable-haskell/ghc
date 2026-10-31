@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 12:27 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 12:40 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2275,18 +2275,19 @@ catchSTM acceptance. No unchanged broad rerun. Heavy lease currently free.
 | --- | --- | --- |
 | Root | Sole final integration/review and heavy executor; frozen source2e3c220f1 | Scheduling and fresh Hello installed PASS; consume catchSTM source batch; return actual failures to retained Muse author. |
 | Muse compiler e68451d5 | Live source-only retained outcome in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native terminal forwarding / source pipeline and focused checks | Retain scheduling through actual qualification. Independently finish catchSTM owned terminal-callee forwarding from captured `CatchStmEntry.bomb`, with native/Java wiring and maintained regression. At most2 isolated children/no grandchildren; status outside Git. |
-| Runtime Muse84b2c92f | Live new isolated `jvm-ghc-wt-muse-catchretry-abort-20261031`; exclusive AsyncUnwind.java CatchRetry arm and new CatchRetryAsyncAbortBoundaryCheck.java; at most1 isolated child | Implement pinned nested-abort read retention, preserving child-write discard/parent restore; strict baseline-vs-fixed boundary regression next. No compiler/shared RTS files. Previous47+14 outcome integrated83b4e5296 stays carried; full D002 still open. |
+| Runtime Muse84b2c92f | Completed normally12:35:22; one child terminal/harvested; integrated da5730fc6, no active runtime writer | CatchRetry read-retention baseline36/40, candidate40/40 + original14/14 + restart47/47 PASS2.074809s. Full D002 child-boundary UPDATE and compiled qualification remain; new Make leaf/USAGE pending shared-file boundary. |
 | Prior compiler/component/ledger authors | Completed, commits and evidence retained; no new Codex dispatch | Consume unchanged evidence; no idle or queued worker counted active. |
 
 MUSE-FIRST remains current, superseding late older Luna-primary messages.
-Actual routing12:27: Root integration/heavy owner + compiler Muse parent
-live + runtime Muse parent live, children only counted when executing actual
-source work. Compiler max2 isolated children; runtime max1; no grandchildren;
-Root1+compiler3+runtime2 <=6 including all descendants. No Codex writer refill.
-Source-only actors; one Root heavy job globally. Compiler current deadline
-12:58:31/192parentsteps; runtime new bounded block deadline13:23:20,
-192parentsteps/RSS2GiB/proc12/growth5GiB/cumulativejournal512MiB/no-output1200.
-Source allowances remain distinct from unchanged product caps.
+Actual routing12:40: Root sole integration/review/heavy owner; compiler Muse
+parent live with current STM family source work, no new compiler child observed.
+Runtime parent/child completed, not counted live. Compiler permits at most2
+isolated children; global ceiling6 includes all descendants, one heavy job.
+Unused slots wait for a stable native STM operation/application contract;
+no filler or new Codex dispatch. Compiler deadline12:58:31/192parentsteps;
+source allowances distinct from unchanged product caps. Runtime selected block
+closed normally within its13:23:20 window; initial5.16s workspace refusal kept,
+diagnosed explicit allow-workspace-switch correction (no cap reset).
 
 **Next source batch integrated:** retained terminal-forward243f214df now
 merged into Root; accepted installation still frozen2e3c220 (source additions
@@ -2299,16 +2300,42 @@ Muse compiler retains whole native STM worker/Main source-to-JAR outcome:
 writeTVar-before-raise and remaining captured catchSTM/atomically/retry cases,
 then original70B installed acceptance. No broad dead-end waiver or name guessing.
 Do not rebuild installation before coherent captured helper/Main probes pass.
+**Root semantic review return12:40:** source-only terminal forward has formal
+arity1 despite two source formals [lifted,VOID]. ADR0018 requires formal2,
+physical0W1R. Draft STM write needs formal2 [unlifted,void], retry needs formal1
+[void]/physical0W0R; draft CAF alternative also needs existing CAF/Thunk
+contract. Fix rows, BodyInfo, alternatives and MethodInfo together; add a real
+undersaturation/VOID-completion discriminator. Existing synthetic checks passed
+but missed this ABI bug, so no ABI/installed claim for the new slice. Accepted
+2e3c220 installation unaffected. Same retained author; feedback durable in
+ROOT-CHECK-SLOT FORMAL_ARITY_CORRECTION_1240 and ROOT-LIVE-REVIEW; CLI session
+message ingress refused, so delivery is FILE-QUEUED, not confirmed read/adopted.
 
-**Independent runtime decision:** pinned RaiseAsync.c1045-1064 uses identical
-nested transaction abort for CATCH_STM/CATCH_RETRY; pinned STM.c915-950 retains
-nested reads in parent. Existing CatchStm arm matches, CatchRetry omits it.
-Reserved runtime outcome mirrors existing StmCatchOps.abortChild before cancel/
-restore in CatchRetry, with left/right/parent read/write/validation boundaries.
-No StmTxn/JMM/representation/handler/stack layout changes. Inner UPDATE crossing
-child boundary and full D002/compiled-Haskell qualification remain explicit
-future work. Runtime authors/source-only independent from compiler families;
-Root will serialize focused JVM qualification after consequential review.
+
+**Independent runtime repair integrated da5730fc6:** matching pinned
+RaiseAsync.c1045-1064/STM.c915-950, CatchRetry abort now retains child's reads
+through existing StmCatchOps.abortChild before cancel/parent restore. No new
+JMM/representation/stack-layout semantics. Strict baseline/candidate component
+batch PASS2.074809s: old arm36/40 (exact four lost-read failures), fixed40/40,
+original14/14 and restart47/47. Source/RTS bindings and outputs:
+`/private/tmp/jvm-ghc-catchretry-abort-early-1235-source/` and matching check-1.
+Only comments/copyright/ok-FAIL output labels cleaned after execution; all
+predicates and production semantics unchanged. Full D002 remains open for
+child-boundary UPDATE/reconstruction and compiled Haskell. New RTS source is
+not yet packaged; batch next artifact/install refresh with native compiler.
+Existing rts-test-build includes new class; bounded Make leaf/USAGE addition
+waits for compiler author's shared-file boundary.
+
+**Pruning evidence reconciliation:** earlier384MiB failures are historical.
+Planner source6a0642b9b later passed full fixed export at -M384m/-N1 in24.935s
+(`prune-projection-profile-3`), then installed fresh/changed/failure-atomicity
+acceptance and practical Python-shim companion. Current2e3c220 installation
+contains EXACT same planner e09fa511... and boot archive09a0639f..., bound in
+`.build/deliverables/pruning-6a064-20261030/accepted-bindings.json` and current
+native-scheduling bindings. Production driver/boot-validation/prune code
+unchanged since that planner baseline (only prune check test changed). Carry
+relevant old evidence; not a claim that current installation was rerun with
+--prune. Do not revive old OOM investigation or repeat unchanged failed probes.
 
 Terminal.app demo blocked by computer-use tool app restriction; no fabricated
 screenshot or bypass. Real transcripts/JARs retained.
@@ -2329,6 +2356,11 @@ selections are1/1 at their OWN earlier commits (T7689/cgrun007/008/009/010),
 NOT5/5 at currentHEAD. Global historical total UNAVAILABLE;227 planning entries
 not a denominator. Current direct/component results excluded;0new registered
 primops. Practical policyfd0685a92 effective, no new approval/full gate ceremony.
+
+### Historical retained evidence (superseded by CURRENT above)
+
+These dated notes preserve prior failures/results; old words such as current
+or UNMET do not override the latest bound roster and later qualification.
 
 **Current diagnostics:** retained Muse typing/hygiene correction strict compile
 and native33-module helper/captured-AST controls PASS7.283s
