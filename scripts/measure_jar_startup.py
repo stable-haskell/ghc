@@ -5,6 +5,8 @@
 The driver records outer wall time across the genuine same-PID exec and local
 phase records from each JVM image. It never compares nanoTime values across
 images or claims a cold cache. Failed runs remain in the evidence directory.
+Each completed launch prints one flushed progress line; nothing is printed
+while a child is still running.
 """
 from __future__ import annotations
 
@@ -425,6 +427,11 @@ def main(argv: list[str] | None = None) -> int:
                       opts.cpu_cap, opts.rss_cap_mib * 1024**2, args,
                       driver_lifecycle_timings=opts.driver_lifecycle_timings)
         runs.append(run)
+        # Genuine completed-launch progress only: emitted strictly after
+        # run_one returns, so a stalled child produces no further lines.
+        # run.json/summary.json content, caps, and acceptance are unchanged.
+        print(f"measure_jar_startup: launch {i} complete accepted={run.get('accepted')} "
+              f"wall_ns={run.get('wall_ns')}", flush=True)
         if not run["accepted"]:
             summary["stopped_after_rejection"] = True
             break
