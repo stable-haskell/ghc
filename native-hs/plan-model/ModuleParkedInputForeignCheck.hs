@@ -48,6 +48,7 @@ main = do
   checkBelchFormal
   checkBelchReady
   checkRenamed
+  checkRenamed2
 
 assert :: String -> Bool -> IO ()
 assert label condition = unless condition (fail label)
@@ -98,8 +99,13 @@ voidCon = AstCon unitC [] []
 
 -- | One foreign case over the named static operation.
 foreignCase :: String -> String -> [AstArg] -> [AstRep] -> AstExpr -> AstExpr
-foreignCase conv label args reps altTail = AstCase
-  (AstOp (ForeignStatic conv "unsafe" label True) (args ++ [AstVar voidTok]) reps Nothing)
+foreignCase conv label args reps altTail =
+  foreignCaseS conv "unsafe" label args reps altTail
+
+-- | One foreign case with explicit safety (the safe-import refusal rows).
+foreignCaseS :: String -> String -> String -> [AstArg] -> [AstRep] -> AstExpr -> AstExpr
+foreignCaseS conv safety label args reps altTail = AstCase
+  (AstOp (ForeignStatic conv safety label True) (args ++ [AstVar voidTok]) reps Nothing)
   (localB "wild" 9 reps) (MultiAlt (toInteger (length reps)))
   [AstAlt (DataAlt (if null reps then unitC else soloC))
     (if null reps then [] else [localB "ds" 9 reps]) altTail]
@@ -205,6 +211,18 @@ checkWriteLit = do
     Left got -> assert "wrong arity refused by name"
       (got == "parked foreign write body arity disagrees with the captured 4-argument contract: 3")
     Right _ -> fail "short write body unexpectedly admitted"
+  assert "safe import refuses"
+    (not (parkedForeignShape writeLitSafeDoc emitIdentity))
+  case lowerParkedForeignMethods writeLitSafeDoc writeLitReq writeLitAlt of
+    Left got -> assert "wrong safety refused by name"
+      (got == "parked foreign write body safety disagrees with the captured unsafe contract: safe")
+    Right _ -> fail "safe write body unexpectedly admitted"
+  assert "void result refuses"
+    (not (parkedForeignShape writeLitVoidResultDoc emitIdentity))
+  case lowerParkedForeignMethods writeLitVoidResultDoc writeLitReq writeLitAlt of
+    Left got -> assert "wrong result refused by name"
+      (got == "parked foreign write body result reps disagree with the captured [int] contract")
+    Right _ -> fail "void-result write-lit body unexpectedly admitted"
   putStrLn "ModuleParkedInputForeignCheck: literal-fd write lowering and refusals passed"
 
 -- | The formal-fd write miniature (source @c_write@ shape): the
@@ -300,6 +318,31 @@ checkWriteFormal = do
     Left got -> assert "wrong result refused by name"
       (got == "parked foreign write body result reps disagree with the captured [int] contract")
     Right _ -> fail "void-result write-formal body unexpectedly admitted"
+  assert "ccall conv refuses"
+    (not (parkedForeignShape writeFormalCcallDoc cWriteIdentity))
+  case lowerParkedForeignMethods writeFormalCcallDoc writeFormalReq writeFormalAlt of
+    Left got -> assert "wrong conv refused by name"
+      (got == "parked foreign write body conv disagrees with the captured capi contract: ccall")
+    Right _ -> fail "ccall write-formal body unexpectedly admitted"
+  assert "safe import refuses"
+    (not (parkedForeignShape writeFormalSafeDoc cWriteIdentity))
+  case lowerParkedForeignMethods writeFormalSafeDoc writeFormalReq writeFormalAlt of
+    Left got -> assert "wrong safety refused by name"
+      (got == "parked foreign write body safety disagrees with the captured unsafe contract: safe")
+    Right _ -> fail "safe write-formal body unexpectedly admitted"
+  assert "belch label on a write body refuses"
+    (not (parkedForeignShape writeFormalBelchLabelDoc cWriteIdentity))
+  case lowerParkedForeignMethods writeFormalBelchLabelDoc writeFormalReq writeFormalAlt of
+    Left got -> assert "wrong label refused by name"
+      (got == "parked foreign write body label disagrees with the captured "
+        ++ writeWrapper ++ " contract: " ++ belchSym)
+    Right _ -> fail "mislabeled write-formal body unexpectedly admitted"
+  assert "short arity refuses"
+    (not (parkedForeignShape writeFormalArityDoc cWriteIdentity))
+  case lowerParkedForeignMethods writeFormalArityDoc writeFormalReq writeFormalAlt of
+    Left got -> assert "wrong arity refused by name"
+      (got == "parked foreign write body arity disagrees with the captured 4-argument contract: 3")
+    Right _ -> fail "short write-formal body unexpectedly admitted"
   putStrLn "ModuleParkedInputForeignCheck: formal-fd write lowering and refusals passed"
   where
     writeFormalVoidTailDoc = AstDoc "2.2-draft" unit modul []
@@ -330,6 +373,81 @@ checkWriteFormal = do
             , AstVar (binderIdent (localB "count" 0 [wordR]))
             ] [] voidCon)
           (Just [liftedR]) Nothing
+    writeFormalCcallDoc = AstDoc "2.2-draft" unit modul []
+      [AstBindGroup False [AstBind (topB "c_write" [liftedR]) rhs]]
+      [AstConstructor intBoxC intTyconC 1 1 (FieldReps [intR])]
+      [AstTycon intTyconC [(intBoxC, 1)]] []
+      where
+        rhs = AstClosure "reentrant" "dont-care" []
+          [ localB "fd" 0 [intR], localB "buf" 0 [addrR]
+          , localB "count" 0 [wordR], localB "void" 0 []]
+          (foreignCase "ccall" writeWrapper
+            [ AstVar (binderIdent (localB "fd" 0 [intR]))
+            , AstVar (binderIdent (localB "buf" 0 [addrR]))
+            , AstVar (binderIdent (localB "count" 0 [wordR]))
+            ] [intR] boxTail)
+          (Just [liftedR]) Nothing
+        boxTail = AstLet False
+          [AstBind (localB "sat" 1 [liftedR])
+            (AstConRhs "current" intBoxC [AstVar resIdent] Nothing)]
+          (AstCon soloC [AstVar (binderIdent (localB "sat" 1 [liftedR]))] [])
+        resIdent = binderIdent (localB "ds" 9 [intR])
+    writeFormalSafeDoc = AstDoc "2.2-draft" unit modul []
+      [AstBindGroup False [AstBind (topB "c_write" [liftedR]) rhs]]
+      [AstConstructor intBoxC intTyconC 1 1 (FieldReps [intR])]
+      [AstTycon intTyconC [(intBoxC, 1)]] []
+      where
+        rhs = AstClosure "reentrant" "dont-care" []
+          [ localB "fd" 0 [intR], localB "buf" 0 [addrR]
+          , localB "count" 0 [wordR], localB "void" 0 []]
+          (foreignCaseS "capi" "safe" writeWrapper
+            [ AstVar (binderIdent (localB "fd" 0 [intR]))
+            , AstVar (binderIdent (localB "buf" 0 [addrR]))
+            , AstVar (binderIdent (localB "count" 0 [wordR]))
+            ] [intR] boxTail)
+          (Just [liftedR]) Nothing
+        boxTail = AstLet False
+          [AstBind (localB "sat" 1 [liftedR])
+            (AstConRhs "current" intBoxC [AstVar resIdent] Nothing)]
+          (AstCon soloC [AstVar (binderIdent (localB "sat" 1 [liftedR]))] [])
+        resIdent = binderIdent (localB "ds" 9 [intR])
+    writeFormalBelchLabelDoc = AstDoc "2.2-draft" unit modul []
+      [AstBindGroup False [AstBind (topB "c_write" [liftedR]) rhs]]
+      [AstConstructor intBoxC intTyconC 1 1 (FieldReps [intR])]
+      [AstTycon intTyconC [(intBoxC, 1)]] []
+      where
+        rhs = AstClosure "reentrant" "dont-care" []
+          [ localB "fd" 0 [intR], localB "buf" 0 [addrR]
+          , localB "count" 0 [wordR], localB "void" 0 []]
+          (foreignCase "capi" belchSym
+            [ AstVar (binderIdent (localB "fd" 0 [intR]))
+            , AstVar (binderIdent (localB "buf" 0 [addrR]))
+            , AstVar (binderIdent (localB "count" 0 [wordR]))
+            ] [intR] boxTail)
+          (Just [liftedR]) Nothing
+        boxTail = AstLet False
+          [AstBind (localB "sat" 1 [liftedR])
+            (AstConRhs "current" intBoxC [AstVar resIdent] Nothing)]
+          (AstCon soloC [AstVar (binderIdent (localB "sat" 1 [liftedR]))] [])
+        resIdent = binderIdent (localB "ds" 9 [intR])
+    writeFormalArityDoc = AstDoc "2.2-draft" unit modul []
+      [AstBindGroup False [AstBind (topB "c_write" [liftedR]) rhs]]
+      [AstConstructor intBoxC intTyconC 1 1 (FieldReps [intR])]
+      [AstTycon intTyconC [(intBoxC, 1)]] []
+      where
+        rhs = AstClosure "reentrant" "dont-care" []
+          [ localB "fd" 0 [intR], localB "buf" 0 [addrR]
+          , localB "count" 0 [wordR], localB "void" 0 []]
+          (foreignCase "capi" writeWrapper
+            [ AstVar (binderIdent (localB "fd" 0 [intR]))
+            , AstVar (binderIdent (localB "buf" 0 [addrR]))
+            ] [intR] boxTail)
+          (Just [liftedR]) Nothing
+        boxTail = AstLet False
+          [AstBind (localB "sat" 1 [liftedR])
+            (AstConRhs "current" intBoxC [AstVar resIdent] Nothing)]
+          (AstCon soloC [AstVar (binderIdent (localB "sat" 1 [liftedR]))] [])
+        resIdent = binderIdent (localB "ds" 9 [intR])
 writeLitBelchLabelDoc :: AstDoc
 writeLitBelchLabelDoc = AstDoc "2.2-draft" unit modul []
       [AstBindGroup False [AstBind (topB "emit" [liftedR]) rhs]] [] [] []
@@ -376,6 +494,30 @@ writeLitArityDoc = AstDoc "2.2-draft" unit modul []
             [ AstVar (binderIdent (localB "addr" 0 [addrR]))
             , AstVar (binderIdent (localB "n" 0 [wordR]))
             ] [intR] voidCon)
+          (Just []) Nothing
+writeLitSafeDoc :: AstDoc
+writeLitSafeDoc = AstDoc "2.2-draft" unit modul []
+      [AstBindGroup False [AstBind (topB "emit" [liftedR]) rhs]] [] [] []
+      where
+        rhs = AstClosure "reentrant" "dont-care" []
+          [localB "addr" 0 [addrR], localB "n" 0 [wordR], localB "void" 0 []]
+          (foreignCaseS "capi" "safe" writeWrapper
+            [ AstLitArg (NumberLiteral "int" "1")
+            , AstVar (binderIdent (localB "addr" 0 [addrR]))
+            , AstVar (binderIdent (localB "n" 0 [wordR]))
+            ] [intR] voidCon)
+          (Just []) Nothing
+writeLitVoidResultDoc :: AstDoc
+writeLitVoidResultDoc = AstDoc "2.2-draft" unit modul []
+      [AstBindGroup False [AstBind (topB "emit" [liftedR]) rhs]] [] [] []
+      where
+        rhs = AstClosure "reentrant" "dont-care" []
+          [localB "addr" 0 [addrR], localB "n" 0 [wordR], localB "void" 0 []]
+          (foreignCase "capi" writeWrapper
+            [ AstLitArg (NumberLiteral "int" "1")
+            , AstVar (binderIdent (localB "addr" 0 [addrR]))
+            , AstVar (binderIdent (localB "n" 0 [wordR]))
+            ] [] voidCon)
           (Just []) Nothing
 
 unitWorkerIdent :: AstIdent
@@ -448,6 +590,37 @@ checkBelchFormal = do
     Left got -> assert "wrong tail refused by name"
       (got == "parked foreign belch body tail disagrees with the captured () worker contract")
     Right _ -> fail "void-tailed belch-formal body unexpectedly admitted"
+  assert "safe import refuses"
+    (not (parkedForeignShape belchFormalSafeDoc cBelchIdentity))
+  case lowerParkedForeignMethods belchFormalSafeDoc belchFormalReq belchFormalAlt of
+    Left got -> assert "wrong safety refused by name"
+      (got == "parked foreign belch body safety disagrees with the captured unsafe contract: safe")
+    Right _ -> fail "safe belch body unexpectedly admitted"
+  assert "write label on a belch body refuses"
+    (not (parkedForeignShape belchFormalWriteLabelDoc cBelchIdentity))
+  case lowerParkedForeignMethods belchFormalWriteLabelDoc belchFormalReq belchFormalAlt of
+    Left got -> assert "wrong label refused by name"
+      (got == "parked foreign belch body label disagrees with the captured errorBelch2 contract: "
+        ++ writeWrapper)
+    Right _ -> fail "mislabeled belch-formal body unexpectedly admitted"
+  assert "short arity refuses"
+    (not (parkedForeignShape belchFormalArityDoc cBelchIdentity))
+  case lowerParkedForeignMethods belchFormalArityDoc belchFormalReq belchFormalAlt of
+    Left got -> assert "wrong arity refused by name"
+      (got == "parked foreign belch body arity disagrees with the captured 3-argument contract: 2")
+    Right _ -> fail "short belch-formal body unexpectedly admitted"
+  assert "int result refuses"
+    (not (parkedForeignShape belchFormalIntResultDoc cBelchIdentity))
+  case lowerParkedForeignMethods belchFormalIntResultDoc belchFormalReq belchFormalAlt of
+    Left got -> assert "wrong result refused by name"
+      (got == "parked foreign belch body result reps disagree with the captured [] contract")
+    Right _ -> fail "int-result belch-formal body unexpectedly admitted"
+  assert "unproven unit worker refuses"
+    (not (parkedForeignShape belchFormalBareUnitDoc cBelchIdentity))
+  case lowerParkedForeignMethods belchFormalBareUnitDoc belchFormalReq belchFormalAlt of
+    Left got -> assert "unproven callee refused by name"
+      (got == "parked foreign belch body unit actual lacks a unique lifted nullary constructor declaration")
+    Right _ -> fail "unproven-callee belch-formal body unexpectedly admitted"
   putStrLn "ModuleParkedInputForeignCheck: two-address belch lowering and refusals passed"
 
 belchFormalCapiDoc :: AstDoc
@@ -476,6 +649,75 @@ belchFormalVoidTailDoc = AstDoc "2.2-draft" unit modul []
         , AstVar (binderIdent (localB "msg" 0 [addrR]))
         ] [] voidCon)
       (Just [liftedR]) Nothing
+
+belchFormalSafeDoc :: AstDoc
+belchFormalSafeDoc = AstDoc "2.2-draft" unit modul []
+  [AstBindGroup False [AstBind (topB "c_belch" [liftedR]) rhs]] [] []
+  [AstExternal unitWorkerIdent 0 "constructor" "con-worker" (Just [liftedR]) Nothing]
+  where
+    rhs = AstClosure "reentrant" "dont-care" []
+      [localB "fmt" 0 [addrR], localB "msg" 0 [addrR], localB "void" 0 []]
+      (foreignCaseS "ccall" "safe" belchSym
+        [ AstVar (binderIdent (localB "fmt" 0 [addrR]))
+        , AstVar (binderIdent (localB "msg" 0 [addrR]))
+        ] [] unitTail)
+      (Just [liftedR]) Nothing
+    unitTail = AstCon soloC [AstVar unitWorkerIdent] []
+
+belchFormalWriteLabelDoc :: AstDoc
+belchFormalWriteLabelDoc = AstDoc "2.2-draft" unit modul []
+  [AstBindGroup False [AstBind (topB "c_belch" [liftedR]) rhs]] [] []
+  [AstExternal unitWorkerIdent 0 "constructor" "con-worker" (Just [liftedR]) Nothing]
+  where
+    rhs = AstClosure "reentrant" "dont-care" []
+      [localB "fmt" 0 [addrR], localB "msg" 0 [addrR], localB "void" 0 []]
+      (foreignCase "ccall" writeWrapper
+        [ AstVar (binderIdent (localB "fmt" 0 [addrR]))
+        , AstVar (binderIdent (localB "msg" 0 [addrR]))
+        ] [] unitTail)
+      (Just [liftedR]) Nothing
+    unitTail = AstCon soloC [AstVar unitWorkerIdent] []
+
+belchFormalArityDoc :: AstDoc
+belchFormalArityDoc = AstDoc "2.2-draft" unit modul []
+  [AstBindGroup False [AstBind (topB "c_belch" [liftedR]) rhs]] [] []
+  [AstExternal unitWorkerIdent 0 "constructor" "con-worker" (Just [liftedR]) Nothing]
+  where
+    rhs = AstClosure "reentrant" "dont-care" []
+      [localB "fmt" 0 [addrR], localB "msg" 0 [addrR], localB "void" 0 []]
+      (foreignCase "ccall" belchSym
+        [ AstVar (binderIdent (localB "fmt" 0 [addrR]))
+        ] [] unitTail)
+      (Just [liftedR]) Nothing
+    unitTail = AstCon soloC [AstVar unitWorkerIdent] []
+
+belchFormalIntResultDoc :: AstDoc
+belchFormalIntResultDoc = AstDoc "2.2-draft" unit modul []
+  [AstBindGroup False [AstBind (topB "c_belch" [liftedR]) rhs]] [] []
+  [AstExternal unitWorkerIdent 0 "constructor" "con-worker" (Just [liftedR]) Nothing]
+  where
+    rhs = AstClosure "reentrant" "dont-care" []
+      [localB "fmt" 0 [addrR], localB "msg" 0 [addrR], localB "void" 0 []]
+      (foreignCase "ccall" belchSym
+        [ AstVar (binderIdent (localB "fmt" 0 [addrR]))
+        , AstVar (binderIdent (localB "msg" 0 [addrR]))
+        ] [intR] voidCon)
+      (Just [liftedR]) Nothing
+
+-- | The two-address belch shape with no external declaration for the
+-- @()@ worker: the unproven-callee refusal row.
+belchFormalBareUnitDoc :: AstDoc
+belchFormalBareUnitDoc = AstDoc "2.2-draft" unit modul []
+  [AstBindGroup False [AstBind (topB "c_belch" [liftedR]) rhs]] [] [] []
+  where
+    rhs = AstClosure "reentrant" "dont-care" []
+      [localB "fmt" 0 [addrR], localB "msg" 0 [addrR], localB "void" 0 []]
+      (foreignCase "ccall" belchSym
+        [ AstVar (binderIdent (localB "fmt" 0 [addrR]))
+        , AstVar (binderIdent (localB "msg" 0 [addrR]))
+        ] [] unitTail)
+      (Just [liftedR]) Nothing
+    unitTail = AstCon soloC [AstVar unitWorkerIdent] []
 
 fmtIdent, msgIdent :: AstIdent
 fmtIdent = AstIdent BindingEntity (Just unit) (Just modul) "v" "fmt" Nothing Nothing
@@ -547,6 +789,37 @@ checkBelchReady = do
     Left got -> assert "duplicated globals refused by name"
       (got == "parked foreign belch body format and message globals are not distinct")
     Right _ -> fail "duplicated-global belch body unexpectedly admitted"
+  assert "capi conv refuses"
+    (not (parkedForeignShape belchReadyCapiDoc emitReadyIdentity))
+  case lowerParkedForeignMethods belchReadyCapiDoc belchReadyReq belchReadyAlt of
+    Left got -> assert "wrong conv refused by name"
+      (got == "parked foreign belch body conv disagrees with the captured ccall contract: capi")
+    Right _ -> fail "capi belch-ready body unexpectedly admitted"
+  assert "write label on a belch body refuses"
+    (not (parkedForeignShape belchReadyWriteLabelDoc emitReadyIdentity))
+  case lowerParkedForeignMethods belchReadyWriteLabelDoc belchReadyReq belchReadyAlt of
+    Left got -> assert "wrong label refused by name"
+      (got == "parked foreign belch body label disagrees with the captured errorBelch2 contract: "
+        ++ writeWrapper)
+    Right _ -> fail "mislabeled belch-ready body unexpectedly admitted"
+  assert "short arity refuses"
+    (not (parkedForeignShape belchReadyArityDoc emitReadyIdentity))
+  case lowerParkedForeignMethods belchReadyArityDoc belchReadyReq belchReadyAlt of
+    Left got -> assert "wrong arity refused by name"
+      (got == "parked foreign belch body arity disagrees with the captured 3-argument contract: 2")
+    Right _ -> fail "short belch-ready body unexpectedly admitted"
+  assert "int result refuses"
+    (not (parkedForeignShape belchReadyIntResultDoc emitReadyIdentity))
+  case lowerParkedForeignMethods belchReadyIntResultDoc belchReadyReq belchReadyAlt of
+    Left got -> assert "wrong result refused by name"
+      (got == "parked foreign belch body result reps disagree with the captured [] contract")
+    Right _ -> fail "int-result belch-ready body unexpectedly admitted"
+  assert "undeclared string global refuses"
+    (not (parkedForeignShape belchReadyBareDoc emitReadyIdentity))
+  case lowerParkedForeignMethods belchReadyBareDoc belchReadyReq belchReadyAlt of
+    Left got -> assert "unproven callee refused by name"
+      (got == "parked foreign belch body string global lacks a unique source STATIC addr declaration")
+    Right _ -> fail "unproven-callee belch-ready body unexpectedly admitted"
   putStrLn "ModuleParkedInputForeignCheck: ready-marker lowering and refusals passed"
 
 belchReadySafeDoc :: AstDoc
@@ -572,6 +845,60 @@ belchReadyDupDoc = AstDoc "2.2-draft" unit modul []
   where
     rhs = AstClosure "reentrant" "dont-care" [] [localB "void" 0 []]
       (foreignCase "ccall" belchSym [AstVar fmtIdent, AstVar fmtIdent] [] voidCon)
+      (Just []) Nothing
+
+belchReadyCapiDoc :: AstDoc
+belchReadyCapiDoc = AstDoc "2.2-draft" unit modul []
+  [ AstBindGroup False [AstBind (topB "emitReady" [liftedR]) rhs]
+  , AstString (topB "fmt" [addrR]) "fmt-bytes"
+  , AstString (topB "msg" [addrR]) "msg-bytes"
+  ] [] [] []
+  where
+    rhs = AstClosure "reentrant" "dont-care" [] [localB "void" 0 []]
+      (foreignCase "capi" belchSym [AstVar fmtIdent, AstVar msgIdent] [] voidCon)
+      (Just []) Nothing
+
+belchReadyWriteLabelDoc :: AstDoc
+belchReadyWriteLabelDoc = AstDoc "2.2-draft" unit modul []
+  [ AstBindGroup False [AstBind (topB "emitReady" [liftedR]) rhs]
+  , AstString (topB "fmt" [addrR]) "fmt-bytes"
+  , AstString (topB "msg" [addrR]) "msg-bytes"
+  ] [] [] []
+  where
+    rhs = AstClosure "reentrant" "dont-care" [] [localB "void" 0 []]
+      (foreignCase "ccall" writeWrapper [AstVar fmtIdent, AstVar msgIdent] [] voidCon)
+      (Just []) Nothing
+
+belchReadyArityDoc :: AstDoc
+belchReadyArityDoc = AstDoc "2.2-draft" unit modul []
+  [ AstBindGroup False [AstBind (topB "emitReady" [liftedR]) rhs]
+  , AstString (topB "fmt" [addrR]) "fmt-bytes"
+  , AstString (topB "msg" [addrR]) "msg-bytes"
+  ] [] [] []
+  where
+    rhs = AstClosure "reentrant" "dont-care" [] [localB "void" 0 []]
+      (foreignCase "ccall" belchSym [AstVar fmtIdent] [] voidCon)
+      (Just []) Nothing
+
+belchReadyIntResultDoc :: AstDoc
+belchReadyIntResultDoc = AstDoc "2.2-draft" unit modul []
+  [ AstBindGroup False [AstBind (topB "emitReady" [liftedR]) rhs]
+  , AstString (topB "fmt" [addrR]) "fmt-bytes"
+  , AstString (topB "msg" [addrR]) "msg-bytes"
+  ] [] [] []
+  where
+    rhs = AstClosure "reentrant" "dont-care" [] [localB "void" 0 []]
+      (foreignCase "ccall" belchSym [AstVar fmtIdent, AstVar msgIdent] [intR] voidCon)
+      (Just []) Nothing
+
+-- | The ready-marker shape with no STATIC string declarations: the
+-- unproven-callee refusal row.
+belchReadyBareDoc :: AstDoc
+belchReadyBareDoc = AstDoc "2.2-draft" unit modul []
+  [AstBindGroup False [AstBind (topB "emitReady" [liftedR]) rhs]] [] [] []
+  where
+    rhs = AstClosure "reentrant" "dont-care" [] [localB "void" 0 []]
+      (foreignCase "ccall" belchSym [AstVar fmtIdent, AstVar msgIdent] [] voidCon)
       (Just []) Nothing
 
 -- | The renamed-fixture control: every Haskell-level name is
@@ -624,6 +951,169 @@ checkRenamed = do
       [fmt2Identity, msg2Identity]
     fmt2Identity = LM.Identity "binding" unit modul "fmt2" "v" Nothing Nothing
     msg2Identity = LM.Identity "binding" unit modul "msg2" "v" Nothing Nothing
+
+-- | The second renamed-program control: all four roles respelled at
+-- fresh placements (labels 70-73), plus non-foreign decoys under
+-- parked-program names. Every role still resolves by body, the old
+-- spellings resolve nothing, and the decoys (a @readerChild2@ over
+-- write-lit formals, a @$wprog2@ over write-formal formals, both with
+-- non-foreign bodies) stay outside the family: role resolution never
+-- depends on spelling or placement.
+checkRenamed2 :: IO ()
+checkRenamed2 = do
+  assert "renamed2 write-lit shape admits"
+    (parkedForeignShape writeLitBDoc (miniIdentity "emitB"))
+  assert "old write-lit spelling resolves nothing in the renamed doc"
+    (not (parkedForeignShape writeLitBDoc emitIdentity))
+  writeLitBMethods <- right "renamed2 write-lit lowering"
+    (lowerParkedForeignMethods writeLitBDoc writeLitBReq writeLitBAlt)
+  assert "renamed2 write-lit lowers to one b70 method over FdWrite.write"
+    (map fmName writeLitBMethods == ["b70"]
+      && any (FInvokeStatic "ghcjvm.rts.FdWrite" "write" "(JLjava/lang/Object;J)J" `elem`)
+        (map fmCode writeLitBMethods))
+  assert "renamed2 write-formal shape admits"
+    (parkedForeignShape writeFormalBDoc (miniIdentity "c_writeB"))
+  assert "old write-formal spelling resolves nothing in the renamed doc"
+    (not (parkedForeignShape writeFormalBDoc cWriteIdentity))
+  writeFormalBMethods <- right "renamed2 write-formal lowering"
+    (lowerParkedForeignMethods writeFormalBDoc writeFormalBReq writeFormalBAlt)
+  assert "renamed2 write-formal lowers to one b71 method boxing I#"
+    (map fmName writeFormalBMethods == ["b71"]
+      && any (FNew "ghcjvm.rts.Con$W1" `elem`) (map fmCode writeFormalBMethods))
+  assert "renamed2 belch-formal shape admits"
+    (parkedForeignShape belchFormalBDoc (miniIdentity "c_belchB"))
+  assert "old belch-formal spelling resolves nothing in the renamed doc"
+    (not (parkedForeignShape belchFormalBDoc cBelchIdentity))
+  belchFormalBMethods <- right "renamed2 belch-formal lowering"
+    (lowerParkedForeignMethods belchFormalBDoc belchFormalBReq belchFormalBAlt)
+  assert "renamed2 belch-formal lowers to one b72 method over errorBelch2"
+    (map fmName belchFormalBMethods == ["b72"]
+      && any (FInvokeStatic "ghcjvm.rts.ErrorBelchOps" "errorBelch2"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)V" `elem`)
+        (map fmCode belchFormalBMethods))
+  assert "renamed2 belch-ready shape admits"
+    (parkedForeignShape belchReadyBDoc (miniIdentity "emitReadyB"))
+  assert "old belch-ready spelling resolves nothing in the renamed doc"
+    (not (parkedForeignShape belchReadyBDoc emitReadyIdentity))
+  belchReadyBMethods <- right "renamed2 belch-ready lowering"
+    (lowerParkedForeignMethods belchReadyBDoc belchReadyBReq belchReadyBAlt)
+  assert "renamed2 belch-ready lowers to one b73 method over errorBelch2"
+    (map fmName belchReadyBMethods == ["b73"]
+      && any (FInvokeStatic "ghcjvm.rts.ErrorBelchOps" "errorBelch2"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)V" `elem`)
+        (map fmCode belchReadyBMethods))
+  assert "renamed readerChild2 decoy stays outside the family"
+    (not (parkedForeignShape decoyRDoc (miniIdentity "readerChild2")))
+  case lowerParkedForeignMethods decoyRDoc decoyRReq decoyRAlt of
+    Left got -> assert "decoy refused by name"
+      (got == "parked foreign write body is not a single-alternative foreign case")
+    Right _ -> fail "non-foreign readerChild2 body unexpectedly admitted"
+  assert "renamed $wprog2 decoy stays outside the family"
+    (not (parkedForeignShape decoyWDoc (miniIdentity "$wprog2")))
+  case lowerParkedForeignMethods decoyWDoc decoyWReq decoyWAlt of
+    Left got -> assert "decoy refused by name"
+      (got == "parked foreign write body is not a single-alternative foreign case")
+    Right _ -> fail "non-foreign $wprog2 body unexpectedly admitted"
+  putStrLn "ModuleParkedInputForeignCheck: second renamed-program roles resolve"
+  where
+    writeLitBDoc = AstDoc "2.2-draft" unit modul []
+      [AstBindGroup False [AstBind (topB "emitB" [liftedR]) rhs]] [] [] []
+      where
+        rhs = AstClosure "reentrant" "dont-care" []
+          [localB "addr" 0 [addrR], localB "n" 0 [wordR], localB "void" 0 []]
+          (foreignCase "capi" writeWrapper
+            [ AstLitArg (NumberLiteral "int" "1")
+            , AstVar (binderIdent (localB "addr" 0 [addrR]))
+            , AstVar (binderIdent (localB "n" 0 [wordR]))
+            ] [intR] voidCon)
+          (Just []) Nothing
+    writeLitBReq = foreignReq (miniIdentity "emitB") 70 3 ["addr", "word", "void"] [] [] [] []
+    writeLitBAlt = foreignAlt (miniIdentity "emitB") 70 3 ["addr", "word", "void"] [] []
+    writeFormalBDoc = AstDoc "2.2-draft" unit modul []
+      [AstBindGroup False [AstBind (topB "c_writeB" [liftedR]) rhs]]
+      [AstConstructor intBoxC intTyconC 1 1 (FieldReps [intR])]
+      [AstTycon intTyconC [(intBoxC, 1)]] []
+      where
+        rhs = AstClosure "reentrant" "dont-care" []
+          [ localB "fd" 0 [intR], localB "buf" 0 [addrR]
+          , localB "count" 0 [wordR], localB "void" 0 []]
+          (foreignCase "capi" writeWrapper
+            [ AstVar (binderIdent (localB "fd" 0 [intR]))
+            , AstVar (binderIdent (localB "buf" 0 [addrR]))
+            , AstVar (binderIdent (localB "count" 0 [wordR]))
+            ] [intR] boxTail)
+          (Just [liftedR]) Nothing
+        boxTail = AstLet False
+          [AstBind (localB "sat" 1 [liftedR])
+            (AstConRhs "current" intBoxC [AstVar resIdent] Nothing)]
+          (AstCon soloC [AstVar (binderIdent (localB "sat" 1 [liftedR]))] [])
+        resIdent = binderIdent (localB "ds" 9 [intR])
+    writeFormalBReq = foreignReq (miniIdentity "c_writeB") 71 4
+      ["int", "addr", "word", "void"] ["lifted"] [] [] [writeFormalCtor]
+    writeFormalBAlt = foreignAlt (miniIdentity "c_writeB") 71 4
+      ["int", "addr", "word", "void"] ["lifted"] []
+    belchFormalBDoc = AstDoc "2.2-draft" unit modul []
+      [AstBindGroup False [AstBind (topB "c_belchB" [liftedR]) rhs]] [] []
+      [AstExternal unitWorkerIdent 0 "constructor" "con-worker" (Just [liftedR]) Nothing]
+      where
+        rhs = AstClosure "reentrant" "dont-care" []
+          [localB "fmt" 0 [addrR], localB "msg" 0 [addrR], localB "void" 0 []]
+          (foreignCase "ccall" belchSym
+            [ AstVar (binderIdent (localB "fmt" 0 [addrR]))
+            , AstVar (binderIdent (localB "msg" 0 [addrR]))
+            ] [] unitTail)
+          (Just [liftedR]) Nothing
+        unitTail = AstCon soloC [AstVar unitWorkerIdent] []
+    belchFormalBReq = foreignReq (miniIdentity "c_belchB") 72 3
+      ["addr", "addr", "void"] ["lifted"] [unitWorkerIdentity]
+      [LM.StaticEntry unitWorkerIdentity "static"] []
+    belchFormalBAlt = foreignAlt (miniIdentity "c_belchB") 72 3
+      ["addr", "addr", "void"] ["lifted"] [unitWorkerIdentity]
+    belchReadyBDoc = AstDoc "2.2-draft" unit modul []
+      [ AstBindGroup False [AstBind (topB "emitReadyB" [liftedR]) rhs]
+      , AstString (topB "fmtB" [addrR]) "fmt-bytes"
+      , AstString (topB "msgB" [addrR]) "msg-bytes"
+      ] [] [] []
+      where
+        rhs = AstClosure "reentrant" "dont-care" [] [localB "void" 0 []]
+          (foreignCase "ccall" belchSym [AstVar fmtBIdent, AstVar msgBIdent] [] voidCon)
+          (Just []) Nothing
+        fmtBIdent = AstIdent BindingEntity (Just unit) (Just modul) "v" "fmtB" Nothing Nothing
+        msgBIdent = AstIdent BindingEntity (Just unit) (Just modul) "v" "msgB" Nothing Nothing
+    belchReadyBReq = foreignReq (miniIdentity "emitReadyB") 73 1 ["void"] []
+      [fmtBIdentity, msgBIdentity]
+      [LM.StaticEntry fmtBIdentity "addr", LM.StaticEntry msgBIdentity "addr"] []
+    belchReadyBAlt = foreignAlt (miniIdentity "emitReadyB") 73 1 ["void"] []
+      [fmtBIdentity, msgBIdentity]
+    fmtBIdentity = LM.Identity "binding" unit modul "fmtB" "v" Nothing Nothing
+    msgBIdentity = LM.Identity "binding" unit modul "msgB" "v" Nothing Nothing
+    decoyRDoc = AstDoc "2.2-draft" unit modul []
+      [AstBindGroup False [AstBind (topB "readerChild2" [liftedR]) rhs]] [] [] []
+      where
+        rhs = AstClosure "reentrant" "dont-care" []
+          [localB "addr" 0 [addrR], localB "n" 0 [wordR], localB "void" 0 []]
+          (AstCase (AstOp (PrimOp "touch#") [AstVar voidTok] [] Nothing)
+            (localB "wild" 9 []) (MultiAlt 0)
+            [AstAlt (DataAlt unitC) [] voidCon])
+          (Just []) Nothing
+    decoyRReq = foreignReq (miniIdentity "readerChild2") 70 3
+      ["addr", "word", "void"] [] [] [] []
+    decoyRAlt = foreignAlt (miniIdentity "readerChild2") 70 3
+      ["addr", "word", "void"] [] []
+    decoyWDoc = AstDoc "2.2-draft" unit modul []
+      [AstBindGroup False [AstBind (topB "$wprog2" [liftedR]) rhs]] [] [] []
+      where
+        rhs = AstClosure "reentrant" "dont-care" []
+          [ localB "fd" 0 [intR], localB "buf" 0 [addrR]
+          , localB "count" 0 [wordR], localB "void" 0 []]
+          (AstCase (AstOp (PrimOp "touch#") [AstVar voidTok] [] Nothing)
+            (localB "wild" 9 []) (MultiAlt 0)
+            [AstAlt (DataAlt unitC) [] voidCon])
+          (Just []) Nothing
+    decoyWReq = foreignReq (miniIdentity "$wprog2") 71 4
+      ["int", "addr", "word", "void"] ["lifted"] [] [] []
+    decoyWAlt = foreignAlt (miniIdentity "$wprog2") 71 4
+      ["int", "addr", "word", "void"] ["lifted"] []
 
 -- | The captured parked program proves the survey: the four foreign
 -- bodies engage the parked foreign family with the exact miniature
