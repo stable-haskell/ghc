@@ -15,11 +15,11 @@ import qualified LinkMetadata as LM
 import Data.List (isInfixOf, nub)
 import FinishedMethod (InfoKind (Function, ReturnPoint), MethodInfo (miIndex, miKind, miName))
 import ModuleCollection (collectEntryMethods)
-import ModuleRefCaseLower (sourceLabel)
+import ModuleRefCaseLower (sourceLabel, supportedCaseShape)
 import Jstg.Ast
   ( AstAlt (AstAlt)
   , AstAltCon (DataAlt, DefaultAlt)
-  , AstAltType (MultiAlt, PrimAlt)
+  , AstAltType (AlgAlt, MultiAlt, PrimAlt)
   , AstArg (AstLitArg, AstVar)
   , AstBinder (AstBinder)
   , AstBind (AstBind)
@@ -62,9 +62,16 @@ import ModuleProduce
 import Jstg.Json (parseJson)
 import ModuleParkedInputLower (lowerParkedInputMethods)
 import ModuleRefTailLower (voidPrimIdentity)
+import ModuleStmMainLower
+  ( mainMain1Shape
+  , mainRunContinuationShape
+  , mainRunForwardShape
+  , mainWMainShape
+  , mainWRunImportShape
+  )
 import ModuleRequest
   ( ModuleRequest
-  , RefBodyAlt (RefCaseBodyAlt)
+  , RefBodyAlt (..)
   , bodyAltResumes
   , crLabel
   , mbArgReps
@@ -117,6 +124,7 @@ fullChecks = do
 
   wrunImportAssembly
   printDriverAssembly
+  main1CaseExclusion
   parkedCollectionAssembly
   refusalRows
   putStrLn "ModuleProduceCheck: focused checks passed"
@@ -1047,3 +1055,315 @@ printDriverAssembly = do
   assert "direct-tail driver stages no print static"
     (all (\k -> k `notElem` map LM.staticEntryId directKeys) [printNilKey, printStdoutKey, printTrueKey])
   putStrLn "ModuleProduceCheck: print driver assembly and refusals passed"
+
+-- | STM Main case-guard exclusion: @main1@ is a unit case over the
+-- saturated VOID-returning driver application, which the generic case
+-- classifier structurally accepts (it validates and lays out one
+-- resume). The Main lane stays authoritative: the entry pushes the
+-- resume frame and enters the proven driver, so the producer must
+-- route @main1@ to 'assembleMainMain1' (a plain alternative with no
+-- resume rows) instead of minting a spurious @RefCaseBodyAlt@. The
+-- fixtures below mirror the proven two-level driver document
+-- field-for-field; only the unit tail is synthetic (a declared import
+-- tail, one of the proven tail shapes), keeping every binding
+-- producer-assembled with no emitter plans.
+xclTop :: String -> AstIdent
+xclTop name = AstIdent BindingEntity (Just "main") (Just "Main") "v" name Nothing Nothing
+
+xclKey :: String -> LM.Identity
+xclKey name = LM.Identity "binding" "main" "Main" name "v" Nothing Nothing
+
+xclVoid0Ident :: AstIdent
+xclVoid0Ident = AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)
+
+xclVoid1Ident :: AstIdent
+xclVoid1Ident = AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 1)
+
+xclVoid0 :: AstBinder
+xclVoid0 = AstBinder xclVoid0Ident [] Nothing
+
+xclVoid1 :: AstBinder
+xclVoid1 = AstBinder xclVoid1Ident [] Nothing
+
+xclUnitHashVar :: AstIdent
+xclUnitHashVar = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "v" "(##)" Nothing Nothing
+
+xclUnitHashCon :: AstIdent
+xclUnitHashCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "(##)" Nothing Nothing
+
+xclUnitHashExternal :: AstExternal
+xclUnitHashExternal = AstExternal xclUnitHashVar 0 "constructor" "con-worker" (Just []) Nothing
+
+xclMkSoloCon :: AstIdent
+xclMkSoloCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "MkSolo#" Nothing Nothing
+
+xclEntryAIdent :: AstIdent
+xclEntryAIdent = AstIdent BindingEntity (Just "main") (Just "CatchStmEntry") "v" "$wentryA" Nothing Nothing
+
+xclEntryBIdent :: AstIdent
+xclEntryBIdent = AstIdent BindingEntity (Just "main") (Just "CatchStmEntry") "v" "$wentryB" Nothing Nothing
+
+xclEntryAExternal :: AstExternal
+xclEntryAExternal = AstExternal xclEntryAIdent 1 "function" "other" (Just [rep "lifted"]) Nothing
+
+xclEntryBExternal :: AstExternal
+xclEntryBExternal = AstExternal xclEntryBIdent 1 "function" "other" (Just [rep "lifted"]) Nothing
+
+xclWrunAIdent :: AstIdent
+xclWrunAIdent = xclTop "$wrunA"
+
+xclWrunBIdent :: AstIdent
+xclWrunBIdent = xclTop "$wrunB"
+
+xclWrunAItem :: AstItem
+xclWrunAItem = AstBindGroup False [AstBind (AstBinder xclWrunAIdent [rep "lifted"] (Just True))
+  (AstClosure "reentrant" "dont-care" [] [xclVoid0, xclVoid1]
+    (AstApp xclEntryAIdent [AstVar voidPrimIdentity]) (Just [rep "int"]) Nothing)]
+
+xclWrunBItem :: AstItem
+xclWrunBItem = AstBindGroup False [AstBind (AstBinder xclWrunBIdent [rep "lifted"] (Just True))
+  (AstClosure "reentrant" "dont-care" [] [xclVoid0, xclVoid1]
+    (AstApp xclEntryBIdent [AstVar voidPrimIdentity]) (Just [rep "int"]) Nothing)]
+
+xclPrintTargetIdent :: AstIdent
+xclPrintTargetIdent = AstIdent BindingEntity (Just "main") (Just "CatchStmEntry") "v" "printResult" Nothing Nothing
+
+xclPrintTargetExternal :: AstExternal
+xclPrintTargetExternal = AstExternal xclPrintTargetIdent 3 "function" "other" (Just [rep "lifted"]) Nothing
+
+xclWwAIdent :: AstIdent
+xclWwAIdent = AstIdent BindingEntity Nothing Nothing "v" "wwA" Nothing (Just 0)
+
+xclWwBIdent :: AstIdent
+xclWwBIdent = AstIdent BindingEntity Nothing Nothing "v" "wwB" Nothing (Just 0)
+
+xclWildAIdent :: AstIdent
+xclWildAIdent = AstIdent BindingEntity Nothing Nothing "v" "wildA" Nothing (Just 0)
+
+xclWildBIdent :: AstIdent
+xclWildBIdent = AstIdent BindingEntity Nothing Nothing "v" "wildB" Nothing (Just 0)
+
+xclDrvIdent :: AstIdent
+xclDrvIdent = xclTop "$wdrv"
+
+xclDrvKey :: LM.Identity
+xclDrvKey = xclKey "$wdrv"
+
+xclDrvRhs :: AstRhs
+xclDrvRhs = AstClosure "reentrant" "dont-care" [] [xclVoid0]
+  (AstCase (AstApp xclWrunAIdent [AstVar voidPrimIdentity, AstVar xclUnitHashVar])
+    (AstBinder xclWildAIdent [rep "int"] Nothing) (MultiAlt 0)
+    [AstAlt (DataAlt xclMkSoloCon) [AstBinder xclWwAIdent [rep "int"] Nothing]
+      (AstCase (AstApp xclWrunBIdent [AstVar voidPrimIdentity, AstVar xclUnitHashVar])
+        (AstBinder xclWildBIdent [rep "int"] Nothing) (MultiAlt 0)
+        [AstAlt (DataAlt xclMkSoloCon) [AstBinder xclWwBIdent [rep "int"] Nothing]
+          (AstApp xclPrintTargetIdent [AstVar xclWwAIdent, AstVar xclWwBIdent, AstVar voidPrimIdentity])])])
+  (Just []) Nothing
+
+xclDrvItem :: AstItem
+xclDrvItem = AstBindGroup False [AstBind (AstBinder xclDrvIdent [rep "lifted"] (Just True)) xclDrvRhs]
+
+xclTailImportIdent :: AstIdent
+xclTailImportIdent = AstIdent BindingEntity (Just "main") (Just "CatchStmEntry") "v" "doneStep" Nothing Nothing
+
+xclTailImportExternal :: AstExternal
+xclTailImportExternal = AstExternal xclTailImportIdent 1 "function" "other" (Just [rep "lifted"]) Nothing
+
+xclWwIdent :: AstIdent
+xclWwIdent = AstIdent BindingEntity Nothing Nothing "v" "ww" Nothing (Just 0)
+
+xclMain1Ident :: AstIdent
+xclMain1Ident = xclTop "main1"
+
+xclMain1Key :: LM.Identity
+xclMain1Key = xclKey "main1"
+
+xclMain1Rhs :: AstRhs
+xclMain1Rhs = AstClosure "reentrant" "dont-care" [] [xclVoid0]
+  (AstCase (AstApp xclDrvIdent [AstVar voidPrimIdentity])
+    (AstBinder xclWwIdent [] Nothing) (MultiAlt 0)
+    [AstAlt (DataAlt xclUnitHashCon) [] (AstApp xclTailImportIdent [AstVar voidPrimIdentity])])
+  (Just [rep "lifted"]) Nothing
+
+xclMain1Item :: AstItem
+xclMain1Item = AstBindGroup False [AstBind (AstBinder xclMain1Ident [rep "lifted"] (Just True)) xclMain1Rhs]
+
+xclMain1Doc :: AstDoc
+xclMain1Doc = AstDoc "2.2-draft" "main" "Main" []
+  [xclWrunAItem, xclWrunBItem, xclDrvItem, xclMain1Item] [] []
+  [ xclEntryAExternal
+  , xclEntryBExternal
+  , xclUnitHashExternal
+  , xclPrintTargetExternal
+  , xclTailImportExternal
+  ]
+
+-- | The remaining Main shapes, mirroring the proven classification
+-- fixtures field-for-field: the @$wrun*@ import wrapper, the @run*@
+-- forward over its owned continuation, and the @run*1@ continuation
+-- with a proven import tail. Each stays out of the case guard through
+-- the same exclusion clause.
+xclWrunSuccessIdent :: AstIdent
+xclWrunSuccessIdent = xclTop "$wrunSuccess"
+
+xclWrunSuccessKey :: LM.Identity
+xclWrunSuccessKey = xclKey "$wrunSuccess"
+
+xclEntrySuccessIdent :: AstIdent
+xclEntrySuccessIdent = AstIdent BindingEntity (Just "main") (Just "CatchStmEntry") "v" "$wentrySuccess" Nothing Nothing
+
+xclWrunSuccessExternal :: AstExternal
+xclWrunSuccessExternal = AstExternal xclEntrySuccessIdent 1 "function" "other" (Just [rep "lifted"]) Nothing
+
+xclWrunSuccessItem :: AstItem
+xclWrunSuccessItem = AstBindGroup False [AstBind (AstBinder xclWrunSuccessIdent [rep "lifted"] (Just True))
+  (AstClosure "reentrant" "dont-care" [] [xclVoid0, xclVoid1]
+    (AstApp xclEntrySuccessIdent [AstVar voidPrimIdentity]) (Just [rep "int"]) Nothing)]
+
+xclWrunDoc :: AstDoc
+xclWrunDoc = AstDoc "2.2-draft" "main" "Main" [] [xclWrunSuccessItem] [] [] [xclWrunSuccessExternal]
+
+xclRunSuccessIdent :: AstIdent
+xclRunSuccessIdent = xclTop "runSuccess"
+
+xclRunSuccessKey :: LM.Identity
+xclRunSuccessKey = xclKey "runSuccess"
+
+xclRunSuccess1Ident :: AstIdent
+xclRunSuccess1Ident = xclTop "runSuccess1"
+
+xclRunSuccess1Key :: LM.Identity
+xclRunSuccess1Key = xclKey "runSuccess1"
+
+xclEtaIdent :: AstIdent
+xclEtaIdent = AstIdent BindingEntity Nothing Nothing "v" "eta" Nothing (Just 0)
+
+xclEtaBinder :: AstBinder
+xclEtaBinder = AstBinder xclEtaIdent [rep "lifted"] Nothing
+
+xclRunSuccessRhs :: AstRhs
+xclRunSuccessRhs = AstClosure "reentrant" "dont-care" [] [xclEtaBinder, xclVoid0]
+  (AstApp xclRunSuccess1Ident [AstVar xclEtaIdent, AstVar voidPrimIdentity]) (Just [rep "lifted"]) Nothing
+
+xclRunSuccessItem :: AstItem
+xclRunSuccessItem = AstBindGroup False [AstBind (AstBinder xclRunSuccessIdent [rep "lifted"] (Just True)) xclRunSuccessRhs]
+
+xclDsIdent :: AstIdent
+xclDsIdent = AstIdent BindingEntity Nothing Nothing "v" "ds" Nothing (Just 0)
+
+xclDsBinder :: AstBinder
+xclDsBinder = AstBinder xclDsIdent [rep "lifted"] Nothing
+
+xclWildIdent :: AstIdent
+xclWildIdent = AstIdent BindingEntity Nothing Nothing "v" "wild" Nothing (Just 0)
+
+xclWild1Ident :: AstIdent
+xclWild1Ident = AstIdent BindingEntity Nothing Nothing "v" "wild1" Nothing (Just 0)
+
+xclWw2Ident :: AstIdent
+xclWw2Ident = AstIdent BindingEntity Nothing Nothing "v" "ww2" Nothing (Just 0)
+
+xclSatIdent :: AstIdent
+xclSatIdent = AstIdent BindingEntity Nothing Nothing "v" "runSuccess1_sat" Nothing (Just 0)
+
+xclSatBinder :: AstBinder
+xclSatBinder = AstBinder xclSatIdent [rep "lifted"] Nothing
+
+xclICon :: AstIdent
+xclICon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "I#" Nothing Nothing
+
+xclIntTycon :: AstIdent
+xclIntTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Int" Nothing Nothing
+
+xclIntConTable :: AstConstructor
+xclIntConTable = AstConstructor xclICon xclIntTycon 1 1 (FieldReps [rep "int"])
+
+xclIntTyconTable :: AstTycon
+xclIntTyconTable = AstTycon xclIntTycon [(xclICon, 1)]
+
+xclRunSuccess1SatRhs :: AstRhs
+xclRunSuccess1SatRhs = AstClosure "reentrant" "dont-care" [] [xclDsBinder, xclVoid0]
+  (AstCase (AstApp xclDsIdent []) (AstBinder xclWildIdent [rep "lifted"] Nothing) (AlgAlt xclIntTycon)
+    [AstAlt (DataAlt xclICon) [AstBinder xclWwIdent [rep "int"] Nothing]
+      (AstCase (AstApp xclWrunSuccessIdent [AstVar voidPrimIdentity, AstVar xclUnitHashVar])
+        (AstBinder xclWild1Ident [rep "int"] Nothing) (MultiAlt 1)
+        [AstAlt (DataAlt xclMkSoloCon) [AstBinder xclWw2Ident [rep "int"] Nothing]
+          (AstLet False [AstBind xclSatBinder (AstConRhs "current" xclICon [AstVar xclWw2Ident] Nothing)]
+            (AstCon xclMkSoloCon [AstVar xclSatIdent] []))])])
+  (Just [rep "lifted"]) Nothing
+
+xclRunSuccess1SatItem :: AstItem
+xclRunSuccess1SatItem = AstBindGroup False [AstBind (AstBinder xclRunSuccess1Ident [rep "lifted"] (Just True)) xclRunSuccess1SatRhs]
+
+xclFwdDoc :: AstDoc
+xclFwdDoc = AstDoc "2.2-draft" "main" "Main" []
+  [xclRunSuccessItem, xclRunSuccess1SatItem, xclWrunSuccessItem]
+  [xclIntConTable] [xclIntTyconTable]
+  [xclUnitHashExternal, xclWrunSuccessExternal]
+
+xclBoxTargetIdent :: AstIdent
+xclBoxTargetIdent = AstIdent BindingEntity (Just "main") (Just "CatchStmEntry") "v" "combineResult" Nothing Nothing
+
+xclBoxTargetExternal :: AstExternal
+xclBoxTargetExternal = AstExternal xclBoxTargetIdent 2 "function" "other" (Just [rep "lifted"]) Nothing
+
+xclRunSuccess1ContImportRhs :: AstRhs
+xclRunSuccess1ContImportRhs = AstClosure "reentrant" "dont-care" [] [xclDsBinder, xclVoid0]
+  (AstCase (AstApp xclDsIdent []) (AstBinder xclWildIdent [rep "lifted"] Nothing) (AlgAlt xclIntTycon)
+    [AstAlt (DataAlt xclICon) [AstBinder xclWwIdent [rep "int"] Nothing]
+      (AstCase (AstApp xclWrunSuccessIdent [AstVar voidPrimIdentity, AstVar xclUnitHashVar])
+        (AstBinder xclWild1Ident [rep "int"] Nothing) (MultiAlt 1)
+        [AstAlt (DataAlt xclMkSoloCon) [AstBinder xclWw2Ident [rep "int"] Nothing]
+          (AstApp xclBoxTargetIdent [AstVar xclWw2Ident, AstVar voidPrimIdentity])])])
+  (Just [rep "lifted"]) Nothing
+
+xclRunSuccess1ContImportItem :: AstItem
+xclRunSuccess1ContImportItem = AstBindGroup False [AstBind (AstBinder xclRunSuccess1Ident [rep "lifted"] (Just True)) xclRunSuccess1ContImportRhs]
+
+xclContDoc :: AstDoc
+xclContDoc = AstDoc "2.2-draft" "main" "Main" []
+  [xclRunSuccess1ContImportItem, xclWrunSuccessItem]
+  [xclIntConTable] [xclIntTyconTable]
+  [xclUnitHashExternal, xclBoxTargetExternal, xclWrunSuccessExternal]
+
+-- | The Main case-guard exclusion pins end to end: the main1-like
+-- unit-case-over-VOID-driver binding engages both the Main unit
+-- shape and the generic case classifier, yet assembles through
+-- 'assembleMainMain1' (a plain alternative with no resume rows);
+-- every one of the five Main shapes stays out of the case guard.
+main1CaseExclusion :: IO ()
+main1CaseExclusion = do
+  assert "main1 selects the unit-continuation shape" (mainMain1Shape xclMain1Doc xclMain1Key)
+  assert "main1 unit spine is also accepted by the generic case classifier"
+    (supportedCaseShape xclMain1Doc xclMain1Key)
+  assert "driver selects the sequencing-driver shape, not the unit shape"
+    (mainWMainShape xclMain1Doc xclDrvKey && not (mainMain1Shape xclMain1Doc xclDrvKey))
+  assert "wrun wrapper selects the import-wrapper shape" (mainWRunImportShape xclWrunDoc xclWrunSuccessKey)
+  assert "runSuccess selects the forward shape" (mainRunForwardShape xclFwdDoc xclRunSuccessKey)
+  assert "runSuccess1 selects the continuation shape" (mainRunContinuationShape xclContDoc xclRunSuccess1Key)
+  mapM_ (\(tag, xd, xi) -> assert ("Main shape stays out of the case guard: " ++ tag)
+    (not (supportedCaseShape xd xi
+      && not (mainWRunImportShape xd xi
+        || mainRunForwardShape xd xi
+        || mainRunContinuationShape xd xi
+        || mainWMainShape xd xi
+        || mainMain1Shape xd xi))))
+    [ ("$wrunSuccess", xclWrunDoc, xclWrunSuccessKey)
+    , ("runSuccess", xclFwdDoc, xclRunSuccessKey)
+    , ("runSuccess1", xclContDoc, xclRunSuccess1Key)
+    , ("$wdrv", xclMain1Doc, xclDrvKey)
+    , ("main1", xclMain1Doc, xclMain1Key)
+    ]
+  case produceModule xclMain1Doc docHash srcHash [] of
+    Left why -> ioError (userError ("main1 module refused: " ++ why))
+    Right pm -> do
+      let request = pmRequest pm
+      assert "main1 request validates" (validateModuleRequest request == Right ())
+      case [a | a <- mrBodyAlts request, rbaIdent a == xclMain1Key] of
+        [alt] -> do
+          assert "main1 avoids the case lane" (case alt of
+            RefCaseBodyAlt{} -> False
+            _ -> True)
+          assert "main1 carries no resume rows" (null (bodyAltResumes alt))
+        _ -> ioError (userError "main1 alternative missing")
+  putStrLn "ModuleProduceCheck: main1 case-guard exclusion passed"

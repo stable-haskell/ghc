@@ -1592,7 +1592,26 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       -- skeleton cannot even extract. The discriminator is a
       -- whole-program body proof, never a name hook.
       else if parkedInputShape doc ident then assembleParkedAlt ident entryGlobal blockGlobals cls rhs
-      else if supportedCaseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
+      -- The STM Main families assemble through their exact shapes
+      -- below, ahead of the REF probes: the generic case classifier
+      -- structurally accepts the Main unit-continuation case spine (a
+      -- unit case over the saturated VOID-returning driver application
+      -- validates and lays out one resume), but the case lane cannot
+      -- lower it -- the entry must push its resume frame and enter the
+      -- proven driver (see 'mainExtraDecls'/'lowerMainMain1General').
+      -- Handler and rebox keep priority above, as on the envelope lane
+      -- (see the Main-before-case order in 'ModuleEnvelope'). Without
+      -- this exclusion the producer mints a 'RefCaseBodyAlt' for
+      -- @main1@, the collection agrees it via 'caseMethodInfos', and
+      -- the placed triple carries a spurious second (case-resume) info
+      -- that 'mainJoinContext' rightly refuses.
+      else if supportedCaseShape doc ident
+        && not (mainWRunImportShape doc ident
+          || mainRunForwardShape doc ident
+          || mainRunContinuationShape doc ident
+          || mainWMainShape doc ident
+          || mainMain1Shape doc ident)
+      then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else if lazyListTakeSourceShape doc ident then assembleLazyAlt ident entryGlobal blockGlobals
       else if lexicalShape doc ident then assembleLexicalAlt ident entryGlobal blockGlobals
       else if constructorWorkerShape doc ident then assembleConstructorWorkerAlt ident entryGlobal
