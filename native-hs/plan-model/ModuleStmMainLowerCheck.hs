@@ -154,6 +154,7 @@ main = do
     , positiveDriverPrintTwoLevel
     , positiveMain1Direct
     , positiveMainJoinTables
+    , positiveMainCrossFamily
     , positiveMain1Unit
     , positiveConString
     , positiveWrunWritesBypass
@@ -2746,6 +2747,107 @@ positiveMainJoinTables = and <$> sequence
       _ -> assert "With join re-derives every pair member" False
   ]
 
+-- --------------------------------- cross-family discrimination
+--
+-- The installed args program
+-- (@tests/e2e/fixtures-finished-method/native-args@: @main = mapM_
+-- putStrLn =<< getArgs@) is not a Main-family document: its @$wmain@
+-- cases on the imported allocation call (never an owned worker), its
+-- list loop is self-recursive, and its unit continuation cases on the
+-- non-driver. The old driver header claimed @$wmain@ from the buried
+-- owned reference alone, engaging the Main lane and converting the
+-- precise nested-case producer refusal into a spurious contradiction.
+-- These impostors mirror that document's essentials: no Main shape
+-- engages them, while every genuine family still engages through the
+-- same gates.
+
+-- | Impostor driver: one erased formal, case body, empty result reps
+-- -- but the top scrutinee applies the imported helper (the args
+-- program scrutinizes its allocation call), with an owned Main
+-- reference buried in the tail.
+argsWMainIdent :: AstIdent
+argsWMainIdent = topMain "$argsWMain"
+
+argsWMainKey :: LM.Identity
+argsWMainKey = topKey "$argsWMain"
+
+argsWMainRhs :: AstRhs
+argsWMainRhs = AstClosure "reentrant" "dont-care" [] [void0]
+  (AstCase (AstApp entryAIdent [AstVar voidPrim])
+    (AstBinder wild1Ident [intRep] Nothing) (MultiAlt 0)
+    [AstAlt (DataAlt mkSoloCon) [AstBinder ww2Ident [intRep] Nothing]
+      (AstApp argsMain2Ident [AstVar voidPrim])])
+  (Just []) Nothing
+
+argsWMainItem :: AstItem
+argsWMainItem = AstBindGroup False [AstBind (AstBinder argsWMainIdent [lifted] (Just True)) argsWMainRhs]
+
+-- | Impostor continuation: the lifted\/erased formal pair over a case
+-- on the formal -- but the only owned reference is the binding itself
+-- (the args loop recurses), and no case scrutinizes an owned worker.
+argsMain2Ident :: AstIdent
+argsMain2Ident = topMain "argsMain2"
+
+argsMain2Key :: LM.Identity
+argsMain2Key = topKey "argsMain2"
+
+argsMain2Rhs :: AstRhs
+argsMain2Rhs = AstClosure "reentrant" "dont-care" [] [dsBinder, void0]
+  (AstCase (AstApp dsIdent []) (AstBinder wildIdent [lifted] Nothing) (MultiAlt 0)
+    [AstAlt (DataAlt mkSoloCon) [AstBinder ww2Ident [intRep] Nothing]
+      (AstApp argsMain2Ident [AstVar dsIdent, AstVar voidPrim])])
+  (Just [lifted]) Nothing
+
+argsMain2Item :: AstItem
+argsMain2Item = AstBindGroup False [AstBind (AstBinder argsMain2Ident [lifted] (Just True)) argsMain2Rhs]
+
+-- | Impostor unit: the exact unit spine over the impostor driver. The
+-- header still classifies it (as it does the bad-driver fragment the
+-- proof refuses), but dispatch never engages a unit whose driver is
+-- not a driver.
+argsMain1Ident :: AstIdent
+argsMain1Ident = topMain "argsMain1"
+
+argsMain1Key :: LM.Identity
+argsMain1Key = topKey "argsMain1"
+
+argsMain1Rhs :: AstRhs
+argsMain1Rhs = AstClosure "reentrant" "dont-care" [] [void0]
+  (AstCase (AstApp argsWMainIdent [AstVar voidPrim])
+    (AstBinder wwIdent [] Nothing) (MultiAlt 0)
+    [AstAlt (DataAlt unitHashCon) [] (AstApp stubIdent [])])
+  (Just [lifted]) Nothing
+
+argsMain1Item :: AstItem
+argsMain1Item = AstBindGroup False [AstBind (AstBinder argsMain1Ident [lifted] (Just True)) argsMain1Rhs]
+
+docArgsFamily :: AstDoc
+docArgsFamily = AstDoc "2.2-draft" "main" "Main" [] [argsWMainItem, argsMain2Item, argsMain1Item] [] [] []
+
+positiveMainCrossFamily :: IO Bool
+positiveMainCrossFamily = and <$> sequence
+  [ assert "alloca-scrutinee case is not a sequencing driver"
+      (classifyMainBinding docArgsFamily argsWMainKey
+        == Left "stm-main entry body matches no Main family")
+  , assert "alloca-scrutinee case selects no driver shape"
+      (not (mainWMainShape docArgsFamily argsWMainKey))
+  , assert "self-recursive loop scrutinizes no Main worker"
+      (classifyMainBinding docArgsFamily argsMain2Key
+        == Left "stm-main run continuation scrutinizes no Main worker")
+  , assert "self-recursive loop selects no continuation shape"
+      (not (mainRunContinuationShape docArgsFamily argsMain2Key))
+  , assert "unit over a non-driver keeps its header classification"
+      (classifyMainBinding docArgsFamily argsMain1Key == Right KindMain1Unit)
+  , assert "unit over a non-driver selects no unit shape"
+      (not (mainMain1Shape docArgsFamily argsMain1Key))
+  , assert "genuine driver still engages through the same gate"
+      (mainWMainShape docDriver2 drvKey)
+  , assert "genuine unit still engages through the same gate"
+      (mainMain1Shape docMain1Direct main1Key)
+  , assert "genuine continuation still engages through the same gate"
+      (mainRunContinuationShape docContImport runSuccess1Key)
+  ]
+
 -- --------------------------------------- unit nullary rebuild
 
 -- | The source-declared nullary constructor the unit alternative
@@ -2936,13 +3038,13 @@ noPrimopProof = and <$> sequence
         [docWrun, docMain, docMain6, docFwd, docContImport, docContOwned, docContOwed
         , docDriver, docUnit, docCon, docWrunDWB, docWrunOneFormal, docWrites
         , docModule, docModuleOneArg, docTrNameSTwoArg
-        , docMain1Print, docMain1BadDrv, docRealTables])
+        , docMain1Print, docMain1BadDrv, docRealTables, docArgsFamily])
   , assert "offender list is empty on every synthetic document"
       (all (== []) (map mainPrimopOffenders
         [docWrun, docMain, docMain6, docFwd, docContImport, docContOwned, docContOwed
         , docDriver, docUnit, docCon, docWrunDWB, docWrunOneFormal, docWrites
         , docModule, docModuleOneArg, docTrNameSTwoArg
-        , docMain1Print, docMain1BadDrv, docRealTables]))
+        , docMain1Print, docMain1BadDrv, docRealTables, docArgsFamily]))
   , assert "an injected primop site names its binding"
       (mainPrimopOffenders badDoc == ["main"])
   , assert "an injected primop site fails the admission proof"

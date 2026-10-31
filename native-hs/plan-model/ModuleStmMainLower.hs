@@ -639,10 +639,15 @@ mainRunForwardShape doc wanted = case classifyMainBinding doc wanted of
   _ -> False
 
 -- | Recognize a @run*1@ case continuation by its full inventory
--- identity.
+-- identity. Engagement additionally requires the continued worker to
+-- carry the wrapper header: a self-recursive loop (or any case nest
+-- with no proven wrapper to suspend on) keeps the header verdict but
+-- never engages dispatch, so unrelated families keep their own route.
 mainRunContinuationShape :: AstDoc -> LM.Identity -> Bool
 mainRunContinuationShape doc wanted = case classifyMainBinding doc wanted of
-  Right (KindRunContinuation _) -> True
+  Right (KindRunContinuation worker) -> case classifyMainBinding doc worker of
+    Right (KindWRunImport _) -> True
+    _ -> False
   _ -> False
 
 -- | Recognize a sequencing-driver body by its full inventory
@@ -654,10 +659,31 @@ mainWMainShape doc wanted = case classifyMainBinding doc wanted of
 
 -- | Recognize a unit-continuation body by its full inventory
 -- identity. Generated names play no role in selecting this lane.
+-- Engagement additionally requires the cased driver to carry the
+-- driver header: a unit case over a non-driver (including the
+-- bad-driver fragment the proof refuses with its owed message) keeps
+-- the header verdict but never engages dispatch, so unrelated
+-- families keep their own route.
 mainMain1Shape :: AstDoc -> LM.Identity -> Bool
 mainMain1Shape doc wanted = case classifyMainBinding doc wanted of
-  Right KindMain1Unit -> True
+  Right KindMain1Unit -> case unitDriverFun doc wanted of
+    Just fun -> case bindingIdentity fun of
+      Just key
+        | LM.identUnit key == astUnit doc
+        , LM.identModule key == astModule doc ->
+            classifyMainBinding doc key == Right KindWMainDriver
+      _ -> False
+    Nothing -> False
   _ -> False
+
+-- | The driver application a unit continuation cases on, header-only:
+-- the scrutinee function of the unit case. 'Nothing' when the bound
+-- item lacks the unit spine (classification already refused it).
+unitDriverFun :: AstDoc -> LM.Identity -> Maybe AstIdent
+unitDriverFun doc wanted = case mainBindingItem doc wanted of
+  Just (AstBindGroup False [AstBind _ (AstClosure _ _ _ [_] (AstCase (AstApp fun _) _ _ _) _ _)]) ->
+    Just fun
+  _ -> Nothing
 
 -- | Recognize an implemented Main tail (@main@, @main6@, @:Main.main@)
 -- by its full inventory identity.
@@ -818,6 +844,40 @@ mainGlobalApps doc expr =
   , LM.identModule key == astModule doc
   ]
 
+-- | A scrutinee head applying an owned Main global: the suspension
+-- shape a continuation parks on. Compared on full inventory identity
+-- (unit and module of this document), never a bare name, so an
+-- imported call or a local variable never selects this lane.
+isOwnedScrutinee :: AstDoc -> AstIdent -> Bool
+isOwnedScrutinee doc fun = case bindingIdentity fun of
+  Just key -> LM.identUnit key == astUnit doc && LM.identModule key == astModule doc
+  Nothing -> False
+
+-- | Every case-scrutinee head function in a body, outermost first: the
+-- suspension points a continuation parks on. Recurses through
+-- scrutinees, alternatives, lets and ticks; applications contribute
+-- only their own heads, never their arguments.
+caseScrutineeFuns :: AstExpr -> [AstIdent]
+caseScrutineeFuns expr = case expr of
+  AstApp _ _ -> []
+  AstLit _ -> []
+  AstCon _ _ _ -> []
+  AstOp _ _ _ _ -> []
+  AstCase scrut _ _ alts ->
+    scrutHead scrut ++ caseScrutineeFuns scrut ++ concatMap altFuns alts
+  AstLet _ binds body ->
+    concatMap (rhsFuns . unBind) binds ++ caseScrutineeFuns body
+  AstLetNoEscape _ binds body ->
+    concatMap (rhsFuns . unBind) binds ++ caseScrutineeFuns body
+  AstTick _ body -> caseScrutineeFuns body
+  where
+    scrutHead (AstApp fun _) = [fun]
+    scrutHead _ = []
+    altFuns (AstAlt _ _ rhs) = caseScrutineeFuns rhs
+    unBind (AstBind _ rhs) = rhs
+    rhsFuns (AstClosure _ _ _ _ body _ _) = caseScrutineeFuns body
+    rhsFuns (AstConRhs _ _ _ _) = []
+
 -- | Every primop name occurring anywhere in an expression body.
 collectPrimopNames :: AstExpr -> [String]
 collectPrimopNames expr = case expr of
@@ -868,12 +928,12 @@ classifyMainBinding doc wanted = do
     AstBindGroup False [AstBind binder rhs] -> do
       unless (bindingIdentity (binderIdent binder) == Just wanted)
         (Left "stm-main entry is not unique in the source document")
-      classifyRhs doc binder rhs
+      classifyRhs doc wanted binder rhs
     AstBindGroup False _ ->
       Left "stm-main entry is not a single binding"
 
-classifyRhs :: AstDoc -> AstBinder -> AstRhs -> Either String MainBindingKind
-classifyRhs doc binder rhs = case rhs of
+classifyRhs :: AstDoc -> LM.Identity -> AstBinder -> AstRhs -> Either String MainBindingKind
+classifyRhs doc wanted binder rhs = case rhs of
   AstConRhs _ con args _
     | con == trNameSConIdent && length args == 1 -> Right KindTrNameCon
     | con == moduleConIdent && length args == 2 -> Right KindModuleCon
@@ -886,29 +946,29 @@ classifyRhs doc binder rhs = case rhs of
       (Left "stm-main entry captures free variables")
     unless (binderReps binder == [AstRep "lifted"])
       (Left "stm-main entry binder is not lifted")
-    classifyBody doc args body typeReps
+    classifyBody doc wanted args body typeReps
 
-classifyBody :: AstDoc -> [AstBinder] -> AstExpr -> Maybe [AstRep] -> Either String MainBindingKind
-classifyBody doc [f0, f1] (AstApp callee [AstVar voidArg]) (Just [AstRep "int"])
+classifyBody :: AstDoc -> LM.Identity -> [AstBinder] -> AstExpr -> Maybe [AstRep] -> Either String MainBindingKind
+classifyBody doc _wanted [f0, f1] (AstApp callee [AstVar voidArg]) (Just [AstRep "int"])
   | isErasedFormal f0 && isErasedFormal f1 && voidArg == voidPrimIdentity
   , Just calleeKey <- bindingIdentity callee
   , LM.identUnit calleeKey == astUnit doc
   , calleeKey `elem` importedFunctionKeys doc =
       Right (KindWRunImport calleeKey)
-classifyBody doc [f0, f1] (AstApp callee [AstVar a0, AstVar a1]) (Just [AstRep "lifted"])
+classifyBody doc _wanted [f0, f1] (AstApp callee [AstVar a0, AstVar a1]) (Just [AstRep "lifted"])
   | isLiftedLocal f0 && isErasedFormal f1
   , a0 == binderIdent f0 && a1 == voidPrimIdentity
   , Just calleeKey <- bindingIdentity callee
   , LM.identUnit calleeKey == astUnit doc
   , LM.identModule calleeKey == astModule doc =
       Right (KindRunForward calleeKey)
-classifyBody doc [f0] (AstApp callee [AstVar voidArg]) (Just [AstRep "lifted"])
+classifyBody doc _wanted [f0] (AstApp callee [AstVar voidArg]) (Just [AstRep "lifted"])
   | isErasedFormal f0 && voidArg == voidPrimIdentity
   , Just calleeKey <- bindingIdentity callee
   , LM.identUnit calleeKey == astUnit doc
   , LM.identModule calleeKey == astModule doc =
       Right (KindMainTail calleeKey)
-classifyBody doc [f0] (AstApp callee [AstVar operand, AstVar voidArg]) (Just [AstRep "lifted"])
+classifyBody doc _wanted [f0] (AstApp callee [AstVar operand, AstVar voidArg]) (Just [AstRep "lifted"])
   | isErasedFormal f0 && voidArg == voidPrimIdentity
   , Just calleeKey <- bindingIdentity callee
   , calleeKey `elem` importedFunctionKeys doc
@@ -916,24 +976,30 @@ classifyBody doc [f0] (AstApp callee [AstVar operand, AstVar voidArg]) (Just [As
   , LM.identUnit operandKey == astUnit doc
   , LM.identModule operandKey == astModule doc =
       Right (KindMain6Import calleeKey operandKey)
-classifyBody doc [f0] (AstCase (AstApp callee [AstVar voidArg]) _ _ [AstAlt (DataAlt con) [] _]) (Just [AstRep "lifted"])
+classifyBody doc _wanted [f0] (AstCase (AstApp callee [AstVar voidArg]) _ _ [AstAlt (DataAlt con) [] _]) (Just [AstRep "lifted"])
   | isErasedFormal f0 && voidArg == voidPrimIdentity
   , con == unitHashConIdent
   , Just calleeKey <- bindingIdentity callee
   , LM.identUnit calleeKey == astUnit doc
   , LM.identModule calleeKey == astModule doc =
       Right KindMain1Unit
-classifyBody doc [f0, f1] body@(AstCase (AstApp scrutFun scrutArgs) _ _ _) (Just [AstRep "lifted"])
+classifyBody doc wanted [f0, f1] body@(AstCase (AstApp scrutFun scrutArgs) _ _ _) (Just [AstRep "lifted"])
   | isLiftedLocal f0 && isErasedFormal f1
   , scrutFun == binderIdent f0 && null scrutArgs =
       case mainGlobalApps doc body of
-        (scrutinee : _) -> Right (KindRunContinuation scrutinee)
-        [] -> Left "stm-main run continuation scrutinizes no Main worker"
-classifyBody doc [f0] body@(AstCase _ _ _ _) (Just [])
+        (scrutinee : _)
+          | scrutinee /= wanted
+          , any (isOwnedScrutinee doc) (caseScrutineeFuns body) ->
+              Right (KindRunContinuation scrutinee)
+        _ -> Left "stm-main run continuation scrutinizes no Main worker"
+classifyBody doc _wanted [f0] (AstCase (AstApp scrutFun _) _ _ _) (Just [])
   | isErasedFormal f0
-  , not (null (mainGlobalApps doc body)) =
+  , Just scrutKey <- bindingIdentity scrutFun
+  , LM.identUnit scrutKey == astUnit doc
+  , LM.identModule scrutKey == astModule doc
+  , identParent scrutFun == Nothing =
       Right KindWMainDriver
-classifyBody _ _ _ _ =
+classifyBody _ _ _ _ _ =
   Left "stm-main entry body matches no Main family"
 
 -- | Resolve one @$wrun*@ wrapper to its helper callee through the
