@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 12:10 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 12:19 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2289,17 +2289,21 @@ Source-only Muse controller started11:58:34, deadline12:58:31 KST,
 journal/host caps; all compiler/test commands remain under Root's single heavy
 lease. Source allowances are distinct from compiler/test limits. No push.
 
-Early catchSTM helper feedback12:13: strict22-module compile reaches new
-production ModuleTerminalForward successfully; new Check module fails at two
-missing application parentheses (lines188/224), no assertions executed.
-`/private/tmp/jvm-ghc-terminal-forward-early-1212-check-1/`,33.2427s,
-unchanged object cache retained. Exact diagnostic returned to retained Muse
-parent/child via existing ROOT-CHECK-SLOT/ROOT-LIVE-REVIEW files. Maintained
-Make setup also needs actual jstg-ast import root. No product cap breach or
-accepted-candidate mutation. Next: author-corrected focused checks plus actual
-captured helper envelope, before another build/install. Terminal.app demo is
-blocked by the computer-use tool's app safety restriction; do not fabricate
-screenshot/output or bypass that restriction. Real transcripts/JARs retained.
+Current catchSTM source757db5ab8 committed in retained Muse branch; not
+final-integrated into the passing Root candidate. Early fixture failure33.2427s
+(two missing parentheses) was corrected. Next strict fixture attempt1.0484s
+exposed11 partial AstRhs record updates under -Wall/-Werror. Cause diagnosed;
+author must make transforms total without changing assertions/warning flags.
+Independent actual captured-helper producer build7.2303s reached ModuleEnvelope
+and exposed GHC pmcheck30-model limit in expanded adaptPairPlaced dispatch;
+refactor small total helper preserving order/refusals. Actual capture execution
+still UNRUN. Evidence `terminal-forward-{early-1212,corrected-1217,actual-1218}-check-1`
+under/private/tmp. Same retained Muse owner resumed12:19 within original
+12:58:31 source deadline; no new author/goal/cap/oracle. Next: corrected focused
+checks and actual captured helper envelope, then native-first70B installed
+catchSTM. Preserve caches/failed diagnostics; heavy lease free. Terminal.app
+demo blocked by computer-use tool app restriction; no fabricated screenshot
+or bypass. Real transcripts/JARs retained.
 
 **Current catchSTM source input:** retained
 `production-catch-stm-frontend-capture-1/jstg/CatchStmEntry.jstg.json`
