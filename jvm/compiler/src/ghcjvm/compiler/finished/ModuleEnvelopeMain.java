@@ -112,6 +112,13 @@ public final class ModuleEnvelopeMain {
   /** Required coverage tag: this lane only ships whole modules. */
   static final String COVERAGE = "full";
 
+  /**
+   * Closed physical reference-carrier vocabulary for a REF-case
+   * entry: every zero-incomingW argument must ride the reference
+   * bank. Word/int stay refused; void never survives erasure.
+   */
+  static final Set<String> REF_CASE_ARG_REPS = Set.of("lifted", "unlifted", "addr");
+
   /** Program-entry resource, the same entry name {@code Main} records. */
   static final String ENTRY_RESOURCE = "META-INF/ghcjvm/entry.json";
 
@@ -862,10 +869,21 @@ public final class ModuleEnvelopeMain {
           boolean refCase = owned.size() > 1 && m.infos().get(0).incomingW() == 0
               && owned.stream().allMatch(n ->
                   methods.get(publicMethods.get(n)).infos().get(0).incomingW() == 0);
+          // A REF-case entry carries only reference-bank arguments:
+          // the pinned producer spells them lifted (heap closures),
+          // unlifted (unboxed-but-heap carriers such as MVar# or
+          // ThreadId#, whose state token is erased) or addr (raw
+          // addresses kept as references). Word/int ride the word
+          // bank and stay refused in a zero-incomingW row, and void
+          // never survives erasure into a physical list. The result
+          // rides its own lane, so a zero-incomingW entry may still
+          // return a word-bank int (readerChild's Int#); the Linker
+          // still enforces manifest-emission equality downstream.
           if (refCase && (args.size() != m.infos().get(0).incomingR()
-              || !args.stream().allMatch("lifted"::equals)
+              || !args.stream().allMatch(REF_CASE_ARG_REPS::contains)
               || !row.containsKey("result_reps")
-              || !List.of(List.of(), List.of("lifted")).contains(repList(row, "result_reps", where)))) {
+              || !List.of(List.of(), List.of("lifted"), List.of("int"))
+                  .contains(repList(row, "result_reps", where)))) {
             throw new FinishedModuleReplay.FinishedRefused(where + " REF case entry representations disagree");
           }
           out.put("arg_reps", args);

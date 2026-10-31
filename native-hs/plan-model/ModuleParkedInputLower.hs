@@ -1200,15 +1200,14 @@ lowerWorkProg doc req alt facts = do
               ++ binds5
               ++ parkedDiscard
               ++ pops5 ++ push5
-              -- The popped MVar# is dead on this fiber past the pop
-              -- (the take below reads it from its local; the sat
-              -- action runs on the forked child, fed by its Pap
-              -- captures), but the VOID resume must still re-root
-              -- the payload before any later operation: restore it
-              -- to the dead bank slot at once (admitted restore
-              -- tail). The take resume declares one incoming
-              -- reference, so the banked payload stays declared
-              -- across the suspension; no bank clear may follow.
+              -- The popped MVar# is a live argument across the
+              -- suspension: re-root it to the bank slot at once
+              -- (admitted restore tail) so it stays rooted until
+              -- the take below consumes it. The sat action runs on
+              -- the forked child, fed by its Pap captures. The take
+              -- resume declares one incoming reference, so the
+              -- banked payload stays declared across the
+              -- suspension; no bank clear may follow.
               ++ parkedStoreRef 0 [FLoadRef mvarSlot]
               ++ [FLoadRef 1] ++ parkedInfo owner (base + 6) ++ parkedPushInfo
               ++ mvarTakeOps [FLoadRef mvarSlot])

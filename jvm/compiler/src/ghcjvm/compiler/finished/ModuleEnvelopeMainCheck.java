@@ -1326,9 +1326,51 @@ public final class ModuleEnvelopeMainCheck {
         case "label" -> 1; // The first resume cannot masquerade as its entry.
         case "arity" -> 0;
         case "arg_reps" -> List.of();
-        default -> List.of("int");
+        default -> List.of("word"); // int results stay admitted (readerChild).
       });
       expectSourceEnvelopeRefused("native REF entry rejects forged " + field, mutant);
+    }
+    // The pinned producer also spells reference-bank arguments
+    // unlifted (unboxed-but-heap carriers such as MVar#) and addr:
+    // both stay admitted in a zero-incomingW row at the same count.
+    for (String carrier : List.of("unlifted", "addr")) {
+      Map<String, Object> admitted = sourceEnvelope(source);
+      refCaseBinding(admitted).put("arg_reps", List.of(carrier));
+      Map<String, byte[]> admittedEntries = null;
+      try {
+        admittedEntries = ModuleEnvelopeMain.buildEntries(
+            Json.render(admitted).getBytes(StandardCharsets.UTF_8));
+      } catch (FinishedModuleReplay.FinishedRefused refused) {
+        admittedEntries = null;
+      }
+      check("native REF entry admits the " + carrier + " reference carrier",
+          admittedEntries != null && admittedEntries.containsKey("hs/main/Main.class"));
+    }
+    // Word/int ride the word bank, a wrong count breaks the
+    // incomingR contract, and void never survives erasure: all stay
+    // refused in a zero-incomingW row. The result rides its own
+    // lane, so a zero-incomingW entry may still return the
+    // word-bank int the producer records (readerChild's Int#).
+    Map<String, Object> intResult = sourceEnvelope(source);
+    refCaseBinding(intResult).put("result_reps", List.of("int"));
+    Map<String, byte[]> intEntries = null;
+    try {
+      intEntries = ModuleEnvelopeMain.buildEntries(
+          Json.render(intResult).getBytes(StandardCharsets.UTF_8));
+    } catch (FinishedModuleReplay.FinishedRefused refused) {
+      intEntries = null;
+    }
+    check("native REF entry admits the word-bank int result",
+        intEntries != null && intEntries.containsKey("hs/main/Main.class"));
+    // Word/int args stay refused in a zero-incomingW row.
+    for (Map.Entry<String, Object> forged : List.of(
+        Map.entry("word rep", (Object) List.of("word")),
+        Map.entry("wrong reference count", (Object) List.of("lifted", "lifted")),
+        Map.entry("un-erased void", (Object) List.of("void")))) {
+      Map<String, Object> mutant = sourceEnvelope(source);
+      refCaseBinding(mutant).put("arg_reps", forged.getValue());
+      expectSourceEnvelopeRefused(
+          "native REF entry rejects " + forged.getKey(), mutant);
     }
     Map<String, Object> missingResult = sourceEnvelope(source);
     refCaseBinding(missingResult).remove("result_reps");
