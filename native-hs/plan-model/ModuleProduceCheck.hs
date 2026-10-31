@@ -45,7 +45,11 @@ import ModuleBody
 import ModuleProduce
   ( BlockPlans
   , ProducedModule (pmContracts, pmRequest)
+  , assembleImports
   , produceModule
+  , refImportSites
+  , skeletonPlacement
+  , topBindings
   )
 import ModuleRefTailLower (voidPrimIdentity)
 import ModuleRequest
@@ -473,8 +477,12 @@ refusalRows = do
 -- wrapper body (call-free single-block skeleton, no emitter plan),
 -- so without the @$wrun*@ lane the agreed row is missing and the
 -- lowering refuses the wrapper at its import-declaration gate. The
--- agreed row replays the declared contract exactly as the lowering
--- pins it: arity 1, @[void]@ actuals, @int@ result.
+-- agreed row describes the CALL result: arity 1, @[void]@ actuals,
+-- @int@ result — sourced from the WRAPPER's own declared result, not
+-- the callee external's declared closure value (@lifted@, which the
+-- fixture replays from the real capture). The lowering's pre-existing
+-- @int@ pin stays the backstop: a forged @lifted@ result refuses, and
+-- a wrapper whose declared result is not @int@ is never owed a row.
 wrunImportAssembly :: IO ()
 wrunImportAssembly = do
   case produceModule wrunDoc docHash srcHash [] of
@@ -485,6 +493,11 @@ wrunImportAssembly = do
         (mrImports (pmRequest pm) == [LM.Import wrunEntryKey 1 ["void"] (Just ["int"])])
   assert "wrun body over an undeclared external refuses"
     (isLeft (produceModule wrunUndeclaredDoc docHash srcHash []))
+  assert "wrun wrapper whose declared result is not int refuses"
+    (isLeft (produceModule wrunNonIntDoc docHash srcHash []))
+  case forgedWrunImports of
+    Left _ -> pure ()
+    Right _ -> ioError (userError "forged wrun result was admitted")
   case produceModule wrunDroppedDoc docHash srcHash wrunDroppedPlans of
     Left why -> ioError (userError ("dropped-call module refused: " ++ why))
     Right pm -> assert "dropped call site removes the import row"
@@ -501,6 +514,28 @@ wrunImportAssembly = do
       [wrunItem wrunEntryIdent] [] [] [wrunExternal]
     wrunUndeclaredDoc = AstDoc "2.2" "main" "Main" []
       [wrunItem wrunGhostIdent] [] [] [voidErasedExternal]
+    -- | A forged @$wrun*@ site replays the callee's declared closure
+    -- value (@lifted@) instead of the wrapper's declared CALL result
+    -- (@int@): the wrapper-declaration lane refuses it instead of
+    -- emitting a row the lowering's @int@ pin must reject.
+    forgedWrunImports = do
+      tops <- topBindings wrunDoc
+      (_, skels, _, extDecl) <- skeletonPlacement tops wrunDoc
+      refCalls <- refImportSites wrunDoc tops extDecl
+      let forged =
+            [(fun, arity, argReps, ["lifted"])
+            | (fun, arity, argReps, _) <- refCalls]
+      assembleImports wrunDoc extDecl skels forged
+    -- | A @$wrun*@ spine whose wrapper declares a non-@int@ result is
+    -- never claimed by the @$wrun*@ lane (which owes rows only to
+    -- @int@-declared wrappers) and the scalar lane has no emitter
+    -- plan for it: the module refuses.
+    wrunNonIntRhs = AstClosure "reentrant" "dont-care" [] [wrunVoid 0, wrunVoid 1]
+      (AstApp wrunEntryIdent [AstVar voidPrimIdentity]) (Just [rep "lifted"]) Nothing
+    wrunNonIntDoc = AstDoc "2.2" "main" "Main" []
+      [AstBindGroup False
+        [AstBind (AstBinder (wrunTop "$wrunSuccess") [rep "lifted"] (Just True)) wrunNonIntRhs]]
+      [] [] [wrunExternal]
     wrunDroppedDoc = AstDoc "2.2" "main" "Main" []
       [AstBindGroup False [AstBind wrunPlainBinder wrunPlainRhs]] [] [] [wrunExternal]
     wrunDroppedPlans =
@@ -515,9 +550,11 @@ wrunImportAssembly = do
         [rep "int"] Nothing)
       (Just [rep "int"]) Nothing
 
--- | The declared @$wentry*@ helper: arity 1, function lifecycle,
--- @int@ result reps (the contract the wrapper's saturated spine and
--- the lowering's int protocol agree against).
+-- | The declared @$wentry*@ helper: arity 1, function lifecycle. The
+-- declaration carries the closure VALUE reps (@lifted@, exactly as the
+-- real capture declares the entry); the wrapper's own declared result
+-- (@int@) is what the agreed import row replays, and what the
+-- lowering's int protocol pins.
 wrunEntryIdent :: AstIdent
 wrunEntryIdent = AstIdent BindingEntity (Just "main") (Just "CatchStmEntry") "v" "$wentrySuccess" Nothing Nothing
 
@@ -525,7 +562,7 @@ wrunEntryKey :: LM.Identity
 wrunEntryKey = LM.Identity "binding" "main" "CatchStmEntry" "$wentrySuccess" "v" Nothing Nothing
 
 wrunExternal :: AstExternal
-wrunExternal = AstExternal wrunEntryIdent 1 "function" "other" (Just [rep "int"]) Nothing
+wrunExternal = AstExternal wrunEntryIdent 1 "function" "other" (Just [rep "lifted"]) Nothing
 
 -- | A callee with no external declaration: the @$wrun*@ shape proof
 -- needs declared-import membership, so the wrapper lane never claims
