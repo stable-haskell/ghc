@@ -1744,6 +1744,25 @@ checkSavedRefPopWindows ctx maxLocals infos code =
             (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
           unless (2 <= local && local < maxLocals && local' == local)
             (Left ("saved REF payload is not pushed back from its bounded local root at " ++ ctx))
+      -- Force-read resumes observe the saved TVar through exactly one
+      -- pinned Stm.readTVarIO call: pop, store, the atom unbox to a
+      -- word local (no calls), then the stored TVar fed as the call's
+      -- sole argument with the result stored. No other call may appear
+      -- between the store and the observe call, and the observed TVar
+      -- must be the stored payload. The lane pins this exact shape in
+      -- its own force-read checks.
+      FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
+        : FLoadRef 1
+        : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+        : FLdcInt 0 : FArrayLoad
+        : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
+        : FStoreWord _ : FLoadRef local'
+        : FInvokeStatic "ghcjvm.rts.Stm" "readTVarIO" "(Lghcjvm/rts/TVar;)Ljava/lang/Object;"
+        : FStoreRef _ : _ -> do
+          unless (payloadPop == infoPop + 3 && code !! (payloadPop - 1) == FLoadRef 1)
+            (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
+          unless (2 <= local && local < maxLocals && local' == local)
+            (Left ("saved REF observe is not fed by its stored TVar payload at " ++ ctx))
       _ -> Left ("saved REF payload pop is outside the immediate local-root window at " ++ ctx)
     when hasReserve $ case (ordinaryAt, stableAt) of
       ([], [reserveIndex]) -> do
