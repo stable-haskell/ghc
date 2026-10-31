@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 19:14 KST. BUILD/ITERATE_FAST, **MUSE-FIRST**. Root is
+Updated 2026-10-31 19:55 KST. BUILD/ITERATE_FAST, **MUSE-FIRST**. Root is
 senior supervisor/final integrator and full-build/install owner. Muse owns
 large implementation outcomes, decomposition, isolated writers, integration
 in its branch and author fixes. Practical policy af5c1feb4 adopted fd0685a92;
@@ -2231,15 +2231,18 @@ and all descendants; one shared heavy job. Previous CURRENT details are in
 | --- | --- | --- |
 | Root | `jvm-ghc-wt-0029-recovery-20261028`; final integration/review, CURRENT/manifests/full install | Consume actual helper/Main candidate, assemble once, installed original70B acceptance. Keep qualified prefix stable. |
 | Muse parent2e0809ee | PID46070 continuing in the same fresh session; `jvm-ghc-wt-muse-scheduling-current-20261031`, shared Produce/Envelope/Collection/AppLower/native+Java validation wiring | Reserve entry/private labels correctly; actual captured helper thenMain envelope diagnostic. |
-| Main continuation author01a19169-36c8 | Running control state; isolated childtree under `.muse/worktrees/subagent-v2-2e0809ee-4120-4975-93a0-27c5fee2658d-01a19169-36c8-77e3-942e-baee99acf3d3`; `ModuleStmMain*.hs` | Continue preserved1121line Main partial, actual imported2VOID/Int tails and explicit case continuations; checks/joins. |
-| Whole-entry author01a19169-4c89 | Running control state; separate childtree ending01a19169-4c89-7982-a140-268cf1b2ea04; NEW `ModuleStmEntrySeq*.hs` | Full original newTVar/captured atomically/readTVarIO/arithmetic entry methods+layout/resumes, actual source result reps. Parent agrees interface and wires. |
-| Placement/wiring author01a19169-652f | Running, isolated childtree ending01a19169-652f-75f2-a206-0860e45c1cec; explicit parent loan of Produce/Envelope/Collection/RefTailJoin attempt helpers | Fix private-slot collision and wire real Main/EntrySeq interfaces, seed current dirty inputs; no concurrent parent edits to loaned files. |
+| Main continuation author01a19169-36c8 | Round2 terminal; retained isolated tree and `ModuleStmMain*.hs` delivery | Correction requested: explicit frame-word preservation across imported calls, actual print finale and source-independent import proof. Not counted active until continuation confirmed. |
+| Whole-entry author01a19169-4c89 | Round2 terminal; retained `ModuleStmEntrySeq*.hs` delivery | Correction requested: force strict lifted cases through explicit ENTER/resume and bind bypass proof to actual capture. Not counted active until continuation confirmed. |
+| Placement/wiring author01a19169-652f | Round2 terminal; Produce/Envelope/Collection/RefTailJoin delivery harvested | Parent owns remaining source-derived private/resume placement and shared wiring. |
 | Runtime Muse9d720d2b | Terminal; candidate38b8d6625 retained in `jvm-ghc-wt-muse-addr-wrap-current-20261031`; no live child |26componentPASS and nativeO0/O1(-128,128); user choice pending for two conflicting old assertions (proposed bytes0/127). Not integrated. |
 | Older source/performance/ledger workers | Terminal retained deliveries, no native Codex refill | Do not count queued/completed workers as active implementation. |
 
-Actual allocation:3 running isolated implementation authors plus Muse
-coordination/integration and Root qualification/review =5/6 occupied writer
-slots. Runtime remains terminal on its behavior decision; no runtime child.
+Actual allocation at this boundary: Root plus continuing Muse parent, zero
+confirmed live children; all three round2 authors ended normally. Parent is
+instructed to continue retained Main/EntrySeq authors for the concrete independent
+corrections above. Available slots await those workflow continuations, not a
+resource hold; do not count requested/terminal authors as active. Runtime
+remains terminal on its behavior decision; no runtime child.
 Parent waits for/composes actual deliveries rather than counting itself as
 another implementation writer while awaiting the workflow. Max3 source-only
 children/no grandchildren. Verify in-process authors with subagent control and
@@ -2264,8 +2267,13 @@ binders for arithmetic, case-binder results, followed by MkSolo# of the sum
 owes actual sat-let reboxing/driver/unit cases, not just synthetic direct tails.
 A new prospective2h source invocation started19:00:52, deadline21:00:46,192parent
 steps within existing4h per-invocation maximum. Cumulative caps preserved; no
-compiler/test retry allowance changed. Three implementation continuations are
-now confirmed running; the prior seam-report child was not implementation.
+compiler/test retry allowance changed. The round2 invocation ended normally
+19:52:19, after three focused checks passed (1587/1588); actual helper probe
+1594 still failed strict compilation, followed by unrun shadowing repairs.
+Same-owner continuation started within the existing21:00:46 deadline, with
+current Root semantic feedback explicitly required at intake. Its read/adoption
+and child launches remain unverified until observed. No expensive build/install
+has run on this dirty batch; prior seam-report child was not implementation.
 
 **Next functional milestone:** original catchSTM/orElse source compiled through
 the installed native CLI; copied standalone JAR prints exact protected70B,
@@ -2277,6 +2285,10 @@ Remaining concrete dependencies:
   hold applies to that changed behavior; independent Main work continues.
 - Sat action privateL+1 must be reserved in global source placement, not merely
   appended as an Info while the next top-level entry also takesL+1.
+- Main driver must preserve caller-live words in explicit frames across calls;
+  EntrySeq strict I# cases must force lifted results before unboxing. Current
+  round2 source review found both omissions. Actual Main print finale and all
+  source-derived private/resume reservations remain owed.
 - Actual captured helper/Main envelopes, then one assembled install/70B run.
 
 **Accepted source component:** author269a77246 integrated59ed181bd, helper
