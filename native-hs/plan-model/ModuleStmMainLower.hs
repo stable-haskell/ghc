@@ -529,6 +529,8 @@ module ModuleStmMainLower
   , MainPrintLevel (..)
   , MainPrintFinale (..)
   , mainWMainProof
+  , mainWMainWorkerRefs
+  , docWRunWorkerKeys
   , mainPrintFinaleProof
   , mainDriverResumeKey
   , mainPrintResumeKey
@@ -2304,6 +2306,15 @@ mainWMainProof doc wanted = do
     insertKey x (y : ys)
       | LM.identityKey x <= LM.identityKey y = x : y : ys
       | otherwise = y : insertKey x ys
+
+-- | The proven driver worker list in nest order (outermost first):
+-- the exact reachability refs the driver binding row and its body
+-- alternative must both carry. The proof above pins the levels to
+-- exactly the document's full @$wrun*@ inventory, each exactly once,
+-- so filing fewer refs (in particular @[]@) would drop
+-- Loader\/static\/CAF edges the envelope gate requires to agree.
+mainWMainWorkerRefs :: AstDoc -> LM.Identity -> Either String [LM.Identity]
+mainWMainWorkerRefs doc wanted = map fst . mwmLevels <$> mainWMainProof doc wanted
 
 -- | Peel the worker nest outermost-first: each committed level is a
 -- single-@DataAlt@ case over a saturated two-erased-actual

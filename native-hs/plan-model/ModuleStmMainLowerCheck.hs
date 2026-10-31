@@ -16,7 +16,9 @@
 -- its worker nest (saved @Fiber.w@ lanes plus explicit Haskell frame
 -- word slots with truthful @savedW@ metadata across every entered
 -- call -- a discriminating clobbering-callee case pins the frame
--- shape and refuses the banks-only predecessor; positional reload
+-- shape and refuses the banks-only predecessor; a worker-refs pin
+-- certifies the proven levels are exactly the source-derived @$wrun*@
+-- inventory the driver binding row must carry; positional reload
 -- and direct final dispatch, or the lazy captured-closure print
 -- finale (per-level outer\/inner @Thunk@ bodies plus the @hPutStr2@
 -- resumes and the @Abi.RETURN@ end -- a discriminating
@@ -149,6 +151,7 @@ main = do
     , positiveDriverDirect
     , positiveDriverFramePreservation
     , positiveDriverOwed
+    , positiveDriverWorkerRefs
     , positiveDriverPrint
     , positiveDriverPrintLazy
     , positiveDriverPrintTwoLevel
@@ -1731,6 +1734,44 @@ positiveDriverOwed = and <$> sequence
         == Left "stm-main sequencing driver does not sequence every $wrun worker exactly once")
   , assert "subset driver fails closed"
       (isLeft (lowerMainBindingMethod ctxDriverSubset docHash srcHash docDriverSubset drvSubsetItem))
+  ]
+
+-- | The driver worker list is source-derived, never hardcoded: for
+-- the two-worker @$wmain@-shaped fixture the document inventory, the
+-- proof levels and the nest-order refs agree exactly, each worker a
+-- provided top-level binding classifying to its import wrapper. The
+-- driver binding row must carry exactly these refs (as the body
+-- alternative does): filing @[]@ would drop the worker
+-- Loader\/static\/CAF reachability edges the envelope gate requires
+-- to agree.
+positiveDriverWorkerRefs :: IO Bool
+positiveDriverWorkerRefs = and <$> sequence
+  [ assert "document inventory lists exactly the two fixture workers in order"
+      (docWRunWorkerKeys docDriver2 == [wrunAKey, wrunBKey])
+  , assert "proven levels cover exactly the document inventory, each once"
+      (case mainWMainProof docDriver2 drvKey of
+        Right proof ->
+          let workers = map fst (mwmLevels proof)
+          in length workers == length (docWRunWorkerKeys docDriver2)
+            && all (`elem` docWRunWorkerKeys docDriver2) workers
+            && length workers == 2
+        Left _ -> False)
+  , assert "nest-order worker refs match the fixture nest exactly"
+      (mainWMainWorkerRefs docDriver2 drvKey == Right [wrunAKey, wrunBKey])
+  , assert "each worker is a provided top-level binding of the document"
+      (all (\key -> case mainBindingItem docDriver2 key of
+          Just (AstBindGroup False [_]) -> True
+          _ -> False) [wrunAKey, wrunBKey])
+  , assert "each worker classifies to its declared import wrapper"
+      (all (\key -> case classifyMainBinding docDriver2 key of
+          Right (KindWRunImport _) -> True
+          _ -> False) (docWRunWorkerKeys docDriver2))
+  , assert "worker refs are non-empty: emptying them would drop reachability edges"
+      (case mainWMainWorkerRefs docDriver2 drvKey of
+        Right workers -> not (null workers)
+        Left _ -> False)
+  , assert "single-worker document derives a singleton inventory"
+      (docWRunWorkerKeys docDriverOwed == [wrunAKey])
   ]
 
 -- --------------------------------------- print finale
