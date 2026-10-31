@@ -2496,6 +2496,32 @@ native-stm-entry-seq-bypass-check-build: ## Strict no-newTVar retry-bypass entry
 	  native-hs/plan-model/ModuleStmEntrySeqBypassCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-bypass-check"
 
+.PHONY: native-stm-entry-seq-forward-check-build
+.NOTPARALLEL: native-stm-entry-seq-forward-check-build
+native-stm-entry-seq-forward-check-build: ## Strict int-forward wrapper checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqforwardcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-forward-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-forward-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmEntrySeqForwardCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-forward-check"
+
+.PHONY: native-stm-entry-seq-literal-check-build
+.NOTPARALLEL: native-stm-entry-seq-literal-check-build
+native-stm-entry-seq-literal-check-build: ## Strict literal-worker checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-literal-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-literal-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmEntrySeqLiteralCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-literal-check"
+
 .PHONY: native-module-body-check-build
 .NOTPARALLEL: native-module-body-check-build
 native-module-body-check-build: ## Strict additive body/block contract checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)

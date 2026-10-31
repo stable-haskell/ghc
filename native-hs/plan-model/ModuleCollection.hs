@@ -148,6 +148,7 @@ import ModuleRefCaseLower (caseMethodInfos, casePrivateInfos)
 import ModuleStmAppLower (stmSatPrivateMethodInfos)
 import ModuleStmEntrySeq (entrySeqFacts, entrySeqResumeInfos, entrySeqShape)
 import ModuleStmEntrySeqBypass (bypassBranchFacts, bypassBranchResumeInfos, bypassBranchShape, bypassFacts, bypassResumeInfos, bypassShape)
+import ModuleStmEntrySeqForward (forwardFacts, forwardResumeInfos, forwardShape)
 import ModuleStmSatNest (satNestShape, stmSatNestPrivateMethodInfos)
 -- Shared-seam touch for the imported word-call CAF family (author
 -- retained through fixes; flagged for Root consequential review):
@@ -583,6 +584,11 @@ collectEntryMethods doc req = do
                 then case bypassFacts doc (cmBinding cm) of
                   Just _ -> Right (collectionInfo cm : bypassResumeInfos (cmLabel cm))
                   Nothing -> Left ("collection STM retry-bypass entry placement without a source-proven shape: "
+                    ++ LM.prettyIdentity (cmBinding cm))
+                else if forwardShape doc (cmBinding cm)
+                then case forwardFacts doc (cmBinding cm) of
+                  Just _ -> Right (collectionInfo cm : forwardResumeInfos (cmLabel cm))
+                  Nothing -> Left ("collection STM int-forward placement without a source-proven shape: "
                     ++ LM.prettyIdentity (cmBinding cm))
                 else caseMethodInfos doc (cmBinding cm)
               unless (claims ++ schedPrivs == expected) (Left "collection REF case info claims disagree with source")
