@@ -9,7 +9,9 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import System.Environment (getArgs)
 import qualified LinkMetadata as LM
+import Data.List (isInfixOf)
 import Jstg.Ast
   ( AstAlt (AstAlt)
   , AstAltCon (DefaultAlt)
@@ -19,7 +21,7 @@ import Jstg.Ast
   , AstBind (AstBind)
   , AstConstructor (AstConstructor)
   , AstDoc (AstDoc)
-  , AstExpr (AstApp, AstCase, AstCon, AstLit, AstOp)
+  , AstExpr (AstApp, AstCase, AstCon, AstLet, AstLetNoEscape, AstLit, AstOp, AstTick)
   , AstExternal (AstExternal)
   , AstIdent (AstIdent)
   , AstItem (AstBindGroup, AstString)
@@ -33,6 +35,7 @@ import Jstg.Ast
   , astItems
   , astExternals
   , binderIdent
+  , readAstDoc
   )
 import ModuleBody
   ( BodyContract
@@ -47,17 +50,30 @@ import ModuleProduce
   , ProducedModule (pmContracts, pmRequest)
   , produceModule
   )
+import Jstg.Json (parseJson)
+import ModuleParkedInputLower (lowerParkedInputMethods)
 import ModuleRefTailLower (voidPrimIdentity)
 import ModuleRequest
-  ( mbArgReps
+  ( ModuleRequest
+  , RefBodyAlt (RefCaseBodyAlt)
+  , bodyAltResumes
+  , crLabel
+  , mbArgReps
   , mbArity
+  , mbId
+  , mbLabel
   , mrBindings
+  , mrBodyAlts
+  , mrConstructors
   , mrBlockEntries
   , mrImports
   , mrStatics
   , mrProgramEntry
   , encodeModuleRequest
   , parseModuleRequest
+  , rbaIdent
+  , rbaInfoIndex
+  , rbaLabel
   , validateModuleRequest
   , mbResultReps
   )
@@ -73,11 +89,20 @@ import PlanModel
 
 main :: IO ()
 main = do
+  args <- getArgs
+  case args of
+    [] -> fullChecks
+    ["--parked-routing-only"] -> parkedRoutingAssembly
+    _ -> fail "expected no arguments or --parked-routing-only"
+
+fullChecks :: IO ()
+fullChecks = do
   positiveAssembly
   voidFormalAssembly
   erasedVoidImportAssembly
   externalRoleRefusals
   emptyResultAssembly
+  parkedRoutingAssembly
   refusalRows
   putStrLn "ModuleProduceCheck: focused checks passed"
 
@@ -466,3 +491,83 @@ refusalRows = do
       [ ((LM.Identity "binding" unit ":Main" "main" "v" Nothing Nothing, "b0"), miniPlan (WorkerIdent unit ":Main" "main" "v") "b0")
       , ((LM.Identity "binding" unit ":Main" "main" "v" Nothing Nothing, "b1"), miniPlan (WorkerIdent unit ":Main" "main" "v") "b1")
       ]
+
+-- | The parked input families route through their source-proven
+-- body alternatives: the actual stdin-wakeup capture assembles all
+-- seven roles (nested cases included) with binding-row agreement,
+-- an altered primop still refuses at the generic lane, and the
+-- assembled awaitPark alternative lowers while a resume-truncated
+-- one refuses. Component check, not a compiled-Haskell
+-- qualification.
+parkedRoutingAssembly :: IO ()
+parkedRoutingAssembly = do
+  raw <- readFile "tests/e2e/fixtures/source-to-jar-demo/stdin-wakeup/Main.jstg.json"
+  val <- expectRight "parked JSON" (parseJson raw)
+  doc <- expectRight "parked AST" (readAstDoc val)
+  produced <- expectRight "parked producer" (produceModule doc parkedDocHash parkedSrcHash [])
+  let req = pmRequest produced
+  expectRight "parked request validates" (validateModuleRequest req)
+  let ctorNames = map (LM.identName . LM.ctorId) (mrConstructors req)
+  assert "snapshot triple stays a bank contract, never a table row"
+    ("(#,,#)" `notElem` ctorNames)
+  assert "boxed payload constructor keeps its table row"
+    ("I#" `elem` ctorNames)
+  mapM_ (checkParkedRole req) parkedRoles
+  let bogus = mutatePrimop "threadStatus#" "threadStatusBogus#" doc
+  case produceModule bogus parkedDocHash parkedSrcHash [] of
+    Left got -> assert "altered awaitPark refuses at the generic lane"
+      ("nested case is outside the producer scope" `isInfixOf` got)
+    Right _ -> fail "bogus-primop awaitPark unexpectedly admitted"
+  awaitAlt <- case [a | a <- mrBodyAlts req, LM.identName (rbaIdent a) == "awaitPark"] of
+    [a] -> pure a
+    _ -> fail "awaitPark alternative"
+  assert "awaitPark owns resume rows" (not (null (bodyAltResumes awaitAlt)))
+  _ <- expectRight "assembled awaitPark lowers" (lowerParkedInputMethods doc req awaitAlt)
+  let forged = case awaitAlt of
+        RefCaseBodyAlt i l k ar ii refs caps s r rs -> RefCaseBodyAlt i l k ar ii refs caps s r (take 1 rs)
+        _ -> awaitAlt
+  case lowerParkedInputMethods doc req forged of
+    Left _ -> pure ()
+    Right _ -> fail "resume-truncated awaitPark unexpectedly lowered"
+  putStrLn "ModuleProduceCheck: parked routing assembly and refusals passed"
+  where
+    parkedRoles = ["awaitPark", "readerChild", "$wprog", "emit", "c_write", "c_belch", "emitReady"]
+    parkedDocHash = "5b6a4e0b482b3eaab3bbd4ff7c962cb8c81582e81bd74f3b1c7902181cfe4903"
+    parkedSrcHash = "b825eb1bcf3cfaa1541bca155fd7c0f1a13fb667ba0d4d032561573a9015fd9f"
+
+checkParkedRole :: ModuleRequest -> String -> IO ()
+checkParkedRole req role = do
+  alt <- case [a | a <- mrBodyAlts req, LM.identName (rbaIdent a) == role] of
+    [a] -> pure a
+    _ -> fail ("parked role without exactly one alternative: " ++ role)
+  case [b | b <- mrBindings req, mbId b == rbaIdent alt] of
+    [row] -> do
+      assert ("parked label agrees for " ++ role) (mbLabel row == Just (rbaLabel alt))
+      assert ("parked infos index agrees for " ++ role) (rbaInfoIndex alt == fromInteger (rbaLabel alt))
+    _ -> fail ("parked role without exactly one binding row: " ++ role)
+  let resumes = bodyAltResumes alt
+  assert ("parked resumes run consecutively for " ++ role)
+    (map crLabel resumes == [rbaLabel alt + 1 .. rbaLabel alt + toInteger (length resumes)])
+
+mutatePrimop :: String -> String -> AstDoc -> AstDoc
+mutatePrimop from to doc = doc { astItems = map mutateItem (astItems doc) }
+  where
+    mutateItem g = case g of
+      AstBindGroup rec bs -> AstBindGroup rec (map mutateBind bs)
+      _ -> g
+    mutateBind (AstBind b rhs) = AstBind b (mutateRhs rhs)
+    mutateRhs rhs = case rhs of
+      AstClosure u c f args body reps dd -> AstClosure u c f args (mutateExpr body) reps dd
+      _ -> rhs
+    mutateExpr e = case e of
+      AstOp (PrimOp n) args reps ticks ->
+        if n == from then AstOp (PrimOp to) args reps ticks else e
+      AstCase s b t alts -> AstCase (mutateExpr s) b t (map mutateAlt alts)
+      AstLet b bs body -> AstLet b (map mutateBind bs) (mutateExpr body)
+      AstLetNoEscape b bs body -> AstLetNoEscape b (map mutateBind bs) (mutateExpr body)
+      AstTick t body -> AstTick t (mutateExpr body)
+      _ -> e
+    mutateAlt (AstAlt c bs rhs) = AstAlt c bs (mutateExpr rhs)
+
+expectRight :: String -> Either String a -> IO a
+expectRight label = either (fail . ((label ++ ": ") ++) ) pure

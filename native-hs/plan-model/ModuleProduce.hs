@@ -122,6 +122,7 @@ import ModuleConstructorWorkerPlan (constructorWorkerShape,lowerConstructorWorke
 import ModuleLexicalInfo
 import ModulePrivateInfo
 import ModuleRefCaseLower (caseShape, supportedCaseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor, schedPrivateCount)
+import ModuleParkedInputLower (parkedBlockLayout, parkedFormalSpell, parkedInputShape)
 import ModuleSchedSeq (schedSeqShape)
 import ModuleRefTailLower (refForwardShape)
 import ModuleRaiseTail (raiseTailShape)
@@ -425,6 +426,19 @@ skeletonPlacement tops doc = do
     -- The unit continuation keeps its entry block plus its single
     -- resume block at @L+1@ for the same uniqueness reason.
     else if mainMain1Shape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] []])
+    -- The parked input families reserve the entry block plus one
+    -- resume block per suspension site (see 'parkedResumeLayout'):
+    -- the awaitPark yield, the readerChild wait/emit/put chain
+    -- and the $wprog sat capture each own their resume globals,
+    -- while the four foreign leaves ride single-block entries. A
+    -- shorter skeleton would hand a later top-level entry a
+    -- global a resume row already claims and trip the pair/global
+    -- uniqueness gate. The discriminator is a whole-program body
+    -- proof, disjoint from every STM/Main lane, so no other
+    -- family can misroute here.
+    else if parkedInputShape doc ident then case parkedBlockLayout doc ident of
+      Left why -> Left ("internal: parked skeleton without a source-proven layout: " ++ LM.identityKey ident ++ ": " ++ why)
+      Right layout -> pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- layout])
     else if supportedCaseShape doc ident then do
     rs <- caseResumeLayout doc ident
     if schedSeqShape doc ident then do
@@ -1435,6 +1449,13 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       -- discriminator (lone void formal plus direct worker case)
       -- keeps every other case out.
       else if reboxShape doc ident then assembleReboxAlt ident entryGlobal blockGlobals
+      -- The parked input families claim their exact shape before
+      -- the generic case assembler below: the generic classifier
+      -- accepts nested-case spines structurally but builds a
+      -- plain alternative with no resume claim, which the scalar
+      -- skeleton cannot even extract. The discriminator is a
+      -- whole-program body proof, never a name hook.
+      else if parkedInputShape doc ident then assembleParkedAlt ident entryGlobal blockGlobals cls rhs
       else if supportedCaseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else if lazyListTakeSourceShape doc ident then assembleLazyAlt ident entryGlobal blockGlobals
       else if lexicalShape doc ident then assembleLexicalAlt ident entryGlobal blockGlobals
@@ -2119,6 +2140,33 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
             (Just (BodyInfo ("b"++show label++".info") argSpells [] (if fpFmaShape doc ident_ then Nothing else if isFun cls_ || not (null resumes) then Just ident_ else Nothing)))
           alt = if null resumes then RefBodyAlt ident_ label (if isFun cls_ then Function else Thunk) (length formals) (fromInteger label) refs [] argSpells resultReps
             else RefCaseBodyAlt ident_ label (if isFun cls_ then Function else Thunk) (length formals) (fromInteger label) refs [] argSpells resultReps resumes
+      pure (ident_,binding,Nothing,Just alt)
+    -- Parked input families (awaitPark, readerChild, $wprog and
+    -- the four foreign leaves) assemble their source-proven body
+    -- alternative here, ahead of the generic case lane. Formal
+    -- spells replay the parked spelling (word/addr kept
+    -- distinct), refs ride the body globals, and resume rows
+    -- mirror the case lane. No skeleton, plan or contract is
+    -- consulted.
+    assembleParkedAlt ident_ label labels cls_ rhs_ = do
+      (_, _, formals, _, resultReps) <- closureShape cls_
+      let fun_ = isFun cls_
+          spells = map parkedFormalSpell formals
+      layout <- case parkedBlockLayout doc ident_ of
+        Right found -> Right found
+        Left why -> Left ("internal: parked placement without a source-proven layout: " ++ LM.identityKey ident_ ++ ": " ++ why)
+      unless (labels == [label .. label + toInteger (length layout)])
+        (Left "parked placement needs the entry plus one label per resume")
+      let body = closureBodyOf rhs_
+          refs = caseGlobalRefs body
+          resumes = [if savedW == 0 then CaseResume l incoming saved else CaseWordResume l incoming saved savedW | (l,(incoming,saved,savedW)) <- zip (drop 1 labels) layout]
+          binding = ModuleBinding ident_ (if fun_ then LM.KindFunction else LM.KindCaf) (Just label)
+            (if fun_ then Just (toInteger (length formals)) else Nothing)
+            (if fun_ then Just spells else Nothing)
+            (if fun_ then Just resultReps else Nothing) Nothing Nothing refs Nothing
+            (Just (BodyInfo ("b"++show label++".info") (if fun_ then spells else []) [] (if fun_ then Just ident_ else Nothing)))
+          alt = if null resumes then RefBodyAlt ident_ label (if fun_ then Function else Thunk) (length formals) (fromInteger label) refs [] spells resultReps
+            else RefCaseBodyAlt ident_ label (if fun_ then Function else Thunk) (length formals) (fromInteger label) refs [] spells resultReps resumes
       pure (ident_,binding,Nothing,Just alt)
     closureBodyOf (AstClosure _ _ _ _ body _ _) = body
     closureBodyOf _ = AstApp voidPrimIdentity []

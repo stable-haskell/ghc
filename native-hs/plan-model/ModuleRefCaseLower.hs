@@ -154,11 +154,13 @@ caseGlobalRefs e = nub $ case e of
     ++ caseGlobalRefs body
   _ -> []
 
--- Unboxed products are bank contracts, never boxed constructor-table rows.
+-- Unboxed products are bank contracts, never boxed constructor-table rows:
+-- the void/unit workers plus the parked awaitPark status snapshot triple.
 unboxedCaseConstructor :: AstConstructor -> Bool
 unboxedCaseConstructor (AstConstructor con tc tag arity (UnboxedLayout "tuple")) =
   tag == 1 && ((canonical ConstructorEntity "(##)" con && canonical TyconEntity "Unit#" tc && arity == 0)
-    || (canonical ConstructorEntity "MkSolo#" con && canonical TyconEntity "Solo#" tc && arity == 1))
+    || (canonical ConstructorEntity "MkSolo#" con && canonical TyconEntity "Solo#" tc && arity == 1)
+    || (canonical ConstructorEntity "(#,,#)" con && canonical TyconEntity "Tuple3#" tc && arity == 3))
 unboxedCaseConstructor _ = False
 
 -- Source preorder allocates one ResumeBlock per case, not per branch.

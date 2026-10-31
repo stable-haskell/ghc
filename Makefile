@@ -2650,6 +2650,12 @@ native-module-produce-check-build: ## Strict structural producer checks (exact -
 	  native-hs/plan-model/ModuleProduceCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-produce-check"
 
+# A focused selector leaves the default full producer checks and refusals intact.
+.PHONY: native-parked-input-routing-check
+.NOTPARALLEL: native-parked-input-routing-check
+native-parked-input-routing-check: native-module-produce-check-build ## Check source-proven parked producer routing and altered-shape/layout refusals (component only)
+	@timeout -k 5 30 "$(BUILD_ROOT)/native-cli/bin/module-produce-check" --parked-routing-only +RTS -M384m -RTS
+
 .PHONY: native-apply-tail-check-build
 .NOTPARALLEL: native-apply-tail-check-build
 native-apply-tail-check-build: ## Source-derived generic tail application checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
