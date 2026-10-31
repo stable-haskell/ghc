@@ -2682,6 +2682,33 @@ docPrintForgedResult = docPrintWithExternals
   , trueExternal
   ]
 
+-- | An unrelated top-level binding reusing the driver-scope @satEven@
+-- local identity (ord 0) with an @int@ representation: Export clears
+-- local ordinals before each top-level RHS, so real documents collide
+-- like this. The projection reads the selected driver proof scope
+-- only, so this collision must not move the driver's contracts (the
+-- old whole-document binder scan refused them as owed here).
+collisionIdent :: AstIdent
+collisionIdent = topMain "collision"
+
+collisionItem :: AstItem
+collisionItem = AstBindGroup False [AstBind (AstBinder collisionIdent [lifted] (Just True))
+  (AstClosure "reentrant" "dont-care" [] [AstBinder satEvenIdent [intRep] Nothing]
+    (AstApp entryPIdent [AstVar voidPrim]) (Just [lifted]) Nothing)]
+
+docPrintCollision :: AstDoc
+docPrintCollision = AstDoc "2.2-draft" "main" "Main" []
+  [wrunPItem, mainPItem, drvPItem, collisionItem] [] []
+  [ entryPExtternal
+  , unitHashExternal
+  , itosExternal
+  , unpackExternal
+  , hputExternal
+  , nilExternal
+  , stdoutExternal
+  , trueExternal
+  ]
+
 positivePrintContracts :: IO Bool
 positivePrintContracts = and <$> sequence
   [ assert "print contracts project the proven itos/unpack/hPutStr2 triples"
@@ -2692,6 +2719,17 @@ positivePrintContracts = and <$> sequence
         ])
   , assert "print static keys project nil, stdout, true and the level prefix"
       (printValueStaticKeys docPrint drvPKey
+        == Right [nilKey, stdoutKey, trueKey, mainPKey])
+  , assert "unrelated RHS reusing a driver local with a different rep leaves contracts unchanged"
+      (printCallImportContracts docPrintCollision drvPKey
+        == printCallImportContracts docPrint drvPKey
+        && printCallImportContracts docPrintCollision drvPKey == Right
+        [ (itosIdent, 2, ["int", "lifted"], ["lifted"])
+        , (unpackIdent, 2, ["addr", "lifted"], ["lifted"])
+        , (hputIdent, 4, ["lifted", "lifted", "lifted", "void"], ["lifted"])
+        ])
+  , assert "unrelated RHS reusing a driver local with a different rep leaves static keys unchanged"
+      (printValueStaticKeys docPrintCollision drvPKey
         == Right [nilKey, stdoutKey, trueKey, mainPKey])
   , assert "forged itos arity refuses the contracts as owed"
       (printCallImportContracts docPrintForgedArity drvPKey

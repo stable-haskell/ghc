@@ -2655,11 +2655,16 @@ peelPrintLevel doc wanted ww expr = case expr of
 -- The coordinator-side producer needs the exact print-call import
 -- contracts and value-static keys without re-running the lowering:
 -- the two pure projections below read them off the proven print
--- finale. Every element derives from the driver proof and the
--- document tables -- no hardcoded arities, representations or
--- identities -- and every failure carries the existing owed message,
--- so an unknown driver key or a forged external row refuses exactly
--- like the lowering itself.
+-- finale. Every element derives from the SELECTED driver proof scope
+-- only (the 'MainPrintFinale' proof plus its levels and binders) and
+-- the document tables -- no hardcoded arities and no global binder
+-- scan -- and every failure carries the existing owed message, so an
+-- unknown driver key or a forged external row refuses exactly like
+-- the lowering itself. Scope-only matters: Export clears local
+-- ordinals before each top-level RHS, so an unrelated function may
+-- reuse a driver-scope local identity with a different
+-- representation; the old whole-document binder scan let such a
+-- collision move (or refuse) a valid driver's contracts.
 
 -- | The proven print finale of the sequencing driver: the full driver
 -- proof whose tail is the lazy print shape. A direct tail, a
@@ -2679,26 +2684,29 @@ wmainPrintFinale doc wanted = case mainWMainProof doc wanted of
 -- proven through 'printImportFun' over the document externals (no
 -- unit, module or name spelling selects this lane, so a renamed
 -- helper module yields identical contracts); the arity is the proven
--- call-site spine length, each argument representation resolves
--- through the document table that proves the actual, and the expected
--- result reads off the same proven row.
+-- call-site spine length, each argument representation projects the
+-- canonical ABI spelling the complete finale proof selects (worker
+-- words are @int@, sat closures and value externals are @lifted@,
+-- prefix statics are @addr@, the erased token is @void@), and the
+-- expected result reads off the proven externals row (the source
+-- return contract, never a function value representation).
 printCallImportContracts :: AstDoc -> LM.Identity -> Either String [(AstIdent, Integer, [String], [String])]
 printCallImportContracts doc wanted = do
   finale <- wmainPrintFinale doc wanted
   row <- case mpfLevels finale of
     (first : _) -> Right first
     [] -> Left (owedWMainMessage wanted)
-  itosContract <- printCallContract doc wanted (mpfItos finale)
+  itosContract <- printCallContract doc wanted finale (mpfItos finale)
     [mplWord row, mpfNil finale]
-  unpackContract <- printCallContract doc wanted (mpfUnpack finale)
+  unpackContract <- printCallContract doc wanted finale (mpfUnpack finale)
     [mplStatic row, mplSatInner row]
-  hputContract <- printCallContract doc wanted (mpfHPut finale)
+  hputContract <- printCallContract doc wanted finale (mpfHPut finale)
     [mpfStdout finale, mplSatOuter row, mpfTrue finale, voidPrimIdentity]
   Right [itosContract, unpackContract, hputContract]
 
 -- | See 'printCallImportContracts'.
-printCallContract :: AstDoc -> LM.Identity -> AstIdent -> [AstIdent] -> Either String (AstIdent, Integer, [String], [String])
-printCallContract doc wanted fun actuals = do
+printCallContract :: AstDoc -> LM.Identity -> MainPrintFinale -> AstIdent -> [AstIdent] -> Either String (AstIdent, Integer, [String], [String])
+printCallContract doc wanted finale fun actuals = do
   let arity = fromIntegral (length actuals)
       funRows =
         [ reps
@@ -2706,76 +2714,38 @@ printCallContract doc wanted fun actuals = do
         , ident_ == fun
         ]
   _ <- printImportFun doc wanted fun arity
-  argReps <- mapM (printActualRep doc wanted) actuals
+  argReps <- mapM (printActualRep finale wanted) actuals
   resultReps <- case funRows of
     [Just [AstRep result]] -> Right [result]
     _ -> Left (owedWMainMessage wanted)
   Right (fun, arity, argReps, resultReps)
 
 -- | The import-declaration representation of one proven print-call
--- actual, resolved through the document table that proves it: the
+-- actual, resolved through the SELECTED driver proof scope only: the
 -- erased token carries the vocabulary of the exact erased formal the
--- family pins; a declared external carries its row representation; an
--- owned string static carries its address-bytes binder
--- representation; any other document binder (the worker word, the sat
--- closures) carries its unanimously bound representation. Anything
--- else refuses with the existing owed message.
-printActualRep :: AstDoc -> LM.Identity -> AstIdent -> Either String String
-printActualRep doc wanted actual
+-- family pins; a level worker word carries @int@ (the driver nest
+-- binds every level word at @int@); a level sat closure, the level
+-- result binder, or a proven value external (@[]@, @stdout@, @True@)
+-- carries @lifted@ (every sat and result binder is proof-fresh at
+-- @lifted@ and every value external is proof-declared at @lifted@);
+-- a level prefix static carries @addr@ (proved as an owned
+-- address-bytes string static). Anything outside the proven scope
+-- refuses with the existing owed message. No whole-document binder
+-- scan: unrelated top-level RHS reuse of a scope-local identity can
+-- never move these spellings.
+printActualRep :: MainPrintFinale -> LM.Identity -> AstIdent -> Either String String
+printActualRep finale wanted actual
   | actual == voidPrimIdentity = Right (identName voidFormal0)
-  | otherwise = case externalRep of
-      Just rep -> Right rep
-      Nothing -> case staticRep of
-        Just rep -> Right rep
-        Nothing -> case binderRep of
-          Just rep -> Right rep
-          Nothing -> Left (owedWMainMessage wanted)
+  | actual `elem` [mplWord row | row <- mpfLevels finale] = Right "int"
+  | actual `elem` liftedScope = Right "lifted"
+  | actual `elem` [mplStatic row | row <- mpfLevels finale] = Right "addr"
+  | otherwise = Left (owedWMainMessage wanted)
   where
-    externalRep = case
-      [ reps
-      | AstExternal ident_ _ _ _ reps _ <- astExternals doc
-      , ident_ == actual
-      ] of
-      [Just [AstRep rep]] -> Just rep
-      _ -> Nothing
-    staticRep = case
-      [ binderReps binder
-      | AstString binder _ <- astItems doc
-      , binderIdent binder == actual
-      ] of
-      [[AstRep rep]] -> Just rep
-      _ -> Nothing
-    binderRep = case
-      [ rep
-      | binder <- docBinders doc
-      , binderIdent binder == actual
-      , [AstRep rep] <- [binderReps binder]
-      ] of
-      [] -> Nothing
-      (rep : reps) | all (== rep) reps -> Just rep
-      _ -> Nothing
-
--- | Every binder anywhere in the document: top-level binders,
--- closure formals, case binders, alternative binders and let
--- binders. Representation lookup over this set pins the
--- caller-visible vocabulary of proof-bound locals.
-docBinders :: AstDoc -> [AstBinder]
-docBinders doc = concatMap itemBinders (astItems doc)
-  where
-    itemBinders (AstBindGroup _ binds) = concatMap bindBinders binds
-    itemBinders (AstString binder _) = [binder]
-    bindBinders (AstBind binder rhs) = binder : rhsBinders rhs
-    rhsBinders (AstClosure _ _ _ formals body _ _) = formals ++ exprBinders body
-    rhsBinders (AstConRhs _ _ _ _) = []
-    exprBinders (AstApp _ _) = []
-    exprBinders (AstLit _) = []
-    exprBinders (AstCon _ _ _) = []
-    exprBinders (AstOp _ _ _ _) = []
-    exprBinders (AstCase _ binder _ alts) = binder : concatMap altBinders alts
-    exprBinders (AstLet _ binds body) = concatMap bindBinders binds ++ exprBinders body
-    exprBinders (AstLetNoEscape _ binds body) = concatMap bindBinders binds ++ exprBinders body
-    exprBinders (AstTick _ body) = exprBinders body
-    altBinders (AstAlt _ binders body) = binders ++ exprBinders body
+    liftedScope =
+      [mplSatOuter row | row <- mpfLevels finale]
+        ++ [mplSatInner row | row <- mpfLevels finale]
+        ++ [mplResult row | row <- mpfLevels finale]
+        ++ [mpfNil finale, mpfStdout finale, mpfTrue finale]
 
 -- | The value-static identities the print finale needs, in call
 -- order: the @[]@ nil, the @stdout@ thunk, the @True@ flag, then one
