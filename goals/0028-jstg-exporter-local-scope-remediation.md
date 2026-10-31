@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 13:56 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
+Updated 2026-10-31 14:08 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in live
 AGENTS.md and12 goal markdown paths; temporary docs reservation released.
 No prose-triggered semantic rerun, approval packet or new goal. Retain authors,
@@ -2229,17 +2229,22 @@ heavy executor; max6 writers including all descendants, one heavy job, no push.
 | Owner | Actual work / reserved paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Integration/review/one heavy lease in `jvm-ghc-wt-0029-recovery-20261028`; CURRENT, manifests, shared artifacts | Consume corrected STM snapshot, strict focused native checks + actual captured helper envelope; install original70B program once helper/Main compile. |
-| Muse compiler e68451d5 | Active retained source-only command since13:52:27 in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native Terminal/STM lowering+focused tests, mechanical FinishedModuleReplay, additive Make/USAGE in own branch | Missing selector imports, STM catch shape assertions, real helper collector/producer wiring, then actual S4 lowering. Max2 isolated children/no grandchildren; currently0 live children observed. Same continuing outcome, no duplicate author. |
+| Muse compiler e68451d5 | Retained source-only continuation since14:07 in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native Terminal/STM lowering+focused tests, mechanical FinishedModuleReplay, additive Make/USAGE in own branch | Terminal batch integrated5574cc9c2. Next nonterminal write/value worker family (actual $wsuccessBody) and Main/S4 lowering to original70B program. Max2 isolated children/no grandchildren; new child starts not yet reported. Same continuing outcome, no duplicate author. |
 | Muse performance84b2c92f | Completed normally13:51:38; `jvm-ghc-wt-muse-hello-startup-20261031`; progress/probe/entropy fix integrated | Focused15 tests and same-JAR post-change measurement PASS; no pending heavy request/live child. |
-| Earlier runtime/ledger/compiler authors | Completed deliveries retained; no native Codex refill | Runtime CatchRetry repair integrated; full D002 and broader support remain pending, not counted active. |
+| Muse runtime84b2c92f | Live retained D002 boundary outcome since14:03:25; existing `jvm-ghc-wt-muse-catchretry-abort-20261031`, new branch `agent/muse/stm-update-boundary-20261031` atce770f721; initial reconciliation, no product delivery/child claimed yet | Real explicit-stack UPDATE/STM abort reproducer and minimal repair if confirmed. Exclusive AsyncUnwind/StmCatchOps/AtomicallyFrame/CatchRetryFrame/ApStack + focused tests; Fiber/Thunk/shared compiler excluded, exact patch request if needed. Max1 isolated child/no grandchildren; Root reviews/executes. |
+| Earlier ledger/compiler authors | Completed deliveries retained; no native Codex refill | Do not count queued/research/terminal workers as implementation. |
 
-Unused capacity: compiler's next application work depends on its coherent
-helper/ABI diagnostic; performance seam is complete. Do not invent filler or
-count queued/research/completed agents as active writers. Source-only Muse
+Actual live parents: compiler Muse and runtime Muse, plus Root integration;
+child implementation starts are not yet reported, so do not count the allotted
+children as active. Compiler owns two useful independent worker/application
+queues as interfaces stabilize; runtime owns one boundary/reproducer queue.
+Root1+compiler3+runtime2 <=6 total, one heavy job. No invented filler. Source-only Muse
 shell-disabled because of prior unguarded compiler execution. Source allowances
-are distinct from unchanged product caps. Current compiler deadline14:01:21,
+are distinct from unchanged product caps. Prospective continuing compiler deadline14:59:28,
 192parentsteps per call, cumulative2GiB journal/RSS4GiB/proc24/growth25GiB;
-retain original12:58 wall stop and all failures. No automatic cap reset.
+retain original12:58 wall stop and all failures. Runtime source deadline15:03:24,192steps/cumulative512MiBjournal/RSS2GiB/
+proc12/growth5GiB. These finite source assignments preserve old windows/failures;
+product/test caps unchanged, no automatic heavy retry or cap reset.
 
 **Qualified executable baseline:** source2e3c220f1, frozen installed prefix
 `/private/tmp/jvm-ghc-install-0029-scheduling-2e3c220`. Build/install PASS798.446s.
@@ -2253,22 +2258,24 @@ Pinned GHC9.14/base4.22, JSTG2.2draft/RTS0.4draft, Java25.0.3,
 macOS26.5.2arm64/64bitnative only. Older fd1 installation stays untouched.
 No full scheduler/timer/parked-input/Goal0029 completion claim.
 
-**Current compiler blocker / next command:** frozen `stm-batch-1355-source`
-strict200-module actual helper build PASS, Java42/42 PASS; batch FAIL10.247s.
-TerminalCheck lacks miFormalArity/miIncomingR imports; SeqCheck lacks closureUpdate;
-AppCheck has10 failing catchSTM shape/facts/deferral/refusal assertions. Actual
-helper still refusesdiscardBody. Narrow diagnostic1356 confirms exact actual
-write/raiseCAF/retry source shapes all recognize; ModuleEnvelope's separate
-dead-end whitelist/isRefBinding route omitted them. Retained author has complete
-stderr/diagnosis in external ROOT-CHECK-SLOT STM_CORRECTED_BATCH_1355 and renewed
-prompt. Root corrected3 ModuleProduce Integer metadata boundaries before freeze.
-VOID formal counts remain forward2/write2/retry1, separately from dense physical
-lanes. CAF uses canonical static cell forcing. S4 facts are preparation, not
-application lowering; executable generated-forwarder PAP/VOID discriminator and
-real module CAF registration remain owed. Next: frozen corrected native checks
-and captured helper/Main; then one assembled installed catchSTM acceptance:
+**Current compiler blocker / next command:** terminal STM worker source delivered
+3f25ed78f, integrated5574cc9c2. Native TerminalForward and Seq checks PASS after
+strict builds (`stm-batch-1405-check-1`); native App facts/refusal checks PASS
+in identity diagnostic1407 after harmless local-name repair. Java42/42 carries
+unchanged executable source from1355/1360. Overall1405/1407 cohorts FAIL because
+actual helper still refuses a later unsupported body; component passes are not
+whole-program qualification. Strict200-module helper build passes. Diagnostic
+now identifies `CatchStmEntry.$wsuccessBody`: nonterminal write/value action
+still reaches scalar nonempty-result restriction. Terminal write/raise/retry
+collection advances; no arbitrary zero-result/dead-end waiver was integrated.
+Exact snapshots and guard stderr/results retained. Root repaired harmless
+fixture imports/partial-list use and wrong helper invocation; source-derived
+formal2/2/1 and canonical CAF static entry remain. Original70B native oracle
+unchanged. Next: retained Muse's actual nonterminal/action/Main/S4 implementation,
+then frozen captured helper/Main probes and ONE assembled install/copy-JAR test:
 `NativeInstalledCatchStm.test_catch_stm_native_first_installed_cli_copied_jar_twice`.
-Original70B expected output/native-O0/-O1 oracle are unchanged.
+Actual generated-forwarder REF-only PAP/VOID-completion behavior and real CAF
+registration remain owed; carrier-declaration tests are not execution.
 
 **Runtime accepted:** da5730fc6 retains child reads on CatchRetry async abort
 before cancel/parent restore, matching pinned RaiseAsync/STM. Baseline36/40 with
