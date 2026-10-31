@@ -2219,6 +2219,93 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
+Updated 2026-10-31 13:56 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
+older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in live
+AGENTS.md and12 goal markdown paths; temporary docs reservation released.
+No prose-triggered semantic rerun, approval packet or new goal. Retain authors,
+reuse unchanged passes, batch integration. Root is sole final integrator and
+heavy executor; max6 writers including all descendants, one heavy job, no push.
+
+| Owner | Actual work / reserved paths | Next runnable result / dependency |
+| --- | --- | --- |
+| Root | Integration/review/one heavy lease in `jvm-ghc-wt-0029-recovery-20261028`; CURRENT, manifests, shared artifacts | Consume corrected STM snapshot, strict focused native checks + actual captured helper envelope; install original70B program once helper/Main compile. |
+| Muse compiler e68451d5 | Active retained source-only command since13:52:27 in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native Terminal/STM lowering+focused tests, mechanical FinishedModuleReplay, additive Make/USAGE in own branch | Missing selector imports, STM catch shape assertions, real helper collector/producer wiring, then actual S4 lowering. Max2 isolated children/no grandchildren; currently0 live children observed. Same continuing outcome, no duplicate author. |
+| Muse performance84b2c92f | Completed normally13:51:38; `jvm-ghc-wt-muse-hello-startup-20261031`; progress/probe/entropy fix integrated | Focused15 tests and same-JAR post-change measurement PASS; no pending heavy request/live child. |
+| Earlier runtime/ledger/compiler authors | Completed deliveries retained; no native Codex refill | Runtime CatchRetry repair integrated; full D002 and broader support remain pending, not counted active. |
+
+Unused capacity: compiler's next application work depends on its coherent
+helper/ABI diagnostic; performance seam is complete. Do not invent filler or
+count queued/research/completed agents as active writers. Source-only Muse
+shell-disabled because of prior unguarded compiler execution. Source allowances
+are distinct from unchanged product caps. Current compiler deadline14:01:21,
+192parentsteps per call, cumulative2GiB journal/RSS4GiB/proc24/growth25GiB;
+retain original12:58 wall stop and all failures. No automatic cap reset.
+
+**Qualified executable baseline:** source2e3c220f1, frozen installed prefix
+`/private/tmp/jvm-ghc-install-0029-scheduling-2e3c220`. Build/install PASS798.446s.
+Original compiled Haskell scheduling acceptance PASS92.056s (guard93.242):
+native-O1 oracle, installed-O1 fresh source, two copied standalone JARs exact
+`sched:start\nsched:child\nsched:parent\nsched:done\n`, stderr0/exit0 and
+maintained process/temp/extracted-asset checks. Fresh plain installed Hello
+PASS90.390s (guard91.278), exact `Hello JVM!\n`, stderr0/exit0, copied twice.
+Bindings/source/JARs `.build/deliverables/native-scheduling-20261031/`.
+Pinned GHC9.14/base4.22, JSTG2.2draft/RTS0.4draft, Java25.0.3,
+macOS26.5.2arm64/64bitnative only. Older fd1 installation stays untouched.
+No full scheduler/timer/parked-input/Goal0029 completion claim.
+
+**Current compiler blocker / next command:** frozen `stm-batch-1355-source`
+strict200-module actual helper build PASS, Java42/42 PASS; batch FAIL10.247s.
+TerminalCheck lacks miFormalArity/miIncomingR imports; SeqCheck lacks closureUpdate;
+AppCheck has10 failing catchSTM shape/facts/deferral/refusal assertions. Actual
+helper still refusesdiscardBody. Narrow diagnostic1356 confirms exact actual
+write/raiseCAF/retry source shapes all recognize; ModuleEnvelope's separate
+dead-end whitelist/isRefBinding route omitted them. Retained author has complete
+stderr/diagnosis in external ROOT-CHECK-SLOT STM_CORRECTED_BATCH_1355 and renewed
+prompt. Root corrected3 ModuleProduce Integer metadata boundaries before freeze.
+VOID formal counts remain forward2/write2/retry1, separately from dense physical
+lanes. CAF uses canonical static cell forcing. S4 facts are preparation, not
+application lowering; executable generated-forwarder PAP/VOID discriminator and
+real module CAF registration remain owed. Next: frozen corrected native checks
+and captured helper/Main; then one assembled installed catchSTM acceptance:
+`NativeInstalledCatchStm.test_catch_stm_native_first_installed_cli_copied_jar_twice`.
+Original70B expected output/native-O0/-O1 oracle are unchanged.
+
+**Runtime accepted:** da5730fc6 retains child reads on CatchRetry async abort
+before cancel/parent restore, matching pinned RaiseAsync/STM. Baseline36/40 with
+four precise lost-read failures; candidate40/40 +original14/14 +restart47/47 PASS.
+Maintained target/USAGE ff1881d9d, fresh RTS/leaf PASS40/40 in43.229s; bindings
+`.build/deliverables/runtime-catchretry-abort-20261031/`. Not yet packaged into
+frozen2e3 prefix. Full D002 child-boundary UPDATE/reconstruction and compiled
+Haskell remain open; DEFECTS preserves original reports and scoped dispositions.
+
+**Measured startup result:** probe c58c8b602 found first JDK UUID seeding
+8.018-8.031s without entropy reads versus13.53-13.92ms with only two read literals
+(3each). SAME Hello JAR/source2e3: traced original20.757/22.635s vs4.188/4.286s,
+tracing OFF original12.190/12.525s vs4.114/4.037s (2each). The old ~22s traced
+number is not normal startup or isolated VM boot. Narrow maintained correction
+dc75d6183 grants read-only `/dev/random` and `/dev/urandom`, no subtree/network/
+fork/write expansion or RNG replacement. Fifteen tests PASS4.091s; two actual
+post-change traced launches PASS2.750/2.752s with exact streams/status/cleanup.
+Original dirty-tree fixture refusal retained. No cold-cache/general benchmark,
+JAR-size or architecture-optimization claim. Exact evidence/source/tool bindings:
+`.build/deliverables/hello-startup-entropy-20261031/accepted-bindings.json`.
+
+**Carry forward:** native pruning at384MiB PASS24.935s and practical no-Python/
+fresh+changed+publication tests PASS219.814s; same planner e09fa51150a2… and
+boot archive09a0639f452d… in frozen prefix. Old pruning OOM/global-denial failures
+are history, not current blockers. Official upstream latest attributable commit
+09dcd63d7090cb1e4b3f5dc44168724a58d1497c; five separate named discovered selections
+have1/1 at their own commits (T7689,cgrun007-010), not5/5 at currentHEAD.
+Global historical total unavailable;26 unresolved profile attempts,0 new official
+passes/regressions. Existing ledger command/report remains authoritative.
+No new primop registrations; generic SIMD labels are not concrete operation counts.
+
+### Historical retained evidence (superseded by CURRENT above)
+
+#### Superseded CURRENT snapshot, retained 2026-10-31 13:56 KST
+
+Historical snapshot; use CURRENT above
+
 Updated 2026-10-31 13:54 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
@@ -2443,7 +2530,7 @@ NOT5/5 at currentHEAD. Global historical total UNAVAILABLE;227 planning entries
 not a denominator. Current direct/component results excluded;0new registered
 primops. Practical policyfd0685a92 effective, no new approval/full gate ceremony.
 
-### Historical retained evidence (superseded by CURRENT above)
+
 
 These dated notes preserve prior failures/results; old words such as current
 or UNMET do not override the latest bound roster and later qualification.
