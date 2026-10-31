@@ -2289,6 +2289,18 @@ Source-only Muse controller started11:58:34, deadline12:58:31 KST,
 journal/host caps; all compiler/test commands remain under Root's single heavy
 lease. Source allowances are distinct from compiler/test limits. No push.
 
+Early catchSTM helper feedback12:13: strict22-module compile reaches new
+production ModuleTerminalForward successfully; new Check module fails at two
+missing application parentheses (lines188/224), no assertions executed.
+`/private/tmp/jvm-ghc-terminal-forward-early-1212-check-1/`,33.2427s,
+unchanged object cache retained. Exact diagnostic returned to retained Muse
+parent/child via existing ROOT-CHECK-SLOT/ROOT-LIVE-REVIEW files. Maintained
+Make setup also needs actual jstg-ast import root. No product cap breach or
+accepted-candidate mutation. Next: author-corrected focused checks plus actual
+captured helper envelope, before another build/install. Terminal.app demo is
+blocked by the computer-use tool's app safety restriction; do not fabricate
+screenshot/output or bypass that restriction. Real transcripts/JARs retained.
+
 **Current catchSTM source input:** retained
 `production-catch-stm-frontend-capture-1/jstg/CatchStmEntry.jstg.json`
 SHA00f3bcc630685bbb3d42604c818f23c13832781f44d617afa0de25c290b2f248.
