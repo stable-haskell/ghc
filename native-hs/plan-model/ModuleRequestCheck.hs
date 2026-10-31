@@ -29,6 +29,7 @@ main = do
   refusalRows
   bodyAltPositive
   bodyAltNegative
+  wmainDriverAgreement
   putStrLn "ModuleRequestCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -205,6 +206,85 @@ bodyAltNegative = do
     (isLeft (validateModuleRequest
       (base { mrBindings = [altBinding {mbInfo = Just (BodyInfo "b7.info" ["addr"] [] Nothing)}]
             , mrBodyAlts = [altFixture]})))
+
+-- | The $wmain driver shape files its source-proven worker refs in
+-- both the binding row and the body alternative: exact agreement
+-- (same workers, same order) validates, while each single-sided
+-- mutation — the binding row dropping a worker, the alternative
+-- adding a foreign ref, or the alternative swapping worker order —
+-- refuses at the agreement gate.
+wmainDriverAgreement :: IO ()
+wmainDriverAgreement = do
+  assert "wmain driver agreement validates"
+    (validateModuleRequest wmainDriverRequest == Right ())
+  assert "wmain driver binding dropping a worker refuses"
+    (isLeft (validateModuleRequest (wmainDriverRequest
+      { mrBindings =
+          [ wmainDriverBinding {mbRefs = [wmainWorkerA]}
+          , workerABinding
+          , workerBBinding
+          ]
+      })))
+  assert "wmain driver alt adding a foreign ref refuses"
+    (isLeft (validateModuleRequest (wmainDriverRequest
+      { mrBodyAlts =
+          [wmainDriverAlt {rbaRefs = [wmainWorkerA, wmainWorkerB, otherIdent]}]
+      })))
+  assert "wmain driver alt swapping worker order refuses"
+    (isLeft (validateModuleRequest (wmainDriverRequest
+      { mrBodyAlts =
+          [wmainDriverAlt {rbaRefs = [wmainWorkerB, wmainWorkerA]}]
+      })))
+
+wmainWorkerA :: LM.Identity
+wmainWorkerA =
+  LM.Identity "binding" "test-unit" "hs/mymod/Main" "wA" "v" (Just 11) Nothing
+
+wmainWorkerB :: LM.Identity
+wmainWorkerB =
+  LM.Identity "binding" "test-unit" "hs/mymod/Main" "wB" "v" (Just 12) Nothing
+
+wmainWorkerPlan :: WorkerIdent -> String -> Plan
+wmainWorkerPlan worker method =
+  Plan worker (MethodRef "hs/mymod/Main" method) docHash srcHash
+    exactReserved [] [OLabel method [0, 1], OLdcInt 2, OIReturn]
+    (Admission worker docHash srcHash planGate)
+  where
+    (docHash, srcHash) = testHashes
+
+workerABinding :: ModuleBinding
+workerABinding =
+  ModuleBinding wmainWorkerA LM.KindFunction (Just 10) (Just 0) (Just [])
+    (Just ["I"]) Nothing Nothing [] (Just (wmainWorkerPlan workerA "b10"))
+    (Just (BodyInfo "b10.info" [] [] Nothing))
+  where
+    workerA = WorkerIdent "test-unit" "hs/mymod/Main" "wA" "v"
+
+workerBBinding :: ModuleBinding
+workerBBinding =
+  ModuleBinding wmainWorkerB LM.KindFunction (Just 11) (Just 0) (Just [])
+    (Just ["I"]) Nothing Nothing [] (Just (wmainWorkerPlan workerB "b11"))
+    (Just (BodyInfo "b11.info" [] [] Nothing))
+  where
+    workerB = WorkerIdent "test-unit" "hs/mymod/Main" "wB" "v"
+
+wmainDriverBinding :: ModuleBinding
+wmainDriverBinding =
+  ModuleBinding testIdent LM.KindFunction (Just 7) (Just 1) (Just ["void"])
+    (Just ["lifted"]) Nothing Nothing [wmainWorkerA, wmainWorkerB] Nothing
+    (Just (BodyInfo "b7.info" ["void"] [] Nothing))
+
+wmainDriverAlt :: RefBodyAlt
+wmainDriverAlt =
+  RefBodyAlt testIdent 7 Function 1 7 [wmainWorkerA, wmainWorkerB] [] ["void"] ["lifted"]
+
+wmainDriverRequest :: ModuleRequest
+wmainDriverRequest = miniRequest
+  { mrBindings = [wmainDriverBinding, workerABinding, workerBBinding]
+  , mrBlockEntries = [testIdent]
+  , mrInventory = [testIdent, wmainWorkerA, wmainWorkerB]
+  , mrBodyAlts = [wmainDriverAlt]
+  }
 
 refusalRows :: IO ()
 refusalRows = do

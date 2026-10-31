@@ -2000,7 +2000,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       workers <- case mainWMainProof doc ident_ of
         Right proof -> Right (map fst (mwmLevels proof))
         Left why -> Left ("internal: STM Main driver placement without source-proven workers: " ++ LM.identityKey ident_ ++ ": " ++ why)
-      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["lifted"]) Nothing Nothing [] Nothing
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["lifted"]) Nothing Nothing workers Nothing
             (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
           alt=RefBodyAlt ident_ label Function 1 (fromInteger label) workers [] ["void"] ["lifted"]
       pure (ident_,binding,Nothing,Just alt)
