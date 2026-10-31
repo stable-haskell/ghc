@@ -1284,6 +1284,7 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
     r2Owner = "ghcjvm.rts.Con$R2"
     r1Owner = "ghcjvm.rts.Con$R1"
     mvarOwner = "ghcjvm.rts.MVar"
+    tvarOwner = "ghcjvm.rts.TVar"
     intArrayOwner = "[I"
     threadIdOwner = "ghcjvm.rts.ThreadId"
     statusCall = FInvokeStatic "ghcjvm.rts.ThreadOps" "status" "(Lghcjvm/rts/ThreadId;)[I"
@@ -1293,11 +1294,11 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
     conInfo = FGetField castOwner "info" "Lghcjvm/rts/Info;"
     infoTag = FGetField "ghcjvm.rts.Info" "tag" "I"
     checkAt i = case drop i code of
-      -- R1/R2/W1/MVar casts admit their own bounded windows below; the
-      -- exact int-array restore admits its own bank-fed unpack window
-      -- in 'checkIntArrayCastWindows', never the Con.info/Info.tag
+      -- R1/R2/W1/MVar/TVar casts admit their own bounded windows below;
+      -- the exact int-array restore admits its own bank-fed unpack
+      -- window in 'checkIntArrayCastWindows', never the Con.info/Info.tag
       -- branch that follows.
-      FCheckCast cls : _ | cls `elem` [r1Owner, r2Owner, "ghcjvm.rts.Con$W1", mvarOwner, intArrayOwner] -> Right ()
+      FCheckCast cls : _ | cls `elem` [r1Owner, r2Owner, "ghcjvm.rts.Con$W1", mvarOwner, tvarOwner, intArrayOwner] -> Right ()
       FCheckCast cls : rest | cls == threadIdOwner -> do
         unless (i >= 1 && isSlotLoad (i - 1))
           (Left ("ThreadId cast is not fed by a slot load at " ++ ctx))
