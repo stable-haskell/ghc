@@ -336,7 +336,7 @@ positiveCatchRetry = do
       , assert "catchRetry join re-derives the minted method"
           (checkStmAppJoin doc request appAlt method == Right ())
       , assert "catchRetry join refuses a tampered method"
-          (isLeft (checkStmAppJoin doc request appAlt (method { fmCode = init (fmCode method) ++ [FLdcInt 1, FIReturn] })))
+          (isLeft (checkStmAppJoin doc request appAlt (method { fmCode = take (length (fmCode method) - 1) (fmCode method) ++ [FLdcInt 1, FIReturn] })))
       , pure shapeOk
       , pure factsOk
       , pure refsOk

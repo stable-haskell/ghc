@@ -306,7 +306,7 @@ positiveWrite = do
       , assert "write join re-derives the minted method"
           (checkStmSeqJoin doc request writeAlt method == Right ())
       , assert "write join refuses a tampered method"
-          (isLeft (checkStmSeqJoin doc request writeAlt (method { fmCode = init (fmCode method) ++ [FLdcInt 1, FIReturn] })))
+          (isLeft (checkStmSeqJoin doc request writeAlt (method { fmCode = take (length (fmCode method) - 1) (fmCode method) ++ [FLdcInt 1, FIReturn] })))
       , pure shapeOk
       , pure factsOk
       , pure crossOk
@@ -344,7 +344,7 @@ positiveRaise = do
       , assert "raise join re-derives the minted method"
           (checkStmSeqJoin doc request raiseAlt method == Right ())
       , assert "raise join refuses a tampered method"
-          (isLeft (checkStmSeqJoin doc request raiseAlt (method { fmCode = init (fmCode method) ++ [FLdcInt 1, FIReturn] })))
+          (isLeft (checkStmSeqJoin doc request raiseAlt (method { fmCode = take (length (fmCode method) - 1) (fmCode method) ++ [FLdcInt 1, FIReturn] })))
       , pure shapeOk
       , pure factsOk
       , pure diagOk
@@ -379,7 +379,7 @@ positiveRetry = do
       , assert "retry join re-derives the minted method"
           (checkStmSeqJoin doc request retryAlt method == Right ())
       , assert "retry join refuses a tampered method"
-          (isLeft (checkStmSeqJoin doc request retryAlt (method { fmCode = init (fmCode method) ++ [FLdcInt 1, FIReturn] })))
+          (isLeft (checkStmSeqJoin doc request retryAlt (method { fmCode = take (length (fmCode method) - 1) (fmCode method) ++ [FLdcInt 1, FIReturn] })))
       , pure shapeOk
       , pure factsOk
       , pure diagOk
@@ -915,7 +915,7 @@ positiveWriteValue = do
       , assert "write-value join re-derives the minted method"
           (checkStmSeqJoin wvDoc wvRequest wvAlt method == Right ())
       , assert "write-value join refuses a tampered method"
-          (isLeft (checkStmSeqJoin wvDoc wvRequest wvAlt (method { fmCode = init (fmCode method) ++ [FLdcInt 1, FIReturn] })))
+          (isLeft (checkStmSeqJoin wvDoc wvRequest wvAlt (method { fmCode = take (length (fmCode method) - 1) (fmCode method) ++ [FLdcInt 1, FIReturn] })))
       , pure shapeOk
       , pure factsOk
       , pure crossOk
@@ -1064,7 +1064,7 @@ refusalsWriteValue = and <$> sequence
     wordCont = AstCon soloCon [AstLitArg (NumberLiteral "word" "7")] []
     bigCont = AstCon soloCon [AstLitArg (NumberLiteral "int" "9223372036854775808")] []
     thunkValDoc = onTopRhs (const thunkValRhs) "lvl7" wvDoc
-    thunkValRhs = AstClosure "thunk" "dont-care" [] [] (AstVar wvValIdent) (Just [lifted]) Nothing
+    thunkValRhs = AstClosure "thunk" "dont-care" [] [] (AstApp wvValIdent []) (Just [lifted]) Nothing
 
 refusalsRequestWriteValue :: IO Bool
 refusalsRequestWriteValue = and <$> sequence

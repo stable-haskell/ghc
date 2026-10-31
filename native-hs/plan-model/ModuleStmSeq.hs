@@ -582,6 +582,9 @@ valuePayload (AstCon solo [AstLitArg (NumberLiteral "int" text)] [])
   | solo == mkSoloIdent = case readMaybe text of
       Just n | n >= -9223372036854775808 && n <= 9223372036854775807 -> Right n
       _ -> Left "stm write-value value literal is not a signed64 number literal"
+valuePayload (AstCon solo _ _)
+  | solo == mkSoloIdent =
+      Left "stm write-value value literal is not a signed64 number literal"
 valuePayload _ = Left "stm write-value continuation is not the exact literal MkSolo# value"
 
 -- | Re-derive the exact source closure and all request placement metadata,
