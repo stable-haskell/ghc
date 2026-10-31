@@ -67,6 +67,7 @@ module ModuleParkedInputLower
   ( parkedInputShape
   , parkedResumeLayout
   , parkedMethodInfos
+  , parkedBlockLayout
   , lowerParkedInputMethods
   , parkedYieldOps
   , parkedWaitReadOps
@@ -92,7 +93,7 @@ import ModuleRefCaseLower (caseGlobalRefs)
 import ModuleRefTailLower (voidPrimIdentity)
 import ModuleRequest
 import ModuleParkedInputForeign
-  (lowerParkedForeignMethods, parkedFormalSpell, repWidths, binderWidth, bindersWidth,
+  (lowerParkedForeignMethods, parkedForeignShape, parkedFormalSpell, repWidths, binderWidth, bindersWidth,
    widthSlotEnv)
 import ModuleRuntimeMVar (forkOps, mvarAllocOps, mvarPutOps, mvarTakeOps)
 import ModuleSchedSat (SatCapture (..), SatCaptureSite (..), satCaptureOps)
@@ -581,6 +582,18 @@ parkedResumeLayout doc ident = do
     , length [v | v <- saved, v `notElem` wordIds]
     , length [v | v <- saved, v `elem` wordIds]))
     (skSites skel) saves)
+
+-- | Block layout for the producer: the suspension-site triples, or
+-- no blocks for the foreign leaves (which never suspend, so the
+-- entry owns its single global). Fails closed when neither lane
+-- proves the binding; the lowering re-proves every fact from
+-- source, so a mispredicted empty layout refuses there.
+parkedBlockLayout :: AstDoc -> LM.Identity -> Either String [(Int, Int, Int)]
+parkedBlockLayout doc ident = case parkedResumeLayout doc ident of
+  Right found -> Right found
+  Left why
+    | parkedForeignShape doc ident -> Right []
+    | otherwise -> Left why
 
 -- | Re-derived info rows, mirroring @caseMethodInfos@
 -- (@ModuleRefCaseLower.hs:252@): the entry row plus one
