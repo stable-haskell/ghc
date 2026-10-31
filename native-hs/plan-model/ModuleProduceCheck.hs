@@ -9,9 +9,12 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import System.IO (hPutStrLn, stderr)
 import System.Environment (getArgs)
 import qualified LinkMetadata as LM
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, nub)
+import FinishedMethod (InfoKind (Function, ReturnPoint), MethodInfo (miIndex, miKind, miName))
+import ModuleCollection (collectEntryMethods)
 import Jstg.Ast
   ( AstAlt (AstAlt)
   , AstAltCon (DefaultAlt)
@@ -96,8 +99,9 @@ main = do
   args <- getArgs
   case args of
     [] -> fullChecks
-    ["--parked-routing-only"] -> parkedRoutingAssembly
-    _ -> fail "expected no arguments or --parked-routing-only"
+    ["--parked-routing-only"] -> parkedRoutingAssembly >> parkedCollectionAssembly
+    ["--wrun-import-only"] -> wrunImportAssembly
+    _ -> fail "expected no arguments, --parked-routing-only or --wrun-import-only"
 
 fullChecks :: IO ()
 fullChecks = do
@@ -109,6 +113,7 @@ fullChecks = do
   parkedRoutingAssembly
 
   wrunImportAssembly
+  parkedCollectionAssembly
   refusalRows
   putStrLn "ModuleProduceCheck: focused checks passed"
 
@@ -683,3 +688,74 @@ voidErasedExternal = AstExternal voidPrimIdentity 0 "absent" "other" (Just []) N
 
 wrunTopKey :: String -> LM.Identity
 wrunTopKey name = LM.Identity "binding" "main" "Main" name "v" Nothing Nothing
+-- | The collector agrees the parked placements: entry, resume and
+-- ($wprog sat-action) private rows come from the source-proven
+-- shape, labels run contiguously without overlap, and forged
+-- resume rows (dropped, reordered, duplicated) refuse with the
+-- parked claim. Component check, not a compiled-Haskell
+-- qualification.
+parkedCollectionAssembly :: IO ()
+parkedCollectionAssembly = do
+  raw <- readFile "tests/e2e/fixtures/source-to-jar-demo/stdin-wakeup/Main.jstg.json"
+  val <- expectRight "parked JSON" (parseJson raw)
+  doc <- expectRight "parked AST" (readAstDoc val)
+  produced <- expectRight "parked producer" (produceModule doc parkedDocHash parkedSrcHash [])
+  let req = pmRequest produced
+  placed <- case collectEntryMethods doc req of
+    Right p -> pure p
+    Left why -> do
+      probeRoles req
+      fail ("parked collection: " ++ why)
+  mapM_ (checkParkedPlaced placed) parkedRoles
+  let allLabels = concatMap (\(_, _, _, inss) -> map miIndex inss) placed
+  assert "parked method labels are distinct module globals"
+    (length (nub allLabels) == length allLabels)
+  progAlt <- case [a | a <- mrBodyAlts req, LM.identName (rbaIdent a) == "$wprog"] of
+    [a] -> pure a
+    _ -> fail "$wprog alternative"
+  let progResumes = bodyAltResumes progAlt
+  assert "$wprog owns resume rows" (not (null progResumes))
+  let forge tag rows = case collectEntryMethods doc (req { mrBodyAlts = map (graftAlt rows) (mrBodyAlts req) }) of
+        Left got -> assert tag ("collection parked" `isInfixOf` got)
+        Right _ -> fail (tag ++ ": forged $wprog alt unexpectedly collected")
+      graftAlt rows a
+        | rbaIdent a == rbaIdent progAlt = case a of
+            RefCaseBodyAlt i l k ar ii refs caps s r _ -> RefCaseBodyAlt i l k ar ii refs caps s r rows
+            _ -> a
+        | otherwise = a
+  forge "dropped $wprog resume refuses" (take (length progResumes - 1) progResumes)
+  forge "reordered $wprog resumes refuse" (reverse progResumes)
+  forge "duplicated $wprog resume refuses" (progResumes ++ take 1 progResumes)
+  putStrLn "ModuleProduceCheck: parked collection claims and refusals passed"
+  where
+    parkedRoles = ["awaitPark", "readerChild", "$wprog", "emit", "c_write", "c_belch", "emitReady"]
+    parkedDocHash = "5b6a4e0b482b3eaab3bbd4ff7c962cb8c81582e81bd74f3b1c7902181cfe4903"
+    parkedSrcHash = "b825eb1bcf3cfaa1541bca155fd7c0f1a13fb667ba0d4d032561573a9015fd9f"
+
+checkParkedPlaced :: [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> String -> IO ()
+checkParkedPlaced placed role = do
+  (label, infos) <- case [(l, inss) | (i, l, _, inss) <- placed, LM.identName i == role] of
+    [(l, inss)] -> pure (l, inss)
+    _ -> fail ("parked role without exactly one placement: " ++ role)
+  (entry, resumes) <- case infos of
+    (e : rs) -> pure (e, rs)
+    [] -> fail ("parked role without methods: " ++ role)
+  assert ("parked entry claims its label for " ++ role)
+    (miIndex entry == fromInteger label
+      && miName entry == "b" ++ show label && miKind entry == Function)
+  assert ("parked rows run consecutively for " ++ role)
+    (map (toInteger . miIndex) resumes == [label + 1 .. label + toInteger (length resumes)])
+  case (role, reverse resumes) of
+    ("$wprog", final : middle) -> assert "$wprog owns its private FUNCTION row"
+      (miKind final == Function && all (== ReturnPoint) (map miKind middle))
+    ("$wprog", []) -> fail "$wprog owns no rows"
+    (_, []) -> pure ()
+    _ -> assert ("parked resumes are return points for " ++ role)
+      (all (== ReturnPoint) (map miKind resumes))
+
+probeRoles :: ModuleRequest -> IO ()
+probeRoles req = mapM_ probe (mrBindings req)
+  where
+    probe b = case [a | a <- mrBodyAlts req, rbaIdent a == mbId b] of
+      [a] -> hPutStrLn stderr (LM.identName (mbId b) ++ " resumes=" ++ show (length (bodyAltResumes a)))
+      _ -> hPutStrLn stderr (LM.identName (mbId b) ++ " no-alt")

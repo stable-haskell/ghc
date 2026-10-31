@@ -122,7 +122,7 @@ import ModuleConstructorWorkerPlan (constructorWorkerShape,lowerConstructorWorke
 import ModuleLexicalInfo
 import ModulePrivateInfo
 import ModuleRefCaseLower (caseShape, supportedCaseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor, schedPrivateCount)
-import ModuleParkedInputLower (parkedBlockLayout, parkedFormalSpell, parkedInputShape)
+import ModuleParkedInputLower (parkedBlockLayout, parkedFormalSpell, parkedInputShape, parkedPrivateCount)
 import ModuleSchedSeq (schedSeqShape)
 import ModuleRefTailLower (refForwardShape)
 import ModuleRaiseTail (raiseTailShape)
@@ -436,9 +436,21 @@ skeletonPlacement tops doc = do
     -- uniqueness gate. The discriminator is a whole-program body
     -- proof, disjoint from every STM/Main lane, so no other
     -- family can misroute here.
-    else if parkedInputShape doc ident then case parkedBlockLayout doc ident of
-      Left why -> Left ("internal: parked skeleton without a source-proven layout: " ++ LM.identityKey ident ++ ": " ++ why)
-      Right layout -> pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- layout])
+    -- The parked input families reserve the entry block, one
+    -- resume block per suspension site, plus the $wprog
+    -- sat-action private block: the private FUNCTION row lives
+    -- at the global after the resumes (see 'parkedMethodInfos'),
+    -- so the reservation must hold it or a later entry would
+    -- claim a row a resume already owns.
+    else if parkedInputShape doc ident then do
+      layout <- case parkedBlockLayout doc ident of
+        Left why -> Left ("internal: parked skeleton without a source-proven layout: " ++ LM.identityKey ident ++ ": " ++ why)
+        Right found -> Right found
+      privates <- case parkedPrivateCount doc ident of
+        Left why -> Left ("internal: parked skeleton without a source-proven private count: " ++ LM.identityKey ident ++ ": " ++ why)
+        Right found -> Right found
+      pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- layout]
+        ++ replicate privates (SkBlock EntryBlock [] [] []))
     else if supportedCaseShape doc ident then do
     rs <- caseResumeLayout doc ident
     if schedSeqShape doc ident then do
@@ -2239,8 +2251,11 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       layout <- case parkedBlockLayout doc ident_ of
         Right found -> Right found
         Left why -> Left ("internal: parked placement without a source-proven layout: " ++ LM.identityKey ident_ ++ ": " ++ why)
-      unless (labels == [label .. label + toInteger (length layout)])
-        (Left "parked placement needs the entry plus one label per resume")
+      privates <- case parkedPrivateCount doc ident_ of
+        Right found -> Right found
+        Left why -> Left ("internal: parked placement without a source-proven private count: " ++ LM.identityKey ident_ ++ ": " ++ why)
+      unless (labels == [label .. label + toInteger (length layout) + toInteger privates])
+        (Left "parked placement needs the entry plus one label per resume and private row")
       let body = closureBodyOf rhs_
           refs = caseGlobalRefs body
           resumes = [if savedW == 0 then CaseResume l incoming saved else CaseWordResume l incoming saved savedW | (l,(incoming,saved,savedW)) <- zip (drop 1 labels) layout]
