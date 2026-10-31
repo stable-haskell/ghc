@@ -167,7 +167,9 @@ import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refF
 import ModuleRefTailLower (refForwardShape)
 import ModuleRaiseTail (lowerRaiseTailMethod, raiseTailShape)
 import ModuleTerminalForward (lowerTerminalForwardMethod, terminalForwardShape)
-import ModuleStmSeq (lowerStmRaiseCafMethod, lowerStmRetryMethod, lowerStmWriteTailMethod, stmRaiseCafShape, stmRetryShape, stmWriteSeqShape)
+import ModuleStmSeq (lowerStmRaiseCafMethod, lowerStmRetryMethod, lowerStmWriteTailMethod, lowerStmWriteValueMethod, stmRaiseCafShape, stmRetryShape, stmWriteSeqShape, stmWriteValueShape)
+import ModuleStmApp (catchRetryAppShape)
+import ModuleStmAppLower (lowerCatchRetryAppMethod)
 import ModuleListConstructorLetLower (listConstructorLetShape)
 import ModuleLazyListTakePlan (lazyListTakeSourceShape)
 import ModuleLazyListTakeMethods (lowerLazyListTakeMethods)
@@ -475,7 +477,7 @@ collectionEnvelope docHash srcHash raw doc = do
   -- their body alternative from the same probe, so the two agree by
   -- construction. Nullary CAFs still need the scalar/frame plan
   -- first: only probe-claimed bodies take this lane.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> case refBodyShape doc (docIdent binding) of
           Just _ -> True
@@ -696,7 +698,7 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
   -- classified before any scalar selection query.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> case refBodyShape doc (docIdent binding) of
           Just _ -> True
@@ -784,6 +786,14 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
       case lowerStmRetryMethod doc req retAlt of
         Right retMethod -> Right [retMethod]
         Left why -> Left (InvalidDocument ("library STM retry contradicts its source shape: " ++ why))
+  | [valAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, stmWriteValueShape doc ident] =
+      case lowerStmWriteValueMethod doc req valAlt of
+        Right valMethod -> Right [valMethod]
+        Left why -> Left (InvalidDocument ("library STM write-value contradicts its source shape: " ++ why))
+  | [appAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, catchRetryAppShape doc ident] =
+      case lowerCatchRetryAppMethod doc req appAlt of
+        Right appMethod -> Right [appMethod]
+        Left why -> Left (InvalidDocument ("library STM catchRetry# contradicts its source shape: " ++ why))
   | otherwise = helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,infos)
 
 -- Separate the ordinary fallback from accumulated family-pattern guards.
@@ -812,6 +822,14 @@ helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,inf
       case lowerStmRetryMethod doc req retAlt of
         Right retMethod -> Right [retMethod]
         Left why -> Left (InvalidDocument ("library STM retry contradicts its source shape: " ++ why))
+    Nothing | Just valAlt <- lookupAlt ident, stmWriteValueShape doc ident ->
+      case lowerStmWriteValueMethod doc req valAlt of
+        Right valMethod -> Right [valMethod]
+        Left why -> Left (InvalidDocument ("library STM write-value contradicts its source shape: " ++ why))
+    Nothing | Just appAlt <- lookupAlt ident, catchRetryAppShape doc ident ->
+      case lowerCatchRetryAppMethod doc req appAlt of
+        Right appMethod -> Right [appMethod]
+        Left why -> Left (InvalidDocument ("library STM catchRetry# contradicts its source shape: " ++ why))
     Nothing | Just _ <- lookupAlt ident, Just _ <- refForwardShape doc ident ->
       case refForwardTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
         Just (Right fwdMethods) -> Right fwdMethods
@@ -1790,10 +1808,12 @@ classifyItems doc = mapM classify (astItems doc)
           AstClosure update _ _ args body typeReps deadEnd -> do
             -- The generic dead-end refusal stands: only the exact
             -- source-proven terminal raise# shape, the terminal-forward
-            -- shape that dispatches to a proven raise worker, and the
-            -- three STM terminal-worker shapes (write-seq tail, raise
-            -- CAF, retry) are admitted past it.
-            unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident || stmWriteSeqShape doc ident || stmRaiseCafShape doc ident || stmRetryShape doc ident)
+            -- shape that dispatches to a proven raise worker, the four
+            -- STM terminal-worker shapes (write-seq tail,
+            -- write-then-value tail, raise CAF, retry), and the direct
+            -- source-proven STM catchRetry# application shape are
+            -- admitted past it.
+            unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident || stmWriteSeqShape doc ident || stmWriteValueShape doc ident || stmRaiseCafShape doc ident || stmRetryShape doc ident || catchRetryAppShape doc ident)
               (Left ("envelope dead-end body is outside the producer scope: "
                 ++ LM.identityKey ident))
             case typeReps of

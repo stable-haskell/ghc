@@ -126,8 +126,9 @@ import ModuleSchedSeq (schedSeqShape)
 import ModuleRefTailLower (refForwardShape)
 import ModuleRaiseTail (raiseTailShape)
 import ModuleTerminalForward (TerminalForwardShape (tfsSpells), terminalForwardFacts, terminalForwardShape)
-import ModuleStmSeq (StmRetryShape (srsSpells), StmWriteSeqShape (swsSpells), stmRaiseCafShape, stmRetryFacts, stmRetryShape, stmWriteSeqFacts, stmWriteSeqShape)
-import ModuleStmApp (summarizeStmAppDiagnosis)
+import ModuleStmSeq (StmRetryShape (srsSpells), StmWriteSeqShape (swsSpells), StmWriteValueShape (swvSpells), stmRaiseCafShape, stmRetryFacts, stmRetryShape, stmWriteSeqFacts, stmWriteSeqShape, stmWriteValueFacts, stmWriteValueShape)
+import ModuleStmApp (catchRetryAppFacts, catchRetryAppShape, summarizeStmAppDiagnosis)
+import ModuleStmAppLower (catchRetryAppOperandRefs)
 import ModuleBoxedWordCall (analyzeBoxedWordCall, boxedWordCallShape, bwcCallee)
 import ModuleFpFmaCallLower (fpFmaCallShape)
 import ModuleDoubleFmaCallLower (doubleFmaCallShape)
@@ -283,8 +284,10 @@ skeletonPlacement tops doc = do
     -- representations, so they must never reach the scalar skeleton
     -- extraction below, which would refuse the VOID-result primop.
     else if stmWriteSeqShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    else if stmWriteValueShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if stmRaiseCafShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if stmRetryShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    else if catchRetryAppShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if supportedCaseShape doc ident then do
     rs <- caseResumeLayout doc ident
     if schedSeqShape doc ident then do
@@ -1196,10 +1199,11 @@ classifyRhs doc ident rhs = case rhs of
     -- The generic dead-end refusal stands: only the exact source-proven
     -- terminal raise# shape, the terminal-forward shape that dispatches
     -- to a proven raise worker, and the STM worker shapes (write-seq
-    -- tail, terminal raise CAF, terminal retry) are admitted past this
-    -- gate. STM application dispatch (catchSTM#/catchRetry#/atomically#)
-    -- stays outside the producer scope until its S4 lowering lands.
-    unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident || stmWriteSeqShape doc ident || stmRaiseCafShape doc ident || stmRetryShape doc ident) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
+    -- tail, write-then-value tail, terminal raise CAF, terminal retry)
+    -- are admitted past this gate. STM application dispatch
+    -- (catchSTM#/catchRetry#/atomically#) stays outside the producer
+    -- scope until its S4 lowering lands.
+    unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident || stmWriteSeqShape doc ident || stmWriteValueShape doc ident || stmRaiseCafShape doc ident || stmRetryShape doc ident || catchRetryAppShape doc ident) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
     argSpells <- formalArgReps ident args
     case (update, ccs, args) of
       ("reentrant", _, _ : _) -> do
@@ -1287,8 +1291,10 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       else if raiseTailShape doc ident then assembleRaiseAlt ident entryGlobal blockGlobals
       else if terminalForwardShape doc ident then assembleTerminalForwardAlt ident entryGlobal blockGlobals
       else if stmWriteSeqShape doc ident then assembleStmWriteTailAlt ident entryGlobal blockGlobals
+      else if stmWriteValueShape doc ident then assembleStmWriteValueAlt ident entryGlobal blockGlobals
       else if stmRaiseCafShape doc ident then assembleStmRaiseCafAlt ident entryGlobal blockGlobals
       else if stmRetryShape doc ident then assembleStmRetryAlt ident entryGlobal blockGlobals
+      else if catchRetryAppShape doc ident then assembleCatchRetryAppAlt ident entryGlobal blockGlobals
       else if isJust (summarizeStmAppDiagnosis doc ident) then Left ("STM application dispatch is outside the producer scope: " ++ LM.identityKey ident ++ ": " ++ fromMaybe "internal: STM diagnosis vanished" (summarizeStmAppDiagnosis doc ident))
       else if caseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else case refForwardShape doc ident of
@@ -1443,6 +1449,21 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
             (Just (BodyInfo ("b"++show label++".info") spells [] Nothing))
           alt=RefBodyAlt ident_ label Function (length spells) (fromInteger label) [] [] spells ["lifted"]
       pure (ident_,binding,Nothing,Just alt)
+    -- | Assemble the STM write-then-value alternative: the single entry
+    -- label, a FUNCTION row of physical arity 1 over the unlifted TVar
+    -- formal (the VOID formal is erased and banks nothing) returning
+    -- @int@, no refs or captures. The envelope lowers it through the
+    -- already-checked 'lowerStmWriteValueMethod'; no skeleton, plan or
+    -- contract is consulted.
+    assembleStmWriteValueAlt ident_ label labels = do
+      unless (labels==[label]) (Left "STM write-value global placement disagrees with source")
+      spells <- case stmWriteValueFacts doc ident_ of
+        Just shape -> Right (swvSpells shape)
+        Nothing -> Left ("internal: STM write-value placement without a source-proven shape: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just (toInteger (length spells))) (Just spells) (Just ["int"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") spells [] Nothing))
+          alt=RefBodyAlt ident_ label Function (length spells) (fromInteger label) [] [] spells ["int"]
+      pure (ident_,binding,Nothing,Just alt)
     -- | Assemble the STM terminal raise-CAF alternative: the single
     -- entry label, a CAF row with no formals whose code is an exact
     -- raise of an owned constructor static. The envelope lowers it
@@ -1468,6 +1489,26 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just (toInteger (length spells))) (Just spells) (Just ["lifted"]) Nothing Nothing [] Nothing
             (Just (BodyInfo ("b"++show label++".info") spells [] Nothing))
           alt=RefBodyAlt ident_ label Function (length spells) (fromInteger label) [] [] spells ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- | Assemble the direct STM catchRetry# application: the single
+    -- entry label, a FUNCTION row of physical arity 0 (the sole VOID
+    -- formal is erased and banks nothing) whose refs are the left/right
+    -- operand identities in spine order. The operand workers must be
+    -- placed with labels by their owning outcome first; absence
+    -- refuses in the assembler. The envelope lowers it through the
+    -- already-checked 'lowerCatchRetryAppMethod'; no skeleton, plan or
+    -- contract is consulted.
+    assembleCatchRetryAppAlt ident_ label labels = do
+      unless (labels==[label]) (Left "STM catchRetry# global placement disagrees with source")
+      shape <- case catchRetryAppFacts doc ident_ of
+        Just shape -> Right shape
+        Nothing -> Left ("internal: STM catchRetry# placement without a source-proven shape: " ++ LM.identityKey ident_)
+      operandRefs <- case catchRetryAppOperandRefs shape of
+        Just refs -> Right refs
+        Nothing -> Left ("internal: STM catchRetry# operands are not top-level values: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["lifted"]) Nothing Nothing operandRefs Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
+          alt=RefBodyAlt ident_ label Function 1 (fromInteger label) operandRefs [] ["void"] ["lifted"]
       pure (ident_,binding,Nothing,Just alt)
     assembleLazyAlt ident_ label labels = do
       plan <- lowerLazyListTakePlan doc ctors ident_

@@ -53,7 +53,7 @@ import ModuleStmSeq
 
 main :: IO ()
 main = do
-  ok <- and <$> sequence [positiveWrite, positiveRaise, positiveRetry, refusals, refusalsRaise, refusalsRetry, refusalsRequest, joins]
+  ok <- and <$> sequence [positiveWrite, positiveWriteValue, positiveWriteValueIndependent, positiveRaise, positiveRetry, refusals, refusalsWriteValue, refusalsRaise, refusalsRetry, refusalsRequest, refusalsRequestWriteValue, forwarderWriteValue, joins]
   unless ok (hPutStrLn stderr "ModuleStmSeqCheck: FAILED" >> ioError (userError "stm-seq checks failed"))
   putStrLn "ModuleStmSeqCheck: focused checks passed"
 
@@ -780,3 +780,365 @@ joins = and <$> sequence
   , assert "write join rejects a foreign owner method"
       (isLeft (checkStmSeqJoin doc request writeAlt (expectedWrite { fmOwner = "hs/test-unit/Other" })))
   ]
+
+-- ------------------------------------------- write-then-value fixtures
+--
+-- Production @$wsuccessBody@ field-for-field (capture @00f3bcc6@):
+-- reentrant @[tv, void]@ formals, @writeTVar# (tv, lvl, void#)@ with
+-- empty result reps, a binderless @(##)@ alternative returning the
+-- inline literal @MkSolo# 7@, @type_reps ["int"]@, NO @dead_end@
+-- field. The written operand is the independently chosen con-static
+-- @lvl7@; the continuation carries the independently chosen signed64
+-- literal inline. The tail stores it in @Fiber.w[0]@ and returns
+-- @Abi.RETURN@ (2), never the payload as the status.
+
+soloCon :: AstIdent
+soloCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "MkSolo#" Nothing Nothing
+
+wvIdent :: AstIdent
+wvIdent = AstIdent BindingEntity (Just "test-unit") (Just "Worker") "v" "successBody" Nothing (Just 0)
+
+wvKey :: LM.Identity
+wvKey = LM.Identity "binding" "test-unit" "Worker" "successBody" "v" (Just 0) Nothing
+
+wvValIdent :: AstIdent
+wvValIdent = AstIdent BindingEntity (Just "test-unit") (Just "Worker") "v" "lvl7" Nothing (Just 7)
+
+wvValKey :: LM.Identity
+wvValKey = LM.Identity "binding" "test-unit" "Worker" "lvl7" "v" (Just 7) Nothing
+
+wvScrut :: AstExpr
+wvScrut = AstOp (PrimOp "writeTVar#") [AstVar tvIdent, AstVar wvValIdent, AstVar voidPrim] [] Nothing
+
+wvCont :: AstExpr
+wvCont = AstCon soloCon [AstLitArg (NumberLiteral "int" "7")] []
+
+wvBody :: AstExpr
+wvBody = AstCase wvScrut (AstBinder caseIdent [] Nothing) (MultiAlt 0)
+  [AstAlt (DataAlt unitCon) [] wvCont]
+
+wvRhs :: AstRhs
+wvRhs = AstClosure "reentrant" "dont-care" []
+  [AstBinder tvIdent [unlifted] Nothing, AstBinder voidIdent [] Nothing]
+  wvBody (Just [AstRep "int"]) Nothing
+
+wvValRhs :: AstRhs
+wvValRhs = AstConRhs "dont-care" intCon [AstLitArg (NumberLiteral "int" "7")] Nothing
+
+wvDoc :: AstDoc
+wvDoc = AstDoc "2.2-draft" "test-unit" "Worker" []
+  [ AstBindGroup False [AstBind (AstBinder wvIdent [lifted] (Just True)) wvRhs]
+  , AstBindGroup False [AstBind (AstBinder wvValIdent [lifted] (Just True)) wvValRhs]
+  ] [] [] []
+
+wvAlt :: RefBodyAlt
+wvAlt = RefBodyAlt wvKey 11 Function 2 11 [] [] ["unlifted","void"] ["int"]
+
+wvBinding :: ModuleBinding
+wvBinding = ModuleBinding wvKey LM.KindFunction (Just 11) (Just 2)
+  (Just ["unlifted","void"]) (Just ["int"]) Nothing Nothing [] Nothing
+  (Just (BodyInfo "b11.info" ["unlifted","void"] [] Nothing))
+
+wvRequest :: ModuleRequest
+wvRequest = ModuleRequest "test-unit" "Worker" (replicate 64 'a') (replicate 64 'b')
+  [wvKey, wvValKey] Nothing
+  [] [LM.StaticEntry wvValKey "static"] [] [] []
+  [wvBinding]
+  [wvKey, wvValKey] [] []
+  [wvAlt]
+
+expectedWvCode :: [FinishedOp]
+expectedWvCode =
+  [ FLabel "b11"
+  , FLoadRef 1
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FArrayLoad
+  , FCheckCast "ghcjvm.rts.TVar"
+  , FLoadRef 0
+  , FGetField owner "statics" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FArrayLoad
+  , FInvokeStatic "ghcjvm.rts.Stm" "writeTVar" "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V"
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "w" "[J"
+  , FLdcInt 0
+  , FLdcLong 7
+  , FArrayStoreLong
+  , FLdcInt 2
+  , FIReturn
+  ]
+
+expectedWv :: FinishedMethod
+expectedWv = FinishedMethod wvKey owner "b11" "(Lghcjvm/rts/Fiber;)I"
+  (replicate 64 'a') (replicate 64 'b') 2 [MethodInfo 11 Function "b11" 2 0 1 0 0 False] expectedWvCode
+
+positiveWriteValue :: IO Bool
+positiveWriteValue = do
+  shapeOk <- assert "write-value source shape selects the entry" (stmWriteValueShape wvDoc wvKey)
+  factsOk <- case stmWriteValueFacts wvDoc wvKey of
+    Just shape -> assert "write-value facts carry entry, tv, value, payload and source-derived spells"
+      (shape == StmWriteValueShape wvKey tvIdent wvValKey 7 ["unlifted","void"])
+    Nothing -> assert "write-value facts recognize the entry" False
+  crossOk <- and <$> sequence
+    [ assert "write-value shape does not claim the write-seq entry" (not (stmWriteValueShape doc writeKey))
+    , assert "write-value shape does not claim the raise CAF" (not (stmWriteValueShape doc raiseKey))
+    , assert "write-value shape does not claim the retry worker" (not (stmWriteValueShape doc retryKey))
+    , assert "write-value shape does not claim the con-static value" (not (stmWriteValueShape wvDoc wvValKey))
+    , assert "write-seq shape does not claim the value worker" (not (stmWriteSeqShape wvDoc wvKey))
+    , assert "raise shape does not claim the value worker" (not (stmRaiseCafShape wvDoc wvKey))
+    , assert "retry shape does not claim the value worker" (not (stmRetryShape wvDoc wvKey))
+    ]
+  diagOk <- case stmWriteValueDiagnosis wvDoc wvKey of
+    Right shape -> assert "write-value diagnosis agrees with facts"
+      (shape == StmWriteValueShape wvKey tvIdent wvValKey 7 ["unlifted","void"])
+    Left err -> assert ("write-value diagnosis refused: " ++ err) False
+  case lowerStmWriteValueMethod wvDoc wvRequest wvAlt of
+    Left err -> assert ("write-value lowering refused: " ++ err) False
+    Right method -> and <$> sequence
+      [ assert "write-value emits the exact expected method field-for-field" (method == expectedWv)
+      , assert "write-value owner follows the source module" (fmOwner method == owner)
+      , assert "write-value entry info is 2-formal 0W1R" (fmInfos method == [MethodInfo 11 Function "b11" 2 0 1 0 0 False])
+      , assert "write-value declared arity counts the erased void formal" (map miFormalArity (fmInfos method) == [2])
+      , assert "write-value declared arity exceeds banked lanes so REF-only stays a PAP"
+          (case fmInfos method of [info] -> miFormalArity info > miIncomingR info; _ -> False)
+      , assert "write-value tail stores the payload in w[0] and returns RETURN 2, never the payload as status"
+          (drop (length (fmCode method) - 8) (fmCode method) == [FInvokeStatic "ghcjvm.rts.Stm" "writeTVar" "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V", FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0, FLdcLong 7, FArrayStoreLong, FLdcInt 2, FIReturn])
+      , assert "write-value tail forces no CAF cell and mints no value: literal only"
+          (not (any isApplyInvoke (fmCode method))
+            && not (any isNextPut (fmCode method))
+            && not (any isInfosLoad (fmCode method)))
+      , assert "write-value tail reads exactly one bank slot, never the erased void"
+          (countReads (fmCode method) == 1)
+      , assert "write-value reads the con-static value slot" (FLdcInt 0 `elem` fmCode method)
+      , assert "write-value join re-derives the minted method"
+          (checkStmSeqJoin wvDoc wvRequest wvAlt method == Right ())
+      , assert "write-value join refuses a tampered method"
+          (isLeft (checkStmSeqJoin wvDoc wvRequest wvAlt (method { fmCode = init (fmCode method) ++ [FLdcInt 1, FIReturn] })))
+      , pure shapeOk
+      , pure factsOk
+      , pure crossOk
+      , pure diagOk
+      ]
+  where
+    isApplyInvoke (FInvokeStatic "ghcjvm.rts.Apply" _ _) = True
+    isApplyInvoke _ = False
+    isNextPut (FPutField "ghcjvm.rts.Fiber" "next" _) = True
+    isNextPut _ = False
+    isInfosLoad (FGetField _ "infos" _) = True
+    isInfosLoad _ = False
+
+-- | Discriminating changed-ABI coverage: the written operand and the
+-- returned literal are independent. Writes the @lvl7@ con-static while
+-- returning 2^40 (plus a negative edge and a small mismatch): the TVar
+-- write stays pending in the emitted code while the word result rides
+-- @Fiber.w[0]@ and the dispatcher status is @Abi.RETURN@ (2).
+wvDocWithLit :: String -> AstDoc
+wvDocWithLit lit = AstDoc "2.2-draft" "test-unit" "Worker" []
+  [ AstBindGroup False [AstBind (AstBinder wvIdent [lifted] (Just True)) (wvRhsWithLit lit)]
+  , AstBindGroup False [AstBind (AstBinder wvValIdent [lifted] (Just True)) wvValRhs]
+  ] [] [] []
+  where
+    wvRhsWithLit l = AstClosure "reentrant" "dont-care" []
+      [AstBinder tvIdent [unlifted] Nothing, AstBinder voidIdent [] Nothing]
+      (AstCase wvScrut (AstBinder caseIdent [] Nothing) (MultiAlt 0)
+        [AstAlt (DataAlt unitCon) [] (AstCon soloCon [AstLitArg (NumberLiteral "int" l)] [])])
+      (Just [AstRep "int"]) Nothing
+
+positiveWriteValueIndependent :: IO Bool
+positiveWriteValueIndependent = and <$> sequence
+  [ case stmWriteValueFacts (wvDocWithLit "8") wvKey of
+      Just shape -> assert "mismatched literal is admitted as the independent payload"
+        (swvPayload shape == 8 && swvValue shape == wvValKey)
+      Nothing -> assert "mismatched literal is admitted as the independent payload" False
+  , case lowerStmWriteValueMethod (wvDocWithLit "1099511627776") wvRequest wvAlt of
+      Left err -> assert ("2^40 lowering refused: " ++ err) False
+      Right method -> and <$> sequence
+        [ assert "2^40 payload rides w[0] as a full signed64 long"
+            (FLdcLong 1099511627776 `elem` fmCode method)
+        , assert "2^40 tail keeps the TVar write pending before the word store"
+            (drop (length (fmCode method) - 8) (fmCode method) == [FInvokeStatic "ghcjvm.rts.Stm" "writeTVar" "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V", FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0, FLdcLong 1099511627776, FArrayStoreLong, FLdcInt 2, FIReturn])
+        , assert "2^40 join re-derives the minted method"
+            (checkStmSeqJoin (wvDocWithLit "1099511627776") wvRequest wvAlt method == Right ())
+        ]
+  , case lowerStmWriteValueMethod (wvDocWithLit "-5") wvRequest wvAlt of
+      Left err -> assert ("negative-edge lowering refused: " ++ err) False
+      Right method -> and <$> sequence
+        [ assert "negative payload rides w[0] as a signed64 long"
+            (FLdcLong (-5) `elem` fmCode method)
+        , assert "negative tail returns the dispatcher status RETURN 2"
+            (drop (length (fmCode method) - 2) (fmCode method) == [FLdcInt 2, FIReturn])
+        ]
+  ]
+
+onWvRhs :: (AstRhs -> AstRhs) -> AstDoc -> AstDoc
+onWvRhs f = onTopRhs f "successBody"
+
+refusalsWriteValue :: IO Bool
+refusalsWriteValue = and <$> sequence
+  [ assert "write-value wrong full entry identity refuses"
+      (not (stmWriteValueShape wvDoc otherKey))
+  , assert "write-value missing entry refuses"
+      (stmWriteValueDiagnosis (dropTop "successBody" wvDoc) wvKey
+        == Left "stm write-value entry is missing from the source document")
+  , assert "write-value recursive group refuses"
+      (not (stmWriteValueShape (setRecTop "successBody" True wvDoc) wvKey))
+  , assert "write-value duplicate entry refuses"
+      (isLeft (stmWriteValueDiagnosis (dupTop "successBody" wvDoc) wvKey))
+  , assert "write-value non-reentrant closure refuses"
+      (not (stmWriteValueShape (onWvRhs (setUpdate "updatable") wvDoc) wvKey))
+  , assert "write-value free variables refuse"
+      (not (stmWriteValueShape (onWvRhs (setFree [tvIdent]) wvDoc) wvKey))
+  , assert "write-value zero formals refuse"
+      (not (stmWriteValueShape (onWvRhs (setArgs []) wvDoc) wvKey))
+  , assert "write-value one formal refuses"
+      (not (stmWriteValueShape (onWvRhs (setArgs [tvBinder]) wvDoc) wvKey))
+  , assert "write-value three formals refuse"
+      (not (stmWriteValueShape (onWvRhs (setArgs [tvBinder, voidBinder, voidBinder]) wvDoc) wvKey))
+  , assert "write-value lifted tv formal refuses"
+      (not (stmWriteValueShape (onWvRhs (setArgs [liftedBinder, voidBinder]) wvDoc) wvKey))
+  , assert "write-value non-erased second formal refuses"
+      (not (stmWriteValueShape (onWvRhs (setArgs [tvBinder, liftedBinder]) wvDoc) wvKey))
+  , assert "write-value lifted result refuses"
+      (not (stmWriteValueShape (onWvRhs (setTypeReps (Just [lifted])) wvDoc) wvKey))
+  , assert "write-value dead-end marker refuses"
+      (stmWriteValueDiagnosis (onWvRhs (setDeadEnd (Just True)) wvDoc) wvKey
+        == Left "stm write-value entry carries a dead-end marker")
+  , assert "write-value refuted dead-end still refuses"
+      (not (stmWriteValueShape (onWvRhs (setDeadEnd (Just False)) wvDoc) wvKey))
+  , assert "write-value non-lifted entry binder refuses"
+      (not (stmWriteValueShape (onTopBinder (setBinderReps []) "successBody" wvDoc) wvKey))
+  , assert "write-value readTVar scrutinee refuses"
+      (not (stmWriteValueShape (onWvRhs (setBody (mkWriteCase readScrut (AstBinder caseIdent [] Nothing) [writeAltUnit wvCont])) wvDoc) wvKey))
+  , assert "write-value non-empty scrutinee result refuses"
+      (not (stmWriteValueShape (onWvRhs (setBody (mkWriteCase wvScrutResults (AstBinder caseIdent [] Nothing) [writeAltUnit wvCont])) wvDoc) wvKey))
+  , assert "write-value foreign tv operand refuses"
+      (not (stmWriteValueShape (onWvRhs (setBody (mkWriteCase foreignTvScrut (AstBinder caseIdent [] Nothing) [writeAltUnit wvCont])) wvDoc) wvKey))
+  , assert "write-value local value operand refuses"
+      (not (stmWriteValueShape (onWvRhs (setBody (mkWriteCase localValScrut (AstBinder caseIdent [] Nothing) [writeAltUnit wvCont])) wvDoc) wvKey))
+  , assert "write-value closure value operand refuses"
+      (stmWriteValueDiagnosis (onWvRhs (setBody (mkWriteCase closureValScrut (AstBinder caseIdent [] Nothing) [writeAltUnit wvCont])) wvDoc) wvKey
+        == Left "stm write-value value is not a top-level con-static binding")
+  , assert "write-value non-con-static value refuses"
+      (stmWriteValueDiagnosis thunkValDoc wvKey
+        == Left "stm write-value value is not a top-level con-static binding")
+  , assert "write-value non-void token refuses"
+      (not (stmWriteValueShape (onWvRhs (setBody (mkWriteCase badTokScrut (AstBinder caseIdent [] Nothing) [writeAltUnit wvCont])) wvDoc) wvKey))
+  , assert "write-value non-erased case binder refuses"
+      (not (stmWriteValueShape (onWvRhs (setBody (mkWriteCase wvScrut (AstBinder caseIdent [lifted] Nothing) [writeAltUnit wvCont])) wvDoc) wvKey))
+  , assert "write-value non-unit alternative refuses"
+      (not (stmWriteValueShape (onWvRhs (setBody (mkWriteCase wvScrut (AstBinder caseIdent [] Nothing) [intAlt])) wvDoc) wvKey))
+  , assert "write-value extra unit binder refuses"
+      (stmWriteValueDiagnosis (onWvRhs (setBody (mkWriteCase wvScrut (AstBinder caseIdent [] Nothing) [boundUnitAlt])) wvDoc) wvKey
+        == Left "stm write-value unit alternative carries binders")
+  , assert "write-value two alternatives refuse"
+      (not (stmWriteValueShape (onWvRhs (setBody (mkWriteCase wvScrut (AstBinder caseIdent [] Nothing) [writeAltUnit wvCont, writeAltUnit wvCont])) wvDoc) wvKey))
+  , assert "write-value non-case body refuses"
+      (not (stmWriteValueShape (onWvRhs (setBody wvCont) wvDoc) wvKey))
+  , assert "write-value application continuation refuses"
+      (stmWriteValueDiagnosis (onWvRhs (setBody (mkWriteCase wvScrut (AstBinder caseIdent [] Nothing) [writeAltUnit appCont])) wvDoc) wvKey
+        == Left "stm write-value continuation is not the exact literal MkSolo# value")
+  , assert "write-value boxed-con continuation refuses"
+      (not (stmWriteValueShape (onWvRhs (setBody (mkWriteCase wvScrut (AstBinder caseIdent [] Nothing) [writeAltUnit boxedCont])) wvDoc) wvKey))
+  , assert "write-value variable continuation refuses"
+      (not (stmWriteValueShape (onWvRhs (setBody (mkWriteCase wvScrut (AstBinder caseIdent [] Nothing) [writeAltUnit varCont])) wvDoc) wvKey))
+  , assert "write-value non-int literal refuses"
+      (stmWriteValueDiagnosis (onWvRhs (setBody (mkWriteCase wvScrut (AstBinder caseIdent [] Nothing) [writeAltUnit wordCont])) wvDoc) wvKey
+        == Left "stm write-value value literal is not a signed64 number literal")
+  , assert "write-value out-of-signed64 literal refuses"
+      (not (stmWriteValueShape (onWvRhs (setBody (mkWriteCase wvScrut (AstBinder caseIdent [] Nothing) [writeAltUnit bigCont])) wvDoc) wvKey))
+  ]
+  where
+    readScrut = AstOp (PrimOp "readTVar#") [AstVar tvIdent, AstVar wvValIdent, AstVar voidPrim] [] Nothing
+    wvScrutResults = AstOp (PrimOp "writeTVar#") [AstVar tvIdent, AstVar wvValIdent, AstVar voidPrim] [lifted] Nothing
+    foreignTvScrut = AstOp (PrimOp "writeTVar#") [AstVar otherIdent, AstVar wvValIdent, AstVar voidPrim] [] Nothing
+    localValScrut = AstOp (PrimOp "writeTVar#") [AstVar tvIdent, AstVar otherIdent, AstVar voidPrim] [] Nothing
+    closureValScrut = AstOp (PrimOp "writeTVar#") [AstVar tvIdent, AstVar wvIdent, AstVar voidPrim] [] Nothing
+    badTokScrut = AstOp (PrimOp "writeTVar#") [AstVar tvIdent, AstVar wvValIdent, AstVar otherIdent] [] Nothing
+    intAlt = AstAlt (DataAlt intCon) [] wvCont
+    boundUnitAlt = AstAlt (DataAlt unitCon) [AstBinder otherIdent [] Nothing] wvCont
+    appCont = AstApp raiseIdent []
+    boxedCont = AstCon intCon [AstLitArg (NumberLiteral "int" "7")] []
+    varCont = AstCon soloCon [AstVar tvIdent] []
+    wordCont = AstCon soloCon [AstLitArg (NumberLiteral "word" "7")] []
+    bigCont = AstCon soloCon [AstLitArg (NumberLiteral "int" "9223372036854775808")] []
+    thunkValDoc = onTopRhs (const thunkValRhs) "lvl7" wvDoc
+    thunkValRhs = AstClosure "thunk" "dont-care" [] [] (AstVar wvValIdent) (Just [lifted]) Nothing
+
+refusalsRequestWriteValue :: IO Bool
+refusalsRequestWriteValue = and <$> sequence
+  [ assert "write-value request module mismatch refuses"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrModule = "Other" }) wvAlt))
+  , assert "write-value missing hashes refuse"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrDocHash = "" }) wvAlt))
+  , assert "write-value missing inventory refuses"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrInventory = filter (/= wvKey) (mrInventory wvRequest) }) wvAlt))
+  , assert "write-value missing block entries refuse"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrBlockEntries = [] }) wvAlt))
+  , assert "write-value missing body alternatives refuse"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrBodyAlts = [] }) wvAlt))
+  , assert "write-value contradictory label refuses"
+      (isLeft (lowerStmWriteValueMethod wvDoc wvRequest (wvAlt { rbaLabel = 12 })))
+  , assert "write-value contradictory arity refuses"
+      (isLeft (lowerStmWriteValueMethod wvDoc wvRequest (wvAlt { rbaArity = 3 })))
+  , assert "write-value lanes-as-arity refuses: REF-only arity 1 cannot complete the two-formal tail"
+      (isLeft (lowerStmWriteValueMethod wvDoc wvRequest (wvAlt { rbaArity = 1, rbaArgSpells = ["unlifted"] })))
+  , assert "write-value contradictory arg spells refuse"
+      (isLeft (lowerStmWriteValueMethod wvDoc wvRequest (wvAlt { rbaArgSpells = ["unlifted"] })))
+  , assert "write-value contradictory result refuses"
+      (isLeft (lowerStmWriteValueMethod wvDoc wvRequest (wvAlt { rbaResultReps = ["lifted"] })))
+  , assert "write-value contradictory refs refuse"
+      (isLeft (lowerStmWriteValueMethod wvDoc wvRequest (wvAlt { rbaRefs = [wvValKey] })))
+  , assert "write-value contradictory captures refuse"
+      (isLeft (lowerStmWriteValueMethod wvDoc wvRequest (wvAlt { rbaCaptures = [wvValKey] })))
+  , assert "write-value missing binding row refuses"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrBindings = [] }) wvAlt))
+  , assert "write-value duplicate binding rows refuse"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrBindings = mrBindings wvRequest ++ [wvBinding] }) wvAlt))
+  , assert "write-value non-function binding refuses"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrBindings = [wvBinding { mbKind = LM.KindCaf }] }) wvAlt))
+  , assert "write-value binding arity mismatch refuses"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrBindings = [wvBinding { mbArity = Just 3 }] }) wvAlt))
+  , assert "write-value missing body metadata refuses"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrBindings = [wvBinding { mbInfo = Nothing }] }) wvAlt))
+  , assert "write-value metadata formal mismatch refuses"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrBindings = [wvBinding { mbInfo = Just (BodyInfo "b11.info" ["lifted"] [] Nothing) }] }) wvAlt))
+  , assert "write-value missing value slot refuses"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrStatics = [] }) wvAlt))
+  , assert "write-value wrong-lifetime value row refuses"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrStatics = [LM.StaticEntry wvValKey "caf"] }) wvAlt))
+  , assert "write-value duplicate value rows refuse"
+      (isLeft (lowerStmWriteValueMethod wvDoc (wvRequest { mrStatics = mrStatics wvRequest ++ [LM.StaticEntry wvValKey "static"] }) wvAlt))
+  , assert "write-value join rejects a cross-family method"
+      (isLeft (checkStmSeqJoin wvDoc wvRequest wvAlt expectedWrite))
+  ]
+
+-- | Bounded forwarder regression on REAL lowering output (not hand
+-- JSON): the REF-only op prefix provably cannot satisfy the declared
+-- formal arity (PAP by the Apply protocol), and the full tail
+-- completes with the exact payload identity. Declaration/order pins
+-- alone are not execution: these asserts are structural facts about
+-- the minted op stream (arity counts, the literal identity, op
+-- order), not a run. JVM execution belongs to the installed
+-- acceptance run; nothing here claims the tail was executed.
+forwarderWriteValue :: IO Bool
+forwarderWriteValue = case lowerStmWriteValueMethod wvDoc wvRequest wvAlt of
+  Left err -> assert ("write-value lowering refused: " ++ err) False
+  Right method -> case stmWriteValueFacts wvDoc wvKey of
+    Nothing -> assert "write-value facts recognize the entry" False
+    Just shape -> and <$> sequence
+      [ assert "REF-only stays a PAP: declared arity 2 exceeds the one banked lane"
+          (case fmInfos method of
+            [info] -> miFormalArity info == 2 && miIncomingR info == 1 && miFormalArity info > miIncomingR info
+            _ -> False)
+      , assert "REF-only op prefix banks one lane against two declared formals"
+          (countReads (fmCode method) == 1 && swvPayload shape == 7)
+      , assert "full tail stores the payload in w[0] and returns RETURN 2"
+          (drop (length (fmCode method) - 8) (fmCode method)
+            == [FInvokeStatic "ghcjvm.rts.Stm" "writeTVar" "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V", FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0, FLdcLong (swvPayload shape), FArrayStoreLong, FLdcInt 2, FIReturn])
+      , assert "payload identity matches the inline literal, independent of the written con-static"
+          (swvPayload shape == 7 && FLdcLong 7 `elem` fmCode method)
+      , assert "forwarder output joins through re-derivation"
+          (checkStmSeqJoin wvDoc wvRequest wvAlt method == Right ())
+      ]
