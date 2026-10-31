@@ -302,12 +302,12 @@ compilerPolicyWithDarwinRuntime inputs
 
 -- | Frontend-only macOS current-profile renderer: EXACTLY the Darwin
 -- runtime policy above plus one appended @(allow process-fork)@
--- line followed by the single pipe-FD read line from
+-- line followed by the single numeric-FD read-data line from
 -- 'frontendPipeFdReadRule'. Valid inputs render the same bytes as
 -- 'compilerPolicyWithDarwinRuntime' with the fork line followed by
--- the pipe-FD line last;
+-- the numeric-FD line last;
 -- invalid inputs render the existing deny-only fallback with NO
--- fork line and NO pipe-FD line. Reversible candidate: the generic
+-- fork line and NO numeric-FD line. Reversible candidate: the generic
 -- 'compilerPolicy' and
 -- 'compilerPolicyWithDarwinRuntime' outputs are byte-unchanged, and
 -- only the frontend staging call selects this renderer.

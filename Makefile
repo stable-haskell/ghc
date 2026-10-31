@@ -2148,8 +2148,13 @@ native-compiler-frontend-policy-check-build: ## Strict single-job build of the f
 
 .PHONY: native-compiler-frontend-fd-policy-check
 .NOTPARALLEL: native-compiler-frontend-fd-policy-check
-native-compiler-frontend-fd-policy-check: native-compiler-frontend-policy-check-build ## Run the frontend-only compiler policy seam check incl. the pipe-FD grant (owned binary, stdin closed, no tools needed)
+native-compiler-frontend-fd-policy-check: native-compiler-frontend-policy-check-build ## Run the frontend-only compiler policy seam check incl. the numeric-FD grant (owned binary, stdin closed, no tools needed)
 	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/compiler-frontend-policy-check" </dev/null
+
+.PHONY: native-frontend-fd-policy-probe
+.NOTPARALLEL: native-frontend-fd-policy-probe
+native-frontend-fd-policy-probe: ## Run the maintained frontend /dev/fd OS boundary probe (process-substitution allow, old-profile refusal, no /dev wholesale; owned scratch, bounded)
+	@timeout -k 10 300 $(PYTHON) -B -u tests/e2e/test_native_frontend_fd_policy.py NativeFrontendFdPolicy.test_fd_grant_boundaries -v
 
 .PHONY: native-pipeline-verifier-check-build
 .NOTPARALLEL: native-pipeline-verifier-check-build

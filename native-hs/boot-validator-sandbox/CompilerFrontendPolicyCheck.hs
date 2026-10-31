@@ -49,7 +49,7 @@ frontendInputs = StageInputs
       ]
   }
 
--- | The single frontend-only pipe-FD read line, mirrored as a
+-- | The single frontend-only numeric-FD read-data line, mirrored as a
 -- test-local literal so the production helper cannot self-approve
 -- a widened grant.
 fdLine :: String
@@ -58,7 +58,7 @@ fdLine = "(allow file-read-data (regex #\"^/dev/fd/[0-9]+$\"))"
 -- | Fixed independent expectation: the exact Darwin runtime
 -- rendering for the fixture above (header, fixed macOS baseline,
 -- read/write/exec lines) plus exactly one fork line followed by
--- exactly one pipe-FD read line last. This literal (not a
+-- exactly one numeric-FD read-data line last. This literal (not a
 -- production export) fixes the expected bytes, so
 -- a grant widening in the implementation cannot self-approve.
 expectedFrontendPolicy :: String
@@ -201,7 +201,7 @@ main = do
             frontendRendered == darwinRendered ++ "(allow process-fork)\n"
               ++ "(allow file-read-data (regex #\"^/dev/fd/[0-9]+$\"))\n"
               && frontendRendered == expectedFrontendPolicy)
-        , ("pipe helper carries exactly the one fd line",
+        , ("fd helper carries exactly the one fd line",
             frontendPipeFdReadRule == [fdLine])
         , ("fd read occurs exactly once in the frontend rendering",
             length (filter (== fdLine) (lines frontendRendered)) == 1)
