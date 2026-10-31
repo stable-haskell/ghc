@@ -2283,13 +2283,16 @@ public final class FinishedModuleReplay {
           continue;
         }
         if (cast.cls().equals("ghcjvm.rts.ThreadId")) {
-          // ThreadId casts feed exactly one window: a locals slot
-          // load feeding the cast, and the exact ThreadOps.status
-          // call consuming it. The reference arrives boxed on the
-          // Java stack (never a fiber bank), so the Fiber.r window
-          // below does not apply.
+          // ThreadId casts feed exactly one window: an aload
+          // reference-slot load feeding the cast, and the exact
+          // ThreadOps.status call consuming it. The reference arrives
+          // boxed on the Java stack (never a fiber bank), so the
+          // Fiber.r window below does not apply. Word (lload) and int
+          // (iload) feeds refuse, matching the native FLoadRef-only
+          // feed.
           boolean slotFed =
-              i >= 1 && code.get(i - 1) instanceof LoadOp;
+              i >= 1 && code.get(i - 1) instanceof LoadOp load
+                  && load.op().equals("aload");
           boolean statusCall =
               i + 1 < code.size()
                   && code.get(i + 1) instanceof InvokeOp call
@@ -2417,18 +2420,19 @@ public final class FinishedModuleReplay {
   /**
    * Bounded ThreadId cast window for the parked awaitPark/readerChild
    * transfers. Mirrors the native {@code checkThreadIdCastWindows}: a
-   * ThreadId checkcast must be fed by a locals slot load and must feed
-   * the exact {@code ThreadOps.status} static. A forged ThreadId
-   * reference fails closed at the JVM checkcast before any status
-   * snapshot is taken; ThreadId is never tag-dispatched, so no
-   * Con.info/Info.tag tail is required.
+   * ThreadId checkcast must be fed by an {@code aload} reference-slot
+   * load and must feed the exact {@code ThreadOps.status} static. A
+   * forged ThreadId reference fails closed at the JVM checkcast
+   * before any status snapshot is taken; ThreadId is never
+   * tag-dispatched, so no Con.info/Info.tag tail is required.
    */
   private static void checkThreadIdCastWindows(String ctx, List<Op> code) {
     for (int i = 0; i < code.size(); i++) {
       Op op = code.get(i);
       if (op instanceof CheckCastOp cast
           && cast.cls().equals("ghcjvm.rts.ThreadId")) {
-        boolean slotFed = i >= 1 && code.get(i - 1) instanceof LoadOp;
+        boolean slotFed = i >= 1 && code.get(i - 1) instanceof LoadOp load
+            && load.op().equals("aload");
         if (!slotFed) {
           throw new FinishedRefused(
               "ThreadId cast is not fed by a slot load at " + ctx);

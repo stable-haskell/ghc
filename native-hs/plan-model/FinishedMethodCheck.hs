@@ -37,6 +37,7 @@ main = do
   catchPushAdmission
   boolPushAdmission
   byteStoreRow
+  threadIdStatusCarrier
   putStrLn "FinishedMethodCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -1311,3 +1312,52 @@ strictAllocTargetGeometry = do
     (validateFinishedMethodWithPrivateInfos privates provided labels [primary, caller, closed] caller == Right ())
   assert "strict allocation retargeted at a captured row refuses"
     (isLeft (validateFinishedMethodWithPrivateInfos privates provided labels [primary, caller, captured] caller))
+
+-- | Typed ThreadId/status carrier: the parked awaitPark snapshot seam.
+-- An @aload@ reference-slot load (@FLoadRef@) feeds the @ThreadId@
+-- checkcast, which must feed the exact @ThreadOps.status@ static; the
+-- returned @int[]@ snapshot stages into a reference local and unpacks
+-- through the typed @iaload@ carrier into an int local. A word
+-- (@FLoadWord@) or int (@FLoadInt@) feed refuses here exactly as in the
+-- Java windows (which pin @aload@), and forged status descriptors or
+-- unlisted ThreadOps entries refuse. No JVM execution: structural
+-- validation facts only.
+threadIdStatusCarrier :: IO ()
+threadIdStatusCarrier = do
+  let (provided, labelMap) = pools
+      tid = "ghcjvm.rts.ThreadId"
+      status = FInvokeStatic "ghcjvm.rts.ThreadOps" "status" "(Lghcjvm/rts/ThreadId;)[I"
+      snapshot =
+        [ FLoadRef 2
+        , FCheckCast tid
+        , status
+        , FStoreRef 3
+        , FLoadRef 3, FLdcInt 0, FArrayLoadInt, FStoreInt 4
+        , FLdcInt 0, FIReturn
+        ]
+      method = sampleMethod { fmCode = snapshot, fmMaxLocals = 5 }
+      run code locals =
+        let m = sampleMethod { fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethod provided labelMap [m] m
+  assert "ThreadId status snapshot window validates" (run snapshot 5 == Right ())
+  let text = encodeFinishedMethod method
+  case parseFinishedMethod text of
+    Left why -> ioError (userError ("snapshot method refused: " ++ why))
+    Right back -> do
+      assert "snapshot method round-trips" (back == method)
+      assert "snapshot method re-encodes byte-identically"
+        (encodeFinishedMethod back == text)
+      assert "snapshot unpack rides the typed iaload carrier"
+        (FArrayLoadInt `elem` fmCode back)
+  assert "word-fed ThreadId cast refuses"
+    (isLeft (run (replaceAt 0 (FLoadWord 2) snapshot) 5))
+  assert "int-fed ThreadId cast refuses"
+    (isLeft (run (replaceAt 0 (FLoadInt 2) snapshot) 5))
+  assert "forged ThreadOps.status descriptor refuses"
+    (isLeft (run (replaceAt 2
+      (FInvokeStatic "ghcjvm.rts.ThreadOps" "status" "(Lghcjvm/rts/ThreadId;)[J") snapshot) 5))
+  assert "unlisted ThreadOps entry refuses"
+    (isLeft (run (replaceAt 2
+      (FInvokeStatic "ghcjvm.rts.ThreadOps" "fork" "(Lghcjvm/rts/ThreadId;)[I") snapshot) 5))
+  assert "iaload with an operand key refuses"
+    (isLeft (parseFinishedMethod (swap "\"op\":\"iaload\"" "\"op\":\"iaload\",\"slot\":0" text)))

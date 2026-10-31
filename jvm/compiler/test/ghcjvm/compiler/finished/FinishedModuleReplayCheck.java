@@ -1002,6 +1002,45 @@ public final class FinishedModuleReplayCheck {
         + "{\"op\":\"ireturn\"}";
     expectVerifyAccepted("fork spawn verifies",
         doc(forkSpawn, "%%LOCALS%%", "4"));
+    // Parked awaitPark snapshot seam: an aload reference-slot load feeds
+    // the ThreadId checkcast, which feeds the exact ThreadOps.status
+    // static; the returned int[] snapshot stages into a reference local
+    // and unpacks through the typed iaload carrier. Word (lload) and
+    // int (iload) feeds refuse, matching the native FLoadRef-only feed.
+    String castThreadId =
+        "{\"class\":\"ghcjvm.rts.ThreadId\",\"op\":\"checkcast\"}";
+    String statusCall = staticCall("ghcjvm.rts.ThreadOps", "status",
+        "(Lghcjvm/rts/ThreadId;)[I");
+    String statusSnapshot = "{\"op\":\"aload\",\"slot\":2}," + castThreadId + ","
+        + statusCall + ","
+        + "{\"op\":\"astore\",\"slot\":3},{\"op\":\"aload\",\"slot\":3},"
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"iaload\"},"
+        + "{\"op\":\"istore\",\"slot\":4},"
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("ThreadId status snapshot verifies",
+        doc(statusSnapshot, "%%LOCALS%%", "5"));
+    List<FinishedModuleReplay.Op> statusOps =
+        FinishedModuleReplay.decode(doc(statusSnapshot, "%%LOCALS%%", "5")).code();
+    check("status snapshot unpacks through the typed iaload carrier",
+        statusOps.size() == 10
+            && statusOps.get(1).equals(
+                new FinishedModuleReplay.CheckCastOp("ghcjvm.rts.ThreadId"))
+            && statusOps.get(2).equals(new FinishedModuleReplay.InvokeOp(
+                "invokestatic", "ghcjvm.rts.ThreadOps", "status",
+                "(Lghcjvm/rts/ThreadId;)[I"))
+            && statusOps.get(6).equals(new FinishedModuleReplay.ArrayOp("iaload")));
+    expectVerifyRefused("word-fed ThreadId cast refuses",
+        doc(statusSnapshot.replace("{\"op\":\"aload\",\"slot\":2}," + castThreadId,
+            "{\"op\":\"lload\",\"slot\":2}," + castThreadId), "%%LOCALS%%", "5"));
+    expectVerifyRefused("int-fed ThreadId cast refuses",
+        doc(statusSnapshot.replace("{\"op\":\"aload\",\"slot\":2}," + castThreadId,
+            "{\"op\":\"iload\",\"slot\":2}," + castThreadId), "%%LOCALS%%", "5"));
+    expectVerifyRefused("ThreadId status needs the exact int-array descriptor",
+        doc(statusSnapshot.replace("(Lghcjvm/rts/ThreadId;)[I",
+            "(Lghcjvm/rts/ThreadId;)[J"), "%%LOCALS%%", "5"));
+    expectVerifyRefused("unlisted ThreadOps entry refuses",
+        doc(statusSnapshot.replace("\"name\":\"status\"", "\"name\":\"fork\""),
+            "%%LOCALS%%", "5"));
     String infoNextWrite = ALOAD1 + "," + ALOAD0 + "," + INFOS_GET + ","
         + "{\"op\":\"ldc_int\",\"value\":1},{\"op\":\"aaload\"}," + nextPut + ","
         + "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}";
