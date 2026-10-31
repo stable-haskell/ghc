@@ -38,6 +38,16 @@ import FinishedMethod
 import Jstg.Ast
 import Jstg.Json (parseJson)
 import ModuleEnvelope (Envelope (..), encodeEnvelope, produceEnvelopeNative, refusalMessage)
+import ModuleProduce
+  ( assembleConstructors
+  , assembleImports
+  , assembleLiterals
+  , assembleStatics
+  , refImportSites
+  , refValueStatics
+  , skeletonPlacement
+  , topBindings
+  )
 import ModuleRaiseTail (raiseTailShape)
 import ModuleRefCaseLower
   ( caseGlobalRefs
@@ -59,6 +69,7 @@ import ModuleSchedSeq
   , schedSeqSites
   , schedSeqTail
   )
+import StaticImportSource (sourceStaticImports, staticImportRows)
 import System.Environment (getArgs)
 
 -- | Admitted capture hashes: document SHA256 of @Main.jstg.json@ and
@@ -306,14 +317,30 @@ staticRowFor doc uses k = do
             }
   Right (binding, LM.StaticEntry k kind)
 
--- | The minimal lowering request for a captured spine binding: real
--- hashes, source-derived statics, membership rows for sibling values.
+-- | The lowering request for a captured spine binding: real hashes,
+-- membership rows for sibling values, and the SAME actual production
+-- module tables the envelope was assembled with. Child-only statics
+-- shift every static slot and an empty import table drops import slots,
+-- so lowered code can never equal the envelope without the full
+-- ordered tables. The tables come from the production assemblers,
+-- never invented rows; bindings stay the captured sibling rows.
 buildCapturedRequest :: AstDoc -> LM.Identity -> Either String ModuleRequest
 buildCapturedRequest doc ident = do
   (_, _, _, body) <- findClosure doc ident
   let refs = caseGlobalRefs body
       uses = bodyUseIdents body
   rows <- mapM (staticRowFor doc uses) refs
+  tops <- topBindings doc
+  ctors <- assembleConstructors doc
+  (_, skels, _, extDecl) <- skeletonPlacement tops doc
+  refCalls <- refImportSites doc tops extDecl
+  imports <- assembleImports doc extDecl skels refCalls
+  staticImports <- sourceStaticImports doc
+  (statics, staticDefs) <- assembleStatics doc tops imports ctors
+  refValues <- refValueStatics doc tops
+  let refVals = refValues ++ [row | row <- staticImportRows staticImports, row `notElem` refValues]
+      staticsPlus = statics ++ refVals
+  lits <- assembleLiterals tops
   pure ModuleRequest
     { mrUnit = astUnit doc
     , mrModule = astModule doc
@@ -321,11 +348,11 @@ buildCapturedRequest doc ident = do
     , mrSrcHash = capturedSrcHash
     , mrBlockEntries = []
     , mrProgramEntry = Nothing
-    , mrImports = []
-    , mrStatics = map snd rows
-    , mrStaticDefs = []
-    , mrConstructors = []
-    , mrLiterals = []
+    , mrImports = imports
+    , mrStatics = staticsPlus
+    , mrStaticDefs = staticDefs
+    , mrConstructors = ctors
+    , mrLiterals = lits
     , mrBindings = [b | Just b <- map fst rows]
     , mrInventory = []
     , mrRefusedBindings = []
@@ -478,13 +505,13 @@ checkCapturedSpineScopes doc env childIdent childResumes = do
   -- pop-order-insensitive so the assertion pins the source slot sets,
   -- not an incidental vector order.
   mapM_ (assertScopeGeometry envScopes)
-    [ ("b14", [6], 1, 1)
-    , ("b15", [6, 8], 2, 1)
-    , ("b17", [6, 8], 2, 1)
-    , ("b18", [8], 1, 0)
-    , ("b20", [6, 8], 2, 1)
-    , ("b21", [8], 1, 1)
-    , ("b22", [8], 1, 1)
+    [ ("b14", [6], 1, 1, 1)
+    , ("b15", [6, 8], 2, 1, 1)
+    , ("b17", [6, 8], 2, 1, 0)
+    , ("b18", [8], 1, 0, 0)
+    , ("b20", [6, 8], 2, 1, 0)
+    , ("b21", [8], 1, 1, 0)
+    , ("b22", [8], 1, 1, 0)
     ]
   -- No duplicate/ambiguous scope keys: (full owner, exact info) is unique
   -- even across differing payload vectors.
@@ -509,7 +536,7 @@ checkCapturedSpineScopes doc env childIdent childResumes = do
     [child1Identity, child2Identity, main1Identity, main2Identity, mainIdentity]
   putStrLn "scheduling-captured: envelope spine scopes, placement and wire presence passed"
   where
-    assertScopeGeometry scopes (name, saved, savedR, physicalR) =
+    assertScopeGeometry scopes (name, saved, savedR, physicalR, liveCount) =
       case [scope | scope <- scopes, miName (smsInfo scope) == name] of
         [scope] -> do
           assert ("captured scope " ++ name ++ " payload geometry")
@@ -518,9 +545,9 @@ checkCapturedSpineScopes doc env childIdent childResumes = do
               && miSavedR (smsInfo scope) == savedR
               && miSavedW (smsInfo scope) == 0
               && miIncomingR (smsInfo scope) == physicalR
-              && length (smsIncoming scope) <= 2
-              && (null (smsIncoming scope) || physicalR > 0)
-              && (physicalR /= 0 || null (smsIncoming scope))
+              && length (smsIncoming scope) == liveCount
+              && (liveCount == 0 || physicalR > 0)
+              && (physicalR /= 0 || liveCount == 0)
               && all (`elem` smsLiveLocals scope) (smsSavedLocals scope ++ map incomingSlot (smsIncoming scope)))
           assert ("captured scope " ++ name ++ " is live") (not (null (smsLiveLocals scope)))
         _ -> fail ("captured scope is missing or ambiguous in the envelope: " ++ name)

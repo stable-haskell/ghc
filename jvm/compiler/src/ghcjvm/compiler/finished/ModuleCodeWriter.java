@@ -662,6 +662,9 @@ public final class ModuleCodeWriter {
     nonPublicPositions.addAll(FinishedModuleReplay.spinePrivatePositions(spec.spineScopes(), methods));
     Set<FinishedModuleReplay.Binding> algebraicOwners = spec.algebraicInfos().stream()
         .map(AlgebraicInfoContext::owner).collect(java.util.stream.Collectors.toSet());
+    if (!spec.spineScopes().isEmpty()) {
+      FinishedModuleReplay.checkSchedulingScopesJoined(methods, spec.spineScopes());
+    }
     BindingGroups groups = checkBindingIdentities(
         methods, spec.methodBindings(), nonPublicPositions, algebraicOwners, spec.spineScopes());
     Set<Integer> indices = new LinkedHashSet<>();
@@ -984,16 +987,16 @@ public final class ModuleCodeWriter {
         wordCases.add(List.copyOf(positions));
         continue;
       }
+      if (!algebraicOwner && isSchedulingGroupCandidate(methods, positions, spineScopes)) {
+        checkSchedulingGroup(methods, positions, bindings, privatePositions, spineScopes);
+        pairs.add(List.copyOf(positions));
+        schedulingGroups.add(List.copyOf(positions));
+        continue;
+      }
       if (!algebraicOwner && isRefCaseCandidate(methods, positions)) {
         checkRefCaseGroup(methods, positions);
         pairs.add(List.copyOf(positions));
         refCases.add(List.copyOf(positions));
-        continue;
-      }
-      if (!algebraicOwner && isSchedulingGroupCandidate(methods, positions, spineScopes)) {
-        checkSchedulingGroup(methods, positions, spineScopes);
-        pairs.add(List.copyOf(positions));
-        schedulingGroups.add(List.copyOf(positions));
         continue;
       }
       if (positions.size() == 1) {
@@ -1061,16 +1064,31 @@ public final class ModuleCodeWriter {
 
   private static void checkSchedulingGroup(
       List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions,
+      List<FinishedModuleReplay.Binding> bindings, Set<Integer> privatePositions,
       List<FinishedModuleReplay.SpineMethodScope> spineScopes) {
     String ctx = "collection scheduling " + methods.get(positions.get(0)).name();
+    var binding = bindings.get(positions.get(0));
     var entry = methods.get(positions.get(0)).infos().get(0);
     if (entry.kind() != FinishedModuleReplay.InfoKind.FUNCTION) {
       throw new FinishedModuleReplay.FinishedRefused("scheduling entry is not FUNCTION at " + ctx);
     }
+    List<Integer> full = new ArrayList<>();
+    for (int n = 0; n < methods.size(); n++) {
+      if (bindings.get(n).equals(binding)) {
+        full.add(n);
+      }
+    }
+    java.util.Set<Integer> seenIndex = new java.util.HashSet<>();
+    for (int n : full) {
+      var info = methods.get(n).infos().get(0);
+      if (methods.get(n).infos().size() != 1
+          || !seenIndex.add(info.index())) {
+        throw new FinishedModuleReplay.FinishedRefused("scheduling labels repeat at " + ctx);
+      }
+    }
     for (int k = 0; k < positions.size(); k++) {
       int position = positions.get(k);
-      var method = methods.get(position);
-      var info = method.infos().get(0);
+      var info = methods.get(position).infos().get(0);
       if (position != positions.get(0) + k || info.index() != entry.index() + k) {
         throw new FinishedModuleReplay.FinishedRefused("scheduling labels are not one ordered group at " + ctx);
       }
@@ -1081,11 +1099,67 @@ public final class ModuleCodeWriter {
         throw new FinishedModuleReplay.FinishedRefused("scheduling resume is not RETURN_POINT at " + ctx);
       }
     }
-    java.util.Set<Integer> seen = new java.util.HashSet<>();
-    for (int n : positions) {
-      if (!seen.add(methods.get(n).infos().get(0).index())) {
-        throw new FinishedModuleReplay.FinishedRefused("scheduling labels repeat at " + ctx);
+    String ownerId = FinishedModuleReplay.bindingId(binding);
+    List<FinishedModuleReplay.SpineMethodScope> owned = new ArrayList<>();
+    for (FinishedModuleReplay.SpineMethodScope scope : spineScopes) {
+      if (scope.owner().equals(ownerId)) {
+        owned.add(scope);
       }
+    }
+    if (owned.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused("scheduling group has no source scopes at " + ctx);
+    }
+    java.util.Set<String> matchedScope = new java.util.HashSet<>();
+    for (int n : positions) {
+      var method = methods.get(n);
+      var info = method.infos().get(0);
+      if (n == positions.get(0)) {
+        continue;
+      }
+      var scope = FinishedModuleReplay.resolveSchedulingScope(method, spineScopes);
+      if (scope == null) {
+        throw new FinishedModuleReplay.FinishedRefused("scheduling resume has no source scope at " + ctx);
+      }
+      if (!matchedScope.add(scope.owner() + ";" + scope.entryInfo())) {
+        throw new FinishedModuleReplay.FinishedRefused("scheduling scope is not unique at " + ctx);
+      }
+      if (!scope.entryInfo().equals(FinishedModuleReplay.infoDescriptor(info))) {
+        throw new FinishedModuleReplay.FinishedRefused("scheduling scope disagrees with its method at " + ctx);
+      }
+    }
+    java.util.Set<String> ownerKeys = new java.util.HashSet<>();
+    for (FinishedModuleReplay.SpineMethodScope scope : owned) {
+      ownerKeys.add(scope.owner() + ";" + scope.entryInfo());
+    }
+    if (!matchedScope.equals(ownerKeys)) {
+      throw new FinishedModuleReplay.FinishedRefused("scheduling scopes do not cover the group at " + ctx);
+    }
+    List<Integer> labels = new ArrayList<>();
+    for (int n : full) {
+      var info = methods.get(n).infos().get(0);
+      if (info.kind() == FinishedModuleReplay.InfoKind.RETURN_POINT) {
+        labels.add(info.index());
+      }
+    }
+    List<Integer> references = new ArrayList<>();
+    for (int n : full) {
+      references.addAll(ownedResumeReferences(methods.get(n)));
+    }
+    for (int n = 0; n < methods.size(); n++) {
+      if (full.contains(n)) {
+        continue;
+      }
+      var refs = ownedResumeReferences(methods.get(n));
+      for (int label : labels) {
+        if (refs.contains(label)) {
+          throw new FinishedModuleReplay.FinishedRefused("scheduling resume has a foreign frame owner at " + ctx);
+        }
+      }
+    }
+    if (references.size() != labels.size()
+        || new LinkedHashSet<>(references).size() != references.size()
+        || !new LinkedHashSet<>(references).equals(new LinkedHashSet<>(labels))) {
+      throw new FinishedModuleReplay.FinishedRefused("scheduling resume frame edges are not the complete owned label set at " + ctx);
     }
   }
 

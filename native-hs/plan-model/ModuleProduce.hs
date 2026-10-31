@@ -40,8 +40,16 @@
 module ModuleProduce
   ( BlockPlans
   , ProducedModule (..)
+  , assembleConstructors
+  , assembleImports
+  , assembleLiterals
+  , assembleStatics
   , bindingPlacement
   , produceModule
+  , refImportSites
+  , refValueStatics
+  , skeletonPlacement
+  , topBindings
   ) where
 
 import FinishedMethod (InfoKind (Function, Thunk))

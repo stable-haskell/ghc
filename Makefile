@@ -1012,6 +1012,12 @@ compiler-plan-collection-check: ## Collection decode/replay/second-member refusa
 compiler-module-code-writer-check: compiler-test-build ## Focused ModuleCodeWriterCheck over the hello-tail vectors (existing driver build; heavy, run batched under owned lease)
 	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.finished.ModuleCodeWriterCheck
 
+SCHEDULING_ENVELOPE ?=
+.PHONY: compiler-module-scheduling-envelope-check
+compiler-module-scheduling-envelope-check: compiler-test-build ## Actual 31-method scheduling envelope positive/refusal regression (requires SCHEDULING_ENVELOPE; heavy, run batched under owned lease)
+	@test -n "$(SCHEDULING_ENVELOPE)" || (echo "compiler-module-scheduling-envelope-check: set SCHEDULING_ENVELOPE to the actual native scheduling envelope JSON" >&2; exit 2)
+	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.finished.ModuleCodeWriterCheck --native-scheduling-envelope "$(SCHEDULING_ENVELOPE)"
+
 SCHEDULING_CAPTURED_JSTG ?=
 .PHONY: native-scheduling-captured-check-build
 native-scheduling-captured-check-build: ## Build-only: compile the strict captured-scheduling check (no capture execution; use native-scheduling-captured-check to run)

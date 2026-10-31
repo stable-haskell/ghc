@@ -1199,6 +1199,15 @@ Java; run batched under an owned lease):
 nix develop -c make compiler-module-code-writer-check
 ```
 
+The maintained actual-scheduling regression decodes the real 31-method
+native scheduling envelope through the exact production rendering, builds
+its collection, and pins focused refusals (field writes, wrong
+descriptors, missing/duplicate scopes, foreign continuation edges):
+
+```sh
+nix develop -c make compiler-module-scheduling-envelope-check SCHEDULING_ENVELOPE=/abs/scheduling-envelope.json
+```
+
 The captured-scheduling narrow target builds only
 `ModuleSchedulingCapturedCheck` with the existing strict Haskell closure and
 caps. The `-build` target compiles only and never executes the capture; the

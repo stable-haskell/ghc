@@ -43,7 +43,8 @@ import java.util.Set;
  * calls, plus admitted Fiber frame/register calls. The additive constructor-tag slice
  * admits only {@code checkcast Con}, {@code Con.info}, and
  * {@code Info.tag}, under a bounded typed window rooted in
- * {@code Fiber.r}. The MVar/fork writer admission adds the exact
+ * {@code Fiber.r}; the sat-capture read of {@code Info.name} mirrors the
+ * native read exactly (writes still refuse). The MVar/fork writer admission adds the exact
  * {@code MVar} allocation, {@code Con$R1.r0} read, blocking
  * put/take transfer, and {@code ForkOps.fork} windows; every sibling
  * triple stays refused. Each transfer installs its resume frame
@@ -923,6 +924,13 @@ public final class FinishedModuleReplay {
           "(Lghcjvm/rts/Info;)I"},
       new String[] {"ghcjvm.rts.Pap", "ofFunction",
           "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"},
+      // Sat-capture scheduling slice: the heap Pap descriptor factory
+      // the sat capture calls on the owned action FUNCTION row name to
+      // form the PAP-kind descriptor Info. The descriptor Info is a heap
+      // object only, never an executable row; no other Pap static admits
+      // and wrong descriptors refuse at the exact-triple gate below.
+      new String[] {"ghcjvm.rts.Pap", "descriptor",
+          "(Ljava/lang/String;)Lghcjvm/rts/Info;"},
       new String[] {"ghcjvm.rts.Apply", "applyRef",
           "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"},
       new String[] {"ghcjvm.rts.Apply", "applyWord",
@@ -1340,6 +1348,51 @@ public final class FinishedModuleReplay {
       }
     }
     return Set.copyOf(out);
+  }
+
+  /**
+   * Scheduling collection seam: resolves the one source scope for a
+   * scheduling resume method, reusing the exact opaque owner/entry match
+   * (duplicate keys refuse, ambiguity refuses, zero matches return null).
+   * The writer calls this only for methods of a scope-selected scheduling
+   * group; per-method scope verification still runs independently.
+   */
+  public static SpineMethodScope resolveSchedulingScope(FinishedMethod method,
+      List<SpineMethodScope> spineScopes) {
+    return resolveSpineScope(method, spineScopes);
+  }
+
+  /**
+   * Module-collection gate: every declared scheduling scope joins exactly
+   * one existing physical method by opaque owner/entry match, before any
+   * group classification. An unused scope (declared owner or entry with no
+   * physical method, e.g. an invented owner) refuses here, so it can
+   * neither select a group nor hide methods as private; ambiguous joins
+   * refuse as well. Exact per-method scope coverage is still enforced by
+   * the group check and the per-method verifier downstream.
+   */
+  public static void checkSchedulingScopesJoined(
+      List<FinishedMethod> methods, List<SpineMethodScope> spineScopes) {
+    for (SpineMethodScope scope : spineScopes) {
+      List<FinishedMethod> joined = new ArrayList<>();
+      for (FinishedMethod method : methods) {
+        if (method.infos().size() != 1) {
+          continue;
+        }
+        if (bindingId(method.binding()).equals(scope.owner())
+            && infoDescriptor(method.infos().get(0)).equals(scope.entryInfo())) {
+          joined.add(method);
+        }
+      }
+      if (joined.isEmpty()) {
+        throw new FinishedRefused(
+            "scheduling scope has no physical method for " + scope.owner());
+      }
+      if (joined.size() > 1) {
+        throw new FinishedRefused(
+            "scheduling scope is ambiguous for " + scope.owner());
+      }
+    }
   }
 
   /**
@@ -2975,6 +3028,8 @@ public final class FinishedModuleReplay {
     if ((o.equals("ghcjvm.rts.Con") && n.equals("info")
             && d.equals("Lghcjvm/rts/Info;"))
         || (o.equals("ghcjvm.rts.Info") && n.equals("tag") && d.equals("I"))
+        || (o.equals("ghcjvm.rts.Info") && n.equals("name")
+            && d.equals("Ljava/lang/String;"))
         || (o.equals("ghcjvm.rts.Con$R2")
             && (n.equals("r0") || n.equals("r1"))
             && d.equals("Ljava/lang/Object;"))
