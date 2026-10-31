@@ -2833,7 +2833,10 @@ public final class FinishedModuleReplay {
    * {@code Pap.&lt;init&gt;}, and the action-slot store), the pinned
    * result {@code pushInfo}, and the {@code Apply.applyRef} fed by
    * the fiber plus the built action slot plus the SAME stored TVar
-   * local, opening the exact expected-{@code RETURN} guard. The only
+   * local, opening the exact expected-{@code RETURN} guard. Every
+   * capture scratch slot (words, references, tags, action) stays off
+   * both live long locals, and the guarded {@code Apply.applyWord}
+   * continuation reloads the SAME unboxed word local. The only
    * calls between the store and the staged {@code applyRef} are the
    * pinned {@code Pap.descriptor} static, the pinned
    * {@code Pap.&lt;init&gt;}, and the pinned result
@@ -2848,7 +2851,7 @@ public final class FinishedModuleReplay {
   private static boolean isNestedForceWindow(List<Op> code, String owner,
       int payloadPop, int infoPop, int maxLocals, int local) {
     if (payloadPop != infoPop + 3 || payloadPop < 1
-        || payloadPop + 49 >= code.size()) {
+        || payloadPop + 56 >= code.size()) {
       return false;
     }
     if (!code.get(payloadPop - 1).equals(new LoadOp("aload", 1))) {
@@ -2929,7 +2932,11 @@ public final class FinishedModuleReplay {
     if (wordsSlot == refsSlot || wordsSlot == tagsSlot || wordsSlot == actionSlot
         || refsSlot == tagsSlot || refsSlot == actionSlot || tagsSlot == actionSlot
         || local == wordsSlot || local == refsSlot || local == tagsSlot
-        || local == actionSlot || local == wordSlot || local == wordSlot + 1) {
+        || local == actionSlot || local == wordSlot || local == wordSlot + 1
+        || wordsSlot == wordSlot || wordsSlot == wordSlot + 1
+        || refsSlot == wordSlot || refsSlot == wordSlot + 1
+        || tagsSlot == wordSlot || tagsSlot == wordSlot + 1
+        || actionSlot == wordSlot || actionSlot == wordSlot + 1) {
       return false;
     }
     if (!code.get(s + 24).equals(new LoadOp("aload", 1))
@@ -2947,6 +2954,15 @@ public final class FinishedModuleReplay {
             "ghcjvm.rts.Apply", "applyRef",
             "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"))
         || !isReturnGuard(code, s + 34)) {
+      return false;
+    }
+    if (!code.get(s + 41).equals(new LoadOp("aload", 1))
+        || !isBankRefZero(code, s + 42)
+        || !(code.get(s + 46) instanceof LoadOp wordReload
+            && wordReload.op().equals("lload") && wordReload.slot() == wordSlot)
+        || !code.get(s + 47).equals(new InvokeOp("invokestatic",
+            "ghcjvm.rts.Apply", "applyWord",
+            "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"))) {
       return false;
     }
     return true;

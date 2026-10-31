@@ -344,6 +344,19 @@ public final class FinishedModuleReplayCheck {
     check(name, refused);
   }
 
+  private static void expectForceRefusedWith(String name, String json,
+      FinishedModuleReplay.FinishedMethod stub, String message) {
+    String refused = null;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(json);
+      FinishedModuleReplay.verify(method, List.of(method, stub));
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      refused = expected.getMessage();
+    }
+    check(name, message.equals(refused));
+  }
+
   private static List<CodeElement> forceReplayElements(String code,
       FinishedModuleReplay.FinishedMethod stub, String... kv) {
     FinishedModuleReplay.FinishedMethod method =
@@ -856,6 +869,16 @@ public final class FinishedModuleReplayCheck {
         forceGood.replace(
             "{\"class\":\"ghcjvm.rts.Con$W1\",\"op\":\"checkcast\"},", ""),
         forceStub);
+    String nestedWindowRefusal = "finished-method refused: saved REF payload lacks"
+        + " its bounded immediate local-root window at method(hs/u/M.b0)";
+    expectForceRefusedWith("nested force capture scratch cannot alias the live long slot",
+        forceGood.replace("{\"op\":\"astore\",\"slot\":4},",
+            "{\"op\":\"astore\",\"slot\":2},"),
+        forceStub, nestedWindowRefusal);
+    expectForceRefusedWith("nested force applyWord reloads the unboxed word slot",
+        forceGood.replace("{\"op\":\"lload\",\"slot\":2}",
+            "{\"op\":\"lload\",\"slot\":3}"),
+        forceStub, nestedWindowRefusal);
     FinishedModuleReplay.FinishedMethod forceMethod =
         FinishedModuleReplay.decode(forceGood);
     List<FinishedModuleReplay.Op> forceOps = forceMethod.code();
@@ -877,6 +900,16 @@ public final class FinishedModuleReplayCheck {
         forceOps.stream().noneMatch(op ->
             op instanceof FinishedModuleReplay.CheckCastOp tvarCast
                 && tvarCast.cls().equals("ghcjvm.rts.TVar")));
+    check("nested force capture scratch avoids the live long slots",
+        ((FinishedModuleReplay.StoreOp) forceOps.get(24)).slot() == 4
+            && ((FinishedModuleReplay.StoreOp) forceOps.get(26)).slot() == 5
+            && ((FinishedModuleReplay.StoreOp) forceOps.get(28)).slot() == 6
+            && ((FinishedModuleReplay.StoreOp) forceOps.get(46)).slot() == 7);
+    check("nested force applyWord reloads the unboxed word slot",
+        forceOps.get(69) instanceof FinishedModuleReplay.LoadOp wordReload
+            && wordReload.op().equals("lload")
+            && wordReload.slot()
+                == ((FinishedModuleReplay.StoreOp) forceOps.get(22)).slot());
     List<CodeElement> forceElements =
         forceReplayElements(forceCode, forceStub, "%%INFOS%%", INFO_REF_RESUME,
             "%%LOCALS%%", "9");
