@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 12:40 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 13:10 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2276,18 +2276,25 @@ catchSTM acceptance. No unchanged broad rerun. Heavy lease currently free.
 | Root | Sole final integration/review and heavy executor; frozen source2e3c220f1 | Scheduling and fresh Hello installed PASS; consume catchSTM source batch; return actual failures to retained Muse author. |
 | Muse compiler e68451d5 | Live source-only retained outcome in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native terminal forwarding / source pipeline and focused checks | Retain scheduling through actual qualification. Independently finish catchSTM owned terminal-callee forwarding from captured `CatchStmEntry.bomb`, with native/Java wiring and maintained regression. At most2 isolated children/no grandchildren; status outside Git. |
 | Runtime Muse84b2c92f | Completed normally12:35:22; one child terminal/harvested; integrated da5730fc6, no active runtime writer | CatchRetry read-retention baseline36/40, candidate40/40 + original14/14 + restart47/47 PASS2.074809s. Full D002 child-boundary UPDATE and compiled qualification remain; new Make leaf/USAGE pending shared-file boundary. |
+| Muse size/startup84b2c92f | Live new `jvm-ghc-wt-muse-hello-startup-20261031`, timing-only JarMain/StartupTimings and existing measurement driver/tests; max1 isolated child, actual work starts with reconciliation | Reuse existing committed timers/measured baseline, add only concrete missing attribution, Root measured current bound JAR, then one justified small improvement after measurement. No native/compiler/Loader/Linker/RTS semantics or shared Make/USAGE edits. |
 | Prior compiler/component/ledger authors | Completed, commits and evidence retained; no new Codex dispatch | Consume unchanged evidence; no idle or queued worker counted active. |
 
 MUSE-FIRST remains current, superseding late older Luna-primary messages.
 Actual routing12:40: Root sole integration/review/heavy owner; compiler Muse
 parent live with current STM family source work, no new compiler child observed.
-Runtime parent/child completed, not counted live. Compiler permits at most2
-isolated children; global ceiling6 includes all descendants, one heavy job.
-Unused slots wait for a stable native STM operation/application contract;
-no filler or new Codex dispatch. Compiler deadline12:58:31/192parentsteps;
-source allowances distinct from unchanged product caps. Runtime selected block
-closed normally within its13:23:20 window; initial5.16s workspace refusal kept,
-diagnosed explicit allow-workspace-switch correction (no cap reset).
+Runtime defect parent/child completed. Same retained author now owns separate
+size/startup worktree, max1 isolated child. Compiler max2 children/no grandchildren;
+Root1+compiler3+perf2 <=6 total, one heavy job. Count actual active source work,
+research/contract prep, queued and terminal authors separately; no Codex refill.
+Original compiler source window stopped12:58:35 by wall guard (exit143) during
+harvest; dirty parent/child source preserved. Diagnosed expanded-family harvest
+and correction time; prospectively allocated next60min source window through
+14:01:21, same192parentsteps/cumulative2GiB journal/RSS4GiB/proc24/growth25GiB.
+Retained owner resumed13:01:47; first reconcile both old children, no duplicates.
+Performance source window13:09:12-14:09:12,192parentsteps/cumulative512MiBjournal/
+RSS2GiB/proc12/growth5GiB; source-only. Product/test/host limits unchanged.
+Runtime initial5.16s workspace refusal preserved; documented explicit
+allow-workspace-switch correction, no resource/retry reset.
 
 **Next source batch integrated:** retained terminal-forward243f214df now
 merged into Root; accepted installation still frozen2e3c220 (source additions
@@ -2306,7 +2313,16 @@ physical0W1R. Draft STM write needs formal2 [unlifted,void], retry needs formal1
 [void]/physical0W0R; draft CAF alternative also needs existing CAF/Thunk
 contract. Fix rows, BodyInfo, alternatives and MethodInfo together; add a real
 undersaturation/VOID-completion discriminator. Existing synthetic checks passed
-but missed this ABI bug, so no ABI/installed claim for the new slice. Accepted
+but missed this ABI bug, so no ABI/installed claim for the new slice.
+Additional CAF review12:53: draft write-seq jumps directly through CAF body
+infos instead of canonical statics-cell ENTER, bypassing UPDATE/blackhole/
+exception sharing. Preserve existing CAF entry/reserve-before-claim protocol;
+Root feedback CAF_ENTRY_REVIEW_1253. Early strict typecheck of harvested Seq
+FAIL3.0701s: missing ModuleBinding/BodyInfo selector imports, no tests executed.
+Exact source/error bindings `stm-seq-type-1256-source` /matchingcheck-1.
+Same retained author has mandatory review keys in renewed prompt; changes are
+queued within the same outcome, not a new review/approval packet.
+ Accepted
 2e3c220 installation unaffected. Same retained author; feedback durable in
 ROOT-CHECK-SLOT FORMAL_ARITY_CORRECTION_1240 and ROOT-LIVE-REVIEW; CLI session
 message ingress refused, so delivery is FILE-QUEUED, not confirmed read/adopted.
@@ -2323,8 +2339,13 @@ Only comments/copyright/ok-FAIL output labels cleaned after execution; all
 predicates and production semantics unchanged. Full D002 remains open for
 child-boundary UPDATE/reconstruction and compiled Haskell. New RTS source is
 not yet packaged; batch next artifact/install refresh with native compiler.
-Existing rts-test-build includes new class; bounded Make leaf/USAGE addition
-waits for compiler author's shared-file boundary.
+Maintained rts-catchretry-async-abort-check + USAGE integrated ff1881d9d at
+shared-file boundary. Fresh rts-build-fast/rts-test-build-fast +thatleaf
+PASS40/40 in43.229s (`catchretry-abort-maintained-1303-check-2`), bound artifacts
+`.build/deliverables/runtime-catchretry-abort-20261031/`. Initial empty build
+attempt failed before compile on offline BC materialization; corrected by
+reusing exact pinned82cf3a2a... provider from accepted install, no pin/cap change.
+Runtime build root retained for next assembled package; accepted prefix unchanged.
 
 **Pruning evidence reconciliation:** earlier384MiB failures are historical.
 Planner source6a0642b9b later passed full fixed export at -M384m/-N1 in24.935s
