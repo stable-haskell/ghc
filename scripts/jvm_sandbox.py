@@ -120,6 +120,13 @@ def rules(work: Path, executable: Path, readable: list[Path], jdk: Path | None,
         ("metadata", "(allow file-read-metadata)"),
         ("root", '(allow file-read* (literal "/"))'),
         ("coreservices", '(allow file-read* (subpath "/System/Library/CoreServices"))'),
+        # Measured Hello-startup correction: the JDK seeds SecureRandom on
+        # first UUID/random use, which stalls for seconds when the standard
+        # OS entropy devices are unreadable under deny-default. Exactly these
+        # two read-only literals; no /dev subtree, and every write/fork/
+        # network denial below is unchanged.
+        ("entropy", '(allow file-read* (literal "/dev/urandom"))'),
+        ("entropy", '(allow file-read* (literal "/dev/random"))'),
     ]
     if jdk is not None:
         out.append(("jdk", f'(allow file-read* (subpath "{jdk}"))'))
