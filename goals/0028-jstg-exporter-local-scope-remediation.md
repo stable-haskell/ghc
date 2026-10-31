@@ -2252,6 +2252,18 @@ RSS/process/wall/log checks remain responsive and their numerical caps,
 compiler limit was reset. Continuing source controller is the existing external
 `run-native-stm-continuing-1709.py`; no new orchestration layer.
 
+**Latest compiler diagnostic (17:25):** immutable author dirty snapshot
+`/private/tmp/jvm-ghc-stm-action-review-1723-source` strict25module action build
+PASS60.944s; maintained action check FAIL0.108s (three exact/join assertions).
+New action has a malformed `rts.Fiber` JVM descriptor (needs `rts/Fiber`)
+and separately lacks the leading Fiber operand for its three-argument
+`writeTVar` call. Exact failures/corrections are queued in existing external
+Root feedback; author read/adoption unverified. Root changed no author product
+files. Guard1724 wall61.276s, no cap stop, tracked owned processes gone.
+Initial Root harness wrong-main-is failure1723 is preserved; corrected harness
+produced the result above. Next: retained author repairs action/test and runs
+actual validator, then actual captured helper/Main; no repeated broad gate.
+
 Compiler source batch integrated through97c0372d3 (author44d2a85c1):
 ca7a97740/e8167f38f/000561bfe write/value ABI, directcatchRetry/catchSTM,
 source-proven admission/wiring and repaired native/Java closedframe role.
