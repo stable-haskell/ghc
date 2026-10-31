@@ -74,12 +74,19 @@ public final class AsyncUnwind {
             AtomicallyRestartFrame.frame(), new long[0], new Object[] {action}));
         continue;
       }
+      // orElse frames inside an atomically block: same pinned nested abort
+      // as CATCH_STM (rts/RaiseAsync.c CATCH_STM/CATCH_RETRY arm,
+      // rts/STM.c stmAbortTransaction nested case) — retain the live
+      // child's reads in the outer transaction, discard its writes —
+      // then cancel and restore outer. Neither the handler nor the
+      // alternative runs on this path.
       if (top == CatchRetryFrame.frame()) {
         f.popR(); // Info
         f.popW(); // phase
         StmTxn outer = (StmTxn) f.popR();
         f.popR(); // right
         f.popR(); // leftTxn
+        StmCatchOps.abortChild(outer, f.currentTxn);
         Stm.cancel(f);
         f.currentTxn = outer;
         continue;
