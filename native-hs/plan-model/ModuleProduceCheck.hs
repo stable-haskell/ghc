@@ -103,7 +103,8 @@ main = do
     [] -> fullChecks
     ["--parked-routing-only"] -> parkedRoutingAssembly >> parkedCollectionAssembly
     ["--wrun-import-only"] -> wrunImportAssembly
-    _ -> fail "expected no arguments, --parked-routing-only or --wrun-import-only"
+    ["--print-driver-only"] -> printDriverAssembly
+    _ -> fail "expected no arguments, --parked-routing-only, --wrun-import-only or --print-driver-only"
 
 fullChecks :: IO ()
 fullChecks = do
@@ -781,9 +782,6 @@ probeRoles req = mapM_ probe (mrBindings req)
 printWrunIdent :: AstIdent
 printWrunIdent = AstIdent BindingEntity (Just "main") (Just "Main") "v" "$wrunP" Nothing Nothing
 
-printWrunKey :: LM.Identity
-printWrunKey = LM.Identity "binding" "main" "Main" "$wrunP" "v" Nothing Nothing
-
 printEntryIdent :: AstIdent
 printEntryIdent = AstIdent BindingEntity (Just "main") (Just "PrintHelper") "v" "$wentryP" Nothing Nothing
 
@@ -902,9 +900,6 @@ printIpv = AstIdent BindingEntity Nothing Nothing "v" "ipvP" Nothing (Just 0)
 
 printDriverIdent :: AstIdent
 printDriverIdent = AstIdent BindingEntity (Just "main") (Just "Main") "v" "$wdrvP" Nothing Nothing
-
-printDriverKey :: LM.Identity
-printDriverKey = LM.Identity "binding" "main" "Main" "$wdrvP" "v" Nothing Nothing
 
 printDriverRhs :: AstRhs
 printDriverRhs = AstClosure "reentrant" "dont-care" [] [printVoid0]
