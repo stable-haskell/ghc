@@ -534,7 +534,8 @@ checkHandlerTerminal term satBinder = case term of
 -- capture environment alone.
 nestedChildInfo :: SatCapture -> Integer -> Either String MethodInfo
 nestedChildInfo capture entryLabel = do
-  let (name, arity, w, r) = satPrivateInfo capture
+  let (name, _, w, r) = satPrivateInfo capture
+      arity = satArityLeft capture
   unless (arity == 1)
     (Left (family ++ " nested private child arity disagrees with its action form"))
   Right (MethodInfo (fromInteger (entryLabel + 1)) Function name arity w r 0 0 False)
@@ -548,7 +549,8 @@ nestedChildInfo capture entryLabel = do
 -- reads @tv@ from @r[0]@ and the exception from @r[1]@.
 nestedHandlerEntryInfo :: SatCapture -> Integer -> Either String MethodInfo
 nestedHandlerEntryInfo capture entryLabel = do
-  let (name, arity, w, r) = satPrivateInfo capture
+  let (name, _, w, r) = satPrivateInfo capture
+      arity = satArityLeft capture
   unless (arity == 2)
     (Left (family ++ " nested private handler arity disagrees with its handler form"))
   Right (MethodInfo (fromInteger (entryLabel + 2)) Function name arity w (r + 1) 0 0 False)

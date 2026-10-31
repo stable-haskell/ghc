@@ -122,7 +122,6 @@ import ModuleStmNestedPrivate
   , nestedHandlerEntryInfo
   , nestedHandlerResumeInfos
   , nestedPapDescriptorTriple
-  , nestedPapInitTriple
   , nestedPrivateDiagnosis
   )
 import qualified ModuleStmNestedPrivate as NestedPrivate
