@@ -1922,7 +1922,11 @@ nix develop -c make rts-catchretry-async-abort-check
 It checks left/right child read retention, child-write discard, parent
 transaction restoration, stale-read validation and underflow. The old abort
 arm loses four read-retention checks; the repaired arm passes all 40.
-This is a JVM component result; child-boundary UPDATE reconstruction and
+The same target also runs `StmOrElseUpdateBoundaryCheck`: 12 assertions cover
+an inner lazy thunk forced in the left `orElse` branch under an outer thunk
+and transaction, async abort, fresh-transaction restart, commit and sharing
+without replay. Both checks use the real runtime stack paths. These are JVM
+component results; broader boundary combinations and
 compiled-Haskell STM qualification remain separate.
 
 After the same admitted RTS/test build, the ATOMICALLY restart boundary suite

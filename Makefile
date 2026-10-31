@@ -5085,8 +5085,9 @@ rts-aligned-pinned-bytearray-check: ## Run AlignedPinnedByteArrayCheck D-008 ali
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.AlignedPinnedByteArrayCheck </dev/null
 
 .PHONY: rts-catchretry-async-abort-check
-rts-catchretry-async-abort-check: ## Check nested orElse async-abort read retention (prebuilt RTS/test artifacts; no implicit rebuild)
+rts-catchretry-async-abort-check: ## Check nested orElse async-abort read retention and nested UPDATE recovery (prebuilt RTS/test artifacts; no implicit rebuild)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.CatchRetryAsyncAbortBoundaryCheck </dev/null
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.StmOrElseUpdateBoundaryCheck </dev/null
 
 .PHONY: rts-atomically-restart-boundary-check
 rts-atomically-restart-boundary-check: ## Check ATOMICALLY restart inner-update/mask/underflow/reserve boundaries (prebuilt RTS/test artifacts; one admitted build)

@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 14:08 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
+Updated 2026-10-31 14:15 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in live
 AGENTS.md and12 goal markdown paths; temporary docs reservation released.
 No prose-triggered semantic rerun, approval packet or new goal. Retain authors,
@@ -2229,21 +2229,23 @@ heavy executor; max6 writers including all descendants, one heavy job, no push.
 | Owner | Actual work / reserved paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Integration/review/one heavy lease in `jvm-ghc-wt-0029-recovery-20261028`; CURRENT, manifests, shared artifacts | Consume corrected STM snapshot, strict focused native checks + actual captured helper envelope; install original70B program once helper/Main compile. |
-| Muse compiler e68451d5 | Retained source-only continuation since14:07 in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native Terminal/STM lowering+focused tests, mechanical FinishedModuleReplay, additive Make/USAGE in own branch | Terminal batch integrated5574cc9c2. Next nonterminal write/value worker family (actual $wsuccessBody) and Main/S4 lowering to original70B program. Max2 isolated children/no grandchildren; new child starts not yet reported. Same continuing outcome, no duplicate author. |
+| Muse compiler e68451d5 | Live source-only continuation since14:07, parent plus2 isolated authors in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native Terminal/STM lowering+focused tests, mechanical FinishedModuleReplay, additive Make/USAGE in own branch | Terminal batch integrated5574cc9c2. Next nonterminal write/value worker family (actual $wsuccessBody) and Main/S4 lowering to original70B program. Two active isolated children: worker/value01a1905d-8760-7ba2-acfb-72166c1a0946 ownsModuleStmSeq/Check; application01a1905d-99ca-7a63-bb82-9f99bafce30a owns newModuleStmAppLower/Check. Parent owns shared wiring, no grandchildren. Same continuing outcome, no duplicate author. |
 | Muse performance84b2c92f | Completed normally13:51:38; `jvm-ghc-wt-muse-hello-startup-20261031`; progress/probe/entropy fix integrated | Focused15 tests and same-JAR post-change measurement PASS; no pending heavy request/live child. |
-| Muse runtime84b2c92f | Live retained D002 boundary outcome since14:03:25; existing `jvm-ghc-wt-muse-catchretry-abort-20261031`, new branch `agent/muse/stm-update-boundary-20261031` atce770f721; initial reconciliation, no product delivery/child claimed yet | Real explicit-stack UPDATE/STM abort reproducer and minimal repair if confirmed. Exclusive AsyncUnwind/StmCatchOps/AtomicallyFrame/CatchRetryFrame/ApStack + focused tests; Fiber/Thunk/shared compiler excluded, exact patch request if needed. Max1 isolated child/no grandchildren; Root reviews/executes. |
+| Muse runtime84b2c92f | Completed normally14:07:23; one isolated author terminal/harvested, no active runtime writer | New real orElse/UPDATE straddle12/12 PASS; regression integrated76b7c9b67; maintained leaf40+12 PASS. No additional supported production defect found in this scope. Compiled qualification waits on compiler family. |
 | Earlier ledger/compiler authors | Completed deliveries retained; no native Codex refill | Do not count queued/research/terminal workers as implementation. |
 
-Actual live parents: compiler Muse and runtime Muse, plus Root integration;
-child implementation starts are not yet reported, so do not count the allotted
-children as active. Compiler owns two useful independent worker/application
-queues as interfaces stabilize; runtime owns one boundary/reproducer queue.
-Root1+compiler3+runtime2 <=6 total, one heavy job. No invented filler. Source-only Muse
+Actual active allocation: Root integration/review plus compiler Muse parent and
+2 isolated implementation authors (4 total). Runtime outcome completed, no
+active child; 2 project slots unoccupied because that selected component seam is
+covered and its next compiled result depends on current compiler Main/S4 support.
+Do not invent unrelated work to fill seats or count terminal/research tasks as
+implementation. Single heavy lease free after the focused runtime leaf.
+Source-only Muse
 shell-disabled because of prior unguarded compiler execution. Source allowances
 are distinct from unchanged product caps. Prospective continuing compiler deadline14:59:28,
 192parentsteps per call, cumulative2GiB journal/RSS4GiB/proc24/growth25GiB;
-retain original12:58 wall stop and all failures. Runtime source deadline15:03:24,192steps/cumulative512MiBjournal/RSS2GiB/
-proc12/growth5GiB. These finite source assignments preserve old windows/failures;
+retain original12:58 wall stop and all failures. Runtime source command completed within its finite15:03:25 window.
+These finite source assignments preserve old windows/failures;
 product/test caps unchanged, no automatic heavy retry or cap reset.
 
 **Qualified executable baseline:** source2e3c220f1, frozen installed prefix
@@ -2282,8 +2284,11 @@ before cancel/parent restore, matching pinned RaiseAsync/STM. Baseline36/40 with
 four precise lost-read failures; candidate40/40 +original14/14 +restart47/47 PASS.
 Maintained target/USAGE ff1881d9d, fresh RTS/leaf PASS40/40 in43.229s; bindings
 `.build/deliverables/runtime-catchretry-abort-20261031/`. Not yet packaged into
-frozen2e3 prefix. Full D002 child-boundary UPDATE/reconstruction and compiled
-Haskell remain open; DEFECTS preserves original reports and scoped dispositions.
+frozen2e3 prefix. Additional selected orElse/inner UPDATE/outer transaction straddle now passes
+12/12 without a production change (new test76b7c9b67). Strict focused run
+PASS1.0368s; maintained leaf40+12 PASS1.0355s; retained14/47 results carry on the
+unchanged RTS. Full D002 compiled Haskell and broader combinations remain
+unqualified; DEFECTS preserves original reports and scoped dispositions.
 
 **Measured startup result:** probe c58c8b602 found first JDK UUID seeding
 8.018-8.031s without entropy reads versus13.53-13.92ms with only two read literals
