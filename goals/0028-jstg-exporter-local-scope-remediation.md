@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 15:42 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
+Updated 2026-10-31 16:00 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in
 AGENTS.md and11 goal files; temporary reservation released. Root supervises,
 reviews consequential deltas and owns final integration/fullbuild/install.
@@ -2230,34 +2230,36 @@ No push. Max6 writers including all descendants; one global heavy job.
 | --- | --- | --- |
 | Root | `jvm-ghc-wt-0029-recovery-20261028`, final integration/review, CURRENT/manifests and full build/install | Consume corrected STM helper/Main candidate; one assembled install and original70B acceptance once actual helper/Main compiles. Preserve passing prefix. |
 | Compiler Muse d6d819b2 | `jvm-ghc-wt-muse-scheduling-current-20261031`; native STM families, producer/collection/envelope and mechanical Java replay; max2 isolated source-only children | Implement captured sat entry/action pair, remaining helper effects and explicit Main continuations; fix receiver/tail-bound review; run actual captured helper/Main diagnostics. |
-| Runtime Muse9d720d2b | `jvm-ghc-wt-muse-addr-wrap-current-20261031` at8cde38732; Addr.java byte-read arithmetic and new independent byte-read regressions; max1 isolated source-only child | Deliver native-parity candidate/meaningful tests; preserve two conflicting existing StaticRead8Check assertions and propose exact reconciliation separately. No landing before contract/expectation decision. |
+| Runtime Muse9d720d2b | Terminal normal15:52:55; clean candidate38b8d6625 in `jvm-ghc-wt-muse-addr-wrap-current-20261031`; author retained, no live child | New26componentPASS and nativeO0/O1(-128,128) verified; operator choice pending for two conflicting old assertions (proposed bytevalues0/127). Not integrated. No unused-author-as-active count. |
 | Earlier runtime/performance/ledger authors | Terminal deliveries retained; no native Codex refill | D00240+12 and D03044 runtime checks integrated; completed startup measurements retained. Do not count terminal/queued workers as implementation. |
 
-Verified live: compiler PID78762, restarted SAME session/product tree15:40:32
-immediately after prior normal completion15:38:29 (1320.75s). Runtime PID73410
-started15:37:47. Root+two parents are active; new child starts not yet verified.
-Ready child outcomes are real helper/Main implementation and independent
-byte-read regressions; parents must reserve stable seams and refill useful
-slots. No duplicate owners or idle-as-implementation counts.
+Verified live: compiler PID78762, continued SAME session/product tree15:40:32.
+Earlier parents/children are retained. Runtime continuation ended normally
+15:52:55 (111.59s), candidate delivered; no active runtime writer. Compiler
+parent is implementing sat action plus a helper/effect child was spawned
+01a190bc-c38f (exact child completion/active status comes from its host).
+Root and compiler continue; runtime capacity waits on a real selectedbehavior
+choice rather than invented filler. Max compiler2/runtime1 children, six total.
 
-Compiler branch deliveries: ca7a97740 corrects signed64 `Fiber.w[0]` result
-and dispatcherstatus2;39866b5d4/e8167f38f add bool-push validation;
-000561bfe wires directcatchSTM. Four native targets PASS54.276s at e816;
-full producer closure builds200modules PASS64.355s at000561. Root's actual
-captured-helper probe on e816 builds201modules PASS9.918s, then refuses
-`let is outside the producer scope` (0.042s). Captured sat action remains
-unimplemented; Main classifier passing is preparation, not actual execution.
-Java replay compile hit a mechanical dangling Javadoc. Remaining review:
-require native receiver parity; bound Java suffix accesses on truncated input.
-No new installedSTM or Goal29 completion claim. Exact results:
-`/private/tmp/jvm-ghc-stm-parent-check-1528`,1531 and
-`/private/tmp/jvm-ghc-stm-current-e816-1529-check`.
+Compiler source batch integrated through97c0372d3 (author44d2a85c1):
+ca7a97740/e8167f38f/000561bfe write/value ABI, directcatchRetry/catchSTM,
+source-proven admission/wiring and repaired native/Java closedframe role.
+Four native targets PASS3.069s at1533; Java replay240/240PASS2.080s at1539.
+Whole native-hs/compiler source trees match the author commit exactly.
+Root integrated201module envelope build+maintainedchecksPASS25.952s at
+`/private/tmp/jvm-ghc-stm-integrated-envelope-1554-check`. Earlier captured
+helper buildsPASS then refuses sat-let; full helper/Main program still missing.
+No new installed70B, no new registeredprimops and no Goal29 completion claim.
+Bindings `.build/deliverables/native-stm-direct-20261031/accepted-bindings.json`.
 
 Runtime input: pinned nativeO0/O1 restoration probe prints
 `(1,65,65,65,66,65)\n`; separate char/Int8 probe prints `(65,65)\n`.
 Bound currentRTS returns char65 but refuses Int8 at that restored effective
-address. Existing StaticRead8Check refusal expectations remain unchanged.
-Native/component evidence, not installedHaskell/JVM qualification. Bindings:
+address. Existing StaticRead8Check refusal expectations remain unchanged. Candidate
+new26checksPASS; corrected highbytefixture nativeO0/O1(-128,128)PASS after
+retained Word8# fixturetype failure. Native/component evidence only. Original
+bindings below are immutable; candidate followup is
+`candidate-bindings-38b8d6625.json` in the same directory. Bindings:
 `.build/deliverables/runtime-addr-wrap-native-20261031/accepted-bindings.json`.
 
 **Next functional milestone:** original catchSTM/orElse program compiled from
@@ -2297,7 +2299,9 @@ full packets, whose original bytes remain archived.
 own bound commits (T7689,cgrun007-010); latest attributable09dcd63d7090cb1e4b3f5dc44168724a58d1497c.
 Global historical total unavailable; no currentHEAD5/5 or primop-count increase.
 Native custom/component cases above are not official harness passes. Latest
-query `.build/ghc-testsuite/ledger-report-20261031T1455.json`.
+query `.build/ghc-testsuite/ledger-report-20261031T1555.json`; no newpasses/regressions.
+Source integration above is one accepted partial compiler batch; no new
+installed program qualifies this hour and no agent-count speedup is inferred.
 
 ### Retained CURRENT snapshot before 2026-10-31 15:42 consolidation
 
