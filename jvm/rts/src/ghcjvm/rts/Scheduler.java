@@ -902,9 +902,12 @@ public final class Scheduler implements Waker {
           pendingMigrations.entrySet().iterator();
       while (it.hasNext()) {
         java.util.Map.Entry<Fiber, ArrayDeque<Integer>> e = it.next();
-        if (e.getKey().capId == c.id) {
+        Fiber f = e.getKey();
+        int current = f.capId;
+        int fid = f.id;
+        if (current == c.id) {
           it.remove();
-          trace.add("migrate-abort " + e.getKey().id);
+          trace.add("migrate-abort " + fid);
         }
       }
     }
