@@ -1887,9 +1887,16 @@ checkFrameDiscipline ctx code
             _ -> 2 :: Int
       (operandsRev, prefix) <- parsePushOperands wantOps (reverse (take p code))
       let operands = reverse operandsRev
-      case prefix of
-        (FLabel _ : middle) -> mapM_ forbidPrologueControl middle >> Right ()
+      -- The receiver Fiber rides immediately before the operand
+      -- windows; a wrong or missing receiver refuses identically to a
+      -- malformed operand, and only the entry prologue ahead of it is
+      -- checked for straight-line shape.
+      prologue <- case prefix of
+        (FLabel _ : middle) -> case reverse middle of
+          (FLoadRef 1 : revPrologue) -> Right (reverse revPrologue)
+          _ -> Left ("bool frame push prefix lacks the exact fiber receiver at " ++ ctx)
         _ -> Left ("bool frame push prefix is not a labeled entry prologue at " ++ ctx)
+      mapM_ forbidPrologueControl prologue >> Right ()
       success <- case drop p code of
         (FInvokeStatic _ _ _ : FIfNe ok : FLoadRef 1 : FInvokeVirtual o n d : FIReturn : FLabel ok' : FLoadRef 1 : rest)
           | (o, n, d) == failedTriple && ok == ok' -> Right rest

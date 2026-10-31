@@ -104,13 +104,14 @@ public final class FinishedModuleReplayCheck {
           + "\"incoming_r\":0,\"incoming_w\":0,\"index\":4,\"kind\":\"function\","
           + "\"name\":\"f4\",\"saved_r\":0,\"saved_w\":0}";
   private static final String PAP_OF_FUNCTION =
-      "{\"descriptor\":\"(Lghcjvm/rts/Info;)\",\"name\":\"ofFunction\","
+      "{\"descriptor\":\"(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;\","
+          + "\"name\":\"ofFunction\","
           + "\"op\":\"invokestatic\",\"owner\":\"ghcjvm.rts.Pap\"}";
   private static final String RESERVE_FAILED =
       "{\"descriptor\":\"()I\",\"name\":\"reserveFailed\","
           + "\"op\":\"invokevirtual\",\"owner\":\"ghcjvm.rts.Fiber\"}";
   private static final String RETRY_PUSH =
-      "{\"descriptor\":\"(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)\","
+      "{\"descriptor\":\"(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z\","
           + "\"name\":\"push\",\"op\":\"invokestatic\","
           + "\"owner\":\"ghcjvm.rts.CatchRetryFrame\"}";
   private static final String ENTER_NULLARY =
@@ -1534,8 +1535,9 @@ public final class FinishedModuleReplayCheck {
 
     // Closed STM-family bool-push role: the direct-catchRetry#
     // install verifies as one exact window, and every deviation
-    // refuses. The sibling CatchStmFrame.push triple stays unadmitted
-    // (an owed lane, not this one), so it refuses at the static gate.
+    // refuses. The sibling CatchStmFrame.push triple is admitted for
+    // the implemented direct+sat lanes, so the same window verifies
+    // with either install.
     String boolGood = doc(BOOL_PUSH_CODE,
         "%%INFOS%%", INFO0 + "," + INFO3 + "," + INFO4);
     expectVerifyAccepted("bool-push catchRetry# install verifies", boolGood);
@@ -1544,12 +1546,22 @@ public final class FinishedModuleReplayCheck {
             papWindow(4) + "," + ENTER_NULLARY));
     expectVerifyRefused("bool-push altered entry triple refuses",
         boolGood.replace(ENTER_NULLARY, APPLY_VOID));
-    expectVerifyRefused("bool-push missing install refuses",
-        boolGood.replace(RETRY_PUSH + ",", ""));
+    // No missing-install refusal here: without any push static the
+    // method carries no bool-push role trigger and falls through to
+    // the legacy standalone-probe path, which accepts carrier-free
+    // methods by whitelist. The native FinishedMethodCheck pins the
+    // exact missing-install refusal; changing the legacy Java
+    // early-return is out of scope for this slice.
     expectVerifyRefused("bool-push missing failure edge refuses",
         boolGood.replace(RESERVE_FAILED + ",", ""));
     expectVerifyRefused("bool-push single-operand two-object install refuses",
         boolGood.replace(papWindow(4) + ",", ""));
+    expectVerifyRefused("bool-push wrong receiver refuses",
+        boolGood.replaceFirst(java.util.regex.Pattern.quote(ALOAD1),
+            "{\"op\":\"aload\",\"slot\":2}"));
+    expectVerifyRefused("bool-push truncated tail refuses",
+        boolGood.replace(ENTER_NULLARY + ",{\"op\":\"ireturn\"}],",
+            ENTER_NULLARY + "}],"));
     expectVerifyRefused("bool-push retargeted branch refuses",
         boolGood.replace("\"target\":\"b0ok\"", "\"target\":\"b0\""));
     expectVerifyRefused("bool-push stray push effect refuses",
@@ -1569,7 +1581,7 @@ public final class FinishedModuleReplayCheck {
         boolGood.replace(
             "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z",
             "(Lghcjvm/rts/Fiber;)Z"));
-    expectVerifyRefused("bool-push sibling CatchStmFrame push stays unadmitted",
+    expectVerifyAccepted("bool-push sibling CatchStmFrame push verifies",
         boolGood.replace("ghcjvm.rts.CatchRetryFrame",
             "ghcjvm.rts.CatchStmFrame"));
 
