@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 23:49 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes old Luna routing.
+Updated 2026-11-01 00:07 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes old Luna routing.
 Root supervises/reviews/finally integrates; Muse owns large outcomes, isolated
 workflows, retained-author fixes and branch integration. Practical policy
 fd0685a92 adopted; docs reservation released. No push. At most SIX writers
@@ -2229,17 +2229,16 @@ flock. Historical owner/process/window claims below are reference, not current.
 | Owner | Actual state and exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | `jvm-ghc-wt-0029-recovery-20261028`; final integration, CURRENT/manifests/build/install | Review assembled helper/Main and parked-input slices; one assembled install and actual original programs. |
-| Compiler Muse2e0809ee | PID16436 (continuation23:10), `jvm-ghc-wt-muse-scheduling-current-20261031`; ModuleStmMain*/EntrySeq*, shared Produce/Envelope/Collection/FinishedMethod+Java. Max2 children | Eight source commits through f22d22b3f integrated on Root through bee4e9916, repairs e1792f0dd/009e482eb. Native application regressions and Java build/legacy replay240/0PASS. Source review findings closed. Parent finishes actual helper forward/handler and Main families; latest two author deliveries harvested, no active compiler child at observation. |
+| Compiler Muse2e0809ee | PID16436 (continuation23:10), `jvm-ghc-wt-muse-scheduling-current-20261031`; ModuleStmMain*/EntrySeq*, shared Produce/Envelope/Collection/FinishedMethod+Java. Max2 children | Ten source commits now integrated: eight through bee4e9916 plus forward/literal add830a57/6b9da0580 (authors a15512529/fcfac9c0d); repairs e1792f0dd/009e482eb. Native application regressions and Java build/legacy replay240/0PASS. Source review findings closed. Forward/literal focused checks green on author branch; actual helper now needs handler shape. Isolated handler author01a19273-8e34 active. MainTables481a436d3 deferred until paired Envelope/RefTailJoin caller wiring; old MainContext remains type-consistent on Root. |
 | Parked-input Musebb1fc246 | PID57743 (continuation23:44), `jvm-ghc-wt-muse-native-frontend-20261031`; new ModuleParkedInput*.hs helpers/checks, actual capture and acceptance. Max1 child | f1758c053 is an unintegrated prototype with canonical context/checks; actual awaitPark and four foreign bodies still refuse, role names need source derivation. Continuing same full10B outcome; active isolated foreign author01a1926d-e634, parent owns role proofs/await body/shared patch proposal. |
 | Runtime9d720d2b | Terminal, candidate38b8d6625 retained; no child |26componentPASS/nativeO0/O1, but user decision pending on the two old byte-address assertions (proposed0/127). Not integrated. |
 | Earlier authors | Delivered/terminal, retained through fixes | Queued/research/completed workers do not count as active implementation. No native Codex refill. |
 
 Writer reservation: Root1+compiler1+children<=2+parked1+child<=1 <=6;
 no grandchildren. Actual source controls, not `ps` alone, determine child activity.
-Compiler parent has harvested its latest author deliveries and is implementing
-actual remaining helper/Main support; completed authors do not count as live.
+Compiler parent harvested forward/Main deliveries, committed green source lanes and launched handler author01a19273-8e34. Completed authors do not count as live.
 Parked foreign author01a1926d-e634 is active while its parent edits role proofs.
-Compiler child slots are free at this integration/implementation boundary; refill
+One compiler child slot remains free at this integration boundary; refill
 useful disjoint ready work within ownership, no native Codex refill/filler.
 
 
@@ -2250,6 +2249,11 @@ helper strict compilation passed; actual helper exposed nested let/worker
 cases. Main eager print chain was rejected and replaced by source lazy Thunks;
 finish admission binding caller/outer/inner to declared private scope and exact
 capture geometry (including nonallocating inner). Existing runtime APIs suffice.
+
+**New bounded review follow-up:** actual RTS `Pap.descriptor(String)` returns
+`Info`. SatNest and one Bypass site still spell a nonexistent Pap return; exact
+emission/expected-fixture correction queued to author, do not widen whitelist.
+No new full review campaign. New forward/handler sites already spell Info.
 
 **Executed frontend result:** de5139a4a/90715956a integrated528f52c57/454b4ac9b
 (FD rule + maintained six-leg OS probe); linker9408da74e integrated9c2894e05,
