@@ -1014,7 +1014,7 @@ compiler-module-code-writer-check: compiler-test-build ## Focused ModuleCodeWrit
 
 SCHEDULING_CAPTURED_JSTG ?=
 .PHONY: native-scheduling-captured-check-build
-native-scheduling-captured-check-build: ## Strict captured-scheduling production-envelope regression build (admitted capture travels as the required argument)
+native-scheduling-captured-check-build: ## Build-only: compile the strict captured-scheduling check (no capture execution; use native-scheduling-captured-check to run)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/scheduling-captured-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/scheduling-captured-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
@@ -1022,7 +1022,11 @@ native-scheduling-captured-check-build: ## Strict captured-scheduling production
 	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan-model/ModuleSchedulingCapturedCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/scheduling-captured-check"
-	@if [ -n "$(SCHEDULING_CAPTURED_JSTG)" ]; then timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/scheduling-captured-check" "$(SCHEDULING_CAPTURED_JSTG)" +RTS -M384m -RTS; fi
+
+.PHONY: native-scheduling-captured-check
+native-scheduling-captured-check: native-scheduling-captured-check-build ## Run the strict captured-scheduling check against the real admitted capture (requires SCHEDULING_CAPTURED_JSTG)
+	@test -n "$(SCHEDULING_CAPTURED_JSTG)" || { echo "native-scheduling-captured-check: set SCHEDULING_CAPTURED_JSTG to the admitted captured Main.jstg.json" >&2; exit 2; }
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/scheduling-captured-check" "$(SCHEDULING_CAPTURED_JSTG)" +RTS -M384m -RTS
 
 .PHONY: native-plan-collection-pipeline-check
 native-plan-collection-pipeline-check: ## Run the original two-worker Haskell/native/copied-JAR regression inside an admitted controller

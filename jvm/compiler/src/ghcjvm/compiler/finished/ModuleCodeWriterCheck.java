@@ -626,6 +626,22 @@ public final class ModuleCodeWriterCheck {
     return binding.ord() == null ? base : base + "#" + binding.ord();
   }
 
+  /**
+   * Mechanical parity with the writer's {@code emitMethodInfo}: a public
+   * entry carries {@code module.name[#ord]}, while a resume
+   * ({@code RETURN_POINT}) keeps its recorded name. Private, lexical,
+   * algebraic and local-function positions likewise keep recorded names;
+   * no profile built through these helpers carries such contexts, so the
+   * kind gate alone decides here.
+   */
+  private static String expectedRuntimeName(FinishedModuleReplay.FinishedMethod method) {
+    FinishedModuleReplay.MethodInfo info = method.infos().get(0);
+    if (info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
+      return info.name();
+    }
+    return runtimeInfoName(method.binding(), info);
+  }
+
   private static List<String> expectedFill(FinishedModuleReplay.MethodInfo info) {
     return expectedFill(info, info.name());
   }
@@ -1173,7 +1189,7 @@ public final class ModuleCodeWriterCheck {
     for (int n = 0; n < spec.methods().size(); n++) {
       FinishedModuleReplay.FinishedMethod method = spec.methods().get(n);
       List<String> want = expectedFill(method.infos().get(0),
-          runtimeInfoName(method.binding(), method.infos().get(0)));
+          expectedRuntimeName(method));
       int from = dups.get(n);
       int to = Math.min(from + want.size(), actual.size());
       if (!actual.subList(from, to).equals(want)) {
@@ -3329,7 +3345,8 @@ public final class ModuleCodeWriterCheck {
       List<String> tokens = initTokens(bytes);
       for (var method : methods) {
         check("REF case exact Info factory operands " + method.name(),
-            containsWindow(tokens, expectedFill(method.infos().get(0))));
+            containsWindow(tokens, expectedFill(method.infos().get(0),
+                expectedRuntimeName(method))));
       }
       Class<?> generated = defineGenerated(bytes);
       Object instance = generated.getConstructor(Info[].class, Object[].class, Info[].class)

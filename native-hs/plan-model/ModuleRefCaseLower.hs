@@ -980,7 +980,7 @@ lowerSchedSpineMethods doc req alt = do
       -- next site in this site's own chain (top or sat sub-spine),
       -- or this chain's own terminal. A sat site never continues
       -- into its sub-sites; the sub-spine runs through the forked Pap.
-      (needW, needR, cont) <- case next of
+      (topReserve, cont) <- case next of
         Left (nextSite, nextLabel) -> do
           let saved = schedSaved nextSite
           pushes <- concat <$> mapM (\v -> do
@@ -988,15 +988,23 @@ lowerSchedSpineMethods doc req alt = do
             pure ([FLoadRef 1] ++ c ++ [FInvokeVirtual fiber "pushR" "(Ljava/lang/Object;)V"])) saved
           ops <- schedScrutineeFull env maxLocals nextSite wSlot rsSlot tSlot hSlot caps privInfos base flatLen
           let (cw, cr) = schedCallBudget nextSite
-          pure (cw, length saved + 1 + cr, pushes
+          pure (reserveWR "reserveCurrentSegment" cw (length saved + 1 + cr) "case_reserved", pushes
             ++ clearBank
             ++ [FLoadRef 1] ++ schedInfo nextLabel ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"] ++ ops)
         Right tailToUse -> do
           ops <- schedTailOpsFull env tailToUse wSlot rsSlot tSlot hSlot caps tails privInfos base flatLen
-          pure (0, tailReserve tailToUse, ops)
+          -- The @catch#@ tail already carries its single 0,1 frame
+          -- reserve after the compiled-frame install and before the
+          -- pop-label push; a resume-top reserve here would be a
+          -- second reserve in one method and trip the collection
+          -- exactly-one-reserve gate. Every other tail relies on the
+          -- resume-top reserve, so only the catch tail suppresses it.
+          case tailToUse of
+            TailCatch _ _ -> pure ([], ops)
+            _ -> pure (reserveWR "reserveCurrentSegment" 0 (tailReserve tailToUse) "case_reserved", ops)
       pure (FinishedMethod ident owner ("b"++show (crLabel r)) descriptor
         (mrDocHash req) (mrSrcHash req) maxLocals [info]
-        (FLabel ("b"++show (crLabel r)) : reserveWR "reserveCurrentSegment" needW needR "case_reserved" ++ resultBinds ++ enterAlias ++ discard ++ pops ++ cont))
+        (FLabel ("b"++show (crLabel r)) : topReserve ++ resultBinds ++ enterAlias ++ discard ++ pops ++ cont))
     tailReserve (TailCall fun args) = snd (callBudgetOf fun args)
     tailReserve _ = 0
     -- Result preservation: every non-VOID case and alternative

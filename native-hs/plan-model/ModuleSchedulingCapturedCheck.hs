@@ -27,7 +27,10 @@ import FinishedMethod
   , MethodInfo (..)
   , SpineMethodScope (..)
   , fmBinding
+  , fmCode
+  , fmDescriptor
   , fmInfos
+  , fmMaxLocals
   , fmName
   , fmOwner
   , incomingSlot
@@ -423,9 +426,11 @@ checkCaptured capturePath = do
 
 -- | Actual-method regression over the REAL production envelope,
 -- through the stable 'FinishedMethod' API only ('fmName',
--- 'fmOwner', 'fmBinding', 'fmInfos'): the envelope's actual
+-- 'fmOwner', 'fmBinding', 'fmInfos', 'fmDescriptor',
+-- 'fmMaxLocals', 'fmCode'): the envelope's actual
 -- child1 entry-plus-resume methods agree with the lowered
--- methods in name, owner, binding and info records, and every
+-- methods in name, owner, binding, info records, descriptors,
+-- maxLocals and full op streams, and every
 -- actual envelope method keeps a unique name and a unique
 -- (binding, info-index) declaration.
 checkActualEnvelopeMethods :: AstDoc -> Envelope -> [FinishedMethod] -> Integer -> Int -> IO ()
@@ -440,6 +445,12 @@ checkActualEnvelopeMethods _ env lowered base n = do
     (map fmBinding actual == map fmBinding lowered)
   assert "actual envelope child1 methods match lowered infos"
     (concatMap fmInfos actual == concatMap fmInfos lowered)
+  assert "actual envelope child1 methods match lowered descriptors"
+    (map fmDescriptor actual == map fmDescriptor lowered)
+  assert "actual envelope child1 methods match lowered maxLocals"
+    (map fmMaxLocals actual == map fmMaxLocals lowered)
+  assert "actual envelope child1 methods match lowered code"
+    (map fmCode actual == map fmCode lowered)
   let names = map fmName (envMethods env)
   assert "actual envelope method names are unique" (nub names == names)
   let decls = [(fmBinding m, miIndex info) | m <- envMethods env, info <- fmInfos m]

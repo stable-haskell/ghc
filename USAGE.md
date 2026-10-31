@@ -1201,13 +1201,14 @@ nix develop -c make compiler-module-code-writer-check
 
 The captured-scheduling narrow target builds only
 `ModuleSchedulingCapturedCheck` with the existing strict Haskell closure and
-caps. The admitted capture travels as the required argument (no fake
-acceptance from mini cases):
+caps. The `-build` target compiles only and never executes the capture; the
+run target requires the real admitted capture (no fake acceptance from
+mini cases):
 
 ```sh
 nix develop -c make native-scheduling-captured-check-build
-nix develop -c make native-scheduling-captured-check-build SCHEDULING_CAPTURED_JSTG=/abs/captured-Main.jstg.json
-```.
+nix develop -c make native-scheduling-captured-check SCHEDULING_CAPTURED_JSTG=/abs/captured-Main.jstg.json
+```
 These component controls do not qualify a fresh Haskell program or prove
 general atomic-move behavior. The maintained original-program acceptance
 selector is `NativePlanCollectionPipeline.test_two_return_workers` in

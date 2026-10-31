@@ -3,10 +3,13 @@
 -- | Focused emitted-method regression for the scheduling-spine b3
 -- resume: prologue order (reserve, resultBinds, enterAlias, discard,
 -- pops, cont) and the bounded REF scratch staging of the @putMVar#@
--- unit closure before the exact transfer window. Reserve-first and the
--- maxLocals cap are checked against the actual lowered methods; the
--- transfer window itself is oracle-checked with 'mvarPutOps', never
--- reimplemented. No installed JVM qualification.
+-- unit closure before the exact transfer window. The VOID b3 resume
+-- cannot cover the incoming result-bind path, so the non-VOID b2
+-- (MVar-enter) resume pins the reserve/incoming/discard/pops/cont
+-- order and its incoming info lane alongside it. Reserve-first and
+-- the maxLocals cap are checked against the actual lowered methods;
+-- the transfer window itself is oracle-checked with 'mvarPutOps',
+-- never reimplemented. No installed JVM qualification.
 module Main (main) where
 
 import Control.Monad (unless)
@@ -29,9 +32,14 @@ main = do
   -- b3 serves the first put site (index 2): VOID incoming, one saved ref.
   assert "b3 serves the first put site"
     (schedIncomingR (sites !! 2) == 0 && schedSaved (sites !! 2) == [doneIdent])
+  -- b2 serves the MVar-enter site (index 1): non-VOID incoming, so its
+  -- prologue exercises the incoming result-bind path b3 cannot cover.
+  assert "b2 serves a non-VOID incoming site"
+    (schedIncomingR (sites !! 1) == 1 && not (null (schedSaved (sites !! 1))))
   b3 <- right "b3 method" (lookupMethod methods "b3")
   b2 <- right "b2 method" (lookupMethod methods "b2")
   checkB3Prologue b3
+  checkB2IncomingPrologue b2
   checkPutWindowIntoB3 b2 b3
   putStrLn "ModuleSchedB3Check: b3 prologue order and scratch-staged transfer window passed"
   where
@@ -85,6 +93,55 @@ checkB3Prologue b3 = do
     findOp want code = case [i | (i, op) <- zip [0 :: Int ..] code, want op] of
       (i : _) -> Right i
       _ -> Left "b3 prologue shape disagrees with the ordered reserve/discard/pops/cont contract"
+
+-- | Non-VOID incoming regression over the meaningful mini resume b2
+-- (the MVar-enter site, incoming 1): the b3 VOID prologue above
+-- cannot observe the incoming result-bind path, so b2 pins it here.
+-- Reserve opens the method, the incoming @f.r[0]@ projection
+-- (@Con$R1@ checkcast window) binds before the info discard, the
+-- discard precedes the saved pops, and the pops precede the
+-- continuation bank clear. The projection and the pops are both
+-- non-empty, and the placed info carries the incoming REF lane.
+checkB2IncomingPrologue :: FinishedMethod -> IO ()
+checkB2IncomingPrologue b2 = do
+  let code = fmCode b2
+  reserve <- right "b2 reserve" (findOp isReserve code)
+  project <- right "b2 incoming projection" (findOp isProject code)
+  clear <- right "b2 continuation bank clear" (findOp isClear code)
+  assert "b2 reserve is first after the label" (reserve <= 4)
+  assert "b2 reserve precedes the incoming projection" (reserve < project)
+  case discards code of
+    [discard] -> do
+      assert "b2 incoming projection precedes the discard" (project < discard)
+      case popStores code of
+        (pop : _) -> do
+          assert "b2 discard precedes the saved pops" (discard < pop)
+          assert "b2 pops precede the continuation" (pop < clear)
+        _ -> fail "b2 prologue needs at least one saved pop after the discard"
+    _ -> fail "b2 prologue needs exactly one info discard"
+  case fmInfos b2 of
+    [info] -> assert "b2 info carries the incoming REF lane" (miIncomingR info == 1)
+    _ -> fail "b2 method carries exactly one resume info"
+  where
+    isReserve (FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z") = True
+    isReserve _ = False
+    isClear (FInvokeVirtual "ghcjvm.rts.Fiber" "clearResultBank" "()V") = True
+    isClear _ = False
+    isProject (FCheckCast "ghcjvm.rts.Con$R1") = True
+    isProject _ = False
+    popRInvoke = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+    nextIs code i want = case drop (i + 1) code of
+      (op : _) -> want op
+      _ -> False
+    discards code = [i | (i, op) <- zip [0 :: Int ..] code, op == popRInvoke
+                       , nextIs code i (== FPop)]
+    popStores code = [i | (i, op) <- zip [0 :: Int ..] code, op == popRInvoke
+                        , nextIs code i isStoreRef]
+    isStoreRef (FStoreRef _) = True
+    isStoreRef _ = False
+    findOp want code = case [i | (i, op) <- zip [0 :: Int ..] code, want op] of
+      (i : _) -> Right i
+      _ -> Left "b2 prologue shape disagrees with the ordered reserve/incoming/discard/pops/cont contract"
 
 -- | The transfer window suspending to b3: the putMVar# unit closure is
 -- staged into one bounded REF scratch local before the exact
