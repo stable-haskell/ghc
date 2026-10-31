@@ -72,6 +72,21 @@
 -- 4207, retry-bypass 11) are read-only references here and are never
 -- modified: the four @$wrun*@ wrappers name exactly those four
 -- scenarios through their @$wentry*@ callees.
+--
+-- The Writes chain mirrors a second full real scenario end to end
+-- (wrapper, forward and sat-let rebox continuation over the same int
+-- tables, lowered and joined through the validated boxed tables);
+-- the Discards and Bypass wrappers prove every remaining real
+-- @$wrun*@ identity resolves to its declared handler entry. The
+-- Module static mirrors the real @$trModule@ two-argument shape (a
+-- one-argument Module and a two-argument TrNameS both refuse as
+-- non-statics). The print-driver unit continuation mirrors the real
+-- @main1@ (unit case over a print driver with the @()@ rebuild,
+-- joined through the tables path). The real-tables agreement mirrors
+-- the production constructor table field-for-field (eight rows,
+-- including the unboxed @(##)@\/@MkSolo#@ rows) and proves the boxed
+-- agreement resolves every real index while refusing missing,
+-- mistagged and mislaid rows.
 module Main (main) where
 
 import Control.Monad (unless)
@@ -110,7 +125,7 @@ import ModuleRefTailLower
   , lowerRefTailMethod
   )
 import ModuleStmMainLower
-import ModuleStmMainContext (mkMainContext)
+import ModuleStmMainTables (mkMainTables, mainTablesConIndex)
 
 main :: IO ()
 main = do
@@ -135,6 +150,11 @@ main = do
     , positiveMain1Direct
     , positiveMain1Unit
     , positiveConString
+    , positiveWrunWritesBypass
+    , positiveWritesChain
+    , positiveModuleStatic
+    , positiveMain1OverPrint
+    , positiveRealTables
     , noPrimopProof
     , joins
     ]
@@ -1154,7 +1174,7 @@ positiveRunContRebox = do
   shapeOk <- assert "runSuccess1 proves its worker, result binder and rebox tail"
     (mainRunContProof docContOwed runSuccess1Key
       == Right (MainRunContProof wrunSuccessKey ww2Ident (ContTailRebox satIdent)))
-  tablesOk <- case mkMainContext docContOwed reboxTable of
+  tablesOk <- case mkMainTables docContOwed reboxTable of
     Left err -> assert ("rebox table agreement refused: " ++ err) False
     Right mctx -> and <$> sequence
       [ case lowerMainRunContinuationMethodsWith ctxContRebox mctx docHash srcHash docContOwed runSuccess1SatItem of
@@ -1191,11 +1211,11 @@ positiveRunContRebox = do
       ]
   disagreeOk <- and <$> sequence
     [ assert "disagreeing tag refuses the table agreement"
-        (isLeft (mkMainContext docContOwed [LM.Constructor iConKey 2 ["int"]]))
+        (isLeft (mkMainTables docContOwed [LM.Constructor iConKey 2 ["int"]]))
     , assert "disagreeing layout refuses the table agreement"
-        (isLeft (mkMainContext docContOwed [LM.Constructor iConKey 1 ["lifted"]]))
+        (isLeft (mkMainTables docContOwed [LM.Constructor iConKey 1 ["lifted"]]))
     , assert "missing row refuses the table agreement"
-        (isLeft (mkMainContext docContOwed []))
+        (isLeft (mkMainTables docContOwed []))
     ]
   pure (shapeOk && tablesOk && disagreeOk)
 
@@ -2762,7 +2782,7 @@ positiveMain1Unit = do
   shapeOk <- assert "main1 proves its driver and nullary rebuild tail"
     (mainMain1Proof docMain1Unit main1Key
       == Right (MainMain1Proof drvKey (Main1TailUnit unitConIdent)))
-  tablesOk <- case mkMainContext docMain1Unit unitTable of
+  tablesOk <- case mkMainTables docMain1Unit unitTable of
     Left err -> assert ("unit table agreement refused: " ++ err) False
     Right mctx -> and <$> sequence
       [ case lowerMainMain1MethodsWith ctxMain1Unit mctx docHash srcHash docMain1Unit main1UnitItem of
@@ -2866,11 +2886,15 @@ noPrimopProof = and <$> sequence
   [ assert "every synthetic Main document carries no primop site"
       (all mainDocumentHasNoPrimops
         [docWrun, docMain, docMain6, docFwd, docContImport, docContOwned, docContOwed
-        , docDriver, docUnit, docCon])
+        , docDriver, docUnit, docCon, docWrunDWB, docWrunOneFormal, docWrites
+        , docModule, docModuleOneArg, docTrNameSTwoArg
+        , docMain1Print, docMain1BadDrv, docRealTables])
   , assert "offender list is empty on every synthetic document"
       (all (== []) (map mainPrimopOffenders
         [docWrun, docMain, docMain6, docFwd, docContImport, docContOwned, docContOwed
-        , docDriver, docUnit, docCon]))
+        , docDriver, docUnit, docCon, docWrunDWB, docWrunOneFormal, docWrites
+        , docModule, docModuleOneArg, docTrNameSTwoArg
+        , docMain1Print, docMain1BadDrv, docRealTables]))
   , assert "an injected primop site names its binding"
       (mainPrimopOffenders badDoc == ["main"])
   , assert "an injected primop site fails the admission proof"
@@ -2929,3 +2953,705 @@ joins = and <$> sequence
   ]
   where
     tampered = expectedMain { fmCode = init (fmCode expectedMain) ++ [FLdcInt 1, FIReturn] }
+
+-- ----------------- remaining real wrappers: Discards/Writes/Bypass
+--
+-- The three remaining production wrappers keep the exact spine of
+-- @$wrunSuccess@ (two erased formals, direct saturated application of
+-- the declared handler entry to @void#@, @int@ result) under their
+-- real scenario identities.
+entryHDIdent :: AstIdent
+entryHDIdent = AstIdent BindingEntity (Just "main") (Just "CatchStmEntry") "v" "$wentryHandlerDiscards" Nothing Nothing
+
+entryHDKey :: LM.Identity
+entryHDKey = LM.Identity "binding" "main" "CatchStmEntry" "$wentryHandlerDiscards" "v" Nothing Nothing
+
+entryHDExternal :: AstExternal
+entryHDExternal = AstExternal entryHDIdent 1 "function" "other" (Just [lifted]) Nothing
+
+wrunDIdent :: AstIdent
+wrunDIdent = topMain "$wrunDiscards"
+
+wrunDKey :: LM.Identity
+wrunDKey = topKey "$wrunDiscards"
+
+wrunDItem :: AstItem
+wrunDItem = AstBindGroup False [AstBind (AstBinder wrunDIdent [lifted] (Just True))
+  (AstClosure "reentrant" "dont-care" [] [void0, void1]
+    (AstApp entryHDIdent [AstVar voidPrim]) (Just [intRep]) Nothing)]
+
+entryHWIdent :: AstIdent
+entryHWIdent = AstIdent BindingEntity (Just "main") (Just "CatchStmEntry") "v" "$wentryHandlerWrites" Nothing Nothing
+
+entryHWKey :: LM.Identity
+entryHWKey = LM.Identity "binding" "main" "CatchStmEntry" "$wentryHandlerWrites" "v" Nothing Nothing
+
+entryHWExternal :: AstExternal
+entryHWExternal = AstExternal entryHWIdent 1 "function" "other" (Just [lifted]) Nothing
+
+wrunWIdent :: AstIdent
+wrunWIdent = topMain "$wrunWrites"
+
+wrunWKey :: LM.Identity
+wrunWKey = topKey "$wrunWrites"
+
+wrunWItem :: AstItem
+wrunWItem = AstBindGroup False [AstBind (AstBinder wrunWIdent [lifted] (Just True))
+  (AstClosure "reentrant" "dont-care" [] [void0, void1]
+    (AstApp entryHWIdent [AstVar voidPrim]) (Just [intRep]) Nothing)]
+
+entryRBIdent :: AstIdent
+entryRBIdent = AstIdent BindingEntity (Just "main") (Just "CatchStmEntry") "v" "$wentryRetryBypass" Nothing Nothing
+
+entryRBKey :: LM.Identity
+entryRBKey = LM.Identity "binding" "main" "CatchStmEntry" "$wentryRetryBypass" "v" Nothing Nothing
+
+entryRBExternal :: AstExternal
+entryRBExternal = AstExternal entryRBIdent 1 "function" "other" (Just [lifted]) Nothing
+
+wrunByIdent :: AstIdent
+wrunByIdent = topMain "$wrunBypass"
+
+wrunByKey :: LM.Identity
+wrunByKey = topKey "$wrunBypass"
+
+wrunByItem :: AstItem
+wrunByItem = AstBindGroup False [AstBind (AstBinder wrunByIdent [lifted] (Just True))
+  (AstClosure "reentrant" "dont-care" [] [void0, void1]
+    (AstApp entryRBIdent [AstVar voidPrim]) (Just [intRep]) Nothing)]
+
+docWrunDWB :: AstDoc
+docWrunDWB = AstDoc "2.2-draft" "main" "Main" []
+  [wrunDItem, wrunWItem, wrunByItem] [] []
+  [entryHDExternal, entryHWExternal, entryRBExternal]
+
+wrunWDecl :: RefInfoDecl
+wrunWDecl = RefInfoDecl wrunWKey Function 2 81 "b81"
+
+ctxWrunW :: RefContext
+ctxWrunW = RefContext [entryHWKey] [] [] [wrunWDecl]
+  [LM.Import entryHWKey 1 ["void"] (Just ["int"])] [(entryHWKey, 0)]
+
+expectedWrunWCode :: [FinishedOp]
+expectedWrunWCode =
+  [ FLabel "b81"
+  , FLoadRef 1
+  , FLoadRef 0
+  , FGetField owner "imports" "[Lghcjvm/rts/Info;"
+  , FLdcInt 0
+  , FArrayLoad
+  , FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
+  , FLdcInt 0
+  , FIReturn
+  ]
+
+expectedWrunW :: FinishedMethod
+expectedWrunW = FinishedMethod wrunWKey owner "b81" "(Lghcjvm/rts/Fiber;)I"
+  docHash srcHash 2 [MethodInfo 81 Function "b81" 2 0 0 0 0 False] expectedWrunWCode
+
+-- | A one-formal wrapper over a declared entry: the import-wrapper
+-- spine needs the erased pair, so this matches no Main family.
+wrunOneFormalItem :: AstItem
+wrunOneFormalItem = AstBindGroup False [AstBind (AstBinder wrunWIdent [lifted] (Just True))
+  (AstClosure "reentrant" "dont-care" [] [void0]
+    (AstApp entryHWIdent [AstVar voidPrim]) (Just [intRep]) Nothing)]
+
+docWrunOneFormal :: AstDoc
+docWrunOneFormal = AstDoc "2.2-draft" "main" "Main" [] [wrunOneFormalItem] [] [] [entryHWExternal]
+
+positiveWrunWritesBypass :: IO Bool
+positiveWrunWritesBypass = do
+  shapeOk <- and <$> sequence
+    [ assert "$wrunDiscards classifies to its handler-discards callee"
+        (classifyMainBinding docWrunDWB wrunDKey == Right (KindWRunImport entryHDKey))
+    , assert "$wrunWrites classifies to its handler-writes callee"
+        (classifyMainBinding docWrunDWB wrunWKey == Right (KindWRunImport entryHWKey))
+    , assert "$wrunBypass classifies to its retry-bypass callee"
+        (classifyMainBinding docWrunDWB wrunByKey == Right (KindWRunImport entryRBKey))
+    , assert "$wrunWrites selects the import-wrapper shape"
+        (mainWRunImportShape docWrunDWB wrunWKey)
+    , assert "$wrunWrites callee resolves through the declared import"
+        (mainWRunCallee docWrunDWB wrunWKey == Right entryHWKey)
+    , assert "one-formal wrapper matches no Main family"
+        (classifyMainBinding docWrunOneFormal wrunWKey
+          == Left "stm-main entry body matches no Main family")
+    ]
+  case lowerMainWRunImportMethod ctxWrunW docHash srcHash docWrunDWB wrunWItem of
+    Left err -> assert ("$wrunWrites lowering refused: " ++ err) False
+    Right method -> and <$> sequence
+      [ assert "$wrunWrites emits the exact expected method field-for-field"
+          (method == expectedWrunW)
+      , assert "$wrunWrites dispatches through the imports window at position 0"
+          (FGetField owner "imports" "[Lghcjvm/rts/Info;" `elem` fmCode method)
+      , assert "$wrunWrites returns CONTINUE 0"
+          (drop (length (fmCode method) - 2) (fmCode method) == [FLdcInt 0, FIReturn])
+      , assert "$wrunWrites join re-derives the minted method"
+          (checkStmMainJoin ctxWrunW docHash srcHash docWrunDWB wrunWItem method == Right ())
+      , pure shapeOk
+      ]
+
+-- ----------------- full Writes scenario: wrapper, forward, rebox
+--
+-- The production handler-writes chain keeps the exact spine of the
+-- success chain (forward over the lifted formal, two-level case
+-- continuation with the sat-let @I#@ rebox tail) under its real
+-- scenario identities.
+runWritesIdent :: AstIdent
+runWritesIdent = topMain "runWrites"
+
+runWritesKey :: LM.Identity
+runWritesKey = topKey "runWrites"
+
+runWrites1Ident :: AstIdent
+runWrites1Ident = topMain "runWrites1"
+
+runWrites1Key :: LM.Identity
+runWrites1Key = topKey "runWrites1"
+
+runWritesRhs :: AstRhs
+runWritesRhs = AstClosure "reentrant" "dont-care" [] [etaBinder, void0]
+  (AstApp runWrites1Ident [AstVar etaIdent, AstVar voidPrim]) (Just [lifted]) Nothing
+
+runWritesItem :: AstItem
+runWritesItem = AstBindGroup False [AstBind (AstBinder runWritesIdent [lifted] (Just True)) runWritesRhs]
+
+satWIdent :: AstIdent
+satWIdent = AstIdent BindingEntity Nothing Nothing "v" "runWrites1_sat" Nothing (Just 0)
+
+satWBinder :: AstBinder
+satWBinder = AstBinder satWIdent [lifted] Nothing
+
+runWrites1Rhs :: AstRhs
+runWrites1Rhs = AstClosure "reentrant" "dont-care" [] [dsBinder, void0]
+  (AstCase (AstApp dsIdent []) (AstBinder wildIdent [lifted] Nothing) (AlgAlt intTycon)
+    [AstAlt (DataAlt iCon) [AstBinder wwIdent [intRep] Nothing]
+      (AstCase (AstApp wrunWIdent [AstVar voidPrim, AstVar unitHashVar])
+        (AstBinder wild1Ident [intRep] Nothing) (MultiAlt 1)
+        [AstAlt (DataAlt mkSoloCon) [AstBinder ww2Ident [intRep] Nothing]
+          (AstLet False [AstBind satWBinder (AstConRhs "current" iCon [AstVar ww2Ident] Nothing)]
+            (AstCon mkSoloCon [AstVar satWIdent] []))])])
+  (Just [lifted]) Nothing
+
+runWrites1Item :: AstItem
+runWrites1Item = AstBindGroup False [AstBind (AstBinder runWrites1Ident [lifted] (Just True)) runWrites1Rhs]
+
+docWrites :: AstDoc
+docWrites = AstDoc "2.2-draft" "main" "Main" []
+  [wrunWItem, runWritesItem, runWrites1Item] [intConTable] [intTyconTable]
+  [entryHWExternal, unitHashExternal]
+
+fwdWDecl :: RefInfoDecl
+fwdWDecl = RefInfoDecl runWritesKey Function 2 82 "b82"
+
+contWEntryDecl :: RefInfoDecl
+contWEntryDecl = RefInfoDecl runWrites1Key Function 2 83 "b83"
+
+contWOuterDecl :: RefInfoDecl
+contWOuterDecl = RefInfoDecl
+  (LM.Identity "binding" "main" "Main" "runWrites1" "v" Nothing (Just "resume-outer"))
+  ReturnPoint 1 84 "b84"
+
+contWInnerDecl :: RefInfoDecl
+contWInnerDecl = RefInfoDecl
+  (LM.Identity "binding" "main" "Main" "runWrites1" "v" Nothing (Just "resume-inner"))
+  ReturnPoint 1 85 "b85"
+
+ctxWritesFwd :: RefContext
+ctxWritesFwd = RefContext [] [] [] [fwdWDecl, contWEntryDecl] [] []
+
+ctxWritesCont :: RefContext
+ctxWritesCont = RefContext [] [] []
+  [contWEntryDecl, wrunWDecl, contWOuterDecl, contWInnerDecl] [] []
+
+expectedFwdWCode :: [FinishedOp]
+expectedFwdWCode =
+  [ FLabel "b82"
+  , FLoadRef 1
+  , FLoadRef 0
+  , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+  , FLdcInt 83
+  , FArrayLoad
+  , FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
+  , FLdcInt 0
+  , FIReturn
+  ]
+
+expectedFwdW :: FinishedMethod
+expectedFwdW = FinishedMethod runWritesKey owner "b82" "(Lghcjvm/rts/Fiber;)I"
+  docHash srcHash 2 [MethodInfo 82 Function "b82" 2 0 1 0 0 False] expectedFwdWCode
+
+expectedContWEntryCode :: [FinishedOp]
+expectedContWEntryCode =
+  [ FLabel "b83"
+  , FLoadRef 1
+  , FLdcInt 0
+  , FLdcInt 1
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
+  , FIfNe "b83_ok"
+  , FLoadRef 1
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+  , FIReturn
+  , FLabel "b83_ok"
+  , FLoadRef 1
+  , FLoadRef 0
+  , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+  , FLdcInt 84
+  , FArrayLoad
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FArrayLoad
+  , FArrayStore
+  , FLdcInt 1
+  , FIReturn
+  ]
+
+expectedContWEntry :: FinishedMethod
+expectedContWEntry = FinishedMethod runWrites1Key owner "b83" "(Lghcjvm/rts/Fiber;)I"
+  docHash srcHash 2 [MethodInfo 83 Function "b83" 2 0 1 0 0 False] expectedContWEntryCode
+
+expectedContWOuterCode :: [FinishedOp]
+expectedContWOuterCode =
+  [ FLabel "b84"
+  , FLoadRef 1
+  , FLdcInt 0
+  , FLdcInt 1
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
+  , FIfNe "b84_ok"
+  , FLoadRef 1
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+  , FIReturn
+  , FLabel "b84_ok"
+  , FLoadRef 1
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+  , FPop
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FArrayLoad
+  , FCheckCast "ghcjvm.rts.Con$W1"
+  , FGetField "ghcjvm.rts.Con$W1" "w0" "J"
+  , FStoreWord 2
+  , FLoadRef 1
+  , FLoadRef 0
+  , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+  , FLdcInt 85
+  , FArrayLoad
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+  , FLoadRef 1
+  , FLoadRef 0
+  , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+  , FLdcInt 81
+  , FArrayLoad
+  , FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
+  , FLdcInt 0
+  , FIReturn
+  ]
+
+expectedContWOuter :: FinishedMethod
+expectedContWOuter = FinishedMethod runWrites1Key owner "b84" "(Lghcjvm/rts/Fiber;)I"
+  docHash srcHash 4 [MethodInfo 84 ReturnPoint "b84" 1 0 1 0 0 False] expectedContWOuterCode
+
+expectedContWInnerReboxCode :: [FinishedOp]
+expectedContWInnerReboxCode =
+  [ FLabel "b85"
+  , FLoadRef 1
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+  , FPop
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "w" "[J"
+  , FLdcInt 0
+  , FArrayLoadLong
+  , FStoreWord 2
+  , FNew "ghcjvm.rts.Con$W1"
+  , FDup
+  , FLoadRef 0
+  , FGetField owner "cons" "[Lghcjvm/rts/Info;"
+  , FLdcInt 0
+  , FArrayLoad
+  , FLoadWord 2
+  , FInvokeSpecial "ghcjvm.rts.Con$W1" "<init>" "(Lghcjvm/rts/Info;J)V"
+  , FLoadRef 1
+  , FLdcLong 16
+  , FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"
+  , FStoreRef 4
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FLoadRef 4
+  , FArrayStore
+  , FLdcInt 2
+  , FIReturn
+  ]
+
+expectedContWInnerRebox :: FinishedMethod
+expectedContWInnerRebox = FinishedMethod runWrites1Key owner "b85" "(Lghcjvm/rts/Fiber;)I"
+  docHash srcHash 5 [MethodInfo 85 ReturnPoint "b85" 1 1 0 0 0 False] expectedContWInnerReboxCode
+
+positiveWritesChain :: IO Bool
+positiveWritesChain = do
+  shapeOk <- and <$> sequence
+    [ assert "runWrites forwards to its continuation"
+        (classifyMainBinding docWrites runWritesKey == Right (KindRunForward runWrites1Key))
+    , assert "runWrites1 proves its worker, result binder and rebox tail"
+        (mainRunContProof docWrites runWrites1Key
+          == Right (MainRunContProof wrunWKey ww2Ident (ContTailRebox satWIdent)))
+    , assert "runWrites1 selects the continuation shape"
+        (mainRunContinuationShape docWrites runWrites1Key)
+    ]
+  fwdOk <- case lowerMainBindingMethod ctxWritesFwd docHash srcHash docWrites runWritesItem of
+    Left err -> assert ("runWrites lowering refused: " ++ err) False
+    Right [method] -> and <$> sequence
+      [ assert "runWrites emits the exact expected method field-for-field"
+          (method == expectedFwdW)
+      , assert "runWrites join re-derives the minted method"
+          (checkStmMainJoin ctxWritesFwd docHash srcHash docWrites runWritesItem method == Right ())
+      ]
+    Right _ -> assert "runWrites minted more than one method" False
+  tablesOk <- case mkMainTables docWrites [LM.Constructor iConKey 1 ["int"]] of
+    Left err -> assert ("writes table agreement refused: " ++ err) False
+    Right mctx -> and <$> sequence
+      [ case lowerMainRunContinuationMethodsWith ctxWritesCont mctx docHash srcHash docWrites runWrites1Item of
+          Left err -> assert ("runWrites1 lowering refused: " ++ err) False
+          Right methods -> and <$> sequence
+            [ assert "runWrites1 mints the exact entry/outer/inner triple field-for-field"
+                (methods == [expectedContWEntry, expectedContWOuter, expectedContWInnerRebox])
+            , assert "full With dispatch agrees with the direct lowering"
+                (lowerMainBindingMethodWith ctxWritesCont mctx docHash srcHash docWrites runWrites1Item
+                  == Right [expectedContWEntry, expectedContWOuter, expectedContWInnerRebox])
+            , assert "With join re-derives every triple member"
+                (and [ checkStmMainJoinWith ctxWritesCont mctx docHash srcHash docWrites runWrites1Item m == Right ()
+                     | m <- [expectedContWEntry, expectedContWOuter, expectedContWInnerRebox] ])
+            ]
+      , assert "table-free entrypoint reports the tables message"
+          (lowerMainBindingMethod ctxWritesCont docHash srcHash docWrites runWrites1Item
+            == Left (mainReboxTablesMessage runWrites1Key))
+      ]
+  pure (shapeOk && fwdOk && tablesOk)
+
+-- ----------------- Module constructor static
+--
+-- The production @$trModule@ static wraps two statics under the
+-- @Module@ constructor (the package and module names): a Module row
+-- with any other arity, like a TrNameS row with any other arity, is
+-- no constructor static.
+moduleCon :: AstIdent
+moduleCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "Module" Nothing Nothing
+
+moduleConKey :: LM.Identity
+moduleConKey = LM.Identity "constructor" "ghc-internal" "GHC.Internal.Types" "Module" "d" Nothing Nothing
+
+trModuleIdent :: AstIdent
+trModuleIdent = topMain "$trModule"
+
+trModuleKey :: LM.Identity
+trModuleKey = topKey "$trModule"
+
+trModuleRhs :: AstRhs
+trModuleRhs = AstConRhs "dont-care" moduleCon [AstVar (topMain "$trModule3"), AstVar (topMain "$trModule1")] Nothing
+
+trModuleItem :: AstItem
+trModuleItem = AstBindGroup False [AstBind (AstBinder trModuleIdent [lifted] (Just True)) trModuleRhs]
+
+docModule :: AstDoc
+docModule = AstDoc "2.2-draft" "main" "Main" [] [trModuleItem] [] [] []
+
+moduleOneArgItem :: AstItem
+moduleOneArgItem = AstBindGroup False [AstBind (AstBinder trModuleIdent [lifted] (Just True))
+  (AstConRhs "dont-care" moduleCon [AstVar (topMain "$trModule3")] Nothing)]
+
+docModuleOneArg :: AstDoc
+docModuleOneArg = AstDoc "2.2-draft" "main" "Main" [] [moduleOneArgItem] [] [] []
+
+trNameSTwoArgItem :: AstItem
+trNameSTwoArgItem = AstBindGroup False [AstBind (AstBinder trModule3Ident [lifted] (Just True))
+  (AstConRhs "dont-care" trNameSIdent [AstVar (topMain "$trModule4"), AstVar (topMain "$trModule2")] Nothing)]
+
+docTrNameSTwoArg :: AstDoc
+docTrNameSTwoArg = AstDoc "2.2-draft" "main" "Main" [] [trNameSTwoArgItem] [] [] []
+
+positiveModuleStatic :: IO Bool
+positiveModuleStatic = and <$> sequence
+  [ assert "$trModule classifies as a Module static"
+      (classifyMainBinding docModule trModuleKey == Right KindModuleCon)
+  , assert "$trModule lowering fails closed with the exact owed message"
+      (lowerMainBindingMethod ctxMain docHash srcHash docModule trModuleItem
+        == Left (owedConStaticMessage trModuleKey))
+  , assert "one-argument Module matches no constructor static"
+      (classifyMainBinding docModuleOneArg trModuleKey
+        == Left "stm-main constructor static is not a TrNameS/Module static")
+  , assert "two-argument TrNameS matches no constructor static"
+      (classifyMainBinding docTrNameSTwoArg trModule3Key
+        == Left "stm-main constructor static is not a TrNameS/Module static")
+  , assert "tail-only entry point declines the Module item"
+      (isLeft (lowerMainTailMethod ctxMain docHash srcHash docModule trModuleItem))
+  ]
+
+-- ----------------- unit continuation over a print driver
+--
+-- The production @main1@ cases on the print driver (not a direct-tail
+-- driver) and rebuilds @()@ under the erased @MkSolo#@ wrapper: the
+-- proof must accept the print driver, and the rebuild lowers through
+-- the validated boxed tables.
+main1PrintRhs :: AstRhs
+main1PrintRhs = AstClosure "reentrant" "dont-care" [] [void0]
+  (AstCase (AstApp drvPIdent [AstVar voidPrim])
+    (AstBinder wwIdent [] Nothing) (MultiAlt 0)
+    [AstAlt (DataAlt unitHashCon) [] (AstCon mkSoloCon [AstVar unitConVar] [])])
+  (Just [lifted]) Nothing
+
+main1PrintItem :: AstItem
+main1PrintItem = AstBindGroup False [AstBind (AstBinder main1Ident [lifted] (Just True)) main1PrintRhs]
+
+docMain1Print :: AstDoc
+docMain1Print = AstDoc "2.2-draft" "main" "Main" []
+  [wrunPItem, mainPItem, drvPItem, main1PrintItem] [unitConTable] []
+  [ entryPExtternal
+  , unitHashExternal
+  , itosExternal
+  , unpackExternal
+  , hputExternal
+  , nilExternal
+  , stdoutExternal
+  , trueExternal
+  ]
+
+main1PrintEntryDecl :: RefInfoDecl
+main1PrintEntryDecl = RefInfoDecl main1Key Function 1 71 "b71"
+
+main1PrintResumeDecl :: RefInfoDecl
+main1PrintResumeDecl = RefInfoDecl
+  (LM.Identity "binding" "main" "Main" "main1" "v" Nothing (Just "resume"))
+  ReturnPoint 1 72 "b72"
+
+ctxMain1Print :: RefContext
+ctxMain1Print = RefContext [] [] []
+  [main1PrintEntryDecl, main1PrintResumeDecl, drvPEntryDecl, drvPResume1Decl, wrunPDecl] [] []
+
+expectedMain1PrintEntryCode :: [FinishedOp]
+expectedMain1PrintEntryCode =
+  [ FLabel "b71"
+  , FLoadRef 1
+  , FLdcInt 0
+  , FLdcInt 1
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
+  , FIfNe "b71_ok"
+  , FLoadRef 1
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+  , FIReturn
+  , FLabel "b71_ok"
+  , FLoadRef 1
+  , FLoadRef 0
+  , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+  , FLdcInt 72
+  , FArrayLoad
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+  , FLoadRef 1
+  , FLoadRef 0
+  , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+  , FLdcInt 41
+  , FArrayLoad
+  , FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
+  , FLdcInt 0
+  , FIReturn
+  ]
+
+expectedMain1PrintEntry :: FinishedMethod
+expectedMain1PrintEntry = FinishedMethod main1Key owner "b71" "(Lghcjvm/rts/Fiber;)I"
+  docHash srcHash 2 [MethodInfo 71 Function "b71" 1 0 0 0 0 False] expectedMain1PrintEntryCode
+
+expectedMain1PrintResumeCode :: [FinishedOp]
+expectedMain1PrintResumeCode =
+  [ FLabel "b72"
+  , FLoadRef 1
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+  , FPop
+  , FNew "ghcjvm.rts.Con$C0"
+  , FDup
+  , FLoadRef 0
+  , FGetField owner "cons" "[Lghcjvm/rts/Info;"
+  , FLdcInt 0
+  , FArrayLoad
+  , FInvokeSpecial "ghcjvm.rts.Con$C0" "<init>" "(Lghcjvm/rts/Info;)V"
+  , FLoadRef 1
+  , FLdcLong 8
+  , FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"
+  , FStoreRef 2
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FLoadRef 2
+  , FArrayStore
+  , FLdcInt 2
+  , FIReturn
+  ]
+
+expectedMain1PrintResume :: FinishedMethod
+expectedMain1PrintResume = FinishedMethod main1Key owner "b72" "(Lghcjvm/rts/Fiber;)I"
+  docHash srcHash 3 [MethodInfo 72 ReturnPoint "b72" 1 0 0 0 0 False] expectedMain1PrintResumeCode
+
+-- | The unit continuation over a non-driver: @main1@ can only enter a
+-- lowering driver, so the whole binding stays owed.
+badMain1Rhs :: AstRhs
+badMain1Rhs = AstClosure "reentrant" "dont-care" [] [void0]
+  (AstCase (AstApp wrunPIdent [AstVar voidPrim])
+    (AstBinder wwIdent [] Nothing) (MultiAlt 0)
+    [AstAlt (DataAlt unitHashCon) [] (AstApp doneStepIdent [AstVar voidPrim])])
+  (Just [lifted]) Nothing
+
+badMain1Item :: AstItem
+badMain1Item = AstBindGroup False [AstBind (AstBinder main1Ident [lifted] (Just True)) badMain1Rhs]
+
+docMain1BadDrv :: AstDoc
+docMain1BadDrv = AstDoc "2.2-draft" "main" "Main" [] [wrunPItem, badMain1Item] [] [] []
+
+positiveMain1OverPrint :: IO Bool
+positiveMain1OverPrint = do
+  shapeOk <- assert "main1 over a print driver proves its driver and rebuild tail"
+    (mainMain1Proof docMain1Print main1Key
+      == Right (MainMain1Proof drvPKey (Main1TailUnit unitConIdent)))
+  tablesOk <- case mkMainTables docMain1Print unitTable of
+    Left err -> assert ("print-driver unit table agreement refused: " ++ err) False
+    Right mctx -> and <$> sequence
+      [ case lowerMainMain1MethodsWith ctxMain1Print mctx docHash srcHash docMain1Print main1PrintItem of
+          Left err -> assert ("main1 over print lowering refused: " ++ err) False
+          Right methods -> and <$> sequence
+            [ assert "main1 over print mints the exact entry/resume pair field-for-field"
+                (methods == [expectedMain1PrintEntry, expectedMain1PrintResume])
+            , assert "full With dispatch agrees with the direct lowering"
+                (lowerMainBindingMethodWith ctxMain1Print mctx docHash srcHash docMain1Print main1PrintItem
+                  == Right [expectedMain1PrintEntry, expectedMain1PrintResume])
+            , assert "With join re-derives every pair member"
+                (and [ checkStmMainJoinWith ctxMain1Print mctx docHash srcHash docMain1Print main1PrintItem m == Right ()
+                     | m <- [expectedMain1PrintEntry, expectedMain1PrintResume] ])
+            ]
+      , assert "table-free entrypoint reports the tables message"
+          (lowerMainMain1Methods ctxMain1Print docHash srcHash docMain1Print main1PrintItem
+            == Left (mainMain1TablesMessage main1Key))
+      , assert "main1 over a non-driver refuses with the exact owed message"
+          (mainMain1Proof docMain1BadDrv main1Key == Left (owedMain1Message main1Key))
+      ]
+  pure (shapeOk && tablesOk)
+
+-- ----------------- production constructor table agreement
+--
+-- The production capture declares eight constructor rows; @(##)@ and
+-- @MkSolo#@ decode as @UnboxedLayout "tuple"@ (no field
+-- representations, no runtime value) and are skipped, so the six
+-- boxed rows agree in document order. Every other deviation --
+-- missing, mistagged or mislaid row -- refuses.
+unitTycon :: AstIdent
+unitTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Tuple") "t" "Unit" Nothing Nothing
+
+hashTycon :: AstIdent
+hashTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Unit#" Nothing Nothing
+
+soloTycon :: AstIdent
+soloTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Solo#" Nothing Nothing
+
+moduleTycon :: AstIdent
+moduleTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Module" Nothing Nothing
+
+trNameTycon :: AstIdent
+trNameTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "TrName" Nothing Nothing
+
+boolTycon :: AstIdent
+boolTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Bool" Nothing Nothing
+
+listTycon :: AstIdent
+listTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "List" Nothing Nothing
+
+unitConRow :: AstConstructor
+unitConRow = AstConstructor unitConIdent unitTycon 1 0 (FieldReps [])
+
+hashConRow :: AstConstructor
+hashConRow = AstConstructor unitHashCon hashTycon 1 0 (UnboxedLayout "tuple")
+
+soloConRow :: AstConstructor
+soloConRow = AstConstructor mkSoloCon soloTycon 1 1 (UnboxedLayout "tuple")
+
+moduleConRow :: AstConstructor
+moduleConRow = AstConstructor moduleCon moduleTycon 1 2 (FieldReps [lifted, lifted])
+
+trNameSConRow :: AstConstructor
+trNameSConRow = AstConstructor trNameSIdent trNameTycon 1 1 (FieldReps [addrRep])
+
+trueCon :: AstIdent
+trueCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "True" Nothing Nothing
+
+trueConKey :: LM.Identity
+trueConKey = LM.Identity "constructor" "ghc-internal" "GHC.Internal.Types" "True" "d" Nothing Nothing
+
+trueConRow :: AstConstructor
+trueConRow = AstConstructor trueCon boolTycon 2 0 (FieldReps [])
+
+nilCon :: AstIdent
+nilCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "[]" Nothing Nothing
+
+nilConKey :: LM.Identity
+nilConKey = LM.Identity "constructor" "ghc-internal" "GHC.Internal.Types" "[]" "d" Nothing Nothing
+
+nilConRow :: AstConstructor
+nilConRow = AstConstructor nilCon listTycon 1 0 (FieldReps [])
+
+trNameSConKey :: LM.Identity
+trNameSConKey = LM.Identity "constructor" "ghc-internal" "GHC.Internal.Types" "TrNameS" "d" Nothing Nothing
+
+-- | The production boxed rows in document order: @()@, @I#@, @Module@,
+-- @TrNameS@, @True@, @[]@. The two unboxed rows need no request rows.
+realBoxedTable :: [LM.Constructor]
+realBoxedTable =
+  [ LM.Constructor unitConKey 1 []
+  , LM.Constructor iConKey 1 ["int"]
+  , LM.Constructor moduleConKey 1 ["lifted", "lifted"]
+  , LM.Constructor trNameSConKey 1 ["addr"]
+  , LM.Constructor trueConKey 2 []
+  , LM.Constructor nilConKey 1 []
+  ]
+
+docRealTables :: AstDoc
+docRealTables = AstDoc "2.2-draft" "main" "Main" []
+  [wrunItem]
+  [unitConRow, hashConRow, intConTable, soloConRow, moduleConRow, trNameSConRow, trueConRow, nilConRow]
+  []
+  []
+
+positiveRealTables :: IO Bool
+positiveRealTables =
+  case mkMainTables docRealTables realBoxedTable of
+    Left err -> assert ("real-table agreement refused: " ++ err) False
+    Right tbl -> and <$> sequence
+      [ assert "real I# resolves to index 1"
+          (mainTablesConIndex tbl iCon ["int"] == Right 1)
+      , assert "real () resolves to index 0"
+          (mainTablesConIndex tbl unitConIdent [] == Right 0)
+      , assert "real Module resolves to index 2"
+          (mainTablesConIndex tbl moduleCon ["lifted", "lifted"] == Right 2)
+      , assert "real TrNameS resolves to index 3"
+          (mainTablesConIndex tbl trNameSIdent ["addr"] == Right 3)
+      , assert "real True resolves to index 4"
+          (mainTablesConIndex tbl trueCon [] == Right 4)
+      , assert "real [] resolves to index 5"
+          (mainTablesConIndex tbl nilCon [] == Right 5)
+      , assert "unboxed token resolves to no cons index"
+          (isLeft (mainTablesConIndex tbl unitHashCon []))
+      , assert "unboxed rows need no request rows: six boxed rows agree over eight source rows"
+          (length realBoxedTable == 6)
+      , assert "missing row refuses the real-table agreement"
+          (isLeft (mkMainTables docRealTables (init realBoxedTable)))
+      , assert "mistagged row refuses the real-table agreement"
+          (isLeft (mkMainTables docRealTables (map mistag realBoxedTable)))
+      , assert "mislaid row refuses the real-table agreement"
+          (isLeft (mkMainTables docRealTables (map mislay realBoxedTable)))
+      ]
+  where
+    mistag row
+      | LM.ctorId row == iConKey = row { LM.ctorTag = 9 }
+      | otherwise = row
+    mislay row
+      | LM.ctorId row == iConKey = row { LM.ctorFieldReps = ["lifted"] }
+      | otherwise = row
