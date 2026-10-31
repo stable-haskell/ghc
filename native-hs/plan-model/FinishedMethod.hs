@@ -2045,7 +2045,16 @@ checkPapOperand ctx owner moduleMethods = go
 -- count.
 checkFrameDiscipline :: String -> [FinishedOp] -> Either String ()
 checkFrameDiscipline ctx code
-  | hasBoolPush = checkBoolPushRole
+  -- The closed bool-push role governs only the reserve-free dispatch
+  -- frames (a frame push with no explicit reserve). A frame-pushing
+  -- entry that explicitly reserves (the bypass entry: one reserve
+  -- before the resume pushInfo plus the boolean-push application)
+  -- falls through to the entry role below, which pins exactly one
+  -- reserve before mutation with an untouched reserveFailed return.
+  -- The bool-push arm previously refused every reserve-carrying
+  -- method up front, so no previously passing method changes
+  -- verdict; a dedicated bypass-entry role remains follow-up work.
+  | hasBoolPush && not hasReserve = checkBoolPushRole
   | not (any isFrameInvoke code) = Right ()
   | hasApplicationPush && not hasReserve =
       Left ("application frame push without a reserve at " ++ ctx)
