@@ -88,6 +88,7 @@ main = do
     , directRequestRefusals
     , satPositive
     , satRefusals
+    , satPrivateRow
     , failClosedSkeletons
     , admissionsPin
     , joins
@@ -1117,6 +1118,24 @@ satRefusals = and <$> sequence
     satNoHandlerReq = satFullReq { mrBindings = [satFullEntryBinding] }
     satCollisionReq = satFullReq { mrBindings = [satFullEntryBinding, satHandlerBinding { mbLabel = Just 22 }] }
     caseSatAlt = RefCaseBodyAlt satEntryKey 21 Function 2 21 [satHandlerKey] [] ["unlifted", "void"] ["lifted"] []
+
+-- | The sat private FUNCTION row: the sibling action method's method
+-- info at request @L+1@, derived from the same capture plan as the
+-- entry. Exact row for the production-shape fixture, empty outside
+-- the sat family, refusal on multi-sat and on label overflow.
+satPrivateRow :: IO Bool
+satPrivateRow = and <$> sequence
+  [ assert "sat private row files the L+1 Function action info"
+      (stmSatPrivateMethodInfos satDoc satEntryKey 21
+        == Right [MethodInfo 22 Function "prot_sat" 1 0 1 0 0 False])
+  , assert "sat private row is empty outside the sat family"
+      (stmSatPrivateMethodInfos dirDoc dirEntryKey 11 == Right [])
+  , assert "sat private row refuses a multi-sat family"
+      (stmSatPrivateMethodInfos satMultiDoc satEntryKey 21
+        == Left "stm catchSTM# sat private row needs exactly one sat action")
+  , assert "sat private row refuses label overflow"
+      (isLeft (stmSatPrivateMethodInfos satDoc satEntryKey 2147483647))
+  ]
 
 -- --------------------------------------- fail-closed skeleton lanes
 

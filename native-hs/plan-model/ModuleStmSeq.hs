@@ -75,6 +75,11 @@ module ModuleStmSeq
   , stmWriteValueDiagnosis
   , sourceWriteValueParts
   , lowerStmWriteValueMethod
+  , unitConIdent
+  , valuePayload
+  , isConStatic
+  , isVoidToken
+  , conStaticSlot
   , StmRaiseCafShape (..)
   , stmRaiseCafShape
   , stmRaiseCafFacts
