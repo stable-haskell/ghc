@@ -988,10 +988,25 @@ public final class FinishedModuleReplay {
       // signal the STM terminal lowerings emit, verified against
       // Stm.writeTVar (deferred write into Fiber.currentTxn, faults
       // outside atomically#) and Stm.retry (marks the txn and raises
-      // HsException.STM_RETRY). No other Stm entry admits here.
+      // HsException.STM_RETRY). No other Stm entry admits here; the
+      // remaining dispatch frames (AtomicallyFrame/CatchStmFrame
+      // pushes, Stm.newTVar/Stm.readTVarIO) ride the owed application
+      // lanes, not this list.
       new String[] {"ghcjvm.rts.Stm", "writeTVar",
           "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V"},
-      new String[] {"ghcjvm.rts.Stm", "retry", "(Lghcjvm/rts/Fiber;)I"});
+      new String[] {"ghcjvm.rts.Stm", "retry", "(Lghcjvm/rts/Fiber;)I"},
+      // Additive STM application slice: the exact dispatch-frame
+      // install and action entry the direct catchRetry# application
+      // lowering emits, verified against CatchRetryFrame.push (atomic
+      // 2W4R reserve, begins the left child) and
+      // Stm.enterNullaryAction (void-step entry of the action Pap
+      // through Apply.applyVoid). The closed bool-push role in
+      // checkFrameDiscipline pins the exact window; no other frame or
+      // nesting entry admits here.
+      new String[] {"ghcjvm.rts.CatchRetryFrame", "push",
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"},
+      new String[] {"ghcjvm.rts.Stm", "enterNullaryAction",
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"});
 
   /**
    * Scaffold-owned module tables, read exactly as the current Codegen
@@ -2759,6 +2774,18 @@ public final class FinishedModuleReplay {
   }
 
   /** Reserve frame capacity before any admitted frame push or pop role. */
+  /** STM-family dispatch installs: the atomic bool-push reserve lives inside. */
+  private static final String[] BOOL_PUSH_RETRY = {"ghcjvm.rts.CatchRetryFrame",
+      "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"};
+  private static final String[] BOOL_PUSH_STM = {"ghcjvm.rts.CatchStmFrame",
+      "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"};
+  private static final String[] BOOL_PUSH_ATOMIC = {"ghcjvm.rts.AtomicallyFrame",
+      "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Z"};
+  private static final String[] ENTER_NULLARY = {"ghcjvm.rts.Stm", "enterNullaryAction",
+      "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"};
+  private static final String[] PAP_OF_FUNCTION = {"ghcjvm.rts.Pap", "ofFunction",
+      "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"};
+
   private static void checkFrameDiscipline(String ctx, List<Op> code) {
     List<Integer> reserves = new ArrayList<>();
     List<Integer> failed = new ArrayList<>();
@@ -2808,6 +2835,25 @@ public final class FinishedModuleReplay {
           || isTriple(new String[] {"ghcjvm.rts.Fiber", "popW", "()J"},
               call.owner(), call.name(), call.descriptor());
     }
+    // The closed STM-family bool-push role fires on its exact install
+    // statics alone; every legacy reserve/pop refusal below is
+    // untouched. A method carrying a bool push never reaches the
+    // generic roles: the atomic reserve lives inside the push, so an
+    // explicit reserve would be a second claim, not a missing one.
+    List<Integer> boolPush = new ArrayList<>();
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof InvokeOp call && call.op().equals("invokestatic")
+          && (isTriple(BOOL_PUSH_RETRY, call.owner(), call.name(), call.descriptor())
+              || isTriple(BOOL_PUSH_STM, call.owner(), call.name(), call.descriptor())
+              || isTriple(BOOL_PUSH_ATOMIC, call.owner(), call.name(),
+                  call.descriptor()))) {
+        boolPush.add(i);
+      }
+    }
+    if (!boolPush.isEmpty()) {
+      checkBoolPushRole(ctx, code, boolPush);
+      return;
+    }
     // Existing standalone operation probes remain a whitelist test. The
     // reserve role is activated by the new generic-application carriers.
     if (!frame || !newCarrier) return;
@@ -2845,6 +2891,103 @@ public final class FinishedModuleReplay {
         throw new FinishedRefused("frame popR is not discarded with pop at " + ctx);
       }
     }
+  }
+
+  /**
+   * Closed bool-push role for the STM-family dispatch frames: the
+   * fiber plus one-or-more owned {@code Pap} operand windows, exactly
+   * one frame-push static, the {@code IfNe} success edge, the
+   * untouched {@code reserveFailed} failure return, and the success
+   * edge re-entering the SAME first {@code Pap} action through
+   * {@code Stm.enterNullaryAction}. The {@code Pap} windows keep
+   * their generic {@code checkPapOperand} admission; this role only
+   * pins that the re-entered action is the first operand, never a
+   * swapped sibling, with no raw pushes or pops anywhere.
+   */
+  private static void checkBoolPushRole(String ctx, List<Op> code, List<Integer> boolPush) {
+    if (boolPush.size() != 1) {
+      throw new FinishedRefused("bool frame push is not exactly one install at " + ctx);
+    }
+    for (Op op : code) {
+      if (op instanceof InvokeOp call && call.op().equals("invokevirtual")
+          && call.owner().equals("ghcjvm.rts.Fiber")) {
+        if (call.name().equals("reserve") || call.name().equals("reserveCurrentSegment")) {
+          throw new FinishedRefused("bool frame push carries an explicit reserve at " + ctx);
+        }
+        if (call.name().equals("pushW") || call.name().equals("pushR")
+            || call.name().equals("pushInfo") || call.name().equals("popR")
+            || call.name().equals("popW")) {
+          throw new FinishedRefused("bool frame push carries raw push or pop effects at " + ctx);
+        }
+      }
+    }
+    long failed = code.stream().filter(op -> op.equals(new InvokeOp("invokevirtual",
+        "ghcjvm.rts.Fiber", "reserveFailed", "()I"))).count();
+    if (failed != 1) {
+      throw new FinishedRefused(
+          "bool frame push lacks exactly one reserve_failed return at " + ctx);
+    }
+    int p = boolPush.get(0);
+    if (!(code.get(0) instanceof LabelOp) || !code.get(1).equals(new LoadOp("aload", 1))) {
+      throw new FinishedRefused(
+          "bool frame push prefix is not the fiber plus Pap operands at " + ctx);
+    }
+    int j = 2;
+    int paps = 0;
+    while (j < p) {
+      if (!isPapWindow(code, j)) {
+        throw new FinishedRefused(
+            "bool frame push prefix carries a non-Pap operand at " + ctx);
+      }
+      j += 5;
+      paps++;
+    }
+    if (paps < 1 || j != p) {
+      throw new FinishedRefused(
+          "bool frame push prefix is not the fiber plus Pap operands at " + ctx);
+    }
+    // The install, failure edge and success re-entry are one exact
+    // 14-op window: push, IfNe, fiber, reserveFailed, ireturn, label,
+    // fiber, Pap window, enterNullaryAction, ireturn.
+    if (code.size() != p + 14
+        || !(code.get(p + 1) instanceof IfNeOp branch)
+        || !code.get(p + 2).equals(new LoadOp("aload", 1))
+        || !code.get(p + 3).equals(new InvokeOp("invokevirtual",
+            "ghcjvm.rts.Fiber", "reserveFailed", "()I"))
+        || !(code.get(p + 4) instanceof IReturnOp)
+        || !(code.get(p + 5) instanceof LabelOp ready)
+        || !ready.name().equals(branch.target())
+        || !code.get(p + 6).equals(new LoadOp("aload", 1))
+        || !isPapWindow(code, p + 7)
+        || !code.get(p + 12).equals(new InvokeOp("invokestatic",
+            ENTER_NULLARY[0], ENTER_NULLARY[1], ENTER_NULLARY[2]))
+        || !(code.get(p + 13) instanceof IReturnOp)) {
+      throw new FinishedRefused(
+          "bool frame push lacks its exact install-failure edge at " + ctx);
+    }
+    List<List<Op>> windows = new ArrayList<>();
+    for (int k = 0; k + 4 < code.size(); k++) {
+      if (isPapWindow(code, k)) {
+        windows.add(List.copyOf(code.subList(k, k + 5)));
+      }
+    }
+    if (windows.size() < 2 || !windows.get(windows.size() - 1).equals(windows.get(0))) {
+      throw new FinishedRefused(
+          "bool frame push success edge does not re-enter the first Pap action at " + ctx);
+    }
+  }
+
+  /** One owned {@code Pap.ofFunction} operand window off the module receiver. */
+  private static boolean isPapWindow(List<Op> code, int j) {
+    return j + 4 < code.size()
+        && code.get(j).equals(new LoadOp("aload", 0))
+        && code.get(j + 1) instanceof FieldOp field
+        && field.op().equals("getfield") && field.name().equals("infos")
+        && field.descriptor().equals("[Lghcjvm/rts/Info;")
+        && code.get(j + 2) instanceof LdcIntOp
+        && code.get(j + 3) instanceof ArrayOp array && array.op().equals("aaload")
+        && code.get(j + 4) instanceof InvokeOp call && call.op().equals("invokestatic")
+        && isTriple(PAP_OF_FUNCTION, call.owner(), call.name(), call.descriptor());
   }
 
   private static boolean isField(

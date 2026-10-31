@@ -32,6 +32,7 @@ main = do
   applicationCarrierControls
   mvarForkAdmission
   catchPushAdmission
+  boolPushAdmission
   byteStoreRow
   putStrLn "FinishedMethodCheck: focused checks passed"
 
@@ -1003,6 +1004,93 @@ catchPushAdmission = do
     (isLeft (run (replaceAt 22 (FLdcInt 0) install) 4))
   assert "catch install with a written mask refuses"
     (isLeft (run (take 16 install ++ [FLoadRef 1, FPutField "ghcjvm.rts.Fiber" "mask" "I"] ++ drop 18 install) 4))
+
+-- | Closed STM-family bool-push admission: the exact fiber plus Pap
+-- operands, one frame-push static, the @IfNe@ success edge, the
+-- untouched @reserveFailed@ failure return, and the success edge
+-- re-entering the SAME first Pap action through
+-- @Stm.enterNullaryAction@. Positive pins the direct-@catchRetry#@
+-- shape field-for-field; the role-level rows pin the sibling triples
+-- and every closed-window deviation (missing push, malformed branch,
+-- altered re-entry operand, stray pushes, explicit reserve). No JVM
+-- execution: these are structural facts about validation, not a run.
+boolPushAdmission :: IO ()
+boolPushAdmission = do
+  let (provided, labelMap) = pools
+      leftInfo = MethodInfo 3 Function "f3" 1 0 0 0 0 False
+      rightInfo = MethodInfo 4 Function "f4" 1 0 0 0 0 False
+      pap idx =
+        [ FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt idx, FArrayLoad
+        , FInvokeStatic "ghcjvm.rts.Pap" "ofFunction" "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
+        ]
+      retryPush = FInvokeStatic "ghcjvm.rts.CatchRetryFrame" "push"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"
+      stmPush = FInvokeStatic "ghcjvm.rts.CatchStmFrame" "push"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"
+      atomicPush = FInvokeStatic "ghcjvm.rts.AtomicallyFrame" "push"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Z"
+      enterNullary = FInvokeStatic "ghcjvm.rts.Stm" "enterNullaryAction"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
+      failed = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+      install =
+        [ FLabel "b0", FLoadRef 1 ] ++ pap 3 ++ pap 4 ++
+        [ retryPush, FIfNe "b0ok", FLoadRef 1, failed
+        , FIReturn, FLabel "b0ok", FLoadRef 1 ] ++ pap 3 ++
+        [ enterNullary, FIReturn ]
+      method = FinishedMethod
+        vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 2
+        [thunkInfo, leftInfo, rightInfo] install
+      run code locals =
+        let m = method { fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethod provided labelMap [m] m
+  assert "bool-push catchRetry# install validates"
+    (run install 2 == Right ())
+  assert "bool-push swapped re-entry refuses"
+    (run (take 21 install ++ [FLdcInt 4] ++ drop 22 install) 2
+      == Left ("bool frame push success edge does not re-enter the first Pap action at method(hs/u/M.b0)"))
+  assert "bool-push altered entry triple refuses"
+    (isLeft (run (take 24 install ++
+      [FInvokeStatic "ghcjvm.rts.Apply" "applyVoid" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"] ++
+      drop 25 install) 2))
+  assert "bool-push missing install refuses"
+    (run (take 12 install ++ drop 13 install) 2
+      == Left ("frame carrier without a reserve or pop role at method(hs/u/M.b0)"))
+  assert "bool-push retargeted branch refuses"
+    (isLeft (run (replaceAt 13 (FIfNe "b0") install) 2))
+  assert "bool-push stray push effect refuses"
+    (isLeft (run (take 25 install ++
+      [FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"] ++
+      drop 25 install) 2))
+  assert "bool-push explicit reserve refuses"
+    (isLeft (run ([FLabel "b0", FLoadRef 1, FLdcInt 0, FLdcInt 1,
+      FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z", FIfNe "b0go",
+      FLoadRef 1, failed, FIReturn, FLabel "b0go"] ++ drop 1 install) 2))
+  assert "bool-push forged install descriptor refuses"
+    (isLeft (run (replaceAt 12 (FInvokeStatic "ghcjvm.rts.CatchRetryFrame" "push"
+      "(Lghcjvm/rts/Fiber;)Z") install) 2))
+  assert "bool-push single-operand catchSTM# role validates"
+    (checkFrameDiscipline "ctx"
+      ([FLabel "b0", FLoadRef 1] ++ pap 3 ++
+       [stmPush, FIfNe "b0ok", FLoadRef 1, failed
+       , FIReturn, FLabel "b0ok", FLoadRef 1] ++ pap 3 ++
+       [enterNullary, FIReturn] )
+      == Right ())
+  assert "bool-push single-operand atomically# role validates"
+    (checkFrameDiscipline "ctx"
+      ([FLabel "b0", FLoadRef 1] ++ pap 3 ++
+       [atomicPush, FIfNe "b0ok", FLoadRef 1, failed
+       , FIReturn, FLabel "b0ok", FLoadRef 1] ++ pap 3 ++
+       [enterNullary, FIReturn] )
+      == Right ())
+  assert "bool-push normal CatchFrame geometry never takes this role"
+    (checkFrameDiscipline "ctx"
+      ([FLabel "b0", FLoadRef 1] ++ pap 3 ++
+       [FInvokeStatic "ghcjvm.rts.CatchFrame" "pushCompiled"
+          "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Info;Ljava/lang/Object;I)Z",
+        FIfNe "b0ok", FLoadRef 1, failed
+       , FIReturn, FLabel "b0ok", FLoadRef 1] ++ pap 3 ++
+       [enterNullary, FIReturn] )
+      == Left ("frame carrier without a reserve or pop role at ctx"))
 
 -- | Single textual substitution; the test inputs are fixed strings,
 -- so a missing needle is a test bug, not a refusal case.

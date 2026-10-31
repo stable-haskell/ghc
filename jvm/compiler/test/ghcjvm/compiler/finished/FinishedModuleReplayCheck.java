@@ -86,6 +86,58 @@ public final class FinishedModuleReplayCheck {
   private static final String PUSH_INFO =
       "{\"descriptor\":\"(Lghcjvm/rts/Info;)V\",\"name\":\"pushInfo\","
           + "\"op\":\"invokevirtual\",\"owner\":\"ghcjvm.rts.Fiber\"}";
+
+  // Closed STM-family bool-push fixtures: the direct-catchRetry#
+  // install the native lowering emits. The fiber plus two owned Pap
+  // operand windows, one CatchRetryFrame.push, the IfNe success edge,
+  // the untouched reserveFailed failure return, and the success edge
+  // re-entering the first Pap action through
+  // Stm.enterNullaryAction. Indices 3 and 4 are declared FUNCTION
+  // infos below, so the generic Pap-operand admission holds and the
+  // role pins only the first-action re-entry.
+  private static final String INFO3 =
+      "{\"capture_words_full_width\":false,\"formal_arity\":1,"
+          + "\"incoming_r\":0,\"incoming_w\":0,\"index\":3,\"kind\":\"function\","
+          + "\"name\":\"f3\",\"saved_r\":0,\"saved_w\":0}";
+  private static final String INFO4 =
+      "{\"capture_words_full_width\":false,\"formal_arity\":1,"
+          + "\"incoming_r\":0,\"incoming_w\":0,\"index\":4,\"kind\":\"function\","
+          + "\"name\":\"f4\",\"saved_r\":0,\"saved_w\":0}";
+  private static final String PAP_OF_FUNCTION =
+      "{\"descriptor\":\"(Lghcjvm/rts/Info;)\",\"name\":\"ofFunction\","
+          + "\"op\":\"invokestatic\",\"owner\":\"ghcjvm.rts.Pap\"}";
+  private static final String RESERVE_FAILED =
+      "{\"descriptor\":\"()I\",\"name\":\"reserveFailed\","
+          + "\"op\":\"invokevirtual\",\"owner\":\"ghcjvm.rts.Fiber\"}";
+  private static final String RETRY_PUSH =
+      "{\"descriptor\":\"(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)\","
+          + "\"name\":\"push\",\"op\":\"invokestatic\","
+          + "\"owner\":\"ghcjvm.rts.CatchRetryFrame\"}";
+  private static final String ENTER_NULLARY =
+      "{\"descriptor\":\"(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I\","
+          + "\"name\":\"enterNullaryAction\",\"op\":\"invokestatic\","
+          + "\"owner\":\"ghcjvm.rts.Stm\"}";
+  private static final String APPLY_VOID =
+      "{\"descriptor\":\"(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I\","
+          + "\"name\":\"applyVoid\",\"op\":\"invokestatic\","
+          + "\"owner\":\"ghcjvm.rts.Apply\"}";
+  private static final String PUSH_R =
+      "{\"descriptor\":\"(Ljava/lang/Object;)V\",\"name\":\"pushR\","
+          + "\"op\":\"invokevirtual\",\"owner\":\"ghcjvm.rts.Fiber\"}";
+
+  private static String papWindow(int index) {
+    return ALOAD0 + "," + INFOS_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":" + index + "},"
+        + "{\"op\":\"aaload\"}," + PAP_OF_FUNCTION;
+  }
+
+  private static final String BOOL_PUSH_CODE = "{\"name\":\"b0\",\"op\":\"label\"},"
+      + ALOAD1 + "," + papWindow(3) + "," + papWindow(4) + ","
+      + RETRY_PUSH + ","
+      + "{\"op\":\"ifne\",\"target\":\"b0ok\"}," + ALOAD1 + "," + RESERVE_FAILED + ","
+      + "{\"op\":\"ireturn\"}," + "{\"name\":\"b0ok\",\"op\":\"label\"}," + ALOAD1 + ","
+      + papWindow(3) + "," + ENTER_NULLARY + ","
+      + "{\"op\":\"ireturn\"}";
   private static final String W_GET =
       "{\"descriptor\":\"[J\",\"name\":\"w\",\"op\":\"getfield\","
           + "\"owner\":\"ghcjvm.rts.Fiber\"}";
@@ -1479,6 +1531,43 @@ public final class FinishedModuleReplayCheck {
             + ",{\"op\":\"return\"}"));
     expectVerifyRefused("duplicate info index refuses",
         good.replace("\"index\":1", "\"index\":0"));
+
+    // Closed STM-family bool-push role: the direct-catchRetry#
+    // install verifies as one exact window, and every deviation
+    // refuses. The sibling CatchStmFrame.push triple stays unadmitted
+    // (an owed lane, not this one), so it refuses at the static gate.
+    String boolGood = doc(BOOL_PUSH_CODE,
+        "%%INFOS%%", INFO0 + "," + INFO3 + "," + INFO4);
+    expectVerifyAccepted("bool-push catchRetry# install verifies", boolGood);
+    expectVerifyRefused("bool-push swapped re-entry refuses",
+        boolGood.replace(papWindow(3) + "," + ENTER_NULLARY,
+            papWindow(4) + "," + ENTER_NULLARY));
+    expectVerifyRefused("bool-push altered entry triple refuses",
+        boolGood.replace(ENTER_NULLARY, APPLY_VOID));
+    expectVerifyRefused("bool-push missing install refuses",
+        boolGood.replace(RETRY_PUSH + ",", ""));
+    expectVerifyRefused("bool-push retargeted branch refuses",
+        boolGood.replace("\"target\":\"b0ok\"", "\"target\":\"b0\""));
+    expectVerifyRefused("bool-push stray push effect refuses",
+        boolGood.replace(ENTER_NULLARY + ",{\"op\":\"ireturn\"}",
+            ENTER_NULLARY + "," + PUSH_R + ",{\"op\":\"ireturn\"}"));
+    expectVerifyRefused("bool-push explicit reserve refuses",
+        boolGood.replace("{\"name\":\"b0\",\"op\":\"label\"}," + ALOAD1,
+            "{\"name\":\"b0\",\"op\":\"label\"}," + ALOAD1 + ","
+                + "{\"op\":\"ldc_int\",\"value\":0},"
+                + "{\"op\":\"ldc_int\",\"value\":1},"
+                + "{\"descriptor\":\"(II)Z\",\"name\":\"reserve\","
+                + "\"op\":\"invokevirtual\",\"owner\":\"ghcjvm.rts.Fiber\"},"
+                + "{\"op\":\"ifne\",\"target\":\"b0go\"}," + ALOAD1 + ","
+                + RESERVE_FAILED + ",{\"op\":\"ireturn\"},"
+                + "{\"name\":\"b0go\",\"op\":\"label\"}"));
+    expectVerifyRefused("bool-push forged install descriptor refuses",
+        boolGood.replace(
+            "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z",
+            "(Lghcjvm/rts/Fiber;)Z"));
+    expectVerifyRefused("bool-push sibling CatchStmFrame push stays unadmitted",
+        boolGood.replace("ghcjvm.rts.CatchRetryFrame",
+            "ghcjvm.rts.CatchStmFrame"));
 
     // Replay refusals.
     expectReplayRefused("replay of refused method refuses",

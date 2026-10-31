@@ -86,6 +86,7 @@ module FinishedMethod
   , validateFinishedMethodWithSpineScopes
   , AlgebraicProfile (..)
   , validateFinishedMethodWithAlgebraicInfos
+  , checkFrameDiscipline
   ) where
 
 import Control.Monad (unless, when)
@@ -712,10 +713,20 @@ admittedStatics =
   -- @Stm.writeTVar@ (Stm.java:44, deferred write into
   -- @Fiber.currentTxn@, faults outside @atomically#@) and @Stm.retry@
   -- (Stm.java:53, marks the txn and raises @HsException.STM_RETRY@).
-  -- No other Stm entry admits here; dispatch frames (AtomicallyFrame,
-  -- CatchRetryFrame) and txn nesting ride the S4 lowering, not this list.
+  -- No other Stm entry admits here; the remaining dispatch frames
+  -- (@AtomicallyFrame@\/@CatchStmFrame@ pushes, @Stm.newTVar@\/
+  -- @Stm.readTVarIO@) ride the owed application lanes, not this list.
   , ("ghcjvm.rts.Stm", "writeTVar", "(Lghcjvm/rts/Fiber;Lghcjvm/rts/TVar;Ljava/lang/Object;)V")
   , ("ghcjvm.rts.Stm", "retry", "(Lghcjvm/rts/Fiber;)I")
+  -- Additive STM application slice: the exact dispatch-frame install
+  -- and action entry the direct @catchRetry#@ application lowering
+  -- emits, verified against @CatchRetryFrame.push@ (atomic 2W4R
+  -- reserve, begins the left child) and @Stm.enterNullaryAction@
+  -- (void-step entry of the action Pap through @Apply.applyVoid@).
+  -- The closed bool-push role in 'checkFrameDiscipline' pins the
+  -- exact window; no other frame or nesting entry admits here.
+  , ("ghcjvm.rts.CatchRetryFrame", "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z")
+  , ("ghcjvm.rts.Stm", "enterNullaryAction", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
   ]
 
 -- | Module-class tables the scaffold owns, read exactly as the
@@ -1789,6 +1800,7 @@ checkPapOperand ctx owner moduleMethods = go
 checkFrameDiscipline :: String -> [FinishedOp] -> Either String ()
 checkFrameDiscipline ctx code
   | not (any isFrameInvoke code) = Right ()
+  | hasBoolPush = checkBoolPushRole
   | hasApplicationPush && not hasReserve =
       Left ("application frame push without a reserve at " ++ ctx)
   | hasReserve = do
@@ -1825,6 +1837,72 @@ checkFrameDiscipline ctx code
     isApplyFrame (FInvokeStatic o n d) = (o, n, d) `elem` applyFrameTriples
     isApplyFrame _ = False
     hasApplicationPush = not (null (at pushRTriple)) || any isApplyFrame code
+    -- | Closed bool-push role for the STM-family dispatch frames. Fires
+    -- only when the method carries exactly the application-push install
+    -- the STM application lowerings emit; every legacy reserve\/pop
+    -- refusal above and below is untouched. The window is closed: the
+    -- fiber plus one-or-more owned @Pap@ operand windows, exactly one
+    -- frame-push static, the @IfNe@ success edge, the untouched
+    -- @reserveFailed@ failure return, and the success edge re-entering
+    -- the SAME first @Pap@ action through @Stm.enterNullaryAction@.
+    -- The Pap windows keep their generic 'checkPapOperand' admission
+    -- (owned infos load, declared FUNCTION target); this role only
+    -- pins that the re-entered action is the first operand, never a
+    -- swapped sibling, with no raw pushes or pops anywhere.
+    boolPushTriples =
+      [ ("ghcjvm.rts.CatchRetryFrame", "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z")
+      , ("ghcjvm.rts.CatchStmFrame", "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z")
+      , ("ghcjvm.rts.AtomicallyFrame", "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Z")
+      ]
+    enterTriple = ("ghcjvm.rts.Stm", "enterNullaryAction", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
+    papTriple = ("ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
+    boolPushAt = [i | (i, FInvokeStatic o n d) <- indexed, (o, n, d) `elem` boolPushTriples]
+    hasBoolPush = not (null boolPushAt)
+    checkBoolPushRole = do
+      unless (length boolPushAt == 1)
+        (Left ("bool frame push is not exactly one install at " ++ ctx))
+      unless (null reserveAt)
+        (Left ("bool frame push carries an explicit reserve at " ++ ctx))
+      unless (null pushAt && null popRAt && null popWAt)
+        (Left ("bool frame push carries raw push or pop effects at " ++ ctx))
+      unless (length failedAt == 1)
+        (Left ("bool frame push lacks exactly one reserve_failed return at " ++ ctx))
+      p <- case boolPushAt of
+        [p'] -> Right p'
+        _ -> Left ("bool frame push is not exactly one install at " ++ ctx)
+      _ <- case take p code of
+        (FLabel _ : FLoadRef 1 : rest) -> prefixPaps rest
+        _ -> Left ("bool frame push prefix is not the fiber plus Pap operands at " ++ ctx)
+      success <- case drop p code of
+        (FInvokeStatic _ _ _ : FIfNe ok : FLoadRef 1 : FInvokeVirtual o n d : FIReturn : FLabel ok' : FLoadRef 1 : rest)
+          | (o, n, d) == failedTriple && ok == ok' -> Right rest
+        _ -> Left ("bool frame push lacks its exact install-failure edge at " ++ ctx)
+      windows <- case success of
+        (FLoadRef 0 : FGetField _ "infos" "[Lghcjvm/rts/Info;" : FLdcInt _ : FArrayLoad : FInvokeStatic po pn pd : FInvokeStatic eo en ed : FIReturn : [])
+          | (po, pn, pd) == papTriple && (eo, en, ed) == enterTriple ->
+              Right (papWindows code)
+        _ -> Left ("bool frame push success edge does not re-enter through enterNullaryAction at " ++ ctx)
+      unless (reentersFirst windows)
+        (Left ("bool frame push success edge does not re-enter the first Pap action at " ++ ctx))
+    reentersFirst ws = case ws of
+      (first : _ : _) -> case reverse ws of
+        (final : _) -> final == first
+        [] -> False
+      _ -> False
+    prefixPaps ops = case ops of
+      (FLoadRef 0 : FGetField _ "infos" "[Lghcjvm/rts/Info;" : FLdcInt _ : FArrayLoad : FInvokeStatic po pn pd : rest)
+        | (po, pn, pd) == papTriple -> case rest of
+            [] -> Right (1 :: Int)
+            _ -> fmap (+ 1) (prefixPaps rest)
+      _ -> Left ("bool frame push prefix carries a non-Pap operand at " ++ ctx)
+    papWindows ops =
+      [ take 5 (drop j ops)
+      | (j, FLoadRef 0) <- zip [0 :: Int ..] ops
+      , case drop j ops of
+          (FLoadRef 0 : FGetField _ "infos" "[Lghcjvm/rts/Info;" : FLdcInt _ : FArrayLoad : FInvokeStatic po pn pd : _)
+            | (po, pn, pd) == papTriple -> True
+          _ -> False
+      ]
     checkEntryRole = do
       unless (length reserveAt == 1)
         (Left ("frame reserve is not exactly one reserve before mutation at " ++ ctx))
