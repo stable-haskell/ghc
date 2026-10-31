@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 16:29 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
+Updated 2026-10-31 17:10 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in
 AGENTS.md and11 goal files; temporary reservation released. Root supervises,
 reviews consequential deltas and owns final integration/fullbuild/install.
@@ -2233,14 +2233,24 @@ No push. Max6 writers including all descendants; one global heavy job.
 | Runtime Muse9d720d2b | Terminal normal15:52:55; clean candidate38b8d6625 in `jvm-ghc-wt-muse-addr-wrap-current-20261031`; author retained, no live child | New26componentPASS and nativeO0/O1(-128,128) verified; operator choice pending for two conflicting old assertions (proposed bytevalues0/127). Not integrated. No unused-author-as-active count. |
 | Earlier runtime/performance/ledger authors | Terminal deliveries retained; no native Codex refill | D00240+12 and D03044 runtime checks integrated; completed startup measurements retained. Do not count terminal/queued workers as implementation. |
 
-Verified live: compiler PID45931, continued SAME session/product tree16:18:59.
-Earlier parents/children are retained. Runtime continuation ended normally
-15:52:55 (111.59s), candidate delivered; no active runtime writer. Compiler
-parent now coordinates three disjoint Main/effects/sat-action implementation
-children; its public host status reports them active. Root keeps final
-integration and heavy scheduling; parent owns shared wiring. Runtime capacity
-waits on the real selectedbehavior choice. Max compiler3/runtime0 children
-while this allocation holds; Root1+compiler4+runtimeparent1<=6.
+Verified live: compiler Muse PID87845 resumed SAME session/product tree at
+17:08:23. All three earlier children are terminal (Main15:43, effects15:59,
+sat-action16:35); none count as active implementation. Parent must harvest
+actual effects code, finish sat-action/producer wiring and return incomplete
+Main/effect outcomes to retained authors for real implementation, not another
+classification report. Up to three isolated source-only children remain
+reserved; no grandchildren. Runtime parent is terminal, awaiting the selected
+address behavior decision; no live runtime child. Root1+compiler1 currently,
+with ready retained-author followups available within the six-writer ceiling.
+
+The16:56 source stop was a controller directory-size observation timeout,
+not a reported resource breach. Preserved result/logs remain outside Git.
+A complete read-only scan succeeded in18.541s (5,811,464KiB). Narrow observer
+repair now runs size scans asynchronously with a finite90s observation bound;
+RSS/process/wall/log checks remain responsive and their numerical caps,
+25GiB growth cap and18:53 source deadline are unchanged. No product retry or
+compiler limit was reset. Continuing source controller is the existing external
+`run-native-stm-continuing-1709.py`; no new orchestration layer.
 
 Compiler source batch integrated through97c0372d3 (author44d2a85c1):
 ca7a97740/e8167f38f/000561bfe write/value ABI, directcatchRetry/catchSTM,
@@ -2297,8 +2307,8 @@ Other baseline acceptance requirements remain explicit; no fullGoal29 claim.
 its atomic global heavy lock. Children source-only. Root alone setup/fullbuild/
 install. Guard75=busy; keep source work, no retryloop. No cap/lease/oracle edits.
 Reuse own bound caches, unique immutable logs; no cold broad rebuild each edit.
-Compiler source deadline16:49:22 (192steps/invocation, cumulative2GiBjournal,
-RSS4GiB/proc24/growth25GiB/nooutput1200). Runtime deadline16:37:47
+Compiler source deadline18:53:08 (192steps/invocation, cumulative2GiBjournal,
+RSS4GiB/proc24/growth25GiB/nooutput1200). Runtime is terminal; its previous deadline16:37:47 and accounting are retained
 (192steps, cumulative512MiBjournal,RSS2GiB/proc12/growth5GiB/nooutput1200).
 Chosen windows stay within existing4h hard reference; product caps unchanged.
 Old child-lease replay hydration failure and uncertain old trees are preserved;
