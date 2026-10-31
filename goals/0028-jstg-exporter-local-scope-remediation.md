@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 09:04 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 09:27 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2262,9 +2262,9 @@ results; they do not qualify actual scheduling Haskell execution.
 | --- | --- | --- |
 | Root | Active integration/qualification; shared files and sole heavy executor | Check corrected final native scheduling snapshot, production request/lowering, then installed/copied-JAR scheduling acceptance. Preserve passing fd1 installation. |
 | Muse combined native production dee33907 | Live retained source-only workflow in `jvm-ghc-wt-muse-scheduling-clean-20261031`, clean source checkpointc64f69ee5 (=scheduler draftc099 +checkedraise c5); source implementation/integration owner | Finish producer/forwarding/source resume scope/mechanical consumer chain, actual module validation, then Root fresh compiler/install/copied-JAR qualification. All shared feature writes explicitly loaned in its branch; Root executes and final-integrates. |
-| Four Muse child lanes (max) | Forwarding; actual-source scope/emitter plus native+Java validators; producer Envelope/Produce (both scheduler and raise); captured-module regressions. Disjoint file groups, no grandchildren | Three new isolated child worktrees have source edits: scope/native+Java validators, producer Envelope/Produce, captured regression. Forwarding component is delivered, not an extra active writer. Parent source execution is live; its latest model request encountered a server503/backoff. Queued, completed and investigating workers are not counted as active implementation. |
+| Four Muse child lanes (max) | Forwarding; actual-source scope/emitter plus native+Java validators; producer Envelope/Produce (both scheduler and raise); captured-module regressions. Disjoint file groups, no grandchildren | All four children delivered source; none counted active at normal parent delivery09:23:34. Parent resumed the SAME assignment09:24:44 with integrated feedback and permission to retain concurrent authors through corrections. Source-only parent active; child count must come from actual resumed work, not old directories. Known disjoint corrections are ready; shared native validation context remains parent-owned. |
 | Prior source authors | Earlier children and raise actor completed; exact drafts and old worktrees retained, no duplicate active owners | Retained work assembled into source checkpoint; unfinished production wiring now under combined workflow, old writer reservations released. |
-| Memory/runtime component/ledger/oracle authors | Completed/retained | Runtime defects/component work already integrated and packaged92b/fd1; old runtime worktree/untracked reports preserved. Only new acceptance author above is active. |
+| Memory/runtime component/ledger/oracle authors | Completed/retained | Runtime defects/component work already integrated and packaged92b/fd1; old runtime worktree/untracked reports preserved. No separate acceptance/runtime writer is active. |
 
 Allocation: Root1 + Muse integration owner1 + up4 isolated child authors =6
 maximum including all descendants; no other active external or Codex authors.
@@ -2332,11 +2332,18 @@ forwarding `bindingRefs spine captures`. Retained C corrected that call in
 WIP. Root froze its Envelope/Produce against c64, then made diagnostic
 snapshot-only AstDoc threading and two unused-import corrections (authors
 untouched; strict flags retained). Actual197-module production tool now
-COMPILES/LINKS; original scheduling module REFUSES an unresolved
+COMPILES/LINKS; original scheduling module initially REFUSED an unresolved
 `GHC.Internal.Conc.Sync.forkIO2` in Main.main1.refs. Cohort
 `native-production-producer-correction-check-4` FAIL7.290s, no resource stop.
-Retained producer/parent owns exact source-reference/import accounting;
-no generic external waiver or installed/JAR pass. Prior typing/hygiene
+Root then diagnosed the real nested catch# handler value usage and the
+forwarding singleton-callee/assembly gaps. Snapshot-only coherent corrections
+advance to native generic saved-REF refusal at Main.b2
+(`native-production-producer-correction-check-8`, strict197-module build/link
+SUCCESS; run FAIL7.344s). Exact corrections/bindings retained externally;
+author files untouched. Retained Muse owns production adoption and complete
+SOURCE-DERIVED scope propagation through request/assembly validation; merely
+serializing scopes after assembly does not fix this caller. No generic
+external waiver or installed/JAR pass. Prior typing/hygiene
 failures remain, with feedback in existing ROOT-CHECK-SLOT.json.
 
 Scope child frozen WIP compiled after an unused-pattern snapshot correction,
@@ -2346,12 +2353,26 @@ finding. After correcting descriptor counts in the diagnostic snapshot, tests ad
 to a real protocol collision: the generic R1 enter check rejects the exact
 scoped incoming projection (FAIL6.272s, spine-native-check-4). Captured-check
 strict build also found allSubTails list/function misuse (FAIL30.243s); Root
-returned both to retained B author and is checking a snapshot-only recursion
-correction. No scope WIP integrated; do not weaken payload validation.
+returned both to the retained B author. After a snapshot-only recursion
+correction, `source-spine-captured-check-3` PASS3.148s after snapshot-only
+recursion/partial-fixture fixes: synthetic emission/facts/refusals and original
+captured AST liveness, NOT captured finished-method validation.
+Exact frozen09:23 Java delivery strict javac SUCCESS; Array44/0 PASS but
+Spine23/3 FAIL (`scheduler-java-delivery-0923-check-2`, 3.149s), Replay UNRUN.
+The three positive fixtures also declare savedR0 while scope declares2;
+retained author must correct descriptor facts, keep binding checks. Initial
+Root snapshot-setup failure used host Python lacking tar filter; repaired
+with pinned3.12, original pre-javac failure retained. No scope WIP integrated;
+do not weaken payload validation.
 
 **Source execution boundary:** previous normal source deliveries consumed;
 new finite continuing source block began08:39:37, deadline09:39:36 KST,
-256steps/RSS4GiB/proc24/cumulativejournal2GiB/growth25GiB/no-output1200.
+initial256steps/RSS4GiB/proc24/cumulativejournal2GiB/growth25GiB/no-output1200.
+Normal delivery ended09:23:34; same-context corrections resumed09:24:44,
+max128steps within original09:39:36 deadline/caps, all drafts/packet retained.
+No product retry/cap reset. New shared loan ModuleLexicalCarrierContext.hs
+covers the missing native validation seam; parent owns coherent correction and
+retained-author delegation, Root executes next immutable integrated check.
 All source/product limits retained; previous deadlines/failures preserved,
 not rewritten. `muse exec --yolo --parallel-tool-calls --disable-shell`,
 up4 isolated children/no grandchildren. The earlier 7:53 du observation
