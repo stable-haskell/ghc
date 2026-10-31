@@ -2412,8 +2412,10 @@ telemetry records signal permission errors/group_cleanup_proven:null;
 no tracked owned pids live is not global detached-process absence proof.
 Old startup hydration UncertainLeaseState and original failures remain.
 
-**Upstream ledger:** report `.build/ghc-testsuite/ledger-report-20261031T0844.json`
-onc5af6570a (full hash in report), latest attributable qualified09dcd63d7090cb1e4b3f5dc44168724a58d1497c. No new passes/regressions.
+**Upstream ledger:** report `.build/ghc-testsuite/ledger-report-20261031T1000.json`
+on source snapshotc2c6c5948975639cc645021046f64cafe1b96aff; latest attributable
+qualified09dcd63d7090cb1e4b3f5dc44168724a58d1497c. No new official passes or
+regressions; current component/direct diagnostics are excluded.
 Named pinned discovered selections each1/1 at OWN implementation commits:
 T7689@e8e7c673, cgrun007@92b00f346, cgrun008@0145767017,
 cgrun009@acc3821a, cgrun010@09dcd63d7090cb1e4b3f5dc44168724a58d1497c.
