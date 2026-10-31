@@ -32,6 +32,8 @@ main = do
   applicationCarrierControls
   mvarForkAdmission
   capturedThunkGate
+  ordinarySiblingCarrier
+  strictAllocTargetGeometry
   catchPushAdmission
   boolPushAdmission
   byteStoreRow
@@ -1231,3 +1233,81 @@ capturedThunkGate = do
     (isLeft (gate [captureTargetMethod] captureCallerMethod { fmCode = mixed }))
   assert "undeclared inner body refuses"
     (isLeft (checkCaptureThunkWindows "captured-thunk control" [] provided labels [captureTargetMethod] captureTargetMethod))
+
+-- | Ordinary-sibling + captured-row FULL-carrier regression: an
+-- ordinary sibling method validates on the full carrier
+-- ('validateFinishedMethodWithPrivateInfos') in a module whose
+-- privateInfos also carry a captured W1 row, and the captured row's
+-- own method validates on the same full carrier. A private row
+-- resolving to a neither-closed-nor-captured row still refuses, so
+-- the family split is not a blanket bypass. Mirrors the root
+-- reproducer (ordinary-alone Right; captured-entered Right;
+-- ordinary-with-captured-private Left before the fix).
+ordinarySiblingCarrier :: IO ()
+ordinarySiblingCarrier = do
+  let entry = vIdent
+      ordinary = FinishedMethod vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 2
+        [MethodInfo 0 Function "b0" 1 0 0 0 0 False]
+        [FLabel "b0", FLdcInt 0, FIReturn]
+      captured = FinishedMethod vIdent owner "b1" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 2
+        [MethodInfo 1 Thunk "b1" 1 1 0 1 0 True]
+        [FLabel "b1", FLdcInt 0, FIReturn]
+      provided = [entry]
+      labels = [(entry, 0), (entry, 1)]
+      privates = [(entry, 1)]
+      full = validateFinishedMethodWithPrivateInfos privates provided labels [ordinary, captured]
+  assert "ordinary sibling admits beside a captured private row" (full ordinary == Right ())
+  assert "captured row admits on its own full carrier" (full captured == Right ())
+  let stray = captured { fmInfos = [MethodInfo 1 Function "b1" 1 0 0 0 0 False] }
+  assert "neither-closed-nor-captured private row still refuses"
+    (isLeft (validateFinishedMethodWithPrivateInfos privates provided labels [ordinary, stray] ordinary))
+
+-- | The exact strict @Thunk(Info)@ allocation window the ordinary
+-- private-thunk lane emits: reserve prefix, then @new@/@dup@, the
+-- owned @infos@ window at the declared private target index, the
+-- strict initializer into a local, and the immediate REF-frame
+-- rooting. Mirrors the 'allocation' gate op-for-op.
+strictAllocWindow :: String -> Int -> Int -> [FinishedOp]
+strictAllocWindow own idx slot =
+  [ FNew "ghcjvm.rts.Thunk", FDup
+  , FLoadRef 0, FGetField own "infos" "[Lghcjvm/rts/Info;", FLdcInt idx
+  , FArrayLoad
+  , FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;)V", FStoreRef slot
+  , FLoadRef 1, FLoadRef slot
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"
+  , FLoadRef 1
+  , FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;"
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+  ]
+
+-- | Strict-allocation target geometry: a valid old strict allocation
+-- admits against its closed target, while the same site retargeted at
+-- a captured W1 row refuses, even though the captured row stays a
+-- declared private for its own family. The ordinary sibling beside
+-- captured rows still admits (covered by 'ordinarySiblingCarrier').
+strictAllocTargetGeometry :: IO ()
+strictAllocTargetGeometry = do
+  let entry = vIdent
+      primary = FinishedMethod vIdent owner "b59" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 2
+        [MethodInfo 59 Function "b59" 1 0 0 0 0 False]
+        [FLabel "b59", FLdcInt 0, FIReturn]
+      caller = FinishedMethod vIdent owner "b60" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 4
+        [MethodInfo 60 Thunk "b60" 0 0 0 0 0 False]
+        ([FLabel "b60", FLoadRef 1, FLdcInt 0, FLdcInt 2
+         , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z", FIfNe "b60ok"
+         , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+         , FIReturn, FLabel "b60ok"]
+         ++ strictAllocWindow owner 62 2 ++ [FIReturn])
+      closed = FinishedMethod vIdent owner "b62" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 2
+        [MethodInfo 62 Thunk "b62" 0 0 0 0 0 False]
+        [FLabel "b62", FLdcInt 0, FIReturn]
+      captured = FinishedMethod vIdent owner "b62" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 2
+        [MethodInfo 62 Thunk "b62" 1 1 0 1 0 True]
+        [FLabel "b62", FLdcInt 0, FIReturn]
+      privates = [(entry, 60), (entry, 62)]
+      provided = [entry]
+      labels = [(entry, 59), (entry, 60), (entry, 62)]
+  assert "valid old strict allocation admits against its closed target"
+    (validateFinishedMethodWithPrivateInfos privates provided labels [primary, caller, closed] caller == Right ())
+  assert "strict allocation retargeted at a captured row refuses"
+    (isLeft (validateFinishedMethodWithPrivateInfos privates provided labels [primary, caller, captured] caller))

@@ -999,10 +999,18 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
       unless (target `elem` labels)
         (Left ("branch to undefined label at " ++ c ++ ": " ++ target))
 
--- | The closed local-thunk family may construct only a declared forward
--- private THUNK0. Publish its fresh cell to an explicit REF ApplyFrame before
+-- | Private declarations validate by real family: closed THUNK0 rows
+-- keep the existing closed-THUNK0/target-provenance rule, while
+-- captured W1 rows validate through the captured-thunk gate below
+-- (the same recorded-label/after-primary/unique-target provenance,
+-- with the gate's capture-geometry classifier in place of the
+-- closed-geometry one). The module carrier passes ALL private rows to
+-- EVERY non-spine method, so an ordinary sibling shares a module
+-- with captured rows; a blanket closed-only rule would refuse it.
+-- Anything neither closed nor captured still refuses.
+-- Publish its fresh cell to an explicit REF ApplyFrame before
 -- another operation can allocate or expose a semantic safe point. Ordinary
--- public CAF entries, captured constructors and standalone methods refuse.
+-- public CAF entries and standalone methods refuse.
 checkPrivateThunkWindows :: String -> [(LM.Identity,Integer)] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
 checkPrivateThunkWindows ctx privateInfos provided labels methods method = do
   unless (nub privateInfos == privateInfos) (Left ("duplicate private Info declaration at " ++ ctx))
@@ -1054,8 +1062,10 @@ checkPrivateThunkWindows ctx privateInfos provided labels methods method = do
           (Left ("private Info aliases its public primary at " ++ ctx))
         [] -> Left ("private Info has no public primary at " ++ ctx)
       case [(m,info) | m <- methods, fmBinding m == owner, info <- fmInfos m, toInteger (miIndex info) == label] of
-        [(m,info)] | fmInfos m == [info] && closedInfo info && fmName m == "b"++show label
-          && miName info == fmName m && fmOwner m == fmOwner method -> Right ()
+        [(m,info)] | fmInfos m == [info] && fmName m == "b"++show label
+          && miName info == fmName m && fmOwner m == fmOwner method ->
+            unless (closedInfo info || isCaptureGeometry info)
+              (Left ("private Info is not one declared closed THUNK0 method at " ++ ctx))
         _ -> Left ("private Info is not one declared closed THUNK0 method at " ++ ctx)
     allocation current code i = case drop i code of
       FNew cls : FDup : FLoadRef 0
@@ -1067,8 +1077,18 @@ checkPrivateThunkWindows ctx privateInfos provided labels methods method = do
         : FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V" : _
           | cls == thunk && initOwner == thunk && owner == fmOwner method
           , 2 <= slot && slot < fmMaxLocals method && root == slot
-          , target > current && (fmBinding method,toInteger target) `elem` privateInfos -> Right ()
+          , target > current && (fmBinding method,toInteger target) `elem` privateInfos
+          , isClosedPrivateTarget (fmBinding method) target -> Right ()
       _ -> Left ("ordinary Thunk allocation is not a declared private constructor with immediate REF-frame rooting at " ++ ctx)
+    -- A strict @Thunk(Info)@ allocation target must resolve to a
+    -- CLOSED-geometry row. Captured W1 rows are declared private for
+    -- their own family, but a strict site supplies no capture arrays,
+    -- so targeting one would build a cell its info row misdescribes.
+    isClosedPrivateTarget owner target =
+      case [(m,info) | m <- methods, fmBinding m == owner
+                     , info <- fmInfos m, toInteger (miIndex info) == toInteger target] of
+        [(_,info)] -> closedInfo info
+        _ -> False
 
 -- | A method belongs to the captured-word print-closure family when at
 -- least one of its @Thunk@ constructions uses the captured-array
