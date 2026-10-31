@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 10:46 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 11:00 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2261,13 +2261,13 @@ results; they do not qualify actual scheduling Haskell execution.
 | Owner | Actual state / owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Active final integration/review and sole heavy executor; Root branch6fa455756 | Consume current b16 compiler fix, validate actual captured module, then build/install once and execute original scheduling source/copied-JAR acceptance. Preserve qualifiedfd1 installation. |
-| Muse compiler e68451d5 | Live fresh context continuing retained outcome, isolated `jvm-ghc-wt-muse-scheduling-current-20261031` at source checkpointbbd4fef01; native emitter/validation/producer plus mechanical consumer and additive Make/USAGE | Actual captured module now reaches Main.b16 reserve-order refusal. Own coherent source-to-JAR correction through Root execution; at most2 isolated children, no grandchildren; actual child identities/status in external status file. |
+| Muse compiler e68451d5 | Live fresh context continuing retained outcome, isolated `jvm-ghc-wt-muse-scheduling-current-20261031` at source checkpointd90f01932; native emitter/validation/producer plus mechanical consumer and additive Make/USAGE | Actual captured native module now PASS; finish Java wire/collection grouping and maintained-test corrections, then installed source-to-JAR result through Root execution; at most2 isolated children, no grandchildren; actual child identities/status in external status file. |
 | Runtime Muse c49dda6a | Completed normally10:25:55; D-015 source integrated6fa455756; no live child | New abort regression RED on old RTS, GREEN on corrected Scheduler; full MigrationOwnershipCheck and active-inbox29 PASS, cohort3.136s. No current runtime writer. |
 | Prior compiler dee33907 / authors | Completed normally10:35:09; all delivered source retained inbbd4fef01, including child-only helper/docs. No signal sent to ended CLI; no old children counted active | Prior contexts and incomplete coordination mirrors retained externally/old worktrees. Fresh context avoids stale shared-worktree workflow instructions. |
 | Other component/ledger/oracle authors | Completed/retained; no new Codex author dispatch | Reuse unchanged evidence. Extra writer capacity is unused while closing the concrete scheduling source contract, not occupied with unrelated research. |
 
 Allocation: Root1 + compiler Muse1 + at most2 isolated children =4 potential
-writers, actual child status reported externally; at launch0 children. The two
+writers, actual child status reported externally; prior two completed, one new isolated child worktree is initializing (not counted as implementation without delivery activity). The two
 runtime slots are free after delivered correction. No queued/idle author counts
 as implementation. One heavy job Root-owned; all Muse source-only. Fresh finite
 source block ends11:42:59KST,256steps/4GiB/proc24/growth25GiB/journal2GiB/no-output1200;
@@ -2275,19 +2275,51 @@ product caps unchanged. Every child must use isolation:true and worktree-relativ
 write paths; no shared-parent edits. External retained status/REQUEST/OWNERSHIP:
 `~/.local/share/jvm-ghc-hourly-progress/muse-compiler-20261030/`.
 
-**Latest actual feedback:** native strict197-module build/link succeeded. Original
-captured scheduling now passes b3 prologue and exact MVar transfer, then refuses
-`frame reserve is not exactly one reserve before mutation at hs/main/Main.b16`
-(`native-scheduling-scratch-1038-check-1`,FAIL12.3828s). This is production module
-validation, not successful emission/JAR qualification. Latest maintained writer
-check stopped at javac dangling-doc-comment warning under-Werror
-(`writer-maintained-1044-check-1`,FAIL3.1486s); test execution UNRUN. Both findings
-are returned to continuing Muse ownership; no validation waiver. Earlier bound
-Array44/Spine32/Replay228/Envelope51 results remain distinct and carried.
-New RaiseOps and corrected Scheduler are source-integrated but require inclusion
-in the next assembled RTS/install refresh. No additional registered primop names
-or official upstream passes from these component checks. Practical policy adoption
-fd0685a92 remains effective; no docs semantic rerun or extra approval cycle.
+**Latest actual feedback:** retained Muse source checkpointd90f01932 removes
+only the redundant zero-space resume-top reservation for TailCatch, preserving
+the catch install/continuation reserve. Native strict197-module build/link and
+ORIGINAL captured production envelope validation PASS13.5166757s,87953B,
+31methods/17source scopes (`native-scheduling-catch-1054-check-1`; exact snapshot
+bindings in `native-scheduling-catch-1054-source/current-bindings.json`). This
+is not installed compilation/JAR qualification and not yet Root product intake.
+Focused meaningful b2 incoming-before-Info plus b3 scratch-transfer regression
+PASS; strict CapturedCheck build PASS, then test FAIL at b17 geometry
+(`native-scheduling-maintained-1058-check-1`,whole6.2545s). Its fixture conflates
+physical incoming lanes with source-live local bindings: b17/b20/b21/b22 each
+receive1REF but bind none. Author must verify source liveness and assert these
+facts separately, preserving exact payload/Info/refusal checks.
+
+Actual Java replay first FAIL1.0547s (`native-scheduling-java-emission-1055-check-1`):
+raw spine scope decoder expects Long but envelope parser supplies Integer for
+int32. Root frozen diagnostic losslessly adapts only Integer-to-long, preserving
+all field bounds and noninteger refusal; strict compile then advances to
+`collection method bindings are not distinct full identities` (FAIL4.202s,
+`native-scheduling-java-carrier-1057-check-1`). Legacy two-method grouping does
+not yet cover actual source-owned scheduling groups. This is a maintained
+consumer implementation task, not permission to bypass duplicate/ownership gates.
+Writer fixture warning and positive binding-mutation consistency fixes also remain.
+No more unchanged emission/build retries before coherent corrections.
+
+Muse first source run completed normally10:51:57, all six dirty paths preserved
+in d90f01932; two isolated children completed. Same retained session resumed at
+10:57:06 with explicit ABSOLUTE external feedback paths (prior relative-path
+handoff mistake corrected), live PID79498 at11:00. Deadline11:42:59 unchanged;
+remaining conservative202 model tasks after54 observed, same source/product caps.
+One new isolated child context is initializing; no active research/queued worker
+is counted as implementation. Root final-integration/heavy ownership unchanged.
+Current feedback is first in existing ROOT-CHECK-SLOT; old resolved recovery
+commands retained as historical reference. No new framework/approval cycle.
+
+Hourly ledger `.build/ghc-testsuite/ledger-report-20261031T1100.json` at Root
+71f290ec871d3198968cc82599e1f05dc029b640: no new official passes/regressions,
+26 unresolved-profile attempts; latest attributable implementation remains
+09dcd63d7090cb1e4b3f5dc44168724a58d1497c. Five separate named discovered
+selections are1/1 at their OWN earlier implementation commits (T7689, cgrun007,
+cgrun008, cgrun009, cgrun010); not5/5 at current HEAD. Global historical total
+UNAVAILABLE;227 planning entries are not a denominator. Current native/direct
+Java diagnostics are excluded from official totals. No new registered primops.
+New RaiseOps and corrected Scheduler still require inclusion in the next
+assembled RTS/install refresh. Practical policyfd0685a92 remains effective.
 
 **Current diagnostics:** retained Muse typing/hygiene correction strict compile
 and native33-module helper/captured-AST controls PASS7.283s
