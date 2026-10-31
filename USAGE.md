@@ -1887,6 +1887,18 @@ It checks multiple affected pending migrations and preservation of an unrelated
 owner queue across abort. This JVM component check does not qualify compiled
 Haskell scheduling or full Goal0023.
 
+After one RTS/test build, the nested `orElse` async-abort regression runs with:
+
+```sh
+nix develop -c make rts-catchretry-async-abort-check
+```
+
+It checks left/right child read retention, child-write discard, parent
+transaction restoration, stale-read validation and underflow. The old abort
+arm loses four read-retention checks; the repaired arm passes all 40.
+This is a JVM component result; child-boundary UPDATE reconstruction and
+compiled-Haskell STM qualification remain separate.
+
 After the same admitted RTS/test build, the ATOMICALLY restart boundary suite
 uses the maintained prebuilt-artifact selector:
 
