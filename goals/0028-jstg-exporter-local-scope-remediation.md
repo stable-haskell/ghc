@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 21:54 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes old Luna routing.
+Updated 2026-10-31 22:01 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes old Luna routing.
 Root supervises/reviews/finally integrates; Muse owns large outcomes, isolated
 workflows, retained-author fixes and branch integration. Practical policy
 fd0685a92 adopted; docs reservation released. No push. At most SIX writers
@@ -2229,7 +2229,7 @@ flock. Historical owner/process/window claims below are reference, not current.
 | Owner | Actual state and exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | `jvm-ghc-wt-0029-recovery-20261028`; final integration, CURRENT/manifests/build/install | Review assembled helper/Main and parked-input slices; one assembled install and actual original programs. |
-| Compiler Muse2e0809ee | PID73048, `jvm-ghc-wt-muse-scheduling-current-20261031`; ModuleStmMain*/EntrySeq*, shared Produce/Envelope/Collection/FinishedMethod+Java. Max2 children | Current whole-entry author01a191e5-9d92 works nested `writeProtected`/`bypassRight` cases. Captured Main code delivered; parent owns source-bound admission/placement and actual helper/Main diagnostic. |
+| Compiler Muse2e0809ee | PID68701 (continuation21:59), `jvm-ghc-wt-muse-scheduling-current-20261031`; ModuleStmMain*/EntrySeq*, shared Produce/Envelope/Collection/FinishedMethod+Java. Max2 children | Whole-entry author01a191e5-9d92 was cancelled by the21:38 parent-only no-output stop; partial source/context retained, NOT a successful delivery. Parent resumes that correction/integration and captured-thunk admission before actual helper/Main diagnostic. |
 | Parked-input Musebb1fc246 | PID59025, `jvm-ghc-wt-muse-native-frontend-20261031`; new ModuleParkedInput*.hs helpers/checks, actual capture and acceptance. Max1 child | Frontend defects fixed; native envelope now declines nested case. Capture exact qualified JSTG, agree existing-IR helper seam, implement disjoint family. Shared wiring remains compiler Muse's. |
 | Runtime9d720d2b | Terminal, candidate38b8d6625 retained; no child |26componentPASS/nativeO0/O1, but user decision pending on the two old byte-address assertions (proposed0/127). Not integrated. |
 | Earlier authors | Delivered/terminal, retained through fixes | Queued/research/completed workers do not count as active implementation. No native Codex refill. |
@@ -2238,7 +2238,7 @@ Writer reservation: Root1+compiler1+children<=2+parked1+child<=1 <=6;
 no grandchildren. Actual source controls, not `ps` alone, determine child
 activity. Parent integration/waiting is separate from active implementation.
 The extra compiler consumer slot waits on the captured-closure seam; parked
-owner has just started actual capture/new-helper work. Do not invent filler.
+owner captured exact qualified JSTG and launched isolated helper author01a19209-3b1a (ModuleParkedInputLower.hs/Check). Do not invent filler.
 
 **Current functional targets:** (1) original catchSTM/orElse70B through native
 installed CLI/copied JAR, (2) original parked-input10B and exit0 BEFORE EOF.
@@ -2281,6 +2281,11 @@ partial prefixes, source trees and windows retained; no product retry reset.
 Current review/status/REQUEST/REPORT are the existing external
 `~/.local/share/jvm-ghc-hourly-progress/muse-{compiler-20261030,native-frontend-20261031}/`.
 Read ROOT-LIVE-REVIEW-MESSAGE at correction/check boundaries, not directory listings.
+The21:38 compiler source stop watched only parent output while child progressed;
+failure/cancellation retained.21:59 same-session continuation now observes actual
+child journals too, preserving1200s no-output bound and original22:46 deadline.
+Practical docs af5c1feb4 already adopted as fd0685a92 (12 markdown paths);
+no duplicate cherry-pick or semantic rerun, temporary reservation released.
 
 **Ledger/throughput:** zero new registered primops or official passes in these
 frontend iterations. Five named historical selections individually1/1 at their
