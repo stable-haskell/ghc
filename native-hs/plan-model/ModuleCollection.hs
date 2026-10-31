@@ -624,7 +624,7 @@ collectEntryMethods doc req = do
                   Nothing -> Left ("collection STM discard handler placement without a source-proven shape: "
                     ++ LM.prettyIdentity (cmBinding cm))
                 else caseMethodInfos doc (cmBinding cm)
-              unless (claims ++ schedPrivs == expected) (Left "collection REF case info claims disagree with source")
+              unless (claims ++ schedPrivs == expected) (Left ("collection REF case info claims disagree with source: " ++ LM.prettyIdentity (cmBinding cm) ++ " got=" ++ show (claims ++ schedPrivs) ++ " expected=" ++ show expected))
             Right (cmBinding cm, cmLabel cm, Nothing, claims ++ schedPrivs ++ satPrivs ++ parkedTail)
           _ -> Left ("collection placement without an embedded entry plan or body alternative: "
             ++ LM.prettyIdentity (cmBinding cm))
