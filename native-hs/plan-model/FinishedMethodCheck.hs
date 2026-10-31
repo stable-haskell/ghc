@@ -38,6 +38,7 @@ main = do
   boolPushAdmission
   byteStoreRow
   threadIdStatusCarrier
+  intArrayBankRestore
   putStrLn "FinishedMethodCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -1361,3 +1362,51 @@ threadIdStatusCarrier = do
       (FInvokeStatic "ghcjvm.rts.ThreadOps" "fork" "(Lghcjvm/rts/ThreadId;)[I") snapshot) 5))
   assert "iaload with an operand key refuses"
     (isLeft (parseFinishedMethod (swap "\"op\":\"iaload\"" "\"op\":\"iaload\",\"slot\":0" text)))
+
+-- | The resumed bank-fed int-array restore: the reference bank erases the
+-- snapshot to @Object@, so the exact @[I@ cast must precede the indexed
+-- @iaload@ lanes (mirroring the parked first-resume unpack). The direct
+-- status-on-stack positive above misses this erasure: only the bank-fed
+-- window exercises the cast. A forged array target, a non-bank feed, or
+-- a cast that does not feed an indexed lane all refuse. No JVM
+-- execution: structural validation facts only.
+intArrayBankRestore :: IO ()
+intArrayBankRestore = do
+  let (provided, labelMap) = pools
+      bankLoad =
+        [ FLoadRef 1
+        , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+        , FLdcInt 0
+        , FArrayLoad
+        ]
+      restore =
+        bankLoad
+          ++ [ FCheckCast "[I"
+             , FDup, FLdcInt 0, FArrayLoadInt, FI2L, FStoreWord 2
+             , FDup, FLdcInt 1, FArrayLoadInt, FI2L, FStoreWord 4
+             , FLdcInt 2, FArrayLoadInt, FI2L, FStoreWord 6
+             , FLdcInt 0, FIReturn
+             ]
+      run code locals =
+        let m = sampleMethod { fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethod provided labelMap [m] m
+      method = sampleMethod { fmCode = restore, fmMaxLocals = 8 }
+  assert "bank-fed int-array restore validates" (run restore 8 == Right ())
+  let text = encodeFinishedMethod method
+  case parseFinishedMethod text of
+    Left why -> ioError (userError ("restore method refused: " ++ why))
+    Right back -> do
+      assert "restore method round-trips" (back == method)
+      assert "restore method re-encodes byte-identically"
+        (encodeFinishedMethod back == text)
+      assert "restore carries the exact int-array cast into indexed iaload"
+        (FCheckCast "[I" `elem` fmCode back && FArrayLoadInt `elem` fmCode back)
+  assert "forged long-array cast refuses"
+    (isLeft (run (replaceOp (FCheckCast "[I") (FCheckCast "[J") restore) 8))
+  assert "int-array cast without the bank feed refuses"
+    (isLeft (run (FLoadRef 3 : FCheckCast "[I"
+      : drop 4 restore) 8))
+  assert "int-array cast without an indexed iaload use refuses"
+    (isLeft (run (bankLoad ++ [FCheckCast "[I", FPop, FLdcInt 0, FIReturn]) 8))
+  assert "int-array cast from an out-of-capacity bank index refuses"
+    (isLeft (run (replaceOp (FLdcInt 0) (FLdcInt 64) restore) 8))

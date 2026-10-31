@@ -20,17 +20,26 @@ import java.util.Map;
  * {@code aload} reference-slot load feeds the {@code ThreadId}
  * checkcast, which feeds the exact {@code ThreadOps.status} static,
  * and the returned {@code int[]} snapshot unpacks through the typed
- * {@code iaload} carrier. Decode round-trips to the exact typed
- * records, verify admits the window through both ThreadId checks,
- * and replay through the real Class-File API pins the exact
+ * {@code iaload} carrier. The resumed first-resume half restores the
+ * exact {@code int[]} across the reference-bank erasure: the bank
+ * yields {@code Object}, so a {@code checkcast [I} must precede the
+ * indexed {@code iaload} lanes, or the JVM verifier rejects the load.
+ * Decode round-trips to the exact typed records, verify admits both
+ * windows through their bounded checks, and replay through the real
+ * Class-File API pins the exact
  * {@code CHECKCAST}/{@code INVOKESTATIC}/{@code IALOAD} references in
  * order. Word ({@code lload}) and int ({@code iload}) feeds refuse at
  * verify and at replay, matching the native {@code FLoadRef}-only
  * feed, and forged status descriptors or unlisted ThreadOps entries
- * refuse. The sibling parked legs ({@code FdWaitOps.waitRead},
- * {@code FdWrite.write}, {@code ErrorBelchOps.errorBelch2}) keep
- * their exact admitted triples untouched; their transfer windows
- * belong to the parked-input lane, not this seam.
+ * refuse. The bank-fed restore pins its own negatives: a forged array
+ * target, a non-bank feed, an out-of-capacity bank index, and a cast
+ * that does not feed an indexed lane all refuse; only the exact
+ * {@code [I} target admits, replayed through the mechanical
+ * descriptor path. The sibling parked legs
+ * ({@code FdWaitOps.waitRead}, {@code FdWrite.write},
+ * {@code ErrorBelchOps.errorBelch2}) keep their exact admitted
+ * triples untouched; their transfer windows belong to the
+ * parked-input lane, not this seam.
  *
  * <p>No live execution: the bytes are built and parsed, never loaded
  * or run.
@@ -56,6 +65,13 @@ public final class FinishedModuleThreadIdStatusCheck {
 
   private static final String CAST_THREAD_ID =
       "{\"class\":\"ghcjvm.rts.ThreadId\",\"op\":\"checkcast\"}";
+  private static final String CAST_INT_ARRAY =
+      "{\"class\":\"[I\",\"op\":\"checkcast\"}";
+  private static final String BANK_LOAD =
+      "{\"op\":\"aload\",\"slot\":1},"
+          + "{\"descriptor\":\"[Ljava/lang/Object;\",\"name\":\"r\",\"op\":\"getfield\","
+          + "\"owner\":\"ghcjvm.rts.Fiber\"},"
+          + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"}";
   private static final String STATUS_CALL =
       "{\"descriptor\":\"(Lghcjvm/rts/ThreadId;)[I\",\"name\":\"status\","
           + "\"op\":\"invokestatic\",\"owner\":\"ghcjvm.rts.ThreadOps\"}";
@@ -99,6 +115,23 @@ public final class FinishedModuleThreadIdStatusCheck {
         + "{\"op\":\"astore\",\"slot\":3},{\"op\":\"aload\",\"slot\":3},"
         + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"iaload\"},"
         + "{\"op\":\"istore\",\"slot\":4},"
+        + "{\"op\":\"ldc_int\",\"value\":0}," + IRETURN;
+  }
+
+  /**
+   * The resumed first-resume window: the reference bank erases the
+   * snapshot to {@code Object}, so the exact {@code [I} cast restores
+   * it before the three indexed {@code iaload}/{@code i2l} lanes into
+   * the width-aware word locals.
+   */
+  private static String resumed() {
+    return BANK_LOAD + "," + CAST_INT_ARRAY + ","
+        + "{\"op\":\"dup\"},{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"iaload\"},"
+        + "{\"op\":\"i2l\"},{\"op\":\"lstore\",\"slot\":9},"
+        + "{\"op\":\"dup\"},{\"op\":\"ldc_int\",\"value\":1},{\"op\":\"iaload\"},"
+        + "{\"op\":\"i2l\"},{\"op\":\"lstore\",\"slot\":11},"
+        + "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"iaload\"},"
+        + "{\"op\":\"i2l\"},{\"op\":\"lstore\",\"slot\":13},"
         + "{\"op\":\"ldc_int\",\"value\":0}," + IRETURN;
   }
 
@@ -265,6 +298,58 @@ public final class FinishedModuleThreadIdStatusCheck {
     // Wire-shape legs: the operand-free array carrier takes no keys.
     expectDecodeRefused("iaload with an operand key refuses",
         "{\"op\":\"iaload\",\"slot\":0}");
+
+    // Resumed legs: the bank-fed int-array restore admits exactly the
+    // Object-bank load, the [I cast, and the indexed iaload lanes. The
+    // direct status-on-stack positive above never exercises this
+    // erasure: only this window proves the cast is present.
+    String resumedDoc = doc(resumed(), "14");
+    FinishedModuleReplay.FinishedMethod resumedMethod =
+        FinishedModuleReplay.decode(resumedDoc);
+    List<FinishedModuleReplay.Op> resumedOps = resumedMethod.code();
+    check("resumed window decodes to 21 ops", resumedOps.size() == 21);
+    check("resumed cast decodes to the exact int-array record",
+        resumedOps.get(4).equals(new FinishedModuleReplay.CheckCastOp("[I")));
+    check("resumed lanes decode to the typed iaload carrier",
+        resumedOps.get(7).equals(new FinishedModuleReplay.ArrayOp("iaload"))
+            && resumedOps.get(12).equals(new FinishedModuleReplay.ArrayOp("iaload"))
+            && resumedOps.get(16).equals(new FinishedModuleReplay.ArrayOp("iaload")));
+    expectVerifyAccepted("bank-fed int-array restore verifies", resumedDoc);
+    expectVerifyRefused("forged long-array cast refuses",
+        doc(resumed().replace(CAST_INT_ARRAY,
+            "{\"class\":\"[J\",\"op\":\"checkcast\"}"), "14"));
+    expectVerifyRefused("int-array cast without the bank feed refuses",
+        doc("{\"op\":\"aload\",\"slot\":3}," + CAST_INT_ARRAY + ","
+            + resumed().substring(resumed().indexOf(CAST_INT_ARRAY)
+                + CAST_INT_ARRAY.length() + 1),
+            "14"));
+    expectVerifyRefused("int-array cast without an indexed iaload use refuses",
+        doc(BANK_LOAD + "," + CAST_INT_ARRAY + ","
+            + "{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":0}," + IRETURN, "14"));
+    expectVerifyRefused("int-array cast from an out-of-capacity bank index refuses",
+        doc(resumed().replace("{\"op\":\"ldc_int\",\"value\":0}",
+            "{\"op\":\"ldc_int\",\"value\":64}"),
+            "14"));
+
+    // Resumed replay legs: the real bytes order the int-array
+    // CHECKCAST before the three IALOAD lanes, proving the mechanical
+    // descriptor path emits the restore the verifier needs.
+    List<CodeElement> resumedElements = replayElements(resumedDoc);
+    List<String> resumedNames = instructionNames(resumedElements);
+    int resumedCastAt = resumedNames.indexOf("CHECKCAST");
+    int resumedFirstLoadAt = resumedNames.indexOf("IALOAD");
+    TypeCheckInstruction resumedCast = null;
+    for (CodeElement e : resumedElements) {
+      if (e instanceof TypeCheckInstruction tc
+          && tc.opcode().name().equals("CHECKCAST")) {
+        resumedCast = tc;
+      }
+    }
+    check("replay orders int-array checkcast before indexed iaload",
+        resumedCastAt >= 0 && resumedFirstLoadAt == resumedCastAt + 1
+            && resumedNames.stream().filter(n -> n.equals("IALOAD")).count() == 3
+            && resumedCast != null
+            && resumedCast.type().descriptorString().equals("[I"));
 
     System.out.println("checks=" + checks + " failures=" + failures);
     if (failures != 0) {

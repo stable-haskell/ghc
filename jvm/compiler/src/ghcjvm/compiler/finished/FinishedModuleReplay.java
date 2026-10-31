@@ -762,7 +762,14 @@ public final class FinishedModuleReplay {
         default -> throw new FinishedRefused("replay unknown field " + f.op());
       }
     } else if (op instanceof CheckCastOp cast) {
-      cb.checkcast(binaryName(cast.cls(), "checkcast.class"));
+      // The exact int-array restore is a descriptor, not a binary name:
+      // binaryName rejects array descriptors, so only this target replays
+      // through the mechanical fieldType. No broader parser weakening.
+      if (cast.cls().equals("[I")) {
+        cb.checkcast(fieldType(cast.cls()));
+      } else {
+        cb.checkcast(binaryName(cast.cls(), "checkcast.class"));
+      }
     } else if (op instanceof ArrayOp array) {
       switch (array.op()) {
         case "aaload" -> cb.aaload();
@@ -1262,6 +1269,7 @@ public final class FinishedModuleReplay {
     checkConstructorTagWindows(ctx, method.code());
     checkTVarCastWindows(ctx, method.owner(), method.code());
     checkThreadIdCastWindows(ctx, method.code());
+    checkIntArrayCastWindows(ctx, method.code());
     checkR2ReadWindows(ctx, method.maxLocals(), method.code());
     checkW1ReadWindows(ctx, method.maxLocals(), method.code());
     if (lexical || algebraicOwnerMethod) {
@@ -2276,10 +2284,12 @@ public final class FinishedModuleReplay {
             || cast.cls().equals("ghcjvm.rts.Con$W1")
             || cast.cls().equals("ghcjvm.rts.Con$R1")
             || cast.cls().equals("ghcjvm.rts.MVar")
-            || cast.cls().equals("ghcjvm.rts.TVar")) {
+            || cast.cls().equals("ghcjvm.rts.TVar")
+            || cast.cls().equals("[I")) {
           // R1/R2/W1/MVar/TVar casts admit their own bounded reference/word
           // windows below; R1, MVar and TVar never enter the Con.info/Info.tag
-          // branch that follows.
+          // branch that follows. The exact int-array restore admits its own
+          // bank-fed indexed-iaload window in checkIntArrayCastWindows.
           continue;
         }
         if (cast.cls().equals("ghcjvm.rts.ThreadId")) {
@@ -2447,6 +2457,59 @@ public final class FinishedModuleReplay {
         if (!statusCall) {
           throw new FinishedRefused(
               "ThreadId cast does not feed the exact ThreadOps.status call at " + ctx);
+        }
+      }
+    }
+  }
+
+  /**
+   * Bounded int-array restore across the Fiber reference-bank erasure.
+   * Mirrors the native {@code checkIntArrayCastWindows}: the bank yields
+   * {@code Object}, so the resumed snapshot must be restored to the exact
+   * {@code int[]} ({@code [I}) before the first indexed load, or the JVM
+   * verifier rejects {@code iaload} on {@code Object}. Only the
+   * immediately loaded bank element may be cast, and the cast must feed
+   * an indexed {@code iaload} lane ({@code dup} for every lane but the
+   * last, then the lane index and {@code iaload}). Any other array target
+   * fails closed in {@link #checkOp}; the bank feed and the indexed use
+   * fail closed here.
+   */
+  private static void checkIntArrayCastWindows(String ctx, List<Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      Op op = code.get(i);
+      if (op instanceof CheckCastOp cast && cast.cls().equals("[I")) {
+        boolean bankObject = i >= 4
+            && code.get(i - 4) instanceof LoadOp load
+            && load.op().equals("aload") && load.slot() == 1
+            && code.get(i - 3) instanceof FieldOp bank
+            && isField(bank, "getfield", "ghcjvm.rts.Fiber", "r",
+                "[Ljava/lang/Object;")
+            && code.get(i - 2) instanceof LdcIntOp bankIndex
+            && bankIndex.value() >= 0
+            && bankIndex.value() < FIBER_REGISTER_CAPACITY
+            && code.get(i - 1) instanceof ArrayOp array
+            && array.op().equals("aaload");
+        if (!bankObject) {
+          throw new FinishedRefused(
+              "int-array cast is not fed by Fiber.r array load at " + ctx);
+        }
+        boolean indexedLoad = false;
+        if (i + 2 < code.size()
+            && code.get(i + 1) instanceof LdcIntOp
+            && code.get(i + 2) instanceof ArrayOp second
+            && second.op().equals("iaload")) {
+          indexedLoad = true;
+        }
+        if (i + 3 < code.size()
+            && code.get(i + 1) instanceof DupOp
+            && code.get(i + 2) instanceof LdcIntOp
+            && code.get(i + 3) instanceof ArrayOp third
+            && third.op().equals("iaload")) {
+          indexedLoad = true;
+        }
+        if (!indexedLoad) {
+          throw new FinishedRefused(
+              "int-array cast does not feed indexed iaload at " + ctx);
         }
       }
     }
@@ -3522,7 +3585,8 @@ public final class FinishedModuleReplay {
           && !cast.cls().equals("ghcjvm.rts.Con$R1")
           && !cast.cls().equals("ghcjvm.rts.MVar")
           && !cast.cls().equals("ghcjvm.rts.TVar")
-          && !cast.cls().equals("ghcjvm.rts.ThreadId")) {
+          && !cast.cls().equals("ghcjvm.rts.ThreadId")
+          && !cast.cls().equals("[I")) {
         throw new FinishedRefused(
             "checkcast target is not an admitted constructor at " + ctx);
       }

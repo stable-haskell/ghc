@@ -966,6 +966,7 @@ validateFinishedMethodContext algebraicProfiles scope spineScopes literals const
   mapM_ (\op -> if (lexical || algebraic) && contextualOp m op then Right () else checkOp ctx (fmOwner m) (fmMaxLocals m) op) (fmCode m)
   checkTableWindows ctx (fmOwner m) (fmCode m)
   checkConstructorTagWindows ctx (fmCode m)
+  checkIntArrayCastWindows ctx (fmCode m)
   checkTVarCastWindows ctx (fmOwner m) (fmCode m)
   checkR2ReadWindows ctx (fmMaxLocals m) (fmCode m)
   checkR1ReadWindows ctx (fmMaxLocals m) (fmCode m)
@@ -1283,6 +1284,7 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
     r2Owner = "ghcjvm.rts.Con$R2"
     r1Owner = "ghcjvm.rts.Con$R1"
     mvarOwner = "ghcjvm.rts.MVar"
+    intArrayOwner = "[I"
     threadIdOwner = "ghcjvm.rts.ThreadId"
     statusCall = FInvokeStatic "ghcjvm.rts.ThreadOps" "status" "(Lghcjvm/rts/ThreadId;)[I"
     isSlotLoad j = case code !! j of
@@ -1291,7 +1293,11 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
     conInfo = FGetField castOwner "info" "Lghcjvm/rts/Info;"
     infoTag = FGetField "ghcjvm.rts.Info" "tag" "I"
     checkAt i = case drop i code of
-      FCheckCast cls : _ | cls `elem` [r1Owner, r2Owner, "ghcjvm.rts.Con$W1", mvarOwner] -> Right ()
+      -- R1/R2/W1/MVar casts admit their own bounded windows below; the
+      -- exact int-array restore admits its own bank-fed unpack window
+      -- in 'checkIntArrayCastWindows', never the Con.info/Info.tag
+      -- branch that follows.
+      FCheckCast cls : _ | cls `elem` [r1Owner, r2Owner, "ghcjvm.rts.Con$W1", mvarOwner, intArrayOwner] -> Right ()
       FCheckCast cls : rest | cls == threadIdOwner -> do
         unless (i >= 1 && isSlotLoad (i - 1))
           (Left ("ThreadId cast is not fed by a slot load at " ++ ctx))
@@ -1318,6 +1324,33 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
       _ -> Right ()
     isIntStore (FStoreInt _) = True
     isIntStore _ = False
+    isRefArrayLoad start = case drop start code of
+      FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
+        field == rBank && 0 <= index && index < fiberRegisterCapacity
+      _ -> False
+
+-- | Bounded int-array restore across the Fiber reference-bank erasure.
+-- The bank yields @Object@, so the resumed snapshot must be restored to
+-- the exact @int[]@ (@[I@) before the first indexed load, or the JVM
+-- verifier rejects @iaload@ on @Object@. Only the immediately loaded
+-- bank element may be cast, and the cast must feed an indexed
+-- @iaload@ lane (@bipush index@, @FArrayLoadInt@, with @dup@ for every
+-- lane but the last). Any other array target fails closed in 'checkOp';
+-- the bank feed and the indexed use fail closed here.
+checkIntArrayCastWindows :: String -> [FinishedOp] -> Either String ()
+checkIntArrayCastWindows ctx code = mapM_ checkAt [0 .. length code - 1]
+  where
+    rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    intArrayOwner = "[I"
+    checkAt i = case drop i code of
+      FCheckCast cls : rest | cls == intArrayOwner -> do
+        unless (i >= 4 && isRefArrayLoad (i - 4))
+          (Left ("int-array cast is not fed by Fiber.r array load at " ++ ctx))
+        case rest of
+          FDup : FLdcInt _ : FArrayLoadInt : _ -> Right ()
+          FLdcInt _ : FArrayLoadInt : _ -> Right ()
+          _ -> Left ("int-array cast does not feed indexed iaload at " ++ ctx)
+      _ -> Right ()
     isRefArrayLoad start = case drop start code of
       FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
         field == rBank && 0 <= index && index < fiberRegisterCapacity
@@ -2233,8 +2266,10 @@ checkOp ctx owner maxLocals op = case op of
   FPutField o n d -> checkField True o n d
   -- TVar is a transaction cell, not a constructor: it is admitted here
   -- only as a cast target, while 'checkTVarCastWindows' carries the
-  -- exact feed/use window for the STM slice.
-  FCheckCast cls -> unless (cls `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Con$R1", "ghcjvm.rts.Con$R2", "ghcjvm.rts.Con$W1", "ghcjvm.rts.MVar", "ghcjvm.rts.TVar", "ghcjvm.rts.ThreadId"])
+  -- exact feed/use window for the STM slice. The exact int-array
+  -- target is admitted here only for the bank-erasure restore, while
+  -- 'checkIntArrayCastWindows' carries its bounded feed/use window.
+  FCheckCast cls -> unless (cls `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Con$R1", "ghcjvm.rts.Con$R2", "ghcjvm.rts.Con$W1", "ghcjvm.rts.MVar", "ghcjvm.rts.TVar", "ghcjvm.rts.ThreadId", "[I"])
     (Left ("checkcast target is not an admitted constructor at " ++ ctx))
   FArrayLoad -> Right ()
   FArrayLoadLong -> Right ()
