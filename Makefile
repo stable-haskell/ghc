@@ -2387,6 +2387,19 @@ native-stm-seq-check-build: ## Strict STM terminal-worker shape/lowering checks 
 	  native-hs/plan-model/ModuleStmSeqCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-seq-check"
 
+.PHONY: native-stm-sat-action-check-build
+.NOTPARALLEL: native-stm-sat-action-check-build
+native-stm-sat-action-check-build: ## Strict STM sat-action lowering checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmsatactioncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-sat-action-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-sat-action-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmSatActionLowerCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-sat-action-check"
+
 .PHONY: native-stm-app-lower-check-build
 .NOTPARALLEL: native-stm-app-lower-check-build
 native-stm-app-lower-check-build: ## Strict STM application lowering checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
