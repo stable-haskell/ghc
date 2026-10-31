@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 22:18 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes old Luna routing.
+Updated 2026-10-31 22:51 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes old Luna routing.
 Root supervises/reviews/finally integrates; Muse owns large outcomes, isolated
 workflows, retained-author fixes and branch integration. Practical policy
 fd0685a92 adopted; docs reservation released. No push. At most SIX writers
@@ -2229,20 +2229,23 @@ flock. Historical owner/process/window claims below are reference, not current.
 | Owner | Actual state and exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | `jvm-ghc-wt-0029-recovery-20261028`; final integration, CURRENT/manifests/build/install | Review assembled helper/Main and parked-input slices; one assembled install and actual original programs. |
-| Compiler Muse2e0809ee | PID68701 (continuation21:59), `jvm-ghc-wt-muse-scheduling-current-20261031`; ModuleStmMain*/EntrySeq*, shared Produce/Envelope/Collection/FinishedMethod+Java. Max2 children | Source commits031ed027f/bb33675a2/55e65f124 delivered on Muse branch, not Root-integrated. Bypass author01a19217-70cc active in isolation; parent awaits workflow. Retained Main corrections still owed. Actual helper now passes writeProtected, refuses bypassRight. |
-| Parked-input Musebb1fc246 | PID59025, `jvm-ghc-wt-muse-native-frontend-20261031`; new ModuleParkedInput*.hs helpers/checks, actual capture and acceptance. Max1 child | Exact qualified JSTG captured; child01a19209-3b1a is surveying existing lowering/ABI and preparing ModuleParkedInputLower/Check (implementation not delivered). It must consume real placement/import context; shared wiring remains compiler Muse's. |
+| Compiler Muse2e0809ee | PID45622 (continuation22:33), `jvm-ghc-wt-muse-scheduling-current-20261031`; ModuleStmMain*/EntrySeq*, shared Produce/Envelope/Collection/FinishedMethod+Java. Max2 children | Source031ed027f/bb33675a2/55e65f124 delivered, not Root-integrated. Bypass author01a19217-70cc delivered and branch engages; helper next refuses a nested case. Concurrent Main01a1922b-36ba and carrier01a1922b-4846 deliveries harvested; both affected native checks PASS. Parent fixes two-slot WORD capture layout; strict-constructor target refusal follow-up queued. |
+| Parked-input Musebb1fc246 | PID48909 (continuation22:35), `jvm-ghc-wt-muse-native-frontend-20261031`; new ModuleParkedInput*.hs helpers/checks, actual capture and acceptance. Max1 child | Partial draft from01a19209 preserved after parent-only observer timeout22:30. Corrected watcher now used, original23:49 deadline retained. Corrective child01a1922f-4678 active: canonical request/placement and actual awaitPark/status/yield/IO lowering, not guessed labels or classifier-only completion. Shared wiring stays compiler Muse's. |
 | Runtime9d720d2b | Terminal, candidate38b8d6625 retained; no child |26componentPASS/nativeO0/O1, but user decision pending on the two old byte-address assertions (proposed0/127). Not integrated. |
 | Earlier authors | Delivered/terminal, retained through fixes | Queued/research/completed workers do not count as active implementation. No native Codex refill. |
 
 Writer reservation: Root1+compiler1+children<=2+parked1+child<=1 <=6;
-no grandchildren. Actual source controls, not `ps` alone, determine child
-activity. Parent integration/waiting is separate from active implementation. Currently two child lanes are live (compiler bypass implementation; parked source/ABI survey); parent workflows await them. One of the compiler's two child slots remains unused until its parent resumes the retained Main correction boundary; no new Root/Codex lane.
-The extra compiler consumer slot waits on the captured-closure seam; parked
-owner captured exact qualified JSTG and launched isolated helper author01a19209-3b1a (ModuleParkedInputLower.hs/Check). Do not invent filler.
+no grandchildren. Actual source controls, not `ps` alone, determine child activity.
+Compiler parent integrated two concurrent child deliveries and now owns slot-layout
+repair/qualification; those children are terminal, not active implementation.
+Parked corrective author01a1922f-4678 is active. Compiler child capacity is unused
+at this integration/check boundary; refill useful actual nested-case/helper work
+when its owner can supply the coherent seed. No native Codex refill or filler.
+
 
 **Current functional targets:** (1) original catchSTM/orElse70B through native
 installed CLI/copied JAR, (2) original parked-input10B and exit0 BEFORE EOF.
-Both remain unqualified on JVM. Original source/oracles unchanged. Changed-source review returned three bounded fixes before fullbuild: hput resume savedW describes the current frame, captured private rows must coexist with ordinary siblings in the full carrier, and mixed WORD/REF captures need two JVM slots per long. Feedback is queued, not yet observed read after21:59. No wider audit or extra approval event. Compiler
+Both remain unqualified on JVM. Original source/oracles unchanged. Changed-source review returned three bounded fixes: current-frame hput savedW, ordinary/captured private-row composition, and two-slot JVM WORD locals. Root executed the mixed-scope reproducer15.510s (ordinary-alone/captured-alone admit, mixed ordinary refused); source bindings and output at `/private/tmp/jvm-ghc-root-capture-scope-probe-20261031T2222{,-check}`. Muse read/adopted22:33 and Main/carrier native checks now pass. Repaired-delta follow-up: ordinary Thunk(Info) allocations must still target closedTHUNK0, not capturedW1. Main source correction reviewed coherent; local-width repair in progress. No extra full audit/gate. Compiler
 helper strict compilation passed; actual helper exposed nested let/worker
 cases. Main eager print chain was rejected and replaced by source lazy Thunks;
 finish admission binding caller/outer/inner to declared private scope and exact
@@ -2267,7 +2270,7 @@ Artifact `Hello-frontend-fd-528f52c-r1.jar` SHA6e9b3c6a…/14057736B and
 New linker-a1d5ad8 install passes frontend but is not separately Hello/JVM
 qualified. Old2e3 installation retains Hello/scheduling/args/local imports/
 options/failed-publication/exception/exit evidence; no unrelated reruns.
-No whole-CLI Python denial gate. Retained pruning claims stay bound to their
+No whole-CLI Python denial gate. Minimal parked status seam `FArrayLoadInt`/wire `iaload`/mechanical `cb.iaload()` approved for source preparation if no existing op; compiler Muse owns serialized shared implementation. Not integrated/qualified yet. Retained pruning claims stay bound to their
 actual corpus/heap/artifacts; no universal384MiB qualification inferred.
 
 **Execution:** parent focused checks only through immutable
@@ -2275,22 +2278,25 @@ actual corpus/heap/artifacts; no universal384MiB qualification inferred.
 children source-only; Root setup/fullbuild/install. Guard75 means busy,
 continue source, no retryloop. Product CPU/RSS/process/disk/capture/wall,
 stage/guest sandboxing/oracles unchanged. Source controls finite192steps:
-compiler deadline22:46:19, parked23:49:32; within4h reference, cumulative
+compiler NEW source deadline2026-11-01 00:33:36, parked original23:49:32; within4h reference, cumulative
 2GiBjournal/RSS4GiB/proc24/growth25GiB/nooutput1200 unchanged. Old failures,
 partial prefixes, source trees and windows retained; no product retry reset.
 Current review/status/REQUEST/REPORT are the existing external
 `~/.local/share/jvm-ghc-hourly-progress/muse-{compiler-20261030,native-frontend-20261031}/`.
 Read ROOT-LIVE-REVIEW-MESSAGE at correction/check boundaries, not directory listings.
-The21:38 compiler source stop watched only parent output while child progressed;
-failure/cancellation retained.21:59 same-session continuation now observes actual
-child journals too, preserving1200s no-output bound and original22:46 deadline.
+Parent-only observers caused compiler21:38 and parked22:30 source stops while
+children worked; partials/failures preserved. Both current controllers observe
+child journals too. Compiler safe review handoff22:31 had ALL children terminal,
+source parent alone and heavyFREE; no child/build interrupted. New finite2h/192step
+source block closes old unused~14minutes (forfeited), within4h reference. Parked
+continuation retains original deadline. No compiler/test budget or retry reset.
 Practical docs af5c1feb4 already adopted as fd0685a92 (12 markdown paths);
 no duplicate cherry-pick or semantic rerun, temporary reservation released.
 
 **Ledger/throughput:** zero new registered primops or official passes in these
 frontend iterations. Five named historical selections individually1/1 at their
 bound commits, latest09dcd63d7090cb1e4b3f5dc44168724a58d1497c; global historical
-N/M unavailable, never currentHEAD5/5. Source-only Main/STM/parked work is not
+N/M unavailable, never currentHEAD5/5. Fresh maintained ledger report `.build/ghc-testsuite/ledger-report-20261031T2240.json` has no new passes/regressions; exact historical bindings carried. Source-only Main/STM/parked work is not
 qualification; agent count is not speedup. Full earlier CURRENT at5a3228980.
 
 ## Retained CURRENT snapshot before 2026-10-31 15:42 consolidation
