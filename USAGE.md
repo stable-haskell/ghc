@@ -1917,6 +1917,17 @@ It checks multiple affected pending migrations and preservation of an unrelated
 owner queue across abort. This JVM component check does not qualify compiled
 Haskell scheduling or full Goal0023.
 
+After one RTS/test build, `nix develop -c make rts-catch-mask-restore-check`
+runs the existing catch-mask checks plus the AP_STACK mask-resume component.
+The latter has 44 checks on real thunk UPDATE, MVar park, throwTo delivery,
+unwind and re-entry under two masks. Its named mask observations match fresh
+pinned GHC `-O0`/`-O1` runs of
+`tests/e2e/fixtures/ap_stack_mask_resume/Main.hs`: the suspended body observes
+the resumer mask, then the original mask frame restores `Unmasked`. This is
+specific to the pinned unsafePerformIO scenario, not a universal mask rule.
+The separate compiled-Haskell/JVM pipeline (`native-ap-stack-mask-pipeline-check`)
+is not qualified by the component result.
+
 After one RTS/test build, the nested `orElse` async-abort regression runs with:
 
 ```sh

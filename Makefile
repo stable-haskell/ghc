@@ -5175,9 +5175,10 @@ native-throwto-arbitration-pipeline-check: ## Run throwTo delivery/cancellation 
 
 .PHONY: rts-catch-mask-restore-check compiler-case-alternative-admission-check rts-spark-accounting-check
 .NOTPARALLEL: rts-catch-mask-restore-check compiler-case-alternative-admission-check rts-spark-accounting-check
-rts-catch-mask-restore-check: ## Run existing catch-mask and D-017 spill-limit regressions on admitted prebuilt RTS/test artifacts
+rts-catch-mask-restore-check: ## Check catch-mask restoration and pinned AP_STACK mask parity (prebuilt RTS/test artifacts)
 	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-catch-mask-restore-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.CatchMaskRestoreCheck </dev/null
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ApStackMaskResumeCheck </dev/null
 
 compiler-case-alternative-admission-check: ## Run D-018 case-kind refusal and positive bytecode controls on admitted prebuilt compiler artifacts
 	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "compiler-case-alternative-admission-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
