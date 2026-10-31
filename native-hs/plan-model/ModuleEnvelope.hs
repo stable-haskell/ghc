@@ -643,7 +643,7 @@ collectionEnvelope docHash srcHash raw doc = do
         (_, _, Nothing, _)
           | mainWRunImportShape doc ident || mainRunForwardShape doc ident
               || mainRunContinuationShape doc ident || mainWMainShape doc ident
-              || mainMain1Shape doc ident =
+              || mainMain1Shape doc ident ->
           case mainAttempt doc (mrImports req) (mrStatics req) (mrConstructors req) placedTriples entryTriple docHash srcHash of
             Nothing -> Left (InvalidDocument ("collection STM Main entry does not engage: " ++ LM.prettyIdentity ident))
             Just res -> case res of
