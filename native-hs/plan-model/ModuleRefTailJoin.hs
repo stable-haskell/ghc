@@ -758,19 +758,21 @@ mainJoinContext :: AstDoc -> [LM.Import] -> [LM.StaticEntry] -> [(LM.Identity, I
 mainJoinContext doc imports statics entries ident = do
   (labelNum, infos) <- case [(l, infs) | (i, l, infs) <- entries, i == ident] of
     [(l, infs)] -> Right (l, infs)
-    _ -> Left (RefJoinContradiction
-      ("STM Main entry placement disagrees with source block allocation: "
+    matches -> Left (RefJoinContradiction
+      ("STM Main entry placement disagrees with source block allocation (placed entry triples: "
+        ++ show (length matches) ++ "): "
         ++ LM.prettyIdentity ident))
   agreeStaticKinds doc imports statics
   item <- case mainBindingItem doc ident of
     Just found -> Right found
     Nothing -> Left (RefJoinContradiction
-      ("STM Main entry placement disagrees with source block allocation: "
+      ("STM Main entry placement disagrees with source block allocation (bound document item missing): "
         ++ LM.prettyIdentity ident))
   entryDecl <- case refDeclFor ident labelNum infos of
     Just decl -> Right decl
     Nothing -> Left (RefJoinContradiction
-      ("STM Main entry placement disagrees with source block allocation: "
+      ("STM Main entry placement disagrees with source block allocation (placed infos for entry label "
+        ++ show labelNum ++ ": " ++ show (length infos) ++ "): "
         ++ LM.prettyIdentity ident))
   extraDecls <- mainExtraDecls doc entries ident (ridInfoIndex entryDecl)
   Right (refBuildContext imports statics (entryDecl : extraDecls), item)
