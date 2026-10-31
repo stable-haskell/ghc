@@ -569,6 +569,21 @@ savedRefPopWindows = do
     (legacyValid savedInfo)
   assert "one saved REF pops after stable reserve and restores Fiber.r[0]"
     (valid (prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn]) 3)
+  let voidInfo = savedInfo { miIncomingR = 0 }
+      pushedPayload = [FLoadRef 1, popR, FStoreRef 2, FLoadRef 1, FLoadRef 2,
+        FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"]
+  assert "VOID resume immediately restores its saved REF to the bank"
+    (validWithInfo voidInfo (prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn]) 3)
+  assert "VOID resume immediately pushes its saved REF back on the fiber stack"
+    (validWithInfo voidInfo (prefix ++ pushedPayload ++ [FLdcInt 0, FIReturn]) 3)
+  assert "VOID saved REF refuses a delayed restore"
+    (not (validWithInfo voidInfo
+      (prefix ++ [FLoadRef 1, popR, FStoreRef 2, FLdcInt 0, FPop]
+        ++ [FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;",
+            FLdcInt 0, FLoadRef 2, FArrayStore, FLdcInt 0, FIReturn]) 3))
+  assert "VOID saved REF refuses an incoming word disguised as no incoming REF"
+    (not (validWithInfo (voidInfo { miIncomingW = 1 })
+      (prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn]) 3))
   let applyRef = FInvokeStatic "ghcjvm.rts.Apply" "applyRef"
         "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
       applyTail =

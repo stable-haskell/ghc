@@ -2672,8 +2672,9 @@ public final class FinishedModuleReplay {
       throw new FinishedRefused("saved REF resume has the wrong pop/info count at " + ctx);
     }
     MethodInfo info = infos.get(0);
+    boolean voidIncoming = info.incomingR() == 0 && info.incomingW() == 0;
     if (info.kind() != InfoKind.RETURN_POINT || info.savedR() != 1
-        || info.savedW() != 0 || info.incomingR() != 1) {
+        || info.savedW() != 0 || (info.incomingR() != 1 && !voidIncoming)) {
       throw new FinishedRefused("saved REF pop is not the exact one-REF resume info at " + ctx);
     }
     int infoPop = pops.get(0);
@@ -2701,6 +2702,11 @@ public final class FinishedModuleReplay {
         isObserveWindow(code, payloadPop, infoPop, maxLocals, local);
     boolean pushedBack =
         isPushBackWindow(code, payloadPop, infoPop, local);
+    // VOID waits/yields have no incoming reference to observe or force.
+    // Keep their saved payload in one of the immediate re-rooting windows.
+    if (voidIncoming && !immediate && !pushedBack) {
+      throw new FinishedRefused("VOID saved REF payload lacks its immediate local-root window at " + ctx);
+    }
     boolean nestedForce =
         isNestedForceWindow(code, owner, payloadPop, infoPop, maxLocals, local);
     if ((!immediate && !observed && !pushedBack && !nestedForce)

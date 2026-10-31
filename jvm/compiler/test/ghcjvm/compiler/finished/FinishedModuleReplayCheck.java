@@ -662,6 +662,24 @@ public final class FinishedModuleReplayCheck {
         doc(discardPopR, "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "2"));
     expectVerifyAccepted("saved REF pop restores Fiber.r[0] after reserve",
         doc(reserveR + payloadR, "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
+    String voidSavedInfo = INFO_REF_RESUME.replace("\"incoming_r\":1", "\"incoming_r\":0");
+    String pushedPayloadR = ALOAD1 + ","
+        + virtualCall("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;")
+        + ",{\"op\":\"astore\",\"slot\":2}," + ALOAD1
+        + ",{\"op\":\"aload\",\"slot\":2},"
+        + virtualCall("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")
+        + ",{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("VOID resume immediately restores its saved REF to the bank",
+        doc(reserveR + payloadR, "%%INFOS%%", voidSavedInfo, "%%LOCALS%%", "3"));
+    expectVerifyAccepted("VOID resume immediately pushes its saved REF back on the fiber stack",
+        doc(reserveR + pushedPayloadR, "%%INFOS%%", voidSavedInfo, "%%LOCALS%%", "3"));
+    expectVerifyRefused("VOID saved REF refuses a delayed restore",
+        doc(reserveR + payloadR.replace("{\"op\":\"astore\",\"slot\":2}",
+                "{\"op\":\"astore\",\"slot\":2},{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"pop\"}"),
+            "%%INFOS%%", voidSavedInfo, "%%LOCALS%%", "3"));
+    expectVerifyRefused("VOID saved REF refuses an incoming word disguised as no incoming REF",
+        doc(reserveR + payloadR, "%%INFOS%%",
+            voidSavedInfo.replace("\"incoming_w\":0", "\"incoming_w\":1"), "%%LOCALS%%", "3"));
     String payloadPrefix = payloadR.substring(0, payloadR.lastIndexOf(
         ",{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}"));
     expectVerifyAccepted("stable saved REF resume may push ApplyFrame after restoring root",
