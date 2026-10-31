@@ -24,7 +24,7 @@ import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod (..)
   , FinishedOp (..)
-  , InfoKind (Function)
+  , InfoKind (Function, ReturnPoint)
   , MethodInfo (..)
   )
 import Jstg.Ast
@@ -243,10 +243,12 @@ slotWidthLayout = and <$> sequence
   ]
 
 privateRows :: IO Bool
-privateRows = assert "nested-sat files the child and handler private rows"
+privateRows = assert "nested-sat files the child, handler-entry, force and word-result private rows"
   (stmSatNestPrivateMethodInfos synthDoc entryKey 41
     == Right [ MethodInfo 42 Function "wprotEntry_sat" 1 0 1 0 0 False
-             , MethodInfo 43 Function "wprotEntry_sat" 2 0 1 0 0 False
+             , MethodInfo 43 Function "wprotEntry_sat" 2 0 2 0 0 False
+             , MethodInfo 44 ReturnPoint "b44" 1 0 1 0 1 False
+             , MethodInfo 45 ReturnPoint "b45" 1 1 0 0 0 False
              ])
 
 joinRoundTrip :: IO Bool
