@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 22:01 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes old Luna routing.
+Updated 2026-10-31 22:18 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes old Luna routing.
 Root supervises/reviews/finally integrates; Muse owns large outcomes, isolated
 workflows, retained-author fixes and branch integration. Practical policy
 fd0685a92 adopted; docs reservation released. No push. At most SIX writers
@@ -2229,20 +2229,20 @@ flock. Historical owner/process/window claims below are reference, not current.
 | Owner | Actual state and exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | `jvm-ghc-wt-0029-recovery-20261028`; final integration, CURRENT/manifests/build/install | Review assembled helper/Main and parked-input slices; one assembled install and actual original programs. |
-| Compiler Muse2e0809ee | PID68701 (continuation21:59), `jvm-ghc-wt-muse-scheduling-current-20261031`; ModuleStmMain*/EntrySeq*, shared Produce/Envelope/Collection/FinishedMethod+Java. Max2 children | Whole-entry author01a191e5-9d92 was cancelled by the21:38 parent-only no-output stop; partial source/context retained, NOT a successful delivery. Parent resumes that correction/integration and captured-thunk admission before actual helper/Main diagnostic. |
-| Parked-input Musebb1fc246 | PID59025, `jvm-ghc-wt-muse-native-frontend-20261031`; new ModuleParkedInput*.hs helpers/checks, actual capture and acceptance. Max1 child | Frontend defects fixed; native envelope now declines nested case. Capture exact qualified JSTG, agree existing-IR helper seam, implement disjoint family. Shared wiring remains compiler Muse's. |
+| Compiler Muse2e0809ee | PID68701 (continuation21:59), `jvm-ghc-wt-muse-scheduling-current-20261031`; ModuleStmMain*/EntrySeq*, shared Produce/Envelope/Collection/FinishedMethod+Java. Max2 children | Source commits031ed027f/bb33675a2/55e65f124 delivered on Muse branch, not Root-integrated. Bypass author01a19217-70cc active in isolation; parent awaits workflow. Retained Main corrections still owed. Actual helper now passes writeProtected, refuses bypassRight. |
+| Parked-input Musebb1fc246 | PID59025, `jvm-ghc-wt-muse-native-frontend-20261031`; new ModuleParkedInput*.hs helpers/checks, actual capture and acceptance. Max1 child | Exact qualified JSTG captured; child01a19209-3b1a is surveying existing lowering/ABI and preparing ModuleParkedInputLower/Check (implementation not delivered). It must consume real placement/import context; shared wiring remains compiler Muse's. |
 | Runtime9d720d2b | Terminal, candidate38b8d6625 retained; no child |26componentPASS/nativeO0/O1, but user decision pending on the two old byte-address assertions (proposed0/127). Not integrated. |
 | Earlier authors | Delivered/terminal, retained through fixes | Queued/research/completed workers do not count as active implementation. No native Codex refill. |
 
 Writer reservation: Root1+compiler1+children<=2+parked1+child<=1 <=6;
 no grandchildren. Actual source controls, not `ps` alone, determine child
-activity. Parent integration/waiting is separate from active implementation.
+activity. Parent integration/waiting is separate from active implementation. Currently two child lanes are live (compiler bypass implementation; parked source/ABI survey); parent workflows await them. One of the compiler's two child slots remains unused until its parent resumes the retained Main correction boundary; no new Root/Codex lane.
 The extra compiler consumer slot waits on the captured-closure seam; parked
 owner captured exact qualified JSTG and launched isolated helper author01a19209-3b1a (ModuleParkedInputLower.hs/Check). Do not invent filler.
 
 **Current functional targets:** (1) original catchSTM/orElse70B through native
 installed CLI/copied JAR, (2) original parked-input10B and exit0 BEFORE EOF.
-Both remain unqualified on JVM. Original source/oracles unchanged. Compiler
+Both remain unqualified on JVM. Original source/oracles unchanged. Changed-source review returned three bounded fixes before fullbuild: hput resume savedW describes the current frame, captured private rows must coexist with ordinary siblings in the full carrier, and mixed WORD/REF captures need two JVM slots per long. Feedback is queued, not yet observed read after21:59. No wider audit or extra approval event. Compiler
 helper strict compilation passed; actual helper exposed nested let/worker
 cases. Main eager print chain was rejected and replaced by source lazy Thunks;
 finish admission binding caller/outer/inner to declared private scope and exact
