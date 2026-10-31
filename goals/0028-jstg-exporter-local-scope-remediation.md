@@ -2264,6 +2264,22 @@ Initial Root harness wrong-main-is failure1723 is preserved; corrected harness
 produced the result above. Next: retained author repairs action/test and runs
 actual validator, then actual captured helper/Main; no repeated broad gate.
 
+**Consequential entry-semantics finding (17:42):** new effect methods currently
+recognize case scrutinees but omit their continuations. `atomically` merely
+enters the action; its frame commits/returns without executing the following
+source case. `newTVar` even substitutes the scrutinee's unlifted result for a
+source entry declared lifted. These fragments cannot be admitted as complete
+entry methods. Root integration hold applies to that changed behavior only;
+Main and complete explicit-frame entry implementation continue. Retained effect
+author must deliver the original whole entry sequence/resumes and actual source
+result representation, not alter the70B fixture or claim op-list equality proves
+behavior. App synthetic suite1553PASS6.222s after valid negative-fixture repairs;
+that pass does not resolve this finding. Current compact external Root review
+contains the exact examples and remains queued/read-unverified. No global freeze
+or new approval cycle; existing large Muse outcome/ownership and caps remain.
+Ledger report1732: five named selections separately1/1 at original bound commits,
+latest attributable09dcd63d7; no new passes/regressions, globalN/M unavailable.
+
 Compiler source batch integrated through97c0372d3 (author44d2a85c1):
 ca7a97740/e8167f38f/000561bfe write/value ABI, directcatchRetry/catchSTM,
 source-proven admission/wiring and repaired native/Java closedframe role.
