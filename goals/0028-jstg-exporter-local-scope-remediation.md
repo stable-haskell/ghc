@@ -2219,11 +2219,38 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 13:21 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 13:51 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
 single heavy lease. Six writers maximum including every descendant; no push.
+
+**Latest execution / concrete blockers:** practical docs commit af5c1feb4 is
+adopted as fd0685a92 (all12 markdown paths), temporary docs reservation released;
+no semantic rerun for prose. Retained compiler Muse completed correction command
+normally13:49:33 (324.75s); its frozen corrected source is now in one strict
+Terminal/Seq/App +actual helper +Java check batch (`stm-batch-1355-check-1`).
+Root additionally corrected the same three Integer metadata boundaries in
+ModuleProduce before freezing; source-derived VOID arities remain unchanged.
+S4 currently classifies source shapes; actual application lowering and installed
+70B catchSTM remain pending. Existing Hello/scheduling installation stays frozen.
+
+**Measured startup finding, not a JAR optimizer claim:** committed minimal probe
+c58c8b602 isolates first JDK UUID seeding: original sandbox8.018-8.031s versus
+13.53-13.92ms with only read literals `/dev/random` and `/dev/urandom` (3each).
+Same actual Hello JAR/source2e3c220f1: traced original20.757/22.635s versus
+4.188/4.286s with those literals; tracing OFF original12.190/12.525s versus
+4.114/4.037s (2each, exact Hello/stderr0/exit0). Tracing itself incurs seeding;
+prior ~22s traced baseline is not normal startup or isolated VM boot. No cold
+cache or general speedup claim. Evidence retained under `/private/tmp/jvm-ghc-`
+`entropy-control-1350-artifacts`, `hello-entropy-matched-1352-artifacts`, and
+`hello-untraced-1354-artifacts` with guards/raw profiles/results. Default sandbox
+unchanged during all controls. Retained performance Muse resumed13:50:43 to make
+the narrow maintained read-only entropy correction and focused controls; Root
+review/integration precedes post-change measurement. No runtime/ABI rewrite.
+Actual source writers now Root+performance Muse; compiler delivered and awaiting
+check feedback, no live children counted. Unused slots: next compiler work
+needs this coherent diagnostic; perf policy seam is small/single-owner, no filler.
 
 **Qualified installed baseline:** fd1fc2f01db1fd774bd7aec30d14969831da3712 at
 `/private/tmp/jvm-ghc-install-0029-public-info`. Fresh two-source ByteArray
@@ -2274,8 +2301,8 @@ catchSTM acceptance. No unchanged broad rerun. Heavy lease currently free.
 | Owner | Actual state / owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Sole final integration/review and heavy executor; frozen source2e3c220f1 | Scheduling and fresh Hello installed PASS; consume catchSTM source batch; return actual failures to retained Muse author. |
-| Muse compiler e68451d5 | Live source-only retained outcome in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native terminal forwarding / source pipeline and focused checks | Retain scheduling through actual qualification. Independently finish catchSTM owned terminal-callee forwarding from captured `CatchStmEntry.bomb`, with native/Java wiring and maintained regression. At most2 isolated children/no grandchildren; status outside Git. |
-| Runtime Muse84b2c92f | Completed normally12:35:22; one child terminal/harvested; integrated da5730fc6, no active runtime writer | CatchRetry read-retention baseline36/40, candidate40/40 + original14/14 + restart47/47 PASS2.074809s. Full D002 child-boundary UPDATE and compiled qualification remain; new Make leaf/USAGE pending shared-file boundary. |
+| Muse compiler e68451d5 | Correction delivered normally13:49:33; awaiting frozen check feedback; source-only retained outcome in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native terminal forwarding / source pipeline and focused checks | Retain scheduling through actual qualification. Independently finish catchSTM owned terminal-callee forwarding from captured `CatchStmEntry.bomb`, with native/Java wiring and maintained regression. At most2 isolated children/no grandchildren; status outside Git. |
+| Runtime Muse84b2c92f | Completed normally12:35:22; child terminal/harvested; integrated da5730fc6, no active runtime writer | CatchRetry40/40 + original14/14 + restart47/47 PASS; maintained Make/USAGE ff1881d9d and fresh RTS/leaf PASS40/40 in43.229s. Full D002 child-boundary UPDATE and compiled qualification remain. |
 | Muse size/startup84b2c92f | Live new `jvm-ghc-wt-muse-hello-startup-20261031`, timing-only JarMain/StartupTimings and existing measurement driver/tests; max1 isolated child, actual work starts with reconciliation | Reuse existing committed timers/measured baseline, add only concrete missing attribution, Root measured current bound JAR, then one justified small improvement after measurement. No native/compiler/Loader/Linker/RTS semantics or shared Make/USAGE edits. |
 | Prior compiler/component/ledger authors | Completed, commits and evidence retained; no new Codex dispatch | Consume unchanged evidence; no idle or queued worker counted active. |
 
