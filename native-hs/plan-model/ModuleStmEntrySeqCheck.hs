@@ -54,7 +54,7 @@ import ModuleRequest
   , ModuleBinding (..)
   , ModuleRequest (..)
   , RefBodyAlt (..)
-  , CaseResume (..)
+  , CaseResume (CaseResume, CaseWordResume)
   )
 import ModuleStmEntrySeq
 import qualified ModuleStmAppLower as AppLower
@@ -209,7 +209,7 @@ lazyBoxDoc = case synthDoc of
 
 entryAlt :: RefBodyAlt
 entryAlt = RefCaseBodyAlt entryKey 41 Function 1 41 [workerKey, initialKey] [] ["void"] ["int"]
-  [CaseResume 42 1 1, CaseResume 43 1 1, CaseWordResume 44 1 1 1]
+  (entrySeqResumes 41)
 
 synthReq :: ModuleRequest
 synthReq = ModuleRequest "test-unit" "Worker"
@@ -273,6 +273,8 @@ refusalTable = and <$> sequence
       (isLeft (lowerStmEntrySeqMethods synthDoc synthReq plainAlt))
   , assert "wrong resume claim refuses"
       (isLeft (lowerStmEntrySeqMethods synthDoc synthReq badResumeAlt))
+  , assert "word resume with a saved ref refuses (frozen CaseWordResume shape)"
+      (isLeft (lowerStmEntrySeqMethods synthDoc synthReq savedRefWordAlt))
   , assert "retry-bypass skeleton is not the family"
       (isLeft (entrySeqDiagnosis synthDoc bypassKey))
   , assert "pre-correction MultiAlt multiply tail refuses"
@@ -302,6 +304,8 @@ refusalTable = and <$> sequence
     plainAlt = RefBodyAlt entryKey 41 Function 1 41 [workerKey, initialKey] [] ["void"] ["int"]
     badResumeAlt = RefCaseBodyAlt entryKey 41 Function 1 41 [workerKey, initialKey] [] ["void"] ["int"]
       [CaseResume 43 1 1]
+    savedRefWordAlt = RefCaseBodyAlt entryKey 41 Function 1 41 [workerKey, initialKey] [] ["void"] ["int"]
+      [CaseResume 42 1 1, CaseResume 43 1 1, CaseWordResume 44 1 1 1]
     bypassKey = LM.Identity "binding" "test-unit" "Worker" "seqCont" "v" (Just 0) Nothing
     mulScrut = AstOp (PrimOp "*#") [AstVar (binderIdent rBind), AstLitArg (NumberLiteral "int" "100")] [AstRep "int"] Nothing
     addScrut = AstOp (PrimOp "+#") [AstVar (binderIdent mBind), AstVar (binderIdent cBind)] [AstRep "int"] Nothing

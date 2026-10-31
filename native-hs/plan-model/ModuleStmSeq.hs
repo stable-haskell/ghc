@@ -775,7 +775,7 @@ lowerStmRaiseCafMethod doc req alt = do
     checkRaisePlacement alt_ row = do
       unless (mbKind row == LM.KindCaf && mbLabel row == Just (rbaLabel alt_)
           && mbArity row == Nothing && mbArgReps row == Nothing
-          && mbResultReps row == Just ["lifted"]
+          && mbResultReps row == Nothing
           && null (mbRefs row) && mbBody row == Nothing)
         (Left "stm raise-caf binding placement disagrees with source or body alternative")
       case mbInfo row of

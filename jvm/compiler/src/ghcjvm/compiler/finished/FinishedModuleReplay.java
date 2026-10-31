@@ -767,6 +767,7 @@ public final class FinishedModuleReplay {
       switch (array.op()) {
         case "aaload" -> cb.aaload();
         case "laload" -> cb.laload();
+        case "iaload" -> cb.iaload();
         case "aastore" -> cb.aastore();
         case "lastore" -> cb.lastore();
         case "bastore" -> cb.bastore();
@@ -1031,7 +1032,18 @@ public final class FinishedModuleReplay {
       new String[] {"ghcjvm.rts.HeapClosureOps", "captureWords",
           "([JI)[J"},
       new String[] {"ghcjvm.rts.HeapClosureOps", "captureRefs",
-          "([Ljava/lang/Object;I)[Ljava/lang/Object;"});
+          "([Ljava/lang/Object;I)[Ljava/lang/Object;"},
+      // Parked-input scheduling slice: the ThreadOps.status atomic
+      // snapshot plus the FdWaitOps/FdWrite/ErrorBelchOps synchronous
+      // legs. No other ThreadOps entry admits.
+      new String[] {"ghcjvm.rts.ThreadOps", "status",
+          "(Lghcjvm/rts/ThreadId;)[I"},
+      new String[] {"ghcjvm.rts.FdWaitOps", "waitRead",
+          "(Lghcjvm/rts/Fiber;J)I"},
+      new String[] {"ghcjvm.rts.FdWrite", "write",
+          "(JLjava/lang/Object;J)J"},
+      new String[] {"ghcjvm.rts.ErrorBelchOps", "errorBelch2",
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)V"});
 
   /**
    * Scaffold-owned module tables, read exactly as the current Codegen
@@ -1249,6 +1261,7 @@ public final class FinishedModuleReplay {
     checkTableWindows(ctx, method.owner(), method.code());
     checkConstructorTagWindows(ctx, method.code());
     checkTVarCastWindows(ctx, method.owner(), method.code());
+    checkThreadIdCastWindows(ctx, method.code());
     checkR2ReadWindows(ctx, method.maxLocals(), method.code());
     checkW1ReadWindows(ctx, method.maxLocals(), method.code());
     if (lexical || algebraicOwnerMethod) {
@@ -2104,7 +2117,7 @@ public final class FinishedModuleReplay {
       throw new FinishedRefused(
           "captured-thunk allocation leaves its exact captured-array window at " + ctx);
     }
-    checkCaptureTarget(ctx, entry, target.value(), method, scope, privateInfos);
+    checkCaptureTarget(ctx, entry, target.value(), owner, scope, privateInfos);
   }
 
   /**
@@ -2112,7 +2125,7 @@ public final class FinishedModuleReplay {
    * be the declared private capture-geometry Thunk row of this same
    * entry (never a public, undeclared or wrong-kind row).
    */
-  private static void checkCaptureTarget(String ctx, Binding entry, int target, FinishedMethod method,
+  private static void checkCaptureTarget(String ctx, Binding entry, int target, String owner,
       List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos) {
     if (privateInfos.stream().noneMatch(p -> p.owner().equals(entry) && p.label() == target)) {
       throw new FinishedRefused("captured-thunk allocation targets an undeclared row at " + ctx);
@@ -2131,7 +2144,7 @@ public final class FinishedModuleReplay {
     }
     MethodInfo row = rows.get(0);
     if (!isCaptureGeometry(row) || !row.name().equals(targetMethod.name())
-        || !targetMethod.owner().equals(method.owner())) {
+        || !targetMethod.owner().equals(owner)) {
       throw new FinishedRefused("captured-thunk allocation targets a non-captured row at " + ctx);
     }
   }
@@ -2269,6 +2282,28 @@ public final class FinishedModuleReplay {
           // branch that follows.
           continue;
         }
+        if (cast.cls().equals("ghcjvm.rts.ThreadId")) {
+          // ThreadId casts feed exactly one window: a locals slot
+          // load feeding the cast, and the exact ThreadOps.status
+          // call consuming it. The reference arrives boxed on the
+          // Java stack (never a fiber bank), so the Fiber.r window
+          // below does not apply.
+          boolean slotFed =
+              i >= 1 && code.get(i - 1) instanceof LoadOp;
+          boolean statusCall =
+              i + 1 < code.size()
+                  && code.get(i + 1) instanceof InvokeOp call
+                  && call.op().equals("invokestatic")
+                  && call.owner().equals("ghcjvm.rts.ThreadOps")
+                  && call.name().equals("status")
+                  && call.descriptor().equals("(Lghcjvm/rts/ThreadId;)[I");
+          if (!slotFed || !statusCall) {
+            throw new FinishedRefused(
+                "ThreadId cast is not the exact slot-fed ThreadOps.status window at "
+                    + ctx);
+          }
+          continue;
+        }
         if (!cast.cls().equals("ghcjvm.rts.Con")) {
           throw new FinishedRefused(
               "checkcast target is not ghcjvm.rts.Con at " + ctx);
@@ -2374,6 +2409,40 @@ public final class FinishedModuleReplay {
         if (!writeWindow) {
           throw new FinishedRefused(
               "TVar cast does not feed the exact Stm.writeTVar window at " + ctx);
+        }
+      }
+    }
+  }
+
+  /**
+   * Bounded ThreadId cast window for the parked awaitPark/readerChild
+   * transfers. Mirrors the native {@code checkThreadIdCastWindows}: a
+   * ThreadId checkcast must be fed by a locals slot load and must feed
+   * the exact {@code ThreadOps.status} static. A forged ThreadId
+   * reference fails closed at the JVM checkcast before any status
+   * snapshot is taken; ThreadId is never tag-dispatched, so no
+   * Con.info/Info.tag tail is required.
+   */
+  private static void checkThreadIdCastWindows(String ctx, List<Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      Op op = code.get(i);
+      if (op instanceof CheckCastOp cast
+          && cast.cls().equals("ghcjvm.rts.ThreadId")) {
+        boolean slotFed = i >= 1 && code.get(i - 1) instanceof LoadOp;
+        if (!slotFed) {
+          throw new FinishedRefused(
+              "ThreadId cast is not fed by a slot load at " + ctx);
+        }
+        boolean statusCall =
+            i + 1 < code.size()
+                && code.get(i + 1) instanceof InvokeOp call
+                && call.op().equals("invokestatic")
+                && call.owner().equals("ghcjvm.rts.ThreadOps")
+                && call.name().equals("status")
+                && call.descriptor().equals("(Lghcjvm/rts/ThreadId;)[I");
+        if (!statusCall) {
+          throw new FinishedRefused(
+              "ThreadId cast does not feed the exact ThreadOps.status call at " + ctx);
         }
       }
     }
@@ -3430,7 +3499,7 @@ public final class FinishedModuleReplay {
       // reference.
     } else if (op instanceof ArrayOp array) {
       switch (array.op()) {
-        case "aaload", "laload", "aastore", "lastore", "bastore" -> {
+        case "aaload", "laload", "iaload", "aastore", "lastore", "bastore" -> {
           // Array lane admitted by the decode whitelist.
         }
         default -> throw new FinishedRefused("unknown array at " + ctx + ": " + array.op());
@@ -3448,7 +3517,8 @@ public final class FinishedModuleReplay {
           && !cast.cls().equals("ghcjvm.rts.Con$W1")
           && !cast.cls().equals("ghcjvm.rts.Con$R1")
           && !cast.cls().equals("ghcjvm.rts.MVar")
-          && !cast.cls().equals("ghcjvm.rts.TVar")) {
+          && !cast.cls().equals("ghcjvm.rts.TVar")
+          && !cast.cls().equals("ghcjvm.rts.ThreadId")) {
         throw new FinishedRefused(
             "checkcast target is not an admitted constructor at " + ctx);
       }
@@ -3607,7 +3677,7 @@ public final class FinishedModuleReplay {
   private static final Set<String> KNOWN_OPS = Set.of(
       "label", "goto", "ifne", "ifeq", "iflt", "lload", "aload", "iload",
       "lstore", "astore", "istore", "ldc_int", "ldc_long", "getfield",
-      "putfield", "aaload", "laload", "aastore", "lastore", "bastore", "new", "checkcast", "dup",
+      "putfield", "aaload", "laload", "iaload", "aastore", "lastore", "bastore", "new", "checkcast", "dup",
       "new_word_array", "new_ref_array", "new_byte_array",
       "pop", "pop2", "invokespecial", "invokestatic", "invokevirtual",
       "iadd", "i2l", "lmul", "ladd", "lsub", "lcmp", "land", "lor",
@@ -3805,7 +3875,7 @@ public final class FinishedModuleReplay {
             nonEmpty(str(m.get("descriptor"), where + ".descriptor"),
                 where + ".descriptor"));
       }
-      case "aaload", "laload", "aastore", "lastore", "bastore" -> {
+      case "aaload", "laload", "iaload", "aastore", "lastore", "bastore" -> {
         exactKeys(m, BARE_KEYS, BARE_KEYS, where);
         yield new ArrayOp(name);
       }

@@ -778,7 +778,7 @@ lowerStmEntrySeqBypassEntry doc req alt = do
       site = SatCaptureSite
         (loadInfo owner workerLabel
           ++ [ FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;"
-             , FInvokeStatic "ghcjvm.rts.Pap" "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Pap;"
+             , FInvokeStatic "ghcjvm.rts.Pap" "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Info;"
              ])
         (loadInfo owner workerLabel)
         wordsSlot refsSlot tagsSlot actionSlot 7

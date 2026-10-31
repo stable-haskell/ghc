@@ -149,6 +149,8 @@ import ModuleStmAppLower (stmSatPrivateMethodInfos)
 import ModuleStmEntrySeq (entrySeqFacts, entrySeqResumeInfos, entrySeqShape)
 import ModuleStmEntrySeqBypass (bypassBranchFacts, bypassBranchResumeInfos, bypassBranchShape, bypassFacts, bypassResumeInfos, bypassShape)
 import ModuleStmEntrySeqForward (forwardFacts, forwardResumeInfos, forwardShape)
+import ModuleStmEntrySeqHandler (handlerFacts, handlerResumeInfos, handlerShape)
+import ModuleStmEntrySeqRebox (reboxFacts, reboxResumeInfos, reboxShape)
 import ModuleStmSatNest (satNestShape, stmSatNestPrivateMethodInfos)
 -- Shared-seam touch for the imported word-call CAF family (author
 -- retained through fixes; flagged for Root consequential review):
@@ -589,6 +591,16 @@ collectEntryMethods doc req = do
                 then case forwardFacts doc (cmBinding cm) of
                   Just _ -> Right (collectionInfo cm : forwardResumeInfos (cmLabel cm))
                   Nothing -> Left ("collection STM int-forward placement without a source-proven shape: "
+                    ++ LM.prettyIdentity (cmBinding cm))
+                else if handlerShape doc (cmBinding cm)
+                then case handlerFacts doc (cmBinding cm) of
+                  Just _ -> Right (collectionInfo cm : handlerResumeInfos (cmLabel cm))
+                  Nothing -> Left ("collection STM discard handler placement without a source-proven shape: "
+                    ++ LM.prettyIdentity (cmBinding cm))
+                else if reboxShape doc (cmBinding cm)
+                then case reboxFacts doc (cmBinding cm) of
+                  Just _ -> Right (collectionInfo cm : reboxResumeInfos (cmLabel cm))
+                  Nothing -> Left ("collection STM solo-rebox placement without a source-proven shape: "
                     ++ LM.prettyIdentity (cmBinding cm))
                 else caseMethodInfos doc (cmBinding cm)
               unless (claims ++ schedPrivs == expected) (Left "collection REF case info claims disagree with source")

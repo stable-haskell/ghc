@@ -435,7 +435,7 @@ lowerCatchStmSatNestMethod doc req alt = do
       siteFor (wordsSlot, refsSlot, tagsSlot, actionSlot) idx = SatCaptureSite
         (loadInfo owner idx
           ++ [ FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;"
-             , FInvokeStatic "ghcjvm.rts.Pap" "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Pap;"
+             , FInvokeStatic "ghcjvm.rts.Pap" "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Info;"
              ])
         (loadInfo owner idx)
         wordsSlot refsSlot tagsSlot actionSlot maxLocals

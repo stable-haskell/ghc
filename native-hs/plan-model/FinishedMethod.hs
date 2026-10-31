@@ -175,6 +175,7 @@ data FinishedOp
   | FCheckCast String
   | FArrayLoad
   | FArrayLoadLong
+  | FArrayLoadInt
   | FArrayStore
   | FArrayStoreLong
   | FArrayStoreByte
@@ -300,6 +301,7 @@ encodeOp op = case op of
   FCheckCast cls -> PObj [("class", PStr cls), ("op", PStr "checkcast")]
   FArrayLoad -> PObj [("op", PStr "aaload")]
   FArrayLoadLong -> PObj [("op", PStr "laload")]
+  FArrayLoadInt -> PObj [("op", PStr "iaload")]
   FArrayStore -> PObj [("op", PStr "aastore")]
   FArrayStoreLong -> PObj [("op", PStr "lastore")]
   FArrayStoreByte -> PObj [("op", PStr "bastore")]
@@ -484,6 +486,7 @@ decodeOp ctx val = do
       FCheckCast <$> (planField "class" kvs >>= reqNonempty (ctx ++ ".class"))
     "aaload" -> bare ctx kvs FArrayLoad
     "laload" -> bare ctx kvs FArrayLoadLong
+    "iaload" -> bare ctx kvs FArrayLoadInt
     "aastore" -> bare ctx kvs FArrayStore
     "lastore" -> bare ctx kvs FArrayStoreLong
     "bastore" -> bare ctx kvs FArrayStoreByte
@@ -753,6 +756,18 @@ admittedStatics =
   -- static target admits here.
   , ("ghcjvm.rts.HeapClosureOps", "captureWords", "([JI)[J")
   , ("ghcjvm.rts.HeapClosureOps", "captureRefs", "([Ljava/lang/Object;I)[Ljava/lang/Object;")
+  -- Additive parked-input scheduling slice: the exact runtime
+  -- triples the parked awaitPark/readerChild transfers and the
+  -- parked foreign leaves emit, verified against
+  -- @ghcjvm.rts.ThreadOps.status@ (atomic int[] snapshot),
+  -- @ghcjvm.rts.FdWaitOps.waitRead@ (synchronous fd park),
+  -- @ghcjvm.rts.FdWrite.write@ (synchronous unsafe fd write) and
+  -- @ghcjvm.rts.ErrorBelchOps.errorBelch2@ (frozen belch leg).
+  -- No other ThreadOps/FdWaitOps/FdWrite/ErrorBelchOps entry admits.
+  , ("ghcjvm.rts.ThreadOps", "status", "(Lghcjvm/rts/ThreadId;)[I")
+  , ("ghcjvm.rts.FdWaitOps", "waitRead", "(Lghcjvm/rts/Fiber;J)I")
+  , ("ghcjvm.rts.FdWrite", "write", "(JLjava/lang/Object;J)J")
+  , ("ghcjvm.rts.ErrorBelchOps", "errorBelch2", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)V")
   ]
 
 -- | Module-class tables the scaffold owns, read exactly as the
@@ -1268,10 +1283,21 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
     r2Owner = "ghcjvm.rts.Con$R2"
     r1Owner = "ghcjvm.rts.Con$R1"
     mvarOwner = "ghcjvm.rts.MVar"
+    threadIdOwner = "ghcjvm.rts.ThreadId"
+    statusCall = FInvokeStatic "ghcjvm.rts.ThreadOps" "status" "(Lghcjvm/rts/ThreadId;)[I"
+    isSlotLoad j = case code !! j of
+      FLoadRef _ -> True
+      _ -> False
     conInfo = FGetField castOwner "info" "Lghcjvm/rts/Info;"
     infoTag = FGetField "ghcjvm.rts.Info" "tag" "I"
     checkAt i = case drop i code of
       FCheckCast cls : _ | cls `elem` [r1Owner, r2Owner, "ghcjvm.rts.Con$W1", mvarOwner] -> Right ()
+      FCheckCast cls : rest | cls == threadIdOwner -> do
+        unless (i >= 1 && isSlotLoad (i - 1))
+          (Left ("ThreadId cast is not fed by a slot load at " ++ ctx))
+        case rest of
+          op : _ | op == statusCall -> Right ()
+          _ -> Left ("ThreadId cast does not feed the exact ThreadOps.status call at " ++ ctx)
       FCheckCast cls : rest -> do
         unless (cls == castOwner)
           (Left ("checkcast target is not ghcjvm.rts.Con at " ++ ctx))
@@ -2208,10 +2234,11 @@ checkOp ctx owner maxLocals op = case op of
   -- TVar is a transaction cell, not a constructor: it is admitted here
   -- only as a cast target, while 'checkTVarCastWindows' carries the
   -- exact feed/use window for the STM slice.
-  FCheckCast cls -> unless (cls `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Con$R1", "ghcjvm.rts.Con$R2", "ghcjvm.rts.Con$W1", "ghcjvm.rts.MVar", "ghcjvm.rts.TVar"])
+  FCheckCast cls -> unless (cls `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Con$R1", "ghcjvm.rts.Con$R2", "ghcjvm.rts.Con$W1", "ghcjvm.rts.MVar", "ghcjvm.rts.TVar", "ghcjvm.rts.ThreadId"])
     (Left ("checkcast target is not an admitted constructor at " ++ ctx))
   FArrayLoad -> Right ()
   FArrayLoadLong -> Right ()
+  FArrayLoadInt -> Right ()
   FArrayStore -> Right ()
   FArrayStoreLong -> Right ()
   FArrayStoreByte -> Right ()
