@@ -34,7 +34,7 @@ import Jstg.Ast
   , AstRep (AstRep)
   , AstRhs (AstClosure, AstConRhs)
   , AstTycon (AstTycon)
-  , ConstructorLayout (FieldReps)
+  , ConstructorLayout (FieldReps, UnboxedLayout)
   , Entity (BindingEntity, ConstructorEntity, TyconEntity)
   , astItems
   , astExternals
@@ -1067,7 +1067,9 @@ printDriverAssembly = do
 -- fixtures below mirror the proven two-level driver document
 -- field-for-field; only the unit tail is synthetic (a declared import
 -- tail, one of the proven tail shapes), keeping every binding
--- producer-assembled with no emitter plans.
+-- producer-assembled with no emitter plans. The unit document carries
+-- the capture's unboxed @(##)@/@Unit#@ source rows, which the generic
+-- case classifier's unboxed-product proof demands.
 xclTop :: String -> AstIdent
 xclTop name = AstIdent BindingEntity (Just "main") (Just "Main") "v" name Nothing Nothing
 
@@ -1094,6 +1096,15 @@ xclUnitHashCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Int
 
 xclUnitHashExternal :: AstExternal
 xclUnitHashExternal = AstExternal xclUnitHashVar 0 "constructor" "con-worker" (Just []) Nothing
+
+xclUnitHashTycon :: AstIdent
+xclUnitHashTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Unit#" Nothing Nothing
+
+xclUnitHashConTable :: AstConstructor
+xclUnitHashConTable = AstConstructor xclUnitHashCon xclUnitHashTycon 1 0 (UnboxedLayout "tuple")
+
+xclUnitHashTyconTable :: AstTycon
+xclUnitHashTyconTable = AstTycon xclUnitHashTycon [(xclUnitHashCon, 1)]
 
 xclMkSoloCon :: AstIdent
 xclMkSoloCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "MkSolo#" Nothing Nothing
@@ -1191,7 +1202,8 @@ xclMain1Item = AstBindGroup False [AstBind (AstBinder xclMain1Ident [rep "lifted
 
 xclMain1Doc :: AstDoc
 xclMain1Doc = AstDoc "2.2-draft" "main" "Main" []
-  [xclWrunAItem, xclWrunBItem, xclDrvItem, xclMain1Item] [] []
+  [xclWrunAItem, xclWrunBItem, xclDrvItem, xclMain1Item]
+  [xclUnitHashConTable] [xclUnitHashTyconTable]
   [ xclEntryAExternal
   , xclEntryBExternal
   , xclUnitHashExternal
