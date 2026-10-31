@@ -1279,7 +1279,7 @@ public final class FinishedModuleReplay {
       // prologue: the scoped check below validates it, so the generic
       // one-REF lane stays out for exactly this method.
     } else {
-      checkSavedRefPopWindows(ctx, method.maxLocals(), method.infos(), method.code());
+      checkSavedRefPopWindows(ctx, method.owner(), method.maxLocals(), method.infos(), method.code());
     }
     checkApplyStatusWindows(ctx, method.owner(), method.maxLocals(), moduleMethods, method.code());
     checkRaiseStatusWindows(ctx, method.code());
@@ -2641,13 +2641,17 @@ public final class FinishedModuleReplay {
    * A single saved REF resume pop is stored and immediately restored
    * to {@code Fiber.r[0]}, or — for the two-channel force-atom
    * resume — pushed back onto the fiber operand stack behind the
-   * fiber receiver so the paired resume can pop it. Both
-   * alternatives pin the exact pop/store shape with the same bounded
-   * local reloaded; the observe window below pins the force-read
-   * shape separately.
+   * fiber receiver so the paired resume can pop it, or — for the
+   * nested private-handler force resume — unboxed, captured into the
+   * worker {@code Pap}, and staged through the guarded
+   * reference-plus-word {@code Apply} chain. Every alternative pins
+   * the exact pop/store shape with the same bounded local reloaded;
+   * the observe window below pins the force-read shape separately
+   * and the nested-force window below pins the handler shape
+   * separately.
    */
   private static void checkSavedRefPopWindows(
-      String ctx, int maxLocals, List<MethodInfo> infos, List<Op> code) {
+      String ctx, String owner, int maxLocals, List<MethodInfo> infos, List<Op> code) {
     List<Integer> pops = new ArrayList<>();
     List<Integer> ordinaryReserves = new ArrayList<>();
     List<Integer> stableReserves = new ArrayList<>();
@@ -2697,7 +2701,10 @@ public final class FinishedModuleReplay {
         isObserveWindow(code, payloadPop, infoPop, maxLocals, local);
     boolean pushedBack =
         isPushBackWindow(code, payloadPop, infoPop, local);
-    if ((!immediate && !observed && !pushedBack) || local < 2 || local >= maxLocals) {
+    boolean nestedForce =
+        isNestedForceWindow(code, owner, payloadPop, infoPop, maxLocals, local);
+    if ((!immediate && !observed && !pushedBack && !nestedForce)
+        || local < 2 || local >= maxLocals) {
       throw new FinishedRefused("saved REF payload lacks its bounded immediate local-root window at " + ctx);
     }
     if (!ordinaryReserves.isEmpty() || !stableReserves.isEmpty()) {
@@ -2809,6 +2816,140 @@ public final class FinishedModuleReplay {
     }
     return code.get(payloadPop + 4).equals(new InvokeOp("invokevirtual",
         "ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V"));
+  }
+
+  /**
+   * Nested private-handler force window for the saved TVar payload:
+   * the stored TVar waits only for the worker {@code Pap}
+   * construction and the guarded reference-plus-word {@code Apply}
+   * chain the handler force resume emits. The exact shape is the
+   * pop, the store to the bounded payload local, the atom unbox
+   * from {@code Fiber.r[0]} through {@code Con$W1}/{@code w0} into
+   * a bounded two-slot word local (no calls), the exact empty-env
+   * constructed-{@code Pap} capture window (zeroed word, reference,
+   * and tag arrays, {@code new}/{@code dup}, the owned descriptor
+   * load plus the {@code Pap.descriptor} static, the owned worker
+   * load, the scratch env loads, {@code arityLeft} 3, the cloning
+   * {@code Pap.&lt;init&gt;}, and the action-slot store), the pinned
+   * result {@code pushInfo}, and the {@code Apply.applyRef} fed by
+   * the fiber plus the built action slot plus the SAME stored TVar
+   * local, opening the exact expected-{@code RETURN} guard. The only
+   * calls between the store and the staged {@code applyRef} are the
+   * pinned {@code Pap.descriptor} static, the pinned
+   * {@code Pap.&lt;init&gt;}, and the pinned result
+   * {@code Fiber.pushInfo}: no blanket call admission, no unpinned
+   * local read, and no {@code TVar} checkcast (the TVar feeds the
+   * staged transfer directly as the reference argument, so forged
+   * {@code Object}-to-{@code TVar} code stays refused). The staged
+   * {@code Apply} gate independently proves the constructed worker
+   * {@code Pap} (declared source {@code FUNCTION} formal arity 3),
+   * the action-slot feed, and the guarded chain tail.
+   */
+  private static boolean isNestedForceWindow(List<Op> code, String owner,
+      int payloadPop, int infoPop, int maxLocals, int local) {
+    if (payloadPop != infoPop + 3 || payloadPop < 1
+        || payloadPop + 49 >= code.size()) {
+      return false;
+    }
+    if (!code.get(payloadPop - 1).equals(new LoadOp("aload", 1))) {
+      return false;
+    }
+    if (!(code.get(payloadPop + 1) instanceof StoreOp stored
+        && stored.op().equals("astore") && stored.slot() == local)) {
+      return false;
+    }
+    if (!code.get(payloadPop + 2).equals(new LoadOp("aload", 1))
+        || !(code.get(payloadPop + 3) instanceof FieldOp bank
+            && isField(bank, "getfield", "ghcjvm.rts.Fiber", "r",
+                "[Ljava/lang/Object;"))
+        || !(code.get(payloadPop + 4) instanceof LdcIntOp zero
+            && zero.value() == 0)
+        || !code.get(payloadPop + 5).equals(new ArrayOp("aaload"))
+        || !code.get(payloadPop + 6)
+            .equals(new CheckCastOp("ghcjvm.rts.Con$W1"))
+        || !(code.get(payloadPop + 7) instanceof FieldOp word
+            && isField(word, "getfield", "ghcjvm.rts.Con$W1", "w0", "J"))
+        || !(code.get(payloadPop + 8) instanceof StoreOp unboxed
+            && unboxed.op().equals("lstore")
+            && unboxed.slot() >= 2 && unboxed.slot() < maxLocals - 1)) {
+      return false;
+    }
+    int wordSlot = ((StoreOp) code.get(payloadPop + 8)).slot();
+    int s = payloadPop + 9;
+    if (!(code.get(s) instanceof NewWordArrayOp wordArray && wordArray.count() == 0)
+        || !(code.get(s + 1) instanceof StoreOp wordStore
+            && wordStore.op().equals("astore") && wordStore.slot() >= 2
+            && wordStore.slot() < maxLocals)
+        || !(code.get(s + 2) instanceof NewRefArrayOp refArray && refArray.count() == 0)
+        || !(code.get(s + 3) instanceof StoreOp refStore
+            && refStore.op().equals("astore") && refStore.slot() >= 2
+            && refStore.slot() < maxLocals)
+        || !(code.get(s + 4) instanceof NewByteArrayOp tagArray && tagArray.count() == 0)
+        || !(code.get(s + 5) instanceof StoreOp tagStore
+            && tagStore.op().equals("astore") && tagStore.slot() >= 2
+            && tagStore.slot() < maxLocals)) {
+      return false;
+    }
+    int wordsSlot = ((StoreOp) code.get(s + 1)).slot();
+    int refsSlot = ((StoreOp) code.get(s + 3)).slot();
+    int tagsSlot = ((StoreOp) code.get(s + 5)).slot();
+    if (!code.get(s + 6).equals(new NewOp("ghcjvm.rts.Pap"))
+        || !(code.get(s + 7) instanceof DupOp)
+        || !code.get(s + 8).equals(new LoadOp("aload", 0))
+        || !(code.get(s + 9) instanceof FieldOp descOwner)
+        || !isField(descOwner, "getfield", owner, "infos", "[Lghcjvm/rts/Info;")
+        || !(code.get(s + 10) instanceof LdcIntOp workerLoad)
+        || !code.get(s + 11).equals(new ArrayOp("aaload"))
+        || !code.get(s + 12).equals(new FieldOp("getfield",
+            "ghcjvm.rts.Info", "name", "Ljava/lang/String;"))
+        || !code.get(s + 13).equals(new InvokeOp("invokestatic",
+            "ghcjvm.rts.Pap", "descriptor", "(Ljava/lang/String;)Lghcjvm/rts/Info;"))
+        || !code.get(s + 14).equals(new LoadOp("aload", 0))
+        || !(code.get(s + 15) instanceof FieldOp funOwner)
+        || !isField(funOwner, "getfield", owner, "infos", "[Lghcjvm/rts/Info;")
+        || !(code.get(s + 16) instanceof LdcIntOp workerReload)
+        || workerReload.value() != workerLoad.value()
+        || !code.get(s + 17).equals(new ArrayOp("aaload"))
+        || !code.get(s + 18).equals(new LoadOp("aload", wordsSlot))
+        || !code.get(s + 19).equals(new LoadOp("aload", refsSlot))
+        || !code.get(s + 20).equals(new LoadOp("aload", tagsSlot))
+        || !(code.get(s + 21) instanceof LdcIntOp arityLeft)
+        || arityLeft.value() != 3
+        || !(code.get(s + 22) instanceof InvokeOp init
+            && init.op().equals("invokespecial")
+            && isTriple(new String[] {"ghcjvm.rts.Pap", "<init>",
+                "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"},
+                init.owner(), init.name(), init.descriptor()))
+        || !(code.get(s + 23) instanceof StoreOp action
+            && action.op().equals("astore") && action.slot() >= 2
+            && action.slot() < maxLocals)) {
+      return false;
+    }
+    int actionSlot = ((StoreOp) code.get(s + 23)).slot();
+    if (wordsSlot == refsSlot || wordsSlot == tagsSlot || wordsSlot == actionSlot
+        || refsSlot == tagsSlot || refsSlot == actionSlot || tagsSlot == actionSlot
+        || local == wordsSlot || local == refsSlot || local == tagsSlot
+        || local == actionSlot || local == wordSlot || local == wordSlot + 1) {
+      return false;
+    }
+    if (!code.get(s + 24).equals(new LoadOp("aload", 1))
+        || !code.get(s + 25).equals(new LoadOp("aload", 0))
+        || !(code.get(s + 26) instanceof FieldOp resume
+            && isField(resume, "getfield", owner, "infos", "[Lghcjvm/rts/Info;"))
+        || !(code.get(s + 27) instanceof LdcIntOp)
+        || !code.get(s + 28).equals(new ArrayOp("aaload"))
+        || !code.get(s + 29).equals(new InvokeOp("invokevirtual",
+            "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"))
+        || !code.get(s + 30).equals(new LoadOp("aload", 1))
+        || !code.get(s + 31).equals(new LoadOp("aload", actionSlot))
+        || !code.get(s + 32).equals(new LoadOp("aload", local))
+        || !code.get(s + 33).equals(new InvokeOp("invokestatic",
+            "ghcjvm.rts.Apply", "applyRef",
+            "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"))
+        || !isReturnGuard(code, s + 34)) {
+      return false;
+    }
+    return true;
   }
 
   /**
