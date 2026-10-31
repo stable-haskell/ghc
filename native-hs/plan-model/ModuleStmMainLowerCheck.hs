@@ -155,6 +155,7 @@ main = do
     , positiveDriverPrint
     , positiveDriverPrintLazy
     , positiveDriverPrintTwoLevel
+    , positivePrintContracts
     , positiveMain1Direct
     , positiveMainJoinTables
     , positiveMainCrossFamily
@@ -2627,6 +2628,90 @@ positiveDriverPrintTwoLevel =
         isThunkBirth (FNew "ghcjvm.rts.Thunk") = True
         isThunkBirth _ = False
     countOp op = length . filter (== op)
+
+-- --------------------------------------- print contract projection
+--
+-- The two pure producer projections over the one-level print driver:
+-- the import contracts pin each proven triple field-for-field, the
+-- static keys pin the nil\/stdout\/true plus prefix order, and the
+-- refusal table pins forged external rows and unknown driver keys to
+-- the existing owed message.
+
+-- | The one-level print driver with caller-supplied externals, so
+-- forged rows exercise the proof gates without touching the shared
+-- fixture.
+docPrintWithExternals :: [AstExternal] -> AstDoc
+docPrintWithExternals exts = AstDoc "2.2-draft" "main" "Main" []
+  [wrunPItem, mainPItem, drvPItem] [] [] exts
+
+-- | The print driver with the @itos@ external row forged: arity 3,
+-- wrong representations, and a missing result in turn.
+docPrintForgedArity :: AstDoc
+docPrintForgedArity = docPrintWithExternals
+  [ entryPExtternal
+  , unitHashExternal
+  , AstExternal itosIdent 3 "function" "other" (Just [lifted]) Nothing
+  , unpackExternal
+  , hputExternal
+  , nilExternal
+  , stdoutExternal
+  , trueExternal
+  ]
+
+docPrintForgedReps :: AstDoc
+docPrintForgedReps = docPrintWithExternals
+  [ entryPExtternal
+  , unitHashExternal
+  , AstExternal itosIdent 2 "function" "other" (Just [intRep]) Nothing
+  , unpackExternal
+  , hputExternal
+  , nilExternal
+  , stdoutExternal
+  , trueExternal
+  ]
+
+docPrintForgedResult :: AstDoc
+docPrintForgedResult = docPrintWithExternals
+  [ entryPExtternal
+  , unitHashExternal
+  , AstExternal itosIdent 2 "function" "other" Nothing Nothing
+  , unpackExternal
+  , hputExternal
+  , nilExternal
+  , stdoutExternal
+  , trueExternal
+  ]
+
+positivePrintContracts :: IO Bool
+positivePrintContracts = and <$> sequence
+  [ assert "print contracts project the proven itos/unpack/hPutStr2 triples"
+      (printCallImportContracts docPrint drvPKey == Right
+        [ (itosIdent, 2, ["int", "lifted"], ["lifted"])
+        , (unpackIdent, 2, ["addr", "lifted"], ["lifted"])
+        , (hputIdent, 4, ["lifted", "lifted", "lifted", "void"], ["lifted"])
+        ])
+  , assert "print static keys project nil, stdout, true and the level prefix"
+      (printValueStaticKeys docPrint drvPKey
+        == Right [nilKey, stdoutKey, trueKey, mainPKey])
+  , assert "forged itos arity refuses the contracts as owed"
+      (printCallImportContracts docPrintForgedArity drvPKey
+        == Left (owedWMainMessage drvPKey))
+  , assert "forged itos representations refuse the contracts as owed"
+      (printCallImportContracts docPrintForgedReps drvPKey
+        == Left (owedWMainMessage drvPKey))
+  , assert "missing itos result refuses the contracts as owed"
+      (printCallImportContracts docPrintForgedResult drvPKey
+        == Left (owedWMainMessage drvPKey))
+  , assert "forged itos arity refuses the static keys as owed"
+      (printValueStaticKeys docPrintForgedArity drvPKey
+        == Left (owedWMainMessage drvPKey))
+  , assert "unknown driver key refuses the contracts as owed"
+      (printCallImportContracts docPrint ghostKey
+        == Left (owedWMainMessage ghostKey))
+  , assert "unknown driver key refuses the static keys as owed"
+      (printValueStaticKeys docPrint ghostKey
+        == Left (owedWMainMessage ghostKey))
+  ]
 
 -- --------------------------------------- unit continuation
 

@@ -535,6 +535,8 @@ module ModuleStmMainLower
   , mainDriverResumeKey
   , mainPrintResumeKey
   , mainPrintThunkKey
+  , printCallImportContracts
+  , printValueStaticKeys
   , MainMain1Proof (..)
   , MainMain1Tail (..)
   , mainMain1Proof
@@ -2647,6 +2649,153 @@ peelPrintLevel doc wanted ww expr = case expr of
     Right (PrintLevelRaw (MainPrintLevel ww staticVar satEven satInner ipvIdent)
       altCon itosFun unpackFun hputFun nilVar stdoutVar trueVar next)
   _ -> Left (owedWMainMessage wanted)
+
+-- --------------------------------------- print contract projection
+--
+-- The coordinator-side producer needs the exact print-call import
+-- contracts and value-static keys without re-running the lowering:
+-- the two pure projections below read them off the proven print
+-- finale. Every element derives from the driver proof and the
+-- document tables -- no hardcoded arities, representations or
+-- identities -- and every failure carries the existing owed message,
+-- so an unknown driver key or a forged external row refuses exactly
+-- like the lowering itself.
+
+-- | The proven print finale of the sequencing driver: the full driver
+-- proof whose tail is the lazy print shape. A direct tail, a
+-- malformed driver, or an unknown key refuses with the existing owed
+-- message, never a new diagnostic.
+wmainPrintFinale :: AstDoc -> LM.Identity -> Either String MainPrintFinale
+wmainPrintFinale doc wanted = case mainWMainProof doc wanted of
+  Left _ -> Left (owedWMainMessage wanted)
+  Right proof -> case mwmTail proof of
+    WMainPrint finale -> Right finale
+    WMainDirect _ -> Left (owedWMainMessage wanted)
+
+-- | The import contract of every proven print call -- the callee, its
+-- arity, its argument representations and its expected result -- for
+-- the coordinator import tables, in call order
+-- (@itos@, @unpackAppendCString#@, @hPutStr2@). Each contract is
+-- proven through 'printImportFun' over the document externals (no
+-- unit, module or name spelling selects this lane, so a renamed
+-- helper module yields identical contracts); the arity is the proven
+-- call-site spine length, each argument representation resolves
+-- through the document table that proves the actual, and the expected
+-- result reads off the same proven row.
+printCallImportContracts :: AstDoc -> LM.Identity -> Either String [(AstIdent, Integer, [String], [String])]
+printCallImportContracts doc wanted = do
+  finale <- wmainPrintFinale doc wanted
+  row <- case mpfLevels finale of
+    (first : _) -> Right first
+    [] -> Left (owedWMainMessage wanted)
+  itosContract <- printCallContract doc wanted (mpfItos finale)
+    [mplWord row, mpfNil finale]
+  unpackContract <- printCallContract doc wanted (mpfUnpack finale)
+    [mplStatic row, mplSatInner row]
+  hputContract <- printCallContract doc wanted (mpfHPut finale)
+    [mpfStdout finale, mplSatOuter row, mpfTrue finale, voidPrimIdentity]
+  Right [itosContract, unpackContract, hputContract]
+
+-- | See 'printCallImportContracts'.
+printCallContract :: AstDoc -> LM.Identity -> AstIdent -> [AstIdent] -> Either String (AstIdent, Integer, [String], [String])
+printCallContract doc wanted fun actuals = do
+  let arity = fromIntegral (length actuals)
+      funRows =
+        [ reps
+        | AstExternal ident_ _ _ _ reps _ <- astExternals doc
+        , ident_ == fun
+        ]
+  _ <- printImportFun doc wanted fun arity
+  argReps <- mapM (printActualRep doc wanted) actuals
+  resultReps <- case funRows of
+    [Just [AstRep result]] -> Right [result]
+    _ -> Left (owedWMainMessage wanted)
+  Right (fun, arity, argReps, resultReps)
+
+-- | The import-declaration representation of one proven print-call
+-- actual, resolved through the document table that proves it: the
+-- erased token carries the vocabulary of the exact erased formal the
+-- family pins; a declared external carries its row representation; an
+-- owned string static carries its address-bytes binder
+-- representation; any other document binder (the worker word, the sat
+-- closures) carries its unanimously bound representation. Anything
+-- else refuses with the existing owed message.
+printActualRep :: AstDoc -> LM.Identity -> AstIdent -> Either String String
+printActualRep doc wanted actual
+  | actual == voidPrimIdentity = Right (identName voidFormal0)
+  | otherwise = case externalRep of
+      Just rep -> Right rep
+      Nothing -> case staticRep of
+        Just rep -> Right rep
+        Nothing -> case binderRep of
+          Just rep -> Right rep
+          Nothing -> Left (owedWMainMessage wanted)
+  where
+    externalRep = case
+      [ reps
+      | AstExternal ident_ _ _ _ reps _ <- astExternals doc
+      , ident_ == actual
+      ] of
+      [Just [AstRep rep]] -> Just rep
+      _ -> Nothing
+    staticRep = case
+      [ binderReps binder
+      | AstString binder _ <- astItems doc
+      , binderIdent binder == actual
+      ] of
+      [[AstRep rep]] -> Just rep
+      _ -> Nothing
+    binderRep = case
+      [ rep
+      | binder <- docBinders doc
+      , binderIdent binder == actual
+      , [AstRep rep] <- [binderReps binder]
+      ] of
+      [] -> Nothing
+      (rep : reps) | all (== rep) reps -> Just rep
+      _ -> Nothing
+
+-- | Every binder anywhere in the document: top-level binders,
+-- closure formals, case binders, alternative binders and let
+-- binders. Representation lookup over this set pins the
+-- caller-visible vocabulary of proof-bound locals.
+docBinders :: AstDoc -> [AstBinder]
+docBinders doc = concatMap itemBinders (astItems doc)
+  where
+    itemBinders (AstBindGroup _ binds) = concatMap bindBinders binds
+    itemBinders (AstString binder _) = [binder]
+    bindBinders (AstBind binder rhs) = binder : rhsBinders rhs
+    rhsBinders (AstClosure _ _ _ formals body _ _) = formals ++ exprBinders body
+    rhsBinders (AstConRhs _ _ _ _) = []
+    exprBinders (AstApp _ _) = []
+    exprBinders (AstLit _) = []
+    exprBinders (AstCon _ _ _) = []
+    exprBinders (AstOp _ _ _ _) = []
+    exprBinders (AstCase _ binder _ alts) = binder : concatMap altBinders alts
+    exprBinders (AstLet _ binds body) = concatMap bindBinders binds ++ exprBinders body
+    exprBinders (AstLetNoEscape _ binds body) = concatMap bindBinders binds ++ exprBinders body
+    exprBinders (AstTick _ body) = exprBinders body
+    altBinders (AstAlt _ binders body) = binders ++ exprBinders body
+
+-- | The value-static identities the print finale needs, in call
+-- order: the @[]@ nil, the @stdout@ thunk, the @True@ flag, then one
+-- address-bytes prefix slot per print level in nest order. Proven
+-- from the driver proof's finale (which proves every callee and
+-- static through the document tables) plus the per-level rows; the
+-- identities read off the proven finale through the total
+-- top-level-identity gate.
+printValueStaticKeys :: AstDoc -> LM.Identity -> Either String [LM.Identity]
+printValueStaticKeys doc wanted = do
+  finale <- wmainPrintFinale doc wanted
+  nilKey <- staticKey (mpfNil finale)
+  stdoutKey <- staticKey (mpfStdout finale)
+  trueKey <- staticKey (mpfTrue finale)
+  prefixKeys <- mapM (staticKey . mplStatic) (mpfLevels finale)
+  Right (nilKey : stdoutKey : trueKey : prefixKeys)
+  where
+    staticKey ident = case printIdentityKey ident of
+      Right key -> Right key
+      Left _ -> Left (owedWMainMessage wanted)
 
 -- | Check one driver result-combination spine against the validated
 -- import declaration and project the word-reload plan: int actuals in
