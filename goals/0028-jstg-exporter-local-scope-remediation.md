@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 19:55 KST. BUILD/ITERATE_FAST, **MUSE-FIRST**. Root is
+Updated 2026-10-31 20:00 KST. BUILD/ITERATE_FAST, **MUSE-FIRST**. Root is
 senior supervisor/final integrator and full-build/install owner. Muse owns
 large implementation outcomes, decomposition, isolated writers, integration
 in its branch and author fixes. Practical policy af5c1feb4 adopted fd0685a92;
@@ -2230,19 +2230,19 @@ and all descendants; one shared heavy job. Previous CURRENT details are in
 | Owner | Actual work / reserved paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | `jvm-ghc-wt-0029-recovery-20261028`; final integration/review, CURRENT/manifests/full install | Consume actual helper/Main candidate, assemble once, installed original70B acceptance. Keep qualified prefix stable. |
-| Muse parent2e0809ee | PID46070 continuing in the same fresh session; `jvm-ghc-wt-muse-scheduling-current-20261031`, shared Produce/Envelope/Collection/AppLower/native+Java validation wiring | Reserve entry/private labels correctly; actual captured helper thenMain envelope diagnostic. |
-| Main continuation author01a19169-36c8 | Round2 terminal; retained isolated tree and `ModuleStmMain*.hs` delivery | Correction requested: explicit frame-word preservation across imported calls, actual print finale and source-independent import proof. Not counted active until continuation confirmed. |
-| Whole-entry author01a19169-4c89 | Round2 terminal; retained `ModuleStmEntrySeq*.hs` delivery | Correction requested: force strict lifted cases through explicit ENTER/resume and bind bypass proof to actual capture. Not counted active until continuation confirmed. |
+| Muse parent2e0809ee | PID19296 continuing in the same session; `jvm-ghc-wt-muse-scheduling-current-20261031`, shared Produce/Envelope/Collection/AppLower/native+Java validation wiring | Reserve entry/private labels correctly; actual captured helper thenMain envelope diagnostic. |
+| Main continuation author01a19199-5ce9 | Running round3 in isolated tree; retained `ModuleStmMain*.hs` delivery/context seeded with parent fixes | Explicit frame-word preservation across imported calls, actual print finale and source-independent import proof. |
+| Whole-entry author01a19199-902c | Running round3 in separate isolated tree; retained `ModuleStmEntrySeq*.hs` delivery/context seeded with parent fixes | Force strict lifted cases through explicit ENTER/resume and bind bypass proof to actual capture. |
 | Placement/wiring author01a19169-652f | Round2 terminal; Produce/Envelope/Collection/RefTailJoin delivery harvested | Parent owns remaining source-derived private/resume placement and shared wiring. |
 | Runtime Muse9d720d2b | Terminal; candidate38b8d6625 retained in `jvm-ghc-wt-muse-addr-wrap-current-20261031`; no live child |26componentPASS and nativeO0/O1(-128,128); user choice pending for two conflicting old assertions (proposed bytes0/127). Not integrated. |
 | Older source/performance/ledger workers | Terminal retained deliveries, no native Codex refill | Do not count queued/completed workers as active implementation. |
 
-Actual allocation at this boundary: Root plus continuing Muse parent, zero
-confirmed live children; all three round2 authors ended normally. Parent is
-instructed to continue retained Main/EntrySeq authors for the concrete independent
-corrections above. Available slots await those workflow continuations, not a
-resource hold; do not count requested/terminal authors as active. Runtime
-remains terminal on its behavior decision; no runtime child.
+Actual allocation at this boundary: Root plus Muse parent and two confirmed
+running isolated implementation authors, four occupied slots. All round2 authors
+are terminal. Parent's workflow awaits the two concrete corrections; shared
+placement/integration remains its exclusive responsibility. No third independent
+source outcome is currently reserved; runtime remains terminal on its behavior
+decision, with no runtime child. Do not count queued/terminal workers as active.
 Parent waits for/composes actual deliveries rather than counting itself as
 another implementation writer while awaiting the workflow. Max3 source-only
 children/no grandchildren. Verify in-process authors with subagent control and
@@ -2271,8 +2271,12 @@ compiler/test retry allowance changed. The round2 invocation ended normally
 19:52:19, after three focused checks passed (1587/1588); actual helper probe
 1594 still failed strict compilation, followed by unrun shadowing repairs.
 Same-owner continuation started within the existing21:00:46 deadline, with
-current Root semantic feedback explicitly required at intake. Its read/adoption
-and child launches remain unverified until observed. No expensive build/install
+current Root semantic feedback explicitly required at intake. Read verified in
+the session record, with both correction authors confirmed running. Root also
+used the free heavy slot for one focused helper diagnostic (1959): exit1 in
+4.298s at three stale `joinMainMethod` parameter uses in ModuleEnvelope; exact
+diagnostic is returned for the next parent boundary. No semantic run reached,
+no source edited by Root, and no expensive build/install
 has run on this dirty batch; prior seam-report child was not implementation.
 
 **Next functional milestone:** original catchSTM/orElse source compiled through
