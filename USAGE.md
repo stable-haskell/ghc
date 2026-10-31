@@ -1396,9 +1396,17 @@ store root from the clone's read-only record, and requires the real
 BootJava digest refusal (`tool digest snapshot refused:` /
 `DigestUnavailable`, one ordered BEGIN then END, no JAR published)
 with the original install byte-identical; missing admission inputs
-loud-skip, never acceptance. Changed-source
-freshness, args, official cgrun003, signals, and wakeup legs beyond
-these remain pending; Goal0028's CURRENT roster records status.
+loud-skip, never acceptance. The installed native2e3c220f1 profile now passes fresh argument forwarding
+(`alpha\nbeta\n`), local-module imports (`Hello Local!\n`), `-o` with
+spaces in source/output paths, syntax-error fresh-build cleanup and failed
+rebuild preservation (the prior JAR still runs exact Hello). These are five
+maintained cases; the successful and preserved JARs run from unrelated directories; guard times were53.522s,
+94.359s and62.505s for the three batches. Commands use the installed native
+CLI and discover its resources automatically. Bindings and exact commands:
+`.build/deliverables/native-installed-cli-baseline-20261031/accepted-bindings.json`.
+Earlier fresh/changed/prune evidence remains separately bound. Further official
+upstream, signal and genuine parked-input qualifications remain distinct;
+Goal0028's CURRENT roster records the next functional work.
 Full fresh-Nix setup (`prepare-demo`/`install-native-command`
 route) is the existing documented setup but is NOT qualified by
 this candidate-prefix copy; full-setup verification stays pending.

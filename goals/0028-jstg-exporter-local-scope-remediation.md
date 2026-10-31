@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 16:00 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
+Updated 2026-10-31 16:29 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in
 AGENTS.md and11 goal files; temporary reservation released. Root supervises,
 reviews consequential deltas and owns final integration/fullbuild/install.
@@ -2229,17 +2229,18 @@ No push. Max6 writers including all descendants; one global heavy job.
 | Owner | Actual work / reserved paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | `jvm-ghc-wt-0029-recovery-20261028`, final integration/review, CURRENT/manifests and full build/install | Consume corrected STM helper/Main candidate; one assembled install and original70B acceptance once actual helper/Main compiles. Preserve passing prefix. |
-| Compiler Muse d6d819b2 | `jvm-ghc-wt-muse-scheduling-current-20261031`; native STM families, producer/collection/envelope and mechanical Java replay; max2 isolated source-only children | Implement captured sat entry/action pair, remaining helper effects and explicit Main continuations; fix receiver/tail-bound review; run actual captured helper/Main diagnostics. |
+| Compiler Muse d6d819b2 | `jvm-ghc-wt-muse-scheduling-current-20261031`; native STM families, producer/collection/envelope and mechanical Java replay; max3 isolated source-only children | Implement captured sat entry/action pair, remaining helper effects and explicit Main continuations; fix receiver/tail-bound review; run actual captured helper/Main diagnostics. |
 | Runtime Muse9d720d2b | Terminal normal15:52:55; clean candidate38b8d6625 in `jvm-ghc-wt-muse-addr-wrap-current-20261031`; author retained, no live child | New26componentPASS and nativeO0/O1(-128,128) verified; operator choice pending for two conflicting old assertions (proposed bytevalues0/127). Not integrated. No unused-author-as-active count. |
 | Earlier runtime/performance/ledger authors | Terminal deliveries retained; no native Codex refill | D00240+12 and D03044 runtime checks integrated; completed startup measurements retained. Do not count terminal/queued workers as implementation. |
 
-Verified live: compiler PID78762, continued SAME session/product tree15:40:32.
+Verified live: compiler PID45931, continued SAME session/product tree16:18:59.
 Earlier parents/children are retained. Runtime continuation ended normally
 15:52:55 (111.59s), candidate delivered; no active runtime writer. Compiler
-parent is implementing sat action plus a helper/effect child was spawned
-01a190bc-c38f (exact child completion/active status comes from its host).
-Root and compiler continue; runtime capacity waits on a real selectedbehavior
-choice rather than invented filler. Max compiler2/runtime1 children, six total.
+parent now coordinates three disjoint Main/effects/sat-action implementation
+children; its public host status reports them active. Root keeps final
+integration and heavy scheduling; parent owns shared wiring. Runtime capacity
+waits on the real selectedbehavior choice. Max compiler3/runtime0 children
+while this allocation holds; Root1+compiler4+runtimeparent1<=6.
 
 Compiler source batch integrated through97c0372d3 (author44d2a85c1):
 ca7a97740/e8167f38f/000561bfe write/value ABI, directcatchRetry/catchSTM,
@@ -2280,6 +2281,16 @@ optimized planner6a064/e09fa511 and bootarchive09a0639f retain qualified
 fresh/changed/prune/publication evidence. Goal29 ordinary native-first routing
 still refuses unsupported source rather than Java STG lowering. Historical
 Java lowering snapshots are references, not current path claims.
+
+**New installed user-path qualification:** unchanged source2e3c220f1 prefix
+passes five maintained cases: arguments (exact `alpha\nbeta\n`), local imports
+(`Hello Local!\n`), `-o`/paths containing spaces, fresh syntax-error no-output/
+no-scratch, and failed rebuild preserving previousJAR bytes and runnableHello.
+All copied successful/preserved program streams match, runtime stderr0/exit0;
+actual GHC parse diagnostics retained for both failures. Guard batches53.522s,
+94.359s,62.505s. No newbuild or currentRoot/STMqualification inferred. Bindings
+`.build/deliverables/native-installed-cli-baseline-20261031/accepted-bindings.json`.
+Other baseline acceptance requirements remain explicit; no fullGoal29 claim.
 
 **Execution limits:** authors may run focused checks ONLY through immutable
 `/private/tmp/jvm-ghc-apply-batch-supervise.py UNIQUE_OUT normal <argv>` and
