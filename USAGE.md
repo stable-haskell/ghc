@@ -5,6 +5,36 @@ How to build and run the Goal 0022 path: Haskell source → oracle GHC with the
 JSTG v2 export hook → validator → JVM compiler → linked, running program.
 Everything runs inside the pinned dev shell: `nix develop`.
 
+## Installed native-driver command
+
+The current native-driver installation target is
+`make install-native-command PREFIX=/absolute/new/install`. It consumes the
+prepared, matching toolchain and boot-library resources and installs the
+native Haskell driver under the normal `jvm-unknown-java25-ghc` name. After
+adding that installation's `bin` directory to `PATH`, the user commands are:
+
+```sh
+jvm-unknown-java25-ghc --version
+jvm-unknown-java25-ghc Main.hs
+java -jar Main.jar
+```
+
+This is the pinned GHC 9.14 / Java 25 prototype; compatibility remains scoped
+to the demonstrated programs and platform. See the
+[native-driver status and resource setup](#native-driver-retirement-gaps-provisional-bound-results-only)
+for the qualified results and remaining gaps. `install-demo` and
+`install-demo-native` retain the legacy Python normal command; they do not
+select the native normal command.
+
+Preparation still needs a matching validated boot-library snapshot or seed
+list. `prepare-demo-stage` accepts `DEMO_SNAPSHOT_FROM` or
+`DEMO_BOOTLIB_SEED_LIST`; the latter currently defaults to the historical
+`/tmp/hello-keepalive1-docs.txt`. A clean setup that acquires these inputs
+automatically remains unfinished. The installed compiler discovers its
+copied resources, and qualified standalone JARs need neither that seed list
+nor the installation. The Python commands below describe the retained
+development/reference route.
+
 ## Build the tools
 
 | Command | Produces |
