@@ -144,7 +144,7 @@ import ModuleLexicalInfo
 import ModuleAlgebraicInfo
 import ModulePrivateInfo
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, localFunctionMethodInfo)
-import ModuleRefCaseLower (caseMethodInfos)
+import ModuleRefCaseLower (caseMethodInfos, casePrivateInfos)
 -- Shared-seam touch for the imported word-call CAF family (author
 -- retained through fixes; flagged for Root consequential review):
 -- the family carries the existing word-result carrier with
@@ -547,12 +547,13 @@ collectEntryMethods doc req = do
             unless (null (bodyAltPrivateInfos alt)) $ do
               expected<-sourcePrivateInfos doc (cmBinding cm) (cmLabel cm)
               unless (bodyAltPrivateInfos alt==expected) (Left "collection private Info claims disagree with source")
+            schedPrivs <- casePrivateInfos doc (cmBinding cm)
             unless (null (bodyAltResumes alt)) $ do
               expected <- if boxedWordCallShape doc (cmBinding cm)
                 then Right (collectionInfo cm : boxedWordCallResumeInfos (cmLabel cm))
                 else caseMethodInfos doc (cmBinding cm)
-              unless (claims == expected) (Left "collection REF case info claims disagree with source")
-            Right (cmBinding cm, cmLabel cm, Nothing, claims)
+              unless (claims ++ schedPrivs == expected) (Left "collection REF case info claims disagree with source")
+            Right (cmBinding cm, cmLabel cm, Nothing, claims ++ schedPrivs)
           _ -> Left ("collection placement without an embedded entry plan or body alternative: "
             ++ LM.prettyIdentity (cmBinding cm))
       _ -> Left ("collection placement without exactly one binding row: "

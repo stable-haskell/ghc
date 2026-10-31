@@ -187,7 +187,8 @@ public final class ModuleCodeWriter {
       List<BodyLiteralContext> bodyLiterals,
       List<ConstructorLayoutContext> constructorLayouts,
       List<AlgebraicInfoContext> algebraicInfos,
-      List<LocalFunctionInfoContext> localFunctionInfos) {
+      List<LocalFunctionInfoContext> localFunctionInfos,
+      List<FinishedModuleReplay.SpineMethodScope> spineScopes) {
     /** Existing internal callers have no private-info context. */
     public ModuleSpec(String ownerBinaryName,
         List<FinishedModuleReplay.FinishedMethod> methods,
@@ -197,7 +198,7 @@ public final class ModuleCodeWriter {
         List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
         String ownerModule, List<FinishedModuleReplay.Binding> constructorBindings) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
-          entryLabel, ownerModule, constructorBindings, List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+          entryLabel, ownerModule, constructorBindings, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
     /** Existing typed-context callers without constructor-layout consumers. */
@@ -212,7 +213,7 @@ public final class ModuleCodeWriter {
         List<BodyLiteralContext> bodyLiterals) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
           entryLabel, ownerModule, constructorBindings, privateInfos, lexicalInfos,
-          bodyLiterals, List.of(), List.of(), List.of());
+          bodyLiterals, List.of(), List.of(), List.of(), List.of());
     }
 
     public ModuleSpec(String ownerBinaryName,
@@ -226,7 +227,7 @@ public final class ModuleCodeWriter {
         List<BodyLiteralContext> bodyLiterals, List<ConstructorLayoutContext> constructorLayouts) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
           entryLabel, ownerModule, constructorBindings, privateInfos, lexicalInfos,
-          bodyLiterals, constructorLayouts, List.of(), List.of());
+          bodyLiterals, constructorLayouts, List.of(), List.of(), List.of());
     }
 
     /** Existing algebraic-context callers carry no local Function rows. */
@@ -242,7 +243,24 @@ public final class ModuleCodeWriter {
         List<AlgebraicInfoContext> algebraicInfos) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
           entryLabel, ownerModule, constructorBindings, privateInfos, lexicalInfos,
-          bodyLiterals, constructorLayouts, algebraicInfos, List.of());
+          bodyLiterals, constructorLayouts, algebraicInfos, List.of(), List.of());
+    }
+
+    /** Existing local-function callers carry no spine scopes. */
+    public ModuleSpec(String ownerBinaryName,
+        List<FinishedModuleReplay.FinishedMethod> methods,
+        List<FinishedModuleReplay.Binding> methodBindings,
+        List<FinishedModuleReplay.Binding> imports,
+        List<FinishedModuleReplay.Binding> statics,
+        List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
+        String ownerModule, List<FinishedModuleReplay.Binding> constructorBindings,
+        List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos,
+        List<BodyLiteralContext> bodyLiterals, List<ConstructorLayoutContext> constructorLayouts,
+        List<AlgebraicInfoContext> algebraicInfos,
+        List<LocalFunctionInfoContext> localFunctionInfos) {
+      this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
+          entryLabel, ownerModule, constructorBindings, privateInfos, lexicalInfos,
+          bodyLiterals, constructorLayouts, algebraicInfos, localFunctionInfos, List.of());
     }
 
     /** Existing callers carrying closed thunk contexts have no lexical metadata. */
@@ -255,7 +273,7 @@ public final class ModuleCodeWriter {
         String ownerModule, List<FinishedModuleReplay.Binding> constructorBindings,
         List<PrivateInfoContext> privateInfos) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
-          entryLabel, ownerModule, constructorBindings, privateInfos, List.of(), List.of());
+          entryLabel, ownerModule, constructorBindings, privateInfos, List.of(), List.of(), List.of());
     }
 
     /** Existing internal callers have no constructor-read context. */
@@ -267,7 +285,7 @@ public final class ModuleCodeWriter {
         List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
         String ownerModule) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
-          entryLabel, ownerModule, List.of());
+          entryLabel, ownerModule, List.of(), List.of());
     }
 
     /** Legacy exact-profile API retains its historical CAF key bytes. */
@@ -298,6 +316,7 @@ public final class ModuleCodeWriter {
       Objects.requireNonNull(constructorLayouts, "spec.constructorLayouts");
       Objects.requireNonNull(algebraicInfos, "spec.algebraicInfos");
       Objects.requireNonNull(localFunctionInfos, "spec.localFunctionInfos");
+      Objects.requireNonNull(spineScopes, "spec.spineScopes");
       methods = List.copyOf(methods);
       methodBindings = List.copyOf(methodBindings);
       imports = List.copyOf(imports);
@@ -310,6 +329,7 @@ public final class ModuleCodeWriter {
       constructorLayouts = List.copyOf(constructorLayouts);
       algebraicInfos = List.copyOf(algebraicInfos);
       localFunctionInfos = List.copyOf(localFunctionInfos);
+      spineScopes = List.copyOf(spineScopes);
       int contextModes = (privateInfos.isEmpty() ? 0 : 1) + (lexicalInfos.isEmpty() ? 0 : 1)
           + (algebraicInfos.isEmpty() ? 0 : 1);
       if (contextModes > 1) {
@@ -413,6 +433,7 @@ public final class ModuleCodeWriter {
       List<ConstructorLayoutContext> constructorLayouts,
       List<AlgebraicInfoContext> algebraicInfos,
       List<LocalFunctionInfoContext> localFunctionInfos,
+      List<FinishedModuleReplay.SpineMethodScope> spineScopes,
       Map<Integer, String> publicInfoNames) {}
 
   /**
@@ -535,7 +556,7 @@ public final class ModuleCodeWriter {
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods,
         caf.map(List::of).orElseGet(List::of), spec.ownerModule(), List.of(),
-        List.of(), List.of(), List.of(), List.of(), List.of(),
+        List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
         publicInfoNames(methods, Set.of()));
   }
 
@@ -638,10 +659,14 @@ public final class ModuleCodeWriter {
     nonPublicPositions.addAll(lexicalPositions);
     nonPublicPositions.addAll(algebraicPositions);
     nonPublicPositions.addAll(localFunctionPositions);
+    nonPublicPositions.addAll(FinishedModuleReplay.spinePrivatePositions(spec.spineScopes(), methods));
     Set<FinishedModuleReplay.Binding> algebraicOwners = spec.algebraicInfos().stream()
         .map(AlgebraicInfoContext::owner).collect(java.util.stream.Collectors.toSet());
+    if (!spec.spineScopes().isEmpty()) {
+      FinishedModuleReplay.checkSchedulingScopesJoined(methods, spec.spineScopes());
+    }
     BindingGroups groups = checkBindingIdentities(
-        methods, spec.methodBindings(), nonPublicPositions, algebraicOwners);
+        methods, spec.methodBindings(), nonPublicPositions, algebraicOwners, spec.spineScopes());
     Set<Integer> indices = new LinkedHashSet<>();
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       indices.add(m.infos().get(0).index());
@@ -686,9 +711,9 @@ public final class ModuleCodeWriter {
         groups.wordResultCases(), nonPublicPositions);
     checkOperandBounds(spec, methods);
     for (FinishedModuleReplay.FinishedMethod m : methods) {
-      FinishedModuleReplay.verify(m, methods, spec.privateInfos(), spec.lexicalInfos(),
+      FinishedModuleReplay.verifyWithSpineScopes(m, methods, spec.privateInfos(), spec.lexicalInfos(),
           spec.bodyLiterals(), spec.constructorLayouts(), spec.algebraicInfos(),
-          spec.localFunctionInfos());
+          spec.localFunctionInfos(), spec.spineScopes());
     }
     for (int n = 0; n < methods.size(); n++) {
       FinishedModuleReplay.FinishedMethod m = methods.get(n);
@@ -696,16 +721,17 @@ public final class ModuleCodeWriter {
       boolean wordCase = containsPosition(groups.wordCases(), n);
       boolean doubleCase = containsPosition(groups.doubleCases(), n);
       boolean wordResultCase = containsPosition(groups.wordResultCases(), n);
+      boolean scheduling = containsPosition(groups.schedulingGroups(), n);
       checkCollectionAgreement(
           m, spec.statics().contains(m.binding())
               && !((wordCase || doubleCase || wordResultCase)
                   && m.infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT),
           pairEntryInfo(methods, groups.all(), n),
-          containsPosition(groups.refCases(), n), wordCase, doubleCase, wordResultCase);
+          containsPosition(groups.refCases(), n), wordCase, doubleCase, wordResultCase, scheduling);
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs, spec.ownerModule(),
         spec.privateInfos(), spec.lexicalInfos(), spec.bodyLiterals(), spec.constructorLayouts(),
-        spec.algebraicInfos(), spec.localFunctionInfos(),
+        spec.algebraicInfos(), spec.localFunctionInfos(), spec.spineScopes(),
         publicInfoNames(methods, nonPublicPositions));
   }
 
@@ -915,7 +941,8 @@ public final class ModuleCodeWriter {
       List<FinishedModuleReplay.FinishedMethod> methods,
       List<FinishedModuleReplay.Binding> bindings,
       Set<Integer> privatePositions,
-      Set<FinishedModuleReplay.Binding> algebraicOwners) {
+      Set<FinishedModuleReplay.Binding> algebraicOwners,
+      List<FinishedModuleReplay.SpineMethodScope> spineScopes) {
     Map<FinishedModuleReplay.Binding, List<Integer>> byBinding = new LinkedHashMap<>();
     for (int n = 0; n < bindings.size(); n++) {
       if (privatePositions.contains(n)) continue;
@@ -926,6 +953,7 @@ public final class ModuleCodeWriter {
     List<List<Integer>> wordCases = new ArrayList<>();
     List<List<Integer>> doubleCases = new ArrayList<>();
     List<List<Integer>> wordResultCases = new ArrayList<>();
+    List<List<Integer>> schedulingGroups = new ArrayList<>();
     for (List<Integer> positions : byBinding.values()) {
       boolean algebraicOwner = algebraicOwners.contains(bindings.get(positions.getFirst()));
       if (!algebraicOwner && isDoubleCaseCandidate(methods, positions)) {
@@ -959,6 +987,12 @@ public final class ModuleCodeWriter {
         wordCases.add(List.copyOf(positions));
         continue;
       }
+      if (!algebraicOwner && isSchedulingGroupCandidate(methods, positions, spineScopes)) {
+        checkSchedulingGroup(methods, positions, bindings, privatePositions, spineScopes);
+        pairs.add(List.copyOf(positions));
+        schedulingGroups.add(List.copyOf(positions));
+        continue;
+      }
       if (!algebraicOwner && isRefCaseCandidate(methods, positions)) {
         checkRefCaseGroup(methods, positions);
         pairs.add(List.copyOf(positions));
@@ -979,15 +1013,154 @@ public final class ModuleCodeWriter {
     }
     return new BindingGroups(
         List.copyOf(pairs), List.copyOf(refCases), List.copyOf(wordCases),
-        List.copyOf(doubleCases), List.copyOf(wordResultCases));
+        List.copyOf(doubleCases), List.copyOf(wordResultCases), List.copyOf(schedulingGroups));
   }
 
   private record BindingGroups(
       List<List<Integer>> all, List<List<Integer>> refCases, List<List<Integer>> wordCases,
-      List<List<Integer>> doubleCases, List<List<Integer>> wordResultCases) {}
+      List<List<Integer>> doubleCases, List<List<Integer>> wordResultCases,
+      List<List<Integer>> schedulingGroups) {}
 
   private static boolean containsPosition(List<List<Integer>> groups, int position) {
     return groups.stream().anyMatch(group -> group.contains(position));
+  }
+
+  /**
+   * Scheduling-spine collection group, selected only through source-owned
+   * spine scopes (never by name or label shape). The native envelope proves
+   * one entry FUNCTION plus resume RETURN_POINTs sharing one full binding;
+   * sat-action and catch rows are already excluded as spine-private
+   * positions, so this gate sees only the public entry and resumes.
+   * Lifetime: grouping only decides which positions share one manifest key;
+   * per-method scope verification still runs later and owns geometry.
+   */
+  private static boolean isSchedulingGroupCandidate(
+      List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions,
+      List<FinishedModuleReplay.SpineMethodScope> spineScopes) {
+    if (positions.size() <= 2 || spineScopes == null || spineScopes.isEmpty()) {
+      return false;
+    }
+    java.util.Set<String> scopedOwners = new java.util.HashSet<>();
+    for (FinishedModuleReplay.SpineMethodScope scope : spineScopes) {
+      scopedOwners.add(scope.owner());
+    }
+    int functions = 0;
+    for (int n : positions) {
+      var info = methods.get(n).infos().get(0);
+      if (methods.get(n).infos().size() != 1) {
+        return false;
+      }
+      if (info.kind() == FinishedModuleReplay.InfoKind.FUNCTION) {
+        functions++;
+      } else if (info.kind() != FinishedModuleReplay.InfoKind.RETURN_POINT) {
+        return false;
+      }
+      if (!scopedOwners.contains(FinishedModuleReplay.bindingId(methods.get(n).binding()))) {
+        return false;
+      }
+    }
+    return functions == 1;
+  }
+
+  private static void checkSchedulingGroup(
+      List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions,
+      List<FinishedModuleReplay.Binding> bindings, Set<Integer> privatePositions,
+      List<FinishedModuleReplay.SpineMethodScope> spineScopes) {
+    String ctx = "collection scheduling " + methods.get(positions.get(0)).name();
+    var binding = bindings.get(positions.get(0));
+    var entry = methods.get(positions.get(0)).infos().get(0);
+    if (entry.kind() != FinishedModuleReplay.InfoKind.FUNCTION) {
+      throw new FinishedModuleReplay.FinishedRefused("scheduling entry is not FUNCTION at " + ctx);
+    }
+    List<Integer> full = new ArrayList<>();
+    for (int n = 0; n < methods.size(); n++) {
+      if (bindings.get(n).equals(binding)) {
+        full.add(n);
+      }
+    }
+    java.util.Set<Integer> seenIndex = new java.util.HashSet<>();
+    for (int n : full) {
+      var info = methods.get(n).infos().get(0);
+      if (methods.get(n).infos().size() != 1
+          || !seenIndex.add(info.index())) {
+        throw new FinishedModuleReplay.FinishedRefused("scheduling labels repeat at " + ctx);
+      }
+    }
+    for (int k = 0; k < positions.size(); k++) {
+      int position = positions.get(k);
+      var info = methods.get(position).infos().get(0);
+      if (position != positions.get(0) + k || info.index() != entry.index() + k) {
+        throw new FinishedModuleReplay.FinishedRefused("scheduling labels are not one ordered group at " + ctx);
+      }
+      if (k == 0) {
+        continue;
+      }
+      if (info.kind() != FinishedModuleReplay.InfoKind.RETURN_POINT) {
+        throw new FinishedModuleReplay.FinishedRefused("scheduling resume is not RETURN_POINT at " + ctx);
+      }
+    }
+    String ownerId = FinishedModuleReplay.bindingId(binding);
+    List<FinishedModuleReplay.SpineMethodScope> owned = new ArrayList<>();
+    for (FinishedModuleReplay.SpineMethodScope scope : spineScopes) {
+      if (scope.owner().equals(ownerId)) {
+        owned.add(scope);
+      }
+    }
+    if (owned.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused("scheduling group has no source scopes at " + ctx);
+    }
+    java.util.Set<String> matchedScope = new java.util.HashSet<>();
+    for (int n : positions) {
+      var method = methods.get(n);
+      var info = method.infos().get(0);
+      if (n == positions.get(0)) {
+        continue;
+      }
+      var scope = FinishedModuleReplay.resolveSchedulingScope(method, spineScopes);
+      if (scope == null) {
+        throw new FinishedModuleReplay.FinishedRefused("scheduling resume has no source scope at " + ctx);
+      }
+      if (!matchedScope.add(scope.owner() + ";" + scope.entryInfo())) {
+        throw new FinishedModuleReplay.FinishedRefused("scheduling scope is not unique at " + ctx);
+      }
+      if (!scope.entryInfo().equals(FinishedModuleReplay.infoDescriptor(info))) {
+        throw new FinishedModuleReplay.FinishedRefused("scheduling scope disagrees with its method at " + ctx);
+      }
+    }
+    java.util.Set<String> ownerKeys = new java.util.HashSet<>();
+    for (FinishedModuleReplay.SpineMethodScope scope : owned) {
+      ownerKeys.add(scope.owner() + ";" + scope.entryInfo());
+    }
+    if (!matchedScope.equals(ownerKeys)) {
+      throw new FinishedModuleReplay.FinishedRefused("scheduling scopes do not cover the group at " + ctx);
+    }
+    List<Integer> labels = new ArrayList<>();
+    for (int n : full) {
+      var info = methods.get(n).infos().get(0);
+      if (info.kind() == FinishedModuleReplay.InfoKind.RETURN_POINT) {
+        labels.add(info.index());
+      }
+    }
+    List<Integer> references = new ArrayList<>();
+    for (int n : full) {
+      references.addAll(ownedResumeReferences(methods.get(n)));
+    }
+    for (int n = 0; n < methods.size(); n++) {
+      if (full.contains(n)) {
+        continue;
+      }
+      var refs = ownedResumeReferences(methods.get(n));
+      for (int label : labels) {
+        if (refs.contains(label)) {
+          throw new FinishedModuleReplay.FinishedRefused("scheduling resume has a foreign frame owner at " + ctx);
+        }
+      }
+    }
+    if (references.size() != labels.size()
+        || new LinkedHashSet<>(references).size() != references.size()
+        || !new LinkedHashSet<>(references).equals(new LinkedHashSet<>(labels))) {
+      throw new FinishedModuleReplay.FinishedRefused("scheduling resume frame edges are not the complete owned label set at " + ctx);
+    }
   }
 
   /** Additive REF case profile. The owned-info push distinguishes it from
@@ -2229,11 +2402,11 @@ public final class ModuleCodeWriter {
   private static void checkCollectionAgreement(
       FinishedModuleReplay.FinishedMethod method, boolean isCafStatic,
       FinishedModuleReplay.MethodInfo entryInfo, boolean refCase, boolean wordCase,
-      boolean doubleCase, boolean wordResultCase) {
+      boolean doubleCase, boolean wordResultCase, boolean scheduling) {
     String ctx = "collection." + method.name();
     FinishedModuleReplay.MethodInfo info = method.infos().get(0);
     if (info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
-      if (entryInfo == null && !wordCase && !doubleCase && !wordResultCase) {
+      if (entryInfo == null && !wordCase && !doubleCase && !wordResultCase && !scheduling) {
         throw new FinishedModuleReplay.FinishedRefused(
             "info kind is a frame resume at " + ctx
                 + ": v1.11 reserve/resume frames join on a later seam");
@@ -2251,6 +2424,10 @@ public final class ModuleCodeWriter {
           throw new FinishedModuleReplay.FinishedRefused(
               "word-result CAF resume geometry disagrees at " + ctx);
         }
+      } else if (scheduling) {
+        // Scheduling resume geometry is owned by the source-bound spine
+        // scope verification that runs per method below; the collection
+        // gate only pins placement, entry linkage and non-negativity here.
       } else {
         checkResumeGeometry(info, entryInfo, ctx);
       }
@@ -2692,9 +2869,10 @@ public final class ModuleCodeWriter {
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       MethodTypeDesc mt = MethodTypeDesc.ofDescriptor(m.descriptor());
       clb.withMethodBody(m.name(), mt, ClassFile.ACC_PRIVATE,
-          cb -> FinishedModuleReplay.replay(
+          cb -> FinishedModuleReplay.replayWithSpineScopes(
               cb, m, methods, parts.privateInfos(), parts.lexicalInfos(), parts.bodyLiterals(),
-              parts.constructorLayouts(), parts.algebraicInfos(), parts.localFunctionInfos()));
+              parts.constructorLayouts(), parts.algebraicInfos(), parts.localFunctionInfos(),
+              parts.spineScopes()));
     }
     emitConstructor(clb, parts);
     emitRun(clb, parts);

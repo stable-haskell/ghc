@@ -40,8 +40,16 @@
 module ModuleProduce
   ( BlockPlans
   , ProducedModule (..)
+  , assembleConstructors
+  , assembleImports
+  , assembleLiterals
+  , assembleStatics
   , bindingPlacement
   , produceModule
+  , refImportSites
+  , refValueStatics
+  , skeletonPlacement
+  , topBindings
   ) where
 
 import FinishedMethod (InfoKind (Function, Thunk))
@@ -113,7 +121,10 @@ import ModuleAlgebraicSource
 import ModuleConstructorWorkerPlan (constructorWorkerShape,lowerConstructorWorkerPlan,workerConstructorRows,workerArity)
 import ModuleLexicalInfo
 import ModulePrivateInfo
-import ModuleRefCaseLower (caseShape, supportedCaseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor)
+import ModuleRefCaseLower (caseShape, supportedCaseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor, schedPrivateCount)
+import ModuleSchedSeq (schedSeqShape)
+import ModuleRefTailLower (refForwardShape)
+import ModuleRaiseTail (raiseTailShape)
 import ModuleBoxedWordCall (analyzeBoxedWordCall, boxedWordCallShape, bwcCallee)
 import ModuleFpFmaCallLower (fpFmaCallShape)
 import ModuleDoubleFmaCallLower (doubleFmaCallShape)
@@ -254,9 +265,18 @@ skeletonPlacement tops doc = do
     -- word-result resume block, ahead of the scalar pair selection.
     else if boxedWordCallShape doc ident then
       pure (ident, [SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] []])
+    -- The terminal raise# worker rides an explicit single-block body
+    -- alternative (no emitter plan): it must never reach the scalar
+    -- skeleton below. The scheduling spine keeps its established
+    -- supported-case skeleton (entry plus resumes plus private rows).
+    else if raiseTailShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if supportedCaseShape doc ident then do
     rs <- caseResumeLayout doc ident
-    pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- rs])
+    if schedSeqShape doc ident then do
+      privates <- schedPrivateCount doc ident
+      pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- rs]
+        ++ replicate privates (SkBlock EntryBlock [] [] []))
+    else pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- rs])
     else if lexicalShape doc ident then do
       (infos, locals)<-deriveLexicalInfosWithMembers doc ident 0
       let entryRows=[row | row<-infos, isNothing (lexicalInfoFunction row)]
@@ -993,6 +1013,12 @@ refValueStatics
 refValueStatics doc tops = do
   exts <- mapM convert (astExternals doc)
   used <- fmap nub (concat <$> mapM bodyOperands refBodies)
+  -- The sequencing spine lowers through its source-derived case lane,
+  -- whose skeleton carries no calls: its global values (external calls,
+  -- CAF workers, constructor cells) still need exact static rows, so
+  -- the lane's own global-reference traversal joins the used set.
+  let schedUsed = concat [caseGlobalRefs (closureBodyOf rhs) | (ident, rhs) <- refBodies, schedSeqShape doc ident]
+      usedAll = used ++ schedUsed
   let letUsed=concat [closedLetRefs plan | (ident,_)<-refBodies,Right plan<-[closedLetSource doc ident]]
         ++concat [refs | (ident,_)<-refBodies,Right refs<-[listConstructorLetRefs doc ident]]
         ++concat [lazyListTakeRefs plan | (ident,_)<-refBodies,Right plan<-[lowerLazyListTakePlan doc (lazyListTakeSourceConstructors doc) ident]]
@@ -1000,7 +1026,7 @@ refValueStatics doc tops = do
         ++concat [refs | (ident,_)<-refBodies,algebraicFunctionShape doc ident,Right refs<-[algebraicFunctionRefs doc ident]]
   pure [ LM.StaticEntry ident kind
        | (ident, arity, lf, reps) <- exts
-       , ident `elem` (used++letUsed)
+       , ident `elem` (usedAll++letUsed)
        , kind <- case (lf, arity, reps) of
            ("thunk", 0, Just ["lifted"]) -> ["caf"]
            ("constructor", 0, Just ["lifted"]) -> ["static"]
@@ -1029,7 +1055,9 @@ refValueStatics doc tops = do
       AstOp _ args _ _ -> argKeys args
       AstCon _ args _ -> argKeys args
       AstCase scrut _ _ alts -> operands scrut ++ concat [operands rhs | AstAlt _ _ rhs <- alts]
-      AstLet False binds rest -> concat [argKeys args | AstBind _ (AstConRhs _ _ args _) <- binds] ++ operands rest
+      AstLet False binds rest -> concat [argKeys args | AstBind _ (AstConRhs _ _ args _) <- binds]
+        ++ concat [operands nestedBody | AstBind _ (AstClosure _ _ _ _ nestedBody _ _) <- binds]
+        ++ operands rest
       _ -> [] -- Other body shapes are refused by skeleton extraction.
     argKeys args = [key | AstVar v <- args, Just key <- [toKey v]]
     toKey v = case refIdent "REF value operand" v of
@@ -1115,7 +1143,7 @@ topBindings doc = mapM item (astItems doc)
       [AstBind binder rhs] -> do
         ident <- topIdent "binding" binder
         exported <- requireExported ident binder
-        classified <- classifyRhs ident rhs
+        classified <- classifyRhs doc ident rhs
         pure (ident, map repSpelling (binderReps binder), (classified, exported))
       _ -> Left "producer supports only singleton bind groups"
 
@@ -1142,15 +1170,17 @@ requireExported ident binder = case binderExported binder of
 -- Reentrant functions keep a present empty result list as a known
 -- zero-lane (VOID) result; an omitted list is still unknown. CAFs
 -- retain the existing nonempty result requirement.
-classifyRhs :: LM.Identity -> AstRhs -> Either String TopItem
-classifyRhs ident rhs = case rhs of
+classifyRhs :: AstDoc -> LM.Identity -> AstRhs -> Either String TopItem
+classifyRhs doc ident rhs = case rhs of
   AstConRhs _ con args ticks -> do
     _ <- conIdentOf con
     unless (ticks == Nothing || ticks == Just [])
       (Left ("ticked constructor body is outside the producer scope: " ++ LM.identityKey ident))
     pure (TopStatic con args)
   AstClosure update ccs _ args _ reps deadEnd -> do
-    unless (deadEnd /= Just True) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
+    -- The generic dead-end refusal stands: only the exact source-proven
+    -- terminal raise# shape (dead_end true) is admitted past this gate.
+    unless (deadEnd /= Just True || raiseTailShape doc ident) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
     argSpells <- formalArgReps ident args
     case (update, ccs, args) of
       ("reentrant", _, _ : _) -> do
@@ -1235,10 +1265,13 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       else if constructorWorkerShape doc ident then assembleConstructorWorkerAlt ident entryGlobal
       else if algebraicTreeMainShape doc ident then assembleTreeMainAlt ident entryGlobal
       else if algebraicFunctionShape doc ident then assembleAlgebraicAlt ident entryGlobal blockGlobals
+      else if raiseTailShape doc ident then assembleRaiseAlt ident entryGlobal blockGlobals
       else if caseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
-      else case refBodyShape doc ident of
-        Just (RefBodyShape _ kind arity) -> assembleRefAlt ident entryGlobal cls rhs kind arity
-        Nothing -> assembleClosure entryGlobal blockGlobals cls rhs
+      else case refForwardShape doc ident of
+        Just (_, _) -> assembleForwardAlt ident entryGlobal cls rhs
+        Nothing -> case refBodyShape doc ident of
+          Just (RefBodyShape _ kind arity) -> assembleRefAlt ident entryGlobal cls rhs kind arity
+          Nothing -> assembleClosure entryGlobal blockGlobals cls rhs
   where
     addrIds = stringIds
     staticRow con args = do
@@ -1315,6 +1348,49 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
             (if fun_ then argSpells else [])
             resultReps
       pure (ident_, binding, Nothing, Just alt)
+    -- | Assemble a runnable REF/REF/VOID forwarding binding: a plain
+    -- function alternative of arity 3 (two lifted refs plus erased
+    -- VOID). The spine carries only the owned callee global; the two
+    -- forwarded actuals are caller locals and never reachability
+    -- edges. No skeleton, plan or contract is consulted.
+    assembleForwardAlt ident_ label cls_ rhs_ = do
+      (_, _, formals, argSpells, resultReps) <- closureShape cls_
+      labelInt <- case (label >= 0, label <= toInteger (maxBound :: Int)) of
+        (True, True) -> Right (fromInteger label)
+        _ -> Left ("internal: REF placement label out of Int range: " ++ show label)
+      body <- closureBody ident_ rhs_
+      callee <- case body of
+        AstApp fun _ -> Right fun
+        _ -> Left ("internal: REF alternative without a direct application: " ++ LM.identityKey ident_)
+      spine <- mapM (refIdent "REF spine") [callee]
+      captures <- closureCaptures formals rhs_
+      refs <- bindingRefs (spine ++ captures) []
+      let fun_ = case cls_ of FunClass _ _ _ _ -> True; _ -> False
+          binding = ModuleBinding ident_ (if fun_ then LM.KindFunction else LM.KindCaf)
+            (Just label)
+            (if fun_ then Just 3 else Nothing)
+            (if fun_ then Just argSpells else Nothing)
+            (if fun_ then Just resultReps else Nothing)
+            Nothing Nothing refs Nothing
+            (Just (BodyInfo ("b" ++ show label ++ ".info")
+              (if fun_ then argSpells else [])
+              captures
+              Nothing))
+          alt = RefBodyAlt ident_ label Function 3 labelInt refs captures
+            (if fun_ then argSpells else [])
+            resultReps
+      pure (ident_, binding, Nothing, Just alt)
+    -- | Assemble the terminal raise# worker alternative: the single entry
+    -- label, a FUNCTION row of arity 1 over lifted formal/result, no
+    -- refs or captures. The envelope lowers it through the already-checked
+    -- 'lowerRaiseTailMethod'; no skeleton, plan or contract is consulted.
+    assembleRaiseAlt ident_ label labels = do
+      unless (labels==[label]) (Left "raise tail global placement disagrees with source")
+      unless (raiseTailShape doc ident_) (Left ("internal: raise tail placement without a source-proven shape: " ++ LM.identityKey ident_))
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["lifted"]) (Just ["lifted"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["lifted"] [] Nothing))
+          alt=RefBodyAlt ident_ label Function 1 (fromInteger label) [] [] ["lifted"] ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
     assembleLazyAlt ident_ label labels = do
       plan <- lowerLazyListTakePlan doc ctors ident_
       rows <- sourcePrivateInfos doc ident_ label
@@ -1404,7 +1480,12 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
     assembleCaseAlt ident_ label labels cls_ rhs_ = do
       (_,_,formals,argSpells,resultReps) <- closureShape cls_
       layout <- caseResumeLayout doc ident_
-      unless (length labels == length layout+1) (Left "REF case global block placement disagrees")
+      -- The sequencing spine allocates one private row per sat action
+      -- plus two per catch# terminal after the resume blocks (the entry
+      -- and resume Infos plus the private FUNCTION/catch rows the case
+      -- lane allocates); the established families carry no private rows.
+      privates <- if schedSeqShape doc ident_ then schedPrivateCount doc ident_ else pure 0
+      unless (length labels == length layout + 1 + privates) (Left "REF case global block placement disagrees")
       let refs = caseGlobalRefs (closureBodyOf rhs_)
           resumes = [if fpFmaCallShape doc ident_ || doubleFmaCallShape doc ident_ then CaseWordResultResume l 0 0 1 else if savedW == 0 then CaseResume l incoming saved else CaseWordResume l incoming saved savedW | (l,(incoming,saved,savedW)) <- zip (drop 1 labels) layout]
           binding = ModuleBinding ident_ (if isFun cls_ then LM.KindFunction else LM.KindCaf) (Just label) (if isFun cls_ then Just (toInteger (length formals)) else Nothing)

@@ -20,6 +20,8 @@
 module ModuleSchedSat
   ( SatCapture (..)
   , SatCaptureSite (..)
+  , repRefTag
+  , repWordTag
   , satCapturePlan
   , satPrivateInfo
   , satCaptureOps
@@ -105,44 +107,59 @@ satPrivateInfo :: SatCapture -> (String, Int, Int, Int)
 satPrivateInfo capture =
   (identName (satAction capture), 1, length (satFreeW capture), length (satFreeR capture))
 
+-- | Pap env tag bytes, matching @ghcjvm.rts.Abi@: reference lanes ride
+-- tag 0 (@REP_REF@), word lanes ride tag 1 (@REP_INT@). The tags vector
+-- carries one byte per captured argument in canonical order (words
+-- first, then refs), so its length is always words-plus-refs, as the
+-- cloning @Pap@ constructor requires.
+repRefTag, repWordTag :: Int
+repRefTag = 0
+repWordTag = 1
+
 -- | Slot environment (parent-assigned physical local per free ident)
--- to Pap construction op sequence.
+-- to Pap construction op sequence, using only the EXISTING
+-- 'FinishedOp' vocabulary: bounded @FNewWordArray@/@FNewRefArray@/
+-- @FNewByteArray@ allocations (explicit source-bound counts, 0..64),
+-- the existing element stores (@FArrayStoreLong@ for words,
+-- @FArrayStore@ for refs, @FArrayStoreByte@ for tags) and the cloning
+-- @Pap@ @new@/@<init>@ triple. Emission stays straight-line with no
+-- loops, no new RTS interface and no hand-written runtime.
 --
--- Survey: no listed 'FinishedOp' allocates @Object[]@\/@long[]@\/@byte[]@
--- arrays (@FNew@ names a class for @new@ only; 'FArrayStore',
--- 'FArrayStoreLong', 'FArrayLoad' and 'FArrayLoadLong' operate on
--- existing arrays; there is no @newarray@\/@anewarray@\/@multianewarray@
--- or @bastore@), and no helper in @ModuleRuntimeMVar@ allocates env
--- arrays either (it news the @MVar@ class and stages banks\/transfers).
--- The env-store\/load prefix below ('FLoadWord' per word free,
--- 'FLoadRef' per ref free, in canonical lane order, mirroring the
--- @fillLocalFunValueEnvs@ word\/ref fills) is exactly expressible with
--- listed ops and is retained so the staged split stays visible; the
--- construction step itself refuses with the array-alloc proposal.
+-- Env store/load order mirrors @fillLocalFunValuesEnv@: 'FLoadWord'
+-- per word free then 'FLoadRef' per ref free, each in
+-- 'schedSatFree' order; the tags vector follows the same canonical
+-- order (word tags first, then ref tags).
 --
--- Proposed additive 'FinishedOp' vocabulary (bounded, straight-line,
--- no loops):
+-- Parent call contract for the stable capture helper (load prefixes
+-- plus site slots plus the capture env tags/order in, op plan or
+-- precise diagnostic out):
 --
--- * @FNewWordArray Int@ -- @new long[count]@ for the Pap @words@ lane
--- * @FNewRefArray Int@ -- @new Object[count]@ for the Pap @refs@ lane
--- * @FNewByteArray Int@ -- @new byte[count]@ for the Pap @argReps@ lane
+-- * Argument order and meaning: the 'SatCapture' (planned env lanes in
+--   canonical order, hence the tags/order) first, the slot environment
+--   (one physical local per free ident) second, the 'SatCaptureSite'
+--   (descriptor/action load prefixes plus scratch, action and bound
+--   slots) third.
+-- * Who allocates: the parent owns the private FUNCTION row (source
+--   formal arity, incoming env lanes) and the PAP descriptor row, the
+--   free-variable locals, the @max_locals@ bound and every scratch
+--   slot; the helper allocates nothing and only checks.
+-- * Before/after: the parent splices the returned plan at the sat
+--   construction point; on @Left@ it reports the diagnostic and emits
+--   nothing. Each prefix must leave exactly one @Info@ on the stack;
+--   every slot must satisfy 2 <= slot < @max_locals@ (slots 0 and 1
+--   are the receiver and the fiber); the four scratch/action slots must
+--   be pairwise distinct and disjoint from the env slots; each lane
+--   count must fit the 0..64 source bound.
+-- * MethodInfo rows: the helper allocates none; the parent files the
+--   action FUNCTION row and the PAP descriptor row it already owns.
 --
--- Each count is an explicit @Int@ immediate equal to its lane length
--- (word count, ref count, word-plus-ref total), hence bounded by the
--- sat free-list length (at most 62 slots); empty lanes pass count 0.
--- Emission stays straight-line (one allocation per lane, then the
--- existing element stores and the cloning @Pap@ @new@\/@\<init\>@
--- triple), with no loops, no new RTS interface and no hand-written
--- runtime. The mechanical writer, envelope schema and validator windows
--- admit these spellings only with their exact descriptors (R3 array
--- decision: 0..64 source-bound counts, @Object[]@ only).
---
--- The parent supplies the construction site: info-load prefixes for
+-- | The construction site the parent supplies: info-load prefixes for
 -- the Pap descriptor and the action FUNCTION (scaffold-owned private
 -- infos, mirroring the module @infos@ table loads), three scratch
 -- locals holding the built env arrays (parent-assigned beyond its
 -- method bank, since the constructor takes the arrays after @new@),
--- and the local receiving the Pap value.
+-- the local receiving the Pap value, and the enclosing method
+-- @max_locals@ bounding every slot checked above.
 data SatCaptureSite = SatCaptureSite
   { satDescCode :: [FinishedOp]
   , satFunCode :: [FinishedOp]
@@ -150,22 +167,34 @@ data SatCaptureSite = SatCaptureSite
   , satRefsSlot :: Int
   , satTagsSlot :: Int
   , satActionSlot :: Int
+  , satMaxLocals :: Int
   } deriving (Eq, Show)
 
 satCaptureOps :: SatCapture -> [(AstIdent, Int)] -> SatCaptureSite -> Either String [FinishedOp]
 satCaptureOps capture slotEnv site = do
-  wordSlots <- mapM (resolveSlot slotEnv) (satFreeW capture)
-  refSlots <- mapM (resolveSlot slotEnv) (satFreeR capture)
-  unless (null wordSlots)
-    (Left "scheduling sat capture needs word env byte tags (proposed)")
+  let maxLocals = satMaxLocals site
+  checkPrefix "Pap descriptor" (satDescCode site)
+  checkPrefix "action FUNCTION" (satFunCode site)
+  checkSlot maxLocals "words array" (satWordsSlot site)
+  checkSlot maxLocals "refs array" (satRefsSlot site)
+  checkSlot maxLocals "tags array" (satTagsSlot site)
+  checkSlot maxLocals "action value" (satActionSlot site)
+  wordSlots <- mapM (resolveSlot maxLocals slotEnv) (satFreeW capture)
+  refSlots <- mapM (resolveSlot maxLocals slotEnv) (satFreeR capture)
+  checkScratch (wordSlots ++ refSlots)
+    [satWordsSlot site, satRefsSlot site, satTagsSlot site, satActionSlot site]
   let nw = length wordSlots
       nr = length refSlots
-      fillWord i slot = [FDup, FLdcInt i, FLoadWord slot, FArrayStoreLong]
+  unless (nw <= 64 && nr <= 64 && nw + nr <= 64)
+    (Left "scheduling sat capture env arrays exceed the 0..64 source bound")
+  let fillWord i slot = [FDup, FLdcInt i, FLoadWord slot, FArrayStoreLong]
       fillRef i slot = [FDup, FLdcInt i, FLoadRef slot, FArrayStore]
+      fillTag i tag = [FDup, FLdcInt i, FLdcInt tag, FArrayStoreByte]
+      tags = replicate nw repWordTag ++ replicate nr repRefTag
   pure $
     [FNewWordArray nw] ++ concat (zipWith fillWord [0..] wordSlots) ++ [FStoreRef (satWordsSlot site)]
     ++ [FNewRefArray nr] ++ concat (zipWith fillRef [0..] refSlots) ++ [FStoreRef (satRefsSlot site)]
-    ++ [FNewByteArray (nw + nr), FStoreRef (satTagsSlot site)]
+    ++ [FNewByteArray (nw + nr)] ++ concat (zipWith fillTag [0..] tags) ++ [FStoreRef (satTagsSlot site)]
     ++ [FNew "ghcjvm.rts.Pap", FDup]
     ++ satDescCode site
     ++ satFunCode site
@@ -176,11 +205,44 @@ satCaptureOps capture slotEnv site = do
        , FStoreRef (satActionSlot site)
        ]
 
+-- | A load prefix must leave exactly one @Info@ on the stack, so an
+-- empty prefix refuses rather than letting the @Pap@ @<init>@ pop
+-- garbage.
+checkPrefix :: String -> [FinishedOp] -> Either String ()
+checkPrefix what prefix =
+  unless (not (null prefix))
+    (Left ("scheduling sat capture " ++ what ++ " load prefix is empty"))
+
+-- | Method locals 0 and 1 are the receiver and the fiber; Haskell
+-- locals live at 2 <= slot < @max_locals@.
+checkSlot :: Int -> String -> Int -> Either String ()
+checkSlot maxLocals what slot =
+  unless (2 <= slot && slot < maxLocals)
+    (Left ("scheduling sat capture " ++ what ++ " slot " ++ show slot ++ " is outside method locals"))
+
+-- | Scratch and action slots stay pairwise distinct (each holds a
+-- different built array or the Pap value) and disjoint from the env
+-- slots (whose loads run before the scratch stores land).
+checkScratch :: [Int] -> [Int] -> Either String ()
+checkScratch envSlots scratch = do
+  unless (allDistinct scratch)
+    (Left "scheduling sat capture scratch slots must be pairwise distinct")
+  case filter (`elem` scratch) envSlots of
+    [] -> pure ()
+    (slot : _) ->
+      Left ("scheduling sat capture scratch slot " ++ show slot ++ " collides with an environment slot")
+  where
+    allDistinct :: [Int] -> Bool
+    allDistinct [] = True
+    allDistinct (slot : rest) = slot `notElem` rest && allDistinct rest
+
 -- | Resolve one canonical-lane free ident to its parent-assigned
--- physical local by FULL 'AstIdent' equality.
-resolveSlot :: [(AstIdent, Int)] -> AstIdent -> Either String Int
-resolveSlot slotEnv ident =
+-- physical local by FULL 'AstIdent' equality, inside method locals.
+resolveSlot :: Int -> [(AstIdent, Int)] -> AstIdent -> Either String Int
+resolveSlot maxLocals slotEnv ident =
   case [slot | (free, slot) <- slotEnv, free == ident] of
-    [slot] -> Right slot
+    [slot]
+      | 2 <= slot && slot < maxLocals -> Right slot
+      | otherwise -> Left ("scheduling sat capture slot for free variable " ++ identName ident ++ " is outside method locals")
     [] -> Left ("scheduling sat capture slot for free variable " ++ identName ident ++ " is missing")
     _ -> Left ("scheduling sat capture slot for free variable " ++ identName ident ++ " is ambiguous")

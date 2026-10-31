@@ -609,24 +609,49 @@ public final class ModuleCodeWriterCheck {
     checkFactoryFills(initCode, spec);
   }
 
+  /** Accepted public runtime name mirroring the writer's publicInfoNames. */
+  private static String runtimeInfoName(
+      FinishedModuleReplay.Binding binding, FinishedModuleReplay.MethodInfo info) {
+    String base = binding.module() + "." + binding.name();
+    return binding.ord() == null ? base : base + "#" + binding.ord();
+  }
+
+  /**
+   * Mechanical parity with the writer's {@code emitMethodInfo}: a public
+   * entry carries {@code module.name[#ord]}, while a resume
+   * ({@code RETURN_POINT}) keeps its recorded name. Private, lexical,
+   * algebraic and local-function positions likewise keep recorded names;
+   * no profile built through these helpers carries such contexts, so the
+   * kind gate alone decides here.
+   */
+  private static String expectedRuntimeName(FinishedModuleReplay.FinishedMethod method) {
+    FinishedModuleReplay.MethodInfo info = method.infos().get(0);
+    if (info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
+      return info.name();
+    }
+    return runtimeInfoName(method.binding(), info);
+  }
+
+  private static List<String> expectedFill(FinishedModuleReplay.MethodInfo info) {
+    return expectedFill(info, info.name());
+  }
+
   /**
    * Builds the expected token window for one {@code infos} fill,
    * mirroring the operand order and count of the writer's
-   * {@code emitMethodInfo} (the {@code Codegen.emitBlockInfo} lines
-   * 862-907 shape, except the pair resume half takes the explicit-formal
-   * factory with its recorded closed-profile formal): the DUP opening the fill,
-   * the slot label, the receiver, the info label, the kind or name
-   * head, the lane counts, the formal or slots, the factory call, and
-   * the aastore close.
+   * {@code emitMethodInfo}: the DUP opening the fill, the slot label,
+   * the receiver, the info label, the kind or name head, the lane
+   * counts, the formal or slots, the factory call, and the aastore
+   * close.
    */
-  private static List<String> expectedFill(FinishedModuleReplay.MethodInfo info) {
+  private static List<String> expectedFill(FinishedModuleReplay.MethodInfo info, String runtimeName) {
     List<String> tokens = new ArrayList<>();
     tokens.add("OP:DUP");
     tokens.add("C:Integer:" + info.index());
     tokens.add("LOAD:ALOAD_0:0");
     tokens.add("C:Integer:" + info.index());
     if (info.kind().equals(FinishedModuleReplay.InfoKind.THUNK)) {
-      tokens.add("C:String:" + info.name());
+      tokens.add("C:String:" + runtimeName);
       tokens.add("C:Integer:" + info.incomingW());
       tokens.add("C:Integer:" + info.incomingR());
       tokens.add("C:Integer:" + info.savedW());
@@ -637,7 +662,7 @@ public final class ModuleCodeWriterCheck {
     } else {
       int kind = info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION) ? 1 : 2;
       tokens.add("C:Integer:" + kind);
-      tokens.add("C:String:" + info.name());
+      tokens.add("C:String:" + runtimeName);
       tokens.add("C:Integer:" + info.incomingW());
       tokens.add("C:Integer:" + info.incomingR());
       if (info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
@@ -689,7 +714,9 @@ public final class ModuleCodeWriterCheck {
     }
     boolean order = true;
     for (int n = 0; n < 5; n++) {
-      List<String> want = expectedFill(spec.methods().get(n).infos().get(0));
+      FinishedModuleReplay.FinishedMethod method = spec.methods().get(n);
+      List<String> want = expectedFill(method.infos().get(0),
+          runtimeInfoName(method.binding(), method.infos().get(0)));
       int from = dups.get(n);
       int to = Math.min(from + want.size(), actual.size());
       if (!actual.subList(from, to).equals(want)) {
@@ -777,6 +804,35 @@ public final class ModuleCodeWriterCheck {
         renamed, base.owner(), base.name(), base.descriptor(),
         base.docHash(), base.srcHash(), base.maxLocals(), base.infos(), base.code()));
     return withMethods(spec, methods);
+  }
+
+  /**
+   * Copies the spec with one method's binding renamed in both the method
+   * record and the bindings table: the coordinated rename shape (unlike
+   * {@link #withBindingName}, which renames only the record and keeps the
+   * table disagreeing). The admission gates require position-wise
+   * record/table agreement, so only the coordinated shape still builds;
+   * the fidelity rows use this helper while the refusal rows keep the
+   * disagreeing {@link #withBindingName} shape.
+   */
+  private static ModuleCodeWriter.ModuleSpec withBindingRename(
+      ModuleCodeWriter.ModuleSpec spec, int method, String name) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(method);
+    FinishedModuleReplay.Binding renamed = new FinishedModuleReplay.Binding(
+        base.binding().entity(), base.binding().unit(), base.binding().module(),
+        name, base.binding().ns(), base.binding().ord(), base.binding().parent());
+    methods.set(method, new FinishedModuleReplay.FinishedMethod(
+        renamed, base.owner(), base.name(), base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(), base.infos(), base.code()));
+    List<FinishedModuleReplay.Binding> bindings = new ArrayList<>(spec.methodBindings());
+    bindings.set(method, renamed);
+    return new ModuleCodeWriter.ModuleSpec(
+        spec.ownerBinaryName(), methods, List.copyOf(bindings), spec.imports(),
+        spec.statics(), spec.dataBindings(), spec.entryLabel(), spec.ownerModule(),
+        spec.constructorBindings(), spec.privateInfos(), spec.lexicalInfos(),
+        spec.bodyLiterals(), spec.constructorLayouts(), spec.algebraicInfos(),
+        spec.localFunctionInfos(), spec.spineScopes());
   }
 
   /** Copies the spec with one method carrying another method's binding. */
@@ -1158,8 +1214,9 @@ public final class ModuleCodeWriterCheck {
     }
     boolean order = true;
     for (int n = 0; n < spec.methods().size(); n++) {
-      List<String> want =
-          expectedFill(spec.methods().get(n).infos().get(0));
+      FinishedModuleReplay.FinishedMethod method = spec.methods().get(n);
+      List<String> want = expectedFill(method.infos().get(0),
+          expectedRuntimeName(method));
       int from = dups.get(n);
       int to = Math.min(from + want.size(), actual.size());
       if (!actual.subList(from, to).equals(want)) {
@@ -1485,7 +1542,9 @@ public final class ModuleCodeWriterCheck {
    * emission tracks the placed geometry instead of a hardcoded shape.
    */
   private static void collectionFidelity(ModuleCodeWriter.ModuleSpec spec) {
-    ModuleCodeWriter.ModuleSpec named = withInfoName(spec, 2, "b5MUT");
+    FinishedModuleReplay.Binding baseBinding = spec.methods().get(2).binding();
+    String renamedBinding = baseBinding.name() + "MUT";
+    ModuleCodeWriter.ModuleSpec named = withBindingRename(spec, 2, renamedBinding);
     ModuleCodeWriter.ModuleSpec widened = withCounts(spec, 1, 2, 3, 0);
     byte[] base;
     byte[] mutNamed;
@@ -1500,7 +1559,7 @@ public final class ModuleCodeWriterCheck {
       System.out.println("  refused: " + e.getMessage());
       return;
     }
-    check("collection info-name mutant changes the emission",
+    check("collection public binding-name mutant changes the emission",
         !java.util.Arrays.equals(base, mutNamed));
     check("collection lane-count mutant changes the emission",
         !java.util.Arrays.equals(base, mutWide));
@@ -2814,18 +2873,18 @@ public final class ModuleCodeWriterCheck {
    * mutant documents that pin by refusing.
    */
   private static void fidelityMutants(ModuleCodeWriter.ModuleSpec spec) {
-    ModuleCodeWriter.ModuleSpec mutant = withInfoName(spec, 2, "eMUT");
+    ModuleCodeWriter.ModuleSpec mutant = withBindingRename(spec, 2, "mainMUT");
     byte[] baseBytes;
     byte[] mutBytes;
     try {
       baseBytes = ModuleCodeWriter.build(spec);
       mutBytes = ModuleCodeWriter.build(mutant);
     } catch (FinishedModuleReplay.FinishedRefused e) {
-      check("info-name mutant still builds", false);
+      check("public binding-name mutant still builds", false);
       System.out.println("  refused: " + e.getMessage());
       return;
     }
-    check("info-name mutant still builds", true);
+    check("public binding-name mutant still builds", true);
     List<String> baseTokens = initTokens(baseBytes);
     List<String> mutTokens = initTokens(mutBytes);
     List<Integer> diffs = new ArrayList<>();
@@ -2836,14 +2895,18 @@ public final class ModuleCodeWriterCheck {
         }
       }
     }
+    FinishedModuleReplay.FinishedMethod baseMethod = spec.methods().get(2);
+    FinishedModuleReplay.FinishedMethod mutMethod = mutant.methods().get(2);
+    String baseName = runtimeInfoName(baseMethod.binding(), baseMethod.infos().get(0));
+    String mutName = runtimeInfoName(mutMethod.binding(), mutMethod.infos().get(0));
     boolean exact = diffs.size() == 1
-        && baseTokens.get(diffs.get(0)).equals("C:String:e")
-        && mutTokens.get(diffs.get(0)).equals("C:String:eMUT");
+        && baseTokens.get(diffs.get(0)).equals("C:String:" + baseName)
+        && mutTokens.get(diffs.get(0)).equals("C:String:" + mutName);
     if (!exact) {
       System.out.println("  base size " + baseTokens.size()
           + " mut size " + mutTokens.size() + " diffs " + diffs);
     }
-    check("mutated info name appears verbatim (exact one-token difference)", exact);
+    check("mutated public binding name appears verbatim (exact one-token difference)", exact);
     expectRefused("mutated formal refused (join pins formal)",
         () -> ModuleCodeWriter.build(withFormal(spec, 1, 2)));
   }
@@ -3309,7 +3372,8 @@ public final class ModuleCodeWriterCheck {
       List<String> tokens = initTokens(bytes);
       for (var method : methods) {
         check("REF case exact Info factory operands " + method.name(),
-            containsWindow(tokens, expectedFill(method.infos().get(0))));
+            containsWindow(tokens, expectedFill(method.infos().get(0),
+                expectedRuntimeName(method))));
       }
       Class<?> generated = defineGenerated(bytes);
       Object instance = generated.getConstructor(Info[].class, Object[].class, Info[].class)
@@ -3382,6 +3446,282 @@ public final class ModuleCodeWriterCheck {
           (Integer) id.get("ord"), (String) id.get("parent")));
     }
     return List.copyOf(result);
+  }
+
+  /** Actual native scheduling envelope; no hand-authored method substitutes. */
+  private static void nativeSchedulingEnvelopeChecks(Path envelopePath) {
+    try {
+      byte[] envelope = Files.readAllBytes(envelopePath);
+      var root = ModuleEnvelopeMain.EnvelopeJson.obj(
+          ModuleEnvelopeMain.EnvelopeJson.parse(new String(envelope, StandardCharsets.UTF_8)), "envelope");
+      check("scheduling fixture original document hash", root.get("doc_sha256").equals(
+          "d2fb105264434ef3252d049b61977eda4969f9e4a79c626db1d242ec909ebbce"));
+      check("scheduling fixture original source hash", root.get("source_sha256").equals(
+          "d999d42779ced194011265eeb89af07b65811714e78fb9bd8f0f28af0755e7a1"));
+      List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>();
+      for (Object item : ModuleEnvelopeMain.EnvelopeJson.arr(root.get("methods"), "methods")) {
+        String text = ModuleEnvelopeMain.renderMethodJson(
+            ModuleEnvelopeMain.EnvelopeJson.obj(item, "envelope.methods[]"));
+        methods.add(FinishedModuleReplay.decode(text));
+      }
+      check("actual scheduling envelope has thirty-one physical methods", methods.size() == 31);
+      List<FinishedModuleReplay.SpineMethodScope> scopes =
+          FinishedModuleReplay.parseSpineScopes(root.get("spine_scopes"));
+      check("actual scheduling envelope carries seventeen spine scopes", scopes.size() == 17);
+      check("child1 groups six physical methods", methods.stream().filter(
+          m -> m.binding().name().equals("child1")).count() == 6);
+      check("main1 groups seventeen physical methods", methods.stream().filter(
+          m -> m.binding().name().equals("main1")).count() == 17);
+      ModuleCodeWriter.ModuleSpec spec = schedulingSpec(root, methods, scopes);
+      byte[] bytes = ModuleCodeWriter.buildCollection(spec);
+      ClassModel model = ClassFile.of().parse(bytes);
+      var verifier = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
+          ClassHierarchyResolver.of(List.of(), Map.of(model.thisClass().asSymbol(),
+              model.superclass().orElseThrow().asSymbol()))
+              .orElse(ClassHierarchyResolver.defaultResolver())));
+      var errors = verifier.verify(model);
+      if (!errors.isEmpty()) {
+        System.out.println("  scheduling class verification: " + errors);
+      }
+      check("actual scheduling class verifies", errors.isEmpty());
+      checkCollectionDispatch(codeOf(findMethod(model, "run")), "hs/main/Main", spec);
+      java.util.Set<Integer> publicEntries = schedulingPublicEntryLabels(root);
+      check("actual scheduling manifest declares ten public entry labels",
+          publicEntries.equals(java.util.Set.of(0, 1, 7, 8, 9, 10, 11, 28, 29, 30)));
+      List<String> tokens = initTokens(bytes);
+      for (var method : methods) {
+        check("scheduling exact Info factory operands " + method.name(),
+            containsWindow(tokens, expectedFill(method.infos().get(0),
+                expectedSchedulingRuntimeName(method, publicEntries))));
+      }
+      Class<?> generated = defineGenerated(bytes);
+      Object instance = generated.getConstructor(Info[].class, Object[].class, Info[].class)
+          .newInstance(new Info[spec.imports().size()], new Object[spec.statics().size()], new Info[0]);
+      var infoLookup = generated.getMethod("info", int.class);
+      for (var method : methods) {
+        var expected = method.infos().get(0);
+        Info actual = (Info) infoLookup.invoke(instance, expected.index());
+        check("runtime Info preserves formal/result distinction " + method.name(),
+            actual.formalArity == expected.formalArity()
+                && actual.wordArgs == expected.incomingW() && actual.refArgs == expected.incomingR()
+                && actual.wordSlots == expected.savedW() && actual.refSlots == expected.savedR());
+      }
+      // Focused refusals: the admitted sat-capture reads fail closed on
+      // writes, wrong descriptors, and unknown Pap siblings.
+      expectRefused("scheduling Info.name write refuses",
+          () -> ModuleCodeWriter.buildCollection(
+              schedulingMethods(spec, withFieldPut(methods, "b14",
+                  new FinishedModuleReplay.FieldOp("getfield",
+                      "ghcjvm.rts.Info", "name", "Ljava/lang/String;"),
+                  new FinishedModuleReplay.FieldOp("putfield",
+                      "ghcjvm.rts.Info", "name", "Ljava/lang/String;")))));
+      expectRefused("scheduling Pap.descriptor wrong descriptor refuses",
+          () -> ModuleCodeWriter.buildCollection(
+              schedulingMethods(spec, withInvokeDescriptor(methods, "b14",
+                  "ghcjvm.rts.Pap", "descriptor",
+                  "(Ljava/lang/String;)Lghcjvm/rts/Info;",
+                  "descriptor", "(Ljava/lang/String;)V"))));
+      expectRefused("scheduling unknown Pap static refuses",
+          () -> ModuleCodeWriter.buildCollection(
+              schedulingMethods(spec, withInvokeDescriptor(methods, "b14",
+                  "ghcjvm.rts.Pap", "descriptor",
+                  "(Ljava/lang/String;)Lghcjvm/rts/Info;",
+                  "describe", "(Ljava/lang/String;)Lghcjvm/rts/Info;"))));
+      // A scheduling resume with its scope removed cannot join: the group
+      // loses coverage and refuses instead of hiding the method.
+      FinishedModuleReplay.FinishedMethod b3 =
+          methods.stream().filter(m -> m.name().equals("b3")).findFirst().orElseThrow();
+      String b3Entry = FinishedModuleReplay.infoDescriptor(b3.infos().get(0));
+      List<FinishedModuleReplay.SpineMethodScope> missing = scopes.stream()
+          .filter(s -> !s.entryInfo().equals(b3Entry)).toList();
+      check("dropping one scope removes exactly one entry", missing.size() == scopes.size() - 1);
+      expectRefusedContaining("scheduling missing scope refuses",
+          () -> ModuleCodeWriter.buildCollection(schedulingSpec(root, methods, missing)),
+          "scheduling labels are not one ordered group");
+      // An unused scope (declared owner with no physical method) refuses at
+      // the module-collection join, before any group classification.
+      FinishedModuleReplay.Binding absent = new FinishedModuleReplay.Binding(
+          "binding", "main", "Main", "absent", "v", null, null);
+      FinishedModuleReplay.SpineMethodScope unusedOwner =
+          FinishedModuleReplay.SpineMethodScope.of(absent, methods.get(0).infos().get(0),
+              List.of(), java.util.Set.of(), List.of());
+      List<FinishedModuleReplay.SpineMethodScope> padded = new ArrayList<>(scopes);
+      padded.add(unusedOwner);
+      expectRefusedContaining("scheduling unused owner scope refuses",
+          () -> ModuleCodeWriter.buildCollection(schedulingSpec(root, methods, padded)),
+          "scheduling scope has no physical method");
+      // A duplicated scope refuses at the scope seam, before grouping.
+      List<Object> doubledRows = new ArrayList<>(
+          ModuleEnvelopeMain.EnvelopeJson.arr(root.get("spine_scopes"), "envelope.spine_scopes"));
+      doubledRows.add(doubledRows.get(0));
+      expectRefusedContaining("scheduling duplicate scope refuses",
+          () -> FinishedModuleReplay.parseSpineScopes(doubledRows),
+          "duplicate scheduling spine scope");
+      // A foreign-owner continuation edge (child1 resume retargeted at a
+      // main1 label) breaks the complete owned label set and refuses.
+      expectRefusedContaining("scheduling foreign frame owner refuses",
+          () -> ModuleCodeWriter.buildCollection(
+              schedulingMethods(spec, withRetargetedPush(methods, "b2", 3, 12))),
+          "not the complete owned label set");
+    } catch (java.io.IOException | ReflectiveOperationException | LinkageError failure) {
+      throw new AssertionError("actual native scheduling consumer failed", failure);
+    }
+  }
+
+  /**
+   * Public entry labels from the source manifest: only {@code function} and
+   * {@code caf} bindings carry executable collection entries, so only their
+   * labels take {@code module.name[#ord]}; every other method (private sat
+   * actions, trampolines, resumes) keeps its recorded name. Never inferred
+   * from method names or numeric suffixes.
+   */
+  private static java.util.Set<Integer> schedulingPublicEntryLabels(Map<String, Object> root) {
+    java.util.Set<Integer> labels = new java.util.HashSet<>();
+    var manifest = ModuleEnvelopeMain.EnvelopeJson.obj(root.get("manifest"), "envelope.manifest");
+    for (Object item : ModuleEnvelopeMain.EnvelopeJson.arr(
+        manifest.get("bindings"), "envelope.manifest.bindings")) {
+      var row = ModuleEnvelopeMain.EnvelopeJson.obj(item, "envelope.manifest.bindings[]");
+      Object kind = row.get("kind");
+      if ("function".equals(kind) || "caf".equals(kind)) {
+        Object label = row.get("label");
+        if (label instanceof Number n) {
+          labels.add(n.intValue());
+        }
+      }
+    }
+    return java.util.Set.copyOf(labels);
+  }
+
+  /** Scheduling entry naming: manifest-declared public entries use the
+   * public runtime name, every other info keeps its recorded name. */
+  private static String expectedSchedulingRuntimeName(FinishedModuleReplay.FinishedMethod method,
+      java.util.Set<Integer> publicLabels) {
+    if (publicLabels.contains(method.infos().get(0).index())) {
+      return runtimeInfoName(method.binding(), method.infos().get(0));
+    }
+    return method.infos().get(0).name();
+  }
+
+  private static ModuleCodeWriter.ModuleSpec schedulingSpec(
+      Map<String, Object> root, List<FinishedModuleReplay.FinishedMethod> methods,
+      List<FinishedModuleReplay.SpineMethodScope> scopes) {
+    return new ModuleCodeWriter.ModuleSpec(
+        ((String) root.get("owner")).replace('/', '.'), methods,
+        methods.stream().map(FinishedModuleReplay.FinishedMethod::binding).toList(),
+        schedulingIds(root.get("imports"), "envelope.imports"),
+        schedulingIds(root.get("statics"), "envelope.statics"),
+        schedulingIds(root.get("data_bindings"), "envelope.data_bindings"),
+        ((Number) root.get("entry_label")).intValue(), (String) root.get("module"),
+        List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), scopes);
+  }
+
+  private static List<FinishedModuleReplay.Binding> schedulingIds(Object value, String where) {
+    List<FinishedModuleReplay.Binding> result = new ArrayList<>();
+    for (Object item : ModuleEnvelopeMain.EnvelopeJson.arr(value, where)) {
+      var id = ModuleEnvelopeMain.EnvelopeJson.obj(item, where);
+      result.add(new FinishedModuleReplay.Binding(
+          ModuleEnvelopeMain.EnvelopeJson.str(id.get("entity"), where + ".entity"),
+          ModuleEnvelopeMain.EnvelopeJson.str(id.get("unit"), where + ".unit"),
+          ModuleEnvelopeMain.EnvelopeJson.str(id.get("module"), where + ".module"),
+          ModuleEnvelopeMain.EnvelopeJson.str(id.get("name"), where + ".name"),
+          ModuleEnvelopeMain.EnvelopeJson.str(id.get("ns"), where + ".ns"),
+          (Integer) id.get("ord"), (String) id.get("parent")));
+    }
+    return List.copyOf(result);
+  }
+
+  private static ModuleCodeWriter.ModuleSpec schedulingMethods(
+      ModuleCodeWriter.ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
+    return new ModuleCodeWriter.ModuleSpec(spec.ownerBinaryName(), methods,
+        methods.stream().map(FinishedModuleReplay.FinishedMethod::binding).toList(),
+        spec.imports(), spec.statics(), spec.dataBindings(), spec.entryLabel(), spec.ownerModule(),
+        spec.constructorBindings(), spec.privateInfos(), spec.lexicalInfos(),
+        spec.bodyLiterals(), spec.constructorLayouts(), spec.algebraicInfos(),
+        spec.localFunctionInfos(), spec.spineScopes());
+  }
+
+  private static List<FinishedModuleReplay.FinishedMethod> withFieldPut(
+      List<FinishedModuleReplay.FinishedMethod> methods, String name,
+      FinishedModuleReplay.Op want, FinishedModuleReplay.Op replacement) {
+    List<FinishedModuleReplay.FinishedMethod> out = new ArrayList<>(methods);
+    for (int n = 0; n < out.size(); n++) {
+      if (!out.get(n).name().equals(name)) {
+        continue;
+      }
+      List<FinishedModuleReplay.Op> code = new ArrayList<>(out.get(n).code());
+      boolean changed = false;
+      for (int i = 0; i < code.size(); i++) {
+        if (code.get(i).equals(want)) {
+          code.set(i, replacement);
+          changed = true;
+        }
+      }
+      if (!changed) {
+        throw new AssertionError("field probe target missing in " + name);
+      }
+      var base = out.get(n);
+      out.set(n, new FinishedModuleReplay.FinishedMethod(base.binding(), base.owner(), base.name(),
+          base.descriptor(), base.docHash(), base.srcHash(), base.maxLocals(), base.infos(), code));
+    }
+    return out;
+  }
+
+  private static List<FinishedModuleReplay.FinishedMethod> withInvokeDescriptor(
+      List<FinishedModuleReplay.FinishedMethod> methods, String name,
+      String invokeOwner, String invokeName, String fromDescriptor,
+      String toName, String toDescriptor) {
+    List<FinishedModuleReplay.FinishedMethod> out = new ArrayList<>(methods);
+    for (int n = 0; n < out.size(); n++) {
+      if (!out.get(n).name().equals(name)) {
+        continue;
+      }
+      List<FinishedModuleReplay.Op> code = new ArrayList<>(out.get(n).code());
+      boolean changed = false;
+      for (int i = 0; i < code.size(); i++) {
+        if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
+            && call.owner().equals(invokeOwner) && call.name().equals(invokeName)
+            && call.descriptor().equals(fromDescriptor)) {
+          code.set(i, new FinishedModuleReplay.InvokeOp(call.op(), call.owner(),
+              toName, toDescriptor));
+          changed = true;
+        }
+      }
+      if (!changed) {
+        throw new AssertionError("invoke probe target missing in " + name);
+      }
+      var base = out.get(n);
+      out.set(n, new FinishedModuleReplay.FinishedMethod(base.binding(), base.owner(), base.name(),
+          base.descriptor(), base.docHash(), base.srcHash(), base.maxLocals(), base.infos(), code));
+    }
+    return out;
+  }
+
+  private static List<FinishedModuleReplay.FinishedMethod> withRetargetedPush(
+      List<FinishedModuleReplay.FinishedMethod> methods, String name, int fromLabel, int toLabel) {
+    List<FinishedModuleReplay.FinishedMethod> out = new ArrayList<>(methods);
+    for (int n = 0; n < out.size(); n++) {
+      if (!out.get(n).name().equals(name)) {
+        continue;
+      }
+      List<FinishedModuleReplay.Op> code = new ArrayList<>(out.get(n).code());
+      boolean changed = false;
+      for (int i = 0; i + 2 < code.size(); i++) {
+        if (code.get(i) instanceof FinishedModuleReplay.LdcIntOp ldc && ldc.value() == fromLabel
+            && code.get(i + 1).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+            && code.get(i + 2) instanceof FinishedModuleReplay.InvokeOp push
+            && push.owner().equals("ghcjvm.rts.Fiber") && push.name().equals("pushInfo")) {
+          code.set(i, new FinishedModuleReplay.LdcIntOp(toLabel));
+          changed = true;
+        }
+      }
+      if (!changed) {
+        throw new AssertionError("push probe target missing in " + name);
+      }
+      var base = out.get(n);
+      out.set(n, new FinishedModuleReplay.FinishedMethod(base.binding(), base.owner(), base.name(),
+          base.descriptor(), base.docHash(), base.srcHash(), base.maxLocals(), base.infos(), code));
+    }
+    return out;
   }
 
 
@@ -3467,6 +3807,14 @@ public final class ModuleCodeWriterCheck {
         throw new AssertionError(failures + " of " + checks + " native Float store checks failed");
       }
       System.out.println("ModuleCodeWriterCheck: " + checks + " native Float store checks passed");
+      return;
+    }
+    if (args.length == 2 && args[0].equals("--native-scheduling-envelope")) {
+      nativeSchedulingEnvelopeChecks(Path.of(args[1]));
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " native scheduling envelope checks failed");
+      }
+      System.out.println("ModuleCodeWriterCheck: " + checks + " native scheduling envelope checks passed");
       return;
     }
     Path dir = Path.of(args.length > 0 && !args[0].startsWith("--")

@@ -8,7 +8,7 @@ import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
 import Jstg.Json (parseJson)
-import ModuleRefCaseLower (lowerRefCaseMethods)
+import ModuleRefCaseLower (lowerRefCaseMethods, caseSpineScopes, requestSpineScopes)
 import ModuleRequest
 import ModuleSchedSeq
 import ModuleRuntimeMVar
@@ -197,6 +197,29 @@ main = do
         && FCheckCast "ghcjvm.rts.Con$R1" `notElem` full)
   assert "resume side still projects the entered value through Con$R1"
     (FCheckCast "ghcjvm.rts.Con$R1" `elem` b2r)
+  scopes <- right "scheduling spine scopes" (caseSpineScopes miniDoc miniIdentity)
+  assert "scopes cover the five flat resumes"
+    (length scopes == 5)
+  assert "scope payload vectors match the placed saved lanes"
+    (map (length . smsSavedLocals) scopes == [2, 1, 1, 0, 0])
+  assert "scope counts match their vectors and placed infos"
+    (all (\scope -> smsSavedR scope == length (smsSavedLocals scope)
+      && miSavedR (smsInfo scope) == smsSavedR scope
+      && miSavedW (smsInfo scope) == 0
+      && smsOwner scope == miniIdentity) scopes)
+  assert "first scope pops the saved refs in reverse source order"
+    (case scopes of first:_ -> smsSavedLocals first == [3, 2]; [] -> False)
+  assert "first scope binds no dead lanes"
+    (case scopes of first:_ -> null (smsIncoming first); [] -> False)
+  assert "scopes refuse outside the sequencing family"
+    (case caseSpineScopes miniDoc printIdentity of
+      Left _ -> True
+      Right _ -> False)
+  requested <- right "requested spine scopes" (requestSpineScopes miniDoc [miniIdentity, printIdentity])
+  assert "request fans out over bindings with absence as empty"
+    (requested == scopes)
+  assert "request over absence alone yields no scopes"
+    (requestSpineScopes miniDoc [printIdentity] == Right [])
   satSites <- right "sat spine sites" (schedSeqSites (miniDocWithBody (satMiniBody (voidBinder "void" 7))) miniIdentity)
   assert "sat spine has print, sat and put sites"
     (length satSites == 3)

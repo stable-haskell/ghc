@@ -110,6 +110,13 @@ module ModuleRefTailLower
   , refEntryLabel
   , voidPrimIdentity
   , externalFunctionValue
+  , RefForwardFacts (..)
+  , refForwardFacts
+  , refForwardDiagnosis
+  , refForwardDeclined
+  , lowerRefForwardMethod
+  , checkRefForwardJoin
+  , refForwardShape
   ) where
 
 import Control.Monad (unless, when)
@@ -885,3 +892,194 @@ lowerBind ctx docHash srcHash doc owner binder rhs = do
   (dispatch, formalClasses) <- checkCallee ctx doc callee (length operands)
   banks <- mapM (uncurry (checkOperand ctx doc callerKind)) (zip formalClasses operands)
   mkRefMethod docHash srcHash owner caller ident (lowerCode owner dispatch banks)
+
+-- | Facts for one recognized REF/REF/VOID forwarding tail (GOAL29
+-- follow-up, Child-A source family): a closed reentrant closure with
+-- exactly three formals (two lifted locals plus the erased @VOID@)
+-- whose direct tail application forwards both reference formals by
+-- full identity plus the erased @void#@ to an owned global carrying
+-- the identical formal shape. The physical footprint is 0 words and 2
+-- references: each lifted formal passes one reference while the erased
+-- @VOID@ passes nothing. Recognition is source-only: this slice mints
+-- no method for the family (see 'refForwardDeclined'), so the old
+-- VOID-only lane keeps priority by construction (the shapes are
+-- disjoint: this caller always carries two physical refs, and no bank
+-- below is relaxed).
+data RefForwardFacts = RefForwardFacts
+  { rffCaller :: LM.Identity
+  , rffCallee :: LM.Identity
+  , rffRefFormals :: [AstIdent]
+  , rffWords :: Int
+  , rffRefs :: Int
+  } deriving (Eq, Show)
+
+-- | Recognize the forwarding family, returning 'Nothing' for every
+-- non-member. Total over 'refForwardDiagnosis': every refusal maps to
+-- 'Nothing' here.
+refForwardFacts :: AstDoc -> AstItem -> Maybe RefForwardFacts
+refForwardFacts doc item = either (const Nothing) Just (refForwardDiagnosis doc item)
+
+-- | Diagnose one item against the forwarding family: 'Right' carries
+-- the physical facts for the exact @Main.child@ shape, 'Left' names
+-- the first source deviation. Every message starts with @ref forward @
+-- so the join taxonomy keeps it a scope decline, never a derivation
+-- contradiction.
+refForwardDiagnosis :: AstDoc -> AstItem -> Either String RefForwardFacts
+refForwardDiagnosis doc item = do
+  (binder, rhs) <- case item of
+    AstBindGroup False [AstBind b r] -> Right (b, r)
+    _ -> Left "ref forward group is not a single non-recursive binding"
+  callerKey <- case checkTopBinder doc binder of
+    Right key -> Right key
+    Left _ -> Left "ref forward caller is not an exported-present lifted top-level value"
+  (update, free, args, body, reps, deadEnd) <- case rhs of
+    AstClosure u _ f as b r d -> Right (u, f, as, b, r, d)
+    AstConRhs _ _ _ _ -> Left "ref forward constructor static has no forwarding tail"
+  unless (update == "reentrant")
+    (Left "ref forward caller is not a reentrant closure")
+  unless (null free)
+    (Left ("ref forward closure captures " ++ show (length free) ++ " free variable(s)"))
+  unless (reps == Just [AstRep "lifted"])
+    (Left "ref forward closure result rep is not lifted")
+  unless (deadEnd == Nothing)
+    (Left "ref forward closure has a dead end")
+  (first, second) <- case args of
+    [a, b, c] | isVoidBinder c -> Right (a, b)
+    [_, _, _] -> Left "ref forward formal 2 is not the erased VOID shape"
+    _ -> Left ("ref forward caller does not carry exactly 3 formals: " ++ show (length args))
+  unless (isRefFormal first && isRefFormal second)
+    (Left "ref forward formals 0 and 1 are not lifted local values")
+  unless (binderIdent first /= binderIdent second)
+    (Left "ref forward ref formals are not distinct")
+  (callee, actuals) <- case body of
+    AstApp fun operands_ -> Right (fun, operands_)
+    _ -> Left "ref forward body is not a direct application"
+  when (callee == voidPrimIdentity)
+    (Left "ref forward callee is the erased void#")
+  unless (isOwnGlobal doc callee)
+    (Left "ref forward callee is not an owned global")
+  calleeKey <- case toStatic callee of
+    Right key -> Right key
+    Left _ -> Left "ref forward callee is not a top-level value"
+  calleeRhs <- case
+    [cand | AstBindGroup False [AstBind target cand] <- astItems doc
+          , binderIdent target == callee] of
+    [found] -> Right found
+    [] -> Left "ref forward callee has no proven closure in the validated document"
+    _ -> Left "ref forward callee is declared more than once in the document"
+  calleeFormals <- case calleeRhs of
+    AstClosure _ _ _ formals _ _ _ -> Right formals
+    AstConRhs _ _ _ _ -> Left "ref forward callee is not a function closure"
+  unless (calleeCarries calleeFormals)
+    (Left "ref forward callee does not carry the [lifted, lifted, VOID] formal shape")
+  case actuals of
+    [AstVar a0, AstVar a1, AstVar a2] -> do
+      unless (a0 == binderIdent first)
+        (Left "ref forward actual 0 does not forward formal 0 by full identity")
+      unless (a1 == binderIdent second)
+        (Left "ref forward actual 1 does not forward formal 1 by full identity")
+      unless (a2 == voidPrimIdentity)
+        (Left "ref forward actual 2 is not the erased void#")
+      Right (RefForwardFacts callerKey calleeKey [a0, a1] 0 2)
+    [_, _, _] -> Left "ref forward spine carries a non-variable actual"
+    _ -> Left ("ref forward spine is not exactly 3 actuals: " ++ show (length actuals))
+  where
+    isVoidBinder (AstBinder ident reps exported) =
+      ident == voidFormalIdent && reps == [] && exported == Nothing
+    isRefFormal (AstBinder (AstIdent BindingEntity Nothing Nothing "v" name Nothing _) [AstRep "lifted"] Nothing) =
+      not (null name)
+    isRefFormal _ = False
+    calleeCarries formals = case mapM classifyCalleeFormal formals of
+      Right [ValueRef, ValueRef, Erased] -> True
+      _ -> False
+
+-- | The truthful lane verdict for a recognized forwarding tail: no
+-- method is minted in this slice. The caller carries two physical
+-- references, so the VOID-only REF lane cannot bank it (banks
+-- unchanged); the Apply lane keeps exact-arity owned functions on the
+-- direct-call path ('applyValueCallee' is 'False' here); and no
+-- explicit-stack forwarding exists for two live references at a tail
+-- edge (that state would have to ride the Fiber explicitly under
+-- INV-STACK-002). A scope decline, never a contradiction: the document
+-- is coherent, the lane is absent.
+refForwardDeclined :: RefForwardFacts -> String
+refForwardDeclined facts =
+  "ref forward REF/REF/VOID tail needs explicit-stack forwarding for "
+    ++ show (rffRefs facts)
+    ++ " physical ref(s): Apply keeps the exact-arity function on the direct path"
+
+-- | Mint one runnable forwarding method: the entry label, the callee
+-- dispatch through the module @infos@ window naming the SOURCE-PROVEN
+-- placed callee info, and the @CONTINUE@ epilogue. No operand banks:
+-- @f.r0@/@f.r1@ ride through unchanged in original source order while
+-- the erased @VOID@ passes nothing. The info record carries formal
+-- arity 3 with incoming 0W2R.
+mkForwardMethod :: String -> String -> String -> RefInfoDecl -> LM.Identity -> [FinishedOp] -> Either String FinishedMethod
+mkForwardMethod docHash srcHash owner caller ident code =
+  Right (FinishedMethod ident
+    owner (ridLabel caller) refDescriptor docHash srcHash refMaxLocals
+    [MethodInfo (ridInfoIndex caller) Function refEntryLabel 3 0 2 0 0 False]
+    (FLabel refEntryLabel : code))
+
+-- | Lower one recognized forwarding item to its runnable tail method.
+-- Every geometry fact is re-proven against the validated source and
+-- the coordinator-derived placement: the caller decl must exist with
+-- kind FUNCTION and arity 3, the recognition must succeed, and the
+-- callee must resolve to a placed FUNCTION decl of arity 3. No global
+-- indices are guessed; every refusal names the first deviation.
+lowerRefForwardMethod :: RefContext -> String -> String -> AstDoc -> AstItem -> Either String FinishedMethod
+lowerRefForwardMethod ctx docHash srcHash doc item = do
+  validateRefContext doc ctx
+  owner <- refOwner doc
+  (binder, _) <- case item of
+    AstBindGroup False [AstBind b r] -> Right (b, r)
+    _ -> Left "ref forward group is not a single non-recursive binding"
+  callerKey <- case checkTopBinder doc binder of
+    Right key -> Right key
+    Left _ -> Left "ref forward caller is not an exported-present lifted top-level value"
+  caller <- case lookupDecl ctx callerKey of
+    Just decl -> Right decl
+    Nothing -> Left ("ref forward caller has no declared info: " ++ LM.prettyIdentity callerKey)
+  unless (ridKind caller == Function)
+    (Left "ref forward caller kind is not FUNCTION")
+  unless (ridArity caller == 3)
+    (Left ("ref forward caller declaration disagrees with AST arity: "
+      ++ show (ridArity caller) ++ " declared but 3 formal(s)"))
+  facts <- refForwardDiagnosis doc item
+  unless (rffCaller facts == callerKey)
+    (Left "ref forward caller identity disagrees with the placement declaration")
+  callee <- case lookupDecl ctx (rffCallee facts) of
+    Just decl -> Right decl
+    Nothing -> Left ("ref forward callee has no declared info: " ++ LM.prettyIdentity (rffCallee facts))
+  unless (ridKind callee == Function)
+    (Left "ref forward callee kind is not FUNCTION")
+  unless (ridArity callee == 3)
+    (Left ("ref forward callee declaration disagrees with AST arity: "
+      ++ show (ridArity callee) ++ " declared but 3 formal(s)"))
+  unless (rffWords facts == 0 && rffRefs facts == 2)
+    (Left "ref forward physical footprint is not 0W2R")
+  mkForwardMethod docHash srcHash owner caller callerKey (setNext owner (ridInfoIndex callee) ++ epilogue)
+
+-- | Assembly re-derivation for one forwarding method: re-lower from
+-- the same validated source and context and demand exact equality.
+checkRefForwardJoin :: RefContext -> String -> String -> AstDoc -> AstItem -> FinishedMethod -> Either String ()
+checkRefForwardJoin ctx docHash srcHash doc item supplied = do
+  fresh <- lowerRefForwardMethod ctx docHash srcHash doc item
+  unless (fresh == supplied)
+    (Left "ref forward supplied method disagrees with the re-derived method")
+
+-- | Producer/envelope probe for the forwarding family: resolve the
+-- bound document item by full top-level identity and recognize it.
+-- Returns the item plus its physical facts for a member, 'Nothing'
+-- otherwise (old VOID-only probe and scalar lanes keep priority by
+-- construction elsewhere).
+refForwardShape :: AstDoc -> LM.Identity -> Maybe (AstItem, RefForwardFacts)
+refForwardShape doc ident = case
+  [ (item, facts)
+  | item@(AstBindGroup False [AstBind binder _]) <- astItems doc
+  , Right key <- [checkTopBinder doc binder]
+  , key == ident
+  , Just facts <- [refForwardFacts doc item]
+  ] of
+  [(item, facts)] -> Just (item, facts)
+  _ -> Nothing

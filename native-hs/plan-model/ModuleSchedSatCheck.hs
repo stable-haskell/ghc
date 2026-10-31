@@ -2,14 +2,13 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Focused sat-action capture facts and refusal controls.
 -- |
--- | Array-alloc op proposal (exact text, shared with 'ModuleSchedSat'):
--- | the staged Pap construction needs three bounded additive 'FinishedOp'
--- | spellings -- @FNewWordArray Int@ (@new long[count]@ for @words@),
--- | @FNewRefArray Int@ (@new Object[count]@ for @refs@) and @FNewByteArray
--- | Int@ (@new byte[count]@ for @argReps@), each count an explicit @Int@
--- | immediate equal to its lane length and hence bounded by the sat
--- | free-list length (at most 62 slots); straight-line emission only, no
--- | loops, no new RTS interface, no hand-written runtime.
+-- | The staged Pap construction rides the existing bounded array
+-- | vocabulary: @FNewWordArray@\/@FNewRefArray@\/@FNewByteArray@ sized
+-- | by the lane counts, @FArrayStoreLong@ word fills, @FArrayStore@
+-- | ref fills, @FArrayStoreByte@ tag fills (word tag 1, ref tag 0,
+-- | words-first order), then the cloning @Pap@ @new@\/@\<init\>@
+-- | triple. Slot bounds, prefix presence and scratch disjointness
+-- | refuse with named diagnostics.
 module Main (main) where
 
 import Control.Monad (unless)
@@ -51,7 +50,7 @@ main = do
     (satCaptureOps (SatCapture actIdent [] [refIdent] 1) [(refIdent, 3)] testSite == Right
       [ FNewWordArray 0, FStoreRef 4
       , FNewRefArray 1, FDup, FLdcInt 0, FLoadRef 3, FArrayStore, FStoreRef 5
-      , FNewByteArray 1, FStoreRef 6
+      , FNewByteArray 1, FDup, FLdcInt 0, FLdcInt 0, FArrayStoreByte, FStoreRef 6
       , FNew "ghcjvm.rts.Pap", FDup
       , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 9, FArrayLoad
       , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 10, FArrayLoad
@@ -60,19 +59,71 @@ main = do
           "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
       , FStoreRef 7
       ])
-  assert "int captures refuse until word env byte tags exist"
-    (satCaptureOps capture [(wordIdent, 2), (refIdent, 3)] testSite
-      == Left "scheduling sat capture needs word env byte tags (proposed)")
+  assert "env tags match Abi REP_REF 0 and REP_INT 1"
+    (repRefTag == 0 && repWordTag == 1)
+  assert "word and ref frees capture with word-first tags in order"
+    (satCaptureOps capture [(wordIdent, 2), (refIdent, 3)] testSite == Right
+      [ FNewWordArray 1, FDup, FLdcInt 0, FLoadWord 2, FArrayStoreLong, FStoreRef 4
+      , FNewRefArray 1, FDup, FLdcInt 0, FLoadRef 3, FArrayStore, FStoreRef 5
+      , FNewByteArray 2
+      , FDup, FLdcInt 0, FLdcInt 1, FArrayStoreByte
+      , FDup, FLdcInt 1, FLdcInt 0, FArrayStoreByte
+      , FStoreRef 6
+      , FNew "ghcjvm.rts.Pap", FDup
+      , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 9, FArrayLoad
+      , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 10, FArrayLoad
+      , FLoadRef 4, FLoadRef 5, FLoadRef 6, FLdcInt 1
+      , FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
+          "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+      , FStoreRef 7
+      ])
+  assert "both-REF main1 env captures with two ref tags"
+    (satCaptureOps (SatCapture actIdent [] [ipv5Ident, ipv3Ident] 1) [(ipv5Ident, 2), (ipv3Ident, 3)] testSite == Right
+      [ FNewWordArray 0, FStoreRef 4
+      , FNewRefArray 2
+      , FDup, FLdcInt 0, FLoadRef 2, FArrayStore
+      , FDup, FLdcInt 1, FLoadRef 3, FArrayStore
+      , FStoreRef 5
+      , FNewByteArray 2
+      , FDup, FLdcInt 0, FLdcInt 0, FArrayStoreByte
+      , FDup, FLdcInt 1, FLdcInt 0, FArrayStoreByte
+      , FStoreRef 6
+      , FNew "ghcjvm.rts.Pap", FDup
+      , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 9, FArrayLoad
+      , FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 10, FArrayLoad
+      , FLoadRef 4, FLoadRef 5, FLoadRef 6, FLdcInt 1
+      , FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
+          "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+      , FStoreRef 7
+      ])
   assert "missing slot refuses before construction"
     (satCaptureOps capture [(wordIdent, 2)] testSite
       == Left "scheduling sat capture slot for free variable rm is missing")
+  refusesOps "fiber slot env refuses as outside method locals"
+    "scheduling sat capture slot for free variable wn is outside method locals"
+    (satCaptureOps capture [(wordIdent, 1), (refIdent, 3)] testSite)
+  refusesOps "scratch slot at max_locals refuses"
+    "scheduling sat capture action value slot 8 is outside method locals"
+    (satCaptureOps capture [(wordIdent, 2), (refIdent, 3)] (testSite { satActionSlot = 8 }))
+  refusesOps "aliased scratch slots refuse"
+    "scheduling sat capture scratch slots must be pairwise distinct"
+    (satCaptureOps capture [(wordIdent, 2), (refIdent, 3)] (testSite { satTagsSlot = 5 }))
+  refusesOps "scratch slot colliding with the env refuses"
+    "scheduling sat capture scratch slot 5 collides with an environment slot"
+    (satCaptureOps (SatCapture actIdent [] [refIdent] 1) [(refIdent, 5)] testSite)
+  refusesOps "empty descriptor prefix refuses"
+    "scheduling sat capture Pap descriptor load prefix is empty"
+    (satCaptureOps capture [(wordIdent, 2), (refIdent, 3)] (testSite { satDescCode = [] }))
+  refusesOps "empty action prefix refuses"
+    "scheduling sat capture action FUNCTION load prefix is empty"
+    (satCaptureOps capture [(wordIdent, 2), (refIdent, 3)] (testSite { satFunCode = [] }))
   putStrLn "ModuleSchedSatCheck: sat capture facts and refusals passed"
 
 testSite :: SatCaptureSite
 testSite = SatCaptureSite
   [FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 9, FArrayLoad]
   [FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 10, FArrayLoad]
-  4 5 6 7
+  4 5 6 7 8
 
 -- | The production capture resolves through the same plan: both sats
 -- capture exactly the two unlifted MVar# refs (physical reference
@@ -112,6 +163,12 @@ checkCaptured path = do
 ipv5Ident, ipv3Ident :: AstIdent
 ipv5Ident = AstIdent BindingEntity Nothing Nothing "v" "ipv5" Nothing (Just 0)
 ipv3Ident = AstIdent BindingEntity Nothing Nothing "v" "ipv3" Nothing (Just 0)
+
+-- | An ops refusal must carry the exact scheduling message.
+refusesOps :: String -> String -> Either String [FinishedOp] -> IO ()
+refusesOps label expected result = case result of
+  Left got -> assert (label ++ " (got: " ++ got ++ ")") (got == expected)
+  Right _ -> fail (label ++ ": unexpectedly admitted")
 
 -- | A plan refusal must carry the exact scheduling message.
 refusesPlan :: String -> String -> Either String SatCapture -> IO ()

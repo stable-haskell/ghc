@@ -43,7 +43,8 @@ import java.util.Set;
  * calls, plus admitted Fiber frame/register calls. The additive constructor-tag slice
  * admits only {@code checkcast Con}, {@code Con.info}, and
  * {@code Info.tag}, under a bounded typed window rooted in
- * {@code Fiber.r}. The MVar/fork writer admission adds the exact
+ * {@code Fiber.r}; the sat-capture read of {@code Info.name} mirrors the
+ * native read exactly (writes still refuse). The MVar/fork writer admission adds the exact
  * {@code MVar} allocation, {@code Con$R1.r0} read, blocking
  * put/take transfer, and {@code ForkOps.fork} windows; every sibling
  * triple stays refused. Each transfer installs its resume frame
@@ -52,7 +53,11 @@ import java.util.Set;
  * {@code CONTINUE} into {@code RETURN}; every tail publishes
  * {@code Abi.RETURN}. Reads of the
  * scaffold-owned {@code imports}/{@code statics} module tables join
- * with the exact triple the current Codegen emits. Anything outside
+ * with the exact triple the current Codegen emits. Scheduling-spine
+ * resumes verify against a caller-supplied {@code SpineMethodScope}
+ * through {@code verifyWithSpineScopes}; the Fiber mask admits reads
+ * only, and each {@code CatchFrame.pushCompiled} install reads its
+ * mask off the fiber. Anything outside
  * the whitelist refuses; later slices join with their own grounding.
  *
  * <p>Shape note: the binding join (the binding must be a provided
@@ -135,6 +140,176 @@ public final class FinishedModuleReplay {
       Objects.requireNonNull(kind, "info.kind");
       Objects.requireNonNull(name, "info.name");
     }
+  }
+
+  /**
+   * One incoming result binding of a scheduling-spine resume, in source
+   * order: {@code ref} stages the incoming {@code f.r[0]} value into a
+   * reference local, {@code mvar} projects it through the existing
+   * {@code Con$R1.r0} window into a reference local.
+   */
+  public record IncomingBinding(String kind, int slot) {
+    /** Compact constructor canonicalizing kind rejection. */
+    public IncomingBinding {
+      Objects.requireNonNull(kind, "spine.incoming.kind");
+      if (!kind.equals("ref") && !kind.equals("mvar")) {
+        throw new FinishedRefused("spine incoming kind is not ref or mvar: " + kind);
+      }
+    }
+  }
+
+  /**
+   * Caller-supplied source-bound scheduling-spine scope for one resume
+   * method: the owner binding id, the entry info descriptor, the saved
+   * reference payload count, the live local set, the ordered LIFO
+   * payload pop locals, and the ordered incoming bindings. Payload
+   * locals are explicit source slots (real resumes keep sparse banks
+   * such as {@code [6]} or {@code [6, 8]}); the count must equal the
+   * vector length. It describes the method's source-bound profile; the
+   * verifier never infers it from method, generic, or family names,
+   * and replay stays generic op-by-op.
+   */
+  public record SpineMethodScope(
+      String owner, String entryInfo, int savedR, Set<Integer> liveLocals,
+      List<Integer> savedRLocals, List<IncomingBinding> incomingBindings) {
+    /** Compact constructor canonicalizing null rejection and copies. */
+    public SpineMethodScope {
+      Objects.requireNonNull(owner, "spine.owner");
+      Objects.requireNonNull(entryInfo, "spine.entryInfo");
+      Objects.requireNonNull(savedRLocals, "spine.savedRLocals");
+      Objects.requireNonNull(incomingBindings, "spine.incomingBindings");
+      if (savedR < 0) {
+        throw new FinishedRefused("spine saved count is negative: " + savedR);
+      }
+      if (savedR != savedRLocals.size()) {
+        throw new FinishedRefused(
+            "spine saved count disagrees with its payload vector: " + savedR);
+      }
+      liveLocals = Set.copyOf(liveLocals);
+      savedRLocals = List.copyOf(savedRLocals);
+      incomingBindings = List.copyOf(incomingBindings);
+    }
+
+    /**
+     * Builds a scope from decoded values by rendering the canonical
+     * {@link #bindingId binding} and {@link #infoDescriptor info}
+     * identities; the rendered strings stay opaque to verification,
+     * which only compares them for equality. The legacy dense form
+     * derives the payload prefix {@code [2 .. 1 + saved]} and stages
+     * every remaining live local as a REF binding in ascending order.
+     */
+    public static SpineMethodScope of(Binding owner, MethodInfo entry,
+        int savedR, Set<Integer> liveLocals) {
+      List<Integer> payload = new ArrayList<>();
+      for (int i = 0; i < savedR; i++) {
+        payload.add(2 + i);
+      }
+      List<IncomingBinding> incoming = new ArrayList<>();
+      for (int local : liveLocals.stream().sorted().toList()) {
+        if (!payload.contains(local)) {
+          incoming.add(new IncomingBinding("ref", local));
+        }
+      }
+      return new SpineMethodScope(
+          bindingId(owner), infoDescriptor(entry), savedR, liveLocals,
+          payload, incoming);
+    }
+
+    /**
+     * Builds a scope with explicit payload and incoming vectors, as
+     * declared by the source-owned {@code spine_scopes} envelope seam.
+     */
+    public static SpineMethodScope of(Binding owner, MethodInfo entry,
+        List<Integer> savedRLocals, Set<Integer> liveLocals,
+        List<IncomingBinding> incomingBindings) {
+      return new SpineMethodScope(bindingId(owner), infoDescriptor(entry),
+          savedRLocals.size(), liveLocals, savedRLocals, incomingBindings);
+    }
+  }
+
+  /**
+   * Parses the optional top-level {@code spine_scopes} array: one
+   * source-bound scheduling-spine scope per record, each carrying the
+   * full canonical owner, the exact canonical entry info, the ordered
+   * LIFO payload locals and the ordered incoming bindings under the
+   * {@code mplan-spine-scope-v1} profile. A null value decodes to no
+   * scopes (old and non-spine modules); a present array must be
+   * nonempty. Every record is verified against its method by
+   * {@link #verifyWithSpineScopes} before replay, so no profile selects
+   * arbitrary unvalidated code.
+   */
+  public static List<SpineMethodScope> parseSpineScopes(Object json) {
+    if (json == null) {
+      return List.of();
+    }
+    List<Object> rows = arr(json, "envelope.spine_scopes");
+    if (rows.isEmpty()) {
+      throw new FinishedRefused("envelope.spine_scopes must be nonempty when present");
+    }
+    List<SpineMethodScope> scopes = new ArrayList<>(rows.size());
+    Set<String> seen = new java.util.HashSet<>();
+    for (int i = 0; i < rows.size(); i++) {
+      String where = "envelope.spine_scopes[" + i + "]";
+      Map<String, Object> row = obj(rows.get(i), where);
+      exactKeys(row,
+          Set.of("binding", "incoming_bindings", "info", "profile", "saved_r_locals"),
+          Set.of("binding", "incoming_bindings", "info", "profile", "saved_r_locals"),
+          where);
+      if (!str(row.get("profile"), where + ".profile").equals("mplan-spine-scope-v1")) {
+        throw new FinishedRefused("unexpected spine scope profile at " + where);
+      }
+      Binding owner = binding(obj(row.get("binding"), where + ".binding"), where + ".binding");
+      MethodInfo entry = infoAt(obj(row.get("info"), where + ".info"), where + ".info");
+      List<Integer> saved = new ArrayList<>();
+      for (Object slot : arr(row.get("saved_r_locals"), where + ".saved_r_locals")) {
+        saved.add(slot(slot, where + ".saved_r_locals"));
+      }
+      List<IncomingBinding> incoming = new ArrayList<>();
+      List<Object> bindings = arr(row.get("incoming_bindings"), where + ".incoming_bindings");
+      for (int j = 0; j < bindings.size(); j++) {
+        String at = where + ".incoming_bindings[" + j + "]";
+        Map<String, Object> record = obj(bindings.get(j), at);
+        exactKeys(record, Set.of("kind", "slot"), Set.of("kind", "slot"), at);
+        incoming.add(new IncomingBinding(
+            str(record.get("kind"), at + ".kind"), slot(record.get("slot"), at + ".slot")));
+      }
+      Set<Integer> live = new java.util.HashSet<>(saved);
+      for (IncomingBinding binding : incoming) {
+        live.add(binding.slot());
+      }
+      SpineMethodScope scope = SpineMethodScope.of(owner, entry, saved, live, incoming);
+      if (!seen.add(scope.owner() + ";" + scope.entryInfo())) {
+        throw new FinishedRefused("duplicate scheduling spine scope at " + where);
+      }
+      scopes.add(scope);
+    }
+    return List.copyOf(scopes);
+  }
+
+  /**
+   * Canonical identity string of an owner binding: unit, module, name,
+   * entity, namespace, order, and parent. Scope matching compares these
+   * opaquely; the format carries no semantics beyond equality.
+   */
+  public static String bindingId(Binding binding) {
+    Objects.requireNonNull(binding, "binding");
+    return "binding(" + binding.unit() + "/" + binding.module() + "/"
+        + binding.name() + ";" + binding.entity() + ";" + binding.ns()
+        + ";" + binding.ord() + ";" + binding.parent() + ")";
+  }
+
+  /**
+   * Canonical descriptor string of an entry info record: index, kind,
+   * name, arities, saved counts, and capture flag. Scope matching
+   * compares these opaquely; the format carries no semantics beyond
+   * equality.
+   */
+  public static String infoDescriptor(MethodInfo info) {
+    Objects.requireNonNull(info, "info");
+    return "info(" + info.index() + ";" + info.kind() + ";" + info.name()
+        + ";" + info.formalArity() + ";" + info.incomingW() + ";"
+        + info.incomingR() + ";" + info.savedW() + ";" + info.savedR()
+        + ";" + info.captureWordsFullWidth() + ")";
   }
 
   /**
@@ -470,6 +645,47 @@ public final class FinishedModuleReplay {
     }
   }
 
+  /**
+   * Replays a method with caller-supplied scheduling-spine scopes: the
+   * same scoped lane as {@link #verifyWithSpineScopes} verifies first,
+   * carrying the matched scope through replay verification, then the
+   * method replays op-by-op. A scoped resume method replays only here;
+   * the generic {@link #replay} lane keeps refusing it, and this lane
+   * never bypasses validation.
+   */
+  public static void replayWithSpineScopes(CodeBuilder cb, FinishedMethod method,
+      List<FinishedMethod> moduleMethods, List<SpineMethodScope> spineScopes) {
+    replayWithSpineScopes(cb, method, moduleMethods, List.of(), List.of(), List.of(),
+        List.of(), List.of(), List.of(), spineScopes);
+  }
+
+  /** Full-context scoped replay: the declared module contexts plus the spine scopes. */
+  public static void replayWithSpineScopes(CodeBuilder cb, FinishedMethod method,
+      List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos,
+      List<LexicalInfoContext> lexicalInfos, List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts,
+      List<AlgebraicInfoContext> algebraicInfos,
+      List<LocalFunctionInfoContext> localFunctionInfos,
+      List<SpineMethodScope> spineScopes) {
+    if (cb == null || method == null || moduleMethods == null || privateInfos == null) {
+      throw new FinishedRefused("replay needs a builder, a method, and module methods");
+    }
+    if (lexicalInfos == null || bodyLiterals == null || constructorLayouts == null
+        || algebraicInfos == null || localFunctionInfos == null || spineScopes == null) {
+      throw new FinishedRefused("replay needs nonnull lexical module contexts and scopes");
+    }
+    verifyWithSpineInternal(method, moduleMethods, privateInfos, lexicalInfos,
+        bodyLiterals, constructorLayouts, algebraicInfos, localFunctionInfos,
+        spineScopes);
+    try {
+      replayChecked(cb, method);
+    } catch (FinishedRefused r) {
+      throw r;
+    } catch (RuntimeException e) {
+      throw new FinishedRefused("replay internal refusal: " + e);
+    }
+  }
+
   private static void replayChecked(CodeBuilder cb, FinishedMethod method) {
     Map<String, java.lang.classfile.Label> labels = new java.util.HashMap<>();
     for (Op op : method.code()) {
@@ -679,11 +895,17 @@ public final class FinishedModuleReplay {
 
   // ---- verification: the method-local rules of validateFinishedMethod ----
 
-  /** The frozen Fiber field triple the writer may touch. */
+  /**
+   * The frozen Fiber fields the writer may touch: the word bank, the
+   * reference bank, the dispatch target, and the mask for READ ONLY.
+   * The mask admits {@code getfield} exactly; {@code putfield} to the
+   * mask refuses explicitly in {@link #checkField}.
+   */
   private static final List<String[]> FIBER_FIELDS = List.of(
       new String[] {"ghcjvm.rts.Fiber", "w", "[J"},
       new String[] {"ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"},
-      new String[] {"ghcjvm.rts.Fiber", "next", "Lghcjvm/rts/Info;"});
+      new String[] {"ghcjvm.rts.Fiber", "next", "Lghcjvm/rts/Info;"},
+      new String[] {"ghcjvm.rts.Fiber", "mask", "I"});
 
   /**
    * The admitted static calls: constructor allocation charge, PAP
@@ -702,6 +924,13 @@ public final class FinishedModuleReplay {
           "(Lghcjvm/rts/Info;)I"},
       new String[] {"ghcjvm.rts.Pap", "ofFunction",
           "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"},
+      // Sat-capture scheduling slice: the heap Pap descriptor factory
+      // the sat capture calls on the owned action FUNCTION row name to
+      // form the PAP-kind descriptor Info. The descriptor Info is a heap
+      // object only, never an executable row; no other Pap static admits
+      // and wrong descriptors refuse at the exact-triple gate below.
+      new String[] {"ghcjvm.rts.Pap", "descriptor",
+          "(Ljava/lang/String;)Lghcjvm/rts/Info;"},
       new String[] {"ghcjvm.rts.Apply", "applyRef",
           "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"},
       new String[] {"ghcjvm.rts.Apply", "applyWord",
@@ -747,7 +976,14 @@ public final class FinishedModuleReplay {
       // ContinueResume, put uses MVarPutResume; each is admitted only
       // inside its own transfer window below. Nothing else new.
       new String[] {"ghcjvm.rts.ContinueResume", "frame", "()Lghcjvm/rts/Info;"},
-      new String[] {"ghcjvm.rts.MVarPutResume", "frame", "()Lghcjvm/rts/Info;"});
+      new String[] {"ghcjvm.rts.MVarPutResume", "frame", "()Lghcjvm/rts/Info;"},
+      // Additive catch# scheduling slice: the exact compiled-handler
+      // install, verified against CatchFrame.pushCompiled (CURRENT
+      // mask, handler closure, trampoline; atomic 1W3R reserve
+      // inside). Provenance of the mask operand is pinned separately
+      // by checkCatchInstallWindows; no other CatchFrame entry admits.
+      new String[] {"ghcjvm.rts.CatchFrame", "pushCompiled",
+          "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Info;Ljava/lang/Object;I)Z"});
 
   /**
    * Scaffold-owned module tables, read exactly as the current Codegen
@@ -767,7 +1003,9 @@ public final class FinishedModuleReplay {
    * each with the exact triple. Operands arrive via preceding stack ops; replay emits
    * only the consuming invoke, verbatim per the PlanFrame111 precedent.
    * The current-segment reserve shares the reserve window but cannot spill
-   * the saved resume frame. No other virtual target admits.
+   * the saved resume frame. The result-bank clear joins with its exact
+   * triple for the stale-bank live-extent between saved pushes and the
+   * admitted transfer window. No other virtual target admits.
    */
   private static final List<String[]> ADMITTED_VIRTUAL = List.of(
       new String[] {"ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"},
@@ -783,7 +1021,12 @@ public final class FinishedModuleReplay {
       // triples the MVar emitter targets. Nothing else on MVar
       // admits (read/tryPut/tryTake/tryRead stay refused).
       new String[] {"ghcjvm.rts.MVar", "put", "(Lghcjvm/rts/Fiber;)I"},
-      new String[] {"ghcjvm.rts.MVar", "take", "(Lghcjvm/rts/Fiber;)I"});
+      new String[] {"ghcjvm.rts.MVar", "take", "(Lghcjvm/rts/Fiber;)I"},
+      // Scheduling-spine bank live-extent: the pure stale-bank clear
+      // between the saved pushes and the admitted transfer window
+      // (never inside it). The generic invoke row carries it; no new
+      // op shape joins the vocabulary.
+      new String[] {"ghcjvm.rts.Fiber", "clearResultBank", "()V"});
 
   /**
    * Verifies every method-local contract rule: gate shapes, label
@@ -846,6 +1089,25 @@ public final class FinishedModuleReplay {
       List<ConstructorLayoutContext> constructorLayouts,
       List<AlgebraicInfoContext> algebraicInfos,
       List<LocalFunctionInfoContext> localFunctionInfos) {
+    verifyInternal(method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals,
+        constructorLayouts, algebraicInfos, localFunctionInfos, null);
+  }
+
+  /**
+   * Shared verification body: the terminal {@link #verify} lane passes no
+   * scope, so the saved-pop branch keeps the legacy one-REF refusal; the
+   * spine-scoped lanes pass their resolved match, which exempts exactly
+   * that method from the generic lane because the scoped prologue check
+   * owns the multi-pop validation. The scope travels as an explicit
+   * parameter only: never a global, never inferred from names.
+   */
+  private static void verifyInternal(FinishedMethod method,
+      List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos,
+      List<LexicalInfoContext> lexicalInfos, List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts,
+      List<AlgebraicInfoContext> algebraicInfos,
+      List<LocalFunctionInfoContext> localFunctionInfos,
+      SpineMethodScope matchedScope) {
     if (method == null || moduleMethods == null || privateInfos == null) {
       throw new FinishedRefused("verify needs a method and module methods");
     }
@@ -942,6 +1204,10 @@ public final class FinishedModuleReplay {
     checkW1ReadWindows(ctx, method.maxLocals(), method.code());
     if (lexical || algebraicOwnerMethod) {
       // The lexical validator checks source-sized mixed saved REF/word pop prefixes.
+    } else if (matchedScope != null) {
+      // The matching source-owned scope owns this method's multi-pop resume
+      // prologue: the scoped check below validates it, so the generic
+      // one-REF lane stays out for exactly this method.
     } else {
       checkSavedRefPopWindows(ctx, method.maxLocals(), method.infos(), method.code());
     }
@@ -950,10 +1216,20 @@ public final class FinishedModuleReplay {
     checkApplyFrameWindows(ctx, method.code());
     checkTakeRWindows(ctx, method.maxLocals(), method.code());
     checkR1ReadWindows(ctx, method.maxLocals(), method.code());
-    checkMVarEnterWindows(ctx, method.maxLocals(), method.code());
+    if (matchedScope != null) {
+      // The scope-declared incoming projection already passed the exact
+      // scoped prologue; exempt exactly its Con$R1 casts from the generic
+      // enter window so scoped resumes pass while stray projections still
+      // refuse there.
+      checkMVarEnterWindows(ctx, method.maxLocals(), method.code(),
+          scopedMVarCastPositions(matchedScope, method.code()));
+    } else {
+      checkMVarEnterWindows(ctx, method.maxLocals(), method.code());
+    }
     checkMVarAllocWindows(ctx, method.maxLocals(), method.code());
     checkMVarTransferWindows(ctx, method.maxLocals(), method.code());
     checkForkWindows(ctx, method.maxLocals(), method.code());
+    checkCatchInstallWindows(ctx, method.code());
     checkModuleUnique(ctx, moduleMethods);
     checkPapOperand(ctx, method.owner(), moduleMethods, method.code());
     checkFrameDiscipline(ctx, method.code());
@@ -961,6 +1237,527 @@ public final class FinishedModuleReplay {
       // Allocation, capture-copy and pool-read windows are source-bound as one strict profile.
     } else {
       checkPrivateThunkWindows(ctx, method, moduleMethods, privateInfos);
+    }
+  }
+
+  /**
+   * Verifies a method with caller-supplied scheduling-spine scopes: the
+   * scope resolves first, then the generic rules run with the match
+   * threaded into the saved-pop branch, then the exact straight-line
+   * resume prologue checks against the one matching scope. Zero matches
+   * keep the legacy one-REF saved-pop refusal; more than one match
+   * refuses as ambiguous. Scopes are never inferred: only an explicit
+   * source-owned match selects the multi-pop protocol.
+   */
+  public static void verifyWithSpineScopes(FinishedMethod method,
+      List<FinishedMethod> moduleMethods, List<SpineMethodScope> spineScopes) {
+    verifyWithSpineInternal(method, moduleMethods, List.of(), List.of(), List.of(),
+        List.of(), List.of(), List.of(), spineScopes);
+  }
+
+  /**
+   * Full-context spine verification: the declared module contexts plus
+   * the caller-supplied spine scopes. An empty scope list behaves
+   * exactly like {@link #verify}, including the legacy one-REF
+   * saved-pop refusal.
+   */
+  public static void verifyWithSpineScopes(FinishedMethod method,
+      List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos,
+      List<LexicalInfoContext> lexicalInfos, List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts,
+      List<AlgebraicInfoContext> algebraicInfos,
+      List<LocalFunctionInfoContext> localFunctionInfos,
+      List<SpineMethodScope> spineScopes) {
+    verifyWithSpineInternal(method, moduleMethods, privateInfos, lexicalInfos,
+        bodyLiterals, constructorLayouts, algebraicInfos, localFunctionInfos,
+        spineScopes);
+  }
+
+  /**
+   * Shared scoped-verification body: resolves the one matching scope,
+   * threads it through verification so the saved-pop branch exempts
+   * exactly the matched method from the generic one-REF lane, then runs
+   * the scoped prologue check. Replay lanes share this body so scoped
+   * replay verifies through the same context instead of falling back
+   * through the generic lane or bypassing validation.
+   */
+  private static SpineMethodScope verifyWithSpineInternal(FinishedMethod method,
+      List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos,
+      List<LexicalInfoContext> lexicalInfos, List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts,
+      List<AlgebraicInfoContext> algebraicInfos,
+      List<LocalFunctionInfoContext> localFunctionInfos,
+      List<SpineMethodScope> spineScopes) {
+    SpineMethodScope matched = resolveSpineScope(method, spineScopes);
+    verifyInternal(method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals,
+        constructorLayouts, algebraicInfos, localFunctionInfos, matched);
+    if (matched != null) {
+      checkSpineScope(
+          "method(" + method.owner() + "." + method.name() + ")", method, matched);
+    }
+    return matched;
+  }
+
+  /**
+   * Positions of scheduling-spine private methods: methods whose owner
+   * carries scopes but whose info matches no scope, excluding the
+   * unique smallest-index method of that owner (the entry, which keeps
+   * the smallest label by the single-allocator placement). Resume
+   * methods match their scope and stay on the public return-point path;
+   * sat-action and trampoline FUNCTION rows would otherwise collide
+   * with the entry under the manifest's one-entry-per-key rule.
+   */
+  public static Set<Integer> spinePrivatePositions(
+      List<SpineMethodScope> scopes, List<FinishedMethod> methods) {
+    if (scopes.isEmpty()) {
+      return Set.of();
+    }
+    Set<String> scopedOwners = new java.util.HashSet<>();
+    for (SpineMethodScope scope : scopes) {
+      scopedOwners.add(scope.owner());
+    }
+    Map<String, Integer> minIndex = new java.util.HashMap<>();
+    for (FinishedMethod method : methods) {
+      String owner = bindingId(method.binding());
+      if (!scopedOwners.contains(owner)) {
+        continue;
+      }
+      for (MethodInfo info : method.infos()) {
+        minIndex.merge(owner, info.index(), Math::min);
+      }
+    }
+    Set<Integer> out = new java.util.HashSet<>();
+    for (int i = 0; i < methods.size(); i++) {
+      FinishedMethod method = methods.get(i);
+      String owner = bindingId(method.binding());
+      if (!scopedOwners.contains(owner)) {
+        continue;
+      }
+      if (resolveSpineScope(method, scopes) != null) {
+        continue;
+      }
+      boolean isEntry = false;
+      for (MethodInfo info : method.infos()) {
+        if (minIndex.containsKey(owner) && info.index() == minIndex.get(owner)) {
+          isEntry = true;
+          break;
+        }
+      }
+      if (!isEntry) {
+        out.add(i);
+      }
+    }
+    return Set.copyOf(out);
+  }
+
+  /**
+   * Scheduling collection seam: resolves the one source scope for a
+   * scheduling resume method, reusing the exact opaque owner/entry match
+   * (duplicate keys refuse, ambiguity refuses, zero matches return null).
+   * The writer calls this only for methods of a scope-selected scheduling
+   * group; per-method scope verification still runs independently.
+   */
+  public static SpineMethodScope resolveSchedulingScope(FinishedMethod method,
+      List<SpineMethodScope> spineScopes) {
+    return resolveSpineScope(method, spineScopes);
+  }
+
+  /**
+   * Module-collection gate: every declared scheduling scope joins exactly
+   * one existing physical method by opaque owner/entry match, before any
+   * group classification. An unused scope (declared owner or entry with no
+   * physical method, e.g. an invented owner) refuses here, so it can
+   * neither select a group nor hide methods as private; ambiguous joins
+   * refuse as well. Exact per-method scope coverage is still enforced by
+   * the group check and the per-method verifier downstream.
+   */
+  public static void checkSchedulingScopesJoined(
+      List<FinishedMethod> methods, List<SpineMethodScope> spineScopes) {
+    for (SpineMethodScope scope : spineScopes) {
+      List<FinishedMethod> joined = new ArrayList<>();
+      for (FinishedMethod method : methods) {
+        if (method.infos().size() != 1) {
+          continue;
+        }
+        if (bindingId(method.binding()).equals(scope.owner())
+            && infoDescriptor(method.infos().get(0)).equals(scope.entryInfo())) {
+          joined.add(method);
+        }
+      }
+      if (joined.isEmpty()) {
+        throw new FinishedRefused(
+            "scheduling scope has no physical method for " + scope.owner());
+      }
+      if (joined.size() > 1) {
+        throw new FinishedRefused(
+            "scheduling scope is ambiguous for " + scope.owner());
+      }
+    }
+  }
+
+  /**
+   * Resolves the one scope owned by the method's binding and entry info:
+   * the owner string and the entry descriptor must both match by opaque
+   * equality. Duplicate (owner, entry) keys refuse before matching;
+   * zero matches return null; more than one match refuses as ambiguous.
+   * Nothing is inferred from method, generic, or family names.
+   */
+  private static SpineMethodScope resolveSpineScope(
+      FinishedMethod method, List<SpineMethodScope> spineScopes) {
+    if (method == null || spineScopes == null) {
+      throw new FinishedRefused("spine verification needs a method and scopes");
+    }
+    String ctx = "method(" + method.owner() + "." + method.name() + ")";
+    String id = bindingId(method.binding());
+    Set<String> keys = new java.util.HashSet<>();
+    for (SpineMethodScope scope : spineScopes) {
+      if (scope == null) {
+        throw new FinishedRefused("null spine scope at " + ctx);
+      }
+      if (!keys.add(scope.owner() + ";" + scope.entryInfo())) {
+        throw new FinishedRefused("duplicate scheduling spine scope at " + ctx);
+      }
+    }
+    List<SpineMethodScope> matches = new ArrayList<>();
+    for (SpineMethodScope scope : spineScopes) {
+      if (!scope.owner().equals(id)) {
+        continue;
+      }
+      for (MethodInfo info : method.infos()) {
+        if (scope.entryInfo().equals(infoDescriptor(info))) {
+          matches.add(scope);
+          break;
+        }
+      }
+    }
+    if (matches.isEmpty()) {
+      return null;
+    }
+    if (matches.size() != 1) {
+      throw new FinishedRefused("ambiguous spine scope at " + ctx);
+    }
+    return matches.get(0);
+  }
+
+
+
+  /**
+   * Spine resume prologue against its caller-supplied scope: the method
+   * opens on the Fiber bank bind or the stable reserve, then carries
+   * exactly one incoming bind sextuple abutting the info pop, exactly
+   * the scope-declared payload pop triples, and one restore per payload
+   * back to its bank slot. Positions are exact, so no allocation, call,
+   * or safe point can sit inside by construction.
+   */
+  private static void checkSpineScope(
+      String ctx, FinishedMethod method, SpineMethodScope scope) {
+    int maxLocals = method.maxLocals();
+    List<Op> code = method.code();
+    int saved = scope.savedR();
+    List<Integer> payload = scope.savedRLocals();
+    if (payload.size() != saved) {
+      throw new FinishedRefused(
+          "scheduling spine saved count disagrees with its payload vector at " + ctx);
+    }
+    List<Integer> incomingSlots = new ArrayList<>();
+    for (IncomingBinding binding : scope.incomingBindings()) {
+      incomingSlots.add(binding.slot());
+    }
+    List<Integer> declared = new ArrayList<>(payload);
+    declared.addAll(incomingSlots);
+    if (new java.util.HashSet<>(declared).size() != declared.size()) {
+      throw new FinishedRefused(
+          "scheduling spine live locals do not cover the payload bank at " + ctx);
+    }
+    for (int local : declared) {
+      if (!(2 <= local && local < maxLocals)
+          || !scope.liveLocals().contains(local)) {
+        throw new FinishedRefused(
+            "scheduling spine live locals do not cover the payload bank at " + ctx);
+      }
+    }
+    int off = !code.isEmpty() && code.get(0) instanceof LabelOp ? 1 : 0;
+    boolean bankOpen = code.size() > off + 1
+        && code.get(off).equals(new LoadOp("aload", 1))
+        && code.get(off + 1).equals(new FieldOp("getfield",
+            "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"));
+    boolean reserveOpen = code.size() > off + 3
+        && code.get(off).equals(new LoadOp("aload", 1))
+        && code.get(off + 3).equals(new InvokeOp("invokevirtual",
+            "ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z"));
+    InvokeOp popTriple = new InvokeOp("invokevirtual",
+        "ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;");
+    boolean popOpen = scope.incomingBindings().isEmpty()
+        && code.size() > off + 2
+        && code.get(off).equals(new LoadOp("aload", 1))
+        && code.get(off + 1).equals(popTriple)
+        && code.get(off + 2) instanceof PopOp;
+    if (!bankOpen && !reserveOpen && !popOpen) {
+      throw new FinishedRefused(
+          "scheduling spine resume does not open on the bank bind or stable reserve at " + ctx);
+    }
+    if (method.infos().size() != 1
+        || !infoDescriptor(method.infos().get(0)).equals(scope.entryInfo())) {
+      throw new FinishedRefused(
+          "scheduling spine resume does not carry its scope info at " + ctx);
+    }
+    MethodInfo info = method.infos().get(0);
+    if (info.kind() != InfoKind.RETURN_POINT
+        || (info.incomingR() != 0 && info.incomingR() != 1)) {
+      throw new FinishedRefused(
+          "scheduling spine info is not the single-incoming resume at " + ctx);
+    }
+    if (info.savedR() != saved) {
+      throw new FinishedRefused(
+          "scheduling spine scope saved lanes disagree with its info at " + ctx);
+    }
+    if (info.incomingR() == 0 ? !scope.incomingBindings().isEmpty()
+        : scope.incomingBindings().size() > 2) {
+      throw new FinishedRefused(
+          "scheduling spine incoming bindings disagree with its info at " + ctx);
+    }
+    List<Integer> popAt = new ArrayList<>();
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i).equals(popTriple)) {
+        popAt.add(i);
+      }
+    }
+    if (popAt.size() != saved + 1) {
+      throw new FinishedRefused(
+          "scheduling spine resume does not pop the info plus saved payloads at " + ctx);
+    }
+    int infoPop = popAt.get(0);
+    if (!(infoPop > 0 && infoPop + 1 < code.size()
+        && code.get(infoPop - 1).equals(new LoadOp("aload", 1))
+        && code.get(infoPop + 1) instanceof PopOp)) {
+      throw new FinishedRefused(
+          "scheduling spine resume does not begin with its exact Info pop at " + ctx);
+    }
+    if (off > infoPop - 1) {
+      throw new FinishedRefused(
+          "scheduling spine resume does not bind the incoming result once at " + ctx);
+    }
+    int[] endAtOff = matchIncoming(code, scope.incomingBindings(), off);
+    int[] endAtPrefix = matchIncoming(code, scope.incomingBindings(), off + 9);
+    List<String> parsedKinds;
+    List<Integer> parsedSlots;
+    if (endAtOff != null && endAtOff[0] == infoPop - 1) {
+      parsedKinds = kindsOf(code, scope.incomingBindings(), off);
+      parsedSlots = slotsOf(code, scope.incomingBindings(), off);
+    } else if (endAtPrefix != null && endAtPrefix[0] == infoPop - 1) {
+      checkSpinePrefix(ctx, code, off);
+      parsedKinds = kindsOf(code, scope.incomingBindings(), off + 9);
+      parsedSlots = slotsOf(code, scope.incomingBindings(), off + 9);
+    } else if (endAtOff != null || endAtPrefix != null) {
+      throw new FinishedRefused(
+          "scheduling spine incoming bind is not adjacent to the info pop at " + ctx);
+    } else {
+      throw new FinishedRefused(
+          "scheduling spine resume does not bind the incoming result once at " + ctx);
+    }
+    List<String> declaredKinds = new ArrayList<>();
+    for (IncomingBinding binding : scope.incomingBindings()) {
+      declaredKinds.add(binding.kind());
+    }
+    if (!parsedKinds.equals(declaredKinds) || !parsedSlots.equals(incomingSlots)) {
+      throw new FinishedRefused(
+          "scheduling spine incoming result is not in a safe live local at " + ctx);
+    }
+    for (int slot : incomingSlots) {
+      if (!(2 <= slot && slot < maxLocals) || payload.contains(slot)
+          || !scope.liveLocals().contains(slot)) {
+        throw new FinishedRefused(
+            "scheduling spine incoming result is not in a safe live local at " + ctx);
+      }
+    }
+    for (int i = 0; i < saved; i++) {
+      int p = infoPop + 3 + 3 * i;
+      boolean exact = p + 1 < code.size()
+          && code.get(p - 1).equals(new LoadOp("aload", 1))
+          && code.get(p).equals(popTriple)
+          && code.get(p + 1) instanceof StoreOp stored
+              && stored.op().equals("astore") && stored.slot() == payload.get(i);
+      if (!exact) {
+        throw new FinishedRefused(
+            "scheduling spine payload pop is outside its dense window at " + ctx);
+      }
+    }
+  }
+
+  /**
+   * Matches the declared incoming bindings at {@code pos}: a REF
+   * sextuple or an MVar projection septuple per binding, in order.
+   * Returns the end position plus parsed slots, or null on mismatch.
+   */
+  private static int[] matchIncoming(
+      List<Op> code, List<IncomingBinding> bindings, int pos) {
+    List<Integer> slots = slotsOf(code, bindings, pos);
+    if (slots == null) {
+      return null;
+    }
+    int end = pos;
+    for (IncomingBinding binding : bindings) {
+      end += binding.kind().equals("mvar") ? 7 : 5;
+    }
+    return new int[] {end};
+  }
+
+  /** Parses the bound slots of the declared bindings at {@code pos}. */
+  private static List<Integer> slotsOf(
+      List<Op> code, List<IncomingBinding> bindings, int pos) {
+    List<Integer> slots = new ArrayList<>();
+    int at = pos;
+    FieldOp rBank = new FieldOp("getfield",
+        "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;");
+    for (IncomingBinding binding : bindings) {
+      if (binding.kind().equals("mvar")) {
+        if (!(at + 6 < code.size()
+            && code.get(at).equals(new LoadOp("aload", 1))
+            && code.get(at + 1).equals(rBank)
+            && code.get(at + 2) instanceof LdcIntOp zero && zero.value() == 0
+            && code.get(at + 3).equals(new ArrayOp("aaload"))
+            && code.get(at + 4).equals(new CheckCastOp("ghcjvm.rts.Con$R1"))
+            && code.get(at + 5).equals(new FieldOp("getfield",
+                "ghcjvm.rts.Con$R1", "r0", "Ljava/lang/Object;"))
+            && code.get(at + 6) instanceof StoreOp stored
+                && stored.op().equals("astore"))) {
+          return null;
+        }
+        slots.add(((StoreOp) code.get(at + 6)).slot());
+        at += 7;
+      } else {
+        if (!(at + 4 < code.size()
+            && code.get(at).equals(new LoadOp("aload", 1))
+            && code.get(at + 1).equals(rBank)
+            && code.get(at + 2) instanceof LdcIntOp zero && zero.value() == 0
+            && code.get(at + 3).equals(new ArrayOp("aaload"))
+            && code.get(at + 4) instanceof StoreOp stored
+                && stored.op().equals("astore"))) {
+          return null;
+        }
+        slots.add(((StoreOp) code.get(at + 4)).slot());
+        at += 5;
+      }
+    }
+    return slots;
+  }
+
+  /** Parses the bound kinds of the declared bindings at {@code pos}. */
+  private static List<String> kindsOf(
+      List<Op> code, List<IncomingBinding> bindings, int pos) {
+    if (slotsOf(code, bindings, pos) == null) {
+      return null;
+    }
+    List<String> kinds = new ArrayList<>();
+    for (IncomingBinding binding : bindings) {
+      kinds.add(binding.kind());
+    }
+    return kinds;
+  }
+
+  /**
+   * Cast positions of the scope-declared MVar incoming projections at the
+   * validated prologue site (after the optional leading label and the
+   * optional exact stable reserve prefix). Only casts at the exact bind
+   * site the scoped prologue validated are reported: a stray projection
+   * elsewhere yields no exemption and still refuses in the generic enter
+   * window.
+   */
+  private static Set<Integer> scopedMVarCastPositions(
+      SpineMethodScope scope, List<Op> code) {
+    InvokeOp popTriple = new InvokeOp("invokevirtual",
+        "ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;");
+    int infoPop = -1;
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i).equals(popTriple)) {
+        infoPop = i;
+        break;
+      }
+    }
+    if (infoPop < 0) {
+      return Set.of();
+    }
+    int off = !code.isEmpty() && code.get(0) instanceof LabelOp ? 1 : 0;
+    int total = 0;
+    for (IncomingBinding binding : scope.incomingBindings()) {
+      total += binding.kind().equals("mvar") ? 7 : 5;
+    }
+    int start;
+    if (off + total == infoPop - 1) {
+      start = off;
+    } else if (off + 9 + total == infoPop - 1) {
+      start = off + 9;
+    } else {
+      return Set.of();
+    }
+    Set<Integer> out = new java.util.HashSet<>();
+    int at = start;
+    for (IncomingBinding binding : scope.incomingBindings()) {
+      if (binding.kind().equals("mvar")) {
+        if (at + 4 >= code.size()
+            || !code.get(at + 4).equals(new CheckCastOp("ghcjvm.rts.Con$R1"))) {
+          return Set.of();
+        }
+        out.add(at + 4);
+        at += 7;
+      } else {
+        at += 5;
+      }
+    }
+    return Set.copyOf(out);
+  }
+
+  /**
+   * The optional exact reserve prefix abutting the incoming bind: the
+   * stable current-segment call with its immediate untouched failure
+   * return. No call, allocation, or status op may sit between the
+   * reserve and the bind or between the bind and the info pop, so the
+   * prefix is a straight-line no-safe-point region by construction.
+   */
+  private static void checkSpinePrefix(String ctx, List<Op> code, int off) {
+    boolean exact = code.size() >= off + 9
+        && code.get(off).equals(new LoadOp("aload", 1))
+        && code.get(off + 1) instanceof LdcIntOp
+        && code.get(off + 2) instanceof LdcIntOp
+        && code.get(off + 3).equals(new InvokeOp("invokevirtual",
+            "ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z"))
+        && code.get(off + 4) instanceof IfNeOp branch
+        && code.get(off + 5).equals(new LoadOp("aload", 1))
+        && code.get(off + 6).equals(new InvokeOp("invokevirtual",
+            "ghcjvm.rts.Fiber", "reserveFailed", "()I"))
+        && code.get(off + 7) instanceof IReturnOp
+        && code.get(off + 8) instanceof LabelOp ready
+        && branch.target().equals(ready.name());
+    if (!exact) {
+      throw new FinishedRefused(
+          "scheduling spine reserve prefix is not exact at " + ctx);
+    }
+  }
+
+  /**
+   * Catch-handler install provenance: the mask operand of every
+   * {@code CatchFrame.pushCompiled} call must be the CURRENT mask read
+   * off the fiber receiver, never a constant or another source. The
+   * triple itself stays admitted in {@link #ADMITTED_STATICS}; only the
+   * top-of-stack operand is pinned, so info and handler operands keep
+   * their generic admission.
+   */
+  private static void checkCatchInstallWindows(String ctx, List<Op> code) {
+    InvokeOp install = new InvokeOp("invokestatic",
+        "ghcjvm.rts.CatchFrame", "pushCompiled",
+        "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Info;Ljava/lang/Object;I)Z");
+    for (int i = 0; i < code.size(); i++) {
+      if (!code.get(i).equals(install)) {
+        continue;
+      }
+      boolean exact = i >= 2
+          && code.get(i - 2).equals(new LoadOp("aload", 1))
+          && code.get(i - 1).equals(new FieldOp("getfield",
+              "ghcjvm.rts.Fiber", "mask", "I"));
+      if (!exact) {
+        throw new FinishedRefused(
+            "catch install mask is not the current Fiber mask at " + ctx);
+      }
     }
   }
 
@@ -1560,9 +2357,23 @@ public final class FinishedModuleReplay {
    */
   private static void checkMVarEnterWindows(
       String ctx, int maxLocals, List<Op> code) {
+    checkMVarEnterWindows(ctx, maxLocals, code, Set.of());
+  }
+
+  /**
+   * Generic enter check with exact exemptions: cast positions parsed as the
+   * scope-declared incoming projection skip the generic stage/read/publish
+   * window (the scoped prologue already validated them). Every other cast
+   * keeps the exact generic refusal.
+   */
+  private static void checkMVarEnterWindows(
+      String ctx, int maxLocals, List<Op> code, Set<Integer> exemptCasts) {
     String r1 = "ghcjvm.rts.Con$R1";
     for (int i = 0; i < code.size(); i++) {
       if (!(code.get(i) instanceof CheckCastOp cast) || !cast.cls().equals(r1)) {
+        continue;
+      }
+      if (exemptCasts.contains(i)) {
         continue;
       }
       if (i < 9 || i + 10 > code.size()) {
@@ -2193,6 +3004,10 @@ public final class FinishedModuleReplay {
 
   private static void checkField(
       String ctx, String owner, boolean isPut, String o, String n, String d) {
+    if (isPut && o.equals("ghcjvm.rts.Fiber") && n.equals("mask") && d.equals("I")) {
+      throw new FinishedRefused(
+          "putfield to Fiber mask is refused at " + ctx + ": " + o + "." + n);
+    }
     for (String[] triple : FIBER_FIELDS) {
       if (isTriple(triple, o, n, d)) {
         return;
@@ -2213,6 +3028,8 @@ public final class FinishedModuleReplay {
     if ((o.equals("ghcjvm.rts.Con") && n.equals("info")
             && d.equals("Lghcjvm/rts/Info;"))
         || (o.equals("ghcjvm.rts.Info") && n.equals("tag") && d.equals("I"))
+        || (o.equals("ghcjvm.rts.Info") && n.equals("name")
+            && d.equals("Ljava/lang/String;"))
         || (o.equals("ghcjvm.rts.Con$R2")
             && (n.equals("r0") || n.equals("r1"))
             && d.equals("Ljava/lang/Object;"))
@@ -2374,7 +3191,10 @@ public final class FinishedModuleReplay {
   }
 
   private static MethodInfo info(Map<String, Object> m, int index) {
-    String where = "method.infos[" + index + "]";
+    return infoAt(m, "method.infos[" + index + "]");
+  }
+
+  private static MethodInfo infoAt(Map<String, Object> m, String where) {
     exactKeys(m, INFO_KEYS, INFO_KEYS, where);
     String kindText = str(m.get("kind"), where + ".kind");
     InfoKind kind = switch (kindText) {
@@ -2701,6 +3521,9 @@ public final class FinishedModuleReplay {
   private static long longVal(Object v, String what) {
     if (v instanceof Long n) {
       return n;
+    }
+    if (v instanceof Integer n) {
+      return n.longValue();
     }
     throw new FinishedRefused(what + " must be a JSON integer");
   }

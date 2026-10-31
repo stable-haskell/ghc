@@ -78,6 +78,10 @@ module ModuleRefTailJoin
   , agreeStaticKinds
   , staticKindFor
   , classifyRefJoin
+  , classifyRefForward
+  , refForwardAttempt
+  , refForwardLower
+  , refForwardTailAttempt
   ) where
 
 import Control.Monad (unless)
@@ -106,9 +110,13 @@ import ModuleRefCaseLower (caseMethodInfos)
 import ModuleApplyTailLower (applyValueCallee, lowerApplyTailMethod)
 import ModuleRefTailLower
   ( RefContext (..)
+  , RefForwardFacts (..)
   , RefInfoDecl (..)
   , RefStaticKind (..)
+  , lowerRefForwardMethod
   , lowerRefTailMethod
+  , refForwardDiagnosis
+  , refForwardShape
   )
 
 -- | Routing-only shape facts for one closed REF\/VOID candidate: the
@@ -416,18 +424,23 @@ refAdaptEntry doc req entries target@(ident, label, _) = do
     _ -> Left (RefJoinContradiction
       ("assembly REF entry without exactly one body alternative: "
         ++ LM.prettyIdentity ident))
-  shape <- case refBodyShape doc ident of
-    Just s -> Right s
-    Nothing -> Left (RefJoinContradiction
-      ("assembly REF alternative disagrees with the AST probe: "
-        ++ LM.prettyIdentity ident))
+  shape <- case refForwardShape doc ident of
+    Just (item, _) -> Right (RefBodyShape item Function 3)
+    Nothing -> case refBodyShape doc ident of
+      Just s -> Right s
+      Nothing -> Left (RefJoinContradiction
+        ("assembly REF alternative disagrees with the AST probe: "
+          ++ LM.prettyIdentity ident))
   unless (rbaKind alt == rbsKind shape
       && rbaArity alt == rbsArity shape
       && rbaLabel alt == label)
     (Left (RefJoinContradiction
       ("assembly REF alternative disagrees with the placed entry: "
         ++ LM.prettyIdentity ident)))
-  case refTailAttempt doc (mrImports req) (mrStatics req) entries target
+  let attempt = case refForwardShape doc ident of
+        Just _ -> refForwardTailAttempt
+        Nothing -> refTailAttempt
+  case attempt doc (mrImports req) (mrStatics req) entries target
        (mrDocHash req) (mrSrcHash req) of
     Nothing -> Left (RefJoinContradiction
       ("assembly REF entry does not engage: " ++ LM.prettyIdentity ident))
@@ -481,6 +494,19 @@ contradictionMarkers =
   , "ref tail imported callee has no declared import"
   , "ref tail imported callee has no info index"
   , "ref tail import decl arity disagrees with arg reps"
+  , "ref forward caller has no declared info"
+  , "ref forward callee has no declared info"
+  , "ref forward caller identity disagrees"
+  , "ref forward caller declaration disagrees"
+  , "ref forward callee declaration disagrees"
+  , "ref forward caller kind is not"
+  , "ref forward callee kind is not"
+  , "ref forward tables"
+  , "ref forward context"
+  , "ref forward placement"
+  , "ref forward owner is not"
+  , "ref forward supplied method disagrees"
+  , "ref forward re-derived"
   ]
 
 -- | Classify one helper refusal: derivation contradictions refuse as
@@ -489,3 +515,62 @@ classifyRefJoin :: String -> RefJoinRefusal
 classifyRefJoin msg
   | any (`isPrefixOf` msg) contradictionMarkers = RefJoinContradiction msg
   | otherwise = RefScopeDecline msg
+
+-- | Classify one forwarding-family message: recognition names a shape
+-- outside every lowering lane (the VOID-only REF lane cannot bank two
+-- physical refs, Apply keeps exact-arity functions on the direct path,
+-- no explicit-stack forwarding exists), so the positive
+-- ('refForwardDeclined') and every deviation refuse as scope declines.
+-- Nothing here contradicts the bound request, and no 'ref forward'
+-- message matches a 'classifyRefJoin' contradiction marker.
+classifyRefForward :: String -> RefJoinRefusal
+classifyRefForward msg = RefScopeDecline msg
+
+-- | Attempt one item through the forwarding-family probe: 'Right'
+-- carries the recognized physical facts, 'Left' the scope decline
+-- naming the first source deviation.
+refForwardAttempt :: AstDoc -> AstItem -> Either RefJoinRefusal RefForwardFacts
+refForwardAttempt doc item = case refForwardDiagnosis doc item of
+  Right facts -> Right facts
+  Left msg -> Left (classifyRefForward msg)
+
+-- | Lower one recognized forwarding item to its runnable method.
+-- Recognition deviations stay scope declines; derivation
+-- contradictions (bad context, placement disagreement) refuse as join
+-- contradictions via 'classifyRefJoin', whose 'ref forward' markers
+-- default to scope declines unless the message shows derivation
+-- failure.
+refForwardLower :: RefContext -> String -> String -> AstDoc -> AstItem -> Either RefJoinRefusal [FinishedMethod]
+refForwardLower ctx docHash srcHash doc item =
+  case lowerRefForwardMethod ctx docHash srcHash doc item of
+    Right method -> Right [method]
+    Left msg -> Left (classifyRefJoin msg)
+
+-- | Attempt one placed entry through the forwarding lane: engage it
+-- via the forwarding probe, derive the context from the validated
+-- request tables plus every single-method placement declaration,
+-- and lower. 'Nothing' keeps the caller's own verdict; 'Just'
+-- carries the lane verdict. Mirrors 'refTailAttempt' so producer
+-- and envelope agree by construction.
+refForwardTailAttempt
+  :: AstDoc
+  -> [LM.Import]
+  -> [LM.StaticEntry]
+  -> [(LM.Identity, Integer, [MethodInfo])]
+  -> (LM.Identity, Integer, [MethodInfo])
+  -> String
+  -> String
+  -> Maybe (Either RefJoinRefusal [FinishedMethod])
+refForwardTailAttempt doc imports statics entries (ident, _, _) docHash srcHash =
+  case refForwardShape doc ident of
+    Nothing -> Nothing
+    Just (item, _) -> pure $ do
+      agreeStaticKinds doc imports statics
+      case lowerRefForwardMethod ctx docHash srcHash doc item of
+        Right method -> Right [method]
+        Left msg -> Left (classifyRefJoin msg)
+  where
+    decls = [decl | entry <- entries, Just decl <- [entryDecl entry]]
+    ctx = refBuildContext imports statics decls
+    entryDecl (i,l,infs) = refDeclFor i l
+      [info | info <- infs, miName info == "b" ++ show l, miIndex info == fromInteger l, miKind info == Function]

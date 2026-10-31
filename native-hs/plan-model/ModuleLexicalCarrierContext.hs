@@ -2,9 +2,10 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Project validated source declarations into the physical carrier context.
 module ModuleLexicalCarrierContext
-  ( lexicalSourceShape, requestLexicalScopes, requestAlgebraicProfiles, validateRequestFinishedMethods ) where
+  ( lexicalSourceShape, requestLexicalScopes, requestAlgebraicProfiles, validateRequestFinishedMethods, validateRequestFinishedMethodsWithScopes ) where
 
 import Control.Monad (unless)
+import Data.List (nub)
 import qualified LinkMetadata as LM
 import Jstg.Ast (AstDoc)
 import FinishedMethod
@@ -50,7 +51,19 @@ requestLexicalScopes req = do
 validateRequestFinishedMethods
   :: ModuleRequest -> [LM.Identity] -> [(LM.Identity,Integer)]
   -> [FinishedMethod] -> Either String ()
-validateRequestFinishedMethods req provided labels methods = do
+validateRequestFinishedMethods req provided labels methods =
+  validateRequestFinishedMethodsWithScopes req provided labels [] methods
+
+-- | Source-derived spine-scope validation: scheduling methods whose
+-- (binding, exact info) key matches a derived 'SpineMethodScope' take
+-- the scoped prologue/pop windows; every other method keeps the exact
+-- generic behaviour (empty scopes select the generic lane everywhere,
+-- so existing callers are unchanged). The caller derives scopes from
+-- the AST and placement BEFORE validation, never from emitted ops.
+validateRequestFinishedMethodsWithScopes
+  :: ModuleRequest -> [LM.Identity] -> [(LM.Identity,Integer)]
+  -> [SpineMethodScope] -> [FinishedMethod] -> Either String ()
+validateRequestFinishedMethodsWithScopes req provided labels spineScopes methods = do
   scope <- requestLexicalScopes req
   algebraic <- requestAlgebraicProfiles req
   let privateRows = concatMap bodyAltPrivateInfos (mrBodyAlts req)
@@ -59,9 +72,17 @@ validateRequestFinishedMethods req provided labels methods = do
   if not (null algebraic) then do
     unless (null scope && null privateRows) (Left "mixed algebraic/legacy private module profiles are unsupported")
     mapM_ (validateFinishedMethodWithAlgebraicInfos algebraic (mrConstructors req) provided labels methods) methods
-  else if null scope then
-    mapM_ (validateFinishedMethodWithPrivateInfos
-      [(piOwner row,piLabel row) | row <- privateRows] provided labels methods) methods
+  else if null scope then do
+    let pairs = [(piOwner row, piLabel row) | row <- privateRows]
+        scopeKey s = (smsOwner s, smsInfo s)
+        scopeMatches m =
+          [s | s <- spineScopes, smsOwner s == fmBinding m, smsInfo s `elem` fmInfos m]
+    unless (nub (map scopeKey spineScopes) == map scopeKey spineScopes)
+      (Left "duplicate scheduling spine scope")
+    mapM_ (\m -> if null (scopeMatches m)
+      then validateFinishedMethodWithPrivateInfos pairs provided labels methods m
+      else validateFinishedMethodWithSpineScopes spineScopes literalReads
+        (mrConstructors req) provided labels methods m) methods
   else do
     -- The additive module carrier has one selected private-entry profile.
     -- Mixed old/new private profiles need their own explicit integration slice.

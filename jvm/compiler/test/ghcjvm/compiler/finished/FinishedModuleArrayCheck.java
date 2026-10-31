@@ -29,6 +29,13 @@ import java.util.Map;
  * extra key and refuses at decode; no dynamic length or
  * multidimensional shape is expressible either.
  *
+ * <p>Plus the scheduling-spine replay rows: the admitted
+ * {@code Fiber.clearResultBank} triple (decode roundtrip, verify
+ * admission, exact replay, near-miss owner/descriptor refusals) and
+ * the dense two-payload resume prologue (bind, info pop, two payload
+ * pops, two restores) through decode, verify, and replay with only
+ * generic op rows.
+ *
  * <p>Run: {@code javac --release 25 -Xlint:all -Werror -d <classes>
  * jvm/compiler/src/ghcjvm/compiler/finished/*.java
  * jvm/compiler/test/ghcjvm/compiler/finished/FinishedModuleArrayCheck.java
@@ -63,13 +70,17 @@ public final class FinishedModuleArrayCheck {
       + "\"source_sha256\":%%SRCHASH%%}";
 
   private static String doc(String code) {
+    return docWith(code, INFO0, 2);
+  }
+
+  private static String docWith(String code, String infos, int locals) {
     Map<String, String> m = new LinkedHashMap<>();
     m.put("%%BINDING%%", BINDING);
     m.put("%%CODE%%", code);
     m.put("%%DESC%%", "\"(Lghcjvm/rts/Fiber;)I\"");
     m.put("%%DOCHASH%%", "\"" + "a".repeat(64) + "\"");
-    m.put("%%INFOS%%", INFO0);
-    m.put("%%LOCALS%%", "2");
+    m.put("%%INFOS%%", infos);
+    m.put("%%LOCALS%%", Integer.toString(locals));
     m.put("%%SCHEMA%%", "1");
     m.put("%%NAME%%", "\"b0\"");
     m.put("%%OWNER%%", "\"hs/u/M\"");
@@ -94,8 +105,149 @@ public final class FinishedModuleArrayCheck {
     return "{\"count\":" + count + ",\"op\":\"new_byte_array\"}";
   }
 
+  /** Single-incoming resume info mirroring the native spine scope entry. */
+  private static final String INFO_SPINE =
+      "{\"capture_words_full_width\":false,\"formal_arity\":0,"
+          + "\"incoming_r\":1,\"incoming_w\":0,\"index\":0,\"kind\":\"return-point\","
+          + "\"name\":\"s\",\"saved_r\":0,\"saved_w\":0}";
+
+  private static String vc(String owner, String name, String descriptor) {
+    return "{\"descriptor\":\"" + descriptor + "\",\"name\":\"" + name
+        + "\",\"op\":\"invokevirtual\",\"owner\":\"" + owner + "\"}";
+  }
+
+  private static String sc(String owner, String name, String descriptor) {
+    return "{\"descriptor\":\"" + descriptor + "\",\"name\":\"" + name
+        + "\",\"op\":\"invokestatic\",\"owner\":\"" + owner + "\"}";
+  }
+
+  private static String aload(int slot) {
+    return "{\"op\":\"aload\",\"slot\":" + slot + "}";
+  }
+
+  private static String astore(int slot) {
+    return "{\"op\":\"astore\",\"slot\":" + slot + "}";
+  }
+
   private static String ldc(int value) {
     return "{\"op\":\"ldc_int\",\"value\":" + value + "}";
+  }
+
+  private static String labelOp(String name) {
+    return "{\"name\":\"" + name + "\",\"op\":\"label\"}";
+  }
+
+  private static String branch(String op, String target) {
+    return "{\"op\":\"" + op + "\",\"target\":\"" + target + "\"}";
+  }
+
+  private static String rGet() {
+    return "{\"descriptor\":\"[Ljava/lang/Object;\",\"name\":\"r\","
+        + "\"op\":\"getfield\",\"owner\":\"ghcjvm.rts.Fiber\"}";
+  }
+
+  private static String popR() {
+    return vc("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;");
+  }
+
+  private static void expectVerifyAccepted(String name, String document) {
+    boolean ok = false;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(document);
+      FinishedModuleReplay.verify(method, List.of(method));
+      ok = true;
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // Reported by check below.
+    }
+    check(name, ok);
+  }
+
+  private static void expectDocRefused(String name, String document) {
+    boolean refused = false;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(document);
+      FinishedModuleReplay.verify(method, List.of(method));
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      refused = true;
+    }
+    check(name, refused);
+  }
+
+  /**
+   * Replays an {@code ireturn} body through a real {@link ClassFile}
+   * method and pins the exact generic op counts: the expected number
+   * of {@code INVOKEVIRTUAL} rows with an {@code IRETURN} terminal.
+   */
+  private static void expectIntReplay(
+      String name, String document, int virtuals) {
+    boolean ok = false;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(document);
+      FinishedModuleReplay.verify(method, List.of(method));
+      ClassDesc owner = ClassDesc.of("finishedcheck.SpineEcho");
+      MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int,
+          ClassDesc.of("ghcjvm.rts.Fiber"));
+      byte[] bytes = ClassFile.of().build(owner, clb -> clb.withMethodBody("b0",
+          mt, ClassFile.ACC_PRIVATE,
+          cb -> FinishedModuleReplay.replay(cb, method, List.of(method))));
+      List<CodeElement> elements = ClassFile.of().parse(bytes)
+          .methods().stream().filter(mm -> mm.methodName().stringValue().equals("b0"))
+          .findFirst().orElseThrow().code().orElseThrow().elementList();
+      int hits = 0;
+      for (CodeElement e : elements) {
+        if (e instanceof Instruction in
+            && in.opcode() == Opcode.INVOKEVIRTUAL) {
+          hits++;
+        }
+      }
+      List<String> names = instructionNames(elements);
+      ok = hits == virtuals
+          && !names.isEmpty() && names.get(names.size() - 1).equals("IRETURN");
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // Reported by check below.
+    }
+    check(name, ok);
+  }
+
+  /**
+   * Replays the dense two-payload resume prologue and pins its exact
+   * generic rows: three {@code popR} virtuals, one bank bind load,
+   * two ordered restores, and the {@code IRETURN} terminal.
+   */
+  private static void expectSpineReplay(String name, String document) {
+    boolean ok = false;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(document);
+      FinishedModuleReplay.verify(method, List.of(method));
+      ClassDesc owner = ClassDesc.of("finishedcheck.SpineEcho");
+      MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int,
+          ClassDesc.of("ghcjvm.rts.Fiber"));
+      byte[] bytes = ClassFile.of().build(owner, clb -> clb.withMethodBody("b0",
+          mt, ClassFile.ACC_PRIVATE,
+          cb -> FinishedModuleReplay.replay(cb, method, List.of(method))));
+      List<CodeElement> elements = ClassFile.of().parse(bytes)
+          .methods().stream().filter(mm -> mm.methodName().stringValue().equals("b0"))
+          .findFirst().orElseThrow().code().orElseThrow().elementList();
+      Map<Opcode, Integer> hits = new java.util.HashMap<>();
+      for (CodeElement e : elements) {
+        if (e instanceof Instruction in) {
+          hits.merge(in.opcode(), 1, Integer::sum);
+        }
+      }
+      List<String> names = instructionNames(elements);
+      ok = hits.getOrDefault(Opcode.INVOKEVIRTUAL, 0) == 3
+          && hits.getOrDefault(Opcode.AASTORE, 0) == 2
+          && hits.getOrDefault(Opcode.AALOAD, 0) == 1
+          && hits.getOrDefault(Opcode.POP, 0) == 1
+          && !names.isEmpty() && names.get(names.size() - 1).equals("IRETURN");
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // Reported by check below.
+    }
+    check(name, ok);
   }
 
   private static void check(String name, boolean ok) {
@@ -106,6 +258,29 @@ public final class FinishedModuleArrayCheck {
       return;
     }
     System.out.println("PASS " + name);
+  }
+
+  /**
+   * Replays a doc through the generic lane and expects a refusal: the
+   * R1 contract keeps multi-payload spine prologues out of the generic
+   * replay lane (scoped admission lives in
+   * FinishedModuleSpineCheck).
+   */
+  private static void expectGenericReplayRefused(String name, String document) {
+    boolean refused = false;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(document);
+      ClassDesc owner = ClassDesc.of("finishedcheck.SpineEcho");
+      MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int,
+          ClassDesc.of("ghcjvm.rts.Fiber"));
+      ClassFile.of().build(owner, clb -> clb.withMethodBody("b0",
+          mt, ClassFile.ACC_PRIVATE,
+          cb -> FinishedModuleReplay.replay(cb, method, List.of(method))));
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      refused = true;
+    }
+    check(name, refused);
   }
 
   private static void expectDecodeRefused(String name, String opJson) {
@@ -309,6 +484,104 @@ public final class FinishedModuleArrayCheck {
         "{\"op\":\"new_word_array\",\"count\":1}");
     expectDecodeRefused("new_word_array with duplicate count refuses",
         "{\"count\":1,\"count\":2,\"op\":\"new_word_array\"}");
+
+    // Scheduling-spine bank clear: the clearedTake shape mirrors the
+    // native fixture (reserve, one push, clearResultBank, exact take
+    // window), admitted through the generic invoke row and replayed as
+    // the exact invokevirtual.
+    String clearedTake = labelOp("b0") + "," + aload(1) + "," + ldc(0) + ","
+        + ldc(1) + "," + vc("ghcjvm.rts.Fiber", "reserve", "(II)Z") + ","
+        + branch("ifne", "go") + "," + aload(1) + ","
+        + vc("ghcjvm.rts.Fiber", "reserveFailed", "()I") + ","
+        + "{\"op\":\"ireturn\"}," + labelOp("go") + ","
+        + aload(1) + "," + aload(2) + ","
+        + vc("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V") + ","
+        + aload(1) + ","
+        + vc("ghcjvm.rts.Fiber", "clearResultBank", "()V") + ","
+        + aload(1) + ","
+        + sc("ghcjvm.rts.ContinueResume", "frame", "()Lghcjvm/rts/Info;") + ","
+        + "{\"descriptor\":\"Lghcjvm/rts/Info;\",\"name\":\"next\","
+        + "\"op\":\"putfield\",\"owner\":\"ghcjvm.rts.Fiber\"},"
+        + aload(2) + ",{\"class\":\"ghcjvm.rts.MVar\",\"op\":\"checkcast\"},"
+        + aload(1) + ","
+        + vc("ghcjvm.rts.MVar", "take", "(Lghcjvm/rts/Fiber;)I") + ","
+        + "{\"op\":\"dup\"}," + branch("ifeq", "ok") + ",{\"op\":\"ireturn\"},"
+        + labelOp("ok") + ",{\"op\":\"pop\"}," + ldc(2) + ",{\"op\":\"ireturn\"}";
+    String clearedTakeDoc = docWith(clearedTake, INFO0, 3);
+    FinishedModuleReplay.Op clearOp = new FinishedModuleReplay.InvokeOp(
+        "invokevirtual", "ghcjvm.rts.Fiber", "clearResultBank", "()V");
+    boolean clearRoundtrips = false;
+    try {
+      FinishedModuleReplay.FinishedMethod cleared =
+          FinishedModuleReplay.decode(clearedTakeDoc);
+      FinishedModuleReplay.verify(cleared, List.of(cleared));
+      clearRoundtrips = cleared.code().contains(clearOp);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // Reported by check below.
+    }
+    check("decode clearResultBank roundtrips to the exact triple", clearRoundtrips);
+    expectVerifyAccepted(
+        "take transfer may clear the result bank after pushes", clearedTakeDoc);
+    expectIntReplay(
+        "replay clears the result bank with the exact invokevirtual",
+        clearedTakeDoc, 5);
+    expectVerifyRefused("clearResultBank with a forged descriptor refuses",
+        new FinishedModuleReplay.InvokeOp(
+            "invokevirtual", "ghcjvm.rts.Fiber", "clearResultBank", "()I"));
+    expectVerifyRefused("clearResultBank on another owner refuses",
+        new FinishedModuleReplay.InvokeOp(
+            "invokevirtual", "ghcjvm.rts.MVar", "clearResultBank", "()V"));
+
+    // Scheduling-spine resume prologue: the incoming bind, the info
+    // pop, two dense payload pops, and two ordered restores, exactly
+    // as in the native spinePopWindows fixtures. No reserve here; the
+    // prefixed variant below pins the exact stable prefix too.
+    // R1 contract: the generic lane refuses any multi-payload prologue;
+    // only the scope-matched lane (pinned in FinishedModuleSpineCheck)
+    // admits it, so the generic acceptance below asserts refusal while
+    // the malformed variants keep refusing through either lane.
+    String bind4 = aload(1) + "," + rGet() + "," + ldc(0) + ","
+        + "{\"op\":\"aaload\"}," + astore(4);
+    String infoPop = aload(1) + "," + popR() + ",{\"op\":\"pop\"}";
+    String pay2 = aload(1) + "," + popR() + "," + astore(2);
+    String pay3 = aload(1) + "," + popR() + "," + astore(3);
+    String restore0 = aload(1) + "," + rGet() + "," + ldc(0) + ","
+        + aload(2) + ",{\"op\":\"aastore\"}";
+    String restore1 = aload(1) + "," + rGet() + "," + ldc(1) + ","
+        + aload(3) + ",{\"op\":\"aastore\"}";
+    String spineBody = ldc(0) + ",{\"op\":\"ireturn\"}";
+    String spineTwo = String.join(",",
+        List.of(bind4, infoPop, pay2, pay3, restore0, restore1, spineBody));
+    String spineDoc = docWith(spineTwo, INFO_SPINE, 5);
+    expectDocRefused(
+        "generic verify refuses the two-payload spine prologue",
+        spineDoc);
+    expectGenericReplayRefused(
+        "generic replay refuses the two-payload spine prologue", spineDoc);
+    String reservePrefix = String.join(",",
+        List.of(labelOp("b0"), aload(1), ldc(1), ldc(0),
+            vc("ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z"),
+            branch("ifne", "resume"), aload(1),
+            vc("ghcjvm.rts.Fiber", "reserveFailed", "()I"),
+            "{\"op\":\"ireturn\"}", labelOp("resume")));
+    expectDocRefused(
+        "generic verify refuses the prologue behind the stable prefix",
+        docWith(reservePrefix + "," + spineTwo, INFO_SPINE, 5));
+    expectDocRefused("spine resume without the incoming bind refuses",
+        docWith(String.join(",",
+            List.of(infoPop, pay2, pay3, restore0, restore1, spineBody)),
+            INFO_SPINE, 5));
+    expectDocRefused("spine resume with an extra discard pop refuses",
+        docWith(String.join(",",
+            List.of(bind4, infoPop, aload(1), popR(), "{\"op\":\"pop\"}",
+                pay2, pay3, restore0, restore1, spineBody)),
+            INFO_SPINE, 5));
+    expectDocRefused("spine resume with swapped payload locals refuses",
+        docWith(String.join(",",
+            List.of(bind4, infoPop, pay3, pay2, restore0, restore1, spineBody)),
+            INFO_SPINE, 5));
+    expectDocRefused("dense payload resume refuses the wrong info kind",
+        docWith(spineTwo, INFO0, 5));
 
     // Programmatic out-of-bound counts refuse at verify and replay.
     expectVerifyRefused("verify new_word_array/65 refuses",

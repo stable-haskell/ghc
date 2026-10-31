@@ -180,15 +180,17 @@ import ModuleAlgebraicSource
 import ModuleConstructorWorkerPlan (constructorWorkerShape)
 import ModuleAlgebraicInfo
 import ModuleLexicalInfo (LexicalInfo, lexicalInfoLabel, lexicalInfoOwner, lexicalMethodInfo)
-import ModuleLexicalCarrierContext (validateRequestFinishedMethods)
+import ModuleLexicalCarrierContext (validateRequestFinishedMethodsWithScopes)
 import ModuleListConstructorLetMethods (lowerListConstructorLetMethods)
 import ModulePrivateInfo (PrivateInfo (..), privateInfoMethodInfo, closedLetShape)
 import ModuleLocalFunctionInfo (LocalFunctionInfo (..), localFunctionMethodInfo)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
-import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, rbaIdent, mrBodyAlts)
-import ModuleRefCaseLower (lowerRefCaseMethods, caseShape)
+import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, mrImports, mrStatics, rbaIdent, mrBodyAlts)
+import ModuleRefCaseLower (lowerRefCaseMethods, caseShape, requestSpineScopes)
 import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
-import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry)
+import ModuleRefTailLower (refForwardShape)
+import ModuleRaiseTail (lowerRaiseTailMethod, raiseTailShape)
+import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refForwardTailAttempt)
 import PlanModel
   ( MethodRef (mName)
   , Op (..)
@@ -543,7 +545,8 @@ assembleCollection doc geo req methods = do
   mapM_ (checkPlacedMethod (cgStatics geo) doc geo placed) grouped
   let provided = map cmBinding placements
       labelMap = [(cmBinding cm, label) | cm <- placements, label <- placementLabels geo placed cm]
-  validateRequestFinishedMethods req provided labelMap methods
+  spineScopes <- requestSpineScopes doc (nub (map fmBinding methods))
+  validateRequestFinishedMethodsWithScopes req provided labelMap spineScopes methods
   unless (freshMethods == methods)
     (Left "collection methods are not the adaptation of the bound entry plans")
   pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods caf)
@@ -672,6 +675,17 @@ adaptPlaced doc geo req placed (ident, label, mplan, infos)
   -- REF fallback below stays strict and untouched.
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] = lowerBoxedWordCallMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] = lowerRefCaseMethods doc req alt
+  -- The exact terminal raise# worker re-derives through its checked
+  -- lowering, exactly as on the envelope dispatch.
+  | [raiseAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, raiseTailShape doc ident] = case lowerRaiseTailMethod doc req raiseAlt of
+      Right raiseMethod -> Right [raiseMethod]
+      Left why -> Left ("scaffold raise tail contradicts its source shape: " ++ why)
+  -- The REF/REF/VOID forwarding tail re-derives through its own lane,
+  -- mirroring the envelope dispatch; the VOID-only REF fallback below
+  -- stays strict and untouched.
+  | Just _ <- refForwardShape doc ident =
+      scaffoldForwardResult ident
+        (refForwardTailAttempt doc (mrImports req) (mrStatics req) [(i, l, inss) | (i, l, _, inss) <- placed] (ident, label, infos) (mrDocHash req) (mrSrcHash req))
   | otherwise = case mplan of
     Nothing -> do
       -- A plan-less entry re-derives through the REF lane against the
@@ -690,6 +704,16 @@ adaptPlaced doc geo req placed (ident, label, mplan, infos)
         targets <- resolveWrapperTargets geo (cgMethods geo) ident plan
         (: []) <$> adaptTailWrapper geo targets ident label infos plan
       (False, False) -> (: []) <$> adaptPureBody ident label infos plan
+
+-- Keep this exhaustive result match outside the accumulated family guards.
+scaffoldForwardResult :: LM.Identity -> Maybe (Either RefJoinRefusal [FinishedMethod]) -> Either String [FinishedMethod]
+scaffoldForwardResult _ (Just (Right methods)) = Right methods
+scaffoldForwardResult _ (Just (Left (RefScopeDecline why))) =
+  Left ("scaffold forwarding entry scope-declines: " ++ why)
+scaffoldForwardResult _ (Just (Left (RefJoinContradiction why))) =
+  Left ("scaffold forwarding entry contradicts: " ++ why)
+scaffoldForwardResult ident Nothing =
+  Left ("scaffold forwarding entry does not engage: " ++ LM.prettyIdentity ident)
 
 -- Keep refusal decoding separate from the guarded family dispatcher so the
 -- host compiler's pattern checker need not duplicate its accumulated guards.
