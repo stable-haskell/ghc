@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 13:10 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 13:21 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2320,8 +2320,14 @@ exception sharing. Preserve existing CAF entry/reserve-before-claim protocol;
 Root feedback CAF_ENTRY_REVIEW_1253. Early strict typecheck of harvested Seq
 FAIL3.0701s: missing ModuleBinding/BodyInfo selector imports, no tests executed.
 Exact source/error bindings `stm-seq-type-1256-source` /matchingcheck-1.
-Same retained author has mandatory review keys in renewed prompt; changes are
-queued within the same outcome, not a new review/approval packet.
+Same retained author has mandatory review keys in renewed prompt; changes stay within the same outcome, not a new review/approval packet.
+After renewal, source shows formal counts derived from source spellings and
+CAF/Thunk alternatives corrected; not yet executed. CAF tail now loads the
+canonical static cell via Apply.applyVoid (terminal-raise-only scope); review
+its source proof/stack protocol and mechanical Java parity before qualification.
+The parent retains both old child deliveries; source-only S4 facts do not count
+as application lowering. Next: coherent strict/native/Java checks, captured
+helper/Main, then one assembled installed70B acceptance.
  Accepted
 2e3c220 installation unaffected. Same retained author; feedback durable in
 ROOT-CHECK-SLOT FORMAL_ARITY_CORRECTION_1240 and ROOT-LIVE-REVIEW; CLI session
@@ -2347,6 +2353,21 @@ attempt failed before compile on offline BC materialization; corrected by
 reusing exact pinned82cf3a2a... provider from accepted install, no pin/cap change.
 Runtime build root retained for next assembled package; accepted prefix unchanged.
 
+**Current startup baseline measured:** existing driver/timers, no source change,
+five accepted traced launches of the retained native2e3c220 Hello JAR,
+14,057,736B SHA6e9b3c6a6d35edf03290e10f4969a56c826f27af9ca7b4ad50dc61a2d67e38da.
+Outer seconds23.3367,22.9108,23.1443,22.6654,21.7036; exactHelloLF/stderr0/
+exit0/driver cleanup each. Guard116.326s, evidence
+`/private/tmp/jvm-ghc-hello-startup-2e3-1314-measurement/summary.json` and
+matchingcheck-1; subject provenance in`hello-startup-2e3-1314-subject.json`.
+Driver sourceeecd1fe04 is separate from measured artifact source2e3c220.
+No cold-cache/settled-state or before-after speed claim. Performance Muse
+normal prep completed13:11:08; Root consumed request, returned actual raw
+phases/lifecycle/JVM uptimes, same retained owner resumed13:18:38 for attribution
+and only a measured next small change. No second heavy job. Existing driver
+prints only at end; genuine per-completed-launch progress may be added without
+raising120s no-output cap or hiding a stalled child. Analysis not yet a finding.
+
 **Pruning evidence reconciliation:** earlier384MiB failures are historical.
 Planner source6a0642b9b later passed full fixed export at -M384m/-N1 in24.935s
 (`prune-projection-profile-3`), then installed fresh/changed/failure-atomicity
@@ -2369,8 +2390,8 @@ source-proven terminal forwarding, never a universal dead_end waiver. Existing
 native-first installed catchSTM acceptance expects original70B and two copied
 JAR launches. Previous source/strict fixture failures remain as history.
 
-Hourly ledger `.build/ghc-testsuite/ledger-report-20261031T1200.json` at Root
-bbbeacc4a09a62f6524120fa4ed925693c0a84b3: no new official passes/regressions,
+Hourly ledger `.build/ghc-testsuite/ledger-report-20261031T1300.json` at Root
+ff1881d9db59 (full hash in report): no new official passes/regressions,
 26 unresolved-profile attempts; latest attributable implementation remains
 09dcd63d7090cb1e4b3f5dc44168724a58d1497c. Five separate named discovered
 selections are1/1 at their OWN earlier commits (T7689/cgrun007/008/009/010),
