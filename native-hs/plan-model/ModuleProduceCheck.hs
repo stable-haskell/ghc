@@ -1050,5 +1050,5 @@ printDriverAssembly = do
     (all (\(fun, _, _, _) -> fun /= printItosIdent && fun /= printUnpackIdent && fun /= printHPutIdent) directRows)
   directKeys <- expectRight "direct value statics" (refValueStatics printDirectDoc directTops)
   assert "direct-tail driver stages no print static"
-    (all (`notElem` directKeys) [printNilKey, printStdoutKey, printTrueKey])
+    (all (\k -> k `notElem` map LM.staticEntryId directKeys) [printNilKey, printStdoutKey, printTrueKey])
   putStrLn "ModuleProduceCheck: print driver assembly and refusals passed"
