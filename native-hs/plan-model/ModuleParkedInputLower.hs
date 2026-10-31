@@ -90,7 +90,7 @@ import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
 import ModuleApplyTailLower (staticWordLiteral)
-import ModuleRefCaseLower (caseGlobalRefs)
+import ModuleGlobalRefs (caseGlobalRefs)
 import ModuleRefTailLower (voidPrimIdentity)
 import ModuleRequest
 import ModuleParkedInputForeign

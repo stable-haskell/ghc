@@ -9,9 +9,13 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import System.IO (hPutStrLn, stderr)
 import System.Environment (getArgs)
 import qualified LinkMetadata as LM
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, nub)
+import FinishedMethod (InfoKind (Function, ReturnPoint), MethodInfo (miIndex, miKind, miName))
+import ModuleCollection (collectEntryMethods)
+import ModuleRefCaseLower (sourceLabel)
 import Jstg.Ast
   ( AstAlt (AstAlt)
   , AstAltCon (DefaultAlt)
@@ -48,7 +52,11 @@ import ModuleBody
 import ModuleProduce
   ( BlockPlans
   , ProducedModule (pmContracts, pmRequest)
+  , assembleImports
   , produceModule
+  , refImportSites
+  , skeletonPlacement
+  , topBindings
   )
 import Jstg.Json (parseJson)
 import ModuleParkedInputLower (lowerParkedInputMethods)
@@ -92,8 +100,9 @@ main = do
   args <- getArgs
   case args of
     [] -> fullChecks
-    ["--parked-routing-only"] -> parkedRoutingAssembly
-    _ -> fail "expected no arguments or --parked-routing-only"
+    ["--parked-routing-only"] -> parkedRoutingAssembly >> parkedCollectionAssembly
+    ["--wrun-import-only"] -> wrunImportAssembly
+    _ -> fail "expected no arguments, --parked-routing-only or --wrun-import-only"
 
 fullChecks :: IO ()
 fullChecks = do
@@ -103,6 +112,9 @@ fullChecks = do
   externalRoleRefusals
   emptyResultAssembly
   parkedRoutingAssembly
+
+  wrunImportAssembly
+  parkedCollectionAssembly
   refusalRows
   putStrLn "ModuleProduceCheck: focused checks passed"
 
@@ -571,3 +583,185 @@ mutatePrimop from to doc = doc { astItems = map mutateItem (astItems doc) }
 
 expectRight :: String -> Either String a -> IO a
 expectRight label = either (fail . ((label ++ ": ") ++) ) pure
+
+-- | The STM Main @$wrun*@ import wrapper contributes its saturated
+-- call site to the import rows. The scalar skeleton never sees the
+-- wrapper body (call-free single-block skeleton, no emitter plan),
+-- so without the @$wrun*@ lane the agreed row is missing and the
+-- lowering refuses the wrapper at its import-declaration gate. The
+-- agreed row describes the CALL result: arity 1, @[void]@ actuals,
+-- @int@ result — sourced from the WRAPPER's own declared result, not
+-- the callee external's declared closure value (@lifted@, which the
+-- fixture replays from the real capture). The lowering's pre-existing
+-- @int@ pin stays the backstop: a forged @lifted@ result refuses, and
+-- a wrapper whose declared result is not @int@ is never owed a row.
+wrunImportAssembly :: IO ()
+wrunImportAssembly = do
+  case produceModule wrunDoc docHash srcHash [] of
+    Left why -> ioError (userError ("wrun module refused: " ++ why))
+    Right pm -> do
+      assert "one wrun binding assembled" (length (mrBindings (pmRequest pm)) == 1)
+      assert "wrun wrapper yields its exact declared import row"
+        (mrImports (pmRequest pm) == [LM.Import wrunEntryKey 1 ["void"] (Just ["int"])])
+  assert "wrun body over an undeclared external refuses"
+    (isLeft (produceModule wrunUndeclaredDoc docHash srcHash []))
+  assert "wrun wrapper whose declared result is not int refuses"
+    (isLeft (produceModule wrunNonIntDoc docHash srcHash []))
+  case forgedWrunImports of
+    Left _ -> pure ()
+    Right _ -> ioError (userError "forged wrun result was admitted")
+  case produceModule wrunDroppedDoc docHash srcHash wrunDroppedPlans of
+    Left why -> ioError (userError ("dropped-call module refused: " ++ why))
+    Right pm -> assert "dropped call site removes the import row"
+      (mrImports (pmRequest pm) == [])
+  where
+    wrunTop name = AstIdent BindingEntity (Just "main") (Just "Main") "v" name Nothing Nothing
+    wrunVoid n = AstBinder
+      (AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just n)) [] Nothing
+    wrunRhs callee = AstClosure "reentrant" "dont-care" [] [wrunVoid 0, wrunVoid 1]
+      (AstApp callee [AstVar voidPrimIdentity]) (Just [rep "int"]) Nothing
+    wrunItem callee = AstBindGroup False
+      [AstBind (AstBinder (wrunTop "$wrunSuccess") [rep "lifted"] (Just True)) (wrunRhs callee)]
+    wrunDoc = AstDoc "2.2" "main" "Main" []
+      [wrunItem wrunEntryIdent] [] [] [wrunExternal]
+    wrunUndeclaredDoc = AstDoc "2.2" "main" "Main" []
+      [wrunItem wrunGhostIdent] [] [] [voidErasedExternal]
+    -- | A forged @$wrun*@ site replays the callee's declared closure
+    -- value (@lifted@) instead of the wrapper's declared CALL result
+    -- (@int@): the wrapper-declaration lane refuses it instead of
+    -- emitting a row the lowering's @int@ pin must reject.
+    forgedWrunImports = do
+      tops <- topBindings wrunDoc
+      (_, skels, _, extDecl) <- skeletonPlacement tops wrunDoc
+      refCalls <- refImportSites wrunDoc tops extDecl
+      let forged =
+            [(fun, arity, argReps, ["lifted"])
+            | (fun, arity, argReps, _) <- refCalls]
+      assembleImports wrunDoc extDecl skels forged
+    -- | A @$wrun*@ spine whose wrapper declares a non-@int@ result is
+    -- never claimed by the @$wrun*@ lane (which owes rows only to
+    -- @int@-declared wrappers) and the scalar lane has no emitter
+    -- plan for it: the module refuses.
+    wrunNonIntRhs = AstClosure "reentrant" "dont-care" [] [wrunVoid 0, wrunVoid 1]
+      (AstApp wrunEntryIdent [AstVar voidPrimIdentity]) (Just [rep "lifted"]) Nothing
+    wrunNonIntDoc = AstDoc "2.2" "main" "Main" []
+      [AstBindGroup False
+        [AstBind (AstBinder (wrunTop "$wrunSuccess") [rep "lifted"] (Just True)) wrunNonIntRhs]]
+      [] [] [wrunExternal]
+    wrunDroppedDoc = AstDoc "2.2" "main" "Main" []
+      [AstBindGroup False [AstBind wrunPlainBinder wrunPlainRhs]] [] [] [wrunExternal]
+    wrunDroppedPlans =
+      [ ((wrunTopKey "plain", "b0"), miniPlan (WorkerIdent "main" "Main" "plain" "v") "b0")
+      ]
+    wrunPlainBinder = AstBinder (wrunTop "plain") [rep "lifted"] (Just True)
+    wrunPlainFormal = AstBinder
+      (AstIdent BindingEntity Nothing Nothing "v" "x" Nothing (Just 0)) [rep "int"] Nothing
+    wrunPlainRhs = AstClosure "reentrant" "dont-care" [] [wrunPlainFormal]
+      (AstOp (PrimOp "+#")
+        [AstVar (binderIdent wrunPlainFormal), AstLitArg (NumberLiteral "int" "1")]
+        [rep "int"] Nothing)
+      (Just [rep "int"]) Nothing
+
+-- | The declared @$wentry*@ helper: arity 1, function lifecycle. The
+-- declaration carries the closure VALUE reps (@lifted@, exactly as the
+-- real capture declares the entry); the wrapper's own declared result
+-- (@int@) is what the agreed import row replays, and what the
+-- lowering's int protocol pins.
+wrunEntryIdent :: AstIdent
+wrunEntryIdent = AstIdent BindingEntity (Just "main") (Just "CatchStmEntry") "v" "$wentrySuccess" Nothing Nothing
+
+wrunEntryKey :: LM.Identity
+wrunEntryKey = LM.Identity "binding" "main" "CatchStmEntry" "$wentrySuccess" "v" Nothing Nothing
+
+wrunExternal :: AstExternal
+wrunExternal = AstExternal wrunEntryIdent 1 "function" "other" (Just [rep "lifted"]) Nothing
+
+-- | A callee with no external declaration: the @$wrun*@ shape proof
+-- needs declared-import membership, so the wrapper lane never claims
+-- it and the scalar lane refuses the unnamable target.
+wrunGhostIdent :: AstIdent
+wrunGhostIdent = AstIdent BindingEntity (Just "b") (Just "Ext") "v" "$wentryGhost" Nothing Nothing
+
+-- | The exact compiler-reserved erased token declaration, so the
+-- refusal names the undeclared callee rather than the erased actual.
+voidErasedExternal :: AstExternal
+voidErasedExternal = AstExternal voidPrimIdentity 0 "absent" "other" (Just []) Nothing
+
+wrunTopKey :: String -> LM.Identity
+wrunTopKey name = LM.Identity "binding" "main" "Main" name "v" Nothing Nothing
+-- | The collector agrees the parked placements: entry, resume and
+-- ($wprog sat-action) private rows come from the source-proven
+-- shape, labels run contiguously without overlap, and forged
+-- resume rows (dropped, reordered, duplicated) refuse with the
+-- parked claim. Component check, not a compiled-Haskell
+-- qualification.
+parkedCollectionAssembly :: IO ()
+parkedCollectionAssembly = do
+  raw <- readFile "tests/e2e/fixtures/source-to-jar-demo/stdin-wakeup/Main.jstg.json"
+  val <- expectRight "parked JSON" (parseJson raw)
+  doc <- expectRight "parked AST" (readAstDoc val)
+  produced <- expectRight "parked producer" (produceModule doc parkedDocHash parkedSrcHash [])
+  let req = pmRequest produced
+  mapM_ (\b -> do
+    label <- expectRight "parked source label" (sourceLabel doc (mbId b))
+    assert ("parked source/producer label agrees for " ++ LM.prettyIdentity (mbId b))
+      (mbLabel b == Just label))
+    [b | b <- mrBindings req, LM.identName (mbId b) `elem` ("prog" : parkedRoles)]
+  placed <- case collectEntryMethods doc req of
+    Right p -> pure p
+    Left why -> do
+      probeRoles req
+      fail ("parked collection: " ++ why)
+  mapM_ (checkParkedPlaced placed) parkedRoles
+  let allLabels = concatMap (\(_, _, _, inss) -> map miIndex inss) placed
+  assert "parked method labels are distinct module globals"
+    (length (nub allLabels) == length allLabels)
+  progAlt <- case [a | a <- mrBodyAlts req, LM.identName (rbaIdent a) == "$wprog"] of
+    [a] -> pure a
+    _ -> fail "$wprog alternative"
+  let progResumes = bodyAltResumes progAlt
+  assert "$wprog owns resume rows" (not (null progResumes))
+  let forge tag rows = case collectEntryMethods doc (req { mrBodyAlts = map (graftAlt rows) (mrBodyAlts req) }) of
+        Left got -> assert tag ("collection parked" `isInfixOf` got)
+        Right _ -> fail (tag ++ ": forged $wprog alt unexpectedly collected")
+      graftAlt rows a
+        | rbaIdent a == rbaIdent progAlt = case a of
+            RefCaseBodyAlt i l k ar ii refs caps s r _ -> RefCaseBodyAlt i l k ar ii refs caps s r rows
+            _ -> a
+        | otherwise = a
+  forge "dropped $wprog resume refuses" (take (length progResumes - 1) progResumes)
+  forge "reordered $wprog resumes refuse" (reverse progResumes)
+  forge "duplicated $wprog resume refuses" (progResumes ++ take 1 progResumes)
+  putStrLn "ModuleProduceCheck: parked collection claims and refusals passed"
+  where
+    parkedRoles = ["awaitPark", "readerChild", "$wprog", "emit", "c_write", "c_belch", "emitReady"]
+    parkedDocHash = "5b6a4e0b482b3eaab3bbd4ff7c962cb8c81582e81bd74f3b1c7902181cfe4903"
+    parkedSrcHash = "b825eb1bcf3cfaa1541bca155fd7c0f1a13fb667ba0d4d032561573a9015fd9f"
+
+checkParkedPlaced :: [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> String -> IO ()
+checkParkedPlaced placed role = do
+  (label, infos) <- case [(l, inss) | (i, l, _, inss) <- placed, LM.identName i == role] of
+    [(l, inss)] -> pure (l, inss)
+    _ -> fail ("parked role without exactly one placement: " ++ role)
+  (entry, resumes) <- case infos of
+    (e : rs) -> pure (e, rs)
+    [] -> fail ("parked role without methods: " ++ role)
+  assert ("parked entry claims its label for " ++ role)
+    (miIndex entry == fromInteger label
+      && miName entry == "b" ++ show label && miKind entry == Function)
+  assert ("parked rows run consecutively for " ++ role)
+    (map (toInteger . miIndex) resumes == [label + 1 .. label + toInteger (length resumes)])
+  case (role, reverse resumes) of
+    ("$wprog", final : middle) -> assert "$wprog owns its private FUNCTION row"
+      (miKind final == Function && all (== ReturnPoint) (map miKind middle))
+    ("$wprog", []) -> fail "$wprog owns no rows"
+    (_, []) -> pure ()
+    _ -> assert ("parked resumes are return points for " ++ role)
+      (all (== ReturnPoint) (map miKind resumes))
+
+probeRoles :: ModuleRequest -> IO ()
+probeRoles req = mapM_ probe (mrBindings req)
+  where
+    probe b = case [a | a <- mrBodyAlts req, rbaIdent a == mbId b] of
+      [a] -> hPutStrLn stderr (LM.identName (mbId b) ++ " resumes=" ++ show (length (bodyAltResumes a)))
+      _ -> hPutStrLn stderr (LM.identName (mbId b) ++ " no-alt")

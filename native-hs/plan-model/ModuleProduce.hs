@@ -122,7 +122,7 @@ import ModuleConstructorWorkerPlan (constructorWorkerShape,lowerConstructorWorke
 import ModuleLexicalInfo
 import ModulePrivateInfo
 import ModuleRefCaseLower (caseShape, supportedCaseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor, schedPrivateCount)
-import ModuleParkedInputLower (parkedBlockLayout, parkedFormalSpell, parkedInputShape)
+import ModuleParkedInputLower (parkedBlockLayout, parkedFormalSpell, parkedInputShape, parkedPrivateCount)
 import ModuleSchedSeq (schedSeqShape)
 import ModuleRefTailLower (refForwardShape)
 import ModuleRaiseTail (raiseTailShape)
@@ -436,9 +436,21 @@ skeletonPlacement tops doc = do
     -- uniqueness gate. The discriminator is a whole-program body
     -- proof, disjoint from every STM/Main lane, so no other
     -- family can misroute here.
-    else if parkedInputShape doc ident then case parkedBlockLayout doc ident of
-      Left why -> Left ("internal: parked skeleton without a source-proven layout: " ++ LM.identityKey ident ++ ": " ++ why)
-      Right layout -> pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- layout])
+    -- The parked input families reserve the entry block, one
+    -- resume block per suspension site, plus the $wprog
+    -- sat-action private block: the private FUNCTION row lives
+    -- at the global after the resumes (see 'parkedMethodInfos'),
+    -- so the reservation must hold it or a later entry would
+    -- claim a row a resume already owns.
+    else if parkedInputShape doc ident then do
+      layout <- case parkedBlockLayout doc ident of
+        Left why -> Left ("internal: parked skeleton without a source-proven layout: " ++ LM.identityKey ident ++ ": " ++ why)
+        Right found -> Right found
+      privates <- case parkedPrivateCount doc ident of
+        Left why -> Left ("internal: parked skeleton without a source-proven private count: " ++ LM.identityKey ident ++ ": " ++ why)
+        Right found -> Right found
+      pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- layout]
+        ++ replicate privates (SkBlock EntryBlock [] [] []))
     else if supportedCaseShape doc ident then do
     rs <- caseResumeLayout doc ident
     if schedSeqShape doc ident then do
@@ -991,7 +1003,25 @@ litRep (RubbishLiteral _) = Left "rubbish literal has no representation"
 -- external only referenced as a value contributes no runtime Info import:
 -- its source-proven cell belongs in the statics table instead. Unused
 -- declarations and the erased void# token likewise contribute no import.
--- Callable rows preserve external-declaration order.
+-- Callable rows preserve external-declaration order. A called STM Main
+-- @$wrun*@ callee instead agrees against its wrapper's declared CALL
+-- result (see 'wrunWrapperResults'); every other callee agrees against
+-- its own declared spells.
+-- | Declared CALL results per STM Main @$wrun*@ callee, from the
+-- classified document inventory: the wrapper binding's own declared
+-- result (source-derived, never a generated name or a literal). The
+-- agreement lane in 'assembleImports' checks @$wrun*@ rows against
+-- these instead of the callee external's declared value reps.
+wrunWrapperResults
+  :: AstDoc
+  -> [(LM.Identity, [String], (TopItem, Bool))]
+  -> [(LM.Identity, [String])]
+wrunWrapperResults doc tops =
+  [(callee, closureResultReps cls)
+  | (ident, _, (TopClosure cls _, _)) <- tops
+  , mainWRunImportShape doc ident
+  , Right callee <- [mainWRunCallee doc ident]]
+
 assembleImports
   :: AstDoc
   -> [(LM.Identity, Integer, [String])]
@@ -999,9 +1029,11 @@ assembleImports
   -> [(AstIdent, Int, [String], [String])]
   -> Either String [LM.Import]
 assembleImports doc extDecl skels refCalls = do
+  tops <- topBindings doc
+  let wrunAgreements = wrunWrapperResults doc tops
   when (any ((== voidPrimIdentity) . callFun) calls)
     (Left "erased void# cannot be an import callee")
-  mapM importRow [entry | entry@(ident, _, _) <- extDecl,
+  mapM (importRow wrunAgreements) [entry | entry@(ident, _, _) <- extDecl,
                          any ((== LM.identityKey ident) . funKey . callFun) calls]
   where
     callFun (fun, _, _, _) = fun
@@ -1011,7 +1043,7 @@ assembleImports doc extDecl skels refCalls = do
       , SkBlock _ skcalls _ _ <- blocks
       , SkFun fun arity argReps expected <- skcalls
       ] ++ refCalls
-    importRow (ext, declaredArity, declaredReps) = do
+    importRow agrees (ext, declaredArity, declaredReps) = do
       extKey <- Right (LM.identityKey ext)
       let sites = [(arity, argReps, expected) | (fun, arity, argReps, expected) <- calls, funKey fun == extKey]
       case sites of
@@ -1024,8 +1056,20 @@ assembleImports doc extDecl skels refCalls = do
           let (arity, argReps, expected) = first
           unless (toInteger arity == declaredArity)
             (Left ("call arity disagrees with the external declaration: " ++ extKey))
-          unless (expected == declaredReps)
-            (Left ("call result disagrees with the external declaration: " ++ extKey))
+          case [wrapperResult | (callee, wrapperResult) <- agrees, callee == ext] of
+            -- Scalar/REF lane, unchanged: the agreed result replays
+            -- the callee's declared value reps.
+            [] -> unless (expected == declaredReps)
+              (Left ("call result disagrees with the external declaration: " ++ extKey))
+            -- STM Main @$wrun*@ lane: the agreed result replays the
+            -- wrapper's declared CALL result instead of the callee's
+            -- value reps. The lowering's pre-existing @int@ pin stays
+            -- the backstop behind this agreement.
+            wrappers -> mapM_
+              (\wrapperResult -> unless (expected == wrapperResult)
+                (Left ("stm-main $wrun call result disagrees with the wrapper declaration: "
+                  ++ extKey)))
+              wrappers
           pure (LM.Import ext (fromInteger (toInteger arity)) argReps (Just expected))
       where
         agree (arity, argReps, expected) (arity', argReps', expected')
@@ -1044,16 +1088,30 @@ assembleImports doc extDecl skels refCalls = do
 -- reps; the existing agreement ('agree') and declaration checks then
 -- validate REF sites exactly like scalar ones. Owned callees need no
 -- row and emit none; unproven callees emit none here and refuse later
--- at request validation through the alternative's refs.
+-- at request validation through the alternative's refs. The STM Main
+-- @$wrun*@ import wrappers ride this pass too: their saturated
+-- @(callee [void#])@ spine is likewise invisible to the scalar
+-- skeleton (call-free single-block skeleton, no emitter plan), so
+-- without this lane the agreed import row is never emitted. A
+-- @$wrun*@ site records the WRAPPER's own declared result (see
+-- 'wrunExpected'), never the callee's declared value reps.
 refImportSites
   :: AstDoc
   -> [(LM.Identity, [String], (TopItem, Bool))]
   -> [(LM.Identity, Integer, [String])]
   -> Either String [(AstIdent, Int, [String], [String])]
-refImportSites doc tops extDecl = concat <$> mapM siteOf refBodies
+refImportSites doc tops extDecl = concat <$> mapM siteOf (refBodies ++ wrunBodies)
   where
     refBodies =
       [(ident, rhs) | (ident, _, (TopClosure _ rhs, _)) <- tops, isRefBody ident]
+    -- The wrapper set is derived from the document shapes
+    -- ('mainWRunImportShape', hence 'classifyMainBinding'), never a
+    -- generated name; the spine agreement and the declaration checks
+    -- below validate @$wrun*@ sites like scalar ones, except the
+    -- recorded result comes from the wrapper's own declaration (see
+    -- 'wrunExpected'), never the callee's value reps.
+    wrunBodies =
+      [(ident, rhs) | (ident, _, (TopClosure _ rhs, _)) <- tops, mainWRunImportShape doc ident]
     isRefBody ident = case refBodyShape doc ident of
       Just _ -> True
       Nothing -> False
@@ -1078,12 +1136,42 @@ refImportSites doc tops extDecl = concat <$> mapM siteOf refBodies
                 (Left ("REF application is oversaturated: " ++ show spine
                   ++ " argument(s) for arity " ++ show arity))
               argReps <- mapM (refOperandRep doc tops extDecl) args
-              pure [(fun, spine, argReps, resultReps)]
+              expected <- wrunExpected ident resultReps
+              pure [(fun, spine, argReps, expected)]
             _ -> Left ("REF callee has duplicate external declarations: "
               ++ LM.identityKey calleeKey)
         -- Not an application: the probe excluded it, and so does this
         -- pass. Totality over the filtered bodies.
         _ -> pure []
+    -- | Expected CALL result for one collected site: REF sites replay
+    -- the callee's declared value reps, but an STM Main @$wrun*@
+    -- wrapper site records the WRAPPER's own declared result. The
+    -- callee external declares the closure value (@lifted@); the
+    -- generated import must describe the CALL result (machine @int@,
+    -- method descriptor @)I@), which the wrapper's own declaration
+    -- carries and the lowering pins (@ModuleStmMainLower@ @$wrun
+    -- import decl result disagrees with the int protocol@: a
+    -- pre-existing exact pin this lane satisfies, never loosens). A
+    -- wrapper whose declared result is not @int@ refuses here instead
+    -- of emitting a row the lowering must reject.
+    wrunExpected caller calleeReps
+      | mainWRunImportShape doc caller = do
+          wrapperResult <- wrapperDeclaredResult caller
+          unless (wrapperResult == ["int"])
+            (Left ("stm-main $wrun wrapper result disagrees with the int protocol: "
+              ++ LM.identityKey caller))
+          Right wrapperResult
+      | otherwise = Right calleeReps
+    -- | Declared result of one wrapper binding from the classified
+    -- inventory (source-derived, never a literal).
+    wrapperDeclaredResult caller =
+      case [resultReps
+           | (cand, _, (TopClosure cls _, _)) <- tops
+           , cand == caller
+           , resultReps <- [closureResultReps cls]] of
+        (resultReps : _) -> Right resultReps
+        [] -> Left ("$wrun wrapper without a declared result: "
+          ++ LM.identityKey caller)
 
 -- | Representation spelling of one REF spine operand: the erased
 -- @void#@ is void, literals use the literal table, document strings
@@ -1304,6 +1392,14 @@ data ClosureClass
   = FunClass String [AstBinder] [String] [String]
   | CafClass String [String]
   deriving (Eq, Show)
+
+-- | Declared result representations of one classified closure: the
+-- CALL result a saturated application must agree against (and, for
+-- STM Main @$wrun*@ wrappers, the source of the generated import
+-- row's expected result).
+closureResultReps :: ClosureClass -> [String]
+closureResultReps (FunClass _ _ _ resultReps) = resultReps
+closureResultReps (CafClass _ resultReps) = resultReps
 
 -- | Top-level items in document order with their full identities and
 -- export flags. A binder without unit or module cannot be named in
@@ -2155,8 +2251,11 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       layout <- case parkedBlockLayout doc ident_ of
         Right found -> Right found
         Left why -> Left ("internal: parked placement without a source-proven layout: " ++ LM.identityKey ident_ ++ ": " ++ why)
-      unless (labels == [label .. label + toInteger (length layout)])
-        (Left "parked placement needs the entry plus one label per resume")
+      privates <- case parkedPrivateCount doc ident_ of
+        Right found -> Right found
+        Left why -> Left ("internal: parked placement without a source-proven private count: " ++ LM.identityKey ident_ ++ ": " ++ why)
+      unless (labels == [label .. label + toInteger (length layout) + toInteger privates])
+        (Left "parked placement needs the entry plus one label per resume and private row")
       let body = closureBodyOf rhs_
           refs = caseGlobalRefs body
           resumes = [if savedW == 0 then CaseResume l incoming saved else CaseWordResume l incoming saved savedW | (l,(incoming,saved,savedW)) <- zip (drop 1 labels) layout]

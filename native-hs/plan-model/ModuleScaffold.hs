@@ -187,6 +187,7 @@ import ModuleLocalFunctionInfo (LocalFunctionInfo (..), localFunctionMethodInfo)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
 import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, mrImports, mrStatics, rbaIdent, mrBodyAlts)
 import ModuleRefCaseLower (lowerRefCaseMethods, caseShape, requestSpineScopes)
+import ModuleParkedInputLower (lowerParkedInputMethods, parkedInputShape)
 import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
 import ModuleRefTailLower (refForwardShape)
 import ModuleRaiseTail (lowerRaiseTailMethod, raiseTailShape)
@@ -675,6 +676,10 @@ adaptPlaced doc geo req placed (ident, label, mplan, infos)
   -- identical derivation, never a foreign-lane fallback. The generic
   -- REF fallback below stays strict and untouched.
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] = lowerBoxedWordCallMethods doc req alt
+  -- The parked input families re-derive through the same
+  -- source-proven whole-program lowering as the envelope
+  -- dispatch, so lowering and assembly agree by construction.
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, parkedInputShape doc ident] = lowerParkedInputMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] = lowerRefCaseMethods doc req alt
   -- The exact terminal raise# worker re-derives through its checked
   -- lowering, exactly as on the envelope dispatch.
