@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 18:37 KST. BUILD/ITERATE_FAST, **MUSE-FIRST**. Root is
+Updated 2026-10-31 19:14 KST. BUILD/ITERATE_FAST, **MUSE-FIRST**. Root is
 senior supervisor/final integrator and full-build/install owner. Muse owns
 large implementation outcomes, decomposition, isolated writers, integration
 in its branch and author fixes. Practical policy af5c1feb4 adopted fd0685a92;
@@ -2230,19 +2230,20 @@ and all descendants; one shared heavy job. Previous CURRENT details are in
 | Owner | Actual work / reserved paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | `jvm-ghc-wt-0029-recovery-20261028`; final integration/review, CURRENT/manifests/full install | Consume actual helper/Main candidate, assemble once, installed original70B acceptance. Keep qualified prefix stable. |
-| Muse parent2e0809ee | PID9661 verified live; `jvm-ghc-wt-muse-scheduling-current-20261031`, shared Produce/Envelope/Collection/AppLower/native+Java validation wiring | Reserve entry/private labels correctly; actual captured helper thenMain envelope diagnostic. |
-| Main continuation author01a1914d-9a2d | Running control state; isolated childtree under `.muse/worktrees/subagent-v2-2e0809ee-4120-4975-93a0-27c5fee2658d-01a1914d-9a2d-78f3-8d2a-53fc21107d35`; `ModuleStmMain*.hs` | Continue preserved1121line Main partial, actual imported2VOID/Int tails and explicit case continuations; checks/joins. |
-| Whole-entry author01a1914d-ae2c | Running control state; separate childtree ending01a1914d-ae2c-7e30-820e-6b63c853417f; NEW `ModuleStmEntrySeq*.hs` | Full original newTVar/captured atomically/readTVarIO/arithmetic entry methods+layout/resumes, actual source result reps. Parent agrees interface and wires. |
+| Muse parent2e0809ee | PID46070 continuing in the same fresh session; `jvm-ghc-wt-muse-scheduling-current-20261031`, shared Produce/Envelope/Collection/AppLower/native+Java validation wiring | Reserve entry/private labels correctly; actual captured helper thenMain envelope diagnostic. |
+| Main continuation author01a19169-36c8 | Running control state; isolated childtree under `.muse/worktrees/subagent-v2-2e0809ee-4120-4975-93a0-27c5fee2658d-01a19169-36c8-77e3-942e-baee99acf3d3`; `ModuleStmMain*.hs` | Continue preserved1121line Main partial, actual imported2VOID/Int tails and explicit case continuations; checks/joins. |
+| Whole-entry author01a19169-4c89 | Running control state; separate childtree ending01a19169-4c89-7982-a140-268cf1b2ea04; NEW `ModuleStmEntrySeq*.hs` | Full original newTVar/captured atomically/readTVarIO/arithmetic entry methods+layout/resumes, actual source result reps. Parent agrees interface and wires. |
+| Placement/wiring author01a19169-652f | Running, isolated childtree ending01a19169-652f-75f2-a206-0860e45c1cec; explicit parent loan of Produce/Envelope/Collection/RefTailJoin attempt helpers | Fix private-slot collision and wire real Main/EntrySeq interfaces, seed current dirty inputs; no concurrent parent edits to loaned files. |
 | Runtime Muse9d720d2b | Terminal; candidate38b8d6625 retained in `jvm-ghc-wt-muse-addr-wrap-current-20261031`; no live child |26componentPASS and nativeO0/O1(-128,128); user choice pending for two conflicting old assertions (proposed bytes0/127). Not integrated. |
 | Older source/performance/ledger workers | Terminal retained deliveries, no native Codex refill | Do not count queued/completed workers as active implementation. |
 
-Actual allocation:3 running Muse implementation assignments plus Root
-integration/review =4/6 occupied writer slots. No third compiler child yet;
-parent retains its path/interface allocation. Runtime remains held on the real
-behavior decision. Max3 compiler source-only children, no grandchildren.
-Verify in-process authors with `subagent.control.status_updated/result_ready`
-and child terminal records; `ps` alone is insufficient. Keep the new authors
-through corrections and consume their delivered work promptly.
+Actual allocation:3 running isolated implementation authors plus Muse
+coordination/integration and Root qualification/review =5/6 occupied writer
+slots. Runtime remains terminal on its behavior decision; no runtime child.
+Parent waits for/composes actual deliveries rather than counting itself as
+another implementation writer while awaiting the workflow. Max3 source-only
+children/no grandchildren. Verify in-process authors with subagent control and
+terminal records, not `ps`. Retain each author/source through corrections.
 
 Fresh conversation2e0809ee-4120-4975-93a0-27c5fee2658d started18:32:05 on the
 SAME preserved product branch269a77246 plus seven dirty files. Old parentd6
@@ -2252,6 +2253,19 @@ existing Muse workflow `catch-stm-concurrent-authors`, with two isolated authors
 confirmed running. Earlier Root missed an in-process Main child and cancelled
 it17:46; its partial/context were preserved and handed forward, not replaced by
 the old zero-op preparation. No heavy job was interrupted at either boundary.
+
+The18:53 source window ended under its declared wall bound with all three
+initial authors terminal; delivered code was harvested, not discarded. First
+Main build1560 failed on four -Werror naming/unused warnings; parent repaired
+the harmless names before seeding continuation work. EntrySeq author flagged
+uniformity guesses; actual pinned capture instead has PrimAltInt/DEFAULT/no-alt-
+binders for arithmetic, case-binder results, followed by MkSolo# of the sum
+(verified sourceSHA00f3bcc6). Retained author corrects that real shape. Main still
+owes actual sat-let reboxing/driver/unit cases, not just synthetic direct tails.
+A new prospective2h source invocation started19:00:52, deadline21:00:46,192parent
+steps within existing4h per-invocation maximum. Cumulative caps preserved; no
+compiler/test retry allowance changed. Three implementation continuations are
+now confirmed running; the prior seam-report child was not implementation.
 
 **Next functional milestone:** original catchSTM/orElse source compiled through
 the installed native CLI; copied standalone JAR prints exact protected70B,
@@ -2280,7 +2294,10 @@ source2e3c220f1. Fresh scheduling/copiedtwice PASS92.056s; fresh Hello/copiedtwi
 PASS90.390s, exact `Hello JVM!\n`, stderr0/exit0. Further actual installed tests
 PASS: arguments, local imports, `-o`/spaces, fresh syntax-error cleanup and failed
 rebuild preservation/runnable old JAR (guards53.522/94.359/62.505s); help/version/
-unknown flag/missing output argument (2.070s). No rebuild or new source-family
+unknown flag/missing output argument (2.070s). Fresh uncaught userError and
+explicit ExitFailure7 also PASS127.005s as a two-case batch: copied JARs run
+with expected1/7 exits, empty stdout and original error/empty stderr respectively.
+Bindings include `exits-bindings-20261031.json` in the same existing directory. No rebuild or new source-family
 qualification inferred from these unchanged-prefix results. Bindings:
 `.build/deliverables/native-scheduling-20261031/accepted-bindings.json` and
 `.build/deliverables/native-installed-cli-baseline-20261031/`.
@@ -2294,10 +2311,10 @@ compiler-recorded entry, runMainIO/CAF/stack/Loader/native lifetime preserved.
 its global flock; children source-only. Root alone setup/fullbuild/install.
 Guard75=busy, continue source without retry loop. Reuse bound caches and passed
 unchanged evidence; batch broader checks. Historical1550-1558 log paths are
-occupied; use unique dated paths. Source remaining85 parent steps/deadline18:53
-carried from192-51-43-13; cumulative2GiBjournal/RSS4GiB/proc24/growth25GiB/
+occupied; use unique dated paths. Source current192 parent steps/deadline21:00:46
+prospectively reserved after the old selected window ended; cumulative2GiBjournal/RSS4GiB/proc24/growth25GiB/
 nooutput1200 unchanged. Fresh source controller is existing external
-`run-native-stm-fresh-1831.py`; disk observer repair uses finite asynchronous90s
+`run-native-stm-continuing-1857.py`; disk observer repair uses finite asynchronous90s
 measurement without changing numerical resource caps. No product retry reset.
 
 Read concise current Root feedback at correction/qualification boundaries:
@@ -2308,7 +2325,7 @@ old full feedback is archived. No new orchestration or approval framework.
 **Official ledger:** named T7689/cgrun007-010 selections remain individually1/1
 at their own bound commits; latest attributable09dcd63d7090cb1e4b3f5dc44168724a58d1497c.
 Global historicalN/M unavailable; no currentHEAD5/5 or primop completeness claim.
-Report `.build/ghc-testsuite/ledger-report-20261031T1732.json`; no new official
+Report `.build/ghc-testsuite/ledger-report-20261031T1912.json`; no new official
 passes/regressions. Custom component/installed tests above remain separate.
 No speedup inferred from agent count.
 

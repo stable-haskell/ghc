@@ -1381,6 +1381,15 @@ missing `-o` value refusal, with no work artifacts left. The guarded batch took
 2.070s (four tests1.659s), with no rebuild. Exact bindings:
 `.build/deliverables/native-installed-cli-baseline-20261031/options-bindings-20261031.json`.
 
+On that same unchanged installed2e3c220f1 compiler, the maintained exit tests
+also pass: fresh `exitWith (ExitFailure 7)` compiles to a copied standalone JAR
+with empty stdout/stderr and exit7; fresh `ioError (userError
+"native-exit-boom")` compiles to a copied JAR with empty stdout, the original
+error diagnostic and exit1. The guarded two-case batch took127.005s (tests
+126.557s), without rebuilding the installation. These are current-prefix
+behavior checks; they do not qualify the new STM compiler changes. Bindings:
+`.build/deliverables/native-installed-cli-baseline-20261031/exits-bindings-20261031.json`.
+
 The native `--save-main-jstg DIR` flag is default-off diagnostics:
 DIR must be absolute and fresh (any preexisting object refuses);
 it receives the exact validated `Main.jstg.json` supplied to
