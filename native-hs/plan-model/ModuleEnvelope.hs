@@ -183,6 +183,8 @@ import ModuleStmAppLower (catchStmDirectDiagnosis, lowerCatchRetryAppMethod, low
 import ModuleStmSatActionLower (lowerCatchStmSatActionMethod)
 import ModuleStmSatDirectApp (directAppShape, lowerCatchStmSatDirectAppMethod)
 import ModuleStmSatNest (checkStmSatNestJoin, lowerCatchStmSatNestMethod, satNestShape)
+import ModuleStmNestedPrivateChild (checkNestedPrivateChildJoin, lowerNestedPrivateChildMethod)
+import ModuleStmNestedPrivateHandler (checkNestedPrivateHandlerJoin, lowerNestedPrivateHandlerMethods)
 import ModuleListConstructorLetLower (listConstructorLetShape)
 import ModuleLazyListTakePlan (lazyListTakeSourceShape)
 import ModuleLazyListTakeMethods (lowerLazyListTakeMethods)
@@ -929,7 +931,15 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
   | [satAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, satNestShape doc ident] =
       case lowerCatchStmSatNestMethod doc req satAlt of
         Right nestMethod -> case checkStmSatNestJoin doc req satAlt nestMethod of
-          Right () -> Right [nestMethod]
+          Right () -> case lowerNestedPrivateChildMethod doc req satAlt of
+            Right childMethod -> case checkNestedPrivateChildJoin doc req satAlt childMethod of
+              Right () -> case lowerNestedPrivateHandlerMethods doc req satAlt of
+                Right handlerMethods -> case checkNestedPrivateHandlerJoin doc req satAlt handlerMethods of
+                  Right () -> Right (nestMethod : childMethod : handlerMethods)
+                  Left why -> Left (InvalidDocument ("library STM nested-sat handler join contradicts its source shape: " ++ why))
+                Left why -> Left (InvalidDocument ("library STM nested-sat handler contradicts its source shape: " ++ why))
+              Left why -> Left (InvalidDocument ("library STM nested-sat child join contradicts its source shape: " ++ why))
+            Left why -> Left (InvalidDocument ("library STM nested-sat child contradicts its source shape: " ++ why))
           Left why -> Left (InvalidDocument ("library STM nested-sat contradicts its source shape: " ++ why))
         Left why -> Left (InvalidDocument ("library STM nested-sat contradicts its source shape: " ++ why))
   | [satAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, catchStmAppShape doc ident] =
@@ -1058,7 +1068,15 @@ helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,inf
     Nothing | Just satAlt <- lookupAlt ident, satNestShape doc ident ->
       case lowerCatchStmSatNestMethod doc req satAlt of
         Right nestMethod -> case checkStmSatNestJoin doc req satAlt nestMethod of
-          Right () -> Right [nestMethod]
+          Right () -> case lowerNestedPrivateChildMethod doc req satAlt of
+            Right childMethod -> case checkNestedPrivateChildJoin doc req satAlt childMethod of
+              Right () -> case lowerNestedPrivateHandlerMethods doc req satAlt of
+                Right handlerMethods -> case checkNestedPrivateHandlerJoin doc req satAlt handlerMethods of
+                  Right () -> Right (nestMethod : childMethod : handlerMethods)
+                  Left why -> Left (InvalidDocument ("library STM nested-sat handler join contradicts its source shape: " ++ why))
+                Left why -> Left (InvalidDocument ("library STM nested-sat handler contradicts its source shape: " ++ why))
+              Left why -> Left (InvalidDocument ("library STM nested-sat child join contradicts its source shape: " ++ why))
+            Left why -> Left (InvalidDocument ("library STM nested-sat child contradicts its source shape: " ++ why))
           Left why -> Left (InvalidDocument ("library STM nested-sat contradicts its source shape: " ++ why))
         Left why -> Left (InvalidDocument ("library STM nested-sat contradicts its source shape: " ++ why))
     Nothing | Just satAlt <- lookupAlt ident, catchStmAppShape doc ident ->
@@ -1182,10 +1200,13 @@ runLibraryJoin doc req placed methods = do
     (Left "library methods are not the re-derivation of the bound entry plans")
   -- The multi-method STM lanes join beside the method-equality gate
   -- above: both entry-seq methods join under the one binding through
-  -- 'checkStmEntrySeqJoin', and every Main-family supplied method
-  -- joins through 'checkStmMainJoinWith' against the coordinator-derived
-  -- context with the validated source-bound constructor tables, so a
-  -- caller-supplied method can never slip in uncompared.
+  -- 'checkStmEntrySeqJoin', the nested-sat child action joins through
+  -- 'checkNestedPrivateChildJoin' and the nested-sat handler triple
+  -- through 'checkNestedPrivateHandlerJoin', and every Main-family
+  -- supplied method joins through 'checkStmMainJoinWith' against the
+  -- coordinator-derived context with the validated source-bound
+  -- constructor tables, so a caller-supplied method can never slip in
+  -- uncompared.
   mapM_ joinEntrySeq placed
   mapM_ joinBypassBranch placed
   mapM_ joinBypass placed
@@ -1194,6 +1215,8 @@ runLibraryJoin doc req placed methods = do
   mapM_ joinHandler placed
   mapM_ joinRebox placed
   mapM_ joinWorker placed
+  mapM_ joinNestedPrivateChild placed
+  mapM_ joinNestedPrivateHandler placed
   mapM_ (joinMainMethod placedTriples docHash srcHash) methods
   placements <- collectionPlacements req
   let methodLabels cm = case [infos | (i,_,Nothing,infos) <- placed,i==cmBinding cm] of
@@ -1333,6 +1356,36 @@ runLibraryJoin doc req placed methods = do
           _ -> Left ("library STM entry-seq worker binding without exactly one joined method: "
             ++ LM.prettyIdentity ident)
         _ -> Left ("library STM entry-seq worker binding without exactly one body alternative: "
+          ++ LM.prettyIdentity ident)
+    -- The nested-sat child action joins under the one binding through
+    -- 'checkNestedPrivateChildJoin': the entry-adjacent slice position
+    -- is the child at @E+1@, so the five-method slice destructures to
+    -- exactly one child between the entry and the handler triple.
+    joinNestedPrivateChild (ident, _, _, _) =
+      case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, satNestShape doc ident] of
+        [] -> Right ()
+        [alt] -> case [m | m <- methods, fmBinding m == ident] of
+          [_entry, child, _, _, _] -> case checkNestedPrivateChildJoin doc req alt child of
+            Right () -> Right ()
+            Left why -> Left ("library STM nested-sat child join contradicts its source shape: " ++ why)
+          _ -> Left ("library STM nested-sat binding without exactly five joined methods: "
+            ++ LM.prettyIdentity ident)
+        _ -> Left ("library STM nested-sat binding without exactly one body alternative: "
+          ++ LM.prettyIdentity ident)
+    -- The nested-sat handler triple joins under the one binding
+    -- through 'checkNestedPrivateHandlerJoin': the slice positions
+    -- past the entry and the child are the handler entry, force and
+    -- word-result at @E+2@/@E+3@/@E+4@.
+    joinNestedPrivateHandler (ident, _, _, _) =
+      case [alt | alt <- mrBodyAlts req, rbaIdent alt == ident, satNestShape doc ident] of
+        [] -> Right ()
+        [alt] -> case [m | m <- methods, fmBinding m == ident] of
+          [_entry, _child, h1, h2, h3] -> case checkNestedPrivateHandlerJoin doc req alt [h1, h2, h3] of
+            Right () -> Right ()
+            Left why -> Left ("library STM nested-sat handler join contradicts its source shape: " ++ why)
+          _ -> Left ("library STM nested-sat binding without exactly five joined methods: "
+            ++ LM.prettyIdentity ident)
+        _ -> Left ("library STM nested-sat binding without exactly one body alternative: "
           ++ LM.prettyIdentity ident)
     joinMainMethod placedTriples_ docHash_ srcHash_ m =
       let ident = fmBinding m

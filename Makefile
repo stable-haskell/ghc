@@ -2400,6 +2400,32 @@ native-stm-sat-nest-check-build: ## Strict nested-sat STM lowering checks (exact
 	  native-hs/plan-model/ModuleStmSatNestCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-sat-nest-check"
 
+.PHONY: native-stm-nested-private-child-check-build
+.NOTPARALLEL: native-stm-nested-private-child-check-build
+native-stm-nested-private-child-check-build: ## Strict nested private child-action checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmnestedprivatechildcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-nested-private-child-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-nested-private-child-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmNestedPrivateChildCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-nested-private-child-check"
+
+.PHONY: native-stm-nested-private-handler-check-build
+.NOTPARALLEL: native-stm-nested-private-handler-check-build
+native-stm-nested-private-handler-check-build: ## Strict nested private handler-triple checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmnestedprivatehandlercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-nested-private-handler-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-nested-private-handler-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmNestedPrivateHandlerCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-nested-private-handler-check"
+
 .PHONY: native-stm-sat-action-check-build
 .NOTPARALLEL: native-stm-sat-action-check-build
 native-stm-sat-action-check-build: ## Strict STM sat-action lowering checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)

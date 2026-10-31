@@ -318,15 +318,17 @@ skeletonPlacement tops doc = do
     -- @labels == [label, label + 1]@ against this reservation.
     --
     -- The nested-sat @catchSTM#@ entry reserves its entry block plus
-    -- TWO sibling sat-action private slots at @L+1@ (child) and @L+2@
-    -- (handler): the two sat action MethodInfos live at the private
-    -- slots (see 'stmSatNestPrivateMethodInfos'), so the single-sat
-    -- reservation would hand the next top-level entry the same @L+2@
-    -- global. This guard precedes the single-sat guard: the lanes
-    -- are disjoint by sat count (two versus one). The assembler pins
-    -- @labels == [label, label + 1, label + 2]@ against this
-    -- reservation.
-    else if satNestShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] []])
+    -- FOUR sibling private slots at @L+1@ (child action), @L+2@
+    -- (handler entry), @L+3@ (handler force) and @L+4@ (handler
+    -- word-result): the four private MethodInfos live at the private
+    -- slots (see 'stmSatNestPrivateMethodInfos'), so a shorter
+    -- reservation would hand the next top-level entry a global a
+    -- private row already claims. This guard precedes the single-sat
+    -- guard: the lanes are disjoint by sat count (two versus one).
+    -- The assembler pins
+    -- @labels == [label, label + 1, label + 2, label + 3, label + 4]@
+    -- against this reservation.
+    else if satNestShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] []])
     else if catchStmAppShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] []])
     -- The transact-then-observe entry-seq spine reserves its entry
     -- block plus its three resume blocks at @L+1@/@L+2@/@L+3@: the
@@ -1764,16 +1766,17 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
             (Just (BodyInfo ("b"++show label++".info") spells [] Nothing))
           alt=RefBodyAlt ident_ label Function (length formals) (fromInteger label) [handlerKey] [] spells ["lifted"]
       pure (ident_,binding,Nothing,Just alt)
-    -- Nested-sat STM @catchSTM#@: the entry plus its two sat private
-    -- rows (child at @L+1@, handler at @L+2@) own three contiguous
-    -- module-global labels. The shape re-proves from source through
-    -- the nested-sat diagnosis (exactly two sats, disjoint from the
-    -- single-sat lane by sat count); both frame operands are
+    -- Nested-sat STM @catchSTM#@: the entry plus its four private
+    -- rows (child action at @L+1@, handler entry at @L+2@, handler
+    -- force at @L+3@, handler word-result at @L+4@) own five
+    -- contiguous module-global labels. The shape re-proves from source
+    -- through the nested-sat diagnosis (exactly two sats, disjoint
+    -- from the single-sat lane by sat count); both frame operands are
     -- capture-materialized sat @Pap@ values, so the body alternative
     -- carries no operand refs. No skeleton, plan or contract is
     -- consulted.
     assembleSatNestAlt ident_ label labels = do
-      unless (labels==[label,label+1,label+2]) (Left "STM nested-sat placement needs the entry plus its two sat private labels")
+      unless (labels==[label,label+1,label+2,label+3,label+4]) (Left "STM nested-sat placement needs the entry plus its four private labels")
       shape <- case satNestFacts doc ident_ of
         Just shape -> Right shape
         Nothing -> Left ("internal: STM nested-sat placement without a source-proven shape: " ++ LM.identityKey ident_)
