@@ -521,7 +521,7 @@ refusalTable = and <$> sequence
         == Left "stm catchSTM# nested private nested handler entry body is not the outer unbox case")
   , assert "handler sat forcing a bare local refuses"
       (nestedPrivateDiagnosis (docWithHandlerSat bareForceSatRhs) entryKey
-        == Left "stm catchSTM# nested private nested handler scrutinee is not the applied exception formal")
+        == Left "stm catchSTM# nested private nested handler scrutinee is not the bare exception application")
   , assert "outer case on the wrong tycon refuses"
       (nestedPrivateDiagnosis (docWithHandlerSat wrongTyconSatRhs) entryKey
         == Left "stm catchSTM# nested private nested handler outer case is not the Int case")
@@ -558,7 +558,7 @@ refusalTable = and <$> sequence
       (Just [lifted]) Nothing
     bareForceSatRhs = AstClosure "reentrant" "current" [tvIdent]
       [excBinder, voidFormal 1]
-      (AstCase (AstApp (binderIdent excBinder) []) (local "wild" 0 ["lifted"]) (AlgAlt intTycon)
+      (AstCase (AstApp tvIdent []) (local "wild" 0 ["lifted"]) (AlgAlt intTycon)
         [AstAlt (DataAlt intCon) [wwBinder]
           (AstApp wordWorkerIdent [AstVar tvIdent, AstVar (binderIdent wwBinder), AstVar voidPrim])])
       (Just [lifted]) Nothing
@@ -666,7 +666,7 @@ lowerRefusalTable = and <$> sequence
       (lowerNestedPrivateHandlerMethods synthDoc wrongTagCtorReq nestAlt
         == Left "stm catchSTM# nested private handler request rebox descriptor disagrees with the source layout")
   , assert "oversized placement refuses"
-      (lowerNestedPrivateHandlerMethods synthDoc synthReq hugeAlt
+      (lowerNestedPrivateHandlerMethods synthDoc hugeReq hugeAlt
         == Left "stm catchSTM# nested private handler resume placement exceeds Info-index bounds")
   , assert "missing hashes refuses"
       (isLeft (lowerNestedPrivateHandlerMethods synthDoc synthReq
@@ -691,6 +691,7 @@ lowerRefusalTable = and <$> sequence
     noCtorReq = synthReq { mrConstructors = [] }
     wrongTagCtorReq = synthReq { mrConstructors = [LM.Constructor iHashId 2 ["int"]] }
     hugeAlt = RefBodyAlt entryKey 2147483647 Function 2 2147483647 [] [] ["unlifted", "void"] ["lifted"]
+    hugeReq = synthReq { mrBodyAlts = hugeAlt : mrBodyAlts synthReq }
 
 admissionsPin :: IO Bool
 admissionsPin = assert "nested private handler lane proposes no new runtime admission"
