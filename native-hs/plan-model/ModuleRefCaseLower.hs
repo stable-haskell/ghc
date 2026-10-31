@@ -8,6 +8,8 @@
 module ModuleRefCaseLower
   ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, casePrivateInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods, schedPrivateCount, caseSpineScopes, requestSpineScopes, sourceLabel ) where
 
+import ModuleGlobalRefs (caseGlobalRefs)
+import ModuleParkedInputLower (parkedInputShape, parkedBlockLayout, parkedPrivateCount)
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, lexicalRouteIsStandalone)
 import ModulePrivateInfo (closedLetSource, closedLetMethods)
 import Control.Monad (unless)
@@ -140,19 +142,6 @@ free e = nub $ case e of
   AstCon _ as _ -> [v | AstVar v <- as, key v == Nothing, v /= voidPrimIdentity]
   AstCase s b _ as -> free s ++ concat
     [filter (`notElem` (binderIdent b : map binderIdent bs)) (free r) | AstAlt _ bs r <- as]
-  _ -> []
-
-caseGlobalRefs :: AstExpr -> [LM.Identity]
-caseGlobalRefs e = nub $ case e of
-  AstApp f as -> [k | v <- f : [a | AstVar a <- as], v /= voidPrimIdentity, Just k <- [key v]]
-  AstCon _ as _ -> [k | AstVar v <- as, Just k <- [key v]]
-  AstOp _ args _ _ -> [k | AstVar v <- args, v /= voidPrimIdentity, Just k <- [key v]]
-  AstCase s _ _ as -> caseGlobalRefs s ++ concat [caseGlobalRefs r | AstAlt _ _ r <- as]
-  AstLet False bindings body -> concat [caseGlobalRefs (AstCon con args []) | AstBind _ (AstConRhs _ con args _) <- bindings]
-    ++ concat [caseGlobalRefs (bodyOf rhs) | AstBind _ rhs@AstClosure{} <- bindings]
-    ++ caseGlobalRefs body
-  AstLetNoEscape False bindings body -> concat [caseGlobalRefs (bodyOf rhs) | AstBind _ rhs@AstClosure{} <- bindings]
-    ++ caseGlobalRefs body
   _ -> []
 
 -- Unboxed products are bank contracts, never boxed constructor-table rows:
@@ -402,6 +391,10 @@ sourceLabel doc wanted = go 0 (astItems doc)
             Left why -> Left ("STM Main driver placement disagrees with source: " ++ why)
             Right proof -> pure (1 + 4 * length (mwmLevels proof))
           Left _ | mainMain1Shape doc ident -> pure 2
+          Left _ | parkedInputShape doc ident -> do
+            layout <- parkedBlockLayout doc ident
+            privates <- parkedPrivateCount doc ident
+            pure (1 + length layout + privates)
           Left _ | schedSeqShape doc ident -> do
             layout <- caseResumeLayout doc ident
             privates <- schedPrivateCount doc ident

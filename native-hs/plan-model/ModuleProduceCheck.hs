@@ -15,6 +15,7 @@ import qualified LinkMetadata as LM
 import Data.List (isInfixOf, nub)
 import FinishedMethod (InfoKind (Function, ReturnPoint), MethodInfo (miIndex, miKind, miName))
 import ModuleCollection (collectEntryMethods)
+import ModuleRefCaseLower (sourceLabel)
 import Jstg.Ast
   ( AstAlt (AstAlt)
   , AstAltCon (DefaultAlt)
@@ -701,6 +702,11 @@ parkedCollectionAssembly = do
   doc <- expectRight "parked AST" (readAstDoc val)
   produced <- expectRight "parked producer" (produceModule doc parkedDocHash parkedSrcHash [])
   let req = pmRequest produced
+  mapM_ (\b -> do
+    label <- expectRight "parked source label" (sourceLabel doc (mbId b))
+    assert ("parked source/producer label agrees for " ++ LM.prettyIdentity (mbId b))
+      (mbLabel b == Just label))
+    [b | b <- mrBindings req, LM.identName (mbId b) `elem` ("prog" : parkedRoles)]
   placed <- case collectEntryMethods doc req of
     Right p -> pure p
     Left why -> do
