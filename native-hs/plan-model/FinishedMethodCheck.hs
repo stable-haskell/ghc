@@ -1888,12 +1888,12 @@ forceTvCarryWindow = do
       guard ok = [FDup, FLdcInt (-2), FIAdd, FIfEq ok, FIReturn, FLabel ok, FPop]
       ldInfo idx =
         [ FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt idx, FArrayLoad ]
-      construct worker arity ws rs ts action =
+      construct fun arity ws rs ts action =
         [ FNewWordArray 0, FStoreRef ws, FNewRefArray 0, FStoreRef rs
         , FNewByteArray 0, FStoreRef ts, FNew "ghcjvm.rts.Pap", FDup
-        ] ++ ldInfo worker ++
+        ] ++ ldInfo fun ++
         [ FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;", papDesc
-        ] ++ ldInfo worker ++
+        ] ++ ldInfo fun ++
         [ FLoadRef ws, FLoadRef rs, FLoadRef ts, FLdcInt arity, papInit, FStoreRef action
         ]
       bankRef0 = [FLoadRef 1, rBank, FLdcInt 0, FArrayLoad]
@@ -1936,7 +1936,7 @@ forceTvCarryWindow = do
   assert "saved REF force carry without the atom unbox refuses"
     (isLeft (run (take 20 force ++ drop 22 force) 9))
   assert "saved REF force carry feeding a different action refuses"
-    (isLeft (run (replaceAt 54 (FLoadRef 4) force) 9)))
+    (isLeft (run (replaceAt 54 (FLoadRef 4) force) 9))
   assert "saved REF force carry with a non-tv ref operand refuses"
     (isLeft (run (replaceAt 55 (FLoadWord 2) force) 9))
   assert "saved REF force carry with a mismatched arity refuses"
