@@ -1895,6 +1895,18 @@ authenticated native-driver route; generated stages and guest runs stay
 sandboxed. Exact results are in CURRENT and
 `.build/deliverables/native-installed-cli-baseline-20261031/stdin-data-blocker-20261031.json`.
 
+The frontend FD rule is integrated in `528f52c57` (maintained probe in
+`454b4ac9b`). Its new installed command is
+`/private/tmp/jvm-ghc-install-0029-frontend-fd-528f52c-r1/bin/jvm-unknown-java25-ghc`.
+Fresh external Hello compilation and two copied-JAR launches passed on that
+installation: exact `Hello JVM!\n`, empty runtime stderr and exit 0. The retained
+artifact is `.build/deliverables/native-installed-cli-baseline-20261031/Hello-frontend-fd-528f52c-r1.jar`.
+This demonstrates the declared Java25/macOS arm64 profile only. The parked
+source advances past the FD read but now fails spawning the pinned frontend
+linker; JVM data-before-EOF wakeup remains unqualified. The existing baseline
+directory contains separate `frontend-fd-528f52c-r1-{hello,data}-bindings.json`
+records, so the Hello pass does not conceal that failure.
+
 
 The native signed Int# quotient/remainder slice has focused build leaves
 native-int-quot-rem-check-build and native-int-quot-rem-route-check-build.

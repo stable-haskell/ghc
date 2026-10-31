@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 20:20 KST. BUILD/ITERATE_FAST, **MUSE-FIRST**. Root is
+Updated 2026-10-31 21:03 KST. BUILD/ITERATE_FAST, **MUSE-FIRST**. Root is
 senior supervisor/final integrator and full-build/install owner. Muse owns
 large implementation outcomes, decomposition, isolated writers, integration
 in its branch and author fixes. Practical policy af5c1feb4 adopted fd0685a92;
@@ -2230,20 +2230,23 @@ and all descendants; one shared heavy job. Previous CURRENT details are in
 | Owner | Actual work / reserved paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | `jvm-ghc-wt-0029-recovery-20261028`; final integration/review, CURRENT/manifests/full install | Consume actual helper/Main candidate, assemble once, installed original70B acceptance. Keep qualified prefix stable. |
-| Muse parent2e0809ee | PID19296 continuing in the same session; `jvm-ghc-wt-muse-scheduling-current-20261031`, shared Produce/Envelope/Collection/AppLower/native+Java validation wiring | Reserve entry/private labels correctly; actual captured helper thenMain envelope diagnostic. |
-| Main continuation author01a19199-5ce9 | Round3 delivered, retained isolated `ModuleStmMain*.hs` changes | Parent integrates frame-word preservation/source-independent import proof; new eager print chain needs lazy-closure correction before acceptance. |
-| Whole-entry author01a19199-902c | Round3 delivered, retained separate `ModuleStmEntrySeq*.hs` changes | Parent wires four-method entry/three-method bypass forcing and actual capture checks; source-only, execution still owed. |
+| Muse parent2e0809ee | PID73048, same session/tree; retained all delivered source and worker-lane corrections; shared Produce/Envelope/Collection/native+Java validation wiring | Actual helper strict compilation passed; envelope exposed worker cases. Finish retained worker integration and captured lazy Main closure placement/admission, then actual helper/Main diagnostic. |
+| Main continuation author01a191c8-edf3 | Running isolated `ModuleStmMain*.hs` correction | Preserve original lazy print closures with existing captured Thunk representation; frame-word/import fixes retained. Parent waits for this concrete closure interface before shared wiring. |
+| Whole-entry/worker authors | Round3/round4 delivered; retained `ModuleStmEntrySeq*` and worker helpers | Four-method entry/three-method bypass forcing and worker-case code need assembled checks; not active authors until corrections dispatched. |
 | Placement/wiring author01a19169-652f | Round2 terminal; Produce/Envelope/Collection/RefTailJoin delivery harvested | Parent owns remaining source-derived private/resume placement and shared wiring. |
-| Frontend Musebb1fc246 | PID46735 live in `jvm-ghc-wt-muse-native-frontend-20261031`, base d27fbb237; initial diagnosis/decomposition, at most one isolated child | Fix concrete pinned clang `/dev/fd/63` frontend-stage denial; source/check ownership CompilerPolicy, CompilerFrontendPolicyCheck, StagePolicyIO and new frontend-FD helper checks. Deliver coherent batch for Root's installed parked-input result. |
+| Frontend Musebb1fc246 | PID78829 live in `jvm-ghc-wt-muse-native-frontend-20261031`; FD source/test deliveries accepted, retained linker-tool author delivered and parent integrating | Actual new installation passed FD stage then refused linker spawn. Exclusive narrow SourceToJar frontend discovery/stage-exec wiring + FrontendExecBinding/helpers/checks loan; exact pinned tool/chain only. No collision with compiler Muse's Module*/FinishedMethod/Java paths. |
 | Runtime Muse9d720d2b | Terminal; candidate38b8d6625 retained in `jvm-ghc-wt-muse-addr-wrap-current-20261031`; no live child |26componentPASS and nativeO0/O1(-128,128); user choice pending for two conflicting old assertions (proposed bytes0/127). Not integrated. |
 | Older source/performance/ledger workers | Terminal retained deliveries, no native Codex refill | Do not count queued/completed workers as active implementation. |
 
-Actual allocation at this boundary: Root plus compiler Muse integrating both
-round3 deliveries, plus frontend Muse starting its separate outcome. Both prior
-implementation authors are terminal, not active writers. Compiler Muse now has
+Actual allocation at this boundary: Root qualification/integration, compiler
+Muse waiting for its one active Main closure author, and frontend Muse
+integrating its delivered tool-binding author: four occupied owner/author slots,
+two actual implementation lanes. Completed source workers are not active.
+Compiler Muse has
 at most TWO children; frontend Muse at most ONE: Root1+compiler1+children2+
-frontend1+child1=6 maximum. No grandchildren. Frontend startup/diagnosis is not
-claimed as active implementation before its writer/code work is observed.
+frontend1+child1=6 maximum. No grandchildren. The spare compiler consumer slot
+waits on the captured-closure interface; frontend's author just delivered and
+parent is consuming it before dispatching corrections. No filler work.
 Shared compiler placement/integration remains compiler Muse's exclusive
 responsibility; frontend policy paths are separately reserved. Retained Main
 corrections await its next author dispatch. Runtime remains terminal on its
@@ -2326,6 +2329,42 @@ It may run narrow checks through the existing immutable global normal guard;
 Root alone does fullbuild/install/final qualification. Existing external
 `muse-native-frontend-20261031/{OWNERSHIP,status,REQUEST,REPORT}` records actual
 states. No new framework, resource-cap raise or second heavy job.
+
+**Current installed result:** frontend source de5139a4a integrated528f52c57;
+maintained real OS probe/comment correction90715956a integrated454b4ac9b.
+The six-leg maintained FD probe PASS; original61 affected policy checks carry.
+Fresh new native installation:
+`/private/tmp/jvm-ghc-install-0029-frontend-fd-528f52c-r1`.
+Native driver built57.938s; first setup failed only on missing Nix PATH;
+corrected pinned-tool continuation reused that build and the original work
+deadline, installed/minted receipt PASS303.712s. Original partial/old stable
+prefixes and failures retained. Unchanged envelope/Java/RTS/boot inputs carry
+from2e3c220 with exact hashes. Fresh external Hello compiled and its copied
+standalone JAR launched TWICE: exact11B `Hello JVM!\n`, stderr0/status0;
+maintained acceptance PASS59.640s. Artifact/bindings in the existing baseline
+directory: `Hello-frontend-fd-528f52c-r1.jar` and
+`frontend-fd-528f52c-r1-hello-bindings.json`.
+
+Actual parked-source compilation now advances past `/dev/fd/63`, then fails
+`ld: builderMainLoop: posix_spawnp: permission denied`. Native data-before-EOF
+reference PASS carries/reconfirmed; no JAR/JVM wakeup pass. New binding record
+`frontend-fd-528f52c-r1-data-bindings.json`; guard12.340s. Frontend owner retains
+this same end-to-end outcome and the explicit narrow driver/tool-binding loan.
+No blanket exec grant, producer-route switch, oracle or hard-cap change.
+
+Compiler source handoff20:44 verified all11 child deliveries terminal and no
+source descendants before stopping ONLY its parent. Current lazy-print review
+had not been consumed after19:53; prompt refreshed in the SAME preserved
+session/tree, new finite2h/192-step source invocation to22:46:19 within the
+existing4h reference. Old selected window closed unused; cumulative source and
+all product limits unchanged. Main correction author now confirmed running;
+no child or heavy job cancelled at this handoff.
+
+Rolling hour20:03–21:03: one FD implementation slice accepted, plus maintained
+probe correction; zero new registered primops and zero new official-harness
+passes. Fresh installed Hello qualified once on the new native driver. Main/
+STM deliveries remain source-only until their actual-source checks pass;
+agent count is not a throughput claim.
 
 **Accepted source component:** author269a77246 integrated59ed181bd, helper
 exports repaired8148dff22. Source-bound boxed captured STM action and maintained
