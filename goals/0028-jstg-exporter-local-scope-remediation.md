@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 17:10 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
+Updated 2026-10-31 17:49 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in
 AGENTS.md and11 goal files; temporary reservation released. Root supervises,
 reviews consequential deltas and owns final integration/fullbuild/install.
@@ -2233,15 +2233,23 @@ No push. Max6 writers including all descendants; one global heavy job.
 | Runtime Muse9d720d2b | Terminal normal15:52:55; clean candidate38b8d6625 in `jvm-ghc-wt-muse-addr-wrap-current-20261031`; author retained, no live child | New26componentPASS and nativeO0/O1(-128,128) verified; operator choice pending for two conflicting old assertions (proposed bytevalues0/127). Not integrated. No unused-author-as-active count. |
 | Earlier runtime/performance/ledger authors | Terminal deliveries retained; no native Codex refill | D00240+12 and D03044 runtime checks integrated; completed startup measurements retained. Do not count terminal/queued workers as implementation. |
 
-Verified live: compiler Muse PID87845 resumed SAME session/product tree at
-17:08:23. All three earlier children are terminal (Main15:43, effects15:59,
-sat-action16:35); none count as active implementation. Parent must harvest
-actual effects code, finish sat-action/producer wiring and return incomplete
-Main/effect outcomes to retained authors for real implementation, not another
-classification report. Up to three isolated source-only children remain
-reserved; no grandchildren. Runtime parent is terminal, awaiting the selected
-address behavior decision; no live runtime child. Root1+compiler1 currently,
-with ready retained-author followups available within the six-writer ceiling.
+Verified live: compiler Muse PID54996 resumed SAME session/product tree at
+17:48:04 with substantial entry-semantics feedback, max141 remaining parent
+steps after51 completed, unchanged18:53 deadline/cumulative caps. Root's earlier
+OS-only/public-status child count was wrong: Muse had started a new in-process
+Main author01a1910e-d402 at about17:24. Root's source-feedback SIGINT17:46 also
+cancelled that child. No heavy job was running. The child's dirty MainLower
+partial (1121 added/150 removed lines, Check not yet changed) was retained with
+cleanup settled `no_remove`; its session01a1910f-0f7e and isolated worktree remain
+intact. Parent must continue/harvest that retained author and work, not replace
+it with the older zero-op delivery. Full correction recorded externally in
+`source-review-boundary-1746.json`; do not infer in-process child activity from
+`ps`. Read `subagent.control.status_updated/result_ready` and child terminal
+records. Currently parent resumed, no child yet verified resumed; earlier three
+children completed. Up to3 isolated source-only children/no grandchildren;
+Root1+compiler1+children3+reservedruntimeparent1<=6. Runtime remains terminal
+on the selected address behavior choice. Source implementation continues under
+one owner; no competing writer or qualification restart.
 
 The16:56 source stop was a controller directory-size observation timeout,
 not a reported resource breach. Preserved result/logs remain outside Git.
@@ -2339,7 +2347,7 @@ requirements remain explicit; no fullGoal29 claim.
 its atomic global heavy lock. Children source-only. Root alone setup/fullbuild/
 install. Guard75=busy; keep source work, no retryloop. No cap/lease/oracle edits.
 Reuse own bound caches, unique immutable logs; no cold broad rebuild each edit.
-Compiler source deadline18:53:08 (192steps/invocation, cumulative2GiBjournal,
+Compiler source deadline18:53:08 (141remaining parent steps, cumulative2GiBjournal,
 RSS4GiB/proc24/growth25GiB/nooutput1200). Runtime is terminal; its previous deadline16:37:47 and accounting are retained
 (192steps, cumulative512MiBjournal,RSS2GiB/proc12/growth5GiB/nooutput1200).
 Chosen windows stay within existing4h hard reference; product caps unchanged.
@@ -2352,7 +2360,7 @@ full packets, whose original bytes remain archived.
 own bound commits (T7689,cgrun007-010); latest attributable09dcd63d7090cb1e4b3f5dc44168724a58d1497c.
 Global historical total unavailable; no currentHEAD5/5 or primop-count increase.
 Native custom/component cases above are not official harness passes. Latest
-query `.build/ghc-testsuite/ledger-report-20261031T1555.json`; no newpasses/regressions.
+query `.build/ghc-testsuite/ledger-report-20261031T1732.json`; no newpasses/regressions.
 Source integration above is one accepted partial compiler batch; no new
 installed program qualifies this hour and no agent-count speedup is inferred.
 
