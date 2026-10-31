@@ -166,6 +166,7 @@ import ModuleApplyTailLower (staticWordLiteral)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refForwardTailAttempt, refTailAttempt)
 import ModuleRefTailLower (refForwardShape)
 import ModuleRaiseTail (lowerRaiseTailMethod, raiseTailShape)
+import ModuleTerminalForward (lowerTerminalForwardMethod, terminalForwardShape)
 import ModuleListConstructorLetLower (listConstructorLetShape)
 import ModuleLazyListTakePlan (lazyListTakeSourceShape)
 import ModuleLazyListTakeMethods (lowerLazyListTakeMethods)
@@ -473,7 +474,7 @@ collectionEnvelope docHash srcHash raw doc = do
   -- their body alternative from the same probe, so the two agree by
   -- construction. Nullary CAFs still need the scalar/frame plan
   -- first: only probe-claimed bodies take this lane.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> case refBodyShape doc (docIdent binding) of
           Just _ -> True
@@ -594,6 +595,12 @@ collectionEnvelope docHash srcHash raw doc = do
           case lowerRaiseTailMethod doc req raiseAlt of
             Right raiseMethod -> Right [raiseMethod]
             Left why -> Left (InvalidDocument ("collection raise tail contradicts its source shape: " ++ why))
+        -- The owned terminal-forward worker dispatches to its
+        -- source-proven raise callee through its already-checked lowering.
+        (_, _, Nothing, _) | Just fwdAlt <- lookupAlt ident, terminalForwardShape doc ident ->
+          case lowerTerminalForwardMethod doc req fwdAlt of
+            Right fwdMethod -> Right [fwdMethod]
+            Left why -> Left (InvalidDocument ("collection terminal forward contradicts its source shape: " ++ why))
         (_, _, Nothing, _) | Just _ <- lookupAlt ident, Just _ <- refForwardShape doc ident ->
           case refForwardTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
             Just (Right fwdMethods) -> Right fwdMethods
@@ -688,7 +695,7 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
   -- classified before any scalar selection query.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> case refBodyShape doc (docIdent binding) of
           Just _ -> True
@@ -760,6 +767,10 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
       case lowerRaiseTailMethod doc req raiseAlt of
         Right raiseMethod -> Right [raiseMethod]
         Left why -> Left (InvalidDocument ("library raise tail contradicts its source shape: " ++ why))
+  | [fwdAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, terminalForwardShape doc ident] =
+      case lowerTerminalForwardMethod doc req fwdAlt of
+        Right fwdMethod -> Right [fwdMethod]
+        Left why -> Left (InvalidDocument ("library terminal forward contradicts its source shape: " ++ why))
   | otherwise = helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,infos)
 
 -- Separate the ordinary fallback from accumulated family-pattern guards.
@@ -772,6 +783,10 @@ helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,inf
       case lowerRaiseTailMethod doc req raiseAlt of
         Right raiseMethod -> Right [raiseMethod]
         Left why -> Left (InvalidDocument ("library raise tail contradicts its source shape: " ++ why))
+    Nothing | Just fwdAlt <- lookupAlt ident, terminalForwardShape doc ident ->
+      case lowerTerminalForwardMethod doc req fwdAlt of
+        Right fwdMethod -> Right [fwdMethod]
+        Left why -> Left (InvalidDocument ("library terminal forward contradicts its source shape: " ++ why))
     Nothing | Just _ <- lookupAlt ident, Just _ <- refForwardShape doc ident ->
       case refForwardTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
         Just (Right fwdMethods) -> Right fwdMethods
@@ -1245,6 +1260,11 @@ adaptPairPlaced doc geo req placed pairs entry@(ident, label, mplan, infos) =
       Nothing | [raiseAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, raiseTailShape doc ident] -> case lowerRaiseTailMethod doc req raiseAlt of
         Right m -> Right [m]
         Left why -> Left ("pair assembly REF re-derivation contradicts: " ++ why)
+      -- A plan-less owned terminal-forward entry re-derives through its
+      -- own checked lowering before the generic tail fallback.
+      Nothing | [fwdAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, terminalForwardShape doc ident] -> case lowerTerminalForwardMethod doc req fwdAlt of
+        Right m -> Right [m]
+        Left why -> Left ("pair assembly terminal forward re-derivation contradicts: " ++ why)
       Nothing -> case [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] of
         [familyAlt] -> case lowerBoxedWordCallMethods doc req familyAlt of
           Right ms -> Right ms
@@ -1717,8 +1737,10 @@ classifyItems doc = mapM classify (astItems doc)
         case rhs of
           AstClosure update _ _ args body typeReps deadEnd -> do
             -- The generic dead-end refusal stands: only the exact
-            -- source-proven terminal raise# shape is admitted past it.
-            unless (deadEnd /= Just True || raiseTailShape doc ident)
+            -- source-proven terminal raise# shape and the terminal-forward
+            -- shape that dispatches to a proven raise worker are admitted
+            -- past it.
+            unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident)
               (Left ("envelope dead-end body is outside the producer scope: "
                 ++ LM.identityKey ident))
             case typeReps of

@@ -125,6 +125,7 @@ import ModuleRefCaseLower (caseShape, supportedCaseShape, caseResumeLayout, case
 import ModuleSchedSeq (schedSeqShape)
 import ModuleRefTailLower (refForwardShape)
 import ModuleRaiseTail (raiseTailShape)
+import ModuleTerminalForward (terminalForwardShape)
 import ModuleBoxedWordCall (analyzeBoxedWordCall, boxedWordCallShape, bwcCallee)
 import ModuleFpFmaCallLower (fpFmaCallShape)
 import ModuleDoubleFmaCallLower (doubleFmaCallShape)
@@ -270,6 +271,10 @@ skeletonPlacement tops doc = do
     -- skeleton below. The scheduling spine keeps its established
     -- supported-case skeleton (entry plus resumes plus private rows).
     else if raiseTailShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    -- The terminal-forward worker rides the same single-block body
+    -- alternative as the raise worker it forwards to: one entry block,
+    -- no resume blocks, no emitter plan.
+    else if terminalForwardShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if supportedCaseShape doc ident then do
     rs <- caseResumeLayout doc ident
     if schedSeqShape doc ident then do
@@ -1179,8 +1184,9 @@ classifyRhs doc ident rhs = case rhs of
     pure (TopStatic con args)
   AstClosure update ccs _ args _ reps deadEnd -> do
     -- The generic dead-end refusal stands: only the exact source-proven
-    -- terminal raise# shape (dead_end true) is admitted past this gate.
-    unless (deadEnd /= Just True || raiseTailShape doc ident) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
+    -- terminal raise# shape and the terminal-forward shape that dispatches
+    -- to a proven raise worker (dead_end true) are admitted past this gate.
+    unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
     argSpells <- formalArgReps ident args
     case (update, ccs, args) of
       ("reentrant", _, _ : _) -> do
@@ -1266,6 +1272,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       else if algebraicTreeMainShape doc ident then assembleTreeMainAlt ident entryGlobal
       else if algebraicFunctionShape doc ident then assembleAlgebraicAlt ident entryGlobal blockGlobals
       else if raiseTailShape doc ident then assembleRaiseAlt ident entryGlobal blockGlobals
+      else if terminalForwardShape doc ident then assembleTerminalForwardAlt ident entryGlobal blockGlobals
       else if caseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else case refForwardShape doc ident of
         Just (_, _) -> assembleForwardAlt ident entryGlobal cls rhs
@@ -1387,6 +1394,18 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
     assembleRaiseAlt ident_ label labels = do
       unless (labels==[label]) (Left "raise tail global placement disagrees with source")
       unless (raiseTailShape doc ident_) (Left ("internal: raise tail placement without a source-proven shape: " ++ LM.identityKey ident_))
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["lifted"]) (Just ["lifted"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["lifted"] [] Nothing))
+          alt=RefBodyAlt ident_ label Function 1 (fromInteger label) [] [] ["lifted"] ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- | Assemble the terminal-forward worker alternative: the single entry
+    -- label, a FUNCTION row of physical arity 1 over the lifted formal and
+    -- result (the VOID formal is erased and banks nothing), no refs or
+    -- captures. The envelope lowers it through the already-checked
+    -- 'lowerTerminalForwardMethod'; no skeleton, plan or contract is consulted.
+    assembleTerminalForwardAlt ident_ label labels = do
+      unless (labels==[label]) (Left "terminal forward global placement disagrees with source")
+      unless (terminalForwardShape doc ident_) (Left ("internal: terminal forward placement without a source-proven shape: " ++ LM.identityKey ident_))
       let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["lifted"]) (Just ["lifted"]) Nothing Nothing [] Nothing
             (Just (BodyInfo ("b"++show label++".info") ["lifted"] [] Nothing))
           alt=RefBodyAlt ident_ label Function 1 (fromInteger label) [] [] ["lifted"] ["lifted"]

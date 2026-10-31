@@ -190,6 +190,7 @@ import ModuleRefCaseLower (lowerRefCaseMethods, caseShape, requestSpineScopes)
 import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
 import ModuleRefTailLower (refForwardShape)
 import ModuleRaiseTail (lowerRaiseTailMethod, raiseTailShape)
+import ModuleTerminalForward (lowerTerminalForwardMethod, terminalForwardShape)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refForwardTailAttempt)
 import PlanModel
   ( MethodRef (mName)
@@ -680,6 +681,11 @@ adaptPlaced doc geo req placed (ident, label, mplan, infos)
   | [raiseAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, raiseTailShape doc ident] = case lowerRaiseTailMethod doc req raiseAlt of
       Right raiseMethod -> Right [raiseMethod]
       Left why -> Left ("scaffold raise tail contradicts its source shape: " ++ why)
+  -- The owned terminal-forward worker re-derives through its checked
+  -- lowering, exactly as on the envelope dispatch.
+  | [fwdAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, terminalForwardShape doc ident] = case lowerTerminalForwardMethod doc req fwdAlt of
+      Right fwdMethod -> Right [fwdMethod]
+      Left why -> Left ("scaffold terminal forward contradicts its source shape: " ++ why)
   -- The REF/REF/VOID forwarding tail re-derives through its own lane,
   -- mirroring the envelope dispatch; the VOID-only REF fallback below
   -- stays strict and untouched.
