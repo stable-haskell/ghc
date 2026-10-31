@@ -2776,8 +2776,8 @@ public final class FinishedModuleReplay {
         && code.get(i + 8) instanceof IReturnOp;
   }
 
-  /** Reserve frame capacity before any admitted frame push or pop role. */
-  /** STM-family dispatch installs: the atomic bool-push reserve lives inside. */
+  /* Reserve frame capacity before any admitted frame push or pop role. */
+  /* STM-family dispatch installs: the atomic bool-push reserve lives inside. */
   private static final String[] BOOL_PUSH_RETRY = {"ghcjvm.rts.CatchRetryFrame",
       "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z"};
   private static final String[] BOOL_PUSH_STM = {"ghcjvm.rts.CatchStmFrame",
@@ -2966,7 +2966,7 @@ public final class FinishedModuleReplay {
     }
     if (j - 1 < 0 || !code.get(j - 1).equals(new LoadOp("aload", 1))) {
       throw new FinishedRefused(
-          "bool frame push prefix is not a labeled entry prologue at " + ctx);
+          "bool frame push prefix lacks the exact fiber receiver at " + ctx);
     }
     int prefixEnd = j - 1;
     if (!(code.get(0) instanceof LabelOp)) {
@@ -2985,6 +2985,13 @@ public final class FinishedModuleReplay {
     // The install, failure edge and success re-entry: push, IfNe,
     // fiber, reserveFailed, ireturn, label, fiber, then the SAME
     // first operand, enterNullaryAction, ireturn at the exact tail.
+    // Truncated inputs refuse here, never as an out-of-bounds read:
+    // the single-entry count above is not a bounds proof, because the
+    // entry call may sit anywhere, including the prologue.
+    if (code.size() < p + 8) {
+      throw new FinishedRefused(
+          "bool frame push lacks its exact install-failure edge at " + ctx);
+    }
     if (!(code.get(p + 1) instanceof IfNeOp branch)
         || !code.get(p + 2).equals(new LoadOp("aload", 1))
         || !code.get(p + 3).equals(new InvokeOp("invokevirtual",

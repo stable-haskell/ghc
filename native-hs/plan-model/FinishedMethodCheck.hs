@@ -1065,6 +1065,12 @@ boolPushAdmission = do
   assert "bool-push missing failure edge refuses before the legacy vacuous pass"
     (checkFrameDiscipline "ctx" (take 15 install ++ drop 16 install)
       == Left ("bool frame push lacks exactly one reserve_failed return at ctx"))
+  assert "bool-push wrong receiver refuses"
+    (checkFrameDiscipline "ctx" (take 1 install ++ [FLoadRef 2] ++ drop 2 install)
+      == Left ("bool frame push prefix lacks the exact fiber receiver at ctx"))
+  assert "bool-push truncated tail refuses"
+    (checkFrameDiscipline "ctx" (take (length install - 1) install)
+      == Left ("bool frame push success edge does not re-enter through enterNullaryAction at ctx"))
   assert "bool-push single-operand catchSTM# install refuses"
     (checkFrameDiscipline "ctx"
       ([FLabel "b0", FLoadRef 1] ++ pap 3 ++
@@ -1106,13 +1112,13 @@ boolPushAdmission = do
        , FIReturn, FLabel "b0ok", FLoadRef 1] ++ pap 3 ++
        [enterNullary, FIReturn] )
       == Right ())
-  assert "bool-push two-operand atomically# install refuses"
+  assert "bool-push two-operand atomically# install refuses at the receiver gate"
     (checkFrameDiscipline "ctx"
       ([FLabel "b0", FLoadRef 1] ++ pap 3 ++ pap 4 ++
        [atomicPush, FIfNe "b0ok", FLoadRef 1, failed
        , FIReturn, FLabel "b0ok", FLoadRef 1] ++ pap 3 ++
        [enterNullary, FIReturn] )
-      == Left ("bool frame push success edge does not re-enter the first frame operand at ctx"))
+      == Left ("bool frame push prefix lacks the exact fiber receiver at ctx"))
   assert "bool-push normal CatchFrame geometry never takes this role"
     (checkFrameDiscipline "ctx"
       ([FLabel "b0", FLoadRef 1] ++ pap 3 ++
