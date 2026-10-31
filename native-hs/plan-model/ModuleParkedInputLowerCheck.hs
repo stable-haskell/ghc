@@ -127,8 +127,10 @@ main = do
          , FInvokeStatic "ghcjvm.rts.ThreadOps" "status" "(Lghcjvm/rts/ThreadId;)[I"
          , FArrayStore, FLdcInt 2, FIReturn
          ] `isInfixOf` fmCode entry)
-      assert "first resume unpacks the lanes with iaload into width-aware slots"
-        ([ FDup, FLdcInt 0, FArrayLoadInt, FI2L, FStoreWord 9
+      assert "first resume restores int[] across the bank erasure then unpacks"
+        ([ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+         , FArrayLoad, FCheckCast "[I"
+         , FDup, FLdcInt 0, FArrayLoadInt, FI2L, FStoreWord 9
          , FDup, FLdcInt 1, FArrayLoadInt, FI2L, FStoreWord 11
          , FLdcInt 2, FArrayLoadInt, FI2L, FStoreWord 13
          ] `isInfixOf` fmCode first)
@@ -166,8 +168,10 @@ main = do
     [entryR, firstR, secondR] -> do
       assert "renamed pipeline lowers the same three methods"
         (map fmName awaitMethodsR == ["b10", "b11", "b12"])
-      assert "renamed unpack uses the same width-aware slots"
-        ([ FDup, FLdcInt 0, FArrayLoadInt, FI2L, FStoreWord 9
+      assert "renamed unpack restores int[] across the bank erasure"
+        ([ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+         , FArrayLoad, FCheckCast "[I"
+         , FDup, FLdcInt 0, FArrayLoadInt, FI2L, FStoreWord 9
          , FDup, FLdcInt 1, FArrayLoadInt, FI2L, FStoreWord 11
          , FLdcInt 2, FArrayLoadInt, FI2L, FStoreWord 13
          ] `isInfixOf` fmCode firstR)

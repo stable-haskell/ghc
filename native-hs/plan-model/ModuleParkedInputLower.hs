@@ -1295,7 +1295,10 @@ lowerAwaitPark doc req alt = do
             (mrDocHash req) (mrSrcHash req) maxLocals [resumeInfo1]
             (FLabel ("b" ++ show (base + 1))
               : reserveFor "reserveCurrentSegment" sv2
-              ++ parkedBankRef 0 ++ unpack
+              -- The bank erases the snapshot to @Object@: restore the
+              -- exact @int[]@ type before the first indexed load, or
+              -- the JVM verifier rejects @iaload@ on @Object@.
+              ++ parkedBankRef 0 ++ [FCheckCast "[I"] ++ unpack
               ++ parkedDiscard
               ++ pops1
               ++ [FLoadWord l1s, FLdcLong 3, FLCmp, FIfEq "parked_await_hit"]
