@@ -228,7 +228,30 @@ by this goal record. Exact commands, bound artifacts and remaining
 unsupported cases belong in the existing project completion/status
 record when executed. Goal 0030 stays blocked.
 
-## Current ordinary-backend coverage (source checked 2026-10-24)
+## Current native-first coverage (updated 2026-10-31)
+
+The installed source2e3c220f1 accepts fresh Hello and the original scheduling
+program through the native Haskell envelope producer and mechanical Java
+consumer; copied standalone JARs pass exact streams/status/cleanup. Relevant
+bindings and commands are in Goal0028 CURRENT and
+`.build/deliverables/native-scheduling-20261031/`. Current terminal STM worker
+source5574cc9c2 has focused native/Java coverage but is not installed-qualified;
+full original catchSTM helper/Main/S4 lowering remains in implementation.
+
+The actual `SourceToJar.runStagesWorker` and `autoAfterDocs` branches refuse
+`NativeDeclined` with no Java fallback. `NativeLegacy` is a distinct legacy
+resource route; neither it nor a Java-lowered result proves Haskell backend
+coverage. The native-first path may reuse the authenticated bound boot archive;
+that is library-artifact reuse, not evidence that every historical Java family
+has migrated. Whole-goal completion still needs the finite supported migration
+baseline and criteria1-8; practical no-Python acceptance is distinct from that
+backend-coverage claim. Do not revive the retired global-denial proof or
+silently add every new upstream probe to this goal's completion criteria.
+
+### Historical ordinary-backend coverage (source checked 2026-10-24)
+
+This retained snapshot describes its named commit, not the newer native-first
+branch. Its source observations remain provenance, not current routing claims.
 
 At integrated source `683df5010a3101a0becf7f70794ef5e05e975749`, native
 entry/orchestration and Python independence must not be counted as a whole

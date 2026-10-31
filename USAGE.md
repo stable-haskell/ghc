@@ -897,12 +897,16 @@ installer fixture checks. They exercise the public recipes with version-only
 fixtures and a mocked runtime-root recorder; they do not qualify a real compiler
 or installed Haskell program.
 
+The following is a historical, source-specific migration snapshot, not the
+current gate list. Current installed results and owners are in Goal0028 CURRENT;
+whole-CLI Python denial is retired in favor of practical acceptance.
+
 Goal29 (whole native backend) is distinct from driver
 retirement and stays incomplete; the Java codegen/API writer
 stays intermediate. The A+B auto 3 cases passed combined on
-product CLI `8e56` / compiler `da22` / prefix `656`, but the new
-Auto closed-NoPython proof is still owed and genuine parked
-inputs stay UNRUN. Remaining native-backend limits: plan-auto
+product CLI `8e56` / compiler `da22` / prefix `656`, and the former
+Auto closed-NoPython proof is retired; practical no-Python acceptance applies.
+Genuine parked-input results remain separately qualified. Remaining native-backend limits: plan-auto
 selection, order-family captures, wakeup live pipe, and the
 stale historical `42bc` provenance (retained while actual
 `3d67` is authoritative; maintenance backlog, not a blocker).
@@ -918,8 +922,8 @@ stale historical `42bc` provenance (retained while actual
 | Prune equivalence | `0aaaa` + NoPy 2 prune (`170` only) | — |
 | Validation parity | `29f` 37+15 while closure same | — |
 | Historical no-Python denial | 4+2 PASS + audit (`170` only) | Retired as a Goal 0029 gate; practical acceptance above applies |
-| Auto ONE/ZERO/MULTIPLE (combined 3/3) | product CLI `8e56` / compiler `da22` / prefix `656`: ONE 9-row receipt, ZERO exact Hello, MULTIPLE 1/1 | closed-NoPython proof still owed |
-| Goal29 whole backend | 9 plan lanes + checks wired, scoped family actuals | actuals beyond scoped families, closed proof |
+| Auto ONE/ZERO/MULTIPLE (combined 3/3) | product CLI `8e56` / compiler `da22` / prefix `656`: ONE 9-row receipt, ZERO exact Hello, MULTIPLE 1/1 | Historical stronger proof retired; practical acceptance applies |
+| Goal29 whole backend | 9 plan lanes + checks wired, scoped family actuals | Haskell lowering beyond scoped families; no whole-CLI denial requirement |
 
 
 ### FullValidation parity component build (qualification only, not normal user flow)
