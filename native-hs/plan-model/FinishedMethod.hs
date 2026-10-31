@@ -1731,6 +1731,19 @@ checkSavedRefPopWindows ctx maxLocals infos code =
             (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
           unless (2 <= local && local < maxLocals && root == local)
             (Left ("saved REF payload is not restored from its bounded local root at " ++ ctx))
+      -- Two-channel force resumes re-root the saved payload on the
+      -- fiber operand stack (for the paired resume to pop) instead of
+      -- restoring it to Fiber.r[0]: pop, store, and immediately push
+      -- back the same bounded local behind the fiber receiver, with no
+      -- intervening call. The payload never sits as the sole Java-local
+      -- root: the first call after the pop already sees it fiber-rooted.
+      FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
+        : FLoadRef 1 : FLoadRef local'
+        : FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V" : _ -> do
+          unless (payloadPop == infoPop + 3 && code !! (payloadPop - 1) == FLoadRef 1)
+            (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
+          unless (2 <= local && local < maxLocals && local' == local)
+            (Left ("saved REF payload is not pushed back from its bounded local root at " ++ ctx))
       _ -> Left ("saved REF payload pop is outside the immediate local-root window at " ++ ctx)
     when hasReserve $ case (ordinaryAt, stableAt) of
       ([], [reserveIndex]) -> do
