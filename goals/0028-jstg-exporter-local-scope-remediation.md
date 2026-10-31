@@ -2219,9 +2219,9 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 15:12 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
+Updated 2026-10-31 15:19 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in live
-AGENTS.md and12 goal markdown paths; temporary docs reservation released.
+AGENTS.md and11 goal markdown paths; temporary docs reservation released.
 No prose-triggered semantic rerun, approval packet or new goal. Retain authors,
 reuse unchanged passes, batch integration. Root is sole final integrator/full-build/install owner. Parent may execute
 focused checks only through the existing Root normal guard/global heavy lock;
@@ -2236,7 +2236,7 @@ child authors remain source-only. Max6 writers including all descendants, one he
 | Earlier ledger/compiler authors | Completed deliveries retained; no native Codex refill | Do not count queued/research/terminal workers as implementation. |
 
 Actual active allocation: Root integration/review plus fresh compiler Muse parent;
-fresh child starts not yet reported. Old compiler parent completed normally
+two fresh child deliveries now harvested/terminal; no live child confirmed. Old compiler parent completed normally
 14:34:30 with both child deliveries, then a14:39 continuation failed before
 startup (6.58s): subagent replay hydration could not validate a child cleanup
 lease (UncertainLeaseState). No product test ran. Old contexts/trees/dirty code
@@ -2278,8 +2278,15 @@ and missing-handler-operand windows both wrongly return `Right ()` (1.032s,
 Muse author in existing feedback files; read/adoption not yet confirmed.
 Fix role activation and exact descriptor operand counts, then actual captured
 helper/Main diagnostics. Earlier probe-only shadowing warning is retained;
-no expensive build or installed STM pass is claimed. Muse PID81343 remains
-live with application/Main work. Runtime authors are terminal, not active.
+no expensive build or installed STM pass is claimed. Muse's run ended normally15:14:38 (1514.14s); continued SAME session/worktree
+15:16:28, PID30533 verified live, original16:49:22 source deadline unchanged.
+Both fresh child deliveries retained; parent owns corrected integration.
+Exact committed helper strict build then FAIL9.185s on unused `shape_` in
+`checkCatchRetryEntry` (`/private/tmp/jvm-ghc-stm-committed-helper-1518-check`),
+no envelope execution. Returned same-author correction; parent now runs guarded
+native checks directly (1520/1521 have concrete type errors, not resource stops).
+Next: coherent strict checks and actual helper/Main, then installed70B.
+Runtime authors are terminal, not active.
 
 **Qualified executable baseline:** source2e3c220f1, frozen installed prefix
 `/private/tmp/jvm-ghc-install-0029-scheduling-2e3c220`. Build/install PASS798.446s.
