@@ -2894,15 +2894,20 @@ public final class FinishedModuleReplay {
   }
 
   /**
-   * Closed bool-push role for the STM-family dispatch frames: the
-   * fiber plus one-or-more owned {@code Pap} operand windows, exactly
-   * one frame-push static, the {@code IfNe} success edge, the
+   * Closed bool-push role for the STM-family dispatch frames: a
+   * labeled entry, a straight-line prologue (bank binds, sat capture
+   * construction), the receiver fiber, one or two frame operands,
+   * exactly one frame-push static, the {@code IfNe} success edge, the
    * untouched {@code reserveFailed} failure return, and the success
-   * edge re-entering the SAME first {@code Pap} action through
-   * {@code Stm.enterNullaryAction}. The {@code Pap} windows keep
-   * their generic {@code checkPapOperand} admission; this role only
-   * pins that the re-entered action is the first operand, never a
-   * swapped sibling, with no raw pushes or pops anywhere.
+   * edge re-entering the SAME first operand through
+   * {@code Stm.enterNullaryAction}. Each operand is a complete owned
+   * {@code Pap} window or a captured-action slot load; direct lanes
+   * use two {@code Pap} windows, the sat lane a slot action plus the
+   * handler {@code Pap}. The {@code Pap} windows keep their generic
+   * {@code checkPapOperand} admission; this role only pins operand
+   * identity (first operand re-entered, never a swapped sibling), the
+   * install count pinned by the push triple, and no raw pushes, pops
+   * or second entry call.
    */
   private static void checkBoolPushRole(String ctx, List<Op> code, List<Integer> boolPush) {
     if (boolPush.size() != 1) {
@@ -2927,53 +2932,103 @@ public final class FinishedModuleReplay {
       throw new FinishedRefused(
           "bool frame push lacks exactly one reserve_failed return at " + ctx);
     }
+    long enters = code.stream().filter(op -> op instanceof InvokeOp call
+        && call.op().equals("invokestatic")
+        && isTriple(ENTER_NULLARY, call.owner(), call.name(),
+            call.descriptor())).count();
+    if (enters != 1) {
+      throw new FinishedRefused(
+          "bool frame push carries more than its entry call at " + ctx);
+    }
     int p = boolPush.get(0);
-    if (!(code.get(0) instanceof LabelOp) || !code.get(1).equals(new LoadOp("aload", 1))) {
-      throw new FinishedRefused(
-          "bool frame push prefix is not the fiber plus Pap operands at " + ctx);
-    }
-    int j = 2;
-    int paps = 0;
-    while (j < p) {
-      if (!isPapWindow(code, j)) {
+    InvokeOp push = (InvokeOp) code.get(p);
+    int wantOps = push.descriptor().equals("(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Z")
+        ? 1 : 2;
+    // Operands ride immediately before the install, parsed backward
+    // so a bind/capture prologue never confuses the operand count.
+    List<List<Op>> operands = new ArrayList<>();
+    int j = p;
+    for (int k = 0; k < wantOps; k++) {
+      if (j - 5 >= 0 && isPapWindow(code, j - 5)) {
+        operands.add(0, List.copyOf(code.subList(j - 5, j)));
+        j -= 5;
+      } else if (j - 1 >= 0 && code.get(j - 1) instanceof LoadOp load
+          && load.op().equals("aload") && load.slot() >= 2) {
+        operands.add(0, List.of(code.get(j - 1)));
+        j -= 1;
+      } else {
         throw new FinishedRefused(
-            "bool frame push prefix carries a non-Pap operand at " + ctx);
+            "bool frame push operand is neither a Pap window nor a slot action at " + ctx);
       }
-      j += 5;
-      paps++;
     }
-    if (paps < 1 || j != p) {
+    if (j - 1 < 0 || !code.get(j - 1).equals(new LoadOp("aload", 1))) {
       throw new FinishedRefused(
-          "bool frame push prefix is not the fiber plus Pap operands at " + ctx);
+          "bool frame push prefix is not a labeled entry prologue at " + ctx);
     }
-    // The install, failure edge and success re-entry are one exact
-    // 14-op window: push, IfNe, fiber, reserveFailed, ireturn, label,
-    // fiber, Pap window, enterNullaryAction, ireturn.
-    if (code.size() != p + 14
-        || !(code.get(p + 1) instanceof IfNeOp branch)
+    int prefixEnd = j - 1;
+    if (!(code.get(0) instanceof LabelOp)) {
+      throw new FinishedRefused(
+          "bool frame push prefix is not a labeled entry prologue at " + ctx);
+    }
+    for (int k = 1; k < prefixEnd; k++) {
+      Op op = code.get(k);
+      if (op instanceof LabelOp || op instanceof GotoOp || op instanceof IfNeOp
+          || op instanceof IfEqOp || op instanceof IfLtOp || op instanceof IReturnOp
+          || op instanceof AReturnOp || op instanceof ReturnOp) {
+        throw new FinishedRefused(
+            "bool frame push prologue carries control flow at " + ctx);
+      }
+    }
+    // The install, failure edge and success re-entry: push, IfNe,
+    // fiber, reserveFailed, ireturn, label, fiber, then the SAME
+    // first operand, enterNullaryAction, ireturn at the exact tail.
+    if (!(code.get(p + 1) instanceof IfNeOp branch)
         || !code.get(p + 2).equals(new LoadOp("aload", 1))
         || !code.get(p + 3).equals(new InvokeOp("invokevirtual",
             "ghcjvm.rts.Fiber", "reserveFailed", "()I"))
         || !(code.get(p + 4) instanceof IReturnOp)
         || !(code.get(p + 5) instanceof LabelOp ready)
         || !ready.name().equals(branch.target())
-        || !code.get(p + 6).equals(new LoadOp("aload", 1))
-        || !isPapWindow(code, p + 7)
-        || !code.get(p + 12).equals(new InvokeOp("invokestatic",
-            ENTER_NULLARY[0], ENTER_NULLARY[1], ENTER_NULLARY[2]))
-        || !(code.get(p + 13) instanceof IReturnOp)) {
+        || !code.get(p + 6).equals(new LoadOp("aload", 1))) {
       throw new FinishedRefused(
           "bool frame push lacks its exact install-failure edge at " + ctx);
     }
-    List<List<Op>> windows = new ArrayList<>();
+    List<Op> action;
+    int afterAction;
+    if (isPapWindow(code, p + 7)) {
+      action = List.copyOf(code.subList(p + 7, p + 12));
+      afterAction = p + 12;
+    } else if (code.get(p + 7) instanceof LoadOp load && load.op().equals("aload")
+        && load.slot() >= 2) {
+      action = List.of(code.get(p + 7));
+      afterAction = p + 8;
+    } else {
+      throw new FinishedRefused(
+          "bool frame push success edge re-enters neither a Pap nor a slot action at " + ctx);
+    }
+    if (afterAction + 1 != code.size() - 1
+        || !(code.get(afterAction) instanceof InvokeOp enter
+            && enter.op().equals("invokestatic")
+            && isTriple(ENTER_NULLARY, enter.owner(), enter.name(),
+                enter.descriptor()))
+        || !(code.get(afterAction + 1) instanceof IReturnOp)) {
+      throw new FinishedRefused(
+          "bool frame push success edge does not re-enter through enterNullaryAction at " + ctx);
+    }
+    if (operands.isEmpty() || !operands.get(0).equals(action)) {
+      throw new FinishedRefused(
+          "bool frame push success edge does not re-enter the first frame operand at " + ctx);
+    }
+    long papOperands = operands.stream().filter(w -> w.size() == 5).count();
+    long papActions = action.size() == 5 ? 1 : 0;
+    long papWindows = 0;
     for (int k = 0; k + 4 < code.size(); k++) {
       if (isPapWindow(code, k)) {
-        windows.add(List.copyOf(code.subList(k, k + 5)));
+        papWindows++;
       }
     }
-    if (windows.size() < 2 || !windows.get(windows.size() - 1).equals(windows.get(0))) {
-      throw new FinishedRefused(
-          "bool frame push success edge does not re-enter the first Pap action at " + ctx);
+    if (papWindows != papOperands + papActions) {
+      throw new FinishedRefused("bool frame push carries a stray Pap window at " + ctx);
     }
   }
 
