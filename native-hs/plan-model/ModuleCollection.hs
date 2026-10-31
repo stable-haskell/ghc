@@ -147,6 +147,7 @@ import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, localFunctionMeth
 import ModuleRefCaseLower (caseMethodInfos, casePrivateInfos)
 import ModuleStmAppLower (stmSatPrivateMethodInfos)
 import ModuleStmEntrySeq (entrySeqFacts, entrySeqResumeInfos, entrySeqShape)
+import ModuleStmEntrySeqBypass (bypassBranchFacts, bypassBranchResumeInfos, bypassBranchShape, bypassFacts, bypassResumeInfos, bypassShape)
 import ModuleStmSatNest (satNestShape, stmSatNestPrivateMethodInfos)
 -- Shared-seam touch for the imported word-call CAF family (author
 -- retained through fixes; flagged for Root consequential review):
@@ -572,6 +573,16 @@ collectEntryMethods doc req = do
                 then case entrySeqFacts doc (cmBinding cm) of
                   Just _ -> Right (collectionInfo cm : entrySeqResumeInfos (cmLabel cm))
                   Nothing -> Left ("collection STM entry-seq placement without a source-proven shape: "
+                    ++ LM.prettyIdentity (cmBinding cm))
+                else if bypassBranchShape doc (cmBinding cm)
+                then case bypassBranchFacts doc (cmBinding cm) of
+                  Just _ -> Right (collectionInfo cm : bypassBranchResumeInfos (cmLabel cm))
+                  Nothing -> Left ("collection STM retry-bypass branch placement without a source-proven shape: "
+                    ++ LM.prettyIdentity (cmBinding cm))
+                else if bypassShape doc (cmBinding cm)
+                then case bypassFacts doc (cmBinding cm) of
+                  Just _ -> Right (collectionInfo cm : bypassResumeInfos (cmLabel cm))
+                  Nothing -> Left ("collection STM retry-bypass entry placement without a source-proven shape: "
                     ++ LM.prettyIdentity (cmBinding cm))
                 else caseMethodInfos doc (cmBinding cm)
               unless (claims ++ schedPrivs == expected) (Left "collection REF case info claims disagree with source")
