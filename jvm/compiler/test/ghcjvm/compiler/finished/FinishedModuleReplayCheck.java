@@ -302,6 +302,64 @@ public final class FinishedModuleReplayCheck {
     check(name, accepted);
   }
 
+  // Two-method module harness for the nested private-handler force
+  // window: the force method files ONLY its owned INFO_REF_RESUME
+  // (the saved-ref gate demands infos.size() == 1), while the
+  // constructed-Pap staged-Apply gate resolves the worker FUNCTION
+  // formal-3 info at the captured index across moduleMethods. The
+  // decode-only stub below carries exactly that worker info under a
+  // distinct b-label; verify and replay validate only the force
+  // target, using the stub as lookup context.
+  private static FinishedModuleReplay.FinishedMethod forceWorkerStub(String workerInfo) {
+    return FinishedModuleReplay.decode(doc(SAMPLE_CODE,
+        "%%INFOS%%", workerInfo,
+        "%%LOCALS%%", "2",
+        "%%NAME%%", "\"b9\""));
+  }
+
+  private static void expectForceAccepted(String name, String json,
+      FinishedModuleReplay.FinishedMethod stub) {
+    boolean accepted = false;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(json);
+      FinishedModuleReplay.verify(method, List.of(method, stub));
+      accepted = true;
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // Reported by check below.
+    }
+    check(name, accepted);
+  }
+
+  private static void expectForceRefused(String name, String json,
+      FinishedModuleReplay.FinishedMethod stub) {
+    boolean refused = false;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(json);
+      FinishedModuleReplay.verify(method, List.of(method, stub));
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      refused = true;
+    }
+    check(name, refused);
+  }
+
+  private static List<CodeElement> forceReplayElements(String code,
+      FinishedModuleReplay.FinishedMethod stub, String... kv) {
+    FinishedModuleReplay.FinishedMethod method =
+        FinishedModuleReplay.decode(doc(code, kv));
+    ClassDesc owner = ClassDesc.of("finishedcheck.Echo");
+    MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int,
+        ClassDesc.of("ghcjvm.rts.Fiber"));
+    byte[] bytes = ClassFile.of().build(owner, clb -> clb.withMethodBody("b0",
+        mt, ClassFile.ACC_PRIVATE,
+        cb -> FinishedModuleReplay.replay(cb, method, List.of(method, stub))));
+    MethodModel parsed = ClassFile.of().parse(bytes)
+        .methods().stream().filter(mm -> mm.methodName().stringValue().equals("b0"))
+        .findFirst().orElseThrow();
+    return parsed.code().orElseThrow().elementList();
+  }
+
   private static void expectReplayRefused(String name, String json) {
     boolean refused = false;
     try {
@@ -766,32 +824,38 @@ public final class FinishedModuleReplayCheck {
         + forceApplyWord + "," + forceGuard2 + forceApplyVoid;
     String forceWorker =
         INFO2.replace("\"formal_arity\":1", "\"formal_arity\":3");
+    FinishedModuleReplay.FinishedMethod forceStub = forceWorkerStub(forceWorker);
     String forceGood = doc(forceCode,
-        "%%INFOS%%", INFO_REF_RESUME + "," + forceWorker,
+        "%%INFOS%%", INFO_REF_RESUME,
         "%%LOCALS%%", "9");
-    expectVerifyAccepted("saved REF nested force stages tv-word-void through the worker Pap",
-        forceGood);
-    expectVerifyRefused("nested force applyRef needs the stored tv payload",
+    expectForceAccepted("saved REF nested force stages tv-word-void through the worker Pap",
+        forceGood, forceStub);
+    expectForceRefused("nested force applyRef needs the stored tv payload",
         forceGood.replace(
             "{\"op\":\"aload\",\"slot\":7},{\"op\":\"aload\",\"slot\":8},"
                 + staticCall("ghcjvm.rts.Apply", "applyRef", forceRefTriple),
             "{\"op\":\"aload\",\"slot\":7},{\"op\":\"aload\",\"slot\":2},"
-                + staticCall("ghcjvm.rts.Apply", "applyRef", forceRefTriple)));
-    expectVerifyRefused("nested force capture keeps arityLeft 3",
+                + staticCall("ghcjvm.rts.Apply", "applyRef", forceRefTriple)),
+        forceStub);
+    expectForceRefused("nested force capture keeps arityLeft 3",
         forceGood.replace("{\"op\":\"ldc_int\",\"value\":3}",
-            "{\"op\":\"ldc_int\",\"value\":2}"));
-    expectVerifyRefused("nested force capture needs the Pap descriptor triple",
+            "{\"op\":\"ldc_int\",\"value\":2}"),
+        forceStub);
+    expectForceRefused("nested force capture needs the Pap descriptor triple",
         forceGood.replace(
             staticCall("ghcjvm.rts.Pap", "descriptor",
                 "(Ljava/lang/String;)Lghcjvm/rts/Info;"),
             staticCall("ghcjvm.rts.Pap", "ofFunction",
-                "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")));
-    expectVerifyRefused("nested force needs its pinned result pushInfo",
+                "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")),
+        forceStub);
+    expectForceRefused("nested force needs its pinned result pushInfo",
         forceGood.replace(PUSH_INFO,
-            virtualCall("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")));
-    expectVerifyRefused("nested force keeps the exact atom unbox prefix",
+            virtualCall("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")),
+        forceStub);
+    expectForceRefused("nested force keeps the exact atom unbox prefix",
         forceGood.replace(
-            "{\"class\":\"ghcjvm.rts.Con$W1\",\"op\":\"checkcast\"},", ""));
+            "{\"class\":\"ghcjvm.rts.Con$W1\",\"op\":\"checkcast\"},", ""),
+        forceStub);
     FinishedModuleReplay.FinishedMethod forceMethod =
         FinishedModuleReplay.decode(forceGood);
     List<FinishedModuleReplay.Op> forceOps = forceMethod.code();
@@ -814,7 +878,7 @@ public final class FinishedModuleReplayCheck {
             op instanceof FinishedModuleReplay.CheckCastOp tvarCast
                 && tvarCast.cls().equals("ghcjvm.rts.TVar")));
     List<CodeElement> forceElements =
-        replayElements(forceCode, "%%INFOS%%", INFO_REF_RESUME + "," + forceWorker,
+        forceReplayElements(forceCode, forceStub, "%%INFOS%%", INFO_REF_RESUME,
             "%%LOCALS%%", "9");
     List<String> forceNames = instructionNames(forceElements);
     List<InvokeInstruction> forceStatics = new ArrayList<>();
