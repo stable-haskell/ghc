@@ -1231,6 +1231,46 @@ checkPairMethodOwner owner m =
   unless (fmOwner m == owner)
     (Left ("foreign method owner: " ++ fmOwner m))
 
+-- | Generic tail fallback for the pair assembly: adapt a plan-less,
+-- non-pair, non-family entry through the reference lane. Scope declines
+-- and join contradictions keep their exact messages; behavior is
+-- identical to the former inline dispatch. Factored out so the dense
+-- 'adaptPairPlaced' dispatch stays under the pattern-checker model cap.
+adaptPairTailFallback :: AstDoc -> ModuleRequest -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, [MethodInfo]) -> Either String [FinishedMethod]
+adaptPairTailFallback doc req placed (ident, label, infos) =
+  case refAdaptEntry doc req [(i, l, inss) | (i, l, _, inss) <- placed] (ident, label, infos) of
+    Left (RefScopeDecline msg) -> Left ("pair assembly REF re-derivation scope-declines: " ++ msg)
+    Left (RefJoinContradiction msg) -> Left ("pair assembly REF re-derivation contradicts: " ++ msg)
+    Right m -> Right [m]
+
+-- | Imported word-call CAF family lane of the pair assembly: a plan-less
+-- entry whose body matches the source-proven family re-derives through
+-- its own checked lowering, never through the generic tail fallback,
+-- which stays strict for its own lane.
+rederivePairFamilyTail :: AstDoc -> ModuleRequest -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, [MethodInfo]) -> Either String [FinishedMethod]
+rederivePairFamilyTail doc req placed (ident, label, infos) =
+  case [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] of
+    [familyAlt] -> case lowerBoxedWordCallMethods doc req familyAlt of
+      Right ms -> Right ms
+      Left why -> Left ("pair assembly REF re-derivation contradicts: " ++ why)
+    _ -> adaptPairTailFallback doc req placed (ident, label, infos)
+
+-- | Owned re-derivation lanes of the pair assembly: the exact raise#
+-- worker through its checked lowering, then an owned terminal-forward
+-- entry through its checked lowering, before the family/tail fallback.
+-- Order and refusal messages match the former inline dispatch exactly.
+rederivePairOwnedTail :: AstDoc -> ModuleRequest -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, [MethodInfo]) -> Either String [FinishedMethod]
+rederivePairOwnedTail doc req placed (ident, label, infos) =
+  case [a | a <- mrBodyAlts req, rbaIdent a == ident, raiseTailShape doc ident] of
+    [raiseAlt] -> case lowerRaiseTailMethod doc req raiseAlt of
+      Right m -> Right [m]
+      Left why -> Left ("pair assembly REF re-derivation contradicts: " ++ why)
+    _ -> case [a | a <- mrBodyAlts req, rbaIdent a == ident, terminalForwardShape doc ident] of
+      [fwdAlt] -> case lowerTerminalForwardMethod doc req fwdAlt of
+        Right m -> Right [m]
+        Left why -> Left ("pair assembly terminal forward re-derivation contradicts: " ++ why)
+      _ -> rederivePairFamilyTail doc req placed (ident, label, infos)
+
 -- | Re-adapt every placed entry: pair bindings through the pair
 -- guard and the existing emission, every other entry through the
 -- pure adapter (tail transfers refuse there with their own v1.5 seam
@@ -1255,24 +1295,11 @@ adaptPairPlaced doc geo req placed pairs entry@(ident, label, mplan, infos) =
       -- imported word-call CAF family re-derives through its own
       -- source-proven lowering instead, never through the generic
       -- tail fallback, which stays strict for its own lane.
-      -- A plan-less non-pair entry re-derives through its own lane:
-      -- the exact raise# worker through its checked lowering.
-      Nothing | [raiseAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, raiseTailShape doc ident] -> case lowerRaiseTailMethod doc req raiseAlt of
-        Right m -> Right [m]
-        Left why -> Left ("pair assembly REF re-derivation contradicts: " ++ why)
-      -- A plan-less owned terminal-forward entry re-derives through its
-      -- own checked lowering before the generic tail fallback.
-      Nothing | [fwdAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, terminalForwardShape doc ident] -> case lowerTerminalForwardMethod doc req fwdAlt of
-        Right m -> Right [m]
-        Left why -> Left ("pair assembly terminal forward re-derivation contradicts: " ++ why)
-      Nothing -> case [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] of
-        [familyAlt] -> case lowerBoxedWordCallMethods doc req familyAlt of
-          Right ms -> Right ms
-          Left why -> Left ("pair assembly REF re-derivation contradicts: " ++ why)
-        _ -> case refAdaptEntry doc req [(i, l, inss) | (i, l, _, inss) <- placed] (ident, label, infos) of
-          Left (RefScopeDecline msg) -> Left ("pair assembly REF re-derivation scope-declines: " ++ msg)
-          Left (RefJoinContradiction msg) -> Left ("pair assembly REF re-derivation contradicts: " ++ msg)
-          Right m -> Right [m]
+      -- A plan-less non-pair entry re-derives through its own lane
+      -- first (raise worker, then terminal forward) and then the
+      -- family/tail fallback; see 'rederivePairOwnedTail', which keeps
+      -- the order and refusal messages of the former inline dispatch.
+      Nothing -> rederivePairOwnedTail doc req placed (ident, label, infos)
 
 -- | No two joined methods declare the same (owner, index) info.
 pairCheckDuplicateDecls :: [FinishedMethod] -> Either String ()

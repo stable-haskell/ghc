@@ -190,19 +190,19 @@ refusals = and <$> sequence
   , assert "duplicate entry refuses"
       (isLeft (terminalForwardDiagnosis (docWithDuplicate doc) entryKey))
   , assert "non-reentrant closure refuses"
-      (not (terminalForwardShape (onEntryRhs (\rhs -> rhs { closureUpdate = "updatable" }) doc) entryKey))
+      (not (terminalForwardShape (onEntryRhs (setClosureUpdate "updatable") doc) entryKey))
   , assert "free variables refuse"
-      (not (terminalForwardShape (onEntryRhs (\rhs -> rhs { closureFree = [formalIdent] }) doc) entryKey))
+      (not (terminalForwardShape (onEntryRhs (setClosureFree [formalIdent]) doc) entryKey))
   , assert "zero formals refuse"
-      (not (terminalForwardShape (onEntryRhs (\rhs -> rhs { closureArgs = [] }) doc) entryKey))
+      (not (terminalForwardShape (onEntryRhs (setClosureArgs []) doc) entryKey))
   , assert "two lifted formals refuse"
-      (not (terminalForwardShape (onEntryRhs (\rhs -> rhs { closureArgs = [formalBinder, formalBinder] }) doc) entryKey))
+      (not (terminalForwardShape (onEntryRhs (setClosureArgs [formalBinder, formalBinder]) doc) entryKey))
   , assert "non-erased void formal refuses"
-      (not (terminalForwardShape (onEntryRhs (\rhs -> rhs { closureArgs = [formalBinder, AstBinder formalIdent [lifted] Nothing] }) doc) entryKey))
+      (not (terminalForwardShape (onEntryRhs (setClosureArgs [formalBinder, AstBinder formalIdent [lifted] Nothing]) doc) entryKey))
   , assert "unlifted formal representation refuses"
-      (not (terminalForwardShape (onEntryRhs (\rhs -> rhs { closureArgs = [AstBinder formalIdent [AstRep "int"] Nothing, voidBinder] }) doc) entryKey))
+      (not (terminalForwardShape (onEntryRhs (setClosureArgs [AstBinder formalIdent [AstRep "int"] Nothing, voidBinder]) doc) entryKey))
   , assert "non-local formal refuses"
-      (not (terminalForwardShape (onEntryRhs (\rhs -> rhs { closureArgs = [AstBinder entryIdent [lifted] Nothing, voidBinder] }) doc) entryKey))
+      (not (terminalForwardShape (onEntryRhs (setClosureArgs [AstBinder entryIdent [lifted] Nothing, voidBinder]) doc) entryKey))
   , assert "forwarded void actual refuses"
       (not (terminalForwardShape (onEntryBody (AstApp calleeIdent [AstVar voidIdent]) doc) entryKey))
   , assert "self-recursive callee refuses"
@@ -214,12 +214,12 @@ refusals = and <$> sequence
   , assert "primop body is not a forward"
       (not (terminalForwardShape (onEntryBody (AstOp (PrimOp "raise#") [AstVar formalIdent] [lifted] Nothing) doc) entryKey))
   , assert "missing dead-end marker refuses"
-      (terminalForwardDiagnosis (onEntryRhs (\rhs -> rhs { closureDeadEnd = Nothing }) doc) entryKey
+      (terminalForwardDiagnosis (onEntryRhs (setClosureDeadEnd Nothing) doc) entryKey
         == Left "terminal forward entry lacks the proven dead-end marker")
   , assert "callee without raise shape refuses"
-      (not (terminalForwardShape (onCalleeRhs (\rhs -> rhs { closureBody = AstApp entryIdent [AstVar raiseFormalIdent] }) doc) entryKey))
+      (not (terminalForwardShape (onCalleeRhs (setClosureBody (AstApp entryIdent [AstVar raiseFormalIdent])) doc) entryKey))
   , assert "callee with foreign primop refuses"
-      (not (terminalForwardShape (onCalleeRhs (\rhs -> rhs { closureBody = AstOp (PrimOp "plusWord#") [AstVar raiseFormalIdent] [lifted] Nothing }) doc) entryKey))
+      (not (terminalForwardShape (onCalleeRhs (setClosureBody (AstOp (PrimOp "plusWord#") [AstVar raiseFormalIdent] [lifted] Nothing)) doc) entryKey))
   , assert "missing callee refuses"
       (not (terminalForwardShape (dropCalleeEntry doc) entryKey))
   , assert "contradictory arity metadata refuses"
@@ -257,7 +257,32 @@ onEntryRhs f d = d { astItems = map replace (astItems d) }
     replace item = item
 
 onEntryBody :: AstExpr -> AstDoc -> AstDoc
-onEntryBody body = onEntryRhs (\rhs -> rhs { closureBody = body })
+onEntryBody body = onEntryRhs (setClosureBody body)
+
+-- | Total closure-field setters for the fixture transforms. Each proves
+-- the 'AstClosure' constructor with an equation match before updating,
+-- so strict -Wincomplete-record-updates accepts them; any other
+-- right-hand side passes through unchanged (the entries under test are
+-- always closures, so behavior there is exact).
+setClosureUpdate :: String -> AstRhs -> AstRhs
+setClosureUpdate val rhs@AstClosure{} = rhs { closureUpdate = val }
+setClosureUpdate _ rhs = rhs
+
+setClosureFree :: [AstIdent] -> AstRhs -> AstRhs
+setClosureFree val rhs@AstClosure{} = rhs { closureFree = val }
+setClosureFree _ rhs = rhs
+
+setClosureArgs :: [AstBinder] -> AstRhs -> AstRhs
+setClosureArgs val rhs@AstClosure{} = rhs { closureArgs = val }
+setClosureArgs _ rhs = rhs
+
+setClosureDeadEnd :: Maybe Bool -> AstRhs -> AstRhs
+setClosureDeadEnd val rhs@AstClosure{} = rhs { closureDeadEnd = val }
+setClosureDeadEnd _ rhs = rhs
+
+setClosureBody :: AstExpr -> AstRhs -> AstRhs
+setClosureBody val rhs@AstClosure{} = rhs { closureBody = val }
+setClosureBody _ rhs = rhs
 
 onCalleeRhs :: (AstRhs -> AstRhs) -> AstDoc -> AstDoc
 onCalleeRhs f d = d { astItems = map replace (astItems d) }
