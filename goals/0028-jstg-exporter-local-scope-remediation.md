@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 14:15 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
+Updated 2026-10-31 14:28 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in live
 AGENTS.md and12 goal markdown paths; temporary docs reservation released.
 No prose-triggered semantic rerun, approval packet or new goal. Retain authors,
@@ -2231,20 +2231,25 @@ heavy executor; max6 writers including all descendants, one heavy job, no push.
 | Root | Integration/review/one heavy lease in `jvm-ghc-wt-0029-recovery-20261028`; CURRENT, manifests, shared artifacts | Consume corrected STM snapshot, strict focused native checks + actual captured helper envelope; install original70B program once helper/Main compile. |
 | Muse compiler e68451d5 | Live source-only continuation since14:07, parent plus2 isolated authors in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native Terminal/STM lowering+focused tests, mechanical FinishedModuleReplay, additive Make/USAGE in own branch | Terminal batch integrated5574cc9c2. Next nonterminal write/value worker family (actual $wsuccessBody) and Main/S4 lowering to original70B program. Two active isolated children: worker/value01a1905d-8760-7ba2-acfb-72166c1a0946 ownsModuleStmSeq/Check; application01a1905d-99ca-7a63-bb82-9f99bafce30a owns newModuleStmAppLower/Check. Parent owns shared wiring, no grandchildren. Same continuing outcome, no duplicate author. |
 | Muse performance84b2c92f | Completed normally13:51:38; `jvm-ghc-wt-muse-hello-startup-20261031`; progress/probe/entropy fix integrated | Focused15 tests and same-JAR post-change measurement PASS; no pending heavy request/live child. |
-| Muse runtime84b2c92f | Completed normally14:07:23; one isolated author terminal/harvested, no active runtime writer | New real orElse/UPDATE straddle12/12 PASS; regression integrated76b7c9b67; maintained leaf40+12 PASS. No additional supported production defect found in this scope. Compiled qualification waits on compiler family. |
+| Muse runtime84b2c92f | Live retained masking-parity outcome since14:27:34 in existing isolated runtime worktree, branch91ad270; max1 isolated child/no grandchildren | D002 component12/12 consumed. D030 nativeO0/O1 observations now ready; produce real AP_STACK/MVar/async mask regression and only a demonstrated minimal repair. Own ApStack/AsyncUnwind/MaskFrame + new tests; Fiber/Thunk/Scheduler/shared compiler excluded. Root executes. |
 | Earlier ledger/compiler authors | Completed deliveries retained; no native Codex refill | Do not count queued/research/terminal workers as implementation. |
 
-Actual active allocation: Root integration/review plus compiler Muse parent and
-2 isolated implementation authors (4 total). Runtime outcome completed, no
-active child; 2 project slots unoccupied because that selected component seam is
-covered and its next compiled result depends on current compiler Main/S4 support.
-Do not invent unrelated work to fill seats or count terminal/research tasks as
-implementation. Single heavy lease free after the focused runtime leaf.
+Actual active allocation: Root integration/review plus compiler parent and2
+isolated implementation authors; runtime parent resumed the independent
+mask-parity outcome, initially0 child reported. Total5 before a runtime child,
+maximum6 including all descendants. One heavy job; no native Codex refill.
+Compiler worker draft review found a consequential error before execution:
+value7 was emitted as JVM dispatcher status7 (TRACE), not Fiber.w[0] +RETURN2;
+also an artificial int32/equal-written-value restriction. Root feedback is in
+ROOT-LIVE-REVIEW-MESSAGE/ROOT-LATEST-ACTUAL outsideGit, FILE-QUEUED only because
+Muse external session-message ingress reports unavailable/receipts[]. Parent
+must return it to retained worker author before build; no false read claim.
 Source-only Muse
 shell-disabled because of prior unguarded compiler execution. Source allowances
 are distinct from unchanged product caps. Prospective continuing compiler deadline14:59:28,
 192parentsteps per call, cumulative2GiB journal/RSS4GiB/proc24/growth25GiB;
-retain original12:58 wall stop and all failures. Runtime source command completed within its finite15:03:25 window.
+retain original12:58 wall stop and all failures. Runtime masking continuation retains finite15:03:25 deadline, same192steps/
+cumulative512MiBjournal/RSS2GiB/proc12/growth5GiB; earlier outcomes preserved.
 These finite source assignments preserve old windows/failures;
 product/test caps unchanged, no automatic heavy retry or cap reset.
 
@@ -2301,6 +2306,16 @@ post-change traced launches PASS2.750/2.752s with exact streams/status/cleanup.
 Original dirty-tree fixture refusal retained. No cold-cache/general benchmark,
 JAR-size or architecture-optimization claim. Exact evidence/source/tool bindings:
 `.build/deliverables/hello-startup-entropy-20261031/accepted-bindings.json`.
+
+**D030 prerequisite now resolved:** original retained masking fixture0492e8ad3
+fresh nativeGHC-O0/-O1 compile and execution PASS2.047750s; raw outputs identical,
+stderr0/exit0. On suspended unsafePerformIO re-force the body observes the
+resumer mask (Unmasked or MaskedUninterruptible), then the original restore
+frame gives Unmasked; prefix/suffix sharing assertions pass. Decision: no blanket
+captured-mask policy; retain selected pinned behavior for this scenario, not a
+general Haskell guarantee. JVM parity unrun. Inputs/flags/tool/source/binary
+bindings `.build/deliverables/runtime-apstack-mask-native-20261031/`; custom
+native reference, not an official upstream-ledger pass or new Goal29 criterion.
 
 **Carry forward:** native pruning at384MiB PASS24.935s and practical no-Python/
 fresh+changed+publication tests PASS219.814s; same planner e09fa51150a2… and
