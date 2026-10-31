@@ -3030,6 +3030,8 @@ resolveAssemblerExecs dirs toolReads = do
       chain <- go maxChainDepth invocation
       case chain of
         Left why -> pure (Left why)
+        Right base | not (all (supportPathBound toolReads) base) ->
+          pure (Left "linker target/interpreter is outside recorded runtime roots")
         Right base@(_ : canonical : _) -> do
           headResult <- readHeadBytes canonical 2048
           case headResult >>= chainStep of
