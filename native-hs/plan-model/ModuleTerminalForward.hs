@@ -44,7 +44,7 @@ import Jstg.Ast
   , AstExpr (AstApp)
   , AstIdent (..)
   , AstItem (AstBindGroup)
-  , AstRep (AstRep)
+  , AstRep (AstRep, repSpelling)
   , AstRhs (AstClosure)
   , Entity (BindingEntity)
   , astItems
@@ -65,6 +65,11 @@ data TerminalForwardShape = TerminalForwardShape
   { tfsEntry :: LM.Identity
   , tfsCallee :: LM.Identity
   , tfsFormal :: AstIdent
+  -- | Formal spells derived from the source binders: the lifted formal
+  -- spelling plus @"void"@ for the erased token (the
+  -- @ModuleProduce.formalArgReps@ rule for @[]@ reps). The declared
+  -- formal arity is @length@ of this list, never a mirrored constant.
+  , tfsSpells :: [String]
   } deriving (Eq, Show)
 
 -- | Recognize a terminal-forward worker by its full inventory identity.
@@ -106,6 +111,9 @@ sourceShape doc wanted = do
         (Left "terminal forward void formal is not erased")
       unless (var == binderIdent formalE)
         (Left "terminal forward operation does not forward its own formal")
+      formalSpell <- case binderReps formalE of
+        [rep] -> Right (repSpelling rep)
+        _ -> Left "terminal forward source formal carries no single representation"
       calleeKey <- case bindingIdentity callee of
         Just key -> Right key
         Nothing -> Left "terminal forward callee is not a top-level value"
@@ -113,7 +121,7 @@ sourceShape doc wanted = do
         (Left "terminal forward callee is its own entry")
       unless (raiseTailShape doc calleeKey)
         (Left "terminal forward callee is not a proven terminal raise worker")
-      Right (TerminalForwardShape wanted calleeKey (binderIdent formalE))
+      Right (TerminalForwardShape wanted calleeKey (binderIdent formalE) [formalSpell, "void"])
     AstClosure "reentrant" _ [] [_, _] (AstApp _ [_]) (Just [AstRep "lifted"]) deadEnd | deadEnd /= Just True ->
       Left "terminal forward entry lacks the proven dead-end marker"
     AstClosure "reentrant" _ _ _ _ _ _ ->
@@ -142,8 +150,8 @@ lowerTerminalForwardMethod doc req alt = do
   unless (rbaLabel alt >= 0 && rbaLabel alt <= 2147483647
       && rbaInfoIndex alt == fromInteger (rbaLabel alt))
     (Left "terminal forward source label and info index disagree")
-  unless (rbaKind alt == Function && rbaArity alt == 1
-      && rbaArgSpells alt == ["lifted"]
+  unless (rbaKind alt == Function && rbaArity alt == length (tfsSpells shape)
+      && rbaArgSpells alt == tfsSpells shape
       && rbaResultReps alt == ["lifted"]
       && null (rbaRefs alt) && null (rbaCaptures alt))
     (Left "terminal forward body alternative disagrees with the source contract")
@@ -163,7 +171,10 @@ lowerTerminalForwardMethod doc req alt = do
     (Left "terminal forward callee placement is not a function")
   let label = fromInteger (rbaLabel alt)
       owner = "hs/" ++ astUnit doc ++ "/" ++ map moduleSlash (astModule doc)
-      info = MethodInfo label Function ("b" ++ show label) 1 0 1 0 0 False
+      -- ADR 0018: the declared formal arity counts every post-unarise
+      -- formal including VOID (derived from the source binders above);
+      -- the physical lanes stay 0W1R (only the lifted REF is banked).
+      info = MethodInfo label Function ("b" ++ show label) (length (tfsSpells shape)) 0 1 0 0 False
       code = [FLabel ("b" ++ show label)]
         ++ [ FLoadRef 1
            , FLoadRef 0
@@ -180,15 +191,15 @@ lowerTerminalForwardMethod doc req alt = do
     ("b" ++ show label) "(Lghcjvm/rts/Fiber;)I"
     (mrDocHash req) (mrSrcHash req) 2 [info] code)
   where
-    checkPlacement _shape alt_ row = do
+    checkPlacement shape_ alt_ row = do
       unless (mbKind row == LM.KindFunction && mbLabel row == Just (rbaLabel alt_)
-          && mbArity row == Just 1 && mbArgReps row == Just ["lifted"]
+          && mbArity row == Just (toInteger (length (tfsSpells shape_))) && mbArgReps row == Just (tfsSpells shape_)
           && mbResultReps row == Just ["lifted"]
           && null (mbRefs row) && mbBody row == Nothing)
         (Left "terminal forward binding placement disagrees with source or body alternative")
       case mbInfo row of
         Just metadata -> unless (biDescriptor metadata == "b" ++ show (rbaLabel alt_) ++ ".info"
-            && biFormals metadata == ["lifted"]
+            && biFormals metadata == tfsSpells shape_
             && null (biCaptures metadata) && biResume metadata == Nothing)
           (Left "terminal forward body metadata disagrees with its lifted-formal source closure")
         Nothing -> Left "terminal forward binding placement lacks body metadata"

@@ -10,9 +10,9 @@
 -- Source-only: every document below is synthetic and built in code
 -- (unit @test-unit@, module @Worker@); no fixture files, no JVM
 -- execution. The positive pins recognition facts (entry, callee and
--- formal identities, the exact dispatch sequence, the 1-formal @0W1R@
--- info) and the refusal table pins the first deviation of every
--- non-member shape.
+-- formal identities, the exact dispatch sequence, the 2-formal @0W1R@
+-- info with the erased @VOID@ counted per ADR 0018) and the refusal
+-- table pins the first deviation of every non-member shape.
 module Main (main) where
 
 import Control.Monad (unless)
@@ -22,7 +22,7 @@ import FinishedMethod
   ( FinishedMethod (..)
   , FinishedOp (..)
   , InfoKind (Function)
-  , MethodInfo (MethodInfo)
+  , MethodInfo (MethodInfo, miFormalArity, miIncomingR)
   , validateFinishedMethod
   )
 import Jstg.Ast
@@ -113,12 +113,12 @@ doc = AstDoc "2.2-draft" "test-unit" "Worker" []
   [AstBindGroup False [entryBind], AstBindGroup False [calleeBind]] [] [] []
 
 alt :: RefBodyAlt
-alt = RefBodyAlt entryKey 7 Function 1 7 [] [] ["lifted"] ["lifted"]
+alt = RefBodyAlt entryKey 7 Function 2 7 [] [] ["lifted","void"] ["lifted"]
 
 entryBinding :: ModuleBinding
-entryBinding = ModuleBinding entryKey LM.KindFunction (Just 7) (Just 1)
-  (Just ["lifted"]) (Just ["lifted"]) Nothing Nothing [] Nothing
-  (Just (BodyInfo "b7.info" ["lifted"] [] Nothing))
+entryBinding = ModuleBinding entryKey LM.KindFunction (Just 7) (Just 2)
+  (Just ["lifted","void"]) (Just ["lifted"]) Nothing Nothing [] Nothing
+  (Just (BodyInfo "b7.info" ["lifted","void"] [] Nothing))
 
 calleeBinding :: ModuleBinding
 calleeBinding = ModuleBinding calleeKey LM.KindFunction (Just 3) (Just 1)
@@ -147,8 +147,9 @@ positive :: IO Bool
 positive = do
   shapeOk <- assert "forward source shape selects the entry" (terminalForwardShape doc entryKey)
   factsOk <- case terminalForwardFacts doc entryKey of
-    Just shape -> assert "forward facts carry the raise callee and lifted formal"
-      (tfsEntry shape == entryKey && tfsCallee shape == calleeKey && tfsFormal shape == formalIdent)
+    Just shape -> assert "forward facts carry the raise callee, lifted formal and source-derived spells"
+      (tfsEntry shape == entryKey && tfsCallee shape == calleeKey && tfsFormal shape == formalIdent
+        && tfsSpells shape == ["lifted","void"])
     Nothing -> assert "forward facts recognize the entry" False
   calleeOk <- assert "forward shape does not claim the raise callee itself"
     (not (terminalForwardShape doc calleeKey))
@@ -156,8 +157,13 @@ positive = do
     Left err -> assert ("forward lowering refused: " ++ err) False
     Right method -> and <$> sequence
       [ assert "forward emits the exact setNext plus CONTINUE sequence" (fmCode method == expectedCode)
-      , assert "forward entry info is 1-formal 0W1R"
-          (fmInfos method == [MethodInfo 7 Function "b7" 1 0 1 0 0 False])
+      , assert "forward entry info is 2-formal 0W1R"
+          (fmInfos method == [MethodInfo 7 Function "b7" 2 0 1 0 0 False])
+      , assert "forward declared arity counts the erased void formal" (map miFormalArity (fmInfos method) == [2])
+      , assert "forward declared arity exceeds banked lanes so REF-only stays a PAP"
+          (case fmInfos method of [info] -> miFormalArity info > miIncomingR info; _ -> False)
+      , assert "forward preserves the already banked REF without re-reading a bank or materializing VOID"
+          (countReads (fmCode method) == 0)
       , assert "forward owner follows source module" (fmOwner method == "hs/test-unit/Worker")
       , assert "forward emitted method passes the admitted finished-method validator"
           (validateFinishedMethod [fmBinding method] [(fmBinding method, 7)] [method] method == Right ())
@@ -223,7 +229,11 @@ refusals = and <$> sequence
   , assert "missing callee refuses"
       (not (terminalForwardShape (dropCalleeEntry doc) entryKey))
   , assert "contradictory arity metadata refuses"
-      (isLeft (lowerTerminalForwardMethod doc request (alt { rbaArity = 2 })))
+      (isLeft (lowerTerminalForwardMethod doc request (alt { rbaArity = 3 })))
+  , assert "lanes-as-arity refuses: REF-only arity 1 cannot complete the two-formal forward"
+      (isLeft (lowerTerminalForwardMethod doc request (alt { rbaArity = 1, rbaArgSpells = ["lifted"] })))
+  , assert "missing void spell refuses"
+      (isLeft (lowerTerminalForwardMethod doc request (alt { rbaArgSpells = ["lifted"] })))
   , assert "contradictory label/index metadata refuses"
       (isLeft (lowerTerminalForwardMethod doc request (alt { rbaLabel = 8 })))
   , assert "contradictory refs metadata refuses"
@@ -241,6 +251,14 @@ refusals = and <$> sequence
 
 count :: Eq a => a -> [a] -> Int
 count target = length . filter (== target)
+
+-- | Reference-bank reads in generated code: @FGetField Fiber r@ loads.
+-- A two-formal forwarder with an erased @VOID@ second formal must read
+-- exactly one bank slot. A REF-only application therefore cannot
+-- satisfy the declared arity 2 and stays a PAP at any conforming
+-- @Apply@ caller; only REF+VOID completes and runs the body.
+countReads :: [FinishedOp] -> Int
+countReads code = length [() | FGetField "ghcjvm.rts.Fiber" "r" _ <- code]
 
 onEntryGroup :: Bool -> AstDoc -> AstDoc
 onEntryGroup rec d = d { astItems = map replace (astItems d) }

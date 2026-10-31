@@ -1226,6 +1226,18 @@ by a focused source-only check with no fixture or JVM execution:
 ```sh
 nix develop -c make native-terminal-forward-check-build
 ```
+
+The STM terminal-worker family (writeTVar# sequencing with an owned
+nullary transfer target, the terminal raise# CAF, and the terminal
+retry# signal, e.g. the CatchStmEntry @discardBody@/@lvl3@/@retryBody@
+workers) is pinned by a focused source-only check with no fixture or
+JVM execution. STM application dispatch (@catchSTM#@/@catchRetry#@/
+@atomically#@) stays outside the producer scope until its S4 lowering
+lands; the check asserts the precise deferral:
+
+```sh
+nix develop -c make native-stm-seq-check-build
+```
 These component controls do not qualify a fresh Haskell program or prove
 general atomic-move behavior. The maintained original-program acceptance
 selector is `NativePlanCollectionPipeline.test_two_return_workers` in
