@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 12:04 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 12:09 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2239,20 +2239,37 @@ family c6bc0f24f. Strict native production-envelope checks + Java emission,
 84 scheduling checks, writer353/spine32 and seven malformed-envelope refusals
 PASS14.5266s as one final batch (`scheduling-final-batch-1150-check-1`).
 No new primop registrations; component results are not installed acceptance.
-New bounded build/install is RUNNING, single heavy owner, in
-`/private/tmp/jvm-ghc-scheduling-current-build-install-1`, prefix
-`/private/tmp/jvm-ghc-install-0029-scheduling-2e3c220`. Native compiler build
-PASS267.579s; Java RTS/compiler PASS15.279s; boot archive PASS17.234s;
-receipt mint/install still running. Preserve qualified fd1 prefix unchanged.
-Next command after successful install: maintained
+Fresh bounded build/install PASS798.446s, single heavy owner, source2e3c220f1
+(docs-only headbbbeacc4a). New prefix:
+`/private/tmp/jvm-ghc-install-0029-scheduling-2e3c220`.
+Native compiler267.579s, Java RTS/compiler15.279s and boot archive17.234s
+passed; native receipt/install also completed. Full result:
+`/private/tmp/jvm-ghc-scheduling-current-build-install-1/result.json`.
+
+**New functional milestone PASS:** maintained
 `NativePackagedHaskellScheduling.test_scheduling_native_first_installed_cli_copied_jar_twice`
-with this new installed command and its bound compiler profile. Require original
-48B scheduling stdout, native oracle first, stderr0/exit0 and copied JAR twice.
-Current installed scheduling result: UNRUN.
+PASS92.056s (guard93.2415s). Original scheduling source freshly compiled at-O1
+by native GHC oracle, then the installed native command, then ONLY the JAR
+copied to each of two unrelated directories. Both print exact48B
+`sched:start\nsched:child\nsched:parent\nsched:done\n`, stderr0/exit0;
+maintained process/temp/extracted-asset cleanup assertions pass. Evidence:
+`/private/tmp/jvm-ghc-scheduling-installed-accept-check-1/`, retained source/JAR
+and669-file install bindings `.build/deliverables/native-scheduling-20261031/`.
+Guard observed owned PGID gone/no tracked live PIDs; original cleanup telemetry
+also records signal PermissionErrors and group_cleanup_proven:null, retained
+without a global detached-process absence claim. Pinned GHC9.14/base4.22,
+Temurin25.0.3/macOS26.5.2arm64/64bitnative/JSTG2.2draft/RTS0.4draft only.
+No full scheduling/timer/parked-input/Goal0029 qualification claimed.
+
+**Next functional milestone:** retain this accepted installation; fresh Hello
+regression of changed compiler/RTS is RUNNING in
+`/private/tmp/jvm-ghc-scheduling-fresh-hello-check-1/`. Then consume retained
+Muse catchSTM terminal-forwarding source batch, focused native/Java checks,
+and actual native-first installed catchSTM acceptance. No unchanged broad rerun.
 
 | Owner | Actual state / owned paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root | Sole final integration/review and heavy executor; frozen source2e3c220f1 | Consume current install exit and run installed scheduling acceptance; return actual failures to retained Muse author. |
+| Root | Sole final integration/review and heavy executor; frozen source2e3c220f1 | Scheduling installed PASS; consume current fresh Hello result and then catchSTM source batch; return actual failures to retained Muse author. |
 | Muse compiler e68451d5 | Live source-only retained outcome in isolated `jvm-ghc-wt-muse-scheduling-current-20261031`; native terminal forwarding / source pipeline and focused checks | Retain scheduling through actual qualification. Independently finish catchSTM owned terminal-callee forwarding from captured `CatchStmEntry.bomb`, with native/Java wiring and maintained regression. At most2 isolated children/no grandchildren; status outside Git. |
 | Runtime Muse84b2c92f | Completed/integrated83b4e5296; no live child | New boundary47/47 + original14/14 PASS2.0993s, including actual in-run restart reserve failure; full D002 remains open. No unrelated runtime filler assignment. |
 | Prior compiler/component/ledger authors | Completed, commits and evidence retained; no new Codex dispatch | Consume unchanged evidence; no idle or queued worker counted active. |
