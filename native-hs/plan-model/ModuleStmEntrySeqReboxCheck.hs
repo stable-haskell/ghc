@@ -196,6 +196,11 @@ positiveLower =
       , assert "entry emits the worker capture plus the void transfer"
           (all (`isInfixOf` concatMap show (fmCode entry))
             ["descriptor", "pushInfo", "applyVoid"])
+      , assert "entry void transfer carries the exact slash descriptor triple"
+          (show (FInvokeStatic "ghcjvm.rts.Apply" "applyVoid" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
+            `isInfixOf` concatMap show (fmCode entry))
+      , assert "entry void transfer has no dotted package descriptor"
+          (not ("(Lghcjvm.rts.Fiber;" `isInfixOf` concatMap show (fmCode entry)))
       , assert "entry carries no STM frame and no word transfer"
           (not (any (`isInfixOf` concatMap show (fmCode entry))
             ["AtomicallyFrame", "enterNullaryAction", "applyWord", "newTVar"]))

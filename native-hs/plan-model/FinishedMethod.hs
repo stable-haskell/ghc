@@ -2733,7 +2733,7 @@ checkOp ctx owner maxLocals op = case op of
     checkRtsClass o
   FInvokeStatic o n d ->
     unless ((o, n, d) `elem` admittedStatics)
-      (Left ("unlisted static call at " ++ ctx ++ ": " ++ o ++ "." ++ n))
+      (Left ("unlisted static call at " ++ ctx ++ ": " ++ o ++ "." ++ n ++ " " ++ d))
   FInvokeVirtual o n d ->
     unless ((o, n, d) `elem` admittedVirtuals)
       (Left ("unlisted virtual call at " ++ ctx ++ ": " ++ o ++ "." ++ n))
