@@ -82,10 +82,12 @@ module ModuleRefTailJoin
   , refForwardAttempt
   , refForwardLower
   , refForwardTailAttempt
+  , mainAttempt
+  , mainJoinContext
   ) where
 
 import Control.Monad (unless)
-import Data.List (isPrefixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import qualified LinkMetadata as LM
 import FinishedMethod (FinishedMethod, InfoKind (..), MethodInfo (..))
 import ModuleRequest
@@ -117,6 +119,29 @@ import ModuleRefTailLower
   , lowerRefTailMethod
   , refForwardDiagnosis
   , refForwardShape
+  )
+import ModuleStmMainLower
+  ( MainBindingKind (..)
+  , MainContTail (..)
+  , MainRunContProof (..)
+  , MainWMainProof (..)
+  , MainWMainTail (..)
+  , classifyMainBinding
+  , lowerMainBindingMethod
+  , mainBindingItem
+  , mainDriverResumeKey
+  , mainMain1ResumeKey
+  , mainMain1Shape
+  , mainPrintResumeKey
+  , mainPrintThunkKey
+  , mainResumeInnerKey
+  , mainResumeOuterKey
+  , mainRunContProof
+  , mainRunContinuationShape
+  , mainRunForwardShape
+  , mainWMainProof
+  , mainWMainShape
+  , mainWRunImportShape
   )
 
 -- | Routing-only shape facts for one closed REF\/VOID candidate: the
@@ -516,6 +541,44 @@ classifyRefJoin msg
   | any (`isPrefixOf` msg) contradictionMarkers = RefJoinContradiction msg
   | otherwise = RefScopeDecline msg
 
+-- | Placement and declaration markers for the STM Main lane: a
+-- lowering refusal carrying one of these fragments contradicts the
+-- coordinator-derived request (missing or disagreeing placement
+-- declaration, import row or resume row), so it refuses as a join
+-- contradiction. Every other Main refusal names a source-shape
+-- deviation (including the owed-work messages), so it stays a scope
+-- decline. The fragments are closed: no source-shape deviation
+-- message carries them (source arity disagreements say "disagrees
+-- with its spine", never "with its declaration" or "with source
+-- arity"; source "stm-main continuation ..." messages always say
+-- "run continuation").
+mainContradictionMarkers :: [String]
+mainContradictionMarkers =
+  [ "has no declared info"
+  , "declares an identity more than once"
+  , "disagrees with its declaration"
+  , "declaration disagrees with source arity"
+  , "has no placed resume decl"
+  , "declares a resume identity more than once"
+  , "kind is not a resume"
+  , "arity disagrees with the single incoming result"
+  , "index disagrees with the entry block allocation"
+  , "imported target has no declared import"
+  , "import decl declares an identity more than once"
+  , "imported target has no info index"
+  , "import info declares an identity more than once"
+  , "import info index is negative"
+  ]
+
+-- | Classify one STM Main lowering refusal: placement and
+-- declaration disagreements refuse as join contradictions, every
+-- other refusal (unprovable source shapes, owed work) stays a scope
+-- decline.
+classifyMainJoin :: String -> RefJoinRefusal
+classifyMainJoin msg
+  | any (`isInfixOf` msg) mainContradictionMarkers = RefJoinContradiction msg
+  | otherwise = RefScopeDecline msg
+
 -- | Classify one forwarding-family message: recognition names a shape
 -- outside every lowering lane (the VOID-only REF lane cannot bank two
 -- physical refs, Apply keeps exact-arity functions on the direct path,
@@ -574,3 +637,143 @@ refForwardTailAttempt doc imports statics entries (ident, _, _) docHash srcHash 
     ctx = refBuildContext imports statics decls
     entryDecl (i,l,infs) = refDeclFor i l
       [info | info <- infs, miName info == "b" ++ show l, miIndex info == fromInteger l, miKind info == Function]
+
+-- | Resolve the extra placement declarations one Main lowering
+-- verifies beyond its own entry declaration: a wrapper's callee is
+-- import-resolved (no extra declaration); a forward needs its
+-- continuation entry declaration; a continuation needs its worker
+-- entry declaration, its owned-tail result-target declaration (an
+-- imported tail resolves through the imports table instead), and its
+-- two coordinator-placed resume declarations at entry-index +1/+2.
+-- A driver needs one entry declaration per worker level, one
+-- coordinator-placed resume declaration per level at entry-index
+-- +level, and three coordinator-placed print-finale declarations per
+-- print level; a unit main1 needs its single resume declaration at
+-- entry-index +1.
+-- Every placed row is resolved through 'refDeclFor' over the placed
+-- entry triples, so a missing or disagreeing row refuses here with
+-- its precise message instead of reaching the lowering undeclared.
+mainExtraDecls :: AstDoc -> [(LM.Identity, Integer, [MethodInfo])] -> LM.Identity -> Int -> Either RefJoinRefusal [RefInfoDecl]
+mainExtraDecls doc entries ident entryIdx = do
+  kind <- case classifyMainBinding doc ident of
+    Right found -> Right found
+    Left why -> Left (RefJoinContradiction
+      ("STM Main entry classification disagrees with source: " ++ why))
+  case kind of
+    KindWRunImport _ -> Right []
+    KindRunForward contKey -> (: []) <$> placedDecl "forward continuation" contKey
+    KindRunContinuation _ -> do
+      proof <- case mainRunContProof doc ident of
+        Right found -> Right found
+        Left why -> Left (RefJoinContradiction
+          ("STM Main continuation proof disagrees with source: " ++ why))
+      workerDecl <- placedDecl "continuation worker" (mrcWorker proof)
+      targetDecls <- case mrcTail proof of
+        ContTailOwned target _ -> (: []) <$> placedDecl "continuation result target" target
+        ContTailImport _ _ -> Right []
+        ContTailRebox _ -> Right []
+      unless (toInteger entryIdx + 2 <= 2147483647)
+        (Left (RefJoinContradiction
+          ("STM Main continuation resume placement exceeds Info-index bounds: "
+            ++ LM.prettyIdentity ident)))
+      let outerDecl = RefInfoDecl (mainResumeOuterKey ident) ReturnPoint 1 (entryIdx + 1) ("b" ++ show (entryIdx + 1))
+          innerDecl = RefInfoDecl (mainResumeInnerKey ident) ReturnPoint 1 (entryIdx + 2) ("b" ++ show (entryIdx + 2))
+      Right (workerDecl : targetDecls ++ [outerDecl, innerDecl])
+    KindWMainDriver -> do
+      proof <- case mainWMainProof doc ident of
+        Right found -> Right found
+        Left why -> Left (RefJoinContradiction
+          ("STM Main driver proof disagrees with source: " ++ why))
+      let levels = mwmLevels proof
+          count = length levels
+      unless (toInteger entryIdx + toInteger count + 1 <= 2147483647)
+        (Left (RefJoinContradiction
+          ("STM Main driver resume placement exceeds Info-index bounds: "
+            ++ LM.prettyIdentity ident)))
+      workerDecls <- mapM (placedDecl "driver worker" . fst) levels
+      printDecls <- case mwmTail proof of
+        WMainDirect _ -> Right []
+        WMainPrint _ ->
+          let printRow i which rowKind arity off =
+                RefInfoDecl (if which == "hput"
+                               then mainPrintResumeKey ident i which
+                               else mainPrintThunkKey ident i which)
+                  rowKind arity (entryIdx + count + 3 * (i - 1) + off)
+                  ("b" ++ show (entryIdx + count + 3 * (i - 1) + off))
+          in Right [ printRow i which rowKind arity off
+                   | i <- [1 .. count]
+                   , (which, rowKind, arity, off) <-
+                       [("outer", Thunk, 0, 1), ("inner", Thunk, 0, 2), ("hput", ReturnPoint, 1, 3)] ]
+      let resumeDecl level = RefInfoDecl (mainDriverResumeKey ident level)
+            ReturnPoint 1 (entryIdx + level) ("b" ++ show (entryIdx + level))
+      Right (workerDecls ++ map resumeDecl [1 .. count] ++ printDecls)
+    KindMain1Unit -> do
+      let resumeDecl = RefInfoDecl (mainMain1ResumeKey ident)
+            ReturnPoint 1 (entryIdx + 1) ("b" ++ show (entryIdx + 1))
+      Right [resumeDecl]
+    _ -> Left (RefJoinContradiction
+      ("STM Main attempt engages a non-lowered Main family: " ++ LM.prettyIdentity ident))
+  where
+    placedDecl role key = case
+      [decl | (i, l, infs) <- entries, i == key, Just decl <- [refDeclFor i l infs]] of
+      [decl] -> Right decl
+      _ -> Left (RefJoinContradiction
+        ("STM Main " ++ role ++ " placement disagrees with source block allocation: "
+          ++ LM.prettyIdentity key))
+
+-- | Derive the authoritative lowering context for one Main entry
+-- plus its bound document item: the entry declaration resolved
+-- through 'refDeclFor' over the placed entry triples, the extra
+-- declarations from 'mainExtraDecls', and the validated request
+-- tables. Shared by the lowering attempt and the collection join
+-- gate so both derive the identical context.
+mainJoinContext :: AstDoc -> [LM.Import] -> [LM.StaticEntry] -> [(LM.Identity, Integer, [MethodInfo])] -> LM.Identity -> Either RefJoinRefusal (RefContext, AstItem)
+mainJoinContext doc imports statics entries ident = do
+  (labelNum, infos) <- case [(l, infs) | (i, l, infs) <- entries, i == ident] of
+    [(l, infs)] -> Right (l, infs)
+    _ -> Left (RefJoinContradiction
+      ("STM Main entry placement disagrees with source block allocation: "
+        ++ LM.prettyIdentity ident))
+  agreeStaticKinds doc imports statics
+  item <- case mainBindingItem doc ident of
+    Just found -> Right found
+    Nothing -> Left (RefJoinContradiction
+      ("STM Main entry placement disagrees with source block allocation: "
+        ++ LM.prettyIdentity ident))
+  entryDecl <- case refDeclFor ident labelNum infos of
+    Just decl -> Right decl
+    Nothing -> Left (RefJoinContradiction
+      ("STM Main entry placement disagrees with source block allocation: "
+        ++ LM.prettyIdentity ident))
+  extraDecls <- mainExtraDecls doc entries ident (ridInfoIndex entryDecl)
+  Right (refBuildContext imports statics (entryDecl : extraDecls), item)
+
+-- | Attempt one placed entry through the STM Main lane: engage it,
+-- derive the context from the validated request tables plus the
+-- entry declaration and the lowering-verified extra declarations,
+-- and lower. Engagement is the three lowered shapes only
+-- ('mainWRunImportShape', 'mainRunForwardShape',
+-- 'mainRunContinuationShape'); anything else keeps the caller's own
+-- verdict with 'Nothing'. 'Just' carries the lane verdict. Lowering
+-- refusals classify through 'classifyMainJoin' (parent-owned
+-- mapping: unprovable-source refusals stay scope declines,
+-- placement and declaration disagreements refuse as join
+-- contradictions).
+mainAttempt
+  :: AstDoc
+  -> [LM.Import]
+  -> [LM.StaticEntry]
+  -> [(LM.Identity, Integer, [MethodInfo])]
+  -> (LM.Identity, Integer, [MethodInfo])
+  -> String
+  -> String
+  -> Maybe (Either RefJoinRefusal [FinishedMethod])
+mainAttempt doc imports statics entries (ident, _, _) docHash srcHash
+  | not (mainWRunImportShape doc ident || mainRunForwardShape doc ident
+      || mainRunContinuationShape doc ident || mainWMainShape doc ident
+      || mainMain1Shape doc ident) = Nothing
+  | otherwise = Just $ do
+      (ctx, item) <- mainJoinContext doc imports statics entries ident
+      case lowerMainBindingMethod ctx docHash srcHash doc item of
+        Right methods -> Right methods
+        Left why -> Left (classifyMainJoin why)
