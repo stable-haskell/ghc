@@ -2219,6 +2219,93 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
+Updated 2026-10-31 15:42 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
+older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in
+AGENTS.md and11 goal files; temporary reservation released. Root supervises,
+reviews consequential deltas and owns final integration/fullbuild/install.
+Muse owns large outcomes, decomposition, isolated children and author fixes.
+No push. Max6 writers including all descendants; one global heavy job.
+
+| Owner | Actual work / reserved paths | Next runnable result / dependency |
+| --- | --- | --- |
+| Root | `jvm-ghc-wt-0029-recovery-20261028`, final integration/review, CURRENT/manifests and full build/install | Consume corrected STM helper/Main candidate; one assembled install and original70B acceptance once actual helper/Main compiles. Preserve passing prefix. |
+| Compiler Muse d6d819b2 | `jvm-ghc-wt-muse-scheduling-current-20261031`; native STM families, producer/collection/envelope and mechanical Java replay; max2 isolated source-only children | Implement captured sat entry/action pair, remaining helper effects and explicit Main continuations; fix receiver/tail-bound review; run actual captured helper/Main diagnostics. |
+| Runtime Muse9d720d2b | `jvm-ghc-wt-muse-addr-wrap-current-20261031` at8cde38732; Addr.java byte-read arithmetic and new independent byte-read regressions; max1 isolated source-only child | Deliver native-parity candidate/meaningful tests; preserve two conflicting existing StaticRead8Check assertions and propose exact reconciliation separately. No landing before contract/expectation decision. |
+| Earlier runtime/performance/ledger authors | Terminal deliveries retained; no native Codex refill | D00240+12 and D03044 runtime checks integrated; completed startup measurements retained. Do not count terminal/queued workers as implementation. |
+
+Verified live: compiler PID78762, restarted SAME session/product tree15:40:32
+immediately after prior normal completion15:38:29 (1320.75s). Runtime PID73410
+started15:37:47. Root+two parents are active; new child starts not yet verified.
+Ready child outcomes are real helper/Main implementation and independent
+byte-read regressions; parents must reserve stable seams and refill useful
+slots. No duplicate owners or idle-as-implementation counts.
+
+Compiler branch deliveries: ca7a97740 corrects signed64 `Fiber.w[0]` result
+and dispatcherstatus2;39866b5d4/e8167f38f add bool-push validation;
+000561bfe wires directcatchSTM. Four native targets PASS54.276s at e816;
+full producer closure builds200modules PASS64.355s at000561. Root's actual
+captured-helper probe on e816 builds201modules PASS9.918s, then refuses
+`let is outside the producer scope` (0.042s). Captured sat action remains
+unimplemented; Main classifier passing is preparation, not actual execution.
+Java replay compile hit a mechanical dangling Javadoc. Remaining review:
+require native receiver parity; bound Java suffix accesses on truncated input.
+No new installedSTM or Goal29 completion claim. Exact results:
+`/private/tmp/jvm-ghc-stm-parent-check-1528`,1531 and
+`/private/tmp/jvm-ghc-stm-current-e816-1529-check`.
+
+Runtime input: pinned nativeO0/O1 restoration probe prints
+`(1,65,65,65,66,65)\n`; separate char/Int8 probe prints `(65,65)\n`.
+Bound currentRTS returns char65 but refuses Int8 at that restored effective
+address. Existing StaticRead8Check refusal expectations remain unchanged.
+Native/component evidence, not installedHaskell/JVM qualification. Bindings:
+`.build/deliverables/runtime-addr-wrap-native-20261031/accepted-bindings.json`.
+
+**Next functional milestone:** original catchSTM/orElse program compiled from
+fresh source by installed native CLI, copied standalone JAR prints the protected
+70B output with empty stderr/exit0. Muse owns implementation; Root owns final
+integration/install/acceptance. Dependency: captured helper sat/action/effect
+and Main continuation lowering. No new interface approval is pending for the
+existing six STM frame/effect APIs. Preserve canonical CAF entry and ADR0018
+logical VOID arity, physical banks, explicit stack and real `runMainIO`.
+
+**Last qualified installation:** `/private/tmp/jvm-ghc-install-0029-scheduling-2e3c220`,
+source2e3c220f1. Fresh native scheduling and two copied JAR runs PASS92.056s
+(exact48B); fresh installed Hello and two copied runs PASS90.390s
+(`Hello JVM!\n`, empty stderr,exit0). Hello JAR SHA6e9b3c6a6d35edf03290e10f4969a56c826f27af9ca7b4ad50dc61a2d67e38da.
+Bindings `.build/deliverables/native-scheduling-20261031/accepted-bindings.json`.
+Do not rebuild/rerun unchanged pruning or revive whole-CLI Python denial:
+optimized planner6a064/e09fa511 and bootarchive09a0639f retain qualified
+fresh/changed/prune/publication evidence. Goal29 ordinary native-first routing
+still refuses unsupported source rather than Java STG lowering. Historical
+Java lowering snapshots are references, not current path claims.
+
+**Execution limits:** authors may run focused checks ONLY through immutable
+`/private/tmp/jvm-ghc-apply-batch-supervise.py UNIQUE_OUT normal <argv>` and
+its atomic global heavy lock. Children source-only. Root alone setup/fullbuild/
+install. Guard75=busy; keep source work, no retryloop. No cap/lease/oracle edits.
+Reuse own bound caches, unique immutable logs; no cold broad rebuild each edit.
+Compiler source deadline16:49:22 (192steps/invocation, cumulative2GiBjournal,
+RSS4GiB/proc24/growth25GiB/nooutput1200). Runtime deadline16:37:47
+(192steps, cumulative512MiBjournal,RSS2GiB/proc12/growth5GiB/nooutput1200).
+Chosen windows stay within existing4h hard reference; product caps unchanged.
+Old child-lease replay hydration failure and uncertain old trees are preserved;
+never clean/reuse uncertain leases. Existing external OWNERSHIP/status files
+hold current session IDs/boundaries; concise Root feedback replaces historical
+full packets, whose original bytes remain archived.
+
+**Ledger:** latest named official selections remain separately1/1 at their
+own bound commits (T7689,cgrun007-010); latest attributable09dcd63d7090cb1e4b3f5dc44168724a58d1497c.
+Global historical total unavailable; no currentHEAD5/5 or primop-count increase.
+Native custom/component cases above are not official harness passes. Latest
+query `.build/ghc-testsuite/ledger-report-20261031T1455.json`.
+
+### Retained CURRENT snapshot before 2026-10-31 15:42 consolidation
+
+The following is historical evidence/status; the single CURRENT table above
+supersedes its owner/process/next-command statements.
+
+## CURRENT roster (one table; no new framework)
+
 Updated 2026-10-31 15:39 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in live
 AGENTS.md and11 goal markdown paths; temporary docs reservation released.
