@@ -1047,7 +1047,14 @@ boolPushAdmission = do
     (run install 2 == Right ())
   assert "bool-push swapped re-entry refuses"
     (run (take 21 install ++ [FLdcInt 4] ++ drop 22 install) 2
-      == Left ("bool frame push success edge does not re-enter the first Pap action at method(hs/u/M.b0)"))
+      == Left ("bool frame push success edge does not re-enter the first frame operand at method(hs/u/M.b0)"))
+  assert "bool-push stray prologue Pap refuses"
+    (checkFrameDiscipline "ctx"
+      ([FLabel "b0"] ++ pap 5 ++ [FLoadRef 1] ++ pap 3 ++ pap 4 ++
+       [ retryPush, FIfNe "b0ok", FLoadRef 1, failed
+       , FIReturn, FLabel "b0ok", FLoadRef 1] ++ pap 3 ++
+       [ enterNullary, FIReturn ] )
+      == Left ("bool frame push carries a stray Pap window at ctx"))
   assert "bool-push altered entry triple refuses"
     (isLeft (run (take 24 install ++
       [FInvokeStatic "ghcjvm.rts.Apply" "applyVoid" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"] ++
@@ -1055,6 +1062,16 @@ boolPushAdmission = do
   assert "bool-push missing install refuses"
     (run (take 12 install ++ drop 13 install) 2
       == Left ("frame carrier without a reserve or pop role at method(hs/u/M.b0)"))
+  assert "bool-push missing failure edge refuses before the legacy vacuous pass"
+    (checkFrameDiscipline "ctx" (take 15 install ++ drop 16 install)
+      == Left ("bool frame push lacks exactly one reserve_failed return at ctx"))
+  assert "bool-push single-operand catchSTM# install refuses"
+    (checkFrameDiscipline "ctx"
+      ([FLabel "b0", FLoadRef 1] ++ pap 3 ++
+       [stmPush, FIfNe "b0ok", FLoadRef 1, failed
+       , FIReturn, FLabel "b0ok", FLoadRef 1] ++ pap 3 ++
+       [enterNullary, FIReturn] )
+      == Left ("bool frame push operand is neither a Pap window nor a slot action at ctx"))
   assert "bool-push retargeted branch refuses"
     (isLeft (run (replaceAt 13 (FIfNe "b0") install) 2))
   assert "bool-push stray push effect refuses"
@@ -1068,13 +1085,20 @@ boolPushAdmission = do
   assert "bool-push forged install descriptor refuses"
     (isLeft (run (replaceAt 12 (FInvokeStatic "ghcjvm.rts.CatchRetryFrame" "push"
       "(Lghcjvm/rts/Fiber;)Z") install) 2))
-  assert "bool-push single-operand catchSTM# role validates"
+  assert "bool-push sat-style catchSTM# role validates"
     (checkFrameDiscipline "ctx"
-      ([FLabel "b0", FLoadRef 1] ++ pap 3 ++
+      ([FLabel "b0", FLoadRef 1, FLoadRef 6] ++ pap 3 ++
        [stmPush, FIfNe "b0ok", FLoadRef 1, failed
-       , FIReturn, FLabel "b0ok", FLoadRef 1] ++ pap 3 ++
+       , FIReturn, FLabel "b0ok", FLoadRef 1, FLoadRef 6] ++
        [enterNullary, FIReturn] )
       == Right ())
+  assert "bool-push sat slot mismatch refuses"
+    (checkFrameDiscipline "ctx"
+      ([FLabel "b0", FLoadRef 1, FLoadRef 6] ++ pap 3 ++
+       [stmPush, FIfNe "b0ok", FLoadRef 1, failed
+       , FIReturn, FLabel "b0ok", FLoadRef 1, FLoadRef 7] ++
+       [enterNullary, FIReturn] )
+      == Left ("bool frame push success edge does not re-enter the first frame operand at ctx"))
   assert "bool-push single-operand atomically# role validates"
     (checkFrameDiscipline "ctx"
       ([FLabel "b0", FLoadRef 1] ++ pap 3 ++
@@ -1082,6 +1106,13 @@ boolPushAdmission = do
        , FIReturn, FLabel "b0ok", FLoadRef 1] ++ pap 3 ++
        [enterNullary, FIReturn] )
       == Right ())
+  assert "bool-push two-operand atomically# install refuses"
+    (checkFrameDiscipline "ctx"
+      ([FLabel "b0", FLoadRef 1] ++ pap 3 ++ pap 4 ++
+       [atomicPush, FIfNe "b0ok", FLoadRef 1, failed
+       , FIReturn, FLabel "b0ok", FLoadRef 1] ++ pap 3 ++
+       [enterNullary, FIReturn] )
+      == Left ("bool frame push success edge does not re-enter the first frame operand at ctx"))
   assert "bool-push normal CatchFrame geometry never takes this role"
     (checkFrameDiscipline "ctx"
       ([FLabel "b0", FLoadRef 1] ++ pap 3 ++

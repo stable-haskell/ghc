@@ -1799,8 +1799,8 @@ checkPapOperand ctx owner moduleMethods = go
 -- count.
 checkFrameDiscipline :: String -> [FinishedOp] -> Either String ()
 checkFrameDiscipline ctx code
-  | not (any isFrameInvoke code) = Right ()
   | hasBoolPush = checkBoolPushRole
+  | not (any isFrameInvoke code) = Right ()
   | hasApplicationPush && not hasReserve =
       Left ("application frame push without a reserve at " ++ ctx)
   | hasReserve = do
@@ -1845,10 +1845,14 @@ checkFrameDiscipline ctx code
     -- frame-push static, the @IfNe@ success edge, the untouched
     -- @reserveFailed@ failure return, and the success edge re-entering
     -- the SAME first @Pap@ action through @Stm.enterNullaryAction@.
-    -- The Pap windows keep their generic 'checkPapOperand' admission
-    -- (owned infos load, declared FUNCTION target); this role only
-    -- pins that the re-entered action is the first operand, never a
-    -- swapped sibling, with no raw pushes or pops anywhere.
+    -- The sat lane generalizes the operand to a captured-action slot
+    -- load behind a bind\/capture prologue; the Pap windows keep their
+    -- generic 'checkPapOperand' admission (owned infos load, declared
+    -- FUNCTION target). This role only pins operand identity (first
+    -- operand re-entered, never a swapped sibling), the install count
+    -- pinned by the push triple (two objects for the two-object
+    -- pushes, one for @AtomicallyFrame.push@), a straight-line
+    -- prologue, and no raw pushes, pops or second entry call.
     boolPushTriples =
       [ ("ghcjvm.rts.CatchRetryFrame", "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z")
       , ("ghcjvm.rts.CatchStmFrame", "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)Z")
@@ -1867,34 +1871,72 @@ checkFrameDiscipline ctx code
         (Left ("bool frame push carries raw push or pop effects at " ++ ctx))
       unless (length failedAt == 1)
         (Left ("bool frame push lacks exactly one reserve_failed return at " ++ ctx))
+      unless (length [() | FInvokeStatic o n d <- code, (o, n, d) == enterTriple] == 1)
+        (Left ("bool frame push carries more than its entry call at " ++ ctx))
       p <- case boolPushAt of
         [p'] -> Right p'
         _ -> Left ("bool frame push is not exactly one install at " ++ ctx)
-      _ <- case take p code of
-        (FLabel _ : FLoadRef 1 : rest) -> prefixPaps rest
-        _ -> Left ("bool frame push prefix is not the fiber plus Pap operands at " ++ ctx)
+      pushTriple <- case drop p code of
+        (FInvokeStatic o n d : _) -> Right (o, n, d)
+        _ -> Left ("bool frame push install is not a frame-push static at " ++ ctx)
+      let wantOps = case pushTriple of
+            (_, _, "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Z") -> 1 :: Int
+            _ -> 2 :: Int
+      (operandsRev, prefix) <- parsePushOperands wantOps (reverse (take p code))
+      let operands = reverse operandsRev
+      case prefix of
+        (FLabel _ : middle) -> mapM_ forbidPrologueControl middle >> Right ()
+        _ -> Left ("bool frame push prefix is not a labeled entry prologue at " ++ ctx)
       success <- case drop p code of
         (FInvokeStatic _ _ _ : FIfNe ok : FLoadRef 1 : FInvokeVirtual o n d : FIReturn : FLabel ok' : FLoadRef 1 : rest)
           | (o, n, d) == failedTriple && ok == ok' -> Right rest
         _ -> Left ("bool frame push lacks its exact install-failure edge at " ++ ctx)
-      windows <- case success of
-        (FLoadRef 0 : FGetField _ "infos" "[Lghcjvm/rts/Info;" : FLdcInt _ : FArrayLoad : FInvokeStatic po pn pd : FInvokeStatic eo en ed : FIReturn : [])
-          | (po, pn, pd) == papTriple && (eo, en, ed) == enterTriple ->
-              Right (papWindows code)
+      -- Operands and actions ride 'Either': 'Left' a complete owned
+      -- Pap window, 'Right' a captured-action slot. No new datatype.
+      (action, afterAction) <- case success of
+        (FLoadRef 0 : FGetField _ "infos" "[Lghcjvm/rts/Info;" : FLdcInt _ : FArrayLoad : FInvokeStatic po pn pd : rest)
+          | (po, pn, pd) == papTriple -> Right (Left (take 5 success) :: Either [FinishedOp] Int, rest)
+        (FLoadRef slot : rest) | slot >= 2 -> Right (Right slot :: Either [FinishedOp] Int, rest)
+        _ -> Left ("bool frame push success edge re-enters neither a Pap nor a slot action at " ++ ctx)
+      case afterAction of
+        [FInvokeStatic eo en ed, FIReturn] | (eo, en, ed) == enterTriple -> Right ()
         _ -> Left ("bool frame push success edge does not re-enter through enterNullaryAction at " ++ ctx)
-      unless (reentersFirst windows)
-        (Left ("bool frame push success edge does not re-enter the first Pap action at " ++ ctx))
-    reentersFirst ws = case ws of
-      (first : _ : _) -> case reverse ws of
-        (final : _) -> final == first
-        [] -> False
-      _ -> False
-    prefixPaps ops = case ops of
-      (FLoadRef 0 : FGetField _ "infos" "[Lghcjvm/rts/Info;" : FLdcInt _ : FArrayLoad : FInvokeStatic po pn pd : rest)
-        | (po, pn, pd) == papTriple -> case rest of
-            [] -> Right (1 :: Int)
-            _ -> fmap (+ 1) (prefixPaps rest)
-      _ -> Left ("bool frame push prefix carries a non-Pap operand at " ++ ctx)
+      firstOp <- case operands of
+        (first : _) -> Right first
+        _ -> Left ("bool frame push carries no frame operand at " ++ ctx)
+      case (firstOp, action) of
+        (Left w, Left w') | w == w' -> Right ()
+        (Right s, Right s') | s == s' -> Right ()
+        _ -> Left ("bool frame push success edge does not re-enter the first frame operand at " ++ ctx)
+      unless (length (papWindows code) == papOperandCount operands + papActionCount action)
+        (Left ("bool frame push carries a stray Pap window at " ++ ctx))
+    parsePushOperands :: Int -> [FinishedOp] -> Either String ([Either [FinishedOp] Int], [FinishedOp])
+    parsePushOperands 0 revOps = Right ([], reverse revOps)
+    parsePushOperands count revOps = case revOps of
+      (FInvokeStatic po pn pd : FArrayLoad : FLdcInt idx : FGetField fo fn fd : FLoadRef 0 : rest)
+        | (po, pn, pd) == papTriple -> do
+            (ops, prefix) <- parsePushOperands (count - 1) rest
+            Right (Left [FLoadRef 0, FGetField fo fn fd, FLdcInt idx, FArrayLoad, FInvokeStatic po pn pd] : ops, prefix)
+      (FLoadRef slot : rest) | slot >= 2 -> do
+        (ops, prefix) <- parsePushOperands (count - 1) rest
+        Right (Right slot : ops, prefix)
+      _ -> Left ("bool frame push operand is neither a Pap window nor a slot action at " ++ ctx)
+    forbidPrologueControl op = case op of
+      FLabel _ -> Left ("bool frame push prologue carries control flow at " ++ ctx)
+      FGoto _ -> Left ("bool frame push prologue carries control flow at " ++ ctx)
+      FIfNe _ -> Left ("bool frame push prologue carries control flow at " ++ ctx)
+      FIfEq _ -> Left ("bool frame push prologue carries control flow at " ++ ctx)
+      FIfLt _ -> Left ("bool frame push prologue carries control flow at " ++ ctx)
+      FIReturn -> Left ("bool frame push prologue carries control flow at " ++ ctx)
+      FAReturn -> Left ("bool frame push prologue carries control flow at " ++ ctx)
+      FReturn -> Left ("bool frame push prologue carries control flow at " ++ ctx)
+      _ -> Right ()
+    papOperandCount = length . filter isPap
+      where
+        isPap (Left _) = True
+        isPap _ = False
+    papActionCount (Left _) = 1
+    papActionCount _ = 0
     papWindows ops =
       [ take 5 (drop j ops)
       | (j, FLoadRef 0) <- zip [0 :: Int ..] ops

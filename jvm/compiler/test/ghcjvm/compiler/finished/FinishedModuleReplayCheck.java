@@ -1546,6 +1546,10 @@ public final class FinishedModuleReplayCheck {
         boolGood.replace(ENTER_NULLARY, APPLY_VOID));
     expectVerifyRefused("bool-push missing install refuses",
         boolGood.replace(RETRY_PUSH + ",", ""));
+    expectVerifyRefused("bool-push missing failure edge refuses",
+        boolGood.replace(RESERVE_FAILED + ",", ""));
+    expectVerifyRefused("bool-push single-operand two-object install refuses",
+        boolGood.replace(papWindow(4) + ",", ""));
     expectVerifyRefused("bool-push retargeted branch refuses",
         boolGood.replace("\"target\":\"b0ok\"", "\"target\":\"b0\""));
     expectVerifyRefused("bool-push stray push effect refuses",

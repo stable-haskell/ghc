@@ -2400,6 +2400,19 @@ native-stm-app-lower-check-build: ## Strict STM application lowering checks (exa
 	  native-hs/plan-model/ModuleStmAppLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-app-lower-check"
 
+.PHONY: native-stm-main-lower-check-build
+.NOTPARALLEL: native-stm-main-lower-check-build
+native-stm-main-lower-check-build: ## Strict STM Main lowering checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stmmainlowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-main-lower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-main-lower-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleStmMainLowerCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-main-lower-check"
+
 .PHONY: native-module-body-check-build
 .NOTPARALLEL: native-module-body-check-build
 native-module-body-check-build: ## Strict additive body/block contract checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
