@@ -75,6 +75,8 @@ module ModuleStmSeq
   , stmWriteValueDiagnosis
   , sourceWriteValueParts
   , lowerStmWriteValueMethod
+  , isVoidToken
+  , conStaticSlot
   , StmRaiseCafShape (..)
   , stmRaiseCafShape
   , stmRaiseCafFacts

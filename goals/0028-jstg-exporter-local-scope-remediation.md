@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 17:49 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
+Updated 2026-10-31 18:25 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical docs af5c1feb4 adopted fd0685a92 in
 AGENTS.md and11 goal files; temporary reservation released. Root supervises,
 reviews consequential deltas and owns final integration/fullbuild/install.
@@ -2233,23 +2233,35 @@ No push. Max6 writers including all descendants; one global heavy job.
 | Runtime Muse9d720d2b | Terminal normal15:52:55; clean candidate38b8d6625 in `jvm-ghc-wt-muse-addr-wrap-current-20261031`; author retained, no live child | New26componentPASS and nativeO0/O1(-128,128) verified; operator choice pending for two conflicting old assertions (proposed bytevalues0/127). Not integrated. No unused-author-as-active count. |
 | Earlier runtime/performance/ledger authors | Terminal deliveries retained; no native Codex refill | D00240+12 and D03044 runtime checks integrated; completed startup measurements retained. Do not count terminal/queued workers as implementation. |
 
-Verified live: compiler Muse PID54996 resumed SAME session/product tree at
-17:48:04 with substantial entry-semantics feedback, max141 remaining parent
-steps after51 completed, unchanged18:53 deadline/cumulative caps. Root's earlier
-OS-only/public-status child count was wrong: Muse had started a new in-process
-Main author01a1910e-d402 at about17:24. Root's source-feedback SIGINT17:46 also
-cancelled that child. No heavy job was running. The child's dirty MainLower
-partial (1121 added/150 removed lines, Check not yet changed) was retained with
-cleanup settled `no_remove`; its session01a1910f-0f7e and isolated worktree remain
-intact. Parent must continue/harvest that retained author and work, not replace
-it with the older zero-op delivery. Full correction recorded externally in
-`source-review-boundary-1746.json`; do not infer in-process child activity from
-`ps`. Read `subagent.control.status_updated/result_ready` and child terminal
-records. Currently parent resumed, no child yet verified resumed; earlier three
-children completed. Up to3 isolated source-only children/no grandchildren;
-Root1+compiler1+children3+reservedruntimeparent1<=6. Runtime remains terminal
-on the selected address behavior choice. Source implementation continues under
-one owner; no competing writer or qualification restart.
+Verified live: compiler Muse PID85687 resumed SAME session/product tree at
+18:22:05, max98 remaining parent steps (51+43 used), unchanged18:53 deadline
+and cumulative caps. Root serialized the demonstrated one-character descriptor
+fix plus removal of diagnostic-only Trace after repeated patch/harness failures;
+no children or heavy job were live (full child control records and global lease
+checked before SIGINT18:18). Partial parent/child work was preserved. Action
+component committed269a77246; all seven other dirty compiler/wiring files remain
+with Muse. Parent is explicitly assigned FIRST to continue the retained Main
+partial and real whole-entry effect authors concurrently, before further parent
+comment/test work. Actual resumed children must be verified through controls;
+queued assignments do not count as active. Root integration/fullbuild/install
+ownership and max3 source-only children/no grandchildren remain.
+
+Earlier Root OS-only child count was wrong: a Main author had run about17:24 to
+17:46 before the source-feedback interruption cancelled it. Its1121line partial,
+childcontext01a1910f-0f7e and settled retained dirty tree remain intact. Continue
+that author, do not substitute the older zero-op delivery. Runtime remains
+terminal on its genuine selected-address-behavior choice. Do not infer in-process
+child activity from `ps`; use subagent control and terminal records.
+
+**Accepted current source component:** Muse269a77246 integrated59ed181bd adds
+source-proven boxed sat-action lowering and maintained Make/checks. Corrected
+author-worktree check PASS4.237s. Root integration first exposed two missing
+existing helper exports (preserved1821 failure); exporting only `isVoidToken`
+and `conStaticSlot` makes the Root strict build/check PASS3.135s at1824.
+One partial source component accepted, zero registeredprimop additions; no whole
+helper/Main/installed70B pass claimed. Full-entry continuation and private-label
+placement findings remain open. Bindings:
+`.build/deliverables/native-stm-sat-action-20261031/accepted-bindings.json`.
 
 The16:56 source stop was a controller directory-size observation timeout,
 not a reported resource breach. Preserved result/logs remain outside Git.
@@ -2347,7 +2359,7 @@ requirements remain explicit; no fullGoal29 claim.
 its atomic global heavy lock. Children source-only. Root alone setup/fullbuild/
 install. Guard75=busy; keep source work, no retryloop. No cap/lease/oracle edits.
 Reuse own bound caches, unique immutable logs; no cold broad rebuild each edit.
-Compiler source deadline18:53:08 (141remaining parent steps, cumulative2GiBjournal,
+Compiler source deadline18:53:08 (98remaining parent steps, cumulative2GiBjournal,
 RSS4GiB/proc24/growth25GiB/nooutput1200). Runtime is terminal; its previous deadline16:37:47 and accounting are retained
 (192steps, cumulative512MiBjournal,RSS2GiB/proc12/growth5GiB/nooutput1200).
 Chosen windows stay within existing4h hard reference; product caps unchanged.
