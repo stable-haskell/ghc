@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 09:48 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 09:58 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2261,7 +2261,7 @@ results; they do not qualify actual scheduling Haskell execution.
 | Owner | Actual state / owned paths | Next runnable result / dependency |
 | --- | --- | --- |
 | Root | Active integration/qualification; shared files and sole heavy executor | Check corrected final native scheduling snapshot, production request/lowering, then installed/copied-JAR scheduling acceptance. Preserve passing fd1 installation. |
-| Muse combined native production dee33907 | Live retained source-only workflow in `jvm-ghc-wt-muse-scheduling-clean-20261031`, clean source checkpoint99fc6f947 (14 corrected scheduler/scope/consumer paths); source implementation/integration owner | Finish producer/forwarding/source resume scope/mechanical consumer chain, actual module validation, then Root fresh compiler/install/copied-JAR qualification. All shared feature writes explicitly loaned in its branch; Root executes and final-integrates. |
+| Muse combined native production dee33907 | Live retained source-only workflow in `jvm-ghc-wt-muse-scheduling-clean-20261031`, clean source checkpoint54fd312fa (99fc fourteen-path correction plus native context/Java compatibility); source implementation/integration owner | Finish producer/forwarding/source resume scope/mechanical consumer chain, actual module validation, then Root fresh compiler/install/copied-JAR qualification. All shared feature writes explicitly loaned in its branch; Root executes and final-integrates. |
 | Four Muse child lanes (max) | Forwarding; actual-source scope/emitter plus native+Java validators; producer Envelope/Produce (both scheduler and raise); captured-module regressions. Disjoint file groups, no grandchildren | All four correction children completed and their changes are preserved in99fc. No children counted active at09:41; same parent assignment live. Future child workflows explicitly isolation:true, own-worktree-relative paths, no grandchildren. Parent owns the concrete native validation seam; useful Java compatibility/maintained-target work may proceed independently within actual slots. |
 | Prior source authors | Earlier children and raise actor completed; exact drafts and old worktrees retained, no duplicate active owners | Retained work assembled into source checkpoint; unfinished production wiring now under combined workflow, old writer reservations released. |
 | Memory/runtime component/ledger/oracle authors | Completed/retained | Runtime defects/component work already integrated and packaged92b/fd1; old runtime worktree/untracked reports preserved. No separate acceptance/runtime writer is active. |
@@ -2359,23 +2359,36 @@ private validation or carry its metadata explicitly; mixed profiles must
 refuse rather than forget context. This is current source correction, not
 a reason to rerun a known failing installed build. Muse remains live owner.
 
-Last actual production diagnostic strict197-module compile/link SUCCESS,
-then REFUSES Main.b2 generic one-REF frame validation
-(`native-production-producer-correction-check-8`, 7.344s). The real nested
-forkIO2 handler dependency and multi-row forwarding context were diagnosed
-and source corrections retained. **Concrete remaining dependency:** Muse
-must implement SOURCE-DERIVED scopes through ModuleLexicalCarrierContext,
-Scaffold and Envelope validation before assembly; post-assembly serialization
-alone does not qualify it. Then actual full original module, mechanical Java
-emission, fresh install/source/two copied-JAR acceptance. No installed rebuild
-or identical failed full-module rerun while that seam is missing.
+**Actual native assembly progress:** source checkpoint54fd312fa now carries
+SOURCE-DERIVED scope propagation through CarrierContext/Scaffold/Envelope,
+preserves the legacy private-info lane and restores Java caller compatibility.
+Root adopted missing type/encoder imports and extracted the exhaustive
+forward result formatter to avoid GHC's pattern-analysis limit30, keeping
+strict flags. Actual197-module compile/link SUCCESS, then actual scheduling
+module reaches scoped Main.b3 rather than old generic Main.b2 refusal.
+
+`native-assembly-scopes-0950-check-4` FAIL12.532s exposes concrete mismatch:
+source scope expects incoming MVar projection BEFORE Info pop; emitted resume
+pops Info first. Snapshot-only emitter normalization preserves reserve-first,
+projection/alias order and LIFO payloads, and advances to a second real
+Main.b3 refusal (`check-5`, FAIL22.381s): put value is a unit closure loaded
+from statics, while the exact transfer validator expects a staged local.
+Retained Muse owns source-emitter normalization, bounded value staging and
+actual emitted-method regression. No validator waiver or full-module/JAR pass.
+Original failures and exact bindings/code remain in existing ROOT-CHECK-SLOT.
+Next command: corrected native production module, then mechanical Java
+emission and fresh install/source/two copied-JAR acceptance. Preserve fd1.
 
 **Source execution boundary:** same Muse assignment/contextdee33907 continues
-from99fc in `jvm-ghc-wt-muse-scheduling-clean-20261031`; current controller
-`run-native-production-99fc-continuation.py` (Root tool handle9844), finite
+from54fd in `jvm-ghc-wt-muse-scheduling-clean-20261031`; current controller
+`run-native-production-54fd-correction.py` (Root tool handle83766), finite
 source deadline10:40:45KST, max256steps/RSS4GiB/proc24/cumulativejournal2GiB/
 growth25GiB/no-output1200. Product CPU/heap/wall/retry limits unchanged;
-Root owns the single heavy slot (currently FREE). New source block follows
+Root owns the single heavy slot (currently FREE). Previous native-context
+delivery ended normally09:49:31; retained full-outcome continuation consumes
+new real diagnostics within the SAME10:40 deadline and caps. Additive Make/
+USAGE source edits are explicitly Muse-owned in its branch, superseding stale
+REQUEST deferral labels; Root executes and final-integrates. New source block follows
 completed ownership recovery, not an unchanged product retry or cap reset.
 
 Normal source delivery ended09:23:34. Root preserved all corrections then
