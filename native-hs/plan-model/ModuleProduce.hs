@@ -128,7 +128,7 @@ import ModuleRaiseTail (raiseTailShape)
 import ModuleTerminalForward (TerminalForwardShape (tfsSpells), terminalForwardFacts, terminalForwardShape)
 import ModuleStmSeq (StmRetryShape (srsSpells), StmWriteSeqShape (swsSpells), StmWriteValueShape (swvSpells), stmRaiseCafShape, stmRetryFacts, stmRetryShape, stmWriteSeqFacts, stmWriteSeqShape, stmWriteValueFacts, stmWriteValueShape)
 import ModuleStmApp (catchRetryAppFacts, catchRetryAppShape, summarizeStmAppDiagnosis)
-import ModuleStmAppLower (catchRetryAppOperandRefs)
+import ModuleStmAppLower (catchRetryAppOperandRefs, catchStmDirectDiagnosis, catchStmDirectOperandRefs)
 import ModuleBoxedWordCall (analyzeBoxedWordCall, boxedWordCallShape, bwcCallee)
 import ModuleFpFmaCallLower (fpFmaCallShape)
 import ModuleDoubleFmaCallLower (doubleFmaCallShape)
@@ -139,6 +139,12 @@ import ModuleApplyTailLower (applyValueCallee, staticWordLiteral)
 import ModuleRefTailJoin (RefBodyShape (..), refBodyShape)
 import ModuleRefTailLower (voidPrimIdentity, externalFunctionValue)
 import PlanModel (Plan, mName, mOwner, pDocHash, pMethod, pSrcHash)
+
+-- | Direct @catchSTM#@ application predicate for the producer guards:
+-- the shape diagnosis admits, nothing else.
+isDirectCatchStm :: AstDoc -> LM.Identity -> Bool
+isDirectCatchStm doc ident =
+  either (const False) (const True) (catchStmDirectDiagnosis doc ident)
 
 -- | Per-block method plans supplied by the code-emitter backend,
 -- keyed by (binding identity, producer-assigned block label).
@@ -288,6 +294,7 @@ skeletonPlacement tops doc = do
     else if stmRaiseCafShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if stmRetryShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if catchRetryAppShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    else if isDirectCatchStm doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
     else if supportedCaseShape doc ident then do
     rs <- caseResumeLayout doc ident
     if schedSeqShape doc ident then do
@@ -1203,7 +1210,7 @@ classifyRhs doc ident rhs = case rhs of
     -- are admitted past this gate. STM application dispatch
     -- (catchSTM#/catchRetry#/atomically#) stays outside the producer
     -- scope until its S4 lowering lands.
-    unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident || stmWriteSeqShape doc ident || stmWriteValueShape doc ident || stmRaiseCafShape doc ident || stmRetryShape doc ident || catchRetryAppShape doc ident) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
+    unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident || stmWriteSeqShape doc ident || stmWriteValueShape doc ident || stmRaiseCafShape doc ident || stmRetryShape doc ident || catchRetryAppShape doc ident || isDirectCatchStm doc ident) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
     argSpells <- formalArgReps ident args
     case (update, ccs, args) of
       ("reentrant", _, _ : _) -> do
@@ -1295,6 +1302,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       else if stmRaiseCafShape doc ident then assembleStmRaiseCafAlt ident entryGlobal blockGlobals
       else if stmRetryShape doc ident then assembleStmRetryAlt ident entryGlobal blockGlobals
       else if catchRetryAppShape doc ident then assembleCatchRetryAppAlt ident entryGlobal blockGlobals
+      else if isDirectCatchStm doc ident then assembleCatchStmDirectAlt ident entryGlobal blockGlobals
       else if isJust (summarizeStmAppDiagnosis doc ident) then Left ("STM application dispatch is outside the producer scope: " ++ LM.identityKey ident ++ ": " ++ fromMaybe "internal: STM diagnosis vanished" (summarizeStmAppDiagnosis doc ident))
       else if caseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else case refForwardShape doc ident of
@@ -1506,6 +1514,27 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       operandRefs <- case catchRetryAppOperandRefs shape of
         Just refs -> Right refs
         Nothing -> Left ("internal: STM catchRetry# operands are not top-level values: " ++ LM.identityKey ident_)
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["lifted"]) Nothing Nothing operandRefs Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
+          alt=RefBodyAlt ident_ label Function 1 (fromInteger label) operandRefs [] ["void"] ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    -- Direct @catchSTM#@ application: the same single-void-formal
+    -- reentrant entry contract as the catchRetry lane, but the
+    -- scrutinee is the direct saturated @catchSTM#@ application to two
+    -- owned-global operands (child, handler) in position order. The
+    -- operand workers must be placed with labels by their owning
+    -- outcome first; absence refuses in the assembler. The envelope
+    -- lowers it through the already-checked
+    -- 'lowerCatchStmDirectMethod'; no skeleton, plan or contract is
+    -- consulted.
+    assembleCatchStmDirectAlt ident_ label labels = do
+      unless (labels==[label]) (Left "STM catchSTM# global placement disagrees with source")
+      shape <- case catchStmDirectDiagnosis doc ident_ of
+        Right shape -> Right shape
+        Left why -> Left ("internal: STM catchSTM# placement without a source-proven shape: " ++ LM.identityKey ident_ ++ ": " ++ why)
+      operandRefs <- case catchStmDirectOperandRefs shape of
+        Just refs -> Right refs
+        Nothing -> Left ("internal: STM catchSTM# operands are not top-level values: " ++ LM.identityKey ident_)
       let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["lifted"]) Nothing Nothing operandRefs Nothing
             (Just (BodyInfo ("b"++show label++".info") ["void"] [] Nothing))
           alt=RefBodyAlt ident_ label Function 1 (fromInteger label) operandRefs [] ["void"] ["lifted"]

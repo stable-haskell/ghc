@@ -169,7 +169,7 @@ import ModuleRaiseTail (lowerRaiseTailMethod, raiseTailShape)
 import ModuleTerminalForward (lowerTerminalForwardMethod, terminalForwardShape)
 import ModuleStmSeq (lowerStmRaiseCafMethod, lowerStmRetryMethod, lowerStmWriteTailMethod, lowerStmWriteValueMethod, stmRaiseCafShape, stmRetryShape, stmWriteSeqShape, stmWriteValueShape)
 import ModuleStmApp (catchRetryAppShape)
-import ModuleStmAppLower (lowerCatchRetryAppMethod)
+import ModuleStmAppLower (catchStmDirectDiagnosis, lowerCatchRetryAppMethod, lowerCatchStmDirectMethod)
 import ModuleListConstructorLetLower (listConstructorLetShape)
 import ModuleLazyListTakePlan (lazyListTakeSourceShape)
 import ModuleLazyListTakeMethods (lowerLazyListTakeMethods)
@@ -244,6 +244,12 @@ import System.Timeout (timeout)
 -- finished-module envelope the Java side consumes.
 envelopeSchema :: Integer
 envelopeSchema = 1
+
+-- | Direct @catchSTM#@ application predicate for the envelope guards:
+-- the shape diagnosis admits, nothing else.
+isDirectCatchStm :: AstDoc -> LM.Identity -> Bool
+isDirectCatchStm doc ident =
+  either (const False) (const True) (catchStmDirectDiagnosis doc ident)
 
 -- | Required wire profile tag, distinct from the method profile and
 -- the module request profile.
@@ -477,7 +483,7 @@ collectionEnvelope docHash srcHash raw doc = do
   -- their body alternative from the same probe, so the two agree by
   -- construction. Nullary CAFs still need the scalar/frame plan
   -- first: only probe-claimed bodies take this lane.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || isDirectCatchStm doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> case refBodyShape doc (docIdent binding) of
           Just _ -> True
@@ -698,7 +704,7 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
   -- classified before any scalar selection query.
-  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = lifecycleWorkerShape doc (docIdent binding) || listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || constructorWorkerShape doc (docIdent binding) || algebraicTreeMainShape doc (docIdent binding) || algebraicFunctionShape doc (docIdent binding) || boxedWordCallShape doc (docIdent binding) || raiseTailShape doc (docIdent binding) || terminalForwardShape doc (docIdent binding) || stmWriteSeqShape doc (docIdent binding) || stmWriteValueShape doc (docIdent binding) || stmRaiseCafShape doc (docIdent binding) || stmRetryShape doc (docIdent binding) || catchRetryAppShape doc (docIdent binding) || isDirectCatchStm doc (docIdent binding) || caseShape doc (docIdent binding) || case refForwardShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> case refBodyShape doc (docIdent binding) of
           Just _ -> True
@@ -794,6 +800,10 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
       case lowerCatchRetryAppMethod doc req appAlt of
         Right appMethod -> Right [appMethod]
         Left why -> Left (InvalidDocument ("library STM catchRetry# contradicts its source shape: " ++ why))
+  | [dirAlt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, isDirectCatchStm doc ident] =
+      case lowerCatchStmDirectMethod doc req dirAlt of
+        Right dirMethod -> Right [dirMethod]
+        Left why -> Left (InvalidDocument ("library STM catchSTM# contradicts its source shape: " ++ why))
   | otherwise = helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,infos)
 
 -- Separate the ordinary fallback from accumulated family-pattern guards.
@@ -830,6 +840,10 @@ helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,inf
       case lowerCatchRetryAppMethod doc req appAlt of
         Right appMethod -> Right [appMethod]
         Left why -> Left (InvalidDocument ("library STM catchRetry# contradicts its source shape: " ++ why))
+    Nothing | Just dirAlt <- lookupAlt ident, isDirectCatchStm doc ident ->
+      case lowerCatchStmDirectMethod doc req dirAlt of
+        Right dirMethod -> Right [dirMethod]
+        Left why -> Left (InvalidDocument ("library STM catchSTM# contradicts its source shape: " ++ why))
     Nothing | Just _ <- lookupAlt ident, Just _ <- refForwardShape doc ident ->
       case refForwardTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
         Just (Right fwdMethods) -> Right fwdMethods
@@ -1811,9 +1825,9 @@ classifyItems doc = mapM classify (astItems doc)
             -- shape that dispatches to a proven raise worker, the four
             -- STM terminal-worker shapes (write-seq tail,
             -- write-then-value tail, raise CAF, retry), and the direct
-            -- source-proven STM catchRetry# application shape are
-            -- admitted past it.
-            unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident || stmWriteSeqShape doc ident || stmWriteValueShape doc ident || stmRaiseCafShape doc ident || stmRetryShape doc ident || catchRetryAppShape doc ident)
+            -- source-proven STM application shapes (catchRetry#,
+            -- catchSTM#) are admitted past it.
+            unless (deadEnd /= Just True || raiseTailShape doc ident || terminalForwardShape doc ident || stmWriteSeqShape doc ident || stmWriteValueShape doc ident || stmRaiseCafShape doc ident || stmRetryShape doc ident || catchRetryAppShape doc ident || isDirectCatchStm doc ident)
               (Left ("envelope dead-end body is outside the producer scope: "
                 ++ LM.identityKey ident))
             case typeReps of
