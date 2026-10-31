@@ -167,12 +167,12 @@ checkWriteLit = do
   case methods of
     [m] -> do
       assert "write-lit lowers to one b50 method" (fmName m == "b50")
-      assert "write-lit info is one FUNCTION row at the base"
-        (fmInfos m == [MethodInfo 50 Function "b50" 3 0 0 0 0 False])
+      assert "write-lit info counts the word lane and the ref lane"
+        (fmInfos m == [MethodInfo 50 Function "b50" 3 1 1 0 0 False])
       assert "write-lit method carries the request hashes and descriptor"
         (fmDocHash m == "parksynth" && fmSrcHash m == "parksynth"
           && fmDescriptor m == "(Lghcjvm/rts/Fiber;)I"
-          && fmOwner m == "hs/parksynth/ParkMini" && fmMaxLocals m == 4)
+          && fmOwner m == "hs/parksynth/ParkMini" && fmMaxLocals m == 5)
       let code = fmCode m
       assert "write-lit banks the address and count formals"
         ([ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
@@ -255,33 +255,41 @@ checkWriteFormal = do
   case methods of
     [m] -> do
       assert "write-formal lowers to one b51 method" (fmName m == "b51")
-      assert "write-formal info counts the int formal on the word lane"
-        (fmInfos m == [MethodInfo 51 Function "b51" 4 1 0 0 0 False])
+      assert "write-formal info counts both word-lane formals and the ref lane"
+        (fmInfos m == [MethodInfo 51 Function "b51" 4 2 1 0 0 False])
       assert "write-formal method carries the request hashes and descriptor"
         (fmDocHash m == "parksynth" && fmSrcHash m == "parksynth"
           && fmDescriptor m == "(Lghcjvm/rts/Fiber;)I"
-          && fmOwner m == "hs/parksynth/ParkMini" && fmMaxLocals m == 7)
+          && fmOwner m == "hs/parksynth/ParkMini" && fmMaxLocals m == 10)
       let code = fmCode m
+      assert "write-formal banks the fd, buffer and count without overlap"
+        ([ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0
+         , FArrayLoadLong, FStoreWord 2
+         , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+         , FArrayLoad, FStoreRef 4
+         , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 1
+         , FArrayLoadLong, FStoreWord 5
+         ] `isInfixOf` code)
       assert "write-formal replays FdWrite.write over the formal fd"
-        ([ FLoadWord 2, FLoadRef 3, FLoadWord 4
+        ([ FLoadWord 2, FLoadRef 4, FLoadWord 5
          , FInvokeStatic "ghcjvm.rts.FdWrite" "write" "(JLjava/lang/Object;J)J"
          ] `isInfixOf` code)
       assert "write-formal narrows the long result to the int lane"
-        ([FL2I, FI2L, FStoreWord 5] `isInfixOf` code)
+        ([FL2I, FI2L, FStoreWord 7] `isInfixOf` code)
       assert "write-formal boxes the int into I# through the cons window"
         ([ FNew "ghcjvm.rts.Con$W1", FDup
          , FLoadRef 0, FGetField "hs/parksynth/ParkMini" "cons" "[Lghcjvm/rts/Info;"
          , FLdcInt 0, FArrayLoad
-         , FLoadWord 5
+         , FLoadWord 7
          , FInvokeSpecial "ghcjvm.rts.Con$W1" "<init>" "(Lghcjvm/rts/Info;J)V"
          , FLoadRef 1, FLdcLong 16
          , FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess"
              "(Lghcjvm/rts/Fiber;J)V"
-         , FStoreRef 6
+         , FStoreRef 9
          ] `isInfixOf` code)
       assert "write-formal publishes the box and returns RETURN"
         ([ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
-         , FLoadRef 6, FArrayStore, FLdcInt 2, FIReturn
+         , FLoadRef 9, FArrayStore, FLdcInt 2, FIReturn
          ] `isInfixOf` code)
     _ -> fail "write-formal did not lower to exactly one method"
   case lowerParkedForeignMethods writeFormalVoidTailDoc writeFormalReq writeFormalAlt of
@@ -414,8 +422,8 @@ checkBelchFormal = do
   case methods of
     [m] -> do
       assert "belch-formal lowers to one b52 method" (fmName m == "b52")
-      assert "belch-formal info is one FUNCTION row at the base"
-        (fmInfos m == [MethodInfo 52 Function "b52" 3 0 0 0 0 False])
+      assert "belch-formal info counts both address formals on the ref bank"
+        (fmInfos m == [MethodInfo 52 Function "b52" 3 0 2 0 0 False])
       assert "belch-formal method carries the request hashes and descriptor"
         (fmDocHash m == "parksynth" && fmSrcHash m == "parksynth"
           && fmDescriptor m == "(Lghcjvm/rts/Fiber;)I"

@@ -93,6 +93,10 @@ module ModuleParkedInputForeign
   ( parkedForeignShape
   , lowerParkedForeignMethods
   , parkedFormalSpell
+  , repWidths
+  , binderWidth
+  , bindersWidth
+  , widthSlotEnv
   , proposedForeignAdmission
   ) where
 
@@ -440,8 +444,49 @@ parkedForeignShape doc ident = or
 -- | Re-derived entry info row, mirroring @parkedMethodInfos@
 -- (@ModuleParkedInputLower.hs@): one @FUNCTION@ row at the request
 -- base. Foreign leaves never suspend, so there are no resume rows.
--- Lane counts follow the REF lane (@caseMethodInfos@): @int@
--- formals ride words, @lifted@ formals ride refs.
+-- Lane counts follow the REF lane (@caseMethodInfos@): @int@ and
+-- @word@ formals ride words, @lifted@, @addr@ and @unlifted@ formals
+-- ride refs; @VOID@ is erased physically but retained in the
+-- declared arity. The counts are the dense bank lanes the caller
+-- publishes, so the owner replays this exact function in
+-- @assembleParkedAlt@.
+--
+-- JVM local width of one representation: @int@/@word@ ride long
+-- locals (two slots), references ride one slot. A binder occupies
+-- the lanes of its reps summed, so a multi-rep case binder (the
+-- captured @awaitPark@ snapshot triple @[int,int,int]@) spans its
+-- lanes without overlapping the next slot; @VOID@ occupies nothing.
+-- Unknown reps fail closed rather than guess a lane.
+repWidths :: [AstRep] -> Either String Int
+repWidths [] = Right 0
+repWidths [AstRep "int"] = Right 2
+repWidths [AstRep "word"] = Right 2
+repWidths [AstRep "lifted"] = Right 1
+repWidths [AstRep "addr"] = Right 1
+repWidths [AstRep "unlifted"] = Right 1
+repWidths [_] = Left "parked rep is outside the local lanes"
+repWidths reps = fmap sum (mapM repWidths (map (: []) reps))
+
+-- | Width of one binder on the JVM locals.
+binderWidth :: AstBinder -> Either String Int
+binderWidth b = repWidths (binderReps b)
+
+-- | Total width of a binder list (the next free slot minus 2).
+bindersWidth :: [AstBinder] -> Either String Int
+bindersWidth binders = fmap sum (mapM binderWidth binders)
+
+-- | Width-aware slot environment: every binder starts at the next
+-- free slot from slot 2 up (slots 0 and 1 are the receiver and the
+-- fiber), advancing by its width, so long lanes never overlap the
+-- next slot. The single shared definition both parked lanes use.
+widthSlotEnv :: [AstBinder] -> Either String [(AstIdent, Int)]
+widthSlotEnv binders = go 2 binders
+  where
+    go _ [] = Right []
+    go slot (b : rest) = do
+      width <- binderWidth b
+      ((binderIdent b, slot) :) <$> go (slot + width) rest
+
 foreignMethodInfos :: AstDoc -> LM.Identity -> Integer -> Either String [MethodInfo]
 foreignMethodInfos doc ident base = do
   (_, rhs) <- maybe (Left "parked foreign binding is absent from source")
@@ -451,8 +496,12 @@ foreignMethodInfos doc ident base = do
       (if update == "updatable" then Thunk else Function, length args, args)
     _ -> Left "parked foreign binding is not a closure"
   pure [MethodInfo (fromInteger base) kind ("b" ++ show base) arity
-    (length [b | b <- formals, isIntBinder b])
-    (length [b | b <- formals, binderReps b == [AstRep "lifted"]]) 0 0 False]
+    (length [b | b <- formals, isIntBinder b || isWordBinder b])
+    (length [b | b <- formals, isRefLaneBinder b]) 0 0 False]
+  where
+    isRefLaneBinder b = binderReps b == [AstRep "lifted"]
+      || binderReps b == [AstRep "addr"]
+      || binderReps b == [AstRep "unlifted"]
 
 -- | The request placement guard, mirroring the @sourceLabel@ guard of
 -- @lowerRefCaseMethods@: the request binding row is the
@@ -526,12 +575,12 @@ foreignEntryLoads env formals = go 0 0 [b | b <- formals, binderReps b /= []]
       restCode <- go wi' ri' rest
       pure (foreignBankLoad lane n ++ [store] ++ restCode)
 
--- | Dense slot environment over the non-VOID formals, mirroring
--- @parkedSlotEnv@ for the suspension-free leaf (slots 0 and 1 are
--- the receiver and the fiber).
-foreignSlotEnv :: [AstBinder] -> [(AstIdent, Int)]
+-- | Width-aware slot environment over the non-VOID formals (slots 0
+-- and 1 are the receiver and the fiber), sharing
+-- 'widthSlotEnv' with the suspending lane.
+foreignSlotEnv :: [AstBinder] -> Either String [(AstIdent, Int)]
 foreignSlotEnv formals =
-  zip [binderIdent b | b <- formals, binderReps b /= []] [2..]
+  widthSlotEnv [b | b <- formals, binderReps b /= []]
 
 -- | One module @statics@ window load, mirroring the global arm of
 -- @parkedActual@: the request row must exist with the proven
@@ -621,13 +670,14 @@ lowerWriteLit doc req alt (addrB, countB) = do
   checkForeignMetadata alt formals rhs
   infos <- foreignMethodInfos doc (rbaIdent alt) base
   let owner = foreignOwner doc
-      env = foreignSlotEnv formals
+  env <- foreignSlotEnv formals
   entryLoads <- foreignEntryLoads env formals
   addrSlot <- maybe (Left "parked foreign slot environment disagrees with source")
     Right (lookup (binderIdent addrB) env)
   countSlot <- maybe (Left "parked foreign slot environment disagrees with source")
     Right (lookup (binderIdent countB) env)
-  let maxLocals = 2 + length env
+  width <- bindersWidth [b | b <- formals, binderReps b /= []]
+  let maxLocals = 2 + width
       code = entryLoads
         ++ [ FLdcLong 1
            , FLoadRef addrSlot
@@ -659,7 +709,7 @@ lowerWriteFormal doc req alt (fdB, bufB, countB, _, _) = do
   infos <- foreignMethodInfos doc (rbaIdent alt) base
   ctorIndex <- foreignBoxIndex doc req
   let owner = foreignOwner doc
-      env = foreignSlotEnv formals
+  env <- foreignSlotEnv formals
   entryLoads <- foreignEntryLoads env formals
   fdSlot <- maybe (Left "parked foreign slot environment disagrees with source")
     Right (lookup (binderIdent fdB) env)
@@ -667,9 +717,10 @@ lowerWriteFormal doc req alt (fdB, bufB, countB, _, _) = do
     Right (lookup (binderIdent bufB) env)
   countSlot <- maybe (Left "parked foreign slot environment disagrees with source")
     Right (lookup (binderIdent countB) env)
-  let scratchSlot = 2 + length env
-      boxSlot = 3 + length env
-      maxLocals = 4 + length env
+  width <- bindersWidth [b | b <- formals, binderReps b /= []]
+  let scratchSlot = 2 + width
+      boxSlot = scratchSlot + 2
+      maxLocals = boxSlot + 1
       code = entryLoads
         ++ [ FLoadWord fdSlot
            , FLoadRef bufSlot
@@ -710,14 +761,15 @@ lowerBelchFormal doc req alt (fmtB, msgB, unitArg) = do
   checkForeignMetadata alt formals rhs
   infos <- foreignMethodInfos doc (rbaIdent alt) base
   let owner = foreignOwner doc
-      env = foreignSlotEnv formals
+  env <- foreignSlotEnv formals
   entryLoads <- foreignEntryLoads env formals
   fmtSlot <- maybe (Left "parked foreign slot environment disagrees with source")
     Right (lookup (binderIdent fmtB) env)
   msgSlot <- maybe (Left "parked foreign slot environment disagrees with source")
     Right (lookup (binderIdent msgB) env)
   unitCode <- foreignUnitLoad req doc unitArg
-  let maxLocals = 2 + length env
+  width <- bindersWidth [b | b <- formals, binderReps b /= []]
+  let maxLocals = 2 + width
       code = entryLoads
         ++ [ FLoadRef 1
            , FLoadRef fmtSlot

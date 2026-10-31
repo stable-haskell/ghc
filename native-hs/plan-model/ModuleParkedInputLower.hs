@@ -78,6 +78,10 @@ module ModuleParkedInputLower
   , parkedOwnCallOps
   , parkedIntReturnOps
   , parkedFormalSpell
+  , repWidths
+  , binderWidth
+  , bindersWidth
+  , widthSlotEnv
   , awaitStatusCallOps
   , proposedParkedAdmission
   ) where
@@ -92,7 +96,9 @@ import ModuleApplyTailLower (staticWordLiteral)
 import ModuleRefCaseLower (caseGlobalRefs)
 import ModuleRefTailLower (voidPrimIdentity)
 import ModuleRequest
-import ModuleParkedInputForeign (lowerParkedForeignMethods, parkedFormalSpell)
+import ModuleParkedInputForeign
+  (lowerParkedForeignMethods, parkedFormalSpell, repWidths, binderWidth, bindersWidth,
+   widthSlotEnv)
 import ModuleRuntimeMVar (forkOps, mvarAllocOps, mvarPutOps, mvarTakeOps)
 import ModuleSchedSat (SatCapture (..), SatCaptureSite (..), satCaptureOps)
 
@@ -500,19 +506,23 @@ parkedAllBinders expr = case expr of
     parkedRhsBinders (AstClosure _ _ _ args body _ _) = args ++ parkedAllBinders body
     parkedRhsBinders _ = []
 
--- | Int-lane locals: every @[int]@ binder in scope. Unlifted and
--- lifted values ride the reference lane (the @Con$R1@ read window
--- precedent); only @[int]@ binders ride words.
-parkedWordIds :: [AstBinder] -> AstExpr -> [AstIdent]
-parkedWordIds formals body =
-  [binderIdent b | b <- formals ++ parkedAllBinders body, isIntBinder b]
+-- | Word-lane locals: every @[int]@ or @[word]@ binder in scope.
+-- Lifted, address and unlifted values ride the reference lane (the
+-- @Con$R1@ read window precedent). The lane classification the
+-- caller banking (@parkedOwnCallOps@), the entry loads and the
+-- save/restore pushes all share, mirroring @parkedLaneOk@.
+parkedWordLaneIds :: [AstBinder] -> AstExpr -> [AstIdent]
+parkedWordLaneIds formals body =
+  [binderIdent b | b <- formals ++ parkedAllBinders body, isWordLaneBinder b]
+  where
+    isWordLaneBinder b = isIntBinder b || binderReps b == [AstRep "word"]
 
--- | Dense slot environment: every non-VOID formal then every
--- non-VOID site binder in site order, from slot 2 up (slots 0 and 1
--- are the receiver and the fiber).
-parkedSlotEnv :: [AstBinder] -> [[AstBinder]] -> [(AstIdent, Int)]
-parkedSlotEnv formals siteBinders = zip
-  [binderIdent b | b <- formals ++ concat siteBinders, binderReps b /= []] [2..]
+-- | Width-aware slot environment: every non-VOID formal then every
+-- non-VOID site binder in site order, sharing 'widthSlotEnv' with
+-- the foreign leaf lane so long lanes never overlap the next slot.
+parkedSlotEnv :: [AstBinder] -> [[AstBinder]] -> Either String [(AstIdent, Int)]
+parkedSlotEnv formals siteBinders =
+  widthSlotEnv [b | b <- formals ++ concat siteBinders, binderReps b /= []]
 
 -- | Incoming lanes of one resume: one reference lane when any site
 -- binder is live, else the VOID extent. Every parked transfer
@@ -569,7 +579,7 @@ parkedSkeleton doc ident = do
 parkedResumeLayout :: AstDoc -> LM.Identity -> Either String [(Int, Int, Int)]
 parkedResumeLayout doc ident = do
   skel <- parkedSkeleton doc ident
-  let wordIds = parkedWordIds (skFormals skel) (skBody skel)
+  let wordIds = parkedWordLaneIds (skFormals skel) (skBody skel)
       saves = parkedSiteSaves (skFormals skel) (skSites skel)
   pure (zipWith (\site saved ->
     ( parkedIncoming (psBinders site)
@@ -594,8 +604,13 @@ parkedMethodInfos doc ident base = do
     _ -> Left "parked binding is not a closure"
   layout <- parkedResumeLayout doc ident
   let entryInfo = MethodInfo (fromInteger base) kind ("b" ++ show base) arity
-        (length [b | b <- skFormals skel, isIntBinder b])
-        (length [b | b <- skFormals skel, isLiftedBinder b]) 0 0 False
+        (length [b | b <- skFormals skel, isWordLaneFormal b])
+        (length [b | b <- skFormals skel, isRefLaneFormal b]) 0 0 False
+        where
+          isWordLaneFormal b = isIntBinder b || binderReps b == [AstRep "word"]
+          isRefLaneFormal b = binderReps b == [AstRep "lifted"]
+            || binderReps b == [AstRep "addr"]
+            || binderReps b == [AstRep "unlifted"]
       resumeInfos =
         [ MethodInfo (fromInteger label) ReturnPoint ("b" ++ show label) incoming
             0 incoming savedW savedR False
@@ -693,6 +708,17 @@ parkedPushRef code =
 parkedPopRef :: Int -> [FinishedOp]
 parkedPopRef slot =
   [FLoadRef 1, FInvokeVirtual fiber "popR" "()Ljava/lang/Object;", FStoreRef slot]
+
+-- | Word-lane spill/restore, mirroring the @popW@ window
+-- (@ModuleRefCaseLower.hs:604@): words ride the word stack, never
+-- the reference stack.
+parkedPushWord :: [FinishedOp] -> [FinishedOp]
+parkedPushWord code =
+  [FLoadRef 1] ++ code ++ [FInvokeVirtual fiber "pushW" "(J)V"]
+
+parkedPopWord :: Int -> [FinishedOp]
+parkedPopWord slot =
+  [FLoadRef 1, FInvokeVirtual fiber "popW" "()J", FStoreWord slot]
 
 parkedBankRef :: Int -> [FinishedOp]
 parkedBankRef n =
@@ -839,47 +865,80 @@ parkedSlot :: [(AstIdent, Int)] -> AstIdent -> Either String Int
 parkedSlot env v = maybe
   (Left "parked slot environment disagrees with source") Right (lookup v env)
 
--- | Entry loads: every non-VOID formal arrives in its reference bank
--- lane (unlifted values ride references, per the @Con$R1@ window
--- precedent). Int-lane formals never occur in the parked program and
--- refuse rather than guess a bank.
+-- | Entry loads: every non-VOID formal arrives banked per the owned-call
+-- convention (words then refs, each lane densely indexed in formal
+-- order, mirroring @parkedOwnCallOps@) and lands in its width-aware
+-- local: @int@/@word@ formals read the word bank (@w@/@laload@),
+-- @lifted@/@addr@/@unlifted@ formals read the reference bank.
+-- Anything outside the two lanes fails closed.
 parkedEntryLoads :: [(AstIdent, Int)] -> [AstBinder] -> Either String [FinishedOp]
-parkedEntryLoads env formals = fmap concat (mapM load
-  [b | b <- formals, binderReps b /= []])
+parkedEntryLoads env formals = go 0 0 [b | b <- formals, binderReps b /= []]
   where
-    load b
-      | isIntBinder b = Left "parked entry formal is outside the reference lane"
-      | otherwise = do
-          slot <- parkedSlot env (binderIdent b)
-          pure (parkedBankRef 0 ++ [FStoreRef slot])
+    go _ _ [] = Right []
+    go wi ri (b : rest) = do
+      slot <- parkedSlot env (binderIdent b)
+      (lane, n, store) <- case binderReps b of
+        [AstRep "int"] -> Right ("word", wi, FStoreWord slot)
+        [AstRep "word"] -> Right ("word", wi, FStoreWord slot)
+        [AstRep "lifted"] -> Right ("ref", ri, FStoreRef slot)
+        [AstRep "addr"] -> Right ("ref", ri, FStoreRef slot)
+        [AstRep "unlifted"] -> Right ("ref", ri, FStoreRef slot)
+        _ -> Left "parked entry formal is outside the bank lanes"
+      restCode <- go (if lane == "word" then wi + 1 else wi)
+        (if lane == "word" then ri else ri + 1) rest
+      pure (parkedBankLoad lane n ++ [store] ++ restCode)
+
+-- | One bank value load: words ride @w@, refs ride @r@.
+parkedBankLoad :: String -> Int -> [FinishedOp]
+parkedBankLoad "word" n =
+  [FLoadRef 1, FGetField fiber "w" "[J", FLdcInt n, FArrayLoadLong]
+parkedBankLoad _ n =
+  [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt n, FArrayLoad]
 
 -- | Result binds of one resume: the site binders that the
 -- continuation still names reload from the delivered @f.r[0]@ before
 -- any saved pop can disturb the bank, mirroring @schedBindResult@
--- (@ModuleRefCaseLower.hs:1016-1031@).
-parkedResultBinds :: [(AstIdent, Int)] -> ParkedSite -> [FinishedOp]
-parkedResultBinds env site = concat
-  [ parkedBankRef 0 ++ [FStoreRef slot]
-  | b <- psBinders site
-  , binderReps b /= [], binderIdent b `elem` parkedFree (psCont site)
-  , Just slot <- [lookup (binderIdent b) env] ]
+-- (@ModuleRefCaseLower.hs:1016-1031@). The delivered bank value is
+-- always a reference (the snapshot array, the @MVar#@, the Pap, the
+-- @ThreadId#@, the taken value); a word-lane binder named here has
+-- no int bank to arrive from and refuses, so multi-lane products
+-- unpack from the delivered reference inside the resume instead
+-- (the @awaitPark@ first-resume precedent).
+parkedResultBinds :: [(AstIdent, Int)] -> ParkedSite -> Either String [FinishedOp]
+parkedResultBinds env site = fmap concat (mapM bind
+  [b | b <- psBinders site
+     , binderReps b /= [], binderIdent b `elem` parkedFree (psCont site)])
+  where
+    bind b = case binderReps b of
+      [AstRep "lifted"] -> bindRef b
+      [AstRep "addr"] -> bindRef b
+      [AstRep "unlifted"] -> bindRef b
+      _ -> Left "parked resume result binder is outside the reference lane"
+    bindRef b = do
+      slot <- parkedSlot env (binderIdent b)
+      pure (parkedBankRef 0 ++ [FStoreRef slot])
 
--- | Push one saved set to the explicit stack, mirroring the resume
+-- | Push one saved set to the explicit stacks, mirroring the resume
 -- continuation pushes of @schedResume@
--- (@ModuleRefCaseLower.hs:986-993@).
+-- (@ModuleRefCaseLower.hs:986-993@) and the lane-dispatched spill of
+-- @ModuleRefCaseLower.hs:662@: word saves ride the word stack
+-- (@pushW@), reference saves ride the reference stack (@pushR@).
 parkedPushSaved :: [(AstIdent, Int)] -> [AstIdent] -> [AstIdent] -> Either String [FinishedOp]
 parkedPushSaved env wordIds saved = fmap concat (mapM push saved)
   where
     push v = do
       slot <- parkedSlot env v
-      pure (parkedPushRef [if v `elem` wordIds then FLoadWord slot else FLoadRef slot])
+      pure (if v `elem` wordIds then parkedPushWord [FLoadWord slot] else parkedPushRef [FLoadRef slot])
 
--- | Restore one saved set from the explicit stack in reverse source
--- order, mirroring @schedResume@ (@ModuleRefCaseLower.hs:975-977@).
-parkedPopSaved :: [(AstIdent, Int)] -> [AstIdent] -> Either String [FinishedOp]
-parkedPopSaved env saved = do
+-- | Restore one saved set from the explicit stacks in reverse source
+-- order, mirroring @schedResume@ (@ModuleRefCaseLower.hs:975-977@)
+-- and the @popW@ window (@ModuleRefCaseLower.hs:604@).
+parkedPopSaved :: [(AstIdent, Int)] -> [AstIdent] -> [AstIdent] -> Either String [FinishedOp]
+parkedPopSaved env wordIds saved = do
   slots <- mapM (parkedSlot env) (reverse saved)
-  pure (concatMap parkedPopRef slots)
+  pure (concat (zipWith pop (reverse saved) slots))
+  where
+    pop v slot = if v `elem` wordIds then parkedPopWord slot else parkedPopRef slot
 
 -- | @readerChild@: wait, call @emit@, @putMVar#@ the source @lvl@
 -- value, return the @Int#@ literal. Every transfer mirrors an
@@ -900,12 +959,15 @@ lowerReaderChild doc req alt facts = do
     (Left "parked resume liveness disagrees with source")
   let owner = parkedOwner doc
       sites = rcSites facts
-      env = parkedSlotEnv formals (map psBinders sites)
-      wordIds = parkedWordIds formals body
-      nextSlot = 2 + length env
+  env <- parkedSlotEnv formals (map psBinders sites)
+  let wordIds = parkedWordLaneIds formals body
+  width <- bindersWidth [b | b <- formals ++ concatMap psBinders sites, binderReps b /= []]
+  let nextSlot = 2 + width
       fdSlot = nextSlot
-      scratchSlot = nextSlot + 1
-      maxLocals = nextSlot + 2
+      scratchSlot = nextSlot + 2
+      maxLocals = nextSlot + 3
+      reserveFor helper saves = parkedReserve helper
+        (length (filter (`elem` wordIds) saves)) (length saves + 1)
   doneSlot <- parkedSlot env (rcDone facts)
   fdVal <- staticWordLiteral (rcFdLit facts)
   resVal <- staticWordLiteral (rcResultLit facts)
@@ -928,14 +990,17 @@ lowerReaderChild doc req alt facts = do
   resumeInfo3 <- infoAt 3
   case (sites, parkedSiteSaves formals sites) of
     ([st1, st2, st3], [sv1, sv2, sv3]) -> do
-      pops1 <- parkedPopSaved env sv1
+      pops1 <- parkedPopSaved env wordIds sv1
       push1 <- parkedPushSaved env wordIds sv2
-      pops2 <- parkedPopSaved env sv2
+      pops2 <- parkedPopSaved env wordIds sv2
       push2 <- parkedPushSaved env wordIds sv3
-      pops3 <- parkedPopSaved env sv3
+      pops3 <- parkedPopSaved env wordIds sv3
+      binds1 <- parkedResultBinds env st1
+      binds2 <- parkedResultBinds env st2
+      binds3 <- parkedResultBinds env st3
       let entry = FinishedMethod ident owner ("b" ++ show base) parkedDescriptor
             (mrDocHash req) (mrSrcHash req) maxLocals [entryInfo]
-            (FLabel ("b" ++ show base) : parkedReserve "reserve" 0 2
+            (FLabel ("b" ++ show base) : reserveFor "reserve" sv1
               ++ entryLoads
               ++ [FLdcLong fdVal, FStoreWord fdSlot]
               ++ parkedPushRef [FLoadRef doneSlot]
@@ -945,8 +1010,8 @@ lowerReaderChild doc req alt facts = do
           first = FinishedMethod ident owner ("b" ++ show (base + 1)) parkedDescriptor
             (mrDocHash req) (mrSrcHash req) maxLocals [resumeInfo1]
             (FLabel ("b" ++ show (base + 1))
-              : parkedReserve "reserveCurrentSegment" 0 (length sv2 + 1)
-              ++ parkedResultBinds env st1
+              : reserveFor "reserveCurrentSegment" sv2
+              ++ binds1
               ++ parkedDiscard
               ++ pops1 ++ push1
               ++ parkedClearBank
@@ -955,8 +1020,8 @@ lowerReaderChild doc req alt facts = do
           second = FinishedMethod ident owner ("b" ++ show (base + 2)) parkedDescriptor
             (mrDocHash req) (mrSrcHash req) maxLocals [resumeInfo2]
             (FLabel ("b" ++ show (base + 2))
-              : parkedReserve "reserveCurrentSegment" 0 (length sv3 + 1)
-              ++ parkedResultBinds env st2
+              : reserveFor "reserveCurrentSegment" sv3
+              ++ binds2
               ++ parkedDiscard
               ++ pops2 ++ push2
               ++ parkedClearBank
@@ -967,7 +1032,7 @@ lowerReaderChild doc req alt facts = do
             (mrDocHash req) (mrSrcHash req) maxLocals [resumeInfo3]
             (FLabel ("b" ++ show (base + 3))
               : parkedReserve "reserveCurrentSegment" 0 1
-              ++ parkedResultBinds env st3
+              ++ binds3
               ++ parkedDiscard
               ++ pops3
               ++ parkedIntReturnOps resVal)
@@ -998,15 +1063,18 @@ lowerWorkProg doc req alt facts = do
     (Left "parked resume liveness disagrees with source")
   let owner = parkedOwner doc
       sites = wpSites facts
-      env = parkedSlotEnv formals (map psBinders sites)
-      wordIds = parkedWordIds formals body
-      nextSlot = 2 + length env
+  env <- parkedSlotEnv formals (map psBinders sites)
+  let wordIds = parkedWordLaneIds formals body
+  width <- bindersWidth [b | b <- formals ++ concatMap psBinders sites, binderReps b /= []]
+  let nextSlot = 2 + width
       wordsSlot = nextSlot
       refsSlot = nextSlot + 1
       tagsSlot = nextSlot + 2
       actSlot = nextSlot + 3
       maxLocals = nextSlot + 4
       actionLabel = base + toInteger (length sites) + 1
+      reserveFor helper saves = parkedReserve helper
+        (length (filter (`elem` wordIds) saves)) (length saves + 1)
   mvarSlot <- parkedSlot env (wpMVar facts)
   satSlot <- parkedSlot env (wpSatBinder facts)
   tidSlot <- parkedSlot env (wpTid facts)
@@ -1035,26 +1103,32 @@ lowerWorkProg doc req alt facts = do
   actionInfo <- infoAt 7
   case (sites, parkedSiteSaves formals sites, resumeInfos) of
     ([st1, st2, st3, st4, st5, st6], [sv1, sv2, sv3, sv4, sv5, sv6], [ri1, ri2, ri3, ri4, ri5, ri6]) -> do
-      pops1 <- parkedPopSaved env sv1
+      pops1 <- parkedPopSaved env wordIds sv1
       push1 <- parkedPushSaved env wordIds sv2
-      pops2 <- parkedPopSaved env sv2
+      pops2 <- parkedPopSaved env wordIds sv2
       push2 <- parkedPushSaved env wordIds sv3
-      pops3 <- parkedPopSaved env sv3
+      pops3 <- parkedPopSaved env wordIds sv3
       push3 <- parkedPushSaved env wordIds sv4
-      pops4 <- parkedPopSaved env sv4
+      pops4 <- parkedPopSaved env wordIds sv4
       push4 <- parkedPushSaved env wordIds sv5
-      pops5 <- parkedPopSaved env sv5
+      pops5 <- parkedPopSaved env wordIds sv5
       push5 <- parkedPushSaved env wordIds sv6
-      pops6 <- parkedPopSaved env sv6
+      pops6 <- parkedPopSaved env wordIds sv6
+      binds1 <- parkedResultBinds env st1
+      binds2 <- parkedResultBinds env st2
+      binds3 <- parkedResultBinds env st3
+      binds4 <- parkedResultBinds env st4
+      binds5 <- parkedResultBinds env st5
+      binds6 <- parkedResultBinds env st6
       let entry = FinishedMethod ident owner ("b" ++ show base) parkedDescriptor
             (mrDocHash req) (mrSrcHash req) maxLocals [entryInfo]
-            (FLabel ("b" ++ show base) : parkedReserve "reserve" 0 1
+            (FLabel ("b" ++ show base) : reserveFor "reserve" sv1
               ++ mvarAllocOps mvarSlot)
           first = FinishedMethod ident owner ("b" ++ show (base + 1)) parkedDescriptor
             (mrDocHash req) (mrSrcHash req) maxLocals [ri1]
             (FLabel ("b" ++ show (base + 1))
-              : parkedReserve "reserveCurrentSegment" 0 (length sv2 + 1)
-              ++ parkedResultBinds env st1
+              : reserveFor "reserveCurrentSegment" sv2
+              ++ binds1
               ++ parkedDiscard
               ++ pops1 ++ push1
               ++ parkedClearBank
@@ -1064,8 +1138,8 @@ lowerWorkProg doc req alt facts = do
           second = FinishedMethod ident owner ("b" ++ show (base + 2)) parkedDescriptor
             (mrDocHash req) (mrSrcHash req) maxLocals [ri2]
             (FLabel ("b" ++ show (base + 2))
-              : parkedReserve "reserveCurrentSegment" 0 (length sv3 + 1)
-              ++ parkedResultBinds env st2
+              : reserveFor "reserveCurrentSegment" sv3
+              ++ binds2
               ++ parkedDiscard
               ++ pops2 ++ push2
               ++ parkedClearBank
@@ -1074,8 +1148,8 @@ lowerWorkProg doc req alt facts = do
           third = FinishedMethod ident owner ("b" ++ show (base + 3)) parkedDescriptor
             (mrDocHash req) (mrSrcHash req) maxLocals [ri3]
             (FLabel ("b" ++ show (base + 3))
-              : parkedReserve "reserveCurrentSegment" 0 (length sv4 + 1)
-              ++ parkedResultBinds env st3
+              : reserveFor "reserveCurrentSegment" sv4
+              ++ binds3
               ++ parkedDiscard
               ++ pops3 ++ push3
               ++ parkedClearBank
@@ -1084,8 +1158,8 @@ lowerWorkProg doc req alt facts = do
           fourth = FinishedMethod ident owner ("b" ++ show (base + 4)) parkedDescriptor
             (mrDocHash req) (mrSrcHash req) maxLocals [ri4]
             (FLabel ("b" ++ show (base + 4))
-              : parkedReserve "reserveCurrentSegment" 0 (length sv5 + 1)
-              ++ parkedResultBinds env st4
+              : reserveFor "reserveCurrentSegment" sv5
+              ++ binds4
               ++ parkedDiscard
               ++ pops4 ++ push4
               ++ parkedClearBank
@@ -1094,8 +1168,8 @@ lowerWorkProg doc req alt facts = do
           fifth = FinishedMethod ident owner ("b" ++ show (base + 5)) parkedDescriptor
             (mrDocHash req) (mrSrcHash req) maxLocals [ri5]
             (FLabel ("b" ++ show (base + 5))
-              : parkedReserve "reserveCurrentSegment" 0 (length sv6 + 1)
-              ++ parkedResultBinds env st5
+              : reserveFor "reserveCurrentSegment" sv6
+              ++ binds5
               ++ parkedDiscard
               ++ pops5 ++ push5
               ++ parkedClearBank
@@ -1105,7 +1179,7 @@ lowerWorkProg doc req alt facts = do
             (mrDocHash req) (mrSrcHash req) maxLocals [ri6]
             (FLabel ("b" ++ show (base + 6))
               : parkedReserve "reserveCurrentSegment" 0 1
-              ++ parkedResultBinds env st6
+              ++ binds6
               ++ parkedDiscard
               ++ pops6
               ++ [FLdcInt 2, FIReturn])
@@ -1187,9 +1261,12 @@ lowerAwaitPark doc req alt = do
   facts <- checkAwaitPark doc (rbaIdent alt)
   let owner = parkedOwner doc
       sites = apSites facts
-      env = parkedSlotEnv formals (map psBinders sites)
-      wordIds = parkedWordIds formals body
-      maxLocals = 2 + length env
+  env <- parkedSlotEnv formals (map psBinders sites)
+  let wordIds = parkedWordLaneIds formals body
+  width <- bindersWidth [b | b <- formals ++ concatMap psBinders sites, binderReps b /= []]
+  let maxLocals = 2 + width
+      reserveFor helper saves = parkedReserve helper
+        (length (filter (`elem` wordIds) saves)) (length saves + 1)
   tidSlot <- parkedSlot env (apTid facts)
   laneSlots <- mapM (parkedSlot env) (apLanes facts)
   unpack <- awaitUnpackLanes (zip [0 :: Int ..] laneSlots)
@@ -1197,9 +1274,9 @@ lowerAwaitPark doc req alt = do
   case (sites, parkedSiteSaves formals sites, laneSlots) of
     ([_, _], [sv1, sv2], [l1s, _, _]) -> do
       push1 <- parkedPushSaved env wordIds sv1
-      pops1 <- parkedPopSaved env sv1
+      pops1 <- parkedPopSaved env wordIds sv1
       push2 <- parkedPushSaved env wordIds sv2
-      pops2 <- parkedPopSaved env sv2
+      pops2 <- parkedPopSaved env wordIds sv2
       selfCall <- parkedOwnCallOps owner req doc env wordIds (apSelf facts)
         [AstVar (apTid facts), AstVar parkedVoid]
       infos <- parkedMethodInfos doc (rbaIdent alt) base
@@ -1211,7 +1288,7 @@ lowerAwaitPark doc req alt = do
       resumeInfo2 <- infoAt 2
       let entry = FinishedMethod (rbaIdent alt) owner ("b" ++ show base) parkedDescriptor
             (mrDocHash req) (mrSrcHash req) maxLocals [entryInfo]
-            (FLabel ("b" ++ show base) : parkedReserve "reserve" 0 1
+            (FLabel ("b" ++ show base) : reserveFor "reserve" sv1
               ++ entryLoads
               ++ push1
               ++ [FLoadRef 1] ++ parkedInfo owner (base + 1) ++ parkedPushInfo
@@ -1220,7 +1297,7 @@ lowerAwaitPark doc req alt = do
           first = FinishedMethod (rbaIdent alt) owner ("b" ++ show (base + 1)) parkedDescriptor
             (mrDocHash req) (mrSrcHash req) maxLocals [resumeInfo1]
             (FLabel ("b" ++ show (base + 1))
-              : parkedReserve "reserveCurrentSegment" 0 (length sv2 + 1)
+              : reserveFor "reserveCurrentSegment" sv2
               ++ parkedBankRef 0 ++ unpack
               ++ parkedDiscard
               ++ pops1

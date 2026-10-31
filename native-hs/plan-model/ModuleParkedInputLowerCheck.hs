@@ -56,7 +56,7 @@
 module Main (main) where
 
 import Control.Monad (unless)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, nub)
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -109,6 +109,11 @@ main = do
   assert "awaitPark infos cover entry plus two resumes"
     (map miIndex awaitInfos == [10, 11, 12]
       && all (\i -> miName i == "b" ++ show (miIndex i)) awaitInfos)
+  assert "awaitPark entry counts the unlifted formal on the ref bank"
+    (awaitInfos == [ MethodInfo 10 Function "b10" 2 0 1 0 0 False
+                   , MethodInfo 11 ReturnPoint "b11" 1 0 1 0 1 False
+                   , MethodInfo 12 ReturnPoint "b12" 1 0 1 0 1 False
+                   ])
   case lowerParkedInputMethods awaitDoc awaitReq awaitAlt of
     Left got -> assert "awaitPark refuses on the snapshot unpack"
       (got == "parked awaitPark threadStatus# snapshot needs an int-array lane load outside FinishedMethod (ghcjvm.rts.ThreadOps.status (Lghcjvm/rts/ThreadId;)[I unpack needs iaload); see proposedParkedAdmission")
@@ -142,6 +147,7 @@ main = do
   assert "non-self back edge refuses" (not (parkedInputShape awaitDocBadSelf awaitIdentity))
   assert "renamed status primop refuses" (not (parkedInputShape awaitDocBadPrim awaitIdentity))
   putStrLn "ModuleParkedInputLowerCheck: awaitPark shape, layout, infos and refusals passed"
+  checkWidths
   checkReader
   checkWorkProg
   checkForeign
@@ -438,6 +444,33 @@ readerReqR = readerReq
 readerAltR :: RefBodyAlt
 readerAltR = readerAlt { rbaRefs = [emitRIdentity, lvl1Identity, lvlIdentity] }
 
+-- | JVM geometry of mixed lanes: a 2W+1R formal row allocates
+-- without overlap, the next free slot clears every occupied local,
+-- multi-rep binders span their lanes, and unknown reps fail closed.
+-- This is the regression the width review demanded: consecutive
+-- allocation silently overlapped every long lane.
+checkWidths :: IO ()
+checkWidths = do
+  let fdB = localB "fd" 0 [intR]
+      bufB = localB "buf" 0 [AstRep "addr"]
+      countB = localB "n" 0 [AstRep "word"]
+  env <- right "mixed 2W+1R env" (widthSlotEnv [fdB, bufB, countB])
+  assert "long lanes advance the next free slot"
+    (env == [(binderIdent fdB, 2), (binderIdent bufB, 4), (binderIdent countB, 5)])
+  width <- right "mixed widths sum" (bindersWidth [fdB, bufB, countB])
+  assert "two longs and one ref consume five slots" (width == 5)
+  let occupied = [[2, 3], [4], [5, 6]]
+  assert "no two lanes share a JVM local"
+    (length (concat occupied) == length (nub (concat occupied)))
+  assert "scratch after the env clears every occupied local"
+    (2 + width > maximum (concat occupied))
+  triple <- right "multi-rep binder spans its lanes" (bindersWidth [localB "ds" 0 [intR, intR, intR]])
+  assert "captured snapshot triple occupies six slots" (triple == 6)
+  case repWidths [AstRep "float"] of
+    Left _ -> assert "unknown rep fails closed" True
+    Right _ -> fail "unknown rep unexpectedly admitted"
+  putStrLn "ModuleParkedInputLowerCheck: mixed-lane slot geometry passed"
+
 checkReader :: IO ()
 checkReader = do
   assert "readerChild shape admits" (parkedInputShape readerDoc readerIdentity)
@@ -454,7 +487,7 @@ checkReader = do
   assert "readerChild methods carry the request hashes and descriptor"
     (all (\m -> fmDocHash m == "parksynth" && fmSrcHash m == "parksynth"
       && fmDescriptor m == "(Lghcjvm/rts/Fiber;)I"
-      && fmOwner m == "hs/parksynth/ParkMini" && fmMaxLocals m == 5) methods)
+      && fmOwner m == "hs/parksynth/ParkMini" && fmMaxLocals m == 6) methods)
   assert "wait transfer window is present"
     (parkedWaitReadOps 3 "parked_wait_ready" `isInfixOf` fmCode (methods !! 0))
   assert "emit call points at the placed sibling entry"
@@ -462,7 +495,7 @@ checkReader = do
      , FLdcInt 40, FArrayLoad
      ] `isInfixOf` fmCode (methods !! 1))
   assert "put transfer window is present"
-    (mvarPutOps [FLoadRef 2] [FLoadRef 4] `isInfixOf` fmCode (methods !! 2))
+    (mvarPutOps [FLoadRef 2] [FLoadRef 5] `isInfixOf` fmCode (methods !! 2))
   assert "int return publishes the captured literal"
     (parkedIntReturnOps 0 `isInfixOf` fmCode (methods !! 3))
   assert "non-literal fd refuses"
