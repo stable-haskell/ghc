@@ -41,13 +41,25 @@
 -- sibling-owned worker: a lifted closure of one erased void formal
 -- whose body cases directly on the owned unboxed worker application
 -- and reboxes the int through one non-recursive box let, ending in
--- the @MkSolo#@ terminal. It carries the retry-bypass 11 value,
--- shares the family's worker-call plus @MkSolo#@ idiom, and matches
--- no other lane (no sat let, no primop application, no int-word
--- lane), so the family proves it with 'bypassBranchDiagnosis'.
--- Branch values are not methods: they evaluate inside the worker
--- closure, so this lane files diagnosis and facts only — no
--- lowering, no placement, no seam.
+-- the @MkSolo#@ terminal. It carries the retry-bypass 11 value (the
+-- literal lives in the applied @$wbypassRight@ worker; the branch
+-- reboxes the worker's int result), shares the family's worker-call
+-- plus @MkSolo#@ idiom, and matches no other lane (no sat let, no
+-- primop application, no int-word lane), so the family proves it
+-- with 'bypassBranchDiagnosis' and lowers it with
+-- 'lowerBypassBranchMethods'.
+--
+-- The box let is an inline constructor right-hand side in a
+-- non-recursive single-bind group (the capture spells @rec false@
+-- with one bind whose right-hand side is @kind con@), never a
+-- closure: it allocates inline in the resume and mints no private
+-- row and no private method. The placed method set is exactly the
+-- single entry block plus the one word-result resume block.
+--
+-- The branch is the live handler of @bypassProtected@: that worker
+-- applies @catchRetry#@ over the left\/right branches with the
+-- branch itself as the right argument, so the placed branch method
+-- is the method the sibling worker's handler position names.
 --
 -- Lifted\/unlifted discipline: the entry binder is declared lifted
 -- and the entry result rides the int word lane, while the
@@ -94,6 +106,14 @@ module ModuleStmEntrySeqBypass
   , bypassBranchShape
   , bypassBranchFacts
   , bypassBranchDiagnosis
+  , bypassBranchResumes
+  , bypassBranchMethodInfos
+  , bypassBranchResumeInfos
+  , bypassBranchOperandRefs
+  , lowerBypassBranchEntry
+  , lowerBypassBranchResume
+  , lowerBypassBranchMethods
+  , checkStmEntrySeqBypassBranchJoin
   , proposedStmEntrySeqBypassAdmissions
   , bypassResumes
   , bypassMethodInfos
@@ -115,7 +135,7 @@ import FinishedMethod
   , MethodInfo (MethodInfo)
   )
 import Jstg.Ast
-  ( AstArg (AstVar)
+  ( AstArg (..)
   , AstBind (AstBind)
   , AstBinder (..)
   , AstDoc
@@ -129,11 +149,13 @@ import Jstg.Ast
   , AstAltCon (DataAlt)
   , AstAltType (MultiAlt, AlgAlt)
   , AstConstructor (AstConstructor)
+  , AstTycon (AstTycon)
   , ConstructorLayout (FieldReps)
   , Entity (BindingEntity, ConstructorEntity)
   , astConstructors
   , astItems
   , astModule
+  , astTycons
   , astUnit
   , binderIdent
   , binderReps
@@ -490,15 +512,17 @@ checkBranchCase doc body entryFormal = case body of
       (Left (family ++ " branch case binder is not one int local"))
     unless (binderReps intBind == [AstRep "int"] && validLocal (binderIdent intBind))
       (Left (family ++ " branch int binder is not one int local"))
-    unless (isEntryVoid tokUse entryFormal)
-      (Left (family ++ " branch void token is not the erased void token"))
+    case tokUse of
+      AstVar tokIdent -> unless (isEntryVoid tokIdent entryFormal)
+        (Left (family ++ " branch void token is not the erased void token"))
+      AstLitArg _ -> Left (family ++ " branch void token is not the erased void token")
     workerKey <- case bindingIdentity workerFun of
       Just key -> do
         unless (LM.identUnit key == astUnit doc && LM.identModule key == astModule doc)
           (Left (family ++ " branch worker is outside the source module"))
         Right key
       Nothing -> Left (family ++ " branch worker is not an owned top-level value")
-    (boxBinder, boxCon) <- case cont of
+    (_, boxCon) <- case cont of
       AstLet False [AstBind boxBinder boxRhs] terminal -> do
         con <- checkBranchBox doc intBind boxRhs
         _ <- checkTerminal terminal (binderIdent boxBinder)
@@ -891,6 +915,258 @@ checkStmEntrySeqBypassJoin doc req alt supplied = do
   fresh <- lowerStmEntrySeqBypassMethods doc req alt
   unless (fresh == supplied)
     (Left (family ++ " supplied methods disagree with the re-derived methods"))
+
+-- ------------------------------------------------- branch method set
+
+-- | The resume claim the request carries for a retry-bypass branch:
+-- the word-result @CaseResume@ at @entryLabel+1@ with no incoming
+-- refs, no saved refs and one result word (the worker's unboxed int
+-- in @w[0]@). The collection resume rule derives its row from this
+-- claim exactly like the sibling word-call resume.
+bypassBranchResumes :: Integer -> [CaseResume]
+bypassBranchResumes entryLabel =
+  [ CaseWordResultResume (entryLabel + 1) 0 0 1
+  ]
+
+-- | The branch entry @Function@ row plus the single word-result
+-- resume @ReturnPoint@ row the parent files. The resume derivation
+-- matches the collection rule for @CaseWordResultResume@ rows
+-- byte-for-byte (arity @1@, @1W0R@ incoming, @0W0R@ saved).
+bypassBranchMethodInfos :: Integer -> [MethodInfo]
+bypassBranchMethodInfos entryLabel =
+  [ MethodInfo (fromInteger entryLabel) Function ("b" ++ show entryLabel) 1 0 0 0 0 False
+  , MethodInfo (fromInteger (entryLabel + 1)) ReturnPoint ("b" ++ show (entryLabel + 1)) 1 1 0 0 0 False
+  ]
+
+-- | The sibling-owned resume @ReturnPoint@ row alone (the row the
+-- branch entry method must not double-file, mirroring the sat
+-- private-row rule).
+bypassBranchResumeInfos :: Integer -> [MethodInfo]
+bypassBranchResumeInfos entryLabel = drop 1 (bypassBranchMethodInfos entryLabel)
+
+-- | The operand reference the producer covers: the applied unboxed
+-- worker alone (no con-static initial value — the branch allocates
+-- no @TVar@; the box constructor resolves through the request
+-- constructor table, never a static).
+bypassBranchOperandRefs :: BypassBranchShape -> Maybe [LM.Identity]
+bypassBranchOperandRefs shape = Just [bbWorkerKey shape]
+
+-- | The document tycon table must uniquely bind the proven box
+-- constructor to tag 1 and nothing else, following the sibling
+-- constructor-let protocol: the lowering resolves a request-table
+-- constructor index, so the source declaration must agree with the
+-- full tycon binding, never with a bare constructor name. The check
+-- is document-relative (it names the shape's proven constructor),
+-- so the pinned production request row and the document proof meet
+-- at lowering.
+checkBranchIntTycon :: AstDoc -> BypassBranchShape -> Either String ()
+checkBranchIntTycon doc shape = do
+  let boxCon = bbBoxCon shape
+      claims = [(ident_, tags)
+        | AstTycon ident_ tags <- astTycons doc
+        , boxCon `elem` map fst tags]
+  case claims of
+    [(_, [(con, 1)])] | con == boxCon -> Right ()
+    _ -> Left (family ++ " branch box tycon does not uniquely bind the box constructor")
+
+-- | The request-table index of the source @I#@ descriptor: the
+-- unique row carrying the full @I#@ identity with tag 1 and one
+-- @int@ field. Anything else — missing, duplicated, conflicting,
+-- or misshapen — refuses before any method is minted.
+branchCtorIndex :: ModuleRequest -> Either String Int
+branchCtorIndex req = do
+  let want = LM.Identity "constructor" "ghc-internal" "GHC.Internal.Types" "I#" "d" Nothing Nothing
+  case [(index, LM.ctorTag row, LM.ctorFieldReps row)
+        | (index, row) <- zip [0..] (mrConstructors req), LM.ctorId row == want] of
+    [(index, 1, ["int"])] | index <= 2147483647 -> Right index
+    [(_, _, _)] -> Left (family ++ " branch request I# descriptor disagrees with the source layout")
+    [] -> Left (family ++ " branch request lacks the source I# descriptor")
+    _ -> Left (family ++ " branch request I# descriptor is ambiguous")
+
+-- | The re-derived source proof with all request placement metadata
+-- for a retry-bypass branch value: the shape, the entry and resume
+-- labels, the worker @infos@ index and the @I#@ constructor-table
+-- index. Every branch lowering entry point runs this prelude, so a
+-- forged alternative refuses before any method is minted.
+branchPrelude :: AstDoc -> ModuleRequest -> RefBodyAlt
+  -> Either String (BypassBranchShape, Int, Int, Int, Int)
+branchPrelude doc req alt = do
+  unless (isCaseAlt alt)
+    (Left (family ++ " branch application alternative is not a case-resume body alternative"))
+  unless (mrUnit req == astUnit doc && mrModule req == astModule doc)
+    (Left (family ++ " branch request module differs from its source document"))
+  checkHashes req
+  checkPlacementCounts req alt
+  shape <- bypassBranchDiagnosis doc (rbaIdent alt)
+  label <- checkLabelIndex alt
+  let resume = label + 1
+  unless (toInteger resume <= 2147483647)
+    (Left (family ++ " branch resume placement exceeds Info-index bounds"))
+  unless (bodyAltResumes alt == bypassBranchResumes (toInteger label))
+    (Left (family ++ " branch body alternative resumes disagree with the retry-bypass branch protocol"))
+  unless (rbaKind alt == Function && rbaArity alt == 1
+      && rbaArgSpells alt == ["void"]
+      && rbaResultReps alt == ["lifted"]
+      && rbaRefs alt == [bbWorkerKey shape]
+      && null (rbaCaptures alt))
+    (Left (family ++ " branch body alternative disagrees with the source contract"))
+  entryRow <- case [row | row <- mrBindings req, mbId row == bbEntry shape] of
+    [row] -> Right row
+    [] -> Left (family ++ " branch request has no binding placement row")
+    _ -> Left (family ++ " branch request has duplicate binding placement rows")
+  checkBranchEntryRow alt entryRow shape
+  workerLabel <- workerRowLabel req (bbWorkerKey shape)
+  unless (workerLabel /= resume)
+    (Left (family ++ " branch worker label collides with the resume placement"))
+  checkBranchIntTycon doc shape
+  ctorIndex <- branchCtorIndex req
+  Right (shape, label, resume, workerLabel, ctorIndex)
+  where
+    checkBranchEntryRow alt_ row shape_ = do
+      unless (mbKind row == LM.KindFunction && mbLabel row == Just (rbaLabel alt_)
+          && mbArity row == Just 1 && mbArgReps row == Just ["void"]
+          && mbResultReps row == Just ["lifted"]
+          && mbRefs row == [bbWorkerKey shape_] && mbBody row == Nothing)
+        (Left (family ++ " branch binding placement disagrees with source or body alternative"))
+      case mbInfo row of
+        Just metadata -> unless (biDescriptor metadata == "b" ++ show (rbaLabel alt_) ++ ".info"
+            && biFormals metadata == ["void"]
+            && null (biCaptures metadata) && biResume metadata == Nothing)
+          (Left (family ++ " branch body metadata disagrees with its void-formal source closure"))
+        Nothing -> Left (family ++ " branch binding placement lacks body metadata")
+
+-- | The generic void-argument runtime transfer the branch entry
+-- uses to run the applied unboxed worker: @Apply.applyVoid@ takes
+-- the 1-void @Pap@ and delivers the worker's unboxed int into the
+-- word bank for the resume. (The STM-only
+-- @Stm.enterNullaryAction@ admits no pure worker: it faults outside
+-- STM actions, so the branch enters through the generic transfer it
+-- pins here.) The triple is already admitted; the seam files no new
+-- static.
+applyVoidTriple :: (String, String, String)
+applyVoidTriple =
+  ("ghcjvm.rts.Apply", "applyVoid"
+  , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
+
+-- | Slot plan, shared by the branch resume method: 2 the unboxed
+-- result int staged from @w[0]@, 4 the allocated @I#@ box. The box
+-- itself never waits in a local.
+branchWordSlot, branchBoxSlot :: Int
+branchWordSlot = 2
+branchBoxSlot = 4
+
+-- | Lower the branch entry method @b\<E\>@: the worker @Pap@
+-- through the existing capture interface (empty environment — the
+-- worker closes over nothing), the explicit reserve plus the resume
+-- point install on the Haskell stack, and the generic
+-- @Apply.applyVoid@ entry of the worker. No continuation runs here:
+-- on normal return the resume reboxes the delivered word.
+lowerBypassBranchEntry :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String FinishedMethod
+lowerBypassBranchEntry doc req alt = do
+  (shape, label, resume, workerLabel, _) <- branchPrelude doc req alt
+  let owner = ownerOf doc
+      resLabel = "b" ++ show label ++ "res"
+      info = MethodInfo label Function ("b" ++ show label) 1 0 0 0 0 False
+      site = SatCaptureSite
+        (loadInfo owner workerLabel
+          ++ [ FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;"
+             , FInvokeStatic "ghcjvm.rts.Pap" "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Info;"
+             ])
+        (loadInfo owner workerLabel)
+        wordsSlot refsSlot tagsSlot actionSlot 7
+  captureOps <- case satCaptureOps (SatCapture (bbWorker shape) [] [] 1) [] site of
+    Right ops -> Right ops
+    Left why -> Left (family ++ " branch worker capture disagrees with source: " ++ why)
+  let (applyOwner, applyName, applyDesc) = applyVoidTriple
+      code = [FLabel ("b" ++ show label)]
+        ++ captureOps
+        ++ [ FLoadRef 1, FLdcInt 0, FLdcInt 1
+           , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
+           , FIfNe resLabel
+           , FLoadRef 1
+           , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+           , FIReturn
+           , FLabel resLabel
+           , FLoadRef 1
+           ]
+        ++ loadInfo owner resume
+        ++ [ FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+           , FLoadRef 1, FLoadRef actionSlot
+           , FInvokeStatic applyOwner applyName applyDesc
+           , FIReturn
+           ]
+  Right (FinishedMethod
+    (bbEntry shape)
+    owner
+    ("b" ++ show label) "(Lghcjvm/rts/Fiber;)I"
+    (mrDocHash req) (mrSrcHash req) 7 [info] code)
+
+-- | Lower the branch resume @b\<R\>@: discard the return point,
+-- stage the worker's unboxed int from @w[0]@, allocate the
+-- source-proven @I#@ cell with the exact 16-byte charge after
+-- success, root it in @Fiber.r[0]@ as the @MkSolo#@ terminal value,
+-- and return status 1 (the dispatcher maps a @Con@ target to
+-- @RETURN@, so the fresh box returns without entering). Reserve
+-- budget @(0,0)@: no pushed saves, and the resume pushes nothing.
+-- The resume never casts: the staged value is the worker's
+-- delivered word, never a lifted box.
+lowerBypassBranchResume :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String FinishedMethod
+lowerBypassBranchResume doc req alt = do
+  (shape, _, resume, _, ctorIndex) <- branchPrelude doc req alt
+  let owner = ownerOf doc
+      okLabel = "b" ++ show resume ++ "ok"
+      info = MethodInfo resume ReturnPoint ("b" ++ show resume) 1 1 0 0 0 False
+      code = [FLabel ("b" ++ show resume)]
+        ++ [ FLoadRef 1, FLdcInt 0, FLdcInt 0
+           , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
+           , FIfNe okLabel
+           , FLoadRef 1
+           , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+           , FIReturn
+           , FLabel okLabel
+           , FLoadRef 1
+           , FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+           , FPop
+           , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J"
+           , FLdcInt 0, FArrayLoadLong
+           , FStoreWord branchWordSlot
+           , FNew "ghcjvm.rts.Con$W1", FDup
+           , FLoadRef 0, FGetField owner "cons" "[Lghcjvm/rts/Info;"
+           , FLdcInt ctorIndex, FArrayLoad
+           , FLoadWord branchWordSlot
+           , FInvokeSpecial "ghcjvm.rts.Con$W1" "<init>" "(Lghcjvm/rts/Info;J)V"
+           , FLoadRef 1, FLdcLong 16
+           , FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess"
+               "(Lghcjvm/rts/Fiber;J)V"
+           , FStoreRef branchBoxSlot
+           , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+           , FLdcInt 0, FLoadRef branchBoxSlot, FArrayStore
+           , FLdcInt 1
+           , FIReturn
+           ]
+  Right (FinishedMethod
+    (bbEntry shape)
+    owner
+    ("b" ++ show resume) "(Lghcjvm/rts/Fiber;)I"
+    (mrDocHash req) (mrSrcHash req) 5 [info] code)
+
+-- | Lower the whole branch spine: the entry method plus the single
+-- word-result resume method, in label order, under the shared
+-- branch binding.
+lowerBypassBranchMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
+lowerBypassBranchMethods doc req alt = do
+  entry <- lowerBypassBranchEntry doc req alt
+  resume <- lowerBypassBranchResume doc req alt
+  Right [entry, resume]
+
+-- | Assembly re-derivation: re-lower the bound branch through the
+-- whole-spine lowering and demand exact method equality, so
+-- caller-supplied methods can never slip in uncompared.
+checkStmEntrySeqBypassBranchJoin :: AstDoc -> ModuleRequest -> RefBodyAlt -> [FinishedMethod] -> Either String ()
+checkStmEntrySeqBypassBranchJoin doc req alt supplied = do
+  fresh <- lowerBypassBranchMethods doc req alt
+  unless (fresh == supplied)
+    (Left (family ++ " branch supplied methods disagree with the re-derived methods"))
 {-
 SEAM-PROPOSAL (plain text; the parent applies it to shared files;
 this module applies nothing itself).
@@ -952,4 +1228,65 @@ exactly one @Con$W1@ unbox, word publish plus RETURN status).
 exact -i closure build of
 native-hs\/plan-model\/ModuleStmEntrySeqBypassCheck.hs with its own
 owned obj\/dumps (pure legs, no tools needed).
+
+BRANCH SEAM (this module's 'lowerBypassBranchMethods' family; the
+parent applies it to shared files; this module applies nothing
+itself). The branch carries no new runtime triple
+(@Apply.applyVoid@, @Pap.descriptor@\/@Pap@ init, @Con$W1@ init,
+@AllocationCharge.chargeAfterSuccess@ are all admitted), so the
+validator needs no new admission and no new role: the entry passes
+the generic reserve-before-push entry role and the resume passes
+the generic pop\/no-cast resume window exactly like the sibling
+word-call resume.
+
+1. Produce dispatch (native-hs\/plan-model\/ModuleProduce.hs:
+skeleton row count\/label pin beside the entrySeqShape line, guard
+plus assembler beside assembleEntrySeqAlt; import
+ModuleStmEntrySeqBypass (bypassBranchShape, bypassBranchFacts,
+bypassBranchOperandRefs, bypassBranchResumes)):
+
+      else if bypassBranchShape doc ident then pure (ident,[SkBlock EntryBlock [] [] [], SkBlock ResumeBlock [] [] []])
+
+   Assembler (placement owns two contiguous labels, the entry plus
+   its one word-result resume; no private rows — the box is the
+   inline constructor RHS the 'bypassBranchDiagnosis' proof pins):
+
+    assembleBypassBranchAlt ident_ label labels = do
+      unless (labels == [label, label + 1]) (Left "STM retry-bypass branch placement needs the entry plus its one resume label")
+      shape <- case bypassBranchFacts doc ident_ of
+        Just shape -> Right shape
+        Nothing -> Left ("internal: STM retry-bypass branch placement without a source-proven shape: " ++ LM.identityKey ident_)
+      operandRefs <- case bypassBranchOperandRefs shape of
+        Just refs -> Right refs
+        Nothing -> Left ("internal: STM retry-bypass branch operands are not top-level values: " ++ LM.identityKey ident_)
+      let binding = ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["void"]) (Just ["lifted"]) Nothing Nothing operandRefs Nothing
+            (Just (BodyInfo ("b" ++ show label ++ ".info") ["void"] [] Nothing))
+          alt = RefCaseBodyAlt ident_ label Function 1 (fromInteger label) operandRefs [] ["void"] ["lifted"]
+            (bypassBranchResumes (toInteger label))
+      pure (ident_, binding, Nothing, Just alt)
+
+   Both the skeleton pin and the guard sit beside their entry-seq
+   counterparts, before the summarizeStmAppDiagnosis refusal
+   fallthrough and before the caseShape fallthrough.
+
+2. Collection (native-hs\/plan-model\/ModuleCollection.hs): the
+resume claim row for branch alternatives derives from
+'bodyAltResumes' exactly like entry-seq REF-case resumes (the
+existing 'claims ++ schedPrivs == expected' check gains a branch
+alternative: expected claims are the entry info plus
+'bypassBranchResumeInfos' for the proven shape — one
+@CaseWordResultResume@ row (@R@: 1 incoming word, 0 saved) — and
+both supplied methods join under the one binding through
+'checkStmEntrySeqBypassBranchJoin'). The entry method must not
+double-file the resume row: its infos carry only the entry row.
+The worker label must avoid the resume label.
+
+3. Envelope (native-hs\/plan-model\/ModuleEnvelope.hs): the branch
+lane guard plus join gate beside the entry-seq guards
+('lowerBypassBranchMethods' in the library lane and in the
+assembly re-derivation lane, 'checkStmEntrySeqBypassBranchJoin'
+in 'joinBypassBranch' beside 'joinEntrySeq'). The branch guard is
+disjoint from the entry-seq guard by discriminator
+('bypassBranchShape' versus 'entrySeqShape') and from the
+word-call guard by placement (function entry versus CAF).
 -}
