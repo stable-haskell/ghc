@@ -1,7 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Focused checks for the whole-entry STM retry-bypass spine
--- (@$entryRetryBypass@: direct @atomically#@, no @newTVar#@).
+-- (@$entryRetryBypass@: direct @atomically#@, no @newTVar#@) and
+-- for the retry-bypass branch method (@bypassRight@: worker case
+-- plus inline @I#@ rebox, ending in the @MkSolo#@ terminal).
 --
 -- Source-only: every document below is synthetic and built in code
 -- (unit @test-unit@, module @Worker@); no fixture files, no JVM
@@ -39,8 +41,9 @@ import Jstg.Ast
   , AstAltCon (DataAlt)
   , AstAltType (MultiAlt, AlgAlt)
   , AstConstructor (AstConstructor)
+  , AstTycon (AstTycon)
   , ConstructorLayout (FieldReps)
-  , Entity (BindingEntity, ConstructorEntity)
+  , Entity (BindingEntity, ConstructorEntity, TyconEntity)
   )
 import ModuleRequest
   ( BodyInfo (..)
@@ -62,6 +65,9 @@ main = do
     , admissionsPin
     , branchPositiveShape
     , branchRefusalTable
+    , branchPositiveLower
+    , branchJoinRoundTrip
+    , branchLowerRefusalTable
     ]
   unless ok (hPutStrLn stderr "ModuleStmEntrySeqBypassCheck: FAILED" >> ioError (userError "retry-bypass checks failed"))
   putStrLn "ModuleStmEntrySeqBypassCheck: focused checks passed"
@@ -86,6 +92,9 @@ mkSoloCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal
 
 iConIdent :: AstIdent
 iConIdent = AstIdent ConstructorEntity (Just "test-unit") (Just "Worker") "d" "I" Nothing (Just 0)
+
+iTyconIdent :: AstIdent
+iTyconIdent = AstIdent TyconEntity (Just "test-unit") (Just "Worker") "t" "Int" Nothing Nothing
 
 local :: String -> Integer -> [String] -> AstBinder
 local name ord reps = AstBinder (AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ord)) (map AstRep reps) Nothing
@@ -341,10 +350,40 @@ branchDocWithBody body = AstDoc "2.2-draft" "test-unit" "Worker" []
   [ AstBindGroup False [AstBind (AstBinder branchIdent [AstRep "lifted"] (Just True))
       (AstClosure "reentrant" "dont-care" [] [voidFormal] body (Just [AstRep "lifted"]) Nothing)]
   , AstBindGroup False [AstBind (AstBinder branchWorkerIdent [AstRep "lifted"] (Just True)) workerRhs]
-  ] [AstConstructor iConIdent iConIdent 1 1 (FieldReps [AstRep "int"])] [] []
+  ] [AstConstructor iConIdent iConIdent 1 1 (FieldReps [AstRep "int"])]
+    [AstTycon iTyconIdent [(iConIdent, 1)]] []
 
 branchDoc :: AstDoc
 branchDoc = branchDocWithBody branchBody
+
+twoArgBranchBody :: AstExpr
+twoArgBranchBody =
+  AstCase (AstApp branchWorkerIdent [AstVar voidPrim, AstVar voidPrim])
+    (local "wild" 6 ["int"]) (MultiAlt 1)
+    [AstAlt (DataAlt mkSoloCon) [branchIntBind]
+      (AstLet False [AstBind branchSatBind branchBoxRhs] branchTerminal)]
+  where
+    branchBoxRhs = AstConRhs "current" iConIdent [AstVar (binderIdent branchIntBind)] Nothing
+    branchTerminal = AstCon mkSoloCon [AstVar (binderIdent branchSatBind)] []
+
+recursiveBoxBranchBody :: AstExpr
+recursiveBoxBranchBody =
+  AstCase (AstApp branchWorkerIdent [AstVar voidPrim]) (local "wild" 6 ["int"]) (MultiAlt 1)
+    [AstAlt (DataAlt mkSoloCon) [branchIntBind]
+      (AstLet True [AstBind branchSatBind branchBoxRhs] branchTerminal)]
+  where
+    branchBoxRhs = AstConRhs "current" iConIdent [AstVar (binderIdent branchIntBind)] Nothing
+    branchTerminal = AstCon mkSoloCon [AstVar (binderIdent branchSatBind)] []
+
+lazyBoxBranchDoc :: AstDoc
+lazyBoxBranchDoc = case branchDoc of
+  AstDoc version unit modul header items _ tycons externals ->
+    AstDoc version unit modul header items
+      [AstConstructor iConIdent iConIdent 1 1 (FieldReps [AstRep "lifted"])]
+      tycons externals
+
+directConBranchBody :: AstExpr
+directConBranchBody = AstCon mkSoloCon [AstLitArg (NumberLiteral "int" "11")] []
 
 expectedBranchShape :: BypassBranchShape
 expectedBranchShape = BypassBranchShape branchKey branchWorkerIdent branchWorkerKey
@@ -445,14 +484,6 @@ branchRefusalTable = and <$> sequence
       where
         branchBoxRhs = AstConRhs "current" iConIdent [AstVar (binderIdent branchIntBind)] Nothing
         branchTerminal = AstCon mkSoloCon [AstVar (binderIdent branchSatBind)] []
-    twoArgBranchBody =
-      AstCase (AstApp branchWorkerIdent [AstVar voidPrim, AstVar voidPrim])
-        (local "wild" 6 ["int"]) (MultiAlt 1)
-        [AstAlt (DataAlt mkSoloCon) [branchIntBind]
-          (AstLet False [AstBind branchSatBind branchBoxRhs] branchTerminal)]
-      where
-        branchBoxRhs = AstConRhs "current" iConIdent [AstVar (binderIdent branchIntBind)] Nothing
-        branchTerminal = AstCon mkSoloCon [AstVar (binderIdent branchSatBind)] []
     wrongAltBranchBody =
       AstCase (AstApp branchWorkerIdent [AstVar voidPrim]) (local "wild" 6 ["int"]) (MultiAlt 1)
         [AstAlt (DataAlt iConIdent) [branchIntBind]
@@ -484,13 +515,6 @@ branchRefusalTable = and <$> sequence
       where
         branchBoxRhs = AstConRhs "current" iConIdent [AstVar (binderIdent branchIntBind)] Nothing
         branchTerminal = AstCon mkSoloCon [AstVar (binderIdent branchSatBind)] []
-    recursiveBoxBranchBody =
-      AstCase (AstApp branchWorkerIdent [AstVar voidPrim]) (local "wild" 6 ["int"]) (MultiAlt 1)
-        [AstAlt (DataAlt mkSoloCon) [branchIntBind]
-          (AstLet True [AstBind branchSatBind branchBoxRhs] branchTerminal)]
-      where
-        branchBoxRhs = AstConRhs "current" iConIdent [AstVar (binderIdent branchIntBind)] Nothing
-        branchTerminal = AstCon mkSoloCon [AstVar (binderIdent branchSatBind)] []
     staleBoxBranchBody =
       AstCase (AstApp branchWorkerIdent [AstVar voidPrim]) (local "wild" 6 ["int"]) (MultiAlt 1)
         [AstAlt (DataAlt mkSoloCon) [branchIntBind]
@@ -498,11 +522,6 @@ branchRefusalTable = and <$> sequence
       where
         staleBoxRhs = AstConRhs "current" iConIdent [AstVar (binderIdent localSatBind)] Nothing
         branchTerminal = AstCon mkSoloCon [AstVar (binderIdent branchSatBind)] []
-    lazyBoxBranchDoc = case branchDoc of
-      AstDoc version unit modul header items _ tycons externals ->
-        AstDoc version unit modul header items
-          [AstConstructor iConIdent iConIdent 1 1 (FieldReps [AstRep "lifted"])]
-          tycons externals
     staleTerminalBranchBody =
       AstCase (AstApp branchWorkerIdent [AstVar voidPrim]) (local "wild" 6 ["int"]) (MultiAlt 1)
         [AstAlt (DataAlt mkSoloCon) [branchIntBind]
@@ -510,4 +529,149 @@ branchRefusalTable = and <$> sequence
       where
         branchBoxRhs = AstConRhs "current" iConIdent [AstVar (binderIdent branchIntBind)] Nothing
         staleTerminal = AstCon mkSoloCon [AstVar (binderIdent branchIntBind)] []
-    directConBranchBody = AstCon mkSoloCon [AstLitArg (NumberLiteral "int" "11")] []
+-- ------------------------------------------------- branch lowering
+
+branchCtorId :: LM.Identity
+branchCtorId = LM.Identity "constructor" "ghc-internal" "GHC.Internal.Types" "I#" "d" Nothing Nothing
+
+branchAlt :: RefBodyAlt
+branchAlt = RefCaseBodyAlt branchKey 51 Function 1 51 [branchWorkerKey] [] ["void"] ["lifted"]
+  [CaseWordResultResume 52 0 0 1]
+
+branchEntryRow :: ModuleBinding
+branchEntryRow = ModuleBinding branchKey LM.KindFunction (Just 51) (Just 1)
+  (Just ["void"]) (Just ["lifted"]) Nothing Nothing [branchWorkerKey] Nothing
+  (Just (BodyInfo "b51.info" ["void"] [] Nothing))
+
+branchWorkerRow :: ModuleBinding
+branchWorkerRow = ModuleBinding branchWorkerKey LM.KindFunction (Just 7) (Just 1)
+  (Just ["void"]) Nothing Nothing Nothing [branchWorkerKey] Nothing Nothing
+
+branchReq :: ModuleRequest
+branchReq = ModuleRequest "test-unit" "Worker"
+  (replicate 64 'a') (replicate 64 'b') [branchKey] Nothing [] [] [] [LM.Constructor branchCtorId 1 ["int"]] []
+  [branchEntryRow, branchWorkerRow] [branchKey, branchWorkerKey] [] [] [branchAlt]
+
+-- | The request carrying a variant body alternative under test.
+branchReqFor :: RefBodyAlt -> ModuleRequest
+branchReqFor alt_ = branchReq { mrBodyAlts = [alt_] }
+
+branchPositiveLower :: IO Bool
+branchPositiveLower = case lowerBypassBranchMethods branchDoc branchReq branchAlt of
+  Left err -> assert ("retry-bypass branch lowering refused: " ++ err) False
+  Right [entry, resume] -> and <$> sequence
+    [ assert "branch entry method name and infos"
+        (fmName entry == "b51" && fmInfos entry == take 1 (bypassBranchMethodInfos 51))
+    , assert "branch resume method name and infos"
+        (fmName resume == "b52" && fmInfos resume == bypassBranchResumeInfos 51)
+    , assert "branch entry emits the worker capture plus the generic void transfer"
+        (all (`isInfixOf` concatMap show (fmCode entry))
+          ["descriptor", "pushInfo", "applyVoid"])
+    , assert "branch entry carries no STM transaction frame"
+        (not (any (`isInfixOf` concatMap show (fmCode entry))
+          ["AtomicallyFrame", "enterNullaryAction", "newTVar"]))
+    , assert "branch resume stages the delivered word without casting"
+        (let code = concatMap show (fmCode resume)
+         in "FArrayLoadLong" `isInfixOf` code
+            && not ("CheckCast" `isInfixOf` code))
+    , assert "branch resume allocates the source I# cell with charge"
+        (all (`isInfixOf` concatMap show (fmCode resume))
+          ["Con$W1", "chargeAfterSuccess", "FArrayStore"])
+    , assert "branch resume roots the box and returns the enter status"
+        (last (fmCode resume) == FIReturn
+          && FLdcInt 1 `elem` fmCode resume)
+    ]
+  Right _ -> assert "retry-bypass branch lowers exactly two methods" False
+
+branchJoinRoundTrip :: IO Bool
+branchJoinRoundTrip = case lowerBypassBranchMethods branchDoc branchReq branchAlt of
+  Left err -> assert ("retry-bypass branch join prelude refused: " ++ err) False
+  Right methods -> assert "retry-bypass branch join re-derives the supplied methods"
+    (checkStmEntrySeqBypassBranchJoin branchDoc branchReq branchAlt methods == Right ())
+
+branchLowerRefusalTable :: IO Bool
+branchLowerRefusalTable = and <$> sequence
+  [ assert "plain alternative refuses (no resume claim)"
+      (isLeft (lowerBypassBranchMethods branchDoc (branchReqFor plainBranchAlt) plainBranchAlt))
+  , assert "ref resume carrier refuses (branch resume is the word-result carrier)"
+      (isLeft (lowerBypassBranchMethods branchDoc (branchReqFor refCarrierAlt) refCarrierAlt))
+  , assert "wrong result-word count refuses"
+      (isLeft (lowerBypassBranchMethods branchDoc (branchReqFor wrongWordsAlt) wrongWordsAlt))
+  , assert "int result spell refuses (branch value is the lifted box)"
+      (isLeft (lowerBypassBranchMethods branchDoc (branchReqFor intResultAlt) intResultAlt))
+  , assert "missing I# descriptor refuses"
+      (lowerBypassBranchMethods branchDoc (branchReq { mrConstructors = [] }) branchAlt
+        == Left "stm retry-bypass branch request lacks the source I# descriptor")
+  , assert "ambiguous I# descriptor refuses"
+      (lowerBypassBranchMethods branchDoc
+        (branchReq { mrConstructors = [LM.Constructor branchCtorId 1 ["int"], LM.Constructor branchCtorId 1 ["int"]] })
+        branchAlt
+        == Left "stm retry-bypass branch request I# descriptor is ambiguous")
+  , assert "wrong-tag I# descriptor refuses"
+      (lowerBypassBranchMethods branchDoc
+        (branchReq { mrConstructors = [LM.Constructor branchCtorId 2 ["int"]] }) branchAlt
+        == Left "stm retry-bypass branch request I# descriptor disagrees with the source layout")
+  , assert "colliding worker label refuses"
+      (lowerBypassBranchMethods branchDoc collidingWorkerReq branchAlt
+        == Left "stm retry-bypass branch worker label collides with the resume placement")
+  , assert "two-argument scrutinee refuses lowering (worker-case geometry)"
+      (lowerBypassBranchMethods (branchDocWithBody twoArgBranchBody) branchReq branchAlt
+        == Left "stm retry-bypass branch scrutinee is not the single void application")
+  , assert "direct constructor body refuses lowering (no enclosing worker case)"
+      (lowerBypassBranchMethods (branchDocWithBody directConBranchBody) branchReq branchAlt
+        == Left "stm retry-bypass branch value body is not the worker case")
+  , assert "free-variable branch refuses lowering"
+      (lowerBypassBranchMethods freeBranchLowerDoc branchReq branchAlt
+        == Left "stm retry-bypass branch value closes over a free variable")
+  , assert "recursive box group refuses lowering"
+      (lowerBypassBranchMethods (branchDocWithBody recursiveBoxBranchBody) branchReq branchAlt
+        == Left "stm retry-bypass branch box group is recursive")
+  , assert "lazy-box branch refuses lowering before any method is minted"
+      (lowerBypassBranchMethods lazyBoxBranchDoc branchReq branchAlt
+        == Left "stm retry-bypass branch box constructor is not a source-declared single-int constructor")
+  , assert "declared-but-not-single-int box constructor refuses (box-constructor source-declaredness)"
+      (bypassBranchDiagnosis (branchDocWithBody boxConMkSoloBranchBody) branchKey
+        == Left "stm retry-bypass branch box constructor is not a source-declared single-int constructor")
+  , assert "non-MkSolo terminal refuses"
+      (bypassBranchDiagnosis (branchDocWithBody nonSoloTerminalBranchBody) branchKey
+        == Left "stm retry-bypass terminal is not the MkSolo wrap of the unboxed int")
+  , assert "wrong-tag tycon binding refuses lowering"
+      (lowerBypassBranchMethods badTagTyconDoc branchReq branchAlt
+        == Left "stm retry-bypass branch box tycon does not uniquely bind the box constructor")
+  ]
+  where
+    plainBranchAlt = RefBodyAlt branchKey 51 Function 1 51 [branchWorkerKey] [] ["void"] ["lifted"]
+    refCarrierAlt = RefCaseBodyAlt branchKey 51 Function 1 51 [branchWorkerKey] [] ["void"] ["lifted"]
+      [CaseResume 52 1 0]
+    wrongWordsAlt = RefCaseBodyAlt branchKey 51 Function 1 51 [branchWorkerKey] [] ["void"] ["lifted"]
+      [CaseWordResultResume 52 0 0 0]
+    intResultAlt = RefCaseBodyAlt branchKey 51 Function 1 51 [branchWorkerKey] [] ["void"] ["int"]
+      [CaseWordResultResume 52 0 0 1]
+    collidingWorkerReq = branchReq
+      { mrBindings = [branchEntryRow, collidingWorkerRow] }
+    collidingWorkerRow = ModuleBinding branchWorkerKey LM.KindFunction (Just 52) (Just 1)
+      (Just ["void"]) Nothing Nothing Nothing [branchWorkerKey] Nothing Nothing
+    freeBranchLowerDoc = AstDoc "2.2-draft" "test-unit" "Worker" []
+      [ AstBindGroup False [AstBind (AstBinder branchIdent [AstRep "lifted"] (Just True))
+          (AstClosure "reentrant" "dont-care" [binderIdent (local "tv" 9 ["unlifted"])] [voidFormal]
+            branchBody (Just [AstRep "lifted"]) Nothing)]
+      , AstBindGroup False [AstBind (AstBinder branchWorkerIdent [AstRep "lifted"] (Just True)) workerRhs]
+      ] [AstConstructor iConIdent iConIdent 1 1 (FieldReps [AstRep "int"])]
+        [AstTycon iTyconIdent [(iConIdent, 1)]] []
+    badTagTyconDoc = case branchDoc of
+      AstDoc version unit modul header items cons _ externals ->
+        AstDoc version unit modul header items cons [AstTycon iTyconIdent [(iConIdent, 2)]] externals
+    boxConMkSoloBranchBody =
+      AstCase (AstApp branchWorkerIdent [AstVar voidPrim]) (local "wild" 6 ["int"]) (MultiAlt 1)
+        [AstAlt (DataAlt mkSoloCon) [branchIntBind]
+          (AstLet False [AstBind branchSatBind boxMkSoloRhs] branchBoxTerminal)]
+      where
+        boxMkSoloRhs = AstConRhs "current" mkSoloCon [AstVar (binderIdent branchIntBind)] Nothing
+        branchBoxTerminal = AstCon mkSoloCon [AstVar (binderIdent branchSatBind)] []
+    nonSoloTerminalBranchBody =
+      AstCase (AstApp branchWorkerIdent [AstVar voidPrim]) (local "wild" 6 ["int"]) (MultiAlt 1)
+        [AstAlt (DataAlt mkSoloCon) [branchIntBind]
+          (AstLet False [AstBind branchSatBind branchBoxRhs] nonSoloTerminal)]
+      where
+        branchBoxRhs = AstConRhs "current" iConIdent [AstVar (binderIdent branchIntBind)] Nothing
+        nonSoloTerminal = AstCon iConIdent [AstVar (binderIdent branchSatBind)] []
