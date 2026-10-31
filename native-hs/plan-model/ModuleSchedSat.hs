@@ -25,6 +25,7 @@ module ModuleSchedSat
   , satCapturePlan
   , satPrivateInfo
   , satCaptureOps
+  , captureSlotEnv
   ) where
 
 import Control.Monad (unless)
@@ -169,6 +170,19 @@ data SatCaptureSite = SatCaptureSite
   , satActionSlot :: Int
   , satMaxLocals :: Int
   } deriving (Eq, Show)
+
+-- | Width-correct capture environment layout shared by every sat
+-- lane: every word is a JVM long occupying two locals
+-- (@FStoreWord@/@FLoadWord@), so word slots stride by two from 2
+-- and reference slots follow after the last word half. Zipping
+-- words and refs into one @[2..]@ stream would overlap the second
+-- word with the first ref. Returns the slot env plus the count of
+-- consumed slots (the exclusive bound: env occupies @[2..2+n)@).
+captureSlotEnv :: [AstIdent] -> [AstIdent] -> ([(AstIdent, Int)], Int)
+captureSlotEnv wordIds refIds =
+  let wordSlots = zip wordIds [2, 4 ..]
+      refBase = 2 + 2 * length wordIds
+  in (wordSlots ++ zip refIds [refBase ..], 2 * length wordIds + length refIds)
 
 satCaptureOps :: SatCapture -> [(AstIdent, Int)] -> SatCaptureSite -> Either String [FinishedOp]
 satCaptureOps capture slotEnv site = do

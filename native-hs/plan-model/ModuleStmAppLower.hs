@@ -8,7 +8,7 @@
 -- @catchSTM#@ protected applications, @catchRetry#@ applications,
 -- @atomically#@ case scrutinees, and the @newTVar#@\/@readTVarIO#@
 -- transact-then-observe building blocks. This module lowers the
--- IMPLEMENTED lane through the existing producer seam and fails
+-- IMPLEMENTED lanes through the existing producer seam and fails
 -- closed everywhere else. It never edits shared files, never invents
 -- RTS APIs, and never weakens an existing refusal.
 --
@@ -17,10 +17,18 @@
 -- erased @VOID@ formal, direct saturated application to two owned
 -- globals), the direct @catchSTM#@ application (two owned globals plus
 -- the erased @void#@ token, e.g. the production @bypassLeft@ spine
--- read directly), and the @catchSTM#@ sat family with exactly one sat
--- and an owned-global handler (e.g. @successProtected@). One entry
--- method per application: materialize the operands as @Pap@ values
--- (owned globals through the owned @infos@ window plus
+-- read directly), the @catchSTM#@ sat family with exactly one sat
+-- and an owned-global handler (e.g. @successProtected@), the
+-- @atomically#@ entry with an owned-global action (capture witness
+-- @$wentryRetryBypass@: one erased @VOID@ formal, one @atomically#@
+-- case scrutinee over the owned @bypassProtected@ action), the
+-- @newTVar#@ building block (capture witness @$wentrySuccess@: one
+-- erased @VOID@ formal, outer @newTVar#@ case over an owned con-static
+-- initial), and the @readTVarIO#@ building block (transact-worker
+-- shape: one unlifted @tv@ plus one erased @VOID@ formal, case on
+-- @readTVarIO#@ over the entry @tv@ formal itself). One entry method
+-- per application: materialize the operands as @Pap@ values (owned
+-- globals through the owned @infos@ window plus
 -- @Pap.ofFunction@; the sat child through the EXISTING sat-capture
 -- interface: 'satCapturePlan', 'satPrivateInfo' and 'satCaptureOps',
 -- never an invented runtime), install the frame push (atomic reserve
@@ -29,38 +37,70 @@
 -- return its status. The sat action method itself stays sibling-owned
 -- (existing REF tail lowering over the sat body under the private
 -- FUNCTION row at @entryLabel+1@); this module emits the entry only.
+-- The @newTVar#@\/@readTVarIO#@ blocks perform their single effect
+-- through @Stm.newTVar@\/@Stm.readTVarIO@ and bank the result (see the
+-- result-bank contract below); their case continuations stay
+-- sibling-owned, exactly like the push-lane continuations.
 --
--- ADR0018 formal counting: the declared formal arity is 1 (@["void"]@)
--- while the physical lanes stay 0W0R (the erased formal banks
--- nothing). The method reads no @r@ bank slots: operands ride the
--- @infos@ table, never the Fiber bank. Reserve-before-claim lives
--- inside the RTS push (verified @CatchRetryFrame.push@ reserves
--- @(2,4)@ atomically before any mutation); the failure branch returns
--- the @reserveFailed@ status untouched, mirroring the @catchPushOps@
+-- ADR0018 formal counting: the declared formal arity counts every
+-- post-unarise formal including the erased @VOID@ token, while the
+-- physical lanes bank only live values. The push lanes declare arity
+-- 1 (@["void"]@) with physical 0W0R (the erased formal banks
+-- nothing); the @readTVarIO#@ block declares arity 2
+-- (@["unlifted","void"]@) with physical 0W1R (only the @TVar@ rides
+-- @r[0]@, mirroring the sibling @ModuleStmSeq@ write tails). Push-lane
+-- methods read no @r@ bank slots: operands ride the @infos@ table,
+-- never the Fiber bank. Reserve-before-claim lives inside the RTS
+-- push (verified @CatchRetryFrame.push@ reserves @(2,4)@,
+-- @CatchStmFrame.push@ @(1,4)@ and @AtomicallyFrame.push@ @(1,3)@
+-- atomically before any mutation); the failure branch returns the
+-- @reserveFailed@ status untouched, mirroring the @catchPushOps@
 -- convention. Continuations re-enter through canonical RTS dispatch
--- only: @CatchRetryFrame.run@ merges the child transaction on normal
--- return, @unwind@ enters the right branch on @STM_RETRY@ (retaining
--- left reads) and propagates anything else with @currentTxn@
--- restored. The generated code writes no @Fiber.next@, loads no body
--- @Info@, and guesses no CAF\/direct @Info@.
+-- only: @CatchRetryFrame.run@ merges the left child into the outer
+-- transaction on normal return; @unwind@ enters the right branch
+-- (retaining left reads) on @STM_RETRY@ and restores @currentTxn@
+-- while propagating anything else; @AtomicallyFrame.run@ commits (or
+-- re-enters\/parks RTS-side via @reenter@\/@parkKeepingFrame@) without
+-- any generated resume method. The generated code writes no
+-- @Fiber.next@, loads no body @Info@, and guesses no CAF\/direct
+-- @Info@.
 --
--- Classified but OWED (fail-closed entry points below): the
+-- Result-bank contract (building blocks): every generated @(Fiber)I@
+-- method returns a dispatcher status, never a Haskell value. A word
+-- result rides @Fiber.w[0]@ as signed64; a reference result rides
+-- @Fiber.r[0]@. The @TVar@ minted by @Stm.newTVar@ is an unlifted
+-- source rep but a runtime reference, so it rides @r[0]@
+-- (@CatchStmFrame@ documents the same rule: the STM result in @r[0]@
+-- passes through LIFTED or UNLIFTED untouched). Both blocks publish
+-- through one bounded reference local (mirroring the
+-- @checkMVarAllocWindows@ publish window: store, @Fiber.r[0]@
+-- @aastore@) and return @Abi.RETURN@ (2) via @FLdcInt 2@ + @ireturn@.
+-- The @readTVarIO#@ block stages its incoming @TVar@ from @r[0]@
+-- through the exact @checkcast TVar@ feed the sibling write tails use
+-- (Fiber @r@ array load, then the reviewed @Stm.readTVarIO@ feed the
+-- seam proposal carries); the minted @TVar@ of the @newTVar#@ block
+-- needs no cast. Neither block mints values through an RTS static.
+--
+-- Classified but OWED (fail-closed with precise messages): the
 -- multi-sat and sat-handler @catchSTM#@ shapes (the entry carries
 -- exactly one capture environment and one owned-global handler), the
--- @atomically#@ skeletons (result
--- continuations need the S4 resume protocol: @newTVar#@ unboxed
--- case binders, @readTVarIO#@ observe cases and @*#@\/@+#@ integer
--- arithmetic across a kept frame), and the @newTVar#@\/@readTVarIO#@
--- building blocks (mid-entry effect sequencing over case scrutinees
--- with kept continuations, same owed resume protocol, plus
--- statics-table operand windows this slice does not own). A single
--- closed entry method cannot span a case scrutinee and its
--- continuations: @AtomicallyFrame@ re-entry (@reenter@,
--- @parkKeepingFrame@) is RTS-side and the generated resume methods do
--- not exist yet, so these lanes stay fail-closed with precise messages
--- rather than emitting a truncated entry. Multi-sat families and
--- sat-handlers likewise refuse with precise messages: the entry
--- carries exactly one capture environment and one owned handler.
+-- sat-action @atomically#@ entries (the action is a let-bound sat
+-- capturing the outer @newTVar#@ case binder, e.g. the production
+-- @$wentrySuccess@ family: the captured value only exists after the
+-- outer effect runs, so no entry-time @Pap@ exists; cross-effect
+-- sequencing through the S4 resume protocol stays owed), the
+-- @newTVar#@ entries over a non-con-static initial or without a
+-- @static@-lifetime statics row (only con-statics carry the proven
+-- module-@statics@ value window this slice reads; sibling statics
+-- placement owns those rows), and the @readTVarIO#@ entries over a
+-- @TVar@ that is not the entry @tv@ formal (a free or
+-- case-bound @TVar@ only exists mid-entry; same owed resume
+-- protocol). A single closed entry method never spans a case
+-- scrutinee and its continuations: the generated case-alt resume
+-- methods do not exist yet, so these lanes refuse with precise
+-- messages rather than emitting a truncated entry. Multi-sat families
+-- and sat-handlers likewise refuse: the entry carries exactly one
+-- capture environment and one owned handler.
 --
 -- Main-document finding: @Main.jstg.json@ exists under the expected
 -- name in the capture @jstg\/@ directory. It contains NO primop
@@ -83,22 +123,24 @@
 -- frame. Root to confirm the intended geometry if @pushCompiled@ was
 -- meant literally for @catchSTM#@.
 --
--- Waiting dependencies for the parent\/Root: writer admission of
--- 'proposedStmAppAdmissions' (none of the six triples is admitted
--- today; @CatchFrame.pushCompiled@, @Stm.writeTVar@ and @Stm.retry@
--- are, but none covers an application push or @enterNullaryAction@),
--- a @checkFrameDiscipline@ application-push role (boolean-push static
--- plus @IfNe@\/@reserveFailed@ branch with no raw push virtuals;
--- today any method carrying @reserveFailed@ without an explicit
--- @reserve@ refuses; the sat entry additionally binds its free
--- formals once each from the bank ahead of the capture window and
--- carries the private sat FUNCTION row beside its entry row),
--- sibling lowering of the operand workers (direct children, handlers
--- and every sat body: this module references their @infos@
--- declarations by label and never mints them), the sibling
--- sat-capture private FUNCTION row at @entryLabel+1@ plus the sat
--- action method under it (existing REF tail lowering over the sat
--- body), and the S4 resume protocol for the owed skeleton lanes.
+-- Waiting dependencies for the parent\/Root: writer admission of the
+-- three newly USED triples from 'proposedStmAppAdmissions'
+-- (@AtomicallyFrame.push@, @Stm.newTVar@, @Stm.readTVarIO@; the two
+-- push triples plus @enterNullaryAction@ are already admitted) plus
+-- the reviewed @Stm.readTVarIO@ feed in @checkTVarCastWindows@ (both
+-- Haskell and Java mirrors; the window comment already anticipates
+-- S4 entry lowerings extending it), sibling lowering of the operand
+-- workers and the sibling sat-capture private FUNCTION row at
+-- @entryLabel+1@ plus the sat action method under it (existing REF
+-- tail lowering over the sat body), sibling placement of the
+-- @newTVar#@ initial con-static @static@ rows, and the S4 resume
+-- protocol for the owed remainder lanes. The @checkFrameDiscipline@
+-- boolean-push role already pins the exact one- and two-object push
+-- windows (receiver @Fiber@, source-bound @Pap@\/slot operands, one
+-- frame-push static, @IfNe@ success edge, untouched @reserveFailed@
+-- failure return, success edge re-entering the SAME first operand
+-- through @Stm.enterNullaryAction@); no change is needed there for
+-- these lanes.
 {-
 SEAM-PROPOSAL (plain text; the parent\/Root applies it to shared files;
 this module applies nothing itself).
@@ -162,6 +204,68 @@ ModuleStmApp (catchStmAppShape) and ModuleStmAppLower
    action method under it via existing REF tail lowering; absence
    refuses in lowering below.
 
+1d. Produce dispatch, @atomically#@ lane (same file, beside the
+above; import ModuleStmApp (atomicallyAppFacts) and ModuleStmAppLower
+(atomicallyAppOperandRefs)):
+
+      else if atomicallyAppShape doc ident then assembleAtomicallyAppAlt ident entryGlobal blockGlobals
+
+   Assembler: placement label L; refs @[actionKey]@ from
+   atomicallyAppOperandRefs (refuses a sat/local action: only an
+   owned-global action has an entry-time Pap); arity 1 @["void"]@,
+   result @["int"]@ (the production @$wentry*@ workers return int);
+   alt @RefBodyAlt ident L Function 1 L [actionKey] [] ["void"] ["int"]@;
+   binding row mirrors it with @BodyInfo @("b"++show L++".info")@
+   over @["void"]@. A sat-action entry refuses in lowering below with
+   the owed message (cross-effect sequencing through the S4 resume
+   protocol stays owed).
+
+1e. Produce dispatch, @newTVar#@ lane (same file; import
+ModuleStmApp (newTVarAppDiagnosis) -- refs are empty, the initial
+rides the sibling-placed statics):
+
+      else if newTVarAppShape doc ident then assembleNewTVarAlt ident entryGlobal blockGlobals
+
+   Assembler: placement label L; arity 1 @["void"]@, result
+   @["unlifted"]@ (the banked scrutinee result, not the entry closure
+   @type_reps@, which covers the owed continuations too); alt
+   @RefBodyAlt ident L Function 1 L [] [] ["void"] ["unlifted"]@;
+   binding row mirrors it with @BodyInfo @("b"++show L++".info")@
+   over @["void"]@. The sibling statics outcome places the initial
+   con-static @static@ row; absence (or a non-con-static initial)
+   refuses in lowering below.
+
+1f. Produce dispatch, @readTVarIO#@ lane (same file; import
+ModuleStmApp (readTVarIOAppDiagnosis) -- refs are empty, the TVar
+rides @Fiber.r[0]@):
+
+      else if readTVarIOAppShape doc ident then assembleReadTVarIOAlt ident entryGlobal blockGlobals
+
+   Assembler: placement label L; arity 2 @["unlifted","void"]@ read
+   from the source closure formals (the entry @tv@ formal plus the
+   erased token), result @["lifted"]@; alt @RefBodyAlt ident L Function
+   2 L [] [] ["unlifted","void"] ["lifted"]@; binding row mirrors it
+   with @BodyInfo @("b"++show L++".info")@ over the same spells. A
+   @TVar@ that is not the entry @tv@ formal refuses in lowering below
+   (mid-entry sequencing stays owed).
+
+   Skeleton layout (beside the stmRetryShape line in the block-layout
+   guard): each new lane takes one EntryBlock, no resumes (entry-only
+   methods; continuations are sibling-owned):
+
+      else if atomicallyAppShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+      else if newTVarAppShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+      else if readTVarIOAppShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+
+   Dispatch order (beside assembleCatchRetryAppAlt): atomically before
+   newTVar before readTVarIO, all before the summarizeStmAppDiagnosis
+   catch-all, so no new lane falls into "outside the producer scope".
+   An entry matching both atomically and newTVar (the production
+   @$wentrySuccess@ family: outer @newTVar#@ case holding an
+   @atomically#@ scrutinee) is placed once by the first matching arm;
+   the join re-derives the same arm, so a cross-lane supplied method
+   still refuses.
+
 2. Envelope collection\/assembly gates
 (native-hs\/plan-model\/ModuleEnvelope.hs; import ModuleStmApp
 (catchStmAppShape) and ModuleStmAppLower (catchRetryAppShape,
@@ -189,6 +293,19 @@ lowerCatchStmDirectMethod, lowerCatchStmSatMethod)):
    lowerCatchStmDirectMethod, and a sat lane guarded by
    catchStmAppShape through lowerCatchStmSatMethod (each single
    method: @Right [method]@ on success, @InvalidDocument@ on @Left@).
+   The three building-block lanes join the same way beside those
+   guards (import ModuleStmApp (atomicallyAppShape, newTVarAppShape,
+   readTVarIOAppShape) and ModuleStmAppLower (lowerAtomicallyAppMethod,
+   lowerNewTVarAppMethod, lowerReadTVarIOAppMethod)): an @atomically#@
+   lane guarded by atomicallyAppShape through lowerAtomicallyAppMethod
+   ("library STM atomically# contradicts its source shape"), a
+   @newTVar#@ lane guarded by newTVarAppShape through
+   lowerNewTVarAppMethod ("library STM newTVar# contradicts its source
+   shape"), and a @readTVarIO#@ lane guarded by readTVarIOAppShape
+   through lowerReadTVarIOAppMethod ("library STM readTVarIO#
+   contradicts its source shape"). The @isRefBinding@ partitions (both
+   entry and helper paths) and the dead-end gates admit the same three
+   shapes beside the existing STM application shapes.
 
 3. Caller (collection join; parent places exactly): beside the
 method-equality gate that compares re-derived methods, add:
@@ -199,23 +316,40 @@ method-equality gate that compares re-derived methods, add:
 
    using ModuleStmAppLower.checkStmAppJoin. The join already
    re-derives every implemented lane (@catchRetry#@ direct, @catchSTM#@
-   direct, @catchSTM#@ sat) and refuses owed shapes; no further caller
-   edit is needed for these lanes.
+   direct, @catchSTM#@ sat, @atomically#@, @newTVar#@, @readTVarIO#@)
+   and refuses owed shapes; no further caller edit is needed for
+   these lanes.
 
 4. Validator (native-hs\/plan-model\/FinishedMethod.hs; Root review):
-admit exactly ModuleStmAppLower.proposedStmAppAdmissions into
-admittedStatics, and extend checkFrameDiscipline with the
-application-push role: a method whose only frame carrier is a
-boolean-returning application-push static (CatchStmFrame.push,
-CatchRetryFrame.push, AtomicallyFrame.push) followed by the
-IfNe\/reserveFailed-return branch and Stm.enterNullaryAction, with
-no raw push virtuals and no pops, validates as an entry role. The
-sat entry additionally binds each free formal once from the bank
-(@r@ for reference lanes incl. @unlifted@, @w@ for @int@) into its
-capture env slots ahead of the capture window, and carries two info
-rows (entry plus the private sat FUNCTION row); both rows validate
-as stated and the sibling owns the action method under the private
-row.
+admit exactly the three newly USED triples from
+ModuleStmAppLower.proposedStmAppAdmissions into admittedStatics
+(beside the STM application slice; the two push triples plus
+@enterNullaryAction@ are already admitted):
+
+  , ("ghcjvm.rts.AtomicallyFrame", "push", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Z")
+  , ("ghcjvm.rts.Stm", "newTVar", "(Ljava/lang/Object;)Lghcjvm/rts/TVar;")
+  , ("ghcjvm.rts.Stm", "readTVarIO", "(Lghcjvm/rts/TVar;)Ljava/lang/Object;")
+
+and extend checkTVarCastWindows with the reviewed @Stm.readTVarIO@
+feed (the window comment already anticipates S4 entry lowerings
+extending it with their own reviewed shapes): beside the
+@Stm.writeTVar@ feed, a @checkcast TVar@ fed by the Fiber @r@ array
+load may feed @astore s@, @aload s@ (same bounded slot) and the
+exact @Stm.readTVarIO (TVar)Object@ static. No checkFrameDiscipline
+change is needed: the boolean-push role already pins the exact
+one-object @AtomicallyFrame.push@ window (operand count from the
+push triple), and the two building-block tails carry no frame
+carrier at all. The Java mirror
+(jvm\/compiler\/src\/ghcjvm\/compiler\/finished\/FinishedModuleReplay.java;
+Root review) admits the same three triples in ADMITTED_STATICS
+(beside the STM application slice) and the same @Stm.readTVarIO@
+feed in its checkTVarCastWindows. No Makefile change is needed: the
+existing native-stm-app-lower-check-build target already builds the
+extended ModuleStmAppLowerCheck below. The sat entry additionally
+binds its free formals once each from the bank ahead of the capture
+window and carries two info rows (entry plus the private sat
+FUNCTION row); both rows validate as stated and the sibling owns
+the action method under the private row.
 
 5. Makefile (beside native-stm-seq-check-build):
 
@@ -237,6 +371,7 @@ module ModuleStmAppLower
   , CatchStmDirectShape (..)
   , catchStmDirectDiagnosis
   , catchStmDirectOperandRefs
+  , atomicallyAppOperandRefs
   , catchStmSatOperandRefs
   , catchRetryAppOperandRefs
   , lowerCatchRetryAppMethod
@@ -288,6 +423,7 @@ import ModuleRequest
 import ModuleSchedSat
   ( SatCapture (..)
   , SatCaptureSite (..)
+  , captureSlotEnv
   , satCaptureOps
   , satCapturePlan
   , satPrivateInfo
@@ -352,14 +488,16 @@ enterNullaryTriple =
   ("ghcjvm.rts.Stm", "enterNullaryAction"
   , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
 
--- | @Stm.newTVar@ (@Stm.java@: allocate an unbound @TVar@; named for
--- the owed skeleton, emitted by no method here).
+-- | @Stm.newTVar@ (@Stm.java@: allocate a @TVar@ from the initial
+-- value; emitted by the @newTVar#@ building-block tail, whose minted
+-- @TVar@ then rides @Fiber.r[0]@ per the result-bank contract).
 newTVarTriple :: (String, String, String)
 newTVarTriple = ("ghcjvm.rts.Stm", "newTVar", "(Ljava/lang/Object;)Lghcjvm/rts/TVar;")
 
 -- | @Stm.readTVarIO@ (@Stm.java@: acquire-read without a
--- transaction; named for the owed skeleton, emitted by no method
--- here).
+-- transaction; emitted by the @readTVarIO#@ building-block tail over
+-- the bank-staged @TVar@, whose lifted result then rides
+-- @Fiber.r[0]@ per the result-bank contract).
 readTVarIOTriple :: (String, String, String)
 readTVarIOTriple =
   ("ghcjvm.rts.Stm", "readTVarIO", "(Lghcjvm/rts/TVar;)Ljava/lang/Object;")
@@ -894,8 +1032,9 @@ lowerCatchStmSatMethod doc req alt = do
       okLabel = "b" ++ show label ++ "ok"
       freeW = satFreeW capture
       freeR = satFreeR capture
-      slotEnv = zip (freeW ++ freeR) [2 ..]
-      nFree = length freeW + length freeR
+      -- Width-correct capture env shared with the nested-sat lane
+      -- ('captureSlotEnv'): words stride by two, refs follow.
+      (slotEnv, nFree) = captureSlotEnv freeW freeR
       wordsSlot = 2 + nFree
       refsSlot = 3 + nFree
       tagsSlot = 4 + nFree
@@ -1000,12 +1139,12 @@ owedCatchStmSatMessage shape =
   ++ " is the sibling sat-capture outcome (no admitted Pap-environment bridge);"
   ++ " entry plus continuations stay owed, never silently admitted"
 
--- | Owed-work message for a proven @atomically#@ skeleton: the result
--- continuation (unboxed @newTVar#@ case binders, @readTVarIO#@
--- observe cases, @*#@\/@+#@ integer arithmetic) needs the S4 resume
--- protocol that keeps a frame across the effect. @AtomicallyFrame@
--- re-entry (@reenter@, @parkKeepingFrame@) is RTS-side; the generated
--- resume methods do not exist yet.
+-- | Owed-work message for a proven @atomically#@ skeleton whose
+-- action has no entry-time @Pap@: a sat or local action (e.g. the
+-- production @$wentrySuccess@ family, where the sat captures the
+-- outer @newTVar#@ case binder). The captured value only exists after
+-- the outer effect runs, so cross-effect sequencing through the S4
+-- resume protocol stays owed; entry plus continuations stay owed.
 owedAtomicallyMessage :: AtomicallyAppShape -> String
 owedAtomicallyMessage shape =
   "stm atomically# application at " ++ LM.identName (aaaEntry shape)
@@ -1015,18 +1154,23 @@ owedAtomicallyMessage shape =
   ++ ", int arithmetic " ++ yesNo (aaaHasIntArith shape)
   ++ ") needs the S4 resume protocol; entry plus continuations stay owed"
 
--- | Owed-work message for a proven @newTVar#@ case skeleton: facts
--- only. Mid-entry effect sequencing (the unlifted @TVar@ binder
--- flowing into the @atomically#@ scrutinee) rides the same owed
--- resume protocol as the enclosing skeleton.
+-- | Retained deferral vocabulary for a proven @newTVar#@ case
+-- skeleton: names the pre-lowering owed state (mid-entry effect
+-- sequencing through the S4 resume protocol; facts only, never a
+-- dispatch). Every currently provable con-static shape lowers
+-- through 'lowerNewTVarAppMethod'; the remaining refusals
+-- (non-con-static initial, statics placement gaps) carry precise
+-- messages, so no current lowering path emits this text.
 owedNewTVarMessage :: NewTVarAppShape -> String
 owedNewTVarMessage shape =
   "stm newTVar# case skeleton at " ++ LM.identName (nvaEntry shape)
   ++ " is classified but not lowered: mid-entry effect sequencing"
   ++ " needs the S4 resume protocol; facts only, never a dispatch"
 
--- | Owed-work message for a proven @readTVarIO#@ case skeleton:
--- facts only, same owed resume protocol as the enclosing skeleton.
+-- | Owed-work message for a proven @readTVarIO#@ case skeleton over
+-- a @TVar@ that is not the entry @tv@ formal: facts only. A free or
+-- case-bound @TVar@ only exists mid-entry, so the observe rides the
+-- same owed resume protocol as the enclosing skeleton.
 owedReadTVarIOMessage :: ReadTVarIOAppShape -> String
 owedReadTVarIOMessage shape =
   "stm readTVarIO# case skeleton at " ++ LM.identName (rvaEntry shape)
@@ -1057,63 +1201,308 @@ lowerCatchStmAppMethod doc req alt =
         Right _ -> lowerCatchStmDirectMethod doc req alt
         Left _ -> Left satWhy
 
--- | Fail-closed dispatch target for the @atomically#@ skeleton
--- family: requires the front-end proof, then reports the owed resume
--- protocol. The push triple (@AtomicallyFrame.push@) and the enter
--- triple (@Stm.enterNullaryAction@) are verified and proposed, but the
--- result continuation has no resume method to return into, so no
--- entry method is minted.
+-- | The operand reference the @atomically#@ entry keeps as request
+-- reachability: the owned-global protected action in spine order.
+-- 'Nothing' when the action is not a top-level value (a sat action
+-- or a local): sat-action capture across the outer @newTVar#@ case is
+-- the owed cross-effect sequencing, never a guessed operand.
+atomicallyAppOperandRefs :: AtomicallyAppShape -> Maybe [LM.Identity]
+atomicallyAppOperandRefs shape = case bindingIdentity (aaaAction shape) of
+  Just key -> Just [key]
+  Nothing -> Nothing
+
+-- | A top-level binding whose right-hand side is a static constructor
+-- allocation (the @lvl@ family: @AstConRhs@ with @kind "con"@).
+-- Only con-statics carry the proven module-@statics@ value window the
+-- @newTVar#@ tail reads; anything else refuses below.
+isConStatic :: AstDoc -> AstIdent -> Bool
+isConStatic doc ident = any match (astItems doc)
+  where
+    match (AstBindGroup False [AstBind b (AstConRhs _ _ _ _)]) = binderIdent b == ident
+    match _ = False
+
+-- | Con-static slot: the exact index of the value identity in the
+-- request statics, whose row must carry the @static@ lifetime. The
+-- sibling statics outcome mints these rows; absence fails closed
+-- here, never silently.
+conStaticSlot :: String -> ModuleRequest -> LM.Identity -> Either String Int
+conStaticSlot family req key =
+  case [(n, LM.staticEntryKind row) | (n, row) <- zip [0..] (mrStatics req), LM.staticEntryId row == key] of
+    [(slot, "static")] -> Right slot
+    [] -> Left (family ++ " value has no con-static slot in the request statics")
+    [(_, kind)] -> Left (family ++ " con-static row carries the wrong lifetime: " ++ kind)
+    _ -> Left (family ++ " value has duplicate con-static rows in the request statics")
+
+-- | A local @v@-namespace binder (no unit or module): the only shape
+-- that may name the entry @tv@ formal of the @readTVarIO#@ block.
+isLocalBinder :: AstBinder -> Bool
+isLocalBinder (AstBinder ident _ _) = case ident of
+  AstIdent BindingEntity Nothing Nothing "v" name _ ordinal ->
+    not (null name) && maybe True (\n -> 0 <= n && n <= 2147483647) ordinal
+  _ -> False
+
+-- | Lower one @atomically#@ skeleton entry with an owned-global
+-- action through the exact frame role: the receiver @Fiber@, the
+-- action as a @Pap@ (owned @infos@ window plus @Pap.ofFunction@),
+-- the exact @AtomicallyFrame.push@ install (atomic @(1,3)@ reserve
+-- inside, ONE object operand per the push triple) through the boolean
+-- failure branch (untouched @reserveFailed@ return), then the
+-- @Stm.enterNullaryAction@ entry of the SAME action plus the status
+-- return. ADR0018 counts the erased @VOID@ formal: declared arity 1
+-- (@["void"]@), physical lanes 0W0R. The declared result is @["int"]@,
+-- matching the production @$wentry*@ workers. No raw pushes, no pops,
+-- no bank reads, no name-based bypass. A sat or local action refuses
+-- with the owed message: its @Pap@ only exists after the outer
+-- @newTVar#@ effect runs.
 lowerAtomicallyAppMethod :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String FinishedMethod
 lowerAtomicallyAppMethod doc req alt = do
   unless (isPlainAlt alt)
     (Left "stm atomically# application alternative is not a plain body alternative")
   unless (mrUnit req == astUnit doc && mrModule req == astModule doc)
     (Left "stm atomically# request module differs from its source document")
+  checkHashes "stm atomically#" req
+  checkPlacementCounts "stm atomically#" req alt
   shape <- atomicallyAppDiagnosis doc (rbaIdent alt)
-  Left (owedAtomicallyMessage shape)
+  actionKey <- case atomicallyAppOperandRefs shape of
+    Just [key] | key `elem` ownedTopKeys doc -> Right key
+    _ -> Left (owedAtomicallyMessage shape)
+  label <- checkLabelIndex "stm atomically#" alt
+  unless (rbaKind alt == Function && rbaArity alt == 1
+      && rbaArgSpells alt == ["void"]
+      && rbaResultReps alt == ["int"]
+      && rbaRefs alt == [actionKey]
+      && null (rbaCaptures alt))
+    (Left "stm atomically# body alternative disagrees with the source contract")
+  entryRow <- case [row | row <- mrBindings req, mbId row == aaaEntry shape] of
+    [row] -> Right row
+    [] -> Left "stm atomically# request has no binding placement row"
+    _ -> Left "stm atomically# request has duplicate binding placement rows"
+  checkAtomicallyEntry shape alt [actionKey] entryRow
+  actionLabel <- operandLabel "stm atomically# action" req actionKey
+  let owner = ownerOf doc
+      okLabel = "b" ++ show label ++ "ok"
+      info = MethodInfo label Function ("b" ++ show label) 1 0 0 0 0 False
+      (pushOwner, pushName, pushDesc) = atomicallyPushTriple
+      (enterOwner, enterName, enterDesc) = enterNullaryTriple
+      code = [FLabel ("b" ++ show label)]
+        ++ [FLoadRef 1]
+        ++ papOf owner actionLabel
+        ++ [ FInvokeStatic pushOwner pushName pushDesc
+           , FIfNe okLabel
+           , FLoadRef 1
+           , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+           , FIReturn
+           , FLabel okLabel
+           , FLoadRef 1
+           ]
+        ++ papOf owner actionLabel
+        ++ [ FInvokeStatic enterOwner enterName enterDesc
+           , FIReturn
+           ]
+  Right (FinishedMethod
+    (aaaEntry shape)
+    owner
+    ("b" ++ show label) "(Lghcjvm/rts/Fiber;)I"
+    (mrDocHash req) (mrSrcHash req) 2 [info] code)
+  where
+    checkAtomicallyEntry _shape alt_ operandRefs_ row = do
+      unless (mbKind row == LM.KindFunction && mbLabel row == Just (rbaLabel alt_)
+          && mbArity row == Just 1 && mbArgReps row == Just ["void"]
+          && mbResultReps row == Just ["int"]
+          && mbRefs row == operandRefs_ && mbBody row == Nothing)
+        (Left "stm atomically# binding placement disagrees with source or body alternative")
+      case mbInfo row of
+        Just metadata -> unless (biDescriptor metadata == "b" ++ show (rbaLabel alt_) ++ ".info"
+            && biFormals metadata == ["void"]
+            && null (biCaptures metadata) && biResume metadata == Nothing)
+          (Left "stm atomically# body metadata disagrees with its void-formal source closure")
+        Nothing -> Left "stm atomically# binding placement lacks body metadata"
 
--- | Fail-closed dispatch target for the @newTVar#@ skeleton family:
--- requires the front-end proof, then reports the owed work.
+-- | Lower one @newTVar#@ building block: the initial value loads from
+-- the sibling-placed module @statics@ window (con-static @static@
+-- row, never a guessed address), the exact @Stm.newTVar@ mints the
+-- @TVar@, and the tail publishes it to @Fiber.r[0]@ through one
+-- bounded reference local and returns @Abi.RETURN@ (2) per the
+-- result-bank contract. ADR0018 counts the erased @VOID@ formal: the
+-- declared formal arity is 1 (@["void"]@) while the physical lanes
+-- stay 0W0R; the declared result is @["unlifted"]@, the banked
+-- scrutinee result. The tail writes no @Fiber.next@, loads no body
+-- @Info@, pushes no frames and mints no @Pap@: only the already
+-- admitted table, bank and static vocabulary. A non-con-static
+-- initial or a missing statics row refuses with a precise message.
 lowerNewTVarAppMethod :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String FinishedMethod
 lowerNewTVarAppMethod doc req alt = do
   unless (isPlainAlt alt)
     (Left "stm newTVar# skeleton alternative is not a plain body alternative")
   unless (mrUnit req == astUnit doc && mrModule req == astModule doc)
     (Left "stm newTVar# request module differs from its source document")
+  checkHashes "stm newTVar#" req
+  checkPlacementCounts "stm newTVar#" req alt
   shape <- newTVarAppDiagnosis doc (rbaIdent alt)
-  Left (owedNewTVarMessage shape)
+  label <- checkLabelIndex "stm newTVar#" alt
+  unless (rbaKind alt == Function && rbaArity alt == 1
+      && rbaArgSpells alt == ["void"]
+      && rbaResultReps alt == ["unlifted"]
+      && null (rbaRefs alt) && null (rbaCaptures alt))
+    (Left "stm newTVar# body alternative disagrees with the source contract")
+  entryRow <- case [row | row <- mrBindings req, mbId row == nvaEntry shape] of
+    [row] -> Right row
+    [] -> Left "stm newTVar# request has no binding placement row"
+    _ -> Left "stm newTVar# request has duplicate binding placement rows"
+  checkNewTVarEntry alt entryRow
+  initialKey <- case bindingIdentity (nvaInitial shape) of
+    Just key -> Right key
+    Nothing -> Left "stm newTVar# initial value is not a top-level value"
+  unless (isConStatic doc (nvaInitial shape))
+    (Left "stm newTVar# initial value is not a top-level con-static binding")
+  valueSlot <- conStaticSlot "stm newTVar#" req initialKey
+  let owner = ownerOf doc
+      info = MethodInfo label Function ("b" ++ show label) 1 0 0 0 0 False
+      (newOwner, newName, newDesc) = newTVarTriple
+      code = [FLabel ("b" ++ show label)]
+        ++ [ FLoadRef 0
+           , FGetField owner "statics" "[Ljava/lang/Object;"
+           , FLdcInt valueSlot
+           , FArrayLoad
+           , FInvokeStatic newOwner newName newDesc
+           , FStoreRef 2
+           , FLoadRef 1
+           , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+           , FLdcInt 0
+           , FLoadRef 2
+           , FArrayStore
+           , FLdcInt 2
+           , FIReturn
+           ]
+  Right (FinishedMethod
+    (nvaEntry shape)
+    owner
+    ("b" ++ show label) "(Lghcjvm/rts/Fiber;)I"
+    (mrDocHash req) (mrSrcHash req) 3 [info] code)
+  where
+    checkNewTVarEntry alt_ row = do
+      unless (mbKind row == LM.KindFunction && mbLabel row == Just (rbaLabel alt_)
+          && mbArity row == Just 1 && mbArgReps row == Just ["void"]
+          && mbResultReps row == Just ["unlifted"]
+          && null (mbRefs row) && mbBody row == Nothing)
+        (Left "stm newTVar# binding placement disagrees with source or body alternative")
+      case mbInfo row of
+        Just metadata -> unless (biDescriptor metadata == "b" ++ show (rbaLabel alt_) ++ ".info"
+            && biFormals metadata == ["void"]
+            && null (biCaptures metadata) && biResume metadata == Nothing)
+          (Left "stm newTVar# body metadata disagrees with its void-formal source closure")
+        Nothing -> Left "stm newTVar# binding placement lacks body metadata"
 
--- | Fail-closed dispatch target for the @readTVarIO#@ skeleton
--- family: requires the front-end proof, then reports the owed work.
+-- | Lower one @readTVarIO#@ building block over the entry @tv@
+-- formal: the incoming @TVar@ stages from @Fiber.r[0]@ through the
+-- exact @checkcast TVar@ feed, the exact @Stm.readTVarIO@ observes
+-- it, and the tail publishes the lifted result back to @Fiber.r[0]@
+-- through one bounded reference local and returns @Abi.RETURN@ (2)
+-- per the result-bank contract. ADR0018 counts every post-unarise
+-- formal: the declared formal arity is 2 (@["unlifted","void"]@,
+-- read from the source closure formals) while the incoming physical
+-- lanes stay 0W1R (only the @TVar@ rides @r[0]@). The tail writes no
+-- @Fiber.next@, loads no body @Info@, pushes no frames and mints no
+-- @Pap@. A @TVar@ that is not the entry @tv@ formal refuses with the
+-- owed message: its value only exists mid-entry.
 lowerReadTVarIOAppMethod :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String FinishedMethod
 lowerReadTVarIOAppMethod doc req alt = do
   unless (isPlainAlt alt)
     (Left "stm readTVarIO# skeleton alternative is not a plain body alternative")
   unless (mrUnit req == astUnit doc && mrModule req == astModule doc)
     (Left "stm readTVarIO# request module differs from its source document")
+  checkHashes "stm readTVarIO#" req
+  checkPlacementCounts "stm readTVarIO#" req alt
   shape <- readTVarIOAppDiagnosis doc (rbaIdent alt)
-  Left (owedReadTVarIOMessage shape)
+  label <- checkLabelIndex "stm readTVarIO#" alt
+  formals <- entryClosureFormals "stm readTVarIO#" doc (rbaIdent alt)
+  tvFormal <- case formals of
+    [first, second]
+      | binderReps first == [AstRep "unlifted"] && isLocalBinder first
+      , null (binderReps second) && isLocalBinder second -> Right first
+    _ -> Left "stm readTVarIO# entry does not take one unlifted tv plus one erased void formal"
+  unless (rvaTVar shape == binderIdent tvFormal)
+    (Left (owedReadTVarIOMessage shape))
+  let spells = map formalSpell formals
+  unless (rbaKind alt == Function && rbaArity alt == length spells
+      && rbaArgSpells alt == spells
+      && rbaResultReps alt == ["lifted"]
+      && null (rbaRefs alt) && null (rbaCaptures alt))
+    (Left "stm readTVarIO# body alternative disagrees with the source contract")
+  entryRow <- case [row | row <- mrBindings req, mbId row == rvaEntry shape] of
+    [row] -> Right row
+    [] -> Left "stm readTVarIO# request has no binding placement row"
+    _ -> Left "stm readTVarIO# request has duplicate binding placement rows"
+  checkReadTVarIOEntry spells alt entryRow
+  let owner = ownerOf doc
+      info = MethodInfo label Function ("b" ++ show label) (length spells) 0 1 0 0 False
+      (readOwner, readName, readDesc) = readTVarIOTriple
+      code = [FLabel ("b" ++ show label)]
+        ++ [ FLoadRef 1
+           , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+           , FLdcInt 0
+           , FArrayLoad
+           , FCheckCast "ghcjvm.rts.TVar"
+           , FStoreRef 2
+           , FLoadRef 2
+           , FInvokeStatic readOwner readName readDesc
+           , FStoreRef 2
+           , FLoadRef 1
+           , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+           , FLdcInt 0
+           , FLoadRef 2
+           , FArrayStore
+           , FLdcInt 2
+           , FIReturn
+           ]
+  Right (FinishedMethod
+    (rvaEntry shape)
+    owner
+    ("b" ++ show label) "(Lghcjvm/rts/Fiber;)I"
+    (mrDocHash req) (mrSrcHash req) 3 [info] code)
+  where
+    checkReadTVarIOEntry spells_ alt_ row = do
+      unless (mbKind row == LM.KindFunction && mbLabel row == Just (rbaLabel alt_)
+          && mbArity row == Just (toInteger (length spells_)) && mbArgReps row == Just spells_
+          && mbResultReps row == Just ["lifted"]
+          && null (mbRefs row) && mbBody row == Nothing)
+        (Left "stm readTVarIO# binding placement disagrees with source or body alternative")
+      case mbInfo row of
+        Just metadata -> unless (biDescriptor metadata == "b" ++ show (rbaLabel alt_) ++ ".info"
+            && biFormals metadata == spells_
+            && null (biCaptures metadata) && biResume metadata == Nothing)
+          (Left "stm readTVarIO# body metadata disagrees with its tv-formal source closure")
+        Nothing -> Left "stm readTVarIO# binding placement lacks body metadata"
 
 -- ------------------------------------------------------------------- join
 
 -- | Assembly re-derivation: re-lower the bound entry through every
 -- implemented application lowering (@catchRetry#@ direct, @catchSTM#@
--- direct, @catchSTM#@ sat) and demand exact method equality, so a
--- caller-supplied method can never slip in uncompared. The three
--- lanes are mutually exclusive by body shape (direct lanes demand a
--- saturated primop application of their own primop; the sat lane
--- demands the enclosing sat let), so at most one succeeds. Owed
--- families refuse here.
+-- direct, @catchSTM#@ sat, @atomically#@, @newTVar#@, @readTVarIO#@)
+-- and demand exact method equality, so a caller-supplied method can
+-- never slip in uncompared. The lanes are mutually exclusive by body
+-- shape (direct lanes demand a saturated primop application of their
+-- own primop; the sat lane demands the enclosing sat let; the
+-- building blocks demand their own case scrutinee), so at most one
+-- succeeds on any production shape. Owed remainder lanes (sat-action
+-- @atomically#@, non-con-static @newTVar#@, non-formal @readTVarIO#@,
+-- multi-sat and sat-handler @catchSTM#@) refuse here.
 checkStmAppJoin :: AstDoc -> ModuleRequest -> RefBodyAlt -> FinishedMethod -> Either String ()
 checkStmAppJoin doc req alt supplied = do
   fresh <- case ( lowerCatchRetryAppMethod doc req alt
                 , lowerCatchStmDirectMethod doc req alt
                 , lowerCatchStmSatMethod doc req alt
+                , lowerAtomicallyAppMethod doc req alt
+                , lowerNewTVarAppMethod doc req alt
+                , lowerReadTVarIOAppMethod doc req alt
                 ) of
-    (Right method, _, _) -> Right method
-    (_, Right method, _) -> Right method
-    (_, _, Right method) -> Right method
-    (Left _, Left _, Left _) ->
+    (Right method, _, _, _, _, _) -> Right method
+    (_, Right method, _, _, _, _) -> Right method
+    (_, _, Right method, _, _, _) -> Right method
+    (_, _, _, Right method, _, _) -> Right method
+    (_, _, _, _, Right method, _) -> Right method
+    (_, _, _, _, _, Right method) -> Right method
+    (Left _, Left _, Left _, Left _, Left _, Left _) ->
       Left "stm-app supplied alternative matches no implemented application lowering"
   unless (fresh == supplied)
     (Left "stm-app supplied method disagrees with the re-derived method")

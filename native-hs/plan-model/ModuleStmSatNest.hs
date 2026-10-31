@@ -105,6 +105,7 @@ import ModuleRequest
 import ModuleSchedSat
   ( SatCapture (..)
   , SatCaptureSite (..)
+  , captureSlotEnv
   , satCaptureOps
   , satCapturePlan
   , satPrivateInfo
@@ -333,8 +334,9 @@ satNestPrelude doc req alt = do
   (_, handlerCapture) <- planSatCapture formals handlerQuad
   let unionW = nub (satFreeW childCapture ++ satFreeW handlerCapture)
       unionR = nub (satFreeR childCapture ++ satFreeR handlerCapture)
-      slotEnv = zip (unionW ++ unionR) [2 ..]
-      nEnv = length slotEnv
+      -- Width-correct capture env shared with the single-sat lane
+      -- ('captureSlotEnv'): words stride by two, refs follow.
+      (slotEnv, nEnv) = captureSlotEnv unionW unionR
       childSite = (nEnv + 2, nEnv + 3, nEnv + 4, nEnv + 5)
       handlerSite = (nEnv + 6, nEnv + 7, nEnv + 8, nEnv + 9)
       maxLocals = nEnv + 10
