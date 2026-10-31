@@ -1850,3 +1850,15 @@ nix develop -c make rts-migration-abort-multi-pending-check
 It checks multiple affected pending migrations and preservation of an unrelated
 owner queue across abort. This JVM component check does not qualify compiled
 Haskell scheduling or full Goal0023.
+
+After the same admitted RTS/test build, the ATOMICALLY restart boundary suite
+uses the maintained prebuilt-artifact selector:
+
+```sh
+nix develop -c make rts-atomically-restart-boundary-check
+```
+
+It covers nested UPDATE, outer masking, underflow and both pre-claim and
+in-run reserve failure, alongside the independent
+`rts-async-stm-thunk-recovery-check` reproducer. These JVM component checks
+do not establish compiled-Haskell STM qualification.
