@@ -2219,204 +2219,76 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 21:03 KST. BUILD/ITERATE_FAST, **MUSE-FIRST**. Root is
-senior supervisor/final integrator and full-build/install owner. Muse owns
-large implementation outcomes, decomposition, isolated writers, integration
-in its branch and author fixes. Practical policy af5c1feb4 adopted fd0685a92;
-AGENTS/11 goals reservation released. No push. At most6 writers including Root
-and all descendants; one shared heavy job. Previous CURRENT details are in
-8148dff22; original evidence remains retained, not reclassified.
+Updated 2026-10-31 21:54 KST. BUILD/ITERATE_FAST, **MUSE-FIRST** supersedes old Luna routing.
+Root supervises/reviews/finally integrates; Muse owns large outcomes, isolated
+workflows, retained-author fixes and branch integration. Practical policy
+fd0685a92 adopted; docs reservation released. No push. At most SIX writers
+INCLUDING Root/Muse/all descendants; ONE heavy job under the existing global
+flock. Historical owner/process/window claims below are reference, not current.
 
-| Owner | Actual work / reserved paths | Next runnable result / dependency |
+| Owner | Actual state and exclusive paths | Next runnable result / dependency |
 | --- | --- | --- |
-| Root | `jvm-ghc-wt-0029-recovery-20261028`; final integration/review, CURRENT/manifests/full install | Consume actual helper/Main candidate, assemble once, installed original70B acceptance. Keep qualified prefix stable. |
-| Muse parent2e0809ee | PID73048, same session/tree; retained all delivered source and worker-lane corrections; shared Produce/Envelope/Collection/native+Java validation wiring | Actual helper strict compilation passed; envelope exposed worker cases. Finish retained worker integration and captured lazy Main closure placement/admission, then actual helper/Main diagnostic. |
-| Main continuation author01a191c8-edf3 | Running isolated `ModuleStmMain*.hs` correction | Preserve original lazy print closures with existing captured Thunk representation; frame-word/import fixes retained. Parent waits for this concrete closure interface before shared wiring. |
-| Whole-entry/worker authors | Round3/round4 delivered; retained `ModuleStmEntrySeq*` and worker helpers | Four-method entry/three-method bypass forcing and worker-case code need assembled checks; not active authors until corrections dispatched. |
-| Placement/wiring author01a19169-652f | Round2 terminal; Produce/Envelope/Collection/RefTailJoin delivery harvested | Parent owns remaining source-derived private/resume placement and shared wiring. |
-| Frontend Musebb1fc246 | PID78829 live in `jvm-ghc-wt-muse-native-frontend-20261031`; FD source/test deliveries accepted, retained linker-tool author delivered and parent integrating | Actual new installation passed FD stage then refused linker spawn. Exclusive narrow SourceToJar frontend discovery/stage-exec wiring + FrontendExecBinding/helpers/checks loan; exact pinned tool/chain only. No collision with compiler Muse's Module*/FinishedMethod/Java paths. |
-| Runtime Muse9d720d2b | Terminal; candidate38b8d6625 retained in `jvm-ghc-wt-muse-addr-wrap-current-20261031`; no live child |26componentPASS and nativeO0/O1(-128,128); user choice pending for two conflicting old assertions (proposed bytes0/127). Not integrated. |
-| Older source/performance/ledger workers | Terminal retained deliveries, no native Codex refill | Do not count queued/completed workers as active implementation. |
+| Root | `jvm-ghc-wt-0029-recovery-20261028`; final integration, CURRENT/manifests/build/install | Review assembled helper/Main and parked-input slices; one assembled install and actual original programs. |
+| Compiler Muse2e0809ee | PID73048, `jvm-ghc-wt-muse-scheduling-current-20261031`; ModuleStmMain*/EntrySeq*, shared Produce/Envelope/Collection/FinishedMethod+Java. Max2 children | Current whole-entry author01a191e5-9d92 works nested `writeProtected`/`bypassRight` cases. Captured Main code delivered; parent owns source-bound admission/placement and actual helper/Main diagnostic. |
+| Parked-input Musebb1fc246 | PID59025, `jvm-ghc-wt-muse-native-frontend-20261031`; new ModuleParkedInput*.hs helpers/checks, actual capture and acceptance. Max1 child | Frontend defects fixed; native envelope now declines nested case. Capture exact qualified JSTG, agree existing-IR helper seam, implement disjoint family. Shared wiring remains compiler Muse's. |
+| Runtime9d720d2b | Terminal, candidate38b8d6625 retained; no child |26componentPASS/nativeO0/O1, but user decision pending on the two old byte-address assertions (proposed0/127). Not integrated. |
+| Earlier authors | Delivered/terminal, retained through fixes | Queued/research/completed workers do not count as active implementation. No native Codex refill. |
 
-Actual allocation at this boundary: Root qualification/integration, compiler
-Muse waiting for its one active Main closure author, and frontend Muse
-integrating its delivered tool-binding author: four occupied owner/author slots,
-two actual implementation lanes. Completed source workers are not active.
-Compiler Muse has
-at most TWO children; frontend Muse at most ONE: Root1+compiler1+children2+
-frontend1+child1=6 maximum. No grandchildren. The spare compiler consumer slot
-waits on the captured-closure interface; frontend's author just delivered and
-parent is consuming it before dispatching corrections. No filler work.
-Shared compiler placement/integration remains compiler Muse's exclusive
-responsibility; frontend policy paths are separately reserved. Retained Main
-corrections await its next author dispatch. Runtime remains terminal on its
-behavior decision, with no runtime child. Do not count queued/terminal workers
-as active.
-Parent waits for/composes actual deliveries rather than counting itself as
-another implementation writer while awaiting the workflow. Source-only
-children/no grandchildren. Verify in-process authors with subagent control and
-terminal records, not `ps`. Retain each author/source through corrections.
+Writer reservation: Root1+compiler1+children<=2+parked1+child<=1 <=6;
+no grandchildren. Actual source controls, not `ps` alone, determine child
+activity. Parent integration/waiting is separate from active implementation.
+The extra compiler consumer slot waits on the captured-closure seam; parked
+owner has just started actual capture/new-helper work. Do not invent filler.
 
-Fresh conversation2e0809ee-4120-4975-93a0-27c5fee2658d started18:32:05 on the
-SAME preserved product branch269a77246 plus seven dirty files. Old parentd6
-was gracefully stopped18:29 after13 steps repeated an already-completed merge;
-all old contexts/dirty trees/logs remain. New parent immediately launched its
-existing Muse workflow `catch-stm-concurrent-authors`, with two isolated authors
-confirmed running. Earlier Root missed an in-process Main child and cancelled
-it17:46; its partial/context were preserved and handed forward, not replaced by
-the old zero-op preparation. No heavy job was interrupted at either boundary.
+**Current functional targets:** (1) original catchSTM/orElse70B through native
+installed CLI/copied JAR, (2) original parked-input10B and exit0 BEFORE EOF.
+Both remain unqualified on JVM. Original source/oracles unchanged. Compiler
+helper strict compilation passed; actual helper exposed nested let/worker
+cases. Main eager print chain was rejected and replaced by source lazy Thunks;
+finish admission binding caller/outer/inner to declared private scope and exact
+capture geometry (including nonallocating inner). Existing runtime APIs suffice.
 
-The18:53 source window ended under its declared wall bound with all three
-initial authors terminal; delivered code was harvested, not discarded. First
-Main build1560 failed on four -Werror naming/unused warnings; parent repaired
-the harmless names before seeding continuation work. EntrySeq author flagged
-uniformity guesses; actual pinned capture instead has PrimAltInt/DEFAULT/no-alt-
-binders for arithmetic, case-binder results, followed by MkSolo# of the sum
-(verified sourceSHA00f3bcc6). Retained author corrects that real shape. Main still
-owes actual sat-let reboxing/driver/unit cases, not just synthetic direct tails.
-A new prospective2h source invocation started19:00:52, deadline21:00:46,192parent
-steps within existing4h per-invocation maximum. Cumulative caps preserved; no
-compiler/test retry allowance changed. The round2 invocation ended normally
-19:52:19, after three focused checks passed (1587/1588); actual helper probe
-1594 still failed strict compilation, followed by unrun shadowing repairs.
-Same-owner continuation started within the existing21:00:46 deadline, with
-current Root semantic feedback explicitly required at intake. Read verified in
-the session record, with both correction authors confirmed running. Root also
-used the free heavy slot for one focused helper diagnostic (1959): exit1 in
-4.298s at three stale `joinMainMethod` parameter uses in ModuleEnvelope; exact
-diagnostic is returned for the next parent boundary. No semantic run reached,
-no source edited by Root, and no expensive build/install
-has run on this dirty batch; prior seam-report child was not implementation.
+**Executed frontend result:** de5139a4a/90715956a integrated528f52c57/454b4ac9b
+(FD rule + maintained six-leg OS probe); linker9408da74e integrated9c2894e05,
+initial linker-root binding a1d5ad8d6. Source policy checks61PASS, linker pure
+checks96PASS; partial scratch linker probe FAILED and is NOT full-chain proof.
+New native driver build16.845s/install+receipt312.319s; actual original CAPI
+frontend now succeeds. Native envelope then refuses `nested case is outside
+the producer scope`, no fallback/JAR/JVM run (guard17.496s). Native data-before-
+EOF reference PASS. Existing baseline manifest `linker-a1d5ad8-data-bindings.json`.
+Parked owner continues this same end-to-end outcome, not more Nix supervision.
 
-**Next functional milestone:** original catchSTM/orElse source compiled through
-the installed native CLI; copied standalone JAR prints exact protected70B,
-empty stderr/exit0. Muse implements; Root integrates/builds/installs/accepts.
-Remaining concrete dependencies:
-- Whole-entry lowering must execute source case continuations. Current dirty
-  primitive fragments alone omit those bodies and sometimes substitute the
-  scrutinee result representation for the entry's declared result. Integration
-  hold applies to that changed behavior; independent Main work continues.
-- Sat action privateL+1 must be reserved in global source placement, not merely
-  appended as an Info while the next top-level entry also takesL+1.
-- Main driver must preserve caller-live words in explicit frames across calls;
-  EntrySeq strict I# cases must force lifted results before unboxing. Current
-  round2 source review found both omissions. Actual Main print finale and all
-  source-derived private/resume reservations remain owed.
-- Actual captured helper/Main envelopes, then one assembled install/70B run.
-
-**New independent qualification diagnostic:** the stronger maintained
-parked-input test now reuses existing native-oracle tool bindings and the
-authenticated direct native-driver route (per-stage sandboxing preserved).
-All13 protocol controls PASS; the original native GHC-O1 source produces
-exact10B and exits0 while stdin is open. Installed2e3 compilation fails at
-pinned clang's `/dev/fd/63` read in the frontend C stage; no JAR/JVM wakeup
-pass. Guard2014:19.803s, no resource stop. Earlier libiconv/outer-sandbox setup
-failures remain. Bindings: existing baseline directory,
-`stdin-data-blocker-20261031.json`. Root owns this additive fixture correction;
-original protected helper/source/assertions unchanged.
-
-Round3 delivery was delayed by the entry author's background whole-filesystem
-`find /` after its normal terminal. Root verified owned shell34206/find34252
-and stopped only that search; source remained intact and delivery resumed.
-No heavy/user process interrupted. Main's new eager print chain is held on
-a concrete lazy-inner/ignored-tail counterexample; existing captured Thunk
-representation is available and its source-bound admission seam may be extended.
-That review is queued for the parent, not yet an executed semantic result.
-Frontend outcome uses the same established finite source controller, one
-prospective2h/192-step invocation ending22:19:07; source RSS4GiB/proc24/
-growth25GiB/journal2GiB/nooutput1200 unchanged and distinct from product caps.
-It may run narrow checks through the existing immutable global normal guard;
-Root alone does fullbuild/install/final qualification. Existing external
-`muse-native-frontend-20261031/{OWNERSHIP,status,REQUEST,REPORT}` records actual
-states. No new framework, resource-cap raise or second heavy job.
-
-**Current installed result:** frontend source de5139a4a integrated528f52c57;
-maintained real OS probe/comment correction90715956a integrated454b4ac9b.
-The six-leg maintained FD probe PASS; original61 affected policy checks carry.
-Fresh new native installation:
-`/private/tmp/jvm-ghc-install-0029-frontend-fd-528f52c-r1`.
-Native driver built57.938s; first setup failed only on missing Nix PATH;
-corrected pinned-tool continuation reused that build and the original work
-deadline, installed/minted receipt PASS303.712s. Original partial/old stable
-prefixes and failures retained. Unchanged envelope/Java/RTS/boot inputs carry
-from2e3c220 with exact hashes. Fresh external Hello compiled and its copied
-standalone JAR launched TWICE: exact11B `Hello JVM!\n`, stderr0/status0;
-maintained acceptance PASS59.640s. Artifact/bindings in the existing baseline
-directory: `Hello-frontend-fd-528f52c-r1.jar` and
-`frontend-fd-528f52c-r1-hello-bindings.json`.
-
-Actual parked-source compilation now advances past `/dev/fd/63`, then fails
-`ld: builderMainLoop: posix_spawnp: permission denied`. Native data-before-EOF
-reference PASS carries/reconfirmed; no JAR/JVM wakeup pass. New binding record
-`frontend-fd-528f52c-r1-data-bindings.json`; guard12.340s. Frontend owner retains
-this same end-to-end outcome and the explicit narrow driver/tool-binding loan.
-No blanket exec grant, producer-route switch, oracle or hard-cap change.
-
-Compiler source handoff20:44 verified all11 child deliveries terminal and no
-source descendants before stopping ONLY its parent. Current lazy-print review
-had not been consumed after19:53; prompt refreshed in the SAME preserved
-session/tree, new finite2h/192-step source invocation to22:46:19 within the
-existing4h reference. Old selected window closed unused; cumulative source and
-all product limits unchanged. Main correction author now confirmed running;
-no child or heavy job cancelled at this handoff.
-
-Rolling hour20:03–21:03: one FD implementation slice accepted, plus maintained
-probe correction; zero new registered primops and zero new official-harness
-passes. Fresh installed Hello qualified once on the new native driver. Main/
-STM deliveries remain source-only until their actual-source checks pass;
-agent count is not a throughput claim.
-
-**Accepted source component:** author269a77246 integrated59ed181bd, helper
-exports repaired8148dff22. Source-bound boxed captured STM action and maintained
-Make/check sources are in the repository. Author checkPASS4.237s; Root focused
-strict build/checkPASS3.135s after two missing exports were exposed/fixed
-(preserved1821 failure). Earlier descriptor/missingFiber/w0 bugs are RESOLVED;
-do not repeat their unchanged debug/review. One accepted partial source
-component, zero registeredprimop additions; no full helper/Main/installedSTM
-pass claimed. Exact source/guard bindings:
-`.build/deliverables/native-stm-sat-action-20261031/accepted-bindings.json`.
-
-**Last qualified installation:** `/private/tmp/jvm-ghc-install-0029-scheduling-2e3c220`,
-source2e3c220f1. Fresh scheduling/copiedtwice PASS92.056s; fresh Hello/copiedtwice
-PASS90.390s, exact `Hello JVM!\n`, stderr0/exit0. Further actual installed tests
-PASS: arguments, local imports, `-o`/spaces, fresh syntax-error cleanup and failed
-rebuild preservation/runnable old JAR (guards53.522/94.359/62.505s); help/version/
-unknown flag/missing output argument (2.070s). Fresh uncaught userError and
-explicit ExitFailure7 also PASS127.005s as a two-case batch: copied JARs run
-with expected1/7 exits, empty stdout and original error/empty stderr respectively.
-Bindings include `exits-bindings-20261031.json` in the same existing directory. No rebuild or new source-family
-qualification inferred from these unchanged-prefix results. Bindings:
-`.build/deliverables/native-scheduling-20261031/accepted-bindings.json` and
+**Last runnable new installation:** `/private/tmp/jvm-ghc-install-0029-frontend-fd-528f52c-r1`,
+native driver528f52c57, carried envelope/Java/RTS/boot2e3c220. Fresh external
+Hello/copiedtwice PASS59.640s: exact11B `Hello JVM!\n`, stderr0/status0.
+Artifact `Hello-frontend-fd-528f52c-r1.jar` SHA6e9b3c6a…/14057736B and
+`frontend-fd-528f52c-r1-hello-bindings.json` live in existing
 `.build/deliverables/native-installed-cli-baseline-20261031/`.
-Native pruning6a064/e09fa511 and unchanged bootarchive09a0639f retain qualified
-fresh/changed/prune/publication evidence. Practical no-Python decision stands;
-whole-CLI Python denial is historical, not a gate. Full-export libraries,
-compiler-recorded entry, runMainIO/CAF/stack/Loader/native lifetime preserved.
+New linker-a1d5ad8 install passes frontend but is not separately Hello/JVM
+qualified. Old2e3 installation retains Hello/scheduling/args/local imports/
+options/failed-publication/exception/exit evidence; no unrelated reruns.
+No whole-CLI Python denial gate. Retained pruning claims stay bound to their
+actual corpus/heap/artifacts; no universal384MiB qualification inferred.
 
-**Execution:** parent focused checks ONLY existing immutable
-`/private/tmp/jvm-ghc-apply-batch-supervise.py UNIQUE_OUT normal <argv>` under
-its global flock; children source-only. Root alone setup/fullbuild/install.
-Guard75=busy, continue source without retry loop. Reuse bound caches and passed
-unchanged evidence; batch broader checks. Historical1550-1558 log paths are
-occupied; use unique dated paths. Source current192 parent steps/deadline21:00:46
-prospectively reserved after the old selected window ended; cumulative2GiBjournal/RSS4GiB/proc24/growth25GiB/
-nooutput1200 unchanged. Fresh source controller is existing external
-`run-native-stm-continuing-1857.py`; disk observer repair uses finite asynchronous90s
-measurement without changing numerical resource caps. No product retry reset.
+**Execution:** parent focused checks only through immutable
+`/private/tmp/jvm-ghc-apply-batch-supervise.py <UNIQUE_ABSOLUTE_OUT> normal <argv>`;
+children source-only; Root setup/fullbuild/install. Guard75 means busy,
+continue source, no retryloop. Product CPU/RSS/process/disk/capture/wall,
+stage/guest sandboxing/oracles unchanged. Source controls finite192steps:
+compiler deadline22:46:19, parked23:49:32; within4h reference, cumulative
+2GiBjournal/RSS4GiB/proc24/growth25GiB/nooutput1200 unchanged. Old failures,
+partial prefixes, source trees and windows retained; no product retry reset.
+Current review/status/REQUEST/REPORT are the existing external
+`~/.local/share/jvm-ghc-hourly-progress/muse-{compiler-20261030,native-frontend-20261031}/`.
+Read ROOT-LIVE-REVIEW-MESSAGE at correction/check boundaries, not directory listings.
 
-Read concise current Root feedback at correction/qualification boundaries:
-`~/.local/share/jvm-ghc-hourly-progress/muse-compiler-20261030/ROOT-LIVE-REVIEW-MESSAGE.txt`.
-Existing OWNERSHIP/status/REQUEST/REPORT there hold session/workflow details;
-old full feedback is archived. No new orchestration or approval framework.
+**Ledger/throughput:** zero new registered primops or official passes in these
+frontend iterations. Five named historical selections individually1/1 at their
+bound commits, latest09dcd63d7090cb1e4b3f5dc44168724a58d1497c; global historical
+N/M unavailable, never currentHEAD5/5. Source-only Main/STM/parked work is not
+qualification; agent count is not speedup. Full earlier CURRENT at5a3228980.
 
-**Official ledger:** named T7689/cgrun007-010 selections remain individually1/1
-at their own bound commits; latest attributable09dcd63d7090cb1e4b3f5dc44168724a58d1497c.
-Global historicalN/M unavailable; no currentHEAD5/5 or primop completeness claim.
-Report `.build/ghc-testsuite/ledger-report-20261031T1912.json`; no new official
-passes/regressions. Custom component/installed tests above remain separate.
-No speedup inferred from agent count.
-
-### Retained CURRENT snapshot before 2026-10-31 15:42 consolidation
+## Retained CURRENT snapshot before 2026-10-31 15:42 consolidation
 
 The following is historical evidence/status; the single CURRENT table above
 supersedes its owner/process/next-command statements.

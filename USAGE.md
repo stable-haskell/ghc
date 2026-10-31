@@ -1907,6 +1907,13 @@ linker; JVM data-before-EOF wakeup remains unqualified. The existing baseline
 directory contains separate `frontend-fd-528f52c-r1-{hello,data}-bindings.json`
 records, so the Hello pass does not conceal that failure.
 
+The linker chain is integrated in `a1d5ad8d6`. On the new
+`/private/tmp/jvm-ghc-install-0029-linker-a1d5ad8` installation, the original
+parked-input source now passes the CAPI frontend and fails later in native
+lowering: `nested case is outside the producer scope`. No JAR or JVM wakeup
+pass is claimed. The separate `linker-a1d5ad8-data-bindings.json` preserves
+this result and its successful native reference.
+
 
 The native signed Int# quotient/remainder slice has focused build leaves
 native-int-quot-rem-check-build and native-int-quot-rem-route-check-build.
