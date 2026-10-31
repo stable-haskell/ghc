@@ -619,14 +619,25 @@ public final class ModuleCodeWriterCheck {
    * head, the lane counts, the formal or slots, the factory call, and
    * the aastore close.
    */
+  /** Accepted public runtime name mirroring the writer's publicInfoNames. */
+  private static String runtimeInfoName(
+      FinishedModuleReplay.Binding binding, FinishedModuleReplay.MethodInfo info) {
+    String base = binding.module() + "." + binding.name();
+    return binding.ord() == null ? base : base + "#" + binding.ord();
+  }
+
   private static List<String> expectedFill(FinishedModuleReplay.MethodInfo info) {
+    return expectedFill(info, info.name());
+  }
+
+  private static List<String> expectedFill(FinishedModuleReplay.MethodInfo info, String runtimeName) {
     List<String> tokens = new ArrayList<>();
     tokens.add("OP:DUP");
     tokens.add("C:Integer:" + info.index());
     tokens.add("LOAD:ALOAD_0:0");
     tokens.add("C:Integer:" + info.index());
     if (info.kind().equals(FinishedModuleReplay.InfoKind.THUNK)) {
-      tokens.add("C:String:" + info.name());
+      tokens.add("C:String:" + runtimeName);
       tokens.add("C:Integer:" + info.incomingW());
       tokens.add("C:Integer:" + info.incomingR());
       tokens.add("C:Integer:" + info.savedW());
@@ -637,7 +648,7 @@ public final class ModuleCodeWriterCheck {
     } else {
       int kind = info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION) ? 1 : 2;
       tokens.add("C:Integer:" + kind);
-      tokens.add("C:String:" + info.name());
+      tokens.add("C:String:" + runtimeName);
       tokens.add("C:Integer:" + info.incomingW());
       tokens.add("C:Integer:" + info.incomingR());
       if (info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
@@ -689,7 +700,9 @@ public final class ModuleCodeWriterCheck {
     }
     boolean order = true;
     for (int n = 0; n < 5; n++) {
-      List<String> want = expectedFill(spec.methods().get(n).infos().get(0));
+      FinishedModuleReplay.FinishedMethod method = spec.methods().get(n);
+      List<String> want = expectedFill(method.infos().get(0),
+          runtimeInfoName(method.binding(), method.infos().get(0)));
       int from = dups.get(n);
       int to = Math.min(from + want.size(), actual.size());
       if (!actual.subList(from, to).equals(want)) {
@@ -1158,8 +1171,9 @@ public final class ModuleCodeWriterCheck {
     }
     boolean order = true;
     for (int n = 0; n < spec.methods().size(); n++) {
-      List<String> want =
-          expectedFill(spec.methods().get(n).infos().get(0));
+      FinishedModuleReplay.FinishedMethod method = spec.methods().get(n);
+      List<String> want = expectedFill(method.infos().get(0),
+          runtimeInfoName(method.binding(), method.infos().get(0)));
       int from = dups.get(n);
       int to = Math.min(from + want.size(), actual.size());
       if (!actual.subList(from, to).equals(want)) {
@@ -1485,7 +1499,9 @@ public final class ModuleCodeWriterCheck {
    * emission tracks the placed geometry instead of a hardcoded shape.
    */
   private static void collectionFidelity(ModuleCodeWriter.ModuleSpec spec) {
-    ModuleCodeWriter.ModuleSpec named = withInfoName(spec, 2, "b5MUT");
+    FinishedModuleReplay.Binding baseBinding = spec.methods().get(2).binding();
+    String renamedBinding = baseBinding.name() + "MUT";
+    ModuleCodeWriter.ModuleSpec named = withBindingName(spec, 2, renamedBinding);
     ModuleCodeWriter.ModuleSpec widened = withCounts(spec, 1, 2, 3, 0);
     byte[] base;
     byte[] mutNamed;
@@ -1500,7 +1516,7 @@ public final class ModuleCodeWriterCheck {
       System.out.println("  refused: " + e.getMessage());
       return;
     }
-    check("collection info-name mutant changes the emission",
+    check("collection public binding-name mutant changes the emission",
         !java.util.Arrays.equals(base, mutNamed));
     check("collection lane-count mutant changes the emission",
         !java.util.Arrays.equals(base, mutWide));
@@ -2814,18 +2830,18 @@ public final class ModuleCodeWriterCheck {
    * mutant documents that pin by refusing.
    */
   private static void fidelityMutants(ModuleCodeWriter.ModuleSpec spec) {
-    ModuleCodeWriter.ModuleSpec mutant = withInfoName(spec, 2, "eMUT");
+    ModuleCodeWriter.ModuleSpec mutant = withBindingName(spec, 2, "mainMUT");
     byte[] baseBytes;
     byte[] mutBytes;
     try {
       baseBytes = ModuleCodeWriter.build(spec);
       mutBytes = ModuleCodeWriter.build(mutant);
     } catch (FinishedModuleReplay.FinishedRefused e) {
-      check("info-name mutant still builds", false);
+      check("public binding-name mutant still builds", false);
       System.out.println("  refused: " + e.getMessage());
       return;
     }
-    check("info-name mutant still builds", true);
+    check("public binding-name mutant still builds", true);
     List<String> baseTokens = initTokens(baseBytes);
     List<String> mutTokens = initTokens(mutBytes);
     List<Integer> diffs = new ArrayList<>();
@@ -2836,14 +2852,18 @@ public final class ModuleCodeWriterCheck {
         }
       }
     }
+    FinishedModuleReplay.FinishedMethod baseMethod = spec.methods().get(2);
+    FinishedModuleReplay.FinishedMethod mutMethod = mutant.methods().get(2);
+    String baseName = runtimeInfoName(baseMethod.binding(), baseMethod.infos().get(0));
+    String mutName = runtimeInfoName(mutMethod.binding(), mutMethod.infos().get(0));
     boolean exact = diffs.size() == 1
-        && baseTokens.get(diffs.get(0)).equals("C:String:e")
-        && mutTokens.get(diffs.get(0)).equals("C:String:eMUT");
+        && baseTokens.get(diffs.get(0)).equals("C:String:" + baseName)
+        && mutTokens.get(diffs.get(0)).equals("C:String:" + mutName);
     if (!exact) {
       System.out.println("  base size " + baseTokens.size()
           + " mut size " + mutTokens.size() + " diffs " + diffs);
     }
-    check("mutated info name appears verbatim (exact one-token difference)", exact);
+    check("mutated public binding name appears verbatim (exact one-token difference)", exact);
     expectRefused("mutated formal refused (join pins formal)",
         () -> ModuleCodeWriter.build(withFormal(spec, 1, 2)));
   }

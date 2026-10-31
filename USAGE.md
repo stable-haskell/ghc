@@ -1190,6 +1190,24 @@ The resulting sidecar check takes an absolute existing caller-owned output
 parent: `source-to-jar-pair-sidecar-check /owned/output-parent`.
 The Java decoder/replay/refusal target is
 `make compiler-plan-collection-check PAIR_CHECK_OUTPUT_PARENT=/owned/output-parent`.
+
+The focused writer narrow target runs only `ModuleCodeWriterCheck` over the
+hello-tail vectors through the existing `compiler-test-build` driver (heavy
+Java; run batched under an owned lease):
+
+```sh
+nix develop -c make compiler-module-code-writer-check
+```
+
+The captured-scheduling narrow target builds only
+`ModuleSchedulingCapturedCheck` with the existing strict Haskell closure and
+caps. The admitted capture travels as the required argument (no fake
+acceptance from mini cases):
+
+```sh
+nix develop -c make native-scheduling-captured-check-build
+nix develop -c make native-scheduling-captured-check-build SCHEDULING_CAPTURED_JSTG=/abs/captured-Main.jstg.json
+```.
 These component controls do not qualify a fresh Haskell program or prove
 general atomic-move behavior. The maintained original-program acceptance
 selector is `NativePlanCollectionPipeline.test_two_return_workers` in

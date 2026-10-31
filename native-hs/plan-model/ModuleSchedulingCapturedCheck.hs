@@ -22,7 +22,8 @@ import Control.Monad (unless)
 import Data.List (isInfixOf, nub, sort)
 import qualified LinkMetadata as LM
 import FinishedMethod
-  ( InfoKind (..)
+  ( FinishedMethod
+  , InfoKind (..)
   , MethodInfo (..)
   , SpineMethodScope (..)
   , fmBinding
@@ -417,7 +418,32 @@ checkCaptured capturePath = do
   assert "captured envelope covers the child1 entry and resumes"
     (all (`elem` map fmName (envMethods env)) ["b" ++ show i | i <- [base .. base + toInteger n]])
   checkCapturedSpineScopes doc env child1Identity n
+  checkActualEnvelopeMethods doc env lowered base n
   putStrLn "ModuleSchedulingCapturedCheck: captured production envelope accepted"
+
+-- | Actual-method regression over the REAL production envelope,
+-- through the stable 'FinishedMethod' API only ('fmName',
+-- 'fmOwner', 'fmBinding', 'fmInfos'): the envelope's actual
+-- child1 entry-plus-resume methods agree with the lowered
+-- methods in name, owner, binding and info records, and every
+-- actual envelope method keeps a unique name and a unique
+-- (binding, info-index) declaration.
+checkActualEnvelopeMethods :: AstDoc -> Envelope -> [FinishedMethod] -> Integer -> Int -> IO ()
+checkActualEnvelopeMethods _ env lowered base n = do
+  let wantNames = ["b" ++ show i | i <- [base .. base + toInteger n]]
+      actual = [m | m <- envMethods env, fmName m `elem` wantNames]
+  assert "actual envelope child1 methods match lowered names"
+    (map fmName actual == map fmName lowered)
+  assert "actual envelope child1 methods match lowered owners"
+    (map fmOwner actual == map fmOwner lowered)
+  assert "actual envelope child1 methods match lowered bindings"
+    (map fmBinding actual == map fmBinding lowered)
+  assert "actual envelope child1 methods match lowered infos"
+    (concatMap fmInfos actual == concatMap fmInfos lowered)
+  let names = map fmName (envMethods env)
+  assert "actual envelope method names are unique" (nub names == names)
+  let decls = [(fmBinding m, miIndex info) | m <- envMethods env, info <- fmInfos m]
+  assert "actual envelope method declarations are unique" (nub decls == decls)
 
 -- | Intended post-fix scope contract over the ACTUAL capture, checked
 -- through the REAL production envelope ('produceEnvelopeNative').

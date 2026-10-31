@@ -874,7 +874,14 @@ lowerSchedSpineMethods doc req alt = do
       baseMax = 2 + length allIds
   (caps, catchTails, privInfos) <- schedPrivateRows doc ident base (length flat)
   let needExtra = not (null caps) || not (null catchTails)
-      schedMaxLocals = if needExtra then baseMax + 6 else baseMax
+      -- Bounded REF scratch for the @putMVar#@ unit closure: the exact
+      -- transfer window loads the value from one scratch local, so any
+      -- spine suspending on @putMVar#@ reserves the same bounded frame
+      -- headroom as sat/catch spines. Reserve-first is structural: every
+      -- reserve precedes the scratch store at each call site.
+      isPutSite s = case schedScrut s of ScrutPrimop "putMVar#" _ _ -> True; _ -> False
+      hasPut = any isPutSite flat
+      schedMaxLocals = if needExtra || hasPut then baseMax + 6 else baseMax
       wordsSlot = baseMax
       refsSlot = baseMax + 1
       tagsSlot = baseMax + 2
@@ -945,9 +952,9 @@ lowerSchedSpineMethods doc req alt = do
         (FLabel ("b"++show label) : reserveWR "reserve" cw (length saved + 1 + cr) "case_reserved" ++ prefix ++ pushes
           ++ clearBank
           ++ [FLoadRef 1] ++ schedInfo nextLabel ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"] ++ ops))
-    -- One resume: pop the return info, restore the saved set, bind the
-    -- case and alternative result from @f.r[0]@ (or alias the entered
-    -- local), then emit the continuation.
+    -- One resume: bind the case and alternative result from @f.r[0]@
+    -- (then alias the entered local), discard the return info, restore
+    -- the saved set, then emit the continuation.
     schedResume env maxLocals site live r next wSlot rsSlot tSlot hSlot caps tails privInfos base flatLen = do
       -- Root protocol (Dispatcher/Apply/Fiber): the resume is entered
       -- with the delivered result in f.r[0] and the resume info on top
@@ -989,7 +996,7 @@ lowerSchedSpineMethods doc req alt = do
           pure (0, tailReserve tailToUse, ops)
       pure (FinishedMethod ident owner ("b"++show (crLabel r)) descriptor
         (mrDocHash req) (mrSrcHash req) maxLocals [info]
-        (FLabel ("b"++show (crLabel r)) : reserveWR "reserveCurrentSegment" needW needR "case_reserved" ++ discard ++ resultBinds ++ pops ++ enterAlias ++ cont))
+        (FLabel ("b"++show (crLabel r)) : reserveWR "reserveCurrentSegment" needW needR "case_reserved" ++ resultBinds ++ enterAlias ++ discard ++ pops ++ cont))
     tailReserve (TailCall fun args) = snd (callBudgetOf fun args)
     tailReserve _ = 0
     -- Result preservation: every non-VOID case and alternative
@@ -1015,9 +1022,9 @@ lowerSchedSpineMethods doc req alt = do
         pure (bankRef 0 ++ [FStoreRef s])) [x | x <- b : bs, binderReps x /= [], binderIdent x `elem` live]
       _ -> Left "scheduling spine resume source is not a single-alternative case"
     -- The MVar enter case binder aliases the ENTERED return value in
-    -- @f.r[0]@ (bound from the bank after the pops), never the
+    -- @f.r[0]@ (bound from the bank before the pops), never the
     -- original lifted local. The slot read is safe: no allocation,
-    -- call or safe point runs between the pops and this store, and
+    -- call or safe point runs between the binds and this store, and
     -- the value stays explicit in its local. Dead aliases are dropped.
     schedBindEnter env live site = case (schedScrut site, schedCase site) of
       (ScrutMVarEnter _, AstCase _ b _ _)
@@ -1069,8 +1076,13 @@ lowerSchedSpineMethods doc req alt = do
     -- Scrutinee transfers. External and tail calls stage Apply frames
     -- over source-proven lifted values; primops use the runtime
     -- builders; sat uses the cloning Pap capture and fork the runtime
-    -- spawner, both over source-proven locals.
-    schedScrutinee env site = case (schedScrut site, schedCase site) of
+    -- spawner, both over source-proven locals. The @putMVar#@ unit
+    -- closure stages into one bounded REF scratch local before the
+    -- exact transfer window, so the multi-op static load never lands
+    -- inside the admitted resume-install/bank-stage/invoke window; the
+    -- window itself stays the exact 'mvarPutOps' shape over the scratch
+    -- load. Reserve already precedes this staging at every call site.
+    schedScrutinee env maxLocals site = case (schedScrut site, schedCase site) of
       (ScrutExtCall fun args, _) -> schedApply env fun args
       (ScrutMVarEnter v, AstCase _ _ _ [AstAlt _ [_] _]) -> do
         vc <- schedLoad env v
@@ -1084,7 +1096,10 @@ lowerSchedSpineMethods doc req alt = do
       (ScrutPrimop "putMVar#" [AstVar mvar, AstVar unit, _] _, _) -> do
         mc <- schedLoad env mvar
         uc <- schedLoad env unit
-        pure (mvarPutOps mc uc)
+        let scratch = maxLocals - 2
+        unless (scratch >= 2 && scratch + 1 <= maxLocals)
+          (Left "scheduling putMVar# scratch local exceeds the bounded maxLocals cap")
+        pure (uc ++ [FStoreRef scratch] ++ mvarPutOps mc [FLoadRef scratch])
       (ScrutPrimop "fork#" _ _, _) -> schedForkOps env site
       (ScrutPrimop name _ _, _) -> Left ("scheduling primop is outside the admitted set: " ++ name)
       (ScrutLetSat{}, _) -> Left "scheduling spine scrutinee needs the capture slices (use schedScrutineeFull)"
@@ -1101,7 +1116,7 @@ lowerSchedSpineMethods doc req alt = do
       case schedScrut site of
         ScrutLetSat sat _ _ -> schedSatOps env maxLocals sat wSlot rsSlot tSlot caps privInfos
         ScrutPrimop "fork#" _ _ -> schedForkOps env site
-        _ -> schedScrutinee env site
+        _ -> schedScrutinee env maxLocals site
     -- Sat capture: build the cloning Pap over the canonical free
     -- environment, publish the action in @f.r[0]@ and return. The
     -- descriptor is derived at runtime from the owned action
