@@ -4,7 +4,10 @@
 -- the @ModuleSchedSeqCheck@ idiom: synthetic miniatures prove every
 -- shape gate, layout, info row and emission window, and the captured
 -- parked program (@jstg\/Main.jstg.json@) proves the per-binding survey
--- below.
+-- below. Role identities are body proofs, never fixture spellings:
+-- the renamed-role controls (a renamed @awaitPark@ program, a
+-- renamed @emit@ callee, an @emit@-named binding with a non-@emit@
+-- body) prove spelling-independence in both directions.
 --
 -- Per-binding survey (existing path accepts vs declines):
 --
@@ -122,6 +125,19 @@ main = do
     Left got -> assert "entry metadata disagreement refuses"
       (got == "parked entry metadata disagrees with source")
     Right _ -> fail "metadata-forged alternative unexpectedly admitted"
+  assert "status snapshot transfer spells the verified ThreadOps call"
+    (awaitStatusCallOps 2 ==
+      [ FLoadRef 2
+      , FCheckCast "ghcjvm.rts.ThreadId"
+      , FInvokeStatic "ghcjvm.rts.ThreadOps" "status" "(Lghcjvm/rts/ThreadId;)[I"
+      ])
+  assert "renamed awaitPark admits by body" (parkedInputShape awaitDocR awaitIdentityR)
+  assert "old spelling resolves nothing in the renamed doc"
+    (not (parkedInputShape awaitDocR awaitIdentity))
+  case lowerParkedInputMethods awaitDocR awaitReqR awaitAltR of
+    Left got -> assert "renamed pipeline refuses on the same unpack cell"
+      (got == "parked awaitPark threadStatus# snapshot needs an int-array lane load outside FinishedMethod (ghcjvm.rts.ThreadOps.status (Lghcjvm/rts/ThreadId;)[I unpack needs iaload); see proposedParkedAdmission")
+    Right _ -> fail "renamed awaitPark lowering unexpectedly admitted"
   assert "non-3 literal refuses" (not (parkedInputShape awaitDocBadLit awaitIdentity))
   assert "non-self back edge refuses" (not (parkedInputShape awaitDocBadSelf awaitIdentity))
   assert "renamed status primop refuses" (not (parkedInputShape awaitDocBadPrim awaitIdentity))
@@ -215,13 +231,16 @@ mkAwaitBody prim lit selfFun = AstCase
       (localB "s2" 0 []) (MultiAlt 0)
       [AstAlt (DataAlt unitC) [] (AstApp selfFun [AstVar tidV, AstVar voidTok])]
 
-mkAwaitDoc :: String -> AstLiteral -> AstIdent -> AstDoc
-mkAwaitDoc prim lit selfFun = AstDoc "2.2-draft" unit modul []
-  [AstBindGroup False [AstBind (topB "awaitPark" [liftedR]) awaitRhs]] [] [] []
+mkAwaitDocNamed :: String -> String -> AstLiteral -> AstIdent -> AstDoc
+mkAwaitDocNamed name prim lit selfFun = AstDoc "2.2-draft" unit modul []
+  [AstBindGroup False [AstBind (topB name [liftedR]) awaitRhs]] [] [] []
   where
     awaitRhs = AstClosure "reentrant" "dont-care" []
       [localB "tid" 0 [unliftedR], localB "void" 0 []] (mkAwaitBody prim lit selfFun)
       (Just []) Nothing
+
+mkAwaitDoc :: String -> AstLiteral -> AstIdent -> AstDoc
+mkAwaitDoc = mkAwaitDocNamed "awaitPark"
 
 awaitDoc, awaitDocBadLit, awaitDocBadSelf, awaitDocBadPrim :: AstDoc
 awaitDoc = mkAwaitDoc "threadStatus#" (NumberLiteral "int" "3") awaitIdent
@@ -266,6 +285,31 @@ awaitAlt = RefCaseBodyAlt
   , rbaResumes = [CaseResume 11 1 1, CaseResume 12 1 1]
   }
 
+-- | Renamed-role control: the same program spelled @awaitParkR@
+-- everywhere (binding, self call, request rows). Admission, layout
+-- and the refusal cell must be identical: the product code resolves
+-- the role by body proof, never by spelling.
+awaitIdentityR :: LM.Identity
+awaitIdentityR = LM.Identity "binding" unit modul "awaitParkR" "v" Nothing Nothing
+
+awaitIdentR :: AstIdent
+awaitIdentR = AstIdent BindingEntity (Just unit) (Just modul) "v" "awaitParkR" Nothing Nothing
+
+awaitDocR :: AstDoc
+awaitDocR = mkAwaitDocNamed "awaitParkR" "threadStatus#" (NumberLiteral "int" "3") awaitIdentR
+
+awaitReqR :: ModuleRequest
+awaitReqR = awaitReq
+  { mrBindings = [awaitRowR]
+  , mrInventory = [awaitIdentityR]
+  }
+  where
+    awaitRowR = ModuleBinding awaitIdentityR LM.KindFunction (Just 10) (Just 2)
+      (Just ["lifted", "void"]) (Just []) Nothing Nothing [awaitIdentityR] Nothing Nothing
+
+awaitAltR :: RefBodyAlt
+awaitAltR = awaitAlt { rbaIdent = awaitIdentityR, rbaRefs = [awaitIdentityR] }
+
 readerIdentity :: LM.Identity
 readerIdentity = LM.Identity "binding" unit modul "readerChild" "v" Nothing Nothing
 
@@ -281,17 +325,20 @@ intCon :: AstIdent
 intCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types")
   "d" "I#" Nothing Nothing
 
--- | The captured @readerChild@ skeleton, parameterized by fd
--- argument, put value and int result for the refusal rows.
-mkReaderBody :: AstArg -> AstIdent -> AstLiteral -> AstExpr
-mkReaderBody fdArg valArg resLit = AstCase
+-- | The captured @readerChild@ skeleton, parameterized by
+-- emit-callee spelling, fd argument, put value and int result. The
+-- callee spelling is a parameter (never matched by the product code,
+-- which resolves the callee by body proof) so the renamed-role
+-- control can prove resolution is name-independent.
+mkReaderBody :: String -> AstArg -> AstIdent -> AstLiteral -> AstExpr
+mkReaderBody emitName fdArg valArg resLit = AstCase
   (AstOp (PrimOp "waitRead#") [fdArg, AstVar voidTok] [] Nothing)
   (localB "s1" 0 [])
   (MultiAlt 0)
   [AstAlt (DataAlt unitC) [] afterWait]
   where
     afterWait = AstCase
-      (AstApp (mainGlobal "emit") [AstVar lvl1Ident, AstLitArg (NumberLiteral "word" "10"), AstVar voidTok])
+      (AstApp (mainGlobal emitName) [AstVar lvl1Ident, AstLitArg (NumberLiteral "word" "10"), AstVar voidTok])
       (localB "s2" 0 [])
       (MultiAlt 0)
       [AstAlt (DataAlt unitC) [] afterEmit]
@@ -303,24 +350,24 @@ mkReaderBody fdArg valArg resLit = AstCase
     doneV = binderIdent (localB "done" 0 [unliftedR])
     altTail = AstCon soloC [AstLitArg resLit] []
 
-mkReaderDoc :: AstArg -> AstIdent -> AstLiteral -> AstDoc
-mkReaderDoc fdArg valArg resLit = AstDoc "2.2-draft" unit modul []
+mkReaderDoc :: AstExpr -> String -> AstArg -> AstIdent -> AstLiteral -> AstDoc
+mkReaderDoc emitBody emitName fdArg valArg resLit = AstDoc "2.2-draft" unit modul []
   [ AstBindGroup False [AstBind (topB "readerChild" [liftedR]) readerRhs]
-  , AstBindGroup False [AstBind (mainTopB "emit" [liftedR]) emitRhs]
+  , AstBindGroup False [AstBind (mainTopB emitName [liftedR]) emitRhs]
   , AstBindGroup False
       [AstBind (topB "lvl" [liftedR]) (AstConRhs "dont-care" intCon [AstLitArg (NumberLiteral "int" "6")] Nothing)]
   , AstString (topB "lvl1" [liftedR]) "addr-bytes"
   ] [] [] []
   where
     readerRhs = AstClosure "reentrant" "dont-care" []
-      [localB "done" 0 [unliftedR], localB "void" 0 []] (mkReaderBody fdArg valArg resLit)
+      [localB "done" 0 [unliftedR], localB "void" 0 []] (mkReaderBody emitName fdArg valArg resLit)
       (Just [intR]) Nothing
     emitRhs = AstClosure "reentrant" "dont-care" []
       [localB "addr" 0 [AstRep "addr"], localB "n" 0 [AstRep "word"], localB "void" 0 []]
-      (AstCon unitC [] []) (Just []) Nothing
+      emitBody (Just []) Nothing
 
 readerDoc :: AstDoc
-readerDoc = mkReaderDoc (AstLitArg (NumberLiteral "int" "0")) lvlIdent (NumberLiteral "int" "0")
+readerDoc = mkReaderDoc emitStubBody "emit" (AstLitArg (NumberLiteral "int" "0")) lvlIdent (NumberLiteral "int" "0")
 
 readerReq :: ModuleRequest
 readerReq = ModuleRequest
@@ -344,12 +391,13 @@ readerReq = ModuleRequest
   , mrRefusedRefs = []
   , mrBodyAlts = []
   }
-  where
-    readerRow = ModuleBinding readerIdentity LM.KindFunction (Just 20) (Just 2)
-      (Just ["lifted", "void"]) (Just ["int"]) Nothing Nothing
-      [mainIdentity "emit", lvl1Identity, lvlIdentity] Nothing Nothing
-    emitRow = ModuleBinding (mainIdentity "emit") LM.KindFunction (Just 40) (Just 3)
-      (Just ["addr", "word", "void"]) (Just []) Nothing Nothing [] Nothing Nothing
+
+readerRow, emitRow :: ModuleBinding
+readerRow = ModuleBinding readerIdentity LM.KindFunction (Just 20) (Just 2)
+  (Just ["lifted", "void"]) (Just ["int"]) Nothing Nothing
+  [mainIdentity "emit", lvl1Identity, lvlIdentity] Nothing Nothing
+emitRow = ModuleBinding (mainIdentity "emit") LM.KindFunction (Just 40) (Just 3)
+  (Just ["addr", "word", "void"]) (Just []) Nothing Nothing [] Nothing Nothing
 
 readerAlt :: RefBodyAlt
 readerAlt = RefCaseBodyAlt
@@ -364,6 +412,31 @@ readerAlt = RefCaseBodyAlt
   , rbaResultReps = ["int"]
   , rbaResumes = [CaseResume 21 0 1, CaseResume 22 0 1, CaseResume 23 0 0]
   }
+
+-- | Renamed-role control: the same skeleton with the @emit@ callee
+-- spelled @emitR@ everywhere (call site, binding, request rows).
+-- Admission and the placed call target must be identical: the
+-- product code resolves the role by body proof, never by spelling.
+emitRIdentity :: LM.Identity
+emitRIdentity = mainIdentity "emitR"
+
+readerDocR :: AstDoc
+readerDocR = mkReaderDoc emitStubBody "emitR" (AstLitArg (NumberLiteral "int" "0")) lvlIdent (NumberLiteral "int" "0")
+
+readerReqR :: ModuleRequest
+readerReqR = readerReq
+  { mrBindings = [readerRowR, emitRowR]
+  , mrInventory = [readerIdentity, emitRIdentity]
+  }
+  where
+    readerRowR = ModuleBinding readerIdentity LM.KindFunction (Just 20) (Just 2)
+      (Just ["lifted", "void"]) (Just ["int"]) Nothing Nothing
+      [emitRIdentity, lvl1Identity, lvlIdentity] Nothing Nothing
+    emitRowR = ModuleBinding emitRIdentity LM.KindFunction (Just 40) (Just 3)
+      (Just ["addr", "word", "void"]) (Just []) Nothing Nothing [] Nothing Nothing
+
+readerAltR :: RefBodyAlt
+readerAltR = readerAlt { rbaRefs = [emitRIdentity, lvl1Identity, lvlIdentity] }
 
 checkReader :: IO ()
 checkReader = do
@@ -393,11 +466,20 @@ checkReader = do
   assert "int return publishes the captured literal"
     (parkedIntReturnOps 0 `isInfixOf` fmCode (methods !! 3))
   assert "non-literal fd refuses"
-    (not (parkedInputShape (mkReaderDoc (AstVar (binderIdent (localB "fd" 4 [intR]))) lvlIdent (NumberLiteral "int" "0")) readerIdentity))
+    (not (parkedInputShape (mkReaderDoc emitStubBody "emit" (AstVar (binderIdent (localB "fd" 4 [intR]))) lvlIdent (NumberLiteral "int" "0")) readerIdentity))
   assert "local put value refuses"
-    (not (parkedInputShape (mkReaderDoc (AstLitArg (NumberLiteral "int" "0")) (binderIdent (localB "val" 5 [liftedR])) (NumberLiteral "int" "0")) readerIdentity))
+    (not (parkedInputShape (mkReaderDoc emitStubBody "emit" (AstLitArg (NumberLiteral "int" "0")) (binderIdent (localB "val" 5 [liftedR])) (NumberLiteral "int" "0")) readerIdentity))
+  assert "emit-named binding with a non-emit body refuses"
+    (not (parkedInputShape (mkReaderDoc (AstCon unitC [] []) "emit" (AstLitArg (NumberLiteral "int" "0")) lvlIdent (NumberLiteral "int" "0")) readerIdentity))
+  assert "renamed emit callee admits by body"
+    (parkedInputShape readerDocR readerIdentity)
+  methodsR <- right "renamed emit lowering" (lowerParkedInputMethods readerDocR readerReqR readerAltR)
+  assert "renamed emit call targets the placed sibling entry"
+    ([ FLoadRef 0, FGetField "hs/parksynth/ParkMini" "infos" "[Lghcjvm/rts/Info;"
+     , FLdcInt 40, FArrayLoad
+     ] `isInfixOf` fmCode (methodsR !! 1))
   case lowerParkedInputMethods
-      (mkReaderDoc (AstLitArg (NumberLiteral "int" "0")) lvlIdent (NumberLiteral "int" "4294967296"))
+      (mkReaderDoc emitStubBody "emit" (AstLitArg (NumberLiteral "int" "0")) lvlIdent (NumberLiteral "int" "4294967296"))
       readerReq readerAlt of
     Left got -> assert "wide int result refuses"
       (got == "parked int result is outside the 32-bit return lane")
@@ -446,6 +528,7 @@ mkWorkBody forkAction extraFrees = AstCase
 mkWorkDoc :: AstIdent -> [AstIdent] -> AstDoc
 mkWorkDoc forkAction extraFrees = AstDoc "2.2-draft" unit modul []
   [ AstBindGroup False [AstBind (topB "$wprog" [liftedR]) workRhs]
+  , AstBindGroup False [AstBind (mainTopB "emit" [liftedR]) emitStubRhs]
   , AstBindGroup False [AstBind (mainTopB "awaitPark" [liftedR]) awaitStub]
   , AstBindGroup False [AstBind (mainTopB "emitReady" [liftedR]) readyStub]
   , AstBindGroup False [AstBind (mainTopB "readerChild" [liftedR]) readerStub]
@@ -453,12 +536,24 @@ mkWorkDoc forkAction extraFrees = AstDoc "2.2-draft" unit modul []
   where
     workRhs = AstClosure "reentrant" "dont-care" []
       [localB "void" 0 []] (mkWorkBody forkAction extraFrees) (Just []) Nothing
+    -- Miniature callees carry proof-satisfying bodies, never the
+    -- fixture spellings: the product code resolves each call target
+    -- by running the corresponding shape proof.
+    emitStubRhs = AstClosure "reentrant" "dont-care" []
+      [localB "addr" 0 [AstRep "addr"], localB "n" 0 [AstRep "word"], localB "void" 0 []]
+      emitStubBody (Just []) Nothing
     awaitStub = AstClosure "reentrant" "dont-care" []
-      [localB "tid" 0 [unliftedR], localB "void" 0 []] (AstCon unitC [] []) (Just []) Nothing
+      [localB "tid" 0 [unliftedR], localB "void" 0 []]
+      (mkAwaitBody "threadStatus#" (NumberLiteral "int" "3") (mainGlobal "awaitPark")) (Just []) Nothing
     readyStub = AstClosure "reentrant" "dont-care" []
-      [localB "void" 0 []] (AstCon unitC [] []) (Just []) Nothing
+      [localB "void" 0 []]
+      (foreignCase "ccall" "errorBelch2" [] [] voidCon) (Just []) Nothing
+    -- The stub puts a sibling global: the proof demands a global put
+    -- value, and the miniature carries no statics.
     readerStub = AstClosure "reentrant" "dont-care" []
-      [localB "done" 0 [unliftedR], localB "void" 0 []] (AstCon unitC [] []) (Just [liftedR]) Nothing
+      [localB "done" 0 [unliftedR], localB "void" 0 []]
+      (mkReaderBody "emit" (AstLitArg (NumberLiteral "int" "0")) (mainGlobal "emitReady") (NumberLiteral "int" "0"))
+      (Just [liftedR]) Nothing
 
 workDoc :: AstDoc
 workDoc = mkWorkDoc (binderIdent workSatB) []
@@ -476,8 +571,8 @@ workReq = ModuleRequest
   , mrStaticDefs = []
   , mrConstructors = []
   , mrLiterals = []
-  , mrBindings = [workRow, awaitRow, readyRow, readerRow]
-  , mrInventory = [workIdentity, mainIdentity "awaitPark", mainIdentity "emitReady", mainIdentity "readerChild"]
+  , mrBindings = [workRow, emitRowW, awaitRow, readyRow, readerRowW]
+  , mrInventory = [workIdentity, mainIdentity "emit", mainIdentity "awaitPark", mainIdentity "emitReady", mainIdentity "readerChild"]
   , mrRefusedBindings = []
   , mrRefusedRefs = []
   , mrBodyAlts = []
@@ -486,11 +581,13 @@ workReq = ModuleRequest
     workRow = ModuleBinding workIdentity LM.KindFunction (Just 30) (Just 1)
       (Just ["void"]) (Just []) Nothing Nothing
       [mainIdentity "readerChild", mainIdentity "awaitPark", mainIdentity "emitReady"] Nothing Nothing
+    emitRowW = ModuleBinding (mainIdentity "emit") LM.KindFunction (Just 43) (Just 3)
+      (Just ["addr", "word", "void"]) (Just []) Nothing Nothing [] Nothing Nothing
     awaitRow = ModuleBinding (mainIdentity "awaitPark") LM.KindFunction (Just 40) (Just 2)
       (Just ["lifted", "void"]) (Just []) Nothing Nothing [] Nothing Nothing
     readyRow = ModuleBinding (mainIdentity "emitReady") LM.KindFunction (Just 41) (Just 1)
       (Just ["void"]) (Just []) Nothing Nothing [] Nothing Nothing
-    readerRow = ModuleBinding (mainIdentity "readerChild") LM.KindFunction (Just 42) (Just 2)
+    readerRowW = ModuleBinding (mainIdentity "readerChild") LM.KindFunction (Just 42) (Just 2)
       (Just ["lifted", "void"]) (Just ["int"]) Nothing Nothing [] Nothing Nothing
 
 workAlt :: RefBodyAlt
@@ -544,6 +641,17 @@ checkWorkProg = do
     (not (parkedInputShape (mkWorkDoc (binderIdent workSatB) [binderIdent (localB "stray" 6 [liftedR])]) workIdentity))
   putStrLn "ModuleParkedInputLowerCheck: $wprog lowering and refusals passed"
 
+-- | Proof-satisfying foreign @emit@ body shared by the miniature
+-- callees (the real bodies live in the captured program and the
+-- foreign miniatures below).
+emitStubBody :: AstExpr
+emitStubBody = foreignCase "capi" "ghczuwrapperZC0ZCmainZCMainZCwrite"
+  [ AstLitArg (NumberLiteral "int" "1")
+  , AstVar (binderIdent (localB "addr" 0 [AstRep "addr"]))
+  , AstVar (binderIdent (localB "n" 0 [AstRep "word"]))
+  ]
+  [intR] voidCon
+
 -- | One foreign-write case over the named operation.
 foreignCase :: String -> String -> [AstArg] -> [AstRep] -> AstExpr -> AstExpr
 foreignCase conv label args reps altTail = AstCase
@@ -568,7 +676,9 @@ mkForeignDoc name formals args label reps altTail = AstDoc "2.2-draft" unit modu
 
 -- | The four captured foreign bodies as miniatures. @emit@ and
 -- @c_write@ scrutinize the @capi@ write wrapper; @c_belch@ and
--- @emitReady@ scrutinize @ccall errorBelch2@.
+-- @emitReady@ scrutinize @ccall errorBelch2@. The miniatures carry
+-- the full deep contracts (result box, externals, STATIC strings),
+-- so delegation through 'lowerParkedInputMethods' lowers them fully.
 emitForeignDoc, cWriteForeignDoc, cBelchForeignDoc, emitReadyForeignDoc :: AstDoc
 emitForeignDoc = mkForeignDoc "emit"
   [localB "addr" 0 [AstRep "addr"], localB "n" 0 [AstRep "word"], localB "void" 0 []]
@@ -583,7 +693,7 @@ cWriteForeignDoc = mkForeignDoc "c_write"
   , AstVar (binderIdent (localB "ds1" 0 [AstRep "addr"]))
   , AstVar (binderIdent (localB "ds2" 0 [AstRep "word"]))
   ]
-  "ghczuwrapperZC0ZCmainZCMainZCwrite" [intR] voidCon
+  "ghczuwrapperZC0ZCmainZCMainZCwrite" [intR] cWriteBoxTail
 cBelchForeignDoc = AstDoc "2.2-draft" unit modul []
   [AstBindGroup False [AstBind (topB "c_belch" [liftedR]) rhs]] [] [] []
   where
@@ -595,11 +705,75 @@ cBelchForeignDoc = AstDoc "2.2-draft" unit modul []
         ] []
         (AstCon soloC [AstVar unitTupleGlobal] []))
       (Just [liftedR]) Nothing
+
+-- | The captured @c_write@ result tail: box the @int#@ lane into
+-- @I#@ through a lifted local and return it lifted.
+cWriteBoxTail :: AstExpr
+cWriteBoxTail =
+  AstLet False [AstBind satW (AstConRhs "dont-care" intCon [AstVar resW] Nothing)]
+    (AstCon soloC [AstVar (binderIdent satW)] [])
+  where
+    resW = binderIdent (localB "ds" 9 [intR])
+    satW = localB "w" 9 [liftedR]
+
+-- | The source @I#@ declaration the @c_write@ box re-derives.
+intTycon :: AstIdent
+intTycon = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types")
+  "t" "Int" Nothing Nothing
+
+intCtorIdentity :: LM.Identity
+intCtorIdentity = LM.Identity "constructor" "ghc-internal" "GHC.Internal.Types" "I#" "d" Nothing Nothing
+
+cWriteDocFull :: AstDoc
+cWriteDocFull = cWriteForeignDoc
+  { astConstructors = [AstConstructor intCon intTycon 1 1 (FieldReps [intR])]
+  , astTycons = [AstTycon intTycon [(intCon, 1)]]
+  }
+
+cWriteReqFull :: ModuleRequest
+cWriteReqFull = (foreignReq cWriteIdentity 51 4 ["int", "addr", "word", "void"] ["int"] [])
+  { mrConstructors = [LM.Constructor intCtorIdentity 1 ["int"]] }
+
+cBelchDocFull :: AstDoc
+cBelchDocFull = cBelchForeignDoc
+  { astExternals = [AstExternal unitTupleGlobal 0 "constructor" "con-worker" (Just [liftedR]) Nothing] }
+
+cBelchReqFull :: ModuleRequest
+cBelchReqFull = (foreignReq cBelchIdentity 52 3 ["addr", "addr", "void"] ["lifted"] [unitTupleIdentity])
+  { mrStatics = [LM.StaticEntry unitTupleIdentity "static"] }
+
+-- | The captured @emitReady@ strings: two DISTINCT source STATIC
+-- string globals (format first, message second).
+emitReadyFmt, emitReadyMsg :: AstIdent
+emitReadyFmt = binderIdent (topB "fmt" [AstRep "addr"])
+emitReadyMsg = binderIdent (topB "msg" [AstRep "addr"])
+
+emitReadyFmtIdentity, emitReadyMsgIdentity :: LM.Identity
+emitReadyFmtIdentity = LM.Identity "binding" unit modul "fmt" "v" Nothing Nothing
+emitReadyMsgIdentity = LM.Identity "binding" unit modul "msg" "v" Nothing Nothing
+
 emitReadyForeignDoc = AstDoc "2.2-draft" unit modul []
-  [AstBindGroup False [AstBind (topB "emitReady" [liftedR]) rhs]] [] [] []
+  [ AstBindGroup False [AstBind (topB "emitReady" [liftedR]) rhs]
+  , AstString (topB "fmt" [AstRep "addr"]) "%s"
+  , AstString (topB "msg" [AstRep "addr"]) "RDY"
+  ] [] [] []
   where
     rhs = AstClosure "reentrant" "dont-care" [] [localB "void" 0 []]
-      (foreignCase "ccall" "errorBelch2" [] [] voidCon) (Just []) Nothing
+      (foreignCase "ccall" "errorBelch2" [AstVar emitReadyFmt, AstVar emitReadyMsg] [] voidCon)
+      (Just []) Nothing
+
+emitWIdentity, cWriteIdentity, cBelchIdentity, emitReadyIdentity :: LM.Identity
+emitWIdentity = LM.Identity "binding" unit modul "emit" "v" Nothing Nothing
+cWriteIdentity = LM.Identity "binding" unit modul "c_write" "v" Nothing Nothing
+cBelchIdentity = LM.Identity "binding" unit modul "c_belch" "v" Nothing Nothing
+emitReadyIdentity = LM.Identity "binding" unit modul "emitReady" "v" Nothing Nothing
+
+emitReadyReqFull :: ModuleRequest
+emitReadyReqFull = (foreignReq emitReadyIdentity 53 1 ["void"] [] [emitReadyFmtIdentity, emitReadyMsgIdentity])
+  { mrStatics =
+      [ LM.StaticEntry emitReadyFmtIdentity "addr"
+      , LM.StaticEntry emitReadyMsgIdentity "addr"
+      ] }
 
 foreignReq :: LM.Identity -> Integer -> Int -> [String] -> [String] -> [LM.Identity] -> ModuleRequest
 foreignReq ident label arity spells result refs = ModuleRequest
@@ -636,32 +810,70 @@ checkForeign = do
   assert "emitReady shape admits" (parkedInputShape emitReadyForeignDoc emitReadyIdentity)
   assert "lifted-formal emit refuses"
     (not (parkedInputShape liftEmitForeignDoc emitWIdentity))
-  case lowerParkedInputMethods emitForeignDoc (foreignReq emitWIdentity 50 3 ["addr", "word", "void"] ["int"] [])
-      (foreignAlt emitWIdentity 50 3 ["addr", "word", "void"] ["int"] []) of
-    Left got -> assert "emit refuses on the foreign call"
-      (got == "parked emit body is a foreign call outside the closed vocabulary: ghczuwrapperZC0ZCmainZCMainZCwrite")
-    Right _ -> fail "emit lowering unexpectedly admitted"
-  case lowerParkedInputMethods cWriteForeignDoc (foreignReq cWriteIdentity 51 4 ["int", "addr", "word", "void"] ["int"] [])
-      (foreignAlt cWriteIdentity 51 4 ["int", "addr", "word", "void"] ["int"] []) of
-    Left got -> assert "c_write refuses on the foreign call"
-      (got == "parked c_write body is a foreign call outside the closed vocabulary: ghczuwrapperZC0ZCmainZCMainZCwrite")
-    Right _ -> fail "c_write lowering unexpectedly admitted"
-  case lowerParkedInputMethods cBelchForeignDoc (foreignReq cBelchIdentity 52 3 ["addr", "addr", "void"] ["lifted"] [unitTupleIdentity])
-      (foreignAlt cBelchIdentity 52 3 ["addr", "addr", "void"] ["lifted"] [unitTupleIdentity]) of
-    Left got -> assert "c_belch refuses on the foreign call"
-      (got == "parked c_belch body is a foreign call outside the closed vocabulary: errorBelch2")
-    Right _ -> fail "c_belch lowering unexpectedly admitted"
-  case lowerParkedInputMethods emitReadyForeignDoc (foreignReq emitReadyIdentity 53 1 ["void"] [] [])
-      (foreignAlt emitReadyIdentity 53 1 ["void"] [] []) of
-    Left got -> assert "emitReady refuses on the foreign call"
-      (got == "parked emitReady body is a foreign call outside the closed vocabulary: errorBelch2")
-    Right _ -> fail "emitReady lowering unexpectedly admitted"
-  putStrLn "ModuleParkedInputLowerCheck: foreign bodies refuse with their labels"
+  emitMethods <- right "emit delegation lowering"
+    (lowerParkedInputMethods emitForeignDoc
+      (foreignReq emitWIdentity 50 3 ["addr", "word", "void"] ["int"] [])
+      (foreignAlt emitWIdentity 50 3 ["addr", "word", "void"] ["int"] []))
+  case emitMethods of
+    [m] -> do
+      assert "emit leaf carries the request hashes and descriptor"
+        (fmOwner m == "hs/parksynth/ParkMini" && fmDocHash m == "parksynth"
+          && fmSrcHash m == "parksynth" && fmDescriptor m == "(Lghcjvm/rts/Fiber;)I"
+          && fmName m == "b50")
+      assert "emit replays the synchronous unsafe FdWrite leg and drops the count"
+        ([ FLdcLong 1, FLoadRef 2, FLoadWord 3
+         , FInvokeStatic "ghcjvm.rts.FdWrite" "write" "(JLjava/lang/Object;J)J"
+         , FPop2, FLdcInt 2, FIReturn
+         ] `isInfixOf` fmCode m)
+    _ -> fail "emit did not lower to exactly one leaf"
+  cWriteMethods <- right "c_write delegation lowering"
+    (lowerParkedInputMethods cWriteDocFull cWriteReqFull
+      (foreignAlt cWriteIdentity 51 4 ["int", "addr", "word", "void"] ["int"] []))
+  case cWriteMethods of
+    [m] -> do
+      assert "c_write lowers to one boxing leaf" (fmName m == "b51")
+      assert "c_write boxes through the established Con$W1 window with charge"
+        ([ FNew "ghcjvm.rts.Con$W1", FDup
+         , FLoadRef 0, FGetField "hs/parksynth/ParkMini" "cons" "[Lghcjvm/rts/Info;"
+         , FLdcInt 0, FArrayLoad
+         ] `isInfixOf` fmCode m
+          && FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"
+            `elem` fmCode m)
+    _ -> fail "c_write did not lower to exactly one leaf"
+  cBelchMethods <- right "c_belch delegation lowering"
+    (lowerParkedInputMethods cBelchDocFull cBelchReqFull
+      (foreignAlt cBelchIdentity 52 3 ["addr", "addr", "void"] ["lifted"] [unitTupleIdentity]))
+  case cBelchMethods of
+    [m] -> do
+      assert "c_belch lowers to one publishing leaf" (fmName m == "b52")
+      assert "c_belch replays the frozen belch leg and publishes the worker"
+        ([ FLoadRef 1, FLoadRef 2, FLoadRef 3
+         , FInvokeStatic "ghcjvm.rts.ErrorBelchOps" "errorBelch2"
+             "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)V"
+         ] `isInfixOf` fmCode m
+          && [ FLoadRef 0, FGetField "hs/parksynth/ParkMini" "statics" "[Ljava/lang/Object;"
+             , FLdcInt 0, FArrayLoad, FArrayStore
+             ] `isInfixOf` fmCode m)
+    _ -> fail "c_belch did not lower to exactly one leaf"
+  emitReadyMethods <- right "emitReady delegation lowering"
+    (lowerParkedInputMethods emitReadyForeignDoc emitReadyReqFull
+      (foreignAlt emitReadyIdentity 53 1 ["void"] [] [emitReadyFmtIdentity, emitReadyMsgIdentity]))
+  case emitReadyMethods of
+    [m] -> do
+      assert "emitReady lowers to one void leaf over the two string globals" (fmName m == "b53")
+      assert "emitReady replays the belch leg with the running fiber first"
+        ([ FLoadRef 1
+         , FLoadRef 0, FGetField "hs/parksynth/ParkMini" "statics" "[Ljava/lang/Object;"
+         , FLdcInt 0, FArrayLoad
+         , FLoadRef 0, FGetField "hs/parksynth/ParkMini" "statics" "[Ljava/lang/Object;"
+         , FLdcInt 1, FArrayLoad
+         , FInvokeStatic "ghcjvm.rts.ErrorBelchOps" "errorBelch2"
+             "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)V"
+         , FLdcInt 2, FIReturn
+         ] `isInfixOf` fmCode m)
+    _ -> fail "emitReady did not lower to exactly one leaf"
+  putStrLn "ModuleParkedInputLowerCheck: foreign bodies delegate to the verified RTS legs"
   where
-    emitWIdentity = LM.Identity "binding" unit modul "emit" "v" Nothing Nothing
-    cWriteIdentity = LM.Identity "binding" unit modul "c_write" "v" Nothing Nothing
-    cBelchIdentity = LM.Identity "binding" unit modul "c_belch" "v" Nothing Nothing
-    emitReadyIdentity = LM.Identity "binding" unit modul "emitReady" "v" Nothing Nothing
     -- One address formal replaced by a lifted formal: outside the
     -- captured contract, so the shape refuses.
     liftEmitForeignDoc = mkForeignDoc "emit"

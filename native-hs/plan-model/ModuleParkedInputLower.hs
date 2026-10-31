@@ -41,15 +41,26 @@
 --   (@ModuleRefCaseLower.hs:672-683@: bank actuals, @f.next@ to the
 --   callee entry, @CONTINUE@), and the @$wprog@ sat capture reuses
 --   @ModuleSchedSat.satCaptureOps@ read-only.
--- * @awaitPark@ is shape-proven but its entry refuses: the
---   @ThreadOps.status@ snapshot unpack needs an int-array lane load
+-- * @awaitPark@ lowers end to end except one named cell: the entry
+--   performs the synchronous @ThreadOps.status@ snapshot and hands
+--   the array to the first resume through the reference bank; the
+--   first resume unpacks the lanes and branches to the void hit or
+--   the yield resume; the yield resume re-enters through a sibling
+--   self call. The lane unpack needs an int-array lane load
 --   (@iaload@) that @FinishedMethod@ does not carry (@FArrayLoad@ is
 --   @aaload@, @FArrayLoadLong@ is @laload@). The separate minimal
 --   proposal 'proposedParkedAdmission' unblocks exactly that op; the
---   yield\/recurse emission it gates is already real and tested.
--- * The four foreign bodies refuse with a parked-prefixed message
---   naming the foreign label: foreign calls are outside the closed
---   vocabulary (@ModuleProduce.hs:656@).
+--   companion @ThreadId@ cast window and the two static-call rows
+--   the envelope gate requires are proposed in @REQUEST.md@.
+-- * Roles are body proofs, never fixture spellings: every caller and
+--   the route guard resolve a callee by running its shape proof
+--   ('parkedProves'), and the checks prove a renamed program still
+--   resolves while a same-named wrong body refuses.
+-- * The four foreign bodies delegate to 'lowerParkedForeignMethods'
+--   (@ModuleParkedInputForeign.hs@, retained author): straight-line
+--   leaves against the verified @FdWrite.write@ and
+--   @ErrorBelchOps.errorBelch2@ legs, selected by body proof;
+--   anything else refuses parked-prefixed.
 --
 -- Shared-wiring note (NOT applied here): the owner adds
 -- @assembleParkedAlt@ (building @RefBodyAlt@\/@RefCaseBodyAlt@ with
@@ -67,10 +78,12 @@ module ModuleParkedInputLower
   , parkedOwnCallOps
   , parkedIntReturnOps
   , parkedFormalSpell
+  , awaitStatusCallOps
   , proposedParkedAdmission
   ) where
 
 import Control.Monad (unless)
+import Data.Either (isRight)
 import Data.List (elemIndex, nub)
 import qualified LinkMetadata as LM
 import FinishedMethod
@@ -79,6 +92,7 @@ import ModuleApplyTailLower (staticWordLiteral)
 import ModuleRefCaseLower (caseGlobalRefs)
 import ModuleRefTailLower (voidPrimIdentity)
 import ModuleRequest
+import ModuleParkedInputForeign (lowerParkedForeignMethods, parkedFormalSpell)
 import ModuleRuntimeMVar (forkOps, mvarAllocOps, mvarPutOps, mvarTakeOps)
 import ModuleSchedSat (SatCapture (..), SatCaptureSite (..), satCaptureOps)
 
@@ -139,28 +153,22 @@ parkedSource doc ident = case
   [found] -> Just found
   _ -> Nothing
 
--- | The global identity of a @Main@-module code binding.
-mainIdent :: String -> LM.Identity
-mainIdent name = LM.Identity "binding" "main" "Main" name "v" Nothing Nothing
+-- | Body-proof role resolution: a callee is whatever source binding
+-- proves the role shape, never the spelling of its name. Each call
+-- site runs the corresponding shape proof against the applied ident
+-- and keeps the ident unchanged on success, so callers, facts and the
+-- route guard cannot depend on fixture spelling. Binding names appear
+-- in diagnostics only; a consistently renamed program still resolves.
+parkedProves :: (AstDoc -> LM.Identity -> Either String a) -> AstDoc -> AstIdent -> Bool
+parkedProves prove doc fun = case parkedKey fun of
+  Just key -> isRight (prove doc key)
+  Nothing -> False
 
-isVoidBinder, isLiftedBinder, isUnliftedBinder, isIntBinder, isWordBinder, isAddrBinder :: AstBinder -> Bool
+isVoidBinder, isLiftedBinder, isUnliftedBinder, isIntBinder :: AstBinder -> Bool
 isVoidBinder b = binderReps b == []
 isLiftedBinder b = binderReps b == [AstRep "lifted"]
 isUnliftedBinder b = binderReps b == [AstRep "unlifted"]
 isIntBinder b = binderReps b == [AstRep "int"]
-isWordBinder b = binderReps b == [AstRep "word"]
-isAddrBinder b = binderReps b == [AstRep "addr"]
-
--- | Request-row spelling of one formal, mirroring the REF lane
--- (@ModuleRefCaseLower.hs:571-573@) with @word@\/@addr@ kept distinct:
--- the owner replays this exact function in @assembleParkedAlt@.
-parkedFormalSpell :: AstBinder -> String
-parkedFormalSpell b
-  | isVoidBinder b = "void"
-  | isIntBinder b = "int"
-  | isWordBinder b = "word"
-  | isAddrBinder b = "addr"
-  | otherwise = "lifted"
 
 -- | A void unboxed return: @Con (# #) [] []@ with the proven layout.
 checkVoidCon :: AstExpr -> String -> Either String ()
@@ -236,6 +244,7 @@ data ReaderChildFacts = ReaderChildFacts
   , rcValueArg :: AstIdent
   , rcResultLit :: AstLiteral
   , rcSites :: [ParkedSite]
+  , rcEmit :: AstIdent
   } deriving (Eq, Show)
 
 -- | The exact captured @readerChild@ skeleton: @case waitRead# 0#
@@ -262,7 +271,7 @@ checkReaderChild doc ident = do
           , isVoidBinder s1 -> case afterWait of
             AstCase (AstApp emitFun [AstVar addrArg, AstLitArg widthLit, AstVar tokE])
               s2 (MultiAlt 0) [AstAlt (DataAlt econ) [] afterEmit]
-              | tokE == parkedVoid, parkedKey emitFun == Just (mainIdent "emit")
+              | tokE == parkedVoid, parkedProves checkEmit doc emitFun
               , parkedCanonical ConstructorEntity "(##)" econ, isVoidBinder s2 -> case afterEmit of
                 AstCase (AstOp (PrimOp "putMVar#") [AstVar mvarArg, AstVar valArg, AstVar tokP] [] _)
                   s3 (MultiAlt 0) [AstAlt (DataAlt pcon) [] altTail]
@@ -279,7 +288,8 @@ checkReaderChild doc ident = do
                             [ ParkedSite [s1] afterWait
                             , ParkedSite [s2] afterEmit
                             , ParkedSite [s3] altTail
-                            ])
+                            ]
+                            emitFun)
                       _ -> Left "parked readerChild tail is not an Int# MkSolo# return"
                 _ -> Left "parked readerChild put site is not putMVar# over the done MVar#"
             _ -> Left "parked readerChild emit site is not a sibling tail call"
@@ -291,6 +301,9 @@ data WorkProgFacts = WorkProgFacts
   , wpSatBinder :: AstIdent
   , wpTid :: AstIdent
   , wpSites :: [ParkedSite]
+  , wpReader :: AstIdent
+  , wpAwait :: AstIdent
+  , wpReady :: AstIdent
   } deriving (Eq, Show)
 
 -- | The exact captured @$wprog@ skeleton: @case newMVar# void# of ds
@@ -318,7 +331,7 @@ checkWorkProg doc ident = do
           | tokN == parkedVoid, isUnliftedBinder ds, isUnliftedBinder ipv1
           , parkedCanonical ConstructorEntity "MkSolo#" ncon -> case letBody of
             AstLet False [AstBind satBinder satRhs] afterLet -> do
-              satMVar <- case satRhs of
+              (satMVar, satReader) <- case satRhs of
                 AstClosure sUpdate _ sFree sArgs sBody _ _
                   | sUpdate == "reentrant" -> do
                       -- The sat must denote a lifted heap closure to fork;
@@ -333,8 +346,8 @@ checkWorkProg doc ident = do
                         [sv] | isVoidBinder sv -> case sBody of
                           AstApp readerFun [AstVar mvarArg, AstVar tokS]
                             | tokS == parkedVoid
-                            , parkedKey readerFun == Just (mainIdent "readerChild") ->
-                              Right mvarArg
+                            , parkedProves checkReaderChild doc readerFun ->
+                              Right (mvarArg, readerFun)
                           _ -> Left "parked $wprog sat body is not a readerChild tail call"
                         _ -> Left "parked $wprog sat closure takes exactly one VOID formal"
                 _ -> Left "parked $wprog sat binding is not a reentrant closure"
@@ -349,13 +362,13 @@ checkWorkProg doc ident = do
                     AstCase (AstApp awaitFun [AstVar tidArg, AstVar tokA])
                       s3 (MultiAlt 0) [AstAlt (DataAlt acon) [] afterAwait]
                       | tokA == parkedVoid, tidArg == binderIdent ipv3
-                      , parkedKey awaitFun == Just (mainIdent "awaitPark")
+                      , parkedProves checkAwaitPark doc awaitFun
                       , parkedCanonical ConstructorEntity "(##)" acon, isVoidBinder s3 ->
                         case afterAwait of
                           AstCase (AstApp readyFun [AstVar tokR])
                             s4 (MultiAlt 0) [AstAlt (DataAlt rcon) [] afterReady]
                             | tokR == parkedVoid
-                            , parkedKey readyFun == Just (mainIdent "emitReady")
+                            , parkedProves checkEmitReady doc readyFun
                             , parkedCanonical ConstructorEntity "(##)" rcon
                             , isVoidBinder s4 -> case afterReady of
                               AstCase (AstOp (PrimOp "takeMVar#") [AstVar takeArg, AstVar tokT] [AstRep "lifted"] _)
@@ -372,7 +385,8 @@ checkWorkProg doc ident = do
                                     , ParkedSite [s3] afterAwait
                                     , ParkedSite [s4] afterReady
                                     , ParkedSite [ds2, ipv5] altTail
-                                    ])
+                                    ]
+                                    satReader awaitFun readyFun)
                               _ -> Left "parked $wprog take site is not takeMVar# over the new MVar#"
                           _ -> Left "parked $wprog ready site is not an emitReady tail call"
                     _ -> Left "parked $wprog park site is not an awaitPark tail call"
@@ -741,14 +755,15 @@ parkedWaitReadOps fdSlot readyLabel =
 -- the lifecycle proof @loadVar@ demands
 -- (@ModuleRefCaseLower.hs:1209-1250@).
 parkedOwnCallOps :: String -> ModuleRequest -> AstDoc -> [(AstIdent, Int)] -> [AstIdent]
-  -> LM.Identity -> [AstArg] -> Either String [FinishedOp]
+  -> AstIdent -> [AstArg] -> Either String [FinishedOp]
 parkedOwnCallOps owner req doc env wordIds callee actuals = do
-  calleeLabel <- case [b | b <- mrBindings req, mbId b == callee] of
+  key <- maybe (Left "parked call target is not a source global") Right (parkedKey callee)
+  calleeLabel <- case [b | b <- mrBindings req, mbId b == key] of
     [row] | mbKind row == LM.KindFunction -> case mbLabel row of
       Just label -> Right label
       _ -> Left "parked call target placement lacks a source block label"
     _ -> Left "parked call target is not a placed sibling function"
-  calleeFormals <- case parkedSource doc callee of
+  calleeFormals <- case parkedSource doc key of
     Just (_, AstClosure update _ _ args _ _ _)
       | update == "reentrant" -> Right args
     _ -> Left "parked call target is absent from source"
@@ -897,7 +912,7 @@ lowerReaderChild doc req alt facts = do
   unless (resVal >= negate (2 ^ (31 :: Int)) && resVal < 2 ^ (31 :: Int))
     (Left "parked int result is outside the 32-bit return lane")
   entryLoads <- parkedEntryLoads env formals
-  callEmit <- parkedOwnCallOps owner req doc env wordIds (mainIdent "emit")
+  callEmit <- parkedOwnCallOps owner req doc env wordIds (rcEmit facts)
     [AstVar (rcAddrArg facts), AstLitArg (rcWidthLit facts), AstVar parkedVoid]
   lvlCode <- case parkedActual owner req doc env wordIds (AstVar (rcValueArg facts)) of
     Right ("ref", code) -> Right code
@@ -995,12 +1010,12 @@ lowerWorkProg doc req alt facts = do
   mvarSlot <- parkedSlot env (wpMVar facts)
   satSlot <- parkedSlot env (wpSatBinder facts)
   tidSlot <- parkedSlot env (wpTid facts)
-  callAwait <- parkedOwnCallOps owner req doc env wordIds (mainIdent "awaitPark")
+  callAwait <- parkedOwnCallOps owner req doc env wordIds (wpAwait facts)
     [AstVar (wpTid facts), AstVar parkedVoid]
-  callReady <- parkedOwnCallOps owner req doc env wordIds (mainIdent "emitReady")
+  callReady <- parkedOwnCallOps owner req doc env wordIds (wpReady facts)
     [AstVar parkedVoid]
   actionCall <- parkedOwnCallOps owner req doc [(wpMVar facts, 2)] wordIds
-    (mainIdent "readerChild") [AstVar (wpMVar facts), AstVar parkedVoid]
+    (wpReader facts) [AstVar (wpMVar facts), AstVar parkedVoid]
   let descPrefix = parkedInfo owner actionLabel
         ++ [ FGetField "ghcjvm.rts.Info" "name" "Ljava/lang/String;"
            , FInvokeStatic "ghcjvm.rts.Pap" "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Info;"
@@ -1109,53 +1124,123 @@ lowerWorkProg doc req alt facts = do
   where ident = rbaIdent alt
 
 -- | The canonical seam: placement from the alternative, hashes from
--- the request, entry per binding. Anything the closed vocabulary
--- cannot spell fails with a parked-prefixed message naming the
--- missing piece.
+-- the request, entry per binding. The four foreign bodies delegate to
+-- 'lowerParkedForeignMethods' (same seam, real lowering against the
+-- verified RTS legs); anything the closed vocabulary cannot spell
+-- fails with a parked-prefixed message naming the missing piece.
 lowerParkedInputMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerParkedInputMethods doc req alt
   | Right _ <- checkAwaitPark doc ident = lowerAwaitPark doc req alt
   | Right facts <- checkReaderChild doc ident = lowerReaderChild doc req alt facts
   | Right facts <- checkWorkProg doc ident = lowerWorkProg doc req alt facts
-  | Right _ <- checkEmit doc ident = lowerForeignRefusal "emit" doc req alt
-  | Right _ <- checkCWrite doc ident = lowerForeignRefusal "c_write" doc req alt
-  | Right _ <- checkCBelch doc ident = lowerForeignRefusal "c_belch" doc req alt
-  | Right _ <- checkEmitReady doc ident = lowerForeignRefusal "emitReady" doc req alt
+  | Right _ <- checkEmit doc ident = lowerParkedForeignMethods doc req alt
+  | Right _ <- checkCWrite doc ident = lowerParkedForeignMethods doc req alt
+  | Right _ <- checkCBelch doc ident = lowerParkedForeignMethods doc req alt
+  | Right _ <- checkEmitReady doc ident = lowerParkedForeignMethods doc req alt
   | otherwise = Left "parked input shape disagrees with the captured parked program"
   where ident = rbaIdent alt
 
-lowerForeignRefusal :: String -> AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
-lowerForeignRefusal what doc req alt = do
-  (_, rhs) <- maybe
-    (Left ("parked " ++ what ++ " binding is absent from source"))
-    Right (parkedSource doc (rbaIdent alt))
-  case rhs of
-    AstClosure _ _ _ args body _ _ -> do
-      checkParkedMetadata alt args rhs
-      _ <- parkedPlacement req alt 0
-      case body of
-        AstCase (AstOp (ForeignStatic _ _ label _) _ _ _) _ _ _ ->
-          Left ("parked " ++ what ++ " body is a foreign call outside the closed vocabulary: " ++ label)
-        _ -> Left ("parked " ++ what ++ " body disagrees with source")
-    _ -> Left ("parked " ++ what ++ " binding is not a closure")
+-- | The synchronous snapshot transfer, mirroring @threadStatus#@
+-- (@ThreadFamily.java:77-87@): the slot-held @ThreadId#@ is cast to
+-- the verified holder and the atomic snapshot array returns on the
+-- stack. The three int lanes leave the array in 'awaitUnpackLanes'.
+awaitStatusCallOps :: Int -> [FinishedOp]
+awaitStatusCallOps tidSlot =
+  [ FLoadRef tidSlot
+  , FCheckCast "ghcjvm.rts.ThreadId"
+  , FInvokeStatic threadOps "status" "(Lghcjvm/rts/ThreadId;)[I"
+  ]
 
--- | @awaitPark@: shape-proven, entry refused. Everything past the
--- snapshot unpack is real (the yield transfer is 'parkedYieldOps',
--- the back edge is a 'parkedOwnCallOps' self call), but the three int
--- lanes cannot leave the snapshot array without @FArrayLoadInt@, so
--- the binding fails closed naming exactly that op.
+-- | The single named hole of the parked slice: unpacking the three
+-- @ThreadOps.status@ int lanes needs an int-array lane load
+-- (@iaload@) that @FinishedMethod@ does not carry (@FArrayLoad@ is
+-- @aaload@, @FArrayLoadLong@ is @laload@). The post-integration
+-- right-hand side is the @ThreadFamily.unpack@ shape
+-- (@ThreadFamily.java:149-157@): per @(index, slot)@ lane @dup@
+-- (all but the last), @bipush index@, @FArrayLoadInt@, @FI2L@,
+-- @FStoreWord slot@. Until the carrier lands, the binding fails
+-- closed here naming exactly that op.
+awaitUnpackLanes :: [(Int, Int)] -> Either String [FinishedOp]
+awaitUnpackLanes _ = Left "parked awaitPark threadStatus# snapshot needs an int-array lane load outside FinishedMethod (ghcjvm.rts.ThreadOps.status (Lghcjvm/rts/ThreadId;)[I unpack needs iaload); see proposedParkedAdmission"
+
+-- | @awaitPark@: the entry performs the synchronous snapshot, hands
+-- the array to the first resume through the reference bank and
+-- returns; the first resume unpacks the lanes (see
+-- 'awaitUnpackLanes'), restores the parked thread and either returns
+-- the void hit or arms the yield resume; the yield resume discards
+-- its incoming, restores the thread and re-enters through a sibling
+-- self call. The only unspellable cell is the snapshot unpack, so a
+-- missing @FArrayLoadInt@ fails the whole binding closed with its
+-- exact name; every surrounding transfer is real.
 lowerAwaitPark :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerAwaitPark doc req alt = do
-  (_, resumes) <- parkedPlacement req alt 2
+  (base, resumes) <- parkedPlacement req alt 2
   (_, rhs) <- maybe (Left "parked awaitPark binding is absent from source")
     Right (parkedSource doc (rbaIdent alt))
-  case rhs of
-    AstClosure _ _ _ args _ _ _ -> checkParkedMetadata alt args rhs
+  (formals, body) <- case rhs of
+    AstClosure _ _ _ args b _ _ -> Right (args, b)
     _ -> Left "parked awaitPark binding is not a closure"
+  checkParkedMetadata alt formals rhs
   layout <- parkedResumeLayout doc (rbaIdent alt)
   unless ([(crIncomingR r, crSavedR r, crSavedW r) | r <- resumes] == layout)
     (Left "parked resume liveness disagrees with source")
-  Left ("parked awaitPark threadStatus# snapshot needs an int-array lane load outside FinishedMethod"
-    ++ " (" ++ threadOps ++ ".status (Lghcjvm/rts/ThreadId;)[I unpack needs iaload);"
-    ++ " see proposedParkedAdmission")
+  facts <- checkAwaitPark doc (rbaIdent alt)
+  let owner = parkedOwner doc
+      sites = apSites facts
+      env = parkedSlotEnv formals (map psBinders sites)
+      wordIds = parkedWordIds formals body
+      maxLocals = 2 + length env
+  tidSlot <- parkedSlot env (apTid facts)
+  laneSlots <- mapM (parkedSlot env) (apLanes facts)
+  unpack <- awaitUnpackLanes (zip [0 :: Int ..] laneSlots)
+  entryLoads <- parkedEntryLoads env formals
+  case (sites, parkedSiteSaves formals sites, laneSlots) of
+    ([_, _], [sv1, sv2], [l1s, _, _]) -> do
+      push1 <- parkedPushSaved env wordIds sv1
+      pops1 <- parkedPopSaved env sv1
+      push2 <- parkedPushSaved env wordIds sv2
+      pops2 <- parkedPopSaved env sv2
+      selfCall <- parkedOwnCallOps owner req doc env wordIds (apSelf facts)
+        [AstVar (apTid facts), AstVar parkedVoid]
+      infos <- parkedMethodInfos doc (rbaIdent alt) base
+      let infoAt n = case drop n infos of
+            (info : _) -> Right info
+            _ -> Left "parked info rows disagree with source"
+      entryInfo <- infoAt 0
+      resumeInfo1 <- infoAt 1
+      resumeInfo2 <- infoAt 2
+      let entry = FinishedMethod (rbaIdent alt) owner ("b" ++ show base) parkedDescriptor
+            (mrDocHash req) (mrSrcHash req) maxLocals [entryInfo]
+            (FLabel ("b" ++ show base) : parkedReserve "reserve" 0 1
+              ++ entryLoads
+              ++ push1
+              ++ [FLoadRef 1] ++ parkedInfo owner (base + 1) ++ parkedPushInfo
+              ++ parkedStoreRef 0 (awaitStatusCallOps tidSlot)
+              ++ [FLdcInt 2, FIReturn])
+          first = FinishedMethod (rbaIdent alt) owner ("b" ++ show (base + 1)) parkedDescriptor
+            (mrDocHash req) (mrSrcHash req) maxLocals [resumeInfo1]
+            (FLabel ("b" ++ show (base + 1))
+              : parkedReserve "reserveCurrentSegment" 0 (length sv2 + 1)
+              ++ parkedBankRef 0 ++ unpack
+              ++ parkedDiscard
+              ++ pops1
+              ++ [FLoadWord l1s, FLdcLong 3, FLCmp, FIfEq "parked_await_hit"]
+              ++ push2
+              ++ parkedClearBank
+              ++ [FLoadRef 1] ++ parkedInfo owner (base + 2) ++ parkedPushInfo
+              ++ parkedYieldOps
+              ++ [FLabel "parked_await_hit"]
+              ++ parkedClearBank ++ [FLdcInt 2, FIReturn])
+          second = FinishedMethod (rbaIdent alt) owner ("b" ++ show (base + 2)) parkedDescriptor
+            (mrDocHash req) (mrSrcHash req) maxLocals [resumeInfo2]
+            (FLabel ("b" ++ show (base + 2))
+              : parkedReserve "reserveCurrentSegment" 0 1
+              ++ parkedDiscard
+              ++ pops2
+              ++ selfCall)
+          methods = [entry, first, second]
+      unless (concatMap fmInfos methods == infos)
+        (Left "parked emitted infos disagree with source")
+      pure methods
+    _ -> Left "parked site count disagrees with source"
 
