@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0030 — Native Compiler with No Python or JDK/JVM Dependency (noJDK)
 
-- **Status:** blocked
+- **Status:** active
 - **Mode:** implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
 - **Depends on:** the shared typed emission contract and retained API reference writer from Goal 0029; the selected pinned runtime ABI, corpus and native oracle
 - **Phase:** independent bytecode emission and future bootstrap work
-- **Blocking dependency:** the shared typed emission contract and runnable API reference writer from Goal 0029; implementation is not active
+- **Blocking dependency:** satisfied by Goal 0029's shared typed emission contract (`native-hs/plan-model/FinishedMethod.hs` / `ModuleEnvelope.hs`) and runnable Class-File API reference writer (`jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter.java`), qualified across the finite Goal 0029 baseline (`16b5bdf37`, five installed-native results: fresh `Hello JVM!` 11B, installed `--prune` fresh/changed-source, practical no-Python `--prune` 9/9, parked-input 10B DATA-before-EOF, two-module STM 70B 11/11).
 
 ## Context
 
@@ -153,6 +153,63 @@ Use current project hard resource limits, bounded generated-program execution,
 restricted filesystem access, no network and owned cleanup. Keep one heavy job,
 one integration owner and at most six disjoint writers within actual capacity.
 Investigate after two failures at the same blocker. No push is authorized.
+
+## Phase 5 slice record — Steps 1–3 (2026-11-01)
+
+Step 1 (Instruction, Attribute, and Hierarchy Inventory). The writer
+consumes exactly the `FinishedOp` vocabulary of
+`native-hs/plan-model/FinishedMethod.hs` (loads/stores, `ldc_int`/
+`ldc_long`, the frozen `Fiber` field triple, `checkcast`, the six array
+ops, `new` plus the three bounded guest-array allocations, `dup`/
+`pop`/`pop2`, the three invoke forms, the int/long/FP arithmetic and
+comparison ops, `ifne`/`ifeq`/`iflt`/`goto`/`label`, `ireturn`/
+`areturn`/`return`). The emitted class mirrors the
+`ghcjvm/rts/Code` subclass structure of `ModuleCodeWriter.java`:
+`ACC_PUBLIC | ACC_FINAL | ACC_SUPER` (`0x0031`), superclass
+`ghcjvm/rts/Code`, private final fields `infos`/`imports`/`statics`/
+`cons` (`[Lghcjvm/rts/Info;`, `[Lghcjvm/rts/Info;`,
+`[Ljava/lang/Object;`, `[Lghcjvm/rts/Info;`), constructor
+`([Lghcjvm/rts/Info;[Ljava/lang/Object;[Lghcjvm/rts/Info;)V` (super
+`<init>()V`, table stores, `Info[N]` allocation, per-entry
+`Info.block` / `Info.blockWithFormal` / `Info.thunkBlock` population),
+`info(I)Lghcjvm/rts/Info;` (direct `infos` index read),
+`run(ILghcjvm/rts/Fiber;)I` (`tableswitch` dispatch plus the
+`Fiber.fault("no block with this label")` default arm), and private
+`b<N>(Lghcjvm/rts/Fiber;)I` workers replaying the `FinishedOp` stream.
+Target is Java 25 (`major_version = 69`, `minor_version = 0`), so every
+method with branches carries a valid `StackMapTable` alongside `Code`.
+
+Step 2 (Writer Evaluation & Decision). External candidates `codec-jvm`
+and `h2jvm` are unpinned and have no Java 25 (`v69`) `StackMapTable`
+plus `FinishedMethod` integration; neither is adopted. The slice
+implements a self-contained, deterministic pure-Haskell binary
+classfile writer (`native-hs/classfile-writer/ClassFileWriter.hs`,
+module `ClassFileWriter`, `Apache-2.0`) using only the pinned GHC 9.14
+boot packages (`base`, `bytestring`, `containers`); no `java`,
+`javac`, or `java.lang.classfile` is invoked. Verified source values
+the writer pins: `Abi.RETURN = 2` (not 1), `Abi.FUNCTION = 1` /
+`RETURN_POINT = 2`, `Info.blockWithFormal` for every non-thunk entry,
+`Fiber.fault(Ljava/lang/String;)I` as the run-default tail. Slice
+notes: worker stores refuse slots `< 2` (slots 0/1 are the read-only
+receiver/`Fiber` and stay loadable, matching the RTS bank windows);
+method flags follow the task slice (`info`/`run` `PUBLIC|FINAL`,
+workers `PRIVATE|FINAL`) while the reference writer uses plain
+`PUBLIC`/`PRIVATE`; `Info` entry names travel verbatim from
+`MethodInfo` (no public-entry renaming in this slice).
+
+Step 3 (first runnable slice) is `ClassFileWriterCheck.hs`: a real
+adapter-built arithmetic `FinishedMethod` (`(w0 + w1) * 3 - 7`,
+`RETURN = 2`) plus a branching method, binary structure verification,
+determinism, six negative writer controls, and a `--emit-arithmetic-dir`
+CLI mode writing `hs/main/ArithSample.class` for a JVM harness.
+Independent JVM evidence (2026-11-01, Temurin 25.0.3, real RTS): the
+emitted class passes `ClassFile` verification, constructs with
+`(new Info[0], new Object[0], new Info[0])`, and executes exactly —
+`run(0)` returns `RETURN` with `(w0+w1)*3-7` on five rows including
+`Long` wraparound edges, `run(1)` returns the equality probe on four
+rows, `info(0/1).kind` is `FUNCTION`. The verifier caught three
+writer opcode defects during the slice (`lastore`, `iload_1`,
+dispatcher `aload_2`); all are fixed and pinned by byte assertions.
 
 ## Completion record
 
