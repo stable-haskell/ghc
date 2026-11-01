@@ -84,6 +84,7 @@ module ModuleEnvelope
   , refusalMessage
   , encodeEnvelope
   , encodeLibraryEnvelope
+  , encodeMainGroupInfo
   , hashFileBytes
   , hashInputArgs
   , hashInputArgsObserved
@@ -164,7 +165,7 @@ import StaticImportSource (sourceStaticReference)
 import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (staticWordLiteral)
 import ModuleRefTailJoin (RefJoinRefusal (..), mainAttempt, mainJoinContext, refAdaptEntry, refBodyShape, refForwardTailAttempt, refTailAttempt)
-import ModuleRefTailLower (refForwardShape)
+import ModuleRefTailLower (RefInfoDecl (..), refForwardShape)
 import ModuleRaiseTail (lowerRaiseTailMethod, raiseTailShape)
 import ModuleTerminalForward (lowerTerminalForwardMethod, terminalForwardShape)
 import ModuleStmSeq (lowerStmRaiseCafMethod, lowerStmRetryMethod, lowerStmWriteTailMethod, lowerStmWriteValueMethod, stmRaiseCafShape, stmRetryShape, stmWriteSeqShape, stmWriteValueShape)
@@ -184,10 +185,10 @@ import ModuleParkedInputLower
   , parkedSpineScopes
   )
 import ModuleStmApp (catchRetryAppShape, catchStmAppShape)
-import ModuleStmAppLower (catchStmDirectDiagnosis, lowerCatchRetryAppMethod, lowerCatchStmDirectMethod, lowerCatchStmSatMethod)
+import ModuleStmAppLower (catchStmDirectDiagnosis, lowerCatchRetryAppMethod, lowerCatchStmDirectMethod, lowerCatchStmSatMethod, stmSatPrivateMethodInfos)
 import ModuleStmSatActionLower (lowerCatchStmSatActionMethod)
 import ModuleStmSatDirectApp (directAppShape, lowerCatchStmSatDirectAppMethod)
-import ModuleStmSatNest (checkStmSatNestJoin, lowerCatchStmSatNestMethod, satNestShape)
+import ModuleStmSatNest (checkStmSatNestJoin, lowerCatchStmSatNestMethod, satNestShape, stmSatNestPrivateMethodInfos)
 import ModuleStmNestedPrivateChild (checkNestedPrivateChildJoin, lowerNestedPrivateChildMethod)
 import ModuleStmNestedPrivateHandler (checkNestedPrivateHandlerJoin, lowerNestedPrivateHandlerMethods)
 import ModuleListConstructorLetLower (listConstructorLetShape)
@@ -223,6 +224,9 @@ import ModuleScaffold
   , joinCafRegistrations
   , joinCafRegistrationsWithLocalFunctions
   , lowerContinue
+  , mainCapturedPairs
+  , mainGroupDecls
+  , isMainAssemblyShape
   , sfDataOrder
   , voidIdentity
   )
@@ -292,6 +296,25 @@ maxInputBytes = 1048576
 -- four statics and the six data bindings in table order, the
 -- whole-program entry with its declaring module and method label,
 -- and the manifest tables.
+--
+-- Main-assembly documents additionally carry @captured_thunk_infos@:
+-- the source-proven OWN capture-THUNK @(owner, Info index)@ pairs the
+-- native carrier validated ('mainCapturedPairs' over the authoritative
+-- placement), so the mechanical Java consumer can tell owned captured
+-- bodies apart from public entry methods. The key is omitted when
+-- empty (schema stays @envelope_schema:1@, no nulls); absent means the
+-- old entry rules apply.
+--
+-- Main-assembly documents also carry @main_group_infos@: one record
+-- per Main-placed binding with the full ordered coordinator decl
+-- labels from 'mainGroupDecls' (entry first, every extra decl in
+-- dispatch order). STM helper bindings additionally carry @sat_labels@:
+-- the source-proven private sat-action FUNCTION indices. The
+-- mechanical Java consumer routes exactly these listed multi-method
+-- groups ahead of its generic REF-case profile and validates method
+-- order, entry kind, resume edges and capture membership against the
+-- listed order. Both keys are omitted when empty; absent keeps the
+-- generic profiles unchanged.
 data Envelope = Envelope
   { envUnit :: String
   , envModule :: String
@@ -316,6 +339,8 @@ data Envelope = Envelope
   , envCtors :: [LM.Constructor]
   , envStaticDefs :: [LM.StaticDef]
   , envSpineScopes :: [SpineMethodScope]
+  , envCapturedThunks :: [(LM.Identity, Integer)]
+  , envMainGroups :: [(LM.Identity, [Integer], [Integer])]
   } deriving (Eq, Show)
 
 -- | One admitted library envelope: the same carriers as 'Envelope'
@@ -343,6 +368,8 @@ data LibraryEnvelope = LibraryEnvelope
   , libCtors :: [LM.Constructor]
   , libStaticDefs :: [LM.StaticDef]
   , libSpineScopes :: [SpineMethodScope]
+  , libCapturedThunks :: [(LM.Identity, Integer)]
+  , libMainGroups :: [(LM.Identity, [Integer], [Integer])]
   } deriving (Eq, Show)
 
 -- | How the producer refused a document. An unsupported shape is
@@ -527,7 +554,10 @@ collectionEnvelope docHash srcHash raw doc = do
     else case assemblePairCollection doc req pairs methods of
       Left why -> Left (assemblyRefusal why)
       Right joined -> Right joined
-  buildCollectionEnvelope doc req casm
+  captured <- invalid (mainCapturedPairs doc placed)
+  groups <- invalid (envelopeGroupProvenance doc req placed)
+  checkGroupProvenance methods groups
+  buildCollectionEnvelope doc req casm captured groups
   where
     attemptOne selections placements (ident, label, want, method) =
       case classifySelectionVerdict doc raw docHash srcHash want method of
@@ -809,7 +839,10 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   let placedTriples = [(i, l, infs) | (i, l, _, infs) <- placed]
   methods <- concat <$> mapM (helperLowerOne doc req placedTriples docHash srcHash) placed
   assemblyFromLibraryJoin doc req placed methods
-  buildLibraryEnvelope doc req methods
+  captured <- invalid (mainCapturedPairs doc placed)
+  groups <- invalid (envelopeGroupProvenance doc req placed)
+  checkGroupProvenance methods groups
+  buildLibraryEnvelope doc req methods captured groups
   where
     placementFor binding = do
       let ident = docIdent binding
@@ -1427,6 +1460,67 @@ libraryCheckTables req = do
       unless (nub ids == ids)
         (Left ("library " ++ what ++ " table is not distinct full identities"))
 
+-- | Source-proven coordinator groups for the envelope wire, derived
+-- in the exact guard priority order of the lowering lanes
+-- ('helperLowerOne', with the Main arm at its 'lowerOne' position):
+-- earlier non-STM-group lanes and the single-method worker lanes
+-- contribute nothing; handler and rebox contribute their full
+-- ordered Info indices; Main-assembly bindings contribute the
+-- 'mainGroupDecls' order with no sat labels (ahead of parked/case,
+-- whose generic classifier accepts Main spines structurally);
+-- the sat-nest and catchSTM-apply lanes contribute their full
+-- indices plus the source-proven private sat-action FUNCTION indices
+-- ('stmSatNestPrivateMethodInfos' \/ 'stmSatPrivateMethodInfos');
+-- bypass-branch, bypass, forward and entry-seq lanes contribute
+-- their full indices. The first matching arm owns the binding;
+-- anything unclaimed contributes nothing. Never derived from
+-- emitted ops or method names.
+envelopeGroupProvenance :: AstDoc -> ModuleRequest -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> Either String [(LM.Identity, [Integer], [Integer])]
+envelopeGroupProvenance doc req placed =
+  concat <$> mapM rowFor placed
+  where
+    rowFor (ident, label, _, infos)
+      | any (\shape -> shape doc ident) [lifecycleWorkerShape, listConstructorLetShape, closedLetShape, lazyListTakeSourceShape]
+        || any (not . null . bodyAltLexicalInfos) identAlts
+        || any (\shape -> shape doc ident) [constructorWorkerShape, algebraicTreeMainShape, algebraicFunctionShape, boxedWordCallShape] = Right []
+      | handlerShape doc ident || reboxShape doc ident =
+          Right [(ident, infoIndices, []) | length infos > 1]
+      -- Main-assembly bindings sit here, exactly as in 'lowerOne':
+      -- the generic case classifier below accepts Main continuation
+      -- and driver case spines structurally, so the Main arm must
+      -- claim them first (handler and rebox keep priority above).
+      | isMainAssemblyShape doc ident = do
+          decls <- mainGroupDecls doc placed ident
+          Right [(ident, [toInteger (ridInfoIndex decl) | decl <- decls], [])]
+      | parkedInputShape doc ident || caseShape doc ident
+        || any (\shape -> shape doc ident) [raiseTailShape, terminalForwardShape, stmWriteSeqShape, stmRaiseCafShape, stmRetryShape, stmWriteValueShape, entrySeqWorkerShape, catchRetryAppShape]
+        || isDirectCatchStm doc ident = Right []
+      | satNestShape doc ident = do
+          satPrivs <- stmSatNestPrivateMethodInfos doc ident label
+          Right [(ident, infoIndices, satFunctionIndices satPrivs)]
+      | catchStmAppShape doc ident = do
+          satPrivs <- stmSatPrivateMethodInfos doc ident label
+          Right [(ident, infoIndices, satFunctionIndices satPrivs)]
+      | any (\shape -> shape doc ident) [bypassBranchShape, bypassShape, forwardShape, entrySeqShape] =
+          Right [(ident, infoIndices, []) | length infos > 1]
+      | otherwise = Right []
+      where
+        identAlts = [a | a <- mrBodyAlts req, rbaIdent a == ident]
+        infoIndices = [toInteger (miIndex info) | info <- infos]
+        satFunctionIndices satPrivs = [toInteger (miIndex info) | info <- satPrivs, miKind info == Function]
+
+-- | Fail-closed agreement between the projected coordinator groups
+-- and the lowered methods: for every emitted row, the Info indices
+-- of all same-binding lowered methods, in envelope order, must equal
+-- the projected label list exactly.
+checkGroupProvenance :: [FinishedMethod] -> [(LM.Identity, [Integer], [Integer])] -> Either EnvelopeRefusal ()
+checkGroupProvenance methods groups =
+  case [(ident, labels) | (ident, labels, _) <- groups, methodLabels ident /= labels] of
+    [] -> Right ()
+    (ident, _):_ -> Left (InvalidDocument ("envelope group provenance contradicts lowered methods for: " ++ LM.prettyIdentity ident))
+  where
+    methodLabels ident_ = [toInteger (miIndex info) | m <- methods, fmBinding m == ident_, info <- fmInfos m]
+
 -- | The complete CAF registration join validates each library cell:
 -- the entryless consumer records registration through its tables.
 
@@ -1453,8 +1547,8 @@ libraryDataBindings req = [mbId binding | binding <- mrBindings req, isData bind
 -- the request carries none (a recorded entry refuses as
 -- multiple-entry here as a backstop), and the envelope carries no
 -- entry keys. Any disagreement refuses as a self-contradiction.
-buildLibraryEnvelope :: AstDoc -> ModuleRequest -> [FinishedMethod] -> Either EnvelopeRefusal LibraryEnvelope
-buildLibraryEnvelope doc req methods = do
+buildLibraryEnvelope :: AstDoc -> ModuleRequest -> [FinishedMethod] -> [(LM.Identity, Integer)] -> [(LM.Identity, [Integer], [Integer])] -> Either EnvelopeRefusal LibraryEnvelope
+buildLibraryEnvelope doc req methods captured groups = do
   case mrProgramEntry req of
     Just entry -> Left (UnsupportedShape (multipleEntryMessage (peWorker entry)))
     Nothing -> pure ()
@@ -1471,7 +1565,7 @@ buildLibraryEnvelope doc req methods = do
   spineScopes <- deriveSpineScopes doc (mrBodyAlts req)
   parkedRows <- deriveParkedLocalRows doc (mrBodyAlts req)
   Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req) ++ parkedRows) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) bodyLiterals methods
-    libraries statics (libraryDataBindings req) bindings (runtimeImportRows req) staticRows ctors defs spineScopes)
+    libraries statics (libraryDataBindings req) bindings (runtimeImportRows req) staticRows ctors defs spineScopes captured groups)
 
 -- | Request call sites retain a "void" placeholder per erased formal so
 -- their logical arity and source argument agreement remain checkable. The
@@ -2101,8 +2195,8 @@ deriveParkedLocalRows doc alts =
       Right rows -> Right rows
       Left why -> Left why
 
-buildCollectionEnvelope :: AstDoc -> ModuleRequest -> CollectionAssembly -> Either EnvelopeRefusal Envelope
-buildCollectionEnvelope doc req casm = do
+buildCollectionEnvelope :: AstDoc -> ModuleRequest -> CollectionAssembly -> [(LM.Identity, Integer)] -> [(LM.Identity, [Integer], [Integer])] -> Either EnvelopeRefusal Envelope
+buildCollectionEnvelope doc req casm captured groups = do
   classified <- unsupported (classifyItems doc)
   exts <- unsupported (extDeclOf doc)
   ctors <- buildCtors doc
@@ -2131,7 +2225,7 @@ buildCollectionEnvelope doc req casm = do
   parkedRows <- deriveParkedLocalRows doc (mrBodyAlts req)
   Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req) ++ parkedRows) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) bodyLiterals methods
     (cgImports geo) (cgStatics geo) (cgData geo)
-    entryId (peDeclaringModule entry) entryLabel bindings (runtimeImportRows req) staticRows ctors defs spineScopes)
+    entryId (peDeclaringModule entry) entryLabel bindings (runtimeImportRows req) staticRows ctors defs spineScopes captured groups)
 
 -- | Manifest binding rows for the generic collection join, in
 -- document order. String items are address rows with the validated
@@ -2447,7 +2541,13 @@ buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
     modul -> Right modul
   Right (Envelope (astUnit doc) (astModule doc) (asmOwner asm) docHash srcHash [] [] [] [] [] methods
     (asmImports asm) (asmStatics asm) (sfDataOrder facts)
-    entryId entryModule entryLabel bindings imports staticRows ctors defs [])
+    entryId entryModule entryLabel bindings imports staticRows ctors defs [] [] [])
+  -- The legacy Hello join carries no captured THUNK provenance: its
+  -- admission admits only the exact Hello triple and five tail
+  -- targets, so Main-assembly shapes never travel this lane (they
+  -- take the collection route above). The empty list keeps the wire
+  -- byte-identical; a hybrid document reaching the Java consumer
+  -- without the field stays under the old entry rules (fail-closed).
 
 -- | Identity of one classified top-level item.
 docIdent :: DocBinding -> LM.Identity
@@ -2908,12 +3008,40 @@ encodeEnvelopeValue env = PObj $ sortOn fst $
     ++ [("algebraic_infos",PArr (map (encodeAlgebraicInfo encodeIdentity) (envAlgebraicInfos env))) | not (null (envAlgebraicInfos env))]
     ++ [("body_literals",PArr (map (encodeBodyLiteral encodeIdentity) (envBodyLiterals env))) | not (null (envBodyLiterals env))]
     ++ [("spine_scopes",PArr (map encodeSpineMethodScope (envSpineScopes env))) | not (null (envSpineScopes env))]
+    ++ [("captured_thunk_infos",PArr (map encodeCapturedThunkInfo (envCapturedThunks env))) | not (null (envCapturedThunks env))]
+    ++ [("main_group_infos",PArr (map encodeMainGroupInfo (envMainGroups env))) | not (null (envMainGroups env))]
 
 encodeEntry :: LM.Identity -> String -> PJson
 encodeEntry ident modul = PObj
   [ ("declaring_module", PStr modul)
   , ("id", encodeIdentity ident)
   ]
+
+-- | One source-proven captured-THUNK provenance row: the owning
+-- binding identity in the existing full encoding and the Info index
+-- of the OWN THUNK coordinator decl from 'mainGroupDecls'. The
+-- envelope omits the whole @captured_thunk_infos@ key when the list
+-- is empty (schema stays @envelope_schema:1@, no nulls), so every
+-- existing consumer reads byte-identical bytes.
+encodeCapturedThunkInfo :: (LM.Identity, Integer) -> PJson
+encodeCapturedThunkInfo (owner, label) = PObj
+  [ ("label", PInt label)
+  , ("owner", encodeIdentity owner)
+  ]
+
+-- | One source-proven Main coordinator group: the owning binding
+-- identity in the existing full encoding and the full ordered
+-- coordinator decl labels from 'mainGroupDecls' (entry first, then
+-- every extra decl in dispatch order, print bodies interleaved
+-- exactly as emitted). The mechanical Java consumer routes exactly
+-- these listed groups ahead of its generic REF-case profile. The
+-- envelope omits the whole @main_group_infos@ key when the list is
+-- empty (schema stays @envelope_schema:1@, no nulls).
+encodeMainGroupInfo :: (LM.Identity, [Integer], [Integer]) -> PJson
+encodeMainGroupInfo (owner, labels, satLabels) = PObj
+  ([ ("labels", PArr (map PInt labels))
+  , ("owner", encodeIdentity owner)
+  ] ++ [("sat_labels", PArr (map PInt satLabels)) | not (null satLabels)])
 
 encodeManifest :: Envelope -> PJson
 encodeManifest env = PObj
@@ -2955,6 +3083,8 @@ encodeLibraryEnvelopeValue env = PObj $ sortOn fst $
     ++ [("algebraic_infos",PArr (map (encodeAlgebraicInfo encodeIdentity) (libAlgebraicInfos env))) | not (null (libAlgebraicInfos env))]
     ++ [("body_literals",PArr (map (encodeBodyLiteral encodeIdentity) (libBodyLiterals env))) | not (null (libBodyLiterals env))]
     ++ [("spine_scopes",PArr (map encodeSpineMethodScope (libSpineScopes env))) | not (null (libSpineScopes env))]
+    ++ [("captured_thunk_infos",PArr (map encodeCapturedThunkInfo (libCapturedThunks env))) | not (null (libCapturedThunks env))]
+    ++ [("main_group_infos",PArr (map encodeMainGroupInfo (libMainGroups env))) | not (null (libMainGroups env))]
 
 encodeLibraryManifest :: LibraryEnvelope -> PJson
 encodeLibraryManifest env = PObj

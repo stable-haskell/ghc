@@ -95,6 +95,17 @@ import java.util.Set;
  * formal-1-refuses row is retired because the frozen profile now
  * admits it.
  *
+ * <p>The sat-group extension builds a coordinated two-method group over
+ * the same decoded vectors (b1 entry plus b2 as the refs-only
+ * {@code main1_sat} sat action): it asserts the sat fill keeps the
+ * recorded {@code <owner>_sat} runtime Info name while the entry fill
+ * keeps the canonical public name, both in the emitted fills and
+ * through the generated {@code info} lookup, and refusal rows for a
+ * forged sat geometry, an unknown owner, a duplicated owner, an
+ * unlisted public same-binding method, and a table-shadowed group
+ * member, so listed groups route only when exactly admitted (the
+ * admittedMainGroups size gate).
+ *
  * <p>Scope: these rows are dispatch-shape controls only — they pin
  * which labels dispatch to which roles with which recorded geometry,
  * not frame execution.
@@ -832,7 +843,43 @@ public final class ModuleCodeWriterCheck {
         spec.statics(), spec.dataBindings(), spec.entryLabel(), spec.ownerModule(),
         spec.constructorBindings(), spec.privateInfos(), spec.lexicalInfos(),
         spec.bodyLiterals(), spec.constructorLayouts(), spec.algebraicInfos(),
-        spec.localFunctionInfos(), spec.spineScopes());
+        spec.localFunctionInfos(), spec.spineScopes(), spec.capturedThunkInfos(),
+        spec.mainGroupInfos());
+  }
+
+  /**
+   * Copies the spec with source-proven Main-group routing attached,
+   * preserving every other table: the groups resolve against the
+   * method records while the bindings table stays coordinated.
+   */
+  private static ModuleCodeWriter.ModuleSpec withMainGroupInfos(
+      ModuleCodeWriter.ModuleSpec spec, List<MainGroupInfoContext> groups) {
+    return new ModuleCodeWriter.ModuleSpec(
+        spec.ownerBinaryName(), spec.methods(), spec.methodBindings(), spec.imports(),
+        spec.statics(), spec.dataBindings(), spec.entryLabel(), spec.ownerModule(),
+        spec.constructorBindings(), spec.privateInfos(), spec.lexicalInfos(),
+        spec.bodyLiterals(), spec.constructorLayouts(), spec.algebraicInfos(),
+        spec.localFunctionInfos(), spec.spineScopes(), spec.capturedThunkInfos(),
+        groups);
+  }
+
+  /**
+   * Copies the spec with one bindings-table entry renamed while the
+   * method record is kept: the shadowed shape where the table no
+   * longer matches the resolved group.
+   */
+  private static ModuleCodeWriter.ModuleSpec withTableBinding(
+      ModuleCodeWriter.ModuleSpec spec, int position,
+      FinishedModuleReplay.Binding binding) {
+    List<FinishedModuleReplay.Binding> bindings = new ArrayList<>(spec.methodBindings());
+    bindings.set(position, binding);
+    return new ModuleCodeWriter.ModuleSpec(
+        spec.ownerBinaryName(), spec.methods(), List.copyOf(bindings), spec.imports(),
+        spec.statics(), spec.dataBindings(), spec.entryLabel(), spec.ownerModule(),
+        spec.constructorBindings(), spec.privateInfos(), spec.lexicalInfos(),
+        spec.bodyLiterals(), spec.constructorLayouts(), spec.algebraicInfos(),
+        spec.localFunctionInfos(), spec.spineScopes(), spec.capturedThunkInfos(),
+        spec.mainGroupInfos());
   }
 
   /** Copies the spec with one method carrying another method's binding. */
@@ -3612,7 +3659,8 @@ public final class ModuleCodeWriterCheck {
         schedulingIds(root.get("statics"), "envelope.statics"),
         schedulingIds(root.get("data_bindings"), "envelope.data_bindings"),
         ((Number) root.get("entry_label")).intValue(), (String) root.get("module"),
-        List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), scopes);
+        List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), scopes, List.of(),
+        List.of());
   }
 
   private static List<FinishedModuleReplay.Binding> schedulingIds(Object value, String where) {
@@ -3637,7 +3685,8 @@ public final class ModuleCodeWriterCheck {
         spec.imports(), spec.statics(), spec.dataBindings(), spec.entryLabel(), spec.ownerModule(),
         spec.constructorBindings(), spec.privateInfos(), spec.lexicalInfos(),
         spec.bodyLiterals(), spec.constructorLayouts(), spec.algebraicInfos(),
-        spec.localFunctionInfos(), spec.spineScopes());
+        spec.localFunctionInfos(), spec.spineScopes(), spec.capturedThunkInfos(),
+        spec.mainGroupInfos());
   }
 
   private static List<FinishedModuleReplay.FinishedMethod> withFieldPut(
@@ -3724,6 +3773,110 @@ public final class ModuleCodeWriterCheck {
     return out;
   }
 
+
+  /**
+   * Focused sat-group coverage for the writer side in the existing
+   * synthetic-spec style: a coordinated two-method group over the
+   * hello vectors (b1 entry plus b2 as the refs-only
+   * {@code main1_sat} sat action) proves sat positions join the
+   * non-public positions (the sat fill keeps the recorded
+   * {@code <owner>_sat} runtime Info name while the entry fill keeps
+   * the canonical public name, both in the emitted fills and through
+   * the generated {@code info} lookup), and unknown, duplicated,
+   * unlisted, or table-shadowed group rows refuse instead of slipping
+   * through (the admittedMainGroups size gate).
+   */
+  private static void satGroupWriterChecks(ModuleCodeWriter.ModuleSpec hello)
+      throws ReflectiveOperationException {
+    FinishedModuleReplay.Binding owner = hello.methodBindings().get(1);
+    MainGroupInfoContext group = new MainGroupInfoContext(owner, List.of(1, 2), List.of(2));
+    ModuleCodeWriter.ModuleSpec sat = withMainGroupInfos(
+        withInfoName(withCounts(withSharedBinding(hello, 2, 1), 2, 1, 0, 1),
+            2, owner.name() + "_sat"),
+        List.of(group));
+    byte[] bytes;
+    try {
+      bytes = ModuleCodeWriter.buildCollection(sat);
+      check("sat-group spec builds its entry plus sat action", true);
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      check("sat-group spec builds its entry plus sat action", false);
+      System.out.println("  refused: " + e.getMessage());
+      return;
+    }
+    ClassModel model = ClassFile.of().parse(bytes);
+    var verifier = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
+        ClassHierarchyResolver.of(List.of(), Map.of(model.thisClass().asSymbol(),
+            model.superclass().orElseThrow().asSymbol()))
+            .orElse(ClassHierarchyResolver.defaultResolver())));
+    var errors = verifier.verify(model);
+    if (!errors.isEmpty()) {
+      System.out.println("  sat-group class verification: " + errors);
+    }
+    check("sat-group class verifies", errors.isEmpty());
+    checkCollectionDispatch(codeOf(findMethod(model, "run")), "hs/main/Main", sat);
+    List<String> tokens = initTokens(bytes);
+    FinishedModuleReplay.MethodInfo entry = sat.methods().get(1).infos().get(0);
+    FinishedModuleReplay.MethodInfo action = sat.methods().get(2).infos().get(0);
+    check("sat-group entry fill keeps the canonical public runtime name",
+        containsWindow(tokens, expectedFill(entry, runtimeInfoName(owner, entry))));
+    check("sat-group sat fill keeps the recorded <owner>_sat runtime name",
+        containsWindow(tokens, expectedFill(action, owner.name() + "_sat")));
+    try {
+      Class<?> generated = defineGenerated(bytes);
+      Object instance = generated.getConstructor(Info[].class, Object[].class, Info[].class)
+          .newInstance(new Info[sat.imports().size()], new Object[sat.statics().size()],
+              new Info[0]);
+      var infoLookup = generated.getMethod("info", int.class);
+      Info entryInfo = (Info) infoLookup.invoke(instance, 1);
+      Info satInfo = (Info) infoLookup.invoke(instance, 2);
+      check("sat-group runtime entry Info keeps the canonical public name",
+          "Main.main1".equals(entryInfo.name));
+      check("sat-group runtime sat Info keeps the recorded <owner>_sat name",
+          (owner.name() + "_sat").equals(satInfo.name));
+      check("sat-group runtime sat Info preserves the refs-only formal geometry",
+          satInfo.formalArity == 1 && satInfo.wordArgs == 0 && satInfo.refArgs == 1
+              && satInfo.wordSlots == 0 && satInfo.refSlots == 0);
+    } catch (ReflectiveOperationException | LinkageError e) {
+      check("sat-group runtime Info names resolve", false);
+      System.out.println("  reflective failure: " + e);
+    }
+    expectRefused("sat-group refuses sat formal outside 1|2",
+        () -> ModuleCodeWriter.buildCollection(withMainGroupInfos(
+            withInfoName(withCounts(withSharedBinding(hello, 2, 1), 2, 3, 0, 1),
+                2, owner.name() + "_sat"),
+            List.of(group))));
+    expectRefused("sat-group refuses sat incoming words",
+        () -> ModuleCodeWriter.buildCollection(withMainGroupInfos(
+            withInfoName(withCounts(withSharedBinding(hello, 2, 1), 2, 1, 1, 1),
+                2, owner.name() + "_sat"),
+            List.of(group))));
+    expectRefused("sat-group refuses sat name without the _sat suffix",
+        () -> ModuleCodeWriter.buildCollection(withMainGroupInfos(
+            withInfoName(withCounts(withSharedBinding(hello, 2, 1), 2, 1, 0, 1),
+                2, owner.name()),
+            List.of(group))));
+    // An unlisted public same-binding method breaks the admitted
+    // group shape: the owner no longer resolves to exactly the listed
+    // positions, so the group is refused instead of silently admitted.
+    ModuleCodeWriter.ModuleSpec extra = withMainGroupInfos(
+        withInfoName(withCounts(
+            withSharedBinding(withSharedBinding(hello, 2, 1), 3, 1), 2, 1, 0, 1),
+            2, owner.name() + "_sat"),
+        List.of(group));
+    expectRefusedContaining("sat-group unlisted same-binding method refuses",
+        () -> ModuleCodeWriter.buildCollection(extra),
+        "roles are not entry FUNCTION plus resume RETURN_POINT");
+    expectRefused("sat-group duplicate group owner refuses",
+        () -> ModuleCodeWriter.buildCollection(withMainGroupInfos(sat, List.of(group, group))));
+    MainGroupInfoContext unknown =
+        new MainGroupInfoContext(id("main", "Main", "absent"), List.of(9), List.of());
+    expectRefused("sat-group unknown group owner refuses",
+        () -> ModuleCodeWriter.buildCollection(withMainGroupInfos(sat, List.of(group, unknown))));
+    expectRefusedContaining("sat-group table-shadowed group row refuses",
+        () -> ModuleCodeWriter.buildCollection(
+            withTableBinding(sat, 2, id("main", "Main", "shadowed"))),
+        "collection method binding disagrees at position 2");
+  }
 
   private static void privateInfoContextChecks() {
     var owner = id("main", "Main", "main_sat");
@@ -3881,6 +4034,7 @@ public final class ModuleCodeWriterCheck {
     fidelityMutants(spec);
     refusalRows(spec);
     collectionChecks(spec);
+    satGroupWriterChecks(spec);
     explicitCafOwnerChecks(spec);
     if (failures != 0) {
       throw new AssertionError(

@@ -74,6 +74,7 @@ import Jstg.Ast
   )
 import Jstg.Json (JVal (..), parseJson)
 import ModuleCollection (binaryOwner)
+import PlanModel (renderJson)
 import ModuleEnvelope
   ( CloseEvidence (..)
   , Envelope (..)
@@ -82,6 +83,7 @@ import ModuleEnvelope
   , classifyCloseOutcome
   , encodeEnvelope
   , encodeLibraryEnvelope
+  , encodeMainGroupInfo
   , hashFileBytes
   , hashInputArgs
   , hashInputArgsObserved
@@ -426,6 +428,7 @@ positive env docDigest srcDigest vectorDir = do
   checkMain3Bytes env
   mapM_ (checkVector vectorDir srcDigest) (envMethods env)
   checkEnvelopeOrder (encodeEnvelope env)
+  checkMainGroupEncoding
 
 -- | Static kinds for external references follow the exact source
 -- declaration. A nullary thunk is a CAF; a positive-arity thunk and
@@ -644,6 +647,17 @@ expectedStaticDefs =
       , LM.ArgStatic (valueIdent "$trModule1") "binding"
       ]
   ]
+
+-- | The group provenance wire contract: rows carry sorted keys with
+-- the full owner identity, and @sat_labels@ is omitted (not null)
+-- when the sat list is empty, so Main envelopes stay byte-identical
+-- while helper sat groups project their private action labels.
+checkMainGroupEncoding :: IO ()
+checkMainGroupEncoding = do
+  bare <- expectObj "main group row" (renderJson (encodeMainGroupInfo (moduleIdentity, [20, 21], [])))
+  assert "main group row key order" (map fst bare == ["labels", "owner"])
+  sat <- expectObj "main group sat row" (renderJson (encodeMainGroupInfo (moduleIdentity, [3, 4], [4])))
+  assert "main group sat row key order" (map fst sat == ["labels", "owner", "sat_labels"])
 
 checkEnvelopeOrder :: String -> IO ()
 checkEnvelopeOrder text = do

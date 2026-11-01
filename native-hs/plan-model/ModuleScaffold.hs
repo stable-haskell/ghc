@@ -82,6 +82,9 @@ module ModuleScaffold
   , joinCafRegistrationsWithLocalFunctions
   , continueOrRefuse
   , lowerContinue
+  , mainCapturedPairs
+  , mainGroupDecls
+  , isMainAssemblyShape
   ) where
 
 import Control.Monad (unless, when)

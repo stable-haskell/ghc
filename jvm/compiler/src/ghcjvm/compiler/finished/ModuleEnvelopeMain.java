@@ -71,6 +71,38 @@ import java.util.zip.ZipOutputStream;
  * envelope omits both {@code entry} and {@code entry_label} and writes
  * no entry record.
  *
+ * <p>An executable Main envelope may carry an optional {@code
+ * captured_thunk_infos} array of {@code {"owner","label"}} rows naming
+ * the source-proven captured THUNKs of its Main-placed bindings. The
+ * key is omitted when empty, and a present-but-empty array refuses
+ * like {@code private_infos}. Every listed pair resolves to exactly
+ * one same-owner {@code b<label>} method with one same-index
+ * capture-geometry THUNK info; those validated methods leave the
+ * public entry count and ride the private/capture validation like
+ * private rows.
+ *
+ * <p>An executable or library Main envelope may carry an optional
+ * {@code main_group_infos} array of {@code {"owner","labels"}} rows
+ * (plus an optional {@code "sat_labels"} array) naming the
+ * source-proven Main worker/continuation/driver groups of its
+ * Main-placed bindings (one record per Main-placed binding; the Info
+ * labels ride in coordinator dispatch order, read from the envelope
+ * and never by name). The key is omitted when empty, and a
+ * present-but-empty array refuses like {@code private_infos}. Every
+ * listed row resolves 1:1 to same-owner {@code b<label>} single-info
+ * methods in envelope position order with info indices exactly the
+ * listed order; the first listed label is the FUNCTION entry, every
+ * non-captured non-sat listed label is a RETURN_POINT resume, every
+ * captured-listed (and not sat-listed) label is a capture-geometry
+ * THUNK already proven by {@code captured_thunk_infos}, and every
+ * sat-listed label is a source-proven private sat-action FUNCTION
+ * named {@code <owner>_sat} with arity 1|2 and no incoming words.
+ * The optional {@code "sat_labels"} is omitted when empty, and every
+ * sat label must be a non-entry group label. The owned frame edges
+ * across the full group equal the RETURN_POINT label set. Listed
+ * groups route into the writer ahead of every generic classifier;
+ * the generic REF-case check stays strict and unchanged.
+ *
  * <p>Kind fields mirror {@code Codegen.manifest} exactly: a {@code
  * function} row carries {@code label}, {@code arity}, {@code arg_reps}
  * and {@code result_reps} only when present; a {@code caf} row carries
@@ -372,6 +404,10 @@ public final class ModuleEnvelopeMain {
         decodeMethods(env.get("methods"), docHash, srcHash);
     List<PrivateInfoContext> privateInfos = env.containsKey("private_infos")
         ? privateInfoContexts(env.get("private_infos")) : List.of();
+    List<CapturedThunkInfoContext> capturedThunkInfos = env.containsKey("captured_thunk_infos")
+        ? CapturedThunkInfoContext.parse(env.get("captured_thunk_infos")) : List.of();
+    List<MainGroupInfoContext> mainGroupInfos = env.containsKey("main_group_infos")
+        ? MainGroupInfoContext.parse(env.get("main_group_infos")) : List.of();
     List<LexicalInfoContext> lexicalInfos = env.containsKey("lexical_infos")
         ? LexicalInfoContext.parse(env.get("lexical_infos")) : List.of();
     List<BodyLiteralContext> bodyLiterals = env.containsKey("body_literals")
@@ -408,6 +444,18 @@ public final class ModuleEnvelopeMain {
       throw new FinishedModuleReplay.FinishedRefused(
           "private_infos, lexical_infos, and algebraic_infos are mutually exclusive");
     }
+    if (!capturedThunkInfos.isEmpty()
+        && (!lexicalInfos.isEmpty() || !algebraicInfos.isEmpty())) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "captured_thunk_infos may coexist with private_infos, but not lexical_infos or algebraic_infos");
+    }
+    checkCapturedThunkProvenance(methods, capturedThunkInfos);
+    Set<Integer> mainGroupSatPositions =
+        checkMainGroupProvenance(methods, mainGroupInfos, capturedThunkInfos);
+    Set<FinishedModuleReplay.Binding> mainGroupOwners = new LinkedHashSet<>();
+    for (MainGroupInfoContext row : mainGroupInfos) {
+      mainGroupOwners.add(row.owner());
+    }
     List<FinishedModuleReplay.Binding> bindings = new ArrayList<>();
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       bindings.add(m.binding());
@@ -442,7 +490,8 @@ public final class ModuleEnvelopeMain {
         "envelope.manifest");
     List<Map<String, Object>> bindingRows =
         bindingRows(manifestObj.get("bindings"), methods, privateInfos, lexicalInfos,
-            algebraicInfos, localFunctionPositions, spineScopes);
+            algebraicInfos, localFunctionPositions, spineScopes, capturedThunkInfos,
+            mainGroupSatPositions, mainGroupOwners);
     List<FinishedModuleReplay.Binding> imports =
         identities(env.get("imports"), "envelope.imports");
     List<Map<String, Object>> importRows = importRows(manifestObj.get("imports"));
@@ -471,7 +520,8 @@ public final class ModuleEnvelopeMain {
     ModuleCodeWriter.ModuleSpec spec = new ModuleCodeWriter.ModuleSpec(
         ownerBinary, methods, bindings, imports, statics, data, specLabel, module,
         constructorBindings(constructors), privateInfos, lexicalInfos, bodyLiterals,
-        constructorLayouts(constructors), algebraicInfos, localFunctionInfos, spineScopes);
+        constructorLayouts(constructors), algebraicInfos, localFunctionInfos, spineScopes,
+        capturedThunkInfos, mainGroupInfos);
     byte[] cls = ModuleCodeWriter.buildCollection(spec);
     String manifest = renderManifest(
         unit, module, className, bindingRows, importRows, staticRows,
@@ -500,6 +550,8 @@ public final class ModuleEnvelopeMain {
 
   private static List<String> keysWithPrivateInfos(List<String> keys) {
     List<String> allowed = new ArrayList<>(keys);
+    allowed.add("captured_thunk_infos");
+    allowed.add("main_group_infos");
     allowed.add("private_infos");
     allowed.add("lexical_infos");
     allowed.add("body_literals");
@@ -552,6 +604,244 @@ public final class ModuleEnvelopeMain {
       contexts.add(new PrivateInfoContext(owner, localKey, path, label, infoIndex));
     }
     return List.copyOf(contexts);
+  }
+
+  /**
+   * Validates source-proven captured-THUNK provenance: every pair's
+   * owner is a recorded method binding, every pair resolves to exactly
+   * one same-owner {@code b<label>} method with exactly one same-index
+   * info, no pair aliases its public primary, and the resolved info
+   * carries the capture geometry. Only validated listed methods leave
+   * the public entry count downstream.
+   */
+  private static void checkCapturedThunkProvenance(
+      List<FinishedModuleReplay.FinishedMethod> methods,
+      List<CapturedThunkInfoContext> captured) {
+    for (int i = 0; i < captured.size(); i++) {
+      CapturedThunkInfoContext pair = captured.get(i);
+      String where = "envelope.captured_thunk_infos[" + i + "]";
+      if (methods.stream().noneMatch(m -> m.binding().equals(pair.owner()))) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " owner is not a recorded method binding");
+      }
+      List<FinishedModuleReplay.FinishedMethod> targets = new ArrayList<>();
+      for (FinishedModuleReplay.FinishedMethod method : methods) {
+        if (method.binding().equals(pair.owner())
+            && method.name().equals("b" + pair.label())
+            && method.infos().size() == 1
+            && method.infos().get(0).index() == pair.label()) {
+          targets.add(method);
+        }
+      }
+      if (targets.isEmpty()) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " label is not a recorded same-owner b<label> info");
+      }
+      if (targets.size() > 1) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " resolves to more than one same-owner b<label> method");
+      }
+      int primary = methods.stream().filter(m -> m.binding().equals(pair.owner()))
+          .flatMap(m -> m.infos().stream())
+          .mapToInt(FinishedModuleReplay.MethodInfo::index).min().orElse(pair.label());
+      if (pair.label() <= primary) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " aliases its public primary info");
+      }
+      // Normative rule: FinishedModuleReplay.isCaptureGeometry (THUNK,
+      // formal arity 1, incoming 1W0R, saved 1W0R, full-width true).
+      // That predicate is private to the replay file, so this gate
+      // restates its exact field list until the replay exposes a
+      // callable check; the two must agree field for field.
+      FinishedModuleReplay.MethodInfo info = targets.get(0).infos().get(0);
+      if (info.kind() != FinishedModuleReplay.InfoKind.THUNK || info.formalArity() != 1
+          || info.incomingW() != 1 || info.incomingR() != 0
+          || info.savedW() != 1 || info.savedR() != 0 || !info.captureWordsFullWidth()) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " target is not one declared capture-geometry THUNK method");
+      }
+    }
+  }
+
+  /**
+   * Validates source-proven Main-group routing: every row's owner is a
+   * recorded method binding; every row's labels resolve 1:1 to
+   * same-owner {@code b<label>} single-info methods in envelope
+   * position order with info indices exactly the listed order (the
+   * ordered walk skips interleaved captured rows of the same owner,
+   * so contiguity compares sequences, never {@code entry.index() +
+   * k}); the first listed label is the FUNCTION entry; every
+   * non-captured non-sat listed label is a RETURN_POINT resume with
+   * resume geometry while every captured-listed (and not sat-listed)
+   * label is a capture-geometry THUNK already proven by {@link
+   * #checkCapturedThunkProvenance} (membership cross-check only, never
+   * re-derived) and every sat-listed label is a sat-action FUNCTION
+   * passing the backstop below; and the owned frame edges across the
+   * full group equal the RETURN_POINT label set with no duplicates
+   * and no foreign frame owner (mirroring the REF edge gate). Only
+   * listed groups route into the writer; the generic REF-case
+   * classifier stays strict and unchanged.
+   *
+   * @return the sat-action method positions, for the manifest join to
+   *     carry as private positions
+   */
+  private static Set<Integer> checkMainGroupProvenance(
+      List<FinishedModuleReplay.FinishedMethod> methods,
+      List<MainGroupInfoContext> mainGroups,
+      List<CapturedThunkInfoContext> capturedThunkInfos) {
+    Set<Integer> satPositions = new LinkedHashSet<>();
+    Set<FinishedModuleReplay.Binding> seenOwners = new LinkedHashSet<>();
+    for (int i = 0; i < mainGroups.size(); i++) {
+      MainGroupInfoContext row = mainGroups.get(i);
+      String where = "envelope.main_group_infos[" + i + "]";
+      if (!seenOwners.add(row.owner())) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " duplicates a main-group owner");
+      }
+      if (methods.stream().noneMatch(m -> m.binding().equals(row.owner()))) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " owner is not a recorded method binding");
+      }
+      Set<Integer> capturedLabels = new LinkedHashSet<>();
+      for (CapturedThunkInfoContext pair : capturedThunkInfos) {
+        if (pair.owner().equals(row.owner())) {
+          capturedLabels.add(pair.label());
+        }
+      }
+      List<Integer> groupPositions = new ArrayList<>();
+      List<Integer> sequence = new ArrayList<>();
+      for (int n = 0; n < methods.size(); n++) {
+        FinishedModuleReplay.FinishedMethod method = methods.get(n);
+        if (!method.binding().equals(row.owner()) || method.infos().size() != 1) {
+          continue;
+        }
+        int index = method.infos().get(0).index();
+        if (!row.labels().contains(index)) {
+          continue;
+        }
+        if (!method.name().equals("b" + index)) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              where + " label does not name a same-owner b<label> method");
+        }
+        groupPositions.add(n);
+        sequence.add(index);
+      }
+      if (!sequence.equals(row.labels())) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " labels do not resolve 1:1 to same-owner b<label> methods"
+                + " in envelope position order");
+      }
+      FinishedModuleReplay.MethodInfo entry =
+          methods.get(groupPositions.get(0)).infos().get(0);
+      if (entry.kind() != FinishedModuleReplay.InfoKind.FUNCTION) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " entry is not a FUNCTION method");
+      }
+      for (int k = 1; k < row.labels().size(); k++) {
+        int label = row.labels().get(k);
+        FinishedModuleReplay.MethodInfo info =
+            methods.get(groupPositions.get(k)).infos().get(0);
+        if (row.satLabels().contains(label)) {
+          if (!isSatActionGeometry(row, info)) {
+            throw new FinishedModuleReplay.FinishedRefused(
+                where + " label " + label + " is not a sat FUNCTION method");
+          }
+          satPositions.add(groupPositions.get(k));
+          continue;
+        }
+        if (capturedLabels.contains(label)) {
+          if (info.kind() != FinishedModuleReplay.InfoKind.THUNK) {
+            throw new FinishedModuleReplay.FinishedRefused(
+                where + " label " + label + " is not a captured THUNK method");
+          }
+          continue;
+        }
+        if (info.kind() != FinishedModuleReplay.InfoKind.RETURN_POINT) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              where + " label " + label + " is not a RETURN_POINT resume method");
+        }
+        if ((!isMainResumeGeometry(info) && !isNullaryTerminalResume(info))
+            || info.incomingW() < 0 || info.incomingR() < 0
+            || info.savedW() < 0 || info.savedR() < 0
+            || info.captureWordsFullWidth()) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              where + " label " + label + " resume geometry disagrees");
+        }
+      }
+      List<Integer> labels = new ArrayList<>();
+      for (int n : groupPositions) {
+        FinishedModuleReplay.MethodInfo info = methods.get(n).infos().get(0);
+        if (info.kind() == FinishedModuleReplay.InfoKind.RETURN_POINT) {
+          labels.add(info.index());
+        }
+      }
+      List<Integer> references = new ArrayList<>();
+      for (int n : groupPositions) {
+        references.addAll(ModuleCodeWriter.ownedResumeReferences(methods.get(n)));
+      }
+      for (int n = 0; n < methods.size(); n++) {
+        if (!groupPositions.contains(n)
+            && ModuleCodeWriter.ownedResumeReferences(methods.get(n)).stream()
+                .anyMatch(labels::contains)) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              where + " resume has a foreign frame owner");
+        }
+      }
+      if (references.size() != labels.size()
+          || new LinkedHashSet<>(references).size() != references.size()
+          || !new LinkedHashSet<>(references).equals(new LinkedHashSet<>(labels))) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " resume frame edges are not the complete owned label set");
+      }
+    }
+    return Set.copyOf(satPositions);
+  }
+
+  /**
+   * Source-proven private sat-action FUNCTION backstop: a FUNCTION
+   * named {@code <owner>_sat} taking its reference payload as incoming
+   * refs only (formal arity 1|2, no incoming words, no saved banks,
+   * no full-width capture).
+   */
+  private static boolean isSatActionGeometry(
+      MainGroupInfoContext row, FinishedModuleReplay.MethodInfo info) {
+    return info.kind() == FinishedModuleReplay.InfoKind.FUNCTION
+        && info.name().equals(row.owner().name() + "_sat")
+        && (info.formalArity() == 1 || info.formalArity() == 2)
+        && info.incomingW() == 0
+        && info.incomingR() == info.formalArity()
+        && info.savedW() == 0
+        && info.savedR() == 0
+        && !info.captureWordsFullWidth();
+  }
+
+  /**
+   * Listed-group resume equation backstop: formal arity covers exactly
+   * the incoming payload banks.
+   */
+  private static boolean isMainResumeGeometry(
+      FinishedModuleReplay.MethodInfo info) {
+    return info.formalArity() == info.incomingW() + info.incomingR();
+  }
+
+  /**
+   * Nullary-terminal resume backstop (observed: {@code main1} resume
+   * {@code b38}, the sole native-proven profile of its kind among the
+   * Main groups): formal arity 1 with no incoming or saved banks. The
+   * resume pops and discards its fiber-stack value and returns a
+   * constant; its frame still carries the slot ({@code max_locals}
+   * covers it) with the same descriptor and code pattern as the
+   * equation-holding resumes, and the full native join admits it, so
+   * the equation alone would refuse a proven shape. Any other count
+   * combination still refuses, so forged mismatches keep failing.
+   */
+  private static boolean isNullaryTerminalResume(
+      FinishedModuleReplay.MethodInfo info) {
+    return info.formalArity() == 1
+        && info.incomingW() == 0
+        && info.incomingR() == 0
+        && info.savedW() == 0
+        && info.savedR() == 0;
   }
 
   /** Decodes UTF-8 bytes, refusing malformed input instead of replacing. */
@@ -711,6 +1001,46 @@ public final class ModuleEnvelopeMain {
   }
 
   /**
+   * Validates a source-proven Main-group entry's representations
+   * against its own entry info instead of the legacy REF-case
+   * profile: every {@code int} argument spell rides one incoming
+   * word, every {@code lifted}/{@code unlifted} spell rides one
+   * incoming ref, any other spell refuses, the totals equal the
+   * entry's incoming counts, and {@code result_reps} is present with
+   * spells in {@code {int, lifted, unlifted}}.
+   */
+  private static void checkMainGroupEntryReps(
+      Map<String, Object> row, List<Object> args,
+      FinishedModuleReplay.MethodInfo entry, String where) {
+    int words = 0;
+    int refs = 0;
+    for (Object rep : args) {
+      if ("int".equals(rep)) {
+        words++;
+      } else if (REF_CASE_ARG_REPS.contains(rep)) {
+        refs++;
+      } else {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " main-group entry representations disagree");
+      }
+    }
+    if (words != entry.incomingW() || refs != entry.incomingR()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          where + " main-group entry representations disagree");
+    }
+    if (!row.containsKey("result_reps")) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          where + " main-group entry result representations disagree");
+    }
+    for (Object rep : repList(row, "result_reps", where)) {
+      if (!"int".equals(rep) && !"lifted".equals(rep) && !"unlifted".equals(rep)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " main-group entry result representations disagree");
+      }
+    }
+  }
+
+  /**
    * Validates the ordered binding rows and renders them in {@code
    * Codegen.manifest} order. Every method binding must appear exactly
    * once per executable entry, including all checked same-binding resume
@@ -724,7 +1054,9 @@ public final class ModuleEnvelopeMain {
       Object value, List<FinishedModuleReplay.FinishedMethod> methods,
       List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos,
       List<AlgebraicInfoContext> algebraicInfos, Set<Integer> localFunctionPositions,
-      List<FinishedModuleReplay.SpineMethodScope> spineScopes) {
+      List<FinishedModuleReplay.SpineMethodScope> spineScopes,
+      List<CapturedThunkInfoContext> capturedThunkInfos,
+      Set<Integer> satPositions, Set<FinishedModuleReplay.Binding> mainGroupOwners) {
     List<Object> raw = EnvelopeJson.arr(value, "envelope.manifest.bindings");
     List<Map<String, Object>> rows = new ArrayList<>();
     List<String> methodKeys = new ArrayList<>();
@@ -750,6 +1082,29 @@ public final class ModuleEnvelopeMain {
             "private-info local method is missing or duplicated in the envelope");
       }
     }
+    Set<Integer> capturedPositions = new LinkedHashSet<>();
+    for (CapturedThunkInfoContext pair : capturedThunkInfos) {
+      int found = -1;
+      for (int n = 0; n < methods.size(); n++) {
+        FinishedModuleReplay.FinishedMethod method = methods.get(n);
+        if (method.binding().equals(pair.owner())
+            && method.name().equals("b" + pair.label())
+            && method.infos().size() == 1
+            && method.infos().get(0).index() == pair.label()) {
+          if (found >= 0) {
+            throw new FinishedModuleReplay.FinishedRefused(
+                "captured-thunk local method is ambiguous in the envelope");
+          }
+          found = n;
+        }
+      }
+      if (found < 0 || !capturedPositions.add(found)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "captured-thunk local method is missing or duplicated in the envelope");
+      }
+    }
+    privatePositions.addAll(capturedPositions);
+    privatePositions.addAll(satPositions);
     privatePositions.addAll(LexicalInfoContext.methodPositions(lexicalInfos, methods));
     privatePositions.addAll(AlgebraicInfoContext.methodPositions(algebraicInfos, methods));
     privatePositions.addAll(localFunctionPositions);
@@ -866,25 +1221,29 @@ public final class ModuleEnvelopeMain {
           }
           out.put("arity", arity);
           List<Object> args = repList(row, "arg_reps", where);
-          boolean refCase = owned.size() > 1 && m.infos().get(0).incomingW() == 0
-              && owned.stream().allMatch(n ->
-                  methods.get(publicMethods.get(n)).infos().get(0).incomingW() == 0);
-          // A REF-case entry carries only reference-bank arguments:
-          // the pinned producer spells them lifted (heap closures),
-          // unlifted (unboxed-but-heap carriers such as MVar# or
-          // ThreadId#, whose state token is erased) or addr (raw
-          // addresses kept as references). Word/int ride the word
-          // bank and stay refused in a zero-incomingW row, and void
-          // never survives erasure into a physical list. The result
-          // rides its own lane, so a zero-incomingW entry may still
-          // return a word-bank int (readerChild's Int#); the Linker
-          // still enforces manifest-emission equality downstream.
-          if (refCase && (args.size() != m.infos().get(0).incomingR()
-              || !args.stream().allMatch(REF_CASE_ARG_REPS::contains)
-              || !row.containsKey("result_reps")
-              || !List.of(List.of(), List.of("lifted"), List.of("int"))
-                  .contains(repList(row, "result_reps", where)))) {
-            throw new FinishedModuleReplay.FinishedRefused(where + " REF case entry representations disagree");
+          if (mainGroupOwners.contains(m.binding())) {
+            checkMainGroupEntryReps(row, args, m.infos().get(0), where);
+          } else {
+            boolean refCase = owned.size() > 1 && m.infos().get(0).incomingW() == 0
+                && owned.stream().allMatch(n ->
+                    methods.get(publicMethods.get(n)).infos().get(0).incomingW() == 0);
+            // A REF-case entry carries only reference-bank arguments:
+            // the pinned producer spells them lifted (heap closures),
+            // unlifted (unboxed-but-heap carriers such as MVar# or
+            // ThreadId#, whose state token is erased) or addr (raw
+            // addresses kept as references). Word/int ride the word
+            // bank and stay refused in a zero-incomingW row, and void
+            // never survives erasure into a physical list. The result
+            // rides its own lane, so a zero-incomingW entry may still
+            // return a word-bank int (readerChild's Int#); the Linker
+            // still enforces manifest-emission equality downstream.
+            if (refCase && (args.size() != m.infos().get(0).incomingR()
+                || !args.stream().allMatch(REF_CASE_ARG_REPS::contains)
+                || !row.containsKey("result_reps")
+                || !List.of(List.of(), List.of("lifted"), List.of("int"))
+                    .contains(repList(row, "result_reps", where)))) {
+              throw new FinishedModuleReplay.FinishedRefused(where + " REF case entry representations disagree");
+            }
           }
           out.put("arg_reps", args);
           if (row.containsKey("result_reps")) {

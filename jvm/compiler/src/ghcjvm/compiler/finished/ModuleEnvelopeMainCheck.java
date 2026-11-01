@@ -89,6 +89,10 @@ import java.util.stream.Stream;
  * For a focused native local-module consumer check without guest execution,
  * use {@code --native-local-envelopes MAIN_ENVELOPE.json GREETING_ENVELOPE.json}
  * with the source-bound Haskell-produced envelopes.
+ * A focused captured-thunk regression over the real native Main envelope
+ * runs as {@code --captured-thunk-envelope MAIN.json}.
+ * A focused sat-group regression over the real Phase 1B block envelopes
+ * runs as {@code --sat-group-envelopes HELPER.json MAIN.json}.
  * for actual-output acceptance (PROGRAM.jar carries the real
  * boot/already-built import closure; Root supplies it).
  */
@@ -821,7 +825,10 @@ public final class ModuleEnvelopeMainCheck {
 
   /** Parses a fresh mutable copy of the real Haskell-produced envelope. */
   private static Map<String, Object> sourceEnvelope(byte[] bytes) throws Json.Refused {
-    return Json.obj(mutableJson(Json.parse(bytes)), "source envelope");
+    return Json.obj(
+        mutableJson(ModuleEnvelopeMain.EnvelopeJson.parse(
+            new String(bytes, StandardCharsets.UTF_8))),
+        "source envelope");
   }
 
   /** Recursively copies the parser's immutable JSON values for one mutant. */
@@ -871,10 +878,29 @@ public final class ModuleEnvelopeMainCheck {
       String name, Map<String, Object> envelope) {
     try {
       ModuleEnvelopeMain.buildEntries(
-          Json.render(envelope).getBytes(StandardCharsets.UTF_8));
+          ModuleEnvelopeMain.renderMethodJson(envelope)
+              .getBytes(StandardCharsets.UTF_8));
       check(name, false);
     } catch (FinishedModuleReplay.FinishedRefused expected) {
       check(name, true);
+    }
+  }
+
+  /** A source envelope mutant must fail with a message naming the checked rule. */
+  private static void expectSourceEnvelopeRefusedContaining(
+      String name, Map<String, Object> envelope, String fragment) {
+    try {
+      ModuleEnvelopeMain.buildEntries(
+          ModuleEnvelopeMain.renderMethodJson(envelope)
+              .getBytes(StandardCharsets.UTF_8));
+      check(name, false);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      boolean matches = expected.getMessage() != null
+          && expected.getMessage().contains(fragment);
+      if (!matches) {
+        System.out.println("  refusal misses " + fragment + ": " + expected.getMessage());
+      }
+      check(name, matches);
     }
   }
 
@@ -1567,6 +1593,339 @@ public final class ModuleEnvelopeMainCheck {
         recordMismatch);
   }
 
+  /** Finds the single declared info of captured body {@code b<label>}. */
+  private static Map<String, Object> capturedBodyInfo(
+      Map<String, Object> envelope, int label) throws Json.Refused {
+    for (Object value : Json.arr(envelope.get("methods"), "methods")) {
+      Map<String, Object> method = Json.obj(value, "methods[]");
+      if (("b" + label).equals(method.get("name"))) {
+        List<Object> infos = Json.arr(method.get("infos"), "methods[].infos");
+        if (infos.size() == 1
+            && Json.num(Json.obj(infos.get(0), "methods[].infos[]").get("index"),
+                "captured info.index") == label) {
+          return Json.obj(infos.get(0), "methods[].infos[]");
+        }
+      }
+    }
+    throw new AssertionError("captured-thunk fixture lacks method b" + label);
+  }
+
+  /**
+   * Captured-thunk regression over the real native-produced Main
+   * envelope: the eight ({@code $wmain}, label) pairs must validate
+   * through the SAME production entrypoint the mechanical emission
+   * uses ({@code ModuleEnvelopeMain.buildEntries}), and synthetic
+   * in-memory mutations of a parsed copy must each refuse.
+   */
+  private static void sourceCapturedThunkChecks(Path path) throws Exception {
+    byte[] source = Files.readAllBytes(path);
+    Map<String, Object> envelope = sourceEnvelope(source);
+    List<Object> pairs =
+        Json.arr(envelope.get("captured_thunk_infos"), "captured_thunk_infos");
+    check("captured-thunk envelope carries eight native pairs", pairs.size() == 8);
+    List<Integer> labels = new ArrayList<>();
+    boolean exact = pairs.size() == 8;
+    for (Object value : pairs) {
+      Map<String, Object> row = Json.obj(value, "captured_thunk_infos[]");
+      Map<String, Object> owner =
+          Json.obj(row.get("owner"), "captured_thunk_infos[].owner");
+      exact &= "binding".equals(owner.get("entity")) && "main".equals(owner.get("unit"))
+          && "Main".equals(owner.get("module")) && "$wmain".equals(owner.get("name"))
+          && "v".equals(owner.get("ns"));
+      labels.add(Json.num(row.get("label"), "captured_thunk_infos[].label"));
+    }
+    check("captured-thunk pairs pin the native $wmain owner and labels",
+        exact && labels.equals(List.of(25, 26, 28, 29, 31, 32, 34, 35)));
+    Map<String, byte[]> entries;
+    try {
+      entries = ModuleEnvelopeMain.buildEntries(source);
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      System.out.println("  captured-thunk envelope build refused: " + e.getMessage());
+      check("captured-thunk envelope builds through the production entrypoint", false);
+      return;
+    }
+    check("captured-thunk envelope builds through the production entrypoint", true);
+    check("captured-thunk executable emits class, link and entry",
+        entries.size() == 3
+            && entries.containsKey("hs/main/Main.class")
+            && entries.containsKey("hs/main/Main.link.json")
+            && entries.containsKey(ModuleEnvelopeMain.ENTRY_RESOURCE));
+    boolean geometry = true;
+    for (int label : labels) {
+      Map<String, Object> info = capturedBodyInfo(envelope, label);
+      geometry &= "thunk".equals(info.get("kind"))
+          && Integer.valueOf(1).equals(info.get("formal_arity"))
+          && Integer.valueOf(1).equals(info.get("incoming_w"))
+          && Integer.valueOf(0).equals(info.get("incoming_r"))
+          && Integer.valueOf(1).equals(info.get("saved_w"))
+          && Integer.valueOf(0).equals(info.get("saved_r"))
+          && Boolean.TRUE.equals(info.get("capture_words_full_width"));
+    }
+    check("captured-thunk labels resolve to capture-geometry thunk bodies", geometry);
+
+    Map<String, Object> missing = sourceEnvelope(source);
+    Json.arr(missing.get("captured_thunk_infos"), "captured_thunk_infos").remove(0);
+    expectSourceEnvelopeRefused(
+        "captured-thunk refuses a missing pair for one captured body", missing);
+
+    Map<String, Object> duplicate = sourceEnvelope(source);
+    List<Object> duplicateRows =
+        Json.arr(duplicate.get("captured_thunk_infos"), "captured_thunk_infos");
+    duplicateRows.add(mutableJson(duplicateRows.get(0)));
+    expectSourceEnvelopeRefused(
+        "captured-thunk refuses a duplicate owner and label pair", duplicate);
+
+    Map<String, Object> foreign = sourceEnvelope(source);
+    Json.obj(Json.obj(Json.arr(foreign.get("captured_thunk_infos"),
+        "captured_thunk_infos").get(0), "captured-thunk row").get("owner"),
+        "captured-thunk owner").put("name", "foreign");
+    expectSourceEnvelopeRefused("captured-thunk refuses a foreign owner", foreign);
+
+    Map<String, Object> unrecorded = sourceEnvelope(source);
+    Json.obj(Json.arr(unrecorded.get("captured_thunk_infos"),
+        "captured_thunk_infos").get(0), "captured-thunk row").put("label", 99);
+    expectSourceEnvelopeRefused("captured-thunk refuses an unrecorded label", unrecorded);
+
+    Map<String, Object> returnPoint = sourceEnvelope(source);
+    Json.obj(Json.arr(returnPoint.get("captured_thunk_infos"),
+        "captured_thunk_infos").get(0), "captured-thunk row").put("label", 27);
+    expectSourceEnvelopeRefused(
+        "captured-thunk refuses a return-point label as captured", returnPoint);
+
+    Map<String, Object> function = sourceEnvelope(source);
+    Json.obj(Json.arr(function.get("captured_thunk_infos"),
+        "captured_thunk_infos").get(0), "captured-thunk row").put("label", 20);
+    expectSourceEnvelopeRefused(
+        "captured-thunk refuses a function label as captured", function);
+
+    Map<String, Object> narrow = sourceEnvelope(source);
+    capturedBodyInfo(narrow, 25).put("capture_words_full_width", false);
+    expectSourceEnvelopeRefused(
+        "captured-thunk refuses non-full-width capture geometry", narrow);
+
+    Map<String, Object> arity = sourceEnvelope(source);
+    capturedBodyInfo(arity, 25).put("formal_arity", 0);
+    expectSourceEnvelopeRefused("captured-thunk refuses wrong capture arity", arity);
+
+    Map<String, Object> absent = sourceEnvelope(source);
+    absent.remove("captured_thunk_infos");
+    expectSourceEnvelopeRefused(
+        "captured-thunk field absence refuses on the Main envelope", absent);
+  }
+
+  /** Finds the single group row owned by the named binding, or fails. */
+  private static Map<String, Object> groupRow(
+      Map<String, Object> envelope, String ownerName) throws Json.Refused {
+    for (Object value : Json.arr(envelope.get("main_group_infos"), "main_group_infos")) {
+      Map<String, Object> row = Json.obj(value, "main_group_infos[]");
+      if (ownerName.equals(Json.obj(row.get("owner"), "owner").get("name"))) {
+        return row;
+      }
+    }
+    throw new AssertionError("sat-group fixture lacks group owner " + ownerName);
+  }
+
+  /** Renders every listed group owner of one envelope as canonical JSON. */
+  private static List<String> groupOwners(Map<String, Object> envelope) throws Json.Refused {
+    List<String> owners = new ArrayList<>();
+    for (Object value : Json.arr(envelope.get("main_group_infos"), "main_group_infos")) {
+      Map<String, Object> row = Json.obj(value, "main_group_infos[]");
+      try {
+        owners.add(Json.render(row.get("owner")));
+      } catch (IllegalArgumentException e) {
+        throw new IllegalStateException("group owner is not canonical JSON");
+      }
+    }
+    return owners;
+  }
+
+  /** Renders every emitted function-row id of one link manifest. */
+  private static List<String> emittedFunctionIds(byte[] linkBytes) throws Json.Refused {
+    List<String> ids = new ArrayList<>();
+    Map<String, Object> link = Json.obj(Json.parse(linkBytes), "link");
+    for (Object value : Json.arr(link.get("bindings"), "bindings")) {
+      Map<String, Object> row = Json.obj(value, "bindings[]");
+      if ("function".equals(row.get("kind"))) {
+        try {
+          ids.add(Json.render(row.get("id")));
+        } catch (IllegalArgumentException e) {
+          throw new IllegalStateException("link row id is not canonical JSON");
+        }
+      }
+    }
+    return ids;
+  }
+
+  /**
+   * Sat-group regression over the real Phase 1B block envelopes: the
+   * entryless Helper (CatchStmEntry, 48 methods, 13 group rows with the
+   * sat pairs [3,4]/[4], [17,18]/[18] and [26..30]/[27,28]) plus the
+   * executable Main (42 methods, 14 groups incl. the interleaved
+   * {@code $wmain} order and the nullary-terminal {@code main1}/b38
+   * resume), built through the SAME multi-envelope production
+   * entrypoint the mechanical emission uses
+   * ({@code ModuleEnvelopeMain.buildEntries(List)}), with synthetic
+   * in-memory mutations of parsed copies for the negatives (the files
+   * are only ever read).
+   */
+  private static void sourceSatGroupChecks(Path helperPath, Path mainPath) throws Exception {
+    byte[] helperBytes = Files.readAllBytes(helperPath);
+    byte[] mainBytes = Files.readAllBytes(mainPath);
+    String helperName = helperPath.getFileName().toString();
+    String mainName = mainPath.getFileName().toString();
+    Map<String, Object> helper = sourceEnvelope(helperBytes);
+    Map<String, Object> main = sourceEnvelope(mainBytes);
+    check("sat-group " + helperName + " carries 48 methods and 13 group rows",
+        Json.arr(helper.get("methods"), "methods").size() == 48
+            && Json.arr(helper.get("main_group_infos"), "main_group_infos").size() == 13);
+    check("sat-group " + mainName + " carries 42 methods and 14 group rows",
+        Json.arr(main.get("methods"), "methods").size() == 42
+            && Json.arr(main.get("main_group_infos"), "main_group_infos").size() == 14);
+    check("sat-group " + helperName + " is the entryless library half",
+        !helper.containsKey("entry") && !helper.containsKey("entry_label"));
+    Map<String, Object> mainEntry = Json.obj(main.get("entry"), "entry");
+    check("sat-group " + mainName + " carries the :Main.main entry at label 41",
+        "Main".equals(Json.str(mainEntry.get("declaring_module"), "declaring_module"))
+            && Json.num(main.get("entry_label"), "entry_label") == 41);
+    Map<String, byte[]> entries;
+    try {
+      entries = ModuleEnvelopeMain.buildEntries(List.of(helperBytes, mainBytes));
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      System.out.println("  sat-group envelope build refused: " + e.getMessage());
+      check("sat-group envelopes build through the production multi-envelope entrypoint",
+          false);
+      return;
+    }
+    check("sat-group envelopes build through the production multi-envelope entrypoint", true);
+    check("sat-group emission holds both classes, both link manifests and the entry record",
+        entries.keySet().equals(Set.of(
+            "hs/main/CatchStmEntry.class", "hs/main/CatchStmEntry.link.json",
+            "hs/main/Main.class", "hs/main/Main.link.json",
+            ModuleEnvelopeMain.ENTRY_RESOURCE)));
+    if (!entries.keySet().equals(Set.of(
+        "hs/main/CatchStmEntry.class", "hs/main/CatchStmEntry.link.json",
+        "hs/main/Main.class", "hs/main/Main.link.json",
+        ModuleEnvelopeMain.ENTRY_RESOURCE))) {
+      return;
+    }
+    // The Helper sat pairs: every sat-listed label resolves to a
+    // <owner>_sat FUNCTION with refs-only formal 1|2 geometry.
+    List<Integer> satLabels = new ArrayList<>();
+    boolean satGeometry = true;
+    for (Object value : Json.arr(helper.get("main_group_infos"), "main_group_infos")) {
+      Map<String, Object> row = Json.obj(value, "main_group_infos[]");
+      Map<String, Object> owner = Json.obj(row.get("owner"), "owner");
+      List<Object> sats = row.containsKey("sat_labels")
+          ? Json.arr(row.get("sat_labels"), "sat_labels") : List.of();
+      for (Object sat : sats) {
+        int label = Json.num(sat, "sat label");
+        satLabels.add(label);
+        Map<String, Object> info = capturedBodyInfo(helper, label);
+        int formal = Json.num(info.get("formal_arity"), "sat formal_arity");
+        satGeometry &= "function".equals(info.get("kind"))
+            && (owner.get("name") + "_sat").equals(info.get("name"))
+            && (formal == 1 || formal == 2)
+            && Json.num(info.get("incoming_w"), "sat incoming_w") == 0
+            && Json.num(info.get("incoming_r"), "sat incoming_r") == formal
+            && Json.num(info.get("saved_w"), "sat saved_w") == 0
+            && Json.num(info.get("saved_r"), "sat saved_r") == 0
+            && Boolean.FALSE.equals(info.get("capture_words_full_width"));
+      }
+    }
+    check("sat-group " + helperName + " pins the four sat labels [4, 18, 27, 28]",
+        satLabels.equals(List.of(4, 18, 27, 28)) && satGeometry);
+    // The Main $wmain row rides interleaved with its captured labels
+    // cross-checked, never sat-listed; main1 closes on the
+    // nullary-terminal b38 resume profile (1,0,0,0,0).
+    Map<String, Object> wmain = groupRow(main, "$wmain");
+    check("sat-group " + mainName + " keeps the interleaved $wmain order without sat labels",
+        List.of(20, 21, 22, 23, 24, 27, 25, 26, 30, 28, 29, 33, 31, 32, 36, 34, 35)
+            .equals(wmain.get("labels"))
+            && !wmain.containsKey("sat_labels"));
+    Map<String, Object> main1 = groupRow(main, "main1");
+    Map<String, Object> resume38 = capturedBodyInfo(main, 38);
+    check("sat-group " + mainName + " keeps the nullary-terminal resume b38 profile (1,0,0,0,0)",
+        List.of(37, 38).equals(main1.get("labels"))
+            && "return-point".equals(resume38.get("kind"))
+            && Integer.valueOf(1).equals(resume38.get("formal_arity"))
+            && Integer.valueOf(0).equals(resume38.get("incoming_w"))
+            && Integer.valueOf(0).equals(resume38.get("incoming_r"))
+            && Integer.valueOf(0).equals(resume38.get("saved_w"))
+            && Integer.valueOf(0).equals(resume38.get("saved_r")));
+    int mainSats = 0;
+    for (Object value : Json.arr(main.get("main_group_infos"), "main_group_infos")) {
+      Map<String, Object> row = Json.obj(value, "main_group_infos[]");
+      if (row.containsKey("sat_labels")) {
+        mainSats += Json.arr(row.get("sat_labels"), "sat_labels").size();
+      }
+    }
+    check("sat-group " + mainName + " lists no sat labels (captured rows ride captured_thunk_infos)",
+        mainSats == 0);
+    // Group resolution through the production output: every listed
+    // owner is admitted as an emitted function row of its module.
+    List<String> helperFunctions =
+        emittedFunctionIds(entries.get("hs/main/CatchStmEntry.link.json"));
+    check("sat-group " + helperName + " admits every listed owner as an emitted function row",
+        helperFunctions.containsAll(groupOwners(helper)));
+    List<String> mainFunctions = emittedFunctionIds(entries.get("hs/main/Main.link.json"));
+    check("sat-group " + mainName + " admits every listed owner as an emitted function row",
+        mainFunctions.containsAll(groupOwners(main)));
+    Map<String, Object> record = Json.obj(
+        Json.parse(entries.get(ModuleEnvelopeMain.ENTRY_RESOURCE)), "entry.json");
+    check("sat-group entry record carries the Main :Main.main root",
+        "Main".equals(Json.str(record.get("declaring_module"), "declaring_module"))
+            && ":Main".equals(Json.obj(record.get("entry"), "entry").get("module")));
+
+    Map<String, Object> arityForge = sourceEnvelope(helperBytes);
+    capturedBodyInfo(arityForge, 4).put("formal_arity", 3);
+    expectSourceEnvelopeRefusedContaining(
+        "sat-group " + helperName + " refuses sat arity forgery (formal 3)",
+        arityForge, "not a sat FUNCTION method");
+
+    Map<String, Object> incomingForge = sourceEnvelope(helperBytes);
+    capturedBodyInfo(incomingForge, 4).put("incoming_w", 1);
+    expectSourceEnvelopeRefusedContaining(
+        "sat-group " + helperName + " refuses sat incoming-words forgery",
+        incomingForge, "not a sat FUNCTION method");
+
+    Map<String, Object> nameForge = sourceEnvelope(helperBytes);
+    capturedBodyInfo(nameForge, 4).put("name", "successProtected");
+    expectSourceEnvelopeRefusedContaining(
+        "sat-group " + helperName + " refuses sat name without the _sat suffix",
+        nameForge, "not a sat FUNCTION method");
+
+    Map<String, Object> entrySat = sourceEnvelope(helperBytes);
+    Json.obj(Json.arr(entrySat.get("main_group_infos"), "main_group_infos").get(0),
+        "main_group_infos[0]").put("sat_labels", List.of(3));
+    expectSourceEnvelopeRefusedContaining(
+        "sat-group " + helperName + " refuses a sat label naming the entry label",
+        entrySat, "sat_labels");
+
+    Map<String, Object> duplicate = sourceEnvelope(helperBytes);
+    List<Object> duplicateRows =
+        Json.arr(duplicate.get("main_group_infos"), "main_group_infos");
+    duplicateRows.add(mutableJson(duplicateRows.get(0)));
+    expectSourceEnvelopeRefusedContaining(
+        "sat-group " + helperName + " refuses a duplicate group owner row",
+        duplicate, "duplicates a main-group owner");
+
+    // The forged resume keeps every other bank of b29 and only lifts
+    // the formal arity to 5: it breaks the resume equation without
+    // ever taking the legitimate nullary-terminal (1,0W0R,0W0R) shape
+    // that main1/b38 proves, so the refusal must stand.
+    Map<String, Object> resumeForge = sourceEnvelope(helperBytes);
+    capturedBodyInfo(resumeForge, 29).put("formal_arity", 5);
+    expectSourceEnvelopeRefusedContaining(
+        "sat-group " + helperName + " refuses a forged resume formal arity",
+        resumeForge, "resume geometry disagrees");
+
+    Map<String, Object> absent = sourceEnvelope(helperBytes);
+    absent.remove("main_group_infos");
+    expectSourceEnvelopeRefused(
+        "sat-group " + helperName + " refuses without main_group_infos (old multiple-entry refusal)",
+        absent);
+  }
+
   /** Asserts the scratch dir holds no envelope temp leftovers. */
   private static void assertNoTemps(String name, Path dir) throws Exception {
     boolean clean = true;
@@ -1719,6 +2078,22 @@ public final class ModuleEnvelopeMainCheck {
         throw new AssertionError(failures + " of " + checks + " source closure checks failed");
       }
       System.out.println("ModuleEnvelopeMainCheck: " + checks + " source closure checks passed");
+      return;
+    }
+    if (args.length == 2 && args[0].equals("--captured-thunk-envelope")) {
+      sourceCapturedThunkChecks(Path.of(args[1]));
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " captured-thunk checks failed");
+      }
+      System.out.println("ModuleEnvelopeMainCheck: " + checks + " captured-thunk checks passed");
+      return;
+    }
+    if (args.length == 3 && args[0].equals("--sat-group-envelopes")) {
+      sourceSatGroupChecks(Path.of(args[1]), Path.of(args[2]));
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " sat-group checks failed");
+      }
+      System.out.println("ModuleEnvelopeMainCheck: " + checks + " sat-group checks passed");
       return;
     }
     if (args.length == 4 && args[0].equals("--native-local-link-probe")) {

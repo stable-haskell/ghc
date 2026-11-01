@@ -667,16 +667,36 @@ public final class FinishedModuleReplay {
       List<AlgebraicInfoContext> algebraicInfos,
       List<LocalFunctionInfoContext> localFunctionInfos,
       List<SpineMethodScope> spineScopes) {
+    replayWithSpineScopes(cb, method, moduleMethods, privateInfos, lexicalInfos,
+        bodyLiterals, constructorLayouts, algebraicInfos, localFunctionInfos,
+        spineScopes, List.of());
+  }
+
+  /**
+   * Full-context scoped replay carrying the source-proven captured rows:
+   * captured members validate through the same capture-geometry gates as
+   * legacy private rows. An empty captured list behaves exactly like the
+   * ten-argument replay.
+   */
+  public static void replayWithSpineScopes(CodeBuilder cb, FinishedMethod method,
+      List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos,
+      List<LexicalInfoContext> lexicalInfos, List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts,
+      List<AlgebraicInfoContext> algebraicInfos,
+      List<LocalFunctionInfoContext> localFunctionInfos,
+      List<SpineMethodScope> spineScopes,
+      List<CapturedThunkInfoContext> capturedThunkInfos) {
     if (cb == null || method == null || moduleMethods == null || privateInfos == null) {
       throw new FinishedRefused("replay needs a builder, a method, and module methods");
     }
     if (lexicalInfos == null || bodyLiterals == null || constructorLayouts == null
-        || algebraicInfos == null || localFunctionInfos == null || spineScopes == null) {
+        || algebraicInfos == null || localFunctionInfos == null || spineScopes == null
+        || capturedThunkInfos == null) {
       throw new FinishedRefused("replay needs nonnull lexical module contexts and scopes");
     }
     verifyWithSpineInternal(method, moduleMethods, privateInfos, lexicalInfos,
         bodyLiterals, constructorLayouts, algebraicInfos, localFunctionInfos,
-        spineScopes);
+        spineScopes, capturedThunkInfos);
     try {
       replayChecked(cb, method);
     } catch (FinishedRefused r) {
@@ -1157,7 +1177,7 @@ public final class FinishedModuleReplay {
       List<AlgebraicInfoContext> algebraicInfos,
       List<LocalFunctionInfoContext> localFunctionInfos) {
     verifyInternal(method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals,
-        constructorLayouts, algebraicInfos, localFunctionInfos, null);
+        constructorLayouts, algebraicInfos, localFunctionInfos, null, List.of());
   }
 
   /**
@@ -1174,12 +1194,14 @@ public final class FinishedModuleReplay {
       List<ConstructorLayoutContext> constructorLayouts,
       List<AlgebraicInfoContext> algebraicInfos,
       List<LocalFunctionInfoContext> localFunctionInfos,
-      SpineMethodScope matchedScope) {
+      SpineMethodScope matchedScope,
+      List<CapturedThunkInfoContext> capturedThunkInfos) {
     if (method == null || moduleMethods == null || privateInfos == null) {
       throw new FinishedRefused("verify needs a method and module methods");
     }
     if (lexicalInfos == null || bodyLiterals == null || constructorLayouts == null
-        || algebraicInfos == null || localFunctionInfos == null) {
+        || algebraicInfos == null || localFunctionInfos == null
+        || capturedThunkInfos == null) {
       throw new FinishedRefused("verify needs nonnull lexical module contexts");
     }
     boolean lexical = !lexicalInfos.isEmpty();
@@ -1306,7 +1328,7 @@ public final class FinishedModuleReplay {
     if (lexical || algebraicOwnerMethod) {
       // Allocation, capture-copy and pool-read windows are source-bound as one strict profile.
     } else if (isCapturedThunkMethod(method)) {
-      checkCaptureThunkWindows(ctx, method, moduleMethods, privateInfos);
+      checkCaptureThunkWindows(ctx, method, moduleMethods, privateInfos, capturedThunkInfos);
     } else {
       checkPrivateThunkWindows(ctx, method, moduleMethods, privateInfos);
     }
@@ -1324,7 +1346,7 @@ public final class FinishedModuleReplay {
   public static void verifyWithSpineScopes(FinishedMethod method,
       List<FinishedMethod> moduleMethods, List<SpineMethodScope> spineScopes) {
     verifyWithSpineInternal(method, moduleMethods, List.of(), List.of(), List.of(),
-        List.of(), List.of(), List.of(), spineScopes);
+        List.of(), List.of(), List.of(), spineScopes, List.of());
   }
 
   /**
@@ -1342,7 +1364,26 @@ public final class FinishedModuleReplay {
       List<SpineMethodScope> spineScopes) {
     verifyWithSpineInternal(method, moduleMethods, privateInfos, lexicalInfos,
         bodyLiterals, constructorLayouts, algebraicInfos, localFunctionInfos,
-        spineScopes);
+        spineScopes, List.of());
+  }
+
+  /**
+   * Full-context spine verification carrying the source-proven captured
+   * rows: captured members validate through the same capture-geometry
+   * gates as legacy private rows. An empty captured list behaves exactly
+   * like {@link #verify}, including the legacy one-REF saved-pop refusal.
+   */
+  public static void verifyWithSpineScopes(FinishedMethod method,
+      List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos,
+      List<LexicalInfoContext> lexicalInfos, List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts,
+      List<AlgebraicInfoContext> algebraicInfos,
+      List<LocalFunctionInfoContext> localFunctionInfos,
+      List<SpineMethodScope> spineScopes,
+      List<CapturedThunkInfoContext> capturedThunkInfos) {
+    verifyWithSpineInternal(method, moduleMethods, privateInfos, lexicalInfos,
+        bodyLiterals, constructorLayouts, algebraicInfos, localFunctionInfos,
+        spineScopes, capturedThunkInfos);
   }
 
   /**
@@ -1359,10 +1400,11 @@ public final class FinishedModuleReplay {
       List<ConstructorLayoutContext> constructorLayouts,
       List<AlgebraicInfoContext> algebraicInfos,
       List<LocalFunctionInfoContext> localFunctionInfos,
-      List<SpineMethodScope> spineScopes) {
+      List<SpineMethodScope> spineScopes,
+      List<CapturedThunkInfoContext> capturedThunkInfos) {
     SpineMethodScope matched = resolveSpineScope(method, spineScopes);
     verifyInternal(method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals,
-        constructorLayouts, algebraicInfos, localFunctionInfos, matched);
+        constructorLayouts, algebraicInfos, localFunctionInfos, matched, capturedThunkInfos);
     if (matched != null) {
       checkSpineScope(
           "method(" + method.owner() + "." + method.name() + ")", method, matched);
@@ -2000,7 +2042,8 @@ public final class FinishedModuleReplay {
    * most the allocation-site locals).
    */
   private static void checkCaptureThunkWindows(String ctx, FinishedMethod method,
-      List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos) {
+      List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos,
+      List<CapturedThunkInfoContext> capturedThunkInfos) {
     List<Op> code = method.code();
     String owner = method.owner();
     Binding entry = method.binding();
@@ -2019,7 +2062,8 @@ public final class FinishedModuleReplay {
       throw new FinishedRefused("captured-thunk method mixes thunk initializers at " + ctx);
     }
     for (int i : news) {
-      checkCaptureAllocationWindow(ctx, entry, owner, code, i, scope, privateInfos);
+      checkCaptureAllocationWindow(ctx, entry, owner, code, i, scope, privateInfos,
+          capturedThunkInfos);
     }
     for (MethodInfo info : method.infos()) {
       if (info.kind() == InfoKind.THUNK && !isCaptureGeometry(info)) {
@@ -2033,7 +2077,8 @@ public final class FinishedModuleReplay {
         throw new FinishedRefused(
             "captured-thunk info row disagrees with the capture geometry at " + ctx);
       }
-      checkCapturedPrivateRow(ctx, entry, info, method, scope, privateInfos);
+      checkCapturedPrivateRow(ctx, entry, info, method, scope, privateInfos,
+          capturedThunkInfos);
       boolean frame = code.stream().anyMatch(op -> op instanceof InvokeOp call
           && call.op().equals("invokevirtual") && call.owner().equals("ghcjvm.rts.Fiber")
           && (call.name().equals("reserve") || call.name().equals("reserveCurrentSegment")
@@ -2061,9 +2106,12 @@ public final class FinishedModuleReplay {
    * private-thunk declaration computes it.
    */
   private static void checkCapturedPrivateRow(String ctx, Binding entry, MethodInfo info,
-      FinishedMethod method, List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos) {
+      FinishedMethod method, List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos,
+      List<CapturedThunkInfoContext> capturedThunkInfos) {
     int target = info.index();
-    if (privateInfos.stream().noneMatch(p -> p.owner().equals(entry) && p.label() == target)) {
+    boolean declared = privateInfos.stream().anyMatch(p -> p.owner().equals(entry) && p.label() == target)
+        || capturedThunkInfos.stream().anyMatch(c -> c.owner().equals(entry) && c.label() == target);
+    if (!declared) {
       throw new FinishedRefused("captured-thunk row lacks an owned recorded private label at " + ctx);
     }
     int primary = scope.stream().filter(m -> m.binding().equals(entry))
@@ -2088,7 +2136,8 @@ public final class FinishedModuleReplay {
 
   /** The exact 18-op captured-array prefix plus constructor against the owned infos window. */
   private static void checkCaptureAllocationWindow(String ctx, Binding entry, String owner,
-      List<Op> code, int i, List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos) {
+      List<Op> code, int i, List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos,
+      List<CapturedThunkInfoContext> capturedThunkInfos) {
     if (i < 18 || code.size() < i + 10
         || !code.get(i - 18).equals(new LoadOp("aload", 1))
         || !code.get(i - 17).equals(new FieldOp("getfield", "ghcjvm.rts.Fiber", "w", "[J"))
@@ -2125,7 +2174,8 @@ public final class FinishedModuleReplay {
       throw new FinishedRefused(
           "captured-thunk allocation leaves its exact captured-array window at " + ctx);
     }
-    checkCaptureTarget(ctx, entry, target.value(), owner, scope, privateInfos);
+    checkCaptureTarget(ctx, entry, target.value(), owner, scope, privateInfos,
+        capturedThunkInfos);
   }
 
   /**
@@ -2134,8 +2184,11 @@ public final class FinishedModuleReplay {
    * entry (never a public, undeclared or wrong-kind row).
    */
   private static void checkCaptureTarget(String ctx, Binding entry, int target, String owner,
-      List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos) {
-    if (privateInfos.stream().noneMatch(p -> p.owner().equals(entry) && p.label() == target)) {
+      List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos,
+      List<CapturedThunkInfoContext> capturedThunkInfos) {
+    boolean declared = privateInfos.stream().anyMatch(p -> p.owner().equals(entry) && p.label() == target)
+        || capturedThunkInfos.stream().anyMatch(c -> c.owner().equals(entry) && c.label() == target);
+    if (!declared) {
       throw new FinishedRefused("captured-thunk allocation targets an undeclared row at " + ctx);
     }
     List<FinishedMethod> targets = scope.stream().filter(m -> m.binding().equals(entry)
