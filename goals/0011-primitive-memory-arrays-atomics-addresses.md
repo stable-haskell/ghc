@@ -296,3 +296,24 @@ alignment does not establish custom alignment preservation after resize.
 A proposed stronger resize-alignment patch is held as an unqualified proposal,
 not a confirmed D-008 compatibility defect; original overlap/freeze/lifetime
 fixtures can proceed independently. Existing goals and acceptance stay intact.
+
+### D-011 Int8 fixture and held candidate (2026-11-01)
+
+`conformance/addr/AddrWordWrapRestoreInt8/Main.hs` is recorded (SHA256
+`8e236a20b7d7264dd04bbe73a0f493265502d6248b4fcd78e32d7cc0eabe832d`;
+authored in the addr-wrap worktree at `38b8d6625`, native `-O0`/`-O1`
+outputs recorded under
+`/private/tmp/jvm-ghc-addrwordwrap-int8-native-1549-check`). Fresh pinned GHC
+at both `-O0` and `-O1` prints `(-128,128)` with empty stderr and exit 0: the
+same restored first byte `0x80` viewed signed (`Int8`) and unsigned (`Word8`).
+No intermediate displaced address is dereferenced.
+
+The `Addr.java` wrapping candidate (`a37e9159d`/`38b8d6625`, STATIC
+`readInt8Off`) remains HELD and is NOT integrated: it would refuse
+modulo-restored effective addresses that the native profile accepts, while
+`StaticRead8Check`'s two `static-negative-add-overflow` assertions explicitly
+require refusal on those paths. Per `INV-TEST-001`/`INV-TEST-003` the existing
+test assertions are not weakened without an explicit profile decision.
+Neither `Addr.java` nor `StaticRead8Check.java` is touched. This is
+native-reference plus fixture evidence, not installed-Haskell/JVM
+qualification or D-011 closure.

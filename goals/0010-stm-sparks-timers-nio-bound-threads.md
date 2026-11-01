@@ -290,3 +290,34 @@ identify StmChildLogCheck coverage and the missing focused compiled
 parent-write/orElse-read case. D-022's exact catch-install boundary already
 has CatchCompiledGeomCheck.atomicReserve; no duplicate repair was dispatched.
 These source dispositions do not supply current runtime passes.
+
+## Guarded RTS / defect regression batch (2026-11-01)
+
+Head `e8d895da9` (`ghc-jvm-rts.jar` SHA256
+`32ee112fe39429a85c9a7ca3fe011ce82631133f8d415e62d8a9fd3c6267f807`);
+guarded batch `exit_code: 0` in 21.63s wall (`rts-test-build-fast` 7.21s).
+Bindings `/private/tmp/jvm-ghc-root-phase4-rts-batch-20261101/`. All results
+are component RTS executions, not compiled-Haskell, native-differential,
+upstream, performance, or whole-goal qualification.
+
+- `SelfCheck`: rc 0 in 5.742s; `ok drain: Capability.drainInbox reachable
+  via Dispatcher`.
+- D-001 `NioBlockerCheck` (`5a62af09…`): rc 0 in 0.151s; 122 passed, 0 failed.
+- D-004 `DeviceCheck` (`d8599a13…`): rc 0 in 7.227s; `ok exit: link-refused
+  returns 3 with diagnostic and flush`.
+- D-013 `ThunkClaimReserveFailureCheck` (`d3964fc3…`): rc 0 in 0.065s; 23
+  cases.
+- D-014 `ActiveInboxThrowToCheck` (`46ec9c3f…`): rc 0 in 0.118s; 29 cases.
+- D-028 `StmMultiTVarRetryCheck` (`e5a7040b…`) 71 cases in 0.113s and
+  `StmRetryCancelRaceCheck` (`c9b9feeb…`) 24 cases in 0.087s; both rc 0.
+- D-019/D-037 `CatchStmCheck` (`6aec6776…`): rc 0 in 0.192s; 264 cases.
+- D-022 `CatchCompiledGeomCheck` (`2da0fcd0…`): rc 0 in 0.045s; 36 checks,
+  0 failures.
+- D-029 `StmChildLogCheck` (`ce20a3c6…`): rc 0 in 0.044s; 45 cases.
+
+The compiled two-module STM `catchSTM`/`orElse` 70B E2E (`d81e07696`,
+`CatchStm-d81e07696.jar`
+`cc0d1e6594f0b488e7502233b0554d655b9bb86fffe469184db05fc99e0d6088`,
+`native-installed-catch-stm-check` 11/11 PASS in 78.60s) is the separate
+compiled-E2E evidence for the STM rows above; per-row scope notes live in
+`DEFECTS.md`. Broader open Haskell qualification remains unclaimed.

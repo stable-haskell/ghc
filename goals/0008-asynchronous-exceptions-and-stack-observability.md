@@ -196,3 +196,15 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 - **Detached clean-checkout result:** not re-run; the signing-pin `make ready`
   was on this working tree at `d9158387` with a clean index for tracked paths.
 - **Next permitted goal or remediation:** Goal 0009, status `ready`.
+
+## D-036 guarded batch execution (2026-11-01)
+
+`BlackholeInterruptCheck` (`40f9f3cf…`) now executes: 20/20 cases PASS in
+0.092s at head `e8d895da9` (`ghc-jvm-rts.jar` SHA256
+`32ee112fe39429a85c9a7ca3fe011ce82631133f8d415e62d8a9fd3c6267f807`),
+bindings `/private/tmp/jvm-ghc-root-phase4-rts-batch-20261101/`. This pins
+the native-faithful `RaiseAsync.c:404-420` `UNINTERRUPTIBLE` contract under
+mask at the component RTS level. No production change; the report's
+`INTERRUPTIBLE` fix direction stays NOT adopted and `DEFECTS.md` D-036 stays
+`reported-contract-disputed`. Not compiled-Haskell, native-differential, or
+whole-goal qualification.
