@@ -32,6 +32,7 @@ import FinishedMethod
   , miIncomingW
   , miIndex
   , miKind
+  , miName
   , miSavedR
   , miSavedW
   , parseFinishedMethod
@@ -43,6 +44,11 @@ import Jstg.Ast
   , readAstDoc
   )
 import Jstg.Json (parseJson)
+import ModuleLexicalCarrierContext
+  ( validateRequestFinishedMethodsWithScopes
+  , validateRequestFinishedMethodsWithScopesAndCapturedInfos
+  )
+import ModuleRequest (ModuleRequest (..))
 import ModuleScaffold
   ( ModuleAssembly
   , asmFacts
@@ -97,6 +103,7 @@ main = do
   consistentPermuted doc
   mixedContext doc
   refusalRows doc asm
+  capturedCarrierRegressions doc asm
   negativeCheckPos
   putStrLn "ModuleScaffoldCheck: focused checks passed"
 
@@ -359,3 +366,70 @@ refusalRows doc asm = do
     (isLeft (assembleModule docHash srcHash doc testImports (testStatics ++ [main3Identity]) methods))
   assert "duplicate method label refuses validation"
     (isLeft (assemble (withMethod 0 duplicateEntry methods)))
+
+-- | Captured-provenance carrier regressions over the retained Hello
+-- assembly: the b0 CAF method rewritten to the capture geometry (fresh
+-- recorded label @5@ under its own binding) is refused without its
+-- recorded pair exactly as the legacy scopes entrypoint refuses it, is
+-- admitted with the exact recorded pair, and every malformed pair
+-- shape refuses at the structural gate. The mutant reuses only the
+-- single-info helpers above; the request is the empty closed profile
+-- so branch selection stays on the null-scope lane.
+capturedCarrierRegressions :: AstDoc -> ModuleAssembly -> IO ()
+capturedCarrierRegressions doc asm = do
+  let methods = asmMethods asm
+      provided = wantedBindings doc
+      baseLabels = zip provided ([0, 1, 2, 3, 4] :: [Integer])
+      req = ModuleRequest
+        { mrUnit = "main", mrModule = "Main", mrDocHash = docHash, mrSrcHash = srcHash
+        , mrBlockEntries = [], mrProgramEntry = Nothing, mrImports = []
+        , mrStatics = [], mrStaticDefs = [], mrConstructors = []
+        , mrLiterals = [], mrBindings = [], mrInventory = []
+        , mrRefusedBindings = [], mrRefusedRefs = [], mrBodyAlts = []
+        }
+  first <- case methods of
+    (m : _) -> pure m
+    _ -> ioError (userError "captured regressions lack methods")
+  second <- case drop 1 methods of
+    (m : _) -> pure m
+    _ -> ioError (userError "captured regressions lack a second method")
+  case fmInfos first of
+    [_] -> pure ()
+    _ -> ioError (userError "captured regressions lack a single-info first method")
+  secondInfo <- case fmInfos second of
+    [info] -> pure info
+    _ -> ioError (userError "captured regressions lack a single-info second method")
+  let entry = fmBinding first
+      goodPair = (entry, 5)
+      labels = baseLabels ++ [goodPair]
+      run pairs ms =
+        validateRequestFinishedMethodsWithScopesAndCapturedInfos req provided labels [] pairs ms
+      legacy ms = validateRequestFinishedMethodsWithScopes req provided labels [] ms
+      captureGeometry info = info
+        { miIndex = 5
+        , miKind = Thunk
+        , miName = "b5"
+        , miFormalArity = 1
+        , miIncomingW = 1
+        , miSavedW = 1
+        , miCaptureFullWidth = True
+        }
+      toCaptured m = (mapHeadInfo captureGeometry m) { fmName = "b5" }
+      capturedMethods = withMethod 0 toCaptured methods
+      wrongOwner = (stdoutIdentity, 5)
+      unrecorded = (entry, 6)
+      wrongKind = (fmBinding second, toInteger (miIndex secondInfo))
+  assert "legacy scopes entrypoint still admits the retained assembly"
+    (legacy methods == Right ())
+  assert "captured-thunk method without its pair refuses exactly as before"
+    (isLeft (run [] capturedMethods) && run [] capturedMethods == legacy capturedMethods)
+  assert "correct captured pair admitted"
+    (run [goodPair] capturedMethods == Right ())
+  assert "wrong captured owner refused"
+    (isLeft (run [wrongOwner] capturedMethods))
+  assert "unrecorded captured label refused"
+    (isLeft (run [unrecorded] capturedMethods))
+  assert "non-capture-kind method refused"
+    (isLeft (run [wrongKind] methods))
+  assert "duplicate captured pairs refused"
+    (isLeft (run [goodPair, goodPair] capturedMethods)))

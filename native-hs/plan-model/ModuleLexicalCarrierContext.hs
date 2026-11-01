@@ -2,7 +2,7 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Project validated source declarations into the physical carrier context.
 module ModuleLexicalCarrierContext
-  ( lexicalSourceShape, requestLexicalScopes, requestAlgebraicProfiles, validateRequestFinishedMethods, validateRequestFinishedMethodsWithScopes ) where
+  ( lexicalSourceShape, requestLexicalScopes, requestAlgebraicProfiles, validateRequestFinishedMethods, validateRequestFinishedMethodsWithScopes, validateRequestFinishedMethodsWithScopesAndCapturedInfos ) where
 
 import Control.Monad (unless)
 import Data.List (nub)
@@ -63,7 +63,28 @@ validateRequestFinishedMethods req provided labels methods =
 validateRequestFinishedMethodsWithScopes
   :: ModuleRequest -> [LM.Identity] -> [(LM.Identity,Integer)]
   -> [SpineMethodScope] -> [FinishedMethod] -> Either String ()
-validateRequestFinishedMethodsWithScopes req provided labels spineScopes methods = do
+validateRequestFinishedMethodsWithScopes req provided labels spineScopes methods =
+  validateRequestFinishedMethodsWithScopesAndCapturedInfos req provided labels spineScopes [] methods
+
+-- | Source-derived captured-provenance validation: the caller derives
+-- captured @Thunk@ provenance pairs from the AST and placement BEFORE
+-- validation, never from emitted ops. The captured pairs validate
+-- structurally FIRST on every path: no duplicates, every owner in
+-- 'provided', every pair a recorded label resolving to exactly one
+-- capture-geometry method. The established algebraic, lexical-scope
+-- and null-scope branches then run unchanged, except the null-scope
+-- lane feeds @(closedPrivatePairs ++ capturedPairs)@ to the existing
+-- private validator and the algebraic/lexical lanes refuse a
+-- non-empty captured list with the established mixed-profile
+-- phrasing: captured rows have no supported mixed profile.
+validateRequestFinishedMethodsWithScopesAndCapturedInfos
+  :: ModuleRequest -> [LM.Identity] -> [(LM.Identity,Integer)]
+  -> [SpineMethodScope] -> [(LM.Identity,Integer)]
+  -> [FinishedMethod] -> Either String ()
+validateRequestFinishedMethodsWithScopesAndCapturedInfos req provided labels spineScopes capturedPairs methods = do
+  unless (nub capturedPairs == capturedPairs)
+    (Left "duplicate captured Info declaration")
+  mapM_ checkCaptured capturedPairs
   scope <- requestLexicalScopes req
   algebraic <- requestAlgebraicProfiles req
   let privateRows = concatMap bodyAltPrivateInfos (mrBodyAlts req)
@@ -71,9 +92,10 @@ validateRequestFinishedMethodsWithScopes req provided labels spineScopes methods
         | alt <- mrBodyAlts req,use <- bodyAltLiteralUses alt]
   if not (null algebraic) then do
     unless (null scope && null privateRows) (Left "mixed algebraic/legacy private module profiles are unsupported")
+    unless (null capturedPairs) (Left "mixed algebraic/captured private module profiles are unsupported")
     mapM_ (validateFinishedMethodWithAlgebraicInfos algebraic (mrConstructors req) provided labels methods) methods
   else if null scope then do
-    let pairs = [(piOwner row, piLabel row) | row <- privateRows]
+    let pairs = [(piOwner row, piLabel row) | row <- privateRows] ++ capturedPairs
         scopeKey s = (smsOwner s, smsInfo s)
         scopeMatches m =
           [s | s <- spineScopes, smsOwner s == fmBinding m, smsInfo s `elem` fmInfos m]
@@ -87,8 +109,23 @@ validateRequestFinishedMethodsWithScopes req provided labels spineScopes methods
     -- The additive module carrier has one selected private-entry profile.
     -- Mixed old/new private profiles need their own explicit integration slice.
     unless (null privateRows) (Left "mixed closed and lexical private module profiles are unsupported")
+    unless (null capturedPairs) (Left "mixed captured and lexical private module profiles are unsupported")
     mapM_ (validateFinishedMethodWithLexicalInfos scope literalReads
       (mrConstructors req) provided labels methods) methods
+  where
+    checkCaptured pair@(owner,label) = do
+      unless (owner `elem` provided)
+        (Left "captured Info lacks a provided owner")
+      unless (pair `elem` labels)
+        (Left "captured Info lacks a recorded label")
+      case [m | m <- methods, fmBinding m == owner
+              , label `elem` map (toInteger . miIndex) (fmInfos m)] of
+        [targetMethod] ->
+          case [info | info <- fmInfos targetMethod, toInteger (miIndex info) == label] of
+            [info] -> unless (isCaptureGeometry info)
+              (Left "captured Info is not one declared capture-geometry THUNK method")
+            _ -> Left "captured Info is not one declared capture-geometry THUNK method"
+        _ -> Left "captured Info is not one declared capture-geometry THUNK method"
 
 
 requestAlgebraicProfiles :: ModuleRequest -> Either String [AlgebraicProfile]
