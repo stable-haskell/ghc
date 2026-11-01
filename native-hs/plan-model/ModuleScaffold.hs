@@ -181,7 +181,7 @@ import ModuleAlgebraicSource
 import ModuleConstructorWorkerPlan (constructorWorkerShape)
 import ModuleAlgebraicInfo
 import ModuleLexicalInfo (LexicalInfo, lexicalInfoLabel, lexicalInfoOwner, lexicalMethodInfo)
-import ModuleLexicalCarrierContext (validateRequestFinishedMethodsWithScopes)
+import ModuleLexicalCarrierContext (validateRequestFinishedMethodsWithScopesAndCapturedInfos)
 import ModuleListConstructorLetMethods (lowerListConstructorLetMethods)
 import ModulePrivateInfo (PrivateInfo (..), privateInfoMethodInfo, closedLetShape)
 import ModuleLocalFunctionInfo (LocalFunctionInfo (..), localFunctionMethodInfo)
@@ -565,7 +565,8 @@ assembleCollection doc geo req methods = do
   let labelMap = [(cmBinding cm, label) | (cm, labels) <- zip placements labelLists, label <- labels]
   spineScopes <- requestSpineScopes doc (nub (map fmBinding methods))
   parkedScopes <- concat <$> mapM (assemblyParkedScopes doc placements) (nub (map fmBinding methods))
-  validateRequestFinishedMethodsWithScopes req provided labelMap (spineScopes ++ parkedScopes) methods
+  capturedPairs <- mainCapturedPairs doc placed
+  validateRequestFinishedMethodsWithScopesAndCapturedInfos req provided labelMap (spineScopes ++ parkedScopes) capturedPairs methods
   unless (freshMethods == methods)
     (Left "collection methods are not the adaptation of the bound entry plans")
   pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods caf)
@@ -1464,6 +1465,26 @@ hideMainThunkBodies doc placed methods = do
           , toInteger (miIndex single) == toInteger (ridInfoIndex decl) -> Right m
         _ -> Left ("Main print THUNK body does not declare exactly its coordinator THUNK info: " ++ fmName m)
       _ -> Left ("Main print THUNK decl lacks exactly one owned method: " ++ ridLabel decl)
+
+-- | Source-proven captured-THUNK provenance for Main-placed bindings:
+-- the (binding, info-index) pairs of the OWN THUNK-kind coordinator
+-- decls from 'mainGroupDecls'. Non-Main bindings contribute nothing;
+-- entry and resume decls are not captured THUNKs. The carrier
+-- validates each pair (recorded label, exactly one owned capture
+-- method) and feeds them alongside the closed private pairs to the
+-- existing capture validators, so exactly the rows the Main lowering
+-- stages are admitted without touching closed rows or THUNK0
+-- exactness. Decl index and method info index coincide by
+-- 'checkMainGroupPlaced', so the pair key matches both spaces.
+mainCapturedPairs :: AstDoc -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> Either String [(LM.Identity, Integer)]
+mainCapturedPairs doc placed =
+  concat <$> mapM pairsFor placed
+  where
+    pairsFor (ident, _, _, _)
+      | not (isMainAssemblyShape doc ident) = Right []
+      | otherwise = do
+          decls <- mainGroupDecls doc placed ident
+          Right [(ident, toInteger (ridInfoIndex decl)) | decl <- decls, ridKind decl == Thunk]
 
 -- | Per-method collection agreement for one Main-placed group: every
 -- group method declares exactly one info, and the info index, kind
