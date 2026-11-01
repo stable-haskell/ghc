@@ -56,7 +56,7 @@
 module Main (main) where
 
 import Control.Monad (unless)
-import Data.List (isInfixOf, nub)
+import Data.List (elemIndex, isInfixOf, nub, tails)
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -118,7 +118,8 @@ main = do
                    , MethodInfo 12 ReturnPoint "b12" 1 0 1 0 1 False
                    ])
   awaitMethods <- right "awaitPark lowering" (lowerParkedInputMethods awaitDoc awaitReq awaitAlt)
-  checkFinishedContracts awaitReq awaitMethods
+  -- Resumes route through their source scopes, never the generic
+  -- lane: scoped validation below covers entry and resumes together.
   -- Dropping the bank restore leaves the popped payload as the sole
   -- Java-local root: the contract must refuse at the saved-root
   -- window rather than admit an unverifiable stream.
@@ -144,13 +145,35 @@ main = do
          , FInvokeStatic "ghcjvm.rts.ThreadOps" "status" "(Lghcjvm/rts/ThreadId;)[I"
          , FArrayStore, FLdcInt 2, FIReturn
          ] `isInfixOf` fmCode entry)
-      assert "first resume restores int[] across the bank erasure then unpacks"
+      -- The delivered bank value is the snapshot array: the spine
+      -- prologue binds it to its slot before the info pop (bind,
+      -- discard, pops), then unpacks the lanes from the local. Slot
+      -- 17 is 2 + width over tid (unlifted/1) + the triple-int site
+      -- binder (6) + the three int lanes (2+2+2) + the int wild
+      -- (2): 1+6+6+2 = 15, so the array lands at 2+15. The bank erases the snapshot to
+      -- @Object@: the exact @int[]@ cast is restored before the
+      -- first indexed load, and the three @iaload@ lanes stay below
+      -- it, or the JVM verifier rejects @iaload@ on @Object@. The
+      -- cast window demands a Fiber.r bank load feed, while the
+      -- spine binds the array before the info pop: the array is
+      -- republished to bank slot one after the pops, then loaded
+      -- back for the cast.
+      assert "first resume binds the snapshot array before the info pop then unpacks from the local"
         ([ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+         , FArrayLoad, FStoreRef 17
+         , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;", FPop
+         , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;", FStoreRef 2
+         , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 1
+         , FLoadRef 17, FArrayStore
+         , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 1
          , FArrayLoad, FCheckCast "[I"
          , FDup, FLdcInt 0, FArrayLoadInt, FI2L, FStoreWord 9
          , FDup, FLdcInt 1, FArrayLoadInt, FI2L, FStoreWord 11
          , FLdcInt 2, FArrayLoadInt, FI2L, FStoreWord 13
          ] `isInfixOf` fmCode first)
+      case (elemIndex (FCheckCast "[I") (fmCode first), elemIndex FArrayLoadInt (fmCode first)) of
+        (Just cast, Just load) -> assert "snapshot cast precedes the lane loads" (cast < load)
+        _ -> fail "awaitPark first resume is missing its snapshot cast or lane loads"
       assert "first resume branches on the status lane"
         ([ FLoadWord 9, FLdcLong 3, FLCmp, FIfEq "parked_await_hit"
          ] `isInfixOf` fmCode first)
@@ -159,6 +182,60 @@ main = do
          , FLdcInt 10, FArrayLoad
          ] `isInfixOf` fmCode second)
     _ -> fail "awaitPark did not lower to exactly three methods"
+  -- Source-derived scheduling-spine scopes at miniature base 10: the
+  -- first resume binds the entry-delivered snapshot array (slot 17;
+  -- its site contributes no live reference, which the guard pins),
+  -- the yield resume declares no incoming binds. Saved slots are the
+  -- LIFO payload pops in pop order (the parked thread at slot 2);
+  -- live sets add the bank payloads still named downstream.
+  awaitScopes <- right "awaitPark scopes" (parkedSpineScopes awaitDoc awaitIdentity 10)
+  assert "awaitPark scopes pin the placed resumes and slots"
+    (awaitScopes ==
+      [ SpineMethodScope awaitIdentity (MethodInfo 11 ReturnPoint "b11" 1 0 1 0 1 False)
+          1 [2, 17] [2] [SpineRef 17]
+      , SpineMethodScope awaitIdentity (MethodInfo 12 ReturnPoint "b12" 1 0 1 0 1 False)
+          1 [2] [2] []
+      ])
+  checkScopedContracts awaitReq awaitMethods awaitScopes
+  assertSpineEdges "awaitPark" "hs/parksynth/ParkMini" awaitMethods [11, 12]
+  -- Scopes join by opaque (owner, info) equality: scopes derived
+  -- at a non-overlapping base agree with no placed resume, so they
+  -- stay detached and can neither validate nor smuggle a foreign
+  -- frame edge. (An overlapping wrong base would partially join by
+  -- the same equality; production never overlaps because both
+  -- sides derive from the placed label.) The envelope and Java
+  -- scope-join gates refuse wholly detached scopes downstream.
+  awaitScopesOff <- right "awaitPark off-base scopes" (parkedSpineScopes awaitDoc awaitIdentity 100)
+  assert "non-overlapping scopes join no placed resume"
+    (all (\m -> null [s | s <- awaitScopesOff
+      , smsOwner s == fmBinding m, smsInfo s `elem` fmInfos m]) awaitMethods)
+  -- A foreign leaf proves no skeleton and carries no scopes; an
+  -- unknown binding is absent from source.
+  case parkedSpineScopes emitForeignDoc emitWIdentity 50 of
+    Right scopes -> assert "foreign leaf carries no scopes" (null scopes)
+    Left got -> fail ("foreign leaf unexpectedly refused: " ++ got)
+  case parkedSpineScopes awaitDoc (mainIdentity "prog") 10 of
+    Left got -> assert "unknown binding has no scopes"
+      (got == "parked binding is absent from source")
+    Right _ -> fail "unknown binding unexpectedly scoped"
+  -- Duplicating a scope never falls back to the generic lane: the
+  -- shared (owner, info) key is ambiguous even over identical
+  -- vectors. Forging the incoming slot to a dead local refuses at
+  -- the live-locals window instead of emitting an unsafe bind.
+  case awaitScopes of
+    firstScope : restScopes -> do
+      case validateFinishedMethodWithSpineScopes (awaitScopes ++ [firstScope]) [] []
+          [awaitIdentity] (contractLabels awaitMethods) awaitMethods (awaitMethods !! 1) of
+        Left got -> assert "duplicated scope refuses"
+          ("duplicate scheduling spine scope" `isInfixOf` got)
+        Right _ -> fail "duplicated scope unexpectedly admitted"
+      let forgedHead = firstScope { smsIncoming = [SpineRef 99] }
+      case validateFinishedMethodWithSpineScopes (forgedHead : restScopes) [] []
+          [awaitIdentity] (contractLabels awaitMethods) awaitMethods (awaitMethods !! 1) of
+        Left got -> assert "forged incoming slot refuses"
+          ("live locals" `isInfixOf` got)
+        Right _ -> fail "forged scope unexpectedly admitted"
+    _ -> fail "awaitPark scopes unexpectedly empty"
   case lowerParkedInputMethods awaitDoc awaitReq awaitAltBadLabel of
     Left got -> assert "placement disagreement refuses"
       (got == "parked placement disagrees with source block allocation")
@@ -181,13 +258,19 @@ main = do
   assert "old spelling resolves nothing in the renamed doc"
     (not (parkedInputShape awaitDocR awaitIdentity))
   awaitMethodsR <- right "renamed awaitPark lowering" (lowerParkedInputMethods awaitDocR awaitReqR awaitAltR)
-  checkFinishedContracts awaitReqR awaitMethodsR
+  -- Renamed resumes route through their scopes too; see below.
   case awaitMethodsR of
     [entryR, firstR, secondR] -> do
       assert "renamed pipeline lowers the same three methods"
         (map fmName awaitMethodsR == ["b10", "b11", "b12"])
-      assert "renamed unpack restores int[] across the bank erasure"
+      assert "renamed unpack binds the snapshot array before the info pop"
         ([ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+         , FArrayLoad, FStoreRef 17
+         , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;", FPop
+         , FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;", FStoreRef 2
+         , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 1
+         , FLoadRef 17, FArrayStore
+         , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 1
          , FArrayLoad, FCheckCast "[I"
          , FDup, FLdcInt 0, FArrayLoadInt, FI2L, FStoreWord 9
          , FDup, FLdcInt 1, FArrayLoadInt, FI2L, FStoreWord 11
@@ -198,6 +281,16 @@ main = do
          ] `isInfixOf` fmCode entryR
           && [ FLdcInt 10, FArrayLoad ] `isInfixOf` fmCode secondR)
     _ -> fail "renamed awaitPark did not lower to exactly three methods"
+  awaitScopesR <- right "renamed awaitPark scopes" (parkedSpineScopes awaitDocR awaitIdentityR 10)
+  assert "renamed scopes mirror the miniature slots under the renamed owner"
+    (awaitScopesR ==
+      [ SpineMethodScope awaitIdentityR (MethodInfo 11 ReturnPoint "b11" 1 0 1 0 1 False)
+          1 [2, 17] [2] [SpineRef 17]
+      , SpineMethodScope awaitIdentityR (MethodInfo 12 ReturnPoint "b12" 1 0 1 0 1 False)
+          1 [2] [2] []
+      ])
+  checkScopedContracts awaitReqR awaitMethodsR awaitScopesR
+  assertSpineEdges "renamed awaitPark" "hs/parksynth/ParkMini" awaitMethodsR [11, 12]
   assert "non-3 literal refuses" (not (parkedInputShape awaitDocBadLit awaitIdentity))
   assert "non-self back edge refuses" (not (parkedInputShape awaitDocBadSelf awaitIdentity))
   assert "renamed status primop refuses" (not (parkedInputShape awaitDocBadPrim awaitIdentity))
@@ -223,27 +316,47 @@ assert label condition = unless condition (fail label)
 right :: String -> Either String a -> IO a
 right label = either (fail . ((label ++ ": ") ++)) pure
 
--- | Every emitted parked method must satisfy the exact
--- finished-method contract (saved-root windows, W1/array/cast
--- windows, call/return status): the envelope replays this same
--- validator, so a green check here is the envelope gate in
--- miniature. The awaitPark negative below proves the saved-root
--- window discriminates (a dropped bank restore refuses).
-checkFinishedContracts :: ModuleRequest -> [FinishedMethod] -> IO ()
-checkFinishedContracts req methods = mapM_ checkOne methods
-  where
-    -- The request rows name each placed entry; every method info
-    -- index rides along so resume/private names resolve exactly as
-    -- the envelope's placement label map does (entry plus
-    -- continuation globals per binding).
-    provided = [mbId b | b <- mrBindings req]
-    checkOne m = case validateFinishedMethod provided (contractLabels methods) methods m of
-      Right () -> pure ()
-      Left why -> fail ("finished-method contract rejects " ++ fmName m ++ ": " ++ why)
-
+-- | Placement label map for method validation: the request rows
+-- name each placed entry, and every method info index rides along
+-- so resume/private names resolve exactly as the envelope's
+-- placement label map does (entry plus continuation globals per
+-- binding).
 contractLabels :: [FinishedMethod] -> [(LM.Identity, Integer)]
 contractLabels methods =
   [(fmBinding m, toInteger (miIndex info)) | m <- methods, info <- fmInfos m]
+
+-- | Every lowered parked method under its source-derived scheduling
+-- spine scopes, mirroring @checkFinishedContracts@ through
+-- @validateFinishedMethodWithSpineScopes@: entries and the private
+-- sat action carry no scope and keep the exact generic behaviour,
+-- while every resume must match exactly one source scope. The
+-- duplicated-scope negative below proves the validator never falls
+-- back to the generic lane over an ambiguous scope set.
+checkScopedContracts :: ModuleRequest -> [FinishedMethod] -> [SpineMethodScope] -> IO ()
+checkScopedContracts req methods scopes = mapM_ checkOne methods
+  where
+    provided = [mbId b | b <- mrBindings req]
+    checkOne m = case validateFinishedMethodWithSpineScopes scopes [] [] provided
+        (contractLabels methods) methods m of
+      Right () -> pure ()
+      Left why -> fail ("scoped finished-method contract rejects " ++ fmName m ++ ": " ++ why)
+
+-- | Scheduling-spine frame edges of emitted methods: the owned
+-- @infos@ push windows (@ModuleCodeWriter.ownedResumeReferences@
+-- shape @aload_1, aload_0, getfield infos, ldc label, aaload,
+-- pushInfo@). Sibling-call @f.next@ installs share the @infos@ load
+-- but never the @pushInfo@ call, so only installed resumes land
+-- here; the edge set must equal the resume info indices exactly.
+pushInfoEdges :: String -> [FinishedOp] -> [Int]
+pushInfoEdges owner code =
+  [n | (FLoadRef 1 : FLoadRef 0 : FGetField o "infos" "[Lghcjvm/rts/Info;" : FLdcInt n
+      : FArrayLoad : FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V" : _)
+      <- tails code, o == owner]
+
+assertSpineEdges :: String -> String -> [FinishedMethod] -> [Int] -> IO ()
+assertSpineEdges name owner methods expected =
+  assert (name ++ " pushInfo edges cover exactly the resume infos")
+    (concatMap (pushInfoEdges owner . fmCode) methods == expected)
 
 unit, modul :: String
 unit = "parksynth"
@@ -559,7 +672,22 @@ checkReader = do
     (map miIndex infos == [20, 21, 22, 23]
       && [miKind i | i <- infos] == [Function, ReturnPoint, ReturnPoint, ReturnPoint])
   methods <- right "readerChild lowering" (lowerParkedInputMethods readerDoc readerReq readerAlt)
-  checkFinishedContracts readerReq methods
+  -- Scoped validation below covers entry and resumes together.
+  -- All site binders are VOID, so the slot environment holds only
+  -- the done MVar# at slot 2: the first two resumes save and restore
+  -- it with no incoming binds, and the int-return resume is empty.
+  readerScopes <- right "readerChild scopes" (parkedSpineScopes readerDoc readerIdentity 20)
+  assert "readerChild scopes pin the placed resumes and slots"
+    (readerScopes ==
+      [ SpineMethodScope readerIdentity (MethodInfo 21 ReturnPoint "b21" 0 0 0 0 1 False)
+          1 [2] [2] []
+      , SpineMethodScope readerIdentity (MethodInfo 22 ReturnPoint "b22" 0 0 0 0 1 False)
+          1 [2] [2] []
+      , SpineMethodScope readerIdentity (MethodInfo 23 ReturnPoint "b23" 0 0 0 0 0 False)
+          0 [] [] []
+      ])
+  checkScopedContracts readerReq methods readerScopes
+  assertSpineEdges "readerChild" "hs/parksynth/ParkMini" methods [21, 22, 23]
   assert "readerChild lowers to entry plus three resumes"
     (map fmName methods == ["b20", "b21", "b22", "b23"])
   assert "readerChild methods carry the request hashes and descriptor"
@@ -585,7 +713,12 @@ checkReader = do
   assert "renamed emit callee admits by body"
     (parkedInputShape readerDocR readerIdentity)
   methodsR <- right "renamed emit lowering" (lowerParkedInputMethods readerDocR readerReqR readerAltR)
-  checkFinishedContracts readerReqR methodsR
+  -- Renamed resumes route through their scopes too; see below.
+  readerScopesR <- right "renamed readerChild scopes" (parkedSpineScopes readerDocR readerIdentity 20)
+  assert "renamed readerChild scopes match the miniature slots"
+    (readerScopesR == readerScopes)
+  checkScopedContracts readerReqR methodsR readerScopesR
+  assertSpineEdges "renamed readerChild" "hs/parksynth/ParkMini" methodsR [21, 22, 23]
   assert "renamed emit call targets the placed sibling entry"
     ([ FLoadRef 0, FGetField "hs/parksynth/ParkMini" "infos" "[Lghcjvm/rts/Info;"
      , FLdcInt 40, FArrayLoad
@@ -734,7 +867,50 @@ checkWorkProg = do
     (map miIndex infos == [30, 31, 32, 33, 34, 35, 36, 37]
       && miFormalArity (last infos) == 1 && miIncomingR (last infos) == 1)
   methods <- right "$wprog lowering" (lowerParkedInputMethods workDoc workReq workAlt)
-  checkFinishedContracts workReq methods
+  -- Entry, resumes and the sat action validate together below: the
+  -- action and entry keep the generic lane while every resume must
+  -- match exactly one source scope.
+  -- The entry installs its first resume (pushInfo window for b31)
+  -- ahead of the MVar allocation, which banks the fresh MVar and
+  -- returns into the pushed resume: the chain and the scheduling
+  -- edge set stay complete.
+  case methods of
+    entryW : _ -> do
+      assert "$wprog entry installs its first resume"
+        ([ FLoadRef 1, FLoadRef 0, FGetField "hs/parksynth/ParkMini" "infos" "[Lghcjvm/rts/Info;"
+         , FLdcInt 31, FArrayLoad
+         , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+         ] `isInfixOf` fmCode entryW)
+      case (elemIndex (FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V") (fmCode entryW),
+          elemIndex (FInvokeSpecial "ghcjvm.rts.MVar" "<init>" "()V") (fmCode entryW)) of
+        (Just push, Just alloc) -> assert "resume push precedes the MVar allocation" (push < alloc)
+        _ -> fail "$wprog entry is missing its resume push or MVar allocation"
+    _ -> fail "$wprog lowering unexpectedly empty"
+  -- Slot environment over the six sites (all width 1): the new MVar#
+  -- at 3, the sat action at 4, the forked ThreadId# at 6, the taken
+  -- value binders at 7 and 8. Each suspension binds exactly the bank
+  -- value its continuation still names: the MVar#, the sat Pap, the
+  -- ThreadId#, then nothing (the take reads its MVar from the local
+  -- and the tail binds nothing). Live sets add the payloads still
+  -- named downstream.
+  workScopes <- right "$wprog scopes" (parkedSpineScopes workDoc workIdentity 30)
+  assert "$wprog scopes pin the placed resumes and slots"
+    (workScopes ==
+      [ SpineMethodScope workIdentity (MethodInfo 31 ReturnPoint "b31" 1 0 1 0 0 False)
+          0 [3, 4, 6] [] [SpineRef 3]
+      , SpineMethodScope workIdentity (MethodInfo 32 ReturnPoint "b32" 1 0 1 0 1 False)
+          1 [3, 4, 6] [3] [SpineRef 4]
+      , SpineMethodScope workIdentity (MethodInfo 33 ReturnPoint "b33" 1 0 1 0 1 False)
+          1 [3, 6] [3] [SpineRef 6]
+      , SpineMethodScope workIdentity (MethodInfo 34 ReturnPoint "b34" 0 0 0 0 1 False)
+          1 [3] [3] []
+      , SpineMethodScope workIdentity (MethodInfo 35 ReturnPoint "b35" 0 0 0 0 1 False)
+          1 [3] [3] []
+      , SpineMethodScope workIdentity (MethodInfo 36 ReturnPoint "b36" 1 0 1 0 0 False)
+          0 [] [] []
+      ])
+  checkScopedContracts workReq methods workScopes
+  assertSpineEdges "$wprog" "hs/parksynth/ParkMini" (init methods) [31, 32, 33, 34, 35, 36]
   let mvarIdent = binderIdent (localB "ipv1" 0 [unliftedR])
       satIdent = binderIdent workSatB
   workRow <- right "$wprog private-function row" (parkedPrivateFunctionRow workDoc workIdentity 30)
@@ -1078,6 +1254,69 @@ checkCaptured path = do
   workLayout <- right "captured $wprog layout" (parkedResumeLayout doc (cap "$wprog"))
   assert "captured $wprog layout matches the miniature"
     (workLayout == [(1, 0, 0), (1, 1, 0), (1, 1, 0), (0, 1, 0), (0, 1, 0), (1, 0, 0)])
+  -- Scopes are base-parameterized but slot-geometry is
+  -- base-independent: the captured binders carry the same rep
+  -- sequences as the miniatures (awaitPark tid/unlifted plus the
+  -- triple-int site binders and int lanes; readerChild VOID sites;
+  -- $wprog unlifted/lifted sites), so the stated bases below pin
+  -- only the info labels while every slot matches the miniature
+  -- hand-derivation.
+  awaitScopesC <- right "captured awaitPark scopes" (parkedSpineScopes doc (cap "awaitPark") 60)
+  assert "captured awaitPark scopes match the miniature slots at base 60"
+    (awaitScopesC ==
+      [ SpineMethodScope (cap "awaitPark") (MethodInfo 61 ReturnPoint "b61" 1 0 1 0 1 False)
+          1 [2, 17] [2] [SpineRef 17]
+      , SpineMethodScope (cap "awaitPark") (MethodInfo 62 ReturnPoint "b62" 1 0 1 0 1 False)
+          1 [2] [2] []
+      ])
+  readerScopesC <- right "captured readerChild scopes" (parkedSpineScopes doc (cap "readerChild") 70)
+  assert "captured readerChild scopes match the miniature slots at base 70"
+    (readerScopesC ==
+      [ SpineMethodScope (cap "readerChild") (MethodInfo 71 ReturnPoint "b71" 0 0 0 0 1 False)
+          1 [2] [2] []
+      , SpineMethodScope (cap "readerChild") (MethodInfo 72 ReturnPoint "b72" 0 0 0 0 1 False)
+          1 [2] [2] []
+      , SpineMethodScope (cap "readerChild") (MethodInfo 73 ReturnPoint "b73" 0 0 0 0 0 False)
+          0 [] [] []
+      ])
+  workScopesC <- right "captured $wprog scopes" (parkedSpineScopes doc (cap "$wprog") 80)
+  assert "captured $wprog scopes match the miniature slots at base 80"
+    (workScopesC ==
+      [ SpineMethodScope (cap "$wprog") (MethodInfo 81 ReturnPoint "b81" 1 0 1 0 0 False)
+          0 [3, 4, 6] [] [SpineRef 3]
+      , SpineMethodScope (cap "$wprog") (MethodInfo 82 ReturnPoint "b82" 1 0 1 0 1 False)
+          1 [3, 4, 6] [3] [SpineRef 4]
+      , SpineMethodScope (cap "$wprog") (MethodInfo 83 ReturnPoint "b83" 1 0 1 0 1 False)
+          1 [3, 6] [3] [SpineRef 6]
+      , SpineMethodScope (cap "$wprog") (MethodInfo 84 ReturnPoint "b84" 0 0 0 0 1 False)
+          1 [3] [3] []
+      , SpineMethodScope (cap "$wprog") (MethodInfo 85 ReturnPoint "b85" 0 0 0 0 1 False)
+          1 [3] [3] []
+      , SpineMethodScope (cap "$wprog") (MethodInfo 86 ReturnPoint "b86" 1 0 1 0 0 False)
+          0 [] [] []
+      ])
+  awaitRowsC <- right "captured awaitPark private rows" (parkedPrivateFunctionRows doc (cap "awaitPark") 60)
+  assert "captured awaitPark carries no private rows" (awaitRowsC == [])
+  readerRowsC <- right "captured readerChild private rows" (parkedPrivateFunctionRows doc (cap "readerChild") 70)
+  assert "captured readerChild carries no private rows" (readerRowsC == [])
+  -- The captured $wprog sat is the source-local @$wprog_sat@
+  -- closure capturing exactly the new MVar# (@ipv1@); the row pins
+  -- the placed action label 87 with the reader's @int#@ contract.
+  workRowsC <- right "captured $wprog private rows" (parkedPrivateFunctionRows doc (cap "$wprog") 80)
+  assert "captured $wprog carries its single source-proven sat row"
+    (workRowsC ==
+      [ LocalFunctionInfo (cap "$wprog")
+        (AstIdent BindingEntity Nothing Nothing "v" "$wprog_sat" Nothing (Just 0))
+        [LocalFunctionCaseAlternative 0, LocalFunctionLetBody]
+        87 87 1 [] ["int"]
+        [AstIdent BindingEntity Nothing Nothing "v" "ipv1" Nothing (Just 0)]
+        [LocalFunctionCapture
+          (AstIdent BindingEntity Nothing Nothing "v" "ipv1" Nothing (Just 0))
+          [AstIdent BindingEntity Nothing Nothing "v" "ipv1" Nothing (Just 0)]]
+        [LexicalCapture
+          (AstIdent BindingEntity Nothing Nothing "v" "ipv1" Nothing (Just 0)) [AstRep "unlifted"]]
+        0 1
+      ])
   case lowerParkedInputMethods doc bareReq (bareAlt (cap "readerChild")) of
     Left got -> assert "unplaced lowering refuses"
       (got == "parked binding placement is not a unique request row")

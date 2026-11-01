@@ -1408,15 +1408,44 @@ public final class ModuleEnvelopeMainCheck {
   private static void sourceParkedPrivateChecks(Path path) throws Exception {
     byte[] source = Files.readAllBytes(path);
     Map<String, Object> envelope = sourceEnvelope(source);
-    // The private row carries $wprog past its row-ownership gate
-    // (previously refused as multiple executable FUNCTIONs); the
-    // pipeline now reaches the writer's word-frame gate at b0, a
-    // separately reported seam (source-proven mixed lanes). Pin that
-    // exact handoff: ownership passes, writer b0 refuses. When the
-    // writer seam resolves, this becomes a success assertion.
+    // The scheduling-spine scopes route every parked suspension
+    // group past the generic REF lane: the private sat-action row
+    // owns $wprog's contract while the spine scopes own the frame
+    // geometry, and the pipeline emits. Pin the exact handoff: the
+    // three parked entries keep their source-placed labels.
     try {
       Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(
           Json.render(envelope).getBytes(StandardCharsets.UTF_8));
+      Map<String, Object> link = Json.obj(
+          Json.parse(entries.get("hs/main/Main.link.json")), "link");
+      boolean awaitEntry = false;
+      boolean readerEntry = false;
+      boolean wprogEntry = false;
+      for (Object value : Json.arr(link.get("bindings"), "link.bindings")) {
+        Map<String, Object> row = Json.obj(value, "binding");
+        if (!"function".equals(row.get("kind"))) continue;
+        String name = Json.str(Json.obj(row.get("id"), "id").get("name"), "id.name");
+        if ("awaitPark".equals(name)) awaitEntry = row.get("label").equals(0);
+        if ("readerChild".equals(name)) readerEntry = row.get("label").equals(5);
+        if ("$wprog".equals(name)) wprogEntry = row.get("label").equals(11);
+      }
+      check("parked awaitPark link row keeps its entry label", awaitEntry);
+      check("parked readerChild link row keeps its entry label", readerEntry);
+      check("parked $wprog link row keeps its entry label", wprogEntry);
+    } catch (FinishedModuleReplay.FinishedRefused refused) {
+      check("parked envelope builds through the scheduling spine (got: "
+          + refused.getMessage() + ")", false);
+    }
+    // Without the private row the sat action is still owned, now by
+    // its spine-private exclusion; the envelope keeps building with
+    // the same entry label. Without the scopes the groups fall back
+    // to the generic REF lane and refuse: the scopes carry the
+    // scheduling route, never the row alone.
+    try {
+      Map<String, Object> noRow = sourceEnvelope(source);
+      noRow.remove("local_function_infos");
+      Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(
+          Json.render(noRow).getBytes(StandardCharsets.UTF_8));
       Map<String, Object> link = Json.obj(
           Json.parse(entries.get("hs/main/Main.link.json")), "link");
       boolean wprogEntry = false;
@@ -1427,15 +1456,14 @@ public final class ModuleEnvelopeMainCheck {
           wprogEntry = row.get("label").equals(11);
         }
       }
-      check("parked $wprog link row keeps its entry label", wprogEntry);
+      check("parked $wprog builds without the private row via spine privacy", wprogEntry);
     } catch (FinishedModuleReplay.FinishedRefused refused) {
-      check("parked private sat action passes row ownership to the writer gate",
-          refused.getMessage().contains("REF case mixes a word-frame profile")
-              && refused.getMessage().contains("b0"));
+      check("parked $wprog builds without the private row via spine privacy (got: "
+          + refused.getMessage() + ")", false);
     }
-    Map<String, Object> noRow = sourceEnvelope(source);
-    noRow.remove("local_function_infos");
-    expectSourceEnvelopeRefused("parked envelope without the private row refuses", noRow);
+    Map<String, Object> noScopes = sourceEnvelope(source);
+    noScopes.remove("spine_scopes");
+    expectSourceEnvelopeRefused("parked envelope without scopes refuses the generic lane", noScopes);
     Map<String, Object> base = sourceEnvelope(source);
     Map<String, Object> row = parkedPrivateRow(base);
     row.put("label", 19);

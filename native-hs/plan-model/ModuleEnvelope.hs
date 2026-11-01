@@ -177,7 +177,12 @@ import ModuleStmEntrySeqRebox (checkStmEntrySeqReboxJoin, lowerStmEntrySeqReboxM
 import ModuleStmEntrySeqLiteral (checkStmEntrySeqLiteralJoin, literalShape, lowerStmEntrySeqLiteralMethods)
 import ModuleStmMainLower (checkStmMainJoinWith, mainBindingItem, mainMain1Shape, mainRunContinuationShape, mainRunForwardShape, mainWMainShape, mainWRunImportShape)
 import ModuleStmMainTables (mkMainTables)
-import ModuleParkedInputLower (lowerParkedInputMethods, parkedInputShape)
+import ModuleParkedInputLower
+  ( lowerParkedInputMethods
+  , parkedInputShape
+  , parkedPrivateFunctionRows
+  , parkedSpineScopes
+  )
 import ModuleStmApp (catchRetryAppShape, catchStmAppShape)
 import ModuleStmAppLower (catchStmDirectDiagnosis, lowerCatchRetryAppMethod, lowerCatchStmDirectMethod, lowerCatchStmSatMethod)
 import ModuleStmSatActionLower (lowerCatchStmSatActionMethod)
@@ -1464,7 +1469,8 @@ buildLibraryEnvelope doc req methods = do
         [LM.StaticEntry ident (collectionStaticKindOf classified doc ident) | ident <- statics]
   bodyLiterals <- invalid (deriveBodyLiterals doc req)
   spineScopes <- deriveSpineScopes doc (mrBodyAlts req)
-  Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) bodyLiterals methods
+  parkedRows <- deriveParkedLocalRows doc (mrBodyAlts req)
+  Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req) ++ parkedRows) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) bodyLiterals methods
     libraries statics (libraryDataBindings req) bindings (runtimeImportRows req) staticRows ctors defs spineScopes)
 
 -- | Request call sites retain a "void" placeholder per erased formal so
@@ -2063,12 +2069,36 @@ nativeBanks ident spells = do
 -- spine-shaped alternative contradicts the placed envelope itself.
 deriveSpineScopes :: AstDoc -> [RefBodyAlt] -> Either EnvelopeRefusal [SpineMethodScope]
 deriveSpineScopes doc alts =
-  case mapM one [rbaIdent a | a <- alts, schedSeqShape doc (rbaIdent a)] of
+  case mapM one alts of
     Right scopess -> Right (concat scopess)
     Left why -> Left (InvalidDocument ("envelope spine scope disagrees with its placed info: " ++ why))
   where
-    one ident = case caseSpineScopes doc ident of
-      Right scopes -> Right scopes
+    -- Parked suspension bindings derive their scopes from the same
+    -- source proof the emitter uses (never the sequencing family);
+    -- every other alternative keeps the exact previous behavior.
+    one alt
+      | parkedInputShape doc (rbaIdent alt) =
+          case parkedSpineScopes doc (rbaIdent alt) (rbaLabel alt) of
+            Right scopes -> Right scopes
+            Left why -> Left why
+      | schedSeqShape doc (rbaIdent alt) =
+          case caseSpineScopes doc (rbaIdent alt) of
+            Right scopes -> Right scopes
+            Left why -> Left why
+      | otherwise = Right []
+
+-- | The envelope-carried parked private-function rows: the
+-- source-derived sat-action row per parked binding that owns one,
+-- assembled here (never attached by the producer), so every
+-- envelope path joins the same record the scope derivation proves.
+deriveParkedLocalRows :: AstDoc -> [RefBodyAlt] -> Either EnvelopeRefusal [LocalFunctionInfo]
+deriveParkedLocalRows doc alts =
+  case mapM one [a | a <- alts, parkedInputShape doc (rbaIdent a)] of
+    Right rowss -> Right (concat rowss)
+    Left why -> Left (InvalidDocument ("envelope parked row disagrees with its placed info: " ++ why))
+  where
+    one alt = case parkedPrivateFunctionRows doc (rbaIdent alt) (rbaLabel alt) of
+      Right rows -> Right rows
       Left why -> Left why
 
 buildCollectionEnvelope :: AstDoc -> ModuleRequest -> CollectionAssembly -> Either EnvelopeRefusal Envelope
@@ -2098,7 +2128,8 @@ buildCollectionEnvelope doc req casm = do
         [LM.StaticEntry ident (collectionStaticKindOf classified doc ident) | ident <- cgStatics geo]
   bodyLiterals <- invalid (deriveBodyLiterals doc req)
   spineScopes <- deriveSpineScopes doc (mrBodyAlts req)
-  Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) bodyLiterals methods
+  parkedRows <- deriveParkedLocalRows doc (mrBodyAlts req)
+  Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req) ++ parkedRows) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) bodyLiterals methods
     (cgImports geo) (cgStatics geo) (cgData geo)
     entryId (peDeclaringModule entry) entryLabel bindings (runtimeImportRows req) staticRows ctors defs spineScopes)
 

@@ -146,7 +146,7 @@ import ModulePrivateInfo
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, localFunctionMethodInfo)
 import ModuleRefCaseLower (caseMethodInfos, casePrivateInfos)
 import ModuleParkedInputLower
-  (parkedBlockLayout, parkedInputShape, parkedMethodInfos, checkParkedPrivateFunctionRow)
+  (parkedBlockLayout, parkedInputShape, parkedMethodInfos, parkedPrivateFunctionRows, parkedSpineScopes)
 import ModuleStmAppLower (stmSatPrivateMethodInfos)
 import ModuleStmEntrySeq (entrySeqFacts, entrySeqResumeInfos, entrySeqShape)
 import ModuleStmEntrySeqBypass (bypassBranchFacts, bypassBranchResumeInfos, bypassBranchShape, bypassFacts, bypassResumeInfos, bypassShape)
@@ -541,10 +541,10 @@ collectEntryMethods doc req = do
                 memberLexicalClaims = [row | row <- bodyAltLexicalInfos alt, lexicalInfoFunction row /= Nothing]
                 -- Parked private-function rows never join the claims
                 -- prefix: their MethodInfo joins through the parked
-                -- private tail below, and they are verified
-                -- separately against the source-proven sat contract.
-                -- This keeps the prefix comparison stable once the
-                -- producer attaches the row to the parked alt.
+                -- private tail below. Rows never ride the alt; the
+                -- envelope derives them beside the spine scopes from
+                -- the same source proof, so the prefix comparison
+                -- stays stable by construction.
                 parkedLocals = if parkedInputShape doc (cmBinding cm)
                   then [] else map localFunctionMethodInfo (bodyAltLocalFunctionInfos alt)
                 claims = collectionInfo cm : map algebraicMethodInfo (bodyAltAlgebraicInfos alt)
@@ -586,19 +586,18 @@ collectEntryMethods doc req = do
                   (Left "collection parked info claims disagree with source")
                 unless (null schedPrivs && null satPrivs)
                   (Left "collection parked entry carries no spine/sat private rows")
-                -- The parked private-function row rides the alt's
-                -- local-function rows (never the claims prefix: its
-                -- MethodInfo already joins through the private tail
-                -- below). Verify a supplied row against the
-                -- source-proven sat contract; absence is transitional
-                -- until the producer attaches the row, and the Java
-                -- ownership gate still refuses without it.
-                case bodyAltLocalFunctionInfos alt of
-                  [] -> pure ()
-                  [row] -> case checkParkedPrivateFunctionRow doc (cmBinding cm) (cmLabel cm) row of
-                    Left why -> Left ("collection parked private-function row disagrees with source: " ++ why)
-                    Right () -> pure ()
-                  _ -> Left "collection parked binding carries more than its one private-function row"
+                -- The parked private-function row and spine scopes
+                -- never ride the alt: the envelope derives both from
+                -- the same source proof. Prove here that both
+                -- derivations succeed (the envelope re-derives the
+                -- identical vectors), failing closed on source or
+                -- placement disagreement.
+                case parkedPrivateFunctionRows doc (cmBinding cm) (cmLabel cm) of
+                  Left why -> Left ("collection parked private-function derivation disagrees with source: " ++ why)
+                  Right _ -> pure ()
+                case parkedSpineScopes doc (cmBinding cm) (cmLabel cm) of
+                  Left why -> Left ("collection parked spine-scope derivation disagrees with source: " ++ why)
+                  Right _ -> pure ()
                 pure privates
               else pure []
             unless (null (bodyAltResumes alt) || parkedInputShape doc (cmBinding cm)) $ do

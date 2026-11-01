@@ -70,7 +70,12 @@ module ModuleParkedInputLower
   , parkedBlockLayout
   , parkedPrivateCount
   , parkedPrivateFunctionRow
+  , parkedPrivateFunctionRows
   , checkParkedPrivateFunctionRow
+  , parkedSpineScopes
+  , parkedRefBinders
+  , parkedLiveAfter
+  , parkedSpineArraySlot
   , lowerParkedInputMethods
   , parkedYieldOps
   , parkedWaitReadOps
@@ -661,6 +666,95 @@ checkParkedPrivateFunctionRow doc ident base row = do
   unless (row == expected)
     (Left "parked private-function row disagrees with the source-proven sat contract")
 
+-- | The envelope-carried private-function rows for one parked
+-- binding: the single source-proven sat-action row for @$wprog@,
+-- none for every other parked role. Anything beyond the single
+-- proven sat refuses; the envelope assembles exactly this vector
+-- (never a producer-attached row), so every envelope path and the
+-- CAF ownership join the same source-derived record.
+parkedPrivateFunctionRows :: AstDoc -> LM.Identity -> Integer -> Either String [LocalFunctionInfo]
+parkedPrivateFunctionRows doc ident base = case parkedPrivateCount doc ident of
+  Right 0 -> Right []
+  Right 1 -> fmap (:[]) (parkedPrivateFunctionRow doc ident base)
+  Right _ -> Left "parked private-function rows beyond the single proven sat are not supported"
+  Left why -> Left why
+
+-- | Locals live after one suspension site: free locals of every
+-- later continuation, in first-use order. Globals, VOID and the
+-- state token never take slots (see 'parkedFree').
+parkedLiveAfter :: [ParkedSite] -> Int -> [AstIdent]
+parkedLiveAfter sites i =
+  nub (concatMap (parkedFree . psCont) (drop (i + 1) sites))
+
+-- | First free local past the width-aware parked environment: the
+-- slot for the entry-delivered snapshot array the first @awaitPark@
+-- resume binds before its info pop. Deterministic in the same binder
+-- lists the lowering allocates, so emitter and scope derivation
+-- agree on the slot by construction.
+parkedSpineArraySlot :: [AstBinder] -> [[AstBinder]] -> Either String Int
+parkedSpineArraySlot formals siteBinders =
+  fmap (2 +) (bindersWidth [b | b <- formals ++ concat siteBinders, binderReps b /= []])
+
+-- | Source-bound scheduling-spine scopes for the parked resumes of
+-- one binding, mirroring 'caseSpineScopes' over the parked proof:
+-- one scope per suspension site, carrying the exact placed resume
+-- info, the LIFO payload pop locals (reverse source-saved order
+-- mapped to source slots) and the ordered incoming bindings (the
+-- emitted prologue binds, reference lane only). Saved-word lanes
+-- stay outside the payload vector exactly as the emitter pops them
+-- through the word stack. The first @awaitPark@ resume binds the
+-- entry-delivered snapshot array (its site contributes no live
+-- reference, which the guard pins); every other resume declares
+-- exactly the emitted site binds. Anything the emitter cannot spell
+-- refuses here, so the envelope never declares a scope its methods
+-- fail. Foreign leaves prove no skeleton and carry no scopes
+-- (the fan-out over all bindings needs the empty vector, never a
+-- refusal, exactly like 'requestSpineScopes' outside the
+-- sequencing family).
+parkedSpineScopes :: AstDoc -> LM.Identity -> Integer -> Either String [SpineMethodScope]
+parkedSpineScopes doc ident base
+  | parkedForeignShape doc ident = Right []
+  | otherwise = do
+      skel <- parkedSkeleton doc ident
+      layout <- parkedResumeLayout doc ident
+      infos <- parkedMethodInfos doc ident base
+      env <- parkedSlotEnv (skFormals skel) (map psBinders (skSites skel))
+      arraySlot <- parkedSpineArraySlot (skFormals skel) (map psBinders (skSites skel))
+      let wordIds = parkedWordLaneIds (skFormals skel) (skBody skel)
+          saves = parkedSiteSaves (skFormals skel) (skSites skel)
+          sites = skSites skel
+          resumeInfos = take (length layout) (drop 1 infos)
+          awaitFirst = isRight (checkAwaitPark doc ident)
+      unless (length resumeInfos == length layout && length saves == length sites)
+        (Left "parked spine scope count disagrees with source")
+      mapM (one env wordIds awaitFirst arraySlot sites)
+        (zip3 [0 :: Int ..] (zip3 saves layout resumeInfos) sites)
+  where
+    one env wordIds awaitFirst arraySlot sites
+      (i, (saved, (incomingR, savedR, savedW), info), site) = do
+      unless (miKind info == ReturnPoint)
+        (Left "parked spine scope info is not a resume")
+      unless (toInteger (miIndex info) == base + 1 + toInteger i
+          && miName info == "b" ++ show (base + 1 + toInteger i))
+        (Left "parked spine scope label disagrees with source block allocation")
+      unless (miSavedR info == savedR && miSavedW info == savedW
+          && miIncomingR info == incomingR)
+        (Left "parked spine scope liveness disagrees with placed info")
+      savedSlots <- mapM (parkedSlot env)
+        [v | v <- reverse saved, v `notElem` wordIds]
+      incoming <- if awaitFirst && i == 0 then do
+          unless (null (parkedRefBinders site))
+            (Left "parked awaitPark snapshot site would drop a live reference")
+          Right [SpineRef arraySlot]
+        else map SpineRef <$> mapM (parkedSlot env) (parkedRefBinders site)
+      let live = nub (savedSlots ++ map incomingSlot incoming
+            ++ [slot | v <- parkedLiveAfter sites i, Just slot <- [lookup v env]])
+      unless (miSavedR info == length savedSlots)
+        (Left "parked spine scope saved lanes disagree with placed info")
+      unless (if miIncomingR info == 0 then null incoming else length incoming <= 2)
+        (Left "parked spine scope incoming lanes disagree with placed info")
+      Right (SpineMethodScope ident info (length savedSlots) live savedSlots incoming)
+
 -- | Re-derived info rows, mirroring @caseMethodInfos@
 -- (@ModuleRefCaseLower.hs:252@): the entry row plus one
 -- @ReturnPoint@ row per resume, then one private @FUNCTION@ row per
@@ -968,25 +1062,41 @@ parkedBankLoad "word" n =
 parkedBankLoad _ n =
   [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt n, FArrayLoad]
 
+-- | Candidate incoming binders of one resume, in bind order:
+-- non-VOID site binders the continuation still names. The emitter
+-- stages exactly these from the delivered bank value, and the
+-- spine-scope derivation declares exactly these slots, so the two
+-- agree by construction.
+parkedBindCandidates :: ParkedSite -> [AstBinder]
+parkedBindCandidates site =
+  [b | b <- psBinders site
+     , binderReps b /= [], binderIdent b `elem` parkedFree (psCont site)]
+
+-- | Reference-lane incoming binders of one resume, in bind order.
+-- The delivered bank value is always a reference (the snapshot
+-- array, the @MVar#@, the Pap, the @ThreadId#@, the taken value);
+-- word-lane binders never arrive from it. Multi-lane products
+-- unpack from the single delivered reference inside the resume
+-- instead (the @awaitPark@ first-resume precedent).
+parkedRefBinders :: ParkedSite -> [AstIdent]
+parkedRefBinders site =
+  [binderIdent b | b <- parkedBindCandidates site
+                 , binderReps b `elem`
+                   [[AstRep "lifted"], [AstRep "addr"], [AstRep "unlifted"]]]
+
 -- | Result binds of one resume: the site binders that the
 -- continuation still names reload from the delivered @f.r[0]@ before
 -- any saved pop can disturb the bank, mirroring @schedBindResult@
--- (@ModuleRefCaseLower.hs:1016-1031@). The delivered bank value is
--- always a reference (the snapshot array, the @MVar#@, the Pap, the
--- @ThreadId#@, the taken value); a word-lane binder named here has
--- no int bank to arrive from and refuses, so multi-lane products
--- unpack from the delivered reference inside the resume instead
--- (the @awaitPark@ first-resume precedent).
+-- (@ModuleRefCaseLower.hs:1016-1031@). A word-lane binder named here
+-- has no int bank to arrive from and refuses, exactly as before.
 parkedResultBinds :: [(AstIdent, Int)] -> ParkedSite -> Either String [FinishedOp]
-parkedResultBinds env site = fmap concat (mapM bind
-  [b | b <- psBinders site
-     , binderReps b /= [], binderIdent b `elem` parkedFree (psCont site)])
+parkedResultBinds env site = do
+  let cands = parkedBindCandidates site
+  unless (all (\b -> binderReps b `elem`
+      [[AstRep "lifted"], [AstRep "addr"], [AstRep "unlifted"]]) cands)
+    (Left "parked resume result binder is outside the reference lane")
+  fmap concat (mapM bindRef cands)
   where
-    bind b = case binderReps b of
-      [AstRep "lifted"] -> bindRef b
-      [AstRep "addr"] -> bindRef b
-      [AstRep "unlifted"] -> bindRef b
-      _ -> Left "parked resume result binder is outside the reference lane"
     bindRef b = do
       slot <- parkedSlot env (binderIdent b)
       pure (parkedBankRef 0 ++ [FStoreRef slot])
@@ -1204,6 +1314,12 @@ lowerWorkProg doc req alt facts = do
       let entry = FinishedMethod ident owner ("b" ++ show base) parkedDescriptor
             (mrDocHash req) (mrSrcHash req) maxLocals [entryInfo]
             (FLabel ("b" ++ show base) : reserveFor "reserve" sv1
+              -- The entry installs its first resume before
+              -- allocating: the allocator banks the fresh @MVar#@
+              -- and returns into the pushed resume, and the
+              -- scheduling-spine frame edges demand the complete
+              -- owned label set.
+              ++ [FLoadRef 1] ++ parkedInfo owner (base + 1) ++ parkedPushInfo
               ++ mvarAllocOps mvarSlot)
           first = FinishedMethod ident owner ("b" ++ show (base + 1)) parkedDescriptor
             (mrDocHash req) (mrSrcHash req) maxLocals [ri1]
@@ -1354,9 +1470,9 @@ lowerAwaitPark doc req alt = do
   let owner = parkedOwner doc
       sites = apSites facts
   env <- parkedSlotEnv formals (map psBinders sites)
+  arraySlot <- parkedSpineArraySlot formals (map psBinders sites)
   let wordIds = parkedWordLaneIds formals body
-  width <- bindersWidth [b | b <- formals ++ concatMap psBinders sites, binderReps b /= []]
-  let maxLocals = 2 + width
+      maxLocals = arraySlot + 1
       reserveFor helper saves = parkedReserve helper
         (length (filter (`elem` wordIds) saves)) (length saves + 1)
   tidSlot <- parkedSlot env (apTid facts)
@@ -1390,12 +1506,26 @@ lowerAwaitPark doc req alt = do
             (mrDocHash req) (mrSrcHash req) maxLocals [resumeInfo1]
             (FLabel ("b" ++ show (base + 1))
               : reserveFor "reserveCurrentSegment" sv2
-              -- The bank erases the snapshot to @Object@: restore the
-              -- exact @int[]@ type before the first indexed load, or
-              -- the JVM verifier rejects @iaload@ on @Object@.
-              ++ parkedBankRef 0 ++ [FCheckCast "[I"] ++ unpack
+              -- The delivered bank value is the snapshot array: bind
+              -- it to its slot before the info pop (the spine
+              -- prologue binds the incoming value first), then
+              -- discard, restore the parked thread, and unpack the
+              -- lanes from the local. The bank erases the snapshot
+              -- to @Object@: restore the exact @int[]@ type before
+              -- the first indexed load, or the JVM verifier rejects
+              -- @iaload@ on @Object@.
+              ++ parkedBankRef 0 ++ [FStoreRef arraySlot]
               ++ parkedDiscard
               ++ pops1
+              -- The int-array cast window demands the cast be fed by
+              -- a Fiber.r bank load, while the spine prologue binds
+              -- the array to its local before the info pop: republish
+              -- the array to bank slot one after the pops, then load
+              -- it back for the cast. Slot one is method scratch
+              -- (written after the last pop, read at once); the
+              -- delivered slot zero is already consumed by the pop.
+              ++ parkedStoreRef 1 [FLoadRef arraySlot]
+              ++ parkedBankRef 1 ++ [FCheckCast "[I"] ++ unpack
               -- The popped payload is dead after the pop (the
               -- snapshot array was fully unpacked above; the thread
               -- lives on in its local), but the VOID resume must

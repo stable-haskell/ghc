@@ -116,6 +116,7 @@ import FinishedMethod
     )
   , InfoKind (..)
   , MethodInfo (..)
+  , SpineMethodScope
   , fmBinding
   , fmCode
   , fmDescriptor
@@ -187,7 +188,7 @@ import ModuleLocalFunctionInfo (LocalFunctionInfo (..), localFunctionMethodInfo)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
 import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, ModuleRequest, mrConstructors, mrDocHash, mrSrcHash, mrImports, mrStatics, rbaIdent, mrBodyAlts)
 import ModuleRefCaseLower (lowerRefCaseMethods, caseShape, requestSpineScopes)
-import ModuleParkedInputLower (lowerParkedInputMethods, parkedInputShape)
+import ModuleParkedInputLower (lowerParkedInputMethods, parkedInputShape, parkedSpineScopes)
 import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
 import ModuleRefTailLower (RefInfoDecl (..), refForwardShape)
 import ModuleRaiseTail (lowerRaiseTailMethod, raiseTailShape)
@@ -511,6 +512,18 @@ data CollectionAssembly = CollectionAssembly
 -- 'Left' and yields no assembly. The exact-Hello path above is
 -- untouched; this profile only opens the method count, the info
 -- geometry and the table layout.
+--
+-- Parked suspension bindings derive their scheduling-spine scopes
+-- from the same source proof the emitter uses (never the sequencing
+-- family); every other binding keeps the exact previous behavior.
+-- The base rides the placed collection label the emitter lowered
+-- with, so scope info and method info agree by construction.
+assemblyParkedScopes :: AstDoc -> [CollectionMethod] -> LM.Identity -> Either String [SpineMethodScope]
+assemblyParkedScopes doc placements ident
+  | parkedInputShape doc ident = case [cmLabel cm | cm <- placements, cmBinding cm == ident] of
+      [label] -> parkedSpineScopes doc ident label
+      _ -> Left "collection parked binding is not exactly one placed method"
+  | otherwise = Right []
 assembleCollection
   :: AstDoc
   -> CollectionGeometry
@@ -551,7 +564,8 @@ assembleCollection doc geo req methods = do
   labelLists <- mapM (placementLabels doc geo placed) placements
   let labelMap = [(cmBinding cm, label) | (cm, labels) <- zip placements labelLists, label <- labels]
   spineScopes <- requestSpineScopes doc (nub (map fmBinding methods))
-  validateRequestFinishedMethodsWithScopes req provided labelMap spineScopes methods
+  parkedScopes <- concat <$> mapM (assemblyParkedScopes doc placements) (nub (map fmBinding methods))
+  validateRequestFinishedMethodsWithScopes req provided labelMap (spineScopes ++ parkedScopes) methods
   unless (freshMethods == methods)
     (Left "collection methods are not the adaptation of the bound entry plans")
   pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods caf)
