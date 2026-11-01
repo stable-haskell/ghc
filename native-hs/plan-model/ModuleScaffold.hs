@@ -185,14 +185,15 @@ import ModuleListConstructorLetMethods (lowerListConstructorLetMethods)
 import ModulePrivateInfo (PrivateInfo (..), privateInfoMethodInfo, closedLetShape)
 import ModuleLocalFunctionInfo (LocalFunctionInfo (..), localFunctionMethodInfo)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
-import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, mrImports, mrStatics, rbaIdent, mrBodyAlts)
+import ModuleRequest (bodyAltAlgebraicInfos, bodyAltLexicalInfos, bodyAltLocalFunctionInfos, bodyAltPrivateInfos, ModuleRequest, mrConstructors, mrDocHash, mrSrcHash, mrImports, mrStatics, rbaIdent, mrBodyAlts)
 import ModuleRefCaseLower (lowerRefCaseMethods, caseShape, requestSpineScopes)
 import ModuleParkedInputLower (lowerParkedInputMethods, parkedInputShape)
 import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
-import ModuleRefTailLower (refForwardShape)
+import ModuleRefTailLower (RefInfoDecl (..), refForwardShape)
 import ModuleRaiseTail (lowerRaiseTailMethod, raiseTailShape)
 import ModuleTerminalForward (lowerTerminalForwardMethod, terminalForwardShape)
-import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refForwardTailAttempt)
+import ModuleRefTailJoin (RefJoinRefusal (..), mainAttempt, mainExtraDecls, refAdaptEntry, refDeclFor, refForwardTailAttempt)
+import ModuleStmMainLower (mainMain1Shape, mainRunContinuationShape, mainRunForwardShape, mainWMainShape, mainWRunImportShape)
 import PlanModel
   ( MethodRef (mName)
   , Op (..)
@@ -530,8 +531,8 @@ assembleCollection doc geo req methods = do
   adapted <- mapM (adaptPlaced doc geo req placed) placed
   let placements = cgMethods geo
       freshMethods = concat adapted
-      expectNames = concatMap (expectedPlacementMethods geo placed) placements
-      expectBindings = concatMap (expectedPlacementBindings geo placed) placements
+  expectNames <- concat <$> mapM (expectedPlacementMethods doc geo placed) placements
+  expectBindings <- concat <$> mapM (expectedPlacementBindings doc geo placed) placements
   unless (length methods == length expectNames)
     (Left "collection expects one entry method per placed binding plus one resume method per continuation")
   unless (map fmName methods == expectNames)
@@ -542,62 +543,116 @@ assembleCollection doc geo req methods = do
   checkDuplicateDecls methods
   checkCollectionTables geo
   checkCollectionEntry geo
-  caf <- joinCafRegistrationsWithLocalFunctions (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (cgStatics geo) methods
-  grouped <- groupPlacementMethods geo placed placements methods
+  unhidden <- hideMainThunkBodies doc placed methods
+  caf <- joinCafRegistrationsWithLocalFunctions (concatMap bodyAltLocalFunctionInfos (mrBodyAlts req)) (concatMap bodyAltAlgebraicInfos (mrBodyAlts req)) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (cgStatics geo) unhidden
+  grouped <- groupPlacementMethods doc geo placed placements methods
   mapM_ (checkPlacedMethod (cgStatics geo) doc geo placed) grouped
   let provided = map cmBinding placements
-      labelMap = [(cmBinding cm, label) | cm <- placements, label <- placementLabels geo placed cm]
+  labelLists <- mapM (placementLabels doc geo placed) placements
+  let labelMap = [(cmBinding cm, label) | (cm, labels) <- zip placements labelLists, label <- labels]
   spineScopes <- requestSpineScopes doc (nub (map fmBinding methods))
   validateRequestFinishedMethodsWithScopes req provided labelMap spineScopes methods
   unless (freshMethods == methods)
     (Left "collection methods are not the adaptation of the bound entry plans")
   pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods caf)
 
+-- | The five STM Main shapes engage Main-lane assembly gates exactly
+-- where the envelope lowering engages the Main lane: same shapes, no
+-- name hook, so lowering and assembly agree by construction.
+isMainAssemblyShape :: AstDoc -> LM.Identity -> Bool
+isMainAssemblyShape doc ident =
+  mainWRunImportShape doc ident || mainRunForwardShape doc ident
+  || mainRunContinuationShape doc ident || mainWMainShape doc ident
+  || mainMain1Shape doc ident
+
+-- | Coordinator decls for one Main-placed binding: the entry decl
+-- plus the OWN 'mainExtraDecls' rows (resumes, print rows), in
+-- dispatch order. Worker, target and driver decls resolve to other
+-- placed entries and prove their own groups. Mirrors the
+-- lowering join's context derivation exactly (same triple lookup,
+-- same entry-decl rule, same extra decls), so the count, name,
+-- binding and per-method gates prove the group the lowering emits.
+mainGroupDecls :: AstDoc -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> LM.Identity -> Either String [RefInfoDecl]
+mainGroupDecls doc placed ident = do
+  let triples = [(i, l, inss) | (i, l, _, inss) <- placed]
+  (labelNum, infos) <- case [(l, infs) | (i, l, infs) <- triples, i == ident] of
+    [(l, infs)] -> Right (l, infs)
+    _ -> Left ("assembly Main placement without exactly one placed entry triple: " ++ LM.prettyIdentity ident)
+  entryDecl <- case refDeclFor ident labelNum infos of
+    Just decl -> Right decl
+    Nothing -> Left ("assembly Main entry decl disagrees with source block allocation: " ++ LM.prettyIdentity ident)
+  extraDecls <- case mainExtraDecls doc triples ident (ridInfoIndex entryDecl) of
+    Right decls -> Right decls
+    Left (RefScopeDecline why) -> Left ("assembly Main extra decls scope-decline: " ++ why)
+    Left (RefJoinContradiction why) -> Left ("assembly Main extra decls contradict: " ++ why)
+  -- Only the decls the coordinator files beside this entry dispatch
+  -- as its own methods (resumes, print rows): worker, target and
+  -- driver decls resolve to OTHER placed entries (their own groups
+  -- prove those methods), so they ride along for dispatch but never
+  -- join this group's method count. An extra decl naming no placed
+  -- triple is, by construction, a role-keyed resume or print row of
+  -- this entry: role keys are never admitted document bindings, so
+  -- the collection never places them.
+  let hasTriple key = any (\(i, _, _) -> i == key) triples
+      ownExtras = [d | d <- extraDecls, not (hasTriple (ridIdentity d))]
+  pure (entryDecl : ownExtras)
+
 -- | Module-global labels dispatched by one placement: the entry label
--- plus, for frame continuations, the allocated resume label. Derived
--- from the native-resolved placement and the actual bound entry
--- plans, never from adapted output, so the count, name and binding
--- gates above stay independent of the emission they prove.
-placementLabels :: CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> [Integer]
-placementLabels geo placed cm =
-  cmLabel cm : case [infos | (i,_,Nothing,infos) <- placed, i == cmBinding cm] of
-    [infos] | length infos > 1 -> [toInteger (miIndex info) | info <- drop 1 infos]
-    _ -> [resumeIndexFor geo (cmLabel cm) | isContinuationEntry]
+-- plus, for frame continuations, the allocated resume label; for the
+-- five STM Main shapes, the coordinator-placed group (entry plus
+-- every extra decl). Derived from the native-resolved placement and
+-- the actual bound entry plans, never from adapted output, so the
+-- count, name and binding gates above stay independent of the emission
+-- they prove.
+placementLabels :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> Either String [Integer]
+placementLabels doc geo placed cm
+  | isMainAssemblyShape doc (cmBinding cm) =
+      map (toInteger . ridInfoIndex) <$> mainGroupDecls doc placed (cmBinding cm)
+  | otherwise = Right (placementLabelsGeneric geo placed cm)
   where
-    isContinuationEntry = any isFrameEntry [plan | (i, _, plan, _) <- placed, i == cmBinding cm]
-    isFrameEntry (Just plan) = any isFrameOp (pCode plan)
-    -- A plan-less REF entry is a single dispatched tail method, never
-    -- a frame continuation: no resume label is allocated for it.
-    isFrameEntry Nothing = False
+    placementLabelsGeneric _ _ _ =
+      cmLabel cm : case [infos | (i,_,Nothing,infos) <- placed, i == cmBinding cm] of
+        [infos] | length infos > 1 -> [toInteger (miIndex info) | info <- drop 1 infos]
+        _ -> [resumeIndexFor geo (cmLabel cm) | isContinuationEntry]
+      where
+        isContinuationEntry = any isFrameEntry [plan | (i, _, plan, _) <- placed, i == cmBinding cm]
+        isFrameEntry (Just plan) = any isFrameOp (pCode plan)
+        -- A plan-less REF entry is a single dispatched tail method, never
+        -- a frame continuation: no resume label is allocated for it.
+        isFrameEntry Nothing = False
 
 -- | Expected dispatchable method names for one placement in emission
--- order: the entry method plus the resume method for continuations.
-expectedPlacementMethods :: CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> [String]
-expectedPlacementMethods geo placed cm =
-  ["b" ++ show label | label <- placementLabels geo placed cm]
+-- order: the entry method plus the resume method for continuations,
+-- or the full coordinator group for a Main placement.
+expectedPlacementMethods :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> Either String [String]
+expectedPlacementMethods doc geo placed cm = do
+  labels <- placementLabels doc geo placed cm
+  pure ["b" ++ show label | label <- labels]
 
 -- | Expected owning binding per dispatched method: entry and resume
 -- methods share the placed entry binding (the label map carries both
 -- labels for that binding, and each dispatched method still declares
--- exactly one Info).
-expectedPlacementBindings :: CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> [LM.Identity]
-expectedPlacementBindings geo placed cm =
-  [cmBinding cm | _ <- placementLabels geo placed cm]
+-- exactly one Info); Main group methods share it the same way.
+expectedPlacementBindings :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> Either String [LM.Identity]
+expectedPlacementBindings doc geo placed cm = do
+  labels <- placementLabels doc geo placed cm
+  pure [cmBinding cm | _ <- labels]
 
 -- | Split the supplied methods into one group per placement in
 -- module-global order: one entry method, plus the resume method where
--- the placement is a frame continuation. A group of any other shape
--- refuses here, before any per-method gate runs.
-groupPlacementMethods :: CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> [CollectionMethod] -> [FinishedMethod] -> Either String [(CollectionMethod, [FinishedMethod])]
-groupPlacementMethods _ _ [] [] = Right []
-groupPlacementMethods geo placed (cm : cms) ms = do
-  let want = length (placementLabels geo placed cm)
-      (mine, rest) = splitAt want ms
+-- the placement is a frame continuation, or the full coordinator
+-- group for a Main placement. A group of any other shape refuses
+-- here, before any per-method gate runs.
+groupPlacementMethods :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> [CollectionMethod] -> [FinishedMethod] -> Either String [(CollectionMethod, [FinishedMethod])]
+groupPlacementMethods _ _ _ [] [] = Right []
+groupPlacementMethods doc geo placed (cm : cms) ms = do
+  want <- length <$> placementLabels doc geo placed cm
+  let (mine, rest) = splitAt want ms
   unless (length mine == want)
     (Left ("collection methods do not split into one entry method per placed binding plus one resume method per continuation: " ++ LM.prettyIdentity (cmBinding cm)))
-  more <- groupPlacementMethods geo placed cms rest
+  more <- groupPlacementMethods doc geo placed cms rest
   Right ((cm, mine) : more)
-groupPlacementMethods _ _ _ _ =
+groupPlacementMethods _ _ _ _ _ =
   Left "collection methods do not split into one entry method per placed binding plus one resume method per continuation"
 
 -- | Every joined method lives under the collection owner.
@@ -676,6 +731,22 @@ adaptPlaced doc geo req placed (ident, label, mplan, infos)
   -- identical derivation, never a foreign-lane fallback. The generic
   -- REF fallback below stays strict and untouched.
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, boxedWordCallShape doc ident] = lowerBoxedWordCallMethods doc req alt
+  -- The STM Main families re-derive through the same coordinator
+  -- attempt as the envelope dispatch: the entry pushes its resume
+  -- frame and enters the proven driver/continuation, so the generic
+  -- REF fallback below (whose 'refBodyShape' rightly does not
+  -- recognize Main alternatives) must not claim them. The Main arm
+  -- sits ahead of the parked and generic case arms, exactly as on
+  -- the envelope lane; every other family above keeps its priority,
+  -- and engagement is the same five source-proven shapes on both
+  -- sides, so lowering and assembly agree by construction. The
+  -- refused and declined verdicts keep their taxonomy; only the
+  -- assembly seam is named.
+  | isMainAssemblyShape doc ident =
+      scaffoldMainResult ident
+        (mainAttempt doc (mrImports req) (mrStatics req) (mrConstructors req)
+           [(i, l, inss) | (i, l, _, inss) <- placed] (ident, label, infos)
+           (mrDocHash req) (mrSrcHash req))
   -- The parked input families re-derive through the same
   -- source-proven whole-program lowering as the envelope
   -- dispatch, so lowering and assembly agree by construction.
@@ -725,6 +796,19 @@ scaffoldForwardResult _ (Just (Left (RefJoinContradiction why))) =
   Left ("scaffold forwarding entry contradicts: " ++ why)
 scaffoldForwardResult ident Nothing =
   Left ("scaffold forwarding entry does not engage: " ++ LM.prettyIdentity ident)
+
+-- Keep Main refusal decoding separate from the guarded family
+-- dispatcher, exactly as for the forwarding lane above, so the host
+-- compiler's pattern checker need not duplicate the Main attempt's
+-- accumulated guards.
+scaffoldMainResult :: LM.Identity -> Maybe (Either RefJoinRefusal [FinishedMethod]) -> Either String [FinishedMethod]
+scaffoldMainResult _ (Just (Right mainMethods)) = Right mainMethods
+scaffoldMainResult _ (Just (Left (RefScopeDecline why))) =
+  Left ("assembly Main re-derivation scope-declines: " ++ why)
+scaffoldMainResult _ (Just (Left (RefJoinContradiction why))) =
+  Left ("assembly Main re-derivation contradicts: " ++ why)
+scaffoldMainResult ident Nothing =
+  Left ("assembly Main entry does not engage: " ++ LM.prettyIdentity ident)
 
 -- Keep refusal decoding separate from the guarded family dispatcher so the
 -- host compiler's pattern checker need not duplicate its accumulated guards.
@@ -1319,6 +1403,8 @@ joinCafRegistrations statics methods = do
 -- owning seam named; a THUNK off the static cell, or a non-THUNK on
 -- it, refuses at the cell join.
 checkPlacedMethod :: [LM.Identity] -> AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (CollectionMethod, [FinishedMethod]) -> Either String ()
+checkPlacedMethod _ doc _ placed (cm, ms)
+  | isMainAssemblyShape doc (cmBinding cm) = checkMainGroupPlaced doc placed cm ms
 checkPlacedMethod statics doc geo placed (cm, ms) = do
   entry <- case [e | e@(i, _, _, _) <- placed, i == cmBinding cm] of
     [e] -> Right e
@@ -1336,6 +1422,72 @@ checkPlacedMethod statics doc geo placed (cm, ms) = do
         (_, _, Nothing, _) -> Left ("collection REF entry carries no continuation pair: " ++ LM.prettyIdentity (cmBinding cm))
         (ident, label, Just plan, infos) -> checkContinuationPair cm (cmBinding cm `elem` statics) doc geo placed (ident, label, plan, infos) entryM resumeM
       _ -> Left ("collection placement without one entry method or one entry/resume pair: " ++ LM.prettyIdentity (cmBinding cm))
+
+-- | Coordinator-declared Main print-THUNK bodies, hidden from the
+-- legacy zero/one CAF join: private code entries sharing the
+-- public driver owner with no static cell, exactly the case that
+-- join's comment already describes. Each body must match its
+-- coordinator decl (binding, "b<label>" name, single THUNK info at
+-- the decl index); a missing, duplicated or mismatched body refuses
+-- here with the decl named. Entry, resume and hput methods are
+-- never hidden: only THUNK-kind own decls select bodies, and Main
+-- entries are Function while resumes are ReturnPoint.
+hideMainThunkBodies :: AstDoc -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> [FinishedMethod] -> Either String [FinishedMethod]
+hideMainThunkBodies doc placed methods = do
+  bodies <- concat <$> mapM thunkBodiesFor placed
+  pure [m | m <- methods, m `notElem` bodies]
+  where
+    thunkBodiesFor (ident, _, _, _)
+      | not (isMainAssemblyShape doc ident) = Right []
+      | otherwise = do
+          decls <- mainGroupDecls doc placed ident
+          mapM (findBody ident) (filter ((== Thunk) . ridKind) decls)
+    findBody ident decl = case
+      [m | m <- methods, fmBinding m == ident, fmName m == ridLabel decl] of
+      [m] -> case fmInfos m of
+        [single]
+          | miKind single == Thunk
+          , toInteger (miIndex single) == toInteger (ridInfoIndex decl) -> Right m
+        _ -> Left ("Main print THUNK body does not declare exactly its coordinator THUNK info: " ++ fmName m)
+      _ -> Left ("Main print THUNK decl lacks exactly one owned method: " ++ ridLabel decl)
+
+-- | Per-method collection agreement for one Main-placed group: every
+-- group method declares exactly one info, and the info index, kind
+-- and arity agree with the coordinator decl for its dispatch
+-- position (entry plus every extra decl, in order). The decls are the
+-- same 'mainGroupDecls' the count, name and binding gates use, so a
+-- forged, dropped, reordered or mis-typed group method refuses here
+-- with the coordinator position named.
+checkMainGroupPlaced :: AstDoc -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> [FinishedMethod] -> Either String ()
+checkMainGroupPlaced doc placed cm ms = do
+  decls <- mainGroupDecls doc placed (cmBinding cm)
+  unless (length ms == length decls)
+    (Left ("collection Main group method count disagrees with the coordinator decls: " ++ LM.prettyIdentity (cmBinding cm)))
+  mapM_ (uncurry checkOne) (zip decls ms)
+  where
+    checkOne decl m = do
+      unless (fmBinding m == cmBinding cm)
+        (Left ("collection Main group binding disagrees with the placed method: " ++ LM.prettyIdentity (cmBinding cm)))
+      unless (fmName m == ridLabel decl)
+        (Left ("collection Main group method name disagrees with the coordinator decl: " ++ fmName m))
+      single <- case fmInfos m of
+        [one] -> Right one
+        _ -> Left ("collection Main group method does not declare exactly one info: " ++ fmName m)
+      unless (toInteger (miIndex single) == toInteger (ridInfoIndex decl))
+        (Left ("collection Main group info index disagrees with the coordinator decl at " ++ fmName m))
+      unless (miKind single == ridKind decl)
+        (Left ("collection Main group info kind disagrees with the coordinator decl at " ++ fmName m))
+      -- Arity agrees except for coordinator-filed THUNK bodies: the
+      -- decl pins the empty closure formals (arity 0, enforced by
+      -- the lowering's own 'requirePrintThunkDecl' gate) while the
+      -- lowered method pins the staged word lane (arity 1, enforced
+      -- by the lowering's own construction and checks). Both sides
+      -- stay pinned in their own lanes; the assembly agreement here
+      -- pins what the coordinator determines for thunk bodies
+      -- (binding, name, single THUNK info, index, kind).
+      unless (ridKind decl == Thunk
+              || toInteger (miFormalArity single) == toInteger (ridArity decl))
+        (Left ("collection Main group info arity disagrees with the coordinator decl at " ++ fmName m))
 
 -- | Per-method collection agreement for a single dispatched entry
 -- method. Pure and tail-transfer methods declare exactly one info

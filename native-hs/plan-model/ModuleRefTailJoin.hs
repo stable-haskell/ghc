@@ -84,6 +84,7 @@ module ModuleRefTailJoin
   , refForwardTailAttempt
   , mainAttempt
   , mainJoinContext
+  , mainExtraDecls
   ) where
 
 import Control.Monad (unless)
@@ -713,10 +714,15 @@ mainExtraDecls doc entries ident entryIdx = do
                                else mainPrintThunkKey ident i which)
                   rowKind arity (entryIdx + count + 3 * (i - 1) + off)
                   ("b" ++ show (entryIdx + count + 3 * (i - 1) + off))
+          -- List order mirrors the lowering emission order (per
+          -- level: the hput resume, then the outer and inner thunk
+          -- bodies); the off values remain the placement index
+          -- contract (+1 outer, +2 inner, +3 hput), so every index
+          -- below is unchanged.
           in Right [ printRow i which rowKind arity off
                    | i <- [1 .. count]
                    , (which, rowKind, arity, off) <-
-                       [("outer", Thunk, 0, 1), ("inner", Thunk, 0, 2), ("hput", ReturnPoint, 1, 3)] ]
+                       [("hput", ReturnPoint, 1, 3), ("outer", Thunk, 0, 1), ("inner", Thunk, 0, 2)] ]
       let resumeDecl level = RefInfoDecl (mainDriverResumeKey ident level)
             ReturnPoint 1 (entryIdx + level) ("b" ++ show (entryIdx + level))
       Right (workerDecls ++ targetDecls ++ map resumeDecl [1 .. count] ++ printDecls)
