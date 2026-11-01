@@ -432,4 +432,4 @@ capturedCarrierRegressions doc asm = do
   assert "non-capture-kind method refused"
     (isLeft (run [wrongKind] methods))
   assert "duplicate captured pairs refused"
-    (isLeft (run [goodPair, goodPair] capturedMethods)))
+    (isLeft (run [goodPair, goodPair] capturedMethods))
