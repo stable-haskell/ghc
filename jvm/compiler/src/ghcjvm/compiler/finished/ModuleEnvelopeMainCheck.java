@@ -1756,6 +1756,25 @@ public final class ModuleEnvelopeMainCheck {
     return ids;
   }
 
+  /** Returns the module.name strings in the refs of the named binding row. */
+  private static Set<String> emittedBindingRefNames(byte[] linkBytes, String bindingName)
+      throws Json.Refused {
+    Map<String, Object> link = Json.obj(Json.parse(linkBytes), "link");
+    for (Object value : Json.arr(link.get("bindings"), "bindings")) {
+      Map<String, Object> row = Json.obj(value, "bindings[]");
+      Map<String, Object> id = Json.obj(row.get("id"), "binding.id");
+      if (bindingName.equals(id.get("name"))) {
+        Set<String> names = new java.util.LinkedHashSet<>();
+        for (Object refObj : Json.arr(row.get("refs"), "binding.refs")) {
+          Map<String, Object> ref = Json.obj(refObj, "binding.refs[]");
+          names.add(ref.get("module") + "." + ref.get("name"));
+        }
+        return names;
+      }
+    }
+    return Set.of();
+  }
+
   /**
    * Sat-group regression over the real Phase 1B block envelopes: the
    * entryless Helper (CatchStmEntry, 48 methods, 13 group rows with the
@@ -1875,6 +1894,28 @@ public final class ModuleEnvelopeMainCheck {
     check("sat-group entry record carries the Main :Main.main root",
         "Main".equals(Json.str(record.get("declaring_module"), "declaring_module"))
             && ":Main".equals(Json.obj(record.get("entry"), "entry").get("module")));
+    byte[] mainLink = entries.get("hs/main/Main.link.json");
+    byte[] helperLink = entries.get("hs/main/CatchStmEntry.link.json");
+    check("sat-group Main.link.json preserves reachability from main1 through $wmain and $wrun*",
+        emittedBindingRefNames(mainLink, "main1").contains("Main.$wmain")
+            && emittedBindingRefNames(mainLink, "$wmain").containsAll(List.of(
+                "Main.$wrunSuccess", "Main.$wrunDiscards", "Main.$wrunWrites", "Main.$wrunBypass",
+                "Main.main5", "GHC.Internal.IO.Handle.Text.hPutStr2", "GHC.Internal.IO.Handle.FD.stdout"))
+            && emittedBindingRefNames(mainLink, "$wrunSuccess")
+                .contains("CatchStmEntry.$wentrySuccess"));
+    check("sat-group CatchStmEntry.link.json preserves sat and CAF body reachability refs",
+        emittedBindingRefNames(helperLink, "successProtected")
+                .containsAll(List.of("CatchStmEntry.bomb", "CatchStmEntry.$wsuccessBody"))
+            && emittedBindingRefNames(helperLink, "$wsuccessBody").contains("CatchStmEntry.lvl")
+            && emittedBindingRefNames(helperLink, "discardProtected")
+                .containsAll(List.of("CatchStmEntry.discardHandler", "CatchStmEntry.discardBody"))
+            && emittedBindingRefNames(helperLink, "discardBody")
+                .containsAll(List.of("CatchStmEntry.lvl3", "CatchStmEntry.lvl4"))
+            && emittedBindingRefNames(helperLink, "writeProtected")
+                .containsAll(List.of(
+                    "CatchStmEntry.$wwriteHandler", "CatchStmEntry.discardBody"))
+            && emittedBindingRefNames(helperLink, "$wwriteHandler").contains("CatchStmEntry.lvl")
+            && emittedBindingRefNames(helperLink, "lvl3").contains("CatchStmEntry.lvl2"));
 
     Map<String, Object> arityForge = sourceEnvelope(helperBytes);
     capturedBodyInfo(arityForge, 4).put("formal_arity", 3);

@@ -167,6 +167,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/ErrorBelchOps",
       "ghcjvm/rts/HeapOverflowReportOps",
       "ghcjvm/rts/RuntimeExitOps",
+      "ghcjvm/rts/RaiseOps",
       "ghcjvm/rts/ProgramArgv");
 
   /** A generated class that failed a check. */

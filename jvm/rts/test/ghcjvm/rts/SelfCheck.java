@@ -263,6 +263,11 @@ public final class SelfCheck {
         "loader: StrerrorOps is on the runtime allowlist",
         strerrorOps == null,
         String.valueOf(strerrorOps));
+    String raiseOps = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.RaiseOps")));
+    check(
+        "loader: RaiseOps is on the runtime allowlist",
+        raiseOps == null,
+        String.valueOf(raiseOps));
   }
 
   private static boolean refused(String text) {

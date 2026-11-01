@@ -158,7 +158,7 @@ import ModuleCollection
   )
 import Data.Maybe (isNothing)
 import ModuleProduce (BlockPlans, ProducedModule (..), bindingPlacement, produceModule)
-import ModuleRefCaseLower (caseShape, caseSpineScopes, lowerRefCaseMethods, requestSpineScopes, unboxedCaseConstructor)
+import ModuleRefCaseLower (caseGlobalRefs, caseShape, caseSpineScopes, lowerRefCaseMethods, requestSpineScopes, unboxedCaseConstructor)
 import ModuleSchedSeq (schedSeqShape)
 import ModuleBoxedWordCall (boxedWordCallShape, lowerBoxedWordCallMethods)
 import StaticImportSource (sourceStaticReference)
@@ -2279,7 +2279,7 @@ collectionBindings doc classified req ctors extDecl = mapM row classified
           , LM.bindingBytes = Nothing
           , LM.bindingRefusal = Nothing
           })
-      DocCode ident update formals resultReps _ -> do
+      DocCode ident update formals resultReps body -> do
         request <- case [b | b <- mrBindings req, mbId b == ident] of
           [b] -> Right b
           _ -> Left (InvalidDocument ("envelope collection binding is not exactly one request row: "
@@ -2288,7 +2288,8 @@ collectionBindings doc classified req ctors extDecl = mapM row classified
           Just placed -> Right placed
           Nothing -> Left (InvalidDocument ("envelope collection binding without a module-global label: "
             ++ LM.identityKey ident))
-        let refs = mbRefs request
+        let runtimeIds = bindingIds ++ map LM.importId (mrImports req) ++ map LM.staticEntryId (mrStatics req)
+            refs = nub (mbRefs request ++ [r | r <- caseGlobalRefs body, r `elem` runtimeIds, r /= voidIdentity])
         case (update, formals, mbKind request) of
           ("updatable", [], LM.KindCaf) -> Right (LM.Binding
             { LM.bindingId = ident
