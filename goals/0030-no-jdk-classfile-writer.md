@@ -211,6 +211,23 @@ rows, `info(0/1).kind` is `FUNCTION`. The verifier caught three
 writer opcode defects during the slice (`lastore`, `iload_1`,
 dispatcher `aload_2`); all are fixed and pinned by byte assertions.
 
+Step 4 (senior-review hardening, 2026-11-01). Fable review findings on
+the writer are fixed and pinned: strict JVMS §4.3.2/§4.3.3 descriptor
+parsing (array arguments counted exactly, exact reference returns into
+frames, `aload` replays the recorded slot type), `setLocal` preserving
+higher locals with split-wide clobbering, `newarray`/`anewarray` with
+no stack pop and exact array types, Modified UTF-8 (§4.4.7, NUL and
+surrogate halves), `<init>` substitution with no silent `Top` on
+unresolved offsets, `u2`/`code_length`/`ldc`-range/thunk-arity/infos
+refusals, offset-0 branch frames with terminal `goto` and no
+unreachable code. `ClassFileWriterCheck` pins each fix; a second
+`hs/main/RichSample.class` exercises `newarray`, `new`+`<init>` across
+a label, local preservation across a label, an offset-0 loop, and a
+Modified UTF-8 info name. `make native-classfile-writer-check` runs
+the pure-Haskell check plus
+`NativeClassFileWriterJvmCheck.java`, which `ClassFile.verify`s both
+classes and executes the terminating `run` arms on a real `Fiber`.
+
 ## Completion record
 
 Pending implementation. No candidate writer, classfile feature coverage,

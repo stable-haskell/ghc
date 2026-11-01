@@ -67,7 +67,9 @@ writeCodeClass cls methods = do
   (cp6, methodBytes) <- buildMethods cp5 (ctor : infoM : runM : workers)
   let (cp7, thisIdx) = cpClass cls cp6
       (cp8, superIdx) = cpClass superClass cp7
-      header =
+  check (cpNext cp8 <= 65536) "constant pool overflow"
+  mapM_ checkUtf8Length (utf8Texts cp8)
+  let header =
         [0xca, 0xfe, 0xba, 0xbe] ++ u2 0 ++ u2 69
           ++ u2 (cpCount cp8) ++ serializeCP cp8
           ++ u2 0x0031 ++ u2 thisIdx ++ u2 superIdx
@@ -93,12 +95,34 @@ writeCodeClass cls methods = do
           let (c1, bytes) = buildField c spec
           in (c1, acc ++ bytes)
     buildMethods :: CP -> [BuiltMethod] -> Either String (CP, [Word8])
-    buildMethods cp bms = Right (foldl buildOne (cp, []) bms)
+    buildMethods cp bms = foldl buildOne (Right (cp, [])) bms
       where
-        buildOne :: (CP, [Word8]) -> BuiltMethod -> (CP, [Word8])
-        buildOne (c, acc) bm =
-          let (c1, bytes) = buildMethod c bm
-          in (c1, acc ++ bytes)
+        buildOne :: Either String (CP, [Word8]) -> BuiltMethod -> Either String (CP, [Word8])
+        buildOne acc bm = do
+          (c, bytes) <- acc
+          checkBuilt bm
+          let (c1, bytes1) = buildMethod c bm
+          Right (c1, bytes ++ bytes1)
+        -- | Every @u2@-sized method field refuses overflow instead of
+        -- silently truncating: @max_stack@, @max_locals@ and
+        -- @code_length@ all travel as two bytes on the wire.
+        checkBuilt :: BuiltMethod -> Either String ()
+        checkBuilt bm = do
+          let ctx = "classfile writer method(" ++ bmName bm ++ ")"
+              unless :: Bool -> Either String () -> Either String ()
+              unless cond act = if cond then Right () else act
+          unless (0 <= bmMaxStack bm && bmMaxStack bm <= 65535)
+            (Left (ctx ++ ": max_stack exceeds 65535"))
+          unless (0 <= bmMaxLocals bm && bmMaxLocals bm <= 65535)
+            (Left (ctx ++ ": max_locals exceeds 65535"))
+          unless (length (bmCodeBytes bm) <= 65535)
+            (Left (ctx ++ ": code_length exceeds 65535"))
+    utf8Texts :: CP -> [String]
+    utf8Texts cp = [text | KUtf8 text <- Map.keys (cpEntries cp)]
+    checkUtf8Length :: String -> Either String ()
+    checkUtf8Length text =
+      check (length (utf8Bytes text) <= 65535)
+        ("utf8 constant exceeds 65535 bytes: " ++ take 32 text)
 
 -- | The four module tables, in reference order.
 fieldSpecs :: [(String, String)]
@@ -217,10 +241,12 @@ validateMethod cls m = do
     (Left (ctx ++ ": descriptor is not (Lghcjvm/rts/Fiber;)I"))
   unless (fmMaxLocals m >= 2)
     (Left (ctx ++ ": max_locals below receiver+fiber"))
+  unless (fmMaxLocals m <= 65535)
+    (Left (ctx ++ ": max_locals exceeds 65535"))
   unless (not (null (fmCode m)))
     (Left (ctx ++ ": method without code"))
-  unless (isReturn (last (fmCode m)))
-    (Left (ctx ++ ": code without a terminal return"))
+  unless (isTerminal (last (fmCode m)))
+    (Left (ctx ++ ": code without a terminal return or goto"))
   let labels = [name | FLabel name <- fmCode m]
   unless (all validLabel labels)
     (Left (ctx ++ ": bad label"))
@@ -230,6 +256,7 @@ validateMethod cls m = do
         [t | FGoto t <- fmCode m] ++ [t | FIfNe t <- fmCode m]
           ++ [t | FIfEq t <- fmCode m] ++ [t | FIfLt t <- fmCode m]
   mapM_ (checkTarget ctx labels) targets
+  checkReachable ctx (fmCode m)
   mapM_ (checkOp ctx (fmMaxLocals m)) (fmCode m)
   mapM_ (checkInfo ctx) (fmInfos m)
   let indices = map miIndex (fmInfos m)
@@ -251,17 +278,40 @@ validLabelChar c =
   (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
     || (c >= '0' && c <= '9') || c == '_' || c == '$'
 
-isReturn :: FinishedOp -> Bool
-isReturn FIReturn = True
-isReturn FAReturn = True
-isReturn FReturn = True
-isReturn _ = False
+-- | A worker stream must end by returning or by jumping away: falling
+-- off the end of the code array is a verification failure.
+isTerminal :: FinishedOp -> Bool
+isTerminal FIReturn = True
+isTerminal FAReturn = True
+isTerminal FReturn = True
+isTerminal (FGoto _) = True
+isTerminal _ = False
 
 checkTarget :: String -> [String] -> String -> Either String ()
 checkTarget ctx labels target =
   if target `elem` labels
     then Right ()
     else Left (ctx ++ ": branch to undefined label: " ++ target)
+
+-- | Every op must be reachable from the entry by fallthrough or a
+-- branch: an instruction after a return or goto with no intervening
+-- label, or a label no edge reaches, refuses instead of silently
+-- emitting dead code the verifier never assigns.
+checkReachable :: String -> [FinishedOp] -> Either String ()
+checkReachable ctx code = do
+  let labels = [name | FLabel name <- code]
+      labelPos = Map.fromList
+        [(name, idx) | (idx, FLabel name) <- zip [0 ..] code, name `elem` labels]
+      reached = fixpoint [0]
+      fixpoint rs =
+        let rs1 = nub (rs ++
+              [q | p <- rs, q <- successors labelPos code p, q >= 0, q < length code])
+        in if length rs1 == length rs then rs else fixpoint rs1
+  unless (length reached == length code)
+    (Left (ctx ++ ": unreachable instruction"))
+  where
+    unless :: Bool -> Either String () -> Either String ()
+    unless cond act = if cond then Right () else act
 
 checkOp :: String -> Int -> FinishedOp -> Either String ()
 checkOp ctx maxLocals op = case op of
@@ -276,10 +326,16 @@ checkOp ctx maxLocals op = case op of
   FStoreWord slot -> storeSlot ctx maxLocals True slot
   FStoreRef slot -> storeSlot ctx maxLocals False slot
   FStoreInt slot -> storeSlot ctx maxLocals False slot
-  FLdcInt _ -> Right ()
-  FLdcLong _ -> Right ()
-  FGetField o n d -> refTriple ctx o n d
-  FPutField o n d -> refTriple ctx o n d
+  FLdcInt n ->
+    if -2147483648 <= toInteger n && toInteger n <= 2147483647
+      then Right ()
+      else Left (ctx ++ ": ldc_int outside signed 32-bit range: " ++ show n)
+  FLdcLong n ->
+    if -9223372036854775808 <= n && n <= 9223372036854775807
+      then Right ()
+      else Left (ctx ++ ": ldc_long outside signed 64-bit range: " ++ show n)
+  FGetField o n d -> refTripleField ctx o n d
+  FPutField o n d -> refTripleField ctx o n d
   FCheckCast cls ->
     if null cls then Left (ctx ++ ": empty checkcast class") else Right ()
   FArrayLoad -> Right ()
@@ -296,9 +352,9 @@ checkOp ctx maxLocals op = case op of
   FDup -> Right ()
   FPop -> Right ()
   FPop2 -> Right ()
-  FInvokeSpecial o n d -> refTriple ctx o n d
-  FInvokeStatic o n d -> refTriple ctx o n d
-  FInvokeVirtual o n d -> refTriple ctx o n d
+  FInvokeSpecial o n d -> refTripleMethod ctx o n d
+  FInvokeStatic o n d -> refTripleMethod ctx o n d
+  FInvokeVirtual o n d -> refTripleMethod ctx o n d
   FIAdd -> Right ()
   FI2L -> Right ()
   FLMul -> Right ()
@@ -360,11 +416,86 @@ arrayCount ctx count =
     then Right ()
     else Left (ctx ++ ": array count outside 0..64: " ++ show count)
 
-refTriple :: String -> String -> String -> String -> Either String ()
-refTriple ctx owner name desc =
-  if null owner || null name || null desc
-    then Left (ctx ++ ": empty owner/name/descriptor")
-    else Right ()
+-- | One field type at the head of a descriptor (JVMS §4.3.2): the
+-- verification type plus the unconsumed remainder. Array descriptors
+-- keep their full spelling so frames preserve the exact element type;
+-- @V@ never appears in field position and refuses.
+parseFieldType :: String -> Maybe (FT, String)
+parseFieldType s = case s of
+  ('B' : rest) -> Just (FInt, rest)
+  ('C' : rest) -> Just (FInt, rest)
+  ('D' : rest) -> Just (FDouble, rest)
+  ('F' : rest) -> Just (FFloat, rest)
+  ('I' : rest) -> Just (FInt, rest)
+  ('J' : rest) -> Just (FLong, rest)
+  ('S' : rest) -> Just (FInt, rest)
+  ('Z' : rest) -> Just (FInt, rest)
+  ('L' : rest) -> case break (== ';') rest of
+    (name, ';' : rest1)
+      | validDescriptorClass name -> Just (FObj name, rest1)
+    _ -> Nothing
+  ('[' : rest) -> case parseFieldType rest of
+    Just (_, rest1) ->
+      let consumed = length s - length rest1
+      in Just (FObj (take consumed s), rest1)
+    Nothing -> Nothing
+  _ -> Nothing
+
+-- | Object-type class names inside descriptors use the internal
+-- binary-name shape the writer gates class names with.
+validDescriptorClass :: String -> Bool
+validDescriptorClass name =
+  not (null name) && all validClassChar name && not (edgeSlash name)
+    && all (not . null) (splitOn '/' name)
+
+-- | Parse a field descriptor (JVMS §4.3.2) into its verification type.
+parseFieldDesc :: String -> Either String FT
+parseFieldDesc desc = case parseFieldType desc of
+  Just (typ, "") -> Right typ
+  _ -> Left ("malformed field descriptor: " ++ desc)
+
+-- | Parse a method descriptor (JVMS §4.3.3) into its argument
+-- verification types plus the return type (@Nothing@ for @V@).
+parseMethodDesc :: String -> Either String ([FT], Maybe FT)
+parseMethodDesc desc0 = case desc0 of
+  ('(' : rest) -> do
+    (args, after) <- parseParams rest
+    case after of
+      ('V' : end)
+        | null end -> Right (args, Nothing)
+        | otherwise -> Left (bad after)
+      _ -> case parseFieldType after of
+        Just (typ, "") -> Right (args, Just typ)
+        _ -> Left (bad after)
+  _ -> Left (bad desc0)
+  where
+    bad :: String -> String
+    bad rest = "malformed method descriptor: " ++ desc0 ++ " at: " ++ rest
+    parseParams :: String -> Either String ([FT], String)
+    parseParams (')' : rest1) = Right ([], rest1)
+    parseParams s = case parseFieldType s of
+      Just (typ, rest1) -> do
+        (typs, rest2) <- parseParams rest1
+        Right (typ : typs, rest2)
+      Nothing -> Left (bad s)
+
+-- | A field reference carries a well-formed field descriptor.
+refTripleField :: String -> String -> String -> String -> Either String ()
+refTripleField ctx owner name desc
+  | null owner || null name || null desc =
+      Left (ctx ++ ": empty owner/name/descriptor")
+  | otherwise = case parseFieldDesc desc of
+      Left why -> Left (ctx ++ ": " ++ why)
+      Right _ -> Right ()
+
+-- | A method reference carries a well-formed method descriptor.
+refTripleMethod :: String -> String -> String -> String -> Either String ()
+refTripleMethod ctx owner name desc
+  | null owner || null name || null desc =
+      Left (ctx ++ ": empty owner/name/descriptor")
+  | otherwise = case parseMethodDesc desc of
+      Left why -> Left (ctx ++ ": " ++ why)
+      Right _ -> Right ()
 
 checkInfo :: String -> MethodInfo -> Either String ()
 checkInfo ctx info = do
@@ -372,6 +503,8 @@ checkInfo ctx info = do
   unless (miIndex info >= 0) (Left (ictx ++ ": negative index"))
   unless (not (null (miName info))) (Left (ictx ++ ": empty name"))
   unless (all (>= 0) counts) (Left (ictx ++ ": negative count"))
+  unless (not (miKind info == Thunk && miFormalArity info /= 0))
+    (Left (ictx ++ ": thunk with nonzero formal arity"))
   where
     counts =
       [ miFormalArity info, miIncomingW info, miIncomingR info
@@ -380,19 +513,13 @@ checkInfo ctx info = do
     unless :: Bool -> Either String () -> Either String ()
     unless cond act = if cond then Right () else act
 
--- | The @run@ dispatch value: the placed info index, or the trailing
--- digits of the worker name when the method carries no infos.
+-- | The @run@ dispatch value: the placed info index. A method with no
+-- infos carries no dispatch identity and refuses: inferring one from
+-- the worker-name digits would silently misplace the method.
 dispatchValue :: FinishedMethod -> Either String Int
 dispatchValue m = case fmInfos m of
   (info : _) -> Right (miIndex info)
-  [] -> case span (not . isDigit) (reverse (fmName m)) of
-    (digits, _) ->
-      if null digits
-        then Left ("classfile writer: method without infos or label: " ++ fmName m)
-        else Right (read (reverse digits))
-  where
-    isDigit :: Char -> Bool
-    isDigit c = c >= '0' && c <= '9'
+  [] -> Left ("classfile writer: method without infos: " ++ fmName m)
 
 -- ------------------------------------------------------------ constant pool
 
@@ -485,30 +612,38 @@ cpOrdered :: CP -> [(Int, CPKey)]
 cpOrdered cp =
   Map.toList (Map.fromList [(idx, key) | (key, idx) <- Map.toList (cpEntries cp)])
 
+-- | Modified UTF-8 (JVMS §4.4.7): @U+0000@ travels as @0xC0 0x80@
+-- (never a bare @0x00@ byte), @U+0001..U+007F@ as one byte,
+-- @U+0080..U+07FF@ as two bytes, @U+0800..U+FFFF@ as three bytes, and
+-- supplementary code points as two three-byte surrogate halves (six
+-- bytes total). Four-byte standard UTF-8 is rejected by the JVM with
+-- @ClassFormatError@ and is never emitted.
 utf8Bytes :: String -> [Word8]
 utf8Bytes = concatMap encodeChar
   where
     encodeChar :: Char -> [Word8]
     encodeChar c
+      | v == 0 = [0xc0, 0x80]
       | v <= 0x7f = [fromIntegral v]
       | v <= 0x7ff =
           [ fromIntegral (0xc0 + (v `shiftR` 6))
           , fromIntegral (0x80 + (v .&. 0x3f))
           ]
-      | v <= 0xffff =
-          [ fromIntegral (0xe0 + (v `shiftR` 12))
-          , fromIntegral (0x80 + ((v `shiftR` 6) .&. 0x3f))
-          , fromIntegral (0x80 + (v .&. 0x3f))
-          ]
+      | v <= 0xffff = encode3 v
       | otherwise =
-          [ fromIntegral (0xf0 + (v `shiftR` 18))
-          , fromIntegral (0x80 + ((v `shiftR` 12) .&. 0x3f))
-          , fromIntegral (0x80 + ((v `shiftR` 6) .&. 0x3f))
-          , fromIntegral (0x80 + (v .&. 0x3f))
-          ]
+          let plane = v - 0x10000
+              hi = 0xd800 + (plane `shiftR` 10)
+              lo = 0xdc00 + (plane .&. 0x3ff)
+          in encode3 hi ++ encode3 lo
       where
         v :: Int
         v = ord c
+    encode3 :: Int -> [Word8]
+    encode3 w =
+      [ fromIntegral (0xe0 + (w `shiftR` 12))
+      , fromIntegral (0x80 + ((w `shiftR` 6) .&. 0x3f))
+      , fromIntegral (0x80 + (w .&. 0x3f))
+      ]
 
 u2 :: Int -> [Word8]
 u2 n =
@@ -852,60 +987,28 @@ joinFT a b
   | a == b = a
   | otherwise = FTop
 
+-- | Write one local slot, preserving every higher local. A narrow
+-- write into slot @s@ clobbers a wide value starting at @s - 1@
+-- (JVMS §4.10.1.4: the second half of the wide value is gone, so the
+-- start slot degrades to @Top@); a wide write into @s@ pads @s + 1@
+-- and leaves every slot past @s + 1@ untouched.
 setLocal :: Int -> FT -> Bool -> [FT] -> [FT]
 setLocal slot typ wide locals =
-  let padded = take (slot + 2) (locals ++ repeat FTop)
-      (before, rest) = splitAt slot padded
-      after = drop 1 rest
-      afterWide = if wide then FTop : drop 1 after else after
-      core = take slot before ++ [typ] ++ afterWide
-  in take (length locals) (core ++ repeat FTop)
-
--- | Parse a field descriptor into its stack shape.
-fieldShape :: String -> (Int, FT)
-fieldShape desc = case desc of
-  "J" -> (2, FLong)
-  "D" -> (2, FDouble)
-  "F" -> (1, FFloat)
-  "V" -> (0, FTop)
-  ('B' : _) -> int1
-  ('C' : _) -> int1
-  ('S' : _) -> int1
-  ('I' : _) -> int1
-  ('Z' : _) -> int1
-  ('L' : _) -> (1, FObj "java/lang/Object")
-  ('[' : _) -> (1, FObj "java/lang/Object")
-  _ -> (1, FObj "java/lang/Object")
+  let wideStart = slot > 0 && isWide (get (slot - 1))
+      put i v ls = take i ls ++ [v] ++ drop (i + 1) ls
+      step1 = put slot typ locals
+      step2 = if wide then put (slot + 1) FTop step1 else step1
+      step3 = if wideStart then put (slot - 1) FTop step2 else step2
+  in step3
   where
-    int1 :: (Int, FT)
-    int1 = (1, FInt)
-
--- | Parse a method descriptor into argument word counts and the
--- return shape. Arguments the descriptor cannot spell still consume
--- their conservative single word each.
-methodShape :: String -> ([Int], (Int, FT))
-methodShape desc = case break (== '(') desc of
-  (_, '(' : rest) -> case break (== ')') rest of
-    (args, ')' : ret) -> (argWords args, fieldShape ret)
-    _ -> ([], (0, FTop))
-  _ -> ([], (0, FTop))
-  where
-    argWords :: String -> [Int]
-    argWords [] = []
-    argWords ('J' : xs) = 2 : argWords xs
-    argWords ('D' : xs) = 2 : argWords xs
-    argWords ('B' : xs) = 1 : argWords xs
-    argWords ('C' : xs) = 1 : argWords xs
-    argWords ('F' : xs) = 1 : argWords xs
-    argWords ('I' : xs) = 1 : argWords xs
-    argWords ('S' : xs) = 1 : argWords xs
-    argWords ('Z' : xs) = 1 : argWords xs
-    argWords ('L' : xs) = 1 : argWords (drop 1 (dropWhile (/= ';') xs))
-    argWords ('[' : xs) = 1 : argWords (dropWhile isArrayChar xs)
-    argWords (_ : xs) = 1 : argWords xs
-    isArrayChar :: Char -> Bool
-    isArrayChar c = c == '[' || c == 'B' || c == 'C' || c == 'D' || c == 'F'
-      || c == 'I' || c == 'J' || c == 'S' || c == 'Z'
+    get :: Int -> FT
+    get i
+      | 0 <= i && i < length locals = locals !! i
+      | otherwise = FTop
+    isWide :: FT -> Bool
+    isWide FLong = True
+    isWide FDouble = True
+    isWide _ = False
 
 -- | Pop @n@ words from the stack, refusing underflow.
 popWords :: Int -> [FT] -> Either String [FT]
@@ -929,26 +1032,26 @@ transferOp pos op st = case op of
   FIfEq _ -> pop1 st
   FIfLt _ -> pop1 st
   FLoadWord _ -> push FLong st
-  FLoadRef _ -> push (FObj "java/lang/Object") st
+  FLoadRef slot -> push (localRefType slot (flowLocals st)) st
   FLoadInt _ -> push FInt st
   FStoreWord slot -> do
     rest <- popWords 2 (flowStack st)
     Right st { flowLocals = setLocal slot FLong True (flowLocals st), flowStack = rest }
   FStoreRef slot -> do
-    rest <- popWords 1 (flowStack st)
-    Right st { flowLocals = setLocal slot (FObj "java/lang/Object") False (flowLocals st), flowStack = rest }
+    (typ, rest) <- popOne (flowStack st)
+    Right st { flowLocals = setLocal slot (storedRefType typ) False (flowLocals st), flowStack = rest }
   FStoreInt slot -> do
     rest <- popWords 1 (flowStack st)
     Right st { flowLocals = setLocal slot FInt False (flowLocals st), flowStack = rest }
   FLdcInt _ -> push FInt st
   FLdcLong _ -> push FLong st
   FGetField _ _ desc -> do
+    typ <- parseFieldDesc desc
     rest <- popWords 1 (flowStack st)
-    let (_, typ) = fieldShape desc
     Right st { flowStack = typ : rest }
   FPutField _ _ desc -> do
-    let (valWords, _) = fieldShape desc
-    rest <- popWords (valWords + 1) (flowStack st)
+    typ <- parseFieldDesc desc
+    rest <- popWords (ftWords typ + 1) (flowStack st)
     Right st { flowStack = rest }
   FCheckCast cls -> do
     rest <- popWords 1 (flowStack st)
@@ -960,9 +1063,12 @@ transferOp pos op st = case op of
   FArrayStoreLong -> popOnly 4 st
   FArrayStoreByte -> popOnly 3 st
   FNew _ -> push (FUninitNew pos) st
-  FNewWordArray _ -> popPush 1 (FObj "java/lang/Object") st
-  FNewRefArray _ -> popPush 1 (FObj "java/lang/Object") st
-  FNewByteArray _ -> popPush 1 (FObj "java/lang/Object") st
+  -- | The bounded guest-array allocations replay as @ldc count@
+  -- followed by @newarray@/@anewarray@: they pop nothing and push
+  -- exactly one fresh array reference, matching the reference replay.
+  FNewWordArray _ -> push (FObj "[J") st
+  FNewRefArray _ -> push (FObj "[Ljava/lang/Object;") st
+  FNewByteArray _ -> push (FObj "[B") st
   FDup -> case flowStack st of
     (top : _)
       | ftWords top == 1 -> Right st { flowStack = top : flowStack st }
@@ -970,9 +1076,9 @@ transferOp pos op st = case op of
     [] -> Left "classfile writer: stack underflow"
   FPop -> popOnly 1 st
   FPop2 -> popOnly 2 st
-  FInvokeSpecial _ _ desc -> invoke False desc st
-  FInvokeStatic _ _ desc -> invoke True desc st
-  FInvokeVirtual _ _ desc -> invoke False desc st
+  FInvokeSpecial owner name desc -> invoke False owner name desc st
+  FInvokeStatic owner name desc -> invoke True owner name desc st
+  FInvokeVirtual owner name desc -> invoke False owner name desc st
   FIAdd -> popPush 2 FInt st
   FI2L -> popPush 1 FLong st
   FLMul -> popPush 4 FLong st
@@ -1016,16 +1122,60 @@ transferOp pos op st = case op of
     popOnly n s = do
       rest <- popWords n (flowStack s)
       Right s { flowStack = rest }
-    invoke :: Bool -> String -> FlowState -> Either String FlowState
-    invoke isStatic desc s = do
-      let (args, (retWords, retTyp)) = methodShape desc
-          popCount = sum args + (if isStatic then 0 else 1)
-      rest <- popWords popCount (flowStack s)
-      case retWords of
-        0 -> Right s { flowStack = rest }
-        _ -> Right s { flowStack = retTyp : rest }
+    -- | Popping one single-word value keeps its type: a reference
+    -- store records the exact object type for later loads.
+    popOne :: [FT] -> Either String (FT, [FT])
+    popOne (top : rest)
+      | ftWords top == 1 = Right (top, rest)
+      | otherwise = Left "classfile writer: misaligned stack pop"
+    popOne [] = Left "classfile writer: stack underflow"
+    -- | A reference load replays the object type recorded in the slot;
+    -- anything else (uninitialized locals, merged joins, category
+    -- confusion) degrades honestly to @java/lang/Object@.
+    localRefType :: Int -> [FT] -> FT
+    localRefType slot locals = case drop slot locals of
+      (FObj cls : _) -> FObj cls
+      (FNull : _) -> FNull
+      (FUninitNew p : _) -> FUninitNew p
+      (FUninitThis : _) -> FUninitThis
+      _ -> FObj "java/lang/Object"
+    -- | A reference store records the stored object type; non-object
+    -- single-word values degrade to @java/lang/Object@.
+    storedRefType :: FT -> FT
+    storedRefType (FObj cls) = FObj cls
+    storedRefType FNull = FNull
+    storedRefType (FUninitNew p) = FUninitNew p
+    storedRefType FUninitThis = FUninitThis
+    storedRefType _ = FObj "java/lang/Object"
+    invoke :: Bool -> String -> String -> String -> FlowState -> Either String FlowState
+    invoke isStatic owner name desc s = do
+      when (isStatic && name == "<init>")
+        (Left "classfile writer: static <init>")
+      (args, ret) <- parseMethodDesc desc
+      rest <- popWords (sum (map ftWords args)) (flowStack s)
+      (recv, operands) <- case (isStatic, rest) of
+        (True, ops) -> Right (Nothing, ops)
+        (False, top : ops) -> Right (Just top, ops)
+        (False, []) -> Left "classfile writer: stack underflow"
+      base <- case (name, recv) of
+        ("<init>", Just from@(FUninitNew _)) -> Right (substitute from operands)
+        ("<init>", Just FUninitThis) -> Right (substitute FUninitThis operands)
+        ("<init>", _) -> Left "classfile writer: <init> on an initialized receiver"
+        _ -> Right s { flowStack = operands }
+      case ret of
+        Nothing -> Right base
+        Just typ -> Right base { flowStack = typ : flowStack base }
+      where
+        substitute :: FT -> [FT] -> FlowState
+        substitute from operands =
+          let to = FObj owner
+          in s { flowLocals = map (substFT from to) (flowLocals s)
+               , flowStack = map (substFT from to) operands }
+        substFT :: FT -> FT -> FT -> FT
+        substFT from to cur = if cur == from then to else cur
+    when :: Bool -> Either String () -> Either String ()
+    when cond act = if cond then act else Right ()
     castOf :: String -> FT
-    castOf ('[' : _) = FObj "java/lang/Object"
     castOf s = FObj (normClass s)
 
 -- | Control-flow successors of op position @i@ (positions run
@@ -1095,55 +1245,57 @@ analyzeFlow code entry = do
 -- ------------------------------------------------------------ stack map frames
 
 -- | Encode one verification type, interning @Object@ classes. Wide
--- locals are single frame entries; the caller skips the pad slot.
-encodeFT :: CP -> Map.Map Int Int -> FT -> (CP, [Word8])
+-- locals are single frame entries; the caller skips the pad slot. An
+-- uninitialized object without a resolved code offset refuses instead
+-- of silently degrading to @Top@.
+encodeFT :: CP -> Map.Map Int Int -> FT -> Either String (CP, [Word8])
 encodeFT cp newOffsets typ = case typ of
-  FTop -> (cp, [0x00])
-  FInt -> (cp, [0x01])
-  FFloat -> (cp, [0x02])
-  FLong -> (cp, [0x04])
-  FDouble -> (cp, [0x03])
-  FNull -> (cp, [0x05])
+  FTop -> Right (cp, [0x00])
+  FInt -> Right (cp, [0x01])
+  FFloat -> Right (cp, [0x02])
+  FLong -> Right (cp, [0x04])
+  FDouble -> Right (cp, [0x03])
+  FNull -> Right (cp, [0x05])
   FObj cls ->
     let (cp1, ref) = cpClass cls cp
-    in (cp1, [0x07, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff)])
-  FUninitThis -> (cp, [0x06])
+    in Right (cp1, [0x07, fromIntegral ((ref `shiftR` 8) .&. 0xff), fromIntegral (ref .&. 0xff)])
+  FUninitThis -> Right (cp, [0x06])
   FUninitNew pos -> case Map.lookup pos newOffsets of
-    Just off -> (cp, [0x08, fromIntegral ((off `shiftR` 8) .&. 0xff), fromIntegral (off .&. 0xff)])
-    Nothing -> (cp, [0x00])
+    Just off -> Right (cp, [0x08, fromIntegral ((off `shiftR` 8) .&. 0xff), fromIntegral (off .&. 0xff)])
+    Nothing -> Left "classfile writer: uninitialized object without a code offset"
 
 -- | Frame locals in slot order: wide values emit one entry and skip
 -- the pad slot, matching JVMS 4.7.4.
-encodeLocals :: CP -> Map.Map Int Int -> [FT] -> (CP, [Word8])
-encodeLocals cp _ [] = (cp, [])
-encodeLocals cp newOffsets (typ : rest) =
-  let (cp1, here) = encodeFT cp newOffsets typ
-      skip = ftWords typ - 1
-      (cp2, later) = encodeLocals cp1 newOffsets (drop skip rest)
-  in (cp2, here ++ later)
+encodeLocals :: CP -> Map.Map Int Int -> [FT] -> Either String (CP, [Word8])
+encodeLocals cp _ [] = Right (cp, [])
+encodeLocals cp newOffsets (typ : rest) = do
+  (cp1, here) <- encodeFT cp newOffsets typ
+  let skip = ftWords typ - 1
+  (cp2, later) <- encodeLocals cp1 newOffsets (drop skip rest)
+  Right (cp2, here ++ later)
 
 -- | One @full_frame@ entry: @u1 255, u2 delta, locals, stack@.
-encodeFrame :: CP -> Map.Map Int Int -> Int -> FlowState -> (CP, [Word8])
-encodeFrame cp newOffsets delta st =
-  let (cp1, locBytes) = encodeLocals cp newOffsets (flowLocals st)
-      nLoc = countEntries (flowLocals st)
-      (cp2, stackBytes) = encodeStack cp1 newOffsets (flowStack st)
-      nStack = length (flowStack st)
-  in (cp2, [0xff] ++ u2 delta ++ u2 nLoc ++ locBytes ++ u2 nStack ++ stackBytes)
+encodeFrame :: CP -> Map.Map Int Int -> Int -> FlowState -> Either String (CP, [Word8])
+encodeFrame cp newOffsets delta st = do
+  (cp1, locBytes) <- encodeLocals cp newOffsets (flowLocals st)
+  let nLoc = countEntries (flowLocals st)
+  (cp2, stackBytes) <- encodeStack cp1 newOffsets (flowStack st)
+  let nStack = length (flowStack st)
+  Right (cp2, [0xff] ++ u2 delta ++ u2 nLoc ++ locBytes ++ u2 nStack ++ stackBytes)
   where
     countEntries :: [FT] -> Int
     countEntries [] = 0
     countEntries (t : ts) = 1 + countEntries (drop (ftWords t - 1) ts)
-    encodeStack :: CP -> Map.Map Int Int -> [FT] -> (CP, [Word8])
-    encodeStack c _ [] = (c, [])
-    encodeStack c no (t : ts) =
-      let (c1, here) = encodeFT c no t
-          (c2, later) = encodeStack c1 no ts
-      in (c2, here ++ later)
+    encodeStack :: CP -> Map.Map Int Int -> [FT] -> Either String (CP, [Word8])
+    encodeStack c _ [] = Right (c, [])
+    encodeStack c no (t : ts) = do
+      (c1, here) <- encodeFT c no t
+      (c2, later) <- encodeStack c1 no ts
+      Right (c2, here ++ later)
 
 -- | The @StackMapTable@ body for frames in offset order: each delta
 -- is relative to the previous frame (@-1@ before the first).
-encodeFrames :: CP -> Map.Map Int Int -> [(Int, FlowState)] -> (CP, [Word8])
+encodeFrames :: CP -> Map.Map Int Int -> [(Int, FlowState)] -> Either String (CP, [Word8])
 encodeFrames cp newOffsets frames = go cp (-1) sorted []
   where
     sorted :: [(Int, FlowState)]
@@ -1156,11 +1308,11 @@ encodeFrames cp newOffsets frames = go cp (-1) sorted []
     insertOne x@(o, _) (y@(p, _) : ys)
       | o <= p = x : y : ys
       | otherwise = y : insertOne x ys
-    go :: CP -> Int -> [(Int, FlowState)] -> [[Word8]] -> (CP, [Word8])
-    go c _ [] acc = (c, u2 (length frames) ++ concat acc)
-    go c prev ((off, st) : rest) acc =
-      let (c1, entry) = encodeFrame c newOffsets (off - prev - 1) st
-      in go c1 off rest (acc ++ [entry])
+    go :: CP -> Int -> [(Int, FlowState)] -> [[Word8]] -> Either String (CP, [Word8])
+    go c _ [] acc = Right (c, u2 (length frames) ++ concat acc)
+    go c prev ((off, st) : rest) acc = do
+      (c1, entry) <- encodeFrame c newOffsets (off - prev - 1) st
+      go c1 off rest (acc ++ [entry])
 
 -- ------------------------------------------------------------ emitters
 
@@ -1312,7 +1464,7 @@ emitRun cls cp methods vals = do
           ++ [ ILab defName, IRaw [0x2c], IRaw strB, IRaw faultB, IRaw [0xac] ]
   (bytes, labelMap, _) <- layoutItems items
   rawFrames <- mapM (armFrame labelMap entryLocals) (map snd dense ++ [defName])
-  let (cp4, frameBytes) = encodeFrames cp3 Map.empty (dedupeFrames rawFrames)
+  (cp4, frameBytes) <- encodeFrames cp3 Map.empty (dedupeFrames rawFrames)
   Right (cp4, BuiltMethod 0x0011 "run" "(ILghcjvm/rts/Fiber;)I" 2 3 bytes (Just frameBytes))
   where
     sortPairs :: [(Int, FinishedMethod)] -> [(Int, FinishedMethod)]
@@ -1349,23 +1501,34 @@ emitMethodCode cls cp m = do
   (bytes, _, itemOffs) <- layoutItems items
   let newOffsets = Map.fromList
         [(i, off) | (i, op, off) <- zip3 [0 ..] code itemOffs, isNewOp op]
+      labelIndex = Map.fromList
+        [(name, i) | (i, FLabel name) <- zip [0 ..] code]
+      branchTargets = nub [t | op <- code, t <- opTargets op]
+      targetOffs =
+        [itemOffs !! li | t <- branchTargets, Just li <- [Map.lookup t labelIndex]]
       rawFrames =
         [ (off, st)
         | (i, op) <- zip [0 ..] code
         , FLabel _ <- [op]
         , let off = itemOffs !! i
-        , off > 0
+        , off > 0 || off `elem` targetOffs
         , Just st <- [Map.lookup i states]
         ]
       frameStates = dedupeOffsets rawFrames
-      (cp2, frameBytes) = encodeFrames cp1 newOffsets frameStates
-      frames = if null frameStates then Nothing else Just frameBytes
+  (cp2, frameBytes) <- encodeFrames cp1 newOffsets frameStates
+  let frames = if null frameStates then Nothing else Just frameBytes
   Right (cp2, BuiltMethod 0x0012 (fmName m) (fmDescriptor m) peak maxL bytes frames)
   where
     buildItem :: (CP, [Item]) -> FinishedOp -> (CP, [Item])
     buildItem (c, acc) op =
       let (c1, eItems) = opToItem c op
       in (c1, acc ++ eItems)
+    opTargets :: FinishedOp -> [String]
+    opTargets (FGoto t) = [t]
+    opTargets (FIfNe t) = [t]
+    opTargets (FIfEq t) = [t]
+    opTargets (FIfLt t) = [t]
+    opTargets _ = []
     isNewOp :: FinishedOp -> Bool
     isNewOp (FNew _) = True
     isNewOp _ = False

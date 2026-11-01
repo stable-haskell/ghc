@@ -2841,8 +2841,13 @@ native-classfile-writer-check-build: ## Strict single-job build of the pure-Hask
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check"
 
 .PHONY: native-classfile-writer-check
-native-classfile-writer-check: native-classfile-writer-check-build ## Run the pure-Haskell classfile writer check (pure legs, owned binary, stdin closed)
-	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check" </dev/null
+native-classfile-writer-check: native-classfile-writer-check-build rts-build ## Run the pure-Haskell classfile writer check, then verify and execute the emitted ArithSample/RichSample classes with ClassFile.verify plus the real RTS Fiber (pure legs, owned binary and scratch dir, stdin closed)
+	@set -eu; \
+	timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check" </dev/null; \
+	OUT="$(BUILD_ROOT)/tmp/native-classfile-writer-jvm"; rm -rf "$$OUT"; mkdir -p "$$OUT/classes" "$$OUT/emit"; \
+	"$(BUILD_ROOT)/native-cli/bin/classfile-writer-check" --emit-arithmetic-dir "$$OUT/emit" </dev/null; \
+	timeout -k 60 600 javac --release 25 -Xlint:all -Werror -cp "$(BUILD_ROOT)/jvm/rts" -d "$$OUT/classes" jvm/compiler/test/ghcjvm/compiler/finished/NativeClassFileWriterJvmCheck.java; \
+	timeout -k 10 300 java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$$OUT/classes:$(BUILD_ROOT)/jvm/rts:$$OUT/emit" ghcjvm.compiler.finished.NativeClassFileWriterJvmCheck "$$OUT/emit" </dev/null
 
 .PHONY: native-ref-tail-lower-check-build
 .NOTPARALLEL: native-ref-tail-lower-check-build

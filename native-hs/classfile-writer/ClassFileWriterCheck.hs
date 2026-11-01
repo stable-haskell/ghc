@@ -4,15 +4,21 @@
 -- adapter-built arithmetic method plus a branching method emit
 -- deterministic Java 25 bytes whose binary structure parses
 -- (magic, version, pool indexing, flags, fields, methods, @Code@
--- and @StackMapTable@ attributes), six negative writer controls
--- refuse, and @--emit-arithmetic-dir@ writes a loadable
--- @hs/main/ArithSample.class@ for a JVM harness. Pure legs only:
--- no @java@ call, no oracle weakening.
+-- and @StackMapTable@ attributes), the seven senior-review hardening
+-- fixes are pinned by focused positive/negative probes (strict array
+-- and method descriptor parsing with exact frame types, @setLocal@
+-- preservation plus split-wide clobbering, @newarray@ without a stack
+-- pop, Modified UTF-8, @<init>@ substitution with no silent @Top@,
+-- @u2@/@code_length@/thunk-arity/infos refusal, offset-0 branch
+-- frames with terminal @goto@ and no unreachable code), and
+-- @--emit-arithmetic-dir@ writes loadable @hs/main/ArithSample.class@
+-- and @hs/main/RichSample.class@ files for the JVM harness. Pure legs
+-- only: no @java@ call, no oracle weakening.
 module Main (main) where
 
 import Control.Monad (forM_, unless, when)
 import Data.Bits (shiftL)
-import Data.Char (chr)
+import Data.Char (chr, ord)
 import qualified Data.ByteString as BS
 import Data.Word (Word8)
 import System.Directory (createDirectoryIfMissing)
@@ -170,7 +176,7 @@ pBytes n input
   | otherwise = Left "classfile parser: truncated"
 
 data CPEnt
-  = CP_Utf8 String
+  = CP_Utf8 String [Word8]
   | CP_Int Int
   | CP_Long Integer
   | CP_Skip8
@@ -200,7 +206,7 @@ parseCP count input = go 1 input [] []
             1 -> do
               (len, rest2) <- pU2 rest1
               (bytes, rest3) <- pBytes len rest2
-              go (idx + 1) rest3 ((idx, CP_Utf8 (decodeUtf8 bytes)) : acc) pads
+              go (idx + 1) rest3 ((idx, CP_Utf8 (decodeUtf8 bytes) bytes) : acc) pads
             3 -> do
               (val, rest2) <- pU4 rest1
               go (idx + 1) rest2 ((idx, CP_Int (fromInteger (signed32 val))) : acc) pads
@@ -268,8 +274,13 @@ cpUtf8At :: [(Int, CPEnt)] -> Int -> Either String String
 cpUtf8At entries idx = do
   ent <- lookupCP entries idx
   case ent of
-    CP_Utf8 text -> Right text
+    CP_Utf8 text _ -> Right text
     _ -> Left ("classfile parser: pool entry is not Utf8: " ++ show idx)
+
+-- | Every raw Modified UTF-8 byte string in the pool, for byte-exact
+-- encoding pins that decoded text cannot express.
+cpUtf8Raw :: [(Int, CPEnt)] -> [[Word8]]
+cpUtf8Raw entries = [bytes | (_, CP_Utf8 _ bytes) <- entries]
 
 classNameAt :: [(Int, CPEnt)] -> Int -> Either String String
 classNameAt entries idx = do
@@ -506,85 +517,101 @@ checkStructure cls = do
   assert "ctor has no StackMapTable" (codeSMT (codeOf initM) == Nothing)
   assert "info has no StackMapTable" (codeSMT (codeOf infoM) == Nothing)
   case codeSMT (codeOf runM) of
-    Just smt -> checkRunFrames smt
+    Just smt -> checkRunFrames (clsCP cls) smt
     Nothing -> ioError (userError "run StackMapTable vanished")
   case codeSMT (codeOf b1) of
-    Just smt -> checkFramesDecode smt
+    Just smt -> do
+      _ <- checkFramesDecode (clsCP cls) smt
+      pure ()
     Nothing -> ioError (userError "b1 StackMapTable vanished")
 
--- | Decode one verification type, returning its entry count (wide
--- frame locals count once but represent two slots).
-frameTypeSize :: [Word8] -> Either String (Int, [Word8])
-frameTypeSize input = do
+-- | Decode one verification type to its display shape, resolving
+-- object classes through the pool: array descriptors keep their
+-- spelling, classes resolve to internal binary names, and
+-- uninitialized values keep their code offset.
+frameTypeFull :: [(Int, CPEnt)] -> [Word8] -> Either String (String, [Word8])
+frameTypeFull entries input = do
   (tag, rest) <- pU1 input
   case tag of
-    _ | tag <= 6 -> Right (1, rest)
+    0 -> Right ("Top", rest)
+    1 -> Right ("Int", rest)
+    2 -> Right ("Float", rest)
+    3 -> Right ("Double", rest)
+    4 -> Right ("Long", rest)
+    5 -> Right ("Null", rest)
+    6 -> Right ("UninitThis", rest)
     7 -> do
-      (_, rest1) <- pU2 rest
-      Right (1, rest1)
+      (idx, rest1) <- pU2 rest
+      name <- classNameAt entries idx
+      Right ("Object:" ++ name, rest1)
     8 -> do
-      (_, rest1) <- pU2 rest
-      Right (1, rest1)
+      (off, rest1) <- pU2 rest
+      Right ("Uninit:" ++ show off, rest1)
     _ -> Left ("frames: bad verification type tag: " ++ show tag)
 
 -- | Decode every frame: strictly increasing offsets from the
--- @-1$-based delta chain.
-decodeFrames :: [Word8] -> Either String [(Int, Int, Int)]
-decodeFrames input = do
+-- @-1$-based delta chain, with full local and stack type lists. The
+-- writer emits @full_frame@ entries only, so those lists are complete
+-- for writer output; compressed frame tags decode to empty lists.
+decodeFrames :: [(Int, CPEnt)] -> [Word8] -> Either String [(Int, [String], [String])]
+decodeFrames entries input = do
   (count, rest) <- pU2 input
   go (-1) count rest []
   where
-    go :: Int -> Int -> [Word8] -> [(Int, Int, Int)] -> Either String [(Int, Int, Int)]
+    go :: Int -> Int -> [Word8] -> [(Int, [String], [String])]
+      -> Either String [(Int, [String], [String])]
     go _ 0 rest acc = do
       when (not (null rest)) (Left "frames: trailing StackMapTable bytes")
       Right (reverse acc)
     go prev n rest acc = do
       (tag, rest1) <- pU1 rest
       if tag <= 63
-        then go (off tag 0) (n - 1) rest1 ((off tag 0, 0, 0) : acc)
+        then go (off tag 0) (n - 1) rest1 ((off tag 0, [], []) : acc)
         else if tag <= 127
           then do
-            (_, rest2) <- frameTypeSize rest1
-            go (off tag 64) (n - 1) rest2 ((off tag 64, 0, 1) : acc)
+            (typ, rest2) <- frameTypeFull entries rest1
+            go (off tag 64) (n - 1) rest2 ((off tag 64, [], [typ]) : acc)
           else case tag of
             247 -> do
               (delta, rest2) <- pU2 rest1
-              (_, rest3) <- frameTypeSize rest2
-              go (prevDelta delta) (n - 1) rest3 ((prevDelta delta, 0, 1) : acc)
+              (typ, rest3) <- frameTypeFull entries rest2
+              go (prevDelta delta) (n - 1) rest3 ((prevDelta delta, [], [typ]) : acc)
             _ | tag >= 248 && tag <= 250 -> do
               (delta, rest2) <- pU2 rest1
-              go (prevDelta delta) (n - 1) rest2 ((prevDelta delta, 0, 0) : acc)
+              go (prevDelta delta) (n - 1) rest2 ((prevDelta delta, [], []) : acc)
             251 -> do
               (delta, rest2) <- pU2 rest1
-              go (prevDelta delta) (n - 1) rest2 ((prevDelta delta, 0, 0) : acc)
+              go (prevDelta delta) (n - 1) rest2 ((prevDelta delta, [], []) : acc)
             _ | tag >= 252 && tag <= 254 -> do
               (delta, rest2) <- pU2 rest1
-              rest3 <- skipTypes (tag - 251) rest2
-              go (prevDelta delta) (n - 1) rest3 ((prevDelta delta, tag - 251, 0) : acc)
+              (typs, rest3) <- readTypes (tag - 251) rest2
+              go (prevDelta delta) (n - 1) rest3 ((prevDelta delta, typs, []) : acc)
             255 -> do
               (delta, rest2) <- pU2 rest1
               (nLoc, rest3) <- pU2 rest2
-              rest4 <- skipTypes nLoc rest3
+              (locs, rest4) <- readTypes nLoc rest3
               (nStack, rest5) <- pU2 rest4
-              rest6 <- skipTypes nStack rest5
-              go (prevDelta delta) (n - 1) rest6 ((prevDelta delta, nLoc, nStack) : acc)
+              (stack, rest6) <- readTypes nStack rest5
+              go (prevDelta delta) (n - 1) rest6 ((prevDelta delta, locs, stack) : acc)
             _ -> Left ("frames: bad frame tag: " ++ show tag)
       where
         prevDelta delta = prev + delta + 1
         off tag base = prev + (tag - base) + 1
-    skipTypes :: Int -> [Word8] -> Either String [Word8]
-    skipTypes 0 rest = Right rest
-    skipTypes k rest = do
-      (_, rest1) <- frameTypeSize rest
-      skipTypes (k - 1) rest1
+    readTypes :: Int -> [Word8] -> Either String ([String], [Word8])
+    readTypes 0 rest = Right ([], rest)
+    readTypes k rest = do
+      (typ, rest1) <- frameTypeFull entries rest
+      (typs, rest2) <- readTypes (k - 1) rest1
+      Right (typ : typs, rest2)
 
-checkFramesDecode :: [Word8] -> IO ()
-checkFramesDecode smt = case decodeFrames smt of
+checkFramesDecode :: [(Int, CPEnt)] -> [Word8] -> IO [(Int, [String], [String])]
+checkFramesDecode entries smt = case decodeFrames entries smt of
   Left why -> ioError (userError ("frame decode refused: " ++ why))
   Right frames -> do
     assert "branch frames exist" (not (null frames))
     let offs = [off | (off, _, _) <- frames]
     assert "frame offsets strictly increase" (strictlyIncreasing offs)
+    pure frames
   where
     strictlyIncreasing :: [Int] -> Bool
     strictlyIncreasing [] = True
@@ -593,14 +620,14 @@ checkFramesDecode smt = case decodeFrames smt of
 
 -- | The @run@ arms share one shape: @full_frame@ over exactly
 -- @[this, int, Fiber]@ with an empty stack.
-checkRunFrames :: [Word8] -> IO ()
-checkRunFrames smt = case decodeFrames smt of
+checkRunFrames :: [(Int, CPEnt)] -> [Word8] -> IO ()
+checkRunFrames entries smt = case decodeFrames entries smt of
   Left why -> ioError (userError ("run frame decode refused: " ++ why))
   Right frames -> do
     assert "run frames exist" (not (null frames))
-    forM_ frames $ \(_, nLoc, nStack) -> do
-      assert "run frame carries 3 locals" (nLoc == 3)
-      assert "run frame carries an empty stack" (nStack == 0)
+    forM_ frames $ \(_, locs, stack) -> do
+      assert "run frame carries 3 locals" (length locs == 3)
+      assert "run frame carries an empty stack" (null stack)
 
 -- ------------------------------------------------------------ negative controls
 
@@ -619,9 +646,23 @@ mkMethod owner name maxLocals code =
     , fmDocHash = docHash
     , fmSrcHash = srcHash
     , fmMaxLocals = maxLocals
-    , fmInfos = []
+    , fmInfos = [MethodInfo 0 Function name 0 0 0 0 0 False]
     , fmCode = code
     }
+
+-- | A probe class name for single-method emissions that never reach
+-- the JVM: descriptor and dataflow pins only need writer refusal or
+-- acceptance plus StackMapTable bytes.
+probeClass :: String
+probeClass = "hs/main/Probe"
+
+probeMethod :: String -> Int -> [FinishedOp] -> FinishedMethod
+probeMethod = mkMethod probeClass
+
+expectRight :: String -> Either String a -> IO a
+expectRight label result = case result of
+  Right val -> pure val
+  Left why -> ioError (userError ("positive probe refused unexpectedly: " ++ label ++ ": " ++ why))
 
 checkNegatives :: IO ()
 checkNegatives = do
@@ -640,6 +681,238 @@ checkNegatives = do
     (writeCodeClass className [good { fmCode = [FLoadRef 99, FAReturn] }])
   expectLeft "empty method list"
     (writeCodeClass className [])
+  expectLeft "method without infos"
+    (writeCodeClass className [good { fmInfos = [] }])
+  expectLeft "duplicate dispatch label"
+    (writeCodeClass className [good, good { fmName = "b1" }])
+  expectLeft "ldc_int outside signed 32-bit range"
+    (writeCodeClass className
+      [good { fmCode = [FLdcInt 2147483648, FPop, FReturn] }])
+  expectLeft "ldc_long outside signed 64-bit range"
+    (writeCodeClass className [good { fmCode = [FLdcLong 9223372036854775808, FPop, FReturn] }])
+  expectLeft "thunk with nonzero formal arity"
+    (writeCodeClass className
+      [good { fmInfos = [MethodInfo 0 Thunk "b0" 1 0 0 0 0 False] }])
+  expectLeft "unreachable instruction after goto"
+    (writeCodeClass className
+      [good { fmCode = [FLabel "e", FLdcInt 1, FGoto "x", FLdcInt 2, FLabel "x", FIReturn] }])
+  expectLeft "unreached label"
+    (writeCodeClass className
+      [good { fmCode = [FLabel "e", FGoto "x", FLabel "dead", FGoto "x", FLabel "x", FIReturn] }])
+  expectLeft "malformed field descriptor"
+    (writeCodeClass className
+      [good { fmCode = [FLoadRef 1, FGetField "ghcjvm/rts/Fiber" "w" "X", FAReturn] }])
+  expectLeft "malformed method descriptor"
+    (writeCodeClass className
+      [good { fmCode = [FInvokeStatic "h" "m" "(I", FReturn] }])
+  expectLeft "array descriptor arity is exact"
+    (writeCodeClass probeClass
+      [probeMethod "b0" 2
+        [ FLoadRef 1, FCheckCast "[J"
+        , FInvokeStatic "hs/main/Helper" "combine" "([JI)V", FReturn ]])
+  expectLeft "wide array descriptor arity is exact"
+    (writeCodeClass probeClass
+      [probeMethod "b0" 2
+        [ FLoadRef 1, FCheckCast "[[J"
+        , FInvokeStatic "hs/main/Helper" "combine" "([[JJ)I", FReturn ]])
+  expectLeft "static <init>"
+    (writeCodeClass probeClass
+      [probeMethod "b0" 2
+        [FInvokeStatic "java/lang/Object" "<init>" "()V", FReturn]])
+  expectLeft "<init> on an initialized receiver"
+    (writeCodeClass probeClass
+      [probeMethod "b0" 2
+        [ FLoadRef 1
+        , FInvokeSpecial "java/lang/Object" "<init>" "()V", FReturn ]])
+
+-- | Emit one probe method and parse the class back.
+emitProbe :: FinishedMethod -> IO ClassFile
+emitProbe m = case writeCodeClass probeClass [m] of
+  Left why -> ioError (userError ("probe emission refused: " ++ why))
+  Right bytes -> parseOrDie bytes
+
+-- | Decoded frames of one method, refusing a missing StackMapTable.
+framesOf :: ClassFile -> String -> IO [(Int, [String], [String])]
+framesOf cls name = do
+  m <- findMethod cls name
+  case codeSMT (methodCode m) of
+    Just smt -> checkFramesDecode (clsCP cls) smt
+    Nothing -> ioError (userError ("expected StackMapTable in " ++ name))
+
+-- | One exact frame must appear: the given locals and stack shapes.
+assertFrame :: String -> [(Int, [String], [String])] -> [String] -> [String] -> IO ()
+assertFrame label frames wantLocs wantStack =
+  assert ("frame " ++ label)
+    (any (\(_, locs, stack) -> locs == wantLocs && stack == wantStack) frames)
+
+-- | Strict descriptor parsing pins: array arguments count exactly,
+-- and the exact reference return type reaches the frame.
+checkDescriptors :: IO ()
+checkDescriptors = do
+  _ <- expectRight "array descriptor arity"
+    (writeCodeClass probeClass
+      [probeMethod "b0" 2
+        [ FLoadRef 1, FCheckCast "[J", FLdcInt 3
+        , FInvokeStatic "hs/main/Helper" "combine" "([JI)V", FReturn ]])
+  _ <- expectRight "object array descriptor arity"
+    (writeCodeClass probeClass
+      [probeMethod "b0" 2
+        [ FLoadRef 1, FCheckCast "[Lghcjvm/rts/Info;", FLdcInt 3
+        , FInvokeStatic "hs/main/Helper" "consume" "([Lghcjvm/rts/Info;I)V"
+        , FReturn ]])
+  _ <- expectRight "nested array descriptor arity"
+    (writeCodeClass probeClass
+      [probeMethod "b0" 2
+        [ FLoadRef 1, FCheckCast "[[J", FLdcLong 5
+        , FInvokeStatic "hs/main/Helper" "combine" "([[JJ)I"
+        , FPop, FLdcInt 2, FIReturn ]])
+  cls <- emitProbe
+    (probeMethod "b0" 2
+      [ FInvokeStatic "hs/main/Helper" "fetch" "()Lghcjvm/rts/Info;"
+      , FLabel "got", FPop, FLdcInt 2, FIReturn ])
+  frames <- framesOf cls "b0"
+  assertFrame "exact reference return type"
+    frames
+    ["Object:hs/main/Probe", "Object:ghcjvm/rts/Fiber"]
+    ["Object:ghcjvm/rts/Info"]
+
+-- | @setLocal@ pins: storing into the second half of a wide local
+-- clobbers the start slot; higher-local preservation across a label
+-- is pinned by the rich class below.
+checkLocals :: IO ()
+checkLocals = do
+  cls <- emitProbe
+    (probeMethod "b0" 6
+      [ FLdcLong 9, FStoreWord 4
+      , FLdcInt 7, FStoreInt 5
+      , FLabel "split", FLdcInt 2, FIReturn ])
+  frames <- framesOf cls "b0"
+  assertFrame "split wide clobbers the start slot"
+    frames
+    ["Object:hs/main/Probe", "Object:ghcjvm/rts/Fiber", "Top", "Top", "Top", "Int"]
+    []
+
+-- | The bounded guest-array allocations replay @ldc count@ followed
+-- by @newarray@/@anewarray@: they pop nothing, so they are legal on
+-- an empty stack and push the exact array type.
+checkNewArrays :: IO ()
+checkNewArrays = do
+  cls <- emitProbe
+    (probeMethod "b0" 3
+      [ FNewWordArray 4
+      , FLabel "w", FPop, FNewRefArray 2
+      , FLabel "r", FPop, FNewByteArray 3
+      , FLabel "by", FPop, FLdcInt 2, FIReturn ])
+  frames <- framesOf cls "b0"
+  let thisFiberTop =
+        ["Object:hs/main/Probe", "Object:ghcjvm/rts/Fiber", "Top"]
+  assertFrame "word array type" frames thisFiberTop ["Object:[J"]
+  assertFrame "ref array type" frames thisFiberTop ["Object:[Ljava/lang/Object;"]
+  assertFrame "byte array type" frames thisFiberTop ["Object:[B"]
+
+-- | A worker may end with a backward goto: reachability follows the
+-- edge and the terminal check accepts it. The offset-0 frame the
+-- verifier requires is pinned by the rich loop below.
+checkControlFlow :: IO ()
+checkControlFlow = do
+  _ <- expectRight "terminal goto"
+    (writeCodeClass probeClass
+      [probeMethod "b0" 2 [FLabel "top", FLoadRef 1, FPop, FGoto "top"]])
+  pure ()
+
+-- ------------------------------------------------------------ rich class
+
+-- | Second emission class for the JVM harness: the new-array,
+-- @<init>@-across-a-label, higher-local-preservation and
+-- offset-0-loop exercises plus a Modified UTF-8 info name.
+richClass :: String
+richClass = "hs/main/RichSample"
+
+richNewObj :: FinishedMethod
+richNewObj = (mkMethod richClass "b10" 7
+  [ FLoadRef 1, FStoreRef 2
+  , FNew "java/lang/Object"
+  , FLabel "fresh"
+  , FDup
+  , FInvokeSpecial "java/lang/Object" "<init>" "()V"
+  , FStoreRef 3
+  , FNewWordArray 4, FStoreRef 4
+  , FLdcLong 42, FStoreWord 5
+  , FLabel "mid"
+  , FLoadRef 2, FPop, FLoadRef 3, FPop, FLoadWord 5, FPop2
+  , FLdcInt 2, FIReturn ])
+  { fmInfos = [MethodInfo 10 Function "newobj\0\xE9\x20AC\x1D538" 0 0 0 0 0 False] }
+
+richLoop :: FinishedMethod
+richLoop = (mkMethod richClass "b11" 2
+  [ FLabel "top", FLoadRef 1, FPop, FGoto "top" ])
+  { fmInfos = [MethodInfo 11 Function "loop0" 0 0 0 0 0 False] }
+
+richKeep :: FinishedMethod
+richKeep = (mkMethod richClass "b12" 6
+  [ FLdcLong 9, FStoreWord 4
+  , FLabel "pre"
+  , FLoadRef 1, FStoreRef 2
+  , FLabel "post"
+  , FLoadWord 4, FPop2, FLoadRef 2, FPop, FLdcInt 2, FIReturn ])
+  { fmInfos = [MethodInfo 12 Function "keep" 0 0 0 0 0 False] }
+
+richMethods :: [FinishedMethod]
+richMethods = [richNewObj, richLoop, richKeep]
+
+richBytes :: IO BS.ByteString
+richBytes = case writeCodeClass richClass richMethods of
+  Left why -> ioError (userError ("rich emission refused: " ++ why))
+  Right bytes -> pure bytes
+
+checkRich :: IO ()
+checkRich = do
+  first <- richBytes
+  second <- richBytes
+  assert "rich emission is byte-identical" (first == second)
+  assert "rich class is nontrivial" (BS.length first > 500)
+  cls <- parseOrDie first
+  assert "six rich methods (ctor, info, run, three workers)"
+    (length (clsMethods cls) == 6)
+  newObj <- findMethod cls "b10"
+  loop <- findMethod cls "b11"
+  keep <- findMethod cls "b12"
+  assert "b10 descriptor" (methodDesc newObj == "(Lghcjvm/rts/Fiber;)I")
+  assert "b11 descriptor" (methodDesc loop == "(Lghcjvm/rts/Fiber;)I")
+  assert "b12 descriptor" (methodDesc keep == "(Lghcjvm/rts/Fiber;)I")
+  assert "b10 max_locals" (codeMaxLocals (methodCode newObj) == 7)
+  assert "b11 max_locals" (codeMaxLocals (methodCode loop) == 2)
+  assert "b12 max_locals" (codeMaxLocals (methodCode keep) == 6)
+  fNew <- framesOf cls "b10"
+  let hasUninit (_, locs, stack) =
+        any (\s -> take 7 s == "Uninit:") (locs ++ stack)
+  assert "exactly one frame predates <init>"
+    (length (filter hasUninit fNew) == 1)
+  assertFrame "newobj mid locals"
+    fNew
+    [ "Object:hs/main/RichSample", "Object:ghcjvm/rts/Fiber"
+    , "Object:ghcjvm/rts/Fiber", "Object:java/lang/Object"
+    , "Object:[J", "Long"
+    ]
+    []
+  fLoop <- framesOf cls "b11"
+  assert "loop frame at offset 0" (0 `elem` [off | (off, _, _) <- fLoop])
+  fKeep <- framesOf cls "b12"
+  assertFrame "keep pre locals"
+    fKeep
+    ["Object:hs/main/RichSample", "Object:ghcjvm/rts/Fiber", "Top", "Top", "Long"]
+    []
+  assertFrame "keep post locals"
+    fKeep
+    ["Object:hs/main/RichSample", "Object:ghcjvm/rts/Fiber"
+    , "Object:ghcjvm/rts/Fiber", "Top", "Long"]
+    []
+  let raw = cpUtf8Raw (clsCP cls)
+      want =
+        map (fromIntegral . ord) "newobj"
+          ++ [0xC0, 0x80, 0xC3, 0xA9, 0xE2, 0x82, 0xAC
+             , 0xED, 0xA0, 0xB5, 0xED, 0xB4, 0xB8]
+  assert "modified UTF-8 info name bytes" (want `elem` raw)
 
 -- ------------------------------------------------------------ driver
 
@@ -657,19 +930,29 @@ runChecks = do
   checkStructure cls
   checkDeterminism
   checkNegatives
+  checkDescriptors
+  checkLocals
+  checkNewArrays
+  checkControlFlow
+  checkRich
   putStrLn "ClassFileWriterCheck: focused checks passed"
 
--- | CLI emission mode: write the sample class so a JVM harness can
--- load @hs.main.ArithSample@, instantiate it with @(new Info[0],
--- new Object[0], new Info[0])@, and execute @run(0, fiber)@ on the
--- real RTS @Fiber@.
+-- | CLI emission mode: write the sample classes so a JVM harness can
+-- load @hs.main.ArithSample@ and @hs.main.RichSample@, instantiate
+-- each with @(new Info[0], new Object[0], new Info[0])@, and execute
+-- the terminating @run@ arms on the real RTS @Fiber@.
 emitArithmetic :: FilePath -> IO ()
 emitArithmetic dir = do
   bytes <- sampleBytes
   cls <- parseOrDie bytes
   checkStructure cls
+  checkRich
+  rich <- richBytes
   let outDir = dir </> "hs" </> "main"
-      outFile = outDir </> "ArithSample.class"
+      arithFile = outDir </> "ArithSample.class"
+      richFile = outDir </> "RichSample.class"
   createDirectoryIfMissing True outDir
-  BS.writeFile outFile bytes
-  putStrLn ("ClassFileWriterCheck: wrote " ++ outFile)
+  BS.writeFile arithFile bytes
+  putStrLn ("ClassFileWriterCheck: wrote " ++ arithFile)
+  BS.writeFile richFile rich
+  putStrLn ("ClassFileWriterCheck: wrote " ++ richFile)
