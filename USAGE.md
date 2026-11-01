@@ -927,6 +927,36 @@ installer fixture checks. They exercise the public recipes with version-only
 fixtures and a mocked runtime-root recorder; they do not qualify a real compiler
 or installed Haskell program.
 
+### Finite supported Goal 0029 migration baseline (2026-11-01)
+
+The following five installed-native results define the qualified Goal 0029
+native migration surface. Each was freshly compiled with the installed
+`jvm-unknown-java25-ghc` and run from copied standalone JARs, with pinned
+native GHC references where noted. This baseline is the supported migration
+scope, not universal GHC/base compatibility.
+
+1. Fresh external `Hello JVM!\n` (11B, `528f52c57` / `985ce26d1`).
+2. Installed `--prune` fresh/changed-source + local module `Greeting` +
+   failed-publication preservation (`6a0642b9b` / `fb4470348`).
+3. Practical no-Python `--prune` acceptance with failing interpreter shims
+   first on PATH (`57fcc0aab`,
+   `/private/tmp/jvm-ghc-practical-no-python-fresh-changed-1`, `219.81s`
+   PASS + `PracticalNoPythonPipelineControls` `9/9` PASS).
+4. Original parked-input 10B DATA-before-EOF (`24680f011`,
+   `/private/tmp/jvm-ghc-install-0029-parked-24680f0`,
+   `Parked-data-24680.jar` SHA256
+   `2a29dcbd8c5baa13b45e8f5319e94e17bc34b3ad8630ca9ae81e4d263f8af9f3`,
+   `60.92s` PASS).
+5. Original two-module STM `catchSTM`/`orElse` 70B (`d865f485b` +
+   `d81e07696`, `/private/tmp/jvm-ghc-install-0029-stm-d81e07696`,
+   `CatchStm-d81e07696.jar` SHA256
+   `cc0d1e6594f0b488e7502233b0554d655b9bb86fffe469184db05fc99e0d6088`,
+   `native-installed-catch-stm-check` `11/11` PASS in `78.60s`).
+
+The Java Class-File API writer remains selectable and tested as a reference
+oracle via Make targets; this finite baseline defines the qualified Goal 0029
+native migration surface (not universal GHC/base compatibility).
+
 The following is a historical, source-specific migration snapshot, not the
 current gate list. Current installed results and owners are in Goal0028 CURRENT;
 whole-CLI Python denial is retired in favor of practical acceptance.

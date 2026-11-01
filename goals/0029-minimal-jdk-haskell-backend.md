@@ -248,6 +248,36 @@ baseline and criteria1-8; practical no-Python acceptance is distinct from that
 backend-coverage claim. Do not revive the retired global-denial proof or
 silently add every new upstream probe to this goal's completion criteria.
 
+### Finite supported migration baseline (2026-11-01)
+
+The qualified Goal 0029 native migration surface is exactly these five
+installed-native results (fresh `jvm-unknown-java25-ghc` compiles, copied
+standalone JAR runs, pinned native GHC references where noted). Broader
+conformance stays with Goal 0017; new upstream probes do not silently extend
+this list.
+
+1. Fresh external `Hello JVM!\n` (11B, `528f52c57` / `985ce26d1`).
+2. Installed `--prune` fresh/changed-source + local module `Greeting` +
+   failed-publication preservation (`6a0642b9b` / `fb4470348`).
+3. Practical no-Python `--prune` acceptance with failing interpreter shims
+   first on PATH (`57fcc0aab`,
+   `/private/tmp/jvm-ghc-practical-no-python-fresh-changed-1`, `219.81s`
+   PASS + `PracticalNoPythonPipelineControls` `9/9` PASS).
+4. Original parked-input 10B DATA-before-EOF (`24680f011`,
+   `/private/tmp/jvm-ghc-install-0029-parked-24680f0`,
+   `Parked-data-24680.jar` SHA256
+   `2a29dcbd8c5baa13b45e8f5319e94e17bc34b3ad8630ca9ae81e4d263f8af9f3`,
+   `60.92s` PASS).
+5. Original two-module STM `catchSTM`/`orElse` 70B (`d865f485b` +
+   `d81e07696`, `/private/tmp/jvm-ghc-install-0029-stm-d81e07696`,
+   `CatchStm-d81e07696.jar` SHA256
+   `cc0d1e6594f0b488e7502233b0554d655b9bb86fffe469184db05fc99e0d6088`,
+   `native-installed-catch-stm-check` `11/11` PASS in `78.60s`).
+
+The Java Class-File API writer remains selectable and tested as a reference
+oracle via Make targets. This finite baseline is the qualified native
+migration surface, not universal GHC/base compatibility.
+
 ### Historical ordinary-backend coverage (source checked 2026-10-24)
 
 This retained snapshot describes its named commit, not the newer native-first
