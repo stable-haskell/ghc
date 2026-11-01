@@ -7,6 +7,9 @@ PYTHON ?= python3
 BUILD_ROOT ?= .build
 override BUILD_ROOT := $(abspath $(BUILD_ROOT))
 export BUILD_ROOT
+# Bound for the slower local check legs (emit + verify); override on the
+# make command line for constrained hosts.
+LOCAL_CHECK_TIMEOUT ?= timeout -k 10 300
 
 .PHONY: oracle-gcroot frontend frontend-build frontend-test jvm jvm-fast protect-gcroots \
   rts-build rts-build-fast rts-test compiler-build compiler-build-fast compiler-test \
@@ -2845,7 +2848,7 @@ native-classfile-writer-check: native-classfile-writer-check-build rts-build ## 
 	@set -eu; \
 	timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check" </dev/null; \
 	OUT="$(BUILD_ROOT)/tmp/native-classfile-writer-jvm"; rm -rf "$$OUT"; mkdir -p "$$OUT/classes" "$$OUT/emit"; \
-	"$(BUILD_ROOT)/native-cli/bin/classfile-writer-check" --emit-arithmetic-dir "$$OUT/emit" </dev/null; \
+	$(LOCAL_CHECK_TIMEOUT) "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check" --emit-arithmetic-dir "$$OUT/emit" </dev/null; \
 	timeout -k 60 600 javac --release 25 -Xlint:all -Werror -cp "$(BUILD_ROOT)/jvm/rts" -d "$$OUT/classes" jvm/compiler/test/ghcjvm/compiler/finished/NativeClassFileWriterJvmCheck.java; \
 	timeout -k 10 300 java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$$OUT/classes:$(BUILD_ROOT)/jvm/rts:$$OUT/emit" ghcjvm.compiler.finished.NativeClassFileWriterJvmCheck "$$OUT/emit" </dev/null
 

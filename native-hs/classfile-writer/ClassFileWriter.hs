@@ -33,6 +33,8 @@ import qualified Data.ByteString as BS
 import Data.Bits (shiftR, (.&.))
 import Data.Char (ord)
 import Data.List (nub)
+import qualified Data.IntMap.Strict as IntMap
+import qualified Data.IntSet as IntSet
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8)
 import FinishedMethod
@@ -67,7 +69,7 @@ writeCodeClass cls methods = do
   (cp6, methodBytes) <- buildMethods cp5 (ctor : infoM : runM : workers)
   let (cp7, thisIdx) = cpClass cls cp6
       (cp8, superIdx) = cpClass superClass cp7
-  check (cpNext cp8 <= 65536) "constant pool overflow"
+  check (cpNext cp8 <= 65535) "constant pool overflow"
   mapM_ checkUtf8Length (utf8Texts cp8)
   let header =
         [0xca, 0xfe, 0xba, 0xbe] ++ u2 0 ++ u2 69
@@ -299,15 +301,21 @@ checkTarget ctx labels target =
 -- emitting dead code the verifier never assigns.
 checkReachable :: String -> [FinishedOp] -> Either String ()
 checkReachable ctx code = do
-  let labels = [name | FLabel name <- code]
-      labelPos = Map.fromList
-        [(name, idx) | (idx, FLabel name) <- zip [0 ..] code, name `elem` labels]
-      reached = fixpoint [0]
-      fixpoint rs =
-        let rs1 = nub (rs ++
-              [q | p <- rs, q <- successors labelPos code p, q >= 0, q < length code])
-        in if length rs1 == length rs then rs else fixpoint rs1
-  unless (length reached == length code)
+  let labelPos = Map.fromList
+        [(name, idx) | (idx, FLabel name) <- zip [0 ..] code]
+      byIndex = IntMap.fromDistinctAscList (zip [0 ..] code)
+      reached = bfs IntSet.empty (IntSet.singleton 0)
+      bfs visited queue
+        | IntSet.null queue = visited
+        | otherwise =
+            let (p, rest) = IntSet.deleteFindMin queue
+            in if p `IntSet.member` visited
+              then bfs visited rest
+              else bfs (IntSet.insert p visited)
+                (rest `IntSet.union` IntSet.fromList
+                  [q | q <- successors labelPos byIndex p, q >= 0, q < n])
+      n = length code
+  unless (IntSet.size reached == n)
     (Left (ctx ++ ": unreachable instruction"))
   where
     unless :: Bool -> Either String () -> Either String ()
@@ -982,10 +990,30 @@ ftWords _ = 1
 stackWords :: [FT] -> Int
 stackWords = sum . map ftWords
 
+-- | Join two verification types at a control-flow merge: equal types
+-- stay, @Null@ widens to the other reference side, two distinct
+-- object types widen to their least upper bound, and everything else
+-- degrades to @Top@ (the writer refuses a later reference load from
+-- a @Top@ slot, so a bad join fails loudly instead of emitting an
+-- unverifiable frame).
 joinFT :: FT -> FT -> FT
 joinFT a b
   | a == b = a
-  | otherwise = FTop
+  | otherwise = case (a, b) of
+      (FNull, FObj c) -> FObj c
+      (FObj c, FNull) -> FObj c
+      (FObj c1, FObj c2) -> FObj (commonSuperClass c1 c2)
+      _ -> FTop
+
+-- | Least upper bound for object types (JVMS §4.10.1.8): every RTS
+-- runtime carrier (@Thunk@, @Con@, @Pap@, @MVar@, @TVar@, @Weak@,
+-- @Fiber@, @Info@) and every array type has @java/lang/Object@ as
+-- its direct superclass, so any two distinct object types join at
+-- @java/lang/Object@.
+commonSuperClass :: String -> String -> String
+commonSuperClass c1 c2
+  | c1 == c2 = c1
+  | otherwise = "java/lang/Object"
 
 -- | Write one local slot, preserving every higher local. A narrow
 -- write into slot @s@ clobbers a wide value starting at @s - 1@
@@ -1021,9 +1049,10 @@ popWords n stack = go n stack
       | ftWords top <= k = go (k - ftWords top) rest
       | otherwise = Left "classfile writer: misaligned stack pop"
 
--- | One op through the abstract state. Loads push their declared
--- shape regardless of the recorded local (the writer validates
--- bounds, never types); merges degrade conflicts to @Top@.
+-- | One op through the abstract state. Word and int loads push
+-- their declared shape (the writer validates bounds, never types);
+-- a reference load additionally requires the recorded slot to hold a
+-- reference type; merges join conflicts to their least upper bound.
 transferOp :: Int -> FinishedOp -> FlowState -> Either String FlowState
 transferOp pos op st = case op of
   FLabel _ -> Right st
@@ -1032,7 +1061,9 @@ transferOp pos op st = case op of
   FIfEq _ -> pop1 st
   FIfLt _ -> pop1 st
   FLoadWord _ -> push FLong st
-  FLoadRef slot -> push (localRefType slot (flowLocals st)) st
+  FLoadRef slot -> do
+    checkRefSlot slot (flowLocals st)
+    push (localRefType slot (flowLocals st)) st
   FLoadInt _ -> push FInt st
   FStoreWord slot -> do
     rest <- popWords 2 (flowStack st)
@@ -1129,9 +1160,20 @@ transferOp pos op st = case op of
       | ftWords top == 1 = Right (top, rest)
       | otherwise = Left "classfile writer: misaligned stack pop"
     popOne [] = Left "classfile writer: stack underflow"
+    -- | A reference load is only legal from a slot holding a
+    -- reference type: @Top@ (uninitialized locals, degraded joins),
+    -- integers, longs and other non-reference content refuse loudly
+    -- instead of emitting an @aload@ the verifier rejects.
+    checkRefSlot :: Int -> [FT] -> Either String ()
+    checkRefSlot slot locals = case drop slot locals of
+      (FObj _ : _) -> Right ()
+      (FNull : _) -> Right ()
+      (FUninitNew _ : _) -> Right ()
+      (FUninitThis : _) -> Right ()
+      _ -> Left "classfile writer: aload from non-reference local slot"
     -- | A reference load replays the object type recorded in the slot;
-    -- anything else (uninitialized locals, merged joins, category
-    -- confusion) degrades honestly to @java/lang/Object@.
+    -- the slot check above already refused non-reference content, so
+    -- the fallback below is unreachable for well-formed states.
     localRefType :: Int -> [FT] -> FT
     localRefType slot locals = case drop slot locals of
       (FObj cls : _) -> FObj cls
@@ -1179,11 +1221,13 @@ transferOp pos op st = case op of
     castOf s = FObj (normClass s)
 
 -- | Control-flow successors of op position @i@ (positions run
--- @0..n@, where @n@ is past the last op).
-successors :: Map.Map String Int -> [FinishedOp] -> Int -> [Int]
-successors labelPos code i
-  | i < 0 || i >= length code = []
-  | otherwise = case code !! i of
+-- @0..n@, where @n@ is past the last op). The ops travel in an
+-- @IntMap@ keyed by position so successor and transfer lookups stay
+-- logarithmic instead of scanning the op list per step.
+successors :: Map.Map String Int -> IntMap.IntMap FinishedOp -> Int -> [Int]
+successors labelPos byIndex i = case IntMap.lookup i byIndex of
+  Nothing -> []
+  Just op -> case op of
       FGoto t -> known t
       FIfNe t -> known t ++ [i + 1]
       FIfEq t -> known t ++ [i + 1]
@@ -1203,33 +1247,41 @@ successors labelPos code i
 -- code joins equal depths.
 analyzeFlow :: [FinishedOp] -> FlowState -> Either String (Map.Map Int FlowState, Int)
 analyzeFlow code entry = do
-  let labels = [name | FLabel name <- code]
-      labelPos = Map.fromList [(name, idx) | (idx, FLabel name) <- zip [0 ..] code, name `elem` labels]
-  loop labelPos (Map.singleton 0 entry) [0] 0
+  let n = length code
+      byIndex = IntMap.fromDistinctAscList (zip [0 ..] code)
+      labelPos = Map.fromList [(name, idx) | (idx, FLabel name) <- zip [0 ..] code]
+  loop labelPos byIndex n (Map.singleton 0 entry) (IntSet.singleton 0) 0
   where
-    loop :: Map.Map String Int -> Map.Map Int FlowState -> [Int] -> Int
+    loop :: Map.Map String Int -> IntMap.IntMap FinishedOp -> Int
+      -> Map.Map Int FlowState -> IntSet.IntSet -> Int
       -> Either String (Map.Map Int FlowState, Int)
-    loop _ states [] peak = Right (states, peak)
-    loop labelPos states (pos : queue) peak
-      | pos < 0 || pos > length code = loop labelPos states queue peak
-      | otherwise = case Map.lookup pos states of
-          Nothing -> loop labelPos states queue peak
+    loop _ _ _ states queue peak
+      | IntSet.null queue = Right (states, peak)
+    loop labelPos byIndex n states queue peak =
+      let (pos, rest) = IntSet.deleteFindMin queue
+      in if pos < 0 || pos > n
+        then loop labelPos byIndex n states rest peak
+        else case Map.lookup pos states of
+          Nothing -> loop labelPos byIndex n states rest peak
           Just st -> do
             let peak1 = max peak (stackWords (flowStack st))
-            if pos == length code
-              then loop labelPos states queue peak1
+            if pos == n
+              then loop labelPos byIndex n states rest peak1
               else do
-                st1 <- transferOp pos (code !! pos) st
+                op <- case IntMap.lookup pos byIndex of
+                  Nothing -> Left "classfile writer: flow position outside the op stream"
+                  Just found -> Right found
+                st1 <- transferOp pos op st
                 let peak2 = max peak1 (stackWords (flowStack st1))
-                    nexts = successors labelPos code pos
-                (states1, queue1) <- mergeNexts states queue nexts st1
-                loop labelPos states1 queue1 peak2
+                    nexts = successors labelPos byIndex pos
+                (states1, queue1) <- mergeNexts states rest nexts st1
+                loop labelPos byIndex n states1 queue1 peak2
 
-    mergeNexts :: Map.Map Int FlowState -> [Int] -> [Int] -> FlowState
-      -> Either String (Map.Map Int FlowState, [Int])
+    mergeNexts :: Map.Map Int FlowState -> IntSet.IntSet -> [Int] -> FlowState
+      -> Either String (Map.Map Int FlowState, IntSet.IntSet)
     mergeNexts states queue [] _ = Right (states, queue)
     mergeNexts states queue (next : rest) st1 = case Map.lookup next states of
-      Nothing -> mergeNexts (Map.insert next st1 states) (queue ++ [next]) rest st1
+      Nothing -> mergeNexts (Map.insert next st1 states) (IntSet.insert next queue) rest st1
       Just old ->
         if length (flowStack old) /= length (flowStack st1)
           then Left "classfile writer: stack depth conflict at a control-flow join"
@@ -1240,7 +1292,7 @@ analyzeFlow code entry = do
                   }
             in if flowLocals joined == flowLocals old && flowStack joined == flowStack old
               then mergeNexts states queue rest st1
-              else mergeNexts (Map.insert next joined states) (queue ++ [next]) rest st1
+              else mergeNexts (Map.insert next joined states) (IntSet.insert next queue) rest st1
 
 -- ------------------------------------------------------------ stack map frames
 

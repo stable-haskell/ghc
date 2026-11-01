@@ -23,10 +23,11 @@ import java.nio.file.Path;
  * terminating {@code run} arms on a real RTS {@code Fiber}:
  * {@code ArithSample.run(0)} computes {@code (w0 + w1) * 3 - 7} into the
  * word bank, {@code run(1)} is the equality probe, and
- * {@code RichSample.run(10)/run(12)} execute the new-array plus
- * {@code <init>} worker and the higher-local-preservation worker. The
- * offset-0 loop worker ({@code run(11)}) is verify-only: executing it
- * would never return.
+ * {@code RichSample.run(10)/run(12)/run(13)} execute the new-array plus
+ * {@code <init>} worker, the higher-local-preservation worker, and the
+ * reference-join worker (array/Fiber stores joined at
+ * {@code java/lang/Object}). The offset-0 loop worker ({@code run(11)})
+ * is verify-only: executing it would never return.
  *
  * <p>Run: {@code javac --release 25 -Xlint:all -Werror -cp <rts-classes>
  * -d <classes>
@@ -119,7 +120,10 @@ public final class NativeClassFileWriterJvmCheck {
     Fiber fiber12 = new Fiber(100_000, 1000, true);
     int result12 = (Integer) run.invoke(code, 12, fiber12);
     require(result12 == Abi.RETURN, "rich run(12) returned " + result12);
-    System.out.println("ok rich verify-and-execute over the newobj and keep workers");
+    Fiber fiber13 = new Fiber(100_000, 1000, true);
+    int result13 = (Integer) run.invoke(code, 13, fiber13);
+    require(result13 == Abi.RETURN, "rich run(13) returned " + result13);
+    System.out.println("ok rich verify-and-execute over the newobj, keep, and join workers");
   }
 
   public static void main(String[] args) throws Throwable {

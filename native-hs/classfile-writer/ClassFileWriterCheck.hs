@@ -10,7 +10,10 @@
 -- preservation plus split-wide clobbering, @newarray@ without a stack
 -- pop, Modified UTF-8, @<init>@ substitution with no silent @Top@,
 -- @u2@/@code_length@/thunk-arity/infos refusal, offset-0 branch
--- frames with terminal @goto@ and no unreachable code), and
+-- frames with terminal @goto@ and no unreachable code), reference
+-- joins widen to the least upper bound (array/Fiber to
+-- @java/lang/Object@, with @aload@ from a non-reference slot
+-- refused) plus a 2,000-op scaling probe, and
 -- @--emit-arithmetic-dir@ writes loadable @hs/main/ArithSample.class@
 -- and @hs/main/RichSample.class@ files for the JVM harness. Pure legs
 -- only: no @java@ call, no oracle weakening.
@@ -21,6 +24,7 @@ import Data.Bits (shiftL)
 import Data.Char (chr, ord)
 import qualified Data.ByteString as BS
 import Data.Word (Word8)
+import System.CPUTime (getCPUTime)
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
 import System.FilePath ((</>))
@@ -724,6 +728,10 @@ checkNegatives = do
       [probeMethod "b0" 2
         [ FLoadRef 1
         , FInvokeSpecial "java/lang/Object" "<init>" "()V", FReturn ]])
+  expectLeft "aload from non-reference local slot"
+    (writeCodeClass probeClass
+      [probeMethod "b0" 3
+        [FLdcInt 5, FStoreInt 2, FLoadRef 2, FPop, FReturn]])
 
 -- | Emit one probe method and parse the class back.
 emitProbe :: FinishedMethod -> IO ClassFile
@@ -818,7 +826,31 @@ checkControlFlow = do
   _ <- expectRight "terminal goto"
     (writeCodeClass probeClass
       [probeMethod "b0" 2 [FLabel "top", FLoadRef 1, FPop, FGoto "top"]])
-  pure ()
+  cls <- emitProbe
+    (probeMethod "b0" 3
+      [ FLdcInt 1, FIfNe "con"
+      , FLoadRef 1, FCheckCast "ghcjvm/rts/Thunk", FStoreRef 2, FGoto "j"
+      , FLabel "con", FLoadRef 1, FCheckCast "ghcjvm/rts/Con", FStoreRef 2
+      , FLabel "j", FLoadRef 2, FPop, FLdcInt 2, FIReturn ])
+  frames <- framesOf cls "b0"
+  assertFrame "Thunk and Con join at java/lang/Object"
+    frames
+    ["Object:hs/main/Probe", "Object:ghcjvm/rts/Fiber", "Object:java/lang/Object"]
+    []
+
+-- | Scaling probe: a 2,000-op straight-line method (1,000
+-- @[ldc_int 1, pop]@ pairs closed by @ldc_int 2, ireturn@) must emit
+-- swiftly. The reachability and dataflow passes run on @IntMap@ /
+-- @IntSet@ worklists, so this completes in well under a second; the
+-- 60-second CPU bound here only trips if a quadratic scan regresses.
+checkScaling :: IO ()
+checkScaling = do
+  let ops = concat (replicate 1000 [FLdcInt 1, FPop]) ++ [FLdcInt 2, FIReturn]
+  start <- getCPUTime
+  _ <- expectRight "2000-op scaling method"
+    (writeCodeClass probeClass [probeMethod "bscale" 2 ops])
+  end <- getCPUTime
+  assert "2000-op scaling completes swiftly" (end - start < 60 * 1000000000000)
 
 -- ------------------------------------------------------------ rich class
 
@@ -857,8 +889,21 @@ richKeep = (mkMethod richClass "b12" 6
   , FLoadWord 4, FPop2, FLoadRef 2, FPop, FLdcInt 2, FIReturn ])
   { fmInfos = [MethodInfo 12 Function "keep" 0 0 0 0 0 False] }
 
+-- | Reference-join probe: one branch stores a @[J@ word array into
+-- slot 2, the other stores the @Fiber@ reference there; the join at
+-- @j@ must widen slot 2 to @java/lang/Object@ (not @Top@), so the
+-- following @aload_2@ verifies. The worker discards the reference
+-- and returns @2@ so the @(Lghcjvm/rts/Fiber;)I@ shape holds.
+richJoin :: FinishedMethod
+richJoin = (mkMethod richClass "b13" 3
+  [ FLdcInt 1, FIfNe "a"
+  , FNewWordArray 1, FStoreRef 2, FGoto "j"
+  , FLabel "a", FLoadRef 1, FStoreRef 2
+  , FLabel "j", FLoadRef 2, FPop, FLdcInt 2, FIReturn ])
+  { fmInfos = [MethodInfo 13 Function "join" 0 0 0 0 0 False] }
+
 richMethods :: [FinishedMethod]
-richMethods = [richNewObj, richLoop, richKeep]
+richMethods = [richNewObj, richLoop, richKeep, richJoin]
 
 richBytes :: IO BS.ByteString
 richBytes = case writeCodeClass richClass richMethods of
@@ -872,17 +917,20 @@ checkRich = do
   assert "rich emission is byte-identical" (first == second)
   assert "rich class is nontrivial" (BS.length first > 500)
   cls <- parseOrDie first
-  assert "six rich methods (ctor, info, run, three workers)"
-    (length (clsMethods cls) == 6)
+  assert "seven rich methods (ctor, info, run, four workers)"
+    (length (clsMethods cls) == 7)
   newObj <- findMethod cls "b10"
   loop <- findMethod cls "b11"
   keep <- findMethod cls "b12"
+  joinM <- findMethod cls "b13"
   assert "b10 descriptor" (methodDesc newObj == "(Lghcjvm/rts/Fiber;)I")
   assert "b11 descriptor" (methodDesc loop == "(Lghcjvm/rts/Fiber;)I")
   assert "b12 descriptor" (methodDesc keep == "(Lghcjvm/rts/Fiber;)I")
+  assert "b13 descriptor" (methodDesc joinM == "(Lghcjvm/rts/Fiber;)I")
   assert "b10 max_locals" (codeMaxLocals (methodCode newObj) == 7)
   assert "b11 max_locals" (codeMaxLocals (methodCode loop) == 2)
   assert "b12 max_locals" (codeMaxLocals (methodCode keep) == 6)
+  assert "b13 max_locals" (codeMaxLocals (methodCode joinM) == 3)
   fNew <- framesOf cls "b10"
   let hasUninit (_, locs, stack) =
         any (\s -> take 7 s == "Uninit:") (locs ++ stack)
@@ -906,6 +954,12 @@ checkRich = do
     fKeep
     ["Object:hs/main/RichSample", "Object:ghcjvm/rts/Fiber"
     , "Object:ghcjvm/rts/Fiber", "Top", "Long"]
+    []
+  fJoin <- framesOf cls "b13"
+  assertFrame "join widens the array and Fiber stores to Object"
+    fJoin
+    ["Object:hs/main/RichSample", "Object:ghcjvm/rts/Fiber"
+    , "Object:java/lang/Object"]
     []
   let raw = cpUtf8Raw (clsCP cls)
       want =
@@ -934,6 +988,7 @@ runChecks = do
   checkLocals
   checkNewArrays
   checkControlFlow
+  checkScaling
   checkRich
   putStrLn "ClassFileWriterCheck: focused checks passed"
 
