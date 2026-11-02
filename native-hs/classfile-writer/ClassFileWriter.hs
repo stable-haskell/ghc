@@ -287,6 +287,8 @@ validateMethod cls m = do
     (Left (ctx ++ ": max_locals below receiver+fiber"))
   unless (fmMaxLocals m <= 65535)
     (Left (ctx ++ ": max_locals exceeds 65535"))
+  unless (length (fmInfos m) == 1)
+    (Left (ctx ++ ": FinishedMethod must have exactly 1 MethodInfo"))
   unless (not (null (fmCode m)))
     (Left (ctx ++ ": method without code"))
   unless (isTerminal (last (fmCode m)))
@@ -613,10 +615,13 @@ validateCafs infos cafs = do
   let thunkIdxs = [miIndex i | i <- infos, miKind i == Thunk]
       staticsIdxs = [s | (s, _, _) <- cafs]
       keys = [k | (_, k, _) <- cafs]
+      infoIdxs = [i | (_, _, i) <- cafs]
   refuseUnless (length (nub staticsIdxs) == length staticsIdxs)
     "duplicate CAF statics index"
   refuseUnless (length (nub keys) == length keys)
     "duplicate CAF key"
+  refuseUnless (IntSet.size (IntSet.fromList infoIdxs) == length infoIdxs)
+    "duplicate CAF info index"
   mapM_ (checkCaf thunkIdxs) cafs
   where
     checkCaf :: [Int] -> (Int, String, Int) -> Either String ()

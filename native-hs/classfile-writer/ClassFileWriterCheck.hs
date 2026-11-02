@@ -16,8 +16,13 @@
 -- refused) plus a 2,000-op scaling probe, and
 -- @--emit-arithmetic-dir@ writes loadable @hs/main/ArithSample.class@,
 -- @hs/main/RichSample.class@ and @hs/main/ModuleSample.class@ files
--- plus @SampleBundle.jar@ for the JVM harness. Pure legs only: no
--- @java@ call, no oracle weakening.
+-- plus @SampleBundle.jar@ (and a long-@Main-Class@
+-- @SampleLongManifest.jar@) for the JVM harness. The Phase 7/8
+-- hardening is pinned by negative probes for multi-@MethodInfo@
+-- methods, duplicate CAF info indices, empty JAR segments, surrogate
+-- code points, and overlong @Main-Class@ wrapping (with a Haskell
+-- unwrap pin plus a @java.util.jar.Manifest@ roundtrip in the JVM
+-- harness). Pure legs only: no @java@ call, no oracle weakening.
 module Main (main) where
 
 import Control.Monad (forM_, unless, when)
@@ -51,7 +56,7 @@ import PlanModel
   , validatePlan
   )
 import ClassFileWriter (ModuleCodeSpec (..), writeCodeClass, writeModuleCodeClass)
-import JarWriter (crc32, writeJar)
+import JarWriter (crc32, encodeUtf8, writeJar)
 
 main :: IO ()
 main = do
@@ -690,6 +695,11 @@ checkNegatives = do
     (writeCodeClass className [])
   expectLeft "method without infos"
     (writeCodeClass className [good { fmInfos = [] }])
+  expectLeft "FinishedMethod with 2 MethodInfos"
+    (writeCodeClass className
+      [good { fmInfos =
+        [ MethodInfo 0 Function "b0" 0 0 0 0 0 False
+        , MethodInfo 1 Function "b1" 0 0 0 0 0 False ] }])
   expectLeft "duplicate dispatch label"
     (writeCodeClass className [good, good { fmName = "b1" }])
   expectLeft "ldc_int outside signed 32-bit range"
@@ -1128,6 +1138,9 @@ checkModuleNegatives = do
   expectLeft "duplicate caf key"
     (writeModuleCodeClass moduleSpec
       { mcsCafs = [(0, "Main.caf0", 2), (1, "Main.caf0", 2)] })
+  expectLeft "duplicate caf info index"
+    (writeModuleCodeClass moduleSpec
+      { mcsCafs = [(0, "Main.caf0", 2), (1, "Main.caf1", 2)] })
   expectLeft "negative caf statics index"
     (writeModuleCodeClass moduleSpec { mcsCafs = [(-1, "Main.caf0", 2)] })
   expectLeft "empty caf key"
@@ -1325,6 +1338,7 @@ checkJar = do
   empty <- expectRight "empty archive" (writeJar Nothing [])
   assert "empty archive is the bare end record" (BS.length empty == 22)
   checkJarNegatives
+  checkJarWrap
 
 checkJarNegatives :: IO ()
 checkJarNegatives = do
@@ -1335,6 +1349,12 @@ checkJarNegatives = do
     (writeJar (Just "hs.main.ArithSample") [("META-INF/MANIFEST.MF", BS.pack [0])])
   expectLeft "dot-dot segment"
     (writeJar Nothing [("a/../b.class", BS.pack [0])])
+  expectLeft "empty segment"
+    (writeJar Nothing [("a//b.class", BS.pack [0])])
+  expectLeft "surrogate in entry name"
+    (writeJar Nothing [("a\xD800\&b.class", BS.pack [0])])
+  expectLeft "surrogate in main class"
+    (writeJar (Just "hs.main.A\xD800") two)
   expectLeft "dot segment"
     (writeJar Nothing [("a/./b.class", BS.pack [0])])
   expectLeft "leading slash"
@@ -1357,6 +1377,77 @@ checkJarNegatives = do
     (writeJar (Just "a\0b") two)
   expectLeft "entry count above 65535"
     (writeJar Nothing [(show i, BS.pack [0]) | i <- [1 .. 65536 :: Int]])
+
+-- | A @Main-Class@ over 72 UTF-8 bytes, mixing ASCII with two-byte
+-- @é@ characters so the wrap must respect character boundaries. The
+-- JVM harness parses the emitted manifest with
+-- @java.util.jar.Manifest@ and asserts the exact unwrapped value.
+longMainClass :: String
+longMainClass = "hs.main." ++ concat (replicate 40 "\xE9L")
+
+-- | Split manifest payload bytes on @\r\n@ boundaries. A trailing
+-- @\r\n@ yields a trailing empty line, so the manifest's closing
+-- blank line survives the split.
+splitCrlf :: [Word8] -> [[Word8]]
+splitCrlf xs = case breakCrlf xs of
+  (line, Nothing) -> [line]
+  (line, Just rest) -> line : splitCrlf rest
+  where
+    breakCrlf :: [Word8] -> ([Word8], Maybe [Word8])
+    breakCrlf [] = ([], Nothing)
+    breakCrlf [b] = ([b], Nothing)
+    breakCrlf (a : b : rest)
+      | a == 0x0d && b == 0x0a = ([], Just rest)
+      | otherwise =
+          let (line, tailBs) = breakCrlf (b : rest)
+          in (a : line, tailBs)
+
+-- | Strict structural UTF-8 validation: a physical line carrying a
+-- split multi-byte character fails (a lead byte without its
+-- continuations, or a stray continuation byte).
+validUtf8 :: [Word8] -> Bool
+validUtf8 [] = True
+validUtf8 (b : rest)
+  | b < 0x80 = validUtf8 rest
+  | b < 0xc2 = False
+  | b < 0xe0 = need 1 rest
+  | b < 0xf0 = need 2 rest
+  | b < 0xf5 = need 3 rest
+  | otherwise = False
+  where
+    need :: Int -> [Word8] -> Bool
+    need n xs =
+      length xs >= n && all isCont (take n xs) && validUtf8 (drop n xs)
+    isCont :: Word8 -> Bool
+    isCont x = 0x80 <= x && x < 0xc0
+
+checkJarWrap :: IO ()
+checkJarWrap = do
+  entries <- sampleJarEntries
+  bundle <- expectRight "long manifest jar" (writeJar (Just longMainClass) entries)
+  let bytes = BS.unpack bundle
+  (locals, _) <- expectRight "long manifest jar locals" (parseJarLocals bytes)
+  manifestRow <- case locals of
+    (row : _) -> pure row
+    [] -> ioError (userError "check failed: long manifest jar has no entries")
+  let physical = splitCrlf (jarPayload manifestRow)
+  assert "every manifest physical line fits 72 bytes"
+    (all (\line -> length line <= 72) physical)
+  assert "every manifest physical line is intact UTF-8"
+    (all validUtf8 physical)
+  case drop 1 physical of
+    [] -> ioError (userError "check failed: manifest lost its Main-Class line")
+    (first : rest) -> do
+      let (conts, trailing) = span (not . null) rest
+      assert "long manifest wraps onto continuation lines" (not (null conts))
+      assert "continuation lines start with a space"
+        (all (\line -> take 1 line == [0x20]) conts)
+      let unwrapped = first ++ concatMap (drop 1) conts
+      want <- expectRight "expected manifest line"
+        (encodeUtf8 ("Main-Class: " ++ longMainClass))
+      assert "manifest unwraps to the exact Main-Class"
+        (unwrapped == BS.unpack want)
+      assert "manifest ends with a blank line" (not (null trailing))
 
 -- ------------------------------------------------------------ driver
 
@@ -1402,11 +1493,15 @@ emitArithmetic dir = do
   rich <- richBytes
   modul <- moduleBytes
   bundle <- sampleJar
+  longBundle <- case writeJar (Just longMainClass) [("hs/main/ArithSample.class", bytes)] of
+    Left why -> ioError (userError ("long manifest jar refused: " ++ why))
+    Right jar -> pure jar
   let outDir = dir </> "hs" </> "main"
       arithFile = outDir </> "ArithSample.class"
       richFile = outDir </> "RichSample.class"
       moduleFile = outDir </> "ModuleSample.class"
       bundleFile = dir </> "SampleBundle.jar"
+      longFile = dir </> "SampleLongManifest.jar"
   createDirectoryIfMissing True outDir
   BS.writeFile arithFile bytes
   putStrLn ("ClassFileWriterCheck: wrote " ++ arithFile)
@@ -1416,3 +1511,5 @@ emitArithmetic dir = do
   putStrLn ("ClassFileWriterCheck: wrote " ++ moduleFile)
   BS.writeFile bundleFile bundle
   putStrLn ("ClassFileWriterCheck: wrote " ++ bundleFile)
+  BS.writeFile longFile longBundle
+  putStrLn ("ClassFileWriterCheck: wrote " ++ longFile)

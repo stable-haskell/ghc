@@ -18,6 +18,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.jar.JarInputStream;
+import java.util.jar.Manifest;
 
 /**
  * Repeatable JVM verify-and-execute leg for the pure-Haskell classfile
@@ -39,6 +41,11 @@ import java.util.jar.JarFile;
  * is verify-only: executing it would never return. The module leg
  * additionally pins the public runtime names, the private
  * {@code bodyLiterals} pool bytes, and the {@code CafRegistry} entry.
+ *
+ * The bundle leg additionally streams {@code SampleBundle.jar} through
+ * {@code JarInputStream} (manifest plus CRC-checked entries) and parses
+ * the wrapped long {@code Main-Class} of {@code SampleLongManifest.jar}
+ * back with {@code java.util.jar.Manifest}.
  *
  * <p>Run: {@code javac --release 25 -Xlint:all -Werror -cp <rts-classes>
  * -d <classes>
@@ -180,6 +187,52 @@ public final class NativeClassFileWriterJvmCheck {
     System.out.println("ok rich verify-and-execute over the newobj, keep, and join workers");
   }
 
+  /** The overlong {@code Main-Class} the Haskell check writes into
+   * {@code SampleLongManifest.jar} ({@code "hs.main."} plus forty
+   * {@code "éL"} pairs): 88 characters, 128 UTF-8 bytes, so the
+   * manifest must wrap it with {@code "\r\n "} continuation lines.
+   */
+  private static final String LONG_MAIN_CLASS = "hs.main." + "éL".repeat(40);
+
+  private static void checkBundleStream(Path dir) throws Throwable {
+    Path jar = dir.resolve("SampleBundle.jar");
+    require(Files.isRegularFile(jar), "missing bundle: " + jar);
+    try (JarInputStream jarIn = new JarInputStream(Files.newInputStream(jar))) {
+      Manifest manifest = jarIn.getManifest();
+      require(manifest != null, "JarInputStream manifest is null");
+      String mainClass =
+          manifest.getMainAttributes().getValue("Main-Class");
+      require("hs.main.ArithSample".equals(mainClass),
+          "stream Main-Class is " + mainClass);
+      int count = 0;
+      JarEntry entry;
+      while ((entry = jarIn.getNextJarEntry()) != null) {
+        byte[] bytes = jarIn.readAllBytes();
+        require(bytes.length > 500, entry.getName() + " stream is suspiciously small");
+        require(ClassFile.of().verify(bytes).isEmpty(),
+            entry.getName() + " stream verification failed");
+        count++;
+      }
+      require(count == 3, "stream entry count is " + count);
+    }
+    System.out.println(
+        "ok bundle JarInputStream manifest, STORED CRC-checked entries, and verify");
+  }
+
+  private static void checkLongManifest(Path dir) throws Throwable {
+    Path jar = dir.resolve("SampleLongManifest.jar");
+    require(Files.isRegularFile(jar), "missing long-manifest bundle: " + jar);
+    try (JarInputStream jarIn = new JarInputStream(Files.newInputStream(jar))) {
+      Manifest manifest = jarIn.getManifest();
+      require(manifest != null, "long-manifest JarInputStream manifest is null");
+      String mainClass =
+          manifest.getMainAttributes().getValue("Main-Class");
+      require(LONG_MAIN_CLASS.equals(mainClass),
+          "long Main-Class roundtrip mismatch: " + mainClass);
+    }
+    System.out.println("ok long Main-Class manifest wraps and parses back exactly");
+  }
+
   private static void checkBundle(Path dir) throws Throwable {
     Path jar = dir.resolve("SampleBundle.jar");
     require(Files.isRegularFile(jar), "missing bundle: " + jar);
@@ -235,6 +288,8 @@ public final class NativeClassFileWriterJvmCheck {
       checkModule(loader);
     }
     checkBundle(dir);
+    checkBundleStream(dir);
+    checkLongManifest(dir);
     System.out.println(
         "NativeClassFileWriterJvmCheck: JVM verify-and-execute passed (" + checks + " checks)");
   }
