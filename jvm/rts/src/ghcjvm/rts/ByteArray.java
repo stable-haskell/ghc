@@ -511,6 +511,118 @@ public final class ByteArray {
     }
   }
 
+  /**
+   * Goal 0031 S0 managed-span capture seam (source-side, plain-span only).
+   *
+   * <p>Copies at most {@code maxSnapshot} bytes of the logical span
+   * {@code [byteOffset, byteOffset + byteLength)} into an isolated
+   * {@code byte[]} owned by the caller. Returns {@code null} (documented
+   * generic refusal) on any bad span: negative inputs, over-capacity length,
+   * narrowing above {@link Integer#MAX_VALUE}, out-of-logical bounds, or a
+   * registered lifted-cell intersection. Takes and releases the SourcePin
+   * inside this call; callers must release it before taking any snapshot
+   * table monitor (Goal 0031 lock ordering).
+   *
+   * <p>Representation note: this tree carries heap and pinned views behind
+   * one shared Pin monitor with lifted cells on the pin owner (no
+   * {@code seg}/{@code liftedCells} fields), so the copy goes through the
+   * canonical {@link #load8Locked} selector and the lifted scan goes through
+   * the owner table. The refusal contract matches the Goal 0031 candidate:
+   * any lifted cell intersecting {@code [off, off + len)} refuses; an empty
+   * span refuses only when a cell strictly covers {@code off}
+   * ({@code at < off < at + 8}, so an empty span abutting a cell start
+   * passes).
+   */
+  byte[] s0CapturePlainSpan(long byteOffset, long byteLength, int maxSnapshot) {
+    if (maxSnapshot < 0 || byteOffset < 0 || byteLength < 0 || byteLength > maxSnapshot
+        || byteOffset > Integer.MAX_VALUE) {
+      return null;
+    }
+    int off = (int) byteOffset;
+    int len = (int) byteLength;
+    synchronized (pin) {
+      if (byteOffset > logical.value || byteLength > (long) logical.value - byteOffset) {
+        return null;
+      }
+      if (s0LiftedIntersectsLocked(off, len)) {
+        return null;
+      }
+      byte[] out = new byte[len];
+      for (int i = 0; i < len; i++) {
+        out[i] = load8Locked(off + i);
+      }
+      return out;
+    }
+  }
+
+  /**
+   * Goal 0031 S0 managed-span writeback seam (destination-side, plain-span
+   * only). Copies {@code snapshot} into the logical span {@code [byteOffset,
+   * byteOffset + byteLength)} and returns a status code: {@code 0} success,
+   * {@code -1} length mismatch ({@code S0BadLength}), {@code -2}
+   * offset/bounds/narrowing ({@code S0BadBounds}), {@code -3} frozen
+   * destination ({@code S0FrozenDest}), {@code -4} registered lifted cells in
+   * the destination span ({@code S0LiftedSpan}). The whole preflight runs
+   * before the first store; takes and releases the DestPin inside this call.
+   * Same representation note as {@link #s0CapturePlainSpan}.
+   */
+  int s0WritebackPlainSpan(long byteOffset, long byteLength, byte[] snapshot) {
+    synchronized (pin) {
+      if (snapshot == null) {
+        return -1;
+      }
+      if (byteLength < 0 || byteLength != snapshot.length) {
+        return -1;
+      }
+      if (byteOffset < 0 || byteOffset > Integer.MAX_VALUE) {
+        return -2;
+      }
+      int off = (int) byteOffset;
+      int len = snapshot.length;
+      if (byteOffset > logical.value || byteLength > (long) logical.value - byteOffset) {
+        return -2;
+      }
+      if (frozen) {
+        return -3;
+      }
+      if (s0LiftedIntersectsLocked(off, len)) {
+        return -4;
+      }
+      for (int i = 0; i < len; i++) {
+        store8Locked(off + i, snapshot[i]);
+      }
+      return 0;
+    }
+  }
+
+  /**
+   * Goal 0031 S0 plain-span lifted-cell intersection probe (no throw).
+   * Requires the shared Pin monitor. Any cell overlapping {@code [off, off +
+   * len)} intersects; an empty span intersects only a cell strictly covering
+   * {@code off}. A null or empty owner table never intersects.
+   */
+  private boolean s0LiftedIntersectsLocked(int off, int len) {
+    NativeSegment.StablePtrCellTable t = liftedLocked();
+    if (t == null || t.cells().isEmpty()) {
+      return false;
+    }
+    if (len > 0) {
+      long end = (long) off + (long) len;
+      for (long at : t.cells().keySet()) {
+        if (at < end && (long) off < at + 8) {
+          return true;
+        }
+      }
+      return false;
+    }
+    for (long at : t.cells().keySet()) {
+      if (at < off && (long) off < at + 8) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // --- Word/32/64 atomics (ADR 0022 D4; int BYTE offsets, SC + Pin). ---
 
   /**
