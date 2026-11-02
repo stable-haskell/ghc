@@ -38,8 +38,8 @@ limit re-derivable without this session's context.
   declared input to the components downstream, not because this module
   emits them.
 * **Recursion depth** is bounded by ``MAX_EXPR_DEPTH`` and refused as a
-  typed ``Refusal``; the interpreter limit this module raises is
-  restored in a ``finally``.
+  typed ``Refusal``; the shared recursion guard raises the interpreter
+  limit and restores the entry baseline when the last active caller exits.
 * **Semantic correctness beyond the admitted forms** is not claimed.
   R4.1's seven forms are what the corpus exercises; twelve of the
   bundle's fifteen exports are refused by name rather than compiled.
@@ -484,6 +484,14 @@ def _lower_join(join: JoinBinder, outer: _Slots) -> Join:
     # Join params occupy fresh slots in the same bank; they do not
     # become a second block. Names may repeat across joins (`k` on
     # both odd and even); shadow + restore keeps the outer env.
+    # Two params of ONE join may not share a name: shadowing would
+    # bind only the last slot and the earlier argument would be
+    # unreachable (D-024).
+    seen_params: set[str] = set()
+    for s in join.slots:
+        if s in seen_params:
+            raise Refusal(f"duplicate join slot {s}")
+        seen_params.add(s)
     saved = outer.snapshot()
     params = tuple(outer.shadow(s) for s in join.slots)
     body_ops, dests = _lower_expr(join.body, outer, 0)
@@ -495,14 +503,10 @@ def _lower_join(join: JoinBinder, outer: _Slots) -> Join:
 
 def lower(binding: Binding, profile: str, shard: int = 0) -> Block:
     """Pure. ``source_arity`` is ignored; ``slots`` is the ABI."""
-    import sys
+    from recursion_guard import raised_recursion
 
-    old_limit = sys.getrecursionlimit()
-    sys.setrecursionlimit(max(old_limit, MAX_EXPR_DEPTH * 10 + 500))
-    try:
+    with raised_recursion(MAX_EXPR_DEPTH * 10 + 500):
         return _lower_body(binding, profile, shard)
-    finally:
-        sys.setrecursionlimit(old_limit)
 
 
 def _lower_body(binding: Binding, profile: str, shard: int) -> Block:

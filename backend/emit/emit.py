@@ -34,6 +34,7 @@ from lowering.ir import (
 )
 from naming.names import parse_qualified
 from lowering.lower import MAX_EXPR_DEPTH
+from recursion_guard import raised_recursion
 from split.plan import (
     POOL_MAX,
     Plan,
@@ -224,30 +225,26 @@ def emit_class(
     # Unsplit blocks have continues all-None. Skipping check_plan
     # here was the M2 hole: emit_block bypassed join-body and
     # final-shard rules. Do not copy those rules into this module.
-    try:
-        _check_plans_by_identity(blocks, continues)
-    except PlanRefusal as exc:
-        raise Refusal(str(exc)) from exc
-    # R09: per-identity plans cannot see two bindings that share a class.
-    # Always charge the class-level pool, including unsplit diagnostic emits
-    # (SPLIT_BLOCK_MAX may be skipped; the classfile u2 may not).
-    class_pool = estimate_class_pool(tuple(blocks))
-    if class_pool > POOL_MAX:
-        raise Refusal(
-            f"class pool estimate {class_pool} exceeds POOL_MAX={POOL_MAX}"
-        )
+    # D-023: the recursive plan checks below must run under the raised
+    # limit, not under the caller's ambient limit.
+    with raised_recursion(MAX_EXPR_DEPTH * 10 + 500):
+        try:
+            _check_plans_by_identity(blocks, continues)
+        except PlanRefusal as exc:
+            raise Refusal(str(exc)) from exc
+        # R09: per-identity plans cannot see two bindings that share a class.
+        # Always charge the class-level pool, including unsplit diagnostic emits
+        # (SPLIT_BLOCK_MAX may be skipped; the classfile u2 may not).
+        class_pool = estimate_class_pool(tuple(blocks))
+        if class_pool > POOL_MAX:
+            raise Refusal(
+                f"class pool estimate {class_pool} exceeds POOL_MAX={POOL_MAX}"
+            )
+        order = sorted(range(len(blocks)), key=lambda i: named[i].member_name)
+        enc = "".join(encode_block(blocks[i], continues[i]) for i in order)
     work.mkdir(parents=True, exist_ok=True)
     if cp is None:
         cp = compile_skeleton(work / "cp")
-    order = sorted(range(len(blocks)), key=lambda i: named[i].member_name)
-    import sys
-
-    old_limit = sys.getrecursionlimit()
-    sys.setrecursionlimit(max(old_limit, MAX_EXPR_DEPTH * 10 + 500))
-    try:
-        enc = "".join(encode_block(blocks[i], continues[i]) for i in order)
-    finally:
-        sys.setrecursionlimit(old_limit)
     block_txt = work / "block.txt"
     block_txt.write_text(enc, encoding="utf-8")
     dest = work / "emitted.class"

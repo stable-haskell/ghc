@@ -73,6 +73,21 @@ public final class Loader extends ClassLoader {
     } catch (RuntimeException ex) {
       throw new Unverified("class-format", identity, jvmName, ex.getMessage());
     }
+    // D-033: a generated class is a plain Object subclass. Any other
+    // superclass (or an interface flag, or a missing superclass) would
+    // run unchecked initializer code during Class.forName.
+    if ((model.flags().flagsMask() & ClassFile.ACC_INTERFACE) != 0
+        || model.superclass().isEmpty()
+        || !model.superclass().get().asInternalName().equals("java/lang/Object")) {
+      throw new Unverified("superclass", identity, jvmName,
+          model.superclass().map(e -> e.asInternalName()).orElse("<none>"));
+    }
+    // D-042: initializing this class also runs the <clinit> of any direct
+    // superinterface that declares a default method. Refuse interfaces.
+    if (!model.interfaces().isEmpty()) {
+      throw new Unverified("interfaces", identity, jvmName,
+          model.interfaces().get(0).asInternalName());
+    }
     int major = model.majorVersion();
     if (major >= STACK_MAP_MAJOR) {
       for (MethodModel meth : model.methods()) {

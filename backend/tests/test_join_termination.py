@@ -37,13 +37,20 @@ sys.path.insert(0, str(BACKEND))
 
 from emit.emit import Refusal as EmitRefusal, emit_block  # noqa: E402
 from lowering.ir import (  # noqa: E402
+    Binding,
     Block,
     Join,
+    JoinBinder,
+    Jump,
     OpApply,
     OpCase,
     OpJump,
     OpReturn,
+    Ret,
+    SlotRef,
 )
+from lowering.ir import Refusal as LowerRefusal  # noqa: E402
+from lowering.lower import lower  # noqa: E402
 from split.plan import Refusal, check_plan, plan_block  # noqa: E402
 
 FROZEN = "ab" * 32
@@ -112,3 +119,44 @@ class JoinTerminationTests(unittest.TestCase):
         )
         self.assertGreater(len(data), 0)
         self.assertTrue(member)
+
+
+class DuplicateJoinSlotTests(unittest.TestCase):
+    """D-024: two parameters of one join must not share a name.
+
+    Shadowing would bind only the last slot and leave the earlier
+    argument unreachable. The same name across two joins stays legal.
+    """
+
+    def _binding(self, slots: tuple) -> Binding:
+        return Binding(
+            identity="C1Prim.addPrim",
+            slots=("a",),
+            body=Jump("k", (SlotRef("a"),)),
+            joins=(JoinBinder("k", slots, Ret((SlotRef(slots[0]),))),),
+        )
+
+    def test_duplicate_join_param_is_a_typed_refusal(self) -> None:
+        with self.assertRaises(LowerRefusal) as ctx:
+            lower(self._binding(("x", "x")), FROZEN)
+        self.assertIn("duplicate join slot", str(ctx.exception))
+
+    def test_distinct_join_params_still_lower(self) -> None:
+        """Control: the rule must not refuse every join."""
+        block = lower(self._binding(("x", "y")), FROZEN)
+        check_plan(plan_block(block))
+
+    def test_same_param_name_across_two_joins_still_lowers(self) -> None:
+        """Control: shadowing across joins is the documented legal shape."""
+        odd = JoinBinder("odd", ("k",), Ret((SlotRef("k"),)))
+        even = JoinBinder("even", ("k",), Jump("odd", (SlotRef("k"),)))
+        block = lower(
+            Binding(
+                "C1Prim.addPrim",
+                ("n",),
+                Jump("odd", (SlotRef("n"),)),
+                (odd, even),
+            ),
+            FROZEN,
+        )
+        check_plan(plan_block(block))

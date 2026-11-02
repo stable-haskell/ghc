@@ -1379,5 +1379,115 @@ class ClassPoolTests(unittest.TestCase):
         self.assertIn("POOL_MAX", str(ctx.exception))
 
 
+class SharedRecursionGuardTests(unittest.TestCase):
+    """D-012: one process-wide limit shared by validate/lower/plan/emit.
+
+    A nested or overlapping caller must never lower the limit while
+    another raised caller is still active; the entry baseline returns
+    only when the last active caller exits.
+    """
+
+    def test_nested_guards_restore_baseline_only_at_last_exit(self) -> None:
+        from recursion_guard import raised_recursion
+
+        baseline = sys.getrecursionlimit()
+        with raised_recursion(50000):
+            self.assertGreaterEqual(sys.getrecursionlimit(), 50000)
+            with raised_recursion(60000):
+                self.assertGreaterEqual(sys.getrecursionlimit(), 60000)
+            self.assertGreaterEqual(sys.getrecursionlimit(), 50000)
+        self.assertEqual(sys.getrecursionlimit(), baseline)
+
+    def test_interleaved_guards_keep_limit_until_both_exit(self) -> None:
+        """Overlapping (non-nested) entry/exit order must not lower early."""
+        from recursion_guard import raised_recursion
+
+        baseline = sys.getrecursionlimit()
+        first = raised_recursion(50000)
+        second = raised_recursion(60000)
+        first.__enter__()
+        second.__enter__()
+        try:
+            self.assertGreaterEqual(sys.getrecursionlimit(), 60000)
+            first.__exit__(None, None, None)
+            self.assertGreaterEqual(sys.getrecursionlimit(), 50000)
+        finally:
+            second.__exit__(None, None, None)
+        self.assertEqual(sys.getrecursionlimit(), baseline)
+
+    def test_validate_and_backend_guards_share_one_limit(self) -> None:
+        """validate's guard and the backend guard interleave safely."""
+        import pathlib
+
+        root = pathlib.Path(__file__).resolve().parent.parent.parent
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        from jstg2.validate import _deep_recursion  # noqa: E402
+        from recursion_guard import raised_recursion  # noqa: E402
+
+        baseline = sys.getrecursionlimit()
+        outer = _deep_recursion()
+        inner = raised_recursion(41460)
+        outer.__enter__()
+        inner.__enter__()
+        try:
+            self.assertGreaterEqual(sys.getrecursionlimit(), 100000)
+            outer.__exit__(None, None, None)
+            self.assertGreaterEqual(sys.getrecursionlimit(), 41460)
+        finally:
+            inner.__exit__(None, None, None)
+        self.assertEqual(sys.getrecursionlimit(), baseline)
+
+
+class EmitLimitOrderTests(unittest.TestCase):
+    """D-023: emit_class raises the limit before the recursive plan checks."""
+
+    def _deep_block(self, depth: int) -> Block:
+        ops: tuple = (OpJump("k", (1,)),)
+        for _ in range(depth):
+            ops = (OpCase(0, (("__DEFAULT", ops),)),)
+        return _named_block(
+            ops,
+            joins=(Join("k", (2,), (OpReturn((2,)),)),),
+        )
+
+    def test_deep_nest_with_join_passes_identity_checks_under_guard(self) -> None:
+        """A deep single-alt OpCase nest with a join, checked through
+        _check_plans_by_identity: RecursionError is not a refusal."""
+        from emit.emit import _check_plans_by_identity  # noqa: E402
+        from lowering.lower import MAX_EXPR_DEPTH  # noqa: E402
+        from recursion_guard import raised_recursion  # noqa: E402
+
+        depth = 1500
+        self.assertGreater(depth, sys.getrecursionlimit())
+        self.assertLess(depth, MAX_EXPR_DEPTH)
+        block = self._deep_block(depth)
+        with raised_recursion(MAX_EXPR_DEPTH * 10 + 500):
+            _check_plans_by_identity((block,), (None,))
+
+    def test_emit_class_raises_limit_before_plan_checks(self) -> None:
+        """The checks must observe the raised limit, not the ambient one."""
+        import emit.emit as emit_mod  # noqa: E402
+        from lowering.lower import MAX_EXPR_DEPTH  # noqa: E402
+
+        seen: dict = {}
+        orig = emit_mod._check_plans_by_identity
+
+        def spy(blocks, continues):
+            seen["limit"] = sys.getrecursionlimit()
+            raise emit_mod.Refusal("stop-after-spy")
+
+        emit_mod._check_plans_by_identity = spy
+        try:
+            block = _named_block((OpReturn((0,)),))
+            with self.assertRaises(emit_mod.Refusal):
+                emit_mod.emit_class(
+                    (block,), Path(tempfile.mkdtemp(prefix="jvm-d023-"))
+                )
+        finally:
+            emit_mod._check_plans_by_identity = orig
+        self.assertGreaterEqual(seen["limit"], MAX_EXPR_DEPTH * 10 + 500)
+
+
 if __name__ == "__main__":
     unittest.main()

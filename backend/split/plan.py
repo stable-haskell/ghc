@@ -273,17 +273,13 @@ def _check_case_tags(ops: tuple[Op, ...]) -> None:
 
 def plan_block(block: Block) -> Plan:
     """Pure. The same Block yields the same Plan. No emission."""
-    import sys
+    from recursion_guard import raised_recursion
 
     _refuse_deep(block.body, "plan")
     for j in block.joins:
         _refuse_deep(j.body, "plan")
-    old = sys.getrecursionlimit()
-    sys.setrecursionlimit(max(old, MAX_EXPR_DEPTH * 10 + 500))
-    try:
+    with raised_recursion(MAX_EXPR_DEPTH * 10 + 500):
         return _plan_block_body(block)
-    finally:
-        sys.setrecursionlimit(old)
 
 
 def _plan_block_body(block: Block) -> Plan:

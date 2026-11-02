@@ -5681,3 +5681,17 @@ Pending in this goal: D-032 (untouched by this batch). Product change
 beyond the D-043/D-044 `check_plan` refusals: none in this goal (the
 batch's `AssembleExecutable` raw-entry guard is D-034, owned by 0025);
 no new acceptance requirements.
+
+### Phase 10C closure (2026-11-02 guarded batch, `GHC_JVM_NATIVE_PLAN_LEASED=1`)
+
+D-032 closed as pinned target-defined behavior, leaving zero
+unreviewed defects in Goal 0024. Division-by-zero (`D5-01`, `R8-05`,
+`CompilerAbiCheck.sizedQuotRemDiv0`) is recorded in
+`primops/target_defined.json` (protected by `INV-TEST-001` /
+`INV-TEST-003`); `PlanBridgeWordQuotRemCheck` (v1.13 Word quot/rem
+bridge) passes 24 controls, rc 0 — see `DEFECTS.md` "Guarded defect
+regression & closure batch (2026-11-02)". D-035
+(`R8-01`..`R8-03`, `CompilerAbiCheck.arrayOutOfIntExact`) is recorded
+on the same pin; it is owned by 0011, noted here only. Product change
+in this goal: none (no emitter or RTS change for the bridge; the check
+pins the gate/refusal behavior). No new acceptance requirements.

@@ -147,10 +147,26 @@ public final class StableTable {
     // read cannot float above the acquire, so a settled indirectee is visible
     // (no new ordering; same shape as Thunk.enter).
     Object key = referent;
+    Thunk first = null;
+    java.util.IdentityHashMap<Thunk, Boolean> seen = null;
     while (key instanceof Thunk t && t.stateAcquire() == Thunk.INDIRECTION) {
       Object p = t.payload();
       if (p == null) {
         break; // Defensive: an unpublished holder names itself, never NPEs.
+      }
+      if (p instanceof Thunk next) {
+        if (first == null) {
+          first = t;
+        } else {
+          if (seen == null) {
+            seen = new java.util.IdentityHashMap<>();
+            seen.put(first, Boolean.TRUE);
+          }
+          seen.put(t, Boolean.TRUE);
+        }
+        if (next == first || (seen != null && seen.containsKey(next))) {
+          break; // INDIRECTION cycle: name the entry point deterministically.
+        }
       }
       key = p;
     }

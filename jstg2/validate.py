@@ -34,6 +34,14 @@ import pathlib
 import sys
 from functools import lru_cache
 
+try:
+    from recursion_guard import raised_recursion as _raised_recursion
+except ImportError:  # backend/ not on sys.path (jstg2-only context)
+    _backend = str(pathlib.Path(__file__).resolve().parent.parent / "backend")
+    if _backend not in sys.path:
+        sys.path.insert(0, _backend)
+    from recursion_guard import raised_recursion as _raised_recursion
+
 import jsonschema
 
 from . import canonical, header
@@ -1042,13 +1050,14 @@ RECURSION_LIMIT = 100_000
 
 @contextlib.contextmanager
 def _deep_recursion():
-    """Let the walks follow deep nesting; restore the caller's limit afterwards."""
-    previous = sys.getrecursionlimit()
-    sys.setrecursionlimit(max(previous, RECURSION_LIMIT))
-    try:
+    """Let the walks follow deep nesting; restore the caller's limit afterwards.
+
+    Shares the process-wide guard with the backend (D-012): nested or
+    overlapping callers only ever raise further and the entry baseline
+    is restored when the last active caller exits.
+    """
+    with _raised_recursion(RECURSION_LIMIT):
         yield
-    finally:
-        sys.setrecursionlimit(previous)
 
 
 def validate(data):

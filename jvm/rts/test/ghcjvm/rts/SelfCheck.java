@@ -60,6 +60,7 @@ public final class SelfCheck {
     linkerLabelStatics();
     linkXStatics();
     linkHolderIdentity();
+    stableNameIndirectionCycles();
     linkRemediationR9();
     mainExitContract();
     thunkEnter();
@@ -710,6 +711,40 @@ public final class SelfCheck {
         names.mkName(holder).equals(names.mkName(con)) && !names.mkName(holder).equals(names.mkName(other))
             && !names.mkName(user).equals(names.mkName(con)),
         "split identity");
+  }
+
+  /**
+   * D-009: {@code StableTable.mkName} must terminate on INDIRECTION cycles.
+   * A 1-thunk self-cycle and a 2-thunk mutual cycle previously spun the
+   * calling capability forever (no safe point inside the chase loop); the
+   * bounded chase names the cycle entry point deterministically instead.
+   * The acyclic control pins that a settled indirection still chases to
+   * the indirectee (native {@code removeIndirections} behavior).
+   */
+  private static void stableNameIndirectionCycles() {
+    Info info = Info.block(new Done(), 0, Abi.THUNK, "sname-cycle", 0, 0, 0, 0);
+    Thunk self = new Thunk(info);
+    self.publish(self);
+    StableTable.StableName selfA = StableTable.RUNTIME.mkName(self);
+    StableTable.StableName selfB = StableTable.RUNTIME.mkName(self);
+    check("stable names: a 1-thunk self-indirection cycle terminates with a consistent name",
+        selfA != null && selfA.equals(selfB) && selfA == selfB,
+        "no stable name for self cycle");
+    Thunk left = new Thunk(info);
+    Thunk right = new Thunk(info);
+    left.publish(right);
+    right.publish(left);
+    StableTable.StableName pairA = StableTable.RUNTIME.mkName(left);
+    StableTable.StableName pairB = StableTable.RUNTIME.mkName(left);
+    check("stable names: a 2-thunk mutual-indirection cycle terminates with a consistent name",
+        pairA != null && pairA.equals(pairB) && pairA == pairB,
+        "no stable name for mutual cycle");
+    Thunk chain = new Thunk(info);
+    Object value = new Object();
+    chain.publish(value);
+    check("stable names: an acyclic indirection still chases to the indirectee (control)",
+        StableTable.RUNTIME.mkName(chain).equals(StableTable.RUNTIME.mkName(value)),
+        "acyclic chase changed");
   }
 
   /** The importCycle shape with an arity mismatch on the B-to-A back edge. */
