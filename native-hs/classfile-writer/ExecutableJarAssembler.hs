@@ -261,10 +261,12 @@ checkClassPlacement path
 
 -- | A multi-release versioned class (mirrors @JarAsm.isVersionedClass@):
 -- @META-INF/versions/\<n\>/...@ with numeric @n >= 9@. The segment
--- parses as @Integer@ (never @Int@, where a 64-bit overflowing
--- segment wraps to @9@) and must fit the @Integer.parseInt@ range
--- the reference enforces, so values above @2^31 - 1@ refuse exactly
--- as the reference refuses them.
+-- must be ASCII digits only (never @Int@, where a 64-bit overflowing
+-- segment wraps to @9@) with @9 <= n <= 2147483647@, which is
+-- stricter than @Integer.parseInt@: the reference admits a leading
+-- @+@ (as in @+9@), while this predicate refuses anything but
+-- digits, so values above @2^31 - 1@ refuse exactly as the reference
+-- refuses them.
 isVersionedClass :: String -> Bool
 isVersionedClass path = case splitSlash path of
   ("META-INF" : "versions" : n : rest) ->

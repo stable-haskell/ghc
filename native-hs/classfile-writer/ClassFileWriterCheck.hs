@@ -35,14 +35,14 @@
 -- @java@ call, no oracle weakening.
 module Main (main) where
 
-import Control.Exception (bracket)
+import Control.Exception (bracket, finally)
 import Control.Monad (forM_, unless, when)
 import Data.Bits (shiftL)
 import Data.Char (chr, isSpace, ord)
 import qualified Data.ByteString as BS
 import Data.Word (Word8)
 import System.CPUTime (getCPUTime)
-import System.Directory (createDirectory, createDirectoryIfMissing, getPermissions, setPermissions, getTemporaryDirectory, listDirectory, removeDirectoryRecursive, removeFile, Permissions (executable))
+import System.Directory (createDirectory, createDirectoryIfMissing, doesFileExist, getPermissions, setPermissions, getTemporaryDirectory, listDirectory, removeDirectoryRecursive, removeFile, Permissions (executable))
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.IO (hClose, openTempFile)
 import Data.List (isPrefixOf, isSuffixOf, sort)
@@ -2071,8 +2071,10 @@ checkJarRaw = do
 -- execution would hit a shim, which records the invocation and exits
 -- 127. Assembly legs spawn no process at all, so the log must stay
 -- empty; the source-to-JAR leg runs only the pinned frontend binary
--- by absolute path with the shims first on its @PATH@. Mirrors the
--- practical no-Python evidence in
+-- by absolute path with the pinned tools directory first on its
+-- @PATH@, followed by the shims (which catch any bare-name
+-- @python@/@python3@/@java@/@javac@/@jar@ call the tools directory
+-- cannot serve). Mirrors the practical no-Python evidence in
 -- @tests/e2e/practical_no_python_evidence.py@ for the Haskell lane.
 withFailingToolPath :: IO a -> IO a
 withFailingToolPath action = do
@@ -2089,8 +2091,7 @@ withFailingToolPath action = do
     setPermissions shim (perms { executable = True })
   oldPath <- lookupEnv "PATH"
   setEnv "PATH" shimDir
-  result <- action
-  case oldPath of
+  result <- action `finally` case oldPath of
     Just path -> setEnv "PATH" path
     Nothing -> unsetEnv "PATH"
   logBytes <- BS.readFile logFile
@@ -2200,14 +2201,18 @@ mintSourceDir = do
 -- JARs must be byte-identical), overwrite it with a changed greeting
 -- (the JAR must change, proving fresh source use), and pin the two
 -- negative refusals (missing source file, invalid Haskell syntax).
--- The frontend runs by absolute path with the failing shims first on
--- its @PATH@; only @PATH@ is passed to the child. The invalid-syntax
--- leg additionally pins that the fresh staging directory is removed.
+-- The frontend runs by absolute path with the pinned tools directory
+-- first on its @PATH@, followed by the failing shims; only @PATH@
+-- is passed to the child. The invalid-syntax leg additionally pins
+-- that the fresh staging directory is removed.
 testPureSourceToJar :: FilePath -> IO ()
 testPureSourceToJar dir = do
   rawTools <- readFile ".build/boot-archive/frontend-tools-path.txt"
   let toolsDir = trim rawTools
   assert "frontend tools dir is non-empty" (not (null toolsDir))
+  forM_ ["python", "python3", "java", "javac", "jar"] $ \t -> do
+    ex <- doesFileExist (toolsDir </> t)
+    assert ("tools dir carries no " ++ t) (not ex)
   withFailingToolPath $
     bracket mintSourceDir removeDirectoryRecursive $ \srcDir -> do
       let srcHs = srcDir </> "Main.hs"
@@ -2240,7 +2245,11 @@ testPureSourceToJar dir = do
       stagesBefore <- stagedDirs tmp
       writeFile srcHs "module Main where\nthis is not haskell {{{\n"
       badResult <- compileSourceToJarPureBytes spec srcHs
-      expectLeft "invalid Haskell refuses" badResult
+      badMsg <- case badResult of
+        Left why -> pure why
+        Right _ -> ioError (userError "negative control passed unexpectedly: invalid Haskell refuses")
+      assert "invalid Haskell reports frontend failure"
+        ("pure source-to-jar: frontend failed:" `isPrefixOf` badMsg)
       stagesAfter <- stagedDirs tmp
       assert "failed compilation cleans up staging" (stagesAfter == stagesBefore)
   where

@@ -5,12 +5,15 @@
 - `native-hs/classfile-writer/PureSourceToJar.hs` (new): `PureSourceToJarSpec`
   plus `compileSourceToJarPureBytes` / `compileSourceToJarPure`; verifies
   source/frontend/tools-dir, fresh `bracket` staging with unconditional
-  cleanup, `PATH`-only child env (caller shims first, then the pinned
-  tools dir), absolute-path frontend run
-  (`--jstg-out stage -O1 -no-link -outputdir stage srcHs`), frontend-failure
-  refusal, `Main.jstg.json` via `parseJson >>= readAstDoc`,
-  `helloPackagedEnvelope` under the carried hashes, and standalone assembly
-  via `assembleExecutableJarBytes` / `assembleExecutableJar`.
+  cleanup, `PATH`-only child env (pinned tools dir first so the pinned
+  `clang` wins, then caller shims), absolute-path frontend run inside
+  `stageDir` as `cwd`
+  (`--jstg-out stage -O1 -no-link -outputdir stage absSrcHs`, refusing
+  `-`-leading source names), frontend-failure refusal, `Main.jstg.json`
+  via strict `BS.readFile` plus strict UTF-8 validation then
+  `parseJson >>= readAstDoc`, `helloPackagedEnvelope` under the carried
+  hashes, and standalone assembly via `assembleExecutableJarBytes` /
+  `assembleExecutableJar`.
   `ExecutableJarAssembler`/`EnvelopePackager`/`ClassFileWriter`/`JarWriter`
   stay free of `System.Process`; `Makefile` gains `-package process`.
 - `ClassFileWriterCheck.hs`: new `testPureSourceToJar` (from

@@ -634,10 +634,12 @@ the carried 64-char hex doc/src hashes) with
 frontend binary, and the non-empty existing tools directory; compiles
 the single source file in a fresh temporary staging directory that is
 removed unconditionally (`bracket`); runs the frontend by absolute
-path with a `PATH`-only child environment (caller `PATH` first so
-installed failing shims stay first, then the pinned tools directory;
+path with a `PATH`-only child environment (the pinned tools
+directory first so the pinned `clang` wins, followed by the caller
+`PATH` with its installed failing shims;
 `JAVA_HOME`/`JDK_HOME`/`PYTHONHOME`/`PYTHONPATH` stripped); refuses
-on non-zero frontend exit; reads `Main.jstg.json` (`parseJson` then
+on non-zero frontend exit; reads `Main.jstg.json` (strict
+`BS.readFile` plus strict UTF-8 validation, then `parseJson` and
 `readAstDoc`); lowers it with
 `helloPackagedEnvelope` under the carried hashes; and assembles the
 standalone executable with `assembleExecutableJarBytes` /
@@ -648,18 +650,22 @@ free of `System.Process`; `Makefile` gains `-package process` on
 
 Pinned in `ClassFileWriterCheck.hs` (`testPureSourceToJar`,
 invoked from `emitArithmetic`): the frontend tools path is read from
-`.build/boot-archive/frontend-tools-path.txt` and trimmed; the whole
-leg runs under `withFailingToolPath`, whose `shimDir`-only `PATH`
-`PureSourceToJar` extends to `shimDir:frontendToolsDir`, so any
-bare-name `python`/`python3`/`java`/`javac`/`jar` hits the shim
-first (logs, exits 127). A fresh `Main.hs` (`putStrLn "Hello JVM!"`)
+`.build/boot-archive/frontend-tools-path.txt` and trimmed; the leg
+asserts the tools directory carries none of
+`python`/`python3`/`java`/`javac`/`jar`. The whole leg runs under
+`withFailingToolPath`, whose `shimDir`-only `PATH`
+`PureSourceToJar` extends to `frontendToolsDir:shimDir` (the pinned
+`clang` wins; the tools dir carries no shimmed names), so any
+bare-name `python`/`python3`/`java`/`javac`/`jar` falls through to
+the shim (logs, exits 127). A fresh `Main.hs` (`putStrLn "Hello JVM!"`)
 compiles twice with byte-identical JARs (written to
 `HelloFromSourcePure.jar`); overwriting it with `putStrLn "Hello Pure
 Haskell JVM!"` changes the JAR (written to
 `HelloChangedFromSourcePure.jar`, proving fresh source use, Goal
-0030 Criterion 3); missing source and invalid Haskell syntax refuse,
-with the invalid-syntax leg pinning that no fresh staging directory
-remains. `NativeClassFileWriterJvmCheck.java` copies only each new
+0030 Criterion 3); missing source and invalid Haskell syntax refuse, with the
+invalid-syntax leg pinning that the `Left` message starts with
+`pure source-to-jar: frontend failed:` and that no fresh staging
+directory remains. `NativeClassFileWriterJvmCheck.java` copies only each new
 JAR into a fresh isolated directory and runs
 `java --enable-native-access=ALL-UNNAMED -jar`: exit 0, exact stdout
 `Hello JVM!\n` (11 B) and `Hello Pure Haskell JVM!\n` (24 B)

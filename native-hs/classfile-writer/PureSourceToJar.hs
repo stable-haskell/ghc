@@ -5,10 +5,12 @@
 -- and assemble the standalone executable with
 -- 'ExecutableJarAssembler', with no Python, JDK, JVM or @jar@ call
 -- on the compilation host. Only the frontend binary itself executes;
--- its child environment carries @PATH@ only (caller shims first,
--- then the pinned frontend tools directory), so any bare-name
--- @python@/@python3@/@java@/@javac@/@jar@ invocation hits the
--- caller shims first.
+-- its child environment carries @PATH@ only (the pinned frontend
+-- tools directory first, followed by the caller @PATH@), so the
+-- pinned @clang@ always wins while any bare-name
+-- @python@/@python3@/@java@/@javac@/@jar@ invocation still falls
+-- through to the caller shims (the tools directory carries none of
+-- those tools).
 --
 -- Only pinned boot packages (@base@, @bytestring@, @directory@,
 -- @filepath@, @process@) plus the sibling pure modules are used.
@@ -25,12 +27,13 @@ import System.Directory
   , doesDirectoryExist
   , doesFileExist
   , getTemporaryDirectory
+  , makeAbsolute
   , removeDirectoryRecursive
   , removeFile
   )
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
-import System.FilePath ((</>))
+import System.FilePath ((</>), takeFileName)
 import System.IO (hClose, openTempFile)
 import qualified System.Process as Process
 import Jstg.Ast (readAstDoc)
@@ -41,6 +44,7 @@ import ExecutableJarAssembler
   , assembleExecutableJar
   , assembleExecutableJarBytes
   )
+import JarWriter (decodeNameBytes)
 
 -- | Inputs for one fresh source-to-JAR compilation. Paths are host
 -- paths; hashes are carried into the envelope, never computed.
@@ -108,45 +112,63 @@ cleanupStage dir = do
   return ()
 
 -- | Run the pinned frontend over @srcHs@ into @stageDir@ with a
--- @PATH@-only child environment (caller @PATH@ first, then the
--- pinned tools directory). Only @PATH@ is passed; @JAVA_HOME@,
+-- @PATH@-only child environment (the pinned tools directory first,
+-- then the caller @PATH@, so the pinned @clang@ wins over
+-- @/usr/bin/clang@). Only @PATH@ is passed; @JAVA_HOME@,
 -- @JDK_HOME@, @PYTHONHOME@ and @PYTHONPATH@ are stripped by
--- construction.
+-- construction. The frontend runs with @cwd@ set to @stageDir@ over
+-- the absolute source path, never the caller's working directory.
 runFrontend :: PureSourceToJarSpec -> FilePath -> FilePath -> IO (Either String ())
-runFrontend spec srcHs stageDir = do
-  oldPath <- lookupEnv "PATH"
-  let combined = case oldPath of
-        Just parent | not (null parent) -> parent ++ ":" ++ pstjFrontendToolsDir spec
-        _ -> pstjFrontendToolsDir spec
-      cp = (Process.proc
-              (pstjFrontendExe spec)
-              ["--jstg-out", stageDir, "-O1", "-no-link", "-outputdir", stageDir, srcHs])
-            { Process.env = Just [("PATH", combined)]
-            , Process.close_fds = True
-            }
-  result <- try (Process.readCreateProcessWithExitCode cp "") ::
-    IO (Either IOException (ExitCode, String, String))
-  case result of
-    Left err -> return (refuse ("frontend spawn failed: " ++ show err))
-    Right (exitCode, _stdoutText, stderrText) -> case exitCode of
-      ExitSuccess -> return (Right ())
-      _ -> return (refuse ("frontend failed: " ++ stderrText))
+runFrontend spec srcHs stageDir =
+  case takeFileName srcHs of
+    ('-' : _) -> return (refuse ("source file name must not start with '-': " ++ srcHs))
+    _ -> do
+      absResult <- try (makeAbsolute srcHs) :: IO (Either IOException FilePath)
+      case absResult of
+        Left err -> return (refuse ("cannot resolve source path: " ++ show err))
+        Right absSrc -> do
+          exeResult <- try (makeAbsolute (pstjFrontendExe spec)) :: IO (Either IOException FilePath)
+          case exeResult of
+            Left err -> return (refuse ("cannot resolve frontend path: " ++ show err))
+            Right absExe -> do
+              oldPath <- lookupEnv "PATH"
+              let combined = case oldPath of
+                    Just parent | not (null parent) -> pstjFrontendToolsDir spec ++ ":" ++ parent
+                    _ -> pstjFrontendToolsDir spec
+                  cp = (Process.proc
+                          absExe
+                          ["--jstg-out", stageDir, "-O1", "-no-link", "-outputdir", stageDir, absSrc])
+                    { Process.env = Just [("PATH", combined)]
+                    , Process.cwd = Just stageDir
+                    , Process.close_fds = True
+                    }
+              result <- try (Process.readCreateProcessWithExitCode cp "") ::
+                IO (Either IOException (ExitCode, String, String))
+              case result of
+                Left err -> return (refuse ("frontend spawn failed: " ++ show err))
+                Right (exitCode, _stdoutText, stderrText) -> case exitCode of
+                  ExitSuccess -> return (Right ())
+                  _ -> return (refuse ("frontend failed: " ++ stderrText))
 
 -- | Read @Main.jstg.json@ from the stage directory and lower it to
--- a 'PackagedEnvelope' with the carried hashes.
+-- a 'PackagedEnvelope' with the carried hashes. The read is strict
+-- ('BS.readFile' plus strict UTF-8 validation), so no lazy I/O or
+-- locale decoding exception can escape the 'try'.
 readEnvelope :: PureSourceToJarSpec -> FilePath -> IO (Either String PackagedEnvelope)
 readEnvelope spec stageDir = do
   let docPath = stageDir </> "Main.jstg.json"
-  textResult <- try (readFile docPath) :: IO (Either IOException String)
-  case textResult of
+  bytesResult <- try (BS.readFile docPath) :: IO (Either IOException BS.ByteString)
+  case bytesResult of
     Left err -> return (refuse ("cannot read Main.jstg.json: " ++ show err))
-    Right text -> case parseJson text of
-      Left why -> return (refuse ("jstg parse refused: " ++ why))
-      Right jval -> case readAstDoc jval of
-        Left why -> return (refuse ("jstg document refused: " ++ why))
-        Right doc -> case helloPackagedEnvelope (pstjDocHash spec) (pstjSrcHash spec) doc of
-          Left why -> return (Left ("pure source-to-jar: envelope refused: " ++ why))
-          Right env -> return (Right env)
+    Right bytes -> case decodeNameBytes bytes of
+      Left why -> return (refuse ("jstg document is not valid UTF-8: " ++ why))
+      Right text -> case parseJson text of
+        Left why -> return (refuse ("jstg parse refused: " ++ why))
+        Right jval -> case readAstDoc jval of
+          Left why -> return (refuse ("jstg document refused: " ++ why))
+          Right doc -> case helloPackagedEnvelope (pstjDocHash spec) (pstjSrcHash spec) doc of
+            Left why -> return (Left ("pure source-to-jar: envelope refused: " ++ why))
+            Right env -> return (Right env)
 
 -- | The standalone assembly inputs for one compiled envelope: the
 -- entry is @Main.main@ (the @:Main.main@ identity the launcher

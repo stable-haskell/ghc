@@ -29,6 +29,7 @@ module JarWriter
   ( writeJar
   , crc32
   , encodeUtf8
+  , decodeNameBytes
   , ZipEntryRaw (..)
   , writeJarRaw
   , writeJarWithManifestRaw
