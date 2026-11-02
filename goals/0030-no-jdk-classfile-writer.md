@@ -243,3 +243,48 @@ and remaining unsupported cases in the existing project completion/status source
 - https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/package-summary.html
 - https://github.com/rahulmutt/codec-jvm
 - https://github.com/ElaraLang/h2jvm
+
+## Step 4 record — Full module `ClassFileWriter.hs` (2026-11-02)
+
+`ClassFileWriter.hs` now emits full module `Code` subclasses with
+`ModuleCodeSpec` / `writeModuleCodeClass` (`writeCodeClass` is kept as
+the empty-tables wrapper), with feature parity against
+`ModuleCodeWriter.java:3194-3380` and `BodyLiteralPoolEmitter.java`:
+
+- `mcsPublicInfoNames` renames each mapped non-`ReturnPoint` placed
+  info index to its canonical runtime name (`Main.main`,
+  `Main.helper#1`); unmapped and `ReturnPoint` positions keep `miName`.
+  Unknown indices and empty names refuse.
+- `mcsBodyLiterals` refuses non-dense or duplicated payloads; a
+  non-empty pool gains the `PRIVATE | FINAL` `bodyLiterals` field
+  populated in `<init>` with the exact emitter byte sequence
+  (`aload_0`, `ldc N`, `anewarray`, per-literal `dup`/`ldc`/`newarray`
+  byte fill, `Addr.staticBytes`, `aastore`, `putfield`).
+- `mcsCafs` validates each slot (non-negative statics index, non-empty
+  key, info index declared `Thunk`, unique indices and keys) and emits
+  the exact `CafRegistry.RUNTIME.putIfAbsent` sequence after the
+  `infos` store. `<init>` `max_stack` is 13 on the module sample
+  (entries peak above the literal depth 8 and CAF depth 6).
+- Factory selection follows the reference: `Thunk` takes
+  `thunkBlock`, `Function`/`ReturnPoint` take `blockWithFormal`,
+  other kinds take `block`. All prior no-tables legs (field layout,
+  descriptors, flags, max_locals, JVM execution) pass unchanged.
+
+Pinned in `ClassFileWriterCheck.hs` (positive structure pins plus 11
+module negative legs, empty-tables-keeps-four-fields leg, module
+determinism) and `--emit-arithmetic-dir` (new
+`hs/main/ModuleSample.class`). `NativeClassFileWriterJvmCheck.java`
+verifies all three classes, instantiates the module with one statics
+slot, pins `info(0).name == "Main.main"`,
+`info(1).name == "Main.helper#1"`, `info(2).kind == THUNK`,
+`statics[0]` as the `Main.caf0`-registered `Thunk`, the two `Addr`
+payload bytes, and executes `run(0)`.
+
+Evidence (2026-11-02, one job, `nix develop --offline -c`):
+`make native-classfile-writer-check-build` `-Wall -Werror` clean;
+`make native-classfile-writer-check` PASS —
+`ClassFileWriterCheck: focused checks passed`, three classes written,
+`ok arith verify-and-execute over five rows plus four equality rows`,
+`ok rich verify-and-execute over the newobj, keep, and join workers`,
+`ok module verify-and-execute over public names, body literals, and
+the CAF slot`, `JVM verify-and-execute passed (44 checks)`.

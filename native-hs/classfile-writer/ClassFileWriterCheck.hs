@@ -14,9 +14,10 @@
 -- joins widen to the least upper bound (array/Fiber to
 -- @java/lang/Object@, with @aload@ from a non-reference slot
 -- refused) plus a 2,000-op scaling probe, and
--- @--emit-arithmetic-dir@ writes loadable @hs/main/ArithSample.class@
--- and @hs/main/RichSample.class@ files for the JVM harness. Pure legs
--- only: no @java@ call, no oracle weakening.
+-- @--emit-arithmetic-dir@ writes loadable @hs/main/ArithSample.class@,
+-- @hs/main/RichSample.class@ and @hs/main/ModuleSample.class@ files
+-- for the JVM harness. Pure legs only: no @java@ call, no oracle
+-- weakening.
 module Main (main) where
 
 import Control.Monad (forM_, unless, when)
@@ -28,6 +29,7 @@ import System.CPUTime (getCPUTime)
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
 import System.FilePath ((</>))
+import qualified Data.Map.Strict as Map
 import qualified LinkMetadata as LM
 import FinishedBodyAdapter (adaptPureBody)
 import FinishedMethod
@@ -48,7 +50,7 @@ import PlanModel
   , planGate
   , validatePlan
   )
-import ClassFileWriter (writeCodeClass)
+import ClassFileWriter (ModuleCodeSpec (..), writeCodeClass, writeModuleCodeClass)
 
 main :: IO ()
 main = do
@@ -968,6 +970,168 @@ checkRich = do
              , 0xED, 0xA0, 0xB5, 0xED, 0xB4, 0xB8]
   assert "modified UTF-8 info name bytes" (want `elem` raw)
 
+-- ------------------------------------------------------------ module class
+
+-- | Full module emission sample: two @Function@ workers plus a
+-- @Thunk@ worker, public renames for entries 0 and 1, a two-payload
+-- body-literal pool, and one CAF slot registering the thunk at
+-- @statics[0]@ under @Main.caf0@.
+moduleClass :: String
+moduleClass = "hs/main/ModuleSample"
+
+mkModuleMethod :: String -> Int -> InfoKind -> String -> [FinishedOp] -> FinishedMethod
+mkModuleMethod name idx kind infoName code =
+  FinishedMethod
+    { fmBinding = vIdent
+    , fmOwner = moduleClass
+    , fmName = name
+    , fmDescriptor = "(Lghcjvm/rts/Fiber;)I"
+    , fmDocHash = docHash
+    , fmSrcHash = srcHash
+    , fmMaxLocals = 2
+    , fmInfos = [MethodInfo idx kind infoName 0 0 0 0 0 False]
+    , fmCode = code
+    }
+
+modB0 :: FinishedMethod
+modB0 = mkModuleMethod "b0" 0 Function "b0"
+  [FLoadRef 1, FPop, FLdcInt 2, FIReturn]
+
+modB1 :: FinishedMethod
+modB1 = mkModuleMethod "b1" 1 Function "b1"
+  [FLdcLong 7, FPop2, FLdcInt 2, FIReturn]
+
+modB2 :: FinishedMethod
+modB2 = mkModuleMethod "b2" 2 Thunk "caf0"
+  [FLoadRef 1, FPop, FLdcInt 2, FIReturn]
+
+modRet :: FinishedMethod
+modRet = mkModuleMethod "b9" 9 ReturnPoint "ret"
+  [FLdcInt 2, FIReturn]
+
+moduleSpec :: ModuleCodeSpec
+moduleSpec = ModuleCodeSpec
+  { mcsClassName = moduleClass
+  , mcsMethods = [modB0, modB1, modB2]
+  , mcsPublicInfoNames = Map.fromList [(0, "Main.main"), (1, "Main.helper#1")]
+  , mcsBodyLiterals = [(0, [0x48, 0x69, 0x00]), (1, [0xde, 0xad, 0xbe, 0xef])]
+  , mcsCafs = [(0, "Main.caf0", 2)]
+  }
+
+moduleBytes :: IO BS.ByteString
+moduleBytes = case writeModuleCodeClass moduleSpec of
+  Left why -> ioError (userError ("module emission refused: " ++ why))
+  Right bytes -> pure bytes
+
+ntOf :: [(Int, CPEnt)] -> Int -> Either String (String, String)
+ntOf entries idx = case lookup idx entries of
+  Just (CP_NT nameIdx descIdx) -> do
+    name <- cpUtf8At entries nameIdx
+    desc <- cpUtf8At entries descIdx
+    pure (name, desc)
+  _ -> Left ("check failed: pool entry is not NameAndType: " ++ show idx)
+
+methodRefsOf :: [(Int, CPEnt)] -> Either String [(String, String, String)]
+methodRefsOf entries =
+  mapM resolve [(clsIdx, ntIdx) | (_, CP_Method clsIdx ntIdx) <- entries]
+  where
+    resolve (clsIdx, ntIdx) = do
+      cls <- classNameAt entries clsIdx
+      (name, desc) <- ntOf entries ntIdx
+      pure (cls, name, desc)
+
+fieldRefsOf :: [(Int, CPEnt)] -> Either String [(String, String, String)]
+fieldRefsOf entries =
+  mapM resolve [(clsIdx, ntIdx) | (_, CP_Field clsIdx ntIdx) <- entries]
+  where
+    resolve (clsIdx, ntIdx) = do
+      cls <- classNameAt entries clsIdx
+      (name, desc) <- ntOf entries ntIdx
+      pure (cls, name, desc)
+
+checkModule :: IO ()
+checkModule = do
+  first <- moduleBytes
+  second <- moduleBytes
+  assert "module emission is byte-identical" (first == second)
+  assert "module class is nontrivial" (BS.length first > 500)
+  cls <- parseOrDie first
+  assert "six module methods (ctor, info, run, three workers)"
+    (length (clsMethods cls) == 6)
+  let fieldShapes =
+        [(fieldFlags f, fieldName f, fieldDesc f) | f <- clsFields cls]
+  assert "five module tables with bodyLiterals" (fieldShapes ==
+    [ (0x0012, "infos", "[Lghcjvm/rts/Info;")
+    , (0x0012, "imports", "[Lghcjvm/rts/Info;")
+    , (0x0012, "statics", "[Ljava/lang/Object;")
+    , (0x0012, "cons", "[Lghcjvm/rts/Info;")
+    , (0x0012, "bodyLiterals", "[Ljava/lang/Object;")
+    ])
+  initM <- findMethod cls "<init>"
+  runM <- findMethod cls "run"
+  assert "module ctor max_stack pins literal and caf accounting"
+    (codeMaxStack (methodCode initM) == 13)
+  assert "module ctor max_locals" (codeMaxLocals (methodCode initM) == 4)
+  assert "module run carries tableswitch" (0xaa `elem` codeBytes (methodCode runM))
+  let texts = [text | (_, CP_Utf8 text _) <- clsCP cls]
+  forM_ ["Main.main", "Main.helper#1", "Main.caf0", "caf0", "bodyLiterals"] $ \want ->
+    assert ("module pool carries " ++ want) (want `elem` texts)
+  mrefs <- expectRight "method refs" (methodRefsOf (clsCP cls))
+  assert "module calls Addr.staticBytes"
+    (("ghcjvm/rts/Addr", "staticBytes", "([B)Lghcjvm/rts/Addr;") `elem` mrefs)
+  assert "module calls Thunk.cafThunk"
+    (("ghcjvm/rts/Thunk", "cafThunk", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Thunk;") `elem` mrefs)
+  assert "module calls CafRegistry.putIfAbsent"
+    (("ghcjvm/rts/CafRegistry", "putIfAbsent",
+      "(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;") `elem` mrefs)
+  frefs <- expectRight "field refs" (fieldRefsOf (clsCP cls))
+  assert "module reads CafRegistry.RUNTIME"
+    (("ghcjvm/rts/CafRegistry", "RUNTIME", "Lghcjvm/rts/CafRegistry;") `elem` frefs)
+  assert "module stores bodyLiterals"
+    ((moduleClass, "bodyLiterals", "[Ljava/lang/Object;") `elem` frefs)
+  bare <- expectRight "empty module tables emit"
+    (writeModuleCodeClass moduleSpec
+      { mcsPublicInfoNames = Map.empty, mcsBodyLiterals = [], mcsCafs = [] })
+  bareCls <- parseOrDie bare
+  assert "bare module keeps four tables" (length (clsFields bareCls) == 4)
+  checkModuleNegatives
+
+checkModuleNegatives :: IO ()
+checkModuleNegatives = do
+  expectLeft "public name for an undeclared index"
+    (writeModuleCodeClass moduleSpec
+      { mcsPublicInfoNames = Map.fromList [(7, "Main.main")] })
+  expectLeft "public name is empty"
+    (writeModuleCodeClass moduleSpec
+      { mcsPublicInfoNames = Map.fromList [(0, "")] })
+  expectLeft "public name for a ReturnPoint index"
+    (writeModuleCodeClass moduleSpec
+      { mcsMethods = [modRet]
+      , mcsPublicInfoNames = Map.fromList [(9, "Main.ret")]
+      , mcsBodyLiterals = []
+      , mcsCafs = []
+      })
+  expectLeft "body literal indices are not dense"
+    (writeModuleCodeClass moduleSpec
+      { mcsBodyLiterals = [(0, [0x01]), (2, [0x02])] })
+  expectLeft "body literal payloads are duplicated"
+    (writeModuleCodeClass moduleSpec
+      { mcsBodyLiterals = [(0, [0x01]), (1, [0x01])] })
+  expectLeft "caf info is not a Thunk"
+    (writeModuleCodeClass moduleSpec { mcsCafs = [(0, "Main.caf0", 0)] })
+  expectLeft "caf info is undeclared"
+    (writeModuleCodeClass moduleSpec { mcsCafs = [(0, "Main.caf0", 9)] })
+  expectLeft "duplicate caf statics index"
+    (writeModuleCodeClass moduleSpec
+      { mcsCafs = [(0, "Main.caf0", 2), (0, "Main.caf1", 2)] })
+  expectLeft "duplicate caf key"
+    (writeModuleCodeClass moduleSpec
+      { mcsCafs = [(0, "Main.caf0", 2), (1, "Main.caf0", 2)] })
+  expectLeft "negative caf statics index"
+    (writeModuleCodeClass moduleSpec { mcsCafs = [(-1, "Main.caf0", 2)] })
+  expectLeft "empty caf key"
+    (writeModuleCodeClass moduleSpec { mcsCafs = [(0, "", 2)] })
+
 -- ------------------------------------------------------------ driver
 
 checkDeterminism :: IO ()
@@ -990,24 +1154,32 @@ runChecks = do
   checkControlFlow
   checkScaling
   checkRich
+  checkModule
   putStrLn "ClassFileWriterCheck: focused checks passed"
 
 -- | CLI emission mode: write the sample classes so a JVM harness can
--- load @hs.main.ArithSample@ and @hs.main.RichSample@, instantiate
--- each with @(new Info[0], new Object[0], new Info[0])@, and execute
--- the terminating @run@ arms on the real RTS @Fiber@.
+-- load @hs.main.ArithSample@, @hs.main.RichSample@ and
+-- @hs.main.ModuleSample@, instantiate each with @Info@, @Object@ and
+-- @Info@ arrays (the module sample needs one statics slot for its
+-- CAF), and execute the terminating @run@ arms on the real RTS
+-- @Fiber@.
 emitArithmetic :: FilePath -> IO ()
 emitArithmetic dir = do
   bytes <- sampleBytes
   cls <- parseOrDie bytes
   checkStructure cls
   checkRich
+  checkModule
   rich <- richBytes
+  modul <- moduleBytes
   let outDir = dir </> "hs" </> "main"
       arithFile = outDir </> "ArithSample.class"
       richFile = outDir </> "RichSample.class"
+      moduleFile = outDir </> "ModuleSample.class"
   createDirectoryIfMissing True outDir
   BS.writeFile arithFile bytes
   putStrLn ("ClassFileWriterCheck: wrote " ++ arithFile)
   BS.writeFile richFile rich
   putStrLn ("ClassFileWriterCheck: wrote " ++ richFile)
+  BS.writeFile moduleFile modul
+  putStrLn ("ClassFileWriterCheck: wrote " ++ moduleFile)

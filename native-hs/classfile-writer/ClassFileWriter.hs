@@ -8,7 +8,9 @@
 -- 'FinishedOp', 'MethodInfo', 'InfoKind' from @FinishedMethod@) and
 -- replays them into the exact @Code@-subclass shapes the runnable
 -- Class-File API reference writer owns (@ModuleCodeWriter.java@):
--- class flags @PUBLIC|FINAL|SUPER@, the four private final tables,
+-- class flags @PUBLIC|FINAL|SUPER@, the four private final tables
+-- (plus the conditional @bodyLiterals@ pool and @CafRegistry@
+-- registration for full module specs),
 -- the @(Info[],Object[],Info[])V@ constructor with per-entry
 -- @Info.block@/@blockWithFormal@/@thunkBlock@ population, the
 -- direct @info(int)@ read, the @run(int,Fiber)@ @tableswitch@
@@ -27,6 +29,8 @@
 -- duplicate labels, empty method lists, and unterminated code.
 module ClassFileWriter
   ( writeCodeClass
+  , writeModuleCodeClass
+  , ModuleCodeSpec (..)
   ) where
 
 import qualified Data.ByteString as BS
@@ -51,9 +55,44 @@ import FinishedMethod
 -- methods. Every method must be owned by the class and carry the
 -- @(Lghcjvm/rts/Fiber;)I@ descriptor. The single threaded pass
 -- interns pool entries in traversal order, so repeated emission of
--- the same inputs is byte-identical.
+-- the same inputs is byte-identical. This is the no-module-tables
+-- form of 'writeModuleCodeClass': no public renames, no
+-- @bodyLiterals@ field, no CAF registration.
 writeCodeClass :: String -> [FinishedMethod] -> Either String BS.ByteString
-writeCodeClass cls methods = do
+writeCodeClass cls methods =
+  writeModuleCodeClass (ModuleCodeSpec cls methods Map.empty [] [])
+
+-- | Full module inputs: the worker methods plus the module-level
+-- tables the reference writer joins from the module context
+-- (@ModuleCodeWriter.java@): the public runtime names keyed by
+-- placed info index, the dense uniquely-interned body-literal pool,
+-- and the CAF registry slots @(staticsIndex, key, infoIndex)@.
+data ModuleCodeSpec = ModuleCodeSpec
+  { mcsClassName :: String
+  , mcsMethods :: [FinishedMethod]
+  , mcsPublicInfoNames :: Map.Map Int String
+  , mcsBodyLiterals :: [(Int, [Word8])]
+  , mcsCafs :: [(Int, String, Int)]
+  } deriving (Show)
+
+-- | Encode one @ghcjvm.rts.Code@ subclass with full module tables:
+-- public info names rename the recorded entry names (non-public
+-- positions and @ReturnPoint@ continuations keep theirs), a
+-- non-empty body-literal pool gains the private final
+-- @bodyLiterals@ field populated in @\<init\>@ exactly as
+-- @BodyLiteralPoolEmitter.emit@, and CAF slots register through
+-- @CafRegistry.RUNTIME.putIfAbsent@ after the @infos@ store. With
+-- empty tables this emits exactly what 'writeCodeClass' emits.
+writeModuleCodeClass :: ModuleCodeSpec -> Either String BS.ByteString
+writeModuleCodeClass spec = do
+  let cls = mcsClassName spec
+      methods = mcsMethods spec
+      pubNames = mcsPublicInfoNames spec
+      lits = mcsBodyLiterals spec
+      cafs = mcsCafs spec
+      fields = fieldSpecs
+        ++ [("bodyLiterals", "[Ljava/lang/Object;") | not (null lits)]
+      allInfos = concatMap fmInfos methods
   validateClassName cls
   check (not (null methods)) "empty method list"
   mapM_ (validateMethod cls) methods
@@ -61,11 +100,14 @@ writeCodeClass cls methods = do
   check (length (nub names) == length names) "duplicate method name"
   vals <- mapM dispatchValue methods
   check (length (nub vals) == length vals) "duplicate dispatch label"
-  (cp1, ctor) <- emitConstructor cls emptyCP methods
+  validatePublicNames allInfos pubNames
+  validateBodyLiterals lits
+  validateCafs allInfos cafs
+  (cp1, ctor) <- emitConstructor cls pubNames lits cafs emptyCP methods
   (cp2, infoM) <- emitInfoLookup cls cp1
   (cp3, runM) <- emitRun cls cp2 methods vals
   (cp4, workers) <- threadWorkers cls cp3 methods
-  (cp5, fieldBytes) <- buildFields cp4
+  (cp5, fieldBytes) <- buildFields fields cp4
   (cp6, methodBytes) <- buildMethods cp5 (ctor : infoM : runM : workers)
   let (cp7, thisIdx) = cpClass cls cp6
       (cp8, superIdx) = cpClass superClass cp7
@@ -76,7 +118,7 @@ writeCodeClass cls methods = do
           ++ u2 (cpCount cp8) ++ serializeCP cp8
           ++ u2 0x0031 ++ u2 thisIdx ++ u2 superIdx
           ++ u2 0
-          ++ u2 (length fieldSpecs) ++ fieldBytes
+          ++ u2 (length fields) ++ fieldBytes
           ++ u2 (1 + 2 + length workers) ++ methodBytes
           ++ u2 0
   Right (BS.pack header)
@@ -89,12 +131,12 @@ writeCodeClass cls methods = do
       (cp1, built) <- emitMethodCode c cp m
       (cp2, others) <- threadWorkers c cp1 rest
       Right (cp2, built : others)
-    buildFields :: CP -> Either String (CP, [Word8])
-    buildFields cp = Right (foldl buildOne (cp, []) fieldSpecs)
+    buildFields :: [(String, String)] -> CP -> Either String (CP, [Word8])
+    buildFields specs cp = Right (foldl buildOne (cp, []) specs)
       where
         buildOne :: (CP, [Word8]) -> (String, String) -> (CP, [Word8])
-        buildOne (c, acc) spec =
-          let (c1, bytes) = buildField c spec
+        buildOne (c, acc) fieldSpec =
+          let (c1, bytes) = buildField c fieldSpec
           in (c1, acc ++ bytes)
     buildMethods :: CP -> [BuiltMethod] -> Either String (CP, [Word8])
     buildMethods cp bms = foldl buildOne (Right (cp, [])) bms
@@ -528,6 +570,62 @@ dispatchValue :: FinishedMethod -> Either String Int
 dispatchValue m = case fmInfos m of
   (info : _) -> Right (miIndex info)
   [] -> Left ("classfile writer: method without infos: " ++ fmName m)
+
+refuseUnless :: Bool -> String -> Either String ()
+refuseUnless True _ = Right ()
+refuseUnless False msg = Left ("classfile writer: " ++ msg)
+
+-- | Public runtime names key exactly the declared non-@ReturnPoint@
+-- info indices (matching @ModuleCodeWriter.publicInfoNames@, which
+-- skips non-public positions and @ReturnPoint@ continuations); every
+-- mapped name is non-empty. Unmapped positions keep their recorded
+-- names at emission.
+validatePublicNames :: [MethodInfo] -> Map.Map Int String -> Either String ()
+validatePublicNames infos pubNames = do
+  let publicIdxs = [miIndex i | i <- infos, miKind i /= ReturnPoint]
+  mapM_ (checkKey publicIdxs) (Map.toList pubNames)
+  where
+    checkKey :: [Int] -> (Int, String) -> Either String ()
+    checkKey idxs (idx, name) = do
+      refuseUnless (idx `elem` idxs)
+        ("public info name without a declared non-ReturnPoint info: " ++ show idx)
+      refuseUnless (not (null name))
+        ("public info name is empty at index: " ++ show idx)
+
+-- | Body literals are dense @0 .. n - 1@ in order with pairwise
+-- distinct payloads (matching @BodyLiteralPoolEmitter.validate@).
+-- An empty pool is valid and emits no field.
+validateBodyLiterals :: [(Int, [Word8])] -> Either String ()
+validateBodyLiterals lits = do
+  let idxs = map fst lits
+      payloads = map snd lits
+  refuseUnless (idxs == [0 .. length lits - 1])
+    "body literal indices are not dense 0..n-1 in order"
+  refuseUnless (length (nub payloads) == length payloads)
+    "body literal payloads are not pairwise distinct"
+
+-- | CAF slots carry a non-negative statics index, a non-empty key,
+-- and an info index declared as a @Thunk@ in the module methods
+-- (matching @ModuleCodeWriter@ lines 3307-3319); statics indices and
+-- keys are unique.
+validateCafs :: [MethodInfo] -> [(Int, String, Int)] -> Either String ()
+validateCafs infos cafs = do
+  let thunkIdxs = [miIndex i | i <- infos, miKind i == Thunk]
+      staticsIdxs = [s | (s, _, _) <- cafs]
+      keys = [k | (_, k, _) <- cafs]
+  refuseUnless (length (nub staticsIdxs) == length staticsIdxs)
+    "duplicate CAF statics index"
+  refuseUnless (length (nub keys) == length keys)
+    "duplicate CAF key"
+  mapM_ (checkCaf thunkIdxs) cafs
+  where
+    checkCaf :: [Int] -> (Int, String, Int) -> Either String ()
+    checkCaf thunkIdxs (staticsIdx, key, infoIdx) = do
+      refuseUnless (staticsIdx >= 0)
+        ("CAF statics index is negative: " ++ show staticsIdx)
+      refuseUnless (not (null key)) "CAF key is empty"
+      refuseUnless (infoIdx `elem` thunkIdxs)
+        ("CAF info index is not a declared Thunk: " ++ show infoIdx)
 
 -- ------------------------------------------------------------ constant pool
 
@@ -1402,17 +1500,21 @@ kindCode Function = 1
 kindCode ReturnPoint = 2
 kindCode Thunk = 6
 
--- | One @infos@ array entry: @dup@, slot, @aload_0@, label, then the
--- factory operands from the recorded info, then @aastore@. Thunks
--- take @thunkBlock@ with the capture proof bit; every other entry
--- takes @blockWithFormal@ with its recorded formal arity, matching
--- the reference writer's operand order.
-emitInfoEntry :: String -> CP -> Depth -> MethodInfo -> (CP, Depth, [Item])
-emitInfoEntry _ cp dep info =
+-- | One @infos@ array entry: @dup@, slot, @aload_0@, label, the
+-- runtime name (the public name for a mapped entry, the recorded
+-- name otherwise), then the factory operands from the recorded
+-- info, then @aastore@. Thunks take @thunkBlock@ with the capture
+-- proof bit; @Function@ and @ReturnPoint@ entries take
+-- @blockWithFormal@ with the recorded kind and formal arity; every
+-- other kind takes @block@, matching the reference writer's
+-- operand order and factory selection.
+emitInfoEntry :: Map.Map Int String -> CP -> Depth -> MethodInfo -> (CP, Depth, [Item])
+emitInfoEntry pubNames cp dep info =
   let idx = miIndex info
+      runtimeName = Map.findWithDefault (miName info) idx pubNames
       (cp1, slotB) = pushInt idx cp
       (cp2, labelB) = pushInt idx cp1
-      (cp3, nameB) = ldcString (miName info) cp2
+      (cp3, nameB) = ldcString runtimeName cp2
       (cp4, iwB) = pushInt (miIncomingW info) cp3
       (cp5, irB) = pushInt (miIncomingR info) cp4
       (cp6, swB) = pushInt (miSavedW info) cp5
@@ -1430,56 +1532,135 @@ emitInfoEntry _ cp dep info =
           , IRaw nameB, IRaw iwB, IRaw irB, IRaw swB, IRaw srB
           , IRaw proofB, IRaw callB, IRaw [0x53]
           ])
-    _ ->
-      let (cp8, kindB) = pushInt (kindCode (miKind info)) cp7
-          (cp9, formalB) = pushInt (miFormalArity info) cp8
-          (cp10, callB) = methodRefBytes 0xb8 infoClass "blockWithFormal"
-            "(Lghcjvm/rts/Code;IILjava/lang/String;IIIII)Lghcjvm/rts/Info;" cp9
-          dep1 = bump 11 dep
-          dep2 = bump (-8) dep1
-          dep3 = bump (-3) dep2
-      in (cp10, dep3,
-          [ IRaw [0x59], IRaw slotB, IRaw [0x2a], IRaw labelB
-          , IRaw kindB, IRaw nameB, IRaw iwB, IRaw irB, IRaw formalB
-          , IRaw swB, IRaw srB, IRaw callB, IRaw [0x53]
-          ])
+    Function -> formalEntry cp7 dep slotB labelB nameB iwB irB swB srB
+    ReturnPoint -> formalEntry cp7 dep slotB labelB nameB iwB irB swB srB
+    where
+      formalEntry cpA depA slotB labelB nameB iwB irB swB srB =
+        let (cp8, kindB) = pushInt (kindCode (miKind info)) cpA
+            (cp9, formalB) = pushInt (miFormalArity info) cp8
+            (cp10, callB) = methodRefBytes 0xb8 infoClass "blockWithFormal"
+              "(Lghcjvm/rts/Code;IILjava/lang/String;IIIII)Lghcjvm/rts/Info;" cp9
+            dep1 = bump 11 depA
+            dep2 = bump (-8) dep1
+            dep3 = bump (-3) dep2
+        in (cp10, dep3,
+            [ IRaw [0x59], IRaw slotB, IRaw [0x2a], IRaw labelB
+            , IRaw kindB, IRaw nameB, IRaw iwB, IRaw irB, IRaw formalB
+            , IRaw swB, IRaw srB, IRaw callB, IRaw [0x53]
+            ])
 
--- | The public constructor: super call, table stores, the @infos@
--- array fill, and @return@. Straight-line, so no frames.
-emitConstructor :: String -> CP -> [FinishedMethod] -> Either String (CP, BuiltMethod)
-emitConstructor cls cp methods = do
+-- | Stack-depth bumps folded left to right.
+bumps :: [Int] -> Depth -> Depth
+bumps ds dep = foldl (flip bump) dep ds
+
+-- | The body-literal pool population (exactly
+-- @BodyLiteralPoolEmitter.emit@): @aload_0@, the pool size, a fresh
+-- @Object[]@, then per literal @dup@, index, byte count, a fresh
+-- @byte[]@ filled byte by byte, @Addr.staticBytes@ and @aastore@,
+-- closed by the @bodyLiterals@ store. Net stack depth is zero; the
+-- byte fill peaks at depth 8.
+emitBodyLiterals :: String -> CP -> Depth -> [(Int, [Word8])] -> (CP, Depth, [Item])
+emitBodyLiterals _ cp dep [] = (cp, dep, [])
+emitBodyLiterals cls cp dep lits =
+  let (cp1, nB) = pushInt (length lits) cp
+      (cp2, objIdx) = cpClass "java/lang/Object" cp1
+      anew =
+        [0xbd, fromIntegral ((objIdx `shiftR` 8) .&. 0xff), fromIntegral (objIdx .&. 0xff)]
+      dep0 = bumps [1, 1, 0] dep
+      (cp3, dep1, items) = foldl stepLit (cp2, dep0, []) lits
+      (cp4, putB) = fieldRefBytes 0xb5 cls "bodyLiterals" "[Ljava/lang/Object;" cp3
+      dep2 = bump (-2) dep1
+  in (cp4, dep2, [IRaw [0x2a], IRaw nB, IRaw anew] ++ items ++ [IRaw putB])
+  where
+    stepLit :: (CP, Depth, [Item]) -> (Int, [Word8]) -> (CP, Depth, [Item])
+    stepLit (c, d, acc) (idx, payload) =
+      let (c1, idxB) = pushInt idx c
+          (c2, lenB) = pushInt (length payload) c1
+          (c3, addrB) = methodRefBytes 0xb8 "ghcjvm/rts/Addr" "staticBytes"
+            "([B)Lghcjvm/rts/Addr;" c2
+          d0 = bumps [1, 1, 1, 0] d
+          (c4, d1, byteItems) = foldl stepByte (c3, d0, []) (zip [0 ..] payload)
+          d2 = bumps [0, -3] d1
+      in (c4, d2,
+          acc ++ [IRaw [0x59], IRaw idxB, IRaw lenB, IRaw [0xbc, 8]]
+            ++ byteItems ++ [IRaw addrB, IRaw [0x53]])
+    stepByte :: (CP, Depth, [Item]) -> (Int, Word8) -> (CP, Depth, [Item])
+    stepByte (c, d, acc) (bidx, bval) =
+      let (c1, iB) = pushInt bidx c
+          (c2, vB) = pushInt (fromIntegral bval) c1
+      in (c2, bumps [1, 1, 1, -3] d,
+          acc ++ [IRaw [0x59], IRaw iB, IRaw vB, IRaw [0x54]])
+
+-- | CAF registration after the @infos@ store (exactly
+-- @ModuleCodeWriter@ lines 3307-3319): per slot @aload_2@, the
+-- statics index, @CafRegistry.RUNTIME@, the key, the resolved
+-- @infos[infoIndex]@ through @Thunk.cafThunk@ into
+-- @putIfAbsent@, and @aastore@. Net stack depth is zero; each slot
+-- peaks at depth 6.
+emitCafs :: String -> CP -> Depth -> [(Int, String, Int)] -> (CP, Depth, [Item])
+emitCafs _ cp dep [] = (cp, dep, [])
+emitCafs cls cp dep cafs = foldl step (cp, dep, []) cafs
+  where
+    step :: (CP, Depth, [Item]) -> (Int, String, Int) -> (CP, Depth, [Item])
+    step (c, d, acc) (staticsIdx, key, infoIdx) =
+      let (c1, sB) = pushInt staticsIdx c
+          (c2, regB) = refBytes cpField 0xb2 "ghcjvm/rts/CafRegistry" "RUNTIME"
+            "Lghcjvm/rts/CafRegistry;" c1
+          (c3, kB) = ldcString key c2
+          (c4, fB) = fieldRefBytes 0xb4 cls "infos" "[Lghcjvm/rts/Info;" c3
+          (c5, iB) = pushInt infoIdx c4
+          (c6, cafB) = methodRefBytes 0xb8 "ghcjvm/rts/Thunk" "cafThunk"
+            "(Lghcjvm/rts/Info;)Lghcjvm/rts/Thunk;" c5
+          (c7, putB) = methodRefBytes 0xb6 "ghcjvm/rts/CafRegistry" "putIfAbsent"
+            "(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;" c6
+          d1 = bumps [1, 1, 1, 1, 1, 0, 1, -1, 0, -2, -3] d
+      in (c7, d1,
+          acc ++ [ IRaw [0x2c], IRaw sB, IRaw regB, IRaw kB, IRaw [0x2a]
+                 , IRaw fB, IRaw iB, IRaw [0x32], IRaw cafB, IRaw putB
+                 , IRaw [0x53]
+                 ])
+
+-- | The public constructor: super call, table stores, the body-literal
+-- pool, the @infos@ array fill, CAF registration, and @return@.
+-- Straight-line, so no frames.
+emitConstructor :: String -> Map.Map Int String -> [(Int, [Word8])] -> [(Int, String, Int)] -> CP -> [FinishedMethod] -> Either String (CP, BuiltMethod)
+emitConstructor cls pubNames lits cafs cp methods = do
   let (cp1, superInit) = methodRefBytes 0xb7 superClass "<init>" "()V" cp
       (cp2, putImports) = fieldRefBytes 0xb5 cls "imports" "[Lghcjvm/rts/Info;" cp1
       (cp3, putStatics) = fieldRefBytes 0xb5 cls "statics" "[Ljava/lang/Object;" cp2
       (cp4, putCons) = fieldRefBytes 0xb5 cls "cons" "[Lghcjvm/rts/Info;" cp3
-      (cp5, infoArrIdx) = cpClass infoClass cp4
-      slots = case [miIndex i | m <- methods, i <- fmInfos m] of
-        [] -> 0
-        idxs -> maximum idxs + 1
-      (cp6, slotBytes) = pushInt slots cp5
-      anewBytes =
-        [0xbd, fromIntegral ((infoArrIdx `shiftR` 8) .&. 0xff), fromIntegral (infoArrIdx .&. 0xff)]
-      prefix =
+      base =
         [ IRaw [0x2a], IRaw superInit
         , IRaw [0x2a, 0x2b], IRaw putImports
         , IRaw [0x2a, 0x2c], IRaw putStatics
         , IRaw [0x2a, 0x2d], IRaw putCons
-        , IRaw [0x2a], IRaw slotBytes, IRaw anewBytes
         ]
-      dep0 = foldl (flip bump) (0, 0) [1, -1, 2, -2, 2, -2, 2, -2, 1, 1, 0]
-      (cp7, depMid, entries) = foldl stepEntry (cp6, dep0, []) allInfos
-      (cp8, putInfos) = fieldRefBytes 0xb5 cls "infos" "[Lghcjvm/rts/Info;" cp7
-      depEnd = bump (-2) depMid
-      items = prefix ++ entries ++ [IRaw putInfos, IRaw [0xb1]]
+      depBase = bumps [1, -1, 2, -2, 2, -2, 2, -2] (0, 0)
+      (cp5, depLits, litItems) = emitBodyLiterals cls cp4 depBase lits
+      (cp6, infoArrIdx) = cpClass infoClass cp5
+      slots = case [miIndex i | m <- methods, i <- fmInfos m] of
+        [] -> 0
+        idxs -> maximum idxs + 1
+      (cp7, slotBytes) = pushInt slots cp6
+      anewBytes =
+        [0xbd, fromIntegral ((infoArrIdx `shiftR` 8) .&. 0xff), fromIntegral (infoArrIdx .&. 0xff)]
+      depInfos = bumps [1, 1, 0] depLits
+      (cp8, depMid, entries) = foldl stepEntry (cp7, depInfos, []) allInfos
+      (cp9, putInfos) = fieldRefBytes 0xb5 cls "infos" "[Lghcjvm/rts/Info;" cp8
+      depAfterInfos = bump (-2) depMid
+      (cp10, depEnd, cafItems) = emitCafs cls cp9 depAfterInfos cafs
+      items = base ++ litItems
+        ++ [IRaw [0x2a], IRaw slotBytes, IRaw anewBytes]
+        ++ entries ++ [IRaw putInfos] ++ cafItems ++ [IRaw [0xb1]]
   (bytes, _, _) <- layoutItems items
   let (_, peak) = depEnd
-  Right (cp8, BuiltMethod 0x0001 "<init>" ctorDesc peak 4 bytes Nothing)
+  Right (cp10, BuiltMethod 0x0001 "<init>" ctorDesc peak 4 bytes Nothing)
   where
     allInfos :: [MethodInfo]
     allInfos = concatMap fmInfos methods
     stepEntry :: (CP, Depth, [Item]) -> MethodInfo -> (CP, Depth, [Item])
     stepEntry (c, d, acc) info =
-      let (c1, d1, eItems) = emitInfoEntry cls c d info
+      let (c1, d1, eItems) = emitInfoEntry pubNames c d info
       in (c1, d1, acc ++ eItems)
 
 -- | The public @info(int)@ lookup: the direct indexed @infos@ read.
