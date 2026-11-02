@@ -250,6 +250,7 @@ data PureEnvelopeToJarSpec = PureEnvelopeToJarSpec
   , petjLicensesDir :: !(Maybe FilePath)
   , petjPrune :: !Bool
   , petjIncludeDirs :: ![FilePath]
+  , petjOptLevel :: !String
   } deriving (Show, Eq)
 
 -- | Verify every caller-controlled input before any staging is
@@ -257,45 +258,48 @@ data PureEnvelopeToJarSpec = PureEnvelopeToJarSpec
 -- tools directory is non-empty.
 verifyEnvelopeInputs :: PureEnvelopeToJarSpec -> [FilePath] -> IO (Either String ())
 verifyEnvelopeInputs spec sources = do
-  case sources of
-    [] -> return (refuse "no source files given")
-    _ -> do
-      missing <- forM sources $ \src -> do
-        exists <- doesFileExist src
-        return (if exists then Nothing else Just src)
-      case [src | Just src <- missing] of
-        (bad : _) -> return (refuse ("source file is missing: " ++ bad))
-        [] -> do
-          exeExists <- doesFileExist (petjFrontendExe spec)
-          if not exeExists
-            then return (refuse ("frontend binary is missing: " ++ petjFrontendExe spec))
-            else if null (petjFrontendToolsDir spec)
-              then return (refuse "frontend tools directory is empty")
-              else do
-                toolsExists <- doesDirectoryExist (petjFrontendToolsDir spec)
-                if not toolsExists
-                  then return (refuse ("frontend tools directory is missing: " ++ petjFrontendToolsDir spec))
+  if petjOptLevel spec `notElem` ["-O0", "-O1", "-O2"]
+    then return (Left ("pure envelope-to-jar: unsupported optimization flag: " ++ petjOptLevel spec))
+    else do
+      case sources of
+        [] -> return (refuse "no source files given")
+        _ -> do
+          missing <- forM sources $ \src -> do
+            exists <- doesFileExist src
+            return (if exists then Nothing else Just src)
+          case [src | Just src <- missing] of
+            (bad : _) -> return (refuse ("source file is missing: " ++ bad))
+            [] -> do
+              exeExists <- doesFileExist (petjFrontendExe spec)
+              if not exeExists
+                then return (refuse ("frontend binary is missing: " ++ petjFrontendExe spec))
+                else if null (petjFrontendToolsDir spec)
+                  then return (refuse "frontend tools directory is empty")
                   else do
-                    envExists <- doesFileExist (petjModuleEnvelopeExe spec)
-                    if not envExists
-                      then return (refuse ("module-envelope binary is missing: " ++ petjModuleEnvelopeExe spec))
+                    toolsExists <- doesDirectoryExist (petjFrontendToolsDir spec)
+                    if not toolsExists
+                      then return (refuse ("frontend tools directory is missing: " ++ petjFrontendToolsDir spec))
                       else do
-                        shaExists <- doesFileExist (petjSha256SumExe spec)
-                        if not shaExists
-                          then return (refuse ("sha256sum tool is missing: " ++ petjSha256SumExe spec))
+                        envExists <- doesFileExist (petjModuleEnvelopeExe spec)
+                        if not envExists
+                          then return (refuse ("module-envelope binary is missing: " ++ petjModuleEnvelopeExe spec))
                           else do
-                            bootExists <- doesFileExist (petjBootArchiveJar spec)
-                            if not bootExists
-                              then return (refuse ("boot archive is missing: " ++ petjBootArchiveJar spec))
-                              else case (petjPrune spec, petjBootLinksStoredJar spec) of
-                                (True, Nothing) ->
-                                  return (refuse "prune needs the boot links stored archive")
-                                (True, Just stored) -> do
-                                  storedExists <- doesFileExist stored
-                                  if not storedExists
-                                    then return (refuse ("boot links stored archive is missing: " ++ stored))
-                                    else checkDirs
-                                _ -> checkDirs
+                            shaExists <- doesFileExist (petjSha256SumExe spec)
+                            if not shaExists
+                              then return (refuse ("sha256sum tool is missing: " ++ petjSha256SumExe spec))
+                              else do
+                                bootExists <- doesFileExist (petjBootArchiveJar spec)
+                                if not bootExists
+                                  then return (refuse ("boot archive is missing: " ++ petjBootArchiveJar spec))
+                                  else case (petjPrune spec, petjBootLinksStoredJar spec) of
+                                    (True, Nothing) ->
+                                      return (refuse "prune needs the boot links stored archive")
+                                    (True, Just stored) -> do
+                                      storedExists <- doesFileExist stored
+                                      if not storedExists
+                                        then return (refuse ("boot links stored archive is missing: " ++ stored))
+                                        else checkDirs
+                                    _ -> checkDirs
   where
     checkDirs :: IO (Either String ())
     checkDirs = do
@@ -406,7 +410,7 @@ runEnvelopeFrontend spec absSources absIncludes stageDir =
                 Just parent | not (null parent) -> petjFrontendToolsDir spec ++ ":" ++ parent
                 _ -> petjFrontendToolsDir spec
               args =
-                ["--jstg-out", stageDir, "-O1", "-no-link", "-outputdir", stageDir]
+                ["--jstg-out", stageDir, petjOptLevel spec, "-no-link", "-outputdir", stageDir]
                   ++ ["-i" ++ dir | dir <- absIncludes]
                   ++ absSources
               cp = (Process.proc absExe args)

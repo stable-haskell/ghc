@@ -678,6 +678,51 @@ public final class NativeClassFileWriterJvmCheck {
             + new String(want, StandardCharsets.UTF_8));
   }
 
+  /**
+   * Bound-corpus cgrun001 leg: verify the compiled {@code hs/main/Main}
+   * class of {@code Cgrun001Pure.jar} (built by the CLI with {@code
+   * -O0}), then copy ONLY the jar to a fresh isolated directory and
+   * run {@code java -jar} there, requiring exit 0, empty stderr and
+   * the exact 4-byte stdout {@code "-42\n"}.
+   */
+  private static void verifyCgrun001PureJar(Path dir) throws Throwable {
+    Path jar = dir.resolve("Cgrun001Pure.jar");
+    require(Files.isRegularFile(jar), "missing cgrun001 pure jar: " + jar);
+    try (JarFile jarFile = new JarFile(jar.toFile(), true)) {
+      // The single user class this leg compiled (the boot classes under
+      // hs/ghc-internal/ are pinned dependencies, not verifier inputs:
+      // their hyphenated path segments are not resolvable binary names,
+      // and the other pure legs likewise verify the hs/main/ classes
+      // they compiled).
+      byte[] main = jarClassBytes(jarFile, "hs/main/Main.class");
+      verify("Cgrun001Pure:hs/main/Main", main);
+    }
+    Path isolated = Files.createTempDirectory("ghc-jvm-cgrun001-pure-verify");
+    Path staged = isolated.resolve("Cgrun001Pure.jar");
+    Files.copy(jar, staged);
+    String java = ProcessHandle.current().info().command().orElse("java");
+    ProcessBuilder builder = new ProcessBuilder(
+        java, "--enable-native-access=ALL-UNNAMED", "-jar", staged.toString());
+    builder.directory(isolated.toFile());
+    Files.write(isolated.resolve("empty-stdin"), new byte[0]);
+    builder.redirectInput(isolated.resolve("empty-stdin").toFile());
+    Process child = builder.start();
+    byte[] out = child.getInputStream().readAllBytes();
+    byte[] err = child.getErrorStream().readAllBytes();
+    boolean finished = child.waitFor(120, TimeUnit.SECONDS);
+    require(finished, "cgrun001 jar did not finish within 120s: " + staged);
+    require(child.exitValue() == 0,
+        "cgrun001 jar exit " + child.exitValue() + ": " + staged);
+    byte[] want = "-42\n".getBytes(StandardCharsets.UTF_8);
+    require(want.length == 4, "cgrun001 want is not 4 bytes: " + want.length);
+    require(Arrays.equals(out, want),
+        "cgrun001 jar stdout mismatch: " + Arrays.toString(out));
+    require(err.length == 0,
+        "cgrun001 jar stderr is not empty: " + new String(err, StandardCharsets.UTF_8));
+    checks++;
+    System.out.println("ok cgrun001 pure executable runs -42 (4B, empty stderr)");
+  }
+
   public static void main(String[] args) throws Throwable {
     require(args.length == 1, "usage: NativeClassFileWriterJvmCheck <emit-dir>");
     Path dir = Path.of(args[0]);
@@ -707,6 +752,7 @@ public final class NativeClassFileWriterJvmCheck {
     verifySourceBuiltPureExecutableJar(dir, "HelloPrunedPure.jar", "Hello JVM!\n");
     verifyCatchStmPureJar(dir);
     verifyParkedPureJar(dir);
+    verifyCgrun001PureJar(dir);
     System.out.println(
         "NativeClassFileWriterJvmCheck: JVM verify-and-execute passed (" + checks + " checks)");
   }

@@ -197,17 +197,25 @@ checkMethod env m = do
 
 -- | The whole-program entry names this module and the exact method
 -- at the entry label: the declaring module, the method binding and
--- the 'Function' kind must all agree with the placed method row, so
--- a stale or foreign entry identity refuses.
+-- the 'Function'-or-'Thunk' kind must all agree with the placed
+-- method row, so a stale or foreign entry identity refuses. O0
+-- roots are genuine updatable CAFs ('Thunk', executed through the
+-- RTS 'linkCafRoot'/'CafEntryOps' force-then-void-apply adapter,
+-- which re-validates the registry cell at link time); any other
+-- kind refuses here.
 checkEntry :: PackagedEnvelope -> [Int] -> (String, LM.Identity, Int) -> Either String ()
 checkEntry env placed (declMod, entryId, entryLabel) = do
   check (declMod == peModule env) "entry declaring module disagrees"
   check (entryLabel `elem` placed) "entry label is not a placed info index"
+  check (entryLabel `notElem` peNonPublicLabels env) "entry label names a non-public method"
   case [(m, info) | m <- peMethods env, info <- fmInfos m, miIndex info == entryLabel] of
     [(m, info)] -> do
       check (fmBinding m == entryId)
         "entry identity disagrees with the method at entryLabel"
-      check (miKind info == Function) "entry method is not a Function"
+      check (miKind info == Function || miKind info == Thunk)
+        "entry method is not a Function or Thunk"
+      check (miKind info /= Thunk || (miFormalArity info == 0 && miIncomingW info == 0 && miIncomingR info == 0))
+        "thunk entry method has nonzero arity or incoming args"
     _ -> refuse "entry label does not resolve to exactly one method"
 
 -- | Every table read window in one method's code: a @getfield@

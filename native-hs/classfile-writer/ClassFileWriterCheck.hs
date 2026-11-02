@@ -27,11 +27,12 @@
 -- registration, empty JAR segments, surrogate code points, and
 -- overlong @Main-Class@ wrapping (with a Haskell unwrap pin plus a
 -- @java.util.jar.Manifest@ roundtrip in the JVM harness), and the
--- Step 6 envelope gate is pinned by seventeen packaging negatives
+-- Step 6 envelope gate is pinned by eighteen packaging negatives
 -- (empty/two-entry/duplicate-module jars, four out-of-bounds table
 -- windows, two unplaced @infos@ holes, a statics-missing @Thunk@,
 -- two @void#@ table rows, a foreign method owner, two binding row
--- mismatches, and an entry identity mismatch) plus four wire-v2
+-- mismatches, an entry identity mismatch, and a return-point entry)
+-- plus one thunk-entry positive (the O0 CAF-root shape) and four wire-v2
 -- decode negatives (unknown top-level key, entry without
 -- entry_label, duplicate captured-thunk label, sat label naming the
 -- group entry) and a gapped-placement positive (labels @[0, 5]@
@@ -51,7 +52,7 @@ import System.Directory (createDirectory, createDirectoryIfMissing, doesFileExis
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (..))
 import System.IO (hClose, openTempFile)
-import Data.List (isPrefixOf, isSuffixOf, sort)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sort)
 import System.FilePath ((</>), takeDirectory)
 import qualified System.Process as Process
 import qualified Data.Map.Strict as Map
@@ -101,7 +102,9 @@ import EnvelopePackager
   )
 import PureSourceToJar
   ( PureSourceToJarSpec (..)
+  , PureEnvelopeToJarSpec (..)
   , compileSourceToJarPureBytes
+  , compileSourcesViaModuleEnvelopePureBytes
   )
 import Jstg.Ast (AstDoc, readAstDoc)
 import Jstg.Json (parseJson)
@@ -1674,6 +1677,28 @@ pureMainEnv = PackagedEnvelope
   , peEntry = Just ("PureMain", pureMainIdent, 0)
   }
 
+-- | O0 CAF-root entry worker: the 'Thunk' shape of a genuine -O0
+-- program root (zero geometry, fiber-only code like the module
+-- sample's @b2@ CAF worker).
+thunkEntryMethod :: FinishedMethod
+thunkEntryMethod = pureMainEntry
+  { fmMaxLocals = 2
+  , fmInfos = [MethodInfo 0 Thunk "entry" 0 0 0 0 0 False]
+  , fmCode = [FLoadRef 1, FPop, FLdcInt 2, FIReturn]
+  }
+
+-- | O0 CAF-root entry envelope: @PureMain.entry@ as a 'Thunk'
+-- ('KindCaf' row, statics cell, entry label 0) — the genuine -O0
+-- shape the RTS @linkCafRoot@/@CafEntryOps@ adapter executes.
+thunkEntryEnv :: PackagedEnvelope
+thunkEntryEnv = pureMainEnv
+  { peMethods = [thunkEntryMethod]
+  , peBindings = [LM.Binding pureMainIdent [pureStepIdent] LM.KindCaf
+      (Just 0) Nothing Nothing Nothing Nothing Nothing]
+  , peStatics = [pureMainIdent]
+  , peStaticRows = [LM.StaticEntry pureMainIdent "binding"]
+  }
+
 -- | Gapped two-method envelope: labels @[0, 5]@ leave holes
 -- @1..4@ unplaced, so @infos[5]@ is in-bounds (six slots) while
 -- @infos[2]@ refuses as an unplaced hole.
@@ -1890,6 +1915,23 @@ checkEnvelopeNegatives env = do
     packageEnvelope (pureMainEnv { peBindings = rows })
   expectLeft "entry identity mismatch refused" $
     packageEnvelope (pureMainEnv { peEntry = Just ("PureMain", pureStepIdent, 0) })
+  _ <- expectRight "thunk entry admits O0 CAF roots" (packageEnvelope thunkEntryEnv)
+  case packageEnvelope (thunkEntryEnv
+         { peMethods = [thunkEntryMethod
+             { fmInfos = [MethodInfo 0 ReturnPoint "entry" 0 0 0 0 0 False] }]
+         , peBindings = []
+         }) of
+    Left why ->
+      assert "return-point entry refused with expected reason"
+        ("entry method is not a Function or Thunk" `isInfixOf` why)
+    Right _ ->
+      assert "return-point entry refused" False
+  case packageEnvelope (thunkEntryEnv { peNonPublicLabels = [0], peBindings = [] }) of
+    Left why ->
+      assert "non-public thunk entry refused with expected reason"
+        ("entry label names a non-public method" `isInfixOf` why)
+    Right _ ->
+      assert "non-public thunk entry refused" False
   expectLeft "public thunk missing from statics refused" $ do
     let dummy = LM.Identity "binding" "main" "Main" "zzz" "v" Nothing Nothing
     statics <- case peStatics env of
@@ -2487,6 +2529,40 @@ testPureBoundCorpusAndCli dir = do
       catchExists <- doesFileExist outCatch
       assert "CLI catch-stm output is created" catchExists
       putStrLn ("ClassFileWriterCheck: wrote " ++ outCatch)
+      let cgrunSrc = "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/testsuite/tests/codeGen/should_run/cgrun001.hs"
+      cgrunSrcExists <- doesFileExist cgrunSrc
+      assert "pinned cgrun001 source exists" cgrunSrcExists
+      let outCgrun = dir </> "Cgrun001Pure.jar"
+      runBoundCli cliExe srcDir ["-O0", "-o", outCgrun, cgrunSrc]
+      cgrunExists <- doesFileExist outCgrun
+      assert "CLI cgrun001 -O0 output is created" cgrunExists
+      putStrLn ("ClassFileWriterCheck: wrote " ++ outCgrun)
+      rawToolsCli <- readFile ".build/boot-archive/frontend-tools-path.txt"
+      rawShaCli <- readFile ".build/boot-archive/sha256sum-path.txt"
+      let goodEnvelopeSpec = PureEnvelopeToJarSpec
+            { petjFrontendExe = ".build/boot-archive/frontend/bin/ghc-jvm-frontend"
+            , petjFrontendToolsDir = trim rawToolsCli
+            , petjModuleEnvelopeExe = ".build/boot-archive/module-envelope"
+            , petjSha256SumExe = trim rawShaCli
+            , petjBootArchiveJar = ".build/boot-archive/boot-archive.jar"
+            , petjBootLinksStoredJar = Just ".build/boot-archive/boot-links-stored.jar"
+            , petjRtsClassesDir = ".build/jvm/rts"
+            , petjBcprovJar = ".build/deps/bcprov-jdk18on-1.83.jar"
+            , petjNativeDir = Just ".build/boot-archive/native"
+            , petjLicensesDir = Just ".build/boot-archive/licenses"
+            , petjPrune = False
+            , petjIncludeDirs = []
+            , petjOptLevel = "-O1"
+            }
+          badEnvelopeSpec = goodEnvelopeSpec { petjOptLevel = "-O3" }
+      badFirst <- compileSourcesViaModuleEnvelopePureBytes badEnvelopeSpec [cgrunSrc]
+      badSecond <- compileSourcesViaModuleEnvelopePureBytes badEnvelopeSpec [cgrunSrc]
+      case (badFirst, badSecond) of
+        (Left why1, Left why2) -> do
+          assert "unsupported optimization flag is refused"
+            ("pure envelope-to-jar: unsupported optimization flag: " `isPrefixOf` why1)
+          assert "unsupported optimization refusal is deterministic" (why1 == why2)
+        _ -> ioError (userError "negative control passed unexpectedly: -O3 refuses")
 
 runChecks :: IO ()
 runChecks = do

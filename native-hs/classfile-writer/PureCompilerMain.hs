@@ -34,7 +34,7 @@ versionString = "jvm-unknown-java25-ghc 0.1.0"
 
 usageString :: String
 usageString =
-  "usage: jvm-unknown-java25-ghc [--prune] [-o OUT.jar] [-iDIR | -i DIR]"
+  "usage: jvm-unknown-java25-ghc [--prune] [-O0|-O1|-O2] [-o OUT.jar] [-iDIR | -i DIR]"
     ++ " [--repo-root DIR] [--help] [--version] <Src1.hs> [Src2.hs ...]"
 
 -- | Parsed command line.
@@ -44,10 +44,11 @@ data Options = Options
   , optIncludes :: ![FilePath]
   , optRepoRoot :: !(Maybe FilePath)
   , optSources :: ![FilePath]
+  , optLevel :: !String
   } deriving (Show, Eq)
 
 emptyOptions :: Options
-emptyOptions = Options False Nothing [] Nothing []
+emptyOptions = Options False Nothing [] Nothing [] "-O1"
 
 parseArgs :: [String] -> Either String Options
 parseArgs = go emptyOptions
@@ -57,6 +58,9 @@ parseArgs = go emptyOptions
       [] -> Left "no source files given"
       _ -> Right opts
     go opts ("--prune" : rest) = go (opts { optPrune = True }) rest
+    go opts ("-O0" : rest) = go (opts { optLevel = "-O0" }) rest
+    go opts ("-O1" : rest) = go (opts { optLevel = "-O1" }) rest
+    go opts ("-O2" : rest) = go (opts { optLevel = "-O2" }) rest
     go _ ("--help" : _) = Left "__help__"
     go _ ("--version" : _) = Left "__version__"
     go opts ("--repo-root" : dir : rest) = go (opts { optRepoRoot = Just dir }) rest
@@ -165,6 +169,7 @@ buildSpec repo opts = do
               , petjLicensesDir = Just (repo </> ".build/boot-archive/licenses")
               , petjPrune = optPrune opts
               , petjIncludeDirs = optIncludes opts
+              , petjOptLevel = optLevel opts
               })
 
 main :: IO ()
