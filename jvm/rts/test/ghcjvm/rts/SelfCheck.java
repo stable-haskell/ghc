@@ -1868,6 +1868,53 @@ public final class SelfCheck {
     check("caf stage: own-CAF module links (control)", okOut.equals("linked"), okOut);
     check("caf stage: committed CAF visible after link returns",
         CafRegistry.lookup(cafKey) != null, "missing after commit");
+
+    // (5) Commit-conflict rollback: two staged keys where a concurrent
+    // publisher wins the race on the second key. The commit refuses on
+    // that key and unpublishes the first key instead of leaking a
+    // half-committed stage.
+    Object c1 = new Object();
+    Object c2 = new Object();
+    Object rival = new Object();
+    CafRegistry.beginLinkStage();
+    CafRegistry.register("D047.c1", c1);
+    CafRegistry.register("D047.c2", c2);
+    Thread racer = new Thread(() -> CafRegistry.RUNTIME.putIfAbsent("D047.c2", rival));
+    racer.setDaemon(true);
+    racer.start();
+    racer.join(10000);
+    check("caf stage: the racing publisher finished", !racer.isAlive(), "racer stuck");
+    String conflict = null;
+    try {
+      CafRegistry.commitLinkStage();
+    } catch (IllegalStateException e) {
+      conflict = e.getMessage();
+    }
+    check("caf stage: conflicting commit refuses",
+        conflict != null && conflict.contains("CAF link commit conflicts on"),
+        String.valueOf(conflict));
+    check("caf stage: conflicting commit names the raced key",
+        conflict != null && conflict.contains("D047.c2"), String.valueOf(conflict));
+    check("caf stage: conflicting commit rolls back the earlier key",
+        CafRegistry.lookup("D047.c1") == null, "leaked: " + CafRegistry.lookup("D047.c1"));
+    check("caf stage: the rival cell wins the raced key",
+        CafRegistry.lookup("D047.c2") == rival, "missing rival");
+
+    // (6) A separate registry instance never touches thread-local
+    // staging: its registrations publish into its own cells even while
+    // a RUNTIME stage is active, and the stage still commits empty.
+    CafRegistry fresh = new CafRegistry();
+    Object freshCell = new Object();
+    CafRegistry.beginLinkStage();
+    check("caf stage: a fresh registry publishes outside the stage",
+        fresh.putIfAbsent("D047.fresh", freshCell) == freshCell
+            && fresh.get("D047.fresh") == freshCell,
+        "staged by a foreign instance");
+    CafRegistry.commitLinkStage();
+    check("caf stage: a fresh registry does not publish into RUNTIME",
+        CafRegistry.lookup("D047.fresh") == null, "leaked into RUNTIME");
+    check("caf stage: the fresh cell survives the stage commit",
+        fresh.get("D047.fresh") == freshCell, "lost");
   }
 
   /**

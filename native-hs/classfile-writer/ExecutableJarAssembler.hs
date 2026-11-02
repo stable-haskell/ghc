@@ -25,11 +25,14 @@ module ExecutableJarAssembler
   ( ExecutableJarSpec (..)
   , assembleExecutableJar
   , assembleExecutableJarBytes
+  , checkClassPlacement
+  , depRaws
   ) where
 
 import qualified Data.ByteString as BS
 import Control.Exception (IOException, try)
-import Data.List (isPrefixOf, sort)
+import Data.Char (toUpper)
+import Data.List (isPrefixOf, isSuffixOf, sort)
 import qualified Data.Set as Set
 import System.Directory
   ( createDirectoryIfMissing
@@ -184,24 +187,93 @@ bootRaws bytes = do
     [] -> refuse "boot archive contributes no entries"
     _ -> Right [entry | entry <- entries, zerPath entry /= "META-INF/MANIFEST.MF"]
 
--- | Dependency entries: @org/bouncycastle/@ classes plus multi-release
--- @META-INF/versions/@ classes. The dependency manifest, signing
--- material and module descriptors are skipped, mirroring @JarAsm@.
+-- | Dependency entries: @org/bouncycastle/@ classes, multi-release
+-- @META-INF/versions/@ classes and @META-INF/services/@ registrations.
+-- The dependency manifest, stale signing material and module
+-- descriptors are skipped, mirroring @JarAsm.readDepJar@
+-- (@MANIFEST.MF@, @isStaleSignature@, @isModuleInfo@).
 depRaws :: BS.ByteString -> Either String [ZipEntryRaw]
 depRaws bytes = do
   entries <- case readZipEntriesRaw bytes of
     Left why -> refuse ("dependency jar unreadable: " ++ why)
     Right parsed -> Right parsed
-  let kept =
-        [ entry
-        | entry <- entries
-        , let path = zerPath entry
-        , "org/bouncycastle/" `isPrefixOf` path
-            || "META-INF/versions/" `isPrefixOf` path
-        ]
+  let kept = [entry | entry <- entries, keepDepEntry (zerPath entry)]
   case kept of
     [] -> refuse "dependency jar contributes no classes"
     _ -> Right kept
+
+-- | Dependency merge predicate, mirroring @JarAsm.readDepJar@:
+-- library classes, multi-release versioned classes and service
+-- registrations merge under their own paths; the dependency
+-- manifest, stale signing material and module descriptors are
+-- skipped.
+keepDepEntry :: String -> Bool
+keepDepEntry path =
+  not (isModuleInfo path)
+    && not (isDepManifest path)
+    && not (isStaleSignature path)
+    && not (isSigPrefix path)
+    && ( "org/bouncycastle/" `isPrefixOf` path
+          || "META-INF/versions/" `isPrefixOf` path
+          || "META-INF/services/" `isPrefixOf` path
+       )
+
+-- | A dependency module descriptor, root or versioned (mirrors
+-- @JarAsm.isModuleInfo@): refused anywhere in the merged output.
+isModuleInfo :: String -> Bool
+isModuleInfo path =
+  path == "module-info.class" || "/module-info.class" `isSuffixOf` path
+
+-- | The dependency manifest, replaced by the assembled manifest.
+isDepManifest :: String -> Bool
+isDepManifest path = path == "META-INF/MANIFEST.MF"
+
+-- | Stale jar signing material under @META-INF/@ (mirrors
+-- @JarAsm.isStaleSignature@: the extension after the last dot,
+-- case-insensitive).
+isStaleSignature :: String -> Bool
+isStaleSignature path =
+  "META-INF/" `isPrefixOf` path && ext `elem` ["SF", "DSA", "RSA", "EC"]
+  where
+    ext = map toUpper (reverse (takeWhile (/= '.') (reverse path)))
+
+-- | @META-INF/SIG-*@ signature material.
+isSigPrefix :: String -> Bool
+isSigPrefix path = "META-INF/SIG-" `isPrefixOf` path
+
+-- | Refuse a @.class@ entry outside the rooted class tree or the
+-- multi-release versioned tree (mirrors @JarAsm.checkClassPlacement@),
+-- with module descriptors refused anywhere: no @.class@ under
+-- @NATIVE/@, no @module-info.class@, and a @META-INF/@ class only
+-- under @META-INF/versions/\<n\>/@ with @n >= 9@.
+checkClassPlacement :: String -> Either String ()
+checkClassPlacement path
+  | not (".class" `isSuffixOf` path) = Right ()
+  | isModuleInfo path =
+      refuse ("class outside the rooted class tree (module descriptor): " ++ path)
+  | "NATIVE/" `isPrefixOf` path =
+      refuse ("class outside the rooted class tree: " ++ path)
+  | "META-INF/" `isPrefixOf` path && not (isVersionedClass path) =
+      refuse ("class outside the rooted class tree: " ++ path
+        ++ " (META-INF .class is admitted only under META-INF/versions/<n>/, n >= 9)")
+  | otherwise = Right ()
+
+-- | A multi-release versioned class (mirrors @JarAsm.isVersionedClass@):
+-- @META-INF/versions/\<n\>/...@ with numeric @n >= 9@.
+isVersionedClass :: String -> Bool
+isVersionedClass path = case splitSlash path of
+  ("META-INF" : "versions" : n : rest) ->
+    not (null rest) && isDigits n && (read n >= (9 :: Int))
+  _ -> False
+  where
+    isDigits s = not (null s) && all (`elem` ['0' .. '9']) s
+
+splitSlash :: String -> [String]
+splitSlash [] = [""]
+splitSlash ('/' : rest) = "" : splitSlash rest
+splitSlash (c : rest) = case splitSlash rest of
+  piece : pieces -> (c : piece) : pieces
+  [] -> [[c]]
 
 -- | Native inputs: a top-level @native.json@ maps to
 -- @META-INF/ghcjvm/native.json@, every other file maps under @NATIVE/@.
@@ -251,8 +323,6 @@ rtsRaws dir = do
         Right rows -> case [path | (path, _) <- rows, ".class" `isSuffixOf` path] of
           [] -> return (refuse ("rts dir contributes no classes: " ++ dir))
           _ -> return (Right (storedRaws rows))
-  where
-    isSuffixOf suffix path = reverse suffix `isPrefixOf` reverse path
 
 -- | Assemble the archive bytes. Every input is ordinary file data;
 -- no @java@, @jar@, @javac@, Python or JVM process is invoked.
@@ -275,6 +345,7 @@ assembleExecutableJarBytes spec = do
     case length paths - Set.size (Set.fromList paths) of
       0 -> Right ()
       _ -> refuse "duplicate zip entry across assembly sources"
+    mapM_ (checkClassPlacement . zerPath) combined
     case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
       Left why -> refuse why
       Right bytes -> Right bytes

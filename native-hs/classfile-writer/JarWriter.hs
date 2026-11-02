@@ -337,19 +337,26 @@ getU32 bs off = do
   Right (b0 .|. (b1 `shiftL` 8) .|. (b2 `shiftL` 16) .|. (b3 `shiftL` 24))
 
 -- | Locate the end-of-central-directory record by backward scan for
--- @0x06054b50@ (a trailing archive comment, if any, is skipped).
+-- @0x06054b50@. A candidate offset only counts when its @u2@ comment
+-- length (at @i + 20@) exactly reaches the end of input, so a
+-- @PK\5\6@ sequence buried inside a comment (or entry data) is
+-- skipped rather than mistaken for the record.
 findEocd :: BS.ByteString -> Either String Int
 findEocd bs = go (BS.length bs - 22)
   where
-    lo = max 0 (BS.length bs - 22 - 65535 - 22)
+    lo = max 0 (BS.length bs - 22 - 65535)
     go i
       | i < lo = Left "jar writer: zip reader: end of central directory not found"
       | BS.index bs i == 0x50
           && BS.index bs (i + 1) == 0x4b
           && BS.index bs (i + 2) == 0x05
-          && BS.index bs (i + 3) == 0x06 =
+          && BS.index bs (i + 3) == 0x06
+          && commentLen i == BS.length bs - (i + 22) =
         Right i
       | otherwise = go (i - 1)
+    commentLen i =
+      fromIntegral (BS.index bs (i + 20))
+        .|. (fromIntegral (BS.index bs (i + 21)) `shiftL` 8) :: Int
 
 -- | Strict UTF-8 decoding of an entry name; overlongs, surrogates
 -- and out-of-range code points refuse.
@@ -401,6 +408,8 @@ readCentralOne :: BS.ByteString -> Int -> Either String (Int, Maybe ZipEntryRaw)
 readCentralOne bs off = do
   sig <- getU32 bs off
   refuseUnless (sig == 0x02014b50) "zip reader: bad central directory signature"
+  flags <- getU16 bs (off + 8)
+  refuseUnless (flags .&. 0x0041 == 0) "zip reader: encrypted entry refused"
   method <- getU16 bs (off + 10)
   refuseUnless (method == 0 || method == 8) "zip reader: unsupported compression method"
   crc <- getU32 bs (off + 16)
@@ -423,6 +432,8 @@ readCentralOne bs off = do
       refuseUnless (local + 30 <= BS.length bs) "zip reader: local header out of bounds"
       localSig <- getU32 bs local
       refuseUnless (localSig == 0x04034b50) "zip reader: bad local header signature"
+      localFlags <- getU16 bs (local + 6)
+      refuseUnless (localFlags .&. 0x0041 == 0) "zip reader: encrypted entry refused"
       localMethod <- getU16 bs (local + 8)
       refuseUnless (localMethod == method) "zip reader: local/central method mismatch"
       localNameLen <- getU16 bs (local + 26)
@@ -447,20 +458,34 @@ readCentralOne bs off = do
   Right (nextOff, entry)
 
 -- | Parse every central-directory entry, skipping directories.
--- Methods other than 0 (@STORED@) and 8 (@DEFLATED@) refuse.
+-- Methods other than 0 (@STORED@) and 8 (@DEFLATED@) refuse, as do
+-- multi-disk archives, ZIP64 sentinel sizes/counts/offsets and a
+-- central directory whose entries do not exactly fill its extent.
 readZipEntriesRaw :: BS.ByteString -> Either String [ZipEntryRaw]
 readZipEntriesRaw bs = do
   refuseUnless (BS.length bs >= 22) "zip reader: input too short"
   eocd <- findEocd bs
+  diskNum <- getU16 bs (eocd + 4)
+  cdDisk <- getU16 bs (eocd + 6)
+  diskCount <- getU16 bs (eocd + 8)
   count <- getU16 bs (eocd + 10)
   cdSize <- getU32 bs (eocd + 12)
   cdOff <- getU32 bs (eocd + 16)
+  refuseUnless (diskNum == 0) "zip reader: multi-disk archive refused"
+  refuseUnless (cdDisk == 0) "zip reader: multi-disk archive refused"
+  refuseUnless (diskCount == count) "zip reader: split central directory refused"
+  refuseUnless (count /= 0xFFFF) "zip reader: ZIP64 entry count refused"
+  refuseUnless (cdSize /= 0xFFFFFFFF) "zip reader: ZIP64 central directory refused"
+  refuseUnless (cdOff /= 0xFFFFFFFF) "zip reader: ZIP64 central directory refused"
   let cdStart = fromIntegral cdOff
   refuseUnless (cdStart + fromIntegral cdSize <= BS.length bs)
     "zip reader: central directory out of bounds"
-  go cdStart count []
+  (finalOff, entries) <- go cdStart count []
+  refuseUnless (finalOff == cdStart + fromIntegral cdSize)
+    "zip reader: central directory size mismatch"
+  Right entries
   where
-    go _ 0 acc = Right (reverse acc)
+    go off 0 acc = Right (off, reverse acc)
     go off n acc = do
       (nextOff, entry) <- readCentralOne bs off
       go nextOff (n - 1) (maybe acc (: acc) entry)
@@ -566,6 +591,9 @@ rawCentralHeader offset entry =
 -- @STORED@ sizes.
 writeJarWithManifestRaw :: Maybe String -> [(String, String)] -> [ZipEntryRaw] -> Either String BS.ByteString
 writeJarWithManifestRaw mainClass extras entries = do
+  case mainClass of
+    Nothing -> refuseUnless (null extras) "manifest extras require a main class"
+    Just _ -> Right ()
   manifestRaw <- case mainClass of
     Nothing -> Right []
     Just _ -> do

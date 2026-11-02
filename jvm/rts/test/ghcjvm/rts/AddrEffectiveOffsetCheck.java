@@ -5,7 +5,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 
 /**
- * D-011 effective-offset regression (bounded, source-only, UNRUN).
+ * D-011 effective-offset regression (bounded).
  *
  * <p>Rule under test: the effective address {@code token + offset} must be
  * overflow-checked — it must refuse, never silently wrap. The fixed
@@ -29,8 +29,9 @@ import java.lang.foreign.ValueLayout;
  * {@code token + offset} unchecked before the FFM span check, so
  * {@code Addr.nativeAddr(seg, Long.MIN_VALUE).readInt8Off(Long.MIN_VALUE)}
  * wraps to offset 0 and reads byte 0 (the write stores byte 0) instead of
- * refusing. Actual runs are UNRUN (source-only constraint); the prediction
- * is by source inspection.
+ * refusing. The RED predictions above describe the old-code behavior; the
+ * cases below are wired into {@code make rts-addr-effective-offset-check}
+ * and passing.
  *
  * <p>GREEN expectation after the fix: every {@code *-overflow-*} case below
  * refuses with its stated family; all in-span, terminator, span-bound, and
@@ -52,7 +53,7 @@ public final class AddrEffectiveOffsetCheck {
     staticCases();
     nativeCases();
     orderingCases();
-    System.out.println("ok AddrEffectiveOffsetCheck (" + checks + " checks, UNRUN)");
+    System.out.println("ok AddrEffectiveOffsetCheck (" + checks + " checks)");
   }
 
   // (1) STATIC readCharOff: overflow, in-span, terminator, true bounds.

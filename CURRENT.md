@@ -83,3 +83,16 @@ Adaptations vs the work order worth keeping: Part 2 follows the live
 scheme, which the launcher would refuse; the check target is the
 actual `native-classfile-writer-check`; duplicate assembly inputs
 refuse rather than letting user envelopes win.
+
+## Fable hardening on `207bfe121` (2026-11-02)
+
+Senior-review MEDIUM 1/2 + LOW 1-7 applied in one slice (record in
+`goals/0030-no-jdk-classfile-writer.md`): RUNTIME-scoped CAF staging
+with commit-conflict rollback and `abortLinkStageIfActive` in the four
+`Linker` catch blocks; `depRaws`/`checkClassPlacement` mirroring
+`JarAsm`; `JarWriter` EOCD-comment, disk/ZIP64/extent, encryption-flag
+and extras guards; `UNRUN` labels dropped. Evidence (one job each,
+sequential): `SelfCheck` exit 0 (348 checks), `make
+rts-addr-effective-offset-check` exit 0 (40 checks), `make
+native-classfile-writer-check` exit 0 (Haskell `-Wall -Werror` clean,
+JVM verify-and-execute passed).

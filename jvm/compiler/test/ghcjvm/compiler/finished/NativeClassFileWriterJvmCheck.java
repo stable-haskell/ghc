@@ -442,6 +442,22 @@ public final class NativeClassFileWriterJvmCheck {
     Path isolated = Files.createTempDirectory("ghc-jvm-standalone-pure-verify");
     Path staged = isolated.resolve("HelloStandalonePure.jar");
     Files.copy(jar, staged);
+    try (JarFile jarFile = new JarFile(staged.toFile(), true)) {
+      require(jarFile.getJarEntry("META-INF/services/java.security.Provider") != null,
+          "standalone jar is missing META-INF/services/java.security.Provider");
+      var entries = jarFile.entries();
+      while (entries.hasMoreElements()) {
+        String name = entries.nextElement().getName();
+        require(!name.equals("module-info.class") && !name.endsWith("/module-info.class"),
+            "standalone jar carries a module descriptor: " + name);
+        if (name.endsWith(".class")) {
+          require(!name.startsWith("NATIVE/"),
+              "standalone .class under NATIVE/: " + name);
+          require(!name.startsWith("META-INF/") || name.startsWith("META-INF/versions/"),
+              "standalone .class misplaced under META-INF/: " + name);
+        }
+      }
+    }
     String java = ProcessHandle.current().info().command().orElse("java");
     ProcessBuilder builder = new ProcessBuilder(
         java, "--enable-native-access=ALL-UNNAMED", "-jar", staged.toString());

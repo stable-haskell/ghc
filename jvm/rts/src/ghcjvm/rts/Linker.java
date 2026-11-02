@@ -399,7 +399,7 @@ public final class Linker {
       fillCafs();
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
-      CafRegistry.abortLinkStage();
+      CafRegistry.abortLinkStageIfActive();
       throw t;
     }
     checkFormalArity();
@@ -446,7 +446,7 @@ public final class Linker {
       fillCafs();
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
-      CafRegistry.abortLinkStage();
+      CafRegistry.abortLinkStageIfActive();
       throw t;
     }
     checkFormalArity();
@@ -516,7 +516,7 @@ public final class Linker {
       fillCafs();
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
-      CafRegistry.abortLinkStage();
+      CafRegistry.abortLinkStageIfActive();
       throw t;
     }
     checkFormalArity();
@@ -564,7 +564,7 @@ public final class Linker {
       fillCafs();
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
-      CafRegistry.abortLinkStage();
+      CafRegistry.abortLinkStageIfActive();
       throw t;
     }
     checkFormalArity();

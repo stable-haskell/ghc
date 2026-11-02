@@ -73,11 +73,14 @@ import JarWriter
   , encodeUtf8
   , readZipEntriesRaw
   , writeJar
+  , writeJarRaw
   , writeJarWithManifestRaw
   )
 import ExecutableJarAssembler
   ( ExecutableJarSpec (..)
   , assembleExecutableJarBytes
+  , checkClassPlacement
+  , depRaws
   )
 import EnvelopePackager
   ( PackagedEnvelope (..)
@@ -1949,6 +1952,105 @@ checkJarRaw = do
   expectLeft "raw CR header value refuses" $
     writeJarWithManifestRaw (Just "com.Example") [("X-Ok", "ye\rs")] [helloRaw]
   expectLeft "raw reader refuses garbage" (readZipEntriesRaw (BS.pack [0, 1, 2, 3]))
+  expectLeft "raw extras without main class refuse" $
+    writeJarWithManifestRaw Nothing [("X-Extra", "yes")] [helloRaw]
+  -- LOW 1: the end-of-central-directory search honors the comment
+  -- length. A 30-byte comment carrying a @PK\5\6@ decoy near its head
+  -- parses (the decoy is skipped); a lying comment length refuses.
+  base <- expectRight "comment base writes" $
+    writeJarWithManifestRaw (Just "com.Example") [] [helloRaw]
+  let eocdAt = BS.length base - 22
+      comment = BS.pack ([0x41, 0x41, 0x50, 0x4b, 0x05, 0x06] ++ replicate 24 0x43)
+      withComment =
+        BS.take (eocdAt + 20) base
+          <> BS.pack [fromIntegral (BS.length comment), 0x00]
+          <> BS.drop (eocdAt + 22) base
+          <> comment
+  commented <- expectRight "commented jar parses" (readZipEntriesRaw withComment)
+  assert "commented jar keeps its entries"
+    (map zerPath commented == ["META-INF/MANIFEST.MF", "hello.txt"])
+  let badComment =
+        BS.take (eocdAt + 20) base
+          <> BS.pack [0x01, 0x00]
+          <> BS.drop (eocdAt + 22) base
+          <> comment
+  expectLeft "comment length mismatch refuses" (readZipEntriesRaw badComment)
+  -- LOW 2: disk numbers, ZIP64 sentinels and the central-directory
+  -- extent. Patches apply to the comment-free base jar above.
+  let patch off bytes input =
+        BS.take off input <> bytes <> BS.drop (off + BS.length bytes) input
+  expectLeft "multi-disk number refuses" $
+    readZipEntriesRaw (patch (eocdAt + 4) (BS.pack [0x01, 0x00]) base)
+  expectLeft "central-directory disk refuses" $
+    readZipEntriesRaw (patch (eocdAt + 6) (BS.pack [0x01, 0x00]) base)
+  expectLeft "split central directory refuses" $
+    readZipEntriesRaw (patch (eocdAt + 8) (BS.pack [0x01, 0x00]) base)
+  expectLeft "ZIP64 entry count refuses" $
+    readZipEntriesRaw (patch (eocdAt + 10) (BS.pack [0xff, 0xff]) base)
+  expectLeft "ZIP64 central size refuses" $
+    readZipEntriesRaw (patch (eocdAt + 12) (BS.pack [0xff, 0xff, 0xff, 0xff]) base)
+  expectLeft "ZIP64 central offset refuses" $
+    readZipEntriesRaw (patch (eocdAt + 16) (BS.pack [0xff, 0xff, 0xff, 0xff]) base)
+  expectLeft "short entry count refuses" $
+    readZipEntriesRaw (patch (eocdAt + 8) (BS.pack [0x01, 0x00])
+      (patch (eocdAt + 10) (BS.pack [0x01, 0x00]) base))
+  -- LOW 3: general-purpose encryption flags refuse in both the
+  -- central and the local header (bit 0 set; the writer emits
+  -- @0x0800@, which carries neither bit 0 nor bit 6).
+  let cdOff = getU32le base (eocdAt + 16)
+      getU32le input off =
+        fromIntegral (BS.index input off)
+          + 256 * fromIntegral (BS.index input (off + 1))
+          + 65536 * fromIntegral (BS.index input (off + 2))
+          + 16777216 * fromIntegral (BS.index input (off + 3)) :: Int
+  expectLeft "central encryption flag refuses" $
+    readZipEntriesRaw (patch (cdOff + 8) (BS.pack [0x01, 0x08]) base)
+  expectLeft "local encryption flag refuses" $
+    readZipEntriesRaw (patch 6 (BS.pack [0x01, 0x08]) base)
+  -- MEDIUM 2 / LOW 5: dependency filtering mirrors @JarAsm@: module
+  -- descriptors, the dependency manifest and signing material drop,
+  -- while library, versioned and service entries survive.
+  let depPayload = BS.pack [1, 2, 3]
+      mkDep path = ZipEntryRaw path 0 (crc32 depPayload)
+        (fromIntegral (BS.length depPayload)) depPayload
+  depBytes <- expectRight "dep fixture writes" $ writeJarRaw
+    [ mkDep "org/bouncycastle/crypto/Digest.class"
+    , mkDep "META-INF/versions/9/org/bouncycastle/asn1/DERFactory.class"
+    , mkDep "META-INF/services/java.security.Provider"
+    , mkDep "module-info.class"
+    , mkDep "META-INF/versions/9/module-info.class"
+    , mkDep "META-INF/MANIFEST.MF"
+    , mkDep "META-INF/BC.SF"
+    , mkDep "META-INF/BC.DSA"
+    , mkDep "META-INF/x.RSA"
+    , mkDep "META-INF/y.EC"
+    , mkDep "META-INF/e.sf"
+    , mkDep "META-INF/SIG-FOO"
+    , mkDep "docs/NOTES.txt"
+    ]
+  kept <- expectRight "dep filter keeps" (depRaws depBytes)
+  assert "dep filter keeps classes, versioned classes and services"
+    (sort (map zerPath kept) ==
+      [ "META-INF/services/java.security.Provider"
+      , "META-INF/versions/9/org/bouncycastle/asn1/DERFactory.class"
+      , "org/bouncycastle/crypto/Digest.class"
+      ])
+  -- MEDIUM 2 / LOW 5: class placement mirrors
+  -- @JarAsm.checkClassPlacement@ with module descriptors refused
+  -- anywhere.
+  expectLeft "module-info placement refuses" (checkClassPlacement "module-info.class")
+  expectLeft "nested module-info placement refuses" (checkClassPlacement "a/module-info.class")
+  expectLeft "versioned module-info placement refuses"
+    (checkClassPlacement "META-INF/versions/9/module-info.class")
+  expectLeft "META-INF class placement refuses" (checkClassPlacement "META-INF/Foo.class")
+  expectLeft "NATIVE class placement refuses" (checkClassPlacement "NATIVE/Foo.class")
+  expectLeft "old versioned class placement refuses"
+    (checkClassPlacement "META-INF/versions/8/dep/Sub.class")
+  expectRight "rooted class placement admits" (checkClassPlacement "hs/main/Main.class")
+  expectRight "versioned class placement admits"
+    (checkClassPlacement "META-INF/versions/9/org/bouncycastle/asn1/DERFactory.class")
+  expectRight "service file placement admits"
+    (checkClassPlacement "META-INF/services/java.security.Provider")
   where
     manifestRawEntry =
       let bytes = BS.pack (map (fromIntegral . ord) "manifest")
@@ -2043,6 +2145,10 @@ testExecutableJarAssembler dir = do
   assert "standalone jar carries the native manifest" ("META-INF/ghcjvm/native.json" `elem` paths)
   assert "standalone jar carries native assets" (any ("NATIVE/" `isPrefixOf`) paths)
   assert "standalone jar carries licenses" (any ("META-INF/ghcjvm/licenses/" `isPrefixOf`) paths)
+  assert "standalone jar carries the security provider services file"
+    ("META-INF/services/java.security.Provider" `elem` paths)
+  assert "standalone jar carries no module descriptor anywhere"
+    (all (\p -> p /= "module-info.class" && not ("/module-info.class" `isSuffixOf` p)) paths)
   let outJar = dir </> "HelloStandalonePure.jar"
   BS.writeFile outJar first
   putStrLn ("ClassFileWriterCheck: wrote " ++ outJar)

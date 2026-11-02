@@ -70,9 +70,15 @@ public final class CafRegistry {
       throw new IllegalStateException("no CAF link stage active on this thread");
     }
     staged.remove();
+    List<Map.Entry<String, Object>> inserted = new ArrayList<>();
     for (Map.Entry<String, Object> e : pending.entrySet()) {
       Object prev = RUNTIME.cells.putIfAbsent(e.getKey(), e.getValue());
-      if (prev != null && prev != e.getValue()) {
+      if (prev == null) {
+        inserted.add(e);
+      } else if (prev != e.getValue()) {
+        for (Map.Entry<String, Object> ins : inserted) {
+          RUNTIME.cells.remove(ins.getKey(), ins.getValue());
+        }
         throw new IllegalStateException(
             "CAF link commit conflicts on " + e.getKey());
       }
@@ -87,12 +93,26 @@ public final class CafRegistry {
     staged.remove();
   }
 
-  /** Register {@code cell} under {@code key} if absent; return the resident. */
+  /**
+   * Discard the calling thread's staged registrations without publishing,
+   * doing nothing when no stage is active. Linker failure paths use this
+   * so a commit conflict is never masked by an abort refusal: the stage
+   * is already ended when {@link #commitLinkStage} throws.
+   */
+  public static void abortLinkStageIfActive() {
+    staged.remove();
+  }
+
+  /**
+   * Register {@code cell} under {@code key} if absent; return the resident.
+   * Thread-local staging applies only to the process-wide {@link #RUNTIME}
+   * instance: any other instance publishes directly into its own cells.
+   */
   public Object putIfAbsent(String key, Object cell) {
     if (key == null || cell == null) {
       throw new IllegalArgumentException("CAF key and cell");
     }
-    Map<String, Object> pending = staged.get();
+    Map<String, Object> pending = (this == RUNTIME) ? staged.get() : null;
     if (pending == null) {
       Object prev = cells.putIfAbsent(key, cell);
       return prev == null ? cell : prev;
@@ -121,9 +141,12 @@ public final class CafRegistry {
     return RUNTIME.putIfAbsent(key, Objects.requireNonNull(caf, "caf"));
   }
 
-  /** Acquire the cell for {@code key}, or null. */
+  /**
+   * Acquire the cell for {@code key}, or null. Thread-local staging is
+   * visible only through the process-wide {@link #RUNTIME} instance.
+   */
   public Object get(String key) {
-    Map<String, Object> pending = staged.get();
+    Map<String, Object> pending = (this == RUNTIME) ? staged.get() : null;
     if (pending != null) {
       Object s = pending.get(key);
       if (s != null) {

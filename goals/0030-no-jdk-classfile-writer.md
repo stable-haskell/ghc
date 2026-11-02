@@ -560,3 +560,51 @@ Evidence (2026-11-02, one job):
 focused checks passed`, all prior legs green, `ok standalone pure
 executable jar runs Hello JVM! (11B, empty stderr)`,
 `JVM verify-and-execute passed (132 checks)`.
+
+## Fable hardening record — MEDIUM 1/2 + LOW 1-7 (2026-11-02)
+
+Senior-review findings on commit `207bfe121`, applied in one slice; no
+test, oracle, threshold, or compatibility classification weakened:
+
+- MEDIUM 1 + LOW 6 (CAF link staging): `CafRegistry.putIfAbsent`/`get`
+  scope thread-local staging strictly to `RUNTIME` (a separate instance
+  publishes into its own cells); `commitLinkStage` rolls back keys
+  already inserted on a conflict before throwing
+  (`CAF link commit conflicts on <key>`); new
+  `abortLinkStageIfActive` (no-op without a stage) is used in the four
+  `Linker` catch blocks so a commit conflict is never masked by an
+  abort refusal (`abortLinkStage` still refuses when called directly).
+  `SelfCheck.checkCafRegistryLinkStageIsolation` gains the
+  conflict-rollback path (staged `k1`/`k2`, a racing publisher wins
+  `k2`, commit refuses naming `k2`, `k1` rolled back, rival wins) and
+  the fresh-instance isolation check.
+- MEDIUM 2 + LOW 5 (executable assembly): `depRaws` mirrors
+  `JarAsm.readDepJar` (module descriptors, the dependency manifest and
+  stale signing material — `*.SF`/`*.DSA`/`*.RSA`/`*.EC`
+  case-insensitive plus `META-INF/SIG-*` — drop; `org/bouncycastle/`,
+  `META-INF/versions/` and `META-INF/services/` merge);
+  `checkClassPlacement` mirrors `JarAsm.checkClassPlacement` across
+  combined entries (no `.class` under `NATIVE/`, no
+  `module-info.class` anywhere, `META-INF/` classes only under
+  `META-INF/versions/<n>/` with `n >= 9`). Pinned in
+  `ClassFileWriterCheck` (services present, no module descriptor in
+  `HelloStandalonePure.jar`, placement negatives) and in
+  `NativeClassFileWriterJvmCheck` (same pins over the staged jar).
+- LOW 1–4 (`JarWriter`): `findEocd` honors the comment length (a
+  `PK\5\6` decoy inside a comment is skipped; `lo` fixed to
+  `len - 22 - 65535`); `readZipEntriesRaw` refuses multi-disk
+  archives, ZIP64 sentinels and central-directory extent mismatch;
+  `readCentralOne` refuses general-purpose encryption flags
+  (`0x0041`) in both headers; `writeJarWithManifestRaw` refuses
+  non-empty extras without a main class. Each guard has a focused
+  negative in `ClassFileWriterCheck`.
+- LOW 7: stale `UNRUN` labels removed from
+  `AddrEffectiveOffsetCheck` (wired via
+  `make rts-addr-effective-offset-check`, 40 checks green).
+
+Evidence (2026-11-02, one job each, sequential):
+`SelfCheck` exit 0 (348 checks incl. 8 new CAF-stage checks);
+`make rts-addr-effective-offset-check` exit 0 (40 checks);
+`make native-classfile-writer-check` exit 0
+(`-Wall -Werror` clean, `ClassFileWriterCheck: focused checks
+passed`, `JVM verify-and-execute passed`).
