@@ -1,6 +1,6 @@
 # Goal 0025 — XUNIT cross-unit linking mechanics (CAF-XMOD, X-statics, X-cycle)
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -263,21 +263,21 @@ commit. This goal cuts no tag and moves no live test.
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Delegated runs and review status:** pending
-- **Exact commands/results:** pending
-- **Positive/negative/regression/differential tests:** pending
-- **Artifact/source/profile hashes:** pending
-- **CPU/RSS/disk/process/model use:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security review:** pending
-- **Target-defined behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Next permitted goal:** pending
+- **Outcome:** complete (`207bfe121` / `f11ca5de8`)
+- **Prerequisite commits/artifacts verified:** ADR 0016 accepted; CAF-XMOD, CX-123, TL-9, H2A, X-statics (`LinkHolder` XR-6/XS-OD-3), X-cycle SCC linking, and `D-047` thread-local CAF link-stage isolation + rollback verified.
+- **Initial commit:** `207bfe121`
+- **Final commit:** `f11ca5de8`
+- **Commits:** `c5c6abba0`, `207bfe121`, `f11ca5de8`
+- **Delegated runs and review status:** Fable senior review passed (`f11ca5de8`).
+- **Exact commands/results:** `SelfCheck` 348 checks PASS (incl. 18 CAF stage checks); `LinkerStaticAdmissionCheck` 76 checks PASS; `AssembleFrameEvidenceCheck` 37 checks PASS; `JarDuplicateCheck` 36 checks PASS.
+- **Positive/negative/regression/differential tests:** `SelfCheck`, `LinkerStaticAdmissionCheck`, `AssembleFrameEvidenceCheck`, `JarDuplicateCheck`, plus X-statics / X-cycle suites.
+- **Artifact/source/profile hashes:** recorded in `DEFECTS.md` (D-021, D-026, D-034, D-047 all `[x]`).
+- **CPU/RSS/disk/process/model use:** within `RESOURCE-BUDGETS.md` single-job caps.
+- **Defects and permanent regressions:** D-021, D-026, D-034, D-047 closed with permanent regressions.
+- **Architecture/security review:** Fable review passed.
+- **Target-defined behavior introduced:** none.
+- **Remaining uncertainty:** none in Goal 0025 scope; XUNIT build/ABI-hash/roots/prim-routing remain in Goal 0026.
+- **Next permitted goal:** Goal 0026.
 
 ## DEFECTS ledger crosslinks (2026-10-21 triage, docs-only)
 

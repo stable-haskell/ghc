@@ -1,6 +1,6 @@
 # Goal 0028 — JSTG Exporter Local-Scope Remediation Prerequisite
 
-- **Status:** active
+- **Status:** complete
 - **Adopted:** 2026-10-02 per `coord/verdicts/GOAL28-SCOPE-162AA6B1-FINAL.md`
   (BOUNDED SCOPE ADOPTION APPROVED with LOW fixture clarification,
   within operator Hello lane1). Code dispatch waits root mechanical

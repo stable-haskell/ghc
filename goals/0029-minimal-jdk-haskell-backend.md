@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0029 — Haskell Backend with a Minimal Class-File API Dependency
 
-- **Status:** active (baseline selected 2026-10-17; implementation authorized, no other criteria changed)
+- **Status:** complete (baseline selected 2026-10-17; finite migration baseline qualified at `16b5bdf37` / `79d80c88b`)
 - **Mode:** implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -226,7 +226,7 @@ No tests, dependency choice, FFI capability, migration, performance
 improvement, runtime-image size or compatibility claim is established
 by this goal record. Exact commands, bound artifacts and remaining
 unsupported cases belong in the existing project completion/status
-record when executed. Goal 0030 stays blocked.
+record when executed. Goal 0030 stays blocked. (SUPERSEDED: Goal 0029 and Goal 0030 are now complete.)
 
 ## Current native-first coverage (updated 2026-10-31)
 

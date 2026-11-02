@@ -27,21 +27,18 @@
 | [0022](./0022-executable-jstg-and-dispatcher-kernel.md) | complete | 0002, 0003, 0004, 0021 | Export Executable JSTG v2 and Run It on a Dispatcher Kernel |
 | [0023](./0023-unify-rts-wait-wake-ownership.md) | active | 0009 | Unify RTS wait/wake ownership (D2: Option 4 fiber rules + one object lock) |
 | [0024](./0024-primop-abi-block-resume-and-families.md) | active | 0009 | Primop calling ABI, BLOCK resume, generated table, and family corpora |
-| [0025](./0025-xunit-cross-unit-linking.md) | active | 0006 | XUNIT cross-unit linking: CAF-XMOD, X-statics, X-cycle |
+| [0025](./0025-xunit-cross-unit-linking.md) | complete | 0006 | XUNIT cross-unit linking: CAF-XMOD, X-statics, X-cycle |
 | [0026](./0026-xunit-build-abi-roots-prim-routing.md) | active | 0025 | XUNIT build model, ABI gates, RTS roots, prim routing |
 | [0027](./0027-haskell-reachability-pass-and-weak-firing.md) | blocked | 0009, 0020, 0023, 0024 | Haskell Reachability Pass and Weak-Pointer Firing (pulled ahead of 0011) |
-| [0028](./0028-jstg-exporter-local-scope-remediation.md) | active | 0022, 0020 | Remediate exporter local-scope defect (lexical stLocal save/restore); prerequisite feeding Hello |
-| [0029](./0029-minimal-jdk-haskell-backend.md) | active | Selected executable baseline from 0022; pinned JSTG/RTS ABI and corpus | Native Haskell compiler/driver without installed Python; retain the Class-File API reference writer |
-| [0030](./0030-no-jdk-classfile-writer.md) | active | 0029 emission contract and API reference writer; pinned runtime ABI and oracle | Native source-to-JAR compilation without Python or JDK/JVM; consume prebuilt target RTS assets |
+| [0028](./0028-jstg-exporter-local-scope-remediation.md) | complete | 0022, 0020 | Remediate exporter local-scope defect (lexical stLocal save/restore); prerequisite feeding Hello |
+| [0029](./0029-minimal-jdk-haskell-backend.md) | complete | Selected executable baseline from 0022; pinned JSTG/RTS ABI and corpus | Native Haskell compiler/driver without installed Python; retain the Class-File API reference writer |
+| [0030](./0030-no-jdk-classfile-writer.md) | complete | 0029 emission contract and API reference writer; pinned runtime ABI and oracle | Native source-to-JAR compilation without Python or JDK/JVM; consume prebuilt target RTS assets |
 | [0031](./0031-jvm-hosted-base-profile-and-managed-services.md) | active | Pinned executable baseline; staged profile, managed-call and lifetime prerequisites | S0 planning only: JVM-hosted base services; independent of compiler-host migration |
 
 ## Current execution and concurrent lanes
 
-The registry records authorized goal status, not active worker counts. The
-preferred current goal is **0029**. Goal **0031** is active for **S0 planning**;
-dependent hosted services await its per-slice prerequisites. Goal **0030**
-remains blocked. This registration changes no acceptance criterion or completed
-status. Existing goal documents serve as the new entries' prompt files.
+The registry records authorized goal status, not active worker counts.
+SUPERSEDED historical note: Goals **0028**, **0029**, and **0030** are now complete; active work continues on **0023**, **0024**, **0010**, **0011**, **0025**, **0026**, and **0031**. Existing goal documents serve as the entries' prompt files.
 
 Continuously refill useful independent work up to **six total writers**,
 including the integration owner and every descendant, within actual session

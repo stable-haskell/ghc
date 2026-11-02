@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0030 — Native Compiler with No Python or JDK/JVM Dependency (noJDK)
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -693,3 +693,12 @@ empty stderr)`,
 (24B, empty stderr)`,
 `NativeClassFileWriterJvmCheck: JVM verify-and-execute passed (19735
 checks)`.
+
+## Step 10 record — Complete bound corpus (`Parked-input`, two-module `CatchStm`), `--prune`, and `jvm-unknown-java25-ghc` noJDK CLI (`98f4499be`, 2026-11-02)
+
+- `ClassFileWriter.hs`: admits capture/lexical `Thunk` info rows (`miFormalArity == miIncomingW + miIncomingR`, `miSavedW == miIncomingW`, `miSavedR == miIncomingR`, `miCaptureFullWidth == (miIncomingW > 0)`) while retaining `"thunk with nonzero formal arity"` on zero-incoming thunks and restricting `validateCafs` to zero-arity CAF thunks; normalizes `<init>` receiver types via `normClass`.
+- `EnvelopePackager.hs`: adds `decodePackagedEnvelope` / `decodePackagedEnvelopeBytes` for wire-v2 executable and library envelopes, validating context rows (`private_infos`, `lexical_infos`, `algebraic_infos`, `local_function_infos`, `captured_thunk_infos`, `main_group_infos` `sat_labels`, `spine_scopes`, `body_literals`) and refusing duplicate non-public labels.
+- `ExecutableJarAssembler.hs`: adds `assembleExecutableJarPruned` / `assembleExecutableJarPrunedBytes` using `MetadataPrunePlan.planMetadataPrune` over the 207 `STORED` boot `.link.json` entries (verified against `boot-archive.jar` on path, order, CRC32, and uncompressed size before pruning) plus user envelopes, cutting uncompressed `.link.json` payload size from ~47 MB to ~3.5 MB with zero `java`, `python`, or `jar`.
+- `PureSourceToJar.hs` and `PureCompilerMain.hs`: adds `compileSourcesViaModuleEnvelopePure` / `compileSourcesViaModuleEnvelopePureBytes` and the standalone pure-Haskell CLI `.build/native-cli/bin/jvm-unknown-java25-ghc` (`[--prune] [-o OUT.jar] [-iDIR] [Helper.hs ...] Main.hs`).
+- `ClassFileWriterCheck.hs` and `NativeClassFileWriterJvmCheck.java`: compiles and verifies `HelloCliPure.jar` (`11B`), `HelloChangedCliPure.jar` (`24B`), `HelloPrunedPure.jar` (`11B`, pruned `.link.json`), `ParkedPure.jar` (`24` worker methods / `27` total methods, isolated live `10B` `Main: RDY\n` -> `"ping\n"` -> `10B` `wakeup:ok\n` `DATA-before-EOF`), and two-module `CatchStmPure.jar` (`48 + 42` worker methods, isolated `70B` stdout) under failing `python`/`python3`/`java`/`javac`/`jar` shims (`19,787` JVM checks PASS).
+
