@@ -292,8 +292,8 @@ requirements.
 
 Verified closed (see `DEFECTS.md` batch notes for exact counts and
 implementation commits): D-021 and D-026 (`LinkerStaticAdmissionCheck`
-76 checks PASS). Pending in this goal: D-034 (`JarDuplicateCheck`
-PASS 36 for the RTS leg, but `AssembleFrameEvidenceCheck` fails at
-`unsafe-entries-refused` — pre-existing `normalizeEntryName`
-leading-slash bypass — closure not claimed). No product change; no
-new acceptance requirements.
+76 checks PASS), D-034 (`AssembleFrameEvidenceCheck` 37 checks passed;
+`extractProgram` raw-entry guard before normalization, fix `c5c6abba0`;
+`JarDuplicateCheck` PASS 36 retained for the RTS leg). No pending
+defects in this goal. Product change: the `AssembleExecutable`
+raw-entry guard; no new acceptance requirements.

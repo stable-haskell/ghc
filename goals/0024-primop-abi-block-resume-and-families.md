@@ -5672,10 +5672,12 @@ D-038 (`ConstructorLayoutAdmissionCheck` 85 passed), D-039
 (`DeadEndTailCallCheck` 16 passed plus `MixedUnitCheck` 27),
 D-043 and D-044 (fixed in the batch's own commit: `check_plan`
 refusals plus 9 new `CollapsedCaseTagTests`/`DuplicateJoinLabelTests`
-inside the 59-test `test_split.py`/`test_join_termination.py` run, OK).
-Pending in this goal: D-018 (80 alt-kind PASS lines, then a
-pre-existing version/profile fixture abort — closure not claimed),
-D-032 (untouched by this batch), D-046 (77 range/decimal/char PASS
-lines, then a pre-existing canonical-JSON fixture abort in the float
-leg — closure not claimed). No product change beyond the D-043/D-044
-`check_plan` refusals; no new acceptance requirements.
+inside the 59-test `test_split.py`/`test_join_termination.py` run, OK),
+D-018 (`CaseAlternativeAdmissionCheck` 81 checks passed; fixture
+`profile.jstg_abi` now bumped with `version`, fix `c5c6abba0`),
+D-046 (`LiteralAdmissionRangeCheck` ALL 104 passed; canonical fixture
+key order, fix `c5c6abba0`).
+Pending in this goal: D-032 (untouched by this batch). Product change
+beyond the D-043/D-044 `check_plan` refusals: none in this goal (the
+batch's `AssembleExecutable` raw-entry guard is D-034, owned by 0025);
+no new acceptance requirements.
