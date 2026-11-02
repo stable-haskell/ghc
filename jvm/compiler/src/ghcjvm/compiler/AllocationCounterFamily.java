@@ -3,6 +3,7 @@ package ghcjvm.compiler;
 
 import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
@@ -159,16 +160,41 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
   }
 
   /**
+   * A trailing {@code State#} token the pinned JSTG threads explicitly: a
+   * zero-width local, or the unslotted {@code void#}/{@code realWorld#}
+   * globals from {@code GHC.Internal.Prim}. Anything else at the token
+   * position refuses (the value would be silently ignored otherwise).
+   */
+  private static boolean trailingStateToken(List<Arg> args, int i, Codegen.Method m) {
+    if (!(args.get(i) instanceof VarArg va)) {
+      return false;
+    }
+    if (va.id().isLocal()) {
+      return m.zeroWidth.contains(va.id().key());
+    }
+    if (m.locals.containsKey(va.id().key())) {
+      return false;
+    }
+    String name = va.id().name();
+    return ("void#".equals(name) || "realWorld#".equals(name))
+        && "GHC.Internal.Prim".equals(va.id().module())
+        && "ghc-internal".equals(va.id().unit());
+  }
+
+  /**
    * {@code setThreadAllocationCounter#}: {@code Int64# -> State# RealWorld ->
    * State# RealWorld}. Straight-line: {@code aload 1; lload value;
-   * setCurrent(Fiber;J)I}; FAULT dispatches, RETURN delivers nothing.
+   * setCurrent(Fiber;J)I}; FAULT dispatches, RETURN delivers nothing. The
+   * handler accepts the value alone (direct-harness shape) or the value plus
+   * the trailing state token (pinned JSTG shape); the token carries no value
+   * and is validated, never loaded.
    */
   private static void emitSetCurrent(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     List<Arg> args = op.args();
     ClassLimits.requireMethodCode(ctx.ownerPretty(SET_CURRENT), 192);
-    if (args.size() != 1) {
-      throw new Codegen.Failure(SET_CURRENT + " expects one argument");
+    if (args.size() != 1 && !(args.size() == 2 && trailingStateToken(args, 1, m))) {
+      throw new Codegen.Failure(SET_CURRENT + " expects one argument and the state token");
     }
     int value = wordArg(ctx, args, 0, m, SET_CURRENT + " value");
     ctx.pushReturnFrameIfNeeded(k, m);
@@ -185,14 +211,17 @@ public final class AllocationCounterFamily implements PrimopFamilySpi {
    * State# RealWorld -> State# RealWorld}. Straight-line: {@code aload 1;
    * lload value; aload holder; setOther(Fiber;JObject)I}; the holder passes
    * opaquely (no cast: the RTS kind gate refuses precisely); FAULT
-   * dispatches, RETURN delivers nothing.
+   * dispatches, RETURN delivers nothing. The handler accepts value plus
+   * holder (direct-harness shape) or those plus the trailing state token
+   * (pinned JSTG shape); the token carries no value and is validated, never
+   * loaded.
    */
   private static void emitSetOther(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
     List<Arg> args = op.args();
     ClassLimits.requireMethodCode(ctx.ownerPretty(SET_OTHER), 192);
-    if (args.size() != 2) {
-      throw new Codegen.Failure(SET_OTHER + " expects two arguments");
+    if (args.size() != 2 && !(args.size() == 3 && trailingStateToken(args, 2, m))) {
+      throw new Codegen.Failure(SET_OTHER + " expects two arguments and the state token");
     }
     int value = wordArg(ctx, args, 0, m, SET_OTHER + " value");
     int holder = refArg(ctx, args, 1, m, SET_OTHER + " ThreadId#");

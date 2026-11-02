@@ -439,6 +439,36 @@ public final class Admission {
   static final String ALLOC_OTHER_LABEL = "stg_getOtherThreadAllocationCounterzh";
 
   /**
+   * Boot-closure panic rows: exact labels for the two pinned {@code
+   * foreign import prim} panics ({@code GHC.Internal.Prim.Panic}: {@code
+   * stg_paniczh}, {@code stg_absentErrorzh}). They arrive as k=primcall
+   * (PrimCallConv desugars via dsPrimCall, not FCallOp). Lower to the
+   * synchronous {@code CStringOps.panic} / {@code absentError} legs (the
+   * NUL-terminated message decodes from the ADDR lane; either leg faults
+   * the fiber and returns FAULT). Only the exact shapes admit: {@code
+   * (ADDR, VOID) -> []} under unit {@code ghc-internal}. Every other
+   * label/unit/arity/rep stays refused (in particular {@code memcpy} and
+   * {@code aToWordzh} are not admitted here).
+   */
+  static final String PANIC_PRIMCALL_LABEL = "stg_paniczh";
+  static final String ABSENT_ERROR_PRIMCALL_LABEL = "stg_absentErrorzh";
+
+  /**
+   * Boot-closure rint rows: exact labels for the two pinned rounding
+   * helpers ({@code libraries/ghc-internal/cbits/primFloat.c}: {@code
+   * rintDouble}, {@code rintFloat}, unsafe ccall static). Pure at the
+   * Haskell level, but STG threads the {@code realWorld#} state token as
+   * the last arg (verified in exported JSTG). Lower to the synchronous
+   * {@code PrimFloatEncodeOps.rintDouble} / {@code rintFloat} legs (raw
+   * biased-exponent round-half-to-even; results convert to bit-words).
+   * Only the exact 2-arg shapes admit: {@code (DOUBLE, VOID) ->
+   * [DOUBLE]}, {@code (FLOAT, VOID) -> [FLOAT]}. Every other
+   * conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String RINT_DOUBLE_LABEL = "rintDouble";
+  static final String RINT_FLOAT_LABEL = "rintFloat";
+
+  /**
    * HELLO-FFI overflow row: exact label for pinned {@code
    * reportStackOverflow} ({@code rts/RtsUtils.c:191}, unsafe ccall
    * static). Lowers to the synchronous {@code
@@ -1532,7 +1562,7 @@ public final class Admission {
               // every other foreign op still dies in needFeature (ADR 0015).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -1545,7 +1575,7 @@ public final class Admission {
               // ka7 stack-clone seam + Hello StackDecode seam: exact bind
               // only. prim-call stays out of Features.SUPPORTED, so every
               // other primcall still dies in needFeature.
-              if (cloneMyStack(op) || stackDecodePrimcall(op) || allocCounterPrimcall(op)) {
+              if (cloneMyStack(op) || stackDecodePrimcall(op) || allocCounterPrimcall(op) || panicPrimcall(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -3249,6 +3279,38 @@ public final class Admission {
     }
 
     /**
+     * Boot-closure rint rows: the exact {@code foreign ccall unsafe
+     * static} function shapes {@code rintDouble(double, void#) ->
+     * double} and {@code rintFloat(float, void#) -> float} (state token
+     * last, threaded by STG though the helpers are pure at the Haskell
+     * level). Any other label, conv, safety, target, function flag,
+     * arity, or rep stays refused.
+     */
+    boolean rintForeign(OpE op) {
+      Op o = op.op();
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2) {
+        return false;
+      }
+      String label = o.name();
+      List<Rep> wantLane;
+      if (RINT_DOUBLE_LABEL.equals(label)) {
+        wantLane = List.of(Rep.DOUBLE);
+      } else if (RINT_FLOAT_LABEL.equals(label)) {
+        wantLane = List.of(Rep.FLOAT);
+      } else {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return wantLane.equals(op.resultReps())
+          && wantLane.equals(argReps(op.args().get(0)))
+          && token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
      * HELLO-FFI heap row: exact {@code foreign ccall unsafe static}
      * function {@code reportHeapOverflow(void#) -> []} (TopHandler
      * HeapOverflow branch, {@code GHC.Internal.Conc.Sync:941}). The
@@ -3598,6 +3660,31 @@ public final class Admission {
             && state != null && (state.isEmpty() || (state.size() == 1 && state.get(0).isVoid()));
       }
       return false;
+    }
+
+    /**
+     * Boot-closure panic primcalls: exact binds for the two pinned {@code
+     * foreign import prim} panics ({@code GHC.Internal.Prim.Panic}):
+     * unit {@code ghc-internal}, 2 args ({@code ADDR} message plus the
+     * void state token), empty result reps. A same-label site from
+     * another unit stays refused.
+     */
+    boolean panicPrimcall(OpE op) {
+      Op o = op.op();
+      if (!CLONE_STACK_UNIT.equals(o.unit())) {
+        return false;
+      }
+      if (!PANIC_PRIMCALL_LABEL.equals(o.name()) && !ABSENT_ERROR_PRIMCALL_LABEL.equals(o.name())) {
+        return false;
+      }
+      if (op.args().size() != 2 || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      if (!List.of(Rep.ADDR).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
     /** An argument's representations, where they are known: a literal's type, or a local binder's. */

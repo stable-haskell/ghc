@@ -227,4 +227,64 @@ public final class PrimFloatEncodeOps {
     }
     return result;
   }
+
+  /**
+   * Pinned {@code rintDouble} ({@code libraries/ghc-internal/cbits/primFloat.c},
+   * round-half-to-even over the raw biased exponent {@code exp}):
+   *
+   * <ul>
+   *   <li>{@code exp > 1074}: already integral, infinite, or NaN — return
+   *       {@code d} unchanged (exact NaN bits preserved).
+   *   <li>{@code exp < 1022} ({@code |d| < 0.5}): positive zero.
+   *   <li>{@code |d| == 0.5} (rounds to 0): positive zero.
+   *   <li>Otherwise {@link Math#rint} (round-half-to-even).
+   * </ul>
+   *
+   * <p>Java-stack discipline (INV-STACK-001..004): pure static leaf helper,
+   * no Haskell state held anywhere.
+   */
+  public static double rintDouble(double d) {
+    long bits = Double.doubleToRawLongBits(d);
+    int exp = (int) ((bits >>> 52) & 0x7FFL);
+    if (exp > 1074) {
+      return d;
+    }
+    if (exp < 1022) {
+      return +0.0d;
+    }
+    if (Math.abs(d) == 0.5) {
+      return +0.0d;
+    }
+    return Math.rint(d);
+  }
+
+  /**
+   * Pinned {@code rintFloat} ({@code libraries/ghc-internal/cbits/primFloat.c},
+   * round-half-to-even over the raw biased exponent {@code exp}):
+   *
+   * <ul>
+   *   <li>{@code exp > 149}: already integral, infinite, or NaN — return
+   *       {@code f} unchanged (exact NaN bits preserved).
+   *   <li>{@code exp < 126} ({@code |f| < 0.5}): positive zero.
+   *   <li>{@code |f| == 0.5} (rounds to 0): positive zero.
+   *   <li>Otherwise {@link Math#rint} narrowed to {@code float}.
+   * </ul>
+   *
+   * <p>Java-stack discipline (INV-STACK-001..004): pure static leaf helper,
+   * no Haskell state held anywhere.
+   */
+  public static float rintFloat(float f) {
+    int bits = Float.floatToRawIntBits(f);
+    int exp = (bits >>> 23) & 0xFF;
+    if (exp > 149) {
+      return f;
+    }
+    if (exp < 126) {
+      return +0.0f;
+    }
+    if (Math.abs(f) == 0.5f) {
+      return +0.0f;
+    }
+    return (float) Math.rint((double) f);
+  }
 }

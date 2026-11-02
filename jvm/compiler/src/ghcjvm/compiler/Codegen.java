@@ -160,6 +160,13 @@ final class Codegen {
   static final ClassDesc CD_CSTRINGOPS = ClassDesc.of("ghcjvm.rts.CStringOps");
   static final MethodTypeDesc MT_CSTRINGOPS_STRLEN =
       MethodTypeDesc.of(CD_long, CD_ADDR);
+  static final MethodTypeDesc MT_CSTRINGOPS_PANIC = MethodTypeDesc.of(CD_int, CD_FIBER, CD_ADDR);
+  static final MethodTypeDesc MT_PRIMFLOAT_RINT_DOUBLE =
+      MethodTypeDesc.of(
+          java.lang.constant.ConstantDescs.CD_double, java.lang.constant.ConstantDescs.CD_double);
+  static final MethodTypeDesc MT_PRIMFLOAT_RINT_FLOAT =
+      MethodTypeDesc.of(
+          java.lang.constant.ConstantDescs.CD_float, java.lang.constant.ConstantDescs.CD_float);
   static final ClassDesc CD_FLOATCLASSIFYOPS = ClassDesc.of("ghcjvm.rts.FloatClassifyOps");
   static final ClassDesc CD_DOUBLECLASSIFYOPS = ClassDesc.of("ghcjvm.rts.DoubleClassifyOps");
   static final MethodTypeDesc MT_CLASSIFY_RAWBITS = MethodTypeDesc.of(CD_long, CD_long);
@@ -1861,6 +1868,9 @@ final class Codegen {
           } else if (Admission.ALLOC_CURRENT_LABEL.equals(op.op().name())
               || Admission.ALLOC_OTHER_LABEL.equals(op.op().name())) {
             emitAllocCounter(op, k, m);
+          } else if (Admission.PANIC_PRIMCALL_LABEL.equals(op.op().name())
+              || Admission.ABSENT_ERROR_PRIMCALL_LABEL.equals(op.op().name())) {
+            emitPanicPrimcall(op, k, m);
           } else {
             emitStackDecode(op, k, m);
           }
@@ -5012,6 +5022,50 @@ final class Codegen {
     deliver(List.of(new Val(out, null)), k, m);
   }
 
+  /**
+   * Boot-closure panic primcalls: the exact {@code stg_paniczh} /
+   * {@code stg_absentErrorzh} {@code (addr, void#) -> []} shapes into the
+   * synchronous {@code CStringOps.panic} / {@code absentError} legs (the
+   * NUL-terminated message decodes from the ADDR lane; either leg faults
+   * the fiber). The int status dispatches FAULT immediately (progArgv
+   * precedent); RETURN delivers the empty result. Admission has already
+   * refused every other shape; the guards below stay as backstops.
+   */
+  private void emitPanicPrimcall(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String method;
+    if (Admission.PANIC_PRIMCALL_LABEL.equals(label)) {
+      method = "panic";
+    } else if (Admission.ABSENT_ERROR_PRIMCALL_LABEL.equals(label)) {
+      method = "absentError";
+    } else {
+      throw new Failure("primcall operation " + label + " reached code generation");
+    }
+    if (!Admission.CLONE_STACK_UNIT.equals(op.op().unit())
+        || op.args().size() != 2
+        || !op.resultReps().isEmpty()) {
+      throw new Failure("primcall operation " + label + " reached code generation");
+    }
+    Val msg = argVal(op.args().get(0), m);
+    if (!msg.ref() || !zeroWidthArg(op.args().get(1), m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    load(msg, cb);
+    cb.checkcast(CD_ADDR);
+    cb.invokestatic(CD_CSTRINGOPS, method, MT_CSTRINGOPS_PANIC);
+    Label notFault = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.FAULT);
+    cb.if_icmpne(notFault);
+    cb.ireturn();
+    cb.labelBinding(notFault);
+    cb.pop();
+    deliver(List.of(), k, m);
+  }
+
   /** Resolved decode actuals: snapshot ref local + optional offset word local. */
   private record DecodeArgs(Local snap, Local off) {}
 
@@ -5224,6 +5278,9 @@ final class Codegen {
         || Admission.FLOAT_WORD_FLOAT_LABEL.equals(label)
         || Admission.FLOAT_INT_FLOAT_LABEL.equals(label)) {
       emitPrimFloat(op, k, m);
+    } else if (Admission.RINT_DOUBLE_LABEL.equals(label)
+        || Admission.RINT_FLOAT_LABEL.equals(label)) {
+      emitRintForeign(op, k, m);
     } else if (Admission.REPORT_HEAP_OVERFLOW_LABEL.equals(label)) {
       emitReportHeapOverflow(op, k, m);
     } else if (Admission.SHUTDOWN_EXIT_LABEL.equals(label)) {
@@ -6339,6 +6396,78 @@ final class Codegen {
       cb.i2l();
     }
     Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * Boot-closure rint rows: the exact {@code rintDouble(double, void#)
+   * -> double} and {@code rintFloat(float, void#) -> float} shapes into
+   * the synchronous {@code PrimFloatEncodeOps} legs. Value lanes ride
+   * raw bits as longs (the float leg reads only the low 32 bits); the
+   * rounded results convert back to bit-words ({@code
+   * Double.doubleToRawLongBits}, {@code Float.floatToRawIntBits}
+   * widened), never value-converted. Admission has already refused every
+   * other shape; the guards below stay as backstops.
+   */
+  private void emitRintForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean wantDouble;
+    if (Admission.RINT_DOUBLE_LABEL.equals(label)) {
+      wantDouble = true;
+    } else if (Admission.RINT_FLOAT_LABEL.equals(label)) {
+      wantDouble = false;
+    } else {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(wantDouble ? Rep.DOUBLE : Rep.FLOAT).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val val = argVal(op.args().get(0), m);
+    if (val.ref() || !zeroWidthArg(op.args().get(1), m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(val, cb);
+    Local result = m.alloc(false);
+    if (wantDouble) {
+      cb.invokestatic(
+          java.lang.constant.ConstantDescs.CD_Double,
+          "longBitsToDouble",
+          MethodTypeDesc.of(
+              java.lang.constant.ConstantDescs.CD_double, CD_long));
+      cb.invokestatic(CD_PRIMFLOATENCODEOPS, "rintDouble", MT_PRIMFLOAT_RINT_DOUBLE);
+      cb.invokestatic(
+          java.lang.constant.ConstantDescs.CD_Double,
+          "doubleToRawLongBits",
+          MethodTypeDesc.of(
+              CD_long, java.lang.constant.ConstantDescs.CD_double));
+    } else {
+      cb.l2i();
+      cb.invokestatic(
+          java.lang.constant.ConstantDescs.CD_Float,
+          "intBitsToFloat",
+          MethodTypeDesc.of(
+              java.lang.constant.ConstantDescs.CD_float, CD_int));
+      cb.invokestatic(CD_PRIMFLOATENCODEOPS, "rintFloat", MT_PRIMFLOAT_RINT_FLOAT);
+      cb.invokestatic(
+          java.lang.constant.ConstantDescs.CD_Float,
+          "floatToRawIntBits",
+          MethodTypeDesc.of(
+              CD_int, java.lang.constant.ConstantDescs.CD_float));
+      // A Float# in a 64-bit word lane is raw IEEE-754 binary32 bits
+      // zero-extended (matching EmitterSupport.storeFloat); the bare i2l
+      // would sign-extend instead, corrupting castFloatToWord32# lanes.
+      cb.i2l();
+      cb.ldc(0xFFFF_FFFFL);
+      cb.land();
+    }
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
   }
