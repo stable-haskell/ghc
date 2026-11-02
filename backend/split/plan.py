@@ -53,7 +53,7 @@ from lowering.ir import (  # noqa: F401
     OpUnbox,
 )
 from naming.names import name_entity, parse_qualified
-from lowering.lower import MAX_EXPR_DEPTH
+from lowering.lower import MAX_EXPR_DEPTH, _check_case_tag, _int_hash_as_java_long
 
 METHOD_CODE_MAX = 65535
 POOL_MAX = 65535
@@ -242,6 +242,33 @@ def _refuse_deep(ops: tuple[Op, ...] | list[Op], who: str) -> None:
             f"{who} nesting exceeds {MAX_EXPR_DEPTH} "
             "(F9 nested strict case)"
         )
+
+
+def _check_case_tags(ops: tuple[Op, ...]) -> None:
+    """Refuse inadmissible or collapsed-duplicate CASE tags, mirroring ``lower``.
+
+    ``lower`` admits only ``__DEFAULT`` or an Int# literal and dedupes
+    by Java-long value (``Long.parseLong`` collapses ``1#`` with
+    ``01#`` and ``-0#`` with ``0#``), so a hand-built Block that skips
+    lowering must meet the same rule here or the first alternative
+    runs for both spellings. Iterative: RecursionError is not a
+    refusal.
+    """
+    stack: list[tuple[Op, ...]] = [ops]
+    while stack:
+        body = stack.pop()
+        for op in body:
+            if isinstance(op, OpCase):
+                seen: set[object] = set()
+                for tag, alt_body in op.alts:
+                    _check_case_tag(tag)
+                    key: object = (
+                        tag if tag == "__DEFAULT" else _int_hash_as_java_long(tag)
+                    )
+                    if key in seen:
+                        raise Refusal(f"duplicate case tag value {tag}")
+                    seen.add(key)
+                    stack.append(alt_body)
 
 
 def plan_block(block: Block) -> Plan:
@@ -452,6 +479,10 @@ def estimate_class_pool(blocks: tuple[Block, ...] | list[Block]) -> int:
 def check_plan(plan: Plan, *, budgets: bool = True) -> None:
     """Refuse a plan that would overflow a budget or move a join across shards.
 
+    Every shard body and join body also meets ``lower``'s CASE-tag rule
+    (no collapsed duplicates) and every shard refuses duplicate join
+    labels, so hand-built IR cannot slip past what lowering refuses.
+
     ``budgets=False`` is the emit path: unsplit diagnostic emits (the
     splitter's negative controls) must still run join-body and
     final-shard rules without the SPLIT_BLOCK_MAX knife.
@@ -481,7 +512,15 @@ def check_plan(plan: Plan, *, budgets: bool = True) -> None:
                     f"shard {s.index} estimate {est} exceeds "
                     f"METHOD_CODE_MAX={METHOD_CODE_MAX}"
                 )
+        seen_joins: set[str] = set()
+        for j in s.block.joins:
+            if j.label in seen_joins:
+                raise Refusal(f"duplicate join binder {j.label}")
+            seen_joins.add(j.label)
         have = {j.label for j in s.block.joins}
+        _check_case_tags(s.block.body)
+        for j in s.block.joins:
+            _check_case_tags(j.body)
         for lab in jump_targets(s.block.body):
             if lab not in have:
                 raise Refusal(f"join {lab} crosses shard {s.index}")

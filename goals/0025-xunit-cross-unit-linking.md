@@ -287,3 +287,13 @@ report SHA `722a79ba…`, 107577 bytes). IDs owned here, all
 static_defs), D-026 (nullaryValue field-less C0), D-034
 (repeated jar entry). No product change; no new acceptance
 requirements.
+
+### Component-check closure (2026-11-02 guarded batch, `GHC_JVM_NATIVE_PLAN_LEASED=1`)
+
+Verified closed (see `DEFECTS.md` batch notes for exact counts and
+implementation commits): D-021 and D-026 (`LinkerStaticAdmissionCheck`
+76 checks PASS). Pending in this goal: D-034 (`JarDuplicateCheck`
+PASS 36 for the RTS leg, but `AssembleFrameEvidenceCheck` fails at
+`unsafe-entries-refused` — pre-existing `normalizeEntryName`
+leading-slash bypass — closure not claimed). No product change; no
+new acceptance requirements.

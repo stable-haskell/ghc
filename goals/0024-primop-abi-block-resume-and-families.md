@@ -5663,3 +5663,19 @@ D-038 (ctor vs field_reps), D-039 (undersat lane),
 D-043 (collapsed case tags), D-044 (duplicate join labels),
 D-046 (literal ranges). Note only: D-035 (owned by 0011). No
 product change; no new acceptance requirements.
+
+### Component-check closure (2026-11-02 guarded batch, `GHC_JVM_NATIVE_PLAN_LEASED=1`)
+
+Verified closed (see `DEFECTS.md` batch notes for exact counts and
+implementation commits): D-027 (`ReaderHexRefusalCheck` 136 passed),
+D-038 (`ConstructorLayoutAdmissionCheck` 85 passed), D-039
+(`DeadEndTailCallCheck` 16 passed plus `MixedUnitCheck` 27),
+D-043 and D-044 (fixed in the batch's own commit: `check_plan`
+refusals plus 9 new `CollapsedCaseTagTests`/`DuplicateJoinLabelTests`
+inside the 59-test `test_split.py`/`test_join_termination.py` run, OK).
+Pending in this goal: D-018 (80 alt-kind PASS lines, then a
+pre-existing version/profile fixture abort — closure not claimed),
+D-032 (untouched by this batch), D-046 (77 range/decimal/char PASS
+lines, then a pre-existing canonical-JSON fixture abort in the float
+leg — closure not claimed). No product change beyond the D-043/D-044
+`check_plan` refusals; no new acceptance requirements.

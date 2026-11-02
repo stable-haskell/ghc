@@ -716,6 +716,122 @@ class FinalShardTerminationTests(unittest.TestCase):
         self.assertIn("final", str(ctx.exception).lower())
 
 
+class CollapsedCaseTagTests(unittest.TestCase):
+    """D-043: check_plan and emit refuse CASE tags Long.parseLong collapses."""
+
+    def _collapsed_block(self) -> Block:
+        case = OpCase(1, (
+            ("1#", (OpReturn((1,)),)),
+            ("01#", (OpReturn((1,)),)),
+        ))
+        return _named_block((case, OpReturn((1,))))
+
+    def _negzero_block(self) -> Block:
+        case = OpCase(1, (
+            ("-0#", (OpReturn((1,)),)),
+            ("0#", (OpReturn((1,)),)),
+        ))
+        return _named_block((case, OpReturn((1,))))
+
+    def _nested_collapsed_block(self) -> Block:
+        inner = OpCase(1, (
+            ("1#", (OpReturn((1,)),)),
+            ("01#", (OpReturn((1,)),)),
+        ))
+        outer = OpCase(1, (
+            ("5#", (inner, OpReturn((1,)))),
+            ("6#", (OpReturn((1,)),)),
+        ))
+        return _named_block((outer, OpReturn((1,))))
+
+    def _join_collapsed_block(self) -> Block:
+        case = OpCase(0, (
+            ("1#", (OpReturn((2,)),)),
+            ("01#", (OpReturn((2,)),)),
+        ))
+        return _named_block(
+            (OpJump("k", (1,)),),
+            joins=(Join("k", (2,), (case, OpReturn((2,)))),),
+        )
+
+    def test_check_plan_refuses_collapsed_tags_at_top_level(self) -> None:
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(Plan((Shard(0, self._collapsed_block(), None),)))
+        self.assertIn("duplicate case tag value", str(ctx.exception))
+
+    def test_check_plan_refuses_negzero_collapse(self) -> None:
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(Plan((Shard(0, self._negzero_block(), None),)))
+        self.assertIn("duplicate case tag value", str(ctx.exception))
+
+    def test_check_plan_refuses_collapsed_tags_in_a_nested_case(self) -> None:
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(Plan((Shard(0, self._nested_collapsed_block(), None),)))
+        self.assertIn("duplicate case tag value", str(ctx.exception))
+
+    def test_check_plan_refuses_collapsed_tags_in_a_join_body(self) -> None:
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(Plan((Shard(0, self._join_collapsed_block(), None),)))
+        self.assertIn("duplicate case tag value", str(ctx.exception))
+
+    def test_emit_block_refuses_collapsed_tags(self) -> None:
+        with self.assertRaises(EmitRefusal) as ctx:
+            emit_block(
+                self._collapsed_block(),
+                Path(tempfile.mkdtemp(prefix="jvm-d043-")) / "x",
+            )
+        self.assertIn("duplicate case tag value", str(ctx.exception))
+
+    def test_emit_class_refuses_collapsed_tags_in_a_join_body(self) -> None:
+        block = self._join_collapsed_block()
+        with self.assertRaises(EmitRefusal) as ctx:
+            emit_class(
+                (block,),
+                Path(tempfile.mkdtemp(prefix="jvm-d043j-")) / "x",
+                None,
+                continues=(None,),
+            )
+        self.assertIn("duplicate case tag value", str(ctx.exception))
+
+
+class DuplicateJoinLabelTests(unittest.TestCase):
+    """D-044: duplicate join labels pass set membership but bind first."""
+
+    def _dup_join_block(self) -> Block:
+        return _named_block(
+            (OpJump("k", (1,)),),
+            joins=(
+                Join("k", (2,), (OpReturn((2,)),)),
+                Join("k", (2,), (OpReturn((2,)),)),
+            ),
+        )
+
+    def test_check_plan_refuses_duplicate_join_labels(self) -> None:
+        """Both bodies terminate, so only the duplicate label fires."""
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(Plan((Shard(0, self._dup_join_block(), None),)))
+        self.assertIn("duplicate join binder", str(ctx.exception))
+
+    def test_emit_block_refuses_duplicate_join_labels(self) -> None:
+        with self.assertRaises(EmitRefusal) as ctx:
+            emit_block(
+                self._dup_join_block(),
+                Path(tempfile.mkdtemp(prefix="jvm-d044-")) / "x",
+            )
+        self.assertIn("duplicate join binder", str(ctx.exception))
+
+    def test_emit_class_refuses_duplicate_join_labels(self) -> None:
+        block = self._dup_join_block()
+        with self.assertRaises(EmitRefusal) as ctx:
+            emit_class(
+                (block,),
+                Path(tempfile.mkdtemp(prefix="jvm-d044c-")) / "x",
+                None,
+                continues=(None,),
+            )
+        self.assertIn("duplicate join binder", str(ctx.exception))
+
+
 class UnusedJoinTests(unittest.TestCase):
     def test_unused_join_that_does_not_fit_is_dropped(self) -> None:
         """Empty-bodied final shard used to fall into the unused join.
