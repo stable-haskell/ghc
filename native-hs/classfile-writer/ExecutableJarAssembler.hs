@@ -25,6 +25,8 @@ module ExecutableJarAssembler
   ( ExecutableJarSpec (..)
   , assembleExecutableJar
   , assembleExecutableJarBytes
+  , assembleExecutableJarPruned
+  , assembleExecutableJarPrunedBytes
   , checkClassPlacement
   , depRaws
   ) where
@@ -44,9 +46,12 @@ import System.Directory
 import System.FilePath ((</>), takeDirectory)
 import EnvelopePackager (PackagedEnvelope (..), packageEnvelope)
 import qualified LinkMetadata as LM
+import qualified MetadataPrunePlan as Prune
 import JarWriter
   ( ZipEntryRaw (..)
   , crc32
+  , decodeNameBytes
+  , encodeUtf8
   , readZipEntriesRaw
   , writeJarWithManifestRaw
   )
@@ -367,6 +372,128 @@ assembleExecutableJarBytes spec = do
 assembleExecutableJar :: ExecutableJarSpec -> FilePath -> IO (Either String ())
 assembleExecutableJar spec outJar = do
   bytes <- assembleExecutableJarBytes spec
+  case bytes of
+    Left why -> return (Left why)
+    Right content -> do
+      mkResult <- try (createDirectoryIfMissing True (takeDirectory outJar))
+        :: IO (Either IOException ())
+      case mkResult of
+        Left err -> return (refuse ("cannot create output dir: " ++ show err))
+        Right _ -> do
+          writeResult <- try (BS.writeFile outJar content) :: IO (Either IOException ())
+          case writeResult of
+            Left err -> return (refuse ("cannot write " ++ outJar ++ ": " ++ show err))
+            Right _ -> return (Right ())
+
+-- | Pruned boot link entries: every entry must be a @STORED@
+-- @.link.json@ row, otherwise the stored archive is refused.
+prunedBootLinks :: BS.ByteString -> Either String [(FilePath, BS.ByteString)]
+prunedBootLinks bytes = do
+  entries <- case readZipEntriesRaw bytes of
+    Left why -> refuse ("boot links archive unreadable: " ++ why)
+    Right parsed -> Right parsed
+  case entries of
+    [] -> refuse "boot links archive contributes no entries"
+    _ -> Right ()
+  mapM_ checkStoredLink entries
+  Right [(zerPath entry, zerPayload entry) | entry <- entries]
+  where
+    checkStoredLink entry = do
+      case ".link.json" `isSuffixOf` zerPath entry of
+        True -> Right ()
+        False -> refuse ("boot links archive carries a non-link entry: " ++ zerPath entry)
+      case zerMethod entry of
+        0 -> Right ()
+        _ -> refuse ("boot links archive entry is not STORED: " ++ zerPath entry)
+
+-- | Decode one stored JSON payload to canonical 'LM.JVal'.
+parseStoredJson :: String -> BS.ByteString -> Either String LM.JVal
+parseStoredJson ctx payload = do
+  text <- case decodeNameBytes payload of
+    Left why -> refuse (ctx ++ " payload is not valid UTF-8: " ++ why)
+    Right decoded -> Right decoded
+  case LM.parseCanonical text of
+    Left why -> refuse (ctx ++ " JSON parse refused: " ++ why)
+    Right val -> Right val
+
+-- | Render one pruned 'LM.JVal' to a @STORED@ raw entry.
+prunedStoredRaw :: FilePath -> LM.JVal -> Either String ZipEntryRaw
+prunedStoredRaw path val = do
+  let text = LM.renderCanonical val
+  bytes <- case encodeUtf8 text of
+    Left why -> refuse ("pruned link UTF-8 encoding refused: " ++ why)
+    Right encoded -> Right encoded
+  Right (ZipEntryRaw path 0 (crc32 bytes) (fromIntegral (BS.length bytes)) bytes)
+
+-- | Assemble the pruned executable JAR bytes: the 207 @STORED@ boot
+-- @.link.json@ entries from @bootLinksStoredJar@ combine with the
+-- user @.link.json@ entries, prune whole-program via
+-- 'Prune.planMetadataPrune' against @META-INF/ghcjvm/entry.json@,
+-- and replace every @.link.json@ entry with the pruned @STORED@
+-- rows while keeping all @DEFLATED@ boot @.class@ entries plus the
+-- user @.class@, RTS, @bcprov@, @NATIVE/@ and license entries
+-- untouched.
+assembleExecutableJarPrunedBytes :: FilePath -> ExecutableJarSpec -> IO (Either String BS.ByteString)
+assembleExecutableJarPrunedBytes bootLinksStoredJar spec = do
+  bootBytes <- readInputFile (ejsBootArchiveJar spec)
+  storedBytes <- readInputFile bootLinksStoredJar
+  depBytes <- readInputFile (ejsBcprovJar spec)
+  rts <- rtsRaws (ejsRtsClassesDir spec)
+  native <- nativeRaws (ejsNativeDir spec)
+  licenses <- licenseRaws (ejsLicensesDir spec)
+  return $ do
+    bootEntries <- bootBytes >>= bootRaws
+    storedLinks <- storedBytes >>= prunedBootLinks
+    dep <- depBytes >>= depRaws
+    user <- envelopeRaws spec
+    rtsEntries <- rts
+    nativeEntries <- native
+    licenseEntries <- licenses
+    case [(zerPath e, zerCrc32 e, zerUncompSize e)
+          | e <- bootEntries, ".link.json" `isSuffixOf` zerPath e]
+      == [(path, crc32 payload, fromIntegral (BS.length payload))
+          | (path, payload) <- storedLinks] of
+      True -> Right ()
+      False -> refuse "stored boot links disagree with boot archive .link.json entries (path, CRC32 or uncompressed size)"
+    let userLinks =
+          [(zerPath entry, zerPayload entry)
+          | entry <- user, ".link.json" `isSuffixOf` zerPath entry]
+        userKept =
+          [entry | entry <- user, not (".link.json" `isSuffixOf` zerPath entry)]
+        bootKept =
+          [entry
+          | entry <- bootEntries, not (".link.json" `isSuffixOf` zerPath entry)]
+        linkPaths = map fst storedLinks ++ map fst userLinks
+        linkPayloads = map snd storedLinks ++ map snd userLinks
+    entryVal <- case
+      [zerPayload entry | entry <- userKept, zerPath entry == "META-INF/ghcjvm/entry.json"] of
+      [payload] -> parseStoredJson "META-INF/ghcjvm/entry.json" payload
+      _ -> refuse "pruned assembly needs exactly one META-INF/ghcjvm/entry.json"
+    linkVals <- mapM (uncurry parseStoredJson)
+      (zip linkPaths linkPayloads)
+    plan <- case Prune.planMetadataPrune entryVal linkVals of
+      Left why -> refuse ("metadata prune refused: " ++ why)
+      Right result -> Right result
+    let prunedVals = Prune.prunedLinks plan
+    case length prunedVals == length linkPaths of
+      True -> Right ()
+      False -> refuse "pruned link count disagrees with input link count"
+    prunedRaws <- mapM (uncurry prunedStoredRaw) (zip linkPaths prunedVals)
+    let combined = userKept ++ bootKept ++ prunedRaws ++ rtsEntries ++ dep ++ nativeEntries ++ licenseEntries
+        paths = map zerPath combined
+    case length paths - Set.size (Set.fromList paths) of
+      0 -> Right ()
+      _ -> refuse "duplicate zip entry across pruned assembly sources"
+    mapM_ (checkClassPlacement . zerPath) combined
+    case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
+      Left why -> refuse why
+      Right bytes -> Right bytes
+
+-- | Assemble the pruned archive and write it to @outJar@, creating
+-- parent directories as needed.
+assembleExecutableJarPruned :: FilePath -> ExecutableJarSpec -> FilePath -> IO (Either String ())
+assembleExecutableJarPruned bootLinksStoredJar spec outJar = do
+  bytes <- assembleExecutableJarPrunedBytes bootLinksStoredJar spec
   case bytes of
     Left why -> return (Left why)
     Right content -> do

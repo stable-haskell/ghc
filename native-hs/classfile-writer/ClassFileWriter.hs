@@ -555,8 +555,21 @@ checkInfo ctx info = do
   unless (miIndex info >= 0) (Left (ictx ++ ": negative index"))
   unless (not (null (miName info))) (Left (ictx ++ ": empty name"))
   unless (all (>= 0) counts) (Left (ictx ++ ": negative count"))
-  unless (not (miKind info == Thunk && miFormalArity info /= 0))
-    (Left (ictx ++ ": thunk with nonzero formal arity"))
+  case miKind info of
+    Thunk
+      | miIncomingW info == 0 && miIncomingR info == 0 -> do
+          unless (miFormalArity info == 0)
+            (Left (ictx ++ ": thunk with nonzero formal arity"))
+          unless (miSavedW info == 0 && miSavedR info == 0 && not (miCaptureFullWidth info))
+            (Left (ictx ++ ": zero-incoming thunk with non-zero saved/capture geometry"))
+    Thunk -> do
+      let wantFullWidth = miIncomingW info > 0
+      unless (miFormalArity info == miIncomingW info + miIncomingR info
+        && miSavedW info == miIncomingW info
+        && miSavedR info == miIncomingR info
+        && miCaptureFullWidth info == wantFullWidth)
+        (Left (ictx ++ ": captured thunk geometry disagrees"))
+    _ -> Right ()
   where
     counts =
       [ miFormalArity info, miIncomingW info, miIncomingR info
@@ -612,7 +625,7 @@ validateBodyLiterals lits = do
 -- keys are unique.
 validateCafs :: [MethodInfo] -> [(Int, String, Int)] -> Either String ()
 validateCafs infos cafs = do
-  let thunkIdxs = [miIndex i | i <- infos, miKind i == Thunk]
+  let thunkIdxs = [miIndex i | i <- infos, miKind i == Thunk, miFormalArity i == 0]
       staticsIdxs = [s | (s, _, _) <- cafs]
       keys = [k | (_, k, _) <- cafs]
       infoIdxs = [i | (_, _, i) <- cafs]
@@ -1313,7 +1326,7 @@ transferOp pos op st = case op of
       where
         substitute :: FT -> [FT] -> FlowState
         substitute from operands =
-          let to = FObj owner
+          let to = FObj (normClass owner)
           in s { flowLocals = map (substFT from to) (flowLocals s)
                , flowStack = map (substFT from to) operands }
         substFT :: FT -> FT -> FT -> FT

@@ -22,31 +22,38 @@
 -- packaged in pure Haskell) plus @PureMultiModule.jar@ (a synthetic
 -- two-module @Linker@ program) for end-to-end JVM qualification. The
 -- Phase 7/8 hardening is pinned by negative probes for
--- multi-@MethodInfo@ methods, duplicate CAF info indices, empty JAR
--- segments, surrogate code points, and overlong @Main-Class@
--- wrapping (with a Haskell unwrap pin plus a
+-- multi-@MethodInfo@ methods, zero-incoming and captured-thunk
+-- geometry, duplicate CAF info indices, a captured-thunk CAF
+-- registration, empty JAR segments, surrogate code points, and
+-- overlong @Main-Class@ wrapping (with a Haskell unwrap pin plus a
 -- @java.util.jar.Manifest@ roundtrip in the JVM harness), and the
 -- Step 6 envelope gate is pinned by seventeen packaging negatives
 -- (empty/two-entry/duplicate-module jars, four out-of-bounds table
 -- windows, two unplaced @infos@ holes, a statics-missing @Thunk@,
 -- two @void#@ table rows, a foreign method owner, two binding row
--- mismatches, and an entry identity mismatch) plus a gapped-placement
--- positive (labels @[0, 5]@ admit @infos[5]@). Pure legs only: no
--- @java@ call, no oracle weakening.
+-- mismatches, and an entry identity mismatch) plus four wire-v2
+-- decode negatives (unknown top-level key, entry without
+-- entry_label, duplicate captured-thunk label, sat label naming the
+-- group entry) and a gapped-placement positive (labels @[0, 5]@
+-- admit @infos[5]@). The pruned standalone leg refuses a
+-- boot-links archive whose path/CRC/size set disagrees with the boot
+-- archive. Pure legs only: no @java@ call, no oracle weakening.
 module Main (main) where
 
-import Control.Exception (bracket, finally)
+import Control.Exception (IOException, bracket, finally, try)
 import Control.Monad (forM_, unless, when)
 import Data.Bits (shiftL)
 import Data.Char (chr, isSpace, ord)
 import qualified Data.ByteString as BS
 import Data.Word (Word8)
 import System.CPUTime (getCPUTime)
-import System.Directory (createDirectory, createDirectoryIfMissing, doesFileExist, getPermissions, setPermissions, getTemporaryDirectory, listDirectory, removeDirectoryRecursive, removeFile, Permissions (executable))
+import System.Directory (createDirectory, createDirectoryIfMissing, doesFileExist, getPermissions, setPermissions, getTemporaryDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, Permissions (executable))
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
+import System.Exit (ExitCode (..))
 import System.IO (hClose, openTempFile)
 import Data.List (isPrefixOf, isSuffixOf, sort)
 import System.FilePath ((</>), takeDirectory)
+import qualified System.Process as Process
 import qualified Data.Map.Strict as Map
 import qualified LinkMetadata as LM
 import FinishedBodyAdapter (adaptPureBody)
@@ -81,11 +88,13 @@ import JarWriter
 import ExecutableJarAssembler
   ( ExecutableJarSpec (..)
   , assembleExecutableJarBytes
+  , assembleExecutableJarPrunedBytes
   , checkClassPlacement
   , depRaws
   )
 import EnvelopePackager
   ( PackagedEnvelope (..)
+  , decodePackagedEnvelopeBytes
   , helloPackagedEnvelope
   , packageEnvelope
   , packageEnvelopesToJar
@@ -749,6 +758,21 @@ checkNegatives = do
   expectLeft "thunk with nonzero formal arity"
     (writeCodeClass className
       [good { fmInfos = [MethodInfo 0 Thunk "b0" 1 0 0 0 0 False] }])
+  expectLeft "zero-incoming thunk with non-zero saved geometry"
+    (writeCodeClass className
+      [good { fmInfos = [MethodInfo 0 Thunk "b0" 0 0 0 1 0 False] }])
+  expectLeft "zero-incoming thunk with capture geometry"
+    (writeCodeClass className
+      [good { fmInfos = [MethodInfo 0 Thunk "b0" 0 0 0 0 0 True] }])
+  expectLeft "captured thunk arity mismatch"
+    (writeCodeClass className
+      [good { fmInfos = [MethodInfo 0 Thunk "b0" 2 1 0 1 0 True] }])
+  expectLeft "captured thunk saved mismatch"
+    (writeCodeClass className
+      [good { fmInfos = [MethodInfo 0 Thunk "b0" 1 1 0 0 0 True] }])
+  expectLeft "captured thunk width mismatch"
+    (writeCodeClass className
+      [good { fmInfos = [MethodInfo 0 Thunk "b0" 1 1 0 1 0 False] }])
   expectLeft "unreachable instruction after goto"
     (writeCodeClass className
       [good { fmCode = [FLabel "e", FLdcInt 1, FGoto "x", FLdcInt 2, FLabel "x", FIReturn] }])
@@ -1169,6 +1193,10 @@ checkModuleNegatives = do
       { mcsBodyLiterals = [(0, [0x01]), (1, [0x01])] })
   expectLeft "caf info is not a Thunk"
     (writeModuleCodeClass moduleSpec { mcsCafs = [(0, "Main.caf0", 0)] })
+  expectLeft "captured thunk caf registration"
+    (writeModuleCodeClass moduleSpec
+      { mcsMethods = [modB0, modB1, modB2
+          { fmInfos = [MethodInfo 2 Thunk "caf0" 1 1 0 1 0 True] }] })
   expectLeft "caf info is undeclared"
     (writeModuleCodeClass moduleSpec { mcsCafs = [(0, "Main.caf0", 9)] })
   expectLeft "duplicate caf statics index"
@@ -1890,6 +1918,79 @@ checkEnvelopeNegatives env = do
     m0 <- atMethod 0 env
     bad <- replaceAt 0 (m0 { fmOwner = "hs/main/Other" }) env
     packageEnvelope bad
+  checkEnvelopeDecodeNegatives
+
+-- ------------------------------------------------------------ envelope decode
+
+-- | Minimal synthetic library envelope for the wire-v2 decode
+-- negatives: one @Function@ worker @b0@ with its manifest code row,
+-- empty tables otherwise, and no context arrays. It decodes cleanly,
+-- so each negative below pins exactly its own defect.
+miniDocHash :: String
+miniDocHash = replicate 64 'e'
+
+miniSrcHash :: String
+miniSrcHash = replicate 64 'f'
+
+miniIdentJson :: String
+miniIdentJson =
+  "{\"entity\":\"binding\",\"module\":\"Mini\",\"name\":\"f0\",\"ns\":\"v\",\"unit\":\"main\"}"
+
+miniMethodJson :: String
+miniMethodJson =
+  "{\"binding\":" ++ miniIdentJson
+    ++ ",\"code\":[{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}]"
+    ++ ",\"descriptor\":\"(Lghcjvm/rts/Fiber;)I\""
+    ++ ",\"doc_sha256\":\"" ++ miniDocHash ++ "\""
+    ++ ",\"infos\":[{\"capture_words_full_width\":false,\"formal_arity\":0"
+    ++ ",\"incoming_r\":0,\"incoming_w\":0,\"index\":0,\"kind\":\"function\""
+    ++ ",\"name\":\"f0\",\"saved_r\":0,\"saved_w\":0}]"
+    ++ ",\"max_locals\":2,\"method_schema\":1,\"name\":\"b0\""
+    ++ ",\"owner\":\"hs/main/Mini\",\"profile\":\"mplan-method-v1\""
+    ++ ",\"source_sha256\":\"" ++ miniSrcHash ++ "\"}"
+
+miniManifestJson :: String
+miniManifestJson =
+  "{\"bindings\":[{\"id\":" ++ miniIdentJson
+    ++ ",\"refs\":[],\"kind\":\"function\",\"label\":0,\"arity\":0"
+    ++ ",\"arg_reps\":[],\"result_reps\":[\"int\"]}]"
+    ++ ",\"constructors\":[],\"imports\":[],\"static_defs\":[],\"statics\":[]}"
+
+miniEnvelopeJson :: String
+miniEnvelopeJson =
+  "{\"class\":\"hs/main/Mini\",\"coverage\":\"full\",\"data_bindings\":[]"
+    ++ ",\"doc_sha256\":\"" ++ miniDocHash ++ "\""
+    ++ ",\"envelope_schema\":1,\"imports\":[]"
+    ++ ",\"manifest\":" ++ miniManifestJson
+    ++ ",\"methods\":[" ++ miniMethodJson ++ "]"
+    ++ ",\"module\":\"Mini\",\"owner\":\"hs/main/Mini\""
+    ++ ",\"profile\":\"finished-module-v1\""
+    ++ ",\"source_sha256\":\"" ++ miniSrcHash ++ "\""
+    ++ ",\"statics\":[],\"unit\":\"main\"}"
+
+-- | The mini envelope plus one extra top-level field fragment
+-- injected before the closing brace.
+injectTopJson :: String -> BS.ByteString
+injectTopJson extra =
+  BS.pack (map (fromIntegral . ord) (init miniEnvelopeJson ++ extra ++ "}"))
+
+checkEnvelopeDecodeNegatives :: IO ()
+checkEnvelopeDecodeNegatives = do
+  _ <- expectRight "mini envelope decodes"
+    (decodePackagedEnvelopeBytes (BS.pack (map (fromIntegral . ord) miniEnvelopeJson)))
+  expectLeft "unknown top-level key refused" $
+    decodePackagedEnvelopeBytes (injectTopJson ",\"zzz_unknown\":1")
+  expectLeft "entry without entry_label refused" $
+    decodePackagedEnvelopeBytes
+      (injectTopJson (",\"entry\":{\"declaring_module\":\"Mini\",\"id\":" ++ miniIdentJson ++ "}"))
+  expectLeft "duplicate captured thunk label refused" $
+    decodePackagedEnvelopeBytes
+      (injectTopJson (",\"captured_thunk_infos\":[{\"label\":7,\"owner\":"
+        ++ miniIdentJson ++ "},{\"label\":7,\"owner\":" ++ miniIdentJson ++ "}]"))
+  expectLeft "sat label naming the group entry refused" $
+    decodePackagedEnvelopeBytes
+      (injectTopJson (",\"main_group_infos\":[{\"labels\":[7,8],\"owner\":"
+        ++ miniIdentJson ++ ",\"sat_labels\":[7]}]"))
 
 -- ------------------------------------------------------------ driver
 
@@ -2163,11 +2264,38 @@ testExecutableJarAssembler dir = do
   let outJar = dir </> "HelloStandalonePure.jar"
   BS.writeFile outJar first
   putStrLn ("ClassFileWriterCheck: wrote " ++ outJar)
+  checkPrunedBootLinksMismatch spec
   where
     expectRightIO label action = action >>= expectRight label
     lookupRaw name entries = case [zerPayload e | e <- entries, zerPath e == name] of
       [bytes] -> pure bytes
       _ -> ioError (userError ("standalone entry missing or duplicated: " ++ name))
+
+-- | Pruned assembly refuses a boot-links archive whose @.link.json@
+-- path/CRC/size set disagrees with @boot-archive.jar@: the first
+-- stored payload is extended by one byte (with its CRC and size
+-- repaired, so the tampered archive itself stays well-formed) and the
+-- pruned assembly must refuse the mismatch.
+checkPrunedBootLinksMismatch :: ExecutableJarSpec -> IO ()
+checkPrunedBootLinksMismatch spec = do
+  storedBytes <- BS.readFile ".build/boot-archive/boot-links-stored.jar"
+  storedEntries <- expectRight "stored links parse" (readZipEntriesRaw storedBytes)
+  first <- case storedEntries of
+    [] -> ioError (userError "stored links are empty")
+    (entry : _) -> pure entry
+  let badPayload = BS.snoc (zerPayload first) 0x00
+      badEntry = first
+        { zerPayload = badPayload
+        , zerCrc32 = crc32 badPayload
+        , zerUncompSize = fromIntegral (BS.length badPayload)
+        }
+      rest = [entry | entry <- storedEntries, zerPath entry /= zerPath first]
+  tampered <- expectRight "tampered stored jar writes" (writeJarRaw (badEntry : rest))
+  bracket mintSourceDir removeDirectoryRecursive $ \tmpDir -> do
+    let tamperedJar = tmpDir </> "boot-links-tampered.jar"
+    BS.writeFile tamperedJar tampered
+    result <- assembleExecutableJarPrunedBytes tamperedJar spec
+    expectLeft "pruned assembly refuses mismatched boot links" result
 
 -- | Fresh source greeting compiled twice, plus the changed greeting
 -- (Goal 0030 Step 9): the exact @Main.hs@ bytes the acceptance
@@ -2258,6 +2386,108 @@ testPureSourceToJar dir = do
       names <- listDirectory parent
       pure (sort (filter ("ghc-jvm-pure-src-stage" `isPrefixOf`) names))
 
+-- | Run one CLI invocation, refusing non-zero exits.
+runBoundCli :: FilePath -> FilePath -> [String] -> IO ()
+runBoundCli cliExe cwd args = do
+  let cp = (Process.proc cliExe args)
+        { Process.cwd = Just cwd
+        , Process.close_fds = True
+        }
+  result <- try (Process.readCreateProcessWithExitCode cp "") ::
+    IO (Either IOException (ExitCode, String, String))
+  case result of
+    Left err -> ioError (userError ("bound CLI spawn failed: " ++ show err))
+    Right (exitCode, _stdoutText, stderrText) -> case exitCode of
+      ExitSuccess -> pure ()
+      _ -> ioError (userError ("bound CLI failed: " ++ stderrText))
+
+-- | Bound-corpus CLI leg (Goal 0030 Phase 14): drive the built
+-- @jvm-unknown-java25-ghc@ binary under failing tool shims over the
+-- fresh greeting (plain and pruned), the changed greeting, the
+-- parked stdin-wakeup fixture and the two-module catch-stm fixture.
+testPureBoundCorpusAndCli :: FilePath -> IO ()
+testPureBoundCorpusAndCli dir = do
+  cliResult <- try (makeAbsolute ".build/native-cli/bin/jvm-unknown-java25-ghc") ::
+    IO (Either IOException FilePath)
+  cliExe <- case cliResult of
+    Left err -> ioError (userError ("cannot resolve CLI path: " ++ show err))
+    Right path -> pure path
+  withFailingToolPath $
+    bracket mintSourceDir removeDirectoryRecursive $ \srcDir -> do
+      let srcHs = srcDir </> "Main.hs"
+          defaultJar = srcDir </> "Main.jar"
+      writeFile srcHs freshGreeting
+      runBoundCli cliExe srcDir [srcHs]
+      defaultExists <- doesFileExist defaultJar
+      assert "CLI default output Main.jar is created" defaultExists
+      cliBytes <- BS.readFile defaultJar
+      let outCli = dir </> "HelloCliPure.jar"
+      BS.writeFile outCli cliBytes
+      putStrLn ("ClassFileWriterCheck: wrote " ++ outCli)
+      let outPruned = dir </> "HelloPrunedPure.jar"
+      runBoundCli cliExe srcDir ["--prune", "-o", outPruned, srcHs]
+      prunedExists <- doesFileExist outPruned
+      assert "CLI pruned output is created" prunedExists
+      prunedBytes <- BS.readFile outPruned
+      unprunedBytes <- BS.readFile outCli
+      -- Whole-program metadata pruning drops unreachable boot
+      -- bindings: the pruned link payloads (uncompressed
+      -- @.link.json@ bytes) are far smaller than the unpruned ones
+      -- (47M to 3.5M for the Hello greeting). The jar file itself is
+      -- larger when pruned links travel STORED while unpruned boot
+      -- links travel DEFLATED, so the file-size comparison cannot
+      -- measure pruning; the link-payload comparison below measures
+      -- exactly what the parenthetical claims.
+      prunedEntries <- case readZipEntriesRaw prunedBytes of
+        Left why -> ioError (userError ("pruned jar unreadable: " ++ why))
+        Right entries -> pure entries
+      unprunedEntries <- case readZipEntriesRaw unprunedBytes of
+        Left why -> ioError (userError ("unpruned jar unreadable: " ++ why))
+        Right entries -> pure entries
+      let linkUncomp entries =
+            sum [fromIntegral (zerUncompSize entry) :: Integer | entry <- entries, ".link.json" `isSuffixOf` zerPath entry]
+          prunedLinkTotal = linkUncomp prunedEntries
+          unprunedLinkTotal = linkUncomp unprunedEntries
+      assert "pruned links drop unreachable boot bindings"
+        (prunedLinkTotal < unprunedLinkTotal)
+      writeFile srcHs changedGreeting
+      runBoundCli cliExe srcDir [srcHs]
+      changedBytes <- BS.readFile defaultJar
+      assert "changed greeting uses fresh source" (changedBytes /= cliBytes)
+      let outChanged = dir </> "HelloChangedCliPure.jar"
+      BS.writeFile outChanged changedBytes
+      putStrLn ("ClassFileWriterCheck: wrote " ++ outChanged)
+      parkedResult <- try (makeAbsolute "tests/e2e/fixtures/source-to-jar-demo/stdin-wakeup/Main.hs") ::
+        IO (Either IOException FilePath)
+      parkedSrc <- case parkedResult of
+        Left err -> ioError (userError ("cannot resolve parked source: " ++ show err))
+        Right path -> pure path
+      let outParked = dir </> "ParkedPure.jar"
+      runBoundCli cliExe srcDir ["-o", outParked, parkedSrc]
+      parkedExists <- doesFileExist outParked
+      assert "CLI parked output is created" parkedExists
+      putStrLn ("ClassFileWriterCheck: wrote " ++ outParked)
+      includeResult <- try (makeAbsolute "tests/primops/fixtures/catch-stm") ::
+        IO (Either IOException FilePath)
+      includeDir <- case includeResult of
+        Left err -> ioError (userError ("cannot resolve catch-stm include: " ++ show err))
+        Right path -> pure path
+      entryResult <- try (makeAbsolute "tests/primops/fixtures/catch-stm/CatchStmEntry.hs") ::
+        IO (Either IOException FilePath)
+      entrySrc <- case entryResult of
+        Left err -> ioError (userError ("cannot resolve catch-stm entry: " ++ show err))
+        Right path -> pure path
+      mainResult <- try (makeAbsolute "tests/primops/fixtures/catch-stm/CatchStmNativeMain.hs") ::
+        IO (Either IOException FilePath)
+      catchMain <- case mainResult of
+        Left err -> ioError (userError ("cannot resolve catch-stm main: " ++ show err))
+        Right path -> pure path
+      let outCatch = dir </> "CatchStmPure.jar"
+      runBoundCli cliExe srcDir ["-i" ++ includeDir, "-o", outCatch, entrySrc, catchMain]
+      catchExists <- doesFileExist outCatch
+      assert "CLI catch-stm output is created" catchExists
+      putStrLn ("ClassFileWriterCheck: wrote " ++ outCatch)
+
 runChecks :: IO ()
 runChecks = do
   bytes <- sampleBytes
@@ -2338,3 +2568,4 @@ emitArithmetic dir = do
   writeLooseClasses dir [env, pureHelperEnv, pureMainEnv]
   testExecutableJarAssembler dir
   testPureSourceToJar dir
+  testPureBoundCorpusAndCli dir

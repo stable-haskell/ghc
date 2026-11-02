@@ -32,10 +32,13 @@ module EnvelopePackager
   , packageEnvelope
   , packageEnvelopesToJar
   , helloPackagedEnvelope
+  , decodePackagedEnvelope
+  , decodePackagedEnvelopeBytes
   ) where
 
 import qualified Data.ByteString as BS
-import Data.List (nub, sortOn)
+import Data.Char (isDigit)
+import Data.List (nub, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust)
 import Data.Word (Word8)
@@ -45,8 +48,11 @@ import FinishedMethod
   , FinishedOp (..)
   , InfoKind (..)
   , MethodInfo (..)
+  , decodeFinishedMethod
+  , spineScopeProfile
   )
-import JarWriter (encodeUtf8, writeJar)
+import JarWriter (decodeNameBytes, encodeUtf8, writeJar)
+import qualified Jstg.Json as Jstg
 import qualified LinkMetadata as LM
 import Jstg.Ast
   ( AstArg (..)
@@ -966,3 +972,478 @@ helloEntryLabel methods entryId =
               , binding == entryId] of
     [label] -> Right label
     _ -> refuse "entry does not resolve to exactly one method label"
+
+-- ------------------------------------------------------------ wire-v2 decode
+--
+-- | Decode a wire-v2 @envelope.json@ document produced by
+-- @.build/boot-archive/module-envelope@, for both executable
+-- envelopes (with @entry@ + @entry_label@) and library envelopes
+-- (without them). Unknown or duplicate keys refuse; the schema,
+-- profile, coverage and @class == owner@ gates refuse; @entry@ and
+-- @entry_label@ must be both present or both absent. Methods decode
+-- via 'FinishedMethod.decodeFinishedMethod'; imports, statics and
+-- data bindings decode as 'LM.Identity'; the manifest decodes its
+-- five tables; non-public labels and body literals decode from the
+-- optional context arrays; the result is validated with
+-- 'checkEnvelopeHead'.
+
+requiredEnvelopeKeys :: [String]
+requiredEnvelopeKeys =
+  [ "class", "coverage", "data_bindings", "doc_sha256", "envelope_schema"
+  , "imports", "manifest", "methods", "module", "owner", "profile"
+  , "source_sha256", "statics", "unit"
+  ]
+
+optionalEnvelopeKeys :: [String]
+optionalEnvelopeKeys =
+  [ "algebraic_infos", "body_literals", "captured_thunk_infos", "entry"
+  , "entry_label", "lexical_infos", "local_function_infos"
+  , "main_group_infos", "private_infos", "spine_scopes"
+  ]
+
+decodePackagedEnvelopeBytes :: BS.ByteString -> Either String PackagedEnvelope
+decodePackagedEnvelopeBytes bytes = do
+  text <- case decodeNameBytes bytes of
+    Left why -> refuse ("envelope bytes are not valid UTF-8: " ++ why)
+    Right decoded -> Right decoded
+  jval <- case Jstg.parseJson text of
+    Left why -> refuse ("envelope JSON parse refused: " ++ why)
+    Right parsed -> Right parsed
+  decodePackagedEnvelope jval
+
+decodePackagedEnvelope :: Jstg.JVal -> Either String PackagedEnvelope
+decodePackagedEnvelope top = do
+  kvs <- case top of
+    Jstg.JObj fields -> Right fields
+    _ -> refuse "envelope top is not an object"
+  checkNoDuplicates "envelope" (map fst kvs)
+  checkKnownKeys "envelope" (requiredEnvelopeKeys ++ optionalEnvelopeKeys) kvs
+  mapM_ (requirePresent "envelope" kvs) requiredEnvelopeKeys
+  schemaNum <- lookupField "envelope" kvs "envelope_schema" >>= asJNum "envelope.envelope_schema"
+  check (schemaNum == 1) "envelope_schema is not 1"
+  profile <- lookupField "envelope" kvs "profile" >>= asJStr "envelope.profile"
+  check (profile == "finished-module-v1") "envelope profile is not finished-module-v1"
+  coverage <- lookupField "envelope" kvs "coverage" >>= asJStr "envelope.coverage"
+  check (coverage == "full") "envelope coverage is not full"
+  cls <- lookupField "envelope" kvs "class" >>= asJStr "envelope.class"
+  owner <- lookupField "envelope" kvs "owner" >>= asJStr "envelope.owner"
+  check (cls == owner) "envelope class disagrees with owner"
+  unitName <- lookupField "envelope" kvs "unit" >>= asJStr "envelope.unit"
+  modName <- lookupField "envelope" kvs "module" >>= asJStr "envelope.module"
+  docHash <- lookupField "envelope" kvs "doc_sha256" >>= asJStr "envelope.doc_sha256"
+  srcHash <- lookupField "envelope" kvs "source_sha256" >>= asJStr "envelope.source_sha256"
+  methodsVal <- lookupField "envelope" kvs "methods"
+  methods <- case methodsVal of
+    Jstg.JArr rows -> mapM (decodeFinishedMethod "envelope methods[]") rows
+    _ -> refuse "envelope methods is not an array"
+  imports <- lookupField "envelope" kvs "imports" >>= decodeIdentityArray "envelope.imports"
+  statics <- lookupField "envelope" kvs "statics" >>= decodeIdentityArray "envelope.statics"
+  dataBindings <- lookupField "envelope" kvs "data_bindings" >>= decodeIdentityArray "envelope.data_bindings"
+  manifestVal <- lookupField "envelope" kvs "manifest"
+  (bindings, importRows, staticRows, ctors, staticDefs) <-
+    decodeEnvelopeManifest owner unitName modName manifestVal
+  entry <- decodeEnvelopeEntry kvs
+  nonPublic <- decodeNonPublicLabels kvs
+  bodyLits <- decodeBodyLiterals kvs
+  let env = PackagedEnvelope
+        { peUnit = unitName
+        , peModule = modName
+        , peOwner = owner
+        , peDocHash = docHash
+        , peSrcHash = srcHash
+        , peMethods = methods
+        , peImports = imports
+        , peStatics = statics
+        , peDataBindings = dataBindings
+        , peBindings = bindings
+        , peImportRows = importRows
+        , peStaticRows = staticRows
+        , peCtors = ctors
+        , peStaticDefs = staticDefs
+        , peBodyLiterals = bodyLits
+        , peNonPublicLabels = nonPublic
+        , peEntry = entry
+        }
+  case checkEnvelopeHead env of
+    Left why -> refuse ("decoded envelope refused: " ++ why)
+    Right _ -> Right env
+
+checkNoDuplicates :: String -> [String] -> Either String ()
+checkNoDuplicates ctx names =
+  check (nub names == names) (ctx ++ " carries duplicate keys")
+
+checkKnownKeys :: String -> [String] -> [(String, Jstg.JVal)] -> Either String ()
+checkKnownKeys ctx allowed kvs =
+  case [k | (k, _) <- kvs, k `notElem` allowed] of
+    (bad : _) -> refuse (ctx ++ " carries unknown key: " ++ bad)
+    [] -> Right ()
+
+requirePresent :: String -> [(String, Jstg.JVal)] -> String -> Either String ()
+requirePresent ctx kvs key =
+  case lookup key kvs of
+    Just _ -> Right ()
+    Nothing -> refuse (ctx ++ " is missing required key: " ++ key)
+
+lookupField :: String -> [(String, Jstg.JVal)] -> String -> Either String Jstg.JVal
+lookupField ctx kvs key = case lookup key kvs of
+  Just val -> Right val
+  Nothing -> refuse (ctx ++ " is missing required key: " ++ key)
+
+asJStr :: String -> Jstg.JVal -> Either String String
+asJStr _ (Jstg.JStr text) = Right text
+asJStr ctx _ = refuse (ctx ++ " is not a string")
+
+asJNum :: String -> Jstg.JVal -> Either String Int
+asJNum ctx val = case val of
+  Jstg.JNum raw -> case parseJInt raw of
+    Just n -> Right n
+    Nothing -> refuse (ctx ++ " is not a canonical non-negative int")
+  _ -> refuse (ctx ++ " is not a number")
+
+parseJInt :: String -> Maybe Int
+parseJInt raw
+  | null raw = Nothing
+  | any (not . isDigit) raw = Nothing
+  | length raw > 1 && take 1 raw == "0" = Nothing
+  | otherwise = case reads raw :: [(Integer, String)] of
+      [(n, "")] | n >= 0 && n <= 2147483647 -> Just (fromInteger n)
+      _ -> Nothing
+
+decodeIdentityArray :: String -> Jstg.JVal -> Either String [LM.Identity]
+decodeIdentityArray ctx val = case val of
+  Jstg.JArr rows -> mapM (decodeJIdentity ctx) rows
+  _ -> refuse (ctx ++ " is not an array")
+
+decodeJIdentity :: String -> Jstg.JVal -> Either String LM.Identity
+decodeJIdentity ctx val = case val of
+  Jstg.JObj fields -> do
+    checkNoDuplicates ctx (map fst fields)
+    checkKnownKeys ctx ["entity", "module", "name", "ns", "unit", "ord", "parent"] fields
+    entity <- lookupField ctx fields "entity" >>= asJStr (ctx ++ ".entity")
+    case entity of
+      "binding" -> Right ()
+      "constructor" -> Right ()
+      _ -> refuse (ctx ++ " carries unknown entity: " ++ entity)
+    unitName <- lookupField ctx fields "unit" >>= asJStr (ctx ++ ".unit")
+    check (not (null unitName)) (ctx ++ ".unit must be a non-empty string")
+    modName <- lookupField ctx fields "module" >>= asJStr (ctx ++ ".module")
+    check (not (null modName)) (ctx ++ ".module must be a non-empty string")
+    name <- lookupField ctx fields "name" >>= asJStr (ctx ++ ".name")
+    check (not (null name)) (ctx ++ ".name must be a non-empty string")
+    ns <- lookupField ctx fields "ns" >>= asJStr (ctx ++ ".ns")
+    check (not (null ns)) (ctx ++ ".ns must be a non-empty string")
+    ordVal <- case lookup "ord" fields of
+      Nothing -> Right Nothing
+      Just raw -> fmap Just (asJNum (ctx ++ ".ord") raw)
+    parentVal <- case lookup "parent" fields of
+      Nothing -> Right Nothing
+      Just raw -> fmap Just (asJStr (ctx ++ ".parent") raw)
+    Right (LM.Identity entity unitName modName name ns ordVal parentVal)
+  _ -> refuse (ctx ++ " identity is not an object")
+
+jToLM :: String -> Jstg.JVal -> Either String LM.JVal
+jToLM _ Jstg.JNull = Left "envelope packager: unexpected null"
+jToLM _ (Jstg.JBool flag) = Right (LM.JBool flag)
+jToLM ctx (Jstg.JNum raw) = case parseJInt raw of
+  Just n -> Right (LM.JNum n)
+  Nothing -> Left ("envelope packager: " ++ ctx ++ " is not a canonical non-negative int: " ++ raw)
+jToLM _ (Jstg.JStr text) = Right (LM.JStr text)
+jToLM ctx (Jstg.JArr rows) = fmap LM.JArr (mapM (jToLM ctx) rows)
+jToLM ctx (Jstg.JObj fields) = fmap LM.JObj (mapM convert fields)
+  where
+    convert (key, val) = fmap ((,) key) (jToLM ctx val)
+
+decodeEnvelopeManifest
+  :: String
+  -> String
+  -> String
+  -> Jstg.JVal
+  -> Either String ([LM.Binding], [LM.Import], [LM.StaticEntry], [LM.Constructor], [LM.StaticDef])
+decodeEnvelopeManifest owner unitName modName val = do
+  kvs <- case val of
+    Jstg.JObj fields -> Right fields
+    _ -> refuse "envelope manifest is not an object"
+  checkNoDuplicates "envelope manifest" (map fst kvs)
+  checkKnownKeys "envelope manifest"
+    ["bindings", "constructors", "imports", "static_defs", "statics"] kvs
+  mapM_ (requirePresent "envelope manifest" kvs)
+    ["bindings", "constructors", "imports", "static_defs", "statics"]
+  bindingsLM <- lookupField "envelope manifest" kvs "bindings" >>= jToLMArray "envelope manifest bindings"
+  importsLM <- lookupField "envelope manifest" kvs "imports" >>= jToLMArray "envelope manifest imports"
+  staticsLM <- lookupField "envelope manifest" kvs "statics" >>= jToLMArray "envelope manifest statics"
+  ctorsLM <- lookupField "envelope manifest" kvs "constructors" >>= jToLMArray "envelope manifest constructors"
+  defsLM <- lookupField "envelope manifest" kvs "static_defs" >>= jToLMArray "envelope manifest static_defs"
+  let fullLM = LM.JObj
+        [ ("bindings", LM.JArr bindingsLM)
+        , ("class", LM.JStr owner)
+        , ("constructors", LM.JArr ctorsLM)
+        , ("format", LM.JStr LM.linkFormat)
+        , ("imports", LM.JArr importsLM)
+        , ("module", LM.JStr modName)
+        , ("rts_abi", LM.JStr LM.rtsAbi)
+        , ("static_defs", LM.JArr defsLM)
+        , ("statics", LM.JArr staticsLM)
+        , ("unit", LM.JStr unitName)
+        , ("version", LM.JNum LM.linkVersion)
+        ]
+      text = LM.renderCanonical fullLM
+  manifest <- case LM.decodeManifest text of
+    Left why -> refuse ("envelope manifest refused: " ++ why)
+    Right decoded -> Right decoded
+  Right
+    ( LM.manifestBindings manifest
+    , LM.manifestImports manifest
+    , LM.manifestStatics manifest
+    , LM.manifestConstructors manifest
+    , LM.manifestStaticDefs manifest
+    )
+  where
+    jToLMArray :: String -> Jstg.JVal -> Either String [LM.JVal]
+    jToLMArray ctx inner = case inner of
+      Jstg.JArr rows -> mapM (jToLM ctx) rows
+      _ -> refuse (ctx ++ " is not an array")
+
+decodeEnvelopeEntry
+  :: [(String, Jstg.JVal)] -> Either String (Maybe (String, LM.Identity, Int))
+decodeEnvelopeEntry kvs = do
+  let hasEntry = lookup "entry" kvs
+      hasLabel = lookup "entry_label" kvs
+  case (hasEntry, hasLabel) of
+    (Nothing, Nothing) -> Right Nothing
+    (Just entryVal, Just labelVal) -> do
+      entryKvs <- case entryVal of
+        Jstg.JObj fields -> Right fields
+        _ -> refuse "envelope entry is not an object"
+      checkNoDuplicates "envelope entry" (map fst entryKvs)
+      checkKnownKeys "envelope entry" ["declaring_module", "id"] entryKvs
+      mapM_ (requirePresent "envelope entry" entryKvs) ["declaring_module", "id"]
+      declMod <- lookupField "envelope entry" entryKvs "declaring_module"
+        >>= asJStr "envelope entry.declaring_module"
+      identVal <- lookupField "envelope entry" entryKvs "id"
+      entryId <- decodeJIdentity "envelope entry.id" identVal
+      entryLabel <- asJNum "envelope entry_label" labelVal
+      Right (Just (declMod, entryId, entryLabel))
+    _ -> refuse "envelope entry and entry_label must be both present or both absent"
+
+decodeNonPublicLabels :: [(String, Jstg.JVal)] -> Either String [Int]
+decodeNonPublicLabels kvs = do
+  privates <- extractPrivateInfos kvs
+  lexicals <- extractIndexArray kvs "lexical_infos" "info_index"
+  algebraics <- extractIndexArray kvs "algebraic_infos" "info_index"
+  locals <- extractLocalFunctionInfos kvs
+  captured <- extractCapturedThunkInfos kvs
+  satLabels <- extractMainGroupSatLabels kvs
+  checkSpineScopes kvs
+  checkEmptyOptionals kvs ["body_literals"]
+  let nonPubRaw = privates ++ lexicals ++ algebraics ++ locals ++ captured ++ satLabels
+  check (length (nub nonPubRaw) == length nonPubRaw) "duplicate non-public info label"
+  Right (sort nonPubRaw)
+
+extractIndexArray :: [(String, Jstg.JVal)] -> String -> String -> Either String [Int]
+extractIndexArray kvs arrayKey fieldKey = case lookup arrayKey kvs of
+  Nothing -> Right []
+  Just (Jstg.JArr rows) -> do
+    check (not (null rows)) (arrayKey ++ " is present but empty")
+    mapM (extractRowField arrayKey fieldKey) rows
+  Just _ -> refuse (arrayKey ++ " is not an array")
+
+extractRowField :: String -> String -> Jstg.JVal -> Either String Int
+extractRowField arrayKey fieldKey row = case row of
+  Jstg.JObj fields -> case lookup fieldKey fields of
+    Just val -> asJNum (arrayKey ++ "[][]." ++ fieldKey) val
+    Nothing -> refuse (arrayKey ++ " row is missing " ++ fieldKey)
+  _ -> refuse (arrayKey ++ " row is not an object")
+
+-- | Private-thunk rows: exactly @info_index@ plus the owning
+-- identity, both validated (the index feeds the non-public set,
+-- the owner must decode as an identity).
+extractPrivateInfos :: [(String, Jstg.JVal)] -> Either String [Int]
+extractPrivateInfos kvs = case lookup "private_infos" kvs of
+  Nothing -> Right []
+  Just (Jstg.JArr rows) -> do
+    check (not (null rows)) "private_infos is present but empty"
+    mapM extractRow rows
+  Just _ -> refuse "private_infos is not an array"
+  where
+    extractRow row = case row of
+      Jstg.JObj fields -> do
+        checkNoDuplicates "private_infos row" (map fst fields)
+        checkKnownKeys "private_infos row" ["info_index", "owner"] fields
+        mapM_ (requirePresent "private_infos row" fields) ["info_index", "owner"]
+        idx <- lookupField "private_infos row" fields "info_index"
+          >>= asJNum "private_infos[][].info_index"
+        _ <- lookupField "private_infos row" fields "owner"
+          >>= decodeJIdentity "private_infos[][].owner"
+        Right idx
+      _ -> refuse "private_infos row is not an object"
+
+-- | Local-function rows name their method twice: @info_index@ and
+-- @label@ must both be present and equal, and the owner must decode
+-- as an identity. Further row keys ride along unchecked: the
+-- non-public set only needs the agreed label.
+extractLocalFunctionInfos :: [(String, Jstg.JVal)] -> Either String [Int]
+extractLocalFunctionInfos kvs = case lookup "local_function_infos" kvs of
+  Nothing -> Right []
+  Just (Jstg.JArr rows) -> do
+    check (not (null rows)) "local_function_infos is present but empty"
+    mapM extractRow rows
+  Just _ -> refuse "local_function_infos is not an array"
+  where
+    extractRow row = case row of
+      Jstg.JObj fields -> do
+        checkNoDuplicates "local_function_infos row" (map fst fields)
+        mapM_ (requirePresent "local_function_infos row" fields)
+          ["info_index", "label", "owner"]
+        infoIdx <- lookupField "local_function_infos row" fields "info_index"
+          >>= asJNum "local_function_infos[][].info_index"
+        label <- lookupField "local_function_infos row" fields "label"
+          >>= asJNum "local_function_infos[][].label"
+        check (infoIdx == label)
+          "local_function_infos row info_index disagrees with label"
+        _ <- lookupField "local_function_infos row" fields "owner"
+          >>= decodeJIdentity "local_function_infos[][].owner"
+        Right label
+      _ -> refuse "local_function_infos row is not an object"
+
+-- | Captured-thunk rows: exactly @label@ plus the owning identity,
+-- both validated.
+extractCapturedThunkInfos :: [(String, Jstg.JVal)] -> Either String [Int]
+extractCapturedThunkInfos kvs = case lookup "captured_thunk_infos" kvs of
+  Nothing -> Right []
+  Just (Jstg.JArr rows) -> do
+    check (not (null rows)) "captured_thunk_infos is present but empty"
+    mapM extractRow rows
+  Just _ -> refuse "captured_thunk_infos is not an array"
+  where
+    extractRow row = case row of
+      Jstg.JObj fields -> do
+        checkNoDuplicates "captured_thunk_infos row" (map fst fields)
+        checkKnownKeys "captured_thunk_infos row" ["label", "owner"] fields
+        mapM_ (requirePresent "captured_thunk_infos row" fields) ["label", "owner"]
+        label <- lookupField "captured_thunk_infos row" fields "label"
+          >>= asJNum "captured_thunk_infos[][].label"
+        _ <- lookupField "captured_thunk_infos row" fields "owner"
+          >>= decodeJIdentity "captured_thunk_infos[][].owner"
+        Right label
+      _ -> refuse "captured_thunk_infos row is not an object"
+
+-- | Main-group rows: the required @labels@ (a non-empty duplicate-free
+-- int array whose head is the group entry) plus the owning identity,
+-- with the optional @sat_labels@ restricted to the group tail (@drop
+-- 1 groupLabels@, duplicate-free). Only the satellite labels feed the
+-- non-public set.
+extractMainGroupSatLabels :: [(String, Jstg.JVal)] -> Either String [Int]
+extractMainGroupSatLabels kvs = case lookup "main_group_infos" kvs of
+  Nothing -> Right []
+  Just (Jstg.JArr rows) -> do
+    check (not (null rows)) "main_group_infos is present but empty"
+    nested <- mapM extractRow rows
+    Right (concat nested)
+  Just _ -> refuse "main_group_infos is not an array"
+  where
+    extractRow row = case row of
+      Jstg.JObj fields -> do
+        checkNoDuplicates "main_group_infos row" (map fst fields)
+        checkKnownKeys "main_group_infos row" ["labels", "owner", "sat_labels"] fields
+        mapM_ (requirePresent "main_group_infos row" fields) ["labels", "owner"]
+        labelsVal <- lookupField "main_group_infos row" fields "labels"
+        groupLabels <- case labelsVal of
+          Jstg.JArr labels -> do
+            check (not (null labels)) "main_group_infos labels is present but empty"
+            mapM (asJNum "main_group_infos[][].labels[]") labels
+          _ -> refuse "main_group_infos labels is not an array"
+        check (length (nub groupLabels) == length groupLabels)
+          "main_group_infos labels carry duplicates"
+        _ <- lookupField "main_group_infos row" fields "owner"
+          >>= decodeJIdentity "main_group_infos[][].owner"
+        case lookup "sat_labels" fields of
+          Nothing -> Right []
+          Just (Jstg.JArr satRows) -> do
+            satLabels <- mapM (asJNum "main_group_infos[][].sat_labels[]") satRows
+            check (length (nub satLabels) == length satLabels)
+              "main_group_infos sat_labels carry duplicates"
+            case [s | s <- satLabels, s `notElem` drop 1 groupLabels] of
+              [] -> Right satLabels
+              _ -> refuse "main_group_infos sat_labels name a label outside the group tail"
+          Just _ -> refuse "main_group_infos sat_labels is not an array"
+      _ -> refuse "main_group_infos row is not an object"
+
+-- | Spine-scope rows carry exactly the producer's scope fields: the
+-- owning @binding@ identity, the @incoming_bindings@ and
+-- @saved_r_locals@ slot arrays, the @info@ record whose @index@ is
+-- the scope label, and the pinned scope @profile@
+-- ('FinishedMethod.spineScopeProfile'). The binding must decode as an
+-- identity and the info index must be a non-negative word. Scopes
+-- validate only; their labels never join the non-public set.
+checkSpineScopes :: [(String, Jstg.JVal)] -> Either String ()
+checkSpineScopes kvs = case lookup "spine_scopes" kvs of
+  Nothing -> Right ()
+  Just (Jstg.JArr rows) -> do
+    check (not (null rows)) "spine_scopes is present but empty"
+    mapM_ checkRow rows
+  Just _ -> refuse "spine_scopes is not an array"
+  where
+    checkRow row = case row of
+      Jstg.JObj fields -> do
+        checkNoDuplicates "spine_scopes row" (map fst fields)
+        checkKnownKeys "spine_scopes row"
+          ["binding", "incoming_bindings", "info", "profile", "saved_r_locals"] fields
+        mapM_ (requirePresent "spine_scopes row" fields)
+          ["binding", "incoming_bindings", "info", "profile", "saved_r_locals"]
+        _ <- lookupField "spine_scopes row" fields "binding"
+          >>= decodeJIdentity "spine_scopes[][].binding"
+        infoVal <- lookupField "spine_scopes row" fields "info"
+        infoKvs <- case infoVal of
+          Jstg.JObj entries -> Right entries
+          _ -> refuse "spine_scopes[][].info is not an object"
+        _ <- lookupField "spine_scopes[][].info" infoKvs "index"
+          >>= asJNum "spine_scopes[][].info.index"
+        profile <- lookupField "spine_scopes row" fields "profile"
+          >>= asJStr "spine_scopes[][].profile"
+        check (profile == spineScopeProfile) "spine_scopes row carries an unknown profile"
+        Right ()
+      _ -> refuse "spine_scopes row is not an object"
+
+checkEmptyOptionals :: [(String, Jstg.JVal)] -> [String] -> Either String ()
+checkEmptyOptionals kvs keys = mapM_ checkOne keys
+  where
+    checkOne key = case lookup key kvs of
+      Nothing -> Right ()
+      Just (Jstg.JArr rows) -> check (not (null rows)) (key ++ " is present but empty")
+      Just _ -> refuse (key ++ " is not an array")
+
+decodeBodyLiterals :: [(String, Jstg.JVal)] -> Either String [(Int, [Word8])]
+decodeBodyLiterals kvs = case lookup "body_literals" kvs of
+  Nothing -> Right []
+  Just (Jstg.JArr rows) -> do
+    check (not (null rows)) "body_literals is present but empty"
+    mapM decodeRow rows
+  Just _ -> refuse "body_literals is not an array"
+  where
+    decodeRow row = case row of
+      Jstg.JObj fields -> do
+        indexVal <- case lookup "index" fields of
+          Just val -> Right val
+          Nothing -> refuse "body_literals row is missing index"
+        bytesVal <- case lookup "bytes" fields of
+          Just val -> Right val
+          Nothing -> refuse "body_literals row is missing bytes"
+        index <- asJNum "body_literals[][].index" indexVal
+        bytesText <- asJStr "body_literals[][].bytes" bytesVal
+        payload <- hexToBytes "body_literals[][].bytes" bytesText
+        Right (index, payload)
+      _ -> refuse "body_literals row is not an object"
+
+hexToBytes :: String -> String -> Either String [Word8]
+hexToBytes ctx text = do
+  check (even (length text) && all isLowerHexByte text)
+    (ctx ++ " is not even-length lowercase hex")
+  Right (go text)
+  where
+    isLowerHexByte c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+    go [] = []
+    go (hi : lo : rest) = hexVal hi * 16 + hexVal lo : go rest
+    go [_] = []
+    hexVal c
+      | c >= '0' && c <= '9' = fromIntegral (fromEnum c - fromEnum '0')
+      | otherwise = fromIntegral (fromEnum c - fromEnum 'a' + 10)

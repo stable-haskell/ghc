@@ -2832,16 +2832,23 @@ native-finished-body-adapter-check-build: ## Strict single-job build of the pure
 
 .PHONY: native-classfile-writer-check-build
 .NOTPARALLEL: native-classfile-writer-check-build
-native-classfile-writer-check-build: ## Strict single-job build of the pure-Haskell classfile writer check (same qualified argv shape as native-finished-body-adapter-check-build; exact -i closure classfile-writer, plan-model, jstg-reader, jstg-ast, link-metadata; base/bytestring/containers/directory/filepath/process packages; separate owned obj/dumps; pure legs, no tools needed)
+native-classfile-writer-check-build: ## Strict single-job build of the pure-Haskell classfile writer check (same qualified argv shape as native-finished-body-adapter-check-build; exact -i closure classfile-writer, plan-model, jstg-reader, jstg-ast, link-metadata, metadata-reachability; base/bytestring/containers/directory/filepath/process packages; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/classfilewritercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/classfilewriter-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/classfile-writer -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
+	  -inative-hs/classfile-writer -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix classfile-writer-check \
 	  -main-is Main \
 	  native-hs/classfile-writer/ClassFileWriterCheck.hs \
-	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check"
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	  -inative-hs/classfile-writer -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix jvm-unknown-java25-ghc \
+	  -main-is Main \
+	  native-hs/classfile-writer/PureCompilerMain.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc"
 
 .PHONY: native-classfile-writer-check
 native-classfile-writer-check: native-classfile-writer-check-build rts-build ## Run the pure-Haskell classfile writer check, then verify and execute the emitted ArithSample/RichSample classes with ClassFile.verify plus the real RTS Fiber (pure legs, owned binary and scratch dir, stdin closed)

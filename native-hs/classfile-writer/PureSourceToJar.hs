@@ -18,12 +18,19 @@ module PureSourceToJar
   ( PureSourceToJarSpec (..)
   , compileSourceToJarPure
   , compileSourceToJarPureBytes
+  , PureEnvelopeToJarSpec (..)
+  , compileSourcesViaModuleEnvelopePure
+  , compileSourcesViaModuleEnvelopePureBytes
   ) where
 
 import qualified Data.ByteString as BS
 import Control.Exception (IOException, bracket, try)
+import Control.Monad (forM)
+import Data.Char (isAlphaNum, isSpace)
+import Data.List (nub)
 import System.Directory
   ( createDirectory
+  , createDirectoryIfMissing
   , doesDirectoryExist
   , doesFileExist
   , getTemporaryDirectory
@@ -33,16 +40,21 @@ import System.Directory
   )
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
-import System.FilePath ((</>), takeFileName)
+import System.FilePath ((</>), takeDirectory, takeFileName, (<.>))
 import System.IO (hClose, openTempFile)
 import qualified System.Process as Process
 import Jstg.Ast (readAstDoc)
 import Jstg.Json (parseJson)
-import EnvelopePackager (PackagedEnvelope, helloPackagedEnvelope)
+import EnvelopePackager
+  ( PackagedEnvelope
+  , decodePackagedEnvelopeBytes
+  , helloPackagedEnvelope
+  )
 import ExecutableJarAssembler
   ( ExecutableJarSpec (..)
   , assembleExecutableJar
   , assembleExecutableJarBytes
+  , assembleExecutableJarPrunedBytes
   )
 import JarWriter (decodeNameBytes)
 
@@ -218,3 +230,336 @@ compileSourceToJarPure spec srcHs outJar = do
           case envelopeResult of
             Left why -> return (Left why)
             Right env -> assembleExecutableJar (toAssembleSpec spec env) outJar
+
+-- ------------------------------------------------------------ envelope route
+
+-- | Inputs for the bound-corpus envelope route: the pinned frontend
+-- plus the pinned module-envelope producer and hashes, assembling a
+-- standalone executable with no Python, JDK, JVM or @jar@ call on
+-- the compilation host.
+data PureEnvelopeToJarSpec = PureEnvelopeToJarSpec
+  { petjFrontendExe :: !FilePath
+  , petjFrontendToolsDir :: !FilePath
+  , petjModuleEnvelopeExe :: !FilePath
+  , petjSha256SumExe :: !FilePath
+  , petjBootArchiveJar :: !FilePath
+  , petjBootLinksStoredJar :: !(Maybe FilePath)
+  , petjRtsClassesDir :: !FilePath
+  , petjBcprovJar :: !FilePath
+  , petjNativeDir :: !(Maybe FilePath)
+  , petjLicensesDir :: !(Maybe FilePath)
+  , petjPrune :: !Bool
+  , petjIncludeDirs :: ![FilePath]
+  } deriving (Show, Eq)
+
+-- | Verify every caller-controlled input before any staging is
+-- created: all source files exist, every tool path exists, and the
+-- tools directory is non-empty.
+verifyEnvelopeInputs :: PureEnvelopeToJarSpec -> [FilePath] -> IO (Either String ())
+verifyEnvelopeInputs spec sources = do
+  case sources of
+    [] -> return (refuse "no source files given")
+    _ -> do
+      missing <- forM sources $ \src -> do
+        exists <- doesFileExist src
+        return (if exists then Nothing else Just src)
+      case [src | Just src <- missing] of
+        (bad : _) -> return (refuse ("source file is missing: " ++ bad))
+        [] -> do
+          exeExists <- doesFileExist (petjFrontendExe spec)
+          if not exeExists
+            then return (refuse ("frontend binary is missing: " ++ petjFrontendExe spec))
+            else if null (petjFrontendToolsDir spec)
+              then return (refuse "frontend tools directory is empty")
+              else do
+                toolsExists <- doesDirectoryExist (petjFrontendToolsDir spec)
+                if not toolsExists
+                  then return (refuse ("frontend tools directory is missing: " ++ petjFrontendToolsDir spec))
+                  else do
+                    envExists <- doesFileExist (petjModuleEnvelopeExe spec)
+                    if not envExists
+                      then return (refuse ("module-envelope binary is missing: " ++ petjModuleEnvelopeExe spec))
+                      else do
+                        shaExists <- doesFileExist (petjSha256SumExe spec)
+                        if not shaExists
+                          then return (refuse ("sha256sum tool is missing: " ++ petjSha256SumExe spec))
+                          else do
+                            bootExists <- doesFileExist (petjBootArchiveJar spec)
+                            if not bootExists
+                              then return (refuse ("boot archive is missing: " ++ petjBootArchiveJar spec))
+                              else case (petjPrune spec, petjBootLinksStoredJar spec) of
+                                (True, Nothing) ->
+                                  return (refuse "prune needs the boot links stored archive")
+                                (True, Just stored) -> do
+                                  storedExists <- doesFileExist stored
+                                  if not storedExists
+                                    then return (refuse ("boot links stored archive is missing: " ++ stored))
+                                    else checkDirs
+                                _ -> checkDirs
+  where
+    checkDirs :: IO (Either String ())
+    checkDirs = do
+      rtsExists <- doesDirectoryExist (petjRtsClassesDir spec)
+      if not rtsExists
+        then return (refuse ("rts dir is missing: " ++ petjRtsClassesDir spec))
+        else do
+          bcExists <- doesFileExist (petjBcprovJar spec)
+          if not bcExists
+            then return (refuse ("bcprov jar is missing: " ++ petjBcprovJar spec))
+            else do
+              nativeOk <- checkMaybeDir (petjNativeDir spec) "native dir is missing: "
+              case nativeOk of
+                Left why -> return (Left why)
+                Right _ -> do
+                  licOk <- checkMaybeDir (petjLicensesDir spec) "licenses dir is missing: "
+                  case licOk of
+                    Left why -> return (Left why)
+                    Right _ -> checkIncludes (petjIncludeDirs spec)
+    checkMaybeDir :: Maybe FilePath -> String -> IO (Either String ())
+    checkMaybeDir Nothing _ = return (Right ())
+    checkMaybeDir (Just dir) prefix = do
+      exists <- doesDirectoryExist dir
+      if exists
+        then return (Right ())
+        else return (refuse (prefix ++ dir))
+    checkIncludes :: [FilePath] -> IO (Either String ())
+    checkIncludes [] = return (Right ())
+    checkIncludes (dir : rest) = do
+      exists <- doesDirectoryExist dir
+      if not exists
+        then return (refuse ("include dir is missing: " ++ dir))
+        else checkIncludes rest
+
+-- | Parse the module header of one source file: @module \<ModName\>@
+-- gives @\<ModName\>.jstg.json@, defaulting to @Main.jstg.json@ when
+-- the header names @Main@ or is omitted. This matches
+-- @CatchStmNativeMain.hs -> Main.jstg.json@ and
+-- @CatchStmEntry.hs -> CatchStmEntry.jstg.json@.
+moduleNameOfSource :: String -> String
+moduleNameOfSource content = case findModule (lines content) of
+  Just name -> name
+  Nothing -> "Main"
+  where
+    findModule :: [String] -> Maybe String
+    findModule [] = Nothing
+    findModule (line : rest) =
+      let stripped = dropWhile isSpace line
+      in case stripPrefixWord "module" stripped of
+        Just after -> Just (takeWhile isModChar (dropWhile isSpace after))
+        Nothing -> findModule rest
+    stripPrefixWord :: String -> String -> Maybe String
+    stripPrefixWord prefix text =
+      case splitAt (length prefix) text of
+        (word, after)
+          | word == prefix, afterIsSep after -> Just after
+        _ -> Nothing
+    afterIsSep :: String -> Bool
+    afterIsSep [] = True
+    afterIsSep (c : _) = isSpace c
+    isModChar c = isAlphaNum c || c == '_' || c == '\'' || c == '.'
+
+-- | Resolve each source file to @(absSource, modName, docPath)@,
+-- refusing duplicate module names and a missing entry module
+-- @Main@. The read is strict ('BS.readFile' plus strict UTF-8
+-- validation), so no lazy I/O or locale decoding exception can escape
+-- the 'try'.
+resolveSources :: FilePath -> [FilePath] -> IO (Either String [(FilePath, String, FilePath)])
+resolveSources stageDir sources = do
+  triples <- forM sources $ \src -> do
+    absResult <- try (makeAbsolute src) :: IO (Either IOException FilePath)
+    case absResult of
+      Left err -> return (Left ("cannot resolve source path: " ++ show err) :: Either String (FilePath, String, FilePath))
+      Right absSrc -> do
+        bytesResult <- try (BS.readFile absSrc) :: IO (Either IOException BS.ByteString)
+        case bytesResult of
+          Left err -> return (Left ("cannot read source file: " ++ show err) :: Either String (FilePath, String, FilePath))
+          Right bytes -> case decodeNameBytes bytes of
+            Left why -> return (Left ("source file is not valid UTF-8: " ++ absSrc ++ ": " ++ why) :: Either String (FilePath, String, FilePath))
+            Right content -> do
+              let rawMod = moduleNameOfSource content
+                  modName = if null rawMod then "Main" else takeWhile (/= '.') rawMod
+              return (Right (absSrc, modName, stageDir </> modName <.> "jstg.json"))
+  case sequence triples of
+    Left why -> return (Left ("pure envelope-to-jar: " ++ why))
+    Right resolved -> do
+      let mods = [modName | (_, modName, _) <- resolved]
+      case nub mods == mods of
+        True -> case "Main" `elem` mods of
+          True -> return (Right resolved)
+          False -> return (refuse "entry module Main is missing among the sources")
+        False -> return (refuse "duplicate module across source files")
+
+-- | Run the pinned frontend over all absolute sources into
+-- @stageDir@ with a @PATH@-only child environment.
+runEnvelopeFrontend
+  :: PureEnvelopeToJarSpec -> [FilePath] -> [FilePath] -> FilePath -> IO (Either String ())
+runEnvelopeFrontend spec absSources absIncludes stageDir =
+  case filter isDash absSources of
+    (bad : _) -> return (refuse ("source file name must not start with '-': " ++ bad))
+    [] -> do
+      exeResult <- try (makeAbsolute (petjFrontendExe spec)) :: IO (Either IOException FilePath)
+      case exeResult of
+        Left err -> return (refuse ("cannot resolve frontend path: " ++ show err))
+        Right absExe -> do
+          oldPath <- lookupEnv "PATH"
+          let combined = case oldPath of
+                Just parent | not (null parent) -> petjFrontendToolsDir spec ++ ":" ++ parent
+                _ -> petjFrontendToolsDir spec
+              args =
+                ["--jstg-out", stageDir, "-O1", "-no-link", "-outputdir", stageDir]
+                  ++ ["-i" ++ dir | dir <- absIncludes]
+                  ++ absSources
+              cp = (Process.proc absExe args)
+                { Process.env = Just [("PATH", combined)]
+                , Process.cwd = Just stageDir
+                , Process.close_fds = True
+                }
+          result <- try (Process.readCreateProcessWithExitCode cp "") ::
+            IO (Either IOException (ExitCode, String, String))
+          case result of
+            Left err -> return (refuse ("frontend spawn failed: " ++ show err))
+            Right (exitCode, _stdoutText, stderrText) -> case exitCode of
+              ExitSuccess -> return (Right ())
+              _ -> return (refuse ("frontend failed: " ++ stderrText))
+  where
+    isDash :: FilePath -> Bool
+    isDash src = case takeFileName src of
+      ('-' : _) -> True
+      _ -> False
+
+-- | Run the pinned module-envelope producer in @stageDir@ with a
+-- @PATH@-only child environment over all @(doc, src, out)@
+-- triples, plus @--entry-doc@ when more than one module is
+-- compiled (the entry module is @Main@).
+runModuleEnvelope
+  :: PureEnvelopeToJarSpec
+  -> [(FilePath, String, FilePath)]
+  -> [(FilePath, FilePath, FilePath)]
+  -> FilePath
+  -> IO (Either String ())
+runModuleEnvelope spec _ triples stageDir = do
+  exeResult <- try (makeAbsolute (petjModuleEnvelopeExe spec)) :: IO (Either IOException FilePath)
+  case exeResult of
+    Left err -> return (refuse ("cannot resolve module-envelope path: " ++ show err))
+    Right absExe -> do
+      shaResult <- try (makeAbsolute (petjSha256SumExe spec)) :: IO (Either IOException FilePath)
+      case shaResult of
+        Left err -> return (refuse ("cannot resolve sha256sum path: " ++ show err))
+        Right absSha -> do
+          oldPath <- lookupEnv "PATH"
+          let combined = case oldPath of
+                Just parent | not (null parent) -> petjFrontendToolsDir spec ++ ":" ++ parent
+                _ -> petjFrontendToolsDir spec
+              tripleArgs = concat
+                [["--doc", doc, "--source", src, "--out", out] | (doc, src, out) <- triples]
+              entryArgs = case triples of
+                _ | length triples > 1 ->
+                  case [doc | (doc, _, out) <- triples, out == stageDir </> "Main" <.> "env.json"] of
+                    [entryDoc] -> ["--entry-doc", entryDoc]
+                    _ -> []
+                _ -> []
+              args = tripleArgs ++ entryArgs ++ ["--sha256sum", absSha]
+              cp = (Process.proc absExe args)
+                { Process.env = Just [("PATH", combined)]
+                , Process.cwd = Just stageDir
+                , Process.close_fds = True
+                }
+          result <- try (Process.readCreateProcessWithExitCode cp "") ::
+            IO (Either IOException (ExitCode, String, String))
+          case result of
+            Left err -> return (refuse ("module-envelope spawn failed: " ++ show err))
+            Right (exitCode, _stdoutText, stderrText) -> case exitCode of
+              ExitSuccess -> return (Right ())
+              _ -> return (refuse ("module-envelope failed: " ++ stderrText))
+
+-- | Read and decode every @.env.json@ with
+-- 'decodePackagedEnvelopeBytes'.
+readEnvelopeDocs :: [(FilePath, FilePath, FilePath)] -> IO (Either String [PackagedEnvelope])
+readEnvelopeDocs triples = do
+  results <- forM triples $ \(_, _, out) -> do
+    bytesResult <- try (BS.readFile out) :: IO (Either IOException BS.ByteString)
+    case bytesResult of
+      Left err -> return (Left ("cannot read envelope: " ++ show err) :: Either String PackagedEnvelope)
+      Right bytes -> case decodePackagedEnvelopeBytes bytes of
+        Left why -> return (Left why :: Either String PackagedEnvelope)
+        Right env -> return (Right env)
+  return (sequence results)
+
+-- | The standalone assembly inputs for decoded envelopes: the entry
+-- is @Main.main@ (the @:Main.main@ identity the launcher
+-- enforces).
+toEnvelopeAssembleSpec :: PureEnvelopeToJarSpec -> [PackagedEnvelope] -> ExecutableJarSpec
+toEnvelopeAssembleSpec spec envs = ExecutableJarSpec
+  { ejsBootArchiveJar = petjBootArchiveJar spec
+  , ejsEnvelopes = envs
+  , ejsEntryModuleName = "Main"
+  , ejsEntrySymbol = "main"
+  , ejsRtsClassesDir = petjRtsClassesDir spec
+  , ejsBcprovJar = petjBcprovJar spec
+  , ejsNativeDir = petjNativeDir spec
+  , ejsLicensesDir = petjLicensesDir spec
+  }
+
+-- | Compile source files via the module-envelope route to
+-- standalone executable JAR bytes in a fresh staging directory
+-- that is removed unconditionally.
+compileSourcesViaModuleEnvelopePureBytes
+  :: PureEnvelopeToJarSpec -> [FilePath] -> IO (Either String BS.ByteString)
+compileSourcesViaModuleEnvelopePureBytes spec sources = do
+  pre <- verifyEnvelopeInputs spec sources
+  case pre of
+    Left why -> return (Left why)
+    Right _ -> bracket mintStage cleanupStage $ \stageDir -> do
+      resolved <- resolveSources stageDir sources
+      case resolved of
+        Left why -> return (Left why)
+        Right triples -> do
+          absIncludes <- forM (petjIncludeDirs spec) $ \dir -> do
+            absResult <- try (makeAbsolute dir) :: IO (Either IOException FilePath)
+            case absResult of
+              Left err -> return (Left ("cannot resolve include dir: " ++ show err) :: Either String FilePath)
+              Right absDir -> return (Right absDir)
+          case sequence absIncludes of
+            Left why -> return (Left ("pure envelope-to-jar: " ++ why))
+            Right includeDirs -> do
+              let absSources = [absSrc | (absSrc, _, _) <- triples]
+              frontendResult <- runEnvelopeFrontend spec absSources includeDirs stageDir
+              case frontendResult of
+                Left why -> return (Left why)
+                Right _ -> do
+                  let envTriples =
+                        [(doc, src, stageDir </> modName <.> "env.json")
+                        | (src, modName, doc) <- triples]
+                  envelopeResult <- runModuleEnvelope spec triples envTriples stageDir
+                  case envelopeResult of
+                    Left why -> return (Left why)
+                    Right _ -> do
+                      docsResult <- readEnvelopeDocs envTriples
+                      case docsResult of
+                        Left why -> return (Left ("pure envelope-to-jar: " ++ why))
+                        Right envs -> case (petjPrune spec, petjBootLinksStoredJar spec) of
+                          (True, Just stored) ->
+                            assembleExecutableJarPrunedBytes stored (toEnvelopeAssembleSpec spec envs)
+                          (True, Nothing) ->
+                            return (refuse "prune needs the boot links stored archive")
+                          _ -> assembleExecutableJarBytes (toEnvelopeAssembleSpec spec envs)
+
+-- | Compile source files via the module-envelope route to a
+-- standalone executable JAR at @outJar@ in a fresh staging
+-- directory that is removed unconditionally.
+compileSourcesViaModuleEnvelopePure
+  :: PureEnvelopeToJarSpec -> [FilePath] -> FilePath -> IO (Either String ())
+compileSourcesViaModuleEnvelopePure spec sources outJar = do
+  bytes <- compileSourcesViaModuleEnvelopePureBytes spec sources
+  case bytes of
+    Left why -> return (Left why)
+    Right content -> do
+      mkResult <- try (createDirectoryIfMissing True (takeDirectory outJar))
+        :: IO (Either IOException ())
+      case mkResult of
+        Left err -> return (refuse ("cannot create output dir: " ++ show err))
+        Right _ -> do
+          writeResult <- try (BS.writeFile outJar content) :: IO (Either IOException ())
+          case writeResult of
+            Left err -> return (refuse ("cannot write " ++ outJar ++ ": " ++ show err))
+            Right _ -> return (Right ())

@@ -25,6 +25,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarInputStream;
@@ -522,6 +524,160 @@ public final class NativeClassFileWriterJvmCheck {
         "ok source-built pure executable " + jarName + " runs (" + want.length + "B, empty stderr)");
   }
 
+  /**
+   * Bound-corpus catch-stm leg: verify both classes, pin the worker
+   * counts ({@code 48 + 3 = 51} on {@code CatchStmEntry},
+   * {@code 42 + 3 = 45} on {@code Main}), then copy ONLY the jar to
+   * a fresh isolated directory and run {@code java -jar} there,
+   * requiring exit 0, empty stderr and the exact 70-byte stdout.
+   */
+  private static void verifyCatchStmPureJar(Path dir) throws Throwable {
+    Path jar = dir.resolve("CatchStmPure.jar");
+    require(Files.isRegularFile(jar), "missing catch-stm pure jar: " + jar);
+    try (JarFile jarFile = new JarFile(jar.toFile(), true)) {
+      byte[] entry = jarClassBytes(jarFile, "hs/main/CatchStmEntry.class");
+      byte[] main = jarClassBytes(jarFile, "hs/main/Main.class");
+      Files.createDirectories(dir.resolve("hs/main"));
+      Files.write(dir.resolve("hs/main/CatchStmEntry.class"), entry);
+      Files.write(dir.resolve("hs/main/Main.class"), main);
+      verify("CatchStmPure:CatchStmEntry", entry);
+      verify("CatchStmPure:Main", main);
+      int entryMethods = ClassFile.of().parse(entry).methods().size();
+      int mainMethods = ClassFile.of().parse(main).methods().size();
+      require(entryMethods == 48 + 3,
+          "CatchStmEntry method count is " + entryMethods + ", want 51");
+      require(mainMethods == 42 + 3,
+          "CatchStm Main method count is " + mainMethods + ", want 45");
+    }
+    Path isolated = Files.createTempDirectory("ghc-jvm-catchstm-pure-verify");
+    Path staged = isolated.resolve("CatchStmPure.jar");
+    Files.copy(jar, staged);
+    String java = ProcessHandle.current().info().command().orElse("java");
+    ProcessBuilder builder = new ProcessBuilder(
+        java, "--enable-native-access=ALL-UNNAMED", "-jar", staged.toString());
+    builder.directory(isolated.toFile());
+    Files.write(isolated.resolve("empty-stdin"), new byte[0]);
+    builder.redirectInput(isolated.resolve("empty-stdin").toFile());
+    Process child = builder.start();
+    byte[] out = child.getInputStream().readAllBytes();
+    byte[] err = child.getErrorStream().readAllBytes();
+    boolean finished = child.waitFor(120, TimeUnit.SECONDS);
+    require(finished, "catch-stm jar did not finish within 120s: " + staged);
+    require(child.exitValue() == 0,
+        "catch-stm jar exit " + child.exitValue() + ": " + staged);
+    byte[] want =
+        "success 707\nhandler-discards 4200\nhandler-writes 4207\nretry-bypass 11\n"
+            .getBytes(StandardCharsets.UTF_8);
+    require(want.length == 70, "catch-stm want is not 70 bytes: " + want.length);
+    require(Arrays.equals(out, want),
+        "catch-stm jar stdout mismatch: " + Arrays.toString(out));
+    require(err.length == 0,
+        "catch-stm jar stderr is not empty: " + new String(err, StandardCharsets.UTF_8));
+    checks++;
+    System.out.println("ok catch-stm pure executable runs the four rows (70B, empty stderr)");
+  }
+
+  /**
+   * Bound-corpus parked leg: verify {@code hs/main/Main.class},
+   * pin the worker count ({@code 24 + 3 = 27}), then copy ONLY the
+   * jar to a fresh isolated directory and run it with the live
+   * {@code DATA-before-EOF} protocol: hold stdin open, wait for the
+   * exact 10-byte {@code "Main: RDY\n"} readiness line on stderr,
+   * assert the child is still alive with 0 stdout bytes at
+   * {@code RDY}, write {@code "ping\n"} without closing stdin, read
+   * {@code "wakeup:ok\n"} and wait for exit 0 within 60s before
+   * closing stdin, then assert stderr is only {@code "Main: RDY\n"}.
+   */
+  private static void verifyParkedPureJar(Path dir) throws Throwable {
+    Path jar = dir.resolve("ParkedPure.jar");
+    require(Files.isRegularFile(jar), "missing parked pure jar: " + jar);
+    try (JarFile jarFile = new JarFile(jar.toFile(), true)) {
+      byte[] main = jarClassBytes(jarFile, "hs/main/Main.class");
+      Files.createDirectories(dir.resolve("hs/main"));
+      Files.write(dir.resolve("hs/main/Main.class"), main);
+      verify("ParkedPure:Main", main);
+      int mainMethods = ClassFile.of().parse(main).methods().size();
+      require(mainMethods == 24 + 3,
+          "Parked Main method count is " + mainMethods + ", want 27");
+    }
+    Path isolated = Files.createTempDirectory("ghc-jvm-parked-pure-verify");
+    Path staged = isolated.resolve("Main.jar");
+    Files.copy(jar, staged);
+    String java = ProcessHandle.current().info().command().orElse("java");
+    ProcessBuilder builder = new ProcessBuilder(
+        java, "--enable-native-access=ALL-UNNAMED", "-jar", staged.toString());
+    builder.directory(isolated.toFile());
+    Process child = builder.start();
+    OutputStream stdin = child.getOutputStream();
+    InputStream stdout = child.getInputStream();
+    InputStream stderr = child.getErrorStream();
+    byte[] wantRdy = "Main: RDY\n".getBytes(StandardCharsets.UTF_8);
+    require(wantRdy.length == 10, "RDY want is not 10 bytes");
+    byte[] wantWakeup = "wakeup:ok\n".getBytes(StandardCharsets.UTF_8);
+    require(wantWakeup.length == 10, "wakeup want is not 10 bytes");
+    byte[] rdy = readUntil(stdout, stderr, false, wantRdy, 60000);
+    require(Arrays.equals(rdy, wantRdy),
+        "parked jar RDY mismatch: " + Arrays.toString(rdy));
+    require(child.isAlive(), "parked jar exited before RDY");
+    require(stdout.available() == 0, "parked jar stdout is not empty at RDY");
+    byte[] ping = "ping\n".getBytes(StandardCharsets.UTF_8);
+    require(ping.length == 5, "ping is not 5 bytes");
+    stdin.write(ping);
+    stdin.flush();
+    byte[] wakeup = readUntil(stdout, stderr, true, wantWakeup, 60000);
+    require(Arrays.equals(wakeup, wantWakeup),
+        "parked jar wakeup mismatch: " + Arrays.toString(wakeup));
+    boolean finished = child.waitFor(60, TimeUnit.SECONDS);
+    require(finished, "parked jar did not finish within 60s: " + staged);
+    require(child.exitValue() == 0,
+        "parked jar exit " + child.exitValue() + ": " + staged);
+    stdin.close();
+    byte[] errRest = stderr.readAllBytes();
+    byte[] outRest = stdout.readAllBytes();
+    require(errRest.length == 0,
+        "parked jar stderr has trailing bytes: " + Arrays.toString(errRest));
+    require(outRest.length == 0,
+        "parked jar stdout has trailing bytes: " + Arrays.toString(outRest));
+    checks++;
+    System.out.println("ok parked pure executable runs the RDY/wakeup protocol (10B/10B)");
+  }
+
+  private static byte[] readUntil(
+      InputStream stdout, InputStream stderr, boolean wantStdout, byte[] want, long timeoutMs)
+      throws Throwable {
+    long deadline = System.currentTimeMillis() + timeoutMs;
+    byte[] buf = new byte[0];
+    while (System.currentTimeMillis() < deadline) {
+      InputStream in = wantStdout ? stdout : stderr;
+      int avail = in.available();
+      if (avail > 0) {
+        byte[] chunk = in.readNBytes(avail);
+        byte[] next = Arrays.copyOf(buf, buf.length + chunk.length);
+        System.arraycopy(chunk, 0, next, buf.length, chunk.length);
+        buf = next;
+        if (buf.length >= want.length) {
+          byte[] head = Arrays.copyOf(buf, want.length);
+          if (Arrays.equals(head, want)) {
+            require(buf.length == want.length,
+                "parked jar produced trailing bytes early: " + Arrays.toString(buf));
+            return head;
+          }
+          throw new AssertionError(
+              "NativeClassFileWriterJvmCheck failed: parked jar bytes mismatch: "
+                  + Arrays.toString(buf));
+        }
+      }
+      if (!wantStdout && stdout.available() > 0) {
+        throw new AssertionError(
+            "NativeClassFileWriterJvmCheck failed: parked jar stdout is not empty before RDY");
+      }
+      Thread.sleep(10);
+    }
+    throw new AssertionError(
+        "NativeClassFileWriterJvmCheck failed: parked jar timed out waiting for "
+            + new String(want, StandardCharsets.UTF_8));
+  }
+
   public static void main(String[] args) throws Throwable {
     require(args.length == 1, "usage: NativeClassFileWriterJvmCheck <emit-dir>");
     Path dir = Path.of(args[0]);
@@ -546,6 +702,11 @@ public final class NativeClassFileWriterJvmCheck {
     verifyStandalonePureExecutableJar(dir);
     verifySourceBuiltPureExecutableJar(dir, "HelloFromSourcePure.jar", "Hello JVM!\n");
     verifySourceBuiltPureExecutableJar(dir, "HelloChangedFromSourcePure.jar", "Hello Pure Haskell JVM!\n");
+    verifySourceBuiltPureExecutableJar(dir, "HelloCliPure.jar", "Hello JVM!\n");
+    verifySourceBuiltPureExecutableJar(dir, "HelloChangedCliPure.jar", "Hello Pure Haskell JVM!\n");
+    verifySourceBuiltPureExecutableJar(dir, "HelloPrunedPure.jar", "Hello JVM!\n");
+    verifyCatchStmPureJar(dir);
+    verifyParkedPureJar(dir);
     System.out.println(
         "NativeClassFileWriterJvmCheck: JVM verify-and-execute passed (" + checks + " checks)");
   }
