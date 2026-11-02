@@ -371,6 +371,23 @@ public final class WeakTrace {
     return drive(Weak.snapshotRegistry(), snap, budget);
   }
 
+  /**
+   * Runtime pass for the production {@code performGC} route ({@link
+   * ThreadCensus#collectRuntime}): like {@link #runPass(Fiber,
+   * RootSnapshot)}, but runtime closures ({@code Thunk} environments,
+   * {@code ApStack} frames, {@code ContinuationCapture} saves) trace their
+   * captured references instead of aborting the pass. The caller supplies
+   * the snapshot's fiber-owner index (identity to snapshot index); when
+   * {@code null} the pass builds it from the snapshot itself.
+   */
+  static PassResult runRuntimePass(
+      Fiber parked, RootSnapshot snap, IdentityHashMap<Fiber, Integer> fiberOwnerIndex) {
+    gate(parked, snap);
+    List<Weak> weaks = Weak.snapshotRegistry();
+    return drive(
+        weaks, snap, deriveBudget(snap, weaks.size(), System.nanoTime()), true, fiberOwnerIndex);
+  }
+
   private static void gate(Fiber parked, RootSnapshot snap) {
     if (parked == null || snap == null) {
       throw new NullPointerException("WeakTrace.runPass");
@@ -459,17 +476,20 @@ public final class WeakTrace {
     final boolean[] fiberLive;
     final boolean[] fiberRetained;
     final IdentityHashMap<Fiber, Integer> fiberOwnerIndex;
+    final boolean allowRuntimeClosures;
     boolean retainedDirty;
 
     TraceCtx(
         RootSnapshot snap,
         boolean[] fiberLive,
         boolean[] fiberRetained,
-        IdentityHashMap<Fiber, Integer> fiberOwnerIndex) {
+        IdentityHashMap<Fiber, Integer> fiberOwnerIndex,
+        boolean allowRuntimeClosures) {
       this.snap = snap;
       this.fiberLive = fiberLive;
       this.fiberRetained = fiberRetained;
       this.fiberOwnerIndex = fiberOwnerIndex;
+      this.allowRuntimeClosures = allowRuntimeClosures;
     }
 
     /** Drain the retention-delta flag into the fixed-point loop. */
@@ -489,16 +509,30 @@ public final class WeakTrace {
   }
 
   private static PassResult drive(List<Weak> weaks, RootSnapshot snap, Budget budget) {
+    return drive(weaks, snap, budget, false, null);
+  }
+
+  private static PassResult drive(
+      List<Weak> weaks,
+      RootSnapshot snap,
+      Budget budget,
+      boolean allowRuntimeClosures,
+      IdentityHashMap<Fiber, Integer> ownerIndex) {
     IdentityHashMap<Object, Boolean> marked = new IdentityHashMap<>();
     Ledger ledger = new Ledger(budget);
     boolean[] fiberLive = new boolean[snap.fibers().size()];
     boolean[] fiberRetained = new boolean[snap.fibers().size()];
     IdentityHashMap<Fiber, Integer> fiberOwnerIndex =
-        new IdentityHashMap<>(snap.fibers().size() * 2 + 1);
-    for (int i = 0; i < snap.fibers().size(); i++) {
-      fiberOwnerIndex.putIfAbsent(snap.fiberOwners().get(i), i);
+        ownerIndex != null
+            ? ownerIndex
+            : new IdentityHashMap<>(snap.fibers().size() * 2 + 1);
+    if (ownerIndex == null) {
+      for (int i = 0; i < snap.fibers().size(); i++) {
+        fiberOwnerIndex.putIfAbsent(snap.fiberOwners().get(i), i);
+      }
     }
-    TraceCtx ctx = new TraceCtx(snap, fiberLive, fiberRetained, fiberOwnerIndex);
+    TraceCtx ctx =
+        new TraceCtx(snap, fiberLive, fiberRetained, fiberOwnerIndex, allowRuntimeClosures);
     try {
       traceRoots(ctx, marked, ledger);
       // Root-phase retention is visible to the mandatory first round; only
@@ -979,6 +1013,18 @@ public final class WeakTrace {
     if (o instanceof Weak || o instanceof ByteArray || o instanceof NativeSegment) {
       return;
     }
+    if (o instanceof PromptTag) {
+      return;
+    }
+    if (o instanceof ContinuationCapture cc) {
+      cc.forEachSavedReference(ref -> {
+        ledger.beforeScan();
+        if (ref != null) {
+          offer(work, ref, marked, ledger);
+        }
+      });
+      return;
+    }
     if (o instanceof ThreadId t) {
       // Typed holder edge (H3), ahead of the administrative-capture guard:
       // the holder's fiber reference resolves through the snapshot's
@@ -1125,7 +1171,22 @@ public final class WeakTrace {
         offer(work, payload, marked, ledger);
         return;
       }
-      throw new UnsupportedRootException("unevaluated or blackholed thunk (U-THUNK-ENV)");
+      if (!ctx.allowRuntimeClosures) {
+        throw new UnsupportedRootException("unevaluated or blackholed thunk (U-THUNK-ENV)");
+      }
+      for (Object ref : t.refs()) {
+        ledger.beforeScan();
+        if (ref != null) {
+          offer(work, ref, marked, ledger);
+        }
+      }
+      if (t.blackholeOwner() != null && ctx.fiberOwnerIndex != null) {
+        Integer ownerIdx = ctx.fiberOwnerIndex.get(t.blackholeOwner());
+        if (ownerIdx != null && ctx.snap.fibers().get(ownerIdx).state != FiberState.DONE) {
+          markFiberOnto(ctx, ownerIdx, work, marked, ledger);
+        }
+      }
+      return;
     }
     if (o instanceof Thunk.RaiseClosure rc) {
       HsException ex = rc.exception();
@@ -1177,8 +1238,17 @@ public final class WeakTrace {
       }
       return;
     }
-    if (o instanceof ApStack) {
-      throw new UnsupportedRootException("suspended ApStack without a frame accessor (U-APSTACK)");
+    if (o instanceof ApStack ap) {
+      if (!ctx.allowRuntimeClosures) {
+        throw new UnsupportedRootException("suspended ApStack without a frame accessor (U-APSTACK)");
+      }
+      for (ApStack.FrameSnap frame : ap.frames()) {
+        ledger.beforeScan();
+        if (frame != null) {
+          offer(work, frame, marked, ledger);
+        }
+      }
+      return;
     }
     if (o instanceof HsException e) {
       Object p = e.payload();

@@ -112,6 +112,8 @@ final class Codegen {
       MethodTypeDesc.of(CD_long, CD_long, CD_Object, CD_long);
   static final ClassDesc CD_MONOTONIC_CLOCK = ClassDesc.of("ghcjvm.rts.MonotonicClock");
   static final MethodTypeDesc MT_MONOTONIC_CLOCK_NOW_NANOS = MethodTypeDesc.of(CD_long);
+  static final ClassDesc CD_WEAK = ClassDesc.of("ghcjvm.rts.Weak");
+  static final MethodTypeDesc MT_WEAK_PERFORMGC = MethodTypeDesc.of(CD_int, CD_FIBER);
   static final ClassDesc CD_S0_MANAGED_SNAPSHOT_OPS = ClassDesc.of("ghcjvm.rts.S0ManagedSnapshotOps");
   static final MethodTypeDesc MT_S0_REALM = MethodTypeDesc.of(CD_long);
   static final MethodTypeDesc MT_S0_CAPTURE =
@@ -5314,6 +5316,10 @@ final class Codegen {
         || Admission.S0_WRITEBACK_LABEL.equals(label)
         || Admission.S0_RELEASE_LABEL.equals(label)) {
       emitS0ManagedSnapshot(op, k, m);
+    } else if (Admission.PERFORM_MAJOR_GC_LABEL.equals(label)
+        || Admission.PERFORM_BLOCKING_MAJOR_GC_LABEL.equals(label)
+        || Admission.PERFORM_GC_LABEL.equals(label)) {
+      emitPerformGcForeign(op, k, m);
     } else if (Admission.SET_MAIN_THREAD_LABEL.equals(label)) {
       emitSetMainThread(op, k, m);
     } else {
@@ -5594,6 +5600,55 @@ final class Codegen {
     Local result = m.alloc(false);
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * Goal 0027 {@code performGC} rows: the exact {@code performMajorGC} /
+   * {@code performBlockingMajorGC} / {@code performGC} {@code foreign ccall
+   * safe static} function shapes {@code (void#) -> []} into the suspending
+   * {@code Weak.performGc} leg. The state token carries no value (validated
+   * zero-width, never loaded); all live caller locals are spilled onto the
+   * Haskell stack by the non-tail prologue (INV-STACK-003) while dead
+   * caller registers die in the cleared bank. {@code f.next =
+   * ContinueResume.frame()} is installed BEFORE the RTS call (RC-2; {@code
+   * Weak.performGc} re-asserts it), so the YIELD parks with a resume
+   * descriptor and the scheduler services the owed pass at the YIELD
+   * boundary before resuming into the caller's frame. Admission has already
+   * refused every other shape; the guards below stay as backstops.
+   */
+  private void emitPerformGcForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.PERFORM_MAJOR_GC_LABEL.equals(label)
+        && !Admission.PERFORM_BLOCKING_MAJOR_GC_LABEL.equals(label)
+        && !Admission.PERFORM_GC_LABEL.equals(label)) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"safe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 1
+        || !op.resultReps().isEmpty()) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    // The token carries no value and is never loaded: at every opt level the
+    // frontend passes the global void# here, which has no runtime
+    // representation (see the clock/report/belch rows). Validation only.
+    if (!zeroWidthArg(op.args().get(0), m)) {
+      throw new Failure(label + " state token is not void#");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+    // The non-tail prologue spills live caller locals onto f.rs so the
+    // cleared register bank below cannot strand live state (INV-STACK-003).
+    pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    // f.next = ContinueResume.frame() BEFORE the RTS call (RC-2).
+    cb.aload(1);
+    cb.invokestatic(CD_CONTINUE_RESUME, "frame", MT_CONTINUE_FRAME);
+    cb.putfield(CD_FIBER, "next", CD_INFO);
+    cb.aload(1);
+    cb.invokestatic(CD_WEAK, "performGc", MT_WEAK_PERFORMGC);
+    cb.ireturn(); // YIELD — the scheduler services the pass, then resumes via ContinueResume
   }
 
   /**

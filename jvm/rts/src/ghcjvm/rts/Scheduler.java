@@ -198,11 +198,13 @@ public final class Scheduler implements Waker {
    */
   private long censusEpoch;
   /**
-   * M1 hook: retained weak-death delivery records from BLOCK-boundary pass
-   * service ({@link #serviceBlockBoundaryPass}). The pass claims deaths and
-   * runs their C finalizers synchronously; each death's Haskell action still
-   * needs an RTS fiber, and that scheduling follow-up stays
-   * coordinator-owned, so the records wait here instead of being dropped.
+   * M1 hook: weak-death delivery records (see {@link #drainWeakDeaths}).
+   * The pass claims deaths and runs their C finalizers synchronously;
+   * each death's Haskell action is delivered by a spawned finalizer
+   * fiber ({@link #spawnFinalizerFibers}), never by retaining the
+   * death records here: the records are not accumulated once the
+   * fibers are spawned, so repeated {@code performGC} calls cannot
+   * grow this list or retain dead key/value/action references.
    * Guarded by {@link RtsLock#LOCK}. Drain via {@link #drainWeakDeaths}.
    */
   private final ArrayList<WeakTrace.Death> pendingWeakDeaths = new ArrayList<>();
@@ -1456,10 +1458,11 @@ public final class Scheduler implements Waker {
   }
 
   /**
-   * M1 hook: take and clear the retained weak-death delivery records (see
-   * {@link #pendingWeakDeaths}) for the coordinator-owned Haskell-finalizer
-   * scheduling follow-up. Takes {@link RtsLock#LOCK}. Never null; empty when
-   * no serviced pass has claimed deaths since the last drain.
+   * M1 hook: take and clear weak-death delivery records (see
+   * {@link #pendingWeakDeaths}). Deaths are delivered by spawned
+   * finalizer fibers, never retained here, so this is empty in
+   * normal service (non-empty only when a caller explicitly stages
+   * records). Takes {@link RtsLock#LOCK}. Never null.
    */
   List<WeakTrace.Death> drainWeakDeaths() {
     synchronized (RtsLock.LOCK) {
@@ -1476,9 +1479,9 @@ public final class Scheduler implements Waker {
    * M1 hook: the production BLOCK-boundary pass-service caller. Runs one
    * stopped-world collection ({@link Weak#servicePassIfOwed}, reusing {@link
    * WeakSnapshotTaker#take} / {@link WeakTrace#runPass} / {@link
-   * ThreadCensus#collect} exactly) when a pass is owed, then retains any
-   * claimed deaths for the coordinator-owned finalizer follow-up (see
-   * {@link #drainWeakDeaths}).
+   * ThreadCensus#collect} exactly) when a pass is owed, then delivers
+   * any claimed deaths via spawned finalizer fibers (never retained
+   * in {@link #pendingWeakDeaths}).
    *
    * <p>Stopped-world contract: services only single-capability schedulers
    * (the single owner at the BLOCK boundary; the multi-cap handshake makes
@@ -1508,10 +1511,212 @@ public final class Scheduler implements Waker {
     if (result == null || result.pass == null || result.pass.deathRecords.isEmpty()) {
       return result;
     }
-    synchronized (RtsLock.LOCK) {
-      pendingWeakDeaths.addAll(result.pass.deathRecords);
-    }
+    spawnFinalizerFibers(caps.get(0), null, result.pass.deathRecords);
     return result;
+  }
+
+  /**
+   * Yield-boundary pass service for the production {@code performGC} route.
+   * When this single-capability scheduler owes a pass and {@code f} yielded
+   * with a resume descriptor, runs one stopped-world collection over a
+   * synthetic gate fiber (the yielding fiber itself is mid-flight and can
+   * never serve as the BLOCKED pass entry). Claimed deaths are delivered
+   * via spawned finalizer fibers exactly as in {@link
+   * #serviceBlockBoundaryPass} (never retained in {@link #pendingWeakDeaths}),
+   * and every death with a Haskell action
+   * spawns a finalizer fiber AHEAD of {@code f} so actions delivered by
+   * this {@code performGC} run before {@code performGC} returns to {@code
+   * f}. Skips (preserving the owed pass) on a multi-cap scheduler, with
+   * no owed pass, or when {@code f} carries no resume descriptor.
+   *
+   * <p>Caller holds no {@link RtsLock#LOCK}.
+   *
+   * @return the collection result, or {@code null} when service was
+   *     skipped or no pass was owed
+   * @throws NullPointerException when {@code c} or {@code f} is null
+   */
+  ThreadCensus.CollectResult serviceYieldBoundaryPass(Capability c, Fiber f) {
+    if (c == null || f == null) {
+      throw new NullPointerException("serviceYieldBoundaryPass");
+    }
+    if (caps.size() != 1) {
+      return null;
+    }
+    if (!Weak.isPendingPass() || !Dispatcher.hasResumeNext(f.next)) {
+      return null;
+    }
+    Fiber gate = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    gate.pushInfo(Stop.frame(0, 1));
+    gate.state = FiberState.BLOCKED;
+    gate.next = ReEnter.frame();
+    ThreadCensus.CollectResult result = Weak.servicePassIfOwed(this, gate);
+    if (result == null || result.pass == null || result.pass.deathRecords.isEmpty()) {
+      return result;
+    }
+    spawnFinalizerFibers(c, f, result.pass.deathRecords);
+    return result;
+  }
+
+  /**
+   * Normal-return frame for spawned Haskell-finalizer fibers. Sits right
+   * above the {@link CatchFrame} on the finalizer stack: a normal return
+   * pops this frame plus the catch frame and falls into {@code Stop},
+   * while a synchronous {@code Raise} or an asynchronous {@code
+   * AsyncUnwind} pops this frame and stops at the {@link CatchFrame},
+   * whose {@code unwind} installs {@link #FINALIZER_SWALLOW_HANDLER}.
+   * A custom guard is not used here because {@link AsyncUnwind} only
+   * stops at {@link CatchFrame#isFrame} frames on {@code throwTo}.
+   */
+  private static final class FinalizerReturn extends Code {
+    private FinalizerReturn() {}
+
+    @Override
+    public int run(int label, Fiber f) {
+      if (label != 0) {
+        return f.fault("weak finalizer return label " + label);
+      }
+      f.popR(); // FINALIZER_NORMAL_RETURN
+      f.popR(); // CatchFrame.frame()
+      f.popR(); // FINALIZER_SWALLOW_HANDLER
+      f.popW(); // savedMask
+      return Abi.RETURN;
+    }
+
+    @Override
+    public int unwind(Fiber f) {
+      f.popR(); // FINALIZER_NORMAL_RETURN
+      return Abi.RAISE;
+    }
+
+    @Override
+    public Info info(int label) {
+      if (label != 0) {
+        throw new IllegalArgumentException("weak finalizer return label " + label);
+      }
+      return FINALIZER_NORMAL_RETURN;
+    }
+  }
+
+  private static final FinalizerReturn FINALIZER_NORMAL_RETURN_CODE = new FinalizerReturn();
+
+  private static final Info FINALIZER_NORMAL_RETURN =
+      Info.block(FINALIZER_NORMAL_RETURN_CODE, 0, Abi.RETURN_POINT, "<weak-finalizer-return>", 0, 0, 0, 0);
+
+  /**
+   * Swallow handler for spawned Haskell-finalizer fibers, entered via the
+   * standard {@link CatchFrame} on synchronous {@code Raise} or
+   * asynchronous {@code AsyncUnwind}. Clears the delivered exception and
+   * returns through the installed {@link MaskFrame} into {@code Stop},
+   * so a dead weak's action never kills its neighbors.
+   */
+  private static final class FinalizerSwallow extends Code {
+    private FinalizerSwallow() {}
+
+    @Override
+    public int run(int label, Fiber f) {
+      if (label != 0) {
+        return f.fault("weak finalizer swallow label " + label);
+      }
+      f.r[0] = null;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      if (label != 0) {
+        throw new IllegalArgumentException("weak finalizer swallow label " + label);
+      }
+      return FINALIZER_SWALLOW_HANDLER;
+    }
+  }
+
+  private static final FinalizerSwallow FINALIZER_SWALLOW_CODE = new FinalizerSwallow();
+
+  private static final Info FINALIZER_SWALLOW_HANDLER =
+      Info.blockWithFormal(
+          FINALIZER_SWALLOW_CODE, 0, Abi.FUNCTION, "<weak-finalizer-swallow>", 0, 1, 1, 0, 0);
+
+  /**
+   * Entry block for spawned Haskell-finalizer fibers: void-applies the
+   * delivery action in {@code r[0]} (cleared first, never retained), then
+   * returns into the {@link #FINALIZER_NORMAL_RETURN} frame above the
+   * {@link CatchFrame}.
+   */
+  private static final class FinalizerBoot extends Code {
+    private FinalizerBoot() {}
+
+    @Override
+    public int run(int label, Fiber fiber) {
+      if (label != 0) {
+        return fiber.fault("weak finalizer boot label " + label);
+      }
+      Object action = fiber.r[0];
+      fiber.r[0] = null;
+      return Apply.applyVoid(fiber, action);
+    }
+
+    @Override
+    public Info info(int label) {
+      if (label != 0) {
+        throw new IllegalArgumentException("weak finalizer boot label " + label);
+      }
+      return FINALIZER_ENTRY;
+    }
+  }
+
+  private static final FinalizerBoot FINALIZER_BOOT_CODE = new FinalizerBoot();
+
+  private static final Info FINALIZER_ENTRY =
+      Info.blockWithFormal(FINALIZER_BOOT_CODE, 0, Abi.FUNCTION, "<weak-finalizer>", 0, 1, 1, 0, 0);
+
+  /**
+   * Spawn one unmasked finalizer fiber per claimed death with a non-null
+   * Haskell action. Each fiber runs on capability 0 under the standard
+   * {@link CatchFrame} (pushed with {@link #FINALIZER_SWALLOW_HANDLER}
+   * and {@link Abi#UNMASKED} above {@code Stop}, with {@link
+   * #FINALIZER_NORMAL_RETURN} above the catch frame): normal returns pop
+   * both frames into {@code Stop}, while synchronous {@code Raise} and
+   * asynchronous {@code AsyncUnwind} both stop at the catch frame and
+   * enter the swallow handler, so uncaught action exceptions die with
+   * the fiber, never with a neighbor. When {@code resumeAfter} is queued
+   * on {@code c}, it moves to the tail behind the newly spawned fibers
+   * so actions delivered by this {@code performGC} run before {@code
+   * performGC} returns to it ({@code null} for the BLOCK path, whose
+   * parked fiber is not queued). Takes {@link RtsLock#LOCK}.
+   */
+  private void spawnFinalizerFibers(
+      Capability c, Fiber resumeAfter, List<WeakTrace.Death> deaths) {
+    synchronized (RtsLock.LOCK) {
+      boolean spawned = false;
+      for (WeakTrace.Death d : deaths) {
+        if (d.action == null) {
+          continue;
+        }
+        Fiber fin = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+        fin.capId = 0;
+        fin.mask = Abi.UNMASKED;
+        fin.scheduler = this;
+        fin.asyncHarness = caps.get(0).async;
+        fin.state = FiberState.RUNNING;
+        fin.yieldToScheduler = true;
+        fin.pushInfo(Stop.frame(0, 0));
+        CatchFrame.push(fin, FINALIZER_SWALLOW_HANDLER, Abi.UNMASKED);
+        fin.pushInfo(FINALIZER_NORMAL_RETURN);
+        fin.next = FINALIZER_ENTRY;
+        fin.r[0] = d.action;
+        fin.capabilityLocked = false;
+        fin.osBound = false;
+        fin.id = allocIdLocked();
+        fin.threadId = ThreadId.forFiber(fin);
+        registry.add(fin);
+        enqueueLocked(fin);
+        trace.add("spawn-weak-finalizer " + fin.id + " cap=0");
+        spawned = true;
+      }
+      if (spawned && resumeAfter != null && c.runq.remove(resumeAfter)) {
+        c.runq.addLast(resumeAfter);
+      }
+    }
   }
 
   /**
@@ -1632,13 +1837,18 @@ public final class Scheduler implements Waker {
       synchronized (RtsLock.LOCK) {
         trace.add("yield " + f.id);
       }
+      // M1 hook: YIELD-boundary pass service for the production performGC
+      // route (single-cap stopped world only; malformed yields skip with
+      // the owed pass preserved). Claimed deaths spawn finalizer fibers
+      // ahead of f, so performGC-due actions run before f resumes.
+      serviceYieldBoundaryPass(c, f);
     } else if (st == Abi.BLOCK) {
       synchronized (RtsLock.LOCK) {
         trace.add("block " + f.id);
       }
       // M1 hook: BLOCK-boundary pass service (single-cap stopped world only;
       // malformed boundaries skip with the owed pass preserved). Claimed
-      // deaths are retained for the coordinator-owned finalizer follow-up.
+      // deaths spawn finalizer fibers (never retained).
       serviceBlockBoundaryPass(f);
     } else if (st == Abi.DONE) {
       synchronized (RtsLock.LOCK) {

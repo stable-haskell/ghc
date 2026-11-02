@@ -140,17 +140,18 @@ class WeakEmitRunTests(unittest.TestCase):
         })
 
     def run_mode(self, mode: str, expected_err: str = "") -> str:
+        java = _jdk_tool("java")
         cp = PATHSEP.join(str(p) for p in (self.classes, self.rts, self.compiler))
         rec = jvm_sandbox.launch(
-            [str(_jdk_tool("java")), "-Xmx1g", "-Xverify:all",
+            [str(java), "-Xmx1g", "-Djava.io.tmpdir={work}", "-Xverify:all",
              "-XX:ErrorFile={work}/hs_err_%p.log",
              "-cp", cp, "ghcjvm.compiler.WeakEmitRun", str(self.docs), mode],
             readable=[self.classes, self.rts, self.compiler, self.docs],
-            timeout=30, cpu_seconds=30, jdk=None)
-        self.assertEqual(rec.exit, 0, f"{mode}: {rec.stdout[-2000:]}")
-        self.assertEqual(rec.stderr, expected_err,
+            timeout=30, cpu_seconds=30, jdk=java.parent.parent)
+        self.assertEqual(rec.returncode, 0, f"{mode}: {rec.stdout[-2000:]}")
+        self.assertEqual(rec.stderr.decode("utf-8"), expected_err,
                          f"{mode} stderr: {rec.stderr[:1500]}")
-        return rec.stdout
+        return rec.stdout.decode("utf-8")
 
     def test_func(self) -> None:
         self.assertEqual(

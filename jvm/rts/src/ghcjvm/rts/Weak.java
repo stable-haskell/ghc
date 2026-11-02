@@ -5,6 +5,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
 
@@ -681,13 +682,38 @@ public final class Weak {
   }
 
   /**
+   * Goal 0027 {@code performGC} RTS entry: the generated {@code
+   * performMajorGC} / {@code performBlockingMajorGC} / {@code performGC}
+   * lowering calls here after spilling live caller locals onto the Haskell
+   * stack (INV-STACK-003) and installing a resume point. Stale reference
+   * registers are cleared first so dead references sitting in caller
+   * registers are not retained across the safe point, then the owed pass is
+   * recorded. The pass itself runs at the next serviced boundary (YIELD
+   * with a resume descriptor, or BLOCK), never here in mutator context.
+   * Returns {@link Abi#YIELD} so the fiber parks and the scheduler services
+   * the owed pass before resuming it.
+   *
+   * @throws NullPointerException when {@code f} is null
+   */
+  public static int performGc(Fiber f) {
+    if (f == null) {
+      throw new NullPointerException("performGC fiber");
+    }
+    Arrays.fill(f.r, null);
+    f.next = ContinueResume.frame();
+    requestPass();
+    return Abi.YIELD;
+  }
+
+  /**
    * M1 hook: run one owed collection at a BLOCK boundary, or do nothing.
    * When a pass is owed (registry trigger or {@link #requestPass}), runs
    * the real semantic pass over the live scheduler via {@link
-   * ThreadCensus#collect} and returns its result (claimed deaths ride in
-   * {@code result.pass.deathRecords} for the coordinator-owned finalizer
-   * follow-up; C finalizers already ran synchronously inside the pass).
-   * When no pass is owed, returns {@code null} without running anything.
+   * ThreadCensus#collectRuntime} and returns its result (claimed deaths
+   * ride in {@code result.pass.deathRecords} for the coordinator-owned
+   * finalizer follow-up; C finalizers already ran synchronously inside the
+   * pass). When no pass is owed, returns {@code null} without running
+   * anything.
    *
    * <p>Call only with the world stopped at a GC safe point: the
    * single-cap owner at the BLOCK boundary first, holding no locks.
@@ -710,7 +736,7 @@ public final class Weak {
     if (!pendingPass) {
       return null;
     }
-    return ThreadCensus.collect(sched, parked);
+    return ThreadCensus.collectRuntime(sched, parked);
   }
 
   /** Test isolation: drop the registry and reset pass bookkeeping. */

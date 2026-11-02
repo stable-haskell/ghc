@@ -5353,6 +5353,18 @@ compiler-s0-managed-span-check: rts-build-fast compiler-build-fast compiler-test
 	@mkdir -p "$(BUILD_ROOT)/tmp"
 	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.S0ManagedSpanCompilerCheck </dev/null
 
+.PHONY: rts-weak-check
+rts-weak-check: rts-build-fast rts-test-build-fast ## Check Goals 0027/0012 semantic reachability: WeakCheck + accessors + snapshot taker + thread-observe census
+	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.WeakCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.WeakAccessorsCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.WeakSnapshotTakerCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThreadObserveCheck </dev/null
+
+.PHONY: compiler-weak-qual-source-check
+compiler-weak-qual-source-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Check Goals 0027/0012 weak end-to-end compiler/codegen admission & performGC lowering + qualification programs
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.WeakQualSourceCheck </dev/null
+
 rts-active-inbox-throwto-check: rts-test-build ## Run ActiveInboxThrowToCheck D-014 self-dispatch repro (Goal 0023)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ActiveInboxThrowToCheck </dev/null
 

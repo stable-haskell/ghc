@@ -116,6 +116,19 @@ public final class Admission {
   static final String S0_RELEASE_LABEL = "ghcjvm_s0_release_v1";
 
   /**
+   * Goal 0027 {@code performGC} rows: the three exact {@code foreign ccall
+   * safe static} function labels of {@code GHC.Internal.System.Mem}
+   * ({@code performMajorGC}, {@code performBlockingMajorGC}, {@code
+   * performGC}) each taking the single void state token and returning no
+   * result. Any other label, conv, safety, target, function flag, arity,
+   * or result rep stays refused (in particular the {@code unsafe} and
+   * non-function shapes).
+   */
+  static final String PERFORM_MAJOR_GC_LABEL = "performMajorGC";
+  static final String PERFORM_BLOCKING_MAJOR_GC_LABEL = "performBlockingMajorGC";
+  static final String PERFORM_GC_LABEL = "performGC";
+
+  /**
    * ADR 0015 v5 no-libdw disabled-profile rows: the four exact {@code ccall
    * unsafe static} function call shapes plus the two function-label
    * literals. Disabled semantics proven by the pinned-oracle evidence in
@@ -1519,7 +1532,7 @@ public final class Admission {
               // every other foreign op still dies in needFeature (ADR 0015).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -2175,6 +2188,34 @@ public final class Admission {
         return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
       }
       return false;
+    }
+
+    /**
+     * Goal 0027 {@code performGC} rows: the exact {@code foreign ccall
+     * safe static} function shapes {@code performMajorGC(void#)},
+     * {@code performBlockingMajorGC(void#)}, and {@code performGC(void#)},
+     * each with no result. Any other label, conv, safety, target,
+     * function flag, arity, token rep, or result rep stays refused.
+     */
+    boolean performGcForeign(OpE op) {
+      Op o = op.op();
+      if (!"ccall".equals(o.conv())
+          || !"safe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())) {
+        return false;
+      }
+      String label = o.name();
+      if (!PERFORM_MAJOR_GC_LABEL.equals(label)
+          && !PERFORM_BLOCKING_MAJOR_GC_LABEL.equals(label)
+          && !PERFORM_GC_LABEL.equals(label)) {
+        return false;
+      }
+      if (op.args().size() != 1 || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(0));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
     /**

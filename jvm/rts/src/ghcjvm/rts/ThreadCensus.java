@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.util.IdentityHashMap;
 import java.util.Objects;
 
 /**
@@ -109,6 +110,50 @@ public final class ThreadCensus {
       }
       epoch.bind(snap);
       WeakTrace.PassResult pass = WeakTrace.runPass(parked, snap);
+      if (pass.aborted) {
+        return new CollectResult(Outcome.ABORTED, pass, pass.abortReason);
+      }
+      if (!epoch.publish(pass)) {
+        return new CollectResult(
+            Outcome.STALE, pass, "epoch superseded, consumed, or evidence mismatch");
+      }
+      return new CollectResult(Outcome.PUBLISHED, pass, null);
+    }
+  }
+
+  /**
+   * Run one stopped-world collection for {@code sched} with runtime-closure
+   * tracing enabled ({@link WeakTrace#runRuntimePass}). This is the
+   * production {@code performGC} route: unlike {@link #collect}, the pass
+   * traces {@code Thunk} environments, {@code ApStack} frames, and {@code
+   * ContinuationCapture} saves instead of aborting on them, because the
+   * serviced fiber's own registers and stack may hold unevaluated or
+   * suspended closures at the yield safe point. The staged census publishes
+   * exactly as in {@link #collect}.
+   *
+   * <p>Call only with the world stopped at a GC safe point, as in {@link
+   * #collect}.
+   *
+   * @throws NullPointerException when {@code sched} or {@code parked} is null
+   * @throws IllegalStateException when the pass gate refuses {@code parked}
+   */
+  public static CollectResult collectRuntime(Scheduler sched, Fiber parked) {
+    Objects.requireNonNull(sched, "ThreadCensus.collectRuntime scheduler");
+    Objects.requireNonNull(parked, "ThreadCensus.collectRuntime parked");
+    try (Epoch epoch = begin(sched)) {
+      RootSnapshot snap;
+      try {
+        snap = WeakSnapshotTaker.take(sched);
+      } catch (RootSnapshot.SnapshotFailedException e) {
+        return new CollectResult(Outcome.SNAPSHOT_FAILED, null, e.getMessage());
+      }
+      epoch.bind(snap);
+      IdentityHashMap<Fiber, Integer> ownerIndex =
+          new IdentityHashMap<>(snap.fibers().size() * 2 + 1);
+      for (int i = 0; i < snap.fibers().size(); i++) {
+        ownerIndex.putIfAbsent(snap.fiberOwners().get(i), i);
+      }
+      WeakTrace.PassResult pass = WeakTrace.runRuntimePass(parked, snap, ownerIndex);
       if (pass.aborted) {
         return new CollectResult(Outcome.ABORTED, pass, pass.abortReason);
       }

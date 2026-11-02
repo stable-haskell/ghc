@@ -88,6 +88,11 @@ class Record:
     ended: str | None  # "timeout" or "output cap" when the reader ended the run
     fatal_error_report: str | None
 
+    @property
+    def returncode(self) -> int:
+        """Alias for `status` (matches `subprocess`/`procgroup` spelling)."""
+        return self.status
+
 
 class UnsafePath(ValueError):
     """A path that the profile text cannot hold safely."""
