@@ -143,6 +143,14 @@ public final class CaseAlternativeAdmissionCheck {
         Map.entry("externals", List.of())));
   }
 
+  /** Copy of the fixture profile with {@code jstg_abi} set, so V2.6 matches {@code version}. */
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> withJstgAbi(Map<String, Object> value, String abi) {
+    Map<String, Object> profile = new LinkedHashMap<>((Map<String, Object>) value.get("profile"));
+    profile.put("jstg_abi", abi);
+    return profile;
+  }
+
   private static Fixture read(Map<String, Object> value) throws Json.Refused {
     Doc doc = Reader.read(Json.render(value).getBytes(StandardCharsets.UTF_8));
     Bind entry = null;
@@ -262,11 +270,13 @@ public final class CaseAlternativeAdmissionCheck {
           function("bottom", List.of(binder("bottomArg", List.of("int"))), loop, claimed),
           function("entry", List.of(binder("seed", List.of("int"))), empty, false)), false, 0);
       value.put("version", "2.2-draft");
+      value.put("profile", withJstgAbi(value, "jstg-2.2-draft"));
       Fixture fixture = read(value);
       if (claimed) emits("2.2 empty-alts dead-end path unchanged", fixture);
       else refused("empty-alts missing claim stays refused", fixture,
           "case with no alternatives calls " + MODULE + ".bottom, which carries no dead_end claim");
       value.put("version", "2.1-draft");
+      value.put("profile", withJstgAbi(value, "jstg-2.1-draft"));
       // No dead_end key on the older-version fixture, so it reaches the alts guard.
       if (!claimed) {
         try {

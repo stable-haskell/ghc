@@ -161,6 +161,13 @@ public final class AssembleExecutable {
         if (e.isDirectory()) {
           continue;
         }
+        // Refuse a raw entry that is not a rooted relative path before
+        // normalization: normalizeEntryName drops empty segments
+        // (including a leading "/"), so a leading slash must be caught
+        // on the raw spelling, not only after normalization.
+        if (raw.contains("..") || raw.startsWith("/") || raw.contains("\\")) {
+          throw new IOException("program jar has unsafe entry " + raw);
+        }
         // Normalize before any tracking: two spellings of one path
         // ("a/b" and "a/./b") must refuse as duplicates instead of
         // silently overwriting each other on extraction.

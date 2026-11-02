@@ -61,7 +61,7 @@ public final class LiteralAdmissionRangeCheck {
   }
 
   private static String bits(String kind, String value) {
-    return "{\"l\":\"" + kind + "\",\"bits\":\"" + value + "\"}";
+    return "{\"bits\":\"" + value + "\",\"l\":\"" + kind + "\"}";
   }
 
   private static String litExpr(String literal) {
@@ -210,9 +210,9 @@ public final class LiteralAdmissionRangeCheck {
   }
 
   private static String int8PlusBody(String literal) {
-    return "{\"e\":\"op\",\"op\":{\"k\":\"primop\",\"name\":\"plusInt8#\"}," +
-        "\"args\":[{\"var\":{\"entity\":\"binding\",\"name\":\"x\",\"ns\":\"v\",\"ord\":0}}," +
-        "{\"lit\":" + literal + "}],\"result_reps\":[\"int8\"]}";
+    return "{\"args\":[{\"var\":{\"entity\":\"binding\",\"name\":\"x\",\"ns\":\"v\",\"ord\":0}}," +
+        "{\"lit\":" + literal + "}],\"e\":\"op\",\"op\":{\"k\":\"primop\",\"name\":\"plusInt8#\"}," +
+        "\"result_reps\":[\"int8\"]}";
   }
 
   private static void contextCases() throws Exception {
@@ -231,10 +231,10 @@ public final class LiteralAdmissionRangeCheck {
   private static String caseExpression(String alternative) {
     String wild = "{\"id\":{\"entity\":\"binding\",\"name\":\"wild\",\"ns\":\"v\",\"ord\":1}," +
         "\"reps\":[\"int8\"]}";
-    return "{\"e\":\"case\",\"scrut\":" + litExpr(number("int8", "0")) +
-        ",\"binder\":" + wild + ",\"alt_type\":{\"rep\":\"int8\",\"t\":\"prim\"}," +
+    return "{\"alt_type\":{\"rep\":\"int8\",\"t\":\"prim\"}," +
         "\"alts\":[{\"binders\":[],\"con\":{\"c\":\"lit\",\"lit\":" + alternative +
-        "},\"rhs\":" + litExpr(number("int8", "0")) + "}]}";
+        "},\"rhs\":" + litExpr(number("int8", "0")) + "}]," +
+        "\"binder\":" + wild + ",\"e\":\"case\",\"scrut\":" + litExpr(number("int8", "0")) + "}";
   }
 
   private static void staticWordCases() throws Exception {
