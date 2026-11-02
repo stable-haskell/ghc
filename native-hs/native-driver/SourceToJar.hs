@@ -209,6 +209,8 @@ module SourceToJar
   , checkDiscoveredEntry
   , discoveryArgs
   , frontendBaseArgs
+  , frontendCompileArgs
+  , frontendImportDir
   , digestDiscoveredHelpers
   , helperUnitSources
   , checkHelpersStable
@@ -423,6 +425,18 @@ data JarRequest = JarRequest
   , jrCpuSecs :: !Double
   , jrCaps :: !CaptureCaps
   , jrSource :: !FilePath
+  -- | Caller spelling of the entry source, denoting the same file as
+  -- 'jrSource' (cgrun016: a relative @cgrun016.hs@ stays relative).
+  -- The compile frontend receives this spelling so GHC records
+  -- native-style relative SrcSpans (HasCallStack locations); every
+  -- staging, identity, digest, manifest-agreement, and policy use
+  -- keeps the canonical absolute 'jrSource'.
+  , jrSourceDisplay :: !FilePath
+  -- | Absolute driver working directory at CLI time. The compile
+  -- frontend runs with this cwd so a relative display spelling
+  -- resolves exactly as it would for native GHC. The driver never
+  -- chdirs, so capturing it once at request time is exact.
+  , jrDriverCwd :: !FilePath
   , jrOutput :: !FilePath
   , jrOpt :: !String
   , jrFrontendChecks :: ![FrontendCheck]
@@ -1776,9 +1790,14 @@ runBoundPipeline :: Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (E
 runBoundPipeline Nothing = runPipelineTimed
 runBoundPipeline (Just verifier) = \timing -> runPipelineTimedWithVerifier timing verifier
 
--- The staged frontend uses its owned GHC output directory as cwd. All
--- frontend paths are absolute, and that directory is already a caller-owned
--- writable root in the compiler policy (which grants its metadata access).
+-- The staged compile frontend runs with the driver working directory
+-- as cwd (see the 'runStagedPipeline' call site): outputs stay
+-- absolute (@-outputdir@/@--jstg-out@ point into owned staging),
+-- while the entry-source spelling is the caller's, so a relative
+-- target resolves exactly as it would for native GHC. The compiler
+-- policy grants are absolute, so the same readable files stay
+-- covered; the GHC output directory remains a caller-owned writable
+-- root for its metadata access.
 runBoundPipelineIn :: FilePath -> Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
 runBoundPipelineIn cwd Nothing timing req = runPipelineTimedIn cwd timing req
 runBoundPipelineIn cwd (Just verifier) timing req =
@@ -2955,16 +2974,24 @@ bindJavaExec _ann resources =
 bootPaths :: DiscoveredResources -> [FilePath]
 bootPaths resources = [bootPath doc | doc <- bootDocs resources]
 
--- | Frontend base argv shared by compilation and pre-frontend
--- discovery: the opt level, lint check flags, and the hermetic GHC
--- invocation (@-no-link@, ambient package state disabled, owned
--- output dir, the single @-i@ source directory, the entry source).
--- Both argv are built from this one definition, so discovery cannot
--- drift from the compile it precedes; only the output flag differs
--- (@--jstg-out@ versus @--discover-sources@). Mirrors the reference
--- step.
-frontendBaseArgs :: JarRequest -> FilePath -> [String]
-frontendBaseArgs req ghcDir =
+-- | Frontend import directory for one entry-source spelling: GHC's
+-- bare @-i@ resets the import list (dropping even the implicit cwd),
+-- so an empty directory part (a bare @Main.hs@) maps to @.@, exactly
+-- like native GHC resolving the target against its own cwd.
+frontendImportDir :: FilePath -> FilePath
+frontendImportDir spelling = case takeDirectory spelling of
+  "" -> "."
+  dir -> dir
+
+-- | Shared frontend flag core: the opt level, lint check flags, and
+-- the hermetic GHC invocation (@-no-link@, ambient package state
+-- disabled, owned absolute output dir). The entry-source spelling
+-- (import dir plus target) is supplied by the caller, so discovery
+-- and compilation cannot drift in flags while differing in spelling
+-- (see 'frontendBaseArgs' / 'frontendCompileArgs'). Mirrors the
+-- reference step.
+frontendFlagCore :: JarRequest -> FilePath -> [String]
+frontendFlagCore req ghcDir =
   [ jrOpt req ]
   ++ map frontendCheckFlag (jrFrontendChecks req)
   ++ [ "-no-link"
@@ -2976,11 +3003,34 @@ frontendBaseArgs req ghcDir =
      , "-no-user-package-db"
      , "-package-env", "-"
      , "-outputdir", ghcDir
-     , "-i" ++ takeDirectory (jrSource req)
+     ]
+
+-- | Frontend base argv for pre-frontend discovery: the shared flag
+-- core plus the CANONICAL absolute entry source. The strict manifest
+-- parser and the discovery agreement need canonical paths, so
+-- discovery keeps the absolute spelling.
+frontendBaseArgs :: JarRequest -> FilePath -> [String]
+frontendBaseArgs req ghcDir =
+  frontendFlagCore req ghcDir
+  ++ [ "-i" ++ frontendImportDir (jrSource req)
      , jrSource req
      ]
 
--- | The JSTG-stage request: frontend argv mirrors the reference step.
+-- | Frontend argv for compilation: the shared flag core plus the
+-- CALLER spelling of the entry source (cgrun016: a relative
+-- @cgrun016.hs@ stays relative, with @-i.@ for the bare name) so GHC
+-- records native-style relative SrcSpans (HasCallStack locations) in
+-- the compiled output. Run with 'jrDriverCwd' as cwd.
+frontendCompileArgs :: JarRequest -> FilePath -> [String]
+frontendCompileArgs req ghcDir =
+  frontendFlagCore req ghcDir
+  ++ [ "-i" ++ frontendImportDir (jrSourceDisplay req)
+     , jrSourceDisplay req
+     ]
+
+-- | The JSTG-stage request: frontend argv mirrors the reference step,
+-- with the caller spelling of the entry source (see
+-- 'frontendCompileArgs') so GHC records native-style SrcSpans.
 pipelineRequest :: JarRequest -> InstalledLayout -> FilePath -> FilePath -> FilePath -> PipelineRequest
 pipelineRequest req layout jstgDir ghcDir jstgFile =
   PipelineRequest
@@ -2990,7 +3040,7 @@ pipelineRequest req layout jstgDir ghcDir jstgFile =
         SupervisedRequest
           (jrSupervisor req)
           (frontendExe layout)
-          ([ "--jstg-out", jstgDir ] ++ frontendBaseArgs req ghcDir)
+          ([ "--jstg-out", jstgDir ] ++ frontendCompileArgs req ghcDir)
           (jrTimeoutSecs req)
           (jrCpuSecs req)
           (jrTimeoutSecs req)
@@ -3348,7 +3398,11 @@ runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage tools
                 Left why -> pure (Left (ToolUnbound fe why))
                 Right _ -> do
                   staged <- withStagedFrontendPolicy policyDir inputs $ \(eff, profile) ->
-                    runBoundPipelineIn ghcDir verifier timing
+                    -- Driver cwd, not the GHC output directory: the
+                    -- compile target keeps the caller spelling
+                    -- ('frontendCompileArgs'), so GHC must resolve it
+                    -- against the driver's cwd, exactly like native GHC.
+                    runBoundPipelineIn (jrDriverCwd req) verifier timing
                       ((pipelineRequest req layout jstgDir ghcDir jstgFile)
                         { plStagePolicy = Just (StagedPolicy eff profile) })
                   case staged of

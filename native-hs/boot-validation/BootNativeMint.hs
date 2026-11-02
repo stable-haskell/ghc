@@ -54,7 +54,7 @@ import System.Directory
   )
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath ((</>), isAbsolute)
+import System.FilePath ((</>), isAbsolute, takeDirectory)
 import System.IO (hPutStrLn, stderr)
 
 -- | Parsed mint invocation. Every path is caller-bound and absolute;
@@ -216,6 +216,8 @@ mintAfterPreflight home java supervisor shaExe out timeout cpu = do
                         , jrCpuSecs = cpu
                         , jrCaps = mintCaps
                         , jrSource = bootlibIndex layout
+                        , jrSourceDisplay = bootlibIndex layout
+                        , jrDriverCwd = takeDirectory (bootlibIndex layout)
                         , jrOutput = out </> "unused.jar"
                         , jrOpt = "-O1"
                         , jrFrontendChecks = []

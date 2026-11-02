@@ -27,6 +27,7 @@ import qualified Main as Cli
 import SourceToJar (DigestProvider, JarFailure (..), JarRequest (..), exportMainJstg)
 import System.Directory (createDirectory, doesDirectoryExist, removeDirectoryRecursive)
 import System.Environment (getArgs)
+import System.FilePath (takeDirectory)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Files (createSymbolicLink)
@@ -54,6 +55,8 @@ request opts = JarRequest
   , jrCpuSecs = Cli.coCpuSecs opts
   , jrCaps = Cli.jarCaps
   , jrSource = Cli.coSource opts
+  , jrSourceDisplay = Cli.coSource opts
+  , jrDriverCwd = takeDirectory (Cli.coSource opts)
   , jrOutput = "/owned/output/program.jar"
   , jrOpt = Cli.coOpt opts
   , jrFrontendChecks = Cli.coFrontendChecks opts

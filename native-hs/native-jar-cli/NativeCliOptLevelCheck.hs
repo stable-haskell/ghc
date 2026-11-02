@@ -14,8 +14,10 @@ import Jstg.Json (JVal (..))
 import qualified Main as Cli
 import Pipeline (PipelineRequest (..))
 import ProcAdapter (SupervisedRequest (..))
-import SourceToJar (FrontendCheck (..), JarRequest (..), checkUsage, pipelineRequest)
+import SourceToJar (FrontendCheck (..), JarRequest (..), checkUsage, frontendBaseArgs,
+  frontendCompileArgs, frontendImportDir, pipelineRequest)
 import SupervisedCapture (CaptureCaps (..))
+import System.FilePath ((</>), takeDirectory)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 
 type Control = (String, Bool)
@@ -45,6 +47,8 @@ request opts = JarRequest
   , jrCpuSecs = Cli.coCpuSecs opts
   , jrCaps = Cli.jarCaps
   , jrSource = Cli.coSource opts
+  , jrSourceDisplay = Cli.coSource opts
+  , jrDriverCwd = takeDirectory (Cli.coSource opts)
   , jrOutput = "/owned/output/program.jar"
   , jrOpt = Cli.coOpt opts
   , jrFrontendChecks = Cli.coFrontendChecks opts
@@ -112,8 +116,28 @@ argvControls = do
     "--timeout", "17", "--cpu", "9", "--max-jstg-bytes", "8192", "-dcore-lint", "-dstg-lint", source]
   let actual = pipeline configured
       child = plFrontend actual
+      -- Production shape: absolute canonical source for staging, but the
+      -- caller spelling for the compile target (cgrun016: the adapter
+      -- passes a relative @cgrun016.hs@ and GHC must record exactly that).
+      bareDisplay = defaults {jrSourceDisplay = "Main.hs"}
+      subDisplay = defaults {jrSourceDisplay = "sub" </> "Main.hs"}
   pure $ concat perLevel ++
     [ ("old-default-frontend-argv-exact", arguments defaults == expectedArgs "-O1" [])
+    , ("frontend-importdir-bare-maps-dot", frontendImportDir "Main.hs" == ".")
+    , ("frontend-importdir-subdir-kept", frontendImportDir ("sub" </> "Main.hs") == "sub")
+    , ("frontend-importdir-absolute-kept",
+        frontendImportDir "/owned/source/Main.hs" == "/owned/source")
+    , ("caller-spelling-display-passes-usage", checkUsage bareDisplay == Right ())
+    , ("compile-target-keeps-bare-spelling",
+        drop (length (arguments bareDisplay) - 2) (arguments bareDisplay) == ["-i.", "Main.hs"])
+    , ("compile-target-keeps-subdir-spelling",
+        drop (length (arguments subDisplay) - 2) (arguments subDisplay) == ["-isub", "sub" </> "Main.hs"])
+    , ("compile-target-hides-canonical-absolute",
+        source `notElem` arguments bareDisplay
+          && source `notElem` arguments subDisplay)
+    , ("discovery-target-stays-canonical-absolute",
+        last (frontendBaseArgs bareDisplay "/owned/ghc") == source
+          && last (frontendCompileArgs bareDisplay "/owned/ghc") == "Main.hs")
     , ("O2-before-ordered-repeated-checks", arguments configured == expectedArgs "-O2"
         ["-dstg-lint", "-dcore-lint", "-dstg-lint"])
     , ("auto-prune-share-frontend-argv", arguments configured == arguments (configured {jrPrune = False}))

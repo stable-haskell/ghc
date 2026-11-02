@@ -21,7 +21,7 @@ import SourceToJar (JarRequest (..), JarSuccess (..), runSourceToJar)
 import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..), runCaptured)
 import System.Directory (copyFile, createDirectory, getFileSize, listDirectory)
 import System.Environment (getArgs)
-import System.FilePath ((</>))
+import System.FilePath ((</>), takeDirectory)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 import System.Posix.IO (FdOption (CloseOnExec), queryFdOption)
 import System.Posix.Types (Fd)
@@ -97,7 +97,7 @@ check home supervisor sha repository owned = do
       , jrSchema = schema, jrMaxJstgBytes = defaultMaxJstgBytes
       , jrSupervisor = supervisor, jrTimeoutSecs = 120, jrCpuSecs = 60
       , jrCaps = CaptureCaps 1048576 4194304 1048576 4194304
-      , jrSource = source, jrOutput = output, jrOpt = "-O1", jrPrune = False, jrFrontendChecks = [], jrSaveMainJstg = Nothing })
+      , jrSource = source, jrSourceDisplay = source, jrDriverCwd = takeDirectory source, jrOutput = output, jrOpt = "-O1", jrPrune = False, jrFrontendChecks = [], jrSaveMainJstg = Nothing })
     end <- getMonotonicTime
     after <- readIORef count
     writeFile (owned </> (name ++ ".outcome.txt")) (show result ++ "\n")

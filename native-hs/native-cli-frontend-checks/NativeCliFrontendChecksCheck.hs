@@ -16,6 +16,7 @@ import Pipeline (PipelineRequest (..))
 import ProcAdapter (SupervisedRequest (..))
 import SourceToJar (BootJavaValidation (..), FrontendCheck (..), JarRequest (..), pipelineRequest)
 import SupervisedCapture (CaptureCaps (..))
+import System.FilePath (takeDirectory)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 
 type Control = (String, Bool)
@@ -45,6 +46,8 @@ request opts = JarRequest
   , jrCpuSecs = Cli.coCpuSecs opts
   , jrCaps = CaptureCaps 1048576 1048576 1048576 1048576
   , jrSource = Cli.coSource opts
+  , jrSourceDisplay = Cli.coSource opts
+  , jrDriverCwd = takeDirectory (Cli.coSource opts)
   , jrOutput = "/owned/output/program.jar"
   , jrOpt = Cli.coOpt opts
   , jrFrontendChecks = Cli.coFrontendChecks opts

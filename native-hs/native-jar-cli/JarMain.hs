@@ -281,20 +281,25 @@ parseArgs argv = go argv emptyOpts
     allOrNone flags = and flags || not (or flags)
 
 -- | Resolve the source spelling against the working directory (the
--- library keeps its absolute-only contract; the CLI resolves once up
--- front) and default the output beside it.
-resolvePaths :: JarCliOpts -> IO (FilePath, FilePath)
+-- library keeps its absolute-only contract for 'jrSource'; the CLI
+-- resolves once up front) and default the output beside it. Returns
+-- the CALLER spelling alongside the canonical absolute source, the
+-- absolute output, and the absolute driver cwd: the compile frontend
+-- receives the caller spelling (so GHC records native-style relative
+-- SrcSpans) while running with the driver cwd.
+resolvePaths :: JarCliOpts -> IO (FilePath, FilePath, FilePath, FilePath)
 resolvePaths opts = do
   cwd <- getCurrentDirectory
-  let src
-        | isAbsolutePath (coSource opts) = coSource opts
-        | otherwise = cwd </> coSource opts
+  let display = coSource opts
+      src
+        | isAbsolutePath display = display
+        | otherwise = cwd </> display
       out = case coJarOut opts of
         Just given
           | isAbsolutePath given -> given
           | otherwise -> cwd </> given
-        Nothing -> cwd </> (takeBaseName (coSource opts) ++ ".jar")
-  return (src, out)
+        Nothing -> cwd </> (takeBaseName display ++ ".jar")
+  return (display, src, out, cwd)
 
 -- | Explicit all-or-nothing boot Java validation from CLI flags:
 -- all three flags bind together (parser-gated) into a validated
@@ -402,7 +407,7 @@ runJar opts = do
           hPutStrLn stderr why
           return (ExitFailure 2)
         Right val -> do
-          (src, out) <- resolvePaths opts
+          (display, src, out, cwd) <- resolvePaths opts
           let req =
                 JarRequest
                   { jrHome = coHome opts
@@ -414,6 +419,8 @@ runJar opts = do
                   , jrCpuSecs = coCpuSecs opts
                   , jrCaps = jarCaps
                   , jrSource = src
+                  , jrSourceDisplay = display
+                  , jrDriverCwd = cwd
                   , jrOutput = out
                   , jrOpt = coOpt opts
                   , jrFrontendChecks = coFrontendChecks opts

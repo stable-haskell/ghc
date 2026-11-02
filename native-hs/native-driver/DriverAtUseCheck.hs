@@ -122,7 +122,7 @@ import System.Directory
   )
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..), exitFailure)
-import System.FilePath ((</>), takeFileName)
+import System.FilePath ((</>), takeDirectory, takeFileName)
 import System.IO (hPutStrLn, stderr)
 import System.Posix.Files
   ( FileStatus
@@ -623,6 +623,8 @@ legRequest st =
     , jrCpuSecs = stageCpuSecs
     , jrCaps = CaptureCaps 4096 4096 4096 4096
     , jrSource = lsSource st
+    , jrSourceDisplay = lsSource st
+    , jrDriverCwd = takeDirectory (lsSource st)
     , jrOutput = lsOutput st
     , jrOpt = "-O0"
     , jrFrontendChecks = []
