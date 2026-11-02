@@ -32,7 +32,7 @@
 | [0027](./0027-haskell-reachability-pass-and-weak-firing.md) | blocked | 0009, 0020, 0023, 0024 | Haskell Reachability Pass and Weak-Pointer Firing (pulled ahead of 0011) |
 | [0028](./0028-jstg-exporter-local-scope-remediation.md) | active | 0022, 0020 | Remediate exporter local-scope defect (lexical stLocal save/restore); prerequisite feeding Hello |
 | [0029](./0029-minimal-jdk-haskell-backend.md) | active | Selected executable baseline from 0022; pinned JSTG/RTS ABI and corpus | Native Haskell compiler/driver without installed Python; retain the Class-File API reference writer |
-| [0030](./0030-no-jdk-classfile-writer.md) | blocked | 0029 emission contract and API reference writer; pinned runtime ABI and oracle | Native source-to-JAR compilation without Python or JDK/JVM; consume prebuilt target RTS assets |
+| [0030](./0030-no-jdk-classfile-writer.md) | active | 0029 emission contract and API reference writer; pinned runtime ABI and oracle | Native source-to-JAR compilation without Python or JDK/JVM; consume prebuilt target RTS assets |
 | [0031](./0031-jvm-hosted-base-profile-and-managed-services.md) | active | Pinned executable baseline; staged profile, managed-call and lifetime prerequisites | S0 planning only: JVM-hosted base services; independent of compiler-host migration |
 
 ## Current execution and concurrent lanes

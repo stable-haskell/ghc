@@ -317,3 +317,18 @@ test assertions are not weakened without an explicit profile decision.
 Neither `Addr.java` nor `StaticRead8Check.java` is touched. This is
 native-reference plus fixture evidence, not installed-Haskell/JVM
 qualification or D-011 closure.
+
+### Phase 11 defect closure (2026-11-02)
+
+`D-011` (address effective-offset overflow) and `D-035`
+(target-defined primop rows) are closed with verification notes in
+`DEFECTS.md`:
+
+- `D-011`: STATIC `readCharOff` refuses on `token + offset`
+  overflow and NATIVE `readInt8Off`/`writeInt8Off` route through
+  checked `byteAddress`; `AddrEffectiveOffsetCheck` 40/40 PASS via
+  `make rts-addr-effective-offset-check`, keeping `plus` wrapping
+  intact.
+- `D-035`: closed as pinned target-defined behavior
+  (`primops/target_defined.json` `R8-01..R8-03`,
+  `INV-TEST-001`/`INV-TEST-003`), no product change.

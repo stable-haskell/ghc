@@ -62,7 +62,10 @@ public final class CafRegistry {
    * the calling thread's stage. A staged key already published to {@link
    * #cells} by an earlier commit resolves to that resident (registration
    * before publication); a staged key racing a different committed object
-   * refuses instead of silently aliasing.
+   * refuses instead of silently aliasing. On the conflict error path a
+   * concurrent reader could briefly observe an earlier key before rollback
+   * removes it, though any such thunk is already fully initialized by
+   * {@code fillCafs}.
    */
   public static void commitLinkStage() {
     Map<String, Object> pending = staged.get();

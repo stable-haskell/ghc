@@ -35,14 +35,16 @@
 -- @java@ call, no oracle weakening.
 module Main (main) where
 
+import Control.Exception (bracket)
 import Control.Monad (forM_, unless, when)
 import Data.Bits (shiftL)
-import Data.Char (chr, ord)
+import Data.Char (chr, isSpace, ord)
 import qualified Data.ByteString as BS
 import Data.Word (Word8)
 import System.CPUTime (getCPUTime)
-import System.Directory (createDirectoryIfMissing, getPermissions, setPermissions, getTemporaryDirectory, Permissions (executable))
+import System.Directory (createDirectory, createDirectoryIfMissing, getPermissions, setPermissions, getTemporaryDirectory, listDirectory, removeDirectoryRecursive, removeFile, Permissions (executable))
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
+import System.IO (hClose, openTempFile)
 import Data.List (isPrefixOf, isSuffixOf, sort)
 import System.FilePath ((</>), takeDirectory)
 import qualified Data.Map.Strict as Map
@@ -87,6 +89,10 @@ import EnvelopePackager
   , helloPackagedEnvelope
   , packageEnvelope
   , packageEnvelopesToJar
+  )
+import PureSourceToJar
+  ( PureSourceToJarSpec (..)
+  , compileSourceToJarPureBytes
   )
 import Jstg.Ast (AstDoc, readAstDoc)
 import Jstg.Json (parseJson)
@@ -2046,6 +2052,8 @@ checkJarRaw = do
   expectLeft "NATIVE class placement refuses" (checkClassPlacement "NATIVE/Foo.class")
   expectLeft "old versioned class placement refuses"
     (checkClassPlacement "META-INF/versions/8/dep/Sub.class")
+  expectLeft "overflowing versioned class placement refuses"
+    (checkClassPlacement "META-INF/versions/18446744073709551625/dep/Sub.class")
   expectRight "rooted class placement admits" (checkClassPlacement "hs/main/Main.class")
   expectRight "versioned class placement admits"
     (checkClassPlacement "META-INF/versions/9/org/bouncycastle/asn1/DERFactory.class")
@@ -2059,10 +2067,12 @@ checkJarRaw = do
 
 -- | Run an action with @PATH@ restricted to failing bare-name tool
 -- shims (@python@, @python3@, @java@, @javac@, @jar@), proving the
--- assembly invokes no external tool: any bare-name execution would
--- hit a shim, which records the invocation and exits 127. The
--- assembly under test imports no process-spawning module, so the log
--- must stay empty. Mirrors the practical no-Python evidence in
+-- step under test invokes no bare-name external tool: any bare-name
+-- execution would hit a shim, which records the invocation and exits
+-- 127. Assembly legs spawn no process at all, so the log must stay
+-- empty; the source-to-JAR leg runs only the pinned frontend binary
+-- by absolute path with the shims first on its @PATH@. Mirrors the
+-- practical no-Python evidence in
 -- @tests/e2e/practical_no_python_evidence.py@ for the Haskell lane.
 withFailingToolPath :: IO a -> IO a
 withFailingToolPath action = do
@@ -2158,6 +2168,87 @@ testExecutableJarAssembler dir = do
       [bytes] -> pure bytes
       _ -> ioError (userError ("standalone entry missing or duplicated: " ++ name))
 
+-- | Fresh source greeting compiled twice, plus the changed greeting
+-- (Goal 0030 Step 9): the exact @Main.hs@ bytes the acceptance
+-- criterion names.
+freshGreeting :: String
+freshGreeting = "module Main where\nmain :: IO ()\nmain = putStrLn \"Hello JVM!\"\n"
+
+-- | The changed greeting proving fresh source use (Goal 0030
+-- Criterion 3): recompiling after overwriting @Main.hs@ must change
+-- the standalone JAR.
+changedGreeting :: String
+changedGreeting = "module Main where\nmain :: IO ()\nmain = putStrLn \"Hello Pure Haskell JVM!\"\n"
+
+-- | Strip leading and trailing whitespace (for example the trailing
+-- newline of @frontend-tools-path.txt@).
+trim :: String -> String
+trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+
+-- | A fresh unique source directory under the temporary directory.
+mintSourceDir :: IO FilePath
+mintSourceDir = do
+  tmp <- getTemporaryDirectory
+  (path, handle) <- openTempFile tmp "ghc-jvm-pure-src-check"
+  hClose handle
+  removeFile path
+  createDirectory path
+  pure path
+
+-- | Fresh source-to-JAR compilation (Goal 0030 Step 9): compile a
+-- fresh @Main.hs@ twice through 'compileSourceToJarPureBytes' (the
+-- JARs must be byte-identical), overwrite it with a changed greeting
+-- (the JAR must change, proving fresh source use), and pin the two
+-- negative refusals (missing source file, invalid Haskell syntax).
+-- The frontend runs by absolute path with the failing shims first on
+-- its @PATH@; only @PATH@ is passed to the child. The invalid-syntax
+-- leg additionally pins that the fresh staging directory is removed.
+testPureSourceToJar :: FilePath -> IO ()
+testPureSourceToJar dir = do
+  rawTools <- readFile ".build/boot-archive/frontend-tools-path.txt"
+  let toolsDir = trim rawTools
+  assert "frontend tools dir is non-empty" (not (null toolsDir))
+  withFailingToolPath $
+    bracket mintSourceDir removeDirectoryRecursive $ \srcDir -> do
+      let srcHs = srcDir </> "Main.hs"
+          spec = PureSourceToJarSpec
+            { pstjFrontendExe = ".build/boot-archive/frontend/bin/ghc-jvm-frontend"
+            , pstjFrontendToolsDir = toolsDir
+            , pstjBootArchiveJar = ".build/boot-archive/boot-archive.jar"
+            , pstjRtsClassesDir = ".build/jvm/rts"
+            , pstjBcprovJar = ".build/deps/bcprov-jdk18on-1.83.jar"
+            , pstjNativeDir = Just ".build/boot-archive/native"
+            , pstjLicensesDir = Just ".build/boot-archive/licenses"
+            , pstjDocHash = helloDocHash
+            , pstjSrcHash = helloSrcHash
+            }
+      writeFile srcHs freshGreeting
+      jar1 <- expectRightIO "fresh source compiles" (compileSourceToJarPureBytes spec srcHs)
+      jar2 <- expectRightIO "fresh source recompiles" (compileSourceToJarPureBytes spec srcHs)
+      assert "fresh source compilation is deterministic" (jar1 == jar2)
+      let outFresh = dir </> "HelloFromSourcePure.jar"
+      BS.writeFile outFresh jar1
+      putStrLn ("ClassFileWriterCheck: wrote " ++ outFresh)
+      writeFile srcHs changedGreeting
+      jarChanged <- expectRightIO "changed greeting compiles" (compileSourceToJarPureBytes spec srcHs)
+      assert "changed greeting uses fresh source" (jarChanged /= jar1)
+      let outChanged = dir </> "HelloChangedFromSourcePure.jar"
+      BS.writeFile outChanged jarChanged
+      putStrLn ("ClassFileWriterCheck: wrote " ++ outChanged)
+      expectLeft "missing source refuses" =<< compileSourceToJarPureBytes spec (srcDir </> "Missing.hs")
+      tmp <- getTemporaryDirectory
+      stagesBefore <- stagedDirs tmp
+      writeFile srcHs "module Main where\nthis is not haskell {{{\n"
+      badResult <- compileSourceToJarPureBytes spec srcHs
+      expectLeft "invalid Haskell refuses" badResult
+      stagesAfter <- stagedDirs tmp
+      assert "failed compilation cleans up staging" (stagesAfter == stagesBefore)
+  where
+    expectRightIO label action = action >>= expectRight label
+    stagedDirs parent = do
+      names <- listDirectory parent
+      pure (sort (filter ("ghc-jvm-pure-src-stage" `isPrefixOf`) names))
+
 runChecks :: IO ()
 runChecks = do
   bytes <- sampleBytes
@@ -2186,7 +2277,10 @@ runChecks = do
 -- @JarFile@. The envelope legs additionally write @HelloPure.jar@
 -- and @PureMultiModule.jar@ for the end-to-end JVM legs, plus
 -- @HelloStandalonePure.jar@ (the Step 7-8 standalone executable the
--- JVM harness runs with @java -jar@).
+-- JVM harness runs with @java -jar@), plus @HelloFromSourcePure.jar@
+-- and @HelloChangedFromSourcePure.jar@ (the Step 9 fresh and changed
+-- greeting source-to-JAR executables the JVM harness runs with
+-- @java -jar@).
 emitArithmetic :: FilePath -> IO ()
 emitArithmetic dir = do
   bytes <- sampleBytes
@@ -2234,3 +2328,4 @@ emitArithmetic dir = do
   putStrLn ("ClassFileWriterCheck: wrote " ++ multiFile)
   writeLooseClasses dir [env, pureHelperEnv, pureMainEnv]
   testExecutableJarAssembler dir
+  testPureSourceToJar dir

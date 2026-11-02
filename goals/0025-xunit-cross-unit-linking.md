@@ -297,3 +297,15 @@ implementation commits): D-021 and D-026 (`LinkerStaticAdmissionCheck`
 `JarDuplicateCheck` PASS 36 retained for the RTS leg). No pending
 defects in this goal. Product change: the `AssembleExecutable`
 raw-entry guard; no new acceptance requirements.
+
+### Phase 11 D-047 closure (2026-11-02)
+
+`D-047` (CAF link-stage isolation) is closed with verification
+notes in `DEFECTS.md`: thread-local link-stage CAF registration and
+conflict rollback in `CafRegistry` (`begin`/`commit`/`abortLinkStage`
+with `putIfAbsent`/`get` staging through the thread-local map,
+first-wins resident semantics, commit-conflict rollback of already
+inserted keys) plus `Linker` (`link`, `linkUnion`, `linkRoot` and
+`linkCafRoot` wrap `instance` + `fillCafs` in
+begin/commit/abort with `abortLinkStageIfActive` on failure paths);
+`SelfCheck` 18 CAF stage checks PASS (rc 0).

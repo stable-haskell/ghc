@@ -321,3 +321,24 @@ The compiled two-module STM `catchSTM`/`orElse` 70B E2E (`d81e07696`,
 `native-installed-catch-stm-check` 11/11 PASS in 78.60s) is the separate
 compiled-E2E evidence for the STM rows above; per-row scope notes live in
 `DEFECTS.md`. Broader open Haskell qualification remains unclaimed.
+
+### Phase 11 defect closure (2026-11-02)
+
+`D-003` (STM `orElse` resume/update boundary), `D-010` (multi-cap
+duplicate eager blackhole) and `D-036` (blackhole interruptibility)
+are closed with verification notes in `DEFECTS.md`:
+
+- `D-003`: the retry arm stores `() -> orElse(...)` directly with
+  outcome propagation and `orElse` re-arms on `RETRY`;
+  `StmOrElseResumeCheck` 129 cases rc 0 and
+  `StmOrElseUpdateBoundaryCheck` 12/12 rc 0.
+- `D-010`: pinned on the RTS claim path without touching the emitter
+  (`tests/primops/s2b_golden.json` SHA256 pin intact):
+  `SelfCheck.checkNoDuplicateEagerBlackholeMultiCap` races 2
+  capabilities with a shared sparked `Thunk` (spark claimed exactly
+  once, body evaluates exactly once, thunk publishes); `SelfCheck`
+  rc 0.
+- `D-036`: closed as native-faithful target-defined behavior (the
+  `INTERRUPTIBLE` fix direction stays NOT adopted; `Thunk`
+  interruptibility stays `UNINTERRUPTIBLE`): `BlackholeInterruptCheck`
+  re-run 20/20 PASS, rc 0.

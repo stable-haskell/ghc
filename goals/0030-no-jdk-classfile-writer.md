@@ -230,11 +230,22 @@ classes and executes the terminating `run` arms on a real `Fiber`.
 
 ## Completion record
 
-Pending implementation. No candidate writer, classfile feature coverage,
-native source-to-JAR execution without Python or a JDK/JVM, or compatibility
-result is established by this goal record.
-Record exact source/dependency/tool/artifact bindings, commands, outputs, defects
-and remaining unsupported cases in the existing project completion/status source.
+Steps 1–9 are implemented and qualified in pure Haskell with no
+Python, JDK/JVM, Java helper, or Class-File API on the compilation
+host: `ClassFileWriter.hs` (deterministic Java 25 classfiles with
+valid `StackMapTable` frames), `JarWriter.hs` (deterministic `STORED`
+archives plus raw `STORED`/`DEFLATED` splicing), `EnvelopePackager.hs`
+(finished-envelope to class/link/entry rows through the canonical
+`LinkMetadata` codec), `ExecutableJarAssembler.hs` (standalone
+executables from the pinned boot archive, RTS classes, `bcprov`,
+native assets and licenses), and `PureSourceToJar.hs` (fresh
+`Main.hs` through the pinned frontend to a standalone executable
+JAR). `ClassFileWriterCheck.hs` plus `NativeClassFileWriterJvmCheck.java`
+qualify every step on the real RTS and JVM, including the fresh and
+changed-greeting source-to-JAR executables. Per-step evidence lives
+in the Step records below; remaining unsupported inputs refuse
+explicitly and no test, oracle, threshold, or compatibility
+classification was weakened.
 
 ## References
 
@@ -608,3 +619,71 @@ Evidence (2026-11-02, one job each, sequential):
 `make native-classfile-writer-check` exit 0
 (`-Wall -Werror` clean, `ClassFileWriterCheck: focused checks
 passed`, `JVM verify-and-execute passed`).
+
+## Step 9 record — Pure-Haskell fresh & changed-greeting source-to-JAR compilation (2026-11-02)
+
+`native-hs/classfile-writer/PureSourceToJar.hs` (new module,
+`PureSourceToJar`, `Apache-2.0`, only pinned boot packages
+`base`/`bytestring`/`directory`/`filepath`/`process` plus the sibling
+pure modules) exports `PureSourceToJarSpec` (pinned frontend binary,
+trimmed frontend tools directory, boot archive JAR, RTS classes
+directory, `bcprov` JAR, optional native/licenses directories, and
+the carried 64-char hex doc/src hashes) with
+`compileSourceToJarPureBytes` /
+`compileSourceToJarPure`. The route verifies the source file, the
+frontend binary, and the non-empty existing tools directory; compiles
+the single source file in a fresh temporary staging directory that is
+removed unconditionally (`bracket`); runs the frontend by absolute
+path with a `PATH`-only child environment (caller `PATH` first so
+installed failing shims stay first, then the pinned tools directory;
+`JAVA_HOME`/`JDK_HOME`/`PYTHONHOME`/`PYTHONPATH` stripped); refuses
+on non-zero frontend exit; reads `Main.jstg.json` (`parseJson` then
+`readAstDoc`); lowers it with
+`helloPackagedEnvelope` under the carried hashes; and assembles the
+standalone executable with `assembleExecutableJarBytes` /
+`assembleExecutableJar`. `ExecutableJarAssembler.hs`,
+`EnvelopePackager.hs`, `ClassFileWriter.hs` and `JarWriter.hs` stay
+free of `System.Process`; `Makefile` gains `-package process` on
+`native-classfile-writer-check-build`.
+
+Pinned in `ClassFileWriterCheck.hs` (`testPureSourceToJar`,
+invoked from `emitArithmetic`): the frontend tools path is read from
+`.build/boot-archive/frontend-tools-path.txt` and trimmed; the whole
+leg runs under `withFailingToolPath`, whose `shimDir`-only `PATH`
+`PureSourceToJar` extends to `shimDir:frontendToolsDir`, so any
+bare-name `python`/`python3`/`java`/`javac`/`jar` hits the shim
+first (logs, exits 127). A fresh `Main.hs` (`putStrLn "Hello JVM!"`)
+compiles twice with byte-identical JARs (written to
+`HelloFromSourcePure.jar`); overwriting it with `putStrLn "Hello Pure
+Haskell JVM!"` changes the JAR (written to
+`HelloChangedFromSourcePure.jar`, proving fresh source use, Goal
+0030 Criterion 3); missing source and invalid Haskell syntax refuse,
+with the invalid-syntax leg pinning that no fresh staging directory
+remains. `NativeClassFileWriterJvmCheck.java` copies only each new
+JAR into a fresh isolated directory and runs
+`java --enable-native-access=ALL-UNNAMED -jar`: exit 0, exact stdout
+`Hello JVM!\n` (11 B) and `Hello Pure Haskell JVM!\n` (24 B)
+respectively, empty stderr.
+
+Fable backlog polish in the same slice: `isVersionedClass` parses
+the version segment as `Integer` (`readMaybe ... :: Maybe Integer`,
+capped to the `Integer.parseInt` range the reference enforces) so
+`META-INF/versions/18446744073709551625/dep/Sub.class` cannot wrap
+to `9` (negative pinned in `ClassFileWriterCheck`); and
+`CafRegistry.commitLinkStage()` documents that on the conflict error
+path a concurrent reader could briefly observe an earlier key before
+rollback removes it, though any such thunk is already fully
+initialized by `fillCafs`.
+
+Evidence (2026-11-02, one job):
+`make native-classfile-writer-check-build` `-Wall -Werror` clean;
+`make native-classfile-writer-check` PASS —
+`ClassFileWriterCheck: focused checks passed`,
+`ClassFileWriterCheck: wrote .../HelloFromSourcePure.jar`,
+`ClassFileWriterCheck: wrote .../HelloChangedFromSourcePure.jar`,
+`ok source-built pure executable HelloFromSourcePure.jar runs (11B,
+empty stderr)`,
+`ok source-built pure executable HelloChangedFromSourcePure.jar runs
+(24B, empty stderr)`,
+`NativeClassFileWriterJvmCheck: JVM verify-and-execute passed (19735
+checks)`.

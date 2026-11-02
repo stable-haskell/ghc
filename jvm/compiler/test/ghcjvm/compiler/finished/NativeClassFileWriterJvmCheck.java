@@ -72,6 +72,12 @@ import java.util.jar.Manifest;
  * assembled in pure Haskell); the harness copies only that jar into
  * an isolated directory and runs {@code java -jar} there, requiring
  * exit 0, exact stdout {@code Hello JVM!} (11 bytes) and empty
+ * stderr. {@code HelloFromSourcePure.jar} and {@code
+ * HelloChangedFromSourcePure.jar} are the Step 9 fresh and changed
+ * greeting source-to-JAR executables; the harness copies only each
+ * jar into an isolated directory and runs {@code java -jar} there,
+ * requiring exit 0, exact stdout {@code Hello JVM!} (11 bytes) and
+ * {@code Hello Pure Haskell JVM!} (24 bytes) respectively, and empty
  * stderr.
  *
  * <p>Run: {@code javac --release 25 -Xlint:all -Werror -cp <rts-classes>
@@ -480,6 +486,42 @@ public final class NativeClassFileWriterJvmCheck {
     System.out.println("ok standalone pure executable jar runs Hello JVM! (11B, empty stderr)");
   }
 
+  /**
+   * Step 9 source-to-JAR leg: copy ONLY the named source-built jar
+   * into a fresh isolated directory (no {@code .build} entries on any
+   * classpath) and run {@code java -jar} there. The jar must be
+   * self-contained: exit 0, exact expected stdout, empty stderr.
+   */
+  private static void verifySourceBuiltPureExecutableJar(
+      Path dir, String jarName, String wantStdout) throws Throwable {
+    Path jar = dir.resolve(jarName);
+    require(Files.isRegularFile(jar), "missing source-built pure jar: " + jar);
+    Path isolated = Files.createTempDirectory("ghc-jvm-source-pure-verify");
+    Path staged = isolated.resolve(jarName);
+    Files.copy(jar, staged);
+    String java = ProcessHandle.current().info().command().orElse("java");
+    ProcessBuilder builder = new ProcessBuilder(
+        java, "--enable-native-access=ALL-UNNAMED", "-jar", staged.toString());
+    builder.directory(isolated.toFile());
+    Files.write(isolated.resolve("empty-stdin"), new byte[0]);
+    builder.redirectInput(isolated.resolve("empty-stdin").toFile());
+    Process child = builder.start();
+    byte[] out = child.getInputStream().readAllBytes();
+    byte[] err = child.getErrorStream().readAllBytes();
+    boolean finished = child.waitFor(120, TimeUnit.SECONDS);
+    require(finished, "source-built jar did not finish within 120s: " + staged);
+    require(child.exitValue() == 0,
+        "source-built jar exit " + child.exitValue() + ": " + staged);
+    byte[] want = wantStdout.getBytes(StandardCharsets.UTF_8);
+    require(Arrays.equals(out, want),
+        "source-built jar stdout mismatch for " + jarName + ": " + Arrays.toString(out));
+    require(err.length == 0,
+        "source-built jar stderr is not empty: " + new String(err, StandardCharsets.UTF_8));
+    checks++;
+    System.out.println(
+        "ok source-built pure executable " + jarName + " runs (" + want.length + "B, empty stderr)");
+  }
+
   public static void main(String[] args) throws Throwable {
     require(args.length == 1, "usage: NativeClassFileWriterJvmCheck <emit-dir>");
     Path dir = Path.of(args[0]);
@@ -502,6 +544,8 @@ public final class NativeClassFileWriterJvmCheck {
     checkHelloPureJar(dir);
     checkPureMultiModuleJar(dir);
     verifyStandalonePureExecutableJar(dir);
+    verifySourceBuiltPureExecutableJar(dir, "HelloFromSourcePure.jar", "Hello JVM!\n");
+    verifySourceBuiltPureExecutableJar(dir, "HelloChangedFromSourcePure.jar", "Hello Pure Haskell JVM!\n");
     System.out.println(
         "NativeClassFileWriterJvmCheck: JVM verify-and-execute passed (" + checks + " checks)");
   }

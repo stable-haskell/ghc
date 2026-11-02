@@ -1,5 +1,39 @@
 # CURRENT — agent/muse/scheduling-current-20261031 (2026-11-02)
 
+## Phase 13 — Goal 0030 Step 9 Pure-Haskell fresh & changed-greeting source-to-JAR + Fable backlog polish + active goal ledger reconciliation
+
+- `native-hs/classfile-writer/PureSourceToJar.hs` (new): `PureSourceToJarSpec`
+  plus `compileSourceToJarPureBytes` / `compileSourceToJarPure`; verifies
+  source/frontend/tools-dir, fresh `bracket` staging with unconditional
+  cleanup, `PATH`-only child env (caller shims first, then the pinned
+  tools dir), absolute-path frontend run
+  (`--jstg-out stage -O1 -no-link -outputdir stage srcHs`), frontend-failure
+  refusal, `Main.jstg.json` via `parseJson >>= readAstDoc`,
+  `helloPackagedEnvelope` under the carried hashes, and standalone assembly
+  via `assembleExecutableJarBytes` / `assembleExecutableJar`.
+  `ExecutableJarAssembler`/`EnvelopePackager`/`ClassFileWriter`/`JarWriter`
+  stay free of `System.Process`; `Makefile` gains `-package process`.
+- `ClassFileWriterCheck.hs`: new `testPureSourceToJar` (from
+  `emitArithmetic`) compiles fresh `Main.hs` (`Hello JVM!`) twice
+  (byte-identical), rewrites to `Hello Pure Haskell JVM!` (JAR changes,
+  Criterion 3), pins missing-source/invalid-syntax refusals with staging
+  cleanup, and writes `HelloFromSourcePure.jar` /
+  `HelloChangedFromSourcePure.jar`; new overflowing-versioned-class
+  negative. `NativeClassFileWriterJvmCheck.java` runs each new JAR
+  isolated (`11B` / `24B` exact stdout, empty stderr, exit 0).
+- Fable polish: `isVersionedClass` parses as `Integer` within the
+  `Integer.parseInt` range (no wrap to `9`); `CafRegistry`
+  documents the conflict-path transient-visibility note.
+- Ledgers: Phase 11 closures appended to goals 0010 (`D-003`/`D-010`/`D-036`),
+  0011 (`D-011`/`D-035`) and 0025 (`D-047`); goal 0030 completion record
+  replaced plus Step 9 record; `goals/INDEX.md` 0030 status `active`.
+
+Evidence (one job): `make native-classfile-writer-check-build`
+`-Wall -Werror` clean; `make native-classfile-writer-check` exit 0 —
+`ClassFileWriterCheck: focused checks passed`, both source-built legs
+`ok` (`11B`/`24B`, empty stderr),
+`JVM verify-and-execute passed (19735 checks)`.
+
 ## Phase 11 — DEFECTS.md 48/48 `[x]` complete
 
 The final 7 items (`D-003`, `D-010`, `D-011`, `D-032`, `D-035`, `D-036`,

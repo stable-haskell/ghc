@@ -32,6 +32,7 @@ module ExecutableJarAssembler
 import qualified Data.ByteString as BS
 import Control.Exception (IOException, try)
 import Data.Char (toUpper)
+import Text.Read (readMaybe)
 import Data.List (isPrefixOf, isSuffixOf, sort)
 import qualified Data.Set as Set
 import System.Directory
@@ -259,14 +260,23 @@ checkClassPlacement path
   | otherwise = Right ()
 
 -- | A multi-release versioned class (mirrors @JarAsm.isVersionedClass@):
--- @META-INF/versions/\<n\>/...@ with numeric @n >= 9@.
+-- @META-INF/versions/\<n\>/...@ with numeric @n >= 9@. The segment
+-- parses as @Integer@ (never @Int@, where a 64-bit overflowing
+-- segment wraps to @9@) and must fit the @Integer.parseInt@ range
+-- the reference enforces, so values above @2^31 - 1@ refuse exactly
+-- as the reference refuses them.
 isVersionedClass :: String -> Bool
 isVersionedClass path = case splitSlash path of
   ("META-INF" : "versions" : n : rest) ->
-    not (null rest) && isDigits n && (read n >= (9 :: Int))
+    not (null rest) && versionAtLeastNine n
   _ -> False
   where
-    isDigits s = not (null s) && all (`elem` ['0' .. '9']) s
+    versionAtLeastNine s =
+      not (null s)
+        && all (`elem` ['0' .. '9']) s
+        && case (readMaybe s :: Maybe Integer) of
+          Just v -> v >= 9 && v <= 2147483647
+          Nothing -> False
 
 splitSlash :: String -> [String]
 splitSlash [] = [""]
