@@ -112,6 +112,13 @@ final class Codegen {
       MethodTypeDesc.of(CD_long, CD_long, CD_Object, CD_long);
   static final ClassDesc CD_MONOTONIC_CLOCK = ClassDesc.of("ghcjvm.rts.MonotonicClock");
   static final MethodTypeDesc MT_MONOTONIC_CLOCK_NOW_NANOS = MethodTypeDesc.of(CD_long);
+  static final ClassDesc CD_S0_MANAGED_SNAPSHOT_OPS = ClassDesc.of("ghcjvm.rts.S0ManagedSnapshotOps");
+  static final MethodTypeDesc MT_S0_REALM = MethodTypeDesc.of(CD_long);
+  static final MethodTypeDesc MT_S0_CAPTURE =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long);
+  static final MethodTypeDesc MT_S0_WRITEBACK =
+      MethodTypeDesc.of(CD_int, CD_long, CD_long, CD_Object, CD_long, CD_long);
+  static final MethodTypeDesc MT_S0_RELEASE = MethodTypeDesc.of(CD_int, CD_long, CD_long);
   static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
   static final ClassDesc CD_SCHEDULER = ClassDesc.of("ghcjvm.rts.Scheduler");
   static final MethodTypeDesc MT_SCHEDULER_ENABLED_CAPABILITIES =
@@ -5302,6 +5309,11 @@ final class Codegen {
       } else {
         emitFdReadyUnsafe(op, k, m);
       }
+    } else if (Admission.S0_REALM_LABEL.equals(label)
+        || Admission.S0_CAPTURE_LABEL.equals(label)
+        || Admission.S0_WRITEBACK_LABEL.equals(label)
+        || Admission.S0_RELEASE_LABEL.equals(label)) {
+      emitS0ManagedSnapshot(op, k, m);
     } else if (Admission.SET_MAIN_THREAD_LABEL.equals(label)) {
       emitSetMainThread(op, k, m);
     } else {
@@ -5582,6 +5594,110 @@ final class Codegen {
     Local result = m.alloc(false);
     cb.lstore(result.slot());
     deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * Goal 0031 S0 managed-span rows: the exact {@code ghcjvm_s0_*_v1}
+   * shapes into {@code S0ManagedSnapshotOps.realmV1} ({@code ()J}),
+   * {@code captureV1} ({@code (Ljava/lang/Object;JJ)J}), {@code
+   * writebackV1} ({@code (JJLjava/lang/Object;JJ)I}), and {@code
+   * releaseV1} ({@code (JJ)I}). The unlifted source/destination lanes
+   * ride the reference lane as plain {@code Object} (no {@code Addr}
+   * cast: the callee shape-gates the managed {@code ByteArray}); word
+   * lanes ride {@code long} locals. The {@code int} writeback/release
+   * statuses return the established {@code i2l} convention onto the
+   * 64-bit {@code Rep.INT} word slot. Admission has already refused
+   * every other shape; the guards below stay as backstops.
+   */
+  private void emitS0ManagedSnapshot(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean known = Admission.S0_REALM_LABEL.equals(label)
+        || Admission.S0_CAPTURE_LABEL.equals(label)
+        || Admission.S0_WRITEBACK_LABEL.equals(label)
+        || Admission.S0_RELEASE_LABEL.equals(label);
+    if (!known
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 128);
+    CodeBuilder cb = m.cb;
+    if (Admission.S0_REALM_LABEL.equals(label)) {
+      if (op.args().size() != 1 || !List.of(Rep.WORD).equals(op.resultReps())) {
+        throw new Failure("foreign operation " + label + " reached code generation");
+      }
+      if (!zeroWidthArg(op.args().get(0), m)) {
+        throw new Failure(label + " state token is not void#");
+      }
+      cb.invokestatic(CD_S0_MANAGED_SNAPSHOT_OPS, "realmV1", MT_S0_REALM);
+      Local result = m.alloc(false);
+      cb.lstore(result.slot());
+      deliver(List.of(new Val(result, null)), k, m);
+    } else if (Admission.S0_CAPTURE_LABEL.equals(label)) {
+      if (op.args().size() != 4 || !List.of(Rep.WORD).equals(op.resultReps())) {
+        throw new Failure("foreign operation " + label + " reached code generation");
+      }
+      Val src = argVal(op.args().get(0), m);
+      Val off = argVal(op.args().get(1), m);
+      Val len = argVal(op.args().get(2), m);
+      if (!src.ref() || off.ref() || len.ref() || !zeroWidthArg(op.args().get(3), m)) {
+        throw new Failure(label + " argument lanes");
+      }
+      load(src, cb);
+      load(off, cb);
+      load(len, cb);
+      cb.invokestatic(CD_S0_MANAGED_SNAPSHOT_OPS, "captureV1", MT_S0_CAPTURE);
+      Local result = m.alloc(false);
+      cb.lstore(result.slot());
+      deliver(List.of(new Val(result, null)), k, m);
+    } else if (Admission.S0_WRITEBACK_LABEL.equals(label)) {
+      if (op.args().size() != 6 || !List.of(Rep.INT).equals(op.resultReps())) {
+        throw new Failure("foreign operation " + label + " reached code generation");
+      }
+      Val realm = argVal(op.args().get(0), m);
+      Val token = argVal(op.args().get(1), m);
+      Val dst = argVal(op.args().get(2), m);
+      Val off = argVal(op.args().get(3), m);
+      Val len = argVal(op.args().get(4), m);
+      if (realm.ref()
+          || token.ref()
+          || !dst.ref()
+          || off.ref()
+          || len.ref()
+          || !zeroWidthArg(op.args().get(5), m)) {
+        throw new Failure(label + " argument lanes");
+      }
+      load(realm, cb);
+      load(token, cb);
+      load(dst, cb);
+      load(off, cb);
+      load(len, cb);
+      cb.invokestatic(CD_S0_MANAGED_SNAPSHOT_OPS, "writebackV1", MT_S0_WRITEBACK);
+      Local result = m.alloc(false);
+      // INT results ride long lanes (i2l convention, as in the families).
+      cb.i2l();
+      cb.lstore(result.slot());
+      deliver(List.of(new Val(result, null)), k, m);
+    } else {
+      if (op.args().size() != 3 || !List.of(Rep.INT).equals(op.resultReps())) {
+        throw new Failure("foreign operation " + label + " reached code generation");
+      }
+      Val realm = argVal(op.args().get(0), m);
+      Val token = argVal(op.args().get(1), m);
+      if (realm.ref() || token.ref() || !zeroWidthArg(op.args().get(2), m)) {
+        throw new Failure(label + " argument lanes");
+      }
+      load(realm, cb);
+      load(token, cb);
+      cb.invokestatic(CD_S0_MANAGED_SNAPSHOT_OPS, "releaseV1", MT_S0_RELEASE);
+      Local result = m.alloc(false);
+      // INT results ride long lanes (i2l convention, as in the families).
+      cb.i2l();
+      cb.lstore(result.slot());
+      deliver(List.of(new Val(result, null)), k, m);
+    }
   }
 
   /**

@@ -425,6 +425,16 @@ public final class Linker {
     if (entry == null) {
       throw new Refused("no exported binding " + module + "." + name);
     }
+    if ("caf".equals(entry.entry().get("kind"))
+        && arity == 1 && argReps.isEmpty() && List.of("lifted").equals(resultReps)) {
+      // O0 entries are genuine updatable CAFs, not functions — the same shape
+      // the packaged path accepts in linkRoot. Execution goes through the
+      // CAF-entry adapter (force under update frames, then void-apply the
+      // resulting IO action); the union second root keeps its function-shape
+      // check below.
+      return linkCafUnion(entry, module, name,
+          module2, name2, arity2, argReps2, resultReps2);
+    }
     Binding second = findEntry(module2, name2);
     String entryKey = key(entry.entry().get("id"));
     reach(entryKey);
@@ -462,6 +472,60 @@ public final class Linker {
   }
 
   /**
+   * Union-link variant of {@link #linkCafRoot} for the unpackaged
+   * {@code --io} path: the entry is a genuine updatable CAF (typical -O0
+   * program roots such as {@code main = print x}), the second root keeps
+   * its caller-supplied function shape. Entry execution — force under
+   * update frames, then void-apply the resulting IO action — is the
+   * shared {@code CafEntryOps} adapter, never a silent mis-link.
+   */
+  private Info[] linkCafUnion(
+      Binding entry, String module, String name,
+      String module2, String name2, int arity2, List<String> argReps2, List<String> resultReps2)
+      throws Refused, Loader.Rejected, Json.Refused {
+    Binding second = findEntry(module2, name2);
+    String entryKey = key(entry.entry().get("id"));
+    reach(entryKey);
+    if (second != null) {
+      checkEntryShape(second, module2, name2, arity2, argReps2, resultReps2);
+      reach(key(second.entry().get("id")));
+    }
+    if (second != null) {
+      planStarts(java.util.List.of(module, second.module()));
+    } else {
+      plan(module);
+    }
+    CafRegistry.beginLinkStage();
+    try {
+      instance(entry.module());
+      fillCafs();
+      CafRegistry.commitLinkStage();
+    } catch (Throwable t) {
+      CafRegistry.abortLinkStageIfActive();
+      throw t;
+    }
+    checkFormalArity();
+    int label = Json.num(entry.entry().get("label"), "label");
+    Object cell = cafCell(
+        "program entry " + module + "." + name, entry.module(), entryKey, label);
+    if (!(cell instanceof Thunk)) {
+      throw new Refused("program entry " + module + "." + name
+          + " has a non-thunk registry resident: "
+          + cell.getClass().getName());
+    }
+    Info first = CafEntryOps.entry(
+        cell, "program entry " + module + "." + name);
+    if (second == null) {
+      return new Info[] {first, null};
+    }
+    Code code2 = instances.get(second.module());
+    if (code2 == null) {
+      throw new Refused("entry " + module2 + "." + name2 + " module not instantiated");
+    }
+    return new Info[] {first, code2.info(Json.num(second.entry().get("label"), "label"))};
+  }
+
+  /**
    * Link the program whose entry is the recorded root identity declared
    * in the given manifest module (Goal 0028 packaging), with UNION
    * reachability over the optional compiled flush root in a single
@@ -483,7 +547,8 @@ public final class Linker {
       throw new Refused(
           "no exported root binding " + pretty(rootId) + " declared in " + declaringModule);
     }
-    if ("caf".equals(entry.entry().get("kind"))) {
+    if ("caf".equals(entry.entry().get("kind"))
+        && arity == 1 && argReps.isEmpty() && List.of("lifted").equals(resultReps)) {
       // O0 roots are genuine updatable CAFs, not functions. The compiler
       // records them truthfully; EXECUTION goes through the CAF-entry
       // adapter (force under update frames, then void-apply the

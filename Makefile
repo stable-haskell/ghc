@@ -5348,6 +5348,11 @@ rts-frame-stable-reserve-check: rts-test-build-fast ## Check non-spilling resume
 rts-s0-managed-snapshot-check: rts-build-fast rts-test-build-fast ## Check Goal 0031 S0 managed byte-span snapshot table and bounded lease protocol
 	@ulimit -t 60 && timeout -k 5 120 java -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.S0ManagedSnapshotCheck </dev/null
 
+.PHONY: compiler-s0-managed-span-check
+compiler-s0-managed-span-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Check Goal 0031 S0 end-to-end compiler/codegen admission & lowering + managed-span round trip
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.S0ManagedSpanCompilerCheck </dev/null
+
 rts-active-inbox-throwto-check: rts-test-build ## Run ActiveInboxThrowToCheck D-014 self-dispatch repro (Goal 0023)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ActiveInboxThrowToCheck </dev/null
 

@@ -99,6 +99,23 @@ public final class Admission {
   static final String CLOCK_MONOTONIC_NSEC_LABEL = "getMonotonicNSec";
 
   /**
+   * Goal 0031 S0 managed-span rows: the four exact {@code ccall unsafe
+   * static} function labels of {@code GHC.JVM.Internal.ManagedSpan}.
+   * Realm takes the void# token and returns a WORD; capture takes an
+   * unlifted source plus INT offset/length and the token, returning a
+   * WORD; writeback takes two WORDs, an unlifted destination, two INTs
+   * and the token, returning an INT status; release takes two WORDs and
+   * the token, returning an INT status. The predicates below admit only
+   * these exact lanes; every other label, conv, safety, target, function
+   * flag, arity, or rep stays refused (in particular the native oracle
+   * {@code s0_*} labels are not admitted here).
+   */
+  static final String S0_REALM_LABEL = "ghcjvm_s0_realm_v1";
+  static final String S0_CAPTURE_LABEL = "ghcjvm_s0_capture_v1";
+  static final String S0_WRITEBACK_LABEL = "ghcjvm_s0_writeback_v1";
+  static final String S0_RELEASE_LABEL = "ghcjvm_s0_release_v1";
+
+  /**
    * ADR 0015 v5 no-libdw disabled-profile rows: the four exact {@code ccall
    * unsafe static} function call shapes plus the two function-label
    * literals. Disabled semantics proven by the pinned-oracle evidence in
@@ -1502,7 +1519,7 @@ public final class Admission {
               // every other foreign op still dies in needFeature (ADR 0015).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -2093,6 +2110,71 @@ public final class Admission {
       }
       List<Rep> token = argReps(op.args().get(0));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * Goal 0031 S0 managed-span rows: the exact {@code foreign ccall
+     * unsafe static} function shapes {@code ghcjvm_s0_realm_v1(void#)
+     * -> word}, {@code ghcjvm_s0_capture_v1(unlifted, int, int, void#)
+     * -> word}, {@code ghcjvm_s0_writeback_v1(word, word, unlifted,
+     * int, int, void#) -> int}, and {@code ghcjvm_s0_release_v1(word,
+     * word, void#) -> int}. Any other label, conv, safety, target,
+     * function flag, arity, or rep stays refused.
+     */
+    boolean s0ManagedSnapshotForeign(OpE op) {
+      Op o = op.op();
+      if (!"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())) {
+        return false;
+      }
+      String label = o.name();
+      if (S0_REALM_LABEL.equals(label)) {
+        if (op.args().size() != 1 || !List.of(Rep.WORD).equals(op.resultReps())) {
+          return false;
+        }
+        List<Rep> token = argReps(op.args().get(0));
+        return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+      }
+      if (S0_CAPTURE_LABEL.equals(label)) {
+        if (op.args().size() != 4 || !List.of(Rep.WORD).equals(op.resultReps())) {
+          return false;
+        }
+        if (!List.of(Rep.UNLIFTED).equals(argReps(op.args().get(0)))
+            || !List.of(Rep.INT).equals(argReps(op.args().get(1)))
+            || !List.of(Rep.INT).equals(argReps(op.args().get(2)))) {
+          return false;
+        }
+        List<Rep> token = argReps(op.args().get(3));
+        return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+      }
+      if (S0_WRITEBACK_LABEL.equals(label)) {
+        if (op.args().size() != 6 || !List.of(Rep.INT).equals(op.resultReps())) {
+          return false;
+        }
+        if (!List.of(Rep.WORD).equals(argReps(op.args().get(0)))
+            || !List.of(Rep.WORD).equals(argReps(op.args().get(1)))
+            || !List.of(Rep.UNLIFTED).equals(argReps(op.args().get(2)))
+            || !List.of(Rep.INT).equals(argReps(op.args().get(3)))
+            || !List.of(Rep.INT).equals(argReps(op.args().get(4)))) {
+          return false;
+        }
+        List<Rep> token = argReps(op.args().get(5));
+        return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+      }
+      if (S0_RELEASE_LABEL.equals(label)) {
+        if (op.args().size() != 3 || !List.of(Rep.INT).equals(op.resultReps())) {
+          return false;
+        }
+        if (!List.of(Rep.WORD).equals(argReps(op.args().get(0)))
+            || !List.of(Rep.WORD).equals(argReps(op.args().get(1)))) {
+          return false;
+        }
+        List<Rep> token = argReps(op.args().get(2));
+        return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+      }
+      return false;
     }
 
     /**
