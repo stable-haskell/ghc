@@ -2,6 +2,7 @@
 
 - **Status:** accepted (2026-09-14, by the operator)
 - **Date:** 2026-09-14
+- **Amendment:** native compiler deployment requirement accepted by the operator, 2026-10-17 (below)
 - **Goal:** 0022
 - **Depends on:** ADR 0010 (JSTG v2 carries program bodies)
 
@@ -85,3 +86,41 @@ optimised.
 - **Memory.** One JVM holds all modules of one compilation. Its heap bound is
   recorded under `docs/operations/RESOURCE-BUDGETS.md`.
 - **People.** Changing code generation needs Java, not Python.
+
+## Amendment — native compiler deployment (2026-10-17)
+
+The operator requires a native host `jvm-unknown-java25-ghc` compiler. The
+installed compilation path must have no Python requirement. Its final native
+route must also compile Haskell source and assemble executable JARs without a
+JDK/JVM on the compilation host. Java 25 identifies the application target;
+the emitted application requires the declared compatible JVM to execute.
+
+This qualifies decision items 1 and 4: the Java compiler remains the working
+baseline and maintained API reference writer, while retained Python tooling
+does not impose a dependency on the deployed compiler. The staged migration is:
+
+1. [Goal 0029](../../goals/0029-minimal-jdk-haskell-backend.md): native Haskell
+   driver and compiler semantics, with the selectable Java API writer. This
+   route has no installed Python dependency; the API writer still needs Java.
+2. [Goal 0030](../../goals/0030-no-jdk-classfile-writer.md): independent native
+   classfile emission and JAR assembly, using prebuilt target assets without
+   Python or Java execution or runtime linkage on the compilation host.
+
+The compiler owns CLI/resource discovery, pinned frontend invocation,
+production validation, packaging, bounded execution, cleanup and atomic
+publication. Port the behavior of the existing Python driver and required
+helpers in runnable slices; remove each installed dependency only after
+equivalent acceptance and refusal checks pass. Keep the Python JSTG validator
+independent for development/oracle use, along with test and repository tools.
+Removing the legacy Goal 0004 backend is a separate retirement task.
+
+Building the compiler distribution, Java RTS or Java support assets may use
+the pinned JDK/`javac` and other declared tools, just as native components use
+`$CC`. Reference-writer, verifier and differential qualification may also use
+them. Ordinary installed Haskell compilation consumes pinned prebuilt target
+assets as data and must not need those Java tools in the final native route.
+
+The pinned native GHC frontend, JSTG boundary, runtime semantics, independent
+oracles and resource limits remain applicable. This amendment records the
+required outcome; it neither activates the blocked goals nor establishes any
+completed migration, qualification, size or performance result.
