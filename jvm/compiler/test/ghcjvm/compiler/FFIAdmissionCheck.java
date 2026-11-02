@@ -47,6 +47,10 @@ public final class FFIAdmissionCheck {
     return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/posix-fd/" + name);
   }
 
+  static Path posixTermFixture(String name) {
+    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/posix-term/" + name);
+  }
+
   static Path stdioFixture(String name) {
     return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/stdio-putchar/" + name);
   }
@@ -1997,6 +2001,496 @@ public final class FFIAdmissionCheck {
     check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
   }
 
+  static Map<String, byte[]> compileDocText(String content, String prefix) throws Exception {
+    Path tmp = Files.createTempFile(prefix, ".jstg.json");
+    Files.writeString(tmp, content, StandardCharsets.UTF_8);
+    return compileJar(tmp, prefix);
+  }
+
+  /**
+   * Normalizes the 12 {@code ffi-a-fixture} documents in {@code fixtures/posix-fd/} in memory while
+   * keeping their on-disk bytes untouched (their raw on-disk state is pinned in {@code
+   * tests/primops/s2b_golden.json}). Every replacement routes through {@link #mutate} so fixture
+   * drift is recorded in {@link #FAILURES}.
+   */
+  static String posixFdNormalized(String file) throws Exception {
+    String raw = Files.readString(posixFdFixture(file), StandardCharsets.UTF_8).stripTrailing();
+    String argRepNeedle =
+        raw.contains("\"arg_reps\":[\"int64\"]")
+            ? "\"arg_reps\":[\"int64\"]"
+            : "\"arg_reps\":[\"int32\"]";
+    String norm = mutate(raw, argRepNeedle, "\"arg_reps\":[]", file + " MkSolo# arg_reps");
+    norm =
+        mutate(
+            norm,
+            "\"constructors\":[]",
+            "\"constructors\":[{\"id\":{\"entity\":\"constructor\",\"module\":\"GHC.Internal.Types\","
+                + "\"name\":\"MkSolo#\",\"ns\":\"d\",\"unit\":\"ghc-internal\"},\"rep_arity\":1,"
+                + "\"tag\":1,\"tycon\":{\"entity\":\"tycon\",\"module\":\"GHC.Internal.Types\","
+                + "\"name\":\"Solo#\",\"ns\":\"t\",\"unit\":\"ghc-internal\"},\"unboxed\":\"tuple\"}]",
+            file + " MkSolo# constructor");
+    if (file.startsWith("FdSeek")) {
+      norm =
+          mutate(
+              norm,
+              "\"rhs\":{\"args\":[],\"body\"",
+              "\"rhs\":{\"args\":[{\"id\":{\"entity\":\"binding\",\"name\":\"n\",\"ns\":\"v\",\"ord\":0},"
+                  + "\"reps\":[\"int\"]}],\"body\"",
+              file + " seek entry arg");
+    }
+    return norm;
+  }
+
+  static void posixFdOk(
+      String file, String module, String tag, String owner, String method, String descriptor,
+      int arity, List<String> argReps) {
+    try {
+      Map<String, byte[]> jar = compileDocText(posixFdNormalized(file), "ffi-fdok-");
+      String manifest = manifestOf(jar, module);
+      check(
+          tag + " ok admits",
+          manifest != null && !manifest.contains("foreign operation"),
+          String.valueOf(manifest));
+      byte[] code = jar.get("hs/main/" + module + ".class");
+      String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+      check(
+          tag + " ok lowers to " + method,
+          blob.contains(owner) && blob.contains(method) && blob.contains(descriptor),
+          "missing runtime target/method/descriptor");
+      Object entry = new Linker(jar).link(module, "entry", arity, argReps, List.of("lifted"));
+      check(tag + " ok links", entry != null, "entry is null");
+    } catch (Exception e) {
+      check(tag + " ok leg runs", false, String.valueOf(e));
+    }
+  }
+
+  static void posixFdRefused(
+      String file, String module, String tag, String needle, int arity, List<String> argReps) {
+    try {
+      Map<String, byte[]> jar = compileDocText(posixFdNormalized(file), "ffi-fdneg-");
+      String manifest = manifestOf(jar, module);
+      check(
+          tag + " refusal is recorded",
+          manifest != null && manifest.contains(needle),
+          String.valueOf(manifest));
+      String rejected;
+      try {
+        new Linker(jar).link(module, "entry", arity, argReps, List.of("lifted"));
+        rejected = null;
+      } catch (Linker.Refused bad) {
+        rejected = bad.getMessage();
+      }
+      check(
+          tag + " link is refused",
+          rejected != null && rejected.contains(needle),
+          String.valueOf(rejected));
+    } catch (Exception e) {
+      check(tag + " refusal leg runs", false, String.valueOf(e));
+    }
+  }
+
+  static String posixTermBase(String file) throws Exception {
+    return Files.readString(posixTermFixture(file), StandardCharsets.UTF_8);
+  }
+
+  static void posixTermJarOk(
+      Map<String, byte[]> jar, String module, String tag,
+      String owner, String method, String descriptor) {
+    try {
+      String manifest = manifestOf(jar, module);
+      check(
+          tag + " ok admits",
+          manifest != null && !manifest.contains("foreign operation"),
+          String.valueOf(manifest));
+      byte[] code = jar.get("hs/main/" + module + ".class");
+      String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+      check(
+          tag + " ok lowers to " + method,
+          blob.contains(owner) && blob.contains(method) && blob.contains(descriptor),
+          "missing runtime target/method/descriptor");
+      Object entry = new Linker(jar).link(module, "entry", 1, List.of("int"), List.of("int"));
+      check(tag + " ok links", entry != null, "entry is null");
+    } catch (Exception e) {
+      check(tag + " ok leg runs", false, String.valueOf(e));
+    }
+  }
+
+  static void posixTermOk(
+      String file, String module, String tag, String owner, String method, String descriptor) {
+    try {
+      posixTermJarOk(
+          compileJar(posixTermFixture(file), "ffi-termok-"), module, tag, owner, method, descriptor);
+    } catch (Exception e) {
+      check(tag + " ok leg runs", false, String.valueOf(e));
+    }
+  }
+
+  static void posixTermRefused(String file, String module, String tag, String needle) {
+    try {
+      Map<String, byte[]> jar = compileJar(posixTermFixture(file), "ffi-termneg-");
+      String manifest = manifestOf(jar, module);
+      check(
+          tag + " refusal is recorded",
+          manifest != null && manifest.contains(needle),
+          String.valueOf(manifest));
+      String rejected;
+      try {
+        new Linker(jar).link(module, "entry", 1, List.of("int"), List.of("int"));
+        rejected = null;
+      } catch (Linker.Refused bad) {
+        rejected = bad.getMessage();
+      }
+      check(
+          tag + " link is refused",
+          rejected != null && rejected.contains(needle),
+          String.valueOf(rejected));
+    } catch (Exception e) {
+      check(tag + " refusal leg runs", false, String.valueOf(e));
+    }
+  }
+
+  static void posixTermSynthOk(
+      String docText, String module, String tag, String owner, String method, String descriptor) {
+    try {
+      posixTermJarOk(
+          compileDocText(docText, "ffi-synth-ok-"), module, tag, owner, method, descriptor);
+    } catch (Exception e) {
+      check(tag + " synth ok leg runs", false, String.valueOf(e));
+    }
+  }
+
+  static void posixTermSynthRefused(String docText, String module, String tag, String needle) {
+    try {
+      Map<String, byte[]> jar = compileDocText(docText, "ffi-synth-neg-");
+      String manifest = manifestOf(jar, module);
+      check(
+          tag + " refusal is recorded",
+          manifest != null && manifest.contains(needle),
+          String.valueOf(manifest));
+      String rejected;
+      try {
+        new Linker(jar).link(module, "entry", 1, List.of("int"), List.of("int"));
+        rejected = null;
+      } catch (Linker.Refused bad) {
+        rejected = bad.getMessage();
+      }
+      check(
+          tag + " link is refused",
+          rejected != null && rejected.contains(needle),
+          String.valueOf(rejected));
+    } catch (Exception e) {
+      check(tag + " synth refusal leg runs", false, String.valueOf(e));
+    }
+  }
+
+  static final String SIGPROCMASK_LABEL =
+      "ghczuwrapperZC11ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCsigprocmask";
+  static final String TCSETATTR_LABEL =
+      "ghczuwrapperZC9ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCtcsetattr";
+  static final String S_ISREG_LABEL =
+      "ghczuwrapperZC8ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISREG";
+  static final String S_ISDIR_LABEL =
+      "ghczuwrapperZC5ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISDIR";
+  static final String S_ISCHR_LABEL =
+      "ghczuwrapperZC7ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISCHR";
+  static final String S_ISBLK_LABEL =
+      "ghczuwrapperZC6ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISBLK";
+  static final String S_ISFIFO_LABEL =
+      "ghczuwrapperZC4ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISFIFO";
+  static final String S_ISSOCK_LABEL =
+      "ghczuwrapperZC3ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISSOCK";
+
+  static void posixTermSection() throws Exception {
+    posixTermOk(
+        "TermFstatOk.jstg.json", "TermFstatOk", "term-fstat",
+        "ghcjvm/rts/PosixTermOps", "fstat", "(JLghcjvm/rts/Addr;)I");
+    posixTermOk(
+        "TermStModeOk.jstg.json", "TermStModeOk", "term-stmode",
+        "ghcjvm/rts/PosixTermOps", "statMode", "(Lghcjvm/rts/Addr;)I");
+    posixTermOk(
+        "TermStSizeOk.jstg.json", "TermStSizeOk", "term-stsize",
+        "ghcjvm/rts/PosixTermOps", "statSize", "(Lghcjvm/rts/Addr;)J");
+    posixTermOk(
+        "TermLflagOk.jstg.json", "TermLflagOk", "term-lflag",
+        "ghcjvm/rts/PosixTermOps", "lflag", "(Lghcjvm/rts/Addr;)J");
+    posixTermOk(
+        "TermPokeLflagOk.jstg.json", "TermPokeLflagOk", "term-pokelflag",
+        "ghcjvm/rts/PosixTermOps", "pokeLflag", "(Lghcjvm/rts/Addr;J)V");
+    posixTermOk(
+        "TermPtrCCOk.jstg.json", "TermPtrCCOk", "term-ptrcc",
+        "ghcjvm/rts/PosixTermOps", "ccAddr", "(Lghcjvm/rts/Addr;)Lghcjvm/rts/Addr;");
+    posixTermOk(
+        "TermTcgetattrOk.jstg.json", "TermTcgetattrOk", "term-tcgetattr",
+        "ghcjvm/rts/PosixTermOps", "tcgetattr", "(JLghcjvm/rts/Addr;)I");
+    posixTermOk(
+        "TermSigemptysetOk.jstg.json", "TermSigemptysetOk", "term-sigemptyset",
+        "ghcjvm/rts/PosixTermOps", "sigemptyset", "(Lghcjvm/rts/Addr;)I");
+    posixTermOk(
+        "TermSigaddsetOk.jstg.json", "TermSigaddsetOk", "term-sigaddset",
+        "ghcjvm/rts/PosixTermOps", "sigaddset", "(Lghcjvm/rts/Addr;J)I");
+    posixTermOk(
+        "TermSigprocmaskOk.jstg.json", "TermSigprocmaskOk", "term-sigprocmask",
+        "ghcjvm/rts/PosixTermOps", "sigprocmask", "(JLghcjvm/rts/Addr;Lghcjvm/rts/Addr;)I");
+    posixTermOk(
+        "TermSigprocmaskNullOk.jstg.json", "TermSigprocmaskNullOk", "term-sigprocmask-null",
+        "ghcjvm/rts/PosixTermOps", "sigprocmask", "(JLghcjvm/rts/Addr;Lghcjvm/rts/Addr;)I");
+    // The SigBlock/Sigttou/SizeofStat/SizeofTermios/SIsreg shape fixtures
+    // carry exactly the admitted const/size/mode-test shapes, so they wire
+    // as positive legs for those remaining admitted rows.
+    posixTermOk(
+        "TermSigBlockShape.jstg.json", "TermSigBlockShape", "term-sigblock",
+        "ghcjvm/rts/PosixTermOps", "sigBlock", "()I");
+    posixTermOk(
+        "TermSigttouShape.jstg.json", "TermSigttouShape", "term-sigttou",
+        "ghcjvm/rts/PosixTermOps", "sigttou", "()I");
+    posixTermOk(
+        "TermSizeofStatShape.jstg.json", "TermSizeofStatShape", "term-sizeofstat",
+        "ghcjvm/rts/PosixTermOps", "sizeofStat", "()J");
+    posixTermOk(
+        "TermSizeofTermiosShape.jstg.json", "TermSizeofTermiosShape", "term-sizeoftermios",
+        "ghcjvm/rts/PosixTermOps", "sizeofTermios", "()J");
+    posixTermOk(
+        "TermSIsregShape.jstg.json", "TermSIsregShape", "term-sisreg",
+        "ghcjvm/rts/PosixStatFieldsOps", "sIsReg", "(J)I");
+
+    posixTermRefused(
+        "TermBogusLabel.jstg.json", "TermBogusLabel", "term-bogus",
+        "foreign operation __hscore_no_such_posix");
+    posixTermRefused(
+        "TermFstatArity.jstg.json", "TermFstatArity", "term-fstat-arity",
+        "foreign operation __hscore_fstat");
+    posixTermRefused(
+        "TermFstatResult.jstg.json", "TermFstatResult", "term-fstat-result",
+        "foreign operation __hscore_fstat");
+    posixTermRefused(
+        "TermStModeRep.jstg.json", "TermStModeRep", "term-stmode-rep",
+        "foreign operation __hscore_st_mode");
+    posixTermRefused(
+        "TermLflagCapi.jstg.json", "TermLflagCapi", "term-lflag-capi",
+        "foreign operation __hscore_lflag");
+    posixTermRefused(
+        "TermLflagSafe.jstg.json", "TermLflagSafe", "term-lflag-safe",
+        "foreign operation __hscore_lflag");
+    posixTermRefused(
+        "TermTcgetattrCcall.jstg.json", "TermTcgetattrCcall", "term-tcgetattr-ccall",
+        "foreign operation "
+            + "ghczuwrapperZC10ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCtcgetattr");
+    posixTermRefused(
+        "TermSigaddsetDynamic.jstg.json", "TermSigaddsetDynamic", "term-sigaddset-dynamic",
+        "foreign operation <dynamic>");
+    posixTermRefused(
+        "TermSigprocmaskSafe.jstg.json", "TermSigprocmaskSafe", "term-sigprocmask-safe",
+        "foreign operation " + SIGPROCMASK_LABEL);
+
+    posixTermRemainingRows();
+  }
+
+  static void posixTermRemainingRows() throws Exception {
+    // __hscore_sig_setmask: same nullary const shape as the sig_block fixture.
+    String sigsetmask = mutate(
+        posixTermBase("TermSigBlockShape.jstg.json"),
+        "\"label\":\"__hscore_sig_block\"", "\"label\":\"__hscore_sig_setmask\"", "sigsetmask label");
+    posixTermSynthOk(
+        sigsetmask, "TermSigBlockShape", "term-sigsetmask",
+        "ghcjvm/rts/PosixTermOps", "sigSetmask", "()I");
+    posixTermSynthRefused(
+        mutate(sigsetmask, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "sigsetmask safety"),
+        "TermSigBlockShape", "term-sigsetmask safe safety",
+        "foreign operation __hscore_sig_setmask");
+
+    // __hscore_st_dev: same struct shape as st_size, int32 result.
+    String stdev = mutate(
+        posixTermBase("TermStSizeOk.jstg.json"),
+        "\"label\":\"__hscore_st_size\"", "\"label\":\"__hscore_st_dev\"", "stdev label");
+    stdev = mutate(stdev, "\"int64\"", "\"int32\"", "stdev rep");
+    posixTermSynthOk(
+        stdev, "TermStSizeOk", "term-stdev",
+        "ghcjvm/rts/PosixStatFieldsOps", "statDevice", "(Lghcjvm/rts/Addr;)J");
+    posixTermSynthRefused(
+        mutate(stdev, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "stdev safety"),
+        "TermStSizeOk", "term-stdev safe safety", "foreign operation __hscore_st_dev");
+
+    // __hscore_st_ino: same struct shape as st_size, word64 result.
+    String stino = mutate(
+        posixTermBase("TermStSizeOk.jstg.json"),
+        "\"label\":\"__hscore_st_size\"", "\"label\":\"__hscore_st_ino\"", "stino label");
+    stino = mutate(stino, "\"int64\"", "\"word64\"", "stino rep");
+    posixTermSynthOk(
+        stino, "TermStSizeOk", "term-stino",
+        "ghcjvm/rts/PosixStatFieldsOps", "statInode", "(Lghcjvm/rts/Addr;)J");
+    posixTermSynthRefused(
+        mutate(stino, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "stino safety"),
+        "TermStSizeOk", "term-stino safe safety", "foreign operation __hscore_st_ino");
+
+    // S_ISDIR / S_ISCHR / S_ISBLK / S_ISFIFO / S_ISSOCK: same
+    // literal-mode shape as the S_ISREG fixture.
+    String sisregBase = posixTermBase("TermSIsregShape.jstg.json");
+    posixTermModeTest(sisregBase, S_ISREG_LABEL, S_ISDIR_LABEL, "term-sisdir", "sIsDir");
+    posixTermModeTest(sisregBase, S_ISREG_LABEL, S_ISCHR_LABEL, "term-sischr", "sIsChr");
+    posixTermModeTest(sisregBase, S_ISREG_LABEL, S_ISBLK_LABEL, "term-sisblk", "sIsBlk");
+    posixTermModeTest(sisregBase, S_ISREG_LABEL, S_ISFIFO_LABEL, "term-sisfifo", "sIsFifo");
+    posixTermModeTest(sisregBase, S_ISREG_LABEL, S_ISSOCK_LABEL, "term-sissock", "sIsSock");
+
+    // tcsetattr wrapper: same shape as sigprocmask with a literal action lane.
+    String tcsetattr = mutate(
+        posixTermBase("TermSigprocmaskOk.jstg.json"),
+        "\"label\":\"" + SIGPROCMASK_LABEL + "\"", "\"label\":\"" + TCSETATTR_LABEL + "\"",
+        "tcsetattr label");
+    tcsetattr = mutate(
+        tcsetattr,
+        "{\"var\":{\"entity\":\"binding\",\"name\":\"g\",\"ns\":\"v\",\"ord\":0}}",
+        "{\"lit\":{\"l\":\"number\",\"type\":\"int32\",\"value\":\"0\"}}",
+        "tcsetattr action");
+    posixTermSynthOk(
+        tcsetattr, "TermSigprocmaskOk", "term-tcsetattr",
+        "ghcjvm/rts/PosixTermOps", "tcsetattr", "(JJLghcjvm/rts/Addr;)I");
+    posixTermSynthRefused(
+        mutate(tcsetattr, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "tcsetattr safety"),
+        "TermSigprocmaskOk", "term-tcsetattr safe safety", "foreign operation " + TCSETATTR_LABEL);
+
+    // __hscore_get_saved_termios / __hscore_set_saved_termios.
+    String savedGet = mutate(
+        posixTermBase("TermPtrCCOk.jstg.json"),
+        "\"label\":\"__hscore_ptr_c_cc\"", "\"label\":\"__hscore_get_saved_termios\"",
+        "savedget label");
+    savedGet = mutate(
+        savedGet,
+        "{\"var\":{\"entity\":\"binding\",\"name\":\"t\",\"ns\":\"v\",\"ord\":0}}",
+        "{\"lit\":{\"l\":\"number\",\"type\":\"int32\",\"value\":\"0\"}}",
+        "savedget fd");
+    posixTermSynthOk(
+        savedGet, "TermPtrCCOk", "term-savedget",
+        "ghcjvm/rts/SavedTermiosStore", "getSavedTermios", "(J)Lghcjvm/rts/Addr;");
+    posixTermSynthRefused(
+        mutate(savedGet, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "savedget safety"),
+        "TermPtrCCOk", "term-savedget safe safety",
+        "foreign operation __hscore_get_saved_termios");
+    String savedSet = mutate(
+        posixTermBase("TermPokeLflagOk.jstg.json"),
+        "\"label\":\"__hscore_poke_lflag\"", "\"label\":\"__hscore_set_saved_termios\"",
+        "savedset label");
+    savedSet = mutate(
+        savedSet,
+        "{\"var\":{\"entity\":\"binding\",\"name\":\"t\",\"ns\":\"v\",\"ord\":0}},"
+            + "{\"lit\":{\"l\":\"number\",\"type\":\"word64\",\"value\":\"7\"}}",
+        "{\"lit\":{\"l\":\"number\",\"type\":\"int32\",\"value\":\"0\"}},"
+            + "{\"var\":{\"entity\":\"binding\",\"name\":\"t\",\"ns\":\"v\",\"ord\":0}}",
+        "savedset lanes");
+    posixTermSynthOk(
+        savedSet, "TermPokeLflagOk", "term-savedset",
+        "ghcjvm/rts/SavedTermiosStore", "setSavedTermios", "(JLghcjvm/rts/Addr;)V");
+    posixTermSynthRefused(
+        mutate(savedSet, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "savedset safety"),
+        "TermPokeLflagOk", "term-savedset safe safety",
+        "foreign operation __hscore_set_saved_termios");
+
+    // malloc / free.
+    String malloc = mutate(
+        posixTermBase("TermPtrCCOk.jstg.json"),
+        "\"label\":\"__hscore_ptr_c_cc\"", "\"label\":\"malloc\"", "malloc label");
+    malloc = mutate(
+        malloc,
+        "{\"var\":{\"entity\":\"binding\",\"name\":\"t\",\"ns\":\"v\",\"ord\":0}}",
+        "{\"lit\":{\"l\":\"number\",\"type\":\"word64\",\"value\":\"16\"}}",
+        "malloc size");
+    posixTermSynthOk(
+        malloc, "TermPtrCCOk", "term-malloc",
+        "ghcjvm/rts/MallocOps", "malloc", "(J)Lghcjvm/rts/Addr;");
+    posixTermSynthRefused(
+        mutate(malloc, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "malloc safety"),
+        "TermPtrCCOk", "term-malloc safe safety", "foreign operation malloc");
+    String free = mutate(
+        posixTermBase("TermPokeLflagOk.jstg.json"),
+        "\"label\":\"__hscore_poke_lflag\"", "\"label\":\"free\"", "free label");
+    free = mutate(
+        free, ",{\"lit\":{\"l\":\"number\",\"type\":\"word64\",\"value\":\"7\"}}", "", "free arity");
+    posixTermSynthOk(
+        free, "TermPokeLflagOk", "term-free",
+        "ghcjvm/rts/MallocOps", "free", "(Lghcjvm/rts/Addr;)V");
+    posixTermSynthRefused(
+        mutate(free, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "free safety"),
+        "TermPokeLflagOk", "term-free safe safety", "foreign operation free");
+
+    // getProgArgv / getFullProgArgv: same void shape as the poke fixture
+    // with both lanes carrying the outer addr.
+    String progBase = posixTermBase("TermPokeLflagOk.jstg.json");
+    String progLanes = mutate(
+        progBase,
+        "{\"lit\":{\"l\":\"number\",\"type\":\"word64\",\"value\":\"7\"}}",
+        "{\"var\":{\"entity\":\"binding\",\"name\":\"t\",\"ns\":\"v\",\"ord\":0}}",
+        "progargv lanes");
+    String progArgv = mutate(
+        progLanes, "\"label\":\"__hscore_poke_lflag\"", "\"label\":\"getProgArgv\"",
+        "progargv label");
+    posixTermSynthOk(
+        progArgv, "TermPokeLflagOk", "term-progargv",
+        "ghcjvm/rts/ProgramArgv", "fillArgv", "(ILghcjvm/rts/Fiber;");
+    posixTermSynthRefused(
+        mutate(progArgv, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "progargv safety"),
+        "TermPokeLflagOk", "term-progargv safe safety", "foreign operation getProgArgv");
+    String fullProgArgv = mutate(
+        progLanes, "\"label\":\"__hscore_poke_lflag\"", "\"label\":\"getFullProgArgv\"",
+        "fullprogargv label");
+    posixTermSynthOk(
+        fullProgArgv, "TermPokeLflagOk", "term-fullprogargv",
+        "ghcjvm/rts/ProgramArgv", "fillArgv", "(ILghcjvm/rts/Fiber;");
+    posixTermSynthRefused(
+        mutate(fullProgArgv, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "fullprogargv safety"),
+        "TermPokeLflagOk", "term-fullprogargv safe safety",
+        "foreign operation getFullProgArgv");
+  }
+
+  static void posixTermModeTest(
+      String base, String fromLabel, String toLabel, String tag, String method) throws Exception {
+    String doc = mutate(base, "\"label\":\"" + fromLabel + "\"", "\"label\":\"" + toLabel + "\"",
+        tag + " label");
+    posixTermSynthOk(
+        doc, "TermSIsregShape", tag,
+        "ghcjvm/rts/PosixStatFieldsOps", method, "(J)I");
+    posixTermSynthRefused(
+        mutate(doc, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", tag + " safety"),
+        "TermSIsregShape", tag + " safe safety", "foreign operation " + toLabel);
+  }
+
+  static void posixFdSection() throws Exception {
+    posixFdOk(
+        "FdDupOk.jstg.json", "FdDupOk", "fd-dup",
+        "ghcjvm/rts/PosixFdOps", "dup", "(J)I", 1, List.of("int32"));
+    posixFdOk(
+        "FdDup2Ok.jstg.json", "FdDup2Ok", "fd-dup2",
+        "ghcjvm/rts/PosixFdOps", "dup2", "(JJ)I", 2, List.of("int32", "int32"));
+    posixFdOk(
+        "FdCloseOk.jstg.json", "FdCloseOk", "fd-close",
+        "ghcjvm/rts/PosixFdOps", "close", "(J)I", 1, List.of("int32"));
+    posixFdOk(
+        "FdUnlockOk.jstg.json", "FdUnlockOk", "fd-unlock",
+        "ghcjvm/rts/PosixFdTable", "unlockFile", "(J)I", 1, List.of("word64"));
+    posixFdOk(
+        "FdIsattyOk.jstg.json", "FdIsattyOk", "fd-isatty",
+        "ghcjvm/rts/DeviceTty", "isatty", "(J)J", 1, List.of("int32"));
+    posixFdOk(
+        "FdLseekOk.jstg.json", "FdLseekOk", "fd-lseek",
+        "ghcjvm/rts/PosixFdOps", "lseek", "(JJJ)J", 3, List.of("int32", "int64", "int32"));
+    posixFdOk(
+        "FdSeekSetOk.jstg.json", "FdSeekSetOk", "fd-seekset",
+        "ghcjvm/rts/PosixFdOps", "seekSet", "()I", 1, List.of("int"));
+    posixFdOk(
+        "FdSeekCurOk.jstg.json", "FdSeekCurOk", "fd-seekcur",
+        "ghcjvm/rts/PosixFdOps", "seekCur", "()I", 1, List.of("int"));
+    posixFdOk(
+        "FdSeekEndOk.jstg.json", "FdSeekEndOk", "fd-seekend",
+        "ghcjvm/rts/PosixFdOps", "seekEnd", "()I", 1, List.of("int"));
+    posixFdOk(
+        "FdFtruncateOk.jstg.json", "FdFtruncateOk", "fd-ftruncate",
+        "ghcjvm/rts/PosixFdOps", "ftruncate", "(JJ)I", 2, List.of("int32", "int64"));
+    posixFdRefused(
+        "FdCloseCapi.jstg.json", "FdCloseCapi", "fd-close-capi",
+        "foreign operation close", 1, List.of("int32"));
+    posixFdRefused(
+        "FdUnlockResult.jstg.json", "FdUnlockResult", "fd-unlock-result",
+        "foreign operation unlockFile", 1, List.of("word64"));
+  }
+
   /** Runs every wired-row section. Returns the failure count. */
   public static int run() {
     FAILURES.clear();
@@ -2129,6 +2623,22 @@ public final class FFIAdmissionCheck {
       fdReadySafe();
     } catch (Exception e) {
       check("fd-ready-safe section runs", false, String.valueOf(e));
+    }
+    try {
+      posixFdSection();
+    } catch (Exception e) {
+      check("posix-fd section runs", false, String.valueOf(e));
+    }
+    try {
+      posixTermSection();
+    } catch (Exception e) {
+      check("posix-term section runs", false, String.valueOf(e));
+    }
+    try {
+      int pf = PrimFloatEncodeEmitCheck.run();
+      check("primfloat-emit section", pf == 0, "PrimFloatEncodeEmitCheck failed: " + pf);
+    } catch (Exception e) {
+      check("primfloat-emit section runs", false, String.valueOf(e));
     }
     long failed = FAILURES.size();
     System.out.println("FFIAdmissionCheck: " + (failed == 0 ? "all ok" : failed + " failed"));

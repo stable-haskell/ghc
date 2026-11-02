@@ -3,6 +3,10 @@ package ghcjvm.compiler;
 
 import ghcjvm.rts.Linker;
 import java.io.InputStream;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.Instruction;
+import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.ConstantInstruction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -178,6 +182,36 @@ public final class PrimFloatEncodeEmitCheck {
     return new String(code, StandardCharsets.ISO_8859_1);
   }
 
+  static List<Instruction> allInstructions(byte[] code) {
+    return ClassFile.of().parse(code).methods().stream()
+        .flatMap(m -> m.code().stream())
+        .flatMap(c -> c.elementStream())
+        .filter(Instruction.class::isInstance)
+        .map(Instruction.class::cast)
+        .toList();
+  }
+
+  /**
+   * The {@code Float#} word lane must be zero-extended: the entry
+   * method's instruction stream carries the consecutive {@code i2l ->
+   * ldc 0xFFFF_FFFFL -> land} triple right after {@code
+   * floatToIntBits}, so negative floats (e.g. -1.0f, bits {@code
+   * 0xBF800000}) ride the 64-bit lane as {@code 0x00000000_BF800000L}
+   * instead of sign-extended.
+   */
+  static boolean hasZeroExtendSequence(byte[] code) {
+    List<Instruction> body = allInstructions(code);
+    for (int i = 0; i + 2 < body.size(); i++) {
+      if (body.get(i).opcode() == Opcode.I2L
+          && body.get(i + 1) instanceof ConstantInstruction c
+          && c.constantValue().equals(0xFFFF_FFFFL)
+          && body.get(i + 2).opcode() == Opcode.LAND) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   static String mutate(String base, String needle, String replacement, String what) {
     if (!base.contains(needle)) {
       FAILURES.add("primfloat-emit fixture drift: " + what);
@@ -211,6 +245,13 @@ public final class PrimFloatEncodeEmitCheck {
         tag + " ok converts result to bit-word",
         blob.contains(h.bitsMethod()),
         "missing " + h.bitsMethod());
+    if (h.resultRep().equals("float")) {
+      byte[] code = jar.get("hs/main/" + h.module() + ".class");
+      check(
+          tag + " float word lane is zero-extended",
+          code != null && hasZeroExtendSequence(code),
+          "missing i2l -> ldc 0xFFFF_FFFFL -> land");
+    }
     String linked;
     try {
       Object entry = new Linker(jar)
@@ -409,6 +450,7 @@ public final class PrimFloatEncodeEmitCheck {
 
   /** Run every leg to completion; returns the failure count. */
   public static int run() {
+    FAILURES.clear();
     for (Helper h : HELPERS) {
       helperSection(h);
     }

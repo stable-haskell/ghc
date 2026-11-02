@@ -6342,8 +6342,12 @@ final class Codegen {
    * {@code PrimFloatEncodeOps} legs. Words ride {@code long}; the
    * {@code double}/{@code float} results convert to bit-words ({@code
    * Double.doubleToLongBits}/{@code Float.floatToIntBits} widened),
-   * never value-converted. Admission has already refused every other
-   * shape; the guards below stay as backstops.
+   * never value-converted. A {@code Float#} in a 64-bit word lane is
+   * raw IEEE-754 binary32 bits zero-extended (matching
+   * EmitterSupport.storeFloat); the bare i2l would sign-extend
+   * instead, corrupting negative-float lanes, so the float legs mask
+   * with {@code 0xFFFF_FFFFL} after widening. Admission has already
+   * refused every other shape; the guards below stay as backstops.
    */
   private void emitPrimFloat(OpE op, Cont k, Method m) throws Failure {
     String label = op.op().name();
@@ -6394,6 +6398,11 @@ final class Codegen {
           "floatToIntBits",
           MethodTypeDesc.of(CD_int, java.lang.constant.ConstantDescs.CD_float));
       cb.i2l();
+      // A Float# in a 64-bit word lane is raw IEEE-754 binary32 bits
+      // zero-extended (matching EmitterSupport.storeFloat); the bare i2l
+      // would sign-extend instead, corrupting castFloatToWord32# lanes.
+      cb.ldc(0xFFFF_FFFFL);
+      cb.land();
     }
     Local result = m.alloc(false);
     cb.lstore(result.slot());

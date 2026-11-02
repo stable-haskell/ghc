@@ -12,6 +12,7 @@ import GHC.Float (castFloatToWord32)
 import Numeric.Natural (Natural)
 
 foreign import ccall unsafe "rintFloat" c_rintFloat :: Float -> Float
+foreign import ccall unsafe "__int_encodeFloat" c_intEncodeFloat :: Int -> Int -> Float
 
 valsD :: [Double]
 valsD = [-2.5, -1.5, -0.5, -0.2, 0.0, 0.2, 0.5, 1.5, 2.5, 1e15 + 0.5]
@@ -57,3 +58,4 @@ main = do
   putStrLn ("RF-CEIL-F " ++ show (map (\x -> ceiling x :: Int) valsF))
   putStrLn ("RF-TRUNC-F " ++ show (map (\x -> truncate x :: Int) valsF))
   putStrLn ("RF-CASTW32=" ++ show (castFloatToWord32 (c_rintFloat (-1.3))))
+  putStrLn ("RF-ENCF-NEG=" ++ show (castFloatToWord32 (c_intEncodeFloat (-1) 0)))

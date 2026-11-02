@@ -890,7 +890,8 @@ public final class BootClosureServicesCheck {
           + "RF-FLOOR-F [-3,-2,-1,-1,0,0,0,1,2,999999986991104]\n"
           + "RF-CEIL-F [-2,-1,0,0,0,1,1,2,3,999999986991104]\n"
           + "RF-TRUNC-F [-2,-1,0,0,0,0,0,1,2,999999986991104]\n"
-          + "RF-CASTW32=3212836864\n";
+          + "RF-CASTW32=3212836864\n"
+          + "RF-ENCF-NEG=3212836864\n";
 
   static final List<QualProgram> PROGRAMS =
       List.of(
