@@ -6990,3 +6990,24 @@ BootValidation gate over snapshot bytes (frontend-independent; the
 frontend never reads boot docs). Recorded here; criteria 1-8 unchanged.
 Requires a fresh read-only adversarial review of scheme plus diff
 before the rebuilt native command is accepted for the Hello outcome.
+
+## Queued boot lanes qualified (2026-11-02, tree `79d80c88b`)
+
+The previously source-only boot lanes now compile `-Wall -Werror` clean
+and execute PASS with zero source changes (one job at a time,
+`nix develop --offline -c`):
+
+- `make native-boot-archive-reuse-check`: 176 PASS legs,
+  `boot archive reuse checks passed`.
+- `make native-boot-native-receipt-check`:
+  `boot-native-receipt-check: 38 legs passed`.
+- `make native-boot-validation-check-build && timeout -k 10 120 .build/native-cli/bin/boot-validation-check`:
+  16 PASS legs, `BootValidationCheck: 16 checks passed`.
+- `make native-boot-native-gate-check-build && timeout -k 10 120 .build/native-cli/bin/boot-native-gate-check`:
+  `BootNativeGateCheck: automatic-boot gate checks passed`.
+
+No test or assertion was weakened. This covers the
+`BootNativeGate.hs` / `BootNativeGateCheck.hs` automatic boot gate plus
+the `bootlib.consumer.json` producer/consumer snapshot separation gate's
+native Haskell side; the Python `boot-consumer-record-check` audit is
+unchanged and is not part of this qualification.

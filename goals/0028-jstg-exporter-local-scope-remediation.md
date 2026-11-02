@@ -4486,3 +4486,13 @@ entry. Existing original14-case reproducer untouched; production unchanged.
 Only session-prose removal/human copyright differs from tested fixture bytes;
 predicates/code same. Component result, not fullD002/0010/23/compiledHaskell.
 All runtime actors terminal, no new research/filler owner.
+
+## Queued lanes G/G2/X/Y qualified (2026-11-02, tree `79d80c88b`)
+
+Lanes G/G2/X/Y (`ProjectedProductionOps.hs` + `InstalledResources.hs` +
+`InstalledResourcesCheck.hs`, integrated through `c81ec2620`) were
+SOURCE-ONLY at integration. They are now qualified with zero source
+changes: `nix develop --offline -c make native-installed-resources-check`
+(one job) builds `-Wall -Werror` clean and runs 232 PASS legs ending in
+`PASS installed-resource checks; owned fixtures removed`. No test or
+assertion was weakened. Lane authors remain completed/idle-retained.
