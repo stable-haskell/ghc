@@ -16,8 +16,8 @@
 -- refused) plus a 2,000-op scaling probe, and
 -- @--emit-arithmetic-dir@ writes loadable @hs/main/ArithSample.class@,
 -- @hs/main/RichSample.class@ and @hs/main/ModuleSample.class@ files
--- for the JVM harness. Pure legs only: no @java@ call, no oracle
--- weakening.
+-- plus @SampleBundle.jar@ for the JVM harness. Pure legs only: no
+-- @java@ call, no oracle weakening.
 module Main (main) where
 
 import Control.Monad (forM_, unless, when)
@@ -51,6 +51,7 @@ import PlanModel
   , validatePlan
   )
 import ClassFileWriter (ModuleCodeSpec (..), writeCodeClass, writeModuleCodeClass)
+import JarWriter (crc32, writeJar)
 
 main :: IO ()
 main = do
@@ -1132,6 +1133,231 @@ checkModuleNegatives = do
   expectLeft "empty caf key"
     (writeModuleCodeClass moduleSpec { mcsCafs = [(0, "", 2)] })
 
+-- ------------------------------------------------------------ jar writer
+
+sampleJarEntries :: IO [(String, BS.ByteString)]
+sampleJarEntries = do
+  arith <- sampleBytes
+  rich <- richBytes
+  modul <- moduleBytes
+  pure [ ("hs/main/ArithSample.class", arith)
+       , ("hs/main/RichSample.class", rich)
+       , ("hs/main/ModuleSample.class", modul)
+       ]
+
+sampleJar :: IO BS.ByteString
+sampleJar = do
+  entries <- sampleJarEntries
+  case writeJar (Just "hs.main.ArithSample") entries of
+    Left why -> ioError (userError ("jar emission refused: " ++ why))
+    Right bytes -> pure bytes
+
+checkCrc :: IO ()
+checkCrc = do
+  assert "crc32 of the empty string is zero" (crc32 BS.empty == 0x00000000)
+  assert "crc32 IEEE check value"
+    (crc32 (BS.pack (map (fromIntegral . ord) "123456789")) == 0xCBF43926)
+
+-- | Little-endian readers for the ZIP structures.
+pU2le :: [Word8] -> Either String (Int, [Word8])
+pU2le (a : b : rest) =
+  Right (fromIntegral a + fromIntegral b `shiftL` 8, rest)
+pU2le _ = Left "jar parser: truncated"
+
+pU4le :: [Word8] -> Either String (Integer, [Word8])
+pU4le (a : b : c : d : rest) =
+  Right (fromIntegral a + fromIntegral b `shiftL` 8
+    + fromIntegral c `shiftL` 16 + fromIntegral d `shiftL` 24, rest)
+pU4le _ = Left "jar parser: truncated"
+
+needJar :: Bool -> String -> Either String ()
+needJar True _ = Right ()
+needJar False msg = Left ("jar parser: " ++ msg)
+
+-- | One parsed STORED local header plus its payload.
+data JarLocalRow = JarLocalRow
+  { jarName :: [Word8]
+  , jarCrc :: Integer
+  , jarSize :: Integer
+  , jarPayload :: [Word8]
+  } deriving (Show)
+
+-- | Parse every local header in order; the remainder starts at the
+-- central directory.
+parseJarLocals :: [Word8] -> Either String ([JarLocalRow], [Word8])
+parseJarLocals input = go input []
+  where
+    go :: [Word8] -> [JarLocalRow] -> Either String ([JarLocalRow], [Word8])
+    go rest acc = case take 4 rest of
+      [0x50, 0x4b, 0x03, 0x04] -> do
+        (verNeed, r1) <- pU2le (drop 4 rest)
+        (flags, r2) <- pU2le r1
+        (method, r3) <- pU2le r2
+        (mtime, r4) <- pU2le r3
+        (mdate, r5) <- pU2le r4
+        (crc, r6) <- pU4le r5
+        (csize, r7) <- pU4le r6
+        (usize, r8) <- pU4le r7
+        (nameLen, r9) <- pU2le r8
+        (extraLen, r10) <- pU2le r9
+        needJar (verNeed == 20) "version needed is not 20"
+        needJar (flags == 0x0800) "flag is not UTF-8 only"
+        needJar (method == 0) "method is not STORED"
+        needJar (mtime == 0) "mod time is not fixed"
+        needJar (mdate == 0x0021) "mod date is not 1980-01-01"
+        needJar (csize == usize) "compressed size differs from uncompressed"
+        (nameBytes, r11) <- pBytes nameLen r10
+        (_, r12) <- pBytes extraLen r11
+        (payload, r13) <- pBytes (fromInteger csize) r12
+        go r13 (JarLocalRow nameBytes crc csize payload : acc)
+      _ -> Right (reverse acc, rest)
+
+-- | One parsed central directory entry.
+data JarCentralRow = JarCentralRow
+  { centralName :: [Word8]
+  , centralCrc :: Integer
+  , centralSize :: Integer
+  , centralOffset :: Integer
+  } deriving (Show)
+
+-- | Parse exactly @count@ central entries; the remainder starts at
+-- the end record.
+parseJarCentral :: Int -> [Word8] -> Either String ([JarCentralRow], [Word8])
+parseJarCentral count input = go count input []
+  where
+    go :: Int -> [Word8] -> [JarCentralRow] -> Either String ([JarCentralRow], [Word8])
+    go 0 rest acc = Right (reverse acc, rest)
+    go n rest acc = case take 4 rest of
+      [0x50, 0x4b, 0x01, 0x02] -> do
+        let body = drop 4 rest
+        (verMade, r1) <- pU2le body
+        (verNeed, r2) <- pU2le r1
+        (flags, r3) <- pU2le r2
+        (method, r4) <- pU2le r3
+        (mtime, r5) <- pU2le r4
+        (mdate, r6) <- pU2le r5
+        (crc, r7) <- pU4le r6
+        (csize, r8) <- pU4le r7
+        (usize, r9) <- pU4le r8
+        (nameLen, r10) <- pU2le r9
+        (extraLen, r11) <- pU2le r10
+        (commentLen, r12) <- pU2le r11
+        (_, r13) <- pBytes (2 + 2 + 4) r12
+        (offset, r14) <- pU4le r13
+        needJar (verMade == 20) "made-by version is not 20"
+        needJar (verNeed == 20) "central version needed is not 20"
+        needJar (flags == 0x0800) "central flag is not UTF-8 only"
+        needJar (method == 0) "central method is not STORED"
+        needJar (mtime == 0) "central mod time is not fixed"
+        needJar (mdate == 0x0021) "central mod date is not 1980-01-01"
+        needJar (csize == usize) "central sizes disagree"
+        needJar (extraLen == 0) "central extra field is not empty"
+        needJar (commentLen == 0) "central comment is not empty"
+        (nameBytes, r15) <- pBytes nameLen r14
+        (_, r16) <- pBytes extraLen r15
+        (_, r17) <- pBytes commentLen r16
+        go (n - 1) r17 (JarCentralRow nameBytes crc csize offset : acc)
+      _ -> Left "jar parser: central entry without a signature"
+
+-- | Parse the end record: total count, directory size and offset.
+parseJarEnd :: [Word8] -> Either String (Int, Integer, Integer, [Word8])
+parseJarEnd input = case take 4 input of
+  [0x50, 0x4b, 0x05, 0x06] -> do
+    let body = drop 4 input
+    (_, r1) <- pU2le body
+    (_, r2) <- pU2le r1
+    (_, r3) <- pU2le r2
+    (count, r4) <- pU2le r3
+    (cdSize, r5) <- pU4le r4
+    (cdOffset, r6) <- pU4le r5
+    (commentLen, r7) <- pU2le r6
+    (_, r8) <- pBytes commentLen r7
+    needJar (commentLen == 0) "archive comment is not empty"
+    Right (count, cdSize, cdOffset, r8)
+  _ -> Left "jar parser: end record without a signature"
+
+checkJar :: IO ()
+checkJar = do
+  checkCrc
+  first <- sampleJar
+  second <- sampleJar
+  assert "jar emission is byte-identical" (first == second)
+  assert "jar is nontrivial" (BS.length first > 1000)
+  let bytes = BS.unpack first
+  (locals, rest1) <- expectRight "jar local headers" (parseJarLocals bytes)
+  assert "jar carries manifest plus three classes" (length locals == 4)
+  let names = map jarName locals
+      wantNames = map (map (fromIntegral . ord))
+        ["META-INF/MANIFEST.MF", "hs/main/ArithSample.class"
+        , "hs/main/RichSample.class", "hs/main/ModuleSample.class"]
+  assert "jar entry order and names" (names == wantNames)
+  manifestRow <- case locals of
+    (row : _) -> pure row
+    [] -> ioError (userError "check failed: jar has no entries")
+  let manifestPayload = jarPayload manifestRow
+      wantManifest = map (fromIntegral . ord)
+        "Manifest-Version: 1.0\r\nMain-Class: hs.main.ArithSample\r\n\r\n"
+  assert "manifest bytes are exact" (manifestPayload == wantManifest)
+  forM_ locals $ \row ->
+    assert "jar crc and size recompute"
+      (jarCrc row == toInteger (crc32 (BS.pack (jarPayload row)))
+        && jarSize row == toInteger (length (jarPayload row)))
+  (centrals, rest2) <- expectRight "jar central directory"
+    (parseJarCentral (length locals) rest1)
+  assert "central names match local order"
+    (map centralName centrals == names)
+  forM_ (zip locals centrals) $ \(local, central) -> do
+    assert "central crc matches local" (centralCrc central == jarCrc local)
+    assert "central size matches local" (centralSize central == jarSize local)
+  let localLens =
+        [30 + length (jarName row) + fromInteger (jarSize row) | row <- locals]
+      wantOffs = init (scanl (+) 0 localLens)
+  assert "central offsets are cumulative"
+    (map centralOffset centrals == map toInteger wantOffs)
+  let localTotal = sum localLens
+  (count, cdSize, cdOffset, rest3) <-
+    expectRight "jar end record" (parseJarEnd rest2)
+  assert "end record count matches" (count == length locals)
+  assert "end record offset matches local total" (cdOffset == toInteger localTotal)
+  assert "end record size matches central total"
+    (cdSize == toInteger (length bytes - localTotal - 22))
+  assert "no trailing bytes" (null rest3)
+  empty <- expectRight "empty archive" (writeJar Nothing [])
+  assert "empty archive is the bare end record" (BS.length empty == 22)
+  checkJarNegatives
+
+checkJarNegatives :: IO ()
+checkJarNegatives = do
+  two <- fmap (take 2) sampleJarEntries
+  expectLeft "duplicate entry name"
+    (writeJar Nothing [("a.class", BS.pack [1]), ("a.class", BS.pack [2])])
+  expectLeft "manifest collision closes D-034"
+    (writeJar (Just "hs.main.ArithSample") [("META-INF/MANIFEST.MF", BS.pack [0])])
+  expectLeft "dot-dot segment"
+    (writeJar Nothing [("a/../b.class", BS.pack [0])])
+  expectLeft "dot segment"
+    (writeJar Nothing [("a/./b.class", BS.pack [0])])
+  expectLeft "leading slash"
+    (writeJar Nothing [("/a.class", BS.pack [0])])
+  expectLeft "trailing slash"
+    (writeJar Nothing [("a/", BS.pack [0])])
+  expectLeft "backslash"
+    (writeJar Nothing [("a\\b.class", BS.pack [0])])
+  expectLeft "NUL name"
+    (writeJar Nothing [("a\0b.class", BS.pack [0])])
+  expectLeft "empty name"
+    (writeJar Nothing [("", BS.pack [0])])
+  expectLeft "empty main class"
+    (writeJar (Just "") two)
+  expectLeft "newline main class"
+    (writeJar (Just "a\nb") two)
+  expectLeft "CR main class"
+    (writeJar (Just "a\rb") two)
+  expectLeft "NUL main class"
+    (writeJar (Just "a\0b") two)
+  expectLeft "entry count above 65535"
+    (writeJar Nothing [(show i, BS.pack [0]) | i <- [1 .. 65536 :: Int]])
+
 -- ------------------------------------------------------------ driver
 
 checkDeterminism :: IO ()
@@ -1155,14 +1381,16 @@ runChecks = do
   checkScaling
   checkRich
   checkModule
+  checkJar
   putStrLn "ClassFileWriterCheck: focused checks passed"
 
--- | CLI emission mode: write the sample classes so a JVM harness can
--- load @hs.main.ArithSample@, @hs.main.RichSample@ and
--- @hs.main.ModuleSample@, instantiate each with @Info@, @Object@ and
--- @Info@ arrays (the module sample needs one statics slot for its
--- CAF), and execute the terminating @run@ arms on the real RTS
--- @Fiber@.
+-- | CLI emission mode: write the sample classes plus a sample bundle
+-- so a JVM harness can load @hs.main.ArithSample@,
+-- @hs.main.RichSample@ and @hs.main.ModuleSample@, instantiate each
+-- with @Info@, @Object@ and @Info@ arrays (the module sample needs
+-- one statics slot for its CAF), execute the terminating @run@ arms
+-- on the real RTS @Fiber@, and open @SampleBundle.jar@ through
+-- @JarFile@.
 emitArithmetic :: FilePath -> IO ()
 emitArithmetic dir = do
   bytes <- sampleBytes
@@ -1170,12 +1398,15 @@ emitArithmetic dir = do
   checkStructure cls
   checkRich
   checkModule
+  checkJar
   rich <- richBytes
   modul <- moduleBytes
+  bundle <- sampleJar
   let outDir = dir </> "hs" </> "main"
       arithFile = outDir </> "ArithSample.class"
       richFile = outDir </> "RichSample.class"
       moduleFile = outDir </> "ModuleSample.class"
+      bundleFile = dir </> "SampleBundle.jar"
   createDirectoryIfMissing True outDir
   BS.writeFile arithFile bytes
   putStrLn ("ClassFileWriterCheck: wrote " ++ arithFile)
@@ -1183,3 +1414,5 @@ emitArithmetic dir = do
   putStrLn ("ClassFileWriterCheck: wrote " ++ richFile)
   BS.writeFile moduleFile modul
   putStrLn ("ClassFileWriterCheck: wrote " ++ moduleFile)
+  BS.writeFile bundleFile bundle
+  putStrLn ("ClassFileWriterCheck: wrote " ++ bundleFile)

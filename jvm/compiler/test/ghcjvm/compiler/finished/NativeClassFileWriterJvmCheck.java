@@ -16,6 +16,8 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 
 /**
  * Repeatable JVM verify-and-execute leg for the pure-Haskell classfile
@@ -178,6 +180,44 @@ public final class NativeClassFileWriterJvmCheck {
     System.out.println("ok rich verify-and-execute over the newobj, keep, and join workers");
   }
 
+  private static void checkBundle(Path dir) throws Throwable {
+    Path jar = dir.resolve("SampleBundle.jar");
+    require(Files.isRegularFile(jar), "missing bundle: " + jar);
+    try (JarFile jarFile = new JarFile(jar.toFile(), true)) {
+      String mainClass =
+          jarFile.getManifest().getMainAttributes().getValue("Main-Class");
+      require("hs.main.ArithSample".equals(mainClass),
+          "bundle Main-Class is " + mainClass);
+      String[] entries = {
+        "hs/main/ArithSample.class",
+        "hs/main/RichSample.class",
+        "hs/main/ModuleSample.class",
+      };
+      for (String name : entries) {
+        JarEntry entry = jarFile.getJarEntry(name);
+        require(entry != null, "bundle is missing " + name);
+        byte[] bytes;
+        try (var in = jarFile.getInputStream(entry)) {
+          bytes = in.readAllBytes();
+        }
+        require(bytes.length > 500, name + " is suspiciously small");
+        require(ClassFile.of().verify(bytes).isEmpty(),
+            name + " verification failed");
+      }
+    }
+    try (URLClassLoader loader =
+        new URLClassLoader(new URL[] {jar.toUri().toURL()},
+            NativeClassFileWriterJvmCheck.class.getClassLoader())) {
+      Object code = instantiateWithStatics(loader, "hs.main.ModuleSample", 1);
+      Method run = code.getClass().getMethod("run", int.class, Fiber.class);
+      Fiber fiber = new Fiber(100_000, 1000, true);
+      int result = (Integer) run.invoke(code, 0, fiber);
+      require(result == Abi.RETURN, "bundled module run(0) returned " + result);
+    }
+    System.out.println(
+        "ok bundle JarFile manifest, CRC-checked entries, verify, and ModuleSample execution");
+  }
+
   public static void main(String[] args) throws Throwable {
     require(args.length == 1, "usage: NativeClassFileWriterJvmCheck <emit-dir>");
     Path dir = Path.of(args[0]);
@@ -194,6 +234,7 @@ public final class NativeClassFileWriterJvmCheck {
       checkRich(loader);
       checkModule(loader);
     }
+    checkBundle(dir);
     System.out.println(
         "NativeClassFileWriterJvmCheck: JVM verify-and-execute passed (" + checks + " checks)");
   }

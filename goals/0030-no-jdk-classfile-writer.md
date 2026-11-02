@@ -288,3 +288,48 @@ Evidence (2026-11-02, one job, `nix develop --offline -c`):
 `ok rich verify-and-execute over the newobj, keep, and join workers`,
 `ok module verify-and-execute over public names, body literals, and
 the CAF slot`, `JVM verify-and-execute passed (44 checks)`.
+
+## Step 5 record — Pure-Haskell ZIP/JAR writer (2026-11-02)
+
+`native-hs/classfile-writer/JarWriter.hs` (module `JarWriter`,
+`Apache-2.0`, only pinned boot packages `base`/`bytestring`) exports
+`writeJar :: Maybe String -> [(String, BS.ByteString)] -> Either
+String BS.ByteString` and `crc32 :: BS.ByteString -> Word32`, so the
+native compiler can package `.class` files and
+`META-INF/MANIFEST.MF` without `jar`, `java` or Python:
+
+- `Just mainClass` prepends the exact manifest bytes
+  (`Manifest-Version: 1.0`, `Main-Class:`, blank line); the main class
+  refuses empty/CR/LF/NUL input.
+- Entry names refuse empty, >65535 UTF-8 bytes, NUL, backslash,
+  leading/trailing slash, and `.`/`..` segments; duplicates refuse —
+  including a caller-passed `META-INF/MANIFEST.MF` colliding with the
+  generated manifest, which closes D-034 by construction on the
+  native archive path. Counts above 65535 and sizes/offsets above the
+  `u4` bound refuse.
+- Deterministic `STORED` archives (method 0, version 20, made-by 20,
+  flag `0x0800`, fixed `1980-01-01` stamp, IEEE 802.3 CRC-32):
+  local headers in order, central directory, end record.
+
+No `Makefile` edit was needed: the existing
+`native-classfile-writer-check-build` `-i` closure already covers the
+`classfile-writer` directory, so `ClassFileWriterCheck.hs` picks up
+`JarWriter.hs` through GHC `--make` import chasing.
+
+Pinned in `ClassFileWriterCheck.hs` (CRC vectors: empty `0x00000000`,
+`"123456789"` `0xCBF43926`; determinism; full local/central/end
+structure parse with CRC/size/offset/manifest pins; empty-archive
+leg; 14 negative legs) and `--emit-arithmetic-dir` (new
+`SampleBundle.jar` with the three classes under
+`Main-Class: hs.main.ArithSample`). `NativeClassFileWriterJvmCheck.java`
+opens the bundle with `JarFile` (CRC-checked reads), pins the
+manifest, verifies all three entries, and loads + executes
+`hs.main.ModuleSample` from the bundle via `URLClassLoader`.
+
+Evidence (2026-11-02, one job, `nix develop --offline -c`):
+`make native-classfile-writer-check-build` `-Wall -Werror` clean;
+`make native-classfile-writer-check` PASS —
+`ClassFileWriterCheck: focused checks passed`, four artifacts written,
+arith/rich/module legs as in Step 4 plus `ok bundle JarFile
+manifest, CRC-checked entries, verify, and ModuleSample execution`,
+`JVM verify-and-execute passed (56 checks)`.
