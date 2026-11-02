@@ -26,10 +26,12 @@
 -- segments, surrogate code points, and overlong @Main-Class@
 -- wrapping (with a Haskell unwrap pin plus a
 -- @java.util.jar.Manifest@ roundtrip in the JVM harness), and the
--- Step 6 envelope gate is pinned by eight packaging negatives
--- (empty/two-entry/duplicate-owner jars, four out-of-bounds table
--- windows, an unplaced @infos@ hole, a statics-missing @Thunk@, a
--- @void#@ table row, and a foreign method owner). Pure legs only: no
+-- Step 6 envelope gate is pinned by seventeen packaging negatives
+-- (empty/two-entry/duplicate-module jars, four out-of-bounds table
+-- windows, two unplaced @infos@ holes, a statics-missing @Thunk@,
+-- two @void#@ table rows, a foreign method owner, two binding row
+-- mismatches, and an entry identity mismatch) plus a gapped-placement
+-- positive (labels @[0, 5]@ admit @infos[5]@). Pure legs only: no
 -- @java@ call, no oracle weakening.
 module Main (main) where
 
@@ -1624,6 +1626,68 @@ pureMainEnv = PackagedEnvelope
   , peEntry = Just ("PureMain", pureMainIdent, 0)
   }
 
+-- | Gapped two-method envelope: labels @[0, 5]@ leave holes
+-- @1..4@ unplaced, so @infos[5]@ is in-bounds (six slots) while
+-- @infos[2]@ refuses as an unplaced hole.
+gapIdent0 :: LM.Identity
+gapIdent0 = LM.Identity "binding" "main" "Gap" "g0" "v" Nothing Nothing
+
+gapIdent5 :: LM.Identity
+gapIdent5 = LM.Identity "binding" "main" "Gap" "g5" "v" Nothing Nothing
+
+gapMethod :: Int -> LM.Identity -> [FinishedOp] -> FinishedMethod
+gapMethod label ident code = FinishedMethod
+  { fmBinding = ident
+  , fmOwner = "hs/main/Gap"
+  , fmName = "b" ++ show label
+  , fmDescriptor = "(Lghcjvm/rts/Fiber;)I"
+  , fmDocHash = pureDocHash
+  , fmSrcHash = pureSrcHash
+  , fmMaxLocals = 2
+  , fmInfos = [MethodInfo label Function ("b" ++ show label) 0 0 0 0 0 False]
+  , fmCode = code
+  }
+
+gapRead :: Int -> [FinishedOp]
+gapRead idx =
+  [ FLoadRef 0
+  , FGetField "hs/main/Gap" "infos" "[Lghcjvm/rts/Info;"
+  , FLdcInt idx, FArrayLoad, FPop
+  , FLdcInt 2, FIReturn
+  ]
+
+gapEnv :: PackagedEnvelope
+gapEnv = PackagedEnvelope
+  { peUnit = "main"
+  , peModule = "Gap"
+  , peOwner = "hs/main/Gap"
+  , peDocHash = pureDocHash
+  , peSrcHash = pureSrcHash
+  , peMethods = [gapMethod 0 gapIdent0 (gapRead 5), gapMethod 5 gapIdent5 (gapRead 5)]
+  , peImports = []
+  , peStatics = []
+  , peDataBindings = []
+  , peBindings =
+    [ LM.Binding gapIdent0 [] LM.KindFunction (Just 0) (Just 0) (Just []) Nothing Nothing Nothing
+    , LM.Binding gapIdent5 [] LM.KindFunction (Just 5) (Just 0) (Just []) Nothing Nothing Nothing
+    ]
+  , peImportRows = []
+  , peStaticRows = []
+  , peCtors = []
+  , peStaticDefs = []
+  , peBodyLiterals = []
+  , peNonPublicLabels = []
+  , peEntry = Nothing
+  }
+
+-- | Same module under a second owner: distinct class paths, but the
+-- @(unit, module)@ pair collides and refuses.
+pureHelperAltEnv :: PackagedEnvelope
+pureHelperAltEnv = pureHelperEnv
+  { peOwner = "hs/main/PureHelperAlt"
+  , peMethods = [pureHelperStep { fmOwner = "hs/main/PureHelperAlt" }]
+  }
+
 lookupRow :: String -> [(String, BS.ByteString)] -> IO BS.ByteString
 lookupRow name rows = case lookup name rows of
   Just bytes -> pure bytes
@@ -1729,6 +1793,8 @@ checkEnvelopeNegatives env = do
     (packageEnvelopesToJar Nothing [env, env])
   expectLeft "duplicate module owner across envelopes refused"
     (packageEnvelopesToJar Nothing [pureHelperEnv, pureHelperEnv])
+  expectLeft "duplicate module with a different owner refused"
+    (packageEnvelopesToJar Nothing [pureHelperEnv, pureHelperAltEnv])
   expectLeft "out-of-bounds imports read refused" $ do
     entry <- atMethod 0 pureMainEnv
     packageEnvelope
@@ -1756,6 +1822,26 @@ checkEnvelopeNegatives env = do
     m3 <- atMethod 3 env
     let hole = retargetTableRead (peOwner env) "infos" 0 m3
     packageEnvelope (env { peMethods = [hole], peEntry = Nothing })
+  _ <- expectRight "gapped infos[5] read succeeds" (packageEnvelope gapEnv)
+  expectLeft "unplaced gapped infos hole refused" $ do
+    m5 <- atMethod 1 gapEnv
+    bad <- replaceAt 1 (retargetTableRead (peOwner gapEnv) "infos" 2 m5) gapEnv
+    packageEnvelope bad
+  expectLeft "binding label mismatch refused" $ do
+    rows <- case peBindings pureMainEnv of
+      [b] -> Right [b { LM.bindingLabel = Just 7 }]
+      _ -> Left "envelope negative control: bindings shape changed"
+    packageEnvelope (pureMainEnv { peBindings = rows })
+  expectLeft "binding kind mismatch refused" $ do
+    rows <- case peBindings pureMainEnv of
+      [b] -> Right [b { LM.bindingKind = LM.KindCaf
+                      , LM.bindingArity = Nothing
+                      , LM.bindingArgReps = Nothing
+                      , LM.bindingResultReps = Nothing }]
+      _ -> Left "envelope negative control: bindings shape changed"
+    packageEnvelope (pureMainEnv { peBindings = rows })
+  expectLeft "entry identity mismatch refused" $
+    packageEnvelope (pureMainEnv { peEntry = Just ("PureMain", pureStepIdent, 0) })
   expectLeft "public thunk missing from statics refused" $ do
     let dummy = LM.Identity "binding" "main" "Main" "zzz" "v" Nothing Nothing
     statics <- case peStatics env of

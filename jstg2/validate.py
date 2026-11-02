@@ -33,6 +33,7 @@ import json
 import pathlib
 import sys
 import threading
+from collections.abc import Iterator
 from functools import lru_cache
 
 import jsonschema
@@ -59,19 +60,20 @@ def _recursion_state():
 
 
 @contextlib.contextmanager
-def raised_recursion(needed):
+def raised_recursion(needed: int) -> Iterator[None]:
     """Raise the process recursion limit to at least ``needed``.
 
     The entry baseline is captured once by the outermost caller and
     restored when the last active caller exits. Nested or overlapping
     callers only ever raise further; they never lower the limit while
-    another raised caller is still inside.
+    another caller is still inside.
     """
     state = _recursion_state()
     lock, active = state[0], state[1]
     with lock:
         if not active:
-            state[2] = sys.getrecursionlimit()
+            if state[2] is None:
+                state[2] = sys.getrecursionlimit()
             sys.setrecursionlimit(max(state[2], needed))
         elif needed > sys.getrecursionlimit():
             sys.setrecursionlimit(needed)
@@ -83,14 +85,17 @@ def raised_recursion(needed):
             active.pop()
             if not active:
                 baseline = state[2]
-                state[2] = None
                 try:
                     sys.setrecursionlimit(baseline)
                 except RecursionError:
                     # A caller exiting from a frame deeper than the
                     # baseline allows: keep the current (minimum
-                    # needed) depth instead of crashing the restore.
+                    # needed) depth instead of crashing the restore,
+                    # and keep state[2] so the next outermost exit
+                    # restores the true baseline.
                     pass
+                else:
+                    state[2] = None
 
 SCHEMA_PATH = pathlib.Path(__file__).resolve().parent.parent / "schemas" / "jstg-v2.schema.json"
 V1_MAGIC = b"GHC-JVM-ADAPTER-BUNDLE-v0"

@@ -1438,6 +1438,66 @@ class SharedRecursionGuardTests(unittest.TestCase):
             inner.__exit__(None, None, None)
         self.assertEqual(sys.getrecursionlimit(), baseline)
 
+    def test_deep_exit_keeps_baseline_for_next_guard(self) -> None:
+        """A failed restore must not lose the true baseline.
+
+        Exiting the outermost guard from a frame deeper than the
+        baseline allows raises ``RecursionError`` on
+        ``setrecursionlimit(baseline)``: the raised limit stays in
+        effect and ``state[2]`` must retain the original baseline so
+        a subsequent shallow ``with raised_recursion(...)`` restores
+        ``sys.getrecursionlimit()`` back to it.
+        """
+        import recursion_guard as guard_mod
+
+        baseline = sys.getrecursionlimit()
+        state = guard_mod._recursion_state()
+        self.assertEqual(state[1], [])
+        raised = baseline + 10000
+        depth = baseline + 2000
+        guard = guard_mod.raised_recursion(raised)
+        guard.__enter__()
+        try:
+            self.assertGreaterEqual(sys.getrecursionlimit(), raised)
+
+            def deep(n: int):
+                if n <= 0:
+                    guard.__exit__(None, None, None)
+                    return (
+                        sys.getrecursionlimit(),
+                        guard_mod._recursion_state()[2],
+                    )
+                return deep(n - 1)
+
+            limit_at_depth, pending = deep(depth)
+        finally:
+            self.assertEqual(guard_mod._recursion_state()[1], [])
+        # The restore refused: the raised limit is still in effect and
+        # the pending baseline survived for the next outermost exit.
+        self.assertGreaterEqual(limit_at_depth, raised)
+        self.assertEqual(pending, baseline)
+        self.assertEqual(guard_mod._recursion_state()[2], baseline)
+        with guard_mod.raised_recursion(baseline):
+            self.assertEqual(sys.getrecursionlimit(), baseline)
+        self.assertEqual(sys.getrecursionlimit(), baseline)
+        self.assertIsNone(guard_mod._recursion_state()[2])
+
+    def test_guard_copies_never_drift(self) -> None:
+        """``recursion_guard`` and ``validate`` guards stay identical."""
+        import inspect
+        import pathlib
+
+        root = pathlib.Path(__file__).resolve().parent.parent.parent
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        import jstg2.validate as validate_mod  # noqa: E402
+        import recursion_guard as guard_mod  # noqa: E402
+
+        self.assertEqual(
+            inspect.getsource(guard_mod.raised_recursion),
+            inspect.getsource(validate_mod.raised_recursion),
+        )
+
 
 class EmitLimitOrderTests(unittest.TestCase):
     """D-023: emit_class raises the limit before the recursive plan checks."""

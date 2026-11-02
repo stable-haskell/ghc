@@ -166,9 +166,7 @@ public final class StableTable {
         }
         if (next == first || (seen != null && seen.containsKey(next))) {
           // INDIRECTION cycle: stop before re-visiting an already-seen
-          // thunk and name the last distinct thunk visited along the
-          // walk (here, t itself, whose indirectee was already seen),
-          // so every cycle names its entry point deterministically.
+          // thunk and name the last distinct thunk visited along the walk.
           break;
         }
       }

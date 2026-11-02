@@ -364,16 +364,32 @@ String -> String -> AstDoc -> Either String PackagedEnvelope`:
   `peOwner`, bad hashes, empty methods, foreign method owners,
   doc/source hash drift, methods not declaring exactly one `b<label>`
   info, duplicate info indices, `void#` in tables, duplicate
-  identities, import/static row drift, entry module/label drift, and
-  out-of-bounds or unplaced-hole table read windows (`infos`,
-  `imports`, `statics`, `cons` triples rooted at `peOwner` only).
+  identities, import/static row drift, per-kind binding row shapes
+  (no `refused` row ships; `Function`/`Caf`/`Addr`/`Static` rows
+  carry exactly their kind's fields, with `Addr` bytes non-empty
+  even-length lowercase hex), public-method/manifest-code-row
+  cross-checks both directions (missing or orphan `Function`/`Caf`
+  rows refuse), entry identity/kind agreement with the method at the
+  entry label, and table read windows (`infos`, `imports`,
+  `statics`, `cons`, `bodyLiterals` triples rooted at `peOwner`
+  only, each immediately followed by its `ldc`/array-load window;
+  any other owner-rooted `getfield` refuses). The `infos` bound is
+  the highest placed index plus one, matching `ClassFileWriter` and
+  `ModuleCodeWriter`: gapped placements such as `[0, 2, 5]` admit
+  `infos[5]` while unplaced holes still refuse.
   It derives public info names and CAF registrations (a public
   `Thunk` missing from `peStatics`, or shared by two public
-  `Thunk`s, refuses), then emits `<owner>.class` via
-  `ClassFileWriter`, `<owner>.link.json` (canonical sorted keys at
-  every level), and `META-INF/ghcjvm/entry.json` for entries.
+  `Thunk`s, refuses; keys use `LM.identityKey`), then emits
+  `<owner>.class` via `ClassFileWriter`, `<owner>.link.json` (built
+  as `LM.Manifest` and encoded with `LM.encodeManifest`, then
+  validated with `LM.decodeManifest` — a refused manifest never
+  ships), and `META-INF/ghcjvm/entry.json` for entries (rendered
+  with `LM.renderCanonical`, validated with `LM.parseCanonical`).
+  No hand-rolled JSON renderer and no partial (`error`) field
+  accessors remain on this path.
 - `packageEnvelopesToJar` refuses empty lists, more than one
-  entry-carrying envelope, and duplicate generated paths; entries
+  entry-carrying envelope, duplicate `(unit, module)` pairs even
+  under distinct owners, and duplicate generated paths; entries
   travel sorted by path through `JarWriter`.
 - `helloPackagedEnvelope` lowers the real bound
   `tests/e2e/fixtures-finished-method/hello-main.jstg.json`
@@ -406,11 +422,14 @@ byte-exact entry record, jar determinism for `HelloPure.jar`
 (`Main-Class: ghcjvm.rts.JarMain`) and `PureMultiModule.jar` (the
 `PureHelper` library plus the `PureMain` executable, whose entry
 adds `w0 + 3`, jumps to `imports[0]` and returns `CONTINUE` while
-`step` computes `(w0 * 5) + 11` and returns `RETURN`), and eight
-packaging negatives (empty list, two entry-carrying envelopes,
-duplicate owner, four out-of-bounds table windows, an unplaced
-`infos` hole, a statics-missing `Thunk`, a `void#` table row, a
-foreign method owner). `--emit-arithmetic-dir` additionally writes
+`step` computes `(w0 * 5) + 11` and returns `RETURN`), seventeen
+packaging negatives (empty list, two entry-carrying envelopes, two
+duplicate-module jars, four out-of-bounds table windows, two
+unplaced `infos` holes, a statics-missing `Thunk`, two `void#`
+table rows, a foreign method owner, two binding row mismatches,
+and an entry identity mismatch) plus a gapped-placement positive
+(labels `[0, 5]` admit `infos[5]` via the synthetic `Gap`
+envelope). `--emit-arithmetic-dir` additionally writes
 `HelloPure.jar`, `PureMultiModule.jar`, and the loose
 `hs/main/Main.class`, `hs/main/PureHelper.class`,
 `hs/main/PureMain.class` files (loose classes ride the application
@@ -441,3 +460,52 @@ Linker plus Dispatcher execution over four Int# rows` —
 `NativeClassFileWriterJvmCheck: JVM verify-and-execute passed (126
 checks)`. Exact per-leg `require` counts ride the check binaries;
 no threshold was adjusted for this step.
+
+## Step 6 Fable hardening record (2026-11-02)
+
+Senior-review findings R1–R3 and E1–E6 are fixed and pinned; no
+test, oracle, threshold, or compatibility classification was
+weakened:
+
+- R1 (`backend/recursion_guard.py`, `jstg2/validate.py`): on entry
+  the baseline is captured only when `state[2]` is `None` (a
+  pending baseline from a failed restore survives); on exit
+  `state[2]` is cleared only when `setrecursionlimit(baseline)`
+  succeeds, so a `RecursionError` from a deep-stack exit leaves the
+  true baseline for the next outermost exit.
+- R2 (`backend/tests/test_split.py`, `SharedRecursionGuardTests`):
+  a genuine deep-stack exit (depth past the baseline, verified to
+  raise `RecursionError` on restore) pins that `state[2]` retains
+  the baseline and a subsequent shallow guard restores
+  `sys.getrecursionlimit()`; a second test pins
+  `inspect.getsource` identity of both guard copies so they cannot
+  drift (`jstg2/validate.py` now carries the same annotated
+  signature, docstring, and a `collections.abc.Iterator` import).
+- R3 (`StableTable.java:168-171`): the `INDIRECTION`-cycle comment
+  keeps only the accurate first clause; the entry-point phrasing is
+  removed.
+- E1/E4 (`EnvelopePackager.hs`): the link manifest is built as
+  `LM.Manifest` and travels `LM.encodeManifest` /
+  `LM.decodeManifest` (fail-closed); the entry record renders with
+  `LM.renderCanonical` and validates with `LM.parseCanonical`; CAF
+  keys use `LM.identityKey`. The hand-rolled `PJson` encoders and
+  the three `error` partials are deleted. The entry record stays
+  byte-exact under the existing pin.
+- E5: `infoSlots` is `foldl max 0 [i + 1 | i <- placed]`;
+  `bodyLiterals` windows check against `peBodyLiterals`; unknown
+  owner tables and non-triple owner `getfield`s refuse.
+- E2/E3/E6: per-kind binding row shapes, bidirectional
+  public-method/code-row cross-checks, entry identity/kind
+  agreement, and duplicate `(unit, module)` refusal across
+  envelopes, as recorded in the Step 6 bullets above.
+
+Evidence (2026-11-02, one job): `make
+native-classfile-writer-check-build` `-Wall -Werror` clean; `make
+native-classfile-writer-check` PASS — `ClassFileWriterCheck:
+focused checks passed` with the gapped positive and all seventeen
+packaging negatives, eleven artifacts written, and
+`NativeClassFileWriterJvmCheck: JVM verify-and-execute passed (126
+checks)` unchanged; `python3 -m unittest
+backend/tests/test_split.py backend/tests/test_join_termination.py
+backend/tests/test_loader_door.py` — 79 tests OK (110 s, includes
+the new guard tests and the JVM emit-and-run legs).

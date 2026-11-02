@@ -19,11 +19,14 @@
 --
 -- Only pinned boot packages (@base@, @bytestring@, @containers@)
 -- plus 'ClassFileWriter', 'JarWriter', 'FinishedMethod',
--- 'PlanModel', 'Jstg.Ast', 'LinkMetadata' and 'ModuleTailLower' are
+-- 'Jstg.Ast', 'LinkMetadata' and 'ModuleTailLower' are
 -- used: the 142-module @PLAN_ROUTE_LANE_INCLUDES@ closure is never
 -- imported, so @native-classfile-writer-check-build@ stays fast and
 -- self-contained. Hashes are carried, never computed, exactly like
--- every other native lane.
+-- every other native lane. The link manifest and entry record travel
+-- through the canonical 'LinkMetadata' codec only: no hand-rolled
+-- JSON renderer and no partial ('error') field accessors remain on
+-- this path.
 module EnvelopePackager
   ( PackagedEnvelope (..)
   , packageEnvelope
@@ -34,6 +37,7 @@ module EnvelopePackager
 import qualified Data.ByteString as BS
 import Data.List (nub, sortOn)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isJust)
 import Data.Word (Word8)
 import ClassFileWriter (ModuleCodeSpec (..), writeModuleCodeClass)
 import FinishedMethod
@@ -66,7 +70,6 @@ import ModuleTailLower
   , resolveTailTables
   , tailOwner
   )
-import PlanModel (PJson (..), renderJson)
 
 -- ------------------------------------------------------------ envelope
 
@@ -164,6 +167,8 @@ checkEnvelopeHead env = do
     "peImportRows disagree with peImports"
   check (map LM.staticEntryId (peStaticRows env) == peStatics env)
     "peStaticRows disagree with peStatics"
+  mapM_ checkBindingRow (peBindings env)
+  checkMethodBindings env
   mapM_ (checkEntry env indices) (maybeToList (peEntry env))
   mapM_ (checkTableWindows env indices) (peMethods env)
   Right indices
@@ -184,21 +189,35 @@ checkMethod env m = do
         (ctx ++ ": name is not b<label> for its info index")
     _ -> refuse (ctx ++ ": method does not declare exactly one info")
 
--- | The whole-program entry names this module and a placed label.
+-- | The whole-program entry names this module and the exact method
+-- at the entry label: the declaring module, the method binding and
+-- the 'Function' kind must all agree with the placed method row, so
+-- a stale or foreign entry identity refuses.
 checkEntry :: PackagedEnvelope -> [Int] -> (String, LM.Identity, Int) -> Either String ()
-checkEntry env placed (declMod, _, entryLabel) = do
+checkEntry env placed (declMod, entryId, entryLabel) = do
   check (declMod == peModule env) "entry declaring module disagrees"
   check (entryLabel `elem` placed) "entry label is not a placed info index"
+  case [(m, info) | m <- peMethods env, info <- fmInfos m, miIndex info == entryLabel] of
+    [(m, info)] -> do
+      check (fmBinding m == entryId)
+        "entry identity disagrees with the method at entryLabel"
+      check (miKind info == Function) "entry method is not a Function"
+    _ -> refuse "entry label does not resolve to exactly one method"
 
 -- | Every table read window in one method's code: a @getfield@
 -- triple rooted at this module's tables names a slot inside the
 -- carried tables, and an @infos@ read names a placed index (a hole
--- refuses even when it fits the slot count).
+-- refuses even when it fits the slot count). The @infos@ bound is
+-- the highest placed index plus one, matching 'ClassFileWriter' and
+-- @ModuleCodeWriter@: a gapped placement such as @[0, 2, 5]@ admits
+-- @infos[5]@ while the unplaced holes still refuse. Any other
+-- owner-rooted @getfield@ (an unknown table, or a table read not
+-- immediately followed by its @ldc@/array-load window) refuses.
 checkTableWindows :: PackagedEnvelope -> [Int] -> FinishedMethod -> Either String ()
 checkTableWindows env placed m = go (fmCode m)
   where
     owner = peOwner env
-    infoSlots = length placed
+    infoSlots = foldl max 0 [i + 1 | i <- placed]
     go [] = Right ()
     go (FGetField o name desc : FLdcInt idx : FArrayLoad : rest)
       | o == owner = do
@@ -212,11 +231,105 @@ checkTableWindows env placed m = go (fmCode m)
               check (0 <= idx && idx < length (peStatics env)) (windowMsg "statics" idx)
             ("cons", "[Lghcjvm/rts/Info;") ->
               check (0 <= idx && idx < length (peCtors env)) (windowMsg "cons" idx)
-            _ -> Right ()
+            ("bodyLiterals", "[Ljava/lang/Object;") ->
+              check (0 <= idx && idx < length (peBodyLiterals env)) (windowMsg "bodyLiterals" idx)
+            _ -> refuse ("unknown owner table read: " ++ name ++ " " ++ desc)
           go rest
+    go (FGetField o _ _ : _) | o == owner =
+      refuse "owner field read is not an ldc/array-load table triple"
     go (_ : rest) = go rest
     windowMsg table idx =
       "out-of-bounds " ++ table ++ " read: " ++ show idx
+
+-- | Every manifest binding row asserts full coverage: a @refused@
+-- row never ships in an executable/library envelope, and each code
+-- row carries exactly the fields its kind requires (no partial
+-- 'error' accessors anywhere on this path).
+checkBindingRow :: LM.Binding -> Either String ()
+checkBindingRow b = case LM.bindingKind b of
+  LM.KindRefused ->
+    refuse ("refused binding row: " ++ LM.prettyIdentity (LM.bindingId b))
+  LM.KindFunction -> do
+    check (isJust (LM.bindingLabel b)) (ctx "function row without label")
+    check (isJust (LM.bindingArity b)) (ctx "function row without arity")
+    check (isJust (LM.bindingArgReps b)) (ctx "function row without arg_reps")
+    check (LM.bindingBytes b == Nothing) (ctx "function row carries bytes")
+    check (LM.bindingRefusal b == Nothing) (ctx "function row carries refusal")
+  LM.KindCaf -> do
+    check (isJust (LM.bindingLabel b)) (ctx "caf row without label")
+    check (LM.bindingArity b == Nothing) (ctx "caf row carries arity")
+    check (LM.bindingArgReps b == Nothing) (ctx "caf row carries arg_reps")
+    check (LM.bindingResultReps b == Nothing) (ctx "caf row carries result_reps")
+    check (LM.bindingBytes b == Nothing) (ctx "caf row carries bytes")
+    check (LM.bindingRefusal b == Nothing) (ctx "caf row carries refusal")
+  LM.KindAddr -> do
+    case LM.bindingBytes b of
+      Just bytes -> checkAddrHex (ctx "addr row bytes") bytes
+      Nothing -> refuse (ctx "addr row without bytes")
+    check (LM.bindingLabel b == Nothing) (ctx "addr row carries label")
+    check (LM.bindingArity b == Nothing) (ctx "addr row carries arity")
+    check (LM.bindingArgReps b == Nothing) (ctx "addr row carries arg_reps")
+    check (LM.bindingResultReps b == Nothing) (ctx "addr row carries result_reps")
+    check (LM.bindingRefusal b == Nothing) (ctx "addr row carries refusal")
+  LM.KindStatic -> do
+    check (LM.bindingLabel b == Nothing) (ctx "static row carries label")
+    check (LM.bindingArity b == Nothing) (ctx "static row carries arity")
+    check (LM.bindingArgReps b == Nothing) (ctx "static row carries arg_reps")
+    check (LM.bindingResultReps b == Nothing) (ctx "static row carries result_reps")
+    check (LM.bindingBytes b == Nothing) (ctx "static row carries bytes")
+    check (LM.bindingRefusal b == Nothing) (ctx "static row carries refusal")
+  where
+    ctx why = "binding row " ++ LM.identityKey (LM.bindingId b) ++ ": " ++ why
+
+-- | Address bytes are non-empty even-length lowercase hex, the only
+-- shape an @Addr#@ row may carry.
+checkAddrHex :: String -> String -> Either String ()
+checkAddrHex ctx bytes =
+  check (not (null bytes) && even (length bytes) && all isLowerHexByte bytes)
+    (ctx ++ " is not non-empty even-length lowercase hex")
+  where
+    isLowerHexByte c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+-- | Every public non-'ReturnPoint' method matches its manifest code
+-- row, and vice versa: a 'Function' method needs its 'KindFunction'
+-- row with the same binding, label and formal arity; a 'Thunk'
+-- method needs its 'KindCaf' row. A missing or orphan row refuses
+-- either way, so the class and the link manifest describe the same
+-- program.
+checkMethodBindings :: PackagedEnvelope -> Either String ()
+checkMethodBindings env = do
+  mapM_ (checkMethodRow codeRows) publicCode
+  mapM_ (checkOrphanRow publicCode) codeRows
+  where
+    publicCode =
+      [ (m, info)
+      | m <- peMethods env
+      , info <- fmInfos m
+      , miIndex info `notElem` peNonPublicLabels env
+      , miKind info /= ReturnPoint
+      ]
+    codeRows =
+      [ b
+      | b <- peBindings env
+      , LM.bindingKind b == LM.KindFunction || LM.bindingKind b == LM.KindCaf
+      ]
+    rowMatches (m, info) b =
+      LM.bindingId b == fmBinding m
+        && LM.bindingLabel b == Just (miIndex info)
+        && case (LM.bindingKind b, miKind info) of
+          (LM.KindFunction, Function) ->
+            LM.bindingArity b == Just (miFormalArity info)
+          (LM.KindCaf, Thunk) -> True
+          _ -> False
+    checkMethodRow rows method@(m, info) =
+      case filter (rowMatches method) rows of
+        [_] -> Right ()
+        _ -> refuse ("public method without its manifest code row: "
+          ++ LM.prettyIdentity (fmBinding m) ++ " label " ++ show (miIndex info))
+    checkOrphanRow methods b =
+      case filter (`rowMatches` b) methods of
+        [_] -> Right ()
+        _ -> refuse ("orphan manifest code row: " ++ LM.identityKey (LM.bindingId b))
 
 -- ------------------------------------------------------------ module tables
 
@@ -258,139 +371,63 @@ cafRegistrations env = go [] (peMethods env)
               ("duplicate thunk binding in peStatics: " ++ LM.prettyIdentity (fmBinding m))
             more <- go (fmBinding m : seen) rest
             Right ((staticsIdx
-              , peModule env ++ "." ++ renderJson (encodeIdentity (fmBinding m))
+              , peModule env ++ "." ++ LM.identityKey (fmBinding m)
               , miIndex info) : more)
       _ -> go seen rest
 
 -- ------------------------------------------------------------ canonical JSON
 
--- | Full identity with canonical sorted keys: @entity@, @module@,
--- @name@, @ns@, optional @ord@, optional @parent@, @unit@.
-encodeIdentity :: LM.Identity -> PJson
-encodeIdentity ident = PObj
-  ( [ ("entity", PStr (LM.identEntity ident))
-    , ("module", PStr (LM.identModule ident))
-    , ("name", PStr (LM.identName ident))
-    , ("ns", PStr (LM.identNs ident))
+-- | The version-2 link manifest for one envelope, encoded with the
+-- canonical 'LinkMetadata' codec and validated by decoding it back:
+-- a manifest 'LM.decodeManifest' refuses never ships. The RTS ABI
+-- is the pinned 'LM.rtsAbi' the real 'Linker' accepts: emitting any
+-- other ABI refuses at link time.
+manifestText :: PackagedEnvelope -> Either String String
+manifestText env = do
+  let text = LM.encodeManifest (LM.Manifest
+        (peUnit env) (peModule env) (peOwner env) (peBindings env)
+        (peImportRows env) (peStaticRows env) (peCtors env) (peStaticDefs env))
+  case LM.decodeManifest text of
+    Left why -> refuse ("link manifest round-trip refused: " ++ why)
+    Right _ -> Right text
+
+-- | The whole-program entry record as canonical 'LM.JVal' rows: the
+-- entry identity reuses the exact 'LinkMetadata' identity shape
+-- (entity, module, name, ns, optional ord and parent, unit),
+-- rendered with 'LM.renderCanonical' and validated with
+-- 'LM.parseCanonical'.
+encodeEntryRecord :: (String, LM.Identity, Int) -> LM.JVal
+encodeEntryRecord (declMod, entryId, _) = LM.JObj
+  [ ("declaring_module", LM.JStr declMod)
+  , ("entry", encodeEntryIdentity entryId)
+  , ("io", LM.JBool True)
+  , ("schema", LM.JNum 1)
+  ]
+
+encodeEntryIdentity :: LM.Identity -> LM.JVal
+encodeEntryIdentity ident = LM.JObj
+  ( [ ("entity", LM.JStr (LM.identEntity ident))
+    , ("module", LM.JStr (LM.identModule ident))
+    , ("name", LM.JStr (LM.identName ident))
+    , ("ns", LM.JStr (LM.identNs ident))
     ]
-    ++ maybeField "ord" (fmap (PInt . toInteger) (LM.identOrd ident))
-    ++ maybeField "parent" (fmap PStr (LM.identParent ident))
-    ++ [("unit", PStr (LM.identUnit ident))]
+    ++ entryField "ord" (fmap LM.JNum (LM.identOrd ident))
+    ++ entryField "parent" (fmap LM.JStr (LM.identParent ident))
+    ++ [("unit", LM.JStr (LM.identUnit ident))]
   )
+  where
+    entryField _ Nothing = []
+    entryField key (Just value) = [(key, value)]
 
-maybeField :: String -> Maybe PJson -> [(String, PJson)]
-maybeField _ Nothing = []
-maybeField key (Just value) = [(key, value)]
-
-encodeBinding :: LM.Binding -> PJson
-encodeBinding binding = PObj $ case LM.bindingKind binding of
-  LM.KindFunction ->
-    [ ("arg_reps", PArr (map PStr (needList "arg_reps" (LM.bindingArgReps binding))))
-    , ("arity", PInt (toInteger (needNum "arity" (LM.bindingArity binding))))
-    , ("id", encodeIdentity (LM.bindingId binding))
-    , ("kind", PStr "function")
-    , ("label", PInt (toInteger (needNum "label" (LM.bindingLabel binding))))
-    , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
-    ]
-    ++ maybeField "result_reps"
-      (fmap (PArr . map PStr) (LM.bindingResultReps binding))
-  LM.KindCaf ->
-    [ ("id", encodeIdentity (LM.bindingId binding))
-    , ("kind", PStr "caf")
-    , ("label", PInt (toInteger (needNum "label" (LM.bindingLabel binding))))
-    , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
-    ]
-  LM.KindStatic ->
-    [ ("id", encodeIdentity (LM.bindingId binding))
-    , ("kind", PStr "static")
-    , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
-    ]
-  LM.KindAddr ->
-    [ ("bytes", PStr (needStr "bytes" (LM.bindingBytes binding)))
-    , ("id", encodeIdentity (LM.bindingId binding))
-    , ("kind", PStr "addr")
-    , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
-    ]
-  LM.KindRefused ->
-    [ ("id", encodeIdentity (LM.bindingId binding))
-    , ("kind", PStr "refused")
-    , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
-    ]
-
-needList :: String -> Maybe [String] -> [String]
-needList _ (Just items) = items
-needList ctx Nothing = error ("EnvelopePackager." ++ ctx ++ ": missing field on produced binding")
-
-needNum :: String -> Maybe Int -> Int
-needNum _ (Just n) = n
-needNum ctx Nothing = error ("EnvelopePackager." ++ ctx ++ ": missing field on produced binding")
-
-needStr :: String -> Maybe String -> String
-needStr _ (Just text) = text
-needStr ctx Nothing = error ("EnvelopePackager." ++ ctx ++ ": missing field on produced binding")
-
-encodeImport :: LM.Import -> PJson
-encodeImport imp = PObj
-  ( [ ("arg_reps", PArr (map PStr (LM.importArgReps imp)))
-    , ("arity", PInt (toInteger (LM.importArity imp)))
-    , ("id", encodeIdentity (LM.importId imp))
-    ]
-    ++ maybeField "result_reps" (fmap (PArr . map PStr) (LM.importResultReps imp))
-  )
-
-encodeStatic :: LM.StaticEntry -> PJson
-encodeStatic entry = PObj
-  [ ("id", encodeIdentity (LM.staticEntryId entry))
-  , ("kind", PStr (LM.staticEntryKind entry))
-  ]
-
-encodeConstructor :: LM.Constructor -> PJson
-encodeConstructor ctor = PObj
-  [ ("field_reps", PArr (map PStr (LM.ctorFieldReps ctor)))
-  , ("id", encodeIdentity (LM.ctorId ctor))
-  , ("tag", PInt (toInteger (LM.ctorTag ctor)))
-  ]
-
-encodeStaticArg :: LM.StaticArg -> PJson
-encodeStaticArg arg = case arg of
-  LM.ArgWord word -> PObj [("word", PStr word)]
-  LM.ArgNullAddr -> PObj [("null_addr", PBool True)]
-  LM.ArgLabel name -> PObj [("label", PStr name)]
-  LM.ArgStatic ident kind ->
-    PObj [("kind", PStr kind), ("static", encodeIdentity ident)]
-
-encodeStaticDef :: LM.StaticDef -> PJson
-encodeStaticDef def = PObj
-  [ ("args", PArr (map encodeStaticArg (LM.staticDefArgs def)))
-  , ("con", encodeIdentity (LM.staticDefCon def))
-  , ("id", encodeIdentity (LM.staticDefId def))
-  ]
-
--- | The version-2 link manifest with canonical sorted keys at every
--- level. The RTS ABI is the pinned 'LM.rtsAbi' the real 'Linker'
--- accepts: emitting any other ABI refuses at link time.
-encodeLinkManifest :: PackagedEnvelope -> PJson
-encodeLinkManifest env = PObj
-  [ ("bindings", PArr (map encodeBinding (peBindings env)))
-  , ("class", PStr (peOwner env))
-  , ("constructors", PArr (map encodeConstructor (peCtors env)))
-  , ("format", PStr LM.linkFormat)
-  , ("imports", PArr (map encodeImport (peImportRows env)))
-  , ("module", PStr (peModule env))
-  , ("rts_abi", PStr LM.rtsAbi)
-  , ("static_defs", PArr (map encodeStaticDef (peStaticDefs env)))
-  , ("statics", PArr (map encodeStatic (peStaticRows env)))
-  , ("unit", PStr (peUnit env))
-  , ("version", PInt (toInteger LM.linkVersion))
-  ]
-
-encodeEntryRecord :: (String, LM.Identity, Int) -> PJson
-encodeEntryRecord (declMod, entryId, _) = PObj
-  [ ("declaring_module", PStr declMod)
-  , ("entry", encodeIdentity entryId)
-  , ("io", PBool True)
-  , ("schema", PInt 1)
-  ]
+-- | The entry record text: canonical rendering, validated by parsing
+-- it back. A record 'LM.parseCanonical' refuses never ships.
+entryText :: (String, LM.Identity, Int) -> Either String String
+entryText entry =
+  case LM.parseCanonical text of
+    Left why -> refuse ("entry record round-trip refused: " ++ why)
+    Right _ -> Right text
+  where
+    text = LM.renderCanonical (encodeEntryRecord entry)
 
 -- ------------------------------------------------------------ emission
 
@@ -415,11 +452,11 @@ packageEnvelope env = do
   classBytes <- case writeModuleCodeClass spec of
     Left why -> refuse ("class emission refused: " ++ why)
     Right bytes -> Right bytes
-  linkBytes <- utf8Bytes (renderJson (encodeLinkManifest env))
+  linkBytes <- utf8Bytes =<< manifestText env
   entryRows <- case peEntry env of
     Nothing -> Right []
     Just entry -> do
-      entryBytes <- utf8Bytes (renderJson (encodeEntryRecord entry))
+      entryBytes <- utf8Bytes =<< entryText entry
       Right [("META-INF/ghcjvm/entry.json", entryBytes)]
   Right
     ( [ (peOwner env ++ ".class", classBytes)
@@ -436,6 +473,8 @@ packageEnvelopesToJar mMain envs = do
   check (not (null envs)) "empty envelope list"
   let carriers = [entry | env <- envs, Just entry <- [peEntry env]]
   check (length carriers <= 1) "more than one entry-carrying envelope"
+  let units = [(peUnit env, peModule env) | env <- envs]
+  check (length (nub units) == length units) "duplicate module across envelopes"
   rows <- concat <$> mapM packageEnvelope envs
   let paths = map fst rows
   check (length (nub paths) == length paths) "duplicate generated path across envelopes"

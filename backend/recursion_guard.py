@@ -50,7 +50,8 @@ def raised_recursion(needed: int) -> Iterator[None]:
     lock, active = state[0], state[1]
     with lock:
         if not active:
-            state[2] = sys.getrecursionlimit()
+            if state[2] is None:
+                state[2] = sys.getrecursionlimit()
             sys.setrecursionlimit(max(state[2], needed))
         elif needed > sys.getrecursionlimit():
             sys.setrecursionlimit(needed)
@@ -62,11 +63,14 @@ def raised_recursion(needed: int) -> Iterator[None]:
             active.pop()
             if not active:
                 baseline = state[2]
-                state[2] = None
                 try:
                     sys.setrecursionlimit(baseline)
                 except RecursionError:
                     # A caller exiting from a frame deeper than the
                     # baseline allows: keep the current (minimum
-                    # needed) depth instead of crashing the restore.
+                    # needed) depth instead of crashing the restore,
+                    # and keep state[2] so the next outermost exit
+                    # restores the true baseline.
                     pass
+                else:
+                    state[2] = None
