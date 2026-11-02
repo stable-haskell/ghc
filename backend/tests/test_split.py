@@ -1489,5 +1489,136 @@ class EmitLimitOrderTests(unittest.TestCase):
         self.assertGreaterEqual(seen["limit"], MAX_EXPR_DEPTH * 10 + 500)
 
 
+class InstalledValidatorIsolationTests(unittest.TestCase):
+    """Fable hardening: the installed validator needs no backend.
+
+    ``make install-demo`` copies only ``jstg2/*.py`` (no ``backend/``
+    directory), so ``jstg2/validate.py`` must neither import
+    ``recursion_guard`` nor mutate ``sys.path`` (the old fallback
+    inserted the repo-root ``backend/`` and shadowed the repo-root
+    ``tests`` namespace package). The guard state lives on
+    ``sys.__dict__`` so ``jstg2.validate``, ``recursion_guard`` and
+    ``backend.recursion_guard`` share one lock and active-caller stack.
+    """
+
+    def test_installed_jstg2_imports_without_backend(self) -> None:
+        """A lone copy of ``jstg2/*.py`` imports with no backend around."""
+        repo = Path(__file__).resolve().parent.parent.parent
+        src = (repo / "jstg2" / "validate.py").read_text(encoding="utf-8")
+        self.assertNotIn("from recursion_guard import", src)
+        self.assertNotIn("import recursion_guard", src)
+        self.assertNotIn("sys.path.insert", src)
+        work = Path(tempfile.mkdtemp(prefix="jvm-jstg2-installed-"))
+        pkg = work / "jstg2"
+        pkg.mkdir()
+        for src_file in sorted((repo / "jstg2").glob("*.py")):
+            if src_file.name.startswith("test_"):
+                continue
+            (pkg / src_file.name).write_bytes(src_file.read_bytes())
+        env = dict(os.environ)
+        kept = [
+            entry
+            for entry in env.get("PYTHONPATH", "").split(":")
+            if entry and "backend" not in entry
+        ]
+        env["PYTHONPATH"] = ":".join([str(work)] + kept)
+        proc = subprocess.run(
+            [sys.executable, "-B", "-c", "import jstg2.validate"],
+            capture_output=True,
+            text=True,
+            cwd=str(work),
+            env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_validate_import_keeps_sys_path_and_tests_importable(self) -> None:
+        """No ``backend`` entry appears; the ``tests`` tree still imports.
+
+        The repo-root ``tests/`` tree is a namespace package, so any
+        ``backend/`` entry on ``sys.path`` would resolve ``tests`` to
+        ``backend/tests`` instead. This runs in a clean interpreter
+        from the repo root (no ``backend`` on ``sys.path``): importing
+        ``jstg2.validate`` must leave ``sys.path`` alone and
+        ``tests.primops.reg_suite`` must still import beside it.
+        """
+        import pathlib
+
+        root = pathlib.Path(__file__).resolve().parent.parent.parent
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        before = list(sys.path)
+        import jstg2.validate  # noqa: E402
+        self.assertEqual(list(sys.path), before)
+        env = dict(os.environ)
+        kept = [
+            entry
+            for entry in env.get("PYTHONPATH", "").split(":")
+            if entry and "backend" not in entry
+        ]
+        env["PYTHONPATH"] = ":".join(kept)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                "import sys, jstg2.validate; "
+                "assert not any('backend' in entry for entry in sys.path), sys.path; "
+                "import tests.primops.reg_suite; "
+                "print('ok')",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=str(root),
+            env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("ok", proc.stdout)
+
+    def test_validate_and_backend_guards_share_sys_dict_state(self) -> None:
+        """Interleaved guards share one lock/refcount on ``sys``."""
+        import pathlib
+
+        root = pathlib.Path(__file__).resolve().parent.parent.parent
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        import backend.recursion_guard as qualified_guard  # noqa: E402
+        import jstg2.validate as validate_mod  # noqa: E402
+        import recursion_guard as guard_mod  # noqa: E402
+
+        self.assertIs(
+            validate_mod._recursion_state(), guard_mod._recursion_state()
+        )
+        self.assertIs(
+            qualified_guard._recursion_state(), guard_mod._recursion_state()
+        )
+        baseline = sys.getrecursionlimit()
+        outer = validate_mod.raised_recursion(baseline + 1000)
+        inner = guard_mod.raised_recursion(baseline + 2000)
+        outer.__enter__()
+        try:
+            state = sys._ghc_jvm_recursion_state
+            self.assertEqual(len(state[1]), 1)
+            inner.__enter__()
+            try:
+                self.assertIs(sys._ghc_jvm_recursion_state, state)
+                self.assertEqual(len(state[1]), 2)
+                self.assertGreaterEqual(
+                    sys.getrecursionlimit(), baseline + 2000
+                )
+            finally:
+                # Exiting the outer first must not lower the limit
+                # while the inner caller is still active.
+                outer.__exit__(None, None, None)
+                self.assertGreaterEqual(
+                    sys.getrecursionlimit(), baseline + 2000
+                )
+                self.assertEqual(len(state[1]), 1)
+        finally:
+            inner.__exit__(None, None, None)
+        self.assertEqual(sys.getrecursionlimit(), baseline)
+        self.assertEqual(sys._ghc_jvm_recursion_state[1], [])
+        self.assertIsNone(sys._ghc_jvm_recursion_state[2])
+
+
 if __name__ == "__main__":
     unittest.main()

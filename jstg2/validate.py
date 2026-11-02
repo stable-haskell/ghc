@@ -32,22 +32,65 @@ import contextlib
 import json
 import pathlib
 import sys
+import threading
 from functools import lru_cache
-
-try:
-    from recursion_guard import raised_recursion as _raised_recursion
-except ImportError:  # backend/ not on sys.path (jstg2-only context)
-    _backend = str(pathlib.Path(__file__).resolve().parent.parent / "backend")
-    if _backend not in sys.path:
-        sys.path.insert(0, _backend)
-    from recursion_guard import raised_recursion as _raised_recursion
 
 import jsonschema
 
 from . import canonical, header
 from .finding import Finding, rule_key
 
-__all__ = ["Finding", "rule_key", "validate"]
+__all__ = ["Finding", "rule_key", "raised_recursion", "validate"]
+
+
+def _recursion_state():
+    """Process-wide recursion-guard state, shared without imports.
+
+    The triple ``[lock, active_list, baseline]`` lives on
+    ``sys.__dict__`` so ``jstg2.validate``, ``recursion_guard`` and
+    ``backend.recursion_guard`` share the single lock and
+    active-caller stack with no cross-package import and no
+    ``sys.path`` mutation (installed ``jstg2`` ships without
+    ``backend/``).
+    """
+    return sys.__dict__.setdefault(
+        "_ghc_jvm_recursion_state", [threading.Lock(), [], None]
+    )
+
+
+@contextlib.contextmanager
+def raised_recursion(needed):
+    """Raise the process recursion limit to at least ``needed``.
+
+    The entry baseline is captured once by the outermost caller and
+    restored when the last active caller exits. Nested or overlapping
+    callers only ever raise further; they never lower the limit while
+    another raised caller is still inside.
+    """
+    state = _recursion_state()
+    lock, active = state[0], state[1]
+    with lock:
+        if not active:
+            state[2] = sys.getrecursionlimit()
+            sys.setrecursionlimit(max(state[2], needed))
+        elif needed > sys.getrecursionlimit():
+            sys.setrecursionlimit(needed)
+        active.append(sys.getrecursionlimit())
+    try:
+        yield
+    finally:
+        with lock:
+            active.pop()
+            if not active:
+                baseline = state[2]
+                state[2] = None
+                try:
+                    sys.setrecursionlimit(baseline)
+                except RecursionError:
+                    # A caller exiting from a frame deeper than the
+                    # baseline allows: keep the current (minimum
+                    # needed) depth instead of crashing the restore.
+                    pass
 
 SCHEMA_PATH = pathlib.Path(__file__).resolve().parent.parent / "schemas" / "jstg-v2.schema.json"
 V1_MAGIC = b"GHC-JVM-ADAPTER-BUNDLE-v0"
@@ -1056,7 +1099,7 @@ def _deep_recursion():
     overlapping callers only ever raise further and the entry baseline
     is restored when the last active caller exits.
     """
-    with _raised_recursion(RECURSION_LIMIT):
+    with raised_recursion(RECURSION_LIMIT):
         yield
 
 

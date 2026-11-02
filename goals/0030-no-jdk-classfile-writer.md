@@ -333,3 +333,111 @@ Evidence (2026-11-02, one job, `nix develop --offline -c`):
 arith/rich/module legs as in Step 4 plus `ok bundle JarFile
 manifest, CRC-checked entries, verify, and ModuleSample execution`,
 `JVM verify-and-execute passed (56 checks)`.
+
+## Step 6 record — Pure-Haskell `EnvelopePackager` & end-to-end Linker/Dispatcher corpus qualification (2026-11-02)
+
+`native-hs/classfile-writer/EnvelopePackager.hs` (module
+`EnvelopePackager`, `Apache-2.0`, only pinned boot packages
+`base`/`bytestring`/`containers` plus `ClassFileWriter`,
+`JarWriter`, `FinishedMethod`, `PlanModel`, `Jstg.Ast`,
+`LinkMetadata`, `ModuleTailLower`) joins finished-method carriers
+with their manifest tables in pure Haskell — no Python, JDK, JVM or
+Class-File API call, and no import of the 142-module
+`PLAN_ROUTE_LANE_INCLUDES` closure, so
+`native-classfile-writer-check-build` stays fast and self-contained.
+Hashes are carried, never computed, exactly like every other native
+lane. It exports `PackagedEnvelope`, `packageEnvelope ::
+PackagedEnvelope -> Either String [(String, BS.ByteString)]`,
+`packageEnvelopesToJar :: Maybe String -> [PackagedEnvelope] ->
+Either String BS.ByteString`, and `helloPackagedEnvelope ::
+String -> String -> AstDoc -> Either String PackagedEnvelope`:
+
+- `PackagedEnvelope` carries `peUnit`, `peModule`, `peOwner` (slash
+  internal class name), `peDocHash`/`peSrcHash` (64-char lowercase
+  hex), `peMethods`, the assembly tables (`peImports`, `peStatics`,
+  `peDataBindings`), the manifest rows (`peBindings`,
+  `peImportRows`, `peStaticRows`, `peCtors`, `peStaticDefs`),
+  `peBodyLiterals`, `peNonPublicLabels`, and `peEntry`
+  (`Just (declaringModule, entryIdentity, entryLabel)` for
+  executable envelopes, `Nothing` for libraries).
+- `packageEnvelope` fails closed on: empty unit/module, malformed
+  `peOwner`, bad hashes, empty methods, foreign method owners,
+  doc/source hash drift, methods not declaring exactly one `b<label>`
+  info, duplicate info indices, `void#` in tables, duplicate
+  identities, import/static row drift, entry module/label drift, and
+  out-of-bounds or unplaced-hole table read windows (`infos`,
+  `imports`, `statics`, `cons` triples rooted at `peOwner` only).
+  It derives public info names and CAF registrations (a public
+  `Thunk` missing from `peStatics`, or shared by two public
+  `Thunk`s, refuses), then emits `<owner>.class` via
+  `ClassFileWriter`, `<owner>.link.json` (canonical sorted keys at
+  every level), and `META-INF/ghcjvm/entry.json` for entries.
+- `packageEnvelopesToJar` refuses empty lists, more than one
+  entry-carrying envelope, and duplicate generated paths; entries
+  travel sorted by path through `JarWriter`.
+- `helloPackagedEnvelope` lowers the real bound
+  `tests/e2e/fixtures-finished-method/hello-main.jstg.json`
+  document through `ModuleTailLower.resolveTailTables` /
+  `lowerHelloTailCalls` and extracts the manifest tables (11
+  bindings, 3 import rows with arities 1/4/2, 4 static rows, 3
+  constructors with tycon tag cross-check, 3 static defs, 6 data
+  bindings, entry `:Main.main` at label 4) from the same document.
+
+Three briefings in the assignment could not stand against the
+oracles and were corrected in favour of the oracles (recorded here,
+no test or threshold weakened):
+
+- `rts_abi` is the pinned `LM.rtsAbi` (`"ghc-jvm-rts-0.4-draft"`),
+  not `"0.1"`: the real `Linker` refuses any other ABI at plan
+  time.
+- `static_defs` is emitted (empty for the synthetic modules, three
+  defs for Hello): the real `Linker` reads the key for every
+  module.
+- The synthetic tail jump returns `CONTINUE` (0), not a `JUMP`
+  status: `Abi` has no `JUMP` (`1` is `ENTER`, which evaluates
+  `r[0]`); every finished tail call in the corpus returns `0`.
+
+Pinned in `ClassFileWriterCheck.hs` (`checkEnvelopePackager` in
+`runChecks`): Hello envelope determinism (pack twice, byte-equal),
+class/link/entry row names, `parseOrDie` on `hs/main/Main.class`
+(eight methods, `b0`..`b4` present),
+`LM.decodeManifest` counts (11/3/4/3/3 plus import arities 1/4/2),
+byte-exact entry record, jar determinism for `HelloPure.jar`
+(`Main-Class: ghcjvm.rts.JarMain`) and `PureMultiModule.jar` (the
+`PureHelper` library plus the `PureMain` executable, whose entry
+adds `w0 + 3`, jumps to `imports[0]` and returns `CONTINUE` while
+`step` computes `(w0 * 5) + 11` and returns `RETURN`), and eight
+packaging negatives (empty list, two entry-carrying envelopes,
+duplicate owner, four out-of-bounds table windows, an unplaced
+`infos` hole, a statics-missing `Thunk`, a `void#` table row, a
+foreign method owner). `--emit-arithmetic-dir` additionally writes
+`HelloPure.jar`, `PureMultiModule.jar`, and the loose
+`hs/main/Main.class`, `hs/main/PureHelper.class`,
+`hs/main/PureMain.class` files (loose classes ride the application
+classpath because `ClassFile.verify` resolves the current class
+through it — the same reason the `ArithSample` legs are loose).
+
+`NativeClassFileWriterJvmCheck.java` qualifies both jars on the
+real RTS: `checkHelloPureJar` asserts `Main-Class`, verifies
+`hs/main/Main.class`, loads `hs.main.Main` with `(new Info[3], new
+Object[4], new Info[0])`, pins info names `Main.main2`,
+`Main.main1`, `Main.main`, `Main.main4`, `:Main.main` with kinds
+`THUNK`/`FUNCTION`x4, pins the CAF registry slot for
+`Main.main2`, and parses the link manifest and entry record with
+`ghcjvm.rts.Json.parse`; `checkPureMultiModuleJar` verifies both
+classes, links `PureMain.entry` through the real `Linker`, and runs
+it through the real `Dispatcher` across four `Int#` inputs
+(`0 -> 26`, `7 -> 61`, `-3 -> 11`, `100 -> 526`).
+
+`Makefile`: `native-classfile-writer-check-build` gains
+`-inative-hs/jstg-ast` (the only build-graph edit).
+
+Evidence (2026-11-02, one job): `make
+native-classfile-writer-check` PASS — `ClassFileWriterCheck:
+focused checks passed`, eleven artifacts written, all prior legs
+green plus `ok hello pure verify over Main-Class, class, info names
+and kinds, CAF slot, and manifests` and `ok pure multi-module
+Linker plus Dispatcher execution over four Int# rows` —
+`NativeClassFileWriterJvmCheck: JVM verify-and-execute passed (126
+checks)`. Exact per-leg `require` counts ride the check binaries;
+no threshold was adjusted for this step.

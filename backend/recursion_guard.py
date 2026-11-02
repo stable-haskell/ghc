@@ -14,6 +14,13 @@ One ``threading.Lock`` serializes the mutation; an active-caller
 refcount/stack decides when the original baseline is restored. The limit
 only ever moves up while at least one caller is active, and the entry
 baseline is restored exactly when the last active caller exits.
+
+The ``[lock, active_list, baseline]`` triple lives on
+``sys.__dict__`` under ``"_ghc_jvm_recursion_state"`` so
+``jstg2.validate``, ``recursion_guard``, and ``backend.recursion_guard``
+share the single process-wide lock and active-caller stack with no
+cross-package import and no ``sys.path`` mutation (installed ``jstg2``
+ships without ``backend/``).
 """
 from __future__ import annotations
 
@@ -22,9 +29,12 @@ import sys
 import threading
 from collections.abc import Iterator
 
-_LOCK = threading.Lock()
-_active: list[int] = []
-_baseline: int | None = None
+
+def _recursion_state():
+    """Process-wide recursion-guard state, shared without imports."""
+    return sys.__dict__.setdefault(
+        "_ghc_jvm_recursion_state", [threading.Lock(), [], None]
+    )
 
 
 @contextlib.contextmanager
@@ -36,20 +46,27 @@ def raised_recursion(needed: int) -> Iterator[None]:
     callers only ever raise further; they never lower the limit while
     another caller is still inside.
     """
-    global _baseline
-    with _LOCK:
-        if not _active:
-            _baseline = sys.getrecursionlimit()
-            sys.setrecursionlimit(max(_baseline, needed))
+    state = _recursion_state()
+    lock, active = state[0], state[1]
+    with lock:
+        if not active:
+            state[2] = sys.getrecursionlimit()
+            sys.setrecursionlimit(max(state[2], needed))
         elif needed > sys.getrecursionlimit():
             sys.setrecursionlimit(needed)
-        _active.append(sys.getrecursionlimit())
+        active.append(sys.getrecursionlimit())
     try:
         yield
     finally:
-        with _LOCK:
-            _active.pop()
-            if not _active:
-                assert _baseline is not None
-                sys.setrecursionlimit(_baseline)
-                _baseline = None
+        with lock:
+            active.pop()
+            if not active:
+                baseline = state[2]
+                state[2] = None
+                try:
+                    sys.setrecursionlimit(baseline)
+                except RecursionError:
+                    # A caller exiting from a frame deeper than the
+                    # baseline allows: keep the current (minimum
+                    # needed) depth instead of crashing the restore.
+                    pass

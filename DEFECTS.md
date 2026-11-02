@@ -387,7 +387,7 @@
   - Effect: a cycle of `INDIRECTION` thunks hangs the calling capability inside `makeStableName#`. No safe point runs on that carrier while the loop is spinning.
   - Verification: source-checked. A null payload breaks out; a cycle of non-null thunks does not.
   - Fix direction: remember seen thunks (identity) and stop or raise `<<loop>>` on a repeat. Keep the documented "name the black hole itself" behaviour.
-  - Verification (guarded 2026-11-02 batch, GHC_JVM_NATIVE_PLAN_LEASED=1): fixed in StableTable.mkName (first/IdentityHashMap cycle bound; zero allocation for 0-hop and 1-hop chains); SelfCheck 3 new cycle checks ok; RED proven: pre-fix loop hangs (timeout rc 124 on 2-thunk cycle).
+  - Verification (guarded 2026-11-02 batch, GHC_JVM_NATIVE_PLAN_LEASED=1): fixed in StableTable.mkName (first/IdentityHashMap cycle bound; zero allocation for 0-hop and 1-hop chains); SelfCheck 3 new cycle checks ok; RED proven: pre-fix loop hangs (timeout rc 124 on 2-thunk cycle). On a cycle the loop stops before re-visiting an already-seen thunk and names the last distinct thunk visited along the walk.
 
 ## Explicit non-issues checked in round 1
 

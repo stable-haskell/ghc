@@ -4,8 +4,12 @@ package ghcjvm.compiler.finished;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Addr;
 import ghcjvm.rts.CafRegistry;
+import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
 import ghcjvm.rts.Info;
+import ghcjvm.rts.Json;
+import ghcjvm.rts.Linker;
+import ghcjvm.rts.Stop;
 import ghcjvm.rts.Thunk;
 import java.lang.classfile.ClassFile;
 import java.lang.reflect.Constructor;
@@ -14,8 +18,12 @@ import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarInputStream;
@@ -46,6 +54,18 @@ import java.util.jar.Manifest;
  * {@code JarInputStream} (manifest plus CRC-checked entries) and parses
  * the wrapped long {@code Main-Class} of {@code SampleLongManifest.jar}
  * back with {@code java.util.jar.Manifest}.
+ *
+ * <p>The Step 6 envelope legs qualify the pure-Haskell packager
+ * end to end. {@code HelloPure.jar} is the real Hello document
+ * packaged with no Java on the compilation host: the harness checks
+ * its {@code Main-Class}, verifies {@code hs/main/Main.class},
+ * pins the five info names and kinds plus the {@code Main.main2}
+ * CAF registration, and parses the link manifest and entry record
+ * with {@code ghcjvm.rts.Json}. {@code PureMultiModule.jar} is a
+ * synthetic two-module program built in pure Haskell; the harness
+ * verifies both classes, links {@code PureMain.entry} through the
+ * real {@code Linker}, and runs it across several {@code Int#}
+ * inputs through the real {@code Dispatcher}.
  *
  * <p>Run: {@code javac --release 25 -Xlint:all -Werror -cp <rts-classes>
  * -d <classes>
@@ -135,6 +155,29 @@ public final class NativeClassFileWriterJvmCheck {
     Constructor<?> ctor =
         cls.getConstructor(Info[].class, Object[].class, Info[].class);
     return ctor.newInstance(new Info[0], new Object[staticsLen], new Info[0]);
+  }
+
+  private static Object instantiateFull(
+      ClassLoader loader, String binaryName, int infosLen, int staticsLen, int consLen)
+      throws Throwable {
+    Class<?> cls = Class.forName(binaryName, true, loader);
+    Constructor<?> ctor =
+        cls.getConstructor(Info[].class, Object[].class, Info[].class);
+    return ctor.newInstance(new Info[infosLen], new Object[staticsLen], new Info[consLen]);
+  }
+
+  private static byte[] jarEntryBytes(JarFile jarFile, String name) throws Throwable {
+    JarEntry entry = jarFile.getJarEntry(name);
+    require(entry != null, "jar is missing " + name);
+    try (var in = jarFile.getInputStream(entry)) {
+      return in.readAllBytes();
+    }
+  }
+
+  private static byte[] jarClassBytes(JarFile jarFile, String name) throws Throwable {
+    byte[] bytes = jarEntryBytes(jarFile, name);
+    require(bytes.length > 500, name + " is suspiciously small: " + bytes.length);
+    return bytes;
   }
 
   private static void checkModule(ClassLoader loader) throws Throwable {
@@ -271,6 +314,114 @@ public final class NativeClassFileWriterJvmCheck {
         "ok bundle JarFile manifest, CRC-checked entries, verify, and ModuleSample execution");
   }
 
+  private static void checkHelloPureJar(Path dir) throws Throwable {
+    Path jar = dir.resolve("HelloPure.jar");
+    require(Files.isRegularFile(jar), "missing hello pure jar: " + jar);
+    try (JarFile jarFile = new JarFile(jar.toFile(), true)) {
+      String mainClass =
+          jarFile.getManifest().getMainAttributes().getValue("Main-Class");
+      require("ghcjvm.rts.JarMain".equals(mainClass),
+          "hello pure Main-Class is " + mainClass);
+      byte[] main = jarClassBytes(jarFile, "hs/main/Main.class");
+      verify("hs/main/Main", main);
+      byte[] linkBytes = jarEntryBytes(jarFile, "hs/main/Main.link.json");
+      require(linkBytes.length > 500, "link manifest is suspiciously small");
+      Map<String, Object> link =
+          Json.obj(Json.parse(linkBytes, Json.MAX_MANIFEST_DEPTH), "hs/main/Main.link.json");
+      require("ghc-jvm-link".equals(link.get("format")), "link format is " + link.get("format"));
+      require(Integer.valueOf(2).equals(link.get("version")),
+          "link version is " + link.get("version"));
+      require("Main".equals(link.get("module")), "link module is " + link.get("module"));
+      require("hs/main/Main".equals(link.get("class")), "link class is " + link.get("class"));
+      byte[] entryBytes = jarEntryBytes(jarFile, "META-INF/ghcjvm/entry.json");
+      Map<String, Object> record =
+          Json.obj(Json.parse(entryBytes, Json.MAX_MANIFEST_DEPTH), "entry.json");
+      require("Main".equals(record.get("declaring_module")),
+          "entry declaring_module is " + record.get("declaring_module"));
+      require(Boolean.TRUE.equals(record.get("io")), "entry io is " + record.get("io"));
+      require(Integer.valueOf(1).equals(record.get("schema")),
+          "entry schema is " + record.get("schema"));
+      Map<String, Object> entry = Json.obj(record.get("entry"), "entry");
+      require("binding".equals(entry.get("entity")), "entry entity is " + entry.get("entity"));
+      require("main".equals(entry.get("unit")), "entry unit is " + entry.get("unit"));
+      require(":Main".equals(entry.get("module")), "entry module is " + entry.get("module"));
+      require("main".equals(entry.get("name")), "entry name is " + entry.get("name"));
+      require("v".equals(entry.get("ns")), "entry ns is " + entry.get("ns"));
+    }
+    try (URLClassLoader loader =
+        new URLClassLoader(new URL[] {jar.toUri().toURL()},
+            NativeClassFileWriterJvmCheck.class.getClassLoader())) {
+      Object code = instantiateFull(loader, "hs.main.Main", 3, 4, 0);
+      Method info = code.getClass().getMethod("info", int.class);
+      String[] names = {"Main.main2", "Main.main1", "Main.main", "Main.main4", ":Main.main"};
+      int[] kinds = {Abi.THUNK, Abi.FUNCTION, Abi.FUNCTION, Abi.FUNCTION, Abi.FUNCTION};
+      for (int i = 0; i < 5; i++) {
+        Info at = (Info) info.invoke(code, i);
+        require(names[i].equals(at.name), "info(" + i + ") name is " + at.name);
+        require(at.kind == kinds[i], "info(" + i + ") kind is " + at.kind);
+      }
+      Field staticsField = code.getClass().getDeclaredField("statics");
+      staticsField.setAccessible(true);
+      Object[] statics = (Object[]) staticsField.get(code);
+      require(statics.length == 4, "statics length is " + statics.length);
+      require(statics[2] instanceof Thunk, "statics[2] is not a Thunk");
+      require(CafRegistry.RUNTIME.get(
+          "Main.{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"main2\",\"ns\":\"v\",\"unit\":\"main\"}")
+          == statics[2], "Main.main2 is not registered to statics[2]");
+    }
+    System.out.println(
+        "ok hello pure verify over Main-Class, class, info names and kinds, CAF slot, and manifests");
+  }
+
+  private static void checkPureMultiModuleJar(Path dir) throws Throwable {
+    Path jar = dir.resolve("PureMultiModule.jar");
+    require(Files.isRegularFile(jar), "missing pure multi-module jar: " + jar);
+    try (JarFile jarFile = new JarFile(jar.toFile(), true)) {
+      byte[] helper = jarClassBytes(jarFile, "hs/main/PureHelper.class");
+      byte[] main = jarClassBytes(jarFile, "hs/main/PureMain.class");
+      verify("hs/main/PureHelper", helper);
+      verify("hs/main/PureMain", main);
+    }
+    Map<String, byte[]> files = new HashMap<>();
+    try (JarFile jarFile = new JarFile(jar.toFile())) {
+      var entries = jarFile.entries();
+      while (entries.hasMoreElements()) {
+        JarEntry entry = entries.nextElement();
+        if (!entry.isDirectory()) {
+          try (var in = jarFile.getInputStream(entry)) {
+            files.put(entry.getName(), in.readAllBytes());
+          }
+        }
+      }
+    }
+    require(files.containsKey("hs/main/PureHelper.class"), "jar is missing PureHelper.class");
+    require(files.containsKey("hs/main/PureHelper.link.json"), "jar is missing PureHelper.link.json");
+    require(files.containsKey("hs/main/PureMain.class"), "jar is missing PureMain.class");
+    require(files.containsKey("hs/main/PureMain.link.json"), "jar is missing PureMain.link.json");
+    Linker linker = new Linker(files);
+    Info entry = linker.link("PureMain", "entry", 1, List.of("int"), List.of("int"));
+    require(entry != null && entry.kind == Abi.FUNCTION, "linked entry is not a FUNCTION");
+    long[][] rows = {
+      {0L, 26L},
+      {7L, 61L},
+      {-3L, 11L},
+      {100L, 526L},
+    };
+    for (long[] row : rows) {
+      Fiber fiber = new Fiber(1000, 1000, true);
+      require(fiber.reserve(0, 1), "cannot reserve STOP: " + fiber.faultMessage());
+      fiber.pushInfo(Stop.frame(1, 0));
+      fiber.w[0] = row[0];
+      fiber.next = entry;
+      int status = Dispatcher.run(fiber);
+      require(status == Abi.DONE, "dispatch status " + status + ": " + fiber.faultMessage());
+      require(fiber.w[0] == row[1],
+          "pure entry mismatch at " + row[0] + ": expected=" + row[1] + " actual=" + fiber.w[0]);
+    }
+    System.out.println(
+        "ok pure multi-module Linker plus Dispatcher execution over four Int# rows");
+  }
+
   public static void main(String[] args) throws Throwable {
     require(args.length == 1, "usage: NativeClassFileWriterJvmCheck <emit-dir>");
     Path dir = Path.of(args[0]);
@@ -290,6 +441,8 @@ public final class NativeClassFileWriterJvmCheck {
     checkBundle(dir);
     checkBundleStream(dir);
     checkLongManifest(dir);
+    checkHelloPureJar(dir);
+    checkPureMultiModuleJar(dir);
     System.out.println(
         "NativeClassFileWriterJvmCheck: JVM verify-and-execute passed (" + checks + " checks)");
   }

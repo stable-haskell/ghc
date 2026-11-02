@@ -17,12 +17,20 @@
 -- @--emit-arithmetic-dir@ writes loadable @hs/main/ArithSample.class@,
 -- @hs/main/RichSample.class@ and @hs/main/ModuleSample.class@ files
 -- plus @SampleBundle.jar@ (and a long-@Main-Class@
--- @SampleLongManifest.jar@) for the JVM harness. The Phase 7/8
--- hardening is pinned by negative probes for multi-@MethodInfo@
--- methods, duplicate CAF info indices, empty JAR segments, surrogate
--- code points, and overlong @Main-Class@ wrapping (with a Haskell
--- unwrap pin plus a @java.util.jar.Manifest@ roundtrip in the JVM
--- harness). Pure legs only: no @java@ call, no oracle weakening.
+-- @SampleLongManifest.jar@) for the JVM harness, and the Step 6
+-- envelope route writes @HelloPure.jar@ (the real Hello document
+-- packaged in pure Haskell) plus @PureMultiModule.jar@ (a synthetic
+-- two-module @Linker@ program) for end-to-end JVM qualification. The
+-- Phase 7/8 hardening is pinned by negative probes for
+-- multi-@MethodInfo@ methods, duplicate CAF info indices, empty JAR
+-- segments, surrogate code points, and overlong @Main-Class@
+-- wrapping (with a Haskell unwrap pin plus a
+-- @java.util.jar.Manifest@ roundtrip in the JVM harness), and the
+-- Step 6 envelope gate is pinned by eight packaging negatives
+-- (empty/two-entry/duplicate-owner jars, four out-of-bounds table
+-- windows, an unplaced @infos@ hole, a statics-missing @Thunk@, a
+-- @void#@ table row, and a foreign method owner). Pure legs only: no
+-- @java@ call, no oracle weakening.
 module Main (main) where
 
 import Control.Monad (forM_, unless, when)
@@ -33,7 +41,8 @@ import Data.Word (Word8)
 import System.CPUTime (getCPUTime)
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
-import System.FilePath ((</>))
+import Data.List (isSuffixOf)
+import System.FilePath ((</>), takeDirectory)
 import qualified Data.Map.Strict as Map
 import qualified LinkMetadata as LM
 import FinishedBodyAdapter (adaptPureBody)
@@ -57,6 +66,14 @@ import PlanModel
   )
 import ClassFileWriter (ModuleCodeSpec (..), writeCodeClass, writeModuleCodeClass)
 import JarWriter (crc32, encodeUtf8, writeJar)
+import EnvelopePackager
+  ( PackagedEnvelope (..)
+  , helloPackagedEnvelope
+  , packageEnvelope
+  , packageEnvelopesToJar
+  )
+import Jstg.Ast (AstDoc, readAstDoc)
+import Jstg.Json (parseJson)
 
 main :: IO ()
 main = do
@@ -1449,6 +1466,325 @@ checkJarWrap = do
         (unwrapped == BS.unpack want)
       assert "manifest ends with a blank line" (not (null trailing))
 
+-- ------------------------------------------------------------ envelopes
+
+-- | The bound Hello document the packager consumes.
+helloFixture :: FilePath
+helloFixture = "tests/e2e/fixtures-finished-method/hello-main.jstg.json"
+
+-- | Pinned digests carried into the Hello envelope: the SHA-256 of
+-- the fixture bytes plus the source hash the finished-method corpus
+-- records for the same document (hashes are carried, never
+-- computed, exactly like every other native lane).
+helloDocHash :: String
+helloDocHash = "59f0943124b6b91b889c9f42f55036503ce8ff2c9175e27658183824c7f504c5"
+
+helloSrcHash :: String
+helloSrcHash = "7b7f9d2aa18bdea145fe5b31589d5715f5b7f165ebb755d19b422c4bcf65ce03"
+
+-- | Synthetic two-module program digests (valid lowercase hex,
+-- distinct from the Hello digests).
+pureDocHash :: String
+pureDocHash = replicate 64 'c'
+
+pureSrcHash :: String
+pureSrcHash = replicate 64 'd'
+
+readHelloDoc :: IO AstDoc
+readHelloDoc = do
+  text <- readFile helloFixture
+  case parseJson text >>= readAstDoc of
+    Left why -> ioError (userError ("hello fixture refused: " ++ why))
+    Right doc -> pure doc
+
+helloEnvelope :: IO PackagedEnvelope
+helloEnvelope = do
+  doc <- readHelloDoc
+  case helloPackagedEnvelope helloDocHash helloSrcHash doc of
+    Left why -> ioError (userError ("hello envelope refused: " ++ why))
+    Right env -> pure env
+
+-- | @PureHelper.step@: @(w0 * 5) + 11@ into @fiber.w[0]@, @RETURN@.
+pureHelperStep :: FinishedMethod
+pureHelperStep = FinishedMethod
+  { fmBinding = LM.Identity "binding" "main" "PureHelper" "step" "v" Nothing Nothing
+  , fmOwner = "hs/main/PureHelper"
+  , fmName = "b0"
+  , fmDescriptor = "(Lghcjvm/rts/Fiber;)I"
+  , fmDocHash = pureDocHash
+  , fmSrcHash = pureSrcHash
+  , fmMaxLocals = 4
+  , fmInfos = [MethodInfo 0 Function "step" 1 1 0 0 0 False]
+  , fmCode =
+    [ FLabel "e"
+    , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0, FArrayLoadLong
+    , FLdcLong 5, FLMul, FLdcLong 11, FLAdd
+    , FStoreWord 2
+    , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0, FLoadWord 2, FArrayStoreLong
+    , FLdcInt 2, FIReturn
+    ]
+  }
+
+pureHelperEnv :: PackagedEnvelope
+pureHelperEnv = PackagedEnvelope
+  { peUnit = "main"
+  , peModule = "PureHelper"
+  , peOwner = "hs/main/PureHelper"
+  , peDocHash = pureDocHash
+  , peSrcHash = pureSrcHash
+  , peMethods = [pureHelperStep]
+  , peImports = []
+  , peStatics = []
+  , peDataBindings = []
+  , peBindings =
+    [ LM.Binding
+        (LM.Identity "binding" "main" "PureHelper" "step" "v" Nothing Nothing)
+        []
+        LM.KindFunction
+        (Just 0)
+        (Just 1)
+        (Just ["int"])
+        (Just ["int"])
+        Nothing
+        Nothing
+    ]
+  , peImportRows = []
+  , peStaticRows = []
+  , peCtors = []
+  , peStaticDefs = []
+  , peBodyLiterals = []
+  , peNonPublicLabels = []
+  , peEntry = Nothing
+  }
+
+pureMainIdent :: LM.Identity
+pureMainIdent = LM.Identity "binding" "main" "PureMain" "entry" "v" Nothing Nothing
+
+pureStepIdent :: LM.Identity
+pureStepIdent = LM.Identity "binding" "main" "PureHelper" "step" "v" Nothing Nothing
+
+-- | @PureMain.entry@: @w0 + 3@ into @fiber.w[0]@, tail-jump to
+-- @imports[0]@ (@PureHelper.step@) by returning @CONTINUE@ (0):
+-- the dispatcher then runs @fiber.next@, exactly like every
+-- compiled tail call (there is no @JUMP@ status; @Abi@ 1 is
+-- @ENTER@, which evaluates @r[0]@ instead).
+pureMainEntry :: FinishedMethod
+pureMainEntry = FinishedMethod
+  { fmBinding = pureMainIdent
+  , fmOwner = "hs/main/PureMain"
+  , fmName = "b0"
+  , fmDescriptor = "(Lghcjvm/rts/Fiber;)I"
+  , fmDocHash = pureDocHash
+  , fmSrcHash = pureSrcHash
+  , fmMaxLocals = 4
+  , fmInfos = [MethodInfo 0 Function "entry" 1 1 0 0 0 False]
+  , fmCode =
+    [ FLabel "e"
+    , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0, FArrayLoadLong
+    , FLdcLong 3, FLAdd
+    , FStoreWord 2
+    , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0, FLoadWord 2, FArrayStoreLong
+    , FLoadRef 1
+    , FLoadRef 0
+    , FGetField "hs/main/PureMain" "imports" "[Lghcjvm/rts/Info;", FLdcInt 0, FArrayLoad
+    , FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
+    , FLdcInt 0, FIReturn
+    ]
+  }
+
+pureMainEnv :: PackagedEnvelope
+pureMainEnv = PackagedEnvelope
+  { peUnit = "main"
+  , peModule = "PureMain"
+  , peOwner = "hs/main/PureMain"
+  , peDocHash = pureDocHash
+  , peSrcHash = pureSrcHash
+  , peMethods = [pureMainEntry]
+  , peImports = [pureStepIdent]
+  , peStatics = []
+  , peDataBindings = []
+  , peBindings =
+    [ LM.Binding
+        pureMainIdent
+        [pureStepIdent]
+        LM.KindFunction
+        (Just 0)
+        (Just 1)
+        (Just ["int"])
+        (Just ["int"])
+        Nothing
+        Nothing
+    ]
+  , peImportRows = [LM.Import pureStepIdent 1 ["int"] (Just ["int"])]
+  , peStaticRows = []
+  , peCtors = []
+  , peStaticDefs = []
+  , peBodyLiterals = []
+  , peNonPublicLabels = []
+  , peEntry = Just ("PureMain", pureMainIdent, 0)
+  }
+
+lookupRow :: String -> [(String, BS.ByteString)] -> IO BS.ByteString
+lookupRow name rows = case lookup name rows of
+  Just bytes -> pure bytes
+  Nothing -> ioError (userError ("envelope row missing: " ++ name))
+
+-- | Loose class files for the JVM harness: @ClassFile.verify@ resolves
+-- the current class through the application classpath, so the emitted
+-- classes travel loose in the emit directory exactly like the
+-- @ArithSample@ legs (the JAR bytes stay the verified artefact).
+writeLooseClasses :: FilePath -> [PackagedEnvelope] -> IO ()
+writeLooseClasses dir envs = forM_ envs $ \env ->
+  case packageEnvelope env of
+    Left why -> ioError (userError ("loose class emission refused: " ++ why))
+    Right rows -> forM_ rows $ \(name, bytes) ->
+      when (".class" `isSuffixOf` name) $ do
+        let file = dir </> name
+        createDirectoryIfMissing True (takeDirectory file)
+        BS.writeFile file bytes
+        putStrLn ("ClassFileWriterCheck: wrote " ++ file)
+
+-- | The exact entry record the packager emits for Hello, pinned
+-- byte-for-byte (canonical sorted keys at every level).
+expectedEntryJson :: String
+expectedEntryJson =
+  "{\"declaring_module\":\"Main\",\"entry\":\
+  \{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\
+  \\"ns\":\"v\",\"unit\":\"main\"},\"io\":true,\"schema\":1}"
+
+checkEnvelopePackager :: IO ()
+checkEnvelopePackager = do
+  env <- helloEnvelope
+  rows <- expectRight "hello envelope packages" (packageEnvelope env)
+  second <- expectRight "hello envelope repackages" (packageEnvelope env)
+  assert "hello packaging is deterministic" (rows == second)
+  assert "hello envelope emits class, link and entry rows"
+    (map fst rows ==
+      ["hs/main/Main.class", "hs/main/Main.link.json", "META-INF/ghcjvm/entry.json"])
+  cls <- parseOrDie =<< lookupRow "hs/main/Main.class" rows
+  assert "hello class owner" (clsThis cls == "hs/main/Main")
+  assert "hello class carries ctor, info, run and five workers"
+    (length (clsMethods cls) == 8)
+  forM_ ["b0", "b1", "b2", "b3", "b4"] $ \name -> do
+    _ <- findMethod cls name
+    pure ()
+  linkBytes <- lookupRow "hs/main/Main.link.json" rows
+  let linkText = map (chr . fromIntegral) (BS.unpack linkBytes)
+  manifest <- case LM.decodeManifest linkText of
+    Left why -> ioError (userError ("link manifest refused: " ++ why))
+    Right decoded -> pure decoded
+  assert "manifest unit" (LM.manifestUnit manifest == "main")
+  assert "manifest module" (LM.manifestModule manifest == "Main")
+  assert "manifest class" (LM.manifestClass manifest == "hs/main/Main")
+  assert "manifest carries eleven bindings" (length (LM.manifestBindings manifest) == 11)
+  assert "manifest carries three imports" (length (LM.manifestImports manifest) == 3)
+  assert "manifest carries four statics" (length (LM.manifestStatics manifest) == 4)
+  assert "manifest carries three constructors" (length (LM.manifestConstructors manifest) == 3)
+  assert "manifest carries three static defs" (length (LM.manifestStaticDefs manifest) == 3)
+  assert "manifest import arities are 1/4/2"
+    (map LM.importArity (LM.manifestImports manifest) == [1, 4, 2])
+  entryBytes <- lookupRow "META-INF/ghcjvm/entry.json" rows
+  assert "entry record is byte-exact"
+    (BS.unpack entryBytes == map (fromIntegral . ord) expectedEntryJson)
+  jar1 <- expectRight "hello jar packages"
+    (packageEnvelopesToJar (Just "ghcjvm.rts.JarMain") [env])
+  jar2 <- expectRight "hello jar repackages"
+    (packageEnvelopesToJar (Just "ghcjvm.rts.JarMain") [env])
+  assert "hello jar packaging is deterministic" (jar1 == jar2)
+  assert "hello jar is nontrivial" (BS.length jar1 > 1000)
+  multi1 <- expectRight "pure multi-module jar packages"
+    (packageEnvelopesToJar Nothing [pureHelperEnv, pureMainEnv])
+  multi2 <- expectRight "pure multi-module jar repackages"
+    (packageEnvelopesToJar Nothing [pureHelperEnv, pureMainEnv])
+  assert "pure multi-module jar packaging is deterministic" (multi1 == multi2)
+  assert "pure multi-module jar is nontrivial" (BS.length multi1 > 1000)
+  checkEnvelopeNegatives env
+
+-- | Rewrite the @ldc@ index of the first table triple for @table@
+-- in one method's code.
+retargetTableRead :: String -> String -> Int -> FinishedMethod -> FinishedMethod
+retargetTableRead owner table idx m = m { fmCode = go (fmCode m) }
+  where
+    go (FGetField o name desc : FLdcInt _ : FArrayLoad : rest)
+      | o == owner && name == table =
+          FGetField o name desc : FLdcInt idx : FArrayLoad : rest
+    go (op : rest) = op : go rest
+    go [] = []
+
+atMethod :: Int -> PackagedEnvelope -> Either String FinishedMethod
+atMethod n env = case drop n (peMethods env) of
+  (m : _) -> Right m
+  [] -> Left "envelope negative control: method index out of range"
+
+replaceAt :: Int -> FinishedMethod -> PackagedEnvelope -> Either String PackagedEnvelope
+replaceAt n m env = case splitAt n (peMethods env) of
+  (before, _ : after) -> Right (env { peMethods = before ++ [m] ++ after })
+  _ -> Left "envelope negative control: method index out of range"
+
+checkEnvelopeNegatives :: PackagedEnvelope -> IO ()
+checkEnvelopeNegatives env = do
+  expectLeft "empty envelope list refused"
+    (packageEnvelopesToJar Nothing [])
+  expectLeft "two entry-carrying envelopes refused"
+    (packageEnvelopesToJar Nothing [env, env])
+  expectLeft "duplicate module owner across envelopes refused"
+    (packageEnvelopesToJar Nothing [pureHelperEnv, pureHelperEnv])
+  expectLeft "out-of-bounds imports read refused" $ do
+    entry <- atMethod 0 pureMainEnv
+    packageEnvelope
+      (pureMainEnv { peMethods = [retargetTableRead (peOwner pureMainEnv) "imports" 1 entry] })
+  expectLeft "out-of-bounds statics read refused" $ do
+    m0 <- atMethod 0 env
+    bad <- replaceAt 0 (retargetTableRead (peOwner env) "statics" 4 m0) env
+    packageEnvelope bad
+  expectLeft "out-of-bounds cons read refused" $ do
+    m0 <- atMethod 0 env
+    let withCons = m0
+          { fmCode = fmCode m0
+            ++ [ FGetField (peOwner env) "cons" "[Lghcjvm/rts/Info;"
+               , FLdcInt 5
+               , FArrayLoad
+               ]
+          }
+    bad <- replaceAt 0 withCons env
+    packageEnvelope bad
+  expectLeft "out-of-bounds infos read refused" $ do
+    m4 <- atMethod 4 env
+    bad <- replaceAt 4 (retargetTableRead (peOwner env) "infos" 9 m4) env
+    packageEnvelope bad
+  expectLeft "unplaced infos hole read refused" $ do
+    m3 <- atMethod 3 env
+    let hole = retargetTableRead (peOwner env) "infos" 0 m3
+    packageEnvelope (env { peMethods = [hole], peEntry = Nothing })
+  expectLeft "public thunk missing from statics refused" $ do
+    let dummy = LM.Identity "binding" "main" "Main" "zzz" "v" Nothing Nothing
+    statics <- case peStatics env of
+      [s0, s1, _, s3] -> Right [s0, s1, dummy, s3]
+      _ -> Left "envelope negative control: statics shape changed"
+    rows <- case peStaticRows env of
+      [r0, r1, _, r3] ->
+        Right [r0, r1, LM.StaticEntry dummy "binding", r3]
+      _ -> Left "envelope negative control: static rows shape changed"
+    packageEnvelope (env { peStatics = statics, peStaticRows = rows })
+  expectLeft "void# in peImports refused" $ do
+    let voidIdent =
+          LM.Identity "binding" "ghc-internal" "GHC.Internal.Prim" "void#" "v" Nothing Nothing
+    imports <- case peImports env of
+      (_ : rest) -> Right (voidIdent : rest)
+      [] -> Left "envelope negative control: imports shape changed"
+    packageEnvelope (env { peImports = imports })
+  expectLeft "void# in peStatics refused" $ do
+    let voidIdent =
+          LM.Identity "binding" "ghc-internal" "GHC.Internal.Prim" "void#" "v" Nothing Nothing
+    statics <- case peStatics env of
+      (_ : rest) -> Right (voidIdent : rest)
+      [] -> Left "envelope negative control: statics shape changed"
+    packageEnvelope (env { peStatics = statics })
+  expectLeft "foreign method owner refused" $ do
+    m0 <- atMethod 0 env
+    bad <- replaceAt 0 (m0 { fmOwner = "hs/main/Other" }) env
+    packageEnvelope bad
+
 -- ------------------------------------------------------------ driver
 
 checkDeterminism :: IO ()
@@ -1473,6 +1809,7 @@ runChecks = do
   checkRich
   checkModule
   checkJar
+  checkEnvelopePackager
   putStrLn "ClassFileWriterCheck: focused checks passed"
 
 -- | CLI emission mode: write the sample classes plus a sample bundle
@@ -1481,7 +1818,8 @@ runChecks = do
 -- with @Info@, @Object@ and @Info@ arrays (the module sample needs
 -- one statics slot for its CAF), execute the terminating @run@ arms
 -- on the real RTS @Fiber@, and open @SampleBundle.jar@ through
--- @JarFile@.
+-- @JarFile@. The envelope legs additionally write @HelloPure.jar@
+-- and @PureMultiModule.jar@ for the end-to-end JVM legs.
 emitArithmetic :: FilePath -> IO ()
 emitArithmetic dir = do
   bytes <- sampleBytes
@@ -1490,11 +1828,19 @@ emitArithmetic dir = do
   checkRich
   checkModule
   checkJar
+  checkEnvelopePackager
   rich <- richBytes
   modul <- moduleBytes
   bundle <- sampleJar
   longBundle <- case writeJar (Just longMainClass) [("hs/main/ArithSample.class", bytes)] of
     Left why -> ioError (userError ("long manifest jar refused: " ++ why))
+    Right jar -> pure jar
+  env <- helloEnvelope
+  helloJar <- case packageEnvelopesToJar (Just "ghcjvm.rts.JarMain") [env] of
+    Left why -> ioError (userError ("hello jar refused: " ++ why))
+    Right jar -> pure jar
+  multiJar <- case packageEnvelopesToJar Nothing [pureHelperEnv, pureMainEnv] of
+    Left why -> ioError (userError ("pure multi-module jar refused: " ++ why))
     Right jar -> pure jar
   let outDir = dir </> "hs" </> "main"
       arithFile = outDir </> "ArithSample.class"
@@ -1502,6 +1848,8 @@ emitArithmetic dir = do
       moduleFile = outDir </> "ModuleSample.class"
       bundleFile = dir </> "SampleBundle.jar"
       longFile = dir </> "SampleLongManifest.jar"
+      helloFile = dir </> "HelloPure.jar"
+      multiFile = dir </> "PureMultiModule.jar"
   createDirectoryIfMissing True outDir
   BS.writeFile arithFile bytes
   putStrLn ("ClassFileWriterCheck: wrote " ++ arithFile)
@@ -1513,3 +1861,8 @@ emitArithmetic dir = do
   putStrLn ("ClassFileWriterCheck: wrote " ++ bundleFile)
   BS.writeFile longFile longBundle
   putStrLn ("ClassFileWriterCheck: wrote " ++ longFile)
+  BS.writeFile helloFile helloJar
+  putStrLn ("ClassFileWriterCheck: wrote " ++ helloFile)
+  BS.writeFile multiFile multiJar
+  putStrLn ("ClassFileWriterCheck: wrote " ++ multiFile)
+  writeLooseClasses dir [env, pureHelperEnv, pureMainEnv]

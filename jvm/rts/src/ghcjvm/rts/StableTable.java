@@ -165,7 +165,11 @@ public final class StableTable {
           seen.put(t, Boolean.TRUE);
         }
         if (next == first || (seen != null && seen.containsKey(next))) {
-          break; // INDIRECTION cycle: name the entry point deterministically.
+          // INDIRECTION cycle: stop before re-visiting an already-seen
+          // thunk and name the last distinct thunk visited along the
+          // walk (here, t itself, whose indirectee was already seen),
+          // so every cycle names its entry point deterministically.
+          break;
         }
       }
       key = p;
