@@ -376,6 +376,7 @@ public final class AllocationCounterFamilyCheck {
   }
 
   public static void main(String[] args) throws Throwable {
+    checks = 0;
     if (args.length > 1 || (args.length == 1 && !args[0].equals("registered"))) {
       throw new IllegalArgumentException("usage: AllocationCounterFamilyCheck [registered]");
     }

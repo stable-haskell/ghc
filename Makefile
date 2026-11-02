@@ -5370,6 +5370,11 @@ compiler-boot-closure-services-check: rts-build-fast compiler-build-fast compile
 	@mkdir -p "$(BUILD_ROOT)/tmp"
 	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.BootClosureServicesCheck </dev/null
 
+.PHONY: compiler-bco-reflection-qual-check
+compiler-bco-reflection-qual-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Check Phase 23 BCO/registered-mode + stack-inspection/closure-reflection/compact-region end-to-end -O0/-O1 Haskell qualification
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.BcoAndReflectionQualCheck </dev/null
+
 rts-active-inbox-throwto-check: rts-test-build ## Run ActiveInboxThrowToCheck D-014 self-dispatch repro (Goal 0023)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ActiveInboxThrowToCheck </dev/null
 

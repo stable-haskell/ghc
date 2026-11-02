@@ -34,12 +34,13 @@ import java.util.Set;
  * (do not register here; {@code Primops.java} is integrator-owned):
  * <ul>
  *   <li>{@code newBCO#}: {@code Spec(6, 2, [UNLIFTED, UNLIFTED, UNLIFTED,
- *       INT, UNLIFTED, VOID], [VOID, UNLIFTED], emitter)} — the three
- *       array/byte-array pointers and the BCO result are concrete unlifted
- *       pointers ({@code sizeofByteArray#}/{@code newByteArray#} precedent:
+ *       INT, UNLIFTED, VOID], [VOID, LIFTED], emitter)} — the four
+ *       array/byte-array arguments are concrete unlifted pointers and the
+ *       {@code BCO} result is lifted ({@code BoxedRep Lifted} in GHC 9.14;
+ *       {@code sizeofByteArray#}/{@code newByteArray#} precedent:
  *       no {@code argRepPoly}; the {@code Array#} element lev-poly never
  *       crosses as its own position).</li>
- *   <li>{@code mkApUpd0#}: {@code Spec(1, 1, [UNLIFTED], [LIFTED], emitter)}
+ *   <li>{@code mkApUpd0#}: {@code Spec(1, 1, [LIFTED], [LIFTED], emitter)}
  *       with NO {@code resultRepPoly} arm — bare {@code a} is lifted-kind
  *       (genprimopcode alphaTyVarSpec/liftedTypeKind), not lev-poly. The
  *       old A1 bare-var rule ({@code tagToEnum#} precedent) is explicitly

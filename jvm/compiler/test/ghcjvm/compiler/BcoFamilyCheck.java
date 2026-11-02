@@ -99,7 +99,7 @@ public final class BcoFamilyCheck {
 
   private static OpE newBcoOp(List<Arg> args) {
     return new OpE(new Op("primop", OP_NEW_BCO, null, null, null, null, null),
-        args, List.of(Rep.VOID, Rep.UNLIFTED), null);
+        args, List.of(Rep.VOID, Rep.LIFTED), null);
   }
 
   private static OpE newBcoOp() {
@@ -157,7 +157,7 @@ public final class BcoFamilyCheck {
     // Exact Spec shapes for the integrator-owned Primops registration.
     Primops.Spec newBcoSpec = new Primops.Spec(6, 2,
         List.of(Rep.UNLIFTED, Rep.UNLIFTED, Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.VOID),
-        List.of(Rep.VOID, Rep.UNLIFTED), FAMILY.emitters().get(OP_NEW_BCO));
+        List.of(Rep.VOID, Rep.LIFTED), FAMILY.emitters().get(OP_NEW_BCO));
     check("newBCO spec shape", newBcoSpec.arity() == 6 && newBcoSpec.results() == 2
         && newBcoSpec.argSlots() == 5 && newBcoSpec.resultSlots() == 1
         && newBcoSpec.argIsRef(0) && newBcoSpec.argIsRef(1) && newBcoSpec.argIsRef(2)
@@ -165,7 +165,7 @@ public final class BcoFamilyCheck {
         && !newBcoSpec.resultIsRef(0) && newBcoSpec.resultIsRef(1)
         && newBcoSpec.argReps().get(5).isVoid() && newBcoSpec.resultReps().get(0).isVoid());
     Primops.Spec mkSpec = new Primops.Spec(1, 1,
-        List.of(Rep.UNLIFTED), List.of(Rep.LIFTED), FAMILY.emitters().get(OP_MK_AP_UPD0));
+        List.of(Rep.LIFTED), List.of(Rep.LIFTED), FAMILY.emitters().get(OP_MK_AP_UPD0));
     check("mkApUpd0 spec shape", mkSpec.arity() == 1 && mkSpec.results() == 1
         && mkSpec.argSlots() == 1 && mkSpec.resultSlots() == 1
         && mkSpec.argIsRef(0) && mkSpec.resultIsRef(0));
@@ -347,7 +347,7 @@ public final class BcoFamilyCheck {
       outer.wordArgs = 0;
       outer.refArgs = 1;
       outer.body = BcoFamilyCheck::joinBody;
-      continuation = new Codegen.ToBlock(outer.label, List.of(), List.of(Rep.UNLIFTED));
+      continuation = new Codegen.ToBlock(outer.label, List.of(), List.of(Rep.LIFTED));
     }
     entry.body = cb -> {
       loadRef(cb, 0, 4);
@@ -512,7 +512,7 @@ public final class BcoFamilyCheck {
     check("newBCO registered shape", newBco.arity() == 6 && newBco.results() == 2
         && newBco.argReps().equals(
             List.of(Rep.UNLIFTED, Rep.UNLIFTED, Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.VOID))
-        && newBco.resultReps().equals(List.of(Rep.VOID, Rep.UNLIFTED))
+        && newBco.resultReps().equals(List.of(Rep.VOID, Rep.LIFTED))
         && newBco.emitter() == FAMILY.emitters().get(OP_NEW_BCO)
         && !Primops.isControlEffect(OP_NEW_BCO));
     check("newBCO registered poly", !Primops.argRepPoly(OP_NEW_BCO, 0)
@@ -523,7 +523,7 @@ public final class BcoFamilyCheck {
     check("mkApUpd0 registered supported", Primops.supported(OP_MK_AP_UPD0));
     Primops.Spec mk = Primops.spec(OP_MK_AP_UPD0);
     check("mkApUpd0 registered shape", mk.arity() == 1 && mk.results() == 1
-        && mk.argReps().equals(List.of(Rep.UNLIFTED))
+        && mk.argReps().equals(List.of(Rep.LIFTED))
         && mk.resultReps().equals(List.of(Rep.LIFTED))
         && mk.emitter() == FAMILY.emitters().get(OP_MK_AP_UPD0)
         && !Primops.isControlEffect(OP_MK_AP_UPD0));
@@ -536,6 +536,7 @@ public final class BcoFamilyCheck {
   }
 
   public static void main(String[] args) throws Throwable {
+    checks = 0;
     if (args.length > 1 || (args.length == 1 && !args[0].equals("registered"))) {
       throw new IllegalArgumentException("usage: BcoFamilyCheck [registered]");
     }
