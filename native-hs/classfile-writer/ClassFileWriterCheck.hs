@@ -41,9 +41,9 @@ import Data.Char (chr, ord)
 import qualified Data.ByteString as BS
 import Data.Word (Word8)
 import System.CPUTime (getCPUTime)
-import System.Directory (createDirectoryIfMissing)
-import System.Environment (getArgs)
-import Data.List (isSuffixOf)
+import System.Directory (createDirectoryIfMissing, getPermissions, setPermissions, getTemporaryDirectory, Permissions (executable))
+import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
+import Data.List (isPrefixOf, isSuffixOf, sort)
 import System.FilePath ((</>), takeDirectory)
 import qualified Data.Map.Strict as Map
 import qualified LinkMetadata as LM
@@ -67,7 +67,18 @@ import PlanModel
   , validatePlan
   )
 import ClassFileWriter (ModuleCodeSpec (..), writeCodeClass, writeModuleCodeClass)
-import JarWriter (crc32, encodeUtf8, writeJar)
+import JarWriter
+  ( ZipEntryRaw (..)
+  , crc32
+  , encodeUtf8
+  , readZipEntriesRaw
+  , writeJar
+  , writeJarWithManifestRaw
+  )
+import ExecutableJarAssembler
+  ( ExecutableJarSpec (..)
+  , assembleExecutableJarBytes
+  )
 import EnvelopePackager
   ( PackagedEnvelope (..)
   , helloPackagedEnvelope
@@ -1880,6 +1891,167 @@ checkDeterminism = do
   assert "repeated emission is byte-identical" (first == second)
   assert "emitted class is nontrivial" (BS.length first > 500)
 
+-- ------------------------------------------------------------ raw splicing
+--
+-- | Raw-entry round-trips and refusals (Goal 0030 Steps 7-8): the
+-- structural half of the raw ZIP support, with small synthetic
+-- entries only. Real-archive fidelity (a Java-built @DEFLATED@
+-- archive) rides the standalone assembly leg below.
+checkJarRaw :: IO ()
+checkJarRaw = do
+  let helloPayload = BS.pack (map (fromIntegral . ord) "Hello JVM!\n")
+      helloRaw = ZipEntryRaw "hello.txt" 0 (crc32 helloPayload)
+        (fromIntegral (BS.length helloPayload)) helloPayload
+      -- A minimal valid empty DEFLATE stream (final fixed-Huffman
+      -- block with end-of-block only): the raw splice path never
+      -- decompresses, so a hand-built method-8 entry pins that the
+      -- deflated bytes round-trip untouched without any compressor.
+      deflatedPayload = BS.pack [0x03, 0x00]
+      deflatedRaw = ZipEntryRaw "empty.deflated" 8 0 0 deflatedPayload
+  first <- expectRight "raw jar writes" $
+    writeJarWithManifestRaw (Just "com.Example") [("X-Extra", "yes")] [helloRaw, deflatedRaw]
+  second <- expectRight "raw jar rewrites" $
+    writeJarWithManifestRaw (Just "com.Example") [("X-Extra", "yes")] [helloRaw, deflatedRaw]
+  assert "raw jar emission is byte-identical" (first == second)
+  parsed <- expectRight "raw jar parses" (readZipEntriesRaw first)
+  assert "raw jar carries manifest plus two entries" (length parsed == 3)
+  assert "raw manifest leads" (zerPath (parsed !! 0) == "META-INF/MANIFEST.MF")
+  assert "raw manifest is STORED" (zerMethod (parsed !! 0) == 0)
+  assert "raw entries sort by path"
+    (map zerPath parsed ==
+      ["META-INF/MANIFEST.MF", "empty.deflated", "hello.txt"])
+  assert "raw STORED entry preserves method, crc and sizes"
+    (let e = parsed !! 2
+     in zerMethod e == 0 && zerCrc32 e == crc32 helloPayload
+       && zerUncompSize e == fromIntegral (BS.length helloPayload)
+       && zerPayload e == helloPayload)
+  assert "raw DEFLATED entry preserves bytes, crc and sizes"
+    (let e = parsed !! 1
+     in zerMethod e == 8 && zerCrc32 e == 0 && zerUncompSize e == 0
+       && zerPayload e == deflatedPayload)
+  let manifestBytes = zerPayload (parsed !! 0)
+  assert "raw manifest carries Main-Class"
+    (BS.pack (map (fromIntegral . ord) "Main-Class: com.Example") `BS.isInfixOf` manifestBytes)
+  assert "raw manifest carries the extra header"
+    (BS.pack (map (fromIntegral . ord) "X-Extra: yes") `BS.isInfixOf` manifestBytes)
+  expectLeft "raw duplicate names refuse" $
+    writeJarWithManifestRaw Nothing [] [helloRaw, helloRaw]
+  expectLeft "raw manifest collision refuses" $
+    writeJarWithManifestRaw (Just "com.Example") [] [manifestRawEntry]
+  expectLeft "raw method 12 refuses" $
+    writeJarWithManifestRaw Nothing [] [helloRaw { zerMethod = 12 }]
+  expectLeft "raw STORED size mismatch refuses" $
+    writeJarWithManifestRaw Nothing [] [helloRaw { zerUncompSize = 1 }]
+  expectLeft "raw empty main class refuses" $
+    writeJarWithManifestRaw (Just "") [] [helloRaw]
+  expectLeft "raw colon header name refuses" $
+    writeJarWithManifestRaw (Just "com.Example") [("X:Y", "yes")] [helloRaw]
+  expectLeft "raw CR header value refuses" $
+    writeJarWithManifestRaw (Just "com.Example") [("X-Ok", "ye\rs")] [helloRaw]
+  expectLeft "raw reader refuses garbage" (readZipEntriesRaw (BS.pack [0, 1, 2, 3]))
+  where
+    manifestRawEntry =
+      let bytes = BS.pack (map (fromIntegral . ord) "manifest")
+      in ZipEntryRaw "META-INF/MANIFEST.MF" 0 (crc32 bytes)
+        (fromIntegral (BS.length bytes)) bytes
+
+-- | Run an action with @PATH@ restricted to failing bare-name tool
+-- shims (@python@, @python3@, @java@, @javac@, @jar@), proving the
+-- assembly invokes no external tool: any bare-name execution would
+-- hit a shim, which records the invocation and exits 127. The
+-- assembly under test imports no process-spawning module, so the log
+-- must stay empty. Mirrors the practical no-Python evidence in
+-- @tests/e2e/practical_no_python_evidence.py@ for the Haskell lane.
+withFailingToolPath :: IO a -> IO a
+withFailingToolPath action = do
+  tmp <- getTemporaryDirectory
+  let shimDir = tmp </> "ghc-jvm-no-tools-shims"
+      logFile = shimDir </> "invocations.log"
+  createDirectoryIfMissing True shimDir
+  writeFile logFile ""
+  forM_ ["python", "python3", "java", "javac", "jar"] $ \tool -> do
+    let shim = shimDir </> tool
+    writeFile shim ("#!/bin/sh\necho \"" ++ tool ++ "\" >> \"" ++ logFile
+      ++ "\"\necho \"ghc-jvm-native: " ++ tool ++ " is unavailable\" >&2\nexit 127\n")
+    perms <- getPermissions shim
+    setPermissions shim (perms { executable = True })
+  oldPath <- lookupEnv "PATH"
+  setEnv "PATH" shimDir
+  result <- action
+  case oldPath of
+    Just path -> setEnv "PATH" path
+    Nothing -> unsetEnv "PATH"
+  logBytes <- BS.readFile logFile
+  assert "no bare-name tool was invoked during pure assembly" (BS.null logBytes)
+  pure result
+
+-- | Standalone executable assembly (Goal 0030 Steps 7-8): package the
+-- real Hello envelope with the pinned boot archive, RTS classes,
+-- @bcprov@ dependency, native assets and licenses into
+-- @HelloStandalonePure.jar@ with no @python@, @java@, @javac@ or
+-- @jar@ call, and pin the emitted layout the JVM leg executes.
+testExecutableJarAssembler :: FilePath -> IO ()
+testExecutableJarAssembler dir = do
+  env <- helloEnvelope
+  let spec = ExecutableJarSpec
+        { ejsBootArchiveJar = ".build/boot-archive/boot-archive.jar"
+        , ejsEnvelopes = [env]
+        , ejsEntryModuleName = "Main"
+        , ejsEntrySymbol = "main"
+        , ejsRtsClassesDir = ".build/jvm/rts"
+        , ejsBcprovJar = ".build/deps/bcprov-jdk18on-1.83.jar"
+        , ejsNativeDir = Just ".build/boot-archive/native"
+        , ejsLicensesDir = Just ".build/boot-archive/licenses"
+        }
+  first <- withFailingToolPath (expectRightIO "standalone assembles" (assembleExecutableJarBytes spec))
+  second <- withFailingToolPath (expectRightIO "standalone reassembles" (assembleExecutableJarBytes spec))
+  assert "standalone assembly is deterministic" (first == second)
+  assert "standalone jar is nontrivial" (BS.length first > 1000000)
+  parsed <- expectRight "standalone jar parses" (readZipEntriesRaw first)
+  assert "standalone jar is nontrivial in entries" (length parsed > 500)
+  (manifestEntry, rest) <- case parsed of
+    (m : ms) -> pure (m, ms)
+    [] -> ioError (userError "standalone jar has no entries")
+  let paths = map zerPath parsed
+  assert "standalone manifest leads" (zerPath manifestEntry == "META-INF/MANIFEST.MF")
+  assert "standalone manifest is STORED" (zerMethod manifestEntry == 0)
+  assert "standalone entries sort by path after the manifest"
+    (map zerPath rest == sort (map zerPath rest))
+  assert "standalone manifest is unique" (length (filter (== "META-INF/MANIFEST.MF") paths) == 1)
+  let manifestBytes = zerPayload manifestEntry
+  assert "standalone manifest carries JarMain"
+    (BS.pack (map (fromIntegral . ord) "Main-Class: ghcjvm.rts.JarMain") `BS.isInfixOf` manifestBytes)
+  assert "standalone manifest carries native access"
+    (BS.pack (map (fromIntegral . ord) "Enable-Native-Access: ALL-UNNAMED") `BS.isInfixOf` manifestBytes)
+  assert "standalone jar carries the entry record" ("META-INF/ghcjvm/entry.json" `elem` paths)
+  entryBytes <- lookupRaw "META-INF/ghcjvm/entry.json" parsed
+  assert "standalone entry record is the pinned Hello record"
+    (BS.unpack entryBytes == map (fromIntegral . ord) expectedEntryJson)
+  assert "standalone jar carries the user class" ("hs/main/Main.class" `elem` paths)
+  classBytes <- lookupRaw "hs/main/Main.class" parsed
+  rows <- expectRight "hello envelope packages" (packageEnvelope env)
+  expected <- lookupRow "hs/main/Main.class" rows
+  assert "standalone user class equals the envelope class" (classBytes == expected)
+  assert "standalone jar carries the user link manifest" ("hs/main/Main.link.json" `elem` paths)
+  assert "standalone jar carries JarMain" ("ghcjvm/rts/JarMain.class" `elem` paths)
+  assert "standalone jar carries bcprov classes"
+    (any ("org/bouncycastle/" `isPrefixOf`) paths)
+  assert "standalone jar carries multi-release versioned classes"
+    (any ("META-INF/versions/" `isPrefixOf`) paths)
+  assert "standalone jar splices DEFLATED entries"
+    (any (\e -> zerMethod e == 8) parsed)
+  assert "standalone jar carries the native manifest" ("META-INF/ghcjvm/native.json" `elem` paths)
+  assert "standalone jar carries native assets" (any ("NATIVE/" `isPrefixOf`) paths)
+  assert "standalone jar carries licenses" (any ("META-INF/ghcjvm/licenses/" `isPrefixOf`) paths)
+  let outJar = dir </> "HelloStandalonePure.jar"
+  BS.writeFile outJar first
+  putStrLn ("ClassFileWriterCheck: wrote " ++ outJar)
+  where
+    expectRightIO label action = action >>= expectRight label
+    lookupRaw name entries = case [zerPayload e | e <- entries, zerPath e == name] of
+      [bytes] -> pure bytes
+      _ -> ioError (userError ("standalone entry missing or duplicated: " ++ name))
+
 runChecks :: IO ()
 runChecks = do
   bytes <- sampleBytes
@@ -1895,6 +2067,7 @@ runChecks = do
   checkRich
   checkModule
   checkJar
+  checkJarRaw
   checkEnvelopePackager
   putStrLn "ClassFileWriterCheck: focused checks passed"
 
@@ -1905,7 +2078,9 @@ runChecks = do
 -- one statics slot for its CAF), execute the terminating @run@ arms
 -- on the real RTS @Fiber@, and open @SampleBundle.jar@ through
 -- @JarFile@. The envelope legs additionally write @HelloPure.jar@
--- and @PureMultiModule.jar@ for the end-to-end JVM legs.
+-- and @PureMultiModule.jar@ for the end-to-end JVM legs, plus
+-- @HelloStandalonePure.jar@ (the Step 7-8 standalone executable the
+-- JVM harness runs with @java -jar@).
 emitArithmetic :: FilePath -> IO ()
 emitArithmetic dir = do
   bytes <- sampleBytes
@@ -1952,3 +2127,4 @@ emitArithmetic dir = do
   BS.writeFile multiFile multiJar
   putStrLn ("ClassFileWriterCheck: wrote " ++ multiFile)
   writeLooseClasses dir [env, pureHelperEnv, pureMainEnv]
+  testExecutableJarAssembler dir

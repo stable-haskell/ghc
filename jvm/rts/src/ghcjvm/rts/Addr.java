@@ -379,8 +379,9 @@ public final class Addr {
     refuseIfStatic("writeInt8OffAddr#");
     require(Profile.NATIVE);
     requireOpenOwner();
-    refuseIfLiftedIntersect("writeInt8OffAddr#", token + offset, 1);
-    ((NativeSegment) owner).setByte(token + offset, v);
+    long at = byteAddress(offset);
+    refuseIfLiftedIntersect("writeInt8OffAddr#", at, 1);
+    ((NativeSegment) owner).setByte(at, v);
   }
 
   /**
@@ -415,7 +416,7 @@ public final class Addr {
     }
     require(Profile.NATIVE);
     requireOpenOwner();
-    return ((NativeSegment) owner).getByte(token + offset);
+    return ((NativeSegment) owner).getByte(byteAddress(offset));
   }
 
   /**
@@ -972,7 +973,12 @@ public final class Addr {
    */
   public char readCharOff(long offset) {
     if (profile == Profile.STATIC && owner instanceof byte[] bytes) {
-      long i = token + offset;
+      long i;
+      try {
+        i = Math.addExact(token, offset);
+      } catch (ArithmeticException overflow) {
+        throw new IllegalStateException("REFUSED: indexCharOffAddr# address overflow");
+      }
       if (i < 0 || i > bytes.length) {
         throw new IllegalStateException(
             "REFUSED: indexCharOffAddr# at " + i + " over a static literal of " + bytes.length + " bytes");

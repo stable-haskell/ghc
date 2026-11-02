@@ -509,3 +509,54 @@ checks)` unchanged; `python3 -m unittest
 backend/tests/test_split.py backend/tests/test_join_termination.py
 backend/tests/test_loader_door.py` — 79 tests OK (110 s, includes
 the new guard tests and the JVM emit-and-run legs).
+
+## Steps 7-8 record — Pure-Haskell raw ZIP splicing & standalone `HelloStandalonePure.jar` (2026-11-02)
+
+`JarWriter.hs` gains the raw-splice API (`ZipEntryRaw` with method 0
+`STORED` / 8 `DEFLATED`, `writeJarRaw`,
+`writeJarWithManifestRaw`, `readZipEntriesRaw`, all `Either`-refusing,
+`base`/`bytestring`/`containers` only). The reader parses the central
+directory and slices each entry's stored bytes out of its local
+header without decompressing, so Java-built `DEFLATED` archives are
+re-packaged with byte-identical payloads; the writer re-emits
+deterministically (manifest first, ascending path order, fixed DOS
+stamp), refusing duplicates, invalid names and inconsistent sizes.
+
+`native-hs/classfile-writer/ExecutableJarAssembler.hs` (new module,
+same pinned packages plus `directory`/`filepath`) assembles the
+standalone executable with no `python`, `java`, `javac` or `jar`
+call: user `PackagedEnvelope`s, the pinned boot archive (raw-spliced,
+manifest replaced), compiled RTS classes, `org/bouncycastle/` plus
+multi-release `META-INF/versions/` classes from `bcprov` (manifest,
+signing and module descriptors skipped, mirroring `JarAsm`), `NATIVE/`
+assets with `META-INF/ghcjvm/native.json`, and
+`META-INF/ghcjvm/licenses/`. Duplicate paths across sources refuse
+(the D-034 posture). The emitted layout is exactly the one
+`JarMain`/`NativeAssets` enforce (`Main-Class: ghcjvm.rts.JarMain`,
+`Enable-Native-Access`, compiler-recorded `entry.json`).
+
+Envelope repair on the way: `helloStaticKind` matched the wrong
+`AstExternal` field (`details` instead of `lf`), so the arity-0 thunk
+external `GHC.Internal.IO.Handle.FD.stdout` was declared a deferred
+`binding` static and the link refused (`not a static constructor`).
+One-line fix (`lf` binds the third field) declares it a foreign `caf`
+and the standalone jar links, runs and prints. `True` keeps resolving
+through the boot `static_def`.
+
+Pinned in `ClassFileWriterCheck.hs` (`checkJarRaw` structural
+round-trips/refusals; `testExecutableJarAssembler` assembles the
+real `HelloStandalonePure.jar` twice under failing bare-name tool
+shims with an empty-invocation-log pin, then pins manifest, entry
+record, user class/link bytes, `JarMain`, `bcprov`, native and
+license rows, `DEFLATED` splicing and ascending order) and in
+`NativeClassFileWriterJvmCheck.java`
+(`verifyStandalonePureExecutableJar`: copies only the jar into an
+isolated directory and runs `java -jar`: exit 0, exact stdout `Hello
+JVM!` 11 B, empty stderr).
+
+Evidence (2026-11-02, one job):
+`make native-classfile-writer-check-build` `-Wall -Werror` clean;
+`make native-classfile-writer-check` PASS — `ClassFileWriterCheck:
+focused checks passed`, all prior legs green, `ok standalone pure
+executable jar runs Hello JVM! (11B, empty stderr)`,
+`JVM verify-and-execute passed (132 checks)`.

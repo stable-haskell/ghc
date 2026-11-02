@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.lang.classfile.ClassFile;
+import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
@@ -14,6 +15,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -60,10 +65,12 @@ public final class SelfCheck {
     linkerLabelStatics();
     linkXStatics();
     linkHolderIdentity();
+    checkCafRegistryLinkStageIsolation();
     stableNameIndirectionCycles();
     linkRemediationR9();
     mainExitContract();
     thunkEnter();
+    checkNoDuplicateEagerBlackholeMultiCap();
     syncFrames();
     stmEmptyReadSet();
     rtsRaisedValues();
@@ -1783,6 +1790,289 @@ public final class SelfCheck {
         return f.fault("reserve unexpectedly succeeded");
       }
       return f.reserveFailed();
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * D-047: a CAF thunk registered while {@link Linker} is still
+   * constructing modules and filling static slots must be neither
+   * visible nor enterable off the linking thread until {@code fillCafs}
+   * commits. Link stages hold registrations thread-locally: commit
+   * publishes, abort discards, and a refused link leaves nothing behind.
+   */
+  private static void checkCafRegistryLinkStageIsolation() throws Exception {
+    // (1) Staged registrations stay invisible off the linking thread.
+    String isoKey = "D047.iso";
+    Object cell = new Object();
+    CafRegistry.beginLinkStage();
+    try {
+      check("caf stage: registering stages the cell for the linking thread",
+          CafRegistry.register(isoKey, cell) == cell && CafRegistry.lookup(isoKey) == cell,
+          "staged cell not visible on the linking thread");
+      check("caf stage: identical re-registration returns the staged cell",
+          CafRegistry.register(isoKey, cell) == cell, "identity changed");
+      Object rival = new Object();
+      check("caf stage: re-registration keeps the first staged cell (putIfAbsent resident semantics)",
+          CafRegistry.register(isoKey, rival) == cell, "aliased");
+      AtomicReference<Object> offThread = new AtomicReference<>(cell);
+      Thread probe = new Thread(() -> offThread.set(CafRegistry.lookup(isoKey)));
+      probe.setDaemon(true);
+      probe.start();
+      probe.join(10000);
+      check("caf stage: staged cell invisible off-thread until commit",
+          !probe.isAlive() && offThread.get() == null, "leaked: " + offThread.get());
+      CafRegistry.commitLinkStage();
+    } catch (Throwable t) {
+      try {
+        CafRegistry.abortLinkStage();
+      } catch (IllegalStateException ignored) {
+        // Already ended by a failed commit; the original failure stands.
+      }
+      throw t;
+    }
+    check("caf stage: commit publishes the staged cell",
+        CafRegistry.lookup(isoKey) == cell, "missing after commit");
+
+    // (2) Abort discards staged registrations.
+    String abortKey = "D047.abort";
+    CafRegistry.beginLinkStage();
+    CafRegistry.register(abortKey, new Object());
+    CafRegistry.abortLinkStage();
+    check("caf stage: abort discards the staged cell",
+        CafRegistry.lookup(abortKey) == null, "published despite abort");
+
+    // (3) A refused link publishes nothing: the module constructor
+    // registers a CAF and then fails, so instance() throws and the
+    // stage aborts instead of leaking a half-wired cell.
+    String leakKey = Linker.cafKey("A", Json.render(id("A", "k")));
+    Map<String, byte[]> failJar = new HashMap<>();
+    failJar.put("hs/main/A.class", cafRegisterModule("hs/main/A", leakKey, true));
+    failJar.put("hs/main/A.link.json", cafLinkManifest("A"));
+    String failOut = linkerCaught(failJar, "A", "entry");
+    check("caf stage: throwing constructor refuses the link", !failOut.equals("linked"), failOut);
+    check("caf stage: refused link publishes no CAF",
+        CafRegistry.lookup(leakKey) == null, "leaked: " + CafRegistry.lookup(leakKey));
+
+    // (4) Control: a linked own-CAF module exposes its cell only after
+    // fillCafs commits — visible here, after link() returned.
+    String cafKey = Linker.cafKey("B", Json.render(id("B", "k")));
+    Map<String, byte[]> okJar = new HashMap<>();
+    okJar.put("hs/main/B.class", cafRegisterModule("hs/main/B", cafKey, false));
+    okJar.put("hs/main/B.link.json", cafLinkManifest("B"));
+    String okOut = linkerCaught(okJar, "B", "entry");
+    check("caf stage: own-CAF module links (control)", okOut.equals("linked"), okOut);
+    check("caf stage: committed CAF visible after link returns",
+        CafRegistry.lookup(cafKey) != null, "missing after commit");
+  }
+
+  /**
+   * Manifest for a single own-CAF module: the entry function references
+   * the CAF so it is reachable, and the statics table declares the CAF
+   * slot that the generated constructor fills.
+   */
+  private static byte[] cafLinkManifest(String module) {
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+        Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"), Map.entry("module", module),
+        Map.entry("class", "hs/main/" + module),
+        Map.entry("bindings", List.of(function(module, "entry", 1, List.of(id(module, "k"))),
+            Map.of("id", id(module, "k"), "refs", List.of(), "kind", "caf", "label", 0))),
+        Map.entry("imports", List.of()),
+        Map.entry("statics", List.of(Map.of("id", id(module, "k"), "kind", "caf"))),
+        Map.entry("constructors", List.of()), Map.entry("static_defs", List.of())))
+        .getBytes(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * A generated class with the linker's constructor shape whose
+   * constructor registers {@code cafKey} via {@link
+   * CafRegistry#RUNTIME} exactly like production codegen, then either
+   * stores the resident in {@code statics[0]} (the own-CAF slot) or
+   * throws, to exercise the link-stage abort. Label 0 answers a THUNK
+   * info; every other label answers a real FUNCTION info.
+   */
+  private static byte[] cafRegisterModule(String name, String cafKey, boolean throwing) {
+    ClassDesc self = ClassDesc.ofInternalName(name);
+    ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
+    ClassDesc code = ClassDesc.of("ghcjvm.rts.Code");
+    ClassDesc thunk = ClassDesc.of("ghcjvm.rts.Thunk");
+    ClassDesc registry = ClassDesc.of("ghcjvm.rts.CafRegistry");
+    MethodTypeDesc init = MethodTypeDesc.of(ConstantDescs.CD_void, info.arrayType(),
+        ConstantDescs.CD_Object.arrayType(), info.arrayType());
+    MethodTypeDesc thunkInfo =
+        MethodTypeDesc.of(info, code, ConstantDescs.CD_int, ConstantDescs.CD_String);
+    return ClassFile.of().build(self, clb -> {
+      clb.withSuperclass(code);
+      clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+      clb.withMethodBody("<init>", init, ClassFile.ACC_PUBLIC, cb -> {
+        cb.aload(0);
+        cb.invokespecial(code, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+        cb.aload(2);
+        cb.ldc(0);
+        cb.getstatic(registry, "RUNTIME", registry);
+        cb.ldc(cafKey);
+        cb.new_(thunk);
+        cb.dup();
+        cb.aload(0);
+        cb.ldc(0);
+        cb.ldc("caf");
+        cb.invokestatic(info, "thunk", thunkInfo);
+        cb.invokespecial(thunk, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void, info));
+        cb.invokevirtual(registry, "putIfAbsent",
+            MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_String, ConstantDescs.CD_Object));
+        if (throwing) {
+          cb.pop();
+          cb.aconst_null();
+          cb.athrow();
+        } else {
+          cb.aastore();
+          cb.return_();
+        }
+      });
+      clb.withMethodBody("run",
+          MethodTypeDesc.of(ConstantDescs.CD_int, ConstantDescs.CD_int, ClassDesc.of("ghcjvm.rts.Fiber")),
+          ClassFile.ACC_PUBLIC, cb -> {
+            cb.ldc(Abi.DONE);
+            cb.ireturn();
+          });
+      clb.withMethodBody("info", MethodTypeDesc.of(info, ConstantDescs.CD_int), ClassFile.ACC_PUBLIC, cb -> {
+        Label fun = cb.newLabel();
+        cb.iload(1);
+        cb.ifne(fun);
+        cb.aload(0);
+        cb.ldc(0);
+        cb.ldc("caf");
+        cb.invokestatic(info, "thunk", thunkInfo);
+        cb.areturn();
+        cb.labelBinding(fun);
+        cb.aload(0);
+        cb.iload(1);
+        cb.ldc(Abi.FUNCTION);
+        cb.ldc(name);
+        cb.iconst_0();
+        cb.iconst_0();
+        cb.iconst_1();
+        cb.iconst_0();
+        cb.iconst_0();
+        cb.invokestatic(ClassDesc.of("ghcjvm.rts.Info"), "blockWithFormal", MT_STUB_INFO_BLOCK_WITH_FORMAL);
+        cb.areturn();
+      });
+    });
+  }
+
+  /**
+   * D-010: {@code noDuplicate#} compiles to an empty body (pinned by
+   * {@code tests/primops/s2b_golden.json}, which forbids touching the
+   * emitter), so its multi-capability soundness rests on the RTS claim
+   * path: {@link Thunk#enter} CASes {@code UNEVALUATED} to {@code
+   * BLACKHOLE} eagerly on entry, and {@link SparkPool#turn} claims the
+   * spark under the capability deque lock before any {@code <update>}
+   * frame is pushed. Racing two capabilities on one shared sparked thunk
+   * must therefore evaluate the body at most once; a lazy (non-eager)
+   * claim would let both carriers run the body.
+   */
+  private static void checkNoDuplicateEagerBlackholeMultiCap() throws Exception {
+    AtomicInteger evalCount = new AtomicInteger();
+    Con value = Con.make(Info.constructor("I#", 1, new byte[] {Abi.REP_INT}), new long[] {42}, new Object[0]);
+    Thunk shared = new Thunk(new CountingBody(evalCount, value).entry());
+    Scheduler s = new Scheduler(2);
+    s.sparks.create(0, shared);
+    Fiber f0 = unqueuedCap(s, 0);
+    Fiber f1 = unqueuedCap(s, 1);
+    CountDownLatch start = new CountDownLatch(1);
+    CountDownLatch done = new CountDownLatch(2);
+    AtomicReference<Throwable> failure = new AtomicReference<>();
+    AtomicReference<SparkPool.Spark> claim0 = new AtomicReference<>();
+    AtomicReference<SparkPool.Spark> claim1 = new AtomicReference<>();
+    Thread t0 = new Thread(raceEnter(shared, s.sparks, 0, 1, f0, start, done, failure, claim0));
+    Thread t1 = new Thread(raceEnter(shared, s.sparks, 1, 0, f1, start, done, failure, claim1));
+    t0.setDaemon(true);
+    t1.setDaemon(true);
+    t0.start();
+    t1.start();
+    start.countDown();
+    boolean finished = done.await(15, TimeUnit.SECONDS);
+    if (failure.get() != null) {
+      throw new AssertionError("noDuplicate race worker failed", failure.get());
+    }
+    check("noDuplicate: both capabilities finish the race", finished, "timeout");
+    if (!finished) {
+      return;
+    }
+    boolean claimedOnce = (claim0.get() == null) != (claim1.get() == null);
+    check("noDuplicate: the spark is claimed exactly once under the deque lock",
+        claimedOnce, "claim0=" + claim0.get() + " claim1=" + claim1.get());
+    check("noDuplicate: the shared thunk body evaluates at most once (evalCount == 1)",
+        evalCount.get() == 1, "evalCount=" + evalCount.get());
+    check("noDuplicate: the shared thunk publishes its value",
+        shared.stateAcquire() == Thunk.INDIRECTION, "state=" + shared.stateAcquire());
+  }
+
+  /** A scheduler-owned fiber removed from its run queue for manual driving. */
+  private static Fiber unqueuedCap(Scheduler s, int cap) {
+    Fiber f = s.newFiber(cap);
+    synchronized (RtsLock.LOCK) {
+      s.caps.get(cap).runq.remove(f);
+    }
+    f.yieldToScheduler = false;
+    return f;
+  }
+
+  /** One racer: claim the spark for {@code cap}, then enter the shared thunk. */
+  private static Runnable raceEnter(Thunk shared, SparkPool sparks, int cap, int victim, Fiber f,
+      CountDownLatch start, CountDownLatch done, AtomicReference<Throwable> failure,
+      AtomicReference<SparkPool.Spark> claim) {
+    return () -> {
+      try {
+        if (!start.await(10, TimeUnit.SECONDS)) {
+          throw new AssertionError("race start timed out");
+        }
+        claim.set(sparks.turn(cap, victim, false));
+        f.r[0] = shared;
+        int st = shared.enter(f);
+        while (st == Abi.ENTER) {
+          Object target = f.r[0];
+          if (!(target instanceof Thunk next)) {
+            break;
+          }
+          st = next.enter(f);
+        }
+        if (st == Abi.CONTINUE) {
+          Dispatcher.run(f);
+        }
+      } catch (Throwable problem) {
+        failure.compareAndSet(null, problem);
+      } finally {
+        done.countDown();
+      }
+    };
+  }
+
+  /** A thunk body that counts evaluations and returns a constant. */
+  private static final class CountingBody extends Code {
+    private final AtomicInteger evalCount;
+    private final Con value;
+    private final Info self;
+
+    CountingBody(AtomicInteger evalCount, Con value) {
+      this.evalCount = evalCount;
+      this.value = value;
+      this.self = Info.thunk(this, 0, "noduplicate-race");
+    }
+
+    Info entry() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      evalCount.incrementAndGet();
+      f.r[0] = value;
+      return Abi.RETURN;
     }
 
     @Override

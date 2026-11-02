@@ -940,7 +940,7 @@ helloStaticKind doc rows target =
   where
     isNullaryThunk = case
       [ ()
-      | AstExternal ident arity _ lf _ _ <- astExternals doc
+      | AstExternal ident arity lf _ _ _ <- astExternals doc
       , arity == 0
       , lf == "thunk"
       , globalRef "static kind external" ident == Right target

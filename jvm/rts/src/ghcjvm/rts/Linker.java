@@ -392,8 +392,16 @@ public final class Linker {
     checkEntryShape(entry, module, name, arity, argReps, resultReps);
     Map<String, Object> e = entry.entry();
     plan(module);
-    Code entryCode = instance(module);
-    fillCafs();
+    Code entryCode;
+    CafRegistry.beginLinkStage();
+    try {
+      entryCode = instance(module);
+      fillCafs();
+      CafRegistry.commitLinkStage();
+    } catch (Throwable t) {
+      CafRegistry.abortLinkStage();
+      throw t;
+    }
     checkFormalArity();
     return entryCode.info(Json.num(e.get("label"), "label"));
   }
@@ -431,8 +439,16 @@ public final class Linker {
     } else {
       plan(module);
     }
-    Code entryCode = instance(module);
-    fillCafs();
+    Code entryCode;
+    CafRegistry.beginLinkStage();
+    try {
+      entryCode = instance(module);
+      fillCafs();
+      CafRegistry.commitLinkStage();
+    } catch (Throwable t) {
+      CafRegistry.abortLinkStage();
+      throw t;
+    }
     checkFormalArity();
     Info first = entryCode.info(Json.num(e.get("label"), "label"));
     if (second == null) {
@@ -493,8 +509,16 @@ public final class Linker {
     } else {
       plan(entry.module());
     }
-    Code entryCode = instance(entry.module());
-    fillCafs();
+    Code entryCode;
+    CafRegistry.beginLinkStage();
+    try {
+      entryCode = instance(entry.module());
+      fillCafs();
+      CafRegistry.commitLinkStage();
+    } catch (Throwable t) {
+      CafRegistry.abortLinkStage();
+      throw t;
+    }
     checkFormalArity();
     Info first = entryCode.info(Json.num(e.get("label"), "label"));
     if (second == null) {
@@ -534,8 +558,15 @@ public final class Linker {
     } else {
       plan(entry.module());
     }
-    instance(entry.module());
-    fillCafs();
+    CafRegistry.beginLinkStage();
+    try {
+      instance(entry.module());
+      fillCafs();
+      CafRegistry.commitLinkStage();
+    } catch (Throwable t) {
+      CafRegistry.abortLinkStage();
+      throw t;
+    }
     checkFormalArity();
     int label = Json.num(entry.entry().get("label"), "label");
     Object cell = cafCell(

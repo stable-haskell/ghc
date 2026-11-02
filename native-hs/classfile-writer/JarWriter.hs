@@ -29,14 +29,19 @@ module JarWriter
   ( writeJar
   , crc32
   , encodeUtf8
+  , ZipEntryRaw (..)
+  , writeJarRaw
+  , writeJarWithManifestRaw
+  , readZipEntriesRaw
   ) where
 
-import Data.Bits (complement, shiftR, xor, (.&.), (.|.))
+import Data.Bits (complement, shiftL, shiftR, xor, (.&.), (.|.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as B
-import Data.Char (ord)
+import Data.Char (chr, ord)
+import Data.List (sortOn)
 import qualified Data.Set as Set
-import Data.Word (Word8, Word32)
+import Data.Word (Word8, Word16, Word32)
 
 -- | The IEEE 802.3 CRC-32 (@polynomial 0xEDB88320@), computed
 -- bitwise so no table package is needed. The standard check holds:
@@ -287,3 +292,312 @@ writeJar mainClass entries = do
     "central directory size exceeds the u4 bound"
   Right (BS.toStrict (B.toLazyByteString
     (locals <> central <> endRecord (length jarEntries) cdSize cdOffset)))
+
+-- ------------------------------------------------------------ raw splicing
+--
+-- 'ZipEntryRaw' carries an entry exactly as stored: the raw payload
+-- bytes (uncompressed for method 0 @STORED@, raw deflated bytes for
+-- method 8 @DEFLATED@) plus the stored CRC-32 and uncompressed size.
+-- 'readZipEntriesRaw' parses the central directory and slices each
+-- entry's stored bytes out of its local header without decompressing,
+-- so a Java-built archive (for example the @DEFLATED@ boot archive)
+-- can be re-packaged in pure Haskell with byte-identical payloads.
+-- 'writeJarWithManifestRaw' re-emits raw entries deterministically
+-- (manifest first, then ascending path order, fixed DOS stamp),
+-- refusing duplicates, invalid names and inconsistent sizes.
+
+-- | One entry exactly as stored: raw payload plus stored metadata.
+-- The payload length is the stored (compressed) size; 'zerUncompSize'
+-- is the stored uncompressed size (equal to the payload length for
+-- method 0).
+data ZipEntryRaw = ZipEntryRaw
+  { zerPath :: !String
+  , zerMethod :: !Word16 -- ^ 0 (@STORED@) or 8 (@DEFLATED@)
+  , zerCrc32 :: !Word32
+  , zerUncompSize :: !Word32
+  , zerPayload :: !BS.ByteString -- ^ raw payload bytes
+  } deriving (Show, Eq)
+
+-- | Little-endian @u2@ at an absolute offset, bounds-checked.
+getU16 :: BS.ByteString -> Int -> Either String Int
+getU16 bs off = do
+  refuseUnless (off >= 0 && off + 2 <= BS.length bs) "zip reader: out of bounds"
+  let lo = fromIntegral (BS.index bs off) :: Int
+      hi = fromIntegral (BS.index bs (off + 1)) :: Int
+  Right (lo .|. (hi `shiftL` 8))
+
+-- | Little-endian @u4@ at an absolute offset, bounds-checked.
+getU32 :: BS.ByteString -> Int -> Either String Word32
+getU32 bs off = do
+  refuseUnless (off >= 0 && off + 4 <= BS.length bs) "zip reader: out of bounds"
+  let b0 = fromIntegral (BS.index bs off) :: Word32
+      b1 = fromIntegral (BS.index bs (off + 1)) :: Word32
+      b2 = fromIntegral (BS.index bs (off + 2)) :: Word32
+      b3 = fromIntegral (BS.index bs (off + 3)) :: Word32
+  Right (b0 .|. (b1 `shiftL` 8) .|. (b2 `shiftL` 16) .|. (b3 `shiftL` 24))
+
+-- | Locate the end-of-central-directory record by backward scan for
+-- @0x06054b50@ (a trailing archive comment, if any, is skipped).
+findEocd :: BS.ByteString -> Either String Int
+findEocd bs = go (BS.length bs - 22)
+  where
+    lo = max 0 (BS.length bs - 22 - 65535 - 22)
+    go i
+      | i < lo = Left "jar writer: zip reader: end of central directory not found"
+      | BS.index bs i == 0x50
+          && BS.index bs (i + 1) == 0x4b
+          && BS.index bs (i + 2) == 0x05
+          && BS.index bs (i + 3) == 0x06 =
+        Right i
+      | otherwise = go (i - 1)
+
+-- | Strict UTF-8 decoding of an entry name; overlongs, surrogates
+-- and out-of-range code points refuse.
+decodeNameBytes :: BS.ByteString -> Either String String
+decodeNameBytes bs = go 0
+  where
+    len = BS.length bs
+    go i
+      | i >= len = Right []
+      | otherwise = do
+          let b0 = BS.index bs i
+          (c, width) <- decodeAt i b0
+          rest <- go (i + width)
+          Right (c : rest)
+    decodeAt i b0
+      | b0 < 0x80 = Right (chr (fromIntegral b0), 1)
+      | b0 >= 0xc2 && b0 <= 0xdf = two i b0 0x1f
+      | b0 >= 0xe0 && b0 <= 0xef = three i b0
+      | b0 >= 0xf0 && b0 <= 0xf4 = four i b0
+      | otherwise = Left "jar writer: zip reader: malformed entry name"
+    cont i j = do
+      refuseUnless (i + j < len) "zip reader: truncated entry name"
+      let b = BS.index bs (i + j)
+      refuseUnless (b >= 0x80 && b <= 0xbf) "zip reader: malformed entry name"
+      Right (fromIntegral (b .&. 0x3f) :: Int)
+    two i b0 mask = do
+      c1 <- cont i 1
+      Right (chr (((fromIntegral (b0 .&. mask)) `shiftL` 6) .|. c1), 2)
+    three i b0 = do
+      c1 <- cont i 1
+      c2 <- cont i 2
+      let v = ((fromIntegral (b0 .&. 0x0f)) `shiftL` 12) .|. (c1 `shiftL` 6) .|. c2
+      refuseUnless (v < 0xd800 || v > 0xdfff) "zip reader: surrogate entry name"
+      refuseUnless (v >= 0x800 || b0 /= 0xe0) "zip reader: overlong entry name"
+      Right (chr v, 3)
+    four i b0 = do
+      c1 <- cont i 1
+      c2 <- cont i 2
+      c3 <- cont i 3
+      let v = ((fromIntegral (b0 .&. 0x07)) `shiftL` 18)
+            .|. (c1 `shiftL` 12) .|. (c2 `shiftL` 6) .|. c3
+      refuseUnless (v >= 0x10000 && v <= 0x10ffff) "zip reader: out-of-range entry name"
+      Right (chr v, 4)
+
+-- | Parse one central-directory entry at @off@: @(nextOff, Maybe
+-- ZipEntryRaw)@, where directory entries parse to 'Nothing' and are
+-- skipped by the caller.
+readCentralOne :: BS.ByteString -> Int -> Either String (Int, Maybe ZipEntryRaw)
+readCentralOne bs off = do
+  sig <- getU32 bs off
+  refuseUnless (sig == 0x02014b50) "zip reader: bad central directory signature"
+  method <- getU16 bs (off + 10)
+  refuseUnless (method == 0 || method == 8) "zip reader: unsupported compression method"
+  crc <- getU32 bs (off + 16)
+  compSize <- getU32 bs (off + 20)
+  uncompSize <- getU32 bs (off + 24)
+  nameLen <- getU16 bs (off + 28)
+  extraLen <- getU16 bs (off + 30)
+  commentLen <- getU16 bs (off + 32)
+  localOff <- getU32 bs (off + 42)
+  let nameStart = off + 46
+      nextOff = nameStart + nameLen + extraLen + commentLen
+  refuseUnless (nextOff <= BS.length bs) "zip reader: central directory overruns input"
+  nameBytes <- Right (BS.take nameLen (BS.drop nameStart bs))
+  name <- decodeNameBytes nameBytes
+  let isDir = not (null name) && last name == '/'
+  entry <- if isDir
+    then Right Nothing
+    else do
+      let local = fromIntegral localOff
+      refuseUnless (local + 30 <= BS.length bs) "zip reader: local header out of bounds"
+      localSig <- getU32 bs local
+      refuseUnless (localSig == 0x04034b50) "zip reader: bad local header signature"
+      localMethod <- getU16 bs (local + 8)
+      refuseUnless (localMethod == method) "zip reader: local/central method mismatch"
+      localNameLen <- getU16 bs (local + 26)
+      localExtraLen <- getU16 bs (local + 28)
+      refuseUnless (localNameLen == nameLen) "zip reader: local/central name length mismatch"
+      localName <- Right (BS.take nameLen (BS.drop (local + 30) bs))
+      refuseUnless (localName == nameBytes) "zip reader: local/central name mismatch"
+      -- The central compressed size is authoritative, so entries
+      -- written with a data descriptor (bit 3, sizes deferred) slice
+      -- exactly their stored bytes; the descriptor, if any, is left
+      -- unread past the payload.
+      let dataStart = local + 30 + localNameLen + localExtraLen
+          compLen = fromIntegral compSize
+      refuseUnless (dataStart + compLen <= BS.length bs) "zip reader: entry payload out of bounds"
+      Right (Just ZipEntryRaw
+        { zerPath = name
+        , zerMethod = fromIntegral method
+        , zerCrc32 = crc
+        , zerUncompSize = uncompSize
+        , zerPayload = BS.take compLen (BS.drop dataStart bs)
+        })
+  Right (nextOff, entry)
+
+-- | Parse every central-directory entry, skipping directories.
+-- Methods other than 0 (@STORED@) and 8 (@DEFLATED@) refuse.
+readZipEntriesRaw :: BS.ByteString -> Either String [ZipEntryRaw]
+readZipEntriesRaw bs = do
+  refuseUnless (BS.length bs >= 22) "zip reader: input too short"
+  eocd <- findEocd bs
+  count <- getU16 bs (eocd + 10)
+  cdSize <- getU32 bs (eocd + 12)
+  cdOff <- getU32 bs (eocd + 16)
+  let cdStart = fromIntegral cdOff
+  refuseUnless (cdStart + fromIntegral cdSize <= BS.length bs)
+    "zip reader: central directory out of bounds"
+  go cdStart count []
+  where
+    go _ 0 acc = Right (reverse acc)
+    go off n acc = do
+      (nextOff, entry) <- readCentralOne bs off
+      go nextOff (n - 1) (maybe acc (: acc) entry)
+
+-- | The manifest payload for the raw writer: @Manifest-Version@, an
+-- optional @Main-Class@, caller-supplied extra headers, and the
+-- closing blank line. Header names refuse empty, colon-, CR-, LF- and
+-- NUL-carrying input; values refuse CR, LF and NUL.
+manifestBytesRaw :: Maybe String -> [(String, String)] -> Either String BS.ByteString
+manifestBytesRaw mainClass extras = do
+  versionLine <- wrapLine "Manifest-Version: 1.0"
+  mainLines <- case mainClass of
+    Nothing -> Right []
+    Just cls -> do
+      refuseUnless (not (null cls)) "main class is empty"
+      refuseUnless (all (\c -> c /= '\r' && c /= '\n' && c /= '\0') cls)
+        "main class carries CR, LF or NUL"
+      extra <- wrapLine ("Main-Class: " ++ cls)
+      Right [extra]
+  extraLines <- mapM headerLine extras
+  let crlf = BS.pack [0x0d, 0x0a]
+  Right (BS.concat ([versionLine, crlf] ++ concatMap (\l -> [l, crlf]) (mainLines ++ extraLines) ++ [crlf]))
+  where
+    headerLine (key, value) = do
+      refuseUnless (not (null key)) "manifest header name is empty"
+      refuseUnless (all (\c -> c /= ':' && c /= '\r' && c /= '\n' && c /= '\0') key)
+        "manifest header name carries :, CR, LF or NUL"
+      refuseUnless (all (\c -> c /= '\r' && c /= '\n' && c /= '\0') value)
+        "manifest header value carries CR, LF or NUL"
+      wrapLine (key ++ ": " ++ value)
+
+-- | One validated raw entry: name bytes plus stored sizes.
+data RawEntry = RawEntry
+  { rawName :: BS.ByteString
+  , rawMethod :: Int
+  , rawCrc :: Word32
+  , rawComp :: Word32
+  , rawUncomp :: Word32
+  , rawPayload :: BS.ByteString
+  } deriving (Show)
+
+toRawEntry :: ZipEntryRaw -> Either String RawEntry
+toRawEntry entry = do
+  nameBytes <- encodeEntryName (zerPath entry)
+  let method = fromIntegral (zerMethod entry) :: Int
+  refuseUnless (method == 0 || method == 8) "jar writer: unsupported raw method"
+  let compLen = toInteger (BS.length (zerPayload entry))
+  refuseUnless (compLen <= 0xFFFFFFFF) "jar writer: raw payload exceeds the u4 bound"
+  refuseUnless (toInteger (zerUncompSize entry) <= 0xFFFFFFFF) "jar writer: raw size exceeds the u4 bound"
+  refuseUnless (method /= 0 || compLen == toInteger (zerUncompSize entry))
+    "jar writer: STORED raw sizes disagree"
+  Right RawEntry
+    { rawName = nameBytes
+    , rawMethod = method
+    , rawCrc = zerCrc32 entry
+    , rawComp = fromInteger compLen
+    , rawUncomp = zerUncompSize entry
+    , rawPayload = zerPayload entry
+    }
+
+rawLocalHeader :: RawEntry -> B.Builder
+rawLocalHeader entry =
+  B.word8 0x50 <> B.word8 0x4b <> B.word8 0x03 <> B.word8 0x04
+    <> u2le 20
+    <> u2le 0x0800
+    <> u2le (rawMethod entry)
+    <> dosTime
+    <> dosDate
+    <> u4le (rawCrc entry)
+    <> u4le (rawComp entry)
+    <> u4le (rawUncomp entry)
+    <> u2le (BS.length (rawName entry))
+    <> u2le 0
+    <> B.byteString (rawName entry)
+
+rawCentralHeader :: Int -> RawEntry -> B.Builder
+rawCentralHeader offset entry =
+  B.word8 0x50 <> B.word8 0x4b <> B.word8 0x01 <> B.word8 0x02
+    <> u2le 20
+    <> u2le 20
+    <> u2le 0x0800
+    <> u2le (rawMethod entry)
+    <> dosTime
+    <> dosDate
+    <> u4le (rawCrc entry)
+    <> u4le (rawComp entry)
+    <> u4le (rawUncomp entry)
+    <> u2le (BS.length (rawName entry))
+    <> u2le 0
+    <> u2le 0
+    <> u2le 0
+    <> u2le 0
+    <> u4le 0
+    <> u4le (fromIntegral offset)
+    <> B.byteString (rawName entry)
+
+-- | Encode raw entries deterministically with a generated manifest.
+-- With @Just mainClass@ the archive opens with the generated
+-- @META-INF/MANIFEST.MF@ (@STORED@); a caller-passed entry under that
+-- name then refuses as a duplicate. Entries travel sorted by path
+-- after the manifest. Sizes, offsets and counts above the @u4@/@u2@
+-- bounds refuse, as do duplicate entry names and inconsistent
+-- @STORED@ sizes.
+writeJarWithManifestRaw :: Maybe String -> [(String, String)] -> [ZipEntryRaw] -> Either String BS.ByteString
+writeJarWithManifestRaw mainClass extras entries = do
+  manifestRaw <- case mainClass of
+    Nothing -> Right []
+    Just _ -> do
+      bytes <- manifestBytesRaw mainClass extras
+      toRawEntry (ZipEntryRaw manifestName 0 (crc32 bytes)
+        (fromIntegral (BS.length bytes)) bytes) >>= \m -> Right [m]
+  raws <- mapM toRawEntry entries
+  let allNames = map rawName (manifestRaw ++ raws)
+  refuseUnless (length allNames <= 65535) "entry count exceeds 65535"
+  refuseUnless (Set.size (Set.fromList allNames) == length allNames)
+    "duplicate entry name"
+  let allOrdered = manifestRaw ++ sortOnRaw raws
+      allSizes = [30 + BS.length (rawName e) + fromIntegral (rawComp e) | e <- allOrdered]
+      allOffsets = init (scanl (+) 0 allSizes)
+  mapM_ (\off -> refuseUnless (toInteger off <= 0xFFFFFFFF)
+    "entry offset exceeds the u4 bound") allOffsets
+  let allLocals = foldMap (\e -> rawLocalHeader e <> B.byteString (rawPayload e)) allOrdered
+      allCentral = foldMap (uncurry rawCentralHeader) (zip allOffsets allOrdered)
+      allCdOffset = sum allSizes
+      allCdSize = sum [46 + BS.length (rawName e) | e <- allOrdered]
+  refuseUnless (toInteger allCdOffset <= 0xFFFFFFFF)
+    "central directory offset exceeds the u4 bound"
+  refuseUnless (toInteger allCdSize <= 0xFFFFFFFF)
+    "central directory size exceeds the u4 bound"
+  Right (BS.toStrict (B.toLazyByteString
+    (allLocals <> allCentral <> endRecord (length allOrdered) allCdSize allCdOffset)))
+
+-- | Caller entries sort ascending by path; the manifest (when
+-- present) is prepended by the caller and stays first.
+sortOnRaw :: [RawEntry] -> [RawEntry]
+sortOnRaw = sortOn rawName
+
+-- | Encode raw entries with no manifest.
+writeJarRaw :: [ZipEntryRaw] -> Either String BS.ByteString
+writeJarRaw = writeJarWithManifestRaw Nothing []

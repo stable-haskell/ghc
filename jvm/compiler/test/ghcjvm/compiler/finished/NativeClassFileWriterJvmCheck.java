@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarInputStream;
@@ -65,7 +66,13 @@ import java.util.jar.Manifest;
  * synthetic two-module program built in pure Haskell; the harness
  * verifies both classes, links {@code PureMain.entry} through the
  * real {@code Linker}, and runs it across several {@code Int#}
- * inputs through the real {@code Dispatcher}.
+ * inputs through the real {@code Dispatcher}. {@code
+ * HelloStandalonePure.jar} is the Step 7-8 standalone executable
+ * (boot archive, RTS, {@code bcprov}, native assets and licenses
+ * assembled in pure Haskell); the harness copies only that jar into
+ * an isolated directory and runs {@code java -jar} there, requiring
+ * exit 0, exact stdout {@code Hello JVM!} (11 bytes) and empty
+ * stderr.
  *
  * <p>Run: {@code javac --release 25 -Xlint:all -Werror -cp <rts-classes>
  * -d <classes>
@@ -422,6 +429,41 @@ public final class NativeClassFileWriterJvmCheck {
         "ok pure multi-module Linker plus Dispatcher execution over four Int# rows");
   }
 
+  /**
+   * Step 7-8 standalone leg: copy ONLY {@code HelloStandalonePure.jar}
+   * into a fresh isolated directory (no {@code .build/jvm/rts} or other
+   * jars on any classpath) and run {@code java -jar} there. The jar
+   * must be self-contained: exit 0, exact stdout {@code "Hello JVM!\n"}
+   * (11 bytes), empty stderr.
+   */
+  private static void verifyStandalonePureExecutableJar(Path dir) throws Throwable {
+    Path jar = dir.resolve("HelloStandalonePure.jar");
+    require(Files.isRegularFile(jar), "missing standalone pure jar: " + jar);
+    Path isolated = Files.createTempDirectory("ghc-jvm-standalone-pure-verify");
+    Path staged = isolated.resolve("HelloStandalonePure.jar");
+    Files.copy(jar, staged);
+    String java = ProcessHandle.current().info().command().orElse("java");
+    ProcessBuilder builder = new ProcessBuilder(
+        java, "--enable-native-access=ALL-UNNAMED", "-jar", staged.toString());
+    builder.directory(isolated.toFile());
+    Files.write(isolated.resolve("empty-stdin"), new byte[0]);
+    builder.redirectInput(isolated.resolve("empty-stdin").toFile());
+    Process child = builder.start();
+    byte[] out = child.getInputStream().readAllBytes();
+    byte[] err = child.getErrorStream().readAllBytes();
+    boolean finished = child.waitFor(120, TimeUnit.SECONDS);
+    require(finished, "standalone jar did not finish within 120s: " + staged);
+    require(child.exitValue() == 0,
+        "standalone jar exit " + child.exitValue() + ": " + staged);
+    byte[] want = "Hello JVM!\n".getBytes(StandardCharsets.UTF_8);
+    require(Arrays.equals(out, want),
+        "standalone jar stdout is not exactly Hello JVM! (11B): " + Arrays.toString(out));
+    require(err.length == 0,
+        "standalone jar stderr is not empty: " + new String(err, StandardCharsets.UTF_8));
+    checks++;
+    System.out.println("ok standalone pure executable jar runs Hello JVM! (11B, empty stderr)");
+  }
+
   public static void main(String[] args) throws Throwable {
     require(args.length == 1, "usage: NativeClassFileWriterJvmCheck <emit-dir>");
     Path dir = Path.of(args[0]);
@@ -443,6 +485,7 @@ public final class NativeClassFileWriterJvmCheck {
     checkLongManifest(dir);
     checkHelloPureJar(dir);
     checkPureMultiModuleJar(dir);
+    verifyStandalonePureExecutableJar(dir);
     System.out.println(
         "NativeClassFileWriterJvmCheck: JVM verify-and-execute passed (" + checks + " checks)");
   }

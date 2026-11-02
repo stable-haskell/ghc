@@ -4,7 +4,10 @@ package ghcjvm.rts;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -31,18 +34,108 @@ public final class CafRegistry {
 
   private ConcurrentHashMap<String, Object> cells = new ConcurrentHashMap<>();
 
+  /**
+   * Link-stage staging area (D-047; INV-RTS-003). While a link stage is
+   * active on the calling thread, registrations are held here instead of
+   * being published to {@link #cells}, so a CAF thunk is not enterable
+   * before the static slots its body loads are written by {@code
+   * fillCafs}. Other threads keep observing only committed cells.
+   */
+  private static final ThreadLocal<Map<String, Object>> staged = new ThreadLocal<>();
+
+  /**
+   * Begin a link stage on the calling thread. Registrations via {@link
+   * #putIfAbsent} and {@link #register} are staged until {@link
+   * #commitLinkStage} publishes them, or discarded by {@link
+   * #abortLinkStage}. Stages do not nest: beginning a stage while one is
+   * active refuses.
+   */
+  public static void beginLinkStage() {
+    if (staged.get() != null) {
+      throw new IllegalStateException("CAF link stage already active on this thread");
+    }
+    staged.set(new LinkedHashMap<>());
+  }
+
+  /**
+   * Publish every staged registration into the process-wide cells and end
+   * the calling thread's stage. A staged key already published to {@link
+   * #cells} by an earlier commit resolves to that resident (registration
+   * before publication); a staged key racing a different committed object
+   * refuses instead of silently aliasing.
+   */
+  public static void commitLinkStage() {
+    Map<String, Object> pending = staged.get();
+    if (pending == null) {
+      throw new IllegalStateException("no CAF link stage active on this thread");
+    }
+    staged.remove();
+    for (Map.Entry<String, Object> e : pending.entrySet()) {
+      Object prev = RUNTIME.cells.putIfAbsent(e.getKey(), e.getValue());
+      if (prev != null && prev != e.getValue()) {
+        throw new IllegalStateException(
+            "CAF link commit conflicts on " + e.getKey());
+      }
+    }
+  }
+
+  /** Discard the calling thread's staged registrations without publishing. */
+  public static void abortLinkStage() {
+    if (staged.get() == null) {
+      throw new IllegalStateException("no CAF link stage active on this thread");
+    }
+    staged.remove();
+  }
+
   /** Register {@code cell} under {@code key} if absent; return the resident. */
   public Object putIfAbsent(String key, Object cell) {
     if (key == null || cell == null) {
       throw new IllegalArgumentException("CAF key and cell");
     }
-    Object prev = cells.putIfAbsent(key, cell);
-    return prev == null ? cell : prev;
+    Map<String, Object> pending = staged.get();
+    if (pending == null) {
+      Object prev = cells.putIfAbsent(key, cell);
+      return prev == null ? cell : prev;
+    }
+    Object already = pending.get(key);
+    if (already != null) {
+      // First staged cell wins, mirroring putIfAbsent's resident
+      // semantics: the module constructor registers its thunk, then
+      // fillCafs registers a fresh thunk for the same key and takes the
+      // resident. Refusing here would break that legitimate sequence.
+      return already;
+    }
+    Object published = cells.get(key);
+    if (published != null) {
+      return published;
+    }
+    pending.put(key, Objects.requireNonNull(cell, "caf"));
+    return cell;
+  }
+
+  /**
+   * Register {@code caf} under {@code key} on the process-wide registry,
+   * staging while a link stage is active; return the resident cell.
+   */
+  public static Object register(String key, Object caf) {
+    return RUNTIME.putIfAbsent(key, Objects.requireNonNull(caf, "caf"));
   }
 
   /** Acquire the cell for {@code key}, or null. */
   public Object get(String key) {
+    Map<String, Object> pending = staged.get();
+    if (pending != null) {
+      Object s = pending.get(key);
+      if (s != null) {
+        return s;
+      }
+    }
     return cells.get(key);
+  }
+
+  /** Acquire the cell for {@code key} on the process-wide registry, or null. */
+  public static Object lookup(String key) {
+    return RUNTIME.get(key);
   }
 
   /** Test observable: number of registered keys. */
