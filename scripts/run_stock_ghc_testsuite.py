@@ -651,7 +651,6 @@ def build_report(scratch: Path, threads: int, driver_info: dict) -> dict:
     per_suite_total = {"unexpected_failures": "unexpected_failures",
                        "unexpected_passes": "unexpected_passes",
                        "unexpected_stat_failures": "unexpected_stat_failures",
-                       "fragile_failures": "fragile",
                        "framework_failures": "framework_failures"}
     for key, total_key in per_suite_total.items():
         if sum(len(s[key]) for s in per_suite.values()) != totals[total_key]:

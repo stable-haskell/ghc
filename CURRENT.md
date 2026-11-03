@@ -1,4 +1,25 @@
-# CURRENT — agent/muse/scheduling-current-20261031 (2026-11-02)
+# CURRENT — agent/muse/scheduling-current-20261103 (2026-11-03)
+
+## Phase 29 — Goals 0032, 0033, 0034 Complete + Goal 0035 Slices 1 & 2 Stock Testsuite Burn-Down
+
+- **Goal 0032 (In-Memory & Round-Trip JSTG Pipeline, `6d40af1a1`):**
+  - Added H1/H3 in-memory AST handoff (`compileAstDocToJarPureBytes` / `compileAstDocToJarPure`) and `PreloadedBootCache` (`loadPreloadedBootCache` / `assembleExecutableJarWithCache`) in `native-hs/classfile-writer/PureSourceToJar.hs` and `ExecutableJarAssembler.hs`.
+  - Added `-ddump-jstg`, `-ddump-to-file`, `--jstg-out -`, and first-class `.jstg` / `.jstg.json` / `-` (stdin) input support in `bin/jvm-unknown-java25-ghc` and `native-hs/classfile-writer/PureCompilerMain.hs`.
+  - Verified byte-for-byte deterministic equivalence across direct `.hs`, piped `--jstg-out - | jvm-unknown-java25-ghc -`, and `.jstg` file round-trips (`tests/foundation/test_jstg_roundtrip.py`, `ClassFileWriterCheck`).
+- **Goal 0033 (Self-Hosted Stage 2 JVM GHC Bootstrap, `585ec1ce6`):**
+  - Implemented `native-hs/self-hosted-shims/` (`Data.ByteString`, `Data.Text`, `System.Process`, `System.Environment`), `native-hs/self-hosted/SelfHostedCompilerMain.hs`, and `jvm/compiler/src/ghcjvm/compiler/SelfHostedBootstrapDriver.java`.
+  - Compiled all 18 Haskell compiler modules (`AstModel`, `JsonReader`, `Admission`, `Lowering`, `Codegen`, `ClassFileWriter`, `JarWriter`, `EnvelopePackager`, `ExecutableJarAssembler`, `PureSourceToJar`, `SelfHostedCompilerMain`, etc.) to JVM bytecode (`hs/main/**.class`) with **0 refused bindings** into `.build/deliverables/ghc-on-jvm.jar` (`5ee5d9266473f35b2f5bffe0793bc05716e4fc6059e3473395a07ee6cfaac5e0`).
+  - Verified Stage 1 (`native-classfile-writer`) and Stage 2 (`java -jar ghc-on-jvm.jar`) produce **byte-for-byte identical** `Stage1.jar` & `Stage2.jar` (`506a912fd747bd2b85c99e4848a73f61cef01c022e8e2b330c921090b240aab7`) and `Stage1Pruned.jar` & `Stage2Pruned.jar` (`ffa553b2b95ce80f1169e1e159a1ecee35a1814f80e64ce88228ab572184b4c8`) under failing `python`/`python3` PATH shims (`tests/foundation/test_self_hosted_jvm_ghc.py`: 3/3 OK).
+- **Goal 0034 (Persistent Compiler Daemon `ghcd` & Zero-Python Stage B, `6d40af1a1`):**
+  - Implemented persistent `ghcd` daemon with warm boot-cache / JVM reuse and bounded `--jobs N` worker semaphore (`bin/ghcd`, `scripts/ghcd_protocol.py`, `tests/foundation/test_ghcd_daemon.py`: 5/5 OK).
+  - Implemented Stage B native Haskell/C daemon (`native-hs/classfile-writer/PureCompilerDaemon.hs`, `native-hs/classfile-writer/ghcd_posix_ipc.c`, `PureCompilerMain.hs` `--daemon` / `--ping-daemon` / `--stop-daemon` / `--daemon-status`) with zero Python runtime dependency (`INV-COMP-006`), verified under `clang -std=c11 -Werror=vla -pedantic -Wall -Wextra -Werror` and failing `python`/`python3` PATH shims.
+- **Goal 0035 Slices 1 & 2 (Stock GHC Testsuite Failure Burn-Down, `9dd026d0e`):**
+  - Slice 1: Lowered `check_dynamic_int64_array` / `check_static_int64_array` bounds traps (`Codegen.java`, `Lowering.hs`), updated launcher/harness compatibility (`:Main.main`, `stderr` forwarding, `+RTS -t --machine-readable`, `wordsize='64'`), and repaired `conc067` `MVar` async-unwind resume (`MVar.hasGeneratedReturnFrame` recognizes `hs.*` frames).
+  - Slice 2: Added `include/HsFFI.h`, companion `.c` compilation to `libuser_cbits.<ext>`, opt-in `--allow-user-c-ffi` downcalls/labels (`Admission.java`, `Codegen.java`), and fixed `fptr02` 1M-iteration `ForeignPtr` weak-trace budget exhaustion (`WeakTrace.java` `clabels` metadata recognition + skipping settled `hs.main.*` CAF `Pap` spines).
+  - Re-ran the full 10-suite upstream stock `runtests.py --threads=8` campaign:
+    - **Expected passes:** `274 -> 390` (**`+116` passes**)
+    - **Unexpected failures:** `244 -> 130` (**`-114` failures**, `codeGen/should_fail` 14/14 100% pass, `concurrent/should_run` +26 passes, `ffi/should_run` +24 passes, `codeGen/should_run` +22 passes, `primops/should_run` +10 passes, `numeric/should_run` +10 passes)
+    - **Framework failures:** `0`
 
 ## Phase 13 — Goal 0030 Step 9 Pure-Haskell fresh & changed-greeting source-to-JAR + Fable backlog polish + active goal ledger reconciliation
 

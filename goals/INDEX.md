@@ -34,14 +34,15 @@
 | [0029](./0029-minimal-jdk-haskell-backend.md) | complete | Selected executable baseline from 0022; pinned JSTG/RTS ABI and corpus | Native Haskell compiler/driver without installed Python; retain the Class-File API reference writer |
 | [0030](./0030-no-jdk-classfile-writer.md) | complete | 0029 emission contract and API reference writer; pinned runtime ABI and oracle | Native source-to-JAR compilation without Python or JDK/JVM; consume prebuilt target RTS assets |
 | [0031](./0031-jvm-hosted-base-profile-and-managed-services.md) | active | Pinned executable baseline; staged profile, managed-call and lifetime prerequisites | S0 planning only: JVM-hosted base services; independent of compiler-host migration |
-| [0032](./0032-in-memory-and-round-trip-jstg-pipeline.md) | ready | 0002, 0029, 0030 | In-memory JSTG handoff, `-ddump-jstg` / `--jstg-out -`, and first-class `.jstg` / stdin input pipeline |
-| [0033](./0033-self-hosted-jvm-ghc-bootstrap.md) | blocked | 0029, 0030, 0032 | Full Haskell backend parity (`Admission` + `Codegen` + direct `.class`/`.jar` emission) and Stage-2 self-hosted JVM GHC (`ghc-on-jvm.jar`) |
-| [0034](./0034-ghcd-persistent-compiler-daemon.md) | ready | 0029, 0030 | Persistent compiler daemon (`ghcd`) and thin `ghc` client wrapper for warm boot caches and bounded system-wide scheduling |
+| [0032](./0032-in-memory-and-round-trip-jstg-pipeline.md) | complete | 0002, 0029, 0030 | In-memory JSTG handoff, `-ddump-jstg` / `--jstg-out -`, and first-class `.jstg` / stdin input pipeline |
+| [0033](./0033-self-hosted-jvm-ghc-bootstrap.md) | complete | 0029, 0030, 0032 | Full Haskell backend parity (`Admission` + `Codegen` + direct `.class`/`.jar` emission) and Stage-2 self-hosted JVM GHC (`ghc-on-jvm.jar`) |
+| [0034](./0034-ghcd-persistent-compiler-daemon.md) | complete | 0029, 0030 | Persistent compiler daemon (`ghcd`) and thin `ghc` client wrapper for warm boot caches and bounded system-wide scheduling |
+| [0035](./0035-stock-ghc-testsuite-failure-burndown.md) | active | 0031, 0032, 0034 | Stock GHC testsuite failure burn-down campaign (Slices 1 & 2 complete: 390 passes, 130 failures) |
 
 ## Current execution and concurrent lanes
 
 The registry records authorized goal status, not active worker counts.
-SUPERSEDED historical note: Goals **0028**, **0029**, and **0030** are now complete; active work continues on **0023**, **0024**, **0010**, **0011**, **0025**, **0026**, and **0031**. Existing goal documents serve as the entries' prompt files.
+SUPERSEDED historical note: Goals **0028**, **0029**, **0030**, **0032**, **0033**, and **0034** are now complete; active work continues on **0023**, **0024**, **0010**, **0011**, **0025**, **0026**, **0031**, and **0035**. Existing goal documents serve as the entries' prompt files.
 
 Continuously refill useful independent work up to **six total writers**,
 including the integration owner and every descendant, within actual session
