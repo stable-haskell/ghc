@@ -120,6 +120,7 @@ create a new goal, approval packet or orchestration layer for a routine slice.
 - **INV-COMP-003:** Compatibility claims always name GHC source profile, JSTG ABI, RTS ABI, JVM version, 64-bit machine model, and pure/native platform profile.
 - **INV-COMP-004:** While actual GHC is the frontend, source/typechecker/Core plugins execute there. An independent frontend is not on the critical path.
 - **INV-COMP-005:** Java interop is out of scope until a later explicit goal. Internal `Closure` objects are runtime-private.
+- **INV-COMP-006:** Zero Python in the final product. Python is acceptable only for temporary proof-of-concept staging, repository CI/validation scripts, or driving upstream's Python test harness (`runtests.py`). The final shipped toolchain — including `jvm-unknown-java25-ghc`, `ghc-on-jvm.jar`, the persistent compiler daemon (`ghcd`), the thin `ghc` client wrapper, the linker, packager, and runtime tools — must be implemented in Haskell / JVM / C without any runtime dependency on a Python interpreter.
 
 ### Control flow and stack
 

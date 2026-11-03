@@ -482,6 +482,53 @@
       "completion_commit": null,
       "artifact_manifest": null,
       "updated_at": "2026-10-18"
+    },
+    {
+      "id": "0032",
+      "slug": "in-memory-and-round-trip-jstg-pipeline",
+      "title": "In-Memory JSTG Handoff, -ddump-jstg, and First-Class .jstg Input Pipeline",
+      "status": "ready",
+      "depends_on": [
+        "0002",
+        "0029",
+        "0030"
+      ],
+      "goal_file": "goals/0032-in-memory-and-round-trip-jstg-pipeline.md",
+      "prompt_file": "goals/0032-in-memory-and-round-trip-jstg-pipeline.md",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-11-03"
+    },
+    {
+      "id": "0033",
+      "slug": "self-hosted-jvm-ghc-bootstrap",
+      "title": "Full Haskell Backend Consolidation and Self-Hosted JVM GHC (ghc-on-jvm.jar)",
+      "status": "blocked",
+      "depends_on": [
+        "0029",
+        "0030",
+        "0032"
+      ],
+      "goal_file": "goals/0033-self-hosted-jvm-ghc-bootstrap.md",
+      "prompt_file": "goals/0033-self-hosted-jvm-ghc-bootstrap.md",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-11-03"
+    },
+    {
+      "id": "0034",
+      "slug": "ghcd-persistent-compiler-daemon",
+      "title": "Persistent Compiler Daemon (ghcd) and Thin ghc Client Wrapper for System-Wide Resource Scheduling",
+      "status": "ready",
+      "depends_on": [
+        "0029",
+        "0030"
+      ],
+      "goal_file": "goals/0034-ghcd-persistent-compiler-daemon.md",
+      "prompt_file": "goals/0034-ghcd-persistent-compiler-daemon.md",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-11-03"
     }
   ],
   "active_goals": [

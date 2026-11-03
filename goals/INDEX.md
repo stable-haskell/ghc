@@ -34,6 +34,9 @@
 | [0029](./0029-minimal-jdk-haskell-backend.md) | complete | Selected executable baseline from 0022; pinned JSTG/RTS ABI and corpus | Native Haskell compiler/driver without installed Python; retain the Class-File API reference writer |
 | [0030](./0030-no-jdk-classfile-writer.md) | complete | 0029 emission contract and API reference writer; pinned runtime ABI and oracle | Native source-to-JAR compilation without Python or JDK/JVM; consume prebuilt target RTS assets |
 | [0031](./0031-jvm-hosted-base-profile-and-managed-services.md) | active | Pinned executable baseline; staged profile, managed-call and lifetime prerequisites | S0 planning only: JVM-hosted base services; independent of compiler-host migration |
+| [0032](./0032-in-memory-and-round-trip-jstg-pipeline.md) | ready | 0002, 0029, 0030 | In-memory JSTG handoff, `-ddump-jstg` / `--jstg-out -`, and first-class `.jstg` / stdin input pipeline |
+| [0033](./0033-self-hosted-jvm-ghc-bootstrap.md) | blocked | 0029, 0030, 0032 | Full Haskell backend parity (`Admission` + `Codegen` + direct `.class`/`.jar` emission) and Stage-2 self-hosted JVM GHC (`ghc-on-jvm.jar`) |
+| [0034](./0034-ghcd-persistent-compiler-daemon.md) | ready | 0029, 0030 | Persistent compiler daemon (`ghcd`) and thin `ghc` client wrapper for warm boot caches and bounded system-wide scheduling |
 
 ## Current execution and concurrent lanes
 
