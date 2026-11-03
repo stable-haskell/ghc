@@ -140,6 +140,16 @@ release-manifest-check: ## Verify Goal 0019 reproducible release manifest, SPDX 
 	@$(PYTHON) scripts/build_release_manifest.py --check
 	@$(PYTHON) -m unittest tests.foundation.test_release_manifest_and_adapter_drill -v
 
+# Focused standalone Phase 27 gate: tests/foundation/test_upstream_testsuite_campaign.py
+# is discovered by `foundation-tests` (via `unittest discover -s tests/foundation`,
+# part of `make check`); `make upstream-testsuite-campaign-check` runs that same suite
+# directly alongside `scripts/run_upstream_testsuite_campaign.py --check` without the
+# rest of `make check` (and without re-running the 563 upstream tests).
+.PHONY: upstream-testsuite-campaign-check
+upstream-testsuite-campaign-check: ## Verify Phase 27 upstream GHC testsuite campaign reports and unit tests
+	@$(PYTHON) scripts/run_upstream_testsuite_campaign.py --check
+	@$(PYTHON) -m unittest tests.foundation.test_upstream_testsuite_campaign -v
+
 primops-check: ## Primop table regen/mapping gates (W0.5)
 	@$(PYTHON) -m unittest discover -s tests/primops -v && \
 	  $(PYTHON) scripts/check_primops.py

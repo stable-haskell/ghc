@@ -1,0 +1,1057 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.rts.Json;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.jar.JarFile;
+import java.util.zip.Deflater;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * Phase 27 warm-JVM batch driver for the upstream GHC testsuite campaign.
+ *
+ * <p>Calling {@code Main.compile(docs)} from scratch for every test re-parses
+ * and re-compiles all 210 boot documents (207 install {@code baseDocs} + 3
+ * {@code closureDocs}), which costs ~45 seconds per test. This driver instead:
+ *
+ * <ol>
+ *   <li>Once at startup (~15 seconds total): resolves the toolchain with the
+ *       same lookup paths as {@link BootClosureServicesCheck}, reads
+ *       {@code bootEntries} from the boot jar, parses all 207
+ *       {@code baseDocs} + 3 {@code closureDocs} once into an immutable
+ *       {@code Map<String, Doc> frozenBootProgram}, compiles the 3
+ *       {@code closureDocs} once against
+ *       {@code Admission.forFrozenProgram(frozenBootProgram)} via
+ *       {@code Main.compileModule(...)} and merges them into
+ *       {@code sharedBootEntries}, so the 210 boot modules are never
+ *       re-parsed or re-compiled again during the batch.
+ *   <li>For each test case (one JSON object per line on stdin, prepared by
+ *       {@code scripts/run_upstream_testsuite_campaign.py} after running
+ *       {@code ghc-jvm-frontend}): parses only the test's newly emitted
+ *       {@code .jstg.json} files, builds {@code program = frozenBootProgram
+ *       + test docs}, runs {@code Admission.forFrozenProgram(program)} and
+ *       {@code Main.compileModule(...)} only for the test's own docs, merges
+ *       {@code sharedBootEntries} + the test's entries into the requested
+ *       {@code program.jar} (ZipOutputStream at level 1, ~15ms), and prints
+ *       one JSON result line on stdout.
+ * </ol>
+ *
+ * <p>Request line: {@code {"id": "...", "jstg": ["a.jstg.json", ...],
+ * "out": "program.jar"}} or {@code {"cmd": "quit"}}. Response line:
+ * {@code {"id": "...", "status": "ok|parse-refused|admission-refused|
+ * codegen-failed|io-error", "message": "...", "modules": [...],
+ * "refused": ["..."], "jar": "program.jar"|null}}. The startup line is
+ * {@code {"event": "ready", ...}} and carries the resolved toolchain paths
+ * (frontend, boot jar, RTS jar, Bouncy Castle jar, POSIX signal library) so
+ * the campaign script uses driver-resolved paths. A fatal startup problem
+ * prints {@code {"event": "fatal", "message": "..."}} and exits 1.
+ *
+ * <p>Exits 0 on EOF or {@code quit}; nonzero on fatal startup failure only.
+ * Per-test failures are reported as result lines, never as process exits.
+ */
+public final class UpstreamTestsuiteBatchDriver {
+  private UpstreamTestsuiteBatchDriver() {}
+
+  /**
+   * Optional install-tree prefix from the environment. {@code .build/}
+   * paths are always checked first; this only supplies the install-tree
+   * fallback that the old hardcoded literal used to name.
+   */
+  static Path installPrefix() {
+    String home = System.getenv("GHC_JVM_HOME");
+    if (home != null && !home.isBlank()) {
+      return Path.of(home);
+    }
+    String prefix = System.getenv("GHC_JVM_INSTALL_PREFIX");
+    if (prefix != null && !prefix.isBlank()) {
+      return Path.of(prefix);
+    }
+    return null;
+  }
+
+  static Path firstPresent(Path... candidates) {
+    for (Path p : candidates) {
+      if (p != null && Files.isRegularFile(p)) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  static Path repoRoot() {
+    try {
+      Path cs =
+          Path.of(
+              UpstreamTestsuiteBatchDriver.class
+                  .getProtectionDomain()
+                  .getCodeSource()
+                  .getLocation()
+                  .toURI());
+      for (Path p = cs; p != null; p = p.getParent()) {
+        if (Files.isRegularFile(p.resolve("tests/boot-closure-services/FingerprintTypeableQual.hs"))
+            && Files.isRegularFile(p.resolve("Makefile"))) {
+          return p;
+        }
+      }
+    } catch (Exception e) {
+      // Fall through to the cwd scan below.
+    }
+    Path cwd = Path.of("").toAbsolutePath();
+    for (Path p = cwd; p != null; p = p.getParent()) {
+      if (Files.isRegularFile(p.resolve("tests/boot-closure-services/FingerprintTypeableQual.hs"))
+          && Files.isRegularFile(p.resolve("Makefile"))) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  static Map<String, byte[]> readJar(Path jar) throws IOException {
+    Map<String, byte[]> files = new LinkedHashMap<>();
+    try (JarFile jf = new JarFile(jar.toFile())) {
+      var entries = jf.entries();
+      while (entries.hasMoreElements()) {
+        var entry = entries.nextElement();
+        if (!entry.isDirectory()) {
+          try (var in = jf.getInputStream(entry)) {
+            files.put(entry.getName(), in.readAllBytes());
+          }
+        }
+      }
+    }
+    return files;
+  }
+
+  // ------------------------------------------------------------ tiny JSON
+
+  /** Escape a string as a JSON string literal (no surrounding quotes). */
+  static String esc(String s) {
+    StringBuilder sb = new StringBuilder(s.length() + 8);
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      switch (c) {
+        case '"' -> sb.append("\\\"");
+        case '\\' -> sb.append("\\\\");
+        case '\n' -> sb.append("\\n");
+        case '\r' -> sb.append("\\r");
+        case '\t' -> sb.append("\\t");
+        default -> {
+          if (c < 0x20) {
+            sb.append(String.format("\\u%04x", (int) c));
+          } else {
+            sb.append(c);
+          }
+        }
+      }
+    }
+    return sb.toString();
+  }
+
+  static String oneLine(String s) {
+    return s.replace('\r', ' ').replace('\n', ' ');
+  }
+
+  static final class Request {
+    String id;
+    List<String> jstg = new ArrayList<>();
+    String out;
+    boolean quit;
+  }
+
+  /**
+   * Minimal JSON object parser for campaign request lines: string values for
+   * {@code id}/{@code out}/{@code cmd} and an array of strings for
+   * {@code jstg}. Anything else in the line is ignored.
+   */
+  static Request parseRequest(String line) throws IOException {
+    Request r = new Request();
+    int n = line.length();
+    int i = 0;
+    while (i < n) {
+      char c = line.charAt(i);
+      if (c != '"') {
+        i++;
+        continue;
+      }
+      int[] pos = {i};
+      String key = parseString(line, pos);
+      i = pos[0];
+      while (i < n && line.charAt(i) != ':') {
+        i++;
+      }
+      i++;
+      while (i < n && Character.isWhitespace(line.charAt(i))) {
+        i++;
+      }
+      if (i >= n) {
+        break;
+      }
+      if (line.charAt(i) == '"') {
+        pos[0] = i;
+        String value = parseString(line, pos);
+        i = pos[0];
+        if (key.equals("id")) {
+          r.id = value;
+        } else if (key.equals("out")) {
+          r.out = value;
+        } else if (key.equals("cmd") && value.equals("quit")) {
+          r.quit = true;
+        }
+      } else if (line.charAt(i) == '[' && key.equals("jstg")) {
+        i++;
+        while (true) {
+          while (i < n && line.charAt(i) != '"' && line.charAt(i) != ']') {
+            i++;
+          }
+          if (i >= n || line.charAt(i) == ']') {
+            if (i < n) {
+              i++;
+            }
+            break;
+          }
+          pos[0] = i;
+          r.jstg.add(parseString(line, pos));
+          i = pos[0];
+        }
+      } else {
+        i++;
+      }
+    }
+    if (!r.quit && (r.id == null || r.out == null || r.jstg.isEmpty())) {
+      throw new IOException("request needs id, jstg[], and out: " + line);
+    }
+    return r;
+  }
+
+  static String parseString(String line, int[] pos) throws IOException {
+    int i = pos[0];
+    if (line.charAt(i) != '"') {
+      throw new IOException("expected string at " + i);
+    }
+    i++;
+    StringBuilder sb = new StringBuilder();
+    int n = line.length();
+    while (i < n) {
+      char c = line.charAt(i);
+      if (c == '"') {
+        pos[0] = i + 1;
+        return sb.toString();
+      }
+      if (c == '\\') {
+        i++;
+        if (i >= n) {
+          break;
+        }
+        char e = line.charAt(i);
+        switch (e) {
+          case '"' -> sb.append('"');
+          case '\\' -> sb.append('\\');
+          case '/' -> sb.append('/');
+          case 'n' -> sb.append('\n');
+          case 'r' -> sb.append('\r');
+          case 't' -> sb.append('\t');
+          case 'u' -> {
+            if (i + 4 >= n) {
+              throw new IOException("bad unicode escape");
+            }
+            sb.append((char) Integer.parseInt(line.substring(i + 1, i + 5), 16));
+            i += 4;
+          }
+          default -> sb.append(e);
+        }
+        i++;
+      } else {
+        sb.append(c);
+        i++;
+      }
+    }
+    throw new IOException("unterminated string");
+  }
+
+  // ------------------------------------------------------------------ main
+
+  public static void main(String[] argv) throws Exception {
+    Path bootJarArg = null;
+    Path docsDirArg = null;
+    List<String> closureArg = new ArrayList<>();
+    for (int i = 0; i < argv.length; i++) {
+      if (argv[i].equals("--boot-jar") && i + 1 < argv.length) {
+        bootJarArg = Path.of(argv[++i]);
+      } else if (argv[i].equals("--docs") && i + 1 < argv.length) {
+        docsDirArg = Path.of(argv[++i]);
+      } else if (argv[i].equals("--closure-doc") && i + 1 < argv.length) {
+        closureArg.add(argv[++i]);
+      } else {
+        System.err.println("upstream-batch-driver: unknown option " + argv[i]);
+        System.out.println("{\"event\":\"fatal\",\"message\":\"unknown option " + esc(argv[i]) + "\"}");
+        System.out.flush();
+        System.exit(1);
+      }
+    }
+    Path root = repoRoot();
+    if (root == null) {
+      fatal("repo root not found (no ancestor carries tests/boot-closure-services + Makefile)");
+      return;
+    }
+    Path prefix = installPrefix();
+    Path bootJar =
+        bootJarArg != null
+            ? bootJarArg
+            : firstPresent(
+                root.resolve(".build/boot-archive/boot-archive.jar"),
+                prefix == null ? null : prefix.resolve("share/ghc-jvm/boot-archive.jar"));
+    if (bootJar == null) {
+      fatal("boot-archive.jar not found under .build/boot-archive"
+          + (prefix == null ? " (set GHC_JVM_HOME or GHC_JVM_INSTALL_PREFIX for an install tree)"
+                            : " or " + prefix));
+      return;
+    }
+    Path docsDir = docsDirArg;
+    if (docsDir == null) {
+      Path sibling = bootJar.getParent().resolve("docs");
+      Path prefixDocs =
+          prefix == null ? null : prefix.resolve("share/ghc-jvm/docs");
+      docsDir =
+          Files.isDirectory(sibling)
+              ? sibling
+              : (prefixDocs != null && Files.isDirectory(prefixDocs) ? prefixDocs : sibling);
+    }
+    if (!Files.isDirectory(docsDir)) {
+      fatal("boot docs directory not found: " + docsDir);
+      return;
+    }
+    List<Path> baseDocs;
+    try (var stream = Files.list(docsDir)) {
+      baseDocs =
+          stream
+              .filter(p -> p.getFileName().toString().endsWith(".jstg.json"))
+              .sorted()
+              .toList();
+    }
+    if (baseDocs.size() < 200) {
+      fatal("too few base docs: " + docsDir + " count=" + baseDocs.size());
+      return;
+    }
+    java.util.Set<String> baseNames = new java.util.HashSet<>();
+    for (Path p : baseDocs) {
+      baseNames.add(p.getFileName().toString());
+    }
+    List<Path> closureDocs;
+    if (!closureArg.isEmpty()) {
+      closureDocs = new ArrayList<>();
+      for (String s : closureArg) {
+        closureDocs.add(Path.of(s));
+      }
+    } else {
+      closureDocs =
+          List.of(
+              root.resolve("tests/boot-closure-services/closure/GHC.Internal.Prim.Panic.jstg.json"),
+              root.resolve("tests/weak-qual-src/closure/GHC.Internal.System.Mem.jstg.json"),
+              root.resolve("s0-prep/managed-span/closure/GHC.Internal.Control.Monad.jstg.json"));
+    }
+    for (Path p : closureDocs) {
+      if (!Files.isRegularFile(p)) {
+        fatal("closure doc missing: " + p);
+        return;
+      }
+      if (baseNames.contains(p.getFileName().toString())) {
+        fatal("closure refresh still needed (install now ships it): " + p.getFileName());
+        return;
+      }
+    }
+
+    // Toolchain paths for the campaign runner (same lookups as
+    // BootClosureServicesCheck): the driver resolves once, the script reuses.
+    Path frontend =
+        firstPresent(
+            root.resolve(".build/boot-archive/frontend/bin/ghc-jvm-frontend"),
+            root.resolve(".build/frontend/bin/ghc-jvm-frontend"),
+            prefix == null
+                ? null
+                : prefix.resolve("libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend"));
+    Path rtsJar = root.resolve(".build/jvm/ghc-jvm-rts.jar");
+    if (!Files.isRegularFile(rtsJar)) {
+      rtsJar = null;
+    }
+    Path bcJar = root.resolve(".build/deps/bcprov-jdk18on-1.83.jar");
+    if (!Files.isRegularFile(bcJar)) {
+      bcJar = null;
+    }
+    Path prefixGuess = bootJar.getParent();
+    for (int k = 0; k < 2 && prefixGuess != null && prefixGuess.getParent() != null; k++) {
+      prefixGuess = prefixGuess.getParent();
+    }
+    Path posiLib =
+        firstPresent(
+            prefixGuess == null
+                ? null
+                : prefixGuess.resolve("libexec/ghc-jvm/native/native/darwin64/libposixsignal.dylib"),
+            prefix == null
+                ? null
+                : prefix.resolve("libexec/ghc-jvm/native/native/darwin64/libposixsignal.dylib"));
+    if (frontend == null || rtsJar == null || bcJar == null || posiLib == null) {
+      fatal("toolchain incomplete: frontend=" + frontend + " rtsJar=" + rtsJar + " bcJar=" + bcJar
+          + " posiLib=" + posiLib);
+      return;
+    }
+
+    // Once per batch: read the boot jar and parse all 210 boot documents.
+    Map<String, byte[]> bootEntries = readJar(bootJar);
+    Map<String, Doc> frozenBootProgram = new LinkedHashMap<>();
+    List<Path> allBoot = new ArrayList<>(baseDocs);
+    allBoot.addAll(closureDocs);
+    for (Path p : allBoot) {
+      byte[] bytes;
+      try {
+        bytes = Files.readAllBytes(p);
+      } catch (IOException e) {
+        fatal("cannot read boot doc " + p + ": " + e.getMessage());
+        return;
+      }
+      Doc d;
+      try {
+        d = Reader.read(bytes);
+      } catch (Json.Refused e) {
+        fatal("boot doc refused " + p.getFileName() + ": " + e.getMessage());
+        return;
+      }
+      if (frozenBootProgram.put(d.module(), d) != null) {
+        fatal("duplicate boot module " + d.module());
+        return;
+      }
+    }
+    Map<String, Doc> frozen =
+        Collections.unmodifiableMap(new LinkedHashMap<>(frozenBootProgram));
+
+    // The frozen boot program must agree with itself before admission runs
+    // on it, exactly as the committed compiler path does (Main.compile).
+    try {
+      Main.agree(frozen);
+    } catch (Admission.Inconsistent e) {
+      fatal("frozen boot program inconsistent: " + oneLine(String.valueOf(e.getMessage())));
+      return;
+    }
+
+    // Once per batch: compile the 3 closure docs against the frozen program
+    // and merge them into the shared boot entries.
+    Map<String, byte[]> sharedBootEntries = new LinkedHashMap<>(bootEntries);
+    try {
+      Admission frozenAdmission = Admission.forFrozenProgram(frozen);
+      for (Path p : closureDocs) {
+        byte[] bytes = Files.readAllBytes(p);
+        Doc d = frozen.get(docModule(bytes));
+        if (d == null) {
+          // Fall back to parsing again (module name comes from the doc).
+          d = Reader.read(bytes);
+        }
+        Map<String, byte[]> emitted = Main.compileModule(frozenAdmission, d, null, p, bytes, null);
+        for (Map.Entry<String, byte[]> e : emitted.entrySet()) {
+          if (sharedBootEntries.containsKey(e.getKey())) {
+            fatal("closure entry collides with boot jar: " + e.getKey());
+            return;
+          }
+        }
+        sharedBootEntries.putAll(emitted);
+      }
+    } catch (Json.Refused | Codegen.Failure | Admission.Inconsistent e) {
+      fatal("closure compile failed: " + oneLine(String.valueOf(e.getMessage())));
+      return;
+    }
+    Map<String, byte[]> shared =
+        Collections.unmodifiableMap(new LinkedHashMap<>(sharedBootEntries));
+    PruneIndex prune;
+    try {
+      prune = buildPruneIndex(shared);
+    } catch (Json.Refused e) {
+      fatal("boot link-manifest prune index failed: " + oneLine(String.valueOf(e.getMessage())));
+      return;
+    }
+    System.err.println("upstream-batch-driver: prune index boot_bindings=" + prune.byKey.size()
+        + " boot_manifests=" + prune.manifests.size() + " flush_roots=" + prune.flushKeys.size());
+
+    System.out.println(
+        "{\"event\":\"ready\",\"boot_docs\":" + baseDocs.size() + ",\"closure_docs\":"
+            + closureDocs.size() + ",\"shared_entries\":" + shared.size()
+            + ",\"frontend\":\"" + esc(frontend.toString()) + "\""
+            + ",\"boot_jar\":\"" + esc(bootJar.toString()) + "\""
+            + ",\"rts_jar\":\"" + esc(rtsJar.toString()) + "\""
+            + ",\"bc_jar\":\"" + esc(bcJar.toString()) + "\""
+            + ",\"posi_lib\":\"" + esc(posiLib.toString()) + "\""
+            + ",\"java_bin\":\"" + esc(System.getProperty("java.home") + "/bin/java") + "\"}");
+    System.out.flush();
+
+    BufferedReader in =
+        new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+    String line;
+    while ((line = in.readLine()) != null) {
+      if (line.isBlank()) {
+        continue;
+      }
+      Request req;
+      try {
+        req = parseRequest(line);
+      } catch (IOException e) {
+        System.out.println(
+            "{\"id\":null,\"status\":\"io-error\",\"message\":\"bad request: "
+                + esc(oneLine(e.getMessage())) + "\",\"modules\":[],\"refused\":[],\"jar\":null}");
+        System.out.flush();
+        continue;
+      }
+      if (req.quit) {
+        break;
+      }
+      System.out.println(handle(req, frozen, shared, prune));
+      System.out.flush();
+    }
+  }
+
+  /** Module name of a JSTG document without keeping the parsed doc. */
+  static String docModule(byte[] bytes) throws Json.Refused {
+    return Reader.read(bytes).module();
+  }
+
+  // --------------------------------------- in-memory .link.json pruning
+
+  /**
+   * Reachability pruning over boot {@code .link.json} manifests.
+   *
+   * <p>Every cold {@code ghcjvm.rts.Main} subprocess parses every
+   * {@code .link.json} in {@code program.jar} before linking anything.
+   * Shipping all 47MB / ~56k unpruned boot bindings costs ~8-12s of
+   * {@code Json.parse} per test. This index parses each boot manifest
+   * once at startup and rebuilds a pruned manifest per test (bindings
+   * and {@code static_defs} filtered to the set transitively reachable
+   * from the test's own bindings plus
+   * {@code GHC.Internal.TopHandler.flushStdHandles}), matching
+   * {@code scripts/prune_executable_metadata.py} (other fields,
+   * constructors, imports, statics, and class bytes untouched).
+   */
+  static final class BootBinding {
+    String key;
+    String module;
+    Map<String, Object> entry;
+    List<String> refKeys = new ArrayList<>();
+    boolean alwaysKeep;
+  }
+
+  static final class BootManifest {
+    String linkPath;
+    String module;
+    Map<String, Object> manifest;
+    List<BootBinding> bindings = new ArrayList<>();
+    List<Map<String, Object>> staticDefs = new ArrayList<>();
+    List<String> staticKeys = new ArrayList<>();
+  }
+
+  static final class PruneIndex {
+    Map<String, BootBinding> byKey = new HashMap<>();
+    Map<String, BootManifest> manifests = new LinkedHashMap<>();
+    List<String> flushKeys = new ArrayList<>();
+  }
+
+  @SuppressWarnings("unchecked")
+  static String renderKey(Object id) {
+    try {
+      if (!(id instanceof Map)) {
+        return null;
+      }
+      return Json.render(id);
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+  }
+
+  /** Last-wins static-def lookup for one manifest module (Linker.firstVisit selects the last match). */
+  @SuppressWarnings("unchecked")
+  static Map<String, Map<String, Object>> indexStaticDefs(Object staticDefsRaw) {
+    Map<String, Map<String, Object>> out = new HashMap<>();
+    if (!(staticDefsRaw instanceof List)) {
+      return out;
+    }
+    for (Object d : (List<Object>) staticDefsRaw) {
+      if (!(d instanceof Map)) {
+        continue;
+      }
+      Map<String, Object> dm = (Map<String, Object>) d;
+      String k = renderKey(dm.get("id"));
+      if (k == null) {
+        continue;
+      }
+      out.put(k, dm);
+    }
+    return out;
+  }
+
+  /** Refs + static-args dependency keys for one binding object. */
+  @SuppressWarnings("unchecked")
+  static List<String> bindingRefKeys(Map<String, Object> b,
+      Map<String, Map<String, Object>> staticByKey) {
+    List<String> out = new ArrayList<>();
+    Object refs = b.get("refs");
+    if (refs instanceof List) {
+      for (Object r : (List<Object>) refs) {
+        if (!(r instanceof Map)) {
+          continue;
+        }
+        Map<String, Object> rm = (Map<String, Object>) r;
+        if ("binding".equals(rm.get("entity"))) {
+          String rk = renderKey(rm);
+          if (rk != null) {
+            out.add(rk);
+          }
+        }
+      }
+    }
+    if ("static".equals(b.get("kind"))) {
+      String bk = renderKey(b.get("id"));
+      Map<String, Object> def = bk == null ? null : staticByKey.get(bk);
+      if (def != null && def.get("args") instanceof List) {
+        for (Object a : (List<Object>) def.get("args")) {
+          if (!(a instanceof Map)) {
+            continue;
+          }
+          Map<String, Object> am = (Map<String, Object>) a;
+          if ("constructor".equals(am.get("kind"))) {
+            continue;
+          }
+          Object st = am.get("static");
+          if (!(st instanceof Map)) {
+            continue;
+          }
+          Map<String, Object> sm = (Map<String, Object>) st;
+          if (!"binding".equals(sm.get("entity"))) {
+            continue;
+          }
+          String sk = renderKey(sm);
+          if (sk != null) {
+            out.add(sk);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  @SuppressWarnings("unchecked")
+  static PruneIndex buildPruneIndex(Map<String, byte[]> shared) throws Json.Refused {
+    PruneIndex idx = new PruneIndex();
+    List<String> paths = new ArrayList<>();
+    for (String name : shared.keySet()) {
+      if (name.endsWith(".link.json")) {
+        paths.add(name);
+      }
+    }
+    paths.sort(null);
+    for (String path : paths) {
+      Object parsed = Json.parse(shared.get(path), Json.MAX_MANIFEST_DEPTH);
+      if (!(parsed instanceof Map)) {
+        throw new Json.Refused(path + ": link manifest must be an object");
+      }
+      Map<String, Object> manifest = (Map<String, Object>) parsed;
+      Object moduleRaw = manifest.get("module");
+      if (!(moduleRaw instanceof String)) {
+        throw new Json.Refused(path + ": missing module name");
+      }
+      BootManifest bm = new BootManifest();
+      bm.linkPath = path;
+      bm.module = (String) moduleRaw;
+      bm.manifest = manifest;
+      Object bindingsRaw = manifest.get("bindings");
+      List<Object> bindings =
+          bindingsRaw instanceof List ? (List<Object>) bindingsRaw : List.of();
+      for (Object b : bindings) {
+        if (!(b instanceof Map)) {
+          continue;
+        }
+        Map<String, Object> entry = (Map<String, Object>) b;
+        BootBinding bb = new BootBinding();
+        bb.module = bm.module;
+        bb.entry = entry;
+        bb.key = renderKey(entry.get("id"));
+        bb.alwaysKeep = bb.key == null;
+        bm.bindings.add(bb);
+        if (!bb.alwaysKeep && !idx.byKey.containsKey(bb.key)) {
+          idx.byKey.put(bb.key, bb);
+        }
+      }
+      Object defsRaw = manifest.get("static_defs");
+      if (defsRaw instanceof List) {
+        for (Object d : (List<Object>) defsRaw) {
+          if (!(d instanceof Map)) {
+            continue;
+          }
+          Map<String, Object> dm = (Map<String, Object>) d;
+          bm.staticDefs.add(dm);
+          bm.staticKeys.add(renderKey(dm.get("id")));
+        }
+      }
+      idx.manifests.put(path, bm);
+    }
+    // Second pass: dependency keys (needs each module's static-def map).
+    for (BootManifest bm : idx.manifests.values()) {
+      Map<String, Map<String, Object>> staticByKey = new HashMap<>();
+      for (int i = 0; i < bm.staticDefs.size(); i++) {
+        String k = bm.staticKeys.get(i);
+        if (k != null) {
+          staticByKey.put(k, bm.staticDefs.get(i));
+        }
+      }
+      for (BootBinding bb : bm.bindings) {
+        if (bb.alwaysKeep) {
+          continue;
+        }
+        bb.refKeys = bindingRefKeys(bb.entry, staticByKey);
+      }
+    }
+    // flushStdHandles root (no ord), mirroring prune_executable_metadata _roots.
+    for (BootBinding bb : idx.byKey.values()) {
+      if (!"GHC.Internal.TopHandler".equals(bb.module)) {
+        continue;
+      }
+      Object idRaw = bb.entry.get("id");
+      if (!(idRaw instanceof Map)) {
+        continue;
+      }
+      Map<String, Object> id = (Map<String, Object>) idRaw;
+      if ("GHC.Internal.TopHandler".equals(id.get("module"))
+          && "flushStdHandles".equals(id.get("name"))
+          && !id.containsKey("ord")) {
+        idx.flushKeys.add(bb.key);
+      }
+    }
+    return idx;
+  }
+
+  /** Pruned replacement bytes for every boot manifest given the reached set. */
+  static void applyPruning(Map<String, byte[]> merged, Set<String> emittedLinkPaths,
+      PruneIndex prune, Set<String> reached) {
+    for (BootManifest bm : prune.manifests.values()) {
+      if (emittedLinkPaths.contains(bm.linkPath)) {
+        continue;
+      }
+      List<Object> keptBindings = new ArrayList<>(bm.bindings.size());
+      for (BootBinding bb : bm.bindings) {
+        if (bb.alwaysKeep || (bb.key != null && reached.contains(bb.key))) {
+          keptBindings.add(bb.entry);
+        }
+      }
+      Map<String, Object> pruned = new LinkedHashMap<>(bm.manifest);
+      pruned.put("bindings", keptBindings);
+      if (bm.manifest.containsKey("static_defs")) {
+        List<Object> keptDefs = new ArrayList<>(bm.staticDefs.size());
+        for (int i = 0; i < bm.staticDefs.size(); i++) {
+          String k = bm.staticKeys.get(i);
+          if (k == null || reached.contains(k)) {
+            keptDefs.add(bm.staticDefs.get(i));
+          }
+        }
+        pruned.put("static_defs", keptDefs);
+      }
+      merged.put(bm.linkPath,
+          Json.render(pruned).getBytes(StandardCharsets.UTF_8));
+    }
+  }
+
+  /**
+   * Reachable boot binding keys from the test's own manifests plus the flush root.
+   *
+   * <p>Fails closed: an unparsable test manifest throws {@link IOException}
+   * (reported as {@code io-error} for that test) instead of silently
+   * pruning against an incomplete reachability set.
+   */
+  @SuppressWarnings("unchecked")
+  static Set<String> computeReached(Map<String, byte[]> emitted, PruneIndex prune)
+      throws IOException {
+    Set<String> reached = new HashSet<>();
+    Deque<String> work = new ArrayDeque<>();
+    for (Map.Entry<String, byte[]> e : emitted.entrySet()) {
+      if (!e.getKey().endsWith(".link.json")) {
+        continue;
+      }
+      Object parsed;
+      try {
+        parsed = Json.parse(e.getValue(), Json.MAX_MANIFEST_DEPTH);
+      } catch (Json.Refused ex) {
+        throw new IOException(
+            e.getKey() + ": test link manifest refused: " + oneLine(String.valueOf(ex.getMessage())));
+      }
+      if (!(parsed instanceof Map)) {
+        continue;
+      }
+      Map<String, Object> manifest = (Map<String, Object>) parsed;
+      Map<String, Map<String, Object>> staticByKey =
+          indexStaticDefs(manifest.get("static_defs"));
+      Object bindingsRaw = manifest.get("bindings");
+      if (!(bindingsRaw instanceof List)) {
+        continue;
+      }
+      for (Object b : (List<Object>) bindingsRaw) {
+        if (!(b instanceof Map)) {
+          continue;
+        }
+        Map<String, Object> entry = (Map<String, Object>) b;
+        String k = renderKey(entry.get("id"));
+        if (k != null) {
+          work.push(k);
+        }
+        for (String rk : bindingRefKeys(entry, staticByKey)) {
+          work.push(rk);
+        }
+      }
+      // Test static defs may name boot bindings not otherwise referenced;
+      // seed those too so the walk below covers them.
+      Object defsRaw = manifest.get("static_defs");
+      if (defsRaw instanceof List) {
+        for (Object d : (List<Object>) defsRaw) {
+          if (!(d instanceof Map)) {
+            continue;
+          }
+          Map<String, Object> dm = (Map<String, Object>) d;
+          Object args = dm.get("args");
+          if (!(args instanceof List)) {
+            continue;
+          }
+          for (Object a : (List<Object>) args) {
+            if (!(a instanceof Map)) {
+              continue;
+            }
+            Map<String, Object> am = (Map<String, Object>) a;
+            if ("constructor".equals(am.get("kind"))) {
+              continue;
+            }
+            Object st = am.get("static");
+            if (!(st instanceof Map)) {
+              continue;
+            }
+            if (!"binding".equals(((Map<String, Object>) st).get("entity"))) {
+              continue;
+            }
+            String sk = renderKey(st);
+            if (sk != null) {
+              work.push(sk);
+            }
+          }
+        }
+      }
+    }
+    for (String fk : prune.flushKeys) {
+      work.push(fk);
+    }
+    while (!work.isEmpty()) {
+      String k = work.pop();
+      if (!reached.add(k)) {
+        continue;
+      }
+      BootBinding bb = prune.byKey.get(k);
+      if (bb == null) {
+        continue;
+      }
+      for (String rk : bb.refKeys) {
+        if (!reached.contains(rk)) {
+          work.push(rk);
+        }
+      }
+    }
+    return reached;
+  }
+
+  static String handle(Request req, Map<String, Doc> frozen, Map<String, byte[]> shared,
+      PruneIndex prune) {
+    Map<String, byte[]> testBytes = new LinkedHashMap<>();
+    Map<String, Doc> testDocs = new LinkedHashMap<>();
+    Map<String, Path> testPaths = new LinkedHashMap<>();
+    List<String> modules = new ArrayList<>();
+    for (String jstg : req.jstg) {
+      Path p = Path.of(jstg);
+      byte[] bytes;
+      try {
+        bytes = Files.readAllBytes(p);
+      } catch (IOException e) {
+        return result(req.id, "io-error", "cannot read " + p.getFileName() + ": " + e.getMessage(),
+            modules, List.of(), null);
+      }
+      Doc d;
+      try {
+        d = Reader.read(bytes);
+      } catch (Json.Refused e) {
+        return result(req.id, "parse-refused",
+            p.getFileName() + ": " + oneLine(String.valueOf(e.getMessage())), modules, List.of(),
+            null);
+      }
+      if (frozen.containsKey(d.module()) || testDocs.containsKey(d.module())) {
+        return result(req.id, "admission-refused", "module " + d.module() + " given twice",
+            modules, List.of(), null);
+      }
+      testBytes.put(d.module(), bytes);
+      testDocs.put(d.module(), d);
+      testPaths.put(d.module(), p);
+      modules.add(d.module());
+    }
+    Map<String, Doc> program = new LinkedHashMap<>(frozen);
+    program.putAll(testDocs);
+    Map<String, byte[]> emitted = new TreeMap<>();
+    try {
+      // Same contract as the committed compiler path: agreement first,
+      // then admission on the agreed program.
+      Main.agree(program);
+      Admission admission = Admission.forFrozenProgram(program);
+      for (Map.Entry<String, Doc> e : testDocs.entrySet()) {
+        Path docPath = testPaths.get(e.getKey());
+        if (docPath == null) {
+          docPath = Path.of(e.getKey() + ".jstg.json");
+        }
+        Map<String, byte[]> one =
+            Main.compileModule(admission, e.getValue(), null, docPath, testBytes.get(e.getKey()),
+                null);
+        for (Map.Entry<String, byte[]> en : one.entrySet()) {
+          if (emitted.containsKey(en.getKey())) {
+            return result(req.id, "admission-refused",
+                e.getKey() + ": duplicate emitted entry " + en.getKey(), modules, List.of(),
+                null);
+          }
+        }
+        emitted.putAll(one);
+      }
+    } catch (StackOverflowError e) {
+      // A too-deep test document refuses that test; it must never kill the
+      // batch JVM (matches Main.TOO_DEEP).
+      return result(req.id, "admission-refused", "TOO_DEEP: StackOverflowError", modules,
+          List.of(), null);
+    } catch (Codegen.Failure e) {
+      return result(req.id, "codegen-failed", oneLine(String.valueOf(e.getMessage())), modules,
+          List.of(), null);
+    } catch (Json.Refused | Admission.Inconsistent e) {
+      return result(req.id, "admission-refused", oneLine(String.valueOf(e.getMessage())), modules,
+          List.of(), null);
+    } catch (RuntimeException e) {
+      // An unexpected compiler error refuses that test as a codegen
+      // failure; it must never kill the batch JVM.
+      return result(req.id, "codegen-failed", oneLine(e.toString()), modules,
+          List.of(), null);
+    }
+    List<String> refused = new ArrayList<>();
+    for (Map.Entry<String, byte[]> e : emitted.entrySet()) {
+      if (!e.getKey().endsWith(".link.json")) {
+        continue;
+      }
+      String manifest = new String(e.getValue(), StandardCharsets.UTF_8);
+      String[] segments = manifest.split("\"kind\":\"refused\"");
+      for (int k = 1; k < segments.length && refused.size() < 5; k++) {
+        String ctx = segments[k];
+        refused.add(oneLine(e.getKey() + ": refused "
+            + (ctx.length() > 200 ? ctx.substring(0, 200) : ctx)));
+      }
+    }
+    Map<String, byte[]> merged = new LinkedHashMap<>(shared);
+    merged.putAll(emitted);
+    if (prune != null) {
+      try {
+        Set<String> reached = computeReached(emitted, prune);
+        Set<String> emittedLinkPaths = new HashSet<>();
+        for (String k : emitted.keySet()) {
+          if (k.endsWith(".link.json")) {
+            emittedLinkPaths.add(k);
+          }
+        }
+        applyPruning(merged, emittedLinkPaths, prune, reached);
+      } catch (IOException e) {
+        // Fail closed: refusing to ship a jar pruned against an
+        // incomplete reachability set.
+        return result(req.id, "io-error", "prune: " + oneLine(e.getMessage()),
+            modules, refused, null);
+      } catch (RuntimeException e) {
+        // Pruning is a pure size optimization: never fail a compile on it.
+        System.err.println("upstream-batch-driver: prune skipped for " + req.id + ": "
+            + oneLine(String.valueOf(e.getMessage())));
+      }
+    }
+    Path jar = Path.of(req.out);
+    try {
+      writeFastJar(jar, merged);
+    } catch (IOException e) {
+      return result(req.id, "io-error", "jar write: " + oneLine(String.valueOf(e.getMessage())),
+          modules, refused, null);
+    }
+    return result(req.id, "ok", refused.isEmpty() ? "compiled" : "compiled with refusals",
+        modules, refused, req.out);
+  }
+
+  static String result(String id, String status, String message, List<String> modules,
+      List<String> refused, String jar) {
+    StringBuilder sb = new StringBuilder();
+    sb.append("{\"id\":\"").append(esc(id)).append("\",\"status\":\"").append(status)
+        .append("\",\"message\":\"").append(esc(message)).append("\",\"modules\":[");
+    for (int i = 0; i < modules.size(); i++) {
+      if (i > 0) {
+        sb.append(',');
+      }
+      sb.append('"').append(esc(modules.get(i))).append('"');
+    }
+    sb.append("],\"refused\":[");
+    for (int i = 0; i < refused.size(); i++) {
+      if (i > 0) {
+        sb.append(',');
+      }
+      sb.append('"').append(esc(refused.get(i))).append('"');
+    }
+    sb.append("],\"jar\":");
+    if (jar == null) {
+      sb.append("null");
+    } else {
+      sb.append('"').append(esc(jar)).append('"');
+    }
+    sb.append('}');
+    return sb.toString();
+  }
+
+  static void fatal(String message) {
+    System.out.println("{\"event\":\"fatal\",\"message\":\"" + esc(oneLine(message)) + "\"}");
+    System.out.flush();
+    System.exit(1);
+  }
+
+  /**
+   * Deterministic-ish scratch-jar write at best speed (~15ms): sorted
+   * entries, fixed stamp, compression level 1. Scratch only; the committed
+   * compiler path ({@link Main#writeJar}) is untouched.
+   */
+  static void writeFastJar(Path jar, Map<String, byte[]> entries) throws IOException {
+    Path parent = jar.toAbsolutePath().getParent();
+    if (parent != null) {
+      Files.createDirectories(parent);
+    }
+    Path tmp = jar.resolveSibling(jar.getFileName() + ".tmp");
+    try (OutputStream os = Files.newOutputStream(tmp);
+        ZipOutputStream zip = new ZipOutputStream(os)) {
+      zip.setLevel(Deflater.BEST_SPEED);
+      for (Map.Entry<String, byte[]> e : new TreeMap<>(entries).entrySet()) {
+        ZipEntry z = new ZipEntry(e.getKey());
+        z.setTimeLocal(Main.ENTRY_TIME);
+        zip.putNextEntry(z);
+        zip.write(e.getValue());
+        zip.closeEntry();
+      }
+    }
+    Files.move(tmp, jar, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+  }
+}

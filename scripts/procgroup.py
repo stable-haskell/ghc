@@ -212,28 +212,36 @@ def _run_observed(argv, *, timeout, cwd, env, text, output_callback):
 
 
 def run(argv, *, timeout, cwd=None, env=None, text=True, capture_output=True,
-        output_callback=None):
+        output_callback=None, input=None):
     """Like subprocess.run; optionally observe (stream_name, raw_bytes).
 
     Only nonempty actual child chunks are observed, before decoding. Callback
     order within each stream is preserved; cross-stream order is unspecified.
     Capture remains exact and bounded by the existing integrity checks. The
     capture-only default below is unchanged.
+
+    ``input`` (bytes when ``text`` is False, str when True) is fed on the
+    child's stdin exactly as ``subprocess.run`` does; ``None`` (default)
+    inherits stdin as before. Timeouts still kill the whole process group.
     """
     if output_callback is not None:
         if not callable(output_callback):
             raise TypeError("output_callback must be callable")
         if not capture_output:
             raise ValueError("output_callback requires capture_output=True")
+        if input is not None:
+            raise ValueError("output_callback does not support input")
         return _run_observed(argv, timeout=timeout, cwd=cwd, env=env, text=text,
                              output_callback=output_callback)
     pipe = subprocess.PIPE if capture_output else None
     proc = subprocess.Popen(
-        argv, cwd=cwd, env=env, text=text, stdout=pipe, stderr=pipe, start_new_session=True
+        argv, cwd=cwd, env=env, text=text, stdout=pipe, stderr=pipe,
+        stdin=subprocess.PIPE if input is not None else None,
+        start_new_session=True
     )
     try:
         try:
-            out, err = proc.communicate(timeout=timeout)
+            out, err = proc.communicate(input, timeout=timeout)
         except subprocess.TimeoutExpired as exc:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)

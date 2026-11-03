@@ -2,8 +2,8 @@
   "component_trees": {
     "jvm/compiler": {
       "file_count": 708,
-      "total_bytes": 7776553,
-      "tree_sha256": "d88798c777abd660dc5827f182bbb34fa2f3b0fb4da915d27a2c08e68e979ea7"
+      "total_bytes": 7776545,
+      "tree_sha256": "8c1d178d394a6243350d4c6d1a26b57bd6c7d0fa82e2781415522ea108bd2cfd"
     },
     "jvm/rts": {
       "file_count": 476,
@@ -33,8 +33,8 @@
   },
   "generator": "scripts/build_release_manifest.py (machine-generated from live tracked repository file contents; no wall-clock timestamps)",
   "manifest_serialization_determinism": {
-    "pass1_sha256": "02dcd1c607b0d32b74f8ef5d0a27a5ed551a535131445d0c647ec729079aab64",
-    "pass2_sha256": "02dcd1c607b0d32b74f8ef5d0a27a5ed551a535131445d0c647ec729079aab64",
+    "pass1_sha256": "54d7bebf8f9ded4c769b8f6e6ee64e5faf7b1a1183341220746847a8a56a9bc3",
+    "pass2_sha256": "54d7bebf8f9ded4c769b8f6e6ee64e5faf7b1a1183341220746847a8a56a9bc3",
     "scope_note": "Verifies deterministic in-process canonical manifest serialization across two independent staging passes; detached clean-checkout binary rebuild is tracked separately under Goal 0019.",
     "serialization_deterministic": true
   },
@@ -398,7 +398,7 @@
     "profile_id": "ghc-9.14-jstg-v1-jvm25-64bit",
     "rts_abi": "ghcjvm-rts-v1"
   },
-  "root_tree_sha256": "80b1b0f87d0a52f7d4fba67e2942b2cd21ca74bb2bcd14551c94156e57400087",
+  "root_tree_sha256": "41cd221491ae913c890a63c73862c198f043ca4ff77a4e08d66700cc0d4ed0d6",
   "security_and_credential_scan": {
     "clean": true,
     "findings": [],

@@ -564,7 +564,7 @@ public final class Main {
   static final String TOO_DEEP = "a document nests too deeply to compile";
 
   /** Admit and emit one module: its class and its link manifest. */
-  private static Map<String, byte[]> compileModule(
+  static Map<String, byte[]> compileModule(
       Admission admission, Doc d, Trace trace, Path docPath, byte[] docBytes,
       Map<String, List<Map<String, Object>>> targetRows)
       throws Codegen.Failure, Json.Refused {
