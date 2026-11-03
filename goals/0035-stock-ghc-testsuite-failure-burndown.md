@@ -1,0 +1,107 @@
+# Goal 0035 — Stock GHC Testsuite Failure Burn-Down Campaign
+
+- **Status:** ready
+- **Mode:** implementation
+- **Owner:** Moritz Angermann <moritz@zw3rk.com>
+- **Target branch:** master
+- **Depends on:** 0031, 0032, 0034
+- **Phase:** upstream GHC 9.14 stock `runtests.py` failure elimination
+
+## Context
+
+In Goal 0031 Phase 28 (`docs/reports/GHC-STOCK-RUNTESTS.md`, `docs/reports/ghc-stock-runtests.json`), running the unmodified upstream GHC 9.14 test harness (`testsuite/driver/runtests.py --threads=8`) against `jvm-unknown-java25-ghc` across 10 testsuite directories (`677` tests / `858` cases) produced **274 expected passes**, **4 expected failures**, **334 skipped**, **0 framework failures**, and **244 unexpected failures**.
+
+Root-cause analysis of `docs/reports/ghc-stock-runtests.json` shows that the 244 unexpected failures cluster into 6 concrete buckets rather than 244 independent defects:
+
+1. **Bucket 1 — `-fcheck-prim-bounds` Trap Exit Code & Overlap Check (`codeGen/should_fail/CheckBounds*`, `CheckOverlapCopy*` — 15 failures):**
+   Upstream `CheckBounds*` tests compile with `-fcheck-prim-bounds` and expect runtime bounds-check traps (`GHC.Internal.Prim.Panic.absentError` / `stg_boundsError` / range trap) to terminate with exit code `134` (`SIGABRT` equivalent) rather than `Abi.EXIT_EXEC` (`4`), and `CheckOverlapCopyByteArray` / `CheckOverlapCopyAddrToByteArray` expect byte-range overlap checks when `-fcheck-prim-bounds` is active.
+2. **Bucket 2 — Companion `.c` Sources & `HsFFI.h` in `$HC` Driver (`ffi/should_run` — ~61 failures):**
+   Many `ffi/should_run` tests pass companion `.c` files alongside `.hs` inputs (`ffi002`, `ffi005`, `ffi015`, `ffi018`, `ffi023`, `fptr01`, `fptrfail01`, `capi_value`, `PrimFFIInt8/16/32`, `PrimFFIWord8/16/32`, `T1288`, `T12134`, `T12614`, `T14624`, etc.) and `#include "HsFFI.h"`. Compiling companion `.c` inputs (excluding private `Rts.h` internals per `INV-FFI-003`) with pinned `clang -shared` into a bundled native shared library loaded by `NativeBootstrap` and providing a standard `HsFFI.h` header unlocks these FFI tests.
+3. **Bucket 3 — `-O0` Default Way & 8-JVM Contention (`concurrent/should_run` — ~65 failures):**
+   Stock `runtests.py --threads=8 --way=normal` compiles at `-O0` and launches 8 parallel compilations and JVMs under a 35s wall timeout (`exit code 99`). Routing `$HC` through `ghcd` (Goal 0034) and closing `-O0` un-simplified dictionary/primop lowering gaps eliminates cold-start contention and `-O0` refusals.
+4. **Bucket 4 — Missing Boot-Closure Modules (`exit code 3` Admission/Link Refusals — ~45 failures):**
+   Tests referencing `ghc-internal` or `base` modules outside the 210-module `boot-archive.jar` fail with exit code `3`.
+5. **Bucket 5 — Uncaught Exception `stderr` Prefix & `+RTS -t<file> --machine-readable` (`codeGen/should_run`, `concurrent/should_run` — ~20 failures):**
+   Upstream compares exact `stderr` text (`<prog>: <Exception>`) on non-zero exit tests (`cgrun016`, `cgrun045`, `cgrun051`, `conc064`..`068`, `T10481`, `T14373*`) and passes `+RTS -tT10678.stats --machine-readable -RTS` in `T10678`.
+6. **Bucket 6 — Corner-Case 64-bit & Floating-Point Primops (`FMA_Primops`, `PopCnt`, `UnalignedAddrPrimOps`, `CarryOverflow`, `numrun009` — ~15 failures):**
+   Specific instruction-level edge cases in `PrimOps.java` / `PrimOpRegistry.java` (`fmaFloat#`/`fmaDouble#` negative-zero sign semantics, unaligned `Addr#` primitive reads/writes, `PopCnt` narrowing, and `quotRem2#` edge cases).
+
+## Objective
+
+Execute the systematic burn-down of the stock `runtests.py` failure buckets in focused vertical slices:
+
+- **Slice 1 (Buckets 1, 5, and 6):**
+  1. Fix `-fcheck-prim-bounds` trap exit code (`134`) and byte-array overlap detection under `-fcheck-prim-bounds` so `CheckBounds*` and `CheckOverlapCopy*` in `codeGen/should_fail` pass.
+  2. Align uncaught Haskell exception `stderr` prefix formatting (`<prog>: <Exception>`) and implement `+RTS -t<file> [--machine-readable] -RTS` in `StockTestsuiteLauncher.java` / `Main.java` so `T10678`, `cgrun016`, `cgrun045`, `cgrun051`, `T10481`, and `conc064`..`068` pass.
+  3. Fix `FMA_Primops`, `UnalignedAddrPrimOps`, and `PopCnt` in `PrimOps.java` / `PrimOpRegistry.java` / `ModuleTailLower.hs`.
+- **Slice 2 (Bucket 2 — Companion C Sources & `HsFFI.h`):**
+  1. Provide a standard `HsFFI.h` header (`HsInt`, `HsInt8..64`, `HsWord`, `HsWord8..64`, `HsFloat`, `HsDouble`, `HsChar`, `HsBool`, `HsPtr`, `HsFunPtr`, `HsStablePtr`) in `include/HsFFI.h`.
+  2. Teach the compiler driver (`PureSourceToJar.hs` / `ExecutableJarAssembler.hs` and `$HC` wrapper) to accept `.c` files alongside `.hs` files, refuse private GHC RTS headers (`Rts.h`, `Stg.h` per `INV-FFI-003`) with a clear diagnostic, compile valid `.c` files via pinned `clang -shared` with `-I include`, bundle the resulting shared library into the executable JAR (`META-INF/native/`), and load it automatically in `NativeBootstrap.java`.
+- **Slice 3 (Buckets 3 & 4 — `ghcd`-Backed `-O0` Execution & Boot-Closure Expansion):**
+  1. Route `$HC` testsuite compilation through `ghcd` and close remaining `-O0` lowering/boot-closure gaps.
+
+## Hypotheses or required outcomes
+
+- **H1 (Slice 1 — Bounds, RTS stats/stderr, and Primops):** All 15 `CheckBounds*` / `CheckOverlapCopy*` tests in `codeGen/should_fail`, `T10678`, `cgrun016`/`045`/`051`, `FMA_Primops`, `UnalignedAddrPrimOps`, and `PopCnt` pass under stock `runtests.py`.
+- **H2 (Slice 2 — Companion C FFI):** Companion `.c` compilation with `include/HsFFI.h` and `META-INF/native/` auto-loading turns the companion-C `ffi/should_run` tests (`ffi002`, `ffi005`, `PrimFFIInt8/16/32`, `PrimFFIWord8/16/32`, `capi_value`, `T1288`, `T12134`, `T12614`, `T14624`, etc.) green under stock `runtests.py`.
+- **H3 (Zero-Python & Invariant preservation):** The companion `.c` compilation and JAR native-library bundling in `jvm-unknown-java25-ghc` operate in pure Haskell + pinned `clang` with zero Python (`INV-COMP-006`) and preserve `INV-FFI-001`..`003` and `INV-TEST-001`..`003`.
+
+## Pre-execution reconciliation gate
+
+- Verify `master` builds cleanly (`make rts-build-fast compiler-build-fast compiler-test-build-fast`).
+- Keep `docs/reports/ghc-stock-runtests.json` as the baseline comparator.
+
+## Non-goals
+
+- Supporting private GHC RTS C internals (`Rts.h`, `StgClosure *`, handwritten `.cmm`) prohibited by `INV-FFI-003`.
+- Weakening any upstream test, expected output, exit code, or timeout (`INV-TEST-001`, `INV-TEST-003`).
+
+## Protected surfaces
+
+- `INV-FFI-001`, `INV-FFI-002`, `INV-FFI-003` (FFM boundary and refusal of private GHC RTS C internals).
+- `INV-COMP-006` (zero Python in `jvm-unknown-java25-ghc`).
+- `INV-TEST-001`, `INV-TEST-003` (unmodified upstream test oracle semantics).
+
+## Deliverables
+
+1. **Slice 1 (RTS & Primop fixes):**
+   - `-fcheck-prim-bounds` trap exit code `134` and `copyByteArray#` / `copyMutableByteArray#` / `copyAddrToByteArray#` overlap checks when bounds checking is enabled.
+   - `+RTS -t<file> [--machine-readable] -RTS` support and `<prog>: <Exception>` `stderr` formatting in `StockTestsuiteLauncher.java` / `Main.java`.
+   - `FMA_Primops`, `UnalignedAddrPrimOps`, and `PopCnt` fixes in `PrimOps.java` / `PrimOpRegistry.java` / `ModuleTailLower.hs`.
+2. **Slice 2 (Companion C & `HsFFI.h`):**
+   - `include/HsFFI.h` standard FFI C header.
+   - Companion `.c` compilation and `META-INF/native/` shared-library packaging in `jvm-unknown-java25-ghc` (`PureSourceToJar.hs` / `ExecutableJarAssembler.hs`) and `ghc_testsuite_hc_wrapper.py`, plus `META-INF/native/` extraction and `SymbolLookup.libraryLookup` registration in `NativeBootstrap.java`.
+3. **Updated stock `runtests.py` verification evidence** demonstrating the failure count reduction across `codeGen/should_fail`, `codeGen/should_run`, `numeric/should_run`, `concurrent/should_run`, and `ffi/should_run`.
+
+## Acceptance criteria
+
+1. `CheckBounds*` and `CheckOverlapCopy*` in `codeGen/should_fail` pass under stock `runtests.py`.
+2. `T10678`, `cgrun016`, `cgrun045`, `cgrun051`, `FMA_Primops`, `UnalignedAddrPrimOps`, and `PopCnt` pass under stock `runtests.py`.
+3. `jvm-unknown-java25-ghc` compiles `.hs` + `.c` inputs (using `#include "HsFFI.h"`) into a self-contained executable `.jar` that loads its bundled native library via `NativeBootstrap` and passes the companion-C `ffi/should_run` tests under stock `runtests.py`.
+
+## Test and evidence matrix
+
+| Check | Command | Expected outcome |
+|---|---|---|
+| RTS & Compiler unit tests | `make rts-test-fast && make compiler-test-fast` | 100% pass |
+| Stock `runtests.py` Slice 1 & 2 verification | `python3 scripts/run_ghc_stock_runtests.py ...` | `CheckBounds*`, `T10678`, `FMA_Primops`, `UnalignedAddrPrimOps`, `PopCnt`, and companion-C `ffi/should_run` tests pass |
+
+## Resource budget
+
+- Follow `docs/operations/RESOURCE-BUDGETS.md`: at most 1 heavy build/test job at a time, 4 cores max per compilation job, 2 GiB heap/RSS cap for test processes.
+
+## Escalation and stop conditions
+
+- Stop and escalate if any test requires emulating private GHC `StgClosure*` memory layout in C (`INV-FFI-003`).
+
+## Commit plan
+
+1. `feat(goals): add Goal 0035 for stock GHC testsuite failure burn-down`
+2. `fix(rts,compiler): implement Slice 1 bounds-check traps, +RTS -t stats, stderr prefix, and primop edge cases`
+3. `feat(ffi,driver): implement Slice 2 HsFFI.h and companion .c shared library bundling`
+
+## Completion record
+
+- **Status:** ready
+- **Completion commit:** pending
+- **Evidence manifest:** pending
