@@ -18,12 +18,15 @@ module PureSourceToJar
   ( PureSourceToJarSpec (..)
   , compileSourceToJarPure
   , compileSourceToJarPureBytes
+  , compileAstDocInMemoryPureBytes
   , PureEnvelopeToJarSpec (..)
   , compileSourcesViaModuleEnvelopePure
   , compileSourcesViaModuleEnvelopePureBytes
   , emitJstgForSourcesPure
   , compileJstgDocsViaModuleEnvelopePureBytes
+  , compileJstgDocsWithBootCachePureBytes
   , compileInputsViaModuleEnvelopePureBytes
+  , compileInputsWithBootCachePureBytes
   , parseJstgStreamDocs
   , isValidHaskellModuleName
   ) where
@@ -57,9 +60,12 @@ import EnvelopePackager
   )
 import ExecutableJarAssembler
   ( ExecutableJarSpec (..)
+  , PreloadedBootCache
   , assembleExecutableJar
   , assembleExecutableJarBytes
+  , assembleExecutableJarCachedBytes
   , assembleExecutableJarPrunedBytes
+  , assembleExecutableJarPrunedCachedBytes
   )
 import JarWriter (decodeNameBytes, encodeUtf8)
 
@@ -235,6 +241,26 @@ compileSourceToJarPure spec srcHs outJar = do
           case envelopeResult of
             Left why -> return (Left why)
             Right env -> assembleExecutableJar (toAssembleSpec spec env) outJar
+
+-- | Lower an already-parsed 'AstDoc' directly in memory through
+-- 'helloPackagedEnvelope' and assemble the standalone executable JAR
+-- bytes with zero intermediate @.jstg.json@ or @.env.json@ disk
+-- writes and zero @module-envelope@ subprocess spawns (Goal 0032
+-- H1/H3). When @Just cache@ is provided, boot-archive assembly runs
+-- purely in memory as well.
+compileAstDocInMemoryPureBytes
+  :: PureSourceToJarSpec
+  -> Maybe PreloadedBootCache
+  -> AstDoc
+  -> IO (Either String BS.ByteString)
+compileAstDocInMemoryPureBytes spec mCache doc =
+  case helloPackagedEnvelope (pstjDocHash spec) (pstjSrcHash spec) doc of
+    Left why -> return (Left ("pure source-to-jar: envelope refused: " ++ why))
+    Right env ->
+      let jarSpec = toAssembleSpec spec env
+      in case mCache of
+        Just cache -> return (assembleExecutableJarCachedBytes cache jarSpec)
+        Nothing -> assembleExecutableJarBytes jarSpec
 
 -- ------------------------------------------------------------ envelope route
 
@@ -577,12 +603,36 @@ toEnvelopeAssembleSpec spec envs = ExecutableJarSpec
   , ejsLicensesDir = petjLicensesDir spec
   }
 
--- | Compile source files via the module-envelope route to
--- standalone executable JAR bytes in a fresh staging directory
--- that is removed unconditionally.
-compileSourcesViaModuleEnvelopePureBytes
-  :: PureEnvelopeToJarSpec -> [FilePath] -> IO (Either String BS.ByteString)
-compileSourcesViaModuleEnvelopePureBytes spec sources = do
+-- | Assemble decoded envelopes using an optional warm
+-- 'PreloadedBootCache' when provided.
+assembleEnvelopeJar
+  :: String
+  -> PureEnvelopeToJarSpec
+  -> Maybe PreloadedBootCache
+  -> [PackagedEnvelope]
+  -> IO (Either String BS.ByteString)
+assembleEnvelopeJar prefix spec mCache envs =
+  let jarSpec = toEnvelopeAssembleSpec spec envs
+  in case (petjPrune spec, mCache, petjBootLinksStoredJar spec) of
+    (True, Just cache, Just _) ->
+      return (assembleExecutableJarPrunedCachedBytes cache jarSpec)
+    (True, Nothing, Just stored) ->
+      assembleExecutableJarPrunedBytes stored jarSpec
+    (True, _, Nothing) ->
+      return (Left (prefix ++ "prune needs the boot links stored archive"))
+    (False, Just cache, _) ->
+      return (assembleExecutableJarCachedBytes cache jarSpec)
+    (False, Nothing, _) ->
+      assembleExecutableJarBytes jarSpec
+
+-- | Compile source files via the module-envelope route with an
+-- optional warm 'PreloadedBootCache'.
+compileSourcesWithBootCachePureBytes
+  :: PureEnvelopeToJarSpec
+  -> Maybe PreloadedBootCache
+  -> [FilePath]
+  -> IO (Either String BS.ByteString)
+compileSourcesWithBootCachePureBytes spec mCache sources = do
   pre <- verifyEnvelopeInputs spec sources
   case pre of
     Left why -> return (Left why)
@@ -614,12 +664,15 @@ compileSourcesViaModuleEnvelopePureBytes spec sources = do
                       docsResult <- readEnvelopeDocs envTriples
                       case docsResult of
                         Left why -> return (Left ("pure envelope-to-jar: " ++ why))
-                        Right envs -> case (petjPrune spec, petjBootLinksStoredJar spec) of
-                          (True, Just stored) ->
-                            assembleExecutableJarPrunedBytes stored (toEnvelopeAssembleSpec spec envs)
-                          (True, Nothing) ->
-                            return (refuse "prune needs the boot links stored archive")
-                          _ -> assembleExecutableJarBytes (toEnvelopeAssembleSpec spec envs)
+                        Right envs -> assembleEnvelopeJar "pure envelope-to-jar: " spec mCache envs
+
+-- | Compile source files via the module-envelope route to
+-- standalone executable JAR bytes in a fresh staging directory
+-- that is removed unconditionally.
+compileSourcesViaModuleEnvelopePureBytes
+  :: PureEnvelopeToJarSpec -> [FilePath] -> IO (Either String BS.ByteString)
+compileSourcesViaModuleEnvelopePureBytes spec sources =
+  compileSourcesWithBootCachePureBytes spec Nothing sources
 
 -- | Compile source files via the module-envelope route to a
 -- standalone executable JAR at @outJar@ in a fresh staging
@@ -861,16 +914,14 @@ emitJstgForSourcesPure spec sources = do
         Right pairs -> return (Right (sort pairs))
 
 -- | Compile validated JSTG documents (from @.jstg@ / @.jstg.json@
--- files or parsed stdin @-@) to a standalone executable JAR: split
--- multi-document streams, validate every document, refuse duplicate
--- module names and a missing entry module @Main@, stage the document
--- bytes with deterministic @\<Module\>.jstg.json@ names plus
--- deterministic placeholder sources (the final JAR bytes do not
--- depend on source hashes), then run the exact Step 2-4 pipeline
--- (module-envelope, envelope decode, executable assembly, pruned
--- when requested).
-compileJstgDocsViaModuleEnvelopePureBytes :: PureEnvelopeToJarSpec -> [(String, BS.ByteString)] -> IO (Either String BS.ByteString)
-compileJstgDocsViaModuleEnvelopePureBytes spec labeledDocs = do
+-- files or parsed stdin @-@) to a standalone executable JAR using an
+-- optional warm 'PreloadedBootCache'.
+compileJstgDocsWithBootCachePureBytes
+  :: PureEnvelopeToJarSpec
+  -> Maybe PreloadedBootCache
+  -> [(String, BS.ByteString)]
+  -> IO (Either String BS.ByteString)
+compileJstgDocsWithBootCachePureBytes spec mCache labeledDocs = do
   pre <- validateEnvelopeSpec spec
   case pre of
     Left why -> return (Left ("pure jstg-to-jar: " ++ stripSourcePrefix why))
@@ -916,26 +967,34 @@ compileJstgDocsViaModuleEnvelopePureBytes spec labeledDocs = do
                   docsResult <- readEnvelopeDocs triples
                   case docsResult of
                     Left why -> return (Left ("pure jstg-to-jar: " ++ stripSourcePrefix why))
-                    Right envs -> case (petjPrune spec, petjBootLinksStoredJar spec) of
-                      (True, Just stored) ->
-                        assembleExecutableJarPrunedBytes stored (toEnvelopeAssembleSpec spec envs)
-                      (True, Nothing) ->
-                        return (Left "pure jstg-to-jar: prune needs the boot links stored archive")
-                      _ -> assembleExecutableJarBytes (toEnvelopeAssembleSpec spec envs)
+                    Right envs -> assembleEnvelopeJar "pure jstg-to-jar: " spec mCache envs
     placeholderSource :: String -> BS.ByteString
     placeholderSource modName = case encodeUtf8 ("-- JSTG round-trip placeholder source for module " ++ modName ++ "\n") of
       Right bytes -> bytes
       Left _ -> BS.empty
 
--- | Compile mixed inputs to a standalone executable JAR: @.hs@
--- files go through the frontend, @.jstg@ / @.jstg.json@ files and
--- @-@ (stdin bytes passed as @Maybe BS.ByteString@) contribute
--- JSTG documents directly, and anything else is refused. With only
--- @.hs@ files this delegates to
--- 'compileSourcesViaModuleEnvelopePureBytes' and produces
--- byte-identical @.jar@ output.
-compileInputsViaModuleEnvelopePureBytes :: PureEnvelopeToJarSpec -> [FilePath] -> Maybe BS.ByteString -> IO (Either String BS.ByteString)
-compileInputsViaModuleEnvelopePureBytes spec inputs mStdin = case inputs of
+-- | Compile validated JSTG documents (from @.jstg@ / @.jstg.json@
+-- files or parsed stdin @-@) to a standalone executable JAR: split
+-- multi-document streams, validate every document, refuse duplicate
+-- module names and a missing entry module @Main@, stage the document
+-- bytes with deterministic @\<Module\>.jstg.json@ names plus
+-- deterministic placeholder sources (the final JAR bytes do not
+-- depend on source hashes), then run the exact Step 2-4 pipeline
+-- (module-envelope, envelope decode, executable assembly, pruned
+-- when requested).
+compileJstgDocsViaModuleEnvelopePureBytes :: PureEnvelopeToJarSpec -> [(String, BS.ByteString)] -> IO (Either String BS.ByteString)
+compileJstgDocsViaModuleEnvelopePureBytes spec labeledDocs =
+  compileJstgDocsWithBootCachePureBytes spec Nothing labeledDocs
+
+-- | Compile mixed inputs to a standalone executable JAR using an
+-- optional warm 'PreloadedBootCache'.
+compileInputsWithBootCachePureBytes
+  :: PureEnvelopeToJarSpec
+  -> Maybe PreloadedBootCache
+  -> [FilePath]
+  -> Maybe BS.ByteString
+  -> IO (Either String BS.ByteString)
+compileInputsWithBootCachePureBytes spec mCache inputs mStdin = case inputs of
   [] -> return (Left "pure envelope-to-jar: no source files given")
   _ -> case [p | p <- inputs, p /= "-", not (isJstgInput p), not (".hs" `isSuffixOf` p)] of
     (bad : _) -> return (Left ("pure envelope-to-jar: unsupported input file extension: " ++ bad))
@@ -959,13 +1018,24 @@ compileInputsViaModuleEnvelopePureBytes spec inputs mStdin = case inputs of
             Right filePairs -> do
               let jstgInputs = stdinPairs ++ filePairs
               case (hsFiles, jstgInputs) of
-                (_, []) -> compileSourcesViaModuleEnvelopePureBytes spec hsFiles
-                ([], jstg) -> compileJstgDocsViaModuleEnvelopePureBytes spec jstg
+                (_, []) -> compileSourcesWithBootCachePureBytes spec mCache hsFiles
+                ([], jstg) -> compileJstgDocsWithBootCachePureBytes spec mCache jstg
                 (hs, jstg) -> do
                   emitted <- emitJstgForSourcesPure spec hs
                   case emitted of
                     Left why -> return (Left why)
                     Right pairs ->
-                      compileJstgDocsViaModuleEnvelopePureBytes spec (jstg ++ pairs)
+                      compileJstgDocsWithBootCachePureBytes spec mCache (jstg ++ pairs)
   where
     isJstgInput p = ".jstg.json" `isSuffixOf` p || ".jstg" `isSuffixOf` p
+
+-- | Compile mixed inputs to a standalone executable JAR: @.hs@
+-- files go through the frontend, @.jstg@ / @.jstg.json@ files and
+-- @-@ (stdin bytes passed as @Maybe BS.ByteString@) contribute
+-- JSTG documents directly, and anything else is refused. With only
+-- @.hs@ files this delegates to
+-- 'compileSourcesViaModuleEnvelopePureBytes' and produces
+-- byte-identical @.jar@ output.
+compileInputsViaModuleEnvelopePureBytes :: PureEnvelopeToJarSpec -> [FilePath] -> Maybe BS.ByteString -> IO (Either String BS.ByteString)
+compileInputsViaModuleEnvelopePureBytes spec inputs mStdin =
+  compileInputsWithBootCachePureBytes spec Nothing inputs mStdin

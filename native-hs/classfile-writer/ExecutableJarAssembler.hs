@@ -23,10 +23,14 @@
 -- @directory@, @filepath@) are used.
 module ExecutableJarAssembler
   ( ExecutableJarSpec (..)
+  , PreloadedBootCache (..)
+  , preloadBootCache
   , assembleExecutableJar
   , assembleExecutableJarBytes
+  , assembleExecutableJarCachedBytes
   , assembleExecutableJarPruned
   , assembleExecutableJarPrunedBytes
+  , assembleExecutableJarPrunedCachedBytes
   , checkClassPlacement
   , depRaws
   ) where
@@ -506,3 +510,149 @@ assembleExecutableJarPruned bootLinksStoredJar spec outJar = do
           case writeResult of
             Left err -> return (refuse ("cannot write " ++ outJar ++ ": " ++ show err))
             Right _ -> return (Right ())
+
+-- | Warm in-memory boot archive cache (Goal 0032 H3 & Goal 0034 H2):
+-- preloads and validates @boot-archive.jar@, optional
+-- @boot-links-stored.jar@ (including pre-parsed canonical 'LM.JVal'
+-- rows), @bcprov.jar@, RTS classes, native assets and licenses once
+-- in memory so subsequent compilations assemble standalone JARs with
+-- zero disk I/O for boot inputs.
+data PreloadedBootCache = PreloadedBootCache
+  { pbcBootEntries :: ![ZipEntryRaw]
+  , pbcBootKept :: ![ZipEntryRaw]
+  , pbcStoredLinks :: ![(FilePath, BS.ByteString)]
+  , pbcStoredLinkVals :: [LM.JVal]
+  , pbcDepEntries :: ![ZipEntryRaw]
+  , pbcRtsEntries :: ![ZipEntryRaw]
+  , pbcNativeEntries :: ![ZipEntryRaw]
+  , pbcLicenseEntries :: ![ZipEntryRaw]
+  } deriving (Show, Eq)
+
+-- | Read and validate the boot archive, optional stored boot links,
+-- dependency JAR, RTS classes directory, optional native directory
+-- and optional licenses directory once into a 'PreloadedBootCache'.
+preloadBootCache
+  :: FilePath
+  -> Maybe FilePath
+  -> FilePath
+  -> FilePath
+  -> Maybe FilePath
+  -> Maybe FilePath
+  -> IO (Either String PreloadedBootCache)
+preloadBootCache bootArchiveJar mBootLinksStoredJar bcprovJar rtsDir mNativeDir mLicensesDir = do
+  bootBytes <- readInputFile bootArchiveJar
+  storedBytesResult <- case mBootLinksStoredJar of
+    Nothing -> return (Right Nothing)
+    Just path -> fmap Just <$> readInputFile path
+  depBytes <- readInputFile bcprovJar
+  rts <- rtsRaws rtsDir
+  native <- nativeRaws mNativeDir
+  licenses <- licenseRaws mLicensesDir
+  return $ do
+    bootEntries <- bootBytes >>= bootRaws
+    dep <- depBytes >>= depRaws
+    rtsEntries <- rts
+    nativeEntries <- native
+    licenseEntries <- licenses
+    let bootKept =
+          [entry | entry <- bootEntries, not (".link.json" `isSuffixOf` zerPath entry)]
+    mStoredBytes <- storedBytesResult
+    (storedLinks, storedLinkVals) <- case mStoredBytes of
+      Nothing -> Right ([], [])
+      Just storedBytes -> do
+        links <- prunedBootLinks storedBytes
+        let lazyVals =
+              [ val
+              | (path, payload) <- links
+              , Right val <- [parseStoredJson path payload]
+              ]
+        Right (links, lazyVals)
+    Right PreloadedBootCache
+      { pbcBootEntries = bootEntries
+      , pbcBootKept = bootKept
+      , pbcStoredLinks = storedLinks
+      , pbcStoredLinkVals = storedLinkVals
+      , pbcDepEntries = dep
+      , pbcRtsEntries = rtsEntries
+      , pbcNativeEntries = nativeEntries
+      , pbcLicenseEntries = licenseEntries
+      }
+
+-- | Assemble unpruned standalone executable JAR bytes purely in memory
+-- from a warm 'PreloadedBootCache' and the user envelopes in @spec@,
+-- producing bytes identical to 'assembleExecutableJarBytes'.
+assembleExecutableJarCachedBytes
+  :: PreloadedBootCache -> ExecutableJarSpec -> Either String BS.ByteString
+assembleExecutableJarCachedBytes cache spec = do
+  user <- envelopeRaws spec
+  let boot = pbcBootEntries cache
+      rtsEntries = pbcRtsEntries cache
+      dep = pbcDepEntries cache
+      nativeEntries = pbcNativeEntries cache
+      licenseEntries = pbcLicenseEntries cache
+      combined = user ++ boot ++ rtsEntries ++ dep ++ nativeEntries ++ licenseEntries
+      paths = map zerPath combined
+  case length paths - Set.size (Set.fromList paths) of
+    0 -> Right ()
+    _ -> refuse "duplicate zip entry across assembly sources"
+  mapM_ (checkClassPlacement . zerPath) combined
+  case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
+    Left why -> refuse why
+    Right bytes -> Right bytes
+
+-- | Assemble pruned standalone executable JAR bytes purely in memory
+-- from a warm 'PreloadedBootCache' and the user envelopes in @spec@,
+-- producing bytes identical to 'assembleExecutableJarPrunedBytes'.
+assembleExecutableJarPrunedCachedBytes
+  :: PreloadedBootCache -> ExecutableJarSpec -> Either String BS.ByteString
+assembleExecutableJarPrunedCachedBytes cache spec = do
+  let bootEntries = pbcBootEntries cache
+      storedLinks = pbcStoredLinks cache
+      storedLinkVals = pbcStoredLinkVals cache
+  case storedLinks of
+    [] -> refuse "boot links archive contributes no entries"
+    _ -> Right ()
+  case [(zerPath e, zerCrc32 e, zerUncompSize e)
+        | e <- bootEntries, ".link.json" `isSuffixOf` zerPath e]
+    == [(path, crc32 payload, fromIntegral (BS.length payload))
+        | (path, payload) <- storedLinks] of
+    True -> Right ()
+    False -> refuse "stored boot links disagree with boot archive .link.json entries (path, CRC32 or uncompressed size)"
+  case length storedLinkVals == length storedLinks of
+    True -> Right ()
+    False -> refuse "boot links JSON parse refused"
+  user <- envelopeRaws spec
+  let bootKept = pbcBootKept cache
+      rtsEntries = pbcRtsEntries cache
+      dep = pbcDepEntries cache
+      nativeEntries = pbcNativeEntries cache
+      licenseEntries = pbcLicenseEntries cache
+      userLinks =
+        [(zerPath entry, zerPayload entry)
+        | entry <- user, ".link.json" `isSuffixOf` zerPath entry]
+      userKept =
+        [entry | entry <- user, not (".link.json" `isSuffixOf` zerPath entry)]
+      linkPaths = map fst storedLinks ++ map fst userLinks
+  entryVal <- case
+    [zerPayload entry | entry <- userKept, zerPath entry == "META-INF/ghcjvm/entry.json"] of
+    [payload] -> parseStoredJson "META-INF/ghcjvm/entry.json" payload
+    _ -> refuse "pruned assembly needs exactly one META-INF/ghcjvm/entry.json"
+  userLinkVals <- mapM (uncurry parseStoredJson) userLinks
+  let linkVals = storedLinkVals ++ userLinkVals
+  plan <- case Prune.planMetadataPrune entryVal linkVals of
+    Left why -> refuse ("metadata prune refused: " ++ why)
+    Right result -> Right result
+  let prunedVals = Prune.prunedLinks plan
+  case length prunedVals == length linkPaths of
+    True -> Right ()
+    False -> refuse "pruned link count disagrees with input link count"
+  prunedRaws <- mapM (uncurry prunedStoredRaw) (zip linkPaths prunedVals)
+  let combined = userKept ++ bootKept ++ prunedRaws ++ rtsEntries ++ dep ++ nativeEntries ++ licenseEntries
+      paths = map zerPath combined
+  case length paths - Set.size (Set.fromList paths) of
+    0 -> Right ()
+    _ -> refuse "duplicate zip entry across pruned assembly sources"
+  mapM_ (checkClassPlacement . zerPath) combined
+  case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
+    Left why -> refuse why
+    Right bytes -> Right bytes

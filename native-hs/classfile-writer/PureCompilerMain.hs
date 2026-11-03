@@ -1,17 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Standalone CLI for @jvm-unknown-java25-ghc@: the Goal 0030 Phase 14
--- bound-corpus driver. It compiles Haskell sources via the pinned
--- frontend plus the pinned module-envelope producer and assembles a
--- standalone executable JAR, with no Python, JDK, JVM or @jar@ call
--- on the compilation host.
+-- | Standalone CLI and persistent compiler daemon for
+-- @jvm-unknown-java25-ghc@: the Goal 0030 Phase 14 bound-corpus
+-- driver plus the Goal 0034 Stage B zero-Python native Haskell/C
+-- @ghcd@ daemon and thin @ghc@ client (@INV-COMP-006@).
 --
--- Usage: @jvm-unknown-java25-ghc [--prune] [-o OUT.jar] [-iDIR | -i DIR]
--- [--repo-root DIR] [--help] [--version] \<Src1.hs\> [Src2.hs ...]@.
--- When @-o@ is omitted the output defaults to the last source with
--- its extension replaced by @.jar@. The repository root is taken
--- from @--repo-root@, otherwise by walking up from the executable
--- path and the current directory until
--- @.build/boot-archive/frontend/bin/ghc-jvm-frontend@ is found.
+-- It compiles Haskell sources and JSTG inputs via the pinned frontend
+-- plus the pinned module-envelope producer and assembles a standalone
+-- executable JAR, with no Python, JDK, JVM or @jar@ call on the
+-- compilation host.
 module Main (main) where
 
 import Control.Exception (IOException, try)
@@ -25,11 +21,25 @@ import System.Environment (getArgs, getExecutablePath)
 import System.Exit (exitFailure, exitSuccess)
 import System.FilePath ((</>), (<.>), replaceExtension, takeDirectory)
 import System.IO (hPutStrLn, stderr)
-import JarWriter (decodeNameBytes)
+import ExecutableJarAssembler (PreloadedBootCache)
+import JarWriter (decodeNameBytes, encodeUtf8)
+import PureCompilerDaemon
+  ( DaemonCliMode (..)
+  , DaemonConfig (..)
+  , parseDaemonFlags
+  , resolveClientPath
+  , runDaemonClientCompile
+  , runDaemonServe
+  , runDaemonStatus
+  , runDaemonStop
+  , shouldUseDaemonByEnv
+  )
 import PureSourceToJar
   ( PureEnvelopeToJarSpec (..)
   , compileInputsViaModuleEnvelopePureBytes
+  , compileInputsWithBootCachePureBytes
   , compileJstgDocsViaModuleEnvelopePureBytes
+  , compileJstgDocsWithBootCachePureBytes
   , emitJstgForSourcesPure
   , parseJstgStreamDocs
   )
@@ -39,7 +49,9 @@ versionString = "jvm-unknown-java25-ghc 0.1.0"
 
 usageString :: String
 usageString =
-  "usage: jvm-unknown-java25-ghc [--prune] [-O0|-O1|-O2] [-o OUT.jar] [-iDIR | -i DIR]"
+  "usage: jvm-unknown-java25-ghc [--daemon|--no-daemon|--daemon-serve|--daemon-status|--daemon-stop]"
+    ++ " [--socket PATH] [--daemon-cores K] [--idle-timeout-ms MS]"
+    ++ " [--prune] [-O0|-O1|-O2] [-o OUT.jar] [-iDIR | -i DIR]"
     ++ " [--jstg-out DIR|-] [-ddump-jstg]"
     ++ " [--repo-root DIR] [--help] [--version] <Src1.hs|Doc1.jstg.json|-> [Src2.hs|Doc2.jstg ...]"
 
@@ -284,19 +296,33 @@ writeDocs dir docs = do
     [] -> return (Right ())
 
 -- | Write JAR bytes to @outJar@, creating parent directories as
+-- needed, returning an error string on failure.
+writeJarBytesEither :: FilePath -> BS.ByteString -> IO (Either String ())
+writeJarBytesEither outJar content = do
+  let outDir = takeDirectory outJar
+  dirOk <- if outDir /= ""
+    then do
+      mkResult <- try (createDirectoryIfMissing True outDir) :: IO (Either IOException ())
+      case mkResult of
+        Left err -> return (Left ("cannot create output dir: " ++ show err))
+        Right _ -> return (Right ())
+    else return (Right ())
+  case dirOk of
+    Left why -> return (Left why)
+    Right () -> do
+      writeResult <- try (BS.writeFile outJar content) :: IO (Either IOException ())
+      case writeResult of
+        Left err -> return (Left ("cannot write " ++ outJar ++ ": " ++ show err))
+        Right _ -> return (Right ())
+
+-- | Write JAR bytes to @outJar@, creating parent directories as
 -- needed.
 writeJarBytes :: FilePath -> BS.ByteString -> IO ()
 writeJarBytes outJar content = do
-  let outDir = takeDirectory outJar
-  when (outDir /= "") $ do
-    mkResult <- try (createDirectoryIfMissing True outDir) :: IO (Either IOException ())
-    case mkResult of
-      Left err -> die ("cannot create output dir: " ++ show err)
-      Right _ -> return ()
-  writeResult <- try (BS.writeFile outJar content) :: IO (Either IOException ())
-  case writeResult of
-    Left err -> die ("cannot write " ++ outJar ++ ": " ++ show err)
-    Right _ -> return ()
+  res <- writeJarBytesEither outJar content
+  case res of
+    Left why -> die why
+    Right () -> return ()
 
 -- | Compile mixed @.hs@ / @.jstg@ / stdin inputs and write the
 -- standalone executable JAR to @outJar@, creating parent
@@ -318,12 +344,6 @@ compileDocsAndWrite spec docs outJar = do
     Right content -> writeJarBytes outJar content
 
 -- | Run the compiler once the repository root and spec are known.
--- When @--jstg-out@ or @-ddump-jstg@ is active, the frontend runs
--- exactly ONCE: 'gatherJstgDocs' is called a single time, the
--- @--jstg-out@ / @-ddump-jstg@ outputs are written, and a requested
--- @.jar@ is compiled from the already-gathered documents (pure
--- @.hs@ compilations with no JSTG flags still go through
--- 'compileInputsViaModuleEnvelopePureBytes').
 runCompiler :: PureEnvelopeToJarSpec -> Options -> IO ()
 runCompiler spec opts = do
   let inputs = optSources opts
@@ -375,9 +395,163 @@ runCompiler spec opts = do
                       Right _ -> compileDocsAndWrite spec docs outJar
           False -> compileAndWrite spec inputs mStdin outJar
 
+-- | Execute one compiler job inside the persistent daemon using its
+-- warm 'PreloadedBootCache' without mutating process-global @cwd@,
+-- @stdout@ or @stderr@.
+executeDaemonCompileJob
+  :: FilePath
+  -> Maybe PreloadedBootCache
+  -> FilePath
+  -> [String]
+  -> BS.ByteString
+  -> IO (Int, BS.ByteString, BS.ByteString, Bool)
+executeDaemonCompileJob daemonRepo mBootCache clientCwd normArgs stdinBytes =
+  case parseArgs normArgs of
+    Left "__help__" ->
+      return (0, encodeUtf8Bs (usageString ++ "\n"), BS.empty, False)
+    Left "__version__" ->
+      return (0, encodeUtf8Bs (versionString ++ "\n"), BS.empty, False)
+    Left why ->
+      return (1, BS.empty, encodeUtf8Bs ("jvm-unknown-java25-ghc: " ++ why ++ "\n" ++ usageString ++ "\n"), False)
+    Right rawOpts -> do
+      let rawInputs = optSources rawOpts
+          rawOut = case optOut rawOpts of
+            Just out -> out
+            Nothing -> defaultOutputJar rawInputs
+          resolvedOut = resolveClientPath clientCwd rawOut
+          resolvedInputs = map (resolveClientPath clientCwd) rawInputs
+          resolvedIncludes = map (resolveClientPath clientCwd) (optIncludes rawOpts)
+          resolvedJstgOut = case optJstgOut rawOpts of
+            Nothing -> Nothing
+            Just "-" -> Just "-"
+            Just dir -> Just (resolveClientPath clientCwd dir)
+          opts = rawOpts
+            { optOut = Just resolvedOut
+            , optIncludes = resolvedIncludes
+            , optSources = resolvedInputs
+            , optJstgOut = resolvedJstgOut
+            }
+          mStdin = if "-" `elem` resolvedInputs then Just stdinBytes else Nothing
+          shouldCompileJar = isJust (optOut rawOpts) || isNothing (optJstgOut rawOpts)
+          hasCache = isJust mBootCache
+      repoResult <- case optRepoRoot rawOpts of
+        Nothing -> return (Right daemonRepo)
+        Just r -> findRepoRoot (Just (resolveClientPath clientCwd r))
+      case repoResult of
+        Left why -> return (1, BS.empty, errLine why, False)
+        Right repo -> do
+          specResult <- buildSpec repo opts
+          case specResult of
+            Left why -> return (1, BS.empty, errLine why, False)
+            Right spec -> case optJstgOut opts of
+              Just "-" -> do
+                docsResult <- gatherJstgDocs spec resolvedInputs mStdin
+                case docsResult of
+                  Left why -> return (1, BS.empty, errLine why, False)
+                  Right docs -> do
+                    let outPayload = BS.concat [ensureNewline bytes | (_, bytes) <- docs]
+                    if not shouldCompileJar
+                      then return (0, outPayload, BS.empty, False)
+                      else do
+                        jarRes <- compileJstgDocsWithBootCachePureBytes spec mBootCache docs
+                        case jarRes of
+                          Left why -> return (1, BS.empty, errLine why, False)
+                          Right jarBytes -> do
+                            wRes <- writeJarBytesEither resolvedOut jarBytes
+                            case wRes of
+                              Left why -> return (1, BS.empty, errLine why, False)
+                              Right () -> return (0, outPayload, BS.empty, hasCache)
+              Just dir -> do
+                docsResult <- gatherJstgDocs spec resolvedInputs mStdin
+                case docsResult of
+                  Left why -> return (1, BS.empty, errLine why, False)
+                  Right docs -> do
+                    mkResult <- try (createDirectoryIfMissing True dir) :: IO (Either IOException ())
+                    case mkResult of
+                      Left err -> return (1, BS.empty, errLine ("cannot create JSTG output dir " ++ dir ++ ": " ++ show err), False)
+                      Right _ -> do
+                        writeResult <- writeDocs dir docs
+                        case writeResult of
+                          Left why -> return (1, BS.empty, errLine why, False)
+                          Right _ ->
+                            if not shouldCompileJar
+                              then return (0, BS.empty, BS.empty, False)
+                              else do
+                                jarRes <- compileJstgDocsWithBootCachePureBytes spec mBootCache docs
+                                case jarRes of
+                                  Left why -> return (1, BS.empty, errLine why, False)
+                                  Right jarBytes -> do
+                                    wRes <- writeJarBytesEither resolvedOut jarBytes
+                                    case wRes of
+                                      Left why -> return (1, BS.empty, errLine why, False)
+                                      Right () -> return (0, BS.empty, BS.empty, hasCache)
+              Nothing -> case optDumpJstg opts of
+                True -> do
+                  docsResult <- gatherJstgDocs spec resolvedInputs mStdin
+                  case docsResult of
+                    Left why -> return (1, BS.empty, errLine why, False)
+                    Right docs -> do
+                      let dumpDir = case takeDirectory resolvedOut of
+                            "" -> clientCwd
+                            d -> d
+                      mkResult <- try (createDirectoryIfMissing True dumpDir) :: IO (Either IOException ())
+                      case mkResult of
+                        Left err -> return (1, BS.empty, errLine ("cannot create JSTG dump dir " ++ dumpDir ++ ": " ++ show err), False)
+                        Right _ -> do
+                          writeResult <- writeDocs dumpDir docs
+                          case writeResult of
+                            Left why -> return (1, BS.empty, errLine why, False)
+                            Right _ -> do
+                              jarRes <- compileJstgDocsWithBootCachePureBytes spec mBootCache docs
+                              case jarRes of
+                                Left why -> return (1, BS.empty, errLine why, False)
+                                Right jarBytes -> do
+                                  wRes <- writeJarBytesEither resolvedOut jarBytes
+                                  case wRes of
+                                    Left why -> return (1, BS.empty, errLine why, False)
+                                    Right () -> return (0, BS.empty, BS.empty, hasCache)
+                False -> do
+                  jarRes <- compileInputsWithBootCachePureBytes spec mBootCache resolvedInputs mStdin
+                  case jarRes of
+                    Left why -> return (1, BS.empty, errLine why, False)
+                    Right jarBytes -> do
+                      wRes <- writeJarBytesEither resolvedOut jarBytes
+                      case wRes of
+                        Left why -> return (1, BS.empty, errLine why, False)
+                        Right () -> return (0, BS.empty, BS.empty, hasCache)
+  where
+    encodeUtf8Bs :: String -> BS.ByteString
+    encodeUtf8Bs s = case encodeUtf8 s of
+      Right bs -> bs
+      Left _ -> BS.empty
+    errLine :: String -> BS.ByteString
+    errLine why = encodeUtf8Bs ("jvm-unknown-java25-ghc: " ++ why ++ "\n")
+
 main :: IO ()
 main = do
-  args <- getArgs
+  rawArgs <- getArgs
+  case parseDaemonFlags rawArgs of
+    Left why -> do
+      hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ why)
+      hPutStrLn stderr usageString
+      exitFailure
+    Right daemonCfg -> case dcMode daemonCfg of
+      ModeDaemonServe ->
+        runDaemonServe findRepoRoot executeDaemonCompileJob daemonCfg
+      ModeDaemonStatus ->
+        runDaemonStatus daemonCfg
+      ModeDaemonStop ->
+        runDaemonStop daemonCfg
+      ModeDaemonClient ->
+        runDaemonClientCompile findRepoRoot daemonCfg
+      ModeDirectCompile -> do
+        useDaemonEnv <- shouldUseDaemonByEnv daemonCfg
+        if useDaemonEnv
+          then runDaemonClientCompile findRepoRoot daemonCfg
+          else runDirectCli (dcRemainingArgs daemonCfg)
+
+runDirectCli :: [String] -> IO ()
+runDirectCli args =
   case parseArgs args of
     Left "__help__" -> do
       putStrLn usageString

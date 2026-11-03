@@ -41,8 +41,10 @@
 -- archive. Pure legs only: no @java@ call, no oracle weakening.
 module Main (main) where
 
-import Control.Exception (IOException, bracket, evaluate, finally, try)
-import Control.Monad (forM_, unless, when)
+import Control.Concurrent (forkIO)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Control.Exception (IOException, SomeException, bracket, evaluate, finally, try)
+import Control.Monad (forM, forM_, unless, when)
 import Data.Bits (shiftL)
 import Data.Char (chr, isSpace, ord)
 import qualified Data.ByteString as BS
@@ -88,8 +90,12 @@ import JarWriter
   )
 import ExecutableJarAssembler
   ( ExecutableJarSpec (..)
+  , PreloadedBootCache (..)
+  , preloadBootCache
   , assembleExecutableJarBytes
+  , assembleExecutableJarCachedBytes
   , assembleExecutableJarPrunedBytes
+  , assembleExecutableJarPrunedCachedBytes
   , checkClassPlacement
   , depRaws
   )
@@ -100,9 +106,11 @@ import EnvelopePackager
   , packageEnvelope
   , packageEnvelopesToJar
   )
+import PureCompilerDaemon (normalizeDaemonArgv)
 import PureSourceToJar
   ( PureSourceToJarSpec (..)
   , PureEnvelopeToJarSpec (..)
+  , compileAstDocInMemoryPureBytes
   , compileSourceToJarPureBytes
   , compileSourcesViaModuleEnvelopePureBytes
   )
@@ -2406,6 +2414,7 @@ testPureSourceToJar dir = do
       let outFresh = dir </> "HelloFromSourcePure.jar"
       BS.writeFile outFresh jar1
       putStrLn ("ClassFileWriterCheck: wrote " ++ outFresh)
+      testInMemoryAstHandoff spec jar1
       writeFile srcHs changedGreeting
       jarChanged <- expectRightIO "changed greeting compiles" (compileSourceToJarPureBytes spec srcHs)
       assert "changed greeting uses fresh source" (jarChanged /= jar1)
@@ -2429,6 +2438,115 @@ testPureSourceToJar dir = do
     stagedDirs parent = do
       names <- listDirectory parent
       pure (sort (filter ("ghc-jvm-pure-src-stage" `isPrefixOf`) names))
+
+-- | Direct in-memory @AstDoc -> PackagedEnvelope -> JarBytes@ handoff
+-- and warm boot-archive cache equivalence (Goal 0032 H1/H3 & Goal 0034
+-- H2): prove that 'preloadBootCache' plus 'compileAstDocInMemoryPureBytes'
+-- and 'assembleExecutableJarPrunedCachedBytes' produce @.jar@ bytes
+-- 100% byte-identical to 'compileSourceToJarPureBytes' and
+-- 'assembleExecutableJarPrunedBytes' with zero intermediate
+-- @.jstg.json@ or @.env.json@ staging files.
+testInMemoryAstHandoff :: PureSourceToJarSpec -> BS.ByteString -> IO ()
+testInMemoryAstHandoff spec expectedSourceJar = do
+  cacheResult <- preloadBootCache
+    (pstjBootArchiveJar spec)
+    (Just ".build/boot-archive/boot-links-stored.jar")
+    (pstjBcprovJar spec)
+    (pstjRtsClassesDir spec)
+    (pstjNativeDir spec)
+    (pstjLicensesDir spec)
+  cache <- expectRight "preloadBootCache succeeds" cacheResult
+  assert "preloaded boot cache carries >200 boot entries"
+    (length (pbcBootEntries cache) > 200)
+  assert "preloaded boot cache carries >200 stored link entries"
+    (length (pbcStoredLinks cache) > 200)
+  doc <- readHelloDoc
+  tmp <- getTemporaryDirectory
+  beforeNames <- listDirectory tmp
+  let stagesBefore = sort (filter ("ghc-jvm-pure-src-stage" `isPrefixOf`) beforeNames)
+  inMemCached <- expectRight "compileAstDocInMemoryPureBytes (cached)"
+    =<< compileAstDocInMemoryPureBytes spec (Just cache) doc
+  inMemUncached <- expectRight "compileAstDocInMemoryPureBytes (uncached)"
+    =<< compileAstDocInMemoryPureBytes spec Nothing doc
+  afterNames <- listDirectory tmp
+  let stagesAfter = sort (filter ("ghc-jvm-pure-src-stage" `isPrefixOf`) afterNames)
+  assert "in-memory AstDoc handoff creates zero staging directories"
+    (stagesAfter == stagesBefore)
+  assert "in-memory cached JAR matches uncached JAR byte-for-byte"
+    (inMemCached == inMemUncached)
+  assert "in-memory AstDoc handoff matches compileSourceToJarPureBytes byte-for-byte"
+    (inMemCached == expectedSourceJar)
+  env <- helloEnvelope
+  let execSpec = ExecutableJarSpec
+        { ejsBootArchiveJar = pstjBootArchiveJar spec
+        , ejsEnvelopes = [env]
+        , ejsEntryModuleName = "Main"
+        , ejsEntrySymbol = "main"
+        , ejsRtsClassesDir = pstjRtsClassesDir spec
+        , ejsBcprovJar = pstjBcprovJar spec
+        , ejsNativeDir = pstjNativeDir spec
+        , ejsLicensesDir = pstjLicensesDir spec
+        }
+  unprunedCached <- expectRight "assembleExecutableJarCachedBytes"
+    (assembleExecutableJarCachedBytes cache execSpec)
+  assert "cached unpruned assembly is byte-identical to compileSourceToJarPureBytes"
+    (unprunedCached == expectedSourceJar)
+  bracket mintSourceDir removeDirectoryRecursive $ \synthDir -> do
+    helperRows <- expectRight "pureHelperEnv packages" (packageEnvelope pureHelperEnv)
+    let toStoredRaw (p, b) = ZipEntryRaw p 0 (crc32 b) (fromIntegral (BS.length b)) b
+        synthBootRaws = map toStoredRaw helperRows
+        synthLinkRaws = [toStoredRaw (p, b) | (p, b) <- helperRows, ".link.json" `isSuffixOf` p]
+    synthBootBytes <- expectRight "synth boot jar writes" (writeJarRaw synthBootRaws)
+    synthLinksBytes <- expectRight "synth boot links jar writes" (writeJarRaw synthLinkRaws)
+    let synthBootJar = synthDir </> "synth-boot.jar"
+        synthLinksJar = synthDir </> "synth-boot-links.jar"
+    BS.writeFile synthBootJar synthBootBytes
+    BS.writeFile synthLinksJar synthLinksBytes
+    synthCacheRes <- preloadBootCache
+      synthBootJar
+      (Just synthLinksJar)
+      (pstjBcprovJar spec)
+      (pstjRtsClassesDir spec)
+      (pstjNativeDir spec)
+      (pstjLicensesDir spec)
+    synthCache <- expectRight "synth preloadBootCache succeeds" synthCacheRes
+    assert "synth preloaded boot cache parses link values"
+      (length (pbcStoredLinkVals synthCache) == 1)
+    let mainRootIdent = LM.Identity "binding" "main" ":Main" "main" "v" Nothing Nothing
+        synthMainEnv = pureMainEnv
+          { peModule = "Main"
+          , peOwner = "hs/main/Main"
+          , peMethods = [pureMainEntry { fmOwner = "hs/main/Main", fmBinding = mainRootIdent }]
+          , peBindings =
+            [ LM.Binding
+                mainRootIdent
+                [pureStepIdent]
+                LM.KindFunction
+                (Just 0)
+                (Just 1)
+                (Just ["int"])
+                (Just ["int"])
+                Nothing
+                Nothing
+            ]
+          , peEntry = Just ("Main", mainRootIdent, 0)
+          }
+        synthExecSpec = ExecutableJarSpec
+          { ejsBootArchiveJar = synthBootJar
+          , ejsEnvelopes = [synthMainEnv]
+          , ejsEntryModuleName = "Main"
+          , ejsEntrySymbol = "main"
+          , ejsRtsClassesDir = pstjRtsClassesDir spec
+          , ejsBcprovJar = pstjBcprovJar spec
+          , ejsNativeDir = pstjNativeDir spec
+          , ejsLicensesDir = pstjLicensesDir spec
+          }
+    prunedDisk <- expectRight "assembleExecutableJarPrunedBytes"
+      =<< assembleExecutableJarPrunedBytes synthLinksJar synthExecSpec
+    prunedCached <- expectRight "assembleExecutableJarPrunedCachedBytes"
+      (assembleExecutableJarPrunedCachedBytes synthCache synthExecSpec)
+    assert "cached pruned assembly is byte-identical to disk pruned assembly"
+      (prunedCached == prunedDisk)
 
 -- | Run one CLI invocation, refusing non-zero exits.
 runBoundCli :: FilePath -> FilePath -> [String] -> IO ()
@@ -2786,6 +2904,108 @@ testJstgRoundTripAndPipeCli dir cliExe includeDir entrySrc catchMain cliBytes pr
       assert "stdin default output Main.jar is created" stdinJarExists
       stdinJarBytes <- BS.readFile (pipeWork </> "Main.jar")
       assert "stdin default output is byte-identical" (stdinJarBytes == cliBytes)
+    testZeroPythonNativeGhcdDaemon dir cliExe cliBytes
+
+-- | Zero-Python native Haskell/C @ghcd@ daemon and thin @ghc@ client
+-- check (Goal 0034 Stage B, @INV-COMP-006@): runs inside
+-- 'withFailingToolPath' (where @python@, @python3@, @java@, @javac@
+-- and @jar@ on @PATH@ are failing shims), auto-spawns the native
+-- @jvm-unknown-java25-ghc@ daemon (@--daemon --socket \<sock\>
+-- --daemon-cores 2@) on a cold socket, fires 6 concurrent client
+-- processes with nested @-j8@ flags, verifies all 6 succeed and emit
+-- @.jar@ files byte-identical to @--no-daemon@, inspects
+-- @--daemon-status@ (@peak_active_jobs <= 2@, @completed_jobs >= 6@,
+-- @cache_hits >= 6@, @warm_boot_entries > 200@), verifies piped stdin
+-- compilation through the daemon, and stops the daemon cleanly with
+-- @--daemon-stop@.
+testZeroPythonNativeGhcdDaemon :: FilePath -> FilePath -> BS.ByteString -> IO ()
+testZeroPythonNativeGhcdDaemon dir cliExe cliBytes = do
+  assert "normalizeDaemonArgv strips nested -j/--jobs/-jsem and daemon flags"
+    (normalizeDaemonArgv
+      [ "--daemon"
+      , "--socket", "/tmp/ghcd.sock"
+      , "--daemon-cores", "2"
+      , "--idle-timeout-ms=5000"
+      , "-j8"
+      , "-j", "4"
+      , "--jobs", "16"
+      , "--jobs=32"
+      , "-jsem", "semA"
+      , "-jsem=semB"
+      , "-O1"
+      , "Main.hs"
+      ] == ["-O1", "Main.hs"])
+  bracket mintSourceDir removeDirectoryRecursive $ \work -> do
+    let sockPath = work </> "ghcd.sock"
+        srcHs = work </> "Main.hs"
+    writeFile srcHs freshGreeting
+    let stopDaemon = do
+          _ <- try (runBoundCli cliExe work ["--daemon-stop", "--socket", sockPath])
+            :: IO (Either SomeException ())
+          pure ()
+    (`finally` stopDaemon) $ do
+      let indices = [1 .. 6] :: [Int]
+      mvars <- forM indices $ \i -> do
+        mv <- newEmptyMVar
+        let outJar = work </> ("Out" ++ show i ++ ".jar")
+        _ <- forkIO $ do
+          res <- try (runBoundCli cliExe work
+            [ "--daemon"
+            , "--socket", sockPath
+            , "--daemon-cores", "2"
+            , "-j8"
+            , "-o", outJar
+            , srcHs
+            ]) :: IO (Either SomeException ())
+          putMVar mv (i, outJar, res)
+        pure mv
+      results <- forM mvars takeMVar
+      forM_ results $ \(i, outJar, res) -> do
+        case res of
+          Left ex -> ioError (userError ("daemon client " ++ show i ++ " failed: " ++ show ex))
+          Right () -> do
+            exists <- doesFileExist outJar
+            assert ("daemon client " ++ show i ++ " wrote jar") exists
+            jarBytes <- BS.readFile outJar
+            assert ("daemon client " ++ show i ++ " jar is byte-identical to --no-daemon")
+              (jarBytes == cliBytes)
+      statusBytes <- runCliCapture cliExe work ["--daemon-status", "--socket", sockPath]
+      let statusText = trim (map (chr . fromIntegral) (BS.unpack statusBytes))
+      statusVal <- expectRight "daemon status JSON parses" (LM.parseCanonical statusText)
+      statusMap <- case statusVal of
+        LM.JObj m -> pure m
+        _ -> ioError (userError ("daemon status is not a JSON object: " ++ statusText))
+      let lookupInt key = case lookup key statusMap of
+            Just (LM.JNum n) -> pure n
+            _ -> ioError (userError ("missing integer key " ++ key ++ " in daemon status: " ++ statusText))
+      assert "daemon status reports ok"
+        (lookup "status" statusMap == Just (LM.JStr "ok"))
+      maxJobs <- lookupInt "max_jobs"
+      peakActive <- lookupInt "peak_active_jobs"
+      completedJobs <- lookupInt "completed_jobs"
+      cacheHits <- lookupInt "cache_hits"
+      warmEntries <- lookupInt "warm_boot_entries"
+      assert "daemon max_jobs is 2" (maxJobs == 2)
+      assert "daemon peak_active_jobs respects K=2 bound (Goal 0034 H3)"
+        (peakActive >= 1 && peakActive <= 2)
+      assert "daemon completed_jobs >= 6" (completedJobs >= 6)
+      assert "daemon cache_hits >= 6 (Goal 0034 H2 warm boot cache)" (cacheHits >= 6)
+      assert "daemon warm_boot_entries > 200 (Goal 0034 H2)" (warmEntries > 200)
+      piped <- runCliCapture cliExe work
+        ["--daemon", "--socket", sockPath, "--jstg-out", "-", srcHs]
+      assert "daemon --jstg-out - emits nonempty stdout" (not (BS.null piped))
+      let outDaemonPipe = dir </> "HelloFromDaemonPipePure.jar"
+      runCliWithStdin cliExe work piped
+        ["--daemon", "--socket", sockPath, "-o", outDaemonPipe, "-"]
+      daemonPipeBytes <- BS.readFile outDaemonPipe
+      assert "daemon piped stdin compilation is byte-identical"
+        (daemonPipeBytes == cliBytes)
+      putStrLn ("ClassFileWriterCheck: wrote " ++ outDaemonPipe)
+      runBoundCli cliExe work ["--daemon-stop", "--socket", sockPath]
+      statusAfterStop <- runCliExpectFail cliExe work Nothing
+        ["--daemon-status", "--socket", sockPath]
+      assert "daemon status fails after stop"
+        ("daemon is not running" `isInfixOf` statusAfterStop)
 
 runChecks :: IO ()
 runChecks = do
