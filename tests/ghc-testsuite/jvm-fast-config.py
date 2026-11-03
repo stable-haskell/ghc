@@ -87,6 +87,10 @@ config.target_wrapper = ""
 # Upstream tempfile use (caller-owned TMPDIR, not the read-only symlinked
 # discovery tree); make normally supplies this bit of build-system state.
 config.local = False
+config.platform = "jvm-unknown-java25"
+config.os = "java"
+config.arch = "jvm"
+config.wordsize = "64"
 config.compile_ways = ["normal"]
 config.run_ways = ["normal"]
 config.cmdline_ways = ["normal"]

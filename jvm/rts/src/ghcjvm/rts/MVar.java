@@ -151,15 +151,39 @@ public final class MVar implements Blocker {
     }
   }
 
+  private static boolean hasGeneratedReturnFrame(Fiber f) {
+    if (f.stackDepthRefs() <= 0) {
+      return false;
+    }
+    Info top = f.topInfo();
+    if (top == null || top.code == null) {
+      return false;
+    }
+    String cls = top.code.getClass().getName();
+    return cls.startsWith("hs.")
+        || cls.startsWith("ghcjvm.gen.")
+        || top.code instanceof ThunkUpdate
+        || top.code instanceof CatchFrame
+        || top.code instanceof MaskFrame
+        || top.code instanceof UnderflowFrame
+        || top.code instanceof Stop;
+  }
+
   public int take(Fiber f) {
     synchronized (RtsLock.LOCK) {
       if (STATE.compareAndSet(this, FULL, EMPTY)) {
         Object v = value;
         value = null;
         f.r[0] = v;
+        f.r[1] = null;
         trace.add("mvar-take");
         wakePutterLocked();
         return Abi.CONTINUE;
+      }
+      if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
+        f.next = MVarPutResume.takeFrame();
+        f.r[0] = null;
+        f.r[1] = this;
       }
       return parkLocked(f, takeQ, false, "mvar-block-take");
     }
@@ -169,8 +193,14 @@ public final class MVar implements Blocker {
     synchronized (RtsLock.LOCK) {
       if ((int) STATE.getAcquire(this) == FULL) {
         f.r[0] = value;
+        f.r[1] = null;
         trace.add("mvar-read");
         return Abi.CONTINUE;
+      }
+      if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
+        f.next = MVarPutResume.readFrame();
+        f.r[0] = null;
+        f.r[1] = this;
       }
       return parkLocked(f, readQ, true, "mvar-block-read");
     }
@@ -361,6 +391,7 @@ public final class MVar implements Blocker {
   private void postHandOff(Waiter w, Object v) {
     Fiber fiber = w.fiber;
     fiber.r[0] = v;
+    fiber.r[1] = null;
     postWake(w);
   }
 

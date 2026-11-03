@@ -528,6 +528,7 @@ public final class UpstreamTestsuiteBatchDriver {
     }
     System.err.println("upstream-batch-driver: prune index boot_bindings=" + prune.byKey.size()
         + " boot_manifests=" + prune.manifests.size() + " flush_roots=" + prune.flushKeys.size());
+    System.setProperty("ghcjvm.allowUserFfi", "true");
 
     ServerSocket server = null;
     int boundPort = -1;

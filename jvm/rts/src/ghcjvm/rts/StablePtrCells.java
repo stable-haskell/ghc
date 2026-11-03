@@ -145,6 +145,9 @@ public final class StablePtrCells {
    * then the shared lifted load.
    */
   public static Object indexStablePtrArray(Object carrier, long index) {
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+      return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
+    }
     ByteArray ba = asBA(carrier, "indexStablePtrArray#");
     Addr base = ba.immutableContents();
     NativeSegment owner = (NativeSegment) base.owner;
@@ -160,6 +163,9 @@ public final class StablePtrCells {
    * then the shared lifted load (F-P1 with the index form).
    */
   public static Object readStablePtrArray(Object carrier, long index) {
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+      return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
+    }
     ByteArray ba = asBA(carrier, "readStablePtrArray#");
     Addr base = ba.mutableContents();
     NativeSegment owner = (NativeSegment) base.owner;
@@ -175,6 +181,10 @@ public final class StablePtrCells {
    * merge; other cells stay). A later load returns the identical carrier.
    */
   public static void writeStablePtrArray(Object carrier, long index, Object value) {
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+      ByteArrayOps.writeInt64(carrier, index, value instanceof Addr a ? a.wordBits() : 0L);
+      return;
+    }
     ByteArray ba = asBA(carrier, "writeStablePtrArray#");
     Addr base = ba.mutableContents();
     refuseNullValue(value, "writeStablePtrArray#");
@@ -190,6 +200,9 @@ public final class StablePtrCells {
    * exact-offset lookup).
    */
   public static Object indexWord8ArrayAsStablePtr(Object carrier, long byteOffset) {
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+      return Addr.pure(ByteArrayOps.asInt64(carrier, byteOffset));
+    }
     ByteArray ba = asBA(carrier, "indexWord8ArrayAsStablePtr#");
     Addr base = ba.immutableContents();
     NativeSegment owner = (NativeSegment) base.owner;
@@ -204,6 +217,9 @@ public final class StablePtrCells {
    * with the index form).
    */
   public static Object readWord8ArrayAsStablePtr(Object carrier, long byteOffset) {
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+      return Addr.pure(ByteArrayOps.asInt64(carrier, byteOffset));
+    }
     ByteArray ba = asBA(carrier, "readWord8ArrayAsStablePtr#");
     Addr base = ba.mutableContents();
     NativeSegment owner = (NativeSegment) base.owner;
@@ -218,6 +234,10 @@ public final class StablePtrCells {
    * byte offset with the full 8-byte cell in span (unaligned-tolerant).
    */
   public static void writeWord8ArrayAsStablePtr(Object carrier, long byteOffset, Object value) {
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+      ByteArrayOps.writeAsInt64(carrier, byteOffset, value instanceof Addr a ? a.wordBits() : 0L);
+      return;
+    }
     ByteArray ba = asBA(carrier, "writeWord8ArrayAsStablePtr#");
     Addr base = ba.mutableContents();
     refuseNullValue(value, "writeWord8ArrayAsStablePtr#");

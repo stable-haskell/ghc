@@ -234,6 +234,19 @@ public final class ByteArray {
     return frozen;
   }
 
+  boolean sharesStorageWith(ByteArray other) {
+    return other != null && this.words == other.words;
+  }
+
+  boolean sharesNativeOwner(Addr addr) {
+    if (addr == null || addr.profile != Addr.Profile.NATIVE) {
+      return false;
+    }
+    synchronized (pin) {
+      return pin.nativeOwner != null && pin.nativeOwner == addr.owner;
+    }
+  }
+
   public boolean isPinned() {
     synchronized (pin) {
       return pin.pinned;

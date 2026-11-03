@@ -11,16 +11,42 @@ public final class MVarPutResume extends Code implements ResumePoint {
   private static final MVarPutResume CODE = new MVarPutResume();
   private static final Info FRAME =
       Info.block(CODE, 0, Abi.RETURN_POINT, "<mvar-put-resume>", 0, 2, 0, 0);
+  private static final Info TAKE_FRAME =
+      Info.block(CODE, 1, Abi.RETURN_POINT, "<mvar-take-resume>", 0, 2, 0, 0);
+  private static final Info READ_FRAME =
+      Info.block(CODE, 2, Abi.RETURN_POINT, "<mvar-read-resume>", 0, 2, 0, 0);
 
   private MVarPutResume() {}
 
   public static Info frame() { return FRAME; }
 
+  public static Info takeFrame() { return TAKE_FRAME; }
+
+  public static Info readFrame() { return READ_FRAME; }
+
   @Override public Info info() { return FRAME; }
 
-  @Override public Info info(int label) { return FRAME; }
+  @Override public Info info(int label) {
+    return switch (label) {
+      case 0 -> FRAME;
+      case 1 -> TAKE_FRAME;
+      case 2 -> READ_FRAME;
+      default -> throw new IllegalArgumentException("MVarPutResume label " + label);
+    };
+  }
 
   @Override public int run(int label, Fiber f) {
+    if (label == 1 || label == 2) {
+      Object pending = f.r[1];
+      if (pending == null) {
+        return Abi.RETURN;
+      }
+      if (!(pending instanceof MVar mvar)) {
+        return f.fault("MVar take/read resume without a pending MVar");
+      }
+      int status = (label == 1) ? mvar.take(f) : mvar.read(f);
+      return status == Abi.CONTINUE ? Abi.RETURN : status;
+    }
     Object pending = f.r[0];
     if (pending == null) {
       return Abi.RETURN;

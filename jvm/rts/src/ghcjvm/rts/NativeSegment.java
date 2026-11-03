@@ -107,6 +107,17 @@ public final class NativeSegment implements AutoCloseable {
   }
 
   /**
+   * Package-private bridge for external C symbol/pointer segments resolved or
+   * returned by FFM downcalls (`INV-FFI-001`).
+   */
+  static NativeSegment borrowExternal(MemorySegment external) {
+    if (external == null) {
+      throw new IllegalArgumentException("borrowed external segment must not be null");
+    }
+    return new NativeSegment(external);
+  }
+
+  /**
    * Trusted package-private bridge for {@code ByteArray}'s pinned storage:
    * {@code exactView} is the exact-capacity logical slice and {@code storage}
    * the proven envelope with the identical allocation gate from the same

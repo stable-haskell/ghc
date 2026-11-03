@@ -1435,7 +1435,11 @@ public final class Linker {
           throw new Refused("static " + prettyKey(k) + " puts a label in a value field");
         }
         String name = Json.str(am.get("label"), "label");
-        if (!"libdwPoolRelease".equals(name) && !"backtraceFree".equals(name)) {
+        if (!"libdwPoolRelease".equals(name)
+            && !"backtraceFree".equals(name)
+            && !(Boolean.getBoolean("ghcjvm.allowUserFfi")
+                && !name.isEmpty()
+                && !"enabled_capabilities".equals(name))) {
           throw new Refused("static " + prettyKey(k) + " names unknown label " + name);
         }
         resolved.add(StaticArg.target(StaticArg.LABEL, name, null, -1));
@@ -1641,6 +1645,12 @@ public final class Linker {
     }
     if ("backtraceFree".equals(name)) {
       return LibdwDisabled.backtraceFreeAddress();
+    }
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")
+        && name != null
+        && !name.isEmpty()
+        && !"enabled_capabilities".equals(name)) {
+      return MallocOps.resolveLabel(name);
     }
     throw new Refused("static " + prettyKey(key) + " names unknown label " + name);
   }

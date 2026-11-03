@@ -154,6 +154,10 @@ final class Codegen {
       MethodTypeDesc.of(CD_ADDR, CD_long);
   static final MethodTypeDesc MT_MALLOCOPS_FREE =
       MethodTypeDesc.of(CD_void, CD_ADDR);
+  static final MethodTypeDesc MT_MALLOCOPS_RESOLVE_LABEL =
+      MethodTypeDesc.of(CD_ADDR, CD_String);
+  static final MethodTypeDesc MT_MALLOCOPS_INVOKE_FOREIGN =
+      MethodTypeDesc.of(CD_Object, CD_String, CD_String, CD_Object.arrayType());
   static final ClassDesc CD_MEMMOVEOPS = ClassDesc.of("ghcjvm.rts.MemMoveOps");
   static final MethodTypeDesc MT_MEMMOVEOPS_MOVE =
       MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_ADDR, CD_long);
@@ -4772,6 +4776,15 @@ final class Codegen {
     } else if (Admission.LIBDW_BACKTRACE_FREE_LABEL.equals(l.labelName())
         && "function".equals(l.labelWhat())) {
       method = "backtraceFreeAddress";
+    } else if (Boolean.getBoolean("ghcjvm.allowUserFfi")
+        && l.labelName() != null
+        && !l.labelName().isEmpty()
+        && ("function".equals(l.labelWhat()) || "data".equals(l.labelWhat()))) {
+      Local out = m.alloc(true);
+      m.cb.ldc(l.labelName());
+      m.cb.invokestatic(CD_MALLOCOPS, "resolveLabel", MT_MALLOCOPS_RESOLVE_LABEL);
+      m.cb.astore(out.slot());
+      return new Val(out, null);
     } else {
       throw new Failure("literal label " + l.labelName());
     }
@@ -5381,8 +5394,126 @@ final class Codegen {
       emitPerformGcForeign(op, k, m);
     } else if (Admission.SET_MAIN_THREAD_LABEL.equals(label)) {
       emitSetMainThread(op, k, m);
+    } else if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      emitUserForeign(op, k, m);
     } else {
       throw new Failure("foreign operation " + label + " reached code generation");
+    }
+  }
+
+  private Rep userFfiArgRep(Arg a, Method m) {
+    return switch (a) {
+      case LitArg la -> switch (la.lit().kind()) {
+        case "number" -> Rep.scalarNamed(la.lit().type());
+        case "double" -> Rep.DOUBLE;
+        case "float" -> Rep.FLOAT;
+        case "char" -> Rep.WORD;
+        case "string", "null-addr", "label" -> Rep.ADDR;
+        default -> null;
+      };
+      case VarArg va -> {
+        if (va.id().isLocal()) {
+          yield m.repEnv.get(va.id().key());
+        }
+        Admission.Top t = admission.top(va.id());
+        if (t != null && t.kind() == Admission.TopKind.ADDR) {
+          yield Rep.ADDR;
+        }
+        External e = doc.externals().get(va.id().key());
+        if (e != null && e.reps() != null && e.reps().size() == 1) {
+          yield e.reps().get(0);
+        }
+        yield Rep.LIFTED;
+      }
+    };
+  }
+
+  private void emitUserForeign(OpE op, Cont k, Method m) throws Failure {
+    Jstg.Op o = op.op();
+    String label = o.name();
+    boolean dynamic = "dynamic".equals(o.target());
+    if (!("ccall".equals(o.conv()) || "capi".equals(o.conv()) || "stdcall".equals(o.conv()))
+        || !("unsafe".equals(o.safety()) || "safe".equals(o.safety()) || "interruptible".equals(o.safety()))
+        || !("static".equals(o.target()) || dynamic)
+        || op.args().isEmpty()
+        || !zeroWidthArg(op.args().get(op.args().size() - 1), m)) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    int n = op.args().size() - 1;
+    if (dynamic && n < 1) {
+      throw new Failure("dynamic foreign operation " + label + " missing function pointer");
+    }
+    String resRepName;
+    boolean hasResult;
+    boolean refResult = false;
+    if (op.resultReps().isEmpty()) {
+      resRepName = "void";
+      hasResult = false;
+    } else if (op.resultReps().size() == 1) {
+      Rep resRep = op.resultReps().get(0);
+      resRepName = Admission.userFfiRepName(resRep);
+      if (resRepName == null || "unlifted".equals(resRepName)) {
+        throw new Failure("foreign operation " + label + " result rep " + resRep);
+      }
+      hasResult = true;
+      refResult = resRep.isRef();
+    } else {
+      throw new Failure("foreign operation " + label + " multi result " + op.resultReps());
+    }
+    StringBuilder sig = new StringBuilder();
+    List<Val> vals = new ArrayList<>(n);
+    for (int i = 0; i < n; i++) {
+      Arg a = op.args().get(i);
+      Val v = argVal(a, m);
+      Rep r = userFfiArgRep(a, m);
+      String rn = r == null ? null : Admission.userFfiRepName(r);
+      if (rn == null) {
+        throw new Failure("foreign operation " + label + " arg " + i + " rep " + r);
+      }
+      if (i > 0) {
+        sig.append(',');
+      }
+      sig.append(rn);
+      vals.add(v);
+    }
+    sig.append("->").append(resRepName);
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64 + 16 * n);
+    CodeBuilder cb = m.cb;
+    cb.ldc(dynamic ? "<dynamic>" : label);
+    cb.ldc(sig.toString());
+    cb.ldc(n);
+    cb.anewarray(CD_Object);
+    for (int i = 0; i < n; i++) {
+      cb.dup();
+      cb.ldc(i);
+      Val v = vals.get(i);
+      load(v, cb);
+      if (!v.ref()) {
+        cb.invokestatic(
+            java.lang.constant.ConstantDescs.CD_Long,
+            "valueOf",
+            MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_Long, CD_long));
+      }
+      cb.aastore();
+    }
+    cb.invokestatic(CD_MALLOCOPS, "invokeForeign", MT_MALLOCOPS_INVOKE_FOREIGN);
+    if (!hasResult) {
+      cb.pop();
+      deliver(List.of(), k, m);
+    } else if (refResult) {
+      cb.checkcast(CD_ADDR);
+      Local out = m.alloc(true);
+      cb.astore(out.slot());
+      deliver(List.of(new Val(out, null)), k, m);
+    } else {
+      cb.checkcast(java.lang.constant.ConstantDescs.CD_Long);
+      cb.invokevirtual(
+          java.lang.constant.ConstantDescs.CD_Long,
+          "longValue",
+          MethodTypeDesc.of(CD_long));
+      Local out = m.alloc(false);
+      cb.lstore(out.slot());
+      deliver(List.of(new Val(out, null)), k, m);
     }
   }
 
@@ -8354,9 +8485,18 @@ final class Codegen {
             // lower to direct token values (Admission already refused every
             // other label; the guard stays as a backstop).
             String name = la.lit().labelName();
-            if (!"function".equals(la.lit().labelWhat())
-                || (!Admission.LIBDW_POOL_RELEASE_LABEL.equals(name)
-                    && !Admission.LIBDW_BACKTRACE_FREE_LABEL.equals(name))) {
+            boolean libdw =
+                "function".equals(la.lit().labelWhat())
+                    && (Admission.LIBDW_POOL_RELEASE_LABEL.equals(name)
+                        || Admission.LIBDW_BACKTRACE_FREE_LABEL.equals(name));
+            boolean userLabel =
+                Boolean.getBoolean("ghcjvm.allowUserFfi")
+                    && name != null
+                    && !name.isEmpty()
+                    && !Admission.ENABLED_CAPABILITIES_LABEL.equals(name)
+                    && ("function".equals(la.lit().labelWhat())
+                        || "data".equals(la.lit().labelWhat()));
+            if (!libdw && !userLabel) {
               failures.add(new Failure("literal label " + name));
             } else {
               args.add(Map.of("label", name));

@@ -57,9 +57,31 @@ public final class StockTestsuiteLauncher {
     Linker linker;
     Info[] roots;
     try {
-      linker = new Linker(Main.readJar(jar));
-      roots = linker.linkUnion(mod, name, 1, List.of(), List.of("lifted"),
-          "GHC.Internal.TopHandler", "flushStdHandles", 1, List.of(), List.of("lifted"));
+      java.util.Map<String, byte[]> jarFiles = Main.readJar(jar);
+      linker = new Linker(jarFiles);
+      if ("Main".equals(mod) && "main".equals(name)) {
+        java.util.Map<String, Object> zcMainRoot = java.util.Map.of(
+            "entity", "binding",
+            "unit", "main",
+            "module", ":Main",
+            "name", "main",
+            "ns", "v");
+        try {
+          roots = linker.linkRoot(zcMainRoot, mod, 1, List.of(), List.of("lifted"));
+        } catch (Linker.Refused noZcMain) {
+          if (noZcMain.getMessage() != null
+              && noZcMain.getMessage().startsWith("no exported root binding ")) {
+            linker = new Linker(jarFiles);
+            roots = linker.linkUnion(mod, name, 1, List.of(), List.of("lifted"),
+                "GHC.Internal.TopHandler", "flushStdHandles", 1, List.of(), List.of("lifted"));
+          } else {
+            throw noZcMain;
+          }
+        }
+      } else {
+        roots = linker.linkUnion(mod, name, 1, List.of(), List.of("lifted"),
+            "GHC.Internal.TopHandler", "flushStdHandles", 1, List.of(), List.of("lifted"));
+      }
     } catch (Linker.Refused e) {
       System.err.println("ghc-jvm: link refused: " + e.getMessage());
       System.exit(Main.hsExit(Abi.EXIT_LINK));

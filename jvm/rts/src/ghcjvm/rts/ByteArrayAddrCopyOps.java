@@ -56,6 +56,15 @@ public final class ByteArrayAddrCopyOps {
   public static void toAddr(Object src, long srcOff, Object dst, long len) {
     ByteArray s = asBA(src);
     Addr d = asAddr(dst);
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+      if (len == 0) {
+        return;
+      }
+      if (len > 0 && s.sharesNativeOwner(d)
+          && Math.max(srcOff, d.token) < Math.min(srcOff + len, d.token + len)) {
+        throw new IndexOutOfBoundsException("memcpy range overlap");
+      }
+    }
     int off = checkedSize(srcOff);
     if (len < 0) {
       throw new IndexOutOfBoundsException("toAddr negative length: " + len);
@@ -90,6 +99,15 @@ public final class ByteArrayAddrCopyOps {
   public static void fromAddr(Object src, Object dst, long dstOff, long len) {
     Addr s = asAddr(src);
     ByteArray d = asBA(dst);
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+      if (len == 0) {
+        return;
+      }
+      if (len > 0 && d.sharesNativeOwner(s)
+          && Math.max(s.token, dstOff) < Math.min(s.token + len, dstOff + len)) {
+        throw new IndexOutOfBoundsException("memcpy range overlap");
+      }
+    }
     int off = checkedSize(dstOff);
     if (len < 0) {
       throw new IndexOutOfBoundsException("fromAddr negative length: " + len);

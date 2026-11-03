@@ -14,6 +14,9 @@ public final class ByteArrayOps {
   }
 
   public static ByteArray newPinnedByteArray(long nBytes) {
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      return new ByteArray(checkSize(nBytes), true, 16L);
+    }
     return new ByteArray(checkSize(nBytes), true);
   }
 
@@ -67,16 +70,36 @@ public final class ByteArrayOps {
   }
 
   public static void set(Object ba, long off, long len, long byteVal) {
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds") && len == 0) {
+      asBA(ba);
+      return;
+    }
     asBA(ba).setRange(checkSize(off), checkSize(len), (byte) byteVal);
   }
 
   public static void copy(
       Object src, long srcOff, Object dst, long dstOff, long n) {
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+      ByteArray s = asBA(src);
+      ByteArray d = asBA(dst);
+      if (n == 0) {
+        return;
+      }
+      if (n > 0 && s.isFrozen() && s.sharesStorageWith(d)
+          && Math.max(srcOff, dstOff) < Math.min(srcOff + n, dstOff + n)) {
+        throw new IndexOutOfBoundsException("memcpy range overlap");
+      }
+    }
     ByteArray.copy(asBA(src), checkSize(srcOff), asBA(dst), checkSize(dstOff), checkSize(n));
   }
 
   public static long compare(
       Object a, long aOff, Object b, long bOff, long n) {
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds") && n == 0) {
+      asBA(a);
+      asBA(b);
+      return 0L;
+    }
     return ByteArray.compare(
         asBA(a), checkSize(aOff), asBA(b), checkSize(bOff), checkSize(n));
   }

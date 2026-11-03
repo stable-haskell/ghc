@@ -364,8 +364,9 @@ public final class Weak {
    */
   private static int bounceIfTriggered(Fiber f, int size) {
     int threshold;
+    int minTrigger = Boolean.getBoolean("ghcjvm.allowUserFfi") ? 8192 : TRIGGER_MIN;
     synchronized (REGISTRY) {
-      threshold = Math.max(TRIGGER_MIN, sizeAfterLastPass * 2);
+      threshold = Math.max(minTrigger, sizeAfterLastPass * 2);
       if (size <= threshold && size <= HARD_CAP) {
         return Abi.RETURN;
       }
@@ -416,11 +417,13 @@ public final class Weak {
     if (!(env instanceof Addr earg)) {
       return f.fault("REFUSED: addCFinalizerToWeak# env pointer is not an Addr");
     }
-    if (!isPoolRelease(fn) && !isBacktraceFree(fn)) {
+    boolean userNativeCFin =
+        Boolean.getBoolean("ghcjvm.allowUserFfi") && fn.profile == Addr.Profile.NATIVE;
+    if (!isPoolRelease(fn) && !isBacktraceFree(fn) && !userNativeCFin) {
       return f.fault("REFUSED: addCFinalizerToWeak# unknown function address"
           + " (only the two no-libdw finalizers)");
     }
-    if (flag != 0) {
+    if (flag != 0 && !userNativeCFin) {
       return f.fault("REFUSED: addCFinalizerToWeak# nonzero flag needs a two-pointer"
           + " call (no general FFI)");
     }
@@ -529,6 +532,10 @@ public final class Weak {
    */
   static void runCFinalizers(List<CFinalizer> due) {
     for (CFinalizer c : due) {
+      if (Boolean.getBoolean("ghcjvm.allowUserFfi") && c.fp.profile == Addr.Profile.NATIVE) {
+        MallocOps.invokeCFinalizer(c.fp, c.ptr, c.flag, c.env);
+        continue;
+      }
       if (c.flag != 0) {
         throw new IllegalStateException("REFUSED: Weak C finalizer with nonzero flag"
             + " (no two-pointer call)");

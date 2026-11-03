@@ -660,7 +660,8 @@ public final class Main {
           // stop, active C finalizers, then status). Fast skips it.
           // Overtake-aware: a newer request abandons remaining cleanup.
           RuntimeExitControl.Request termReq = s.exitRequest;
-          if (termReq != null && !termReq.fast()) {
+          if ((termReq != null && !termReq.fast())
+              || (termReq == null && Boolean.getBoolean("ghcjvm.allowUserFfi"))) {
             drainCFinalizersOnce(s, o, termReq);
             termReq = s.exitRequest;
           }
@@ -913,7 +914,10 @@ public final class Main {
       exit = Abi.EXIT_UNCAUGHT;
     } else if (o.fault != null) {
       System.err.println("ghc-jvm: fault: " + o.fault);
-      exit = Abi.EXIT_FAULT;
+      exit = (Boolean.getBoolean("ghcjvm.checkPrimBounds")
+              && o.fault.startsWith("java.lang.IndexOutOfBoundsException"))
+          ? 134
+          : Abi.EXIT_FAULT;
     } else if (o.lastReturned == Abi.FAULT) {
       System.err.println("ghc-jvm: fault: bare FAULT");
       exit = Abi.EXIT_FAULT;

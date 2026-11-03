@@ -248,6 +248,14 @@ public final class Addr {
    */
   public long minus(Addr other) {
     refuseIfStatic("minusAddr#");
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")
+        && other != null
+        && (profile == Profile.NATIVE || other.profile == Profile.NATIVE)
+        && profile != Profile.MANAGED
+        && other.profile != Profile.MANAGED
+        && other.profile != Profile.STATIC) {
+      return wordBits() - other.wordBits();
+    }
     requireCompatible(other, "minusAddr#");
     return token - other.token;
   }

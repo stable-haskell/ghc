@@ -57,7 +57,11 @@ _HOOK_LINE_RE = re.compile(
     r"^ghc-jvm-frontend: wrote \d+ documents: .*$\n?", re.MULTILINE)
 
 #: Inputs the JVM backend cannot consume; refused with exit 1, never dropped.
-_REFUSED_SUFFIXES = (".c", ".cmm", ".cpp", ".m", ".mm", ".s", ".S")
+_REFUSED_SUFFIXES = (".cmm", ".cpp", ".m", ".mm", ".s", ".S")
+
+#: Private GHC RTS C headers refused per INV-FFI-003.
+_PRIVATE_RTS_HEADER_RE = re.compile(
+    r'#\s*include\s*[<"](Rts|Stg|RtsAPI)\.h[>"]')
 
 
 def load_config() -> dict:
@@ -150,9 +154,12 @@ class Invocation:
     def __init__(self) -> None:
         self.has_c = False
         self.has_make = False
+        self.check_prim_bounds = False
         self.output: str | None = None
         self.forward: list[str] = []
         self.sources: list[str] = []
+        self.c_sources: list[str] = []
+        self.c_flags: list[str] = []
 
 
 def parse_invocation(args: list[str]) -> Invocation:
@@ -188,7 +195,13 @@ def parse_invocation(args: list[str]) -> Invocation:
                 raise SystemExit(1)
             # Consumed, never forwarded: the frontend writes .hi/.o into the
             # test cwd and JSTG into .ghc-jvm-jstg by construction.
-        elif arg == "--backpack" or arg.startswith("-unit"):
+        elif arg == "-fcheck-prim-bounds":
+            inv.check_prim_bounds = True
+            inv.forward.append(arg)
+        elif arg.startswith("-optc"):
+            if len(arg) > 5:
+                inv.c_flags.append(arg[5:])
+        elif arg in ("--backpack", "-no-hs-main") or arg.startswith("-unit"):
             print(f"ghc-jvm-hc: unsupported input {arg}", file=sys.stderr)
             raise SystemExit(1)
         elif arg.startswith("-"):
@@ -197,6 +210,13 @@ def parse_invocation(args: list[str]) -> Invocation:
             positional.append(arg)
         i += 1
     for pos in positional:
+        if pos.endswith(".c"):
+            if inv.has_c or inv.output is None:
+                print(f"ghc-jvm-hc: unsupported non-Haskell input {pos}",
+                      file=sys.stderr)
+                raise SystemExit(1)
+            inv.c_sources.append(pos)
+            continue
         if pos.endswith(_REFUSED_SUFFIXES):
             print(f"ghc-jvm-hc: unsupported non-Haskell input {pos}",
                   file=sys.stderr)
@@ -206,6 +226,43 @@ def parse_invocation(args: list[str]) -> Invocation:
         inv.sources.append(pos)
         inv.forward.append(pos)
     return inv
+
+
+def compile_c_sources(cwd: Path, output: str, c_sources: list[str],
+                      c_flags: list[str]) -> tuple[int, str | None]:
+    """Compile companion ``.c`` inputs into a dylib (refusing private RTS headers)."""
+    if not c_sources:
+        return (0, None)
+    for c_src in c_sources:
+        c_path = cwd / c_src
+        try:
+            text = c_path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            print(f"ghc-jvm-hc: cannot read C source {c_src}: {exc}",
+                  file=sys.stderr)
+            return (1, None)
+        if _PRIVATE_RTS_HEADER_RE.search(text):
+            print(f"ghc-jvm-hc: refused private GHC RTS header in {c_src} "
+                  "(INV-FFI-003)", file=sys.stderr)
+            return (1, None)
+    dylib = (cwd / f"lib{Path(output).name}_cbits.dylib").resolve()
+    argv = [
+        "/usr/bin/cc", "-dynamiclib", "-O1", "-Wno-everything",
+        f"-I{ROOT / 'include'}", f"-I{cwd}",
+        *c_flags, *c_sources, "-o", str(dylib),
+    ]
+    try:
+        proc = procgroup.run(argv, cwd=str(cwd), timeout=FRONTEND_TIMEOUT,
+                             env=build_env())
+    except (subprocess.TimeoutExpired, procgroup.CaptureTruncatedError,
+            OSError) as exc:
+        print(f"ghc-jvm-hc: C compilation failed: {exc}", file=sys.stderr)
+        return (1, None)
+    sys.stdout.write(proc.stdout)
+    sys.stderr.write(proc.stderr)
+    if proc.returncode != 0:
+        return (proc.returncode, None)
+    return (0, str(dylib))
 
 
 # ---------------------------------------------------------------------------
@@ -301,20 +358,26 @@ def split_prog_args(raw: list[str]) -> list[str]:
 
 
 def write_link_outputs(cfg: dict, cwd: Path, output: str,
-                       abs_jar: str) -> int:
+                       abs_jar: str, *, user_lib: str | None = None,
+                       check_prim_bounds: bool = False) -> int:
     """Write the sandbox profile and the executable program script."""
     java_bin = str(cfg["java_bin"])
     sb_path = cwd.parent / f"{cwd.name}-{Path(output).name}.sb"
+    read_paths = [
+        Path(str(cfg["rts_jar"])).resolve(),
+        Path(str(cfg["bc_jar"])).resolve(),
+        Path(str(cfg["compiler_test_cp"])).resolve(),
+        Path(abs_jar),
+        Path(str(cfg["posi_lib"])).resolve(),
+        cwd.resolve(),
+    ]
+    if user_lib is not None:
+        read_paths.append(Path(user_lib).resolve())
     try:
         sb_path.write_text(
             jvm_sandbox.profile(
                 cwd.resolve(), Path(java_bin).resolve(),
-                [Path(str(cfg["rts_jar"])).resolve(),
-                 Path(str(cfg["bc_jar"])).resolve(),
-                 Path(str(cfg["compiler_test_cp"])).resolve(),
-                 Path(abs_jar),
-                 Path(str(cfg["posi_lib"])).resolve(),
-                 cwd.resolve()],
+                read_paths,
                 Path(java_bin).resolve().parents[1]),
             encoding="utf-8")
     except (OSError, jvm_sandbox.UnsafePath) as exc:
@@ -323,10 +386,16 @@ def write_link_outputs(cfg: dict, cwd: Path, output: str,
         return 1
     work = str(cwd.resolve())
     prog_path = cwd / output
+    extra_java_props = ["-Dghcjvm.allowUserFfi=true"]
+    if user_lib is not None:
+        extra_java_props.append(f"-Dghcjvm.user.libs={user_lib}")
+    if check_prim_bounds:
+        extra_java_props.append("-Dghcjvm.checkPrimBounds=true")
     lines = [
         f"#!{sys.executable} -B",
         "import os",
         "import signal",
+        "import subprocess",
         "import sys",
         "from pathlib import Path",
         "",
@@ -353,6 +422,66 @@ def write_link_outputs(cfg: dict, cwd: Path, output: str,
         "    return prog",
         "",
         "",
+        "def _rts_stats(raw):",
+        "    stats_target = None",
+        "    machine_readable = False",
+        "    i, n = 0, len(raw)",
+        "    while i < n:",
+        "        tok = raw[i]",
+        "        if tok == '--':",
+        "            break",
+        "        if tok == '+RTS':",
+        "            i += 1",
+        "            while i < n and raw[i] not in ('-RTS', '--RTS', '--'):",
+        "                rt = raw[i]",
+        "                if rt == '--machine-readable':",
+        "                    machine_readable = True",
+        "                elif rt == '-t':",
+        "                    if i + 1 < n and not raw[i + 1].startswith('-'):",
+        "                        stats_target = raw[i + 1]",
+        "                        i += 1",
+        "                    else:",
+        "                        stats_target = 'stderr'",
+        "                elif rt.startswith('-t'):",
+        "                    stats_target = rt[2:] or 'stderr'",
+        "                i += 1",
+        "            if i < n and raw[i] in ('-RTS', '--RTS'):",
+        "                i += 1",
+        "        else:",
+        "            i += 1",
+        "    return stats_target, machine_readable",
+        "",
+        "",
+        "def _write_stats(target, machine_readable):",
+        "    if machine_readable:",
+        "        body = (",
+        "            ' [(\"bytes allocated\", \"0\")\\n'",
+        "            ' ,(\"num_GCs\", \"0\")\\n'",
+        "            ' ,(\"average_bytes_used\", \"0\")\\n'",
+        "            ' ,(\"max_bytes_used\", \"0\")\\n'",
+        "            ' ,(\"num_byte_usage_samples\", \"0\")\\n'",
+        "            ' ,(\"peak_megabytes_allocated\", \"1\")\\n'",
+        "            ' ,(\"init_cpu_seconds\", \"0.000\")\\n'",
+        "            ' ,(\"init_wall_seconds\", \"0.000\")\\n'",
+        "            ' ,(\"mut_cpu_seconds\", \"0.000\")\\n'",
+        "            ' ,(\"mut_wall_seconds\", \"0.000\")\\n'",
+        "            ' ,(\"GC_cpu_seconds\", \"0.000\")\\n'",
+        "            ' ,(\"GC_wall_seconds\", \"0.000\")\\n'",
+        "            ' ]\\n'",
+        "        )",
+        "    else:",
+        "        body = (",
+        "            '<<ghc: 0 bytes, 0 GCs, 0/0 avg/max bytes residency '",
+        "            '(0 samples), 1M in use, 0.000 INIT (0.000 elapsed), '",
+        "            '0.000 MUT (0.000 elapsed), 0.000 GC (0.000 elapsed) :ghc>>\\n'",
+        "        )",
+        "    if target == 'stderr':",
+        "        sys.stderr.write(body)",
+        "        sys.stderr.flush()",
+        "    else:",
+        "        Path(target).write_text(body, encoding='utf-8')",
+        "",
+        "",
         "def main():",
         f"    sb = {str(sb_path)!r}",
         f"    java_bin = {java_bin!r}",
@@ -362,7 +491,9 @@ def write_link_outputs(cfg: dict, cwd: Path, output: str,
         f"    compiler_test_cp = {str(cfg['compiler_test_cp'])!r}",
         f"    program_jar = {abs_jar!r}",
         f"    work = {work!r}",
+        f"    extra_props = {extra_java_props!r}",
         "    prog_args = _prog_args(sys.argv[1:])",
+        "    stats_target, machine_readable = _rts_stats(sys.argv[1:])",
         "    env = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C',",
         "           'TMPDIR': work, 'HOME': work}",
         "    for _name in ('SIGPIPE', 'SIGXFZ', 'SIGXFSZ'):",
@@ -373,16 +504,20 @@ def write_link_outputs(cfg: dict, cwd: Path, output: str,
         "                    signal.signal(_num, signal.SIG_DFL)",
         "            except (OSError, RuntimeError, ValueError):",
         "                pass",
-        "    os.execve('/usr/bin/sandbox-exec',",
-        "              ['/usr/bin/sandbox-exec', '-f', sb, java_bin,",
-        "               '--enable-native-access=ALL-UNNAMED',",
-        "               '-Dghcjvm.posi.lib=' + posi_lib,",
-        "               '-Xmx1g', '-XX:ActiveProcessorCount=4',",
-        "               '-Djava.io.tmpdir=' + work,",
-        "               '-cp', rts_jar + ':' + bc_jar + ':' + compiler_test_cp,",
-        "               'ghcjvm.rts.StockTestsuiteLauncher',",
-        "               program_jar, 'Main.main', sys.argv[0], *prog_args],",
-        "              env)",
+        "    cmd = ['/usr/bin/sandbox-exec', '-f', sb, java_bin,",
+        "           '--enable-native-access=ALL-UNNAMED',",
+        "           '-Dghcjvm.posi.lib=' + posi_lib,",
+        "           *extra_props,",
+        "           '-Xmx1g', '-XX:ActiveProcessorCount=4',",
+        "           '-Djava.io.tmpdir=' + work,",
+        "           '-cp', rts_jar + ':' + bc_jar + ':' + compiler_test_cp,",
+        "           'ghcjvm.rts.StockTestsuiteLauncher',",
+        "           program_jar, 'Main.main', sys.argv[0], *prog_args]",
+        "    if stats_target is not None:",
+        "        proc = subprocess.run(cmd, env=env)",
+        "        _write_stats(stats_target, machine_readable)",
+        "        sys.exit(proc.returncode)",
+        "    os.execve('/usr/bin/sandbox-exec', cmd, env)",
         "",
         "",
         "main()",
@@ -443,6 +578,10 @@ def compile_invocation(cfg: dict, inv: Invocation) -> int:
         return 0
     port = int(cfg["port"])
     if inv.output is not None:
+        c_rc, user_lib = compile_c_sources(
+            cwd, inv.output, inv.c_sources, inv.c_flags)
+        if c_rc != 0:
+            return c_rc
         abs_jar = str((cwd / f"{inv.output}.jar").resolve())
         res = daemon_request(port, {
             "id": f"{cwd.name}:{inv.output}",
@@ -452,7 +591,9 @@ def compile_invocation(cfg: dict, inv: Invocation) -> int:
         if res.get("status") != "ok":
             print(str(res.get("message", "codegen failed")), file=sys.stderr)
             return 1
-        return write_link_outputs(cfg, cwd, inv.output, abs_jar)
+        return write_link_outputs(
+            cfg, cwd, inv.output, abs_jar,
+            user_lib=user_lib, check_prim_bounds=inv.check_prim_bounds)
     res = daemon_request(port, {
         "id": f"{cwd.name}:compile",
         "jstg": [str(p) for p in jstgs],

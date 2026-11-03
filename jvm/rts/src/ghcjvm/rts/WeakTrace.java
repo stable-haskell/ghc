@@ -1168,6 +1168,14 @@ public final class WeakTrace {
         if (payload == null) {
           throw new UnsupportedRootException("INDIRECTION thunk with a null payload");
         }
+        if (ctx.allowRuntimeClosures
+            && t.caf
+            && t.info != null
+            && t.info.code != null
+            && t.info.code.getClass().getName().startsWith("hs.main.")
+            && payload instanceof Pap) {
+          return;
+        }
         offer(work, payload, marked, ledger);
         return;
       }
@@ -1393,7 +1401,7 @@ public final class WeakTrace {
     if (type == Info[].class) {
       return name.equals("infos") || name.equals("imports") || name.equals("cons");
     }
-    return type == Object[].class && name.equals("statics");
+    return type == Object[].class && (name.equals("statics") || name.equals("clabels"));
   }
 
   /** JDK value leaves and primitive arrays: no guest edge by construction. */

@@ -1363,6 +1363,12 @@ public final class Admission {
           if ("data".equals(l.labelWhat()) && ENABLED_CAPABILITIES_LABEL.equals(l.labelName())) {
             return;
           }
+          if (Boolean.getBoolean("ghcjvm.allowUserFfi")
+              && l.labelName() != null
+              && !l.labelName().isEmpty()
+              && ("function".equals(l.labelWhat()) || "data".equals(l.labelWhat()))) {
+            return;
+          }
           needFeature("ffi", "literal label is not supported");
         }
         default -> refuse("literal " + l.kind() + " is not supported");
@@ -1430,7 +1436,10 @@ public final class Admission {
           // singleton shape plus the exact addr field rep, then
           // materializes Addr.nullAddr() (PURE/token0). No Java null,
           // no word 0.
-          if ("label".equals(la.lit().kind()) && "data".equals(la.lit().labelWhat())) {
+          if ("label".equals(la.lit().kind())
+              && "data".equals(la.lit().labelWhat())
+              && (ENABLED_CAPABILITIES_LABEL.equals(la.lit().labelName())
+                  || !Boolean.getBoolean("ghcjvm.allowUserFfi"))) {
             // Scheduler-relative data labels need a fiber in scope; no
             // scheduler exists at static materialization. Function labels
             // (global addresses) still flow to lit() below.
@@ -1562,7 +1571,7 @@ public final class Admission {
               // every other foreign op still dies in needFeature (ADR 0015).
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op)) {
                 for (Arg a : op.args()) {
                   arg(a, env);
                 }
@@ -3565,6 +3574,51 @@ public final class Admission {
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
     }
 
+    boolean userForeign(OpE op) {
+      if (!Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+        return false;
+      }
+      Op o = op.op();
+      if ("createAdjustor".equals(o.name()) || "freeHaskellFunctionPtr".equals(o.name())) {
+        return false;
+      }
+      boolean dynamic = "dynamic".equals(o.target());
+      if (!("ccall".equals(o.conv()) || "capi".equals(o.conv()) || "stdcall".equals(o.conv()))
+          || !("unsafe".equals(o.safety()) || "safe".equals(o.safety()) || "interruptible".equals(o.safety()))
+          || !("static".equals(o.target()) || dynamic)
+          || !(Boolean.TRUE.equals(o.isFunction()) || dynamic)
+          || op.args().isEmpty()) {
+        return false;
+      }
+      if (!dynamic && (o.name() == null || o.name().isEmpty())) {
+        return false;
+      }
+      int n = op.args().size() - 1;
+      if (dynamic && (n < 1 || !List.of(Rep.ADDR).equals(argReps(op.args().get(0))))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(n));
+      if (token == null || !(token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()))) {
+        return false;
+      }
+      if (op.resultReps().size() > 1) {
+        return false;
+      }
+      if (op.resultReps().size() == 1) {
+        Rep res = op.resultReps().get(0);
+        if (res.kind() == Rep.Kind.UNLIFTED || userFfiRepName(res) == null) {
+          return false;
+        }
+      }
+      for (int i = 0; i < n; i++) {
+        List<Rep> r = argReps(op.args().get(i));
+        if (r == null || r.size() != 1 || userFfiRepName(r.get(0)) == null) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     /** ka7 stack-clone seam: exact label/unit, one VOID State# actual, one UNLIFTED result. */
     boolean cloneMyStack(OpE op) {
       Op o = op.op();
@@ -4422,5 +4476,28 @@ public final class Admission {
   static String conKeyOfWorker(Ident worker) {
     return ghcjvm.rts.Json.render(
         Map.of("entity", "constructor", "module", worker.module(), "name", worker.name(), "ns", "d", "unit", worker.unit()));
+  }
+
+  static String userFfiRepName(Rep r) {
+    if (r == null) {
+      return null;
+    }
+    return switch (r.kind()) {
+      case INT -> "int";
+      case INT64 -> "int64";
+      case INT32 -> "int32";
+      case INT16 -> "int16";
+      case INT8 -> "int8";
+      case WORD -> "word";
+      case WORD64 -> "word64";
+      case WORD32 -> "word32";
+      case WORD16 -> "word16";
+      case WORD8 -> "word8";
+      case FLOAT -> "float";
+      case DOUBLE -> "double";
+      case ADDR -> "addr";
+      case UNLIFTED -> "unlifted";
+      default -> null;
+    };
   }
 }

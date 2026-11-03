@@ -157,6 +157,9 @@ public final class HsArray {
    * overlap; {@link System#arraycopy} supplies memmove semantics.
    */
   public void copyTo(HsArray dest, int srcOff, int destOff, int n) {
+    if (Boolean.getBoolean("ghcjvm.checkPrimBounds") && n == 0) {
+      return;
+    }
     if (srcOff < 0 || destOff < 0 || n < 0
         || srcOff > logical || n > logical - srcOff
         || destOff > dest.logical || n > dest.logical - destOff) {
