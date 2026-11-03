@@ -152,22 +152,23 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial active-goal commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Interfaces and protected paths reconciled:** pending
-- **Delegated runs, branches, budgets, and integration verdicts:** pending
-- **Independent reviewer and findings:** pending
-- **Exact commands and results:** pending
-- **Positive/negative/regression/differential/stress tests:** pending
-- **Oracle/profile/source/artifact hashes:** pending
-- **CPU/RSS/disk/process/model/log use:** pending
-- **Infrastructure retries/incidents:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security/licensing decisions:** pending
-- **Target-defined/unsupported behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Detached clean-checkout result:** pending
-- **Next permitted goal or remediation:** pending
+- **Outcome:** partial implementation slices landed on master; goal status in state/goal-state.json is blocked pending full release qualification campaign; in-scope slices: `scripts/build_release_manifest.py`, `docs/release/*`, and `test_release_manifest_and_adapter_drill.py` (Phase-26 working tree, uncommitted)
+- **Full-campaign items still open:** detached dual clean-checkout binary rebuild (the manifest records in-process serialization determinism only); full next-GHC corpus export (the drill covers the adapter maintenance model on synthetic 9.16-preview inputs only)
+- **Prerequisite commits/artifacts verified:** tip batch (see Commits) plus new files `scripts/build_release_manifest.py`, `docs/release/RELEASE-MANIFEST.json`, `docs/release/SBOM.spdx.json`, `docs/release/PATCH-INVENTORY.md`, `docs/release/NEXT-GHC-ADAPTER-DRILL.md`
+- **Initial active-goal commit:** pending (status in state/goal-state.json is blocked)
+- **Final commit:** pending (status in state/goal-state.json is blocked); Phase-26 reconciliation files uncommitted, commit owed after Fable review
+- **Commits:** Phase-26 working tree, uncommitted: `scripts/build_release_manifest.py`, `docs/release/*`, `tests/foundation/test_release_manifest_and_adapter_drill.py`
+- **Interfaces and protected paths reconciled:** INV-COMP-001/002/003; release profile `ghc-9.14-jstg-v1-jvm25-64bit`; deterministic emission, no embedded HEAD
+- **Delegated runs, branches, budgets, and integration verdicts:** none; direct single-writer turn, no subagent branches
+- **Independent reviewer and findings:** Fable review owed; working tree left ready and uncommitted
+- **Exact commands and results:** `python3 scripts/generate_support_matrix.py --write` (no-op) + `--check` OK; `python3 scripts/build_release_manifest.py --write` + `--check` OK; `make support-matrix-check` (11 tests OK); `make release-manifest-check` (27 tests OK); `make goal-status-consistency-check` (12 tests OK); `python3 -m unittest tests.foundation.test_gate_covers_all_suites` (7 tests OK)
+- **Positive/negative/regression/differential/stress tests:** release suite 27/27 OK (incl. 4 mutation rejections); support-matrix suite 11/11 OK; goal-status 12/12 OK; gate covers 7/7 OK
+- **Oracle/profile/source/artifact hashes:** ghc-src rev `2c2ebfa8a18a017f023d3681efc98e6731281abd`; release root_tree_sha256 `80b1b0f87d0a52f7d4fba67e2942b2cd21ca74bb2bcd14551c94156e57400087`; support-matrix + ledger bindings recomputed live
+- **CPU/RSS/disk/process/model/log use:** no heavyweight job; targeted python/unittest and leaf make targets only
+- **Infrastructure retries/incidents:** none
+- **Defects and permanent regressions:** 48/48 D-001..D-048 checklist items marked [x] in DEFECTS.md (historical narrative notes marked SUPERSEDED); no new defects in this turn
+- **Architecture/security/licensing decisions:** Apache-2.0 SPDX headers retained; credential scan clean; no new FFI/native surface
+- **Target-defined/unsupported behavior introduced:** none
+- **Remaining uncertainty:** commit placement and Fable findings owed
+- **Detached clean-checkout result:** deferred: tree retained uncommitted for Fable review; rerun at commit time
+- **Next permitted goal or remediation:** Fable review, then commit of the Phase-26 tree

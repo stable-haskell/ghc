@@ -152,22 +152,22 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial active-goal commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Interfaces and protected paths reconciled:** pending
-- **Delegated runs, branches, budgets, and integration verdicts:** pending
-- **Independent reviewer and findings:** pending
-- **Exact commands and results:** pending
-- **Positive/negative/regression/differential/stress tests:** pending
-- **Oracle/profile/source/artifact hashes:** pending
-- **CPU/RSS/disk/process/model/log use:** pending
-- **Infrastructure retries/incidents:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security/licensing decisions:** pending
-- **Target-defined/unsupported behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Detached clean-checkout result:** pending
-- **Next permitted goal or remediation:** pending
+- **Outcome:** partial implementation slices landed on master; goal status in state/goal-state.json is blocked pending full release qualification campaign; in-scope slices: boot Panic/rint/AllocationCounter admission, Fingerprint/Typeable/Natural/RealFrac qualification (`14eaac9ec`); `__int_encodeFloat` (`4a607e004`); primop table pinned (1521 rows, 1518 names, 1491 implemented)
+- **Prerequisite commits/artifacts verified:** `14eaac9ec`, `4a607e004`; artifacts `primops/PIN.json`, `primops/implemented-names.txt`, `primops/target_defined.json`, `packages/status.json`
+- **Initial active-goal commit:** pending (status in state/goal-state.json is blocked)
+- **Final commit:** pending (status in state/goal-state.json is blocked); Phase-26 reconciliation files uncommitted, commit owed after Fable review
+- **Commits:** `14eaac9ec` (Phase 21 boot-library closure, `rintDouble`/`rintFloat`, `AllocationCounterFamily`, `Fingerprint`/`Typeable`/`Natural`/`UnboxedSums`/`RealFrac`); `4a607e004` (Phase 22 `__int_encodeFloat`)
+- **Interfaces and protected paths reconciled:** boot-library closure surface (ghc-prim, ghc-bignum, ghc-internal, base); pins in `primops/PIN.json` intact
+- **Delegated runs, branches, budgets, and integration verdicts:** none; direct single-writer turn, no subagent branches
+- **Independent reviewer and findings:** Fable review owed; working tree left ready and uncommitted
+- **Exact commands and results:** `python3 scripts/generate_support_matrix.py --write` (no-op) + `--check` OK; `python3 scripts/build_release_manifest.py --write` + `--check` OK; `make support-matrix-check` (11 tests OK); `make release-manifest-check` (27 tests OK); `make goal-status-consistency-check` (12 tests OK); `python3 -m unittest tests.foundation.test_gate_covers_all_suites` (7 tests OK)
+- **Positive/negative/regression/differential/stress tests:** release suite 27/27 OK; support-matrix suite 11/11 OK; primop/closure qualification at delivery commits
+- **Oracle/profile/source/artifact hashes:** ghc-src rev `2c2ebfa8a18a017f023d3681efc98e6731281abd`; release root_tree_sha256 `80b1b0f87d0a52f7d4fba67e2942b2cd21ca74bb2bcd14551c94156e57400087`; support-matrix + ledger bindings recomputed live
+- **CPU/RSS/disk/process/model/log use:** no heavyweight job; targeted python/unittest and leaf make targets only
+- **Infrastructure retries/incidents:** none
+- **Defects and permanent regressions:** 48/48 D-001..D-048 checklist items marked [x] in DEFECTS.md (historical narrative notes marked SUPERSEDED); goal-relevant pins D-032/D-035 (pinned target-defined behavior in `primops/target_defined.json`); no new defects in this turn
+- **Architecture/security/licensing decisions:** Apache-2.0 SPDX headers retained; credential scan clean; no new FFI/native surface
+- **Target-defined/unsupported behavior introduced:** `primops/target_defined.json` edges (D-032, D-035), documented and closed
+- **Remaining uncertainty:** none beyond the documented target-defined edges
+- **Detached clean-checkout result:** deferred: tree retained uncommitted for Fable review; rerun at commit time
+- **Next permitted goal or remediation:** 0014 interpreter services on the qualified boot surface

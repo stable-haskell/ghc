@@ -176,6 +176,14 @@ managed-call proof remain concrete execution prerequisites. Record exact
 commands, bindings, outcomes, unresolved defects and unsupported domains in the
 existing implementation status/evidence source as milestones execute.
 
+## Completion record reconciliation (Phase 26, release packaging turn)
+
+S0 compiler/codegen admission, lowering, and round-trip slice delivered (`70efee213`). Exact commands and results this turn: `python3 scripts/generate_support_matrix.py --write` (no-op) + `--check` OK; `python3 scripts/build_release_manifest.py --write` + `--check` OK; `make support-matrix-check` (11 tests OK); `make release-manifest-check` (27 tests OK); `make goal-status-consistency-check` (12 tests OK); `python3 -m unittest tests.foundation.test_gate_covers_all_suites` (7 tests OK). Verified artifacts: `docs/release/RELEASE-MANIFEST.json` (profile `ghc-9.14-jstg-v1-jvm25-64bit`, platform profiles `pure-jvm`, `native-ffm-posix`), `docs/release/SBOM.spdx.json`, `docs/release/PATCH-INVENTORY.md`, `docs/release/NEXT-GHC-ADAPTER-DRILL.md`; ghc-src rev `2c2ebfa8a18a017f023d3681efc98e6731281abd`; release root_tree_sha256 `80b1b0f87d0a52f7d4fba67e2942b2cd21ca74bb2bcd14551c94156e57400087`; support-matrix + ledger bindings recomputed live. Delegated runs: none; direct single-writer turn, no subagent branches. Review: Fable review owed; working tree left ready and uncommitted. Defects: 48/48 D-001..D-048 checklist items marked [x] in DEFECTS.md (historical narrative notes marked SUPERSEDED); no new defects in this turn. Detached clean-checkout result: deferred: tree retained uncommitted for Fable review; rerun at commit time.
+
+- **Outcome:** active implementation slices landed on master; goal status in state/goal-state.json is active; in-scope slices: S0 compiler/codegen admission, lowering, and round-trip check (`70efee213`); S0 RTS managed byte-span snapshot table and lease protocol (`bc02ea6ef`); boot-library admission (`14eaac9ec`)
+- **Final commit:** pending (status in state/goal-state.json is active); Phase-26 reconciliation files uncommitted, commit owed after Fable review
+- **Commits:** `bc02ea6ef` (Goal 0031 S0 RTS managed byte-span snapshot table and lease protocol); `70efee213` (Goal 0031 S0 compiler/codegen admission, lowering, and round-trip check); `14eaac9ec` (Phase 21 boot-library closure)
+
 ## Research input
 
 `docs/research/JVM-HOSTED-BASE-AUDIT.md`, research branch

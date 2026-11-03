@@ -1,0 +1,393 @@
+{
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "creationInfo": {
+    "created": "1970-01-01T00:00:00Z",
+    "creators": [
+      "Organization: zw3rk pte. ltd.",
+      "Person: Moritz Angermann (moritz@zw3rk.com)",
+      "Tool: scripts/build_release_manifest.py"
+    ],
+    "licenseListVersion": "3.25"
+  },
+  "dataLicense": "CC0-1.0",
+  "documentNamespace": "https://zw3rk.com/spdx/ghc-jvm/goal0019-release-v1/80b1b0f87d0a52f7d4fba67e2942b2cd21ca74bb2bcd14551c94156e57400087",
+  "files": [
+    {
+      "SPDXID": "SPDXRef-File-1",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "LICENSE",
+      "licenseConcluded": "Apache-2.0"
+    },
+    {
+      "SPDXID": "SPDXRef-File-2",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "962988f652980005835396980339ceebf0f81321e89b15db930b819a6c607083"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "sources/manifest.json",
+      "licenseConcluded": "Apache-2.0"
+    },
+    {
+      "SPDXID": "SPDXRef-File-3",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "9161e54bbfd65da2fc9c88b8a74962918884c8cf02083a30d57b18da5079d9e9"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "primops/PIN.json",
+      "licenseConcluded": "Apache-2.0"
+    },
+    {
+      "SPDXID": "SPDXRef-File-4",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "74c0bd09b15c1d3e82b418eaf18414e46f0b2dea849223894b49f3e064f3af46"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "packages/status.json",
+      "licenseConcluded": "Apache-2.0"
+    },
+    {
+      "SPDXID": "SPDXRef-File-5",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "eac3f0eac1d8647bff5bd96adf05e827996f37073b930d9e84786ee04c5cfbaa"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "docs/reports/support-matrix.json",
+      "licenseConcluded": "Apache-2.0"
+    },
+    {
+      "SPDXID": "SPDXRef-File-6",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "f1c60bec6d2388deb251ebbb9e08400cee4182c45f96f0baf133c7230f5aae78"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "scripts/ghc_jvm.py",
+      "licenseConcluded": "Apache-2.0"
+    },
+    {
+      "SPDXID": "SPDXRef-File-7",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "cfb2c845b4342478d6923b9f575169a4def4f465bdfb59acf083577737aa9ec4"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "scripts/package_surface_scanner.py",
+      "licenseConcluded": "Apache-2.0"
+    },
+    {
+      "SPDXID": "SPDXRef-File-8",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "c69a177278e5a727d3803be191bf44b0ba7548c21d47abab5c36d945e087b646"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "fileName": "scripts/generate_support_matrix.py",
+      "licenseConcluded": "Apache-2.0"
+    }
+  ],
+  "name": "ghc-jvm-release-sbom",
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-Package-ghc-jvm",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "80b1b0f87d0a52f7d4fba67e2942b2cd21ca74bb2bcd14551c94156e57400087"
+        }
+      ],
+      "copyrightText": "Copyright 2026 Moritz Angermann",
+      "description": "Reproducible GHC-JVM release (Goal 0019). The package checksum is the root component Merkle digest over the six component trees.",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "Apache-2.0",
+      "licenseDeclared": "Apache-2.0",
+      "name": "ghc-jvm",
+      "supplier": "Person: Moritz Angermann (moritz@zw3rk.com)",
+      "versionInfo": "ghc-9.14-jstg-v1-jvm25-64bit"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-ghc-src",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "e4c3f9a1a7f35e239ccf6f67c0fbd508894c75f7cbf0fcb96b790d8d935d7452"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://github.com/stable-haskell/ghc",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "name": "ghc-src",
+      "sourceInfo": "rev 2c2ebfa8a18a017f023d3681efc98e6731281abd ref stable-ghc-9.14",
+      "supplier": "Organization: The Glasgow Haskell Compiler Team (stable-haskell fork)",
+      "versionInfo": "9.14"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-bootstrap-ghc",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "name": "bootstrap-ghc",
+      "sourceInfo": "Pinned via nixpkgs attribute nixpkgs#haskell.compiler.ghc984 at nixpkgs rev 07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a (enclosing nixpkgs flake nar_hash sha256-PShzS87awOlE5XWkxUGBd/58/F+AtE2ZMgFffKj4r8s=).",
+      "supplier": "Organization: The Glasgow Haskell Compiler Team",
+      "versionInfo": "9.8.4"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-cabal-src",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "ed7cf609fc27fd53da70548afdb9457a56b695b7e8f9037b96e479d65e912cbd"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://github.com/stable-haskell/cabal",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "name": "cabal-src",
+      "sourceInfo": "rev 01d053ac98e93b24f2f93234f0dbf185c63f1a88 ref stable-haskell/master",
+      "supplier": "Organization: Stable Haskell",
+      "versionInfo": "01d053ac98e93b24f2f93234f0dbf185c63f1a88"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-happy-lib-2.1.7",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://hackage.haskell.org/package/happy-lib-2.1.7/happy-lib-2.1.7.tar.gz",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-2-Clause",
+      "licenseDeclared": "BSD-2-Clause",
+      "name": "happy-lib-2.1.7",
+      "sourceInfo": "see sources/manifest.json",
+      "supplier": "NOASSERTION",
+      "versionInfo": "2.1.7"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-happy-2.1.7",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "9e390f0ab082d11d46598f6215b2f6e8253059721860f81082409091532d7e2a"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://hackage.haskell.org/package/happy-2.1.7/happy-2.1.7.tar.gz",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-2-Clause",
+      "licenseDeclared": "BSD-2-Clause",
+      "name": "happy-2.1.7",
+      "sourceInfo": "see sources/manifest.json",
+      "supplier": "NOASSERTION",
+      "versionInfo": "2.1.7"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-alex-3.5.4.0",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "a9ea70f2c4900e685312cf330d1fe955a3e8f00acd1328d463ae150481d28ade"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://hackage.haskell.org/package/alex-3.5.4.0/alex-3.5.4.0.tar.gz",
+      "filesAnalyzed": false,
+      "licenseConcluded": "BSD-3-Clause",
+      "licenseDeclared": "BSD-3-Clause",
+      "name": "alex-3.5.4.0",
+      "sourceInfo": "see sources/manifest.json",
+      "supplier": "NOASSERTION",
+      "versionInfo": "3.5.4.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-jdk25",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "GPL-2.0-only WITH Classpath-exception-2.0",
+      "licenseDeclared": "GPL-2.0-only WITH Classpath-exception-2.0",
+      "name": "jdk25",
+      "sourceInfo": "Pinned via nixpkgs attribute nixpkgs#temurin-bin-25 at nixpkgs rev 07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a (enclosing nixpkgs flake nar_hash sha256-PShzS87awOlE5XWkxUGBd/58/F+AtE2ZMgFffKj4r8s=).",
+      "supplier": "Organization: Eclipse Adoptium",
+      "versionInfo": "25.0.3"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-jdk-classfile-api",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "GPL-2.0-only WITH Classpath-exception-2.0",
+      "licenseDeclared": "GPL-2.0-only WITH Classpath-exception-2.0",
+      "name": "jdk-classfile-api",
+      "sourceInfo": "Standard JDK 25 java.lang.classfile API provided by the pinned temurin-jdk-25 package (nixpkgs#temurin-bin-25 at nixpkgs rev 07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a).",
+      "supplier": "Organization: Eclipse Adoptium",
+      "versionInfo": "25"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-nixpkgs",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "3d28734bcedac0e944e575a4c5418177fe7cfc5f80b44d9932015f7ca8f8afcb"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://github.com/NixOS/nixpkgs",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "name": "nixpkgs",
+      "sourceInfo": "rev 07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a ref nixpkgs-unstable",
+      "supplier": "Organization: NixOS Foundation",
+      "versionInfo": "07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-bouncycastle-bcprov",
+      "checksums": [
+        {
+          "algorithm": "SHA256",
+          "checksumValue": "82cf3a2af766c3bc874f6d36b9f20a8b99a8f09762dc776e8a227a45d8daaafb"
+        }
+      ],
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.83/bcprov-jdk18on-1.83.jar",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "name": "bouncycastle-bcprov",
+      "sourceInfo": "pinned Maven artifact org.bouncycastle:bcprov-jdk18on:1.83 parsed from nix/bcprov-1.83.nix",
+      "supplier": "Organization: The Legion of the Bouncy Castle Inc.",
+      "versionInfo": "1.83"
+    }
+  ],
+  "relationships": [
+    {
+      "relatedSpdxElement": "SPDXRef-Package-ghc-jvm",
+      "relationshipType": "DESCRIBES",
+      "spdxElementId": "SPDXRef-DOCUMENT"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-ghc-src",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-bootstrap-ghc",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-cabal-src",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-happy-lib-2.1.7",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-happy-2.1.7",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-alex-3.5.4.0",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-jdk25",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-jdk-classfile-api",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-nixpkgs",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-bouncycastle-bcprov",
+      "relationshipType": "DEPENDS_ON",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-1",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-2",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-3",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-4",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-5",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-6",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-7",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-File-8",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-Package-ghc-jvm"
+    }
+  ],
+  "spdxVersion": "SPDX-2.3"
+}

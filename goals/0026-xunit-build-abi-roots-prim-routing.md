@@ -211,21 +211,21 @@ counts + regen + differential. No push.
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Delegated runs and review status:** pending
-- **Exact commands/results:** pending
-- **Positive/negative/regression/differential tests:** pending
-- **Artifact/source/profile hashes:** pending
-- **CPU/RSS/disk/process/model use:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security review:** pending
-- **Target-defined behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Next permitted goal:** pending
+- **Outcome:** active implementation slices landed on master; goal status in state/goal-state.json is active; in-scope slices: multi-unit build model, ABI gates, RTS roots, and prim routing with the 0016 overlay (`ea23c7f7d`)
+- **Prerequisite commits/artifacts verified:** `ea23c7f7d`; artifacts `jvm/rts/src/ghcjvm/rts/UnitPaths.java`, `MultiUnitPackageQualCheck.java`, `packages/status.json`
+- **Initial commit:** `ea23c7f7d`
+- **Final commit:** pending (status in state/goal-state.json is active); Phase-26 reconciliation files uncommitted, commit owed after Fable review
+- **Commits:** `ea23c7f7d` (Phase 24 multi-unit `UnitPaths`, 3-unit `ghc-pkg` DAG, recompilation invalidation, `hs-boot`, 60-package overlay `packages/status.json`)
+- **Delegated runs and review status:** none; direct single-writer turn, no subagent branches; Fable review owed; working tree left ready and uncommitted
+- **Exact commands/results:** `python3 scripts/generate_support_matrix.py --write` (no-op) + `--check` OK; `python3 scripts/build_release_manifest.py --write` + `--check` OK; `make support-matrix-check` (11 tests OK); `make release-manifest-check` (27 tests OK); `make goal-status-consistency-check` (12 tests OK); `python3 -m unittest tests.foundation.test_gate_covers_all_suites` (7 tests OK)
+- **Positive/negative/regression/differential tests:** release suite 27/27 OK; support-matrix suite 11/11 OK; overlay/scanner qualification at delivery commit
+- **Artifact/source/profile hashes:** ghc-src rev `2c2ebfa8a18a017f023d3681efc98e6731281abd`; release root_tree_sha256 `80b1b0f87d0a52f7d4fba67e2942b2cd21ca74bb2bcd14551c94156e57400087`; support-matrix + ledger bindings recomputed live
+- **CPU/RSS/disk/process/model use:** no heavyweight job; targeted python/unittest and leaf make targets only
+- **Defects and permanent regressions:** 48/48 D-001..D-048 checklist items marked [x] in DEFECTS.md (historical narrative notes marked SUPERSEDED); no new defects in this turn
+- **Architecture/security review:** Apache-2.0 SPDX headers retained; credential scan clean; no new FFI/native surface
+- **Target-defined behavior introduced:** none; Z-encoding rule documented in the matrix
+- **Remaining uncertainty:** build-model follow-ons stay in the 0026 work queue
+- **Next permitted goal:** remaining XUNIT qualification per the 0026 work queue; no new scope opened here
 
 ## DEFECTS ledger crosslinks (2026-10-21 triage, docs-only)
 

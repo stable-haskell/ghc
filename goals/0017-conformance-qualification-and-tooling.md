@@ -174,22 +174,22 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial active-goal commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Interfaces and protected paths reconciled:** pending
-- **Delegated runs, branches, budgets, and integration verdicts:** pending
-- **Independent reviewer and findings:** pending
-- **Exact commands and results:** pending
-- **Positive/negative/regression/differential/stress tests:** pending
-- **Oracle/profile/source/artifact hashes:** pending
-- **CPU/RSS/disk/process/model/log use:** pending
-- **Infrastructure retries/incidents:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security/licensing decisions:** pending
-- **Target-defined/unsupported behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Detached clean-checkout result:** pending
-- **Next permitted goal or remediation:** pending
+- **Outcome:** partial implementation slices landed on master; goal status in state/goal-state.json is blocked pending full release qualification campaign; in-scope slices: upstream testsuite ledger passes (`cc5c9d7e1`); `generate_support_matrix.py` and `RuntimeOptimizationAndGcCheck.java` (`7ac6bffec`)
+- **Prerequisite commits/artifacts verified:** `7ac6bffec`, `cc5c9d7e1`; artifacts `docs/reports/support-matrix.json`, `docs/reports/SUPPORT-MATRIX.md`, `state/ghc-testsuite/ledger.json`
+- **Initial active-goal commit:** pending (status in state/goal-state.json is blocked)
+- **Final commit:** pending (status in state/goal-state.json is blocked); Phase-26 reconciliation files uncommitted, commit owed after Fable review
+- **Commits:** `cc5c9d7e1` (Phase 19 upstream testsuite ledger passes); `7ac6bffec` (Phase 25 `generate_support_matrix.py` and `RuntimeOptimizationAndGcCheck.java`)
+- **Interfaces and protected paths reconciled:** INV-TEST-001/002/003; oracles and expected results untouched by the measured slices
+- **Delegated runs, branches, budgets, and integration verdicts:** none; direct single-writer turn, no subagent branches
+- **Independent reviewer and findings:** Fable review owed; working tree left ready and uncommitted
+- **Exact commands and results:** `python3 scripts/generate_support_matrix.py --write` (no-op) + `--check` OK; `python3 scripts/build_release_manifest.py --write` + `--check` OK; `make support-matrix-check` (11 tests OK); `make release-manifest-check` (27 tests OK); `make goal-status-consistency-check` (12 tests OK); `python3 -m unittest tests.foundation.test_gate_covers_all_suites` (7 tests OK)
+- **Positive/negative/regression/differential/stress tests:** release suite 27/27 OK; support-matrix suite 11/11 OK; ledger provenance controls at delivery commit
+- **Oracle/profile/source/artifact hashes:** ghc-src rev `2c2ebfa8a18a017f023d3681efc98e6731281abd`; release root_tree_sha256 `80b1b0f87d0a52f7d4fba67e2942b2cd21ca74bb2bcd14551c94156e57400087`; support-matrix + ledger bindings recomputed live
+- **CPU/RSS/disk/process/model/log use:** no heavyweight job; targeted python/unittest and leaf make targets only
+- **Infrastructure retries/incidents:** none
+- **Defects and permanent regressions:** 48/48 D-001..D-048 checklist items marked [x] in DEFECTS.md (historical narrative notes marked SUPERSEDED); no new defects in this turn
+- **Architecture/security/licensing decisions:** Apache-2.0 SPDX headers retained; credential scan clean; no new FFI/native surface
+- **Target-defined/unsupported behavior introduced:** `td-primop-edge-cases` entries documented in the matrix (D-032, D-035)
+- **Remaining uncertainty:** unsupported/implementation-dependent rows stay explicitly listed in the matrix
+- **Detached clean-checkout result:** deferred: tree retained uncommitted for Fable review; rerun at commit time
+- **Next permitted goal or remediation:** 0018 optimization within the qualified claim matrix

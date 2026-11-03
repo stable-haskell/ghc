@@ -261,7 +261,7 @@ Target-defined primop edge cases documented in primops/target_defined.json (D-03
   - `primops/PIN.json` sha256:`9161e54bbfd65da2fc9c88b8a74962918884c8cf02083a30d57b18da5079d9e9`
   - `primops/implemented-names.txt` sha256:`1567f0ef9b0bd6e75e90129499812fd5231d001e3cb6807ef93507e111b644c7`
   - `scripts/check_primops.py` sha256:`86917a53c1b17c8cb18973e9c6167e513df197ad5f5180339e50da0ad2098d10`
-  - `DEFECTS.md` sha256:`78b6fe0b0ac55c56434795e7013fe54a0011fd4b3859d0213398954f2a952ac6`
+  - `DEFECTS.md` sha256:`29b9b1eaf42cee25f242d1a0b383aa1735a08f76e9d935f1e13670e809ca1eba`
 - evidence targets: `primops-check`
 
 ### td-unit-path-z-encoding (target-defined)
@@ -311,7 +311,7 @@ Raw Closure escape or arbitrary Java user interop
   - `jvm/rts/src/ghcjvm/rts/Linker.java` sha256:`0063d5aa673d564a67b1d4056060768b50ffb8087b61a03bae74018fadf8414c`
   - `jvm/rts/test/ghcjvm/rts/JarDuplicateCheck.java` sha256:`870978d7741e2544b8ab1cf3684d754785559de5f728295ba5ef65088d62c286`
   - `jvm/rts/test/ghcjvm/rts/LinkerStaticAdmissionCheck.java` sha256:`dd8dcb0236618d024b7e35acfcd8d453ac9b8c79b56ec9ffb71cbaa7fe3ef2df`
-  - `DEFECTS.md` sha256:`78b6fe0b0ac55c56434795e7013fe54a0011fd4b3859d0213398954f2a952ac6`
+  - `DEFECTS.md` sha256:`29b9b1eaf42cee25f242d1a0b383aa1735a08f76e9d935f1e13670e809ca1eba`
 - evidence targets: `rts-jar-duplicate-check, rts-linker-static-admission-check`
 
 ### unsup-java-stackoverflow (unsupported)
@@ -324,7 +324,7 @@ Using Java StackOverflowError as Haskell stack overflow
 - evidence files:
   - `jvm/rts/src/ghcjvm/rts/Fiber.java` sha256:`f595077e3398826aaa3e41b0c6ddba7399be4d1ae347881634d4d17b15e1bf93`
   - `jvm/rts/test/ghcjvm/rts/BlackholeStackOverflowCheck.java` sha256:`15923862ff80eb8a018bc79c4731b8686a3ddcfe9758e15b78e8677d43c37cb1`
-  - `DEFECTS.md` sha256:`78b6fe0b0ac55c56434795e7013fe54a0011fd4b3859d0213398954f2a952ac6`
+  - `DEFECTS.md` sha256:`29b9b1eaf42cee25f242d1a0b383aa1735a08f76e9d935f1e13670e809ca1eba`
 - evidence targets: `r3-checks`
 
 ### unsup-clinit-mutable-caf (unsupported)
@@ -337,7 +337,7 @@ Using Java <clinit> for mutable/evaluated Haskell CAF state
 - evidence files:
   - `backend/runtime/Loader.java` sha256:`8bd311dd98d9af93b0d14cfa164a0afb502e1e04bd5fdeb06390d7dcb0b03e2f`
   - `backend/tests/test_loader_door.py` sha256:`37731e93ec9528a1181f0562c0861290f827aeb38571861d975a4a99f5d4aa5b`
-  - `DEFECTS.md` sha256:`78b6fe0b0ac55c56434795e7013fe54a0011fd4b3859d0213398954f2a952ac6`
+  - `DEFECTS.md` sha256:`29b9b1eaf42cee25f242d1a0b383aa1735a08f76e9d935f1e13670e809ca1eba`
 - evidence targets: `backend-tests`
 
 ### unsup-custom-guest-heap (unsupported)
@@ -350,7 +350,7 @@ Packed custom guest heap / non-JVM physical allocator
 - evidence files:
   - `jvm/rts/src/ghcjvm/rts/CompactRegionOps.java` sha256:`08321729c83b50bbd9c761e4c14ea62b6c7b6d381cc9a7f1c54a9f366d760d99`
   - `tests/e2e/test_packaged_haskell_compact.py` sha256:`76ee130a49647becbc39ca88254b9d2b102079c18baf3dea12a4c128c1c5de51`
-  - `DEFECTS.md` sha256:`78b6fe0b0ac55c56434795e7013fe54a0011fd4b3859d0213398954f2a952ac6`
+  - `DEFECTS.md` sha256:`29b9b1eaf42cee25f242d1a0b383aa1735a08f76e9d935f1e13670e809ca1eba`
 - evidence targets: `e2e`
 
 ### unsup-private-rts-cmm-asm (unsupported)
@@ -363,7 +363,7 @@ Private GHC RTS C headers (Rts.h, StgClosure*), handwritten .cmm, foreign import
 - evidence files:
   - `packages/status.json` sha256:`74c0bd09b15c1d3e82b418eaf18414e46f0b2dea849223894b49f3e064f3af46`
   - `tests/packages/test_package_overlay_and_scanner.py` sha256:`5c8ba17cff741f2742fc17e602551a8a1eb921581d45f0d2386b788a1c3eb6d3`
-  - `DEFECTS.md` sha256:`78b6fe0b0ac55c56434795e7013fe54a0011fd4b3859d0213398954f2a952ac6`
+  - `DEFECTS.md` sha256:`29b9b1eaf42cee25f242d1a0b383aa1735a08f76e9d935f1e13670e809ca1eba`
 - evidence targets: `package-overlay-check`
 
 ## Qualification harnesses (INV-TEST-001: evaluate, never self-certify)

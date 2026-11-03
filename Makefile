@@ -126,10 +126,19 @@ adapter-tests: ## Goal 0002/0003 suites under patches/ghc/ (347 tests)
 bench-check: ## Run measurement-only bench suite (W0.10)
 	@$(PYTHON) -m unittest discover -s tests/bench
 
-.PHONY: support-matrix-check
+.PHONY: support-matrix-check release-manifest-check
 support-matrix-check: ## Verify Goal 0017 machine-generated support/known-limit claim matrix and unit tests
 	@$(PYTHON) scripts/generate_support_matrix.py --check
 	@$(PYTHON) -m unittest tests.foundation.test_support_matrix -v
+
+# Focused standalone release gate: tests/foundation/test_release_manifest_and_adapter_drill.py
+# is discovered by `foundation-tests` (via `unittest discover -s tests/foundation`,
+# part of `make check`); `make release-manifest-check` runs that same suite
+# directly alongside `scripts/build_release_manifest.py --check` without the
+# rest of `make check`.
+release-manifest-check: ## Verify Goal 0019 reproducible release manifest, SPDX SBOM, patch inventory, and next-GHC adapter drill
+	@$(PYTHON) scripts/build_release_manifest.py --check
+	@$(PYTHON) -m unittest tests.foundation.test_release_manifest_and_adapter_drill -v
 
 primops-check: ## Primop table regen/mapping gates (W0.5)
 	@$(PYTHON) -m unittest discover -s tests/primops -v && \

@@ -161,7 +161,10 @@ Per Wave 1 WP list in `goal-prompts/GOVERNOR-2026-09-22-WAVE-PLAN.goal`.
 
 ## Completion record
 
-- **Outcome:** pending
+- **Outcome:** active implementation slices landed on master; goal status in state/goal-state.json is active; in-scope slices: boot-primop admission (`14eaac9ec`), Float# lane zero-extension (`4a607e004`), D-032/D-035 pinned target-defined in `primops/target_defined.json`
+- **Final commit:** pending (status in state/goal-state.json is active)
+- **Commits:** `207bfe121` (Phase 11 DEFECTS 48/48 closure); `927fbe68a` (Phase 20 performGC routing, HRP closure tracing, Weak finalizers); `14eaac9ec` (Phase 21 boot-library closure, rintDouble/rintFloat, AllocationCounterFamily, Fingerprint/Typeable/Natural/UnboxedSums/RealFrac); `4a607e004` (Phase 22 52-row FFIAdmissionCheck wiring and `__int_encodeFloat`)
+- **Defects and permanent regressions:** 48/48 D-001..D-048 checklist items marked [x] in DEFECTS.md (historical narrative notes marked SUPERSEDED); goal-relevant pins D-032/D-035 (pinned target-defined behavior in `primops/target_defined.json`); no new defects in this turn
 - **Next permitted goal:** Goal 0010/0011 completion reviews, then Goal 0012
 
 ## Prospective H2 wake/exit + FD2 contract scope (CORRECTED proposal; review/adoption/freeze owed)
