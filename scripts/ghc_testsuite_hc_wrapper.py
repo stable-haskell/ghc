@@ -1,0 +1,484 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Warm-JVM ``$HC`` wrapper for stock upstream ``runtests.py`` (Phase 28).
+
+Invoked by stock ``testlib.py`` ``simple_build`` as ``$HC``. Reads the
+toolchain and warm-daemon connection configuration from the JSON file named
+by the ``GHC_JVM_STOCK_CONFIG`` environment variable (keys ``port``,
+``frontend``, ``rts_jar``, ``bc_jar``, ``compiler_test_cp``, ``posi_lib``,
+``java_bin``, ``ghc_version``; written by
+``scripts/run_stock_ghc_testsuite.py``).
+
+Compiler queries (``--numeric-version``, ``--version``,
+``--supported-extensions`` / ``--supported-languages``, ``--info``) are
+answered directly. Anything else is a compilation: ``+RTS ... -RTS`` tokens
+are stripped, ``-c`` / ``--make`` / ``-o`` / ``-ohi`` / ``-odir`` /
+``-hidir`` / ``-outputdir`` are parsed, non-Haskell inputs are refused with
+exit 1, ``ghc-jvm-frontend`` runs with ``--jstg-out <cwd>/.ghc-jvm-jstg``
+``-no-link``, and the emitted JSTG goes to the warm
+``UpstreamTestsuiteBatchDriver`` TCP daemon: a full JAR plus a sandboxed
+executable Python program in link (``-o``) mode, or a compile-only admission
+check with ``.o`` / ``.hi`` stubs otherwise.
+
+Only the internal frontend hook status line
+``ghc-jvm-frontend: wrote N documents: ...`` is stripped from stderr, so GHC
+warnings, errors, and ``-ddump-*`` output still match upstream ``.stderr``
+goldens. Upstream ``.T`` / ``.stdout`` / ``.stderr`` / exit-code expectations
+are never weakened here.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+import procgroup  # noqa: E402 -- whole-process-group timeouts
+import jvm_sandbox  # noqa: E402 -- generated programs run under sandbox-exec
+
+try:
+    from ghc_jvm import build_env  # noqa: E402 -- credential-free build env
+except ImportError:  # pragma: no cover -- bare checkout without agent_env
+    def build_env():  # type: ignore[no-redef]
+        return None
+
+CONFIG_ENV = "GHC_JVM_STOCK_CONFIG"
+FRONTEND_TIMEOUT = 90
+DAEMON_TIMEOUT = 180
+
+#: Hook status line only; GHC diagnostics pass through verbatim.
+_HOOK_LINE_RE = re.compile(
+    r"^ghc-jvm-frontend: wrote \d+ documents: .*$\n?", re.MULTILINE)
+
+#: Inputs the JVM backend cannot consume; refused with exit 1, never dropped.
+_REFUSED_SUFFIXES = (".c", ".cmm", ".cpp", ".m", ".mm", ".s", ".S")
+
+
+def load_config() -> dict:
+    raw = os.environ.get(CONFIG_ENV, "")
+    if not raw:
+        raise SystemExit(f"ghc-jvm-hc: {CONFIG_ENV} is not set")
+    try:
+        cfg = json.loads(Path(raw).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"ghc-jvm-hc: cannot read {CONFIG_ENV}={raw}: {exc}")
+    if not isinstance(cfg, dict):
+        raise SystemExit(f"ghc-jvm-hc: {raw} is not a JSON object")
+    for key in ("port", "frontend", "rts_jar", "bc_jar",
+                "compiler_test_cp", "posi_lib", "java_bin"):
+        if not cfg.get(key):
+            raise SystemExit(f"ghc-jvm-hc: {raw} is missing {key!r}")
+    cfg.setdefault("ghc_version", "9.14")
+    return cfg
+
+
+# ---------------------------------------------------------------------------
+# Compiler queries
+# ---------------------------------------------------------------------------
+
+def answer_query(flag: str, cfg: dict) -> int:
+    version = str(cfg.get("ghc_version", "9.14"))
+    if flag == "--numeric-version":
+        sys.stdout.write(version + "\n")
+        return 0
+    if flag == "--version":
+        sys.stdout.write(
+            "The Glorious Glasgow Haskell Compilation System, "
+            f"version {version} (GHC-JVM)\n")
+        return 0
+    if flag in ("--supported-extensions", "--supported-languages"):
+        try:
+            proc = procgroup.run([str(cfg["frontend"]), flag],
+                                 timeout=30, env=build_env())
+        except (subprocess.TimeoutExpired, procgroup.CaptureTruncatedError,
+                OSError) as exc:
+            print(f"ghc-jvm-hc: frontend {flag} failed: {exc}",
+                  file=sys.stderr)
+            return 0
+        sys.stdout.write(proc.stdout)
+        sys.stderr.write(proc.stderr)
+        return 0
+    if flag == "--info":
+        pairs = [
+            ("Project version", version),
+            ("target platform string", "jvm-unknown-java25"),
+            ("target os string", "java"),
+            ("target arch string", "jvm"),
+            ("target word size in bits", "64"),
+            ("Have native code generator", "NO"),
+            ("Have interpreter", "NO"),
+            ("target has RTS linker", "NO"),
+            ("cross compiling", "YES"),
+            ("JSTG ABI", "jstg-2.2-draft"),
+            ("Testsuite recipe", "stock JVM loopback; warm batch driver"),
+        ]
+        sys.stdout.write("[" + ",".join(
+            f"({json.dumps(k)},{json.dumps(v)})" for k, v in pairs) + "]\n")
+        return 0
+    print(f"ghc-jvm-hc: unsupported query {flag}", file=sys.stderr)
+    return 1
+
+
+# ---------------------------------------------------------------------------
+# Argument handling
+# ---------------------------------------------------------------------------
+
+def strip_rts_tokens(args: list[str]) -> list[str]:
+    """Remove ``+RTS ... -RTS`` groups (to end of args when unterminated)."""
+    out: list[str] = []
+    i, n = 0, len(args)
+    while i < n:
+        if args[i] == "+RTS":
+            i += 1
+            while i < n and args[i] not in ("-RTS", "--RTS"):
+                i += 1
+            if i < n:
+                i += 1
+        else:
+            out.append(args[i])
+            i += 1
+    return out
+
+
+class Invocation:
+    def __init__(self) -> None:
+        self.has_c = False
+        self.has_make = False
+        self.output: str | None = None
+        self.forward: list[str] = []
+        self.sources: list[str] = []
+
+
+def parse_invocation(args: list[str]) -> Invocation:
+    """Split wrapper args into mode flags, refused inputs, and frontend args.
+
+    Raises ``SystemExit(1)`` with a stderr diagnostic for unsupported inputs.
+    ``.o`` (and ``.hi``) arguments from ``extras_build`` are omitted: their
+    ``.hi`` and ``.jstg.json`` already live in ``cwd`` / ``cwd/.ghc-jvm-jstg``
+    from the prior ``-c`` step.
+    """
+    inv = Invocation()
+    i, n = 0, len(args)
+    positional: list[str] = []
+    while i < n:
+        arg = args[i]
+        if arg == "-c":
+            inv.has_c = True
+        elif arg == "--make":
+            inv.has_make = True
+        elif arg == "-o":
+            i += 1
+            if i >= n or not args[i] or args[i].startswith("-"):
+                print("ghc-jvm-hc: -o needs an output path", file=sys.stderr)
+                raise SystemExit(1)
+            if inv.output is not None:
+                print("ghc-jvm-hc: duplicate -o", file=sys.stderr)
+                raise SystemExit(1)
+            inv.output = args[i]
+        elif arg in ("-ohi", "-odir", "-hidir", "-outputdir"):
+            i += 1
+            if i >= n:
+                print(f"ghc-jvm-hc: {arg} needs a value", file=sys.stderr)
+                raise SystemExit(1)
+            # Consumed, never forwarded: the frontend writes .hi/.o into the
+            # test cwd and JSTG into .ghc-jvm-jstg by construction.
+        elif arg == "--backpack" or arg.startswith("-unit"):
+            print(f"ghc-jvm-hc: unsupported input {arg}", file=sys.stderr)
+            raise SystemExit(1)
+        elif arg.startswith("-"):
+            inv.forward.append(arg)
+        else:
+            positional.append(arg)
+        i += 1
+    for pos in positional:
+        if pos.endswith(_REFUSED_SUFFIXES):
+            print(f"ghc-jvm-hc: unsupported non-Haskell input {pos}",
+                  file=sys.stderr)
+            raise SystemExit(1)
+        if pos.endswith((".o", ".hi")):
+            continue
+        inv.sources.append(pos)
+        inv.forward.append(pos)
+    return inv
+
+
+# ---------------------------------------------------------------------------
+# Frontend + daemon
+# ---------------------------------------------------------------------------
+
+def run_frontend(cfg: dict, cwd: Path, jstg_dir: Path,
+                 forward: list[str]) -> int:
+    """Run ``ghc-jvm-frontend``; mirror its streams; return its exit code."""
+    jstg_dir.mkdir(parents=True, exist_ok=True)
+    argv = [str(cfg["frontend"]), "--jstg-out", str(jstg_dir), "-no-link",
+            *forward]
+    try:
+        proc = procgroup.run(argv, cwd=str(cwd), timeout=FRONTEND_TIMEOUT,
+                             env=build_env())
+    except subprocess.TimeoutExpired:
+        print(f"ghc-jvm-hc: frontend timeout after {FRONTEND_TIMEOUT}s",
+              file=sys.stderr)
+        return 1
+    except procgroup.CaptureTruncatedError as exc:
+        print(f"ghc-jvm-hc: frontend output exceeded capture cap: {exc}",
+              file=sys.stderr)
+        return 1
+    sys.stdout.write(proc.stdout)
+    sys.stderr.write(_HOOK_LINE_RE.sub("", proc.stderr))
+    return proc.returncode
+
+
+def daemon_request(port: int, payload: dict) -> dict:
+    """Send one JSON request to the warm batch driver; return its response."""
+    try:
+        sock = socket.create_connection(("127.0.0.1", port), timeout=30)
+    except OSError as exc:
+        print(f"ghc-jvm-hc: cannot reach batch driver on 127.0.0.1:{port}: "
+              f"{exc}", file=sys.stderr)
+        raise SystemExit(1)
+    try:
+        sock.settimeout(DAEMON_TIMEOUT)
+        sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+        chunks: list[bytes] = []
+        while True:
+            try:
+                data = sock.recv(65536)
+            except socket.timeout:
+                print("ghc-jvm-hc: batch driver response timed out",
+                      file=sys.stderr)
+                raise SystemExit(1)
+            if not data:
+                break
+            chunks.append(data)
+            if b"\n" in data:
+                break
+    finally:
+        sock.close()
+    line = b"".join(chunks).decode("utf-8", errors="replace").split("\n")[0]
+    try:
+        res = json.loads(line)
+    except json.JSONDecodeError:
+        print(f"ghc-jvm-hc: batch driver bad response: {line[:200]}",
+              file=sys.stderr)
+        raise SystemExit(1)
+    if not isinstance(res, dict):
+        print("ghc-jvm-hc: batch driver bad response shape", file=sys.stderr)
+        raise SystemExit(1)
+    return res
+
+
+def split_prog_args(raw: list[str]) -> list[str]:
+    """Strip ``+RTS ... -RTS`` / ``--RTS`` groups before ``--`` (RtsFlags.c).
+
+    A leading ``--`` is stripped as well, so ``extra_run_opts`` like
+    ``+RTS -K32m -RTS arg1`` yields ``["arg1"]`` as program args.
+    """
+    prog: list[str] = []
+    i, n = 0, len(raw)
+    while i < n:
+        tok = raw[i]
+        if tok == "--":
+            prog.extend(raw[i + 1:])
+            break
+        if tok == "+RTS":
+            i += 1
+            while i < n and raw[i] not in ("-RTS", "--RTS", "--"):
+                i += 1
+            if i < n and raw[i] in ("-RTS", "--RTS"):
+                i += 1
+        else:
+            prog.append(tok)
+            i += 1
+    if prog and prog[0] == "--":
+        prog = prog[1:]
+    return prog
+
+
+def write_link_outputs(cfg: dict, cwd: Path, output: str,
+                       abs_jar: str) -> int:
+    """Write the sandbox profile and the executable program script."""
+    java_bin = str(cfg["java_bin"])
+    sb_path = cwd.parent / f"{cwd.name}-{Path(output).name}.sb"
+    try:
+        sb_path.write_text(
+            jvm_sandbox.profile(
+                cwd.resolve(), Path(java_bin).resolve(),
+                [Path(str(cfg["rts_jar"])).resolve(),
+                 Path(str(cfg["bc_jar"])).resolve(),
+                 Path(str(cfg["compiler_test_cp"])).resolve(),
+                 Path(abs_jar),
+                 Path(str(cfg["posi_lib"])).resolve(),
+                 cwd.resolve()],
+                Path(java_bin).resolve().parents[1]),
+            encoding="utf-8")
+    except (OSError, jvm_sandbox.UnsafePath) as exc:
+        print(f"ghc-jvm-hc: cannot write sandbox profile: {exc}",
+              file=sys.stderr)
+        return 1
+    work = str(cwd.resolve())
+    prog_path = cwd / output
+    lines = [
+        f"#!{sys.executable} -B",
+        "import os",
+        "import signal",
+        "import sys",
+        "from pathlib import Path",
+        "",
+        "",
+        "def _prog_args(raw):",
+        "    prog = []",
+        "    i, n = 0, len(raw)",
+        "    while i < n:",
+        "        tok = raw[i]",
+        "        if tok == '--':",
+        "            prog.extend(raw[i + 1:])",
+        "            break",
+        "        if tok == '+RTS':",
+        "            i += 1",
+        "            while i < n and raw[i] not in ('-RTS', '--RTS', '--'):",
+        "                i += 1",
+        "            if i < n and raw[i] in ('-RTS', '--RTS'):",
+        "                i += 1",
+        "        else:",
+        "            prog.append(tok)",
+        "            i += 1",
+        "    if prog and prog[0] == '--':",
+        "        prog = prog[1:]",
+        "    return prog",
+        "",
+        "",
+        "def main():",
+        f"    sb = {str(sb_path)!r}",
+        f"    java_bin = {java_bin!r}",
+        f"    posi_lib = {str(cfg['posi_lib'])!r}",
+        f"    rts_jar = {str(cfg['rts_jar'])!r}",
+        f"    bc_jar = {str(cfg['bc_jar'])!r}",
+        f"    compiler_test_cp = {str(cfg['compiler_test_cp'])!r}",
+        f"    program_jar = {abs_jar!r}",
+        f"    work = {work!r}",
+        "    prog_args = _prog_args(sys.argv[1:])",
+        "    env = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C',",
+        "           'TMPDIR': work, 'HOME': work}",
+        "    for _name in ('SIGPIPE', 'SIGXFZ', 'SIGXFSZ'):",
+        "        _num = getattr(signal, _name, None)",
+        "        if _num is not None:",
+        "            try:",
+        "                if signal.getsignal(_num) == signal.SIG_IGN:",
+        "                    signal.signal(_num, signal.SIG_DFL)",
+        "            except (OSError, RuntimeError, ValueError):",
+        "                pass",
+        "    os.execve('/usr/bin/sandbox-exec',",
+        "              ['/usr/bin/sandbox-exec', '-f', sb, java_bin,",
+        "               '--enable-native-access=ALL-UNNAMED',",
+        "               '-Dghcjvm.posi.lib=' + posi_lib,",
+        "               '-Xmx1g', '-XX:ActiveProcessorCount=4',",
+        "               '-Djava.io.tmpdir=' + work,",
+        "               '-cp', rts_jar + ':' + bc_jar + ':' + compiler_test_cp,",
+        "               'ghcjvm.rts.StockTestsuiteLauncher',",
+        "               program_jar, 'Main.main', sys.argv[0], *prog_args],",
+        "              env)",
+        "",
+        "",
+        "main()",
+        "",
+    ]
+    try:
+        prog_path.write_text("\n".join(lines), encoding="utf-8")
+        os.chmod(prog_path, 0o755)
+    except OSError as exc:
+        print(f"ghc-jvm-hc: cannot write executable {prog_path}: {exc}",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
+def setup_only_compile(args: list[str]) -> int:
+    """Make ``pre_cmd`` setup path: exact GHC ``-c`` semantics.
+
+    Upstream setup recipes always run ``TEST_HC <opts> -c X.hs`` (never
+    ``-o``): real ``ghc -c`` compiles to ``.hi`` / ``.o`` WITHOUT resolving
+    C symbols or linking, so unresolved foreign imports (``ffi023``'s
+    ``"out"``) and out-of-closure boot imports are fine at this stage.
+    This runs the real frontend only -- no daemon linkability gate -- and
+    returns the frontend's exit code. Graded test compiles never take this
+    path: they keep the full frontend-plus-daemon verdict (C refusal,
+    admission gate) via :func:`compile_invocation`.
+    """
+    cfg = load_config()
+    try:
+        inv = parse_invocation(strip_rts_tokens(args))
+    except SystemExit as exc:
+        return int(exc.code or 1)
+    cwd = Path.cwd()
+    return run_frontend(cfg, cwd, cwd / ".ghc-jvm-jstg", inv.forward)
+
+
+def ensure_stub_outputs(cwd: Path, sources: list[str]) -> None:
+    """Touch missing ``<stem>.o`` / ``<stem>.hi`` so ``testlib`` sees them."""
+    for src in sources:
+        stem = Path(src).stem if Path(src).suffix else src
+        for ext in (".o", ".hi"):
+            witness = cwd / f"{stem}{ext}"
+            if not witness.exists():
+                try:
+                    witness.write_bytes(b"")
+                except OSError:
+                    pass
+
+
+def compile_invocation(cfg: dict, inv: Invocation) -> int:
+    cwd = Path.cwd()
+    jstg_dir = cwd / ".ghc-jvm-jstg"
+    exit_code = run_frontend(cfg, cwd, jstg_dir, inv.forward)
+    if exit_code != 0:
+        return exit_code
+    jstgs = sorted(jstg_dir.glob("*.jstg.json"))
+    if not jstgs:
+        return 0
+    port = int(cfg["port"])
+    if inv.output is not None:
+        abs_jar = str((cwd / f"{inv.output}.jar").resolve())
+        res = daemon_request(port, {
+            "id": f"{cwd.name}:{inv.output}",
+            "jstg": [str(p) for p in jstgs],
+            "out": abs_jar,
+        })
+        if res.get("status") != "ok":
+            print(str(res.get("message", "codegen failed")), file=sys.stderr)
+            return 1
+        return write_link_outputs(cfg, cwd, inv.output, abs_jar)
+    res = daemon_request(port, {
+        "id": f"{cwd.name}:compile",
+        "jstg": [str(p) for p in jstgs],
+        "compile_only": True,
+    })
+    if res.get("status") != "ok":
+        print(f"ghc-jvm-codegen: {res.get('message', 'codegen failed')}",
+              file=sys.stderr)
+        return 1
+    ensure_stub_outputs(cwd, inv.sources)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    cfg = load_config()
+    if len(args) == 1 and args[0] in ("--numeric-version", "--version",
+                                      "--supported-extensions",
+                                      "--supported-languages", "--info"):
+        return answer_query(args[0], cfg)
+    try:
+        inv = parse_invocation(strip_rts_tokens(args))
+    except SystemExit as exc:
+        return int(exc.code or 1)
+    return compile_invocation(cfg, inv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

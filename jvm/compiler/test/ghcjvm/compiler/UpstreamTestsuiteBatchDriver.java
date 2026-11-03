@@ -7,9 +7,14 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -64,6 +69,14 @@ import java.util.zip.ZipOutputStream;
  * (frontend, boot jar, RTS jar, Bouncy Castle jar, POSIX signal library) so
  * the campaign script uses driver-resolved paths. A fatal startup problem
  * prints {@code {"event": "fatal", "message": "..."}} and exits 1.
+ *
+ * <p>Phase 28 adds two stock-testsuite modes: a compile-only request
+ * ({@code "compile_only": true} with no {@code out}, answered
+ * {@code ok/compiled-only} without writing a JAR) and a multi-client TCP
+ * loopback server ({@code --port <port>}, {@code 0} for an ephemeral
+ * port, plus optional {@code --port-file <path>}; the ready line then
+ * also carries {@code port} and {@code compiler_test_cp}). Both keep
+ * full backward compatibility with the stdin/stdout batch mode above.
  *
  * <p>Exits 0 on EOF or {@code quit}; nonzero on fatal startup failure only.
  * Per-test failures are reported as result lines, never as process exits.
@@ -175,6 +188,7 @@ public final class UpstreamTestsuiteBatchDriver {
     List<String> jstg = new ArrayList<>();
     String out;
     boolean quit;
+    boolean compileOnly;
   }
 
   /**
@@ -232,11 +246,22 @@ public final class UpstreamTestsuiteBatchDriver {
           r.jstg.add(parseString(line, pos));
           i = pos[0];
         }
+      } else if (key.equals("compile_only")
+          && (line.charAt(i) == 't' || line.charAt(i) == 'f')) {
+        if (line.startsWith("true", i)) {
+          r.compileOnly = true;
+          i += 4;
+        } else if (line.startsWith("false", i)) {
+          r.compileOnly = false;
+          i += 5;
+        } else {
+          i++;
+        }
       } else {
         i++;
       }
     }
-    if (!r.quit && (r.id == null || r.out == null || r.jstg.isEmpty())) {
+    if (!r.quit && (r.id == null || (!r.compileOnly && r.out == null) || r.jstg.isEmpty())) {
       throw new IOException("request needs id, jstg[], and out: " + line);
     }
     return r;
@@ -293,6 +318,8 @@ public final class UpstreamTestsuiteBatchDriver {
     Path bootJarArg = null;
     Path docsDirArg = null;
     List<String> closureArg = new ArrayList<>();
+    Integer portArg = null;
+    Path portFileArg = null;
     for (int i = 0; i < argv.length; i++) {
       if (argv[i].equals("--boot-jar") && i + 1 < argv.length) {
         bootJarArg = Path.of(argv[++i]);
@@ -300,6 +327,17 @@ public final class UpstreamTestsuiteBatchDriver {
         docsDirArg = Path.of(argv[++i]);
       } else if (argv[i].equals("--closure-doc") && i + 1 < argv.length) {
         closureArg.add(argv[++i]);
+      } else if (argv[i].equals("--port") && i + 1 < argv.length) {
+        try {
+          portArg = Integer.valueOf(argv[++i]);
+        } catch (NumberFormatException e) {
+          System.err.println("upstream-batch-driver: bad --port value");
+          System.out.println("{\"event\":\"fatal\",\"message\":\"bad --port value\"}");
+          System.out.flush();
+          System.exit(1);
+        }
+      } else if (argv[i].equals("--port-file") && i + 1 < argv.length) {
+        portFileArg = Path.of(argv[++i]);
       } else {
         System.err.println("upstream-batch-driver: unknown option " + argv[i]);
         System.out.println("{\"event\":\"fatal\",\"message\":\"unknown option " + esc(argv[i]) + "\"}");
@@ -402,6 +440,9 @@ public final class UpstreamTestsuiteBatchDriver {
     }
     Path posiLib =
         firstPresent(
+            bootJar.getParent() == null
+                ? null
+                : bootJar.getParent().resolve("native/native/darwin64/libposixsignal.dylib"),
             prefixGuess == null
                 ? null
                 : prefixGuess.resolve("libexec/ghc-jvm/native/native/darwin64/libposixsignal.dylib"),
@@ -488,7 +529,32 @@ public final class UpstreamTestsuiteBatchDriver {
     System.err.println("upstream-batch-driver: prune index boot_bindings=" + prune.byKey.size()
         + " boot_manifests=" + prune.manifests.size() + " flush_roots=" + prune.flushKeys.size());
 
-    System.out.println(
+    ServerSocket server = null;
+    int boundPort = -1;
+    if (portArg != null) {
+      try {
+        server = new ServerSocket(portArg, 64, InetAddress.getByName("127.0.0.1"));
+      } catch (IOException e) {
+        fatal("cannot bind 127.0.0.1:" + portArg + ": " + e.getMessage());
+        return;
+      }
+      boundPort = server.getLocalPort();
+      if (portFileArg != null) {
+        try {
+          Files.writeString(portFileArg, Integer.toString(boundPort), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+          try {
+            server.close();
+          } catch (IOException ignored) {
+            // Best effort: the bind already failed from the caller's view.
+          }
+          fatal("cannot write --port-file " + portFileArg + ": " + e.getMessage());
+          return;
+        }
+      }
+    }
+
+    String ready =
         "{\"event\":\"ready\",\"boot_docs\":" + baseDocs.size() + ",\"closure_docs\":"
             + closureDocs.size() + ",\"shared_entries\":" + shared.size()
             + ",\"frontend\":\"" + esc(frontend.toString()) + "\""
@@ -496,8 +562,20 @@ public final class UpstreamTestsuiteBatchDriver {
             + ",\"rts_jar\":\"" + esc(rtsJar.toString()) + "\""
             + ",\"bc_jar\":\"" + esc(bcJar.toString()) + "\""
             + ",\"posi_lib\":\"" + esc(posiLib.toString()) + "\""
-            + ",\"java_bin\":\"" + esc(System.getProperty("java.home") + "/bin/java") + "\"}");
+            + ",\"java_bin\":\"" + esc(System.getProperty("java.home") + "/bin/java") + "\"";
+    if (server != null) {
+      ready += ",\"port\":" + boundPort
+          + ",\"compiler_test_cp\":\"" + esc(root.resolve(".build/jvm/compiler-test").toString())
+          + "\"";
+    }
+    ready += "}";
+    System.out.println(ready);
     System.out.flush();
+
+    if (server != null) {
+      serveTcp(server, frozen, shared, prune);
+      return;
+    }
 
     BufferedReader in =
         new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
@@ -522,6 +600,73 @@ public final class UpstreamTestsuiteBatchDriver {
       System.out.println(handle(req, frozen, shared, prune));
       System.out.flush();
     }
+  }
+
+  /**
+   * Phase 28 multi-client TCP loopback mode for stock {@code runtests.py}
+   * ({@code --threads=8}): one warm JVM serves concurrent per-test
+   * compilations from the stock {@code $HC} wrapper over
+   * {@code 127.0.0.1}. Each connection carries JSON request lines and
+   * receives one JSON response line per request. A {@code quit} request
+   * closes the server socket (breaking the accept loop), shuts the pool
+   * down, and returns for a clean exit 0.
+   */
+  static void serveTcp(ServerSocket server, Map<String, Doc> frozen,
+      Map<String, byte[]> shared, PruneIndex prune) {
+    ExecutorService pool = Executors.newFixedThreadPool(8);
+    try {
+      while (true) {
+        Socket sock;
+        try {
+          sock = server.accept();
+        } catch (IOException e) {
+          break;
+        }
+        pool.execute(() -> serveTcpClient(sock, server, frozen, shared, prune));
+      }
+    } finally {
+      pool.shutdown();
+    }
+  }
+
+  static void serveTcpClient(Socket sock, ServerSocket server, Map<String, Doc> frozen,
+      Map<String, byte[]> shared, PruneIndex prune) {
+    try (sock;
+        BufferedReader r = new BufferedReader(
+            new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8))) {
+      OutputStream o = sock.getOutputStream();
+      String line;
+      while ((line = r.readLine()) != null) {
+        if (line.isBlank()) {
+          continue;
+        }
+        Request req;
+        try {
+          req = parseRequest(line);
+        } catch (IOException e) {
+          writeTcpLine(o,
+              "{\"id\":null,\"status\":\"io-error\",\"message\":\"bad request: "
+                  + esc(oneLine(e.getMessage())) + "\",\"modules\":[],\"refused\":[],\"jar\":null}");
+          continue;
+        }
+        if (req.quit) {
+          try {
+            server.close();
+          } catch (IOException e) {
+            System.err.println("upstream-batch-driver: server close: " + oneLine(e.toString()));
+          }
+          break;
+        }
+        writeTcpLine(o, handle(req, frozen, shared, prune));
+      }
+    } catch (IOException e) {
+      System.err.println("upstream-batch-driver: client: " + oneLine(e.toString()));
+    }
+  }
+
+  static void writeTcpLine(OutputStream o, String line) throws IOException {
+    o.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+    o.flush();
   }
 
   /** Module name of a JSTG document without keeping the parsed doc. */
@@ -960,6 +1105,12 @@ public final class UpstreamTestsuiteBatchDriver {
         refused.add(oneLine(e.getKey() + ": refused "
             + (ctx.length() > 200 ? ctx.substring(0, 200) : ctx)));
       }
+    }
+    if (req.compileOnly) {
+      if (!refused.isEmpty()) {
+        return result(req.id, "admission-refused", refused.get(0), modules, refused, null);
+      }
+      return result(req.id, "ok", "compiled-only", modules, refused, null);
     }
     Map<String, byte[]> merged = new LinkedHashMap<>(shared);
     merged.putAll(emitted);

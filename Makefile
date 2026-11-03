@@ -150,6 +150,18 @@ upstream-testsuite-campaign-check: ## Verify Phase 27 upstream GHC testsuite cam
 	@$(PYTHON) scripts/run_upstream_testsuite_campaign.py --check
 	@$(PYTHON) -m unittest tests.foundation.test_upstream_testsuite_campaign -v
 
+# Focused standalone Phase 28 gate: tests/foundation/test_stock_ghc_testsuite.py
+# is discovered by `foundation-tests` (via `unittest discover -s tests/foundation`,
+# part of `make check`); `make stock-ghc-testsuite-check` runs that same suite
+# directly alongside `scripts/run_stock_ghc_testsuite.py --check` without the
+# rest of `make check` (and without re-running the 670 upstream tests).
+# The suite is unittest.TestCase-based (the repo-standard runner; pytest
+# collects it unchanged where available, but pytest is not a repo dependency).
+.PHONY: stock-ghc-testsuite-check
+stock-ghc-testsuite-check: ## Verify Phase 28 stock runtests.py reports and unit tests
+	@$(PYTHON) -m unittest tests.foundation.test_stock_ghc_testsuite -v
+	@$(PYTHON) -B scripts/run_stock_ghc_testsuite.py --check
+
 primops-check: ## Primop table regen/mapping gates (W0.5)
 	@$(PYTHON) -m unittest discover -s tests/primops -v && \
 	  $(PYTHON) scripts/check_primops.py

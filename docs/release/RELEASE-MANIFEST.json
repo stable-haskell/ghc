@@ -1,9 +1,9 @@
 {
   "component_trees": {
     "jvm/compiler": {
-      "file_count": 708,
-      "total_bytes": 7776545,
-      "tree_sha256": "8c1d178d394a6243350d4c6d1a26b57bd6c7d0fa82e2781415522ea108bd2cfd"
+      "file_count": 710,
+      "total_bytes": 7823624,
+      "tree_sha256": "a3bb9c4ab39b95c9ebe0eb4f8186c7973194d0cc8bf468ace7018f2450332136"
     },
     "jvm/rts": {
       "file_count": 476,
@@ -33,8 +33,8 @@
   },
   "generator": "scripts/build_release_manifest.py (machine-generated from live tracked repository file contents; no wall-clock timestamps)",
   "manifest_serialization_determinism": {
-    "pass1_sha256": "54d7bebf8f9ded4c769b8f6e6ee64e5faf7b1a1183341220746847a8a56a9bc3",
-    "pass2_sha256": "54d7bebf8f9ded4c769b8f6e6ee64e5faf7b1a1183341220746847a8a56a9bc3",
+    "pass1_sha256": "b73f27252515072cac6d338a6f377ffb83a85fc383637f508da659259094ceac",
+    "pass2_sha256": "b73f27252515072cac6d338a6f377ffb83a85fc383637f508da659259094ceac",
     "scope_note": "Verifies deterministic in-process canonical manifest serialization across two independent staging passes; detached clean-checkout binary rebuild is tracked separately under Goal 0019.",
     "serialization_deterministic": true
   },
@@ -398,7 +398,7 @@
     "profile_id": "ghc-9.14-jstg-v1-jvm25-64bit",
     "rts_abi": "ghcjvm-rts-v1"
   },
-  "root_tree_sha256": "41cd221491ae913c890a63c73862c198f043ca4ff77a4e08d66700cc0d4ed0d6",
+  "root_tree_sha256": "0aa11b5a11aff7ab03fece1925eb9f34ae275fddb4bd52d3d68c471e34bf2c0b",
   "security_and_credential_scan": {
     "clean": true,
     "findings": [],
@@ -413,9 +413,13 @@
       "primops",
       "docs/reports"
     ],
-    "scanned_file_count": 4305,
+    "scanned_file_count": 4311,
     "scanned_files": [
+      "docs/reports/GHC-STOCK-RUNTESTS.md",
+      "docs/reports/GHC-TESTSUITE-CAMPAIGN.md",
       "docs/reports/SUPPORT-MATRIX.md",
+      "docs/reports/ghc-stock-runtests.json",
+      "docs/reports/ghc-testsuite-campaign.json",
       "docs/reports/support-matrix.json",
       "jvm/compiler/check-abi.sh",
       "jvm/compiler/native/supervisor.c",
@@ -735,6 +739,7 @@
       "jvm/compiler/test/ghcjvm/compiler/TopLookupCheck.java",
       "jvm/compiler/test/ghcjvm/compiler/UnpackClosureEmitCheck.java",
       "jvm/compiler/test/ghcjvm/compiler/UnpackClosureFamilyCheck.java",
+      "jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java",
       "jvm/compiler/test/ghcjvm/compiler/VecArithEmitCheck.java",
       "jvm/compiler/test/ghcjvm/compiler/VecArithProbe128Check.java",
       "jvm/compiler/test/ghcjvm/compiler/VecByteArrayEmitCheck.java",
@@ -1115,6 +1120,7 @@
       "jvm/compiler/test/ghcjvm/rts/PromptHaskellBridge.java",
       "jvm/compiler/test/ghcjvm/rts/PromptTagHaskellBridge.java",
       "jvm/compiler/test/ghcjvm/rts/SparkHaskellBridge.java",
+      "jvm/compiler/test/ghcjvm/rts/StockTestsuiteLauncher.java",
       "jvm/compiler/test/ghcjvm/rts/StrerrorHaskellBridge.java",
       "jvm/compiler/test/ghcjvm/rts/SubwordAddrCasSelectBridge.java",
       "jvm/compiler/test/ghcjvm/rts/VecFmaEdgeHaskellBridge.java",
