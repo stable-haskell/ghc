@@ -1,0 +1,1045 @@
+{
+  "claim_counts_by_classification": {
+    "implementation-dependent": 2,
+    "specified": 11,
+    "target-defined": 2,
+    "unsupported": 5
+  },
+  "defects": {
+    "all_closed": true,
+    "closed": 48,
+    "missing": [],
+    "open": [],
+    "total_tracked": 48
+  },
+  "feature_claims": [
+    {
+      "classification": "specified",
+      "evidence_files": [
+        {
+          "path": "patches/ghc/adapter/test_bundle.py",
+          "sha256": "51c424c8062457610b9fd5de700d396da53b68a278dfd172138c92124e63edca"
+        },
+        {
+          "path": "patches/ghc/adapter/test_refuse.py",
+          "sha256": "194ffad669a94bf856ccd0c03254a27003204b3385ae8858ba413815b68bb772"
+        },
+        {
+          "path": "patches/ghc/jstg/test_canonical.py",
+          "sha256": "0bd0fa8566fa63c3df9367574fb14013ec13b616ab72ca9f556a73c6372a54ce"
+        },
+        {
+          "path": "patches/ghc/jstg/validate.py",
+          "sha256": "406ddd83e6cbcf08f6397783c9cc6395e085b5d05231bc187470bb89be7b545c"
+        }
+      ],
+      "evidence_targets": [
+        "adapter-tests",
+        "jstg2-tests"
+      ],
+      "goals": [
+        "Goal 0002",
+        "Goal 0003",
+        "Goal 0022",
+        "Goal 0028"
+      ],
+      "id": "comp-jstg-adapter",
+      "invariants": [
+        "INV-COMP-001",
+        "INV-COMP-002"
+      ],
+      "missing_targets": [],
+      "rationale": "Specified product surface: verified by executable gate target(s) adapter-tests, jstg2-tests and test/contract file(s).",
+      "title": "Post-unarise GHC 9.14 -> JSTG v2 deterministic adapter"
+    },
+    {
+      "classification": "specified",
+      "evidence_files": [
+        {
+          "path": "backend/tests/test_lower.py",
+          "sha256": "5b182f0e7d975437283b56e508744b1fa8a9d84e6e37d3e04d4abd3f8bb45bee"
+        },
+        {
+          "path": "backend/tests/test_verify.py",
+          "sha256": "1ff695620c2939d6ce2f6c096a34107fd5b98a5fd4c2f8a2012cc5d5d33a1d8c"
+        },
+        {
+          "path": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
+          "sha256": "f43abd9399a373e93e4780d41140bfb32746907bba0dec7e189255f2d54afca6"
+        }
+      ],
+      "evidence_targets": [
+        "backend-tests",
+        "compiler-test"
+      ],
+      "goals": [
+        "Goal 0004",
+        "Goal 0029",
+        "Goal 0030"
+      ],
+      "id": "comp-jvm-backend",
+      "invariants": [
+        "INV-COMP-001"
+      ],
+      "missing_targets": [],
+      "rationale": "Specified product surface: verified by executable gate target(s) backend-tests, compiler-test and test/contract file(s).",
+      "title": "Verifier-safe JVM bytecode kernel and pure-Haskell no-Python/no-JDK source-to-JAR compiler"
+    },
+    {
+      "classification": "specified",
+      "evidence_files": [
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/Thunk.java",
+          "sha256": "7e7694144919f94c2a2826c641da27c778d6d074524f032a19136aa91bc5dab2"
+        },
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/Pap.java",
+          "sha256": "a1fa9402875fe0c982e895799b5a0508ee5913c090c7cb9346a6b25561253a25"
+        },
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/CafRegistry.java",
+          "sha256": "bcdb6b6d9f4d96b7e7de9417ea2486b7de39e04c6dc9a01cf0bdfd8a8c3d4662"
+        },
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/BlackholeHelloCheck.java",
+          "sha256": "56e5f49fe6b37dc5e10c024a663bbce6773c1a4d5a0fb9eaa9fbac0a3084efcf"
+        }
+      ],
+      "evidence_targets": [
+        "rts-iface-check",
+        "r3-checks"
+      ],
+      "goals": [
+        "Goal 0005",
+        "Goal 0006"
+      ],
+      "id": "rts-lazy-caf",
+      "invariants": [
+        "INV-RTS-003",
+        "INV-RTS-004"
+      ],
+      "missing_targets": [],
+      "rationale": "Specified product surface: verified by executable gate target(s) rts-iface-check, r3-checks and test/contract file(s).",
+      "title": "Lazy closures, Thunk indirection, PAP arity dispatch, blackholes, staged CafRegistry"
+    },
+    {
+      "classification": "specified",
+      "evidence_files": [
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/Stack.java",
+          "sha256": "cb8d18c552598f9d630d6e872e38d75a8e5dcea554955e3f47053bca28e5d9cf"
+        },
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
+          "sha256": "f595077e3398826aaa3e41b0c6ddba7399be4d1ae347881634d4d17b15e1bf93"
+        },
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/CatchFrame.java",
+          "sha256": "fd6cf3836471ab3ee915d9a408e578d48649bc6e8c5f37aff2ae163dd403ba1d"
+        },
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/UnderflowFrame.java",
+          "sha256": "5ae893c6547b20d3a04ba291ef55d1d9aa2c005592c8ff147ecda02e5f24cbe2"
+        },
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/CatchMaskRestoreCheck.java",
+          "sha256": "d8886ee3c6897238e974f7893307f3a22d631e58c3e77a1b803ad1f0255e210f"
+        }
+      ],
+      "evidence_targets": [
+        "rts-iface-check",
+        "rts-catch-mask-restore-check",
+        "rts-opt-gc-check"
+      ],
+      "goals": [
+        "Goal 0007",
+        "Goal 0008"
+      ],
+      "id": "rts-explicit-stack",
+      "invariants": [
+        "INV-STACK-001",
+        "INV-STACK-002",
+        "INV-STACK-003",
+        "INV-STACK-004",
+        "INV-STACK-005"
+      ],
+      "missing_targets": [],
+      "rationale": "Specified product surface: verified by executable gate target(s) rts-iface-check, rts-catch-mask-restore-check, rts-opt-gc-check and test/contract file(s).",
+      "title": "Explicit Fiber/Stack trampoline under the Abi.DEFAULT_FUEL quantum, synchronous/asynchronous exception unwinding"
+    },
+    {
+      "classification": "specified",
+      "evidence_files": [
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/Scheduler.java",
+          "sha256": "f15dbfc93bcbb970af6bc6543293e088fffe688e220b51cf3152228f3c74a1bf"
+        },
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/MVar.java",
+          "sha256": "9ef5bf3ed39e4d1f255191be551366835711d61292b112c139b54f6fb34623f8"
+        },
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/Stm.java",
+          "sha256": "3cff77c36a2638c2b0e9dce72340a543ddf2d82eeb0aa809ed9da7d25dceea5c"
+        },
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/TVar.java",
+          "sha256": "d44674135903f2a57624059b4e791ad8f57b380838a9ef797445c50ef5cd2ef6"
+        },
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/MVarCheck.java",
+          "sha256": "f3f5dadb290b56a7d06d41ce10ae78e0b612af70d378cb5d5059d83b47e8f8f4"
+        },
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/StmMultiTVarRetryCheck.java",
+          "sha256": "e5a7040bf5bf46df232b2766269cfb12a68692d5a264bb9b767dd103571abaac"
+        }
+      ],
+      "evidence_targets": [
+        "rts-stm-multi-tvar-retry-check",
+        "rts-wait-litmus"
+      ],
+      "goals": [
+        "Goal 0009",
+        "Goal 0010",
+        "Goal 0023"
+      ],
+      "id": "rts-scheduler-mvar-stm",
+      "invariants": [
+        "INV-RTS-001",
+        "INV-RTS-002"
+      ],
+      "missing_targets": [],
+      "rationale": "Specified product surface: verified by executable gate target(s) rts-stm-multi-tvar-retry-check, rts-wait-litmus and test/contract file(s).",
+      "title": "Capabilities, fibers, unified wait/wake ownership, MVar, synchronous throwTo, TVar STM (atomically/retry/orElse), sparks, timers"
+    },
+    {
+      "classification": "specified",
+      "evidence_files": [
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/ByteArray.java",
+          "sha256": "15fccf0539c94d847028d0fb5a29deb1431174ee9717707e2d02ced51548057e"
+        },
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/AlignedPinnedByteArrayCheck.java",
+          "sha256": "5e0aa21cd748db7d7d2261de5c1f6e7d863a3906b7763df014aa5e13690c639e"
+        }
+      ],
+      "evidence_targets": [
+        "rts-aligned-pinned-bytearray-check",
+        "rts-iface-check"
+      ],
+      "goals": [
+        "Goal 0011",
+        "Goal 0024"
+      ],
+      "id": "rts-primitive-memory",
+      "invariants": [
+        "INV-HEAP-001"
+      ],
+      "missing_targets": [],
+      "rationale": "Specified product surface: verified by executable gate target(s) rts-aligned-pinned-bytearray-check, rts-iface-check and test/contract file(s).",
+      "title": "ByteArray# (heap and FFM pinned), SmallArray#, Addr# checked offsets, StablePtr#, StableName#"
+    },
+    {
+      "classification": "specified",
+      "evidence_files": [
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/WeakTrace.java",
+          "sha256": "26ba1c4b22fe3066143bb73aad83ca79cee882056f56413854bc3614d0517144"
+        },
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/Weak.java",
+          "sha256": "b77f2226a0e237510d6d28161d3f3a9ce3ad33f74c992539ebb4a9d74c1d0b99"
+        },
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/RootSnapshot.java",
+          "sha256": "95935a0050f9b49e65cfc773cfa325ae5ec15621e0c1b4f9bbc7c9ab3489bae5"
+        },
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/WeakCheck.java",
+          "sha256": "563ca1d1d24c68bbfacbab46703c08090b802ec044974f3b82257a46d2b81240"
+        }
+      ],
+      "evidence_targets": [
+        "rts-weak-check",
+        "rts-opt-gc-check"
+      ],
+      "goals": [
+        "Goal 0012",
+        "Goal 0027"
+      ],
+      "id": "rts-hrp-weak-finalizers",
+      "invariants": [
+        "INV-HEAP-002",
+        "INV-HEAP-003"
+      ],
+      "missing_targets": [],
+      "rationale": "Specified product surface: verified by executable gate target(s) rts-weak-check, rts-opt-gc-check and test/contract file(s).",
+      "title": "Haskell Reachability Pass (WeakTrace.runPass), Weak# firing, Haskell/C finalizer scheduling, performGC routing"
+    },
+    {
+      "classification": "specified",
+      "evidence_files": [
+        {
+          "path": "jvm/compiler/test/ghcjvm/compiler/BootClosureServicesCheck.java",
+          "sha256": "ed172f9f75616b3c6e5662491a68cf4ad6ee53e0fd0a15843e4e82863b7b047c"
+        },
+        {
+          "path": "tests/boot-closure-services/FingerprintTypeableQual.hs",
+          "sha256": "fc18aaa9a8501739b9d5034f589e01916dea3143b2a20ff6e12e515130a7a1f7"
+        },
+        {
+          "path": "tests/boot-closure-services/NaturalAndRealFracQual.hs",
+          "sha256": "57819d42f754d7c5024f9e61e6510429541ae35e954312234ff2ae4e64148553"
+        },
+        {
+          "path": "tests/packages/test_package_overlay_and_scanner.py",
+          "sha256": "5c8ba17cff741f2742fc17e602551a8a1eb921581d45f0d2386b788a1c3eb6d3"
+        }
+      ],
+      "evidence_targets": [
+        "compiler-boot-closure-services-check",
+        "package-overlay-check"
+      ],
+      "goals": [
+        "Goal 0013",
+        "Goal 0031"
+      ],
+      "id": "comp-boot-libraries",
+      "invariants": [],
+      "missing_targets": [],
+      "rationale": "Specified product surface: verified by executable gate target(s) compiler-boot-closure-services-check, package-overlay-check and test/contract file(s).",
+      "title": "Boot-library closure (ghc-prim, ghc-bignum, ghc-internal, base), Fingerprint, Typeable, Natural, UnboxedSums, RealFrac rintDouble/rintFloat, __int_encodeFloat"
+    },
+    {
+      "classification": "specified",
+      "evidence_files": [
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/Bco.java",
+          "sha256": "1efbc5ae91f2f09ecf7a72af6fc92bca1b133e52fe0932321d70d16b0f9b1363"
+        },
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/WhereFromOps.java",
+          "sha256": "9cdddabe03f4275117f1441fdb1ab6e67d7048a3109b295edcea5061dd390d09"
+        },
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/UnpackClosureOps.java",
+          "sha256": "3d121f4302f249ff21418079dc71a1a6de2920462ec0fcdf2065bb6d49ae0bf0"
+        },
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/CompactRegionOps.java",
+          "sha256": "08321729c83b50bbd9c761e4c14ea62b6c7b6d381cc9a7f1c54a9f366d760d99"
+        },
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/BcoCheck.java",
+          "sha256": "047d81adb5d19dcca13aeb7f18b51a2572143daab0805183ccbdbc73e8289b83"
+        },
+        {
+          "path": "jvm/compiler/test/ghcjvm/compiler/BcoAndReflectionQualCheck.java",
+          "sha256": "9b4acec3f30e52a5d873112e87b2f53789246af40e4fffbeffb977bc612e60af"
+        }
+      ],
+      "evidence_targets": [
+        "compiler-bco-reflection-qual-check",
+        "primops-check"
+      ],
+      "goals": [
+        "Goal 0014",
+        "Goal 0028"
+      ],
+      "id": "rts-bco-inspect-compact",
+      "invariants": [],
+      "missing_targets": [],
+      "rationale": "Specified product surface: verified by executable gate target(s) compiler-bco-reflection-qual-check, primops-check and test/contract file(s).",
+      "title": "BCO interpreter, stack/closure inspection (whereFrom#, unpackClosure#), Compact# regions"
+    },
+    {
+      "classification": "specified",
+      "evidence_files": [
+        {
+          "path": "jvm/compiler/test/ghcjvm/compiler/FFIAdmissionCheck.java",
+          "sha256": "c5d1ade924bc774ddb6c2f98acb958110ac1a9a7472a5376db5fef495f8cc6fc"
+        },
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/S0ManagedSnapshotCheck.java",
+          "sha256": "c961f041793ebde024ac3137c801c76813a1dd340f13ab72f18d82541c4557f7"
+        },
+        {
+          "path": "tests/packages/test_package_overlay_and_scanner.py",
+          "sha256": "5c8ba17cff741f2742fc17e602551a8a1eb921581d45f0d2386b788a1c3eb6d3"
+        }
+      ],
+      "evidence_targets": [
+        "compiler-ffi-check",
+        "rts-s0-managed-snapshot-check"
+      ],
+      "goals": [
+        "Goal 0015",
+        "Goal 0031"
+      ],
+      "id": "ffi-c-and-s0-managed",
+      "invariants": [
+        "INV-FFI-001",
+        "INV-FFI-002"
+      ],
+      "missing_targets": [],
+      "rationale": "Specified product surface: verified by executable gate target(s) compiler-ffi-check, rts-s0-managed-snapshot-check and test/contract file(s).",
+      "title": "Ordinary C FFI (foreign import ccall, wrapper callbacks via FFM) and S0 JVM-hosted managed services"
+    },
+    {
+      "classification": "specified",
+      "evidence_files": [
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/UnitPaths.java",
+          "sha256": "1b17a49cb94cc1aafd6a51b56f92cff45fbb149efc942ace7b923888a6fe4ded"
+        },
+        {
+          "path": "jvm/compiler/test/ghcjvm/compiler/MultiUnitPackageQualCheck.java",
+          "sha256": "bb0f90031e39a2b16c6112b8b03e01c9566d0fb85ca683c5e0890a1c3ac56aee"
+        },
+        {
+          "path": "packages/status.json",
+          "sha256": "74c0bd09b15c1d3e82b418eaf18414e46f0b2dea849223894b49f3e064f3af46"
+        },
+        {
+          "path": "tests/packages/test_package_overlay_and_scanner.py",
+          "sha256": "5c8ba17cff741f2742fc17e602551a8a1eb921581d45f0d2386b788a1c3eb6d3"
+        }
+      ],
+      "evidence_targets": [
+        "package-overlay-check",
+        "compiler-multi-unit-package-qual-check"
+      ],
+      "goals": [
+        "Goal 0016",
+        "Goal 0025",
+        "Goal 0026"
+      ],
+      "id": "pkg-multi-unit-overlay",
+      "invariants": [],
+      "missing_targets": [],
+      "rationale": "Specified product surface: verified by executable gate target(s) package-overlay-check, compiler-multi-unit-package-qual-check and test/contract file(s).",
+      "title": "Multi-unit package compilation (UnitPaths Z-encoding), recompilation/interface invalidation (Admission.Inconsistent), hs-boot mutual recursion, 60-package overlay"
+    },
+    {
+      "classification": "target-defined",
+      "evidence_files": [
+        {
+          "path": "primops/target_defined.json",
+          "sha256": "09a838e204bac3933b6433412462bbcc44aca9a9ff8ac67f34c3a5579b3fe0c0"
+        },
+        {
+          "path": "primops/PIN.json",
+          "sha256": "9161e54bbfd65da2fc9c88b8a74962918884c8cf02083a30d57b18da5079d9e9"
+        },
+        {
+          "path": "primops/implemented-names.txt",
+          "sha256": "1567f0ef9b0bd6e75e90129499812fd5231d001e3cb6807ef93507e111b644c7"
+        },
+        {
+          "path": "scripts/check_primops.py",
+          "sha256": "86917a53c1b17c8cb18973e9c6167e513df197ad5f5180339e50da0ad2098d10"
+        },
+        {
+          "path": "DEFECTS.md",
+          "sha256": "78b6fe0b0ac55c56434795e7013fe54a0011fd4b3859d0213398954f2a952ac6"
+        }
+      ],
+      "evidence_targets": [
+        "primops-check"
+      ],
+      "goals": [],
+      "id": "td-primop-edge-cases",
+      "invariants": [
+        "INV-TEST-002"
+      ],
+      "missing_targets": [],
+      "rationale": "Target-defined (INV-TEST-002): the primop edges in primops/target_defined.json are JVM-target semantics chosen and documented by this project, not GHC bugs. D-032 (quot/rem Java-exception bypass of the explicit stack) and D-035 (array index edge) are closed defects whose fixes pin the chosen edge behaviour in executable differential cases.",
+      "title": "Target-defined primop edge cases documented in primops/target_defined.json (D-032, D-035)"
+    },
+    {
+      "classification": "target-defined",
+      "evidence_files": [
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/UnitPaths.java",
+          "sha256": "1b17a49cb94cc1aafd6a51b56f92cff45fbb149efc942ace7b923888a6fe4ded"
+        },
+        {
+          "path": "jvm/compiler/test/ghcjvm/compiler/MultiUnitPackageQualCheck.java",
+          "sha256": "bb0f90031e39a2b16c6112b8b03e01c9566d0fb85ca683c5e0890a1c3ac56aee"
+        }
+      ],
+      "evidence_targets": [
+        "compiler-multi-unit-package-qual-check"
+      ],
+      "goals": [
+        "Goal 0016",
+        "Goal 0026"
+      ],
+      "id": "td-unit-path-z-encoding",
+      "invariants": [],
+      "missing_targets": [],
+      "rationale": "Target-defined: JVM classfiles require printable-ASCII paths, so unit IDs are Z-encoded by UnitPaths.modulePrefix. The encoding is exact and round-trippable for the supported package set; units outside the printable alphabet are refused at admission rather than mangled silently.",
+      "title": "Printable-ASCII unit ID Z-encoding (UnitPaths.modulePrefix) for JVM classfile paths"
+    },
+    {
+      "classification": "implementation-dependent",
+      "evidence_files": [
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/WeakTrace.java",
+          "sha256": "26ba1c4b22fe3066143bb73aad83ca79cee882056f56413854bc3614d0517144"
+        },
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/RuntimeOptimizationAndGcCheck.java",
+          "sha256": "c7e065e7d52a53b994c971462f62cabc5f35b03c1716c1764f33d43a49644b6d"
+        }
+      ],
+      "evidence_targets": [
+        "rts-opt-gc-check"
+      ],
+      "goals": [],
+      "id": "id-jvm-physical-gc-timing",
+      "invariants": [
+        "INV-HEAP-001",
+        "INV-HEAP-002"
+      ],
+      "missing_targets": [],
+      "rationale": "Implementation-dependent: Haskell semantic reachability is decided deterministically by the explicit WeakTrace.runPass, but the physical moment the host JVM reclaims an unreachable object depends on the collector, heap size, and timing. RuntimeOptimizationAndGcCheck forces real JVM collections (observed collectionCount > 0) under each of G1GC, ParallelGC, and SerialGC and verifies identical computed runtime state digests across all three collectors; pause times and collection counts are measured, never pinned.",
+      "title": "Physical host JVM heap reclamation timing vs deterministic explicit Reachability.runPass"
+    },
+    {
+      "classification": "implementation-dependent",
+      "evidence_files": [
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/Scheduler.java",
+          "sha256": "f15dbfc93bcbb970af6bc6543293e088fffe688e220b51cf3152228f3c74a1bf"
+        },
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/Rc4RealThreadLitmus.java",
+          "sha256": "44c5efd63d30b27a650fb5de92a114b2138a229e5deb1a9539d83e3569017621"
+        }
+      ],
+      "evidence_targets": [
+        "rts-wait-litmus"
+      ],
+      "goals": [],
+      "id": "id-scheduler-interleaving",
+      "invariants": [
+        "INV-RTS-001",
+        "INV-RTS-004"
+      ],
+      "missing_targets": [],
+      "rationale": "Implementation-dependent: single-capability semantics are deterministic and pinned by litmus checks, but the exact interleaving of runnable fibers across capabilities and OS threads is owned by the host. Ordering-sensitive claims hold for every admissible interleaving, never for one observed schedule.",
+      "title": "Multi-capability OS/JVM thread interleaving under non-deterministic concurrency"
+    },
+    {
+      "classification": "unsupported",
+      "evidence_files": [
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/Linker.java",
+          "sha256": "0063d5aa673d564a67b1d4056060768b50ffb8087b61a03bae74018fadf8414c"
+        },
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/JarDuplicateCheck.java",
+          "sha256": "870978d7741e2544b8ab1cf3684d754785559de5f728295ba5ef65088d62c286"
+        },
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/LinkerStaticAdmissionCheck.java",
+          "sha256": "dd8dcb0236618d024b7e35acfcd8d453ac9b8c79b56ec9ffb71cbaa7fe3ef2df"
+        },
+        {
+          "path": "DEFECTS.md",
+          "sha256": "78b6fe0b0ac55c56434795e7013fe54a0011fd4b3859d0213398954f2a952ac6"
+        }
+      ],
+      "evidence_targets": [
+        "rts-jar-duplicate-check",
+        "rts-linker-static-admission-check"
+      ],
+      "goals": [],
+      "id": "unsup-arbitrary-java-interop",
+      "invariants": [
+        "INV-COMP-005",
+        "INV-HEAP-005"
+      ],
+      "missing_targets": [],
+      "rationale": "Unsupported boundary: raw Haskell Closure objects must never escape into arbitrary Java code; only registered roots and handles may cross. Attempted program-JAR or manifest abuse is refused with a diagnostic (D-021/D-026/D-034 family).",
+      "title": "Raw Closure escape or arbitrary Java user interop"
+    },
+    {
+      "classification": "unsupported",
+      "evidence_files": [
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
+          "sha256": "f595077e3398826aaa3e41b0c6ddba7399be4d1ae347881634d4d17b15e1bf93"
+        },
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/BlackholeStackOverflowCheck.java",
+          "sha256": "15923862ff80eb8a018bc79c4731b8686a3ddcfe9758e15b78e8677d43c37cb1"
+        },
+        {
+          "path": "DEFECTS.md",
+          "sha256": "78b6fe0b0ac55c56434795e7013fe54a0011fd4b3859d0213398954f2a952ac6"
+        }
+      ],
+      "evidence_targets": [
+        "r3-checks"
+      ],
+      "goals": [],
+      "id": "unsup-java-stackoverflow",
+      "invariants": [
+        "INV-STACK-005"
+      ],
+      "missing_targets": [],
+      "rationale": "Unsupported boundary: Haskell stack overflow is reported through the explicit-stack logical limit (HsException.STACK_OVERFLOW), never through a caught Java StackOverflowError. The regression harness grows past the logical limit to prove the RTS reports it first.",
+      "title": "Using Java StackOverflowError as Haskell stack overflow"
+    },
+    {
+      "classification": "unsupported",
+      "evidence_files": [
+        {
+          "path": "backend/runtime/Loader.java",
+          "sha256": "8bd311dd98d9af93b0d14cfa164a0afb502e1e04bd5fdeb06390d7dcb0b03e2f"
+        },
+        {
+          "path": "backend/tests/test_loader_door.py",
+          "sha256": "37731e93ec9528a1181f0562c0861290f827aeb38571861d975a4a99f5d4aa5b"
+        },
+        {
+          "path": "DEFECTS.md",
+          "sha256": "78b6fe0b0ac55c56434795e7013fe54a0011fd4b3859d0213398954f2a952ac6"
+        }
+      ],
+      "evidence_targets": [
+        "backend-tests"
+      ],
+      "goals": [],
+      "id": "unsup-clinit-mutable-caf",
+      "invariants": [
+        "INV-RTS-003"
+      ],
+      "missing_targets": [],
+      "rationale": "Unsupported boundary: CAF state is owned by the RTS (CafRegistry with staged link publication), never by Java class initializers. Generated classes carrying a <clinit> are refused at load time with a diagnostic.",
+      "title": "Using Java <clinit> for mutable/evaluated Haskell CAF state"
+    },
+    {
+      "classification": "unsupported",
+      "evidence_files": [
+        {
+          "path": "jvm/rts/src/ghcjvm/rts/CompactRegionOps.java",
+          "sha256": "08321729c83b50bbd9c761e4c14ea62b6c7b6d381cc9a7f1c54a9f366d760d99"
+        },
+        {
+          "path": "tests/e2e/test_packaged_haskell_compact.py",
+          "sha256": "76ee130a49647becbc39ca88254b9d2b102079c18baf3dea12a4c128c1c5de51"
+        },
+        {
+          "path": "DEFECTS.md",
+          "sha256": "78b6fe0b0ac55c56434795e7013fe54a0011fd4b3859d0213398954f2a952ac6"
+        }
+      ],
+      "evidence_targets": [
+        "e2e"
+      ],
+      "goals": [],
+      "id": "unsup-custom-guest-heap",
+      "invariants": [
+        "INV-HEAP-004"
+      ],
+      "missing_targets": [],
+      "rationale": "Unsupported boundary: physical allocation and reclamation stay on the host JVM (ordinary objects); compact regions are managed reservations, not a packed guest heap or custom collector. A hybrid-design falsification (Goal 0001) plus a measured alternative and an accepted ADR would be required to revisit this.",
+      "title": "Packed custom guest heap / non-JVM physical allocator"
+    },
+    {
+      "classification": "unsupported",
+      "evidence_files": [
+        {
+          "path": "packages/status.json",
+          "sha256": "74c0bd09b15c1d3e82b418eaf18414e46f0b2dea849223894b49f3e064f3af46"
+        },
+        {
+          "path": "tests/packages/test_package_overlay_and_scanner.py",
+          "sha256": "5c8ba17cff741f2742fc17e602551a8a1eb921581d45f0d2386b788a1c3eb6d3"
+        },
+        {
+          "path": "DEFECTS.md",
+          "sha256": "78b6fe0b0ac55c56434795e7013fe54a0011fd4b3859d0213398954f2a952ac6"
+        }
+      ],
+      "evidence_targets": [
+        "package-overlay-check"
+      ],
+      "goals": [],
+      "id": "unsup-private-rts-cmm-asm",
+      "invariants": [
+        "INV-FFI-003"
+      ],
+      "missing_targets": [],
+      "rationale": "Unsupported boundary: private RTS headers, StgClosure pointers, handwritten Cmm, foreign import prim, and inline assembly are never treated as ordinary C FFI. Packages that need them are classified unsupported-private-rts and the overlay scanner refuses silent use.",
+      "title": "Private GHC RTS C headers (Rts.h, StgClosure*), handwritten .cmm, foreign import prim, inline assembly"
+    }
+  ],
+  "generator": "scripts/generate_support_matrix.py (machine-generated from live repository data; no wall-clock timestamps)",
+  "packages": {
+    "by_category": {
+      "boot-core": 16,
+      "build-tool": 2,
+      "bytes-text": 8,
+      "compression": 2,
+      "crypto-ffi": 5,
+      "network-process-time": 12,
+      "pure": 15
+    },
+    "by_classification": {
+      "boot-precompiled": 13,
+      "ffi-allowlisted": 7,
+      "shim-required": 25,
+      "unchanged-pure": 6,
+      "unsupported-private-rts": 9
+    },
+    "by_verification_status": {
+      "cabal-metadata-pinned": 11,
+      "scanner-verified-source": 49
+    },
+    "total_packages": 60,
+    "unsupported_private_rts": [
+      "array",
+      "bytestring",
+      "filepath",
+      "ghc-heap",
+      "ghci",
+      "hashable",
+      "os-string",
+      "random",
+      "text"
+    ]
+  },
+  "primops": {
+    "implemented_names": 1491,
+    "pin_expected_names": 1518,
+    "pin_expected_rows": 1521,
+    "pin_sha256": "8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a",
+    "target_defined_defect_refs": [
+      "D-032",
+      "D-035"
+    ],
+    "target_defined_defects_closed": true,
+    "target_defined_edge_rows": 16,
+    "target_defined_names": 42
+  },
+  "provenance": {
+    "ghc_source": {
+      "origin": "https://github.com/stable-haskell/ghc",
+      "ref": "stable-ghc-9.14",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "version": "9.14"
+    },
+    "jdk": {
+      "origin": "nixpkgs#temurin-bin-25",
+      "ref": null,
+      "rev": "07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a",
+      "version": "25.0.3"
+    },
+    "jdk_classfile_api": {
+      "origin": "jdk-25-standard",
+      "ref": null,
+      "rev": null,
+      "version": "25"
+    },
+    "nixpkgs": {
+      "origin": "https://github.com/NixOS/nixpkgs",
+      "ref": "nixpkgs-unstable",
+      "rev": "07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a",
+      "version": null
+    },
+    "profile_id": "stable-ghc-9.14"
+  },
+  "qualification_harnesses": [
+    {
+      "evidence_files": [
+        {
+          "path": "jvm/rts/test/ghcjvm/rts/RuntimeOptimizationAndGcCheck.java",
+          "sha256": "c7e065e7d52a53b994c971462f62cabc5f35b03c1716c1764f33d43a49644b6d"
+        },
+        {
+          "path": "tests/bench/test_harness_smoke.py",
+          "sha256": "117060bf451115623e787f970ff92f5eaa8b537a2b31e5388884938437d9884c"
+        }
+      ],
+      "evidence_targets": [
+        "rts-opt-gc-check",
+        "bench-check"
+      ],
+      "goals": [
+        "Goal 0017",
+        "Goal 0018"
+      ],
+      "id": "qual-multi-gc-and-bench",
+      "invariants": [
+        "INV-STACK-001",
+        "INV-STACK-002",
+        "INV-STACK-003",
+        "INV-STACK-004",
+        "INV-STACK-005"
+      ],
+      "missing_targets": [],
+      "rationale": "Qualification harness (not a product feature claim): RuntimeOptimizationAndGcCheck exercises the real RTS bounded-execution and trampoline mechanics (Abi.DEFAULT_FUEL, Fiber.fuel, Dispatcher.run) and forces real JVM collections (collectionCount > 0) under G1GC, ParallelGC, and SerialGC, verifying identical computed runtime state digests across all three collectors.",
+      "role": "qualification-harness",
+      "title": "Multi-GC (G1GC, ParallelGC, SerialGC) semantic equivalence and explicit-stack trampoline runtime qualification"
+    }
+  ],
+  "sources_manifest": {
+    "ghc_src_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "profile_id": "stable-ghc-9.14"
+  },
+  "spec": "goal0017-v1",
+  "upstream_conformance": {
+    "active_test_way_records": 74,
+    "distinct_ghc_source_revs": [
+      "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+    ],
+    "g1_skipped_distinct_tests": 19,
+    "g1_skipped_records": 32,
+    "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "ghc_source_rev_distinct": [
+      "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+    ],
+    "known_discovered_normal_attempts": 37,
+    "latest_outcome_counts": {
+      "BLOCKED": 5,
+      "FAIL": 10,
+      "NOT_RUN": 0,
+      "PASS": 22,
+      "SKIPPED": 32
+    },
+    "normal_freshness_counts": {
+      "carried/stale or unknown artifact commit": 21
+    },
+    "normal_pass_distinct_tests": 13,
+    "normal_pass_records": 22,
+    "normal_pass_tests": [
+      "codeGen/should_run/T16449_2",
+      "codeGen/should_run/T5785",
+      "codeGen/should_run/cgrun001",
+      "codeGen/should_run/cgrun002",
+      "codeGen/should_run/cgrun007",
+      "codeGen/should_run/cgrun012",
+      "codeGen/should_run/cgrun016",
+      "codeGen/should_run/cgrun019",
+      "codeGen/should_run/cgrun020",
+      "codeGen/should_run/cgrun038",
+      "codeGen/should_run/cgrun053",
+      "codeGen/should_run/cgrun063",
+      "primops/should_run/T6026"
+    ],
+    "normal_way_table": [
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "PASS"
+        ],
+        "representative": "PASS",
+        "suite": "codeGen/should_run",
+        "test": "T16449_2"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "PASS"
+        ],
+        "representative": "PASS",
+        "suite": "codeGen/should_run",
+        "test": "T5785"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "PASS"
+        ],
+        "representative": "PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun001"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "PASS"
+        ],
+        "representative": "PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun002"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "BLOCKED",
+          "FAIL",
+          "FAIL",
+          "FAIL",
+          "PASS"
+        ],
+        "representative": "MIXED:BLOCKED,FAIL,PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun003"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "FAIL",
+          "FAIL",
+          "PASS"
+        ],
+        "representative": "MIXED:FAIL,PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun004"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "FAIL",
+          "PASS"
+        ],
+        "representative": "MIXED:FAIL,PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun005"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "FAIL",
+          "PASS"
+        ],
+        "representative": "MIXED:FAIL,PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun006"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "PASS"
+        ],
+        "representative": "PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun007"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "BLOCKED",
+          "PASS",
+          "PASS"
+        ],
+        "representative": "MIXED:BLOCKED,PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun008"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "BLOCKED",
+          "FAIL",
+          "PASS"
+        ],
+        "representative": "MIXED:BLOCKED,FAIL,PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun009"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "FAIL",
+          "PASS"
+        ],
+        "representative": "MIXED:FAIL,PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun010"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "PASS"
+        ],
+        "representative": "PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun012"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "PASS"
+        ],
+        "representative": "PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun016"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "PASS"
+        ],
+        "representative": "PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun019"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "PASS"
+        ],
+        "representative": "PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun020"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "PASS"
+        ],
+        "representative": "PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun038"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "PASS"
+        ],
+        "representative": "PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun053"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "PASS"
+        ],
+        "representative": "PASS",
+        "suite": "codeGen/should_run",
+        "test": "cgrun063"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "PASS"
+        ],
+        "representative": "PASS",
+        "suite": "primops/should_run",
+        "test": "T6026"
+      },
+      {
+        "freshness": "carried/stale or unknown artifact commit",
+        "latest_outcomes": [
+          "BLOCKED",
+          "BLOCKED",
+          "FAIL",
+          "PASS"
+        ],
+        "representative": "MIXED:BLOCKED,FAIL,PASS",
+        "suite": "primops/should_run",
+        "test": "T7689"
+      }
+    ],
+    "retained_records": 145
+  }
+}

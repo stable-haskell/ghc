@@ -126,6 +126,11 @@ adapter-tests: ## Goal 0002/0003 suites under patches/ghc/ (347 tests)
 bench-check: ## Run measurement-only bench suite (W0.10)
 	@$(PYTHON) -m unittest discover -s tests/bench
 
+.PHONY: support-matrix-check
+support-matrix-check: ## Verify Goal 0017 machine-generated support/known-limit claim matrix and unit tests
+	@$(PYTHON) scripts/generate_support_matrix.py --check
+	@$(PYTHON) -m unittest tests.foundation.test_support_matrix -v
+
 primops-check: ## Primop table regen/mapping gates (W0.5)
 	@$(PYTHON) -m unittest discover -s tests/primops -v && \
 	  $(PYTHON) scripts/check_primops.py
@@ -279,11 +284,12 @@ CHECKS := validate source-verify adapter-tests backend-tests foundation-tests co
   host-link-serial-jobs-check no-live-authorized-check \
   goal-status-consistency-check manifest-inputs-check \
   no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe \
+  support-matrix-check \
   jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e \
   bench-check primops-check conformance-check jstg-reader-check \
-  rts-iface-check rts-xsfill-check compiler-test nix-gate-path-check rts-wait-litmus r3-checks
+  rts-iface-check rts-xsfill-check compiler-test nix-gate-path-check nix-artefact-check rts-wait-litmus rts-opt-gc-check r3-checks
 
-check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e bench-check primops-check conformance-check jstg-reader-check rts-iface-check rts-xsfill-check compiler-test nix-gate-path-check nix-artefact-check rts-wait-litmus r3-checks ## Run all currently available checks
+check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe support-matrix-check jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e bench-check primops-check conformance-check jstg-reader-check rts-iface-check rts-xsfill-check compiler-test nix-gate-path-check nix-artefact-check rts-wait-litmus rts-opt-gc-check r3-checks ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-fast)
@@ -326,13 +332,13 @@ check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-
 # Aggregate gates (W0.3). `check` keeps a LITERAL leaf prerequisite list because
 # tests/foundation/test_gate_covers_all_suites.py parses that line; the gate-*
 # targets are the module units agents run, and their union is that list (B3-5).
-gate-records: validate source-verify goal-status-consistency-check no-tracked-build-artifacts-check ## Handoff / records module gate
+gate-records: validate source-verify goal-status-consistency-check no-tracked-build-artifacts-check support-matrix-check ## Handoff / records module gate
 gate-adapter: adapter-tests corpus-phase-check ## patches/ghc adapter + corpus phase gate
 gate-infra: backend-tests foundation-tests progress-report-check supervisor-launch-check ## Foundation / supervisor / backend gate
-gate-jvm: goal0000-tests e2e rts-iface-check rts-xsfill-check compiler-test rts-wait-litmus r3-checks ## JVM runtime/compiler smoke reachable from check
+gate-jvm: goal0000-tests e2e rts-iface-check rts-xsfill-check compiler-test rts-wait-litmus rts-opt-gc-check r3-checks ## JVM runtime/compiler smoke reachable from check
 gate-jstg: jstg2-tests ## Independent JSTG v2 validator gate
 gate-goals: goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests ## Goal corpus gates
-gate-provenance: nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check manifest-inputs-check supervise-realization-check native-ghc-recipe nix-gate-path-check ## Provenance / bootstrap recipe gate
+gate-provenance: nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check manifest-inputs-check supervise-realization-check native-ghc-recipe nix-gate-path-check nix-artefact-check ## Provenance / bootstrap recipe gate
 gate-bench: bench-check ## Measurement-only bench suite (W0.10)
 gate-primops: primops-check ## Primop table regen/mapping (W0.5)
 gate-conformance: conformance-check ## Conformance harness (W0.6)
@@ -5350,6 +5356,11 @@ rts-frame-stable-reserve-check: rts-test-build-fast ## Check non-spilling resume
 .PHONY: rts-s0-managed-snapshot-check
 rts-s0-managed-snapshot-check: rts-build-fast rts-test-build-fast ## Check Goal 0031 S0 managed byte-span snapshot table and bounded lease protocol
 	@ulimit -t 60 && timeout -k 5 120 java -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.S0ManagedSnapshotCheck </dev/null
+
+.PHONY: rts-opt-gc-check
+rts-opt-gc-check: rts-build-fast rts-test-build-fast ## Run Goal 0017/0018 runtime trampoline/stack-bounce invariants and multi-GC (G1GC, ParallelGC, SerialGC) semantic equivalence check
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@( ulimit -t 120 2>/dev/null || true; exec timeout -k 10 180 java --enable-native-access=ALL-UNNAMED -Xmx384m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RuntimeOptimizationAndGcCheck ) </dev/null
 
 .PHONY: compiler-s0-managed-span-check
 compiler-s0-managed-span-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Check Goal 0031 S0 end-to-end compiler/codegen admission & lowering + managed-span round trip
