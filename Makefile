@@ -130,6 +130,9 @@ primops-check: ## Primop table regen/mapping gates (W0.5)
 	@$(PYTHON) -m unittest discover -s tests/primops -v && \
 	  $(PYTHON) scripts/check_primops.py
 
+package-overlay-check: ## Check Phase 24 versioned 60-package overlay manifest (pure 15, bytes-text 8, compression 2, network-process-time 12, crypto-ffi 5, boot-core 16, build-tool 2; shim-required 25, unchanged-pure 6, ffi-allowlisted 7, unsupported-private-rts 9, boot-precompiled 13; scanner-verified-source 49, cabal-metadata-pinned 11) and unsupported-surface scanner (Goals 0016/0026)
+	@$(PYTHON) -m unittest tests.packages.test_package_overlay_and_scanner -v
+
 conformance-check: ## Conformance harness + exception/numeric/addr/array/bytearray/mutvar/letrec/mvar/fork-mvar/stm/tag/tagtoenum/stable/touch validate/census/native; JVM exception+numeric+array+bytearray+mutvar+letrec+mvar+fork-mvar+stm+tag+tagtoenum/stable/touch
 	@$(PYTHON) -m unittest discover -s tests/conformance -v
 	@$(PYTHON) scripts/run_conformance.py --validate --features exception,numeric,addr,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm,tag,tagtoenum,stable,touch --no-adapters
@@ -5374,6 +5377,11 @@ compiler-boot-closure-services-check: rts-build-fast compiler-build-fast compile
 compiler-bco-reflection-qual-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Check Phase 23 BCO/registered-mode + stack-inspection/closure-reflection/compact-region end-to-end -O0/-O1 Haskell qualification
 	@mkdir -p "$(BUILD_ROOT)/tmp"
 	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.BcoAndReflectionQualCheck </dev/null
+
+.PHONY: compiler-multi-unit-package-qual-check
+compiler-multi-unit-package-qual-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Check Phase 24 multi-unit package DAG (3-unit -O0/-O1), deterministic rebuild, interface/link invalidation, and hs-boot mutual recursion (Goals 0016/0026)
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.MultiUnitPackageQualCheck </dev/null
 
 rts-active-inbox-throwto-check: rts-test-build ## Run ActiveInboxThrowToCheck D-014 self-dispatch repro (Goal 0023)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ActiveInboxThrowToCheck </dev/null

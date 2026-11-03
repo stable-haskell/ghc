@@ -1577,7 +1577,7 @@ public final class CompilerAbiCheck {
 
   /**
    * Synthetic CAF module: {@code pairs} of ({@code c_i} updatable thunk
-   * {@code i +# 0}, {@code f_i} reentrant {@code \x s(void) -> enter c_i})
+   * {@code Box i}, {@code f_i} reentrant {@code \x s(void) -> enter c_i})
    * plus one trailing unused thunk {@code cu}, all under {@code prefix}.
    * Every {@code f_i} block is a FUNCTION with formal arity 2 over one lane,
    * so the {@code Info.block} lanes-sum default (1) is observably wrong;
@@ -1585,28 +1585,44 @@ public final class CompilerAbiCheck {
    * {@code cu} takes none.
    */
   private static Doc cafDoc(int pairs, String prefix) {
+    Map<String, Object> conM = new LinkedHashMap<>();
+    conM.put("entity", "constructor");
+    conM.put("module", "M");
+    conM.put("name", "Box");
+    conM.put("ns", "d");
+    conM.put("unit", "u");
+    Ident boxId = new Ident(Json.render(conM), "constructor", "u", "M", "d", "Box", null, -1);
+    Map<String, Object> tcM = new LinkedHashMap<>();
+    tcM.put("entity", "tycon");
+    tcM.put("module", "M");
+    tcM.put("name", "Box");
+    tcM.put("ns", "tc");
+    tcM.put("unit", "u");
+    Ident boxTc = new Ident(Json.render(tcM), "tycon", "u", "M", "tc", "Box", null, -1);
+    Jstg.Constructor boxCon =
+        new Jstg.Constructor(boxId, boxTc, 1, 1, List.of(Rep.INT), null);
     List<Bind> binds = new ArrayList<>();
     for (int i = 0; i < pairs; i++) {
       Ident c = top(prefix + "c" + i);
-      binds.add(new Bind(new Binder(c, List.of(Rep.INT), true),
+      binds.add(new Bind(new Binder(c, List.of(Rep.LIFTED), true),
           new Closure("updatable", "none", List.of(), List.of(),
-              new OpE(primop("+#"), List.of(intLit(i), intLit(0)), List.of(Rep.INT), null),
-              List.of(Rep.INT), false)));
+              new Jstg.ConE(boxId, List.of(intLit(i)), List.of(List.of(Rep.INT))),
+              List.of(Rep.LIFTED), false)));
       Ident f = top(prefix + "f" + i);
-      binds.add(new Bind(new Binder(f, List.of(Rep.INT), true),
+      binds.add(new Bind(new Binder(f, List.of(Rep.LIFTED), true),
           new Closure("reentrant", "none", List.of(),
               List.of(new Binder(local("x" + i), List.of(Rep.INT), false),
                   new Binder(local("s" + i), List.of(), false)),
               new App(c, List.of()),
-              List.of(Rep.INT), false)));
+              List.of(Rep.LIFTED), false)));
     }
     Ident cu = top(prefix + "cu");
-    binds.add(new Bind(new Binder(cu, List.of(Rep.INT), true),
+    binds.add(new Bind(new Binder(cu, List.of(Rep.LIFTED), true),
         new Closure("updatable", "none", List.of(), List.of(),
-            new OpE(primop("+#"), List.of(intLit(7), intLit(0)), List.of(Rep.INT), null),
-            List.of(Rep.INT), false)));
+            new Jstg.ConE(boxId, List.of(intLit(7)), List.of(List.of(Rep.INT))),
+            List.of(Rep.LIFTED), false)));
     return new Doc("u", "M", List.of(), List.of(new ghcjvm.compiler.Jstg.BindGroup(false, binds)),
-        Map.of(), Map.of(), Map.of(), new Interface("0", Map.of()));
+        Map.of(boxId.key(), boxCon), Map.of(), Map.of(), new Interface("0", Map.of()));
   }
 
   /** Instantiates emitted module bytes through the Linker constructor signature. */

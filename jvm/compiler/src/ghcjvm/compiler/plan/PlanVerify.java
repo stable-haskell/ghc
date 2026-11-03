@@ -331,8 +331,8 @@ public final class PlanVerify {
           || !"fiber".equals(reserved.get(1).role())) {
         refuse("reserved must equal the (Fiber)I receiver/fiber pair");
       }
-      String expectedOwner = "hs/" + plan.worker().unit() + "/"
-          + plan.worker().module().replace('.', '/');
+      String expectedOwner = ghcjvm.rts.UnitPaths.modulePrefix(
+          plan.worker().unit(), plan.worker().module());
       if (!expectedOwner.equals(plan.method().owner())) {
         refuse("method.owner must be `" + expectedOwner + "`");
       }

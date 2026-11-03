@@ -813,8 +813,8 @@ public final class PlanFrame111 {
       throw new PlanRefused(
           "reserved must equal the (Fiber)I receiver/fiber pair");
     }
-    String expectedOwner = "hs/" + body.worker().unit() + "/"
-        + body.worker().module().replace('.', '/');
+    String expectedOwner = ghcjvm.rts.UnitPaths.modulePrefix(
+        body.worker().unit(), body.worker().module());
     if (!expectedOwner.equals(body.method().owner())) {
       throw new PlanRefused("method.owner must be `" + expectedOwner + "`");
     }

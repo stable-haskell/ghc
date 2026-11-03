@@ -492,7 +492,9 @@ final class Codegen {
   }
 
   static String classNameOf(String unit, String module) {
-    return "hs/" + unit + "/" + module.replace('.', '/');
+    // Units such as pkg-core-0.1.0.0 are illegal as class-path segments;
+    // encode them (Goal 0026 packaging) so every unit stays loadable.
+    return ghcjvm.rts.UnitPaths.modulePrefix(unit, module);
   }
 
   // =================================================================== model

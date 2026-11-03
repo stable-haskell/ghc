@@ -908,7 +908,12 @@ public final class Linker {
     }
     String unit = Json.str(m.get("unit"), "unit");
     String className = Json.str(m.get("class"), "class");
-    String modulePrefix = modulePrefix(unit, module);
+    final String modulePrefix;
+    try {
+      modulePrefix = modulePrefix(unit, module);
+    } catch (IllegalArgumentException e) {
+      throw new Refused(module + ": " + e.getMessage());
+    }
     if (!className.equals(modulePrefix) && !className.startsWith(modulePrefix + "$")) {
       throw new Refused(module + ": class " + className + " is outside unit/module namespace " + modulePrefix);
     }
@@ -1667,7 +1672,7 @@ public final class Linker {
 
   /** Internal class prefix for unit/module, matching the compiler's {@code classNameOf}. */
   static String modulePrefix(String unit, String module) {
-    return "hs/" + unit + "/" + module.replace('.', '/');
+    return UnitPaths.modulePrefix(unit, module);
   }
 
   private static String key(Object id) {

@@ -294,6 +294,34 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _encode_unit(unit: str) -> str:
+    """Class-safe unit encoding, mirroring ghcjvm.rts.UnitPaths (Goal 0026).
+
+    Injective on all printable ASCII unit identifiers; refuses empty,
+    control (< 0x20) and non-ASCII (> 0x7E) identifiers. Identity on
+    dot-free units without 'z', preserving hyphenated boot unit IDs
+    (main, base, ghc-prim, ghc-bignum, ghc-internal). The native-hs
+    plan-model lowering operates on simple dot-free unit identifiers
+    where this encoding is the identity.
+    """
+    if not unit:
+        raise ValueError(f"invalid unit identifier: {unit!r}")
+    out: list[str] = []
+    for ch in unit:
+        code = ord(ch)
+        if code < 0x20 or code > 0x7E:
+            raise ValueError(f"invalid unit identifier: {unit!r}")
+        if ch == "z":
+            out.append("zz")
+        elif ch == ".":
+            out.append("zi")
+        elif ch.isascii() and (ch.isalnum() or ch in ("_", "-")):
+            out.append(ch)
+        else:
+            out.append("zx%02x" % code)
+    return "".join(out)
+
+
 def tool_hashes() -> dict[str, str]:
     """The tools a build and a run use: content hashes, and the JVM's resolved path."""
     if FRONTEND is None or COMPILER_JAR is None or RTS_JAR is None:
@@ -852,7 +880,9 @@ def lower_plan(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list[s
     if not same_file or not hs.is_file():
         print(f"{DEMO_PROG}: --plan-lowering source {hs} is not the compiled source {src}", file=sys.stderr)
         return 1
-    owner = "hs/" + unit + "/" + module.replace(".", "/")
+    # Unit identifiers are Z-encoded in class paths (ghcjvm.rts.UnitPaths):
+    # raw dotted/dashed units are illegal Java class-path segments.
+    owner = "hs/" + _encode_unit(unit) + "/" + module.replace(".", "/")
     try:
         # Established-provider digests (hashlib) carried as explicit
         # producer assertions; the encoder is pure projection, the

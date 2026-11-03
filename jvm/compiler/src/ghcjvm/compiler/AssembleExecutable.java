@@ -233,7 +233,7 @@ public final class AssembleExecutable {
           if (!validUnitIdentity(unit) || !validModuleIdentity(module)) {
             throw new IOException(relative + ": invalid unit/module identity");
           }
-          String prefix = "hs/" + unit + "/" + module.replace('.', '/');
+          String prefix = ghcjvm.rts.UnitPaths.modulePrefix(unit, module);
           if (!validClassIdentity(className)
               || (!className.equals(prefix) && !className.startsWith(prefix + "$"))) {
             throw new IOException(relative + ": class " + className
