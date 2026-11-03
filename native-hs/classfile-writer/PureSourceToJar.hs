@@ -21,13 +21,18 @@ module PureSourceToJar
   , PureEnvelopeToJarSpec (..)
   , compileSourcesViaModuleEnvelopePure
   , compileSourcesViaModuleEnvelopePureBytes
+  , emitJstgForSourcesPure
+  , compileJstgDocsViaModuleEnvelopePureBytes
+  , compileInputsViaModuleEnvelopePureBytes
+  , parseJstgStreamDocs
+  , isValidHaskellModuleName
   ) where
 
 import qualified Data.ByteString as BS
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (forM)
 import Data.Char (isAlphaNum, isSpace)
-import Data.List (nub)
+import Data.List (isInfixOf, isSuffixOf, nub, sort)
 import System.Directory
   ( createDirectory
   , createDirectoryIfMissing
@@ -43,7 +48,7 @@ import System.Exit (ExitCode (..))
 import System.FilePath ((</>), takeDirectory, takeFileName, (<.>))
 import System.IO (hClose, openTempFile)
 import qualified System.Process as Process
-import Jstg.Ast (readAstDoc)
+import Jstg.Ast (AstDoc (astModule, astUnit), readAstDoc)
 import Jstg.Json (parseJson)
 import EnvelopePackager
   ( PackagedEnvelope
@@ -56,7 +61,7 @@ import ExecutableJarAssembler
   , assembleExecutableJarBytes
   , assembleExecutableJarPrunedBytes
   )
-import JarWriter (decodeNameBytes)
+import JarWriter (decodeNameBytes, encodeUtf8)
 
 -- | Inputs for one fresh source-to-JAR compilation. Paths are host
 -- paths; hashes are carried into the envelope, never computed.
@@ -362,13 +367,67 @@ moduleNameOfSource content = case findModule (lines content) of
     afterIsSep (c : _) = isSpace c
     isModChar c = isAlphaNum c || c == '_' || c == '\'' || c == '.'
 
+-- | Strict Haskell module name validation (Fable B1): @True@ only
+-- for dot-separated segments that each start with an uppercase letter
+-- and continue with letters, digits, @_@ or @'@. Empty names, leading
+-- / trailing / consecutive dots, @/@, backslash, NUL and @..@ all
+-- refuse, so a JSTG document module name can never become a path
+-- traversal or absolute file path.
+isValidHaskellModuleName :: String -> Bool
+isValidHaskellModuleName [] = False
+isValidHaskellModuleName name
+  | '/' `elem` name = False
+  | '\\' `elem` name = False
+  | '\0' `elem` name = False
+  | ".." `isInfixOf` name = False
+  | otherwise = case splitDots name of
+      [] -> False
+      segs -> not (any null segs) && all validSeg segs
+  where
+    splitDots :: String -> [String]
+    splitDots s = case break (== '.') s of
+      (seg, []) -> [seg]
+      (seg, _ : rest) -> seg : splitDots rest
+    validSeg :: String -> Bool
+    validSeg [] = False
+    validSeg (c : cs) = c >= 'A' && c <= 'Z' && all isValidModChar cs
+    isValidModChar :: Char -> Bool
+    isValidModChar ch =
+      (ch >= 'a' && ch <= 'z')
+        || (ch >= 'A' && ch <= 'Z')
+        || (ch >= '0' && ch <= '9')
+        || ch == '_'
+        || ch == '\''
+
+-- | A JSTG unit name is valid when it carries no path separator, NUL
+-- or @..@ parent reference (Fable B1).
+isValidUnitName :: String -> Bool
+isValidUnitName unit =
+  not ('/' `elem` unit || '\\' `elem` unit || '\0' `elem` unit || ".." `isInfixOf` unit)
+
+-- | Strip one leading @"pure source-to-jar: "@ prefix so the JSTG
+-- entry points never double it (Fable B2): neither
+-- @"pure jstg-emit: pure source-to-jar: ..."@ nor
+-- @"pure jstg-to-jar: pure source-to-jar: ..."@ can escape.
+stripSourcePrefix :: String -> String
+stripSourcePrefix s = case splitAt (length p1) s of
+  (pre, rest) | pre == p1 -> rest
+  _ -> case splitAt (length p2) s of
+    (pre2, rest2) | pre2 == p2 -> rest2
+    _ -> s
+  where
+    p1 = "pure source-to-jar: "
+    p2 = "pure envelope-to-jar: "
+
 -- | Resolve each source file to @(absSource, modName, docPath)@,
--- refusing duplicate module names and a missing entry module
--- @Main@. The read is strict ('BS.readFile' plus strict UTF-8
--- validation), so no lazy I/O or locale decoding exception can escape
--- the 'try'.
-resolveSources :: FilePath -> [FilePath] -> IO (Either String [(FilePath, String, FilePath)])
-resolveSources stageDir sources = do
+-- refusing duplicate module names but NOT requiring an entry module
+-- @Main@ (Fable B2): library-only @--jstg-out@ emission and mixed
+-- @.hs@ + @.jstg.json@ compilation combine the helper JSTG with the
+-- @Main@ document afterwards. The read is strict ('BS.readFile' plus
+-- strict UTF-8 validation), so no lazy I/O or locale decoding
+-- exception can escape the 'try'.
+resolveSourcesAllowNoMain :: FilePath -> [FilePath] -> IO (Either String [(FilePath, String, FilePath)])
+resolveSourcesAllowNoMain stageDir sources = do
   triples <- forM sources $ \src -> do
     absResult <- try (makeAbsolute src) :: IO (Either IOException FilePath)
     case absResult of
@@ -388,10 +447,24 @@ resolveSources stageDir sources = do
     Right resolved -> do
       let mods = [modName | (_, modName, _) <- resolved]
       case nub mods == mods of
-        True -> case "Main" `elem` mods of
-          True -> return (Right resolved)
-          False -> return (refuse "entry module Main is missing among the sources")
+        True -> return (Right resolved)
         False -> return (refuse "duplicate module across source files")
+
+-- | Resolve each source file to @(absSource, modName, docPath)@,
+-- refusing duplicate module names and a missing entry module
+-- @Main@. The read is strict ('BS.readFile' plus strict UTF-8
+-- validation), so no lazy I/O or locale decoding exception can escape
+-- the 'try'.
+resolveSources :: FilePath -> [FilePath] -> IO (Either String [(FilePath, String, FilePath)])
+resolveSources stageDir sources = do
+  result <- resolveSourcesAllowNoMain stageDir sources
+  case result of
+    Left why -> return (Left why)
+    Right resolved -> do
+      let mods = [modName | (_, modName, _) <- resolved]
+      case "Main" `elem` mods of
+        True -> return (Right resolved)
+        False -> return (refuse "entry module Main is missing among the sources")
 
 -- | Run the pinned frontend over all absolute sources into
 -- @stageDir@ with a @PATH@-only child environment.
@@ -567,3 +640,332 @@ compileSourcesViaModuleEnvelopePure spec sources outJar = do
           case writeResult of
             Left err -> return (refuse ("cannot write " ++ outJar ++ ": " ++ show err))
             Right _ -> return (Right ())
+
+-- ------------------------------------------------------------ JSTG round-trip
+
+-- | Validate every caller-controlled tool input for the envelope
+-- route except the sources themselves: the optimization flag, the
+-- frontend binary, the tools directory, the module-envelope
+-- producer, the sha256sum tool, the boot archive, the prune stored
+-- archive, the RTS classes, the bcprov archive, the native/licenses
+-- directories and the include directories. Messages carry no
+-- prefix; each public entry point adds its own.
+validateEnvelopeSpec :: PureEnvelopeToJarSpec -> IO (Either String ())
+validateEnvelopeSpec spec =
+  if petjOptLevel spec `notElem` ["-O0", "-O1", "-O2"]
+    then return (Left ("unsupported optimization flag: " ++ petjOptLevel spec))
+    else do
+      exeExists <- doesFileExist (petjFrontendExe spec)
+      if not exeExists
+        then return (Left ("frontend binary is missing: " ++ petjFrontendExe spec))
+        else if null (petjFrontendToolsDir spec)
+          then return (Left "frontend tools directory is empty")
+          else do
+            toolsExists <- doesDirectoryExist (petjFrontendToolsDir spec)
+            if not toolsExists
+              then return (Left ("frontend tools directory is missing: " ++ petjFrontendToolsDir spec))
+              else do
+                envExists <- doesFileExist (petjModuleEnvelopeExe spec)
+                if not envExists
+                  then return (Left ("module-envelope binary is missing: " ++ petjModuleEnvelopeExe spec))
+                  else do
+                    shaExists <- doesFileExist (petjSha256SumExe spec)
+                    if not shaExists
+                      then return (Left ("sha256sum tool is missing: " ++ petjSha256SumExe spec))
+                      else do
+                        bootExists <- doesFileExist (petjBootArchiveJar spec)
+                        if not bootExists
+                          then return (Left ("boot archive is missing: " ++ petjBootArchiveJar spec))
+                          else case (petjPrune spec, petjBootLinksStoredJar spec) of
+                            (True, Nothing) ->
+                              return (Left "prune needs the boot links stored archive")
+                            (True, Just stored) -> do
+                              storedExists <- doesFileExist stored
+                              if not storedExists
+                                then return (Left ("boot links stored archive is missing: " ++ stored))
+                                else checkDirs
+                            _ -> checkDirs
+  where
+    checkDirs :: IO (Either String ())
+    checkDirs = do
+      rtsExists <- doesDirectoryExist (petjRtsClassesDir spec)
+      if not rtsExists
+        then return (Left ("rts dir is missing: " ++ petjRtsClassesDir spec))
+        else do
+          bcExists <- doesFileExist (petjBcprovJar spec)
+          if not bcExists
+            then return (Left ("bcprov jar is missing: " ++ petjBcprovJar spec))
+            else do
+              nativeOk <- checkMaybeDir (petjNativeDir spec) "native dir is missing: "
+              case nativeOk of
+                Left why -> return (Left why)
+                Right _ -> do
+                  licOk <- checkMaybeDir (petjLicensesDir spec) "licenses dir is missing: "
+                  case licOk of
+                    Left why -> return (Left why)
+                    Right _ -> checkIncludes (petjIncludeDirs spec)
+    checkMaybeDir :: Maybe FilePath -> String -> IO (Either String ())
+    checkMaybeDir Nothing _ = return (Right ())
+    checkMaybeDir (Just dir) prefix = do
+      exists <- doesDirectoryExist dir
+      if exists
+        then return (Right ())
+        else return (Left (prefix ++ dir))
+    checkIncludes :: [FilePath] -> IO (Either String ())
+    checkIncludes [] = return (Right ())
+    checkIncludes (dir : rest) = do
+      exists <- doesDirectoryExist dir
+      if not exists
+        then return (Left ("include dir is missing: " ++ dir))
+        else checkIncludes rest
+
+-- | Validate a non-empty @.hs@ source list: every entry ends with
+-- @.hs@ and exists. Messages carry no prefix; each public entry
+-- point adds its own.
+validateSourcePaths :: [FilePath] -> IO (Either String ())
+validateSourcePaths sources = case sources of
+  [] -> return (Left "no source files given")
+  _ -> case [src | src <- sources, not (".hs" `isSuffixOf` src)] of
+    (bad : _) -> return (Left ("source file is not a Haskell source: " ++ bad))
+    [] -> do
+      missing <- forM sources $ \src -> do
+        exists <- doesFileExist src
+        return (if exists then Nothing else Just src)
+      case [src | Just src <- missing] of
+        (bad : _) -> return (Left ("source file is missing: " ++ bad))
+        [] -> return (Right ())
+
+-- | Split a possibly multi-document JSTG stream (newline-delimited
+-- JSON objects, as emitted by @--jstg-out -@ for multi-module
+-- programs) into individual document texts. A single JSON object
+-- yields a singleton list; blank input yields no documents.
+splitJsonStream :: String -> Either String [String]
+splitJsonStream text = case dropWhile isSpace text of
+  [] -> Right []
+  s -> do
+    (doc, rest) <- takeValue s
+    case dropWhile isSpace rest of
+      [] -> Right [doc]
+      r -> (doc :) <$> splitJsonStream r
+  where
+    takeValue :: String -> Either String (String, String)
+    takeValue s = scan s 0 False False []
+      where
+        scan :: String -> Int -> Bool -> Bool -> String -> Either String (String, String)
+        scan [] _ _ _ _ = Left "truncated JSON document in JSTG stream"
+        scan (c : cs) depth inStr esc acc
+          | esc = scan cs depth inStr False (c : acc)
+          | inStr = case c of
+              '\\' -> scan cs depth True True (c : acc)
+              '"' -> finish cs depth False False (c : acc)
+              _ -> scan cs depth True False (c : acc)
+          | c == '"' = scan cs depth True False (c : acc)
+          | c == '{' || c == '[' = scan cs (depth + 1) False False (c : acc)
+          | c == '}' || c == ']' =
+              if depth <= 0
+                then Left "unbalanced JSON bracket in JSTG stream"
+                else finish cs (depth - 1) False False (c : acc)
+          | depth == 0 =
+              if isSpace c
+                then if null acc
+                  then scan cs depth False False acc
+                  else Right (reverse acc, c : cs)
+                else Left "expected JSON object or array in JSTG stream"
+          | otherwise = scan cs depth False False (c : acc)
+        finish rest depth' inStr' esc' acc'
+          | depth' == 0 = Right (reverse acc', rest)
+          | otherwise = scan rest depth' inStr' esc' acc'
+
+-- | Parse one @.jstg@ / @.jstg.json@ input (or stdin @-@ payload)
+-- into validated @(moduleName, canonicalBytes)@ documents, splitting
+-- multi-document newline-delimited streams. Every document is
+-- validated with 'parseJson' plus 'readAstDoc' and must carry
+-- non-empty @unit@ and @module@ names. Canonical bytes are the
+-- exact document text re-encoded as UTF-8.
+parseJstgStreamDocs :: String -> BS.ByteString -> Either String [(String, BS.ByteString)]
+parseJstgStreamDocs label bytes = case decodeNameBytes bytes of
+  Left why -> Left ("pure jstg-to-jar: JSTG document is not valid UTF-8 (" ++ label ++ "): " ++ why)
+  Right text -> case splitJsonStream text of
+    Left why -> Left ("pure jstg-to-jar: cannot split JSTG stream (" ++ label ++ "): " ++ why)
+    Right [] -> Left ("pure jstg-to-jar: empty JSTG document (" ++ label ++ ")")
+    Right chunks -> forM chunks $ \chunk ->
+      case parseJson chunk of
+        Left why -> Left ("pure jstg-to-jar: JSTG parse refused (" ++ label ++ "): " ++ why)
+        Right jval -> case readAstDoc jval of
+          Left why -> Left ("pure jstg-to-jar: JSTG document refused (" ++ label ++ "): " ++ why)
+          Right doc
+            | null (astUnit doc) -> Left ("pure jstg-to-jar: JSTG document has empty unit (" ++ label ++ ")")
+            | null (astModule doc) -> Left ("pure jstg-to-jar: JSTG document has empty module (" ++ label ++ ")")
+            | not (isValidUnitName (astUnit doc)) ->
+                Left ("pure jstg-to-jar: invalid unit name in " ++ label ++ ": " ++ show (astUnit doc))
+            | not (isValidHaskellModuleName (astModule doc)) ->
+                Left ("pure jstg-to-jar: invalid module name in " ++ label ++ ": " ++ show (astModule doc))
+            | otherwise -> case encodeUtf8 chunk of
+                Left why -> Left ("pure jstg-to-jar: JSTG document re-encode refused (" ++ label ++ "): " ++ why)
+                Right canonical -> Right (astModule doc, canonical)
+
+-- | Emit canonical JSTG documents for @.hs@ sources: validate the
+-- spec and the non-empty @.hs@ source list, run
+-- @ghc-jvm-frontend --jstg-out@ in an owned temporary staging
+-- directory, validate every emitted @\<Module\>.jstg.json@ with
+-- 'parseJson' plus 'readAstDoc', and return the raw bytes in sorted
+-- @fileName@ order.
+emitJstgForSourcesPure :: PureEnvelopeToJarSpec -> [FilePath] -> IO (Either String [(FilePath, BS.ByteString)])
+emitJstgForSourcesPure spec sources = do
+  pre <- validateEnvelopeSpec spec
+  case pre of
+    Left why -> return (Left ("pure jstg-emit: " ++ stripSourcePrefix why))
+    Right _ -> do
+      pathCheck <- validateSourcePaths sources
+      case pathCheck of
+        Left why -> return (Left ("pure jstg-emit: " ++ stripSourcePrefix why))
+        Right _ -> bracket mintStage cleanupStage $ \stageDir -> do
+          resolved <- resolveSourcesAllowNoMain stageDir sources
+          case resolved of
+            Left why -> return (Left ("pure jstg-emit: " ++ stripSourcePrefix why))
+            Right triples -> do
+              absIncludes <- forM (petjIncludeDirs spec) $ \dir -> do
+                absResult <- try (makeAbsolute dir) :: IO (Either IOException FilePath)
+                case absResult of
+                  Left err -> return (Left ("cannot resolve include dir: " ++ show err) :: Either String FilePath)
+                  Right absDir -> return (Right absDir)
+              case sequence absIncludes of
+                Left why -> return (Left ("pure jstg-emit: " ++ stripSourcePrefix why))
+                Right includeDirs -> do
+                  let absSources = [absSrc | (absSrc, _, _) <- triples]
+                  frontendResult <- runEnvelopeFrontend spec absSources includeDirs stageDir
+                  case frontendResult of
+                    Left why -> return (Left ("pure jstg-emit: " ++ stripSourcePrefix why))
+                    Right _ -> readBack triples
+  where
+    readBack :: [(FilePath, String, FilePath)] -> IO (Either String [(FilePath, BS.ByteString)])
+    readBack triples = do
+      results <- forM triples $ \(_, _, docPath) -> do
+        bytesResult <- try (BS.readFile docPath) :: IO (Either IOException BS.ByteString)
+        case bytesResult of
+          Left err -> return (Left ("cannot read emitted JSTG document " ++ docPath ++ ": " ++ show err) :: Either String (FilePath, BS.ByteString))
+          Right bytes -> case decodeNameBytes bytes of
+            Left why -> return (Left ("emitted JSTG document is not valid UTF-8 (" ++ docPath ++ "): " ++ why) :: Either String (FilePath, BS.ByteString))
+            Right text -> case parseJson text of
+              Left why -> return (Left ("emitted JSTG parse refused (" ++ docPath ++ "): " ++ why) :: Either String (FilePath, BS.ByteString))
+              Right jval -> case readAstDoc jval of
+                Left why -> return (Left ("emitted JSTG document refused (" ++ docPath ++ "): " ++ why) :: Either String (FilePath, BS.ByteString))
+                Right doc
+                  | not (isValidUnitName (astUnit doc)) ->
+                      return (Left ("emitted JSTG document has invalid unit name (" ++ docPath ++ "): " ++ show (astUnit doc)) :: Either String (FilePath, BS.ByteString))
+                  | not (isValidHaskellModuleName (astModule doc)) ->
+                      return (Left ("emitted JSTG document has invalid module name (" ++ docPath ++ "): " ++ show (astModule doc)) :: Either String (FilePath, BS.ByteString))
+                  | otherwise -> return (Right (takeFileName docPath, bytes))
+      case sequence results of
+        Left why -> return (Left ("pure jstg-emit: " ++ stripSourcePrefix why))
+        Right pairs -> return (Right (sort pairs))
+
+-- | Compile validated JSTG documents (from @.jstg@ / @.jstg.json@
+-- files or parsed stdin @-@) to a standalone executable JAR: split
+-- multi-document streams, validate every document, refuse duplicate
+-- module names and a missing entry module @Main@, stage the document
+-- bytes with deterministic @\<Module\>.jstg.json@ names plus
+-- deterministic placeholder sources (the final JAR bytes do not
+-- depend on source hashes), then run the exact Step 2-4 pipeline
+-- (module-envelope, envelope decode, executable assembly, pruned
+-- when requested).
+compileJstgDocsViaModuleEnvelopePureBytes :: PureEnvelopeToJarSpec -> [(String, BS.ByteString)] -> IO (Either String BS.ByteString)
+compileJstgDocsViaModuleEnvelopePureBytes spec labeledDocs = do
+  pre <- validateEnvelopeSpec spec
+  case pre of
+    Left why -> return (Left ("pure jstg-to-jar: " ++ stripSourcePrefix why))
+    Right _ -> case labeledDocs of
+      [] -> return (Left "pure jstg-to-jar: no JSTG documents given")
+      _ -> case sequence [parseJstgStreamDocs label bytes | (label, bytes) <- labeledDocs] of
+        Left why -> return (Left why)
+        Right nested -> do
+          let docs = concat nested
+              mods = [modName | (modName, _) <- docs]
+          case nub mods == mods of
+            False -> return (Left "pure jstg-to-jar: duplicate module across JSTG documents")
+            True -> case "Main" `elem` mods of
+              False -> return (Left "pure jstg-to-jar: entry module Main is missing among the JSTG documents")
+              True -> assembleDocs docs
+  where
+    assembleDocs :: [(String, BS.ByteString)] -> IO (Either String BS.ByteString)
+    assembleDocs docs = bracket mintStage cleanupStage $ \stageDir -> do
+      let jstgDir = stageDir </> "jstg"
+      mkResult <- try (createDirectory jstgDir) :: IO (Either IOException ())
+      case mkResult of
+        Left err -> return (Left ("pure jstg-to-jar: cannot create JSTG staging dir: " ++ show err))
+        Right _ -> do
+          writeResults <- forM docs $ \(modName, bytes) -> do
+            let docPath = jstgDir </> modName <.> "jstg.json"
+                srcPath = stageDir </> modName <.> "hs"
+                outPath = stageDir </> modName <.> "env.json"
+            docResult <- try (BS.writeFile docPath bytes) :: IO (Either IOException ())
+            case docResult of
+              Left err -> return (Left ("cannot stage JSTG document " ++ modName ++ ": " ++ show err) :: Either String (FilePath, FilePath, FilePath))
+              Right _ -> do
+                srcResult <- try (BS.writeFile srcPath (placeholderSource modName)) :: IO (Either IOException ())
+                case srcResult of
+                  Left err -> return (Left ("cannot stage placeholder source " ++ modName ++ ": " ++ show err) :: Either String (FilePath, FilePath, FilePath))
+                  Right _ -> return (Right (docPath, srcPath, outPath))
+          case sequence writeResults of
+            Left why -> return (Left ("pure jstg-to-jar: " ++ stripSourcePrefix why))
+            Right triples -> do
+              envelopeResult <- runModuleEnvelope spec [] triples stageDir
+              case envelopeResult of
+                Left why -> return (Left ("pure jstg-to-jar: " ++ stripSourcePrefix why))
+                Right _ -> do
+                  docsResult <- readEnvelopeDocs triples
+                  case docsResult of
+                    Left why -> return (Left ("pure jstg-to-jar: " ++ stripSourcePrefix why))
+                    Right envs -> case (petjPrune spec, petjBootLinksStoredJar spec) of
+                      (True, Just stored) ->
+                        assembleExecutableJarPrunedBytes stored (toEnvelopeAssembleSpec spec envs)
+                      (True, Nothing) ->
+                        return (Left "pure jstg-to-jar: prune needs the boot links stored archive")
+                      _ -> assembleExecutableJarBytes (toEnvelopeAssembleSpec spec envs)
+    placeholderSource :: String -> BS.ByteString
+    placeholderSource modName = case encodeUtf8 ("-- JSTG round-trip placeholder source for module " ++ modName ++ "\n") of
+      Right bytes -> bytes
+      Left _ -> BS.empty
+
+-- | Compile mixed inputs to a standalone executable JAR: @.hs@
+-- files go through the frontend, @.jstg@ / @.jstg.json@ files and
+-- @-@ (stdin bytes passed as @Maybe BS.ByteString@) contribute
+-- JSTG documents directly, and anything else is refused. With only
+-- @.hs@ files this delegates to
+-- 'compileSourcesViaModuleEnvelopePureBytes' and produces
+-- byte-identical @.jar@ output.
+compileInputsViaModuleEnvelopePureBytes :: PureEnvelopeToJarSpec -> [FilePath] -> Maybe BS.ByteString -> IO (Either String BS.ByteString)
+compileInputsViaModuleEnvelopePureBytes spec inputs mStdin = case inputs of
+  [] -> return (Left "pure envelope-to-jar: no source files given")
+  _ -> case [p | p <- inputs, p /= "-", not (isJstgInput p), not (".hs" `isSuffixOf` p)] of
+    (bad : _) -> return (Left ("pure envelope-to-jar: unsupported input file extension: " ++ bad))
+    [] -> do
+      let hsFiles = [p | p <- inputs, p /= "-", ".hs" `isSuffixOf` p]
+          jstgFiles = [p | p <- inputs, isJstgInput p]
+      stdinDocs <- case ("-" `elem` inputs, mStdin) of
+        (False, _) -> return (Right [] :: Either String [(String, BS.ByteString)])
+        (True, Just bs) -> return (Right [("stdin", bs)])
+        (True, Nothing) -> return (Left "pure envelope-to-jar: no stdin bytes provided for stdin")
+      case stdinDocs of
+        Left why -> return (Left why)
+        Right stdinPairs -> do
+          fileResults <- forM jstgFiles $ \p -> do
+            bytesResult <- try (BS.readFile p) :: IO (Either IOException BS.ByteString)
+            case bytesResult of
+              Left err -> return (Left ("pure envelope-to-jar: cannot read JSTG input " ++ p ++ ": " ++ show err) :: Either String (String, BS.ByteString))
+              Right bs -> return (Right (p, bs))
+          case sequence fileResults of
+            Left why -> return (Left why)
+            Right filePairs -> do
+              let jstgInputs = stdinPairs ++ filePairs
+              case (hsFiles, jstgInputs) of
+                (_, []) -> compileSourcesViaModuleEnvelopePureBytes spec hsFiles
+                ([], jstg) -> compileJstgDocsViaModuleEnvelopePureBytes spec jstg
+                (hs, jstg) -> do
+                  emitted <- emitJstgForSourcesPure spec hs
+                  case emitted of
+                    Left why -> return (Left why)
+                    Right pairs ->
+                      compileJstgDocsViaModuleEnvelopePureBytes spec (jstg ++ pairs)
+  where
+    isJstgInput p = ".jstg.json" `isSuffixOf` p || ".jstg" `isSuffixOf` p

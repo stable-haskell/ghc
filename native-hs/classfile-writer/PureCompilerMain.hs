@@ -15,18 +15,23 @@
 module Main (main) where
 
 import Control.Exception (IOException, try)
+import Control.Monad (forM, forM_, when)
 import Data.Char (isSpace)
-import Data.List (isPrefixOf)
+import Data.List (isPrefixOf, isSuffixOf, nub, sortOn)
+import Data.Maybe (isJust, isNothing)
 import qualified Data.ByteString as BS
-import System.Directory (doesFileExist, getCurrentDirectory)
+import System.Directory (createDirectoryIfMissing, doesFileExist, getCurrentDirectory)
 import System.Environment (getArgs, getExecutablePath)
 import System.Exit (exitFailure, exitSuccess)
-import System.FilePath ((</>), replaceExtension, takeDirectory)
+import System.FilePath ((</>), (<.>), replaceExtension, takeDirectory)
 import System.IO (hPutStrLn, stderr)
 import JarWriter (decodeNameBytes)
 import PureSourceToJar
   ( PureEnvelopeToJarSpec (..)
-  , compileSourcesViaModuleEnvelopePure
+  , compileInputsViaModuleEnvelopePureBytes
+  , compileJstgDocsViaModuleEnvelopePureBytes
+  , emitJstgForSourcesPure
+  , parseJstgStreamDocs
   )
 
 versionString :: String
@@ -35,20 +40,24 @@ versionString = "jvm-unknown-java25-ghc 0.1.0"
 usageString :: String
 usageString =
   "usage: jvm-unknown-java25-ghc [--prune] [-O0|-O1|-O2] [-o OUT.jar] [-iDIR | -i DIR]"
-    ++ " [--repo-root DIR] [--help] [--version] <Src1.hs> [Src2.hs ...]"
+    ++ " [--jstg-out DIR|-] [-ddump-jstg]"
+    ++ " [--repo-root DIR] [--help] [--version] <Src1.hs|Doc1.jstg.json|-> [Src2.hs|Doc2.jstg ...]"
 
 -- | Parsed command line.
 data Options = Options
   { optPrune :: !Bool
   , optOut :: !(Maybe FilePath)
+  , optOutGiven :: !Bool
   , optIncludes :: ![FilePath]
   , optRepoRoot :: !(Maybe FilePath)
   , optSources :: ![FilePath]
   , optLevel :: !String
+  , optJstgOut :: !(Maybe FilePath)
+  , optDumpJstg :: !Bool
   } deriving (Show, Eq)
 
 emptyOptions :: Options
-emptyOptions = Options False Nothing [] Nothing [] "-O1"
+emptyOptions = Options False Nothing False [] Nothing [] "-O1" Nothing False
 
 parseArgs :: [String] -> Either String Options
 parseArgs = go emptyOptions
@@ -65,8 +74,14 @@ parseArgs = go emptyOptions
     go _ ("--version" : _) = Left "__version__"
     go opts ("--repo-root" : dir : rest) = go (opts { optRepoRoot = Just dir }) rest
     go _ ("--repo-root" : []) = Left "--repo-root needs a directory"
-    go opts ("-o" : out : rest) = go (opts { optOut = Just out }) rest
+    go opts ("-o" : out : rest) = go (opts { optOut = Just out, optOutGiven = True }) rest
     go _ ("-o" : []) = Left "-o needs an output file"
+    go opts ("--jstg-out" : dir : rest)
+      | null dir = Left "--jstg-out needs a directory or -"
+      | otherwise = go (opts { optJstgOut = Just dir }) rest
+    go _ ("--jstg-out" : []) = Left "--jstg-out needs a directory or -"
+    go opts ("-ddump-jstg" : rest) = go (opts { optDumpJstg = True }) rest
+    go opts ("-ddump-to-file" : rest) = go opts rest
     go opts ("-i" : dir : rest)
       | "-" `isPrefixOf` dir = Left "-i needs a directory"
       | otherwise = go (opts { optIncludes = optIncludes opts ++ [dir] }) rest
@@ -75,7 +90,7 @@ parseArgs = go emptyOptions
       | arg == "-o" = Left "-o needs an output file"
       | arg == "-i" = Left "-i needs a directory"
       | "-o" `isPrefixOf` arg && length arg > 2 =
-          go (opts { optOut = Just (drop 2 arg) }) rest
+          go (opts { optOut = Just (drop 2 arg), optOutGiven = True }) rest
       | "-i" `isPrefixOf` arg && length arg > 2 =
           go (opts { optIncludes = optIncludes opts ++ [drop 2 arg] }) rest
       | "--" `isPrefixOf` arg = Left ("unknown flag: " ++ arg)
@@ -172,6 +187,194 @@ buildSpec repo opts = do
               , petjOptLevel = optLevel opts
               })
 
+-- | Report a fatal diagnostic and exit non-zero.
+die :: String -> IO a
+die why = do
+  hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ why)
+  exitFailure
+
+-- | Default output JAR path when @-o@ is omitted: the LAST input
+-- wins, so @CatchStmEntry.hs CatchStmNativeMain.hs@ still defaults to
+-- @CatchStmNativeMain.jar@. Stdin @-@ maps to @Main.jar@,
+-- @.jstg.json@ inputs strip the double suffix, and everything else
+-- replaces the extension with @.jar@.
+defaultOutputJar :: [FilePath] -> FilePath
+defaultOutputJar [] = "Main.jar"
+defaultOutputJar sources = case last sources of
+  "-" -> "Main.jar"
+  lastSrc
+    | ".jstg.json" `isSuffixOf` lastSrc ->
+        take (length lastSrc - length ".jstg.json") lastSrc ++ ".jar"
+    | ".jstg" `isSuffixOf` lastSrc -> replaceExtension lastSrc ".jar"
+    | otherwise -> replaceExtension lastSrc ".jar"
+
+-- | Ensure one JSTG document ends with a newline so multi-module
+-- output stays clean newline-delimited JSON on stdout.
+ensureNewline :: BS.ByteString -> BS.ByteString
+ensureNewline bs
+  | BS.null bs = bs
+  | BS.last bs == 10 = bs
+  | otherwise = BS.snoc bs 10
+
+-- | Read stdin bytes when @-@ is among the inputs.
+readStdinInput :: [FilePath] -> IO (Either String (Maybe BS.ByteString))
+readStdinInput inputs
+  | "-" `elem` inputs = do
+      result <- try BS.getContents :: IO (Either IOException BS.ByteString)
+      case result of
+        Left err -> return (Left ("cannot read stdin: " ++ show err))
+        Right bs -> return (Right (Just bs))
+  | otherwise = return (Right Nothing)
+
+-- | Gather validated JSTG documents for @--jstg-out@ and
+-- @-ddump-jstg@: @.hs@ files are emitted through the frontend,
+-- @.jstg@ / @.jstg.json@ files are read and validated, and @-@
+-- contributes the stdin bytes. Returns @fileName@-sorted
+-- @(\<Module\>.jstg.json, bytes)@ pairs.
+gatherJstgDocs :: PureEnvelopeToJarSpec -> [FilePath] -> Maybe BS.ByteString -> IO (Either String [(FilePath, BS.ByteString)])
+gatherJstgDocs spec inputs mStdin = do
+  let isJstg p = ".jstg.json" `isSuffixOf` p || ".jstg" `isSuffixOf` p
+      isHs p = ".hs" `isSuffixOf` p
+  case [p | p <- inputs, p /= "-", not (isJstg p), not (isHs p)] of
+    (bad : _) -> return (Left ("pure envelope-to-jar: unsupported input file extension: " ++ bad))
+    [] -> do
+      let hsFiles = [p | p <- inputs, p /= "-", isHs p]
+          jstgFiles = [p | p <- inputs, isJstg p]
+      stdinDocs <- case ("-" `elem` inputs, mStdin) of
+        (False, _) -> return (Right [] :: Either String [(String, BS.ByteString)])
+        (True, Just bs) -> return (Right [("stdin", bs)])
+        (True, Nothing) -> return (Left "pure envelope-to-jar: no stdin bytes provided for stdin")
+      case stdinDocs of
+        Left why -> return (Left why)
+        Right stdinPairs -> do
+          fileResults <- forM jstgFiles $ \p -> do
+            bytesResult <- try (BS.readFile p) :: IO (Either IOException BS.ByteString)
+            case bytesResult of
+              Left err -> return (Left ("pure envelope-to-jar: cannot read JSTG input " ++ p ++ ": " ++ show err) :: Either String (String, BS.ByteString))
+              Right bs -> return (Right (p, bs))
+          case sequence fileResults of
+            Left why -> return (Left why)
+            Right filePairs -> do
+              hsResult <- if null hsFiles
+                then return (Right [])
+                else emitJstgForSourcesPure spec hsFiles
+              case hsResult of
+                Left why -> return (Left why)
+                Right emitted -> do
+                  let labeled = stdinPairs ++ filePairs ++ emitted
+                  case sequence [parseJstgStreamDocs label bs | (label, bs) <- labeled] of
+                    Left why -> return (Left why)
+                    Right nested -> do
+                      let flat = concat nested
+                          mods = [modName | (modName, _) <- flat]
+                      case nub mods == mods of
+                        False -> return (Left "pure jstg-emit: duplicate module across JSTG documents")
+                        True -> return (Right (sortOn fst [(modName <.> "jstg.json", canonical) | (modName, canonical) <- flat]))
+
+-- | Write gathered JSTG documents into a directory.
+writeDocs :: FilePath -> [(FilePath, BS.ByteString)] -> IO (Either String ())
+writeDocs dir docs = do
+  results <- forM docs $ \(fileName, bytes) -> do
+    writeResult <- try (BS.writeFile (dir </> fileName) bytes) :: IO (Either IOException ())
+    case writeResult of
+      Left err -> return (Left ("cannot write " ++ (dir </> fileName) ++ ": " ++ show err) :: Either String ())
+      Right _ -> return (Right ())
+  case [why | Left why <- results] of
+    (why : _) -> return (Left why)
+    [] -> return (Right ())
+
+-- | Write JAR bytes to @outJar@, creating parent directories as
+-- needed.
+writeJarBytes :: FilePath -> BS.ByteString -> IO ()
+writeJarBytes outJar content = do
+  let outDir = takeDirectory outJar
+  when (outDir /= "") $ do
+    mkResult <- try (createDirectoryIfMissing True outDir) :: IO (Either IOException ())
+    case mkResult of
+      Left err -> die ("cannot create output dir: " ++ show err)
+      Right _ -> return ()
+  writeResult <- try (BS.writeFile outJar content) :: IO (Either IOException ())
+  case writeResult of
+    Left err -> die ("cannot write " ++ outJar ++ ": " ++ show err)
+    Right _ -> return ()
+
+-- | Compile mixed @.hs@ / @.jstg@ / stdin inputs and write the
+-- standalone executable JAR to @outJar@, creating parent
+-- directories as needed.
+compileAndWrite :: PureEnvelopeToJarSpec -> [FilePath] -> Maybe BS.ByteString -> FilePath -> IO ()
+compileAndWrite spec inputs mStdin outJar = do
+  result <- compileInputsViaModuleEnvelopePureBytes spec inputs mStdin
+  case result of
+    Left why -> die why
+    Right content -> writeJarBytes outJar content
+
+-- | Compile already-gathered JSTG documents and write the standalone
+-- executable JAR to @outJar@, creating parent directories as needed.
+compileDocsAndWrite :: PureEnvelopeToJarSpec -> [(FilePath, BS.ByteString)] -> FilePath -> IO ()
+compileDocsAndWrite spec docs outJar = do
+  result <- compileJstgDocsViaModuleEnvelopePureBytes spec docs
+  case result of
+    Left why -> die why
+    Right content -> writeJarBytes outJar content
+
+-- | Run the compiler once the repository root and spec are known.
+-- When @--jstg-out@ or @-ddump-jstg@ is active, the frontend runs
+-- exactly ONCE: 'gatherJstgDocs' is called a single time, the
+-- @--jstg-out@ / @-ddump-jstg@ outputs are written, and a requested
+-- @.jar@ is compiled from the already-gathered documents (pure
+-- @.hs@ compilations with no JSTG flags still go through
+-- 'compileInputsViaModuleEnvelopePureBytes').
+runCompiler :: PureEnvelopeToJarSpec -> Options -> IO ()
+runCompiler spec opts = do
+  let inputs = optSources opts
+  stdinResult <- readStdinInput inputs
+  case stdinResult of
+    Left why -> die why
+    Right mStdin -> do
+      let outJar = case optOut opts of
+            Just out -> out
+            Nothing -> defaultOutputJar inputs
+          shouldCompileJar = isJust (optOut opts) || isNothing (optJstgOut opts)
+      case optJstgOut opts of
+        Just "-" -> do
+          docsResult <- gatherJstgDocs spec inputs mStdin
+          case docsResult of
+            Left why -> die why
+            Right docs -> do
+              forM_ docs $ \(_, bytes) -> BS.putStr (ensureNewline bytes)
+              when shouldCompileJar (compileDocsAndWrite spec docs outJar)
+        Just dir -> do
+          docsResult <- gatherJstgDocs spec inputs mStdin
+          case docsResult of
+            Left why -> die why
+            Right docs -> do
+              mkResult <- try (createDirectoryIfMissing True dir) :: IO (Either IOException ())
+              case mkResult of
+                Left err -> die ("cannot create JSTG output dir " ++ dir ++ ": " ++ show err)
+                Right _ -> do
+                  writeResult <- writeDocs dir docs
+                  case writeResult of
+                    Left why -> die why
+                    Right _ -> when shouldCompileJar (compileDocsAndWrite spec docs outJar)
+        Nothing -> case optDumpJstg opts of
+          True -> do
+            docsResult <- gatherJstgDocs spec inputs mStdin
+            case docsResult of
+              Left why -> die why
+              Right docs -> do
+                let dumpDir = case takeDirectory outJar of
+                      "" -> "."
+                      d -> d
+                mkResult <- try (createDirectoryIfMissing True dumpDir) :: IO (Either IOException ())
+                case mkResult of
+                  Left err -> die ("cannot create JSTG dump dir " ++ dumpDir ++ ": " ++ show err)
+                  Right _ -> do
+                    writeResult <- writeDocs dumpDir docs
+                    case writeResult of
+                      Left why -> die why
+                      Right _ -> compileDocsAndWrite spec docs outJar
+          False -> compileAndWrite spec inputs mStdin outJar
+
 main :: IO ()
 main = do
   args <- getArgs
@@ -189,23 +392,9 @@ main = do
     Right opts -> do
       rootResult <- findRepoRoot (optRepoRoot opts)
       case rootResult of
-        Left why -> do
-          hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ why)
-          exitFailure
+        Left why -> die why
         Right repo -> do
           specResult <- buildSpec repo opts
           case specResult of
-            Left why -> do
-              hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ why)
-              exitFailure
-            Right spec -> do
-              let sources = optSources opts
-                  outJar = case optOut opts of
-                    Just out -> out
-                    Nothing -> replaceExtension (last sources) ".jar"
-              result <- compileSourcesViaModuleEnvelopePure spec sources outJar
-              case result of
-                Left why -> do
-                  hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ why)
-                  exitFailure
-                Right _ -> return ()
+            Left why -> die why
+            Right spec -> runCompiler spec opts

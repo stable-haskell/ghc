@@ -10,7 +10,7 @@
     "licenseListVersion": "3.25"
   },
   "dataLicense": "CC0-1.0",
-  "documentNamespace": "https://zw3rk.com/spdx/ghc-jvm/goal0019-release-v1/0aa11b5a11aff7ab03fece1925eb9f34ae275fddb4bd52d3d68c471e34bf2c0b",
+  "documentNamespace": "https://zw3rk.com/spdx/ghc-jvm/goal0019-release-v1/e136ea07ef99807b20428d9a2010695969b704b74e75014b0c34e3619239dfcc",
   "files": [
     {
       "SPDXID": "SPDXRef-File-1",
@@ -116,7 +116,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "0aa11b5a11aff7ab03fece1925eb9f34ae275fddb4bd52d3d68c471e34bf2c0b"
+          "checksumValue": "e136ea07ef99807b20428d9a2010695969b704b74e75014b0c34e3619239dfcc"
         }
       ],
       "copyrightText": "Copyright 2026 Moritz Angermann",

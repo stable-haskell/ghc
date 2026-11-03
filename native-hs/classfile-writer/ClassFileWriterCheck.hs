@@ -41,7 +41,7 @@
 -- archive. Pure legs only: no @java@ call, no oracle weakening.
 module Main (main) where
 
-import Control.Exception (IOException, bracket, finally, try)
+import Control.Exception (IOException, bracket, evaluate, finally, try)
 import Control.Monad (forM_, unless, when)
 import Data.Bits (shiftL)
 import Data.Char (chr, isSpace, ord)
@@ -51,7 +51,7 @@ import System.CPUTime (getCPUTime)
 import System.Directory (createDirectory, createDirectoryIfMissing, doesFileExist, getPermissions, setPermissions, getTemporaryDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, Permissions (executable))
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (..))
-import System.IO (hClose, openTempFile)
+import System.IO (hClose, hGetContents, openTempFile)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sort)
 import System.FilePath ((</>), takeDirectory)
 import qualified System.Process as Process
@@ -114,7 +114,9 @@ main = do
   args <- getArgs
   case args of
     [] -> runChecks
-    ["--emit-arithmetic-dir", dir] -> emitArithmetic dir
+    ["--emit-arithmetic-dir", dir] -> do
+      absDir <- makeAbsolute dir
+      emitArithmetic absDir
     _ -> ioError (userError "usage: classfile-writer-check [--emit-arithmetic-dir DIR]")
 
 -- ------------------------------------------------------------ samples
@@ -2563,6 +2565,227 @@ testPureBoundCorpusAndCli dir = do
             ("pure envelope-to-jar: unsupported optimization flag: " `isPrefixOf` why1)
           assert "unsupported optimization refusal is deterministic" (why1 == why2)
         _ -> ioError (userError "negative control passed unexpectedly: -O3 refuses")
+      catchBytes <- BS.readFile outCatch
+      testJstgRoundTripAndPipeCli dir cliExe includeDir entrySrc catchMain cliBytes prunedBytes catchBytes
+
+-- | Run one CLI invocation capturing stdout, refusing non-zero exits.
+runCliCapture :: FilePath -> FilePath -> [String] -> IO BS.ByteString
+runCliCapture cliExe cwd args = do
+  let cp = (Process.proc cliExe args)
+        { Process.cwd = Just cwd
+        , Process.close_fds = True
+        , Process.std_out = Process.CreatePipe
+        , Process.std_err = Process.CreatePipe
+        }
+  (mbHin, mbHout, mbHerr, ph) <- Process.createProcess cp
+  case (mbHin, mbHout, mbHerr) of
+    (_, Just hout, Just herr) -> do
+      out <- BS.hGetContents hout
+      errText <- hGetContents herr
+      _ <- evaluate (BS.length out)
+      _ <- evaluate (length errText)
+      code <- Process.waitForProcess ph
+      case code of
+        ExitSuccess -> pure out
+        _ -> ioError (userError ("bound CLI failed: " ++ errText))
+    _ -> ioError (userError "bound CLI pipes unavailable")
+
+-- | Run one CLI invocation feeding stdin bytes, refusing non-zero exits.
+runCliWithStdin :: FilePath -> FilePath -> BS.ByteString -> [String] -> IO ()
+runCliWithStdin cliExe cwd stdinBytes args = do
+  let cp = (Process.proc cliExe args)
+        { Process.cwd = Just cwd
+        , Process.close_fds = True
+        , Process.std_in = Process.CreatePipe
+        , Process.std_err = Process.CreatePipe
+        }
+  (mbHin, _, mbHerr, ph) <- Process.createProcess cp
+  case (mbHin, mbHerr) of
+    (Just hin, Just herr) -> do
+      BS.hPut hin stdinBytes
+      hClose hin
+      errText <- hGetContents herr
+      _ <- evaluate (length errText)
+      code <- Process.waitForProcess ph
+      case code of
+        ExitSuccess -> pure ()
+        _ -> ioError (userError ("bound CLI failed: " ++ errText))
+    _ -> ioError (userError "bound CLI pipes unavailable")
+
+-- | Run one CLI invocation that must fail, returning its stderr.
+runCliExpectFail :: FilePath -> FilePath -> Maybe BS.ByteString -> [String] -> IO String
+runCliExpectFail cliExe cwd mStdin args = do
+  let cp = (Process.proc cliExe args)
+        { Process.cwd = Just cwd
+        , Process.close_fds = True
+        , Process.std_in = Process.CreatePipe
+        , Process.std_err = Process.CreatePipe
+        }
+  (mbHin, _, mbHerr, ph) <- Process.createProcess cp
+  case (mbHin, mbHerr) of
+    (Just hin, Just herr) -> do
+      case mStdin of
+        Just stdinBytes -> BS.hPut hin stdinBytes
+        Nothing -> pure ()
+      hClose hin
+      errText <- hGetContents herr
+      _ <- evaluate (length errText)
+      code <- Process.waitForProcess ph
+      case code of
+        ExitSuccess -> ioError (userError "negative control passed unexpectedly: malformed JSTG accepted")
+        _ -> pure errText
+    _ -> ioError (userError "bound CLI pipes unavailable")
+
+-- | Replace every occurrence of @needle@ with @repl@ (Fable test
+-- helper: rewrites the valid @Main@ JSTG module name to evil names).
+replaceAll :: String -> String -> String -> String
+replaceAll [] _ hay = hay
+replaceAll _ _ [] = []
+replaceAll needle repl hay@(c : cs)
+  | needle `isPrefixOf` hay = repl ++ replaceAll needle repl (drop (length needle) hay)
+  | otherwise = c : replaceAll needle repl cs
+
+-- | JSTG round-trip and pipe CLI legs (Goal 0032): @--jstg-out
+-- \<dir\>@ plus @.jstg.json@ file round-trip, the UNIX pipe
+-- (@--jstg-out - \| jvm-unknown-java25-ghc -o ... -@) plain and
+-- pruned, the multi-module catch-stm pipe, @-ddump-jstg@, the
+-- malformed @.jstg.json@ / stdin negative controls, the Fable B1
+-- path-traversal and absolute-path module name refusals, the Fable B2
+-- library-only @--jstg-out@ plus mixed @.hs@ + @.jstg.json@
+-- compilation, and the duplicate-module, missing-@Main@, empty /
+-- truncated stdin, @.jstg@ extension and default-output naming checks.
+testJstgRoundTripAndPipeCli
+  :: FilePath -> FilePath -> FilePath -> FilePath -> FilePath
+  -> BS.ByteString -> BS.ByteString -> BS.ByteString -> IO ()
+testJstgRoundTripAndPipeCli dir cliExe includeDir entrySrc catchMain cliBytes prunedBytes catchBytes =
+  bracket mintSourceDir removeDirectoryRecursive $ \work -> do
+    let srcHs = work </> "Main.hs"
+    writeFile srcHs freshGreeting
+    let jstgDir = work </> "jstg-out"
+        defaultJar = work </> "Main.jar"
+        fromFileJar = dir </> "HelloFromJstgFilePure.jar"
+    runBoundCli cliExe work ["--jstg-out", jstgDir, srcHs]
+    jstgExists <- doesFileExist (jstgDir </> "Main.jstg.json")
+    assert "jstg-out dir emits Main.jstg.json" jstgExists
+    defaultAbsent <- fmap not (doesFileExist defaultJar)
+    assert "jstg-out-only mode writes no default Main.jar" defaultAbsent
+    runBoundCli cliExe work ["-o", fromFileJar, jstgDir </> "Main.jstg.json"]
+    fromFileBytes <- BS.readFile fromFileJar
+    assert "jstg file round-trip is byte-identical" (fromFileBytes == cliBytes)
+    putStrLn ("ClassFileWriterCheck: wrote " ++ fromFileJar)
+    piped <- runCliCapture cliExe work ["--jstg-out", "-", srcHs]
+    assert "jstg-out - emits nonempty stdout" (not (BS.null piped))
+    defaultAbsent2 <- fmap not (doesFileExist defaultJar)
+    assert "jstg-out - mode writes no default Main.jar" defaultAbsent2
+    let fromPipeJar = dir </> "HelloFromPipePure.jar"
+    runCliWithStdin cliExe work piped ["-o", fromPipeJar, "-"]
+    fromPipeBytes <- BS.readFile fromPipeJar
+    assert "piped JSTG round-trip is byte-identical" (fromPipeBytes == cliBytes)
+    putStrLn ("ClassFileWriterCheck: wrote " ++ fromPipeJar)
+    let fromPipePrunedJar = dir </> "HelloFromPipePrunedPure.jar"
+    runCliWithStdin cliExe work piped ["--prune", "-o", fromPipePrunedJar, "-"]
+    fromPipePrunedBytes <- BS.readFile fromPipePrunedJar
+    assert "piped pruned JSTG round-trip is byte-identical" (fromPipePrunedBytes == prunedBytes)
+    putStrLn ("ClassFileWriterCheck: wrote " ++ fromPipePrunedJar)
+    catchPiped <- runCliCapture cliExe work ["-i" ++ includeDir, "--jstg-out", "-", entrySrc, catchMain]
+    assert "multi-module jstg-out - emits nonempty stdout" (not (BS.null catchPiped))
+    let catchFromPipeJar = dir </> "CatchStmFromPipePure.jar"
+    runCliWithStdin cliExe work catchPiped ["-o", catchFromPipeJar, "-"]
+    catchFromPipeBytes <- BS.readFile catchFromPipeJar
+    assert "multi-module piped JSTG round-trip is byte-identical" (catchFromPipeBytes == catchBytes)
+    putStrLn ("ClassFileWriterCheck: wrote " ++ catchFromPipeJar)
+    let dumpJar = work </> "Dump.jar"
+    runBoundCli cliExe work ["-ddump-jstg", "-o", dumpJar, srcHs]
+    dumpBytes <- BS.readFile dumpJar
+    assert "ddump jar matches direct compilation" (dumpBytes == cliBytes)
+    dumpJstgExists <- doesFileExist (work </> "Main.jstg.json")
+    assert "ddump writes Main.jstg.json alongside the jar" dumpJstgExists
+    let outDump = dir </> "HelloDumpPure.jar"
+    BS.writeFile outDump dumpBytes
+    putStrLn ("ClassFileWriterCheck: wrote " ++ outDump)
+    let badJstg = work </> "Bad.jstg.json"
+    writeFile badJstg "{not valid json"
+    badErr <- runCliExpectFail cliExe work Nothing ["-o", work </> "Bad.jar", badJstg]
+    assert "malformed jstg file refusal names jstg-to-jar" ("pure jstg-to-jar:" `isInfixOf` badErr)
+    let badStdin = BS.pack (map (fromIntegral . ord) "{\"schema\": \"wrong\"}")
+    badStdinErr <- runCliExpectFail cliExe work (Just badStdin) ["-o", work </> "Bad2.jar", "-"]
+    assert "malformed stdin refusal names jstg-to-jar" ("pure jstg-to-jar:" `isInfixOf` badStdinErr)
+    -- Fable B1: path-traversal and absolute-path module names refuse
+    -- before any file path is constructed or written.
+    let stdoutStr = map (chr . fromIntegral) (BS.unpack piped)
+        evilEscaped = replaceAll "\"name\":\"Main\"" "\"name\":\"../Escaped\""
+          (replaceAll "\"name\": \"Main\"" "\"name\": \"../Escaped\"" stdoutStr)
+        evilAbs = replaceAll "\"name\":\"Main\"" "\"name\":\"/tmp/AbsLeak\""
+          (replaceAll "\"name\": \"Main\"" "\"name\": \"/tmp/AbsLeak\"" stdoutStr)
+        packStr = BS.pack . map (fromIntegral . ord)
+    assert "evil fixtures actually rewrite the module name"
+      (evilEscaped /= stdoutStr && evilAbs /= stdoutStr)
+    tmpDir <- getTemporaryDirectory
+    evilErr1 <- runCliExpectFail cliExe work (Just (packStr evilEscaped)) ["-o", work </> "Bad.jar", "-"]
+    assert "traversal module refusal names invalid module name"
+      ("invalid module name" `isInfixOf` evilErr1)
+    evilErr2 <- runCliExpectFail cliExe work (Just (packStr evilAbs)) ["-o", work </> "Bad2.jar", "-"]
+    assert "absolute module refusal names invalid module name"
+      ("invalid module name" `isInfixOf` evilErr2)
+    let evilDir = work </> "evil-jstg-out"
+    evilErr3 <- runCliExpectFail cliExe work (Just (packStr evilEscaped)) ["--jstg-out", evilDir, "-"]
+    assert "jstg-out traversal refusal names invalid module name"
+      ("invalid module name" `isInfixOf` evilErr3)
+    escapedInWork <- doesFileExist (work </> "Escaped.jstg.json")
+    assert "no Escaped.jstg.json escapes into the work dir" (not escapedInWork)
+    escapedInTmp <- doesFileExist (tmpDir </> "Escaped.jstg.json")
+    assert "no ../Escaped.jstg.json escapes into the temp dir" (not escapedInTmp)
+    absLeakJson <- doesFileExist "/tmp/AbsLeak.jstg.json"
+    assert "no /tmp/AbsLeak.jstg.json is written" (not absLeakJson)
+    absLeakHs <- doesFileExist "/tmp/AbsLeak.hs"
+    assert "no /tmp/AbsLeak.hs is written" (not absLeakHs)
+    -- Fable B2: library-only --jstg-out succeeds for a non-Main helper
+    -- module, and mixed .hs + .jstg.json compilation is byte-identical
+    -- to the full .hs compilation.
+    entryOnly <- runCliCapture cliExe work ["--jstg-out", "-", entrySrc]
+    assert "library-only jstg-out emits nonempty stdout" (not (BS.null entryOnly))
+    let entryOnlyStr = map (chr . fromIntegral) (BS.unpack entryOnly)
+    assert "library-only jstg-out emits CatchStmEntry"
+      ("CatchStmEntry" `isInfixOf` entryOnlyStr)
+    let mixDir = work </> "jstg-mix"
+    runBoundCli cliExe work ["-i" ++ includeDir, "--jstg-out", mixDir, entrySrc, catchMain]
+    mixEntryExists <- doesFileExist (mixDir </> "CatchStmEntry.jstg.json")
+    assert "mixed emit writes CatchStmEntry.jstg.json" mixEntryExists
+    mixMainExists <- doesFileExist (mixDir </> "Main.jstg.json")
+    assert "mixed emit writes Main.jstg.json" mixMainExists
+    let mixedJar = dir </> "CatchStmMixedPure.jar"
+    runBoundCli cliExe work ["-o", mixedJar, entrySrc, mixDir </> "Main.jstg.json"]
+    mixedBytes <- BS.readFile mixedJar
+    assert "mixed .hs + .jstg.json is byte-identical" (mixedBytes == catchBytes)
+    putStrLn ("ClassFileWriterCheck: wrote " ++ mixedJar)
+    -- Duplicate module, missing Main, empty and truncated stdin.
+    dupErr <- runCliExpectFail cliExe work (Just (piped <> piped)) ["-o", work </> "Dup.jar", "-"]
+    assert "duplicate module refusal" ("duplicate module" `isInfixOf` dupErr)
+    noMainErr <- runCliExpectFail cliExe work (Just entryOnly) ["-o", work </> "NoMain.jar", "-"]
+    assert "missing Main refusal names entry module Main is missing"
+      ("entry module Main is missing" `isInfixOf` noMainErr)
+    emptyErr <- runCliExpectFail cliExe work (Just BS.empty) ["-o", work </> "Trunc.jar", "-"]
+    assert "empty stdin refusal names jstg-to-jar" ("pure jstg-to-jar:" `isInfixOf` emptyErr)
+    let truncBytes = packStr "{\"schema\":"
+    truncErr1 <- runCliExpectFail cliExe work (Just truncBytes) ["-o", work </> "Trunc.jar", "-"]
+    assert "truncated stdin refusal names jstg-to-jar" ("pure jstg-to-jar:" `isInfixOf` truncErr1)
+    truncErr2 <- runCliExpectFail cliExe work (Just truncBytes) ["-o", work </> "Trunc.jar", "-"]
+    assert "truncated refusal is deterministic" (truncErr1 == truncErr2)
+    -- .jstg extension and default output naming.
+    BS.writeFile (work </> "Foo.jstg") piped
+    runBoundCli cliExe work [work </> "Foo.jstg"]
+    fooBytes <- BS.readFile (work </> "Foo.jar")
+    assert ".jstg default output is byte-identical" (fooBytes == cliBytes)
+    BS.writeFile (work </> "Bar.jstg.json") piped
+    runBoundCli cliExe work [work </> "Bar.jstg.json"]
+    barBytes <- BS.readFile (work </> "Bar.jar")
+    assert ".jstg.json default output is byte-identical" (barBytes == cliBytes)
+    bracket mintSourceDir removeDirectoryRecursive $ \pipeWork -> do
+      runCliWithStdin cliExe pipeWork piped ["-"]
+      stdinJarExists <- doesFileExist (pipeWork </> "Main.jar")
+      assert "stdin default output Main.jar is created" stdinJarExists
+      stdinJarBytes <- BS.readFile (pipeWork </> "Main.jar")
+      assert "stdin default output is byte-identical" (stdinJarBytes == cliBytes)
 
 runChecks :: IO ()
 runChecks = do
