@@ -14,6 +14,19 @@ package ghcjvm.rts;
 public final class Apply {
   private Apply() {}
 
+  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+
+  private static boolean canFastSaturate(Fiber f, Pap pap) {
+    return ALLOW_USER_FFI
+        && !f.checking
+        && !f.deliveringAsync
+        && !f.allocLimitEnabled
+        && !f.skipAsyncPoll
+        && f.deferredAsync == null
+        && !f.hasPendingAsync()
+        && f.canSaturateFromStack(pap.arityLeft - 1);
+  }
+
   /** Apply one word-lane argument to {@code target}. */
   public static int applyWord(Fiber f, Object target, long w) {
     if (target instanceof Thunk thunk) {
@@ -22,6 +35,15 @@ public final class Apply {
     Pap pap = asPap(f, target);
     if (pap == null) {
       return Abi.FAULT;
+    }
+    if (pap.arityLeft == 1) {
+      return Pap.enterWithWord(f, pap, w);
+    }
+    if (canFastSaturate(f, pap)) {
+      int st = Pap.enterFromStack(f, pap, 0, w, null);
+      if (st >= 0) {
+        return st;
+      }
     }
     Object result = pap.applyWord(w);
     return finish(f, result);
@@ -35,6 +57,15 @@ public final class Apply {
     Pap pap = asPap(f, target);
     if (pap == null) {
       return Abi.FAULT;
+    }
+    if (pap.arityLeft == 1) {
+      return Pap.enterWithRef(f, pap, arg);
+    }
+    if (canFastSaturate(f, pap)) {
+      int st = Pap.enterFromStack(f, pap, 1, 0L, arg);
+      if (st >= 0) {
+        return st;
+      }
     }
     Object result = pap.applyRef(arg);
     return finish(f, result);
@@ -59,6 +90,15 @@ public final class Apply {
       return enterThenApplyVoid(f, thunk);
     }
     if (target instanceof Pap pap) {
+      if (pap.arityLeft == 1) {
+        return Pap.enterWithVoid(f, pap);
+      }
+      if (canFastSaturate(f, pap)) {
+        int st = Pap.enterFromStack(f, pap, 2, 0L, null);
+        if (st >= 0) {
+          return st;
+        }
+      }
       Object result = pap.applyVoid();
       return finish(f, result);
     }
@@ -72,6 +112,15 @@ public final class Apply {
         return Abi.CONTINUE;
       }
       Pap pap = Pap.ofFunction(info);
+      if (pap.arityLeft == 1) {
+        return Pap.enterWithVoid(f, pap);
+      }
+      if (canFastSaturate(f, pap)) {
+        int st = Pap.enterFromStack(f, pap, 2, 0L, null);
+        if (st >= 0) {
+          return st;
+        }
+      }
       Object result = pap.applyVoid();
       return finish(f, result);
     }

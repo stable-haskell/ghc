@@ -10,8 +10,10 @@
 #define _DEFAULT_SOURCE 1
 #endif
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -562,4 +564,94 @@ int ghcd_spawn_daemon_detached(
     return 0;
   }
   return -1;
+}
+
+int ghcd_chmod_exec(const char *path) {
+  if (path == NULL || path[0] == '\0') {
+    return -1;
+  }
+  return chmod(path, 0755);
+}
+
+int ghcd_tcp_request(
+    int port,
+    int timeout_ms,
+    const uint8_t *req_buf,
+    uint32_t req_len,
+    uint8_t *resp_buf,
+    uint32_t resp_cap) {
+  if (port <= 0 || port > 65535 || req_buf == NULL || resp_buf == NULL || resp_cap < 2U) {
+    return -1;
+  }
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) {
+    return -1;
+  }
+  ghcd_set_cloexec(fd);
+  ghcd_disable_sigpipe(fd);
+  struct sockaddr_in addr;
+  memset(&addr, 0, sizeof(addr));
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = htons((uint16_t)port);
+  for (;;) {
+    if (connect(fd, (const struct sockaddr *)&addr, (socklen_t)sizeof(addr)) == 0) {
+      break;
+    }
+    if (errno == EINTR) {
+      continue;
+    }
+    (void)close(fd);
+    return -1;
+  }
+  if (ghcd_write_exact(fd, req_buf, req_len) != 0) {
+    (void)close(fd);
+    return -1;
+  }
+  uint32_t offset = 0;
+  int eff_timeout = (timeout_ms > 0) ? timeout_ms : 180000;
+  while (offset + 1U < resp_cap) {
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    int prc = poll(&pfd, 1, eff_timeout);
+    if (prc == 0) {
+      (void)close(fd);
+      return -2;
+    }
+    if (prc < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      (void)close(fd);
+      return -1;
+    }
+    ssize_t got = read(fd, resp_buf + offset, (size_t)(resp_cap - 1U - offset));
+    if (got < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      (void)close(fd);
+      return -1;
+    }
+    if (got == 0) {
+      break;
+    }
+    bool found_nl = false;
+    for (ssize_t i = 0; i < got; i++) {
+      if (resp_buf[offset + (uint32_t)i] == '\n') {
+        offset += (uint32_t)i;
+        found_nl = true;
+        break;
+      }
+    }
+    if (found_nl) {
+      break;
+    }
+    offset += (uint32_t)got;
+  }
+  resp_buf[offset] = '\0';
+  (void)close(fd);
+  return (int)offset;
 }

@@ -43,6 +43,12 @@ import PureSourceToJar
   , emitJstgForSourcesPure
   , parseJstgStreamDocs
   )
+import StockTestsuiteHc
+  ( isStandaloneGhcQuery
+  , runStandaloneGhcQuery
+  , runStockHcMode
+  , shouldRunStockHcMode
+  )
 
 versionString :: String
 versionString = "jvm-unknown-java25-ghc 0.1.0"
@@ -98,12 +104,19 @@ parseArgs = go emptyOptions
       | "-" `isPrefixOf` dir = Left "-i needs a directory"
       | otherwise = go (opts { optIncludes = optIncludes opts ++ [dir] }) rest
     go _ ("-i" : []) = Left "-i needs a directory"
+    go opts ("-I" : dir : rest)
+      | "-" `isPrefixOf` dir = Left "-I needs a directory"
+      | otherwise = go (opts { optIncludes = optIncludes opts ++ [dir] }) rest
+    go _ ("-I" : []) = Left "-I needs a directory"
     go opts (arg : rest)
       | arg == "-o" = Left "-o needs an output file"
       | arg == "-i" = Left "-i needs a directory"
+      | arg == "-I" = Left "-I needs a directory"
       | "-o" `isPrefixOf` arg && length arg > 2 =
           go (opts { optOut = Just (drop 2 arg), optOutGiven = True }) rest
       | "-i" `isPrefixOf` arg && length arg > 2 =
+          go (opts { optIncludes = optIncludes opts ++ [drop 2 arg] }) rest
+      | "-I" `isPrefixOf` arg && length arg > 2 =
           go (opts { optIncludes = optIncludes opts ++ [drop 2 arg] }) rest
       | "--" `isPrefixOf` arg = Left ("unknown flag: " ++ arg)
       | "-" `isPrefixOf` arg && length arg > 1 = Left ("unknown flag: " ++ arg)
@@ -530,25 +543,36 @@ executeDaemonCompileJob daemonRepo mBootCache clientCwd normArgs stdinBytes =
 main :: IO ()
 main = do
   rawArgs <- getArgs
-  case parseDaemonFlags rawArgs of
-    Left why -> do
-      hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ why)
-      hPutStrLn stderr usageString
-      exitFailure
-    Right daemonCfg -> case dcMode daemonCfg of
-      ModeDaemonServe ->
-        runDaemonServe findRepoRoot executeDaemonCompileJob daemonCfg
-      ModeDaemonStatus ->
-        runDaemonStatus daemonCfg
-      ModeDaemonStop ->
-        runDaemonStop daemonCfg
-      ModeDaemonClient ->
-        runDaemonClientCompile findRepoRoot daemonCfg
-      ModeDirectCompile -> do
-        useDaemonEnv <- shouldUseDaemonByEnv daemonCfg
-        if useDaemonEnv
-          then runDaemonClientCompile findRepoRoot daemonCfg
-          else runDirectCli (dcRemainingArgs daemonCfg)
+  stockMode <- shouldRunStockHcMode
+  if stockMode
+    then runStockHcMode rawArgs
+    else case parseDaemonFlags rawArgs of
+      Left why -> do
+        hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ why)
+        hPutStrLn stderr usageString
+        exitFailure
+      Right daemonCfg -> case dcMode daemonCfg of
+        ModeDaemonServe ->
+          runDaemonServe findRepoRoot executeDaemonCompileJob daemonCfg
+        ModeDaemonStatus ->
+          runDaemonStatus daemonCfg
+        ModeDaemonStop ->
+          runDaemonStop daemonCfg
+        ModeDaemonClient ->
+          runDaemonClientCompile findRepoRoot daemonCfg
+        ModeDirectCompile -> do
+          let remArgs = dcRemainingArgs daemonCfg
+          if isStandaloneGhcQuery remArgs
+            then do
+              rootResult <- findRepoRoot (dcRepoRoot daemonCfg)
+              case rootResult of
+                Left why -> die why
+                Right repo -> runStandaloneGhcQuery repo remArgs
+            else do
+              useDaemonEnv <- shouldUseDaemonByEnv daemonCfg
+              if useDaemonEnv
+                then runDaemonClientCompile findRepoRoot daemonCfg
+                else runDirectCli remArgs
 
 runDirectCli :: [String] -> IO ()
 runDirectCli args =

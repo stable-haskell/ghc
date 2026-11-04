@@ -62,6 +62,69 @@ public final class Dispatcher {
           if (f.state == FiberState.READY) {
             f.state = FiberState.RUNNING;
           }
+          if (ALLOW_USER_FFI && !f.checking) {
+            while (!f.deliveringAsync
+                && !f.allocLimitEnabled
+                && !f.skipAsyncPoll
+                && f.deferredAsync == null
+                && !f.hasPendingAsync()) {
+              if ((tick++ & 1023) == 0) {
+                drainAtSafePoint(f);
+                if (f.deliveringAsync) {
+                  status = Abi.RAISE;
+                  break;
+                }
+                if (f.state == FiberState.READY) {
+                  f.state = FiberState.RUNNING;
+                }
+              }
+              Info next = f.next;
+              if (next == null) {
+                return f.fault("null f.next");
+              }
+              status = next.code.run(next.label, f);
+              if (status == Abi.CONTINUE) {
+                continue;
+              }
+              if (status == Abi.ENTER) {
+                Object target = f.r[0];
+                if (target instanceof Con || target instanceof Pap) {
+                  Info top = unwindThunkUpdates(f);
+                  if (top == null) {
+                    return Abi.FAULT;
+                  }
+                  f.next = top;
+                  continue;
+                } else if (target instanceof Thunk thunk) {
+                  status = thunk.enter(f);
+                  if (status == Abi.CONTINUE) {
+                    continue;
+                  }
+                  if (status == Abi.RETURN) {
+                    Info top = unwindThunkUpdates(f);
+                    if (top == null) {
+                      return Abi.FAULT;
+                    }
+                    f.next = top;
+                    status = Abi.CONTINUE;
+                    continue;
+                  }
+                }
+              } else if (status == Abi.RETURN) {
+                Info top = unwindThunkUpdates(f);
+                if (top == null) {
+                  return Abi.FAULT;
+                }
+                f.next = top;
+                status = Abi.CONTINUE;
+                continue;
+              }
+              break;
+            }
+            if (status != Abi.CONTINUE) {
+              continue;
+            }
+          }
           if (f.checking && f.next != null) {
             String violation = f.liveExtentViolation(f.next);
             if (violation != null) {
@@ -74,10 +137,16 @@ public final class Dispatcher {
             continue;
           }
           Info i = f.next;
+          if (i == null) {
+            return f.fault("null f.next");
+          }
           status = i.code.run(i.label, f);
         }
         case Abi.RETURN -> {
-          f.next = f.topInfo();
+          f.next = unwindThunkUpdates(f);
+          if (f.next == null) {
+            return Abi.FAULT;
+          }
           status = Abi.CONTINUE;
         }
         case Abi.YIELD -> {
@@ -100,14 +169,24 @@ public final class Dispatcher {
         }
         case Abi.ENTER -> {
           Object target = f.r[0];
-          if (target instanceof Thunk thunk) {
+          if (target instanceof Con || target instanceof Pap) {
+            f.next = unwindThunkUpdates(f);
+            if (f.next == null) {
+              return Abi.FAULT;
+            }
+            status = Abi.CONTINUE;
+          } else if (target instanceof Thunk thunk) {
             status = thunk.enter(f);
+            if (status == Abi.RETURN) {
+              f.next = unwindThunkUpdates(f);
+              if (f.next == null) {
+                return Abi.FAULT;
+              }
+              status = Abi.CONTINUE;
+            }
           } else if (target instanceof ApStack ap) {
             f.next = ap.entry();
             status = Abi.CONTINUE;
-          } else if (target instanceof Pap || target instanceof Con) {
-            // PAP and constructor values are already evaluated; return them.
-            status = Abi.RETURN;
           } else {
             return f.fault("ENTER of non-closure: " + (target == null ? "null" : target.getClass().getName()));
           }
@@ -151,6 +230,32 @@ public final class Dispatcher {
         }
       }
     }
+  }
+
+  private static Info unwindThunkUpdates(Fiber f) {
+    Info top = f.topInfo();
+    if (ALLOW_USER_FFI
+        && top == ThunkUpdate.frame()
+        && !f.checking
+        && !f.deliveringAsync
+        && !f.allocLimitEnabled
+        && !f.skipAsyncPoll
+        && f.deferredAsync == null
+        && !f.hasPendingAsync()) {
+      Object result = f.r[0];
+      do {
+        f.popR();
+        Object raw = f.popR();
+        if (!(raw instanceof Thunk thunk)) {
+          f.fault("UPDATE frame without a Thunk");
+          return null;
+        }
+        thunk.publish(result);
+        top = f.topInfo();
+      } while (top == ThunkUpdate.frame());
+      f.r[0] = result;
+    }
+    return top;
   }
 
   /**

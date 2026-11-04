@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.lang.invoke.VarHandle;
+import java.util.Arrays;
 
 /**
  * A partial application (Goal 0006; ADR 0013).
@@ -97,9 +98,14 @@ public final class Pap {
     this.arityLeft = arityLeft;
   }
 
+  static final long[] EMPTY_WORDS = new long[0];
+  static final Object[] EMPTY_REFS = new Object[0];
+  static final byte[] EMPTY_REPS = new byte[0];
+  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+
   /** A PAP Info with no code (heap object only; apply is runtime). */
   public static Info descriptor(String name) {
-    return new Info(null, 0, Abi.PAP, name, 0, 0, 0, 0, 0, new byte[0]);
+    return new Info(null, 0, Abi.PAP, name, 0, 0, 0, 0, 0, EMPTY_REPS);
   }
 
   /**
@@ -115,7 +121,21 @@ public final class Pap {
       throw new IllegalArgumentException(
           "ofFunction requires formal arity >= 1 (formal 0 is entered, never a value): " + fun.name);
     }
-    return new Pap(descriptor(fun.name + "/pap"), fun, new long[0], new Object[0], new byte[0], fun.formalArity);
+    Pap cached = fun.cachedFunctionPap;
+    if (cached != null) {
+      return cached;
+    }
+    Pap created =
+        new Pap(
+            descriptor(fun.name + "/pap"),
+            fun,
+            EMPTY_WORDS,
+            EMPTY_REFS,
+            EMPTY_REPS,
+            fun.formalArity,
+            false);
+    fun.cachedFunctionPap = created;
+    return created;
   }
 
   /**
@@ -135,14 +155,15 @@ public final class Pap {
     long[] nw = new long[words.length + 1];
     System.arraycopy(words, 0, nw, 0, words.length);
     nw[words.length] = w;
+    int left = arityLeft - 1;
+    Object[] clonedRefs = refs.length == 0 ? EMPTY_REFS : refs.clone();
+    if (left == 0) {
+      return new Saturated(fun, nw, clonedRefs);
+    }
     byte[] nr = new byte[argReps.length + 1];
     System.arraycopy(argReps, 0, nr, 0, argReps.length);
     nr[argReps.length] = Abi.REP_INT;
-    int left = arityLeft - 1;
-    if (left == 0) {
-      return new Saturated(fun, nw, refs.clone());
-    }
-    return new Pap(info, fun, nw, refs, nr, left);
+    return new Pap(info, fun, nw, clonedRefs, nr, left, false);
   }
 
   /**
@@ -156,14 +177,15 @@ public final class Pap {
     Object[] nrefs = new Object[refs.length + 1];
     System.arraycopy(refs, 0, nrefs, 0, refs.length);
     nrefs[refs.length] = r;
+    int left = arityLeft - 1;
+    long[] clonedWords = words.length == 0 ? EMPTY_WORDS : words.clone();
+    if (left == 0) {
+      return new Saturated(fun, clonedWords, nrefs);
+    }
     byte[] nr = new byte[argReps.length + 1];
     System.arraycopy(argReps, 0, nr, 0, argReps.length);
     nr[argReps.length] = Abi.REP_REF;
-    int left = arityLeft - 1;
-    if (left == 0) {
-      return new Saturated(fun, words.clone(), nrefs);
-    }
-    return new Pap(info, fun, words, nrefs, nr, left);
+    return new Pap(info, fun, clonedWords, nrefs, nr, left, false);
   }
 
   /**
@@ -176,10 +198,13 @@ public final class Pap {
       throw new IllegalStateException("PAP is already saturated");
     }
     int left = arityLeft - 1;
+    long[] clonedWords = words.length == 0 ? EMPTY_WORDS : words.clone();
+    Object[] clonedRefs = refs.length == 0 ? EMPTY_REFS : refs.clone();
     if (left == 0) {
-      return new Saturated(fun, words.clone(), refs.clone());
+      return new Saturated(fun, clonedWords, clonedRefs);
     }
-    return new Pap(info, fun, words, refs, argReps, left);
+    byte[] clonedReps = argReps.length == 0 ? EMPTY_REPS : argReps.clone();
+    return new Pap(info, fun, clonedWords, clonedRefs, clonedReps, left, false);
   }
 
   /** Install saturated arguments onto {@code f} and set {@code f.next}. */
@@ -189,16 +214,136 @@ public final class Pap {
     if (w.length > Abi.REGISTER_CAPACITY || r.length > Abi.REGISTER_CAPACITY) {
       return f.fault("PAP saturation exceeds register capacity");
     }
-    System.arraycopy(w, 0, f.w, 0, w.length);
-    System.arraycopy(r, 0, f.r, 0, r.length);
-    for (int i = w.length; i < Abi.REGISTER_CAPACITY; i++) {
-      f.w[i] = 0L;
+    if (w.length > 0) {
+      System.arraycopy(w, 0, f.w, 0, w.length);
     }
-    for (int i = r.length; i < Abi.REGISTER_CAPACITY; i++) {
-      f.r[i] = null;
+    if (r.length > 0) {
+      System.arraycopy(r, 0, f.r, 0, r.length);
+    }
+    if (ALLOW_USER_FFI && !f.checking) {
+      if (r.length == 0) {
+        f.r[0] = null;
+      }
+    } else {
+      Arrays.fill(f.w, w.length, Abi.REGISTER_CAPACITY, 0L);
+      Arrays.fill(f.r, r.length, Abi.REGISTER_CAPACITY, null);
     }
     f.next = sat.fun();
-    return Abi.CONTINUE;
+    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+  }
+
+  static int enterWithWord(Fiber f, Pap pap, long w) {
+    long[] pw = pap.words;
+    Object[] pr = pap.refs;
+    int wLen = pw.length + 1;
+    int rLen = pr.length;
+    if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
+      return f.fault("PAP saturation exceeds register capacity");
+    }
+    if (pw.length > 0) {
+      System.arraycopy(pw, 0, f.w, 0, pw.length);
+    }
+    f.w[pw.length] = w;
+    if (rLen > 0) {
+      System.arraycopy(pr, 0, f.r, 0, rLen);
+    }
+    if (ALLOW_USER_FFI && !f.checking) {
+      if (rLen == 0) {
+        f.r[0] = null;
+      }
+    } else {
+      Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
+      Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
+    }
+    f.next = pap.fun;
+    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+  }
+
+  static int enterWithRef(Fiber f, Pap pap, Object arg) {
+    long[] pw = pap.words;
+    Object[] pr = pap.refs;
+    int wLen = pw.length;
+    int rLen = pr.length + 1;
+    if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
+      return f.fault("PAP saturation exceeds register capacity");
+    }
+    if (wLen > 0) {
+      System.arraycopy(pw, 0, f.w, 0, wLen);
+    }
+    if (pr.length > 0) {
+      System.arraycopy(pr, 0, f.r, 0, pr.length);
+    }
+    f.r[pr.length] = arg;
+    if (!ALLOW_USER_FFI || f.checking) {
+      Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
+      Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
+    }
+    f.next = pap.fun;
+    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+  }
+
+  static int enterWithVoid(Fiber f, Pap pap) {
+    long[] pw = pap.words;
+    Object[] pr = pap.refs;
+    int wLen = pw.length;
+    int rLen = pr.length;
+    if (wLen > Abi.REGISTER_CAPACITY || rLen > Abi.REGISTER_CAPACITY) {
+      return f.fault("PAP saturation exceeds register capacity");
+    }
+    if (wLen > 0) {
+      System.arraycopy(pw, 0, f.w, 0, wLen);
+    }
+    if (rLen > 0) {
+      System.arraycopy(pr, 0, f.r, 0, rLen);
+    }
+    if (ALLOW_USER_FFI && !f.checking) {
+      if (rLen == 0) {
+        f.r[0] = null;
+      }
+    } else {
+      Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
+      Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
+    }
+    f.next = pap.fun;
+    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+  }
+
+  static int enterFromStack(Fiber f, Pap pap, int headKind, long headW, Object headR) {
+    long[] pw = pap.words;
+    Object[] pr = pap.refs;
+    int wIdx = pw.length;
+    int rIdx = pr.length;
+    if (wIdx + pap.arityLeft > Abi.REGISTER_CAPACITY || rIdx + pap.arityLeft > Abi.REGISTER_CAPACITY) {
+      return -1;
+    }
+    if (wIdx > 0) {
+      System.arraycopy(pw, 0, f.w, 0, wIdx);
+    }
+    if (rIdx > 0) {
+      System.arraycopy(pr, 0, f.r, 0, rIdx);
+    }
+    if (headKind == 0) {
+      f.w[wIdx++] = headW;
+    } else if (headKind == 1) {
+      f.r[rIdx++] = headR;
+    }
+    Info refFrame = ApplyFrame.ref();
+    Info wordFrame = ApplyFrame.word();
+    int remaining = pap.arityLeft - 1;
+    for (int i = 0; i < remaining; i++) {
+      Info top = f.topInfo();
+      f.popR();
+      if (top == refFrame) {
+        f.r[rIdx++] = f.popR();
+      } else if (top == wordFrame) {
+        f.w[wIdx++] = f.popW();
+      }
+    }
+    if (rIdx == 0) {
+      f.r[0] = null;
+    }
+    f.next = pap.fun;
+    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
   /**

@@ -69,6 +69,9 @@ public final class Fiber implements Stack {
   /** Slots used in previous segments (not counting the current one). */
   private int committedW;
   private int committedR;
+  /** Fast-path upper bounds for {@link #reserve(int, int)} in the current segment. */
+  private int maxW;
+  private int maxR;
 
   /**
    * Read-only view of live explicit-stack storage for {@link StackClone}.
@@ -92,6 +95,24 @@ public final class Fiber implements Stack {
       this.committedW = committedW;
       this.committedR = committedR;
     }
+  }
+
+  private static final long[] EMPTY_WORDS_0 = new long[0];
+  private static final Object[] EMPTY_REFS_0 = new Object[0];
+
+  void releaseDoneStorage() {
+    wsp = 0;
+    rsp = 0;
+    rhw = 0;
+    committedW = 0;
+    committedR = 0;
+    maxW = 0;
+    maxR = 0;
+    allocatedStackSlots = 0L;
+    ws = EMPTY_WORDS_0;
+    rs = EMPTY_REFS_0;
+    Arrays.fill(r, null);
+    Arrays.fill(w, 0L);
   }
 
   /**
@@ -278,6 +299,17 @@ public final class Fiber implements Stack {
     this.fuelReset = fuel;
     this.stackLimit = stackLimit;
     this.checking = checking;
+    recomputeMax();
+  }
+
+  private void recomputeMax() {
+    if (limitDisabledForTest) {
+      maxW = ws.length;
+      maxR = rs.length;
+    } else {
+      maxW = Math.min(ws.length, stackLimit - committedW);
+      maxR = Math.min(rs.length, stackLimit - committedR);
+    }
   }
 
   /**
@@ -297,6 +329,7 @@ public final class Fiber implements Stack {
   /** Goal 0007 freeze AC3 negative control: grow past the logical limit. */
   void disableLimitForTest() {
     limitDisabledForTest = true;
+    recomputeMax();
   }
 
   // ---------------------------------------------------------------- stack
@@ -330,6 +363,13 @@ public final class Fiber implements Stack {
    * otherwise {@link Abi#FAULT}.
    */
   public boolean reserve(int words, int refs) {
+    if (wsp + words <= maxW && rsp + refs <= maxR) {
+      return true;
+    }
+    return reserveSlow(words, refs);
+  }
+
+  private boolean reserveSlow(int words, int refs) {
     return reserve(words, refs, true);
   }
 
@@ -340,6 +380,9 @@ public final class Fiber implements Stack {
    * This is for resumptions that must inspect the old frame after reserving.
    */
   public boolean reserveCurrentSegment(int words, int refs) {
+    if (wsp + words <= maxW && rsp + refs <= maxR) {
+      return true;
+    }
     return reserve(words, refs, false);
   }
 
@@ -395,6 +438,7 @@ public final class Fiber implements Stack {
       allocatedStackSlots += (long) grown - (long) rs.length;
       rs = Arrays.copyOf(rs, grown);
     }
+    recomputeMax();
     return true;
   }
 
@@ -413,6 +457,7 @@ public final class Fiber implements Stack {
     rs[rsp++] = UnderflowFrame.frame();
     rhw = rsp;
     framesPushed++;
+    recomputeMax();
   }
 
   /** Restore the segment under an underflow frame (Goal 0007). */
@@ -428,6 +473,7 @@ public final class Fiber implements Stack {
     wsp = prev.wsp;
     rsp = prev.rsp;
     rhw = prev.rhw;
+    recomputeMax();
   }
 
   private int grow(int current, int needed) {
@@ -440,17 +486,21 @@ public final class Fiber implements Stack {
   }
 
   public void pushR(Object o) {
-    rs[rsp++] = o;
-    if (rsp > rhw) {
-      rhw = rsp;
+    int p = rsp;
+    rs[p++] = o;
+    rsp = p;
+    if (p > rhw) {
+      rhw = p;
     }
   }
 
   /** Push a frame's return Info, which is always on top of its slots. */
   public void pushInfo(Info i) {
-    rs[rsp++] = i;
-    if (rsp > rhw) {
-      rhw = rsp;
+    int p = rsp;
+    rs[p++] = i;
+    rsp = p;
+    if (p > rhw) {
+      rhw = p;
     }
     framesPushed++;
   }
@@ -468,6 +518,36 @@ public final class Fiber implements Stack {
   /** The return Info on top of the stack. */
   public Info topInfo() {
     return (Info) rs[rsp - 1];
+  }
+
+  /**
+   * True when the top {@code needed} frames on the current segment are
+   * {@link ApplyFrame}s, allowing multi-argument curried calls to saturate in
+   * place without intermediate PAP allocations or dispatcher bounces.
+   */
+  boolean canSaturateFromStack(int needed) {
+    int p = rsp;
+    Object[] stackR = rs;
+    Info refFrame = ApplyFrame.ref();
+    Info wordFrame = ApplyFrame.word();
+    Info voidFrame = ApplyFrame.voidFrame();
+    for (int i = 0; i < needed; i++) {
+      if (p <= 0) {
+        return false;
+      }
+      Object top = stackR[p - 1];
+      if (top == refFrame) {
+        if (p < 2) {
+          return false;
+        }
+        p -= 2;
+      } else if (top == wordFrame || top == voidFrame) {
+        p -= 1;
+      } else {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** True if the current segment top is a MaskFrame with the given saved mask. */

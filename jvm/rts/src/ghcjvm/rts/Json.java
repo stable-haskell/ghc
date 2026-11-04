@@ -123,21 +123,46 @@ public final class Json {
       }
       sb.append(']');
     } else if (v instanceof Map<?, ?> m) {
-      List<String> keys = new ArrayList<>();
+      boolean sorted = true;
+      String prev = null;
       for (Object k : m.keySet()) {
-        keys.add((String) k);
-      }
-      keys.sort(Json::compareCodePoints);
-      sb.append('{');
-      for (int i = 0; i < keys.size(); i++) {
-        if (i > 0) {
-          sb.append(',');
+        String s = (String) k;
+        if (prev != null && compareCodePoints(prev, s) > 0) {
+          sorted = false;
+          break;
         }
-        renderTo(sb, keys.get(i));
-        sb.append(':');
-        renderTo(sb, m.get(keys.get(i)));
+        prev = s;
       }
-      sb.append('}');
+      if (sorted) {
+        sb.append('{');
+        boolean first = true;
+        for (Map.Entry<?, ?> e : m.entrySet()) {
+          if (!first) {
+            sb.append(',');
+          }
+          first = false;
+          renderTo(sb, e.getKey());
+          sb.append(':');
+          renderTo(sb, e.getValue());
+        }
+        sb.append('}');
+      } else {
+        List<String> keys = new ArrayList<>(m.size());
+        for (Object k : m.keySet()) {
+          keys.add((String) k);
+        }
+        keys.sort(Json::compareCodePoints);
+        sb.append('{');
+        for (int i = 0; i < keys.size(); i++) {
+          if (i > 0) {
+            sb.append(',');
+          }
+          renderTo(sb, keys.get(i));
+          sb.append(':');
+          renderTo(sb, m.get(keys.get(i)));
+        }
+        sb.append('}');
+      }
     } else {
       throw new IllegalArgumentException("not a canonical JSON value: " + v);
     }

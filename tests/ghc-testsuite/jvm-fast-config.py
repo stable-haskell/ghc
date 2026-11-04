@@ -75,9 +75,11 @@ config.compiler_always_flags = [
     "-dno-debug-output",
 ]
 
+_jvm_native_hc = _jvm_repo / ".build/native-cli/bin/jvm-unknown-java25-ghc"
 config.compiler = (
-    _jvm_sys.executable + " -B "
-    + str(_jvm_repo / "scripts/ghc_testsuite_hc_wrapper.py"))
+    str(_jvm_native_hc) if _jvm_native_hc.is_file() else (
+        _jvm_sys.executable + " -B "
+        + str(_jvm_repo / "scripts/ghc_testsuite_hc_wrapper.py")))
 # Static unprofiled toolchain (the profiling/dynamic branches of upstream
 # config/ghc's get_compiler_info never run here). Only ghci-way pre_cmd
 # strings read this, and those tests are skipped under --way normal, but

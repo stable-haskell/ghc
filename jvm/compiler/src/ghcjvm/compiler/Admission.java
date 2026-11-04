@@ -871,6 +871,40 @@ public final class Admission {
     return new Admission(program, true);
   }
 
+  /**
+   * Build an Admission view extending this frozen Admission with {@code overlay}
+   * documents in O(|overlay|) time without re-indexing the frozen base program.
+   */
+  Admission withOverlay(Map<String, Doc> overlay) {
+    Map<String, Doc> merged = new HashMap<>((this.program.size() + overlay.size()) * 2);
+    merged.putAll(this.program);
+    merged.putAll(overlay);
+    Map<String, Map<String, Object>> index =
+        this.topIndex == null ? null : new HashMap<>((this.topIndex.size() + overlay.size()) * 2);
+    if (index != null) {
+      index.putAll(this.topIndex);
+      for (Map.Entry<String, Doc> entry : overlay.entrySet()) {
+        Map<String, Object> bindings = new HashMap<>();
+        for (Item item : entry.getValue().bindings()) {
+          if (item instanceof BindGroup group) {
+            for (Bind bind : group.binds()) {
+              bindings.putIfAbsent(bind.binder().id().key(), bind);
+            }
+          } else if (item instanceof StringItem string) {
+            bindings.putIfAbsent(string.binder().id().key(), string);
+          }
+        }
+        index.put(entry.getKey(), bindings);
+      }
+    }
+    return new Admission(java.util.Collections.unmodifiableMap(merged), index);
+  }
+
+  private Admission(Map<String, Doc> program, Map<String, Map<String, Object>> topIndex) {
+    this.program = program;
+    this.topIndex = topIndex;
+  }
+
   private Admission(Map<String, Doc> program, boolean frozen) {
     this.program = Map.copyOf(program);
     if (!frozen) {
@@ -3579,9 +3613,6 @@ public final class Admission {
         return false;
       }
       Op o = op.op();
-      if ("createAdjustor".equals(o.name()) || "freeHaskellFunctionPtr".equals(o.name())) {
-        return false;
-      }
       boolean dynamic = "dynamic".equals(o.target());
       if (!("ccall".equals(o.conv()) || "capi".equals(o.conv()) || "stdcall".equals(o.conv()))
           || !("unsafe".equals(o.safety()) || "safe".equals(o.safety()) || "interruptible".equals(o.safety()))

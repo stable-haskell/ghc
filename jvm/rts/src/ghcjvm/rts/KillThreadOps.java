@@ -127,6 +127,12 @@ public final class KillThreadOps {
       throw new IllegalArgumentException("killThread#: scheduler-unknown sender or target");
     }
     if (senderSched != targetSched) {
+      if (Boolean.getBoolean("ghcjvm.allowUserFfi")
+          && Dispatcher.hasResumeNext(sender.next)) {
+        targetSched.parkCrossSchedulerThrowTo(
+            sender, target, new HsException(HsException.USER, exceptionClosure));
+        return Abi.BLOCK;
+      }
       throw new IllegalArgumentException("killThread#: cross-scheduler kill refused");
     }
     HsException ex = new HsException(HsException.USER, exceptionClosure);

@@ -65,7 +65,7 @@ public final class DeviceErrno {
   private static final ThreadLocal<Integer> HOST = ThreadLocal.withInitial(() -> Integer.valueOf(0));
 
   /** The fiber running on the calling carrier, or null when unbound. */
-  private static final ThreadLocal<Fiber> BOUND = new ThreadLocal<>();
+  static final ThreadLocal<Fiber> BOUND = new ThreadLocal<>();
 
   /**
    * Bind {@code f} as the calling carrier's running fiber. Returns the

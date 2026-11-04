@@ -76,7 +76,36 @@ public final class MallocOps {
     seg.close();
   }
 
+  private static final java.util.List<java.lang.foreign.SymbolLookup> EMBEDDED_LOOKUPS =
+      new java.util.concurrent.CopyOnWriteArrayList<>();
   private static volatile java.util.List<java.lang.foreign.SymbolLookup> cachedUserLookups;
+
+  static void registerEmbeddedLibrary(String entryName, byte[] bytes) {
+    if (bytes == null || bytes.length == 0) {
+      return;
+    }
+    String suffix = ".dylib";
+    int dot = entryName.lastIndexOf('.');
+    if (dot >= 0) {
+      suffix = entryName.substring(dot);
+    }
+    try {
+      java.nio.file.Path tmp =
+          java.nio.file.Files.createTempFile("ghcjvm-user-cbits-", suffix);
+      try {
+        java.nio.file.Files.write(tmp, bytes);
+        EMBEDDED_LOOKUPS.add(
+            java.lang.foreign.SymbolLookup.libraryLookup(
+                tmp, java.lang.foreign.Arena.global()));
+        cachedUserLookups = null;
+      } finally {
+        java.nio.file.Files.deleteIfExists(tmp);
+      }
+    } catch (Throwable t) {
+      throw new IllegalStateException(
+          "failed to load embedded native library " + entryName + ": " + t, t);
+    }
+  }
   private static final java.lang.invoke.MethodHandle MH_FFLUSH = initFflush();
   private static final long LIBC_FREE_ADDR = initLibcFreeAddr();
 
@@ -127,7 +156,8 @@ public final class MallocOps {
       if (cachedUserLookups != null) {
         return cachedUserLookups;
       }
-      java.util.List<java.lang.foreign.SymbolLookup> list = new java.util.ArrayList<>();
+      java.util.List<java.lang.foreign.SymbolLookup> list =
+          new java.util.ArrayList<>(EMBEDDED_LOOKUPS);
       String prop = System.getProperty("ghcjvm.user.libs", "");
       if (!prop.isEmpty()) {
         for (String part : prop.split(java.io.File.pathSeparator)) {
@@ -202,6 +232,156 @@ public final class MallocOps {
   private static final java.util.concurrent.ConcurrentHashMap<String, java.lang.invoke.MethodHandle>
       DOWNCALL_HANDLES = new java.util.concurrent.ConcurrentHashMap<>();
 
+  private static final java.util.concurrent.ConcurrentHashMap<String, Object> FOREIGN_EXPORTS =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  private record AdjustorEntry(
+      Object hptr, String typeDesc, java.lang.foreign.Arena arena, Addr stubAddr) {}
+
+  private static final java.util.concurrent.ConcurrentHashMap<Long, AdjustorEntry> ADJUSTOR_MAP =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  private static final Info BOXED_WORD_INFO =
+      Info.constructor(
+          "ghc-internal:GHC.Internal.Types.I#(d)",
+          1,
+          new byte[] {Abi.REP_WORD},
+          new String[] {"int"});
+
+  private static final Info BOXED_PTR_INFO =
+      Info.constructor(
+          "ghc-internal:GHC.Internal.Ptr.Ptr(d)",
+          1,
+          new byte[] {Abi.REP_REF},
+          new String[] {"addr"});
+
+  private static final ThreadLocal<Scheduler> UPCALL_SCHEDULER =
+      ThreadLocal.withInitial(
+          () -> {
+            Scheduler s = new Scheduler(2);
+            try {
+              StartupEvents.attach(s);
+            } catch (java.io.IOException ignored) {
+            }
+            return s;
+          });
+
+  private static final ThreadLocal<Boolean> IN_C_FINALIZER =
+      ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+  private static final java.lang.invoke.MethodHandle MH_HANDLE_UPCALL = initHandleUpcall();
+
+  private static java.lang.invoke.MethodHandle initHandleUpcall() {
+    try {
+      return java.lang.invoke.MethodHandles.lookup()
+          .findStatic(
+              MallocOps.class,
+              "handleUpcall",
+              java.lang.invoke.MethodType.methodType(
+                  Object.class, Object.class, boolean.class, String.class, Object[].class));
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  static void clearForeignExports() {
+    FOREIGN_EXPORTS.clear();
+    RESOLVED_LABELS.clear();
+  }
+
+  static void registerForeignExport(String rawName, Object closure) {
+    if (rawName == null || closure == null) {
+      return;
+    }
+    FOREIGN_EXPORTS.put(rawName, closure);
+    int lastZc = rawName.lastIndexOf("ZC");
+    if (lastZc >= 0 && lastZc + 2 < rawName.length()) {
+      String zSuffix = rawName.substring(lastZc + 2);
+      FOREIGN_EXPORTS.put(zSuffix, closure);
+      String decoded = zDecode(zSuffix);
+      FOREIGN_EXPORTS.put(decoded, closure);
+      if (decoded.indexOf('\'') >= 0) {
+        FOREIGN_EXPORTS.put(decoded.replace('\'', '_'), closure);
+      }
+    }
+  }
+
+  private static String zDecode(String s) {
+    StringBuilder out = new StringBuilder(s.length());
+    int n = s.length();
+    int i = 0;
+    while (i < n) {
+      char c = s.charAt(i);
+      if (c == 'z' && i + 1 < n) {
+        char next = s.charAt(i + 1);
+        char rep =
+            switch (next) {
+              case 'z' -> 'z';
+              case 'a' -> '&';
+              case 'b' -> '|';
+              case 'c' -> '^';
+              case 'd' -> '$';
+              case 'e' -> '=';
+              case 'g' -> '>';
+              case 'h' -> '#';
+              case 'i' -> '.';
+              case 'l' -> '<';
+              case 'm' -> '-';
+              case 'n' -> '!';
+              case 'p' -> '+';
+              case 'q' -> '\'';
+              case 'r' -> '\\';
+              case 's' -> '/';
+              case 't' -> '*';
+              case 'u' -> '_';
+              case 'v' -> '%';
+              default -> 0;
+            };
+        if (rep != 0) {
+          out.append(rep);
+          i += 2;
+          continue;
+        }
+      } else if (c == 'Z' && i + 1 < n) {
+        char next = s.charAt(i + 1);
+        char rep =
+            switch (next) {
+              case 'Z' -> 'Z';
+              case 'L' -> '(';
+              case 'R' -> ')';
+              case 'M' -> '[';
+              case 'N' -> ']';
+              case 'C' -> ':';
+              default -> 0;
+            };
+        if (rep != 0) {
+          out.append(rep);
+          i += 2;
+          continue;
+        }
+      }
+      out.append(c);
+      i++;
+    }
+    return out.toString();
+  }
+
+  private static Object lookupForeignExport(String cleanSym) {
+    return FOREIGN_EXPORTS.get(cleanSym);
+  }
+
+  public static int checkPostCall(Fiber f) {
+    if (f != null) {
+      if (f.raised != null) {
+        return Abi.RAISE;
+      }
+      if (f.scheduler != null && f.scheduler.exitRequest != null) {
+        return Abi.EXIT_REQUEST;
+      }
+    }
+    return 0;
+  }
+
   /**
    * Resolve a C function/data label ({@code foreign import ccall "&sym"}) to a
    * native {@link Addr}.
@@ -210,9 +390,61 @@ public final class MallocOps {
     return RESOLVED_LABELS.computeIfAbsent(
         symbol,
         s -> {
+          String clean = cleanSymbolName(s);
+          java.util.Optional<java.lang.foreign.MemorySegment> opt = findSymbolOpt(clean);
+          if (opt.isPresent()) {
+            java.lang.foreign.MemorySegment seg = opt.get().reinterpret(Long.MAX_VALUE);
+            return NativeSegment.borrowExternal(seg).addr(0);
+          }
+          if ("freeHaskellFunctionPtr".equals(clean)) {
+            return freeHaskellFunctionPtrStub();
+          }
+          if (lookupForeignExport(clean) != null) {
+            throw new IllegalStateException(
+                "REFUSED: foreign label &"
+                    + clean
+                    + " names a Haskell foreign export without a compiled C stub ABI");
+          }
+          if (clean.startsWith("zd")) {
+            return Addr.nullAddr();
+          }
           java.lang.foreign.MemorySegment seg = findSymbol(s).reinterpret(Long.MAX_VALUE);
           return NativeSegment.borrowExternal(seg).addr(0);
         });
+  }
+
+  private static volatile Addr cachedFreeHaskellFunctionPtrStub;
+
+  private static Addr freeHaskellFunctionPtrStub() {
+    Addr stub = cachedFreeHaskellFunctionPtrStub;
+    if (stub != null) {
+      return stub;
+    }
+    synchronized (MallocOps.class) {
+      stub = cachedFreeHaskellFunctionPtrStub;
+      if (stub != null) {
+        return stub;
+      }
+      try {
+        java.lang.invoke.MethodHandle mh =
+            java.lang.invoke.MethodHandles.lookup()
+                .findStatic(
+                    MallocOps.class,
+                    "freeAdjustorRawAddr",
+                    java.lang.invoke.MethodType.methodType(void.class, long.class));
+        java.lang.foreign.FunctionDescriptor desc =
+            java.lang.foreign.FunctionDescriptor.ofVoid(
+                java.lang.foreign.ValueLayout.JAVA_LONG);
+        java.lang.foreign.MemorySegment seg =
+            java.lang.foreign.Linker.nativeLinker()
+                .upcallStub(mh, desc, java.lang.foreign.Arena.global());
+        stub = NativeSegment.borrowExternal(seg.reinterpret(Long.MAX_VALUE)).addr(0);
+        cachedFreeHaskellFunctionPtrStub = stub;
+        return stub;
+      } catch (ReflectiveOperationException e) {
+        throw new IllegalStateException(e);
+      }
+    }
   }
 
   private static java.lang.foreign.MemorySegment toNativeAddress(Object arg) {
@@ -315,6 +547,8 @@ public final class MallocOps {
       }
     }
     java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
+    Boolean prevInCFinalizer = IN_C_FINALIZER.get();
+    IN_C_FINALIZER.set(Boolean.TRUE);
     try {
       if (flag == 0L) {
         java.lang.invoke.MethodHandle mh =
@@ -335,6 +569,8 @@ public final class MallocOps {
       flushCStdio();
     } catch (Throwable t) {
       throw new IllegalStateException("FFI C finalizer failed: " + t, t);
+    } finally {
+      IN_C_FINALIZER.set(prevInCFinalizer);
     }
   }
 
@@ -542,11 +778,11 @@ public final class MallocOps {
                 (int) ((Number) args[0]).longValue());
         return null;
       }
-      case "__hscore_open" -> symbol = "open";
-      case "__hscore_fstat" -> symbol = "fstat";
-      case "__hscore_stat" -> symbol = "stat";
-      case "__hscore_lstat" -> symbol = "lstat";
-      case "__hscore_ftruncate" -> symbol = "ftruncate";
+      case "__hscore_open" -> symbol = cleanSym = "open";
+      case "__hscore_fstat" -> symbol = cleanSym = "fstat";
+      case "__hscore_stat" -> symbol = cleanSym = "stat";
+      case "__hscore_lstat" -> symbol = cleanSym = "lstat";
+      case "__hscore_ftruncate" -> symbol = cleanSym = "ftruncate";
       case "__hscore_o_nonblock" -> {
         return 4L;
       }
@@ -598,6 +834,17 @@ public final class MallocOps {
         }
         return null;
       }
+      case "createAdjustor" -> {
+        Object hptr = args.length >= 4 ? args[1] : args[0];
+        Object typeStrArg = args.length >= 4 ? args[3] : args[2];
+        return createAdjustorStub(hptr, typeStrArg);
+      }
+      case "freeHaskellFunctionPtr" -> {
+        if (args.length >= 1 && args[0] instanceof Addr fp) {
+          freeAdjustorStub(fp);
+        }
+        return null;
+      }
       default -> {}
     }
     int arrow = sig.indexOf("->");
@@ -609,9 +856,27 @@ public final class MallocOps {
     String[] rawArgReps = argPart.isEmpty() ? new String[0] : argPart.split(",");
     boolean isDynamic = "<dynamic>".equals(symbol);
     int startIdx = isDynamic ? 1 : 0;
-    java.lang.foreign.MemorySegment targetSeg =
-        isDynamic ? toNativeAddress(args[0]) : findSymbol(symbol);
     int arity = rawArgReps.length - startIdx;
+    java.lang.foreign.MemorySegment targetSeg;
+    if (isDynamic) {
+      targetSeg = toNativeAddress(args[0]);
+      AdjustorEntry adj = ADJUSTOR_MAP.get(targetSeg.address());
+      if (adj != null) {
+        return invokeForeignExport(
+            StablePtrOps.deRef(adj.hptr()), rawArgReps, startIdx, resRep, args);
+      }
+    } else {
+      java.util.Optional<java.lang.foreign.MemorySegment> opt = findSymbolOpt(cleanSym);
+      if (opt.isPresent()) {
+        targetSeg = opt.get();
+      } else {
+        Object exportClosure = lookupForeignExport(cleanSym);
+        if (exportClosure != null) {
+          return invokeForeignExport(exportClosure, rawArgReps, startIdx, resRep, args);
+        }
+        throw new IllegalStateException("REFUSED: unresolved C symbol " + cleanSym);
+      }
+    }
     boolean isCapiPrintf =
         !isDynamic
             && ((symbol.startsWith("ghczuwrapperZC")
@@ -698,6 +963,12 @@ public final class MallocOps {
       Object res = mh.invokeWithArguments(callArgs);
       flushCStdio();
       Object conv = convertResultForRep(resRep, res);
+      Fiber curFiber = DeviceErrno.BOUND.get();
+      if (curFiber != null
+          && (curFiber.raised != null
+              || (curFiber.scheduler != null && curFiber.scheduler.exitRequest != null))) {
+        return conv;
+      }
       if (conv instanceof Long lv && lv == -1L) {
         Object errPtr = invokeForeign("__error", "-> addr", new Object[0]);
         int err =
@@ -730,6 +1001,375 @@ public final class MallocOps {
           ba.unpin();
         } catch (RuntimeException ignored) {
         }
+      }
+    }
+  }
+
+  private static Addr createAdjustorStub(Object hptr, Object typeStrArg) {
+    String typeDesc = readCStringArg(typeStrArg);
+    if (typeDesc == null || typeDesc.isEmpty()) {
+      typeDesc = "v";
+    }
+    java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofShared();
+    Addr stubAddr = allocateUpcallStubInArena(hptr, true, typeDesc, arena);
+    long rawAddr = toNativeAddress(stubAddr).address();
+    if (rawAddr != 0L) {
+      ADJUSTOR_MAP.put(rawAddr, new AdjustorEntry(hptr, typeDesc, arena, stubAddr));
+    }
+    return stubAddr;
+  }
+
+  private static void freeAdjustorStub(Addr fp) {
+    freeAdjustorRawAddr(toNativeAddress(fp).address());
+  }
+
+  @SuppressWarnings("unused")
+  private static void freeAdjustorRawAddr(long rawAddr) {
+    if (rawAddr == 0L) {
+      return;
+    }
+    AdjustorEntry entry = ADJUSTOR_MAP.remove(rawAddr);
+    if (entry != null) {
+      try {
+        StablePtrOps.free(entry.hptr());
+      } catch (RuntimeException ignored) {
+      }
+      try {
+        entry.arena().close();
+      } catch (RuntimeException ignored) {
+      }
+    }
+  }
+
+  private static Addr allocateUpcallStub(
+      Object closureOrHptr, boolean isStablePtr, String typeDesc) {
+    return allocateUpcallStubInArena(
+        closureOrHptr, isStablePtr, typeDesc, java.lang.foreign.Arena.global());
+  }
+
+  private static java.lang.foreign.MemoryLayout layoutForTypeChar(char c) {
+    return switch (c) {
+      case 'L', 'l', 'p' -> java.lang.foreign.ValueLayout.JAVA_LONG;
+      case 'W', 'w' -> java.lang.foreign.ValueLayout.JAVA_INT;
+      case 'S' -> java.lang.foreign.ValueLayout.JAVA_SHORT;
+      case 's' -> java.lang.foreign.ValueLayout.JAVA_CHAR;
+      case 'B', 'b' -> java.lang.foreign.ValueLayout.JAVA_BYTE;
+      case 'f' -> java.lang.foreign.ValueLayout.JAVA_FLOAT;
+      case 'd' -> java.lang.foreign.ValueLayout.JAVA_DOUBLE;
+      default -> java.lang.foreign.ValueLayout.JAVA_LONG;
+    };
+  }
+
+  private static Addr allocateUpcallStubInArena(
+      Object closureOrHptr,
+      boolean isStablePtr,
+      String typeDesc,
+      java.lang.foreign.Arena arena) {
+    char retChar = typeDesc.isEmpty() ? 'v' : typeDesc.charAt(0);
+    String argChars = typeDesc.length() > 1 ? typeDesc.substring(1) : "";
+    int arity = argChars.length();
+    java.lang.foreign.MemoryLayout[] paramLayouts = new java.lang.foreign.MemoryLayout[arity];
+    for (int i = 0; i < arity; i++) {
+      paramLayouts[i] = layoutForTypeChar(argChars.charAt(i));
+    }
+    java.lang.foreign.FunctionDescriptor desc =
+        retChar == 'v'
+            ? java.lang.foreign.FunctionDescriptor.ofVoid(paramLayouts)
+            : java.lang.foreign.FunctionDescriptor.of(layoutForTypeChar(retChar), paramLayouts);
+    java.lang.invoke.MethodHandle bound =
+        java.lang.invoke.MethodHandles.insertArguments(
+            MH_HANDLE_UPCALL, 0, closureOrHptr, isStablePtr, typeDesc);
+    java.lang.invoke.MethodHandle target =
+        bound.asCollector(Object[].class, arity).asType(desc.toMethodType());
+    java.lang.foreign.MemorySegment stub =
+        java.lang.foreign.Linker.nativeLinker().upcallStub(target, desc, arena);
+    return NativeSegment.borrowExternal(stub.reinterpret(Long.MAX_VALUE)).addr(0);
+  }
+
+  @SuppressWarnings("unused")
+  private static Object handleUpcall(
+      Object closureOrHptr, boolean isStablePtr, String typeDesc, Object[] rawArgs) {
+    Object closure = isStablePtr ? StablePtrOps.deRef(closureOrHptr) : closureOrHptr;
+    char retChar = typeDesc.isEmpty() ? 'v' : typeDesc.charAt(0);
+    String argChars = typeDesc.length() > 1 ? typeDesc.substring(1) : "";
+    int arity = Math.min(argChars.length(), rawArgs == null ? 0 : rawArgs.length);
+    Object[] boxedArgs = new Object[arity];
+    for (int i = 0; i < arity; i++) {
+      char c = argChars.charAt(i);
+      Object raw = rawArgs[i];
+      if (c == 'p') {
+        long addrBits = ((Number) raw).longValue();
+        Addr ptrAddr =
+            addrBits == 0L
+                ? Addr.nullAddr()
+                : NativeSegment.borrowExternal(
+                        java.lang.foreign.MemorySegment.ofAddress(addrBits)
+                            .reinterpret(Long.MAX_VALUE))
+                    .addr(0);
+        boxedArgs[i] = new Con.R1(BOXED_PTR_INFO, ptrAddr);
+      } else {
+        long wordBits =
+            switch (c) {
+              case 'L', 'l' -> ((Number) raw).longValue();
+              case 'W' -> (long) ((Number) raw).intValue();
+              case 'w' -> Integer.toUnsignedLong(((Number) raw).intValue());
+              case 'S' -> (long) ((Number) raw).shortValue();
+              case 's' ->
+                  raw instanceof Character ch
+                      ? (long) ch.charValue()
+                      : (long) (((Number) raw).shortValue() & 0xffff);
+              case 'B' -> (long) ((Number) raw).byteValue();
+              case 'b' -> (long) (((Number) raw).byteValue() & 0xff);
+              case 'f' ->
+                  (long) Float.floatToRawIntBits(((Number) raw).floatValue()) & 0xffff_ffffL;
+              case 'd' -> Double.doubleToRawLongBits(((Number) raw).doubleValue());
+              default -> ((Number) raw).longValue();
+            };
+        boxedArgs[i] = new Con.W1(BOXED_WORD_INFO, wordBits);
+      }
+    }
+    Object resClosure = evalUpcallClosure(closure, boxedArgs);
+    long outBits = unboxUpcallWord(resClosure);
+    return switch (retChar) {
+      case 'v' -> null;
+      case 'L', 'l', 'p' -> Long.valueOf(outBits);
+      case 'W', 'w' -> Integer.valueOf((int) outBits);
+      case 'S' -> Short.valueOf((short) outBits);
+      case 's' -> Character.valueOf((char) outBits);
+      case 'B', 'b' -> Byte.valueOf((byte) outBits);
+      case 'f' -> Float.valueOf(Float.intBitsToFloat((int) outBits));
+      case 'd' -> Double.valueOf(Double.longBitsToDouble(outBits));
+      default -> Long.valueOf(outBits);
+    };
+  }
+
+  private static Object invokeForeignExport(
+      Object exportClosure, String[] rawArgReps, int startIdx, String resRep, Object[] args) {
+    int arity = rawArgReps.length - startIdx;
+    Object[] boxedArgs = new Object[arity];
+    for (int i = 0; i < arity; i++) {
+      String rep = rawArgReps[startIdx + i].trim();
+      Object raw = args[startIdx + i];
+      if ("addr".equals(rep) || "unlifted".equals(rep)) {
+        Addr ptrAddr = raw instanceof Addr a ? a : Addr.nullAddr();
+        boxedArgs[i] = new Con.R1(BOXED_PTR_INFO, ptrAddr);
+      } else {
+        long wordBits = raw instanceof Number num ? num.longValue() : 0L;
+        boxedArgs[i] = new Con.W1(BOXED_WORD_INFO, wordBits);
+      }
+    }
+    Object resClosure = evalUpcallClosure(exportClosure, boxedArgs);
+    flushCStdio();
+    if ("void".equals(resRep)) {
+      return null;
+    }
+    if ("addr".equals(resRep)) {
+      if (resClosure instanceof Con.R1 r1) {
+        if (r1.r0 instanceof Addr a) {
+          return a;
+        }
+        if (r1.r0 instanceof StableTable.StablePtr sp) {
+          return Addr.pure(sp.id);
+        }
+      }
+      long bits = unboxUpcallWord(resClosure);
+      return bits == 0L
+          ? Addr.nullAddr()
+          : NativeSegment.borrowExternal(
+                  java.lang.foreign.MemorySegment.ofAddress(bits).reinterpret(Long.MAX_VALUE))
+              .addr(0);
+    }
+    return Long.valueOf(unboxUpcallWord(resClosure));
+  }
+
+  private static long unboxUpcallWord(Object resClosure) {
+    if (resClosure instanceof Con.W1 w1) {
+      return w1.w0;
+    }
+    if (resClosure instanceof Con.R1 r1) {
+      if (r1.r0 instanceof Addr a) {
+        return toNativeAddress(a).address();
+      }
+      if (r1.r0 instanceof StableTable.StablePtr sp) {
+        return sp.id;
+      }
+    }
+    if (resClosure instanceof Con.C0 c0 && c0.info != null && c0.info.tag >= 1) {
+      return (long) (c0.info.tag - 1);
+    }
+    return 0L;
+  }
+
+  /**
+   * Evaluate a foreign callback ({@code foreign import "wrapper"} adjustor or
+   * {@code foreign export ccall}) under the {@code INV-FFI-002} contract:
+   * <ul>
+   *   <li><b>Root &amp; lifetime registration:</b> {@code wrapper} adjustors hold a
+   *       registered {@code StablePtr} in {@link #ADJUSTOR_MAP} backed by an
+   *       explicit {@link java.lang.foreign.Arena} until {@code freeHaskellFunPtr};
+   *       {@code foreign export} closures are registered in {@link #FOREIGN_EXPORTS}
+   *       from link-time CAF roots.</li>
+   *   <li><b>Bound-thread &amp; masking contract:</b> the callback fiber starts
+   *       {@link Abi#UNMASKED} (matching GHC {@code rts_evalIO} /
+   *       {@code createIOThread}), is bound to the calling OS carrier thread via
+   *       {@link DeviceErrno#bindFiber(Fiber)} for the duration of the upcall,
+   *       and restores the enclosing bound fiber and removes the completed
+   *       upcall fiber from the scheduler registry in {@code finally}.</li>
+   * </ul>
+   */
+  private static Object evalUpcallClosure(Object closure, Object[] boxedArgs) {
+    Fiber callingFiber = DeviceErrno.BOUND.get();
+    Scheduler subSched = UPCALL_SCHEDULER.get();
+    if (callingFiber != null && callingFiber.scheduler != null) {
+      subSched.programName = callingFiber.scheduler.programName;
+    } else if (subSched.programName == null) {
+      subSched.programName = Main.activeProgramName != null ? Main.activeProgramName : "ghc-jvm";
+    }
+    if (Boolean.TRUE.equals(IN_C_FINALIZER.get())) {
+      String prog = subSched.programName != null ? subSched.programName : "ghc-jvm";
+      flushCStdio();
+      System.out.flush();
+      System.err.println(
+          prog
+              + ": error: a C finalizer called back into Haskell.\n"
+              + "   This was previously allowed, but is disallowed in GHC 6.10.2 and later.\n"
+              + "   To create finalizers that may call back into Haskell, use\n"
+              + "   Foreign.Concurrent.newForeignPtr instead of Foreign.newForeignPtr.");
+      System.err.flush();
+      System.exit(1);
+    }
+    Fiber sub = subSched.newUpcallFiber();
+    Fiber prevBound = DeviceErrno.bindFiber(sub);
+    try {
+      Object val = closure;
+      if (val instanceof Info info && info.kind == Abi.FUNCTION) {
+        val = Pap.ofFunction(info);
+      }
+      if (val instanceof Thunk || val instanceof ApStack) {
+        int rc = forceThunk(sub, subSched, val);
+        if (rc != Abi.DONE) {
+          propagateSubAbort(sub, subSched, callingFiber);
+          return null;
+        }
+        val = sub.r[0];
+      }
+      for (Object arg : boxedArgs) {
+        if (val instanceof Info info && info.kind == Abi.FUNCTION) {
+          val = Pap.ofFunction(info);
+        }
+        sub.pushInfo(Stop.frame(0, 1));
+        int st = Apply.applyRef(sub, val, arg);
+        int rc = runApplyStatus(sub, subSched, st);
+        if (rc != Abi.DONE) {
+          propagateSubAbort(sub, subSched, callingFiber);
+          return null;
+        }
+        val = sub.r[0];
+      }
+      if (val instanceof Thunk || val instanceof ApStack) {
+        int rc = forceThunk(sub, subSched, val);
+        if (rc != Abi.DONE) {
+          propagateSubAbort(sub, subSched, callingFiber);
+          return null;
+        }
+        val = sub.r[0];
+      }
+      if (val instanceof Info info && info.kind == Abi.FUNCTION) {
+        val = Pap.ofFunction(info);
+      }
+      if (val instanceof Pap) {
+        sub.pushInfo(Stop.frame(0, 1));
+        int st = Apply.applyVoid(sub, val);
+        int rc = runApplyStatus(sub, subSched, st);
+        if (rc != Abi.DONE) {
+          propagateSubAbort(sub, subSched, callingFiber);
+          return null;
+        }
+        val = sub.r[0];
+        if (val instanceof Thunk || val instanceof ApStack) {
+          int rc2 = forceThunk(sub, subSched, val);
+          if (rc2 != Abi.DONE) {
+            propagateSubAbort(sub, subSched, callingFiber);
+            return null;
+          }
+          val = sub.r[0];
+        }
+      }
+      return val;
+    } finally {
+      DeviceErrno.unbindFiber(prevBound);
+      subSched.finishUpcallFiber(sub);
+    }
+  }
+
+  private static void propagateSubAbort(Fiber sub, Scheduler subSched, Fiber callingFiber) {
+    if (callingFiber != null) {
+      if (sub.raised != null) {
+        callingFiber.raised = sub.raised;
+      }
+      if (subSched.exitRequest != null && callingFiber.scheduler != null) {
+        callingFiber.scheduler.exitRequest = subSched.exitRequest;
+        subSched.exitRequest = null;
+      }
+    }
+  }
+
+  private static int forceThunk(Fiber sub, Scheduler subSched, Object val) {
+    if (!(val instanceof Thunk) && !(val instanceof ApStack)) {
+      sub.r[0] = val;
+      return Abi.DONE;
+    }
+    sub.pushInfo(Stop.frame(0, 1));
+    sub.r[0] = val;
+    sub.next = ReEnter.frame();
+    return driveSubFiber(sub, subSched);
+  }
+
+  private static int runApplyStatus(Fiber sub, Scheduler subSched, int applyStatus) {
+    if (applyStatus == Abi.RETURN) {
+      sub.popR();
+      return Abi.DONE;
+    }
+    if (applyStatus == Abi.ENTER) {
+      sub.next = ReEnter.frame();
+    }
+    return driveSubFiber(sub, subSched);
+  }
+
+  private static int driveSubFiber(Fiber sub, Scheduler subSched) {
+    for (;;) {
+      int rc = Dispatcher.run(sub);
+      if (rc != Abi.BLOCK) {
+        return rc;
+      }
+      Capability cap0 = subSched.caps.get(0);
+      while (sub.state == FiberState.BLOCKED) {
+        boolean stepped = subSched.step();
+        if (sub.state != FiberState.BLOCKED) {
+          break;
+        }
+        subSched.bindCarrier(0);
+        try {
+          subSched.drainOwnerInbox(cap0);
+        } finally {
+          subSched.unbindCarrier(0);
+        }
+        if (sub.state != FiberState.BLOCKED) {
+          break;
+        }
+        if (!stepped) {
+          Thread.onSpinWait();
+          java.util.concurrent.locks.LockSupport.parkNanos(100_000L);
+        }
+      }
+      synchronized (RtsLock.LOCK) {
+        cap0.runq.remove(sub);
+        if (sub.state == FiberState.READY) {
+          sub.state = FiberState.RUNNING;
+        }
+      }
+      if (sub.state == FiberState.DONE) {
+        return sub.raised != null ? Abi.RAISE : Abi.DONE;
       }
     }
   }

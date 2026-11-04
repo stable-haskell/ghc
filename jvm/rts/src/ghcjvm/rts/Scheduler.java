@@ -467,6 +467,44 @@ public final class Scheduler implements Waker {
     return f;
   }
 
+  Fiber newUpcallFiber() {
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1_048_576, false);
+    f.capId = 0;
+    f.yieldToScheduler = false;
+    f.mask = Abi.UNMASKED;
+    f.osBound = true;
+    f.asyncHarness = caps.get(0).async;
+    f.scheduler = this;
+    f.state = FiberState.RUNNING;
+    synchronized (RtsLock.LOCK) {
+      f.id = allocIdLocked();
+      f.threadId = ThreadId.forFiber(f);
+      registry.add(f);
+    }
+    return f;
+  }
+
+  void finishUpcallFiber(Fiber f) {
+    synchronized (RtsLock.LOCK) {
+      f.state = FiberState.DONE;
+      registry.remove(f);
+    }
+  }
+
+  void parkCrossSchedulerThrowTo(Fiber sender, Fiber target, HsException ex) {
+    final AsyncHarness h;
+    final MessageThrowTo msg;
+    synchronized (RtsLock.LOCK) {
+      Capability c = caps.get(target.capId);
+      h = target.asyncHarness != null ? target.asyncHarness : c.async;
+      msg = new MessageThrowTo(target, sender, ex, true);
+    }
+    AsyncReq req = h.prepare(ex, "fiber" + sender.id, sender);
+    ThrowToBlocker blocker = new ThrowToBlocker(this, msg, req, true);
+    throwToRequests.put(msg, req);
+    ThrowToBlocker.arrangePark(sender, blocker);
+  }
+
   /**
    * Frozen configured fork allocator (H2; ADR 0023 decision 8 as corrected).
    * Spawns a child of {@code parent} that is fully configured BEFORE
@@ -1958,6 +1996,9 @@ public final class Scheduler implements Waker {
     if (st == Abi.DONE || st == Abi.FAULT || st == Abi.EXIT_REQUEST) {
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
+        if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+          f.releaseDoneStorage();
+        }
       }
     }
     // Named drain: after a BLOCK return completes (and before next dispatch).
@@ -2036,6 +2077,8 @@ public final class Scheduler implements Waker {
    *
    * @return true if a fiber was dispatched or a pending STM retry reblocked
    */
+  private int pollTick;
+
   public boolean stepCapability(int capId) {
     if (stopped) {
       return false;
@@ -2055,8 +2098,10 @@ public final class Scheduler implements Waker {
     }
     unbindOtherCaps(c, self);
     bindCarrier(capId);
-    if (!Boolean.getBoolean("ghcjvm.allowUserFfi") || c.runq.isEmpty()) {
+    if (!Boolean.getBoolean("ghcjvm.allowUserFfi") || c.runq.isEmpty() || ((pollTick++ & 63) == 0)) {
       pollIngress();
+    } else if (timers != null) {
+      timers.fireDue();
     }
     // D-015: one owner activity spans drain, dequeue, STM resume, runOne,
     // and status/ack/cleanup — no unowned dequeue gap.
@@ -2197,7 +2242,10 @@ public final class Scheduler implements Waker {
    * request remains pending. {@code sender.blockedOn} is the throwTo Blocker,
    * never the target Fiber.
    */
+  private volatile boolean throwToEverUsed;
+
   public String throwTo(Fiber sender, Fiber target, HsException ex) {
+    throwToEverUsed = true;
     if (sender == target) {
       return selfThrow(sender, ex);
     }
@@ -2323,6 +2371,15 @@ public final class Scheduler implements Waker {
    * Wakes every sender parked on a {@link ThrowToBlocker} for {@code target}.
    */
   public void ackThrowers(Fiber target, String ack) {
+    boolean allowUserFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
+    if (allowUserFfi
+        && !throwToEverUsed
+        && target.deferredAsync == null
+        && !target.hasPendingAsync()
+        && throwToRequests.isEmpty()) {
+      target.deferredLostToken = null;
+      return;
+    }
     java.util.ArrayList<AsyncReq> drained = new java.util.ArrayList<>();
     if (target.deferredAsync != null) {
       drained.add(target.deferredAsync);
@@ -2341,7 +2398,7 @@ public final class Scheduler implements Waker {
     java.util.ArrayList<Fiber> blockedSenders = new java.util.ArrayList<>();
     synchronized (RtsLock.LOCK) {
       for (Fiber f : registry) {
-        if (f == target) {
+        if (f == target || f.state == FiberState.DONE) {
           continue;
         }
         if (f.blockedOn == target
@@ -2352,7 +2409,9 @@ public final class Scheduler implements Waker {
       if (target.asyncHarness != null) {
         target.asyncHarness.noteDeath(target);
       }
-      trace.add("throwto-release " + target.id + " " + ack);
+      if (!allowUserFfi) {
+        trace.add("throwto-release " + target.id + " " + ack);
+      }
     }
     for (Fiber f : blockedSenders) {
       releaseThrowToSender(f, target, ack);

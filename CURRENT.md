@@ -1,6 +1,23 @@
-# CURRENT — agent/muse/scheduling-current-20261103 (2026-11-03)
+# CURRENT — agent/muse/scheduling-current-20261104 (2026-11-04)
 
-## Phase 29 — Goals 0032, 0033, 0034 Complete + Goal 0035 Slices 1 & 2 Stock Testsuite Burn-Down
+## Phase 30 — Unified Native `$HC` Toolchain, FFI Adjustors & Exports, and Stock Testsuite Burndown (`475` Passes / `45` Failures)
+
+- **Phase 1 (Ledger & Reproducible Boot Closure):**
+  - Added reproducible `scripts/build_testsuite_closure.py` to compile the 20 extra `base` / `ghc-internal` modules (`Data.Fixed`, `Data.Complex`, `Control.Monad.ST`, `Data.STRef`, `System.Timeout`, `System.Console.GetOpt`, etc.) into `.build/testsuite-extra-closure/closure-extra.jar`, and updated `StockTestsuiteLauncher.java` to auto-extract embedded `native/<platform>/lib*` resources (`libposixsignal.dylib`/`.so`, `libgmp.dylib`/`.so`) so standalone CLI-built JARs run without external wrapper scripts.
+- **Phase 2 (Unified Native Haskell Toolchain & Zero-Python `$HC`):**
+  - Replaced Python `$HC` wrapper orchestration with native Haskell `StockTestsuiteHc.hs` (`ghc-jvm-testsuite-hc`), unifying `jvm-unknown-java25-ghc` (`PureCompilerMain.hs` / `PureSourceToJar.hs` / `ExecutableJarAssembler.hs`) and the testsuite driver with `--prune` BFS reachability pruning, companion `.c` compilation, and POSIX shell executable stubs (`INV-COMP-006`).
+- **Phase 3 (ByteArray, Linker, & Scheduler Hot-Path Optimization):**
+  - Vectorized `ByteArray.compare` via `MemorySegment.mismatch`, added fast-path word loops in `ByteArray.copy` / `setRange`, eliminated per-call `Boolean.getBoolean("ghcjvm.checkPrimBounds")` overhead in `ByteArrayOps`, optimized `Json.renderTo` / `Linker` key lookup and slot pruning in `UpstreamTestsuiteBatchDriver.pruneSlots`, and unthrottled `timers.fireDue()` in `Scheduler.stepCapability`.
+- **Phase 4 (FFI `wrapper` Adjustors & `foreign export ccall`):**
+  - Implemented `foreign import ccall "wrapper"` dynamic FFM upcall stub allocation (`MallocOps.createAdjustor`), `freeHaskellFunPtr` (`MallocOps.freeAdjustor`), and `foreign export ccall` C wrapper generation (`PureSourceToJar.hs` / `UpstreamTestsuiteBatchDriver.java` / `Admission.java` / `Codegen.java` / `Lowering.hs`), plus `hs_init` / `hs_exit` / `hs_set_argv` / `hs_perform_gc` / `hs_free_fun_ptr` RTS C shims.
+- **Multi-Subagent DRY, YAGNI, and CLEAN Review (`DEFECTS.md`):**
+  - Executed a multi-subagent concurrent `grok` CLI review across `jvm/compiler`, `jvm/rts`, `native-hs`, and `scripts`, filing 20 double-verified, source-located defects (`D-049` through `D-068`) in `DEFECTS.md`.
+- **Full 10-Suite Upstream Stock `runtests.py --threads=8` Campaign:**
+  - **Expected passes:** `274 -> 390 -> 448 -> 475` (**`+201` passes**, including `ffi005`..`ffi020`, `fed001`, `T4038`, `T4221`, `T1679`, `T24314`, `T2469`, `T2594`, `T493`, `cgrun058`, `cgrun066`, `conc004`, `conc021`, `conc039`, `conc040`, `conc065`, `throwto002`, `throwto003`)
+  - **Unexpected failures:** `244 -> 130 -> 72 -> 45` (**`-199` failures / `-81.6%`**, `codeGen/should_fail` 14/14 100%, `primops/should_compile` 11/11 100%, `numeric/should_compile` 18/18 100%, `primops/should_run` 51/52 98.1%, `concurrent/should_run` 79/82 96.3%, `numeric/should_run` 61/66 92.4%, `codeGen/should_run` 147/163 90.2%, `ffi/should_run` 52/64 81.3%)
+  - **Framework failures:** `0`
+
+## Phase 29 — Goals 0032, 0033, 0034 Complete + Goal 0035 Slices 1, 2 & 3 Stock Testsuite Burn-Down
 
 - **Goal 0032 (In-Memory & Round-Trip JSTG Pipeline, `6d40af1a1`):**
   - Added H1/H3 in-memory AST handoff (`compileAstDocToJarPureBytes` / `compileAstDocToJarPure`) and `PreloadedBootCache` (`loadPreloadedBootCache` / `assembleExecutableJarWithCache`) in `native-hs/classfile-writer/PureSourceToJar.hs` and `ExecutableJarAssembler.hs`.
@@ -13,12 +30,13 @@
 - **Goal 0034 (Persistent Compiler Daemon `ghcd` & Zero-Python Stage B, `6d40af1a1`):**
   - Implemented persistent `ghcd` daemon with warm boot-cache / JVM reuse and bounded `--jobs N` worker semaphore (`bin/ghcd`, `scripts/ghcd_protocol.py`, `tests/foundation/test_ghcd_daemon.py`: 5/5 OK).
   - Implemented Stage B native Haskell/C daemon (`native-hs/classfile-writer/PureCompilerDaemon.hs`, `native-hs/classfile-writer/ghcd_posix_ipc.c`, `PureCompilerMain.hs` `--daemon` / `--ping-daemon` / `--stop-daemon` / `--daemon-status`) with zero Python runtime dependency (`INV-COMP-006`), verified under `clang -std=c11 -Werror=vla -pedantic -Wall -Wextra -Werror` and failing `python`/`python3` PATH shims.
-- **Goal 0035 Slices 1 & 2 (Stock GHC Testsuite Failure Burn-Down, `9dd026d0e`):**
+- **Goal 0035 Slices 1, 2 & 3 (Stock GHC Testsuite Failure Burn-Down, `9dd026d0e`, `2b0ee1bb9`, `d8cac6fbd`):**
   - Slice 1: Lowered `check_dynamic_int64_array` / `check_static_int64_array` bounds traps (`Codegen.java`, `Lowering.hs`), updated launcher/harness compatibility (`:Main.main`, `stderr` forwarding, `+RTS -t --machine-readable`, `wordsize='64'`), and repaired `conc067` `MVar` async-unwind resume (`MVar.hasGeneratedReturnFrame` recognizes `hs.*` frames).
   - Slice 2: Added `include/HsFFI.h`, companion `.c` compilation to `libuser_cbits.<ext>`, opt-in `--allow-user-c-ffi` downcalls/labels (`Admission.java`, `Codegen.java`), and fixed `fptr02` 1M-iteration `ForeignPtr` weak-trace budget exhaustion (`WeakTrace.java` `clabels` metadata recognition + skipping settled `hs.main.*` CAF `Pap` spines).
+  - Slice 3: Added BFS module reachability pruning and $O(1)$ `Linker.firstVisit` static indexing (`UpstreamTestsuiteBatchDriver.java`, `Linker.java`, cutting full campaign runtime from `13m 12s` to `5m 10s`), synchronous self-`throwTo` and `CatchFrame` mask restoration (`Scheduler.java`, `CatchFrame.java`, `Fiber.java`), blackhole cycle detection (`Thunk.java`, `Scheduler.java`), general FFM dynamic downcall/upcall dispatch and `CApiFFI` fixed-arity wrapper handling (`MallocOps.java`), and expanded 20-module testsuite closure (`Data.Fixed`, `Data.Complex`, `Control.Monad.ST`, `Data.STRef`, `System.Timeout`, `System.Console.GetOpt`, etc.).
   - Re-ran the full 10-suite upstream stock `runtests.py --threads=8` campaign:
-    - **Expected passes:** `274 -> 390` (**`+116` passes**)
-    - **Unexpected failures:** `244 -> 130` (**`-114` failures**, `codeGen/should_fail` 14/14 100% pass, `concurrent/should_run` +26 passes, `ffi/should_run` +24 passes, `codeGen/should_run` +22 passes, `primops/should_run` +10 passes, `numeric/should_run` +10 passes)
+    - **Expected passes:** `274 -> 390 -> 448` (**`+174` passes**)
+    - **Unexpected failures:** `244 -> 130 -> 72` (**`-172` failures / `-70.5%`**, `codeGen/should_fail` 14/14 100% pass, `primops/should_compile` 11/11 100% pass, `numeric/should_compile` 18/18 100% pass, `primops/should_run` 51/52 98.1% pass, `numeric/should_run` 61/66 92.4% pass, `codeGen/should_run` 146/163 89.6% pass, `concurrent/should_run` 72/82 87.8% pass, `ffi/should_run` 33/64 51.6% pass)
     - **Framework failures:** `0`
 
 ## Phase 13 — Goal 0030 Step 9 Pure-Haskell fresh & changed-greeting source-to-JAR + Fable backlog polish + active goal ledger reconciliation

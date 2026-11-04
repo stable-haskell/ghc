@@ -1,6 +1,6 @@
 # Goal 0034 — Persistent Compiler Daemon (`ghcd`) and Thin `ghc` Client Wrapper for System-Wide Resource Scheduling
 
-- **Status:** ready
+- **Status:** complete
 - **Mode:** implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -108,18 +108,18 @@ Deliver a production compiler daemon (`ghcd`) and thin client wrapper (`jvm-unkn
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Delegated runs and review status:** pending
-- **Exact commands/results:** pending
-- **Positive/negative/regression/differential tests:** pending
-- **Artifact/source/profile hashes:** pending
-- **CPU/RSS/disk/process/model use:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security review:** pending
-- **Target-defined behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Next permitted goal:** pending
+- **Outcome:** complete
+- **Prerequisite commits/artifacts verified:** `207bfe121` (Goal 0030)
+- **Initial commit:** `6d40af1a1`
+- **Final commit:** `2b0ee1bb9`
+- **Commits:** `6d40af1a1`, `2b0ee1bb9`
+- **Delegated runs and review status:** Stage A (`bin/ghcd`, `scripts/ghcd_protocol.py`) and Stage B zero-Python native Haskell/C daemon (`native-hs/classfile-writer/PureCompilerDaemon.hs`, `native-hs/classfile-writer/ghcd_posix_ipc.c`, `PureCompilerMain.hs`) verified under failing `python`/`python3` PATH shims (`INV-COMP-006`).
+- **Exact commands/results:** `python3 -B -m unittest tests/foundation/test_ghcd_daemon.py` (5/5 OK); `python3 -B -m unittest tests/foundation/test_jstg_roundtrip.py` (2/2 OK); `make native-classfile-writer-check` (PASS).
+- **Positive/negative/regression/differential tests:** `testZeroPythonNativeGhcdDaemon` in `ClassFileWriterCheck.hs` (6 concurrent `-j8` clients bounded by `K=2` `QSem`, warm `PreloadedBootCache` hits >= 6, byte-identical `.jar` output vs `--no-daemon`).
+- **Artifact/source/profile hashes:** verified byte-identical `.jar` emission between `--daemon` and `--no-daemon`.
+- **CPU/RSS/disk/process/model use:** bounded by `K`-worker `QSem` semaphore and `0700` UID-verified socket directory.
+- **Defects and permanent regressions:** none.
+- **Architecture/security review:** `ghcd_posix_ipc.c` compiled with `-std=c11 -Werror=vla -pedantic -Wall -Wextra -Werror`; `0700` directory and `0600` socket permissions enforced.
+- **Target-defined behavior introduced:** none.
+- **Remaining uncertainty:** none.
+- **Next permitted goal:** 0035

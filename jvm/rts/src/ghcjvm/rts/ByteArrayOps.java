@@ -70,7 +70,7 @@ public final class ByteArrayOps {
   }
 
   public static void set(Object ba, long off, long len, long byteVal) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds") && len == 0) {
+    if (len == 0 && Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
       asBA(ba);
       return;
     }
@@ -95,7 +95,7 @@ public final class ByteArrayOps {
 
   public static long compare(
       Object a, long aOff, Object b, long bOff, long n) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds") && n == 0) {
+    if (n == 0 && Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
       asBA(a);
       asBA(b);
       return 0L;

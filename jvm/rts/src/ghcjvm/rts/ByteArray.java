@@ -67,6 +67,8 @@ public final class ByteArray {
   /** Pinned machine-model endianness (INV-COMP-003 / MM-7). */
   public static final ByteOrder NATIVE_ORDER = ByteOrder.LITTLE_ENDIAN;
 
+  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+
   /** Aligned little-endian int handle: int32 atomics (ADR 0022 D1). */
   private static final VarHandle VH_I32_ATOMIC =
       ValueLayout.JAVA_INT.withOrder(NATIVE_ORDER).varHandle();
@@ -169,9 +171,9 @@ public final class ByteArray {
    * Padded heap envelope: full {@code long[]} segment ({@code words.length*8}
    * bytes) retaining real padding for narrow cover CX. Shared by aliases.
    */
-  private final MemorySegment heapEnvelope;
+  private MemorySegment heapEnvelope;
   /** Exact-capacity heap view of {@link #words}; padding inaccessible. */
-  private final MemorySegment heapView;
+  private MemorySegment heapView;
   /** Exact byte capacity; never changes (freeze/shrink keep storage). */
   private final int capacity;
   private final Length logical;
@@ -195,8 +197,6 @@ public final class ByteArray {
       throw new IllegalArgumentException("alignment " + alignment);
     }
     this.words = new long[ceilWords(capacity)];
-    this.heapEnvelope = MemorySegment.ofArray(this.words);
-    this.heapView = this.heapEnvelope.asSlice(0, capacity);
     this.capacity = capacity;
     this.logical = new Length(capacity);
     this.frozen = false;
@@ -213,6 +213,24 @@ public final class ByteArray {
     this.logical = logical;
     this.frozen = frozen;
     this.pin = pin;
+  }
+
+  private MemorySegment heapEnvelope() {
+    MemorySegment env = heapEnvelope;
+    if (env == null) {
+      env = MemorySegment.ofArray(words);
+      heapEnvelope = env;
+    }
+    return env;
+  }
+
+  private MemorySegment heapView() {
+    MemorySegment view = heapView;
+    if (view == null) {
+      view = heapEnvelope().asSlice(0, capacity);
+      heapView = view;
+    }
+    return view;
   }
 
   /** Checked {@code ceil(byteCapacity/8)} element count (ADR 0022 D1). */
@@ -282,7 +300,7 @@ public final class ByteArray {
         }
         return out;
       }
-      MemorySegment.copy(heapView, 0, MemorySegment.ofArray(out), 0, capacity);
+      MemorySegment.copy(heapView(), 0, MemorySegment.ofArray(out), 0, capacity);
       return out;
     }
   }
@@ -309,7 +327,7 @@ public final class ByteArray {
       if (usePinViewLocked()) {
         return pin.nativeView.getShort(i);
       }
-      return (short) VH_I16_PLAIN.get(heapView, (long) i);
+      return (short) VH_I16_PLAIN.get(heapView(), (long) i);
     }
   }
 
@@ -322,7 +340,7 @@ public final class ByteArray {
         pin.nativeView.putShort(i, v);
         return;
       }
-      VH_I16_PLAIN.set(heapView, (long) i, v);
+      VH_I16_PLAIN.set(heapView(), (long) i, v);
     }
   }
 
@@ -332,7 +350,7 @@ public final class ByteArray {
       if (usePinViewLocked()) {
         return pin.nativeView.getInt(i);
       }
-      return (int) VH_I32_PLAIN.get(heapView, (long) i);
+      return (int) VH_I32_PLAIN.get(heapView(), (long) i);
     }
   }
 
@@ -345,7 +363,7 @@ public final class ByteArray {
         pin.nativeView.putInt(i, v);
         return;
       }
-      VH_I32_PLAIN.set(heapView, (long) i, v);
+      VH_I32_PLAIN.set(heapView(), (long) i, v);
     }
   }
 
@@ -358,7 +376,7 @@ public final class ByteArray {
       if ((i & 7) == 0) {
         return words[i >>> 3];
       }
-      return (long) VH_I64_PLAIN.get(heapView, (long) i);
+      return (long) VH_I64_PLAIN.get(heapView(), (long) i);
     }
   }
 
@@ -375,7 +393,7 @@ public final class ByteArray {
         words[i >>> 3] = v;
         return;
       }
-      VH_I64_PLAIN.set(heapView, (long) i, v);
+      VH_I64_PLAIN.set(heapView(), (long) i, v);
     }
   }
 
@@ -385,7 +403,7 @@ public final class ByteArray {
       if (usePinViewLocked()) {
         return pin.nativeView.getFloat(i);
       }
-      return (float) VH_F32_PLAIN.get(heapView, (long) i);
+      return (float) VH_F32_PLAIN.get(heapView(), (long) i);
     }
   }
 
@@ -398,7 +416,7 @@ public final class ByteArray {
         pin.nativeView.putFloat(i, v);
         return;
       }
-      VH_F32_PLAIN.set(heapView, (long) i, v);
+      VH_F32_PLAIN.set(heapView(), (long) i, v);
     }
   }
 
@@ -408,7 +426,7 @@ public final class ByteArray {
       if (usePinViewLocked()) {
         return pin.nativeView.getDouble(i);
       }
-      return (double) VH_F64_PLAIN.get(heapView, (long) i);
+      return (double) VH_F64_PLAIN.get(heapView(), (long) i);
     }
   }
 
@@ -421,7 +439,7 @@ public final class ByteArray {
         pin.nativeView.putDouble(i, v);
         return;
       }
-      VH_F64_PLAIN.set(heapView, (long) i, v);
+      VH_F64_PLAIN.set(heapView(), (long) i, v);
     }
   }
 
@@ -433,7 +451,7 @@ public final class ByteArray {
         return pin.nativeView.duplicate().order(order).getInt(i);
       }
       byte[] cell = new byte[4];
-      MemorySegment.copy(heapView, i, MemorySegment.ofArray(cell), 0, 4);
+      MemorySegment.copy(heapView(), i, MemorySegment.ofArray(cell), 0, 4);
       return ByteBuffer.wrap(cell).order(order).getInt();
     }
   }
@@ -449,7 +467,7 @@ public final class ByteArray {
       }
       byte[] cell = new byte[4];
       ByteBuffer.wrap(cell).order(order).putInt(v);
-      MemorySegment.copy(MemorySegment.ofArray(cell), 0, heapView, i, 4);
+      MemorySegment.copy(MemorySegment.ofArray(cell), 0, heapView(), i, 4);
     }
   }
 
@@ -460,7 +478,7 @@ public final class ByteArray {
         return pin.nativeView.duplicate().order(order).getLong(i);
       }
       byte[] cell = new byte[8];
-      MemorySegment.copy(heapView, i, MemorySegment.ofArray(cell), 0, 8);
+      MemorySegment.copy(heapView(), i, MemorySegment.ofArray(cell), 0, 8);
       return ByteBuffer.wrap(cell).order(order).getLong();
     }
   }
@@ -476,7 +494,7 @@ public final class ByteArray {
       }
       byte[] cell = new byte[8];
       ByteBuffer.wrap(cell).order(order).putLong(v);
-      MemorySegment.copy(MemorySegment.ofArray(cell), 0, heapView, i, 8);
+      MemorySegment.copy(MemorySegment.ofArray(cell), 0, heapView(), i, 8);
     }
   }
 
@@ -865,7 +883,7 @@ public final class ByteArray {
       throw new IndexOutOfBoundsException(
           "shrink " + newLogical + " of " + logical.value);
     }
-    heapView.asSlice(newLogical, capacity - newLogical).fill((byte) 0);
+    heapView().asSlice(newLogical, capacity - newLogical).fill((byte) 0);
     if (usePinViewLocked()) {
       int end = Math.min(pin.nativeView.capacity(), pin.nativeView.limit());
       for (int i = newLogical; i < end; i++) {
@@ -893,7 +911,7 @@ public final class ByteArray {
     }
     if (newLogical <= capacity) {
       if (newLogical < logical.value) {
-        heapView.asSlice(newLogical, capacity - newLogical).fill((byte) 0);
+        heapView().asSlice(newLogical, capacity - newLogical).fill((byte) 0);
         if (usePinViewLocked()) {
           int end = Math.min(pin.nativeView.capacity(), pin.nativeView.limit());
           for (int i = newLogical; i < end; i++) {
@@ -935,7 +953,7 @@ public final class ByteArray {
         return;
       }
       if (len > 0) {
-        heapView.asSlice(offset, len).fill(value);
+        heapView().asSlice(offset, len).fill(value);
       }
     }
   }
@@ -1003,16 +1021,25 @@ public final class ByteArray {
     if (n < 0) {
       throw new IndexOutOfBoundsException("compare n=" + n);
     }
-    if (Boolean.getBoolean("ghcjvm.allowUserFfi") && !a.pin.pinned && !b.pin.pinned) {
+    if (((a.frozen && b.frozen) || ALLOW_USER_FFI)
+        && !a.pin.pinned
+        && !b.pin.pinned) {
       a.checkCompareRange(aOff, n);
       b.checkCompareRange(bOff, n);
-      long m =
-          MemorySegment.mismatch(
-              a.heapView, aOff, (long) aOff + n, b.heapView, bOff, (long) bOff + n);
-      if (m < 0) {
+      if (n == 0) {
         return 0;
       }
-      return (a.load8Locked(aOff + (int) m) & 0xff) - (b.load8Locked(bOff + (int) m) & 0xff);
+      long diff = MemorySegment.mismatch(
+          a.heapEnvelope(), aOff, (long) aOff + n,
+          b.heapEnvelope(), bOff, (long) bOff + n);
+      if (diff < 0) {
+        return 0;
+      }
+      int ai = aOff + (int) diff;
+      int bi = bOff + (int) diff;
+      int ba = (int) (a.words[ai >>> 3] >>> ((ai & 7) << 3)) & 0xff;
+      int bb = (int) (b.words[bi >>> 3] >>> ((bi & 7) << 3)) & 0xff;
+      return ba - bb;
     }
     if (a.pin == b.pin) {
       synchronized (a.pin) {
@@ -1071,9 +1098,9 @@ public final class ByteArray {
       ByteArray out = new ByteArray(len);
       if (len > 0) {
         if (usePinViewLocked()) {
-          MemorySegment.copy(pin.atomicView, 0, out.heapView, 0, len);
+          MemorySegment.copy(pin.atomicView, 0, out.heapView(), 0, len);
         } else {
-          MemorySegment.copy(heapView, 0, out.heapView, 0, len);
+          MemorySegment.copy(heapView(), 0, out.heapView(), 0, len);
         }
       }
       return new ByteArray(
@@ -1108,7 +1135,7 @@ public final class ByteArray {
       ByteBuffer ephemeral = ByteBuffer.allocateDirect(Math.max(logical.value, 0)).order(NATIVE_ORDER);
       if (logical.value > 0) {
         MemorySegment.copy(
-            heapView, 0, MemorySegment.ofBuffer(ephemeral), 0, logical.value);
+            heapView(), 0, MemorySegment.ofBuffer(ephemeral), 0, logical.value);
       }
       // Segment copy leaves the buffer position at 0; advance it so flip()
       // sets the readable limit exactly as the old relative put() did.
@@ -1131,7 +1158,7 @@ public final class ByteArray {
     ByteBuffer view = sliceExact(envelope, need);
     if (need > 0) {
       MemorySegment.copy(
-          heapView, 0, MemorySegment.ofBuffer(view.duplicate().clear()), 0, need);
+          heapView(), 0, MemorySegment.ofBuffer(view.duplicate().clear()), 0, need);
     }
     pin.installNativeView(view, envelope);
   }
@@ -1225,7 +1252,7 @@ public final class ByteArray {
     if (n > 0) {
       MemorySegment.copy(
           MemorySegment.ofBuffer(pin.nativeView.duplicate().clear()), 0,
-          heapView, 0, n);
+          heapView(), 0, n);
     }
   }
 
@@ -1332,7 +1359,7 @@ public final class ByteArray {
       materializeNativeViewLocked();
       return pin.atomicView;
     }
-    return heapView;
+    return heapView();
   }
 
   /**
@@ -1346,7 +1373,7 @@ public final class ByteArray {
       materializeNativeViewLocked();
       return pin.atomicEnvelope;
     }
-    return heapEnvelope;
+    return heapEnvelope();
   }
 
   /**
@@ -1379,7 +1406,7 @@ public final class ByteArray {
     if (usePinViewLocked()) {
       return pin.nativeView.get(i);
     }
-    return heapView.get(ValueLayout.JAVA_BYTE, i);
+    return (byte) (words[i >>> 3] >>> ((i & 7) << 3));
   }
 
   /** Requires the shared Pin monitor. */
@@ -1388,7 +1415,9 @@ public final class ByteArray {
       pin.nativeView.put(i, v);
       return;
     }
-    heapView.set(ValueLayout.JAVA_BYTE, i, v);
+    int wi = i >>> 3;
+    int shift = (i & 7) << 3;
+    words[wi] = (words[wi] & ~(0xFFL << shift)) | ((v & 0xFFL) << shift);
   }
 
   /**
@@ -1402,7 +1431,7 @@ public final class ByteArray {
       return;
     }
     if (!src.usePinViewLocked() && !dst.usePinViewLocked()) {
-      MemorySegment.copy(src.heapView, srcOff, dst.heapView, dstOff, n);
+      MemorySegment.copy(src.heapView(), srcOff, dst.heapView(), dstOff, n);
       return;
     }
     for (int i = 0; i < n; i++) {

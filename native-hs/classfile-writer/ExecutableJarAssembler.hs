@@ -31,6 +31,8 @@ module ExecutableJarAssembler
   , assembleExecutableJarPruned
   , assembleExecutableJarPrunedBytes
   , assembleExecutableJarPrunedCachedBytes
+  , assemblePrebuiltUserJarBytes
+  , spliceExtraJarEntries
   , checkClassPlacement
   , depRaws
   ) where
@@ -656,3 +658,63 @@ assembleExecutableJarPrunedCachedBytes cache spec = do
   case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
     Left why -> refuse why
     Right bytes -> Right bytes
+
+-- | Splice additional stored entries (such as
+-- @META-INF/native/libuser_cbits.dylib@) into an assembled executable
+-- JAR without decompressing existing entries.
+spliceExtraJarEntries
+  :: [(FilePath, BS.ByteString)] -> BS.ByteString -> Either String BS.ByteString
+spliceExtraJarEntries [] jarBytes = Right jarBytes
+spliceExtraJarEntries extraRows jarBytes = do
+  entries <- case readZipEntriesRaw jarBytes of
+    Left why -> refuse ("cannot read assembled jar: " ++ why)
+    Right parsed -> Right parsed
+  let kept = [e | e <- entries, zerPath e /= "META-INF/MANIFEST.MF"]
+      extras = storedRaws extraRows
+      combined = kept ++ extras
+      paths = map zerPath combined
+  case length paths - Set.size (Set.fromList paths) of
+    0 -> Right ()
+    _ -> refuse "duplicate zip entry across extra assembly sources"
+  mapM_ (checkClassPlacement . zerPath) combined
+  case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
+    Left why -> refuse why
+    Right bytes -> Right bytes
+
+-- | Assemble a standalone executable JAR from prebuilt @user.jar@ bytes
+-- (emitted by @ghcjvm.compiler.Main --require-entry@) plus the boot
+-- archive, RTS classes, @bcprov@, native assets, licenses, and any
+-- extra stored entries (such as @META-INF/native/libuser_cbits.dylib@).
+assemblePrebuiltUserJarBytes
+  :: ExecutableJarSpec
+  -> BS.ByteString
+  -> [(FilePath, BS.ByteString)]
+  -> IO (Either String BS.ByteString)
+assemblePrebuiltUserJarBytes spec userJarBytes extraRows = do
+  bootBytes <- readInputFile (ejsBootArchiveJar spec)
+  depBytes <- readInputFile (ejsBcprovJar spec)
+  rts <- rtsRaws (ejsRtsClassesDir spec)
+  native <- nativeRaws (ejsNativeDir spec)
+  licenses <- licenseRaws (ejsLicensesDir spec)
+  return $ do
+    boot <- bootBytes >>= bootRaws
+    dep <- depBytes >>= depRaws
+    userParsed <- case readZipEntriesRaw userJarBytes of
+      Left why -> refuse ("user jar unreadable: " ++ why)
+      Right parsed -> Right parsed
+    rtsEntries <- rts
+    nativeEntries <- native
+    licenseEntries <- licenses
+    let user = [e | e <- userParsed, zerPath e /= "META-INF/MANIFEST.MF"]
+        userPathSet = Set.fromList (map zerPath user)
+        bootFiltered = [e | e <- boot, not (Set.member (zerPath e) userPathSet)]
+        extras = storedRaws extraRows
+        combined = user ++ bootFiltered ++ rtsEntries ++ dep ++ nativeEntries ++ licenseEntries ++ extras
+        paths = map zerPath combined
+    case length paths - Set.size (Set.fromList paths) of
+      0 -> Right ()
+      _ -> refuse "duplicate zip entry across prebuilt assembly sources"
+    mapM_ (checkClassPlacement . zerPath) combined
+    case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
+      Left why -> refuse why
+      Right bytes -> Right bytes

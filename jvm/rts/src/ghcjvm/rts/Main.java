@@ -393,6 +393,8 @@ public final class Main {
    * unbind.
    */
   static volatile RuntimeExitControl.Request signalTerminalRequest;
+  static volatile String activeProgramName = "ghc-jvm";
+  static volatile long lastRootBytesAllocated;
 
   /** Mutable outcome of one --io bootstrap attempt (Goal 0024 D2/D5). Package-visible for {@code MainAttachCheck} outcome-precedence pins. */
   static final class IoOutcome {
@@ -510,6 +512,7 @@ public final class Main {
       s.attachProgram(linker);
       // Belch program-name metadata (default-hook "prog: " prefix source).
       s.programName = jarBase(jar);
+      activeProgramName = s.programName;
       // Captured argv retained for the whole run (null when uncaptured).
       s.programArgv = programArgv;
       try {
@@ -693,8 +696,10 @@ public final class Main {
         }
         printCleanupDiags(o);
         signalTerminalRequest = o.exitRequest;
+        lastRootBytesAllocated = Math.max(0L, -f.allocCounter.get());
         return SIGNAL_TERMINAL_PENDING;
       }
+      lastRootBytesAllocated = Math.max(0L, -f.allocCounter.get());
       return mapIoOutcome(jar, f, o, stats);
     } finally {
       try {
@@ -1086,7 +1091,12 @@ public final class Main {
             throw new IOException("program jar has duplicate entry " + e.getName());
           }
           try (var in = jf.getInputStream(e)) {
-            files.put(e.getName(), in.readAllBytes());
+            byte[] bytes = in.readAllBytes();
+            files.put(e.getName(), bytes);
+            if (e.getName().startsWith("META-INF/native/lib")) {
+              System.setProperty("ghcjvm.allowUserFfi", "true");
+              MallocOps.registerEmbeddedLibrary(e.getName(), bytes);
+            }
           }
         }
       }

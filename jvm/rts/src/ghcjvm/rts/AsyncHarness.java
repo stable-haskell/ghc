@@ -35,12 +35,16 @@ public final class AsyncHarness {
    */
   private AsyncReq lastRaised;
 
+  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+
   public List<String> events() {
     return List.copyOf(events);
   }
 
   public void record(String event) {
-    events.add(event);
+    if (!ALLOW_USER_FFI) {
+      events.add(event);
+    }
   }
 
   /** Last request installed into {@link Fiber#raised} by {@link #tryDeliver}, or null. */

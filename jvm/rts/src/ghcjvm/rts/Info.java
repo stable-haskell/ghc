@@ -71,6 +71,10 @@ public final class Info {
    * the linking thread before the descriptor is published.
    */
   private volatile HeapInfo heapInfo;
+  /** Cached positive constructorSizeWords result (0 when uncomputed). */
+  int cachedConstructorSizeWords;
+  /** Cached zero-capture PAP for FUNCTION descriptors. */
+  Pap cachedFunctionPap;
 
   /**
    * Constructor heap identity: the canonical info-table image addresses

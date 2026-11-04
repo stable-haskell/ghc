@@ -148,6 +148,16 @@ public final class HeapClosureOps {
    * channel); nothing is inferred for legacy descriptors.
    */
   public static int constructorSizeWords(Info info) {
+    if (info != null) {
+      int cached = info.cachedConstructorSizeWords;
+      if (cached > 0) {
+        return cached;
+      }
+    }
+    return constructorSizeWordsSlow(info);
+  }
+
+  private static int constructorSizeWordsSlow(Info info) {
     if (info == null || info.kind != Abi.CONSTRUCTOR) {
       throw new IllegalStateException("REFUSED: closureSize# on a non-CONSTRUCTOR descriptor"
           + " (partial: ordinary manifest-linked boxed DataCons only)");
@@ -173,7 +183,9 @@ public final class HeapClosureOps {
       sectionBytes = alignUp(sectionBytes, align) + bytes;
     }
     long payloadWords = (long) pointers + (sectionBytes + WORD_BYTES - 1) / WORD_BYTES;
-    return HEADER_WORDS + (int) Math.max(1, payloadWords);
+    int sizeWords = HEADER_WORDS + (int) Math.max(1, payloadWords);
+    info.cachedConstructorSizeWords = sizeWords;
+    return sizeWords;
   }
 
   /**

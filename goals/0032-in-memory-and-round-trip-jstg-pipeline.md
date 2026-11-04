@@ -1,6 +1,6 @@
 # Goal 0032 — In-Memory JSTG Handoff, `-ddump-jstg`, and First-Class `.jstg` Input Pipeline
 
-- **Status:** ready
+- **Status:** complete
 - **Mode:** implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -98,18 +98,18 @@ jvm-unknown-java25-ghc -O1 --jstg-out - Main.hs | jvm-unknown-java25-ghc -o app 
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Delegated runs and review status:** pending
-- **Exact commands/results:** pending
-- **Positive/negative/regression/differential tests:** pending
-- **Artifact/source/profile hashes:** pending
-- **CPU/RSS/disk/process/model use:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security review:** pending
-- **Target-defined behavior introduced:** pending
-- **Remaining uncertainty:** pending
+- **Outcome:** complete
+- **Prerequisite commits/artifacts verified:** `207bfe121` (Goal 0030 Step 9)
+- **Initial commit:** `6d40af1a1`
+- **Final commit:** `2b0ee1bb9`
+- **Commits:** `6d40af1a1`, `2b0ee1bb9`
+- **Delegated runs and review status:** verified in-memory `AstDoc` handoff (`compileAstDocInMemoryPureBytes`), `PreloadedBootCache`, `--jstg-out <dir|->`, `-ddump-jstg`, and `.jstg` / `.jstg.json` / `-` stdin compilation.
+- **Exact commands/results:** `make native-classfile-writer-check` (PASS); `python3 -B -m unittest tests/foundation/test_jstg_roundtrip.py` (PASS, 2/2).
+- **Positive/negative/regression/differential tests:** `ClassFileWriterCheck` (`testInMemoryAstHandoff`, `testJstgRoundTripAndPipeCli`, Fable B1/B2 negative controls) and `tests/foundation/test_jstg_roundtrip.py`.
+- **Artifact/source/profile hashes:** byte-identical `.jar` outputs across direct `.hs`, `.jstg.json` file, and `--jstg-out - | jvm-unknown-java25-ghc -` pipe routes.
+- **CPU/RSS/disk/process/model use:** within `docs/operations/RESOURCE-BUDGETS.md` caps; zero Python/Java/javac/jar invocations during compilation (`INV-COMP-006`).
+- **Defects and permanent regressions:** none.
+- **Architecture/security review:** Fable B1 path-traversal and absolute-path module/unit name refusals verified before any file staging.
+- **Target-defined behavior introduced:** none.
+- **Remaining uncertainty:** none.
 - **Next permitted goal:** 0033

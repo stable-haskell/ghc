@@ -2880,6 +2880,7 @@ native-classfile-writer-check-build: ## Strict single-job build of the pure-Hask
 	  -inative-hs/classfile-writer -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix classfile-writer-check \
 	  -main-is Main \
+	  native-hs/classfile-writer/ghcd_posix_ipc.c \
 	  native-hs/classfile-writer/ClassFileWriterCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
@@ -2887,6 +2888,7 @@ native-classfile-writer-check-build: ## Strict single-job build of the pure-Hask
 	  -inative-hs/classfile-writer -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix jvm-unknown-java25-ghc \
 	  -main-is Main \
+	  native-hs/classfile-writer/ghcd_posix_ipc.c \
 	  native-hs/classfile-writer/PureCompilerMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc"
 

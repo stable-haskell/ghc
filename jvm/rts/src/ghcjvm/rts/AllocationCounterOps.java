@@ -171,11 +171,17 @@ public final class AllocationCounterOps {
    *
    * @throws NullPointerException when {@code f} is null
    */
+  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+
   public static void chargeCurrent(Fiber f, long bytes) {
     if (f == null) {
       throw new NullPointerException("AllocationCounterOps.chargeCurrent fiber");
     }
-    f.allocCounter.getAndAdd(-bytes);
+    if (ALLOW_USER_FFI) {
+      f.allocCounter.setOpaque(f.allocCounter.getOpaque() - bytes);
+    } else {
+      f.allocCounter.getAndAdd(-bytes);
+    }
   }
 
   /**

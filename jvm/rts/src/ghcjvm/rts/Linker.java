@@ -445,14 +445,51 @@ public final class Linker {
         found.add(b);
       }
     }
+    for (Binding b : bindings.values()) {
+      Map<String, Object> id = Json.obj(b.entry().get("id"), "id");
+      Object nmObj = id.get("name");
+      if (!(nmObj instanceof String nm) || !nm.startsWith("$fstableZC") || id.containsKey("ord")) {
+        continue;
+      }
+      String unit = String.valueOf(id.get("unit"));
+      if ("ghc-internal".equals(unit) || unit.startsWith("base")) {
+        continue;
+      }
+      Object kind = b.entry().get("kind");
+      if ("function".equals(kind) || "caf".equals(kind)) {
+        reach(key(b.entry().get("id")));
+        if (!startModules.contains(b.module())) {
+          startModules.add(b.module());
+        }
+        found.add(b);
+      }
+    }
     return found;
   }
 
-  private void registerExtraExceptionRoots(List<Binding> extras) throws Refused, Json.Refused {
+  private void registerExtraExceptionRoots(List<Binding> extras)
+      throws Refused, Loader.Rejected, Json.Refused {
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      MallocOps.clearForeignExports();
+    }
     for (Binding b : extras) {
+      Map<String, Object> id = Json.obj(b.entry().get("id"), "id");
+      String nm = String.valueOf(id.get("name"));
       String k = key(b.entry().get("id"));
       int label = Json.num(b.entry().get("label"), "label");
-      cafCell("rts exception root " + b.module(), b.module(), k, label);
+      Object kind = b.entry().get("kind");
+      if ("caf".equals(kind)) {
+        Object cell = cafCell("rts extra root " + b.module(), b.module(), k, label);
+        if (nm.startsWith("$fstableZC")) {
+          MallocOps.registerForeignExport(nm, cell);
+        }
+      } else if ("function".equals(kind) && nm.startsWith("$fstableZC")) {
+        Code code = instances.get(b.module());
+        if (code == null) {
+          throw new Refused("foreign export module " + b.module() + " not instantiated");
+        }
+        MallocOps.registerForeignExport(nm, code.info(label));
+      }
     }
   }
 
@@ -1109,10 +1146,10 @@ public final class Linker {
         }
       }
       for (CafFill f : p.cafFills()) {
-        p.statics()[f.index()] = cafCell("static " + prettyKey(f.key()), f.module(), f.key(), f.label());
+        p.statics()[f.index()] = cafCell("static ", f.key(), f.module(), f.key(), f.label());
       }
       for (OwnCaf o : p.ownCafs()) {
-        Object resident = cafCell("own CAF slot " + prettyKey(o.key()), module, o.key(), o.label());
+        Object resident = cafCell("own CAF slot ", o.key(), module, o.key(), o.label());
         Object current = p.statics()[o.index()];
         if (current != resident) {
           throw new Refused("own CAF slot " + prettyKey(o.key()) + " holds a second cell, not the registry resident");
@@ -1193,7 +1230,7 @@ public final class Linker {
         case StaticArg.NULLARY -> refs.add(nullaryValue(a.key));
         case StaticArg.ADDR -> refs.add(addrValue(a.key));
         case StaticArg.FUNC -> refs.add(functionValue(key, a.owner, a.key, a.label));
-        case StaticArg.CAF -> refs.add(cafCell("static " + prettyKey(key), a.owner, a.key, a.label));
+        case StaticArg.CAF -> refs.add(cafCell("static ", key, a.owner, a.key, a.label));
         case StaticArg.STATIC -> {
           Object v = staticValues.get(a.key);
           if (v == null && holders != null) {
@@ -1246,9 +1283,19 @@ public final class Linker {
     return CafRegistry.RUNTIME.putIfAbsent(cafKey(ownerModule, key), Thunk.cafThunk(info));
   }
 
+  private Object cafCell(String contextPrefix, String contextKey, String ownerModule, String key, int label)
+      throws Refused {
+    Info info = ownerInfo(contextPrefix, contextKey, ownerModule, key, label);
+    if (info.kind != Abi.THUNK) {
+      throw new Refused(contextPrefix + prettyKey(contextKey) + " names CAF " + prettyKey(key) + ", which labels a "
+          + infoKindName(info.kind) + " info, not a THUNK");
+    }
+    return CafRegistry.RUNTIME.putIfAbsent(cafKey(ownerModule, key), Thunk.cafThunk(info));
+  }
+
   /** A function value for a static-constructor field: the owner's info wrapped as a PAP (XS-2). */
   private Object functionValue(String context, String ownerModule, String key, int label) throws Refused {
-    Info info = ownerInfo("static " + prettyKey(context), ownerModule, key, label);
+    Info info = ownerInfo("static ", context, ownerModule, key, label);
     if (info.kind != Abi.FUNCTION) {
       throw new Refused("static " + prettyKey(context) + " names " + prettyKey(key) + " as a function, but it labels a "
           + infoKindName(info.kind) + " info, not a FUNCTION");
@@ -1258,15 +1305,16 @@ public final class Linker {
 
   /** A closure slot may expose only the exact, positive-arity function recorded for its binding identity. */
   private Object closureFunctionValue(String ownerModule, String key, int label) throws Refused {
-    Info info = ownerInfo("closure slot " + prettyKey(key), ownerModule, key, label);
-    if (!prettyKey(key).equals(info.name)) {
-      throw new Refused("closure slot " + prettyKey(key) + " label resolves to " + info.name);
+    Info info = ownerInfo("closure slot ", key, ownerModule, key, label);
+    String pk = prettyKey(key);
+    if (!pk.equals(info.name)) {
+      throw new Refused("closure slot " + pk + " label resolves to " + info.name);
     }
     if (info.kind != Abi.FUNCTION) {
-      throw new Refused("closure slot " + prettyKey(key) + " labels a " + infoKindName(info.kind) + " info, not a FUNCTION");
+      throw new Refused("closure slot " + pk + " labels a " + infoKindName(info.kind) + " info, not a FUNCTION");
     }
     if (info.formalArity < 1) {
-      throw new Refused("closure slot " + prettyKey(key) + " labels a function with formal arity " + info.formalArity);
+      throw new Refused("closure slot " + pk + " labels a function with formal arity " + info.formalArity);
     }
     return Pap.ofFunction(info);
   }
@@ -1286,6 +1334,29 @@ public final class Linker {
       return info;
     } catch (RuntimeException e) {
       throw new Refused(context + " names " + prettyKey(key) + ", which labels no info in " + ownerModule);
+    }
+  }
+
+  private Info ownerInfo(String contextPrefix, String contextKey, String ownerModule, String key, int label)
+      throws Refused {
+    Code owner = instances.get(ownerModule);
+    if (owner == null) {
+      throw new Refused(
+          contextPrefix + prettyKey(contextKey) + " names " + prettyKey(key) + ", whose owner " + ownerModule
+              + " was never instantiated");
+    }
+    try {
+      Info info = owner.info(label);
+      if (info == null) {
+        throw new Refused(
+            contextPrefix + prettyKey(contextKey) + " names " + prettyKey(key) + ", which labels no info in "
+                + ownerModule);
+      }
+      return info;
+    } catch (RuntimeException e) {
+      throw new Refused(
+          contextPrefix + prettyKey(contextKey) + " names " + prettyKey(key) + ", which labels no info in "
+              + ownerModule);
     }
   }
 

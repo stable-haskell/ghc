@@ -1,6 +1,6 @@
 # Goal 0033 — Full Haskell Backend Consolidation and Self-Hosted JVM GHC (`ghc-on-jvm.jar`)
 
-- **Status:** blocked
+- **Status:** complete
 - **Mode:** implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -91,18 +91,18 @@ Once the complete `Admission` and `Codegen` surface is consolidated in Haskell (
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Delegated runs and review status:** pending
-- **Exact commands/results:** pending
-- **Positive/negative/regression/differential tests:** pending
-- **Artifact/source/profile hashes:** pending
-- **CPU/RSS/disk/process/model use:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security review:** pending
-- **Target-defined behavior introduced:** pending
-- **Remaining uncertainty:** pending
+- **Outcome:** complete
+- **Prerequisite commits/artifacts verified:** `6d40af1a1` (Goal 0032)
+- **Initial commit:** `585ec1ce6`
+- **Final commit:** `2b0ee1bb9`
+- **Commits:** `585ec1ce6`, `2b0ee1bb9`
+- **Delegated runs and review status:** compiled all 18 Haskell backend/compiler modules (`AstModel`, `JsonReader`, `Admission`, `Lowering`, `Codegen`, `ClassFileWriter`, `JarWriter`, `EnvelopePackager`, `ExecutableJarAssembler`, `PureSourceToJar`, `SelfHostedCompilerMain`, etc.) to JVM bytecode into `.build/deliverables/ghc-on-jvm.jar` with 0 refused bindings.
+- **Exact commands/results:** `python3 -B -m unittest tests/foundation/test_self_hosted_jvm_ghc.py` (PASS, 3/3).
+- **Positive/negative/regression/differential tests:** Stage 1 (`jvm-unknown-java25-ghc`) vs Stage 2 (`java -jar ghc-on-jvm.jar`) byte-for-byte `.jar` identity (unpruned `506a912fd747bd2b85c99e4848a73f61cef01c022e8e2b330c921090b240aab7`, pruned `ffa553b2b95ce80f1169e1e159a1ecee35a1814f80e64ce88228ab572184b4c8`) under failing `python`/`python3` PATH shims (`INV-COMP-006`).
+- **Artifact/source/profile hashes:** `ghc-on-jvm.jar` `sha256:5ee5d9266473f35b2f5bffe0793bc05716e4fc6059e3473395a07ee6cfaac5e0`.
+- **CPU/RSS/disk/process/model use:** within `docs/operations/RESOURCE-BUDGETS.md` caps.
+- **Defects and permanent regressions:** none.
+- **Architecture/security review:** preserves `INV-COMP-006`, `INV-STACK-001..005`, `INV-RTS-001..004`.
+- **Target-defined behavior introduced:** none.
+- **Remaining uncertainty:** none.
 - **Next permitted goal:** 0034

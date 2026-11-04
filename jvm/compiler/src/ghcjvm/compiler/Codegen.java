@@ -158,6 +158,8 @@ final class Codegen {
       MethodTypeDesc.of(CD_ADDR, CD_String);
   static final MethodTypeDesc MT_MALLOCOPS_INVOKE_FOREIGN =
       MethodTypeDesc.of(CD_Object, CD_String, CD_String, CD_Object.arrayType());
+  static final MethodTypeDesc MT_MALLOCOPS_CHECK_POST_CALL =
+      MethodTypeDesc.of(CD_int, CD_FIBER);
   static final ClassDesc CD_MEMMOVEOPS = ClassDesc.of("ghcjvm.rts.MemMoveOps");
   static final MethodTypeDesc MT_MEMMOVEOPS_MOVE =
       MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_ADDR, CD_long);
@@ -5523,6 +5525,16 @@ final class Codegen {
       cb.aastore();
     }
     cb.invokestatic(CD_MALLOCOPS, "invokeForeign", MT_MALLOCOPS_INVOKE_FOREIGN);
+    Label postCallOk = cb.newLabel();
+    cb.aload(1);
+    cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_MALLOCOPS_CHECK_POST_CALL);
+    cb.dup();
+    cb.ifeq(postCallOk);
+    cb.swap();
+    cb.pop();
+    cb.ireturn();
+    cb.labelBinding(postCallOk);
+    cb.pop();
     if (!hasResult) {
       cb.pop();
       deliver(List.of(), k, m);

@@ -655,6 +655,70 @@ class RunnerCheckTest(unittest.TestCase):
         md = MD_PATH.read_text(encoding="utf-8")
         self.assertIn(report["summary_txt"].rstrip("\n"), md)
 
+    def test_native_hc_queries_and_zero_python_launcher_and_cbits_jar(self) -> None:
+        import zipfile
+        native_hc = ROOT / ".build/native-cli/bin/jvm-unknown-java25-ghc"
+        if not native_hc.is_file():
+            self.skipTest("native jvm-unknown-java25-ghc not built")
+        cp = subprocess.run(
+            [str(native_hc), "--numeric-version"],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.assertEqual(cp.stdout.strip(), "9.14")
+        cp_info = subprocess.run(
+            [str(native_hc), "--info"],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.assertIn('"target platform string"', cp_info.stdout)
+
+        boot_jar = ROOT / ".build/boot-archive/boot-archive.jar"
+        frontend_ghc = ROOT / ".build/boot-archive/frontend/bin/ghc-jvm-frontend"
+        if not (boot_jar.is_file() and frontend_ghc.is_file()):
+            return
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            hs = tmp / "Main.hs"
+            cbits = tmp / "helper.c"
+            out_jar = tmp / "Out.jar"
+            cbits.write_text(
+                "int c_triple(int x) { return x * 3; }\n",
+                encoding="utf-8",
+            )
+            hs.write_text(
+                "foreign import ccall unsafe \"c_triple\" c_triple :: Int -> Int\n"
+                "main :: IO ()\n"
+                "main = print (c_triple 14)\n",
+                encoding="utf-8",
+            )
+            env = dict(os.environ)
+            env["GHC_JVM_FRONTEND_GHC"] = str(frontend_ghc)
+            env["GHC_JVM_BOOT_ARCHIVE_JAR"] = str(boot_jar)
+            subprocess.run(
+                [str(native_hc), str(hs), str(cbits), "-o", str(out_jar)],
+                cwd=tmp,
+                env=env,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            with zipfile.ZipFile(out_jar, "r") as zf:
+                native_entries = [
+                    n for n in zf.namelist() if n.startswith("META-INF/native/lib")
+                ]
+                self.assertTrue(native_entries, "expected META-INF/native/lib* in JAR")
+            run_cp = subprocess.run(
+                ["java", "--enable-native-access=ALL-UNNAMED", "-jar", str(out_jar)],
+                cwd=tmp,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(run_cp.stdout.strip(), "42")
+
 
 if __name__ == "__main__":
     unittest.main()

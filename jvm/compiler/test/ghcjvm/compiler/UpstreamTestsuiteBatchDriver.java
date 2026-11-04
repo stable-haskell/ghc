@@ -469,9 +469,11 @@ public final class UpstreamTestsuiteBatchDriver {
       return;
     }
 
-    // Once per batch: read the boot jar and parse all 210 boot documents.
+    // Once per batch: read the boot jar and parse all boot + closure documents.
     Map<String, byte[]> bootEntries = readJar(bootJar);
     Map<String, Doc> frozenBootProgram = new LinkedHashMap<>();
+    Map<Path, byte[]> bootBytesByPath = new LinkedHashMap<>();
+    Map<Path, Doc> bootDocByPath = new LinkedHashMap<>();
     List<Path> allBoot = new ArrayList<>(baseDocs);
     allBoot.addAll(closureDocs);
     for (Path p : allBoot) {
@@ -493,6 +495,8 @@ public final class UpstreamTestsuiteBatchDriver {
         fatal("duplicate boot module " + d.module());
         return;
       }
+      bootBytesByPath.put(p, bytes);
+      bootDocByPath.put(p, d);
     }
     Map<String, Doc> frozen =
         Collections.unmodifiableMap(new LinkedHashMap<>(frozenBootProgram));
@@ -506,13 +510,14 @@ public final class UpstreamTestsuiteBatchDriver {
       return;
     }
 
-    // Once per batch: compile the 3 closure docs against the frozen program
+    // Once per batch: compile the closure docs against the frozen program
     // and merge them into the shared boot entries, plus recompile boot modules
     // that benefit from closure docs or allowUserFfi.
     System.setProperty("ghcjvm.allowUserFfi", "true");
     Map<String, byte[]> sharedBootEntries = new LinkedHashMap<>(bootEntries);
     Set<String> refreshBootModules =
         Set.of(
+            "GHC.Internal.Types",
             "GHC.Internal.Bignum.BigNat",
             "GHC.Internal.Bignum.Natural",
             "GHC.Internal.Bignum.WordArray",
@@ -538,16 +543,23 @@ public final class UpstreamTestsuiteBatchDriver {
             "GHC.Internal.IO.FD",
             "GHC.Internal.System.IO",
             "GHC.Internal.IO.Handle.Text");
+    Admission frozenAdmission;
     try {
-      Admission frozenAdmission = Admission.forFrozenProgram(frozen);
-      for (Path p : closureDocs) {
-        byte[] bytes = Files.readAllBytes(p);
-        Doc d = frozen.get(docModule(bytes));
-        if (d == null) {
-          // Fall back to parsing again (module name comes from the doc).
-          d = Reader.read(bytes);
+      frozenAdmission = Admission.forFrozenProgram(frozen);
+      List<Path> refreshPaths = new ArrayList<>();
+      for (Path p : baseDocs) {
+        Doc d = bootDocByPath.get(p);
+        if (d != null && refreshBootModules.contains(d.module())) {
+          refreshPaths.add(p);
         }
-        Map<String, byte[]> emitted = Main.compileModule(frozenAdmission, d, null, p, bytes, null);
+      }
+      List<Path> compileTargets = new ArrayList<>(closureDocs.size() + refreshPaths.size());
+      compileTargets.addAll(closureDocs);
+      compileTargets.addAll(refreshPaths);
+      compileIntoCacheParallel(frozenAdmission, compileTargets, bootDocByPath, bootBytesByPath);
+      for (Path p : closureDocs) {
+        Doc d = bootDocByPath.get(p);
+        Map<String, byte[]> emitted = CLOSURE_CLASS_CACHE.get(d.module());
         for (Map.Entry<String, byte[]> e : emitted.entrySet()) {
           if (sharedBootEntries.containsKey(e.getKey())) {
             fatal("closure entry collides with boot jar: " + e.getKey());
@@ -556,21 +568,9 @@ public final class UpstreamTestsuiteBatchDriver {
         }
         sharedBootEntries.putAll(emitted);
       }
-      for (Path p : baseDocs) {
-        String fname = p.getFileName().toString();
-        if (!fname.endsWith(".jstg.json")) {
-          continue;
-        }
-        String modName = fname.substring(0, fname.length() - ".jstg.json".length());
-        if (!refreshBootModules.contains(modName)) {
-          continue;
-        }
-        Doc d = frozen.get(modName);
-        if (d == null) {
-          continue;
-        }
-        byte[] bytes = Files.readAllBytes(p);
-        Map<String, byte[]> emitted = Main.compileModule(frozenAdmission, d, null, p, bytes, null);
+      for (Path p : refreshPaths) {
+        Doc d = bootDocByPath.get(p);
+        Map<String, byte[]> emitted = CLOSURE_CLASS_CACHE.get(d.module());
         sharedBootEntries.putAll(emitted);
       }
     } catch (Json.Refused | Codegen.Failure | Admission.Inconsistent e) {
@@ -633,7 +633,7 @@ public final class UpstreamTestsuiteBatchDriver {
     System.out.flush();
 
     if (server != null) {
-      serveTcp(server, frozen, shared, prune);
+      serveTcp(server, frozen, frozenAdmission, shared, prune);
       return;
     }
 
@@ -657,7 +657,7 @@ public final class UpstreamTestsuiteBatchDriver {
       if (req.quit) {
         break;
       }
-      System.out.println(handle(req, frozen, shared, prune));
+      System.out.println(handle(req, frozen, frozenAdmission, shared, prune));
       System.out.flush();
     }
   }
@@ -672,7 +672,7 @@ public final class UpstreamTestsuiteBatchDriver {
    * down, and returns for a clean exit 0.
    */
   static void serveTcp(ServerSocket server, Map<String, Doc> frozen,
-      Map<String, byte[]> shared, PruneIndex prune) {
+      Admission frozenAdmission, Map<String, byte[]> shared, PruneIndex prune) {
     ExecutorService pool =
         Executors.newFixedThreadPool(
             8, r -> new Thread(null, r, "upstream-batch-worker", 64L * 1024L * 1024L));
@@ -684,7 +684,7 @@ public final class UpstreamTestsuiteBatchDriver {
         } catch (IOException e) {
           break;
         }
-        pool.execute(() -> serveTcpClient(sock, server, frozen, shared, prune));
+        pool.execute(() -> serveTcpClient(sock, server, frozen, frozenAdmission, shared, prune));
       }
     } finally {
       pool.shutdown();
@@ -692,7 +692,7 @@ public final class UpstreamTestsuiteBatchDriver {
   }
 
   static void serveTcpClient(Socket sock, ServerSocket server, Map<String, Doc> frozen,
-      Map<String, byte[]> shared, PruneIndex prune) {
+      Admission frozenAdmission, Map<String, byte[]> shared, PruneIndex prune) {
     try (sock;
         BufferedReader r = new BufferedReader(
             new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8))) {
@@ -719,7 +719,7 @@ public final class UpstreamTestsuiteBatchDriver {
           }
           break;
         }
-        writeTcpLine(o, handle(req, frozen, shared, prune));
+        writeTcpLine(o, handle(req, frozen, frozenAdmission, shared, prune));
       }
     } catch (IOException e) {
       System.err.println("upstream-batch-driver: client: " + oneLine(e.toString()));
@@ -734,6 +734,119 @@ public final class UpstreamTestsuiteBatchDriver {
   /** Module name of a JSTG document without keeping the parsed doc. */
   static String docModule(byte[] bytes) throws Json.Refused {
     return Reader.read(bytes).module();
+  }
+
+  private static final java.util.concurrent.ConcurrentHashMap<String, Map<String, byte[]>>
+      CLOSURE_CLASS_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+  static void compileIntoCacheParallel(
+      Admission frozenAdmission,
+      List<Path> targets,
+      Map<Path, Doc> docByPath,
+      Map<Path, byte[]> bytesByPath)
+      throws Json.Refused, Codegen.Failure {
+    List<Path> uncached = new ArrayList<>();
+    for (Path p : targets) {
+      Doc d = docByPath.get(p);
+      if (d != null && !CLOSURE_CLASS_CACHE.containsKey(d.module())) {
+        uncached.add(p);
+      }
+    }
+    if (uncached.isEmpty()) {
+      return;
+    }
+    int threads = Math.min(4, Math.max(1, uncached.size()));
+    ExecutorService pool =
+        Executors.newFixedThreadPool(
+            threads, r -> new Thread(null, r, "upstream-closure-compile", 64L * 1024L * 1024L));
+    List<java.util.concurrent.Future<?>> futures = new ArrayList<>(uncached.size());
+    try {
+      for (Path p : uncached) {
+        futures.add(
+            pool.submit(
+                () -> {
+                  Doc d = docByPath.get(p);
+                  byte[] bytes = bytesByPath.get(p);
+                  Map<String, byte[]> emitted =
+                      Main.compileModule(frozenAdmission, d, null, p, bytes, null);
+                  CLOSURE_CLASS_CACHE.put(d.module(), Collections.unmodifiableMap(emitted));
+                  return null;
+                }));
+      }
+      for (java.util.concurrent.Future<?> f : futures) {
+        try {
+          f.get();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new Codegen.Failure("interrupted during closure compilation");
+        } catch (java.util.concurrent.ExecutionException e) {
+          Throwable cause = e.getCause();
+          if (cause instanceof Json.Refused jr) {
+            throw jr;
+          }
+          if (cause instanceof Codegen.Failure cf) {
+            throw cf;
+          }
+          if (cause instanceof RuntimeException re) {
+            throw re;
+          }
+          if (cause instanceof Error err) {
+            throw err;
+          }
+          throw new Codegen.Failure(String.valueOf(cause));
+        }
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  static void agreeOverlay(Map<String, Doc> frozen, Map<String, Doc> testDocs) {
+    Set<String> testUnits = new HashSet<>();
+    for (Doc d : testDocs.values()) {
+      testUnits.add(d.unit());
+      for (Map.Entry<String, String> imp : new TreeMap<>(d.iface().imports()).entrySet()) {
+        Doc dep = testDocs.getOrDefault(imp.getKey(), frozen.get(imp.getKey()));
+        if (dep != null
+            && dep.unit().equals(d.unit())
+            && !dep.iface().hash().equals(imp.getValue())) {
+          throw new Admission.Inconsistent(
+              d.module()
+                  + ": compiled against another version of module "
+                  + imp.getKey()
+                  + " (its document records interface "
+                  + imp.getValue()
+                  + ", and "
+                  + imp.getKey()
+                  + "'s document has "
+                  + dep.iface().hash()
+                  + ")");
+        }
+      }
+    }
+    for (Doc d : frozen.values()) {
+      if (!testUnits.contains(d.unit())) {
+        continue;
+      }
+      for (Map.Entry<String, String> imp : new TreeMap<>(d.iface().imports()).entrySet()) {
+        Doc dep = testDocs.get(imp.getKey());
+        if (dep != null
+            && dep.unit().equals(d.unit())
+            && !dep.iface().hash().equals(imp.getValue())) {
+          throw new Admission.Inconsistent(
+              d.module()
+                  + ": compiled against another version of module "
+                  + imp.getKey()
+                  + " (its document records interface "
+                  + imp.getValue()
+                  + ", and "
+                  + imp.getKey()
+                  + "'s document has "
+                  + dep.iface().hash()
+                  + ")");
+        }
+      }
+    }
   }
 
   // --------------------------------------- in-memory .link.json pruning
@@ -766,6 +879,8 @@ public final class UpstreamTestsuiteBatchDriver {
     String module;
     Map<String, Object> manifest;
     byte[] emptyPrunedBytes;
+    byte[] flushPrunedBytes;
+    boolean flushHasKept;
     List<BootBinding> bindings = new ArrayList<>();
     List<Map<String, Object>> staticDefs = new ArrayList<>();
     List<String> staticKeys = new ArrayList<>();
@@ -773,8 +888,10 @@ public final class UpstreamTestsuiteBatchDriver {
 
   static final class PruneIndex {
     Map<String, BootBinding> byKey = new HashMap<>();
+    Map<String, String> moduleByKey = new HashMap<>();
     Map<String, BootManifest> manifests = new LinkedHashMap<>();
     List<String> flushKeys = new ArrayList<>();
+    Set<String> flushReached = new HashSet<>();
   }
 
   @SuppressWarnings("unchecked")
@@ -987,14 +1104,130 @@ public final class UpstreamTestsuiteBatchDriver {
         idx.flushKeys.add(bb.key);
       }
     }
+    for (BootManifest bm : idx.manifests.values()) {
+      for (BootBinding bb : bm.bindings) {
+        if (bb.key != null) {
+          idx.moduleByKey.putIfAbsent(bb.key, bm.module);
+        }
+      }
+      for (String sk : bm.staticKeys) {
+        if (sk != null) {
+          idx.moduleByKey.putIfAbsent(sk, bm.module);
+        }
+      }
+    }
+    Deque<String> flushWork = new ArrayDeque<>(idx.flushKeys);
+    while (!flushWork.isEmpty()) {
+      String k = flushWork.pop();
+      if (!idx.flushReached.add(k)) {
+        continue;
+      }
+      BootBinding bb = idx.byKey.get(k);
+      if (bb == null) {
+        continue;
+      }
+      for (String rk : bb.refKeys) {
+        if (!idx.flushReached.contains(rk)) {
+          flushWork.push(rk);
+        }
+      }
+    }
+    for (BootManifest bm : idx.manifests.values()) {
+      List<Object> keptBindings = new ArrayList<>(bm.bindings.size());
+      for (BootBinding bb : bm.bindings) {
+        if (bb.alwaysKeep || (bb.key != null && idx.flushReached.contains(bb.key))) {
+          keptBindings.add(bb.entry);
+        }
+      }
+      List<Object> keptDefs = List.of();
+      if (bm.manifest.containsKey("static_defs")) {
+        keptDefs = new ArrayList<>(bm.staticDefs.size());
+        for (int i = 0; i < bm.staticDefs.size(); i++) {
+          String k = bm.staticKeys.get(i);
+          if (k == null || idx.flushReached.contains(k)) {
+            keptDefs.add(bm.staticDefs.get(i));
+          }
+        }
+      }
+      bm.flushHasKept = !(keptBindings.isEmpty() && keptDefs.isEmpty());
+      if (bm.flushHasKept) {
+        Map<String, Object> pruned = new LinkedHashMap<>(bm.manifest);
+        pruned.put("bindings", keptBindings);
+        if (bm.manifest.containsKey("static_defs")) {
+          pruned.put("static_defs", keptDefs);
+        }
+        pruneSlots(pruned, idx.flushReached);
+        bm.flushPrunedBytes = Json.render(pruned).getBytes(StandardCharsets.UTF_8);
+      }
+    }
     return idx;
+  }
+
+  private static final Map<String, Object> STUB_IMPORT = Map.of("id", Map.of());
+  private static final Map<String, Object> STUB_STATIC = Map.of("id", Map.of(), "kind", "static");
+
+  static void pruneSlots(Map<String, Object> pruned, Set<String> reached) {
+    if (pruned.get("imports") instanceof List<?> impList && !impList.isEmpty()) {
+      List<Object> keptImp = new ArrayList<>(impList.size());
+      for (Object item : impList) {
+        if (item instanceof Map<?, ?> im) {
+          String k = renderKey(im.get("id"));
+          if (k != null && !reached.contains(k)) {
+            keptImp.add(STUB_IMPORT);
+            continue;
+          }
+        }
+        keptImp.add(item);
+      }
+      pruned.put("imports", keptImp);
+    }
+    if (pruned.get("statics") instanceof List<?> stList && !stList.isEmpty()) {
+      List<Object> keptSt = new ArrayList<>(stList.size());
+      for (Object item : stList) {
+        if (item instanceof Map<?, ?> sm && !"constructor".equals(sm.get("kind"))) {
+          String sk = renderKey(sm.get("id"));
+          if (sk != null && !reached.contains(sk)) {
+            keptSt.add(STUB_STATIC);
+            continue;
+          }
+        }
+        keptSt.add(item);
+      }
+      pruned.put("statics", keptSt);
+    }
   }
 
   /** Pruned replacement bytes for every boot manifest given the reached set. */
   static void applyPruning(Map<String, byte[]> merged, Set<String> emittedLinkPaths,
       PruneIndex prune, Set<String> reached) {
+    Set<String> extraModules = new HashSet<>();
+    if (!prune.flushReached.isEmpty()) {
+      for (String k : reached) {
+        if (!prune.flushReached.contains(k)) {
+          String m = prune.moduleByKey.get(k);
+          if (m != null) {
+            extraModules.add(m);
+          }
+        }
+      }
+    }
     for (BootManifest bm : prune.manifests.values()) {
       if (emittedLinkPaths.contains(bm.linkPath)) {
+        continue;
+      }
+      if (!prune.flushReached.isEmpty() && !extraModules.contains(bm.module)) {
+        if (!bm.flushHasKept) {
+          if (bm.classPath != null) {
+            merged.remove(bm.classPath);
+          }
+          if (bm.emptyPrunedBytes == null) {
+            merged.remove(bm.linkPath);
+          } else {
+            merged.put(bm.linkPath, bm.emptyPrunedBytes);
+          }
+        } else {
+          merged.put(bm.linkPath, bm.flushPrunedBytes);
+        }
         continue;
       }
       List<Object> keptBindings = new ArrayList<>(bm.bindings.size());
@@ -1029,6 +1262,7 @@ public final class UpstreamTestsuiteBatchDriver {
       if (bm.manifest.containsKey("static_defs")) {
         pruned.put("static_defs", keptDefs);
       }
+      pruneSlots(pruned, reached);
       merged.put(bm.linkPath,
           Json.render(pruned).getBytes(StandardCharsets.UTF_8));
     }
@@ -1044,7 +1278,7 @@ public final class UpstreamTestsuiteBatchDriver {
   @SuppressWarnings("unchecked")
   static Set<String> computeReached(Map<String, byte[]> emitted, PruneIndex prune)
       throws IOException {
-    Set<String> reached = new HashSet<>();
+    Set<String> reached = new HashSet<>(prune.flushReached);
     Deque<String> work = new ArrayDeque<>();
     for (Map.Entry<String, byte[]> e : emitted.entrySet()) {
       if (!e.getKey().endsWith(".link.json")) {
@@ -1116,8 +1350,10 @@ public final class UpstreamTestsuiteBatchDriver {
         }
       }
     }
-    for (String fk : prune.flushKeys) {
-      work.push(fk);
+    if (prune.flushReached.isEmpty()) {
+      for (String fk : prune.flushKeys) {
+        work.push(fk);
+      }
     }
     while (!work.isEmpty()) {
       String k = work.pop();
@@ -1139,6 +1375,11 @@ public final class UpstreamTestsuiteBatchDriver {
 
   static String handle(Request req, Map<String, Doc> frozen, Map<String, byte[]> shared,
       PruneIndex prune) {
+    return handle(req, frozen, Admission.forFrozenProgram(frozen), shared, prune);
+  }
+
+  static String handle(Request req, Map<String, Doc> frozen, Admission frozenAdmission,
+      Map<String, byte[]> shared, PruneIndex prune) {
     Map<String, byte[]> testBytes = new LinkedHashMap<>();
     Map<String, Doc> testDocs = new LinkedHashMap<>();
     Map<String, Path> testPaths = new LinkedHashMap<>();
@@ -1169,14 +1410,12 @@ public final class UpstreamTestsuiteBatchDriver {
       testPaths.put(d.module(), p);
       modules.add(d.module());
     }
-    Map<String, Doc> program = new LinkedHashMap<>(frozen);
-    program.putAll(testDocs);
     Map<String, byte[]> emitted = new TreeMap<>();
     try {
       // Same contract as the committed compiler path: agreement first,
       // then admission on the agreed program.
-      Main.agree(program);
-      Admission admission = Admission.forFrozenProgram(program);
+      agreeOverlay(frozen, testDocs);
+      Admission admission = frozenAdmission.withOverlay(testDocs);
       for (Map.Entry<String, Doc> e : testDocs.entrySet()) {
         Path docPath = testPaths.get(e.getKey());
         if (docPath == null) {

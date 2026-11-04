@@ -59,6 +59,7 @@ from xml.etree import ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402 -- whole-process-group timeouts
+from build_testsuite_closure import ensure_testsuite_closure  # noqa: E402
 from ghc_jvm import build_env  # noqa: E402 -- credential-free build env
 
 PINNED_SOURCE = Path(
@@ -163,6 +164,7 @@ class WarmDriver:
         self.info: dict = {}
 
     def start(self) -> dict:
+        ensure_testsuite_closure(self.build)
         cp = (f"{self.build}/jvm/rts:{self.build}/jvm/compiler:"
               f"{self.build}/jvm/compiler-test")
         java_home = os.environ.get("JAVA_HOME", "")

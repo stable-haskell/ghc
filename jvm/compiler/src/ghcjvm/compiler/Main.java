@@ -61,8 +61,8 @@ public final class Main {
   static int run(String[] argv) {
     Trace trace = null;
     for (int i = 0; i < argv.length; i++) {
-      if (argv[i].equals("--jar") && i + 1 < argv.length) {
-        i++; // An output filename is not an option.
+      if ((argv[i].equals("--jar") || argv[i].equals("--boot-docs")) && i + 1 < argv.length) {
+        i++; // An output filename or boot-docs directory is not an option.
       } else if (argv[i].equals("--trace-phases")) {
         trace = new Trace(System.err);
         break;
@@ -78,12 +78,15 @@ public final class Main {
 
   private static int run(String[] argv, Trace trace) {
     Path jar = null;
+    List<Path> bootDirs = new ArrayList<>();
     List<Path> docs = new ArrayList<>();
     boolean requireEntry = false;
     Path recordTargets = null;
     for (int i = 0; i < argv.length; i++) {
       if (argv[i].equals("--jar") && i + 1 < argv.length) {
         jar = Path.of(argv[++i]);
+      } else if (argv[i].equals("--boot-docs") && i + 1 < argv.length) {
+        bootDirs.add(Path.of(argv[++i]));
       } else if (argv[i].equals("--trace-phases")) {
         // Diagnostic only; never affects the program or emitted entries.
       } else if (argv[i].equals("--require-entry")) {
@@ -110,7 +113,7 @@ public final class Main {
       }
     }
     try {
-      CompileOutcome result = compileFull(docs, trace, requireEntry, recordTargets);
+      CompileOutcome result = compileFull(docs, bootDirs, trace, requireEntry, recordTargets);
       Phase writing = trace == null ? null : trace.begin("write-jar", identity(jar), 0);
       try {
         writeJar(jar, result.entries);
@@ -175,18 +178,41 @@ public final class Main {
   private static CompileOutcome compileFull(
       List<Path> paths, Trace trace, boolean requireEntry, Path recordTargets)
       throws IOException, Json.Refused, Codegen.Failure {
+    return compileFull(paths, List.of(), trace, requireEntry, recordTargets);
+  }
+
+  private static CompileOutcome compileFull(
+      List<Path> paths, List<Path> bootDirs, Trace trace, boolean requireEntry, Path recordTargets)
+      throws IOException, Json.Refused, Codegen.Failure {
     Phase compiling = trace == null ? null : trace.begin("compile", "program", 0);
     try {
-      return compileProgram(paths, trace, requireEntry, recordTargets);
+      return compileProgram(paths, bootDirs, trace, requireEntry, recordTargets);
     } finally {
       end(compiling);
     }
   }
 
   private static CompileOutcome compileProgram(
-      List<Path> paths, Trace trace, boolean requireEntry, Path recordTargets)
+      List<Path> paths, List<Path> bootDirs, Trace trace, boolean requireEntry, Path recordTargets)
       throws IOException, Json.Refused, Codegen.Failure {
     Map<String, Doc> program = new LinkedHashMap<>();
+    for (Path bootDir : bootDirs) {
+      if (Files.isDirectory(bootDir)) {
+        List<Path> bootFiles;
+        try (var stream = Files.list(bootDir)) {
+          bootFiles =
+              stream
+                  .filter(p -> p.getFileName().toString().endsWith(".jstg.json"))
+                  .sorted()
+                  .toList();
+        }
+        for (Path bp : bootFiles) {
+          Doc bd = Reader.read(Files.readAllBytes(bp));
+          program.put(bd.module(), bd);
+        }
+      }
+    }
+    Map<String, Doc> userProgram = new LinkedHashMap<>();
     Map<String, Path> docPaths = new LinkedHashMap<>();
     Map<String, byte[]> docBytes = new LinkedHashMap<>();
     for (Path p : paths) {
@@ -212,9 +238,10 @@ public final class Main {
         // The reader recurses on expression depth (review AC13, F5): name the input.
         throw new Json.Refused(p.getFileName() + ": " + TOO_DEEP);
       }
-      if (program.put(d.module(), d) != null) {
+      if (userProgram.put(d.module(), d) != null || (bootDirs.isEmpty() && program.containsKey(d.module()))) {
         throw new Json.Refused(p.getFileName() + ": module " + d.module() + " given twice");
       }
+      program.put(d.module(), d);
       docPaths.put(d.module(), p);
       docBytes.put(d.module(), bytes);
     }
@@ -227,7 +254,7 @@ public final class Main {
     }
     Map<String, byte[]> entries = new TreeMap<>();
     Map<String, List<Map<String, Object>>> targetRows = new TreeMap<>();
-    for (Doc d : program.values()) {
+    for (Doc d : userProgram.values()) {
       Phase module = trace == null ? null : trace.begin("module", identity(d), 0);
       try {
         Map<String, byte[]> emitted =
@@ -269,7 +296,7 @@ public final class Main {
     Phase entry = trace == null ? null : trace.begin("entry-record", "program", 0);
     String entryModule;
     try {
-      entryModule = recordEntry(program, admission, entries, requireEntry);
+      entryModule = recordEntry(userProgram, admission, entries, requireEntry);
     } finally {
       end(entry);
     }

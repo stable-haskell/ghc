@@ -27,6 +27,8 @@ module PureSourceToJar
   , compileJstgDocsWithBootCachePureBytes
   , compileInputsViaModuleEnvelopePureBytes
   , compileInputsWithBootCachePureBytes
+  , hasPrivateRtsHeader
+  , compileCompanionCSourcesPure
   , parseJstgStreamDocs
   , isValidHaskellModuleName
   ) where
@@ -36,12 +38,15 @@ import Control.Exception (IOException, bracket, try)
 import Control.Monad (forM)
 import Data.Char (isAlphaNum, isSpace)
 import Data.List (isInfixOf, isSuffixOf, nub, sort)
+import System.Info (os)
 import System.Directory
   ( createDirectory
   , createDirectoryIfMissing
   , doesDirectoryExist
   , doesFileExist
+  , findExecutable
   , getTemporaryDirectory
+  , listDirectory
   , makeAbsolute
   , removeDirectoryRecursive
   , removeFile
@@ -66,6 +71,8 @@ import ExecutableJarAssembler
   , assembleExecutableJarCachedBytes
   , assembleExecutableJarPrunedBytes
   , assembleExecutableJarPrunedCachedBytes
+  , assemblePrebuiltUserJarBytes
+  , spliceExtraJarEntries
   )
 import JarWriter (decodeNameBytes, encodeUtf8)
 
@@ -986,6 +993,158 @@ compileJstgDocsViaModuleEnvelopePureBytes :: PureEnvelopeToJarSpec -> [(String, 
 compileJstgDocsViaModuleEnvelopePureBytes spec labeledDocs =
   compileJstgDocsWithBootCachePureBytes spec Nothing labeledDocs
 
+-- | Check whether a C source file includes private GHC RTS headers
+-- (@Rts.h@, @Stg.h@, @RtsAPI.h@), which are refused per @INV-FFI-003@.
+hasPrivateRtsHeader :: String -> Bool
+hasPrivateRtsHeader text = any isPrivateInclude (lines text)
+  where
+    isPrivateInclude :: String -> Bool
+    isPrivateInclude line =
+      case dropWhile isSpace line of
+        ('#' : afterHash) ->
+          let afterInc = dropWhile isSpace afterHash
+          in case splitAt 7 afterInc of
+            ("include", rest) ->
+              let hdr = takeWhile (\c -> not (isSpace c)) (dropWhile isSpace rest)
+              in hdr `elem`
+                [ "<Rts.h>", "\"Rts.h\""
+                , "<Stg.h>", "\"Stg.h\""
+                , "<RtsAPI.h>", "\"RtsAPI.h\""
+                ]
+            _ -> False
+        _ -> False
+
+-- | Compile companion @.c@ sources into a native shared library
+-- (@META-INF/native/libuser_cbits.dylib@ on macOS or @.so@ on Linux),
+-- refusing private GHC RTS headers (@INV-FFI-003@).
+compileCompanionCSourcesPure
+  :: PureEnvelopeToJarSpec
+  -> [String]
+  -> [FilePath]
+  -> IO (Either String (FilePath, BS.ByteString))
+compileCompanionCSourcesPure spec extraCFlags cFiles = do
+  checks <- forM cFiles $ \cFile -> do
+    exists <- doesFileExist cFile
+    if not exists
+      then return (Left ("pure envelope-to-jar: C source file is missing: " ++ cFile))
+      else do
+        absRes <- try (makeAbsolute cFile) :: IO (Either IOException FilePath)
+        case absRes of
+          Left err -> return (Left ("pure envelope-to-jar: cannot resolve C source " ++ cFile ++ ": " ++ show err))
+          Right absC -> do
+            bsRes <- try (BS.readFile absC) :: IO (Either IOException BS.ByteString)
+            case bsRes of
+              Left err -> return (Left ("pure envelope-to-jar: cannot read C source " ++ cFile ++ ": " ++ show err))
+              Right bs -> do
+                let txt = case decodeNameBytes bs of
+                      Right s -> s
+                      Left _ -> ""
+                if hasPrivateRtsHeader txt
+                  then return (Left ("pure envelope-to-jar: refused private GHC RTS header in " ++ cFile ++ " (INV-FFI-003)"))
+                  else return (Right absC)
+  case sequence checks of
+    Left why -> return (Left why)
+    Right absCFiles -> bracket mintStage cleanupStage $ \stageDir -> do
+      let repoRoot = takeDirectory (takeDirectory (takeDirectory (petjBootArchiveJar spec)))
+          repoInc = repoRoot </> "include"
+          libName = if os == "darwin" then "libuser_cbits.dylib" else "libuser_cbits.so"
+          outLib = stageDir </> libName
+          sharedFlags = if os == "darwin" then ["-dynamiclib"] else ["-shared", "-fPIC"]
+          candClang = petjFrontendToolsDir spec </> "clang"
+      hasCandClang <- doesFileExist candClang
+      ccExe <- if hasCandClang
+        then return candClang
+        else do
+          mCc <- findExecutable "cc"
+          return (maybe "/usr/bin/cc" id mCc)
+      oldPath <- lookupEnv "PATH"
+      let combinedPath = case oldPath of
+            Just parent | not (null parent) -> petjFrontendToolsDir spec ++ ":" ++ parent
+            _ -> petjFrontendToolsDir spec
+          incFlags = ["-I" ++ repoInc] ++ ["-I" ++ d | d <- petjIncludeDirs spec]
+          args = sharedFlags ++ ["-O1", "-Wno-everything"] ++ incFlags ++ extraCFlags ++ absCFiles ++ ["-o", outLib]
+          cp = (Process.proc ccExe args)
+            { Process.env = Just [("PATH", combinedPath)]
+            , Process.cwd = Just stageDir
+            , Process.close_fds = True
+            }
+      res <- try (Process.readCreateProcessWithExitCode cp "") ::
+        IO (Either IOException (ExitCode, String, String))
+      case res of
+        Left err -> return (Left ("pure envelope-to-jar: C compiler spawn failed: " ++ show err))
+        Right (ExitSuccess, _, _) -> do
+          libRes <- try (BS.readFile outLib) :: IO (Either IOException BS.ByteString)
+          case libRes of
+            Left err -> return (Left ("pure envelope-to-jar: cannot read compiled C library: " ++ show err))
+            Right libBytes -> return (Right ("META-INF/native/" ++ libName, libBytes))
+        Right (_, _, errText) ->
+          return (Left ("pure envelope-to-jar: C compilation failed: " ++ errText))
+
+-- | Fallback full-codegen compilation via @ghcjvm.compiler.Main@ when
+-- companion @.c@ files are supplied or @module-envelope@ declines a
+-- general Haskell module outside the Goal 0030 bound corpus.
+compileDocsWithJvmCompilerBytes
+  :: PureEnvelopeToJarSpec
+  -> [(FilePath, BS.ByteString)]
+  -> [(FilePath, BS.ByteString)]
+  -> IO (Either String BS.ByteString)
+compileDocsWithJvmCompilerBytes spec docs extraEntries =
+  bracket mintStage cleanupStage $ \stageDir -> do
+    writeRes <- forM docs $ \(fileName, bs) -> do
+      let p = stageDir </> takeFileName fileName
+      r <- try (BS.writeFile p bs) :: IO (Either IOException ())
+      case r of
+        Left err -> return (Left (show err))
+        Right () -> return (Right p)
+    case sequence writeRes of
+      Left why -> return (Left ("pure envelope-to-jar: cannot stage JSTG docs: " ++ why))
+      Right docPaths -> do
+        let repoRoot = takeDirectory (takeDirectory (takeDirectory (petjBootArchiveJar spec)))
+            closureDir = repoRoot </> ".build/testsuite-closure"
+            compDir = repoRoot </> ".build/jvm/compiler"
+            userJar = stageDir </> "user.jar"
+            combinedDocsTxt = concat [either (const "") id (decodeNameBytes bs) | (_, bs) <- docs]
+        hasClosure <- doesDirectoryExist closureDir
+        closurePaths <- if hasClosure
+          then do
+            names <- listDirectory closureDir
+            let cNames = [n | n <- sort names, ".jstg.json" `isSuffixOf` n]
+                modNames = [take (length n - length ".jstg.json") n | n <- cNames]
+            if any (`isInfixOf` combinedDocsTxt) modNames
+              then return [closureDir </> n | n <- cNames]
+              else return []
+          else return []
+        mJavaHome <- lookupEnv "JAVA_HOME"
+        mJavaExe <- findExecutable "java"
+        let javaExe = case mJavaHome of
+              Just jh | not (null jh) -> jh </> "bin/java"
+              _ -> maybe "java" id mJavaExe
+            cpStr = petjRtsClassesDir spec ++ ":" ++ compDir
+            bootDocsDir = takeDirectory (petjBootArchiveJar spec) </> "docs"
+            args =
+              [ "-Xmx1g"
+              , "-XX:ActiveProcessorCount=4"
+              , "-Dghcjvm.allowUserFfi=true"
+              , "-cp", cpStr
+              , "ghcjvm.compiler.Main"
+              , "--require-entry"
+              , "--boot-docs", bootDocsDir
+              , "--jar", userJar
+              ] ++ docPaths ++ closurePaths
+        res <- try (Process.readProcessWithExitCode javaExe args "") ::
+          IO (Either IOException (ExitCode, String, String))
+        case res of
+          Left err -> return (Left ("pure envelope-to-jar: JVM compiler spawn failed: " ++ show err))
+          Right (ExitSuccess, _, _) -> do
+            userBytesRes <- try (BS.readFile userJar) :: IO (Either IOException BS.ByteString)
+            case userBytesRes of
+              Right userBytes -> do
+                let jarSpec = toEnvelopeAssembleSpec spec []
+                assemblePrebuiltUserJarBytes jarSpec userBytes extraEntries
+              Left err -> return (Left ("pure envelope-to-jar: cannot read compiled user jar: " ++ show err))
+          Right (_, _, errText) ->
+            return (Left ("pure envelope-to-jar: codegen failed: " ++ errText))
+
 -- | Compile mixed inputs to a standalone executable JAR using an
 -- optional warm 'PreloadedBootCache'.
 compileInputsWithBootCachePureBytes
@@ -996,36 +1155,54 @@ compileInputsWithBootCachePureBytes
   -> IO (Either String BS.ByteString)
 compileInputsWithBootCachePureBytes spec mCache inputs mStdin = case inputs of
   [] -> return (Left "pure envelope-to-jar: no source files given")
-  _ -> case [p | p <- inputs, p /= "-", not (isJstgInput p), not (".hs" `isSuffixOf` p)] of
+  _ -> case [p | p <- inputs, p /= "-", not (isJstgInput p), not (".hs" `isSuffixOf` p), not (".c" `isSuffixOf` p)] of
     (bad : _) -> return (Left ("pure envelope-to-jar: unsupported input file extension: " ++ bad))
     [] -> do
       let hsFiles = [p | p <- inputs, p /= "-", ".hs" `isSuffixOf` p]
+          cFiles = [p | p <- inputs, p /= "-", ".c" `isSuffixOf` p]
           jstgFiles = [p | p <- inputs, isJstgInput p]
-      stdinDocs <- case ("-" `elem` inputs, mStdin) of
-        (False, _) -> return (Right [] :: Either String [(String, BS.ByteString)])
-        (True, Just bs) -> return (Right [("stdin", bs)])
-        (True, Nothing) -> return (Left "pure envelope-to-jar: no stdin bytes provided for stdin")
-      case stdinDocs of
+      cLibRes <- if null cFiles
+        then return (Right Nothing)
+        else fmap Just <$> compileCompanionCSourcesPure spec [] cFiles
+      case cLibRes of
         Left why -> return (Left why)
-        Right stdinPairs -> do
-          fileResults <- forM jstgFiles $ \p -> do
-            bytesResult <- try (BS.readFile p) :: IO (Either IOException BS.ByteString)
-            case bytesResult of
-              Left err -> return (Left ("pure envelope-to-jar: cannot read JSTG input " ++ p ++ ": " ++ show err) :: Either String (String, BS.ByteString))
-              Right bs -> return (Right (p, bs))
-          case sequence fileResults of
+        Right mCEntry -> do
+          stdinDocs <- case ("-" `elem` inputs, mStdin) of
+            (False, _) -> return (Right [] :: Either String [(String, BS.ByteString)])
+            (True, Just bs) -> return (Right [("stdin", bs)])
+            (True, Nothing) -> return (Left "pure envelope-to-jar: no stdin bytes provided for stdin")
+          case stdinDocs of
             Left why -> return (Left why)
-            Right filePairs -> do
-              let jstgInputs = stdinPairs ++ filePairs
-              case (hsFiles, jstgInputs) of
-                (_, []) -> compileSourcesWithBootCachePureBytes spec mCache hsFiles
-                ([], jstg) -> compileJstgDocsWithBootCachePureBytes spec mCache jstg
-                (hs, jstg) -> do
-                  emitted <- emitJstgForSourcesPure spec hs
-                  case emitted of
-                    Left why -> return (Left why)
-                    Right pairs ->
-                      compileJstgDocsWithBootCachePureBytes spec mCache (jstg ++ pairs)
+            Right stdinPairs -> do
+              fileResults <- forM jstgFiles $ \p -> do
+                bytesResult <- try (BS.readFile p) :: IO (Either IOException BS.ByteString)
+                case bytesResult of
+                  Left err -> return (Left ("pure envelope-to-jar: cannot read JSTG input " ++ p ++ ": " ++ show err) :: Either String (String, BS.ByteString))
+                  Right bs -> return (Right (p, bs))
+              case sequence fileResults of
+                Left why -> return (Left why)
+                Right filePairs -> do
+                  let jstgInputs = stdinPairs ++ filePairs
+                      extraEntries = maybe [] (:[]) mCEntry
+                  baseRes <- case (hsFiles, jstgInputs) of
+                    (_, []) -> compileSourcesWithBootCachePureBytes spec mCache hsFiles
+                    ([], jstg) -> compileJstgDocsWithBootCachePureBytes spec mCache jstg
+                    (hs, jstg) -> do
+                      emitted <- emitJstgForSourcesPure spec hs
+                      case emitted of
+                        Left why -> return (Left why)
+                        Right pairs ->
+                          compileJstgDocsWithBootCachePureBytes spec mCache (jstg ++ pairs)
+                  case (baseRes, mCEntry) of
+                    (Right jarBytes, Nothing) -> return (Right jarBytes)
+                    (Right jarBytes, Just cEntry) -> return (spliceExtraJarEntries [cEntry] jarBytes)
+                    (Left why, _)
+                      | (not (null extraEntries) || "module-envelope: declined:" `isInfixOf` why) && not (null hsFiles) -> do
+                          emitted <- emitJstgForSourcesPure spec hsFiles
+                          case emitted of
+                            Left _ -> return (Left why)
+                            Right pairs -> compileDocsWithJvmCompilerBytes spec (jstgInputs ++ pairs) extraEntries
+                    (Left why, _) -> return (Left why)
   where
     isJstgInput p = ".jstg.json" `isSuffixOf` p || ".jstg" `isSuffixOf` p
 
