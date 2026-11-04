@@ -108,10 +108,19 @@ public final class CatchFrame extends Code {
    */
   private static void installHandler(Fiber f, Info handler, Object argument) {
     int raiseMask = f.mask;
-    f.pushW(raiseMask);
-    f.pushInfo(MaskFrame.frame());
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")
+        && (raiseMask != Abi.UNMASKED || f.topIsMaskFrame(raiseMask))) {
+      // Native Exception.cmm:601 only pushes a mask restore frame when
+      // entering the handler from UNMASKED (changing mask to MASKED_INTERRUPTIBLE).
+    } else {
+      f.pushW(raiseMask);
+      f.pushInfo(MaskFrame.frame());
+    }
     f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
     f.r[0] = argument;
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      f.clearStackOverflowFault();
+    }
     f.raised = null;
     f.deliveringAsync = false;
     f.skipAsyncPoll = true;
@@ -172,9 +181,48 @@ public final class CatchFrame extends Code {
       // stack pop), so the restore goes atop the freed slots (popped 1W+3R,
       // push 1W+1R). The install cannot fail.
       Object argument = handlerArgument(f.raised);
+      if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+        if (f.raised != null && HsException.STACK_OVERFLOW.equals(f.raised.tag())) {
+          f.clearFault();
+        }
+        Object resolved = resolveRtsExceptionCaf(argument);
+        if (resolved != null) {
+          argument = resolved;
+        }
+      }
       f.r[1] = closure;
       installHandler(f, trampoline, argument);
       return Abi.CONTINUE;
+    }
+
+    private static Object resolveRtsExceptionCaf(Object arg) {
+      String key = null;
+      if (arg == RtsExceptions.underflow()) {
+        key =
+            "GHC.Internal.Exception.Type.{\"entity\":\"binding\",\"module\":\"GHC.Internal.Exception.Type\",\"name\":\"underflowException\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}";
+      } else if (arg == RtsExceptions.overflow()) {
+        key =
+            "GHC.Internal.Exception.Type.{\"entity\":\"binding\",\"module\":\"GHC.Internal.Exception.Type\",\"name\":\"overflowException\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}";
+      } else if (arg == RtsExceptions.divZero()) {
+        key =
+            "GHC.Internal.Exception.Type.{\"entity\":\"binding\",\"module\":\"GHC.Internal.Exception.Type\",\"name\":\"divZeroException\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}";
+      } else if (arg == RtsExceptions.nonTermination()) {
+        key =
+            "GHC.Internal.Control.Exception.Base.{\"entity\":\"binding\",\"module\":\"GHC.Internal.Control.Exception.Base\",\"name\":\"nonTermination\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}";
+      } else if (arg == RtsExceptions.stackOverflow()) {
+        key =
+            "GHC.Internal.IO.Exception.{\"entity\":\"binding\",\"module\":\"GHC.Internal.IO.Exception\",\"name\":\"stackOverflow\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}";
+      } else if (arg == RtsExceptions.allocationLimitExceeded()) {
+        key =
+            "GHC.Internal.IO.Exception.{\"entity\":\"binding\",\"module\":\"GHC.Internal.IO.Exception\",\"name\":\"allocationLimitExceeded\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}";
+      } else if (arg == RtsExceptions.blockedIndefinitelyOnMVar()) {
+        key =
+            "GHC.Internal.IO.Exception.{\"entity\":\"binding\",\"module\":\"GHC.Internal.IO.Exception\",\"name\":\"blockedIndefinitelyOnMVar\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}";
+      } else if (arg == RtsExceptions.blockedIndefinitelyOnSTM()) {
+        key =
+            "GHC.Internal.IO.Exception.{\"entity\":\"binding\",\"module\":\"GHC.Internal.IO.Exception\",\"name\":\"blockedIndefinitelyOnSTM\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}";
+      }
+      return key == null ? null : CafRegistry.lookup(key);
     }
 
     @Override

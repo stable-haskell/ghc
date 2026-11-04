@@ -1903,9 +1903,18 @@ final class Codegen {
       fillLocalFunValueEnvs(funs, m);
       for (Bind b : let.binds()) {
         if (b.rhs() instanceof ConRhs con) {
-          Local l = m.bind(b.binder());
-          allocate(con.con(), con.args(), m);
-          m.cb.astore(l.slot());
+          if (let.rec()) {
+            Local l = m.locals.get(b.binder().id().key());
+            m.cb.aload(l.slot());
+            allocate(con.con(), con.args(), m);
+            m.cb.dup_x1();
+            m.cb.invokevirtual(CD_THUNK, "publish", MethodTypeDesc.of(CD_void, CD_Object));
+            m.cb.astore(l.slot());
+          } else {
+            Local l = m.bind(b.binder());
+            allocate(con.con(), con.args(), m);
+            m.cb.astore(l.slot());
+          }
         }
       }
       expr(let.body(), k, m);
@@ -1989,6 +1998,15 @@ final class Codegen {
    */
   private void preRegisterRecClosures(LetE let, Method m) throws Failure {
     for (Bind b : let.binds()) {
+      if (b.rhs() instanceof ConRhs) {
+        String key = b.binder().id().key();
+        if (!m.locals.containsKey(key) && !m.zeroWidth.contains(key)) {
+          Local l = m.bind(b.binder());
+          m.cb.invokestatic(CD_THUNK, "linkHolder", MethodTypeDesc.of(CD_THUNK));
+          m.cb.astore(l.slot());
+        }
+        continue;
+      }
       if (!(b.rhs() instanceof Closure cl)) {
         continue;
       }
@@ -2484,6 +2502,10 @@ final class Codegen {
         genericApply(new Val(m.local(f), null), args, k, m);
         return;
       }
+      if (m.zeroWidth.contains(f.key())) {
+        deliver(List.of(), k, m);
+        return;
+      }
       if (k instanceof Tail && m.local(f).ref()) {
         // TL-9: StgApp x [] in tail position enters x. A raw RETURN would
         // publish an unevaluated thunk as this closure's UPDATE payload, and
@@ -2538,6 +2560,10 @@ final class Codegen {
           return;
         }
         throw new Failure("call of " + f + " reached code generation");
+      }
+      if (zeroWidthGlobal(f)) {
+        deliver(List.of(), k, m);
+        return;
       }
       Val sv = staticVal(f, m);
       if (k instanceof Tail && sv.ref()) {

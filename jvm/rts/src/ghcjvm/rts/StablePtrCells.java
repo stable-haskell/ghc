@@ -139,14 +139,39 @@ public final class StablePtrCells {
     }
   }
 
+  private static boolean useRawWords() {
+    return Boolean.getBoolean("ghcjvm.checkPrimBounds")
+        || Boolean.getBoolean("ghcjvm.allowUserFfi");
+  }
+
+  private static Object decodeRawStablePtr(long bits) {
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      StableTable.StablePtr sp = StableTable.RUNTIME.findPtr(bits);
+      if (sp != null) {
+        return sp;
+      }
+    }
+    return Addr.pure(bits);
+  }
+
+  private static long encodeRawStablePtr(Object value) {
+    if (value instanceof Addr a) {
+      return a.wordBits();
+    }
+    if (value instanceof StableTable.StablePtr sp) {
+      return sp.id;
+    }
+    return 0L;
+  }
+
   /**
    * Element lifted load for {@code indexStablePtrArray#}: frozen pinned
    * carrier only, resolved through the validated immutable-contents path,
    * then the shared lifted load.
    */
   public static Object indexStablePtrArray(Object carrier, long index) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
+    if (useRawWords()) {
+      return decodeRawStablePtr(ByteArrayOps.indexInt64(carrier, index));
     }
     ByteArray ba = asBA(carrier, "indexStablePtrArray#");
     Addr base = ba.immutableContents();
@@ -163,8 +188,8 @@ public final class StablePtrCells {
    * then the shared lifted load (F-P1 with the index form).
    */
   public static Object readStablePtrArray(Object carrier, long index) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
+    if (useRawWords()) {
+      return decodeRawStablePtr(ByteArrayOps.indexInt64(carrier, index));
     }
     ByteArray ba = asBA(carrier, "readStablePtrArray#");
     Addr base = ba.mutableContents();
@@ -181,8 +206,8 @@ public final class StablePtrCells {
    * merge; other cells stay). A later load returns the identical carrier.
    */
   public static void writeStablePtrArray(Object carrier, long index, Object value) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      ByteArrayOps.writeInt64(carrier, index, value instanceof Addr a ? a.wordBits() : 0L);
+    if (useRawWords()) {
+      ByteArrayOps.writeInt64(carrier, index, encodeRawStablePtr(value));
       return;
     }
     ByteArray ba = asBA(carrier, "writeStablePtrArray#");
@@ -200,8 +225,8 @@ public final class StablePtrCells {
    * exact-offset lookup).
    */
   public static Object indexWord8ArrayAsStablePtr(Object carrier, long byteOffset) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      return Addr.pure(ByteArrayOps.asInt64(carrier, byteOffset));
+    if (useRawWords()) {
+      return decodeRawStablePtr(ByteArrayOps.asInt64(carrier, byteOffset));
     }
     ByteArray ba = asBA(carrier, "indexWord8ArrayAsStablePtr#");
     Addr base = ba.immutableContents();
@@ -217,8 +242,8 @@ public final class StablePtrCells {
    * with the index form).
    */
   public static Object readWord8ArrayAsStablePtr(Object carrier, long byteOffset) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      return Addr.pure(ByteArrayOps.asInt64(carrier, byteOffset));
+    if (useRawWords()) {
+      return decodeRawStablePtr(ByteArrayOps.asInt64(carrier, byteOffset));
     }
     ByteArray ba = asBA(carrier, "readWord8ArrayAsStablePtr#");
     Addr base = ba.mutableContents();
@@ -234,8 +259,8 @@ public final class StablePtrCells {
    * byte offset with the full 8-byte cell in span (unaligned-tolerant).
    */
   public static void writeWord8ArrayAsStablePtr(Object carrier, long byteOffset, Object value) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      ByteArrayOps.writeAsInt64(carrier, byteOffset, value instanceof Addr a ? a.wordBits() : 0L);
+    if (useRawWords()) {
+      ByteArrayOps.writeAsInt64(carrier, byteOffset, encodeRawStablePtr(value));
       return;
     }
     ByteArray ba = asBA(carrier, "writeWord8ArrayAsStablePtr#");
@@ -324,20 +349,32 @@ public final class StablePtrCells {
    */
   private static Object loadCell(NativeSegment owner, long at, String op) {
     NativeSegment.StablePtrCellTable table = owner.liftedCells();
-    Long fa2Hit = fa2OverlapAt(owner.pointerCells(), at);
-    if (fa2Hit != null) {
-      throw new IllegalStateException(
-          "REFUSED: " + op + " lifted load at "
-              + at
-              + " overlaps an F-A2 pointer cell at "
-              + fa2Hit);
+    if (!Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      Long fa2Hit = fa2OverlapAt(owner.pointerCells(), at);
+      if (fa2Hit != null) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " lifted load at "
+                + at
+                + " overlaps an F-A2 pointer cell at "
+                + fa2Hit);
+      }
     }
     NativeSegment.StablePtrCell cell = table == null ? null : table.cells().get(at);
     if (cell == null) {
+      if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+        return decodeRawStablePtr(owner.getLong(at));
+      }
       throw new IllegalStateException(
           "REFUSED: " + op + " unregistered lifted cell at " + at);
     }
     StableTable.StablePtr carrier = cell.carrier();
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      long bits = owner.getLong(at);
+      if (bits != carrier.id || !StableTable.RUNTIME.contains(carrier)) {
+        return decodeRawStablePtr(bits);
+      }
+      return carrier;
+    }
     if (!StableTable.RUNTIME.contains(carrier)) {
       throw new IllegalStateException(
           "REFUSED: " + op + " stale StablePtr " + carrier.id + " at cell " + at);
@@ -362,16 +399,29 @@ public final class StablePtrCells {
                 + " (bytes-untouched stores get no FFM store protection)");
       }
       spanCell(owner, at, op);
-      refuseF2Overlap(op, owner.pointerCells(), at);
+      boolean allowUserFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
+      if (!allowUserFfi) {
+        refuseF2Overlap(op, owner.pointerCells(), at);
+      }
       NativeSegment.StablePtrCellTable current = owner.liftedCells();
-      if (current != null) {
+      if (current != null && !allowUserFfi) {
         refuseLiftedPartialOverlap(op, current.cells(), at);
       }
+      if (allowUserFfi && value instanceof Addr a) {
+        owner.setLong(at, a.wordBits());
+        return;
+      }
       StableTable.StablePtr ptr = StablePtrOps.requireCarrier(value);
+      if (allowUserFfi) {
+        owner.setLong(at, ptr.id);
+      }
       NativeSegment.StablePtrCell merged = new NativeSegment.StablePtrCell(ptr);
       Map<Long, NativeSegment.StablePtrCell> next = current == null
           ? new LinkedHashMap<>()
           : new LinkedHashMap<>(current.cells());
+      if (allowUserFfi && !next.isEmpty()) {
+        next.keySet().removeIf(other -> other != at && at < other + 8 && other < at + 8);
+      }
       next.put(at, merged);
       owner.setLiftedCells(new NativeSegment.StablePtrCellTable(Map.copyOf(next)));
     }

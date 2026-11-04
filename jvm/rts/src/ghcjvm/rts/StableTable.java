@@ -117,6 +117,10 @@ public final class StableTable {
     return ptrs.get(carrier.id) == carrier;
   }
 
+  StablePtr findPtr(long id) {
+    return ptrs.get(id);
+  }
+
   /**
    * GC-trace accessor (Goal 0024 weak family, U-STABLE-ENUM). Copy of
    * the live stable pointers (freed ids are already removed from the

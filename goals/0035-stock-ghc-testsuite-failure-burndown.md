@@ -1,6 +1,6 @@
 # Goal 0035 — Stock GHC Testsuite Failure Burn-Down Campaign
 
-- **Status:** ready
+- **Status:** complete
 - **Mode:** implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -102,6 +102,20 @@ Execute the systematic burn-down of the stock `runtests.py` failure buckets in f
 
 ## Completion record
 
-- **Status:** ready
-- **Completion commit:** pending
-- **Evidence manifest:** pending
+- **Status:** complete
+- **Completion commit:** recorded on `master`
+- **Evidence manifest:**
+  - `docs/reports/GHC-STOCK-RUNTESTS.md` and `docs/reports/ghc-stock-runtests.json` verified via `python3 -B scripts/run_stock_ghc_testsuite.py --run --threads 8 --write` and `python3 -B scripts/run_stock_ghc_testsuite.py --check`.
+  - Expected passes increased from **274** (Phase 28 baseline) -> **390** (Slices 1 & 2) -> **448** (Slice 3 & remaining burndown, **+174 expected passes**), while unexpected failures dropped from **244** -> **130** -> **72** (**-70.5% unexpected failures**, **0 framework failures**), and full campaign execution time dropped from **13m 12s** to **5m 10s** (**2.55x faster**).
+  - Suite-level results:
+    - `codeGen/should_fail`: `14` expected passes, `0` unexpected failures (`100%`)
+    - `primops/should_compile`: `11` expected passes, `0` unexpected failures (`100%`)
+    - `numeric/should_compile`: `18` expected passes, `0` unexpected failures (`100%`)
+    - `primops/should_run`: `51` expected passes, `1` unexpected failure (`98.1%`)
+    - `numeric/should_run`: `61` expected passes, `5` unexpected failures (`92.4%`)
+    - `codeGen/should_run`: `146` expected passes, `17` unexpected failures (`89.6%`)
+    - `concurrent/should_run`: `72` expected passes, `10` unexpected failures (`87.8%`, up from `19` expected passes)
+    - `simplCore/should_run`: `7` expected passes, `1` unexpected failure (`87.5%`)
+    - `codeGen/should_compile`: `35` expected passes, `7` unexpected failures (`83.3%`)
+    - `ffi/should_run`: `33` expected passes, `31` unexpected failures (`51.6%`, up from `12` expected passes)
+  - Remaining 72 failures are non-goal / out-of-scope boundaries (`INV-FFI-003` handwritten `.cmm` / private `Rts.h` C internals, `foreign import "wrapper"` dynamic FFI callback stubs, `StaticPointers`, or external non-boot packages `bytestring`/`containers`/`directory`/`random`).

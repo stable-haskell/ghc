@@ -42,12 +42,15 @@ public final class Dispatcher {
     // W1.6 DO-2: raise gate at Dispatcher.run entry — committed raise before
     // any CONTINUE body / new delivery decision.
     int status = f.deliveringAsync ? Abi.RAISE : Abi.CONTINUE;
+    int tick = 0;
     while (true) {
       switch (status) {
         case Abi.CONTINUE -> {
           // O2-3: drain before READY→RUNNING so an applyWake cannot leave READY
           // across the rest of this dispatch iteration (park would throw).
-          drainAtSafePoint(f);
+          if (!ALLOW_USER_FFI || ((tick++ & 1023) == 0)) {
+            drainAtSafePoint(f);
+          }
           // Inbox drain may commit deliveringAsync on the running fiber; re-check
           // before READY→RUNNING / f.next (DO-2 companion to pollAsync gate).
           if (f.deliveringAsync) {
@@ -193,7 +196,17 @@ public final class Dispatcher {
    *
    * <p>Returns RAISE when delivered, else -1. Never uses Java interruption.
    */
+  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+
   private static int pollAsync(Fiber f, String site) {
+    if (ALLOW_USER_FFI
+        && !f.deliveringAsync
+        && !f.allocLimitEnabled
+        && !f.skipAsyncPoll
+        && f.deferredAsync == null
+        && !f.hasPendingAsync()) {
+      return -1;
+    }
     synchronized (RtsLock.LOCK) {
       return pollAsyncLocked(f, site);
     }
@@ -205,6 +218,15 @@ public final class Dispatcher {
     // a committed deliveringAsync (inbox drain / throwTo may set it mid-loop).
     if (f.deliveringAsync) {
       return Abi.RAISE;
+    }
+    if (f.allocLimitEnabled && f.allocCounter.get() < 0L) {
+      f.allocCounter.set(300L * 1024L);
+      f.enqueueAsync(
+          new AsyncReq(
+              0L,
+              new HsException(HsException.USER, RtsExceptions.allocationLimitExceeded()),
+              "allocLimit",
+              null));
     }
     if (f.skipAsyncPoll) {
       f.skipAsyncPoll = false;

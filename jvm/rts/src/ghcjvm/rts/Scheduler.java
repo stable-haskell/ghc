@@ -38,7 +38,25 @@ public final class Scheduler implements Waker {
    * cannot corrupt or lose entries. All Scheduler appends also hold
    * {@link RtsLock#LOCK}; resource classes may append via the synchronized list.
    */
-  public final List<String> trace = Collections.synchronizedList(new ArrayList<>());
+  public final List<String> trace =
+      Boolean.getBoolean("ghcjvm.allowUserFfi")
+          ? new java.util.AbstractList<String>() {
+              @Override
+              public boolean add(String s) {
+                return false;
+              }
+
+              @Override
+              public String get(int index) {
+                throw new IndexOutOfBoundsException();
+              }
+
+              @Override
+              public int size() {
+                return 0;
+              }
+            }
+          : Collections.synchronizedList(new ArrayList<>());
 
   public final List<Capability> caps = new ArrayList<>();
 
@@ -510,7 +528,8 @@ public final class Scheduler implements Waker {
     if (cap < 0 || cap >= caps.size()) {
       throw new IllegalArgumentException("forkConfigured: cap " + cap);
     }
-    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    int childStackLimit = Boolean.getBoolean("ghcjvm.allowUserFfi") ? parent.stackLimit() : 64;
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, childStackLimit, false);
     f.capId = cap;
     f.mask = parent.mask;
     f.scheduler = this;
@@ -1550,11 +1569,127 @@ public final class Scheduler implements Waker {
     gate.state = FiberState.BLOCKED;
     gate.next = ReEnter.frame();
     ThreadCensus.CollectResult result = Weak.servicePassIfOwed(this, gate);
-    if (result == null || result.pass == null || result.pass.deathRecords.isEmpty()) {
+    if (result == null || result.pass == null) {
+      return result;
+    }
+    if (result.pass.deathRecords.isEmpty()) {
+      wakeDeadlockedFibers(result, f);
       return result;
     }
     spawnFinalizerFibers(c, f, result.pass.deathRecords);
     return result;
+  }
+
+  boolean wakeDeadlockedFibers(ThreadCensus.CollectResult result, Fiber exclude) {
+    if (!Boolean.getBoolean("ghcjvm.allowUserFfi")
+        || result == null
+        || result.pass == null
+        || result.pass.aborted
+        || !result.pass.deathRecords.isEmpty()) {
+      return false;
+    }
+    RootSnapshot snap = result.pass.censusSnapshot();
+    boolean[] retained = result.pass.censusRetainedCopy();
+    if (snap == null || retained == null) {
+      return false;
+    }
+    List<Fiber> owners = snap.fiberOwners();
+    boolean wokeAny = false;
+    synchronized (RtsLock.LOCK) {
+      for (int i = 0; i < owners.size() && i < retained.length; i++) {
+        if (retained[i]) {
+          continue;
+        }
+        Fiber bf = owners.get(i);
+        if (bf == null || bf == exclude || bf.state != FiberState.BLOCKED) {
+          continue;
+        }
+        Object block = bf.blockedOn;
+        Object payload;
+        if (block instanceof Thunk) {
+          payload = RtsExceptions.nonTermination();
+        } else if (block instanceof StmRetryGroup || block instanceof TVar) {
+          payload = RtsExceptions.blockedIndefinitelyOnSTM();
+        } else if (block instanceof MVar || block instanceof ThrowToBlocker) {
+          payload = RtsExceptions.blockedIndefinitelyOnMVar();
+        } else {
+          continue;
+        }
+        CancelResult cr = bf.clearBlockForAsync();
+        if (cr == CancelResult.REMOVED) {
+          bf.deliveringAsync = true;
+          bf.raised = new HsException(HsException.USER, payload);
+          if (ready(bf)) {
+            wokeAny = true;
+          }
+        }
+      }
+    }
+    return wokeAny;
+  }
+
+  boolean serviceIdleAllowUserFfi(Fiber root) {
+    if (!Boolean.getBoolean("ghcjvm.allowUserFfi")
+        || caps.size() != 1
+        || root == null
+        || root.state != FiberState.BLOCKED
+        || !Dispatcher.hasResumeNext(root.next)) {
+      return false;
+    }
+    if (Weak.isPendingPass()) {
+      ThreadCensus.CollectResult result = serviceBlockBoundaryPass(root);
+      if (result != null && result.pass != null && !result.pass.deathRecords.isEmpty()) {
+        return true;
+      }
+      if (wakeDeadlockedFibers(result, null)) {
+        return true;
+      }
+    }
+    synchronized (RtsLock.LOCK) {
+      if (!caps.get(0).runq.isEmpty()) {
+        return true;
+      }
+      for (int preferNonRoot = 0; preferNonRoot < 2; preferNonRoot++) {
+        for (int pass = 0; pass < 2; pass++) {
+          for (Fiber bf : registry) {
+            if ((preferNonRoot == 0) != (bf != root)) {
+              continue;
+            }
+            if (bf.state != FiberState.BLOCKED) {
+              continue;
+            }
+            Object block = bf.blockedOn;
+            Object payload;
+            if (pass == 0) {
+              if (block instanceof Thunk) {
+                payload = RtsExceptions.nonTermination();
+              } else if (block instanceof StmRetryGroup || block instanceof TVar) {
+                payload = RtsExceptions.blockedIndefinitelyOnSTM();
+              } else if (block instanceof MVar) {
+                payload = RtsExceptions.blockedIndefinitelyOnMVar();
+              } else {
+                continue;
+              }
+            } else {
+              if (block instanceof ThrowToBlocker) {
+                payload = RtsExceptions.blockedIndefinitelyOnMVar();
+              } else {
+                continue;
+              }
+            }
+            CancelResult cr = bf.clearBlockForAsync();
+            if (cr == CancelResult.REMOVED) {
+              bf.deliveringAsync = true;
+              bf.raised = new HsException(HsException.USER, payload);
+              if (ready(bf)) {
+                return true;
+              }
+            }
+          }
+        }
+      }
+    }
+    return false;
   }
 
   /**
@@ -1692,7 +1827,8 @@ public final class Scheduler implements Waker {
         if (d.action == null) {
           continue;
         }
-        Fiber fin = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+        int finStackLimit = Boolean.getBoolean("ghcjvm.allowUserFfi") ? 1_048_576 : 64;
+        Fiber fin = new Fiber(Abi.DEFAULT_FUEL, finStackLimit, false);
         fin.capId = 0;
         fin.mask = Abi.UNMASKED;
         fin.scheduler = this;
@@ -1919,7 +2055,9 @@ public final class Scheduler implements Waker {
     }
     unbindOtherCaps(c, self);
     bindCarrier(capId);
-    pollIngress();
+    if (!Boolean.getBoolean("ghcjvm.allowUserFfi") || c.runq.isEmpty()) {
+      pollIngress();
+    }
     // D-015: one owner activity spans drain, dequeue, STM resume, runOne,
     // and status/ack/cleanup — no unowned dequeue gap.
     OwnerActivity act = beginOwnerActivity(c);

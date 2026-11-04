@@ -417,6 +417,45 @@ public final class Linker {
    * dependencies) refuses the launch like the main entry does; only true
    * metadata absence skips.
    */
+  private static final String[][] RTS_EXCEPTION_CAFS = {
+    {"GHC.Internal.Exception.Type", "underflowException"},
+    {"GHC.Internal.Exception.Type", "overflowException"},
+    {"GHC.Internal.Exception.Type", "divZeroException"},
+    {"GHC.Internal.Control.Exception.Base", "nonTermination"},
+    {"GHC.Internal.IO.Exception", "stackOverflow"},
+    {"GHC.Internal.IO.Exception", "heapOverflow"},
+    {"GHC.Internal.IO.Exception", "allocationLimitExceeded"},
+    {"GHC.Internal.IO.Exception", "blockedIndefinitelyOnMVar"},
+    {"GHC.Internal.IO.Exception", "blockedIndefinitelyOnSTM"},
+  };
+
+  private List<Binding> reachExtraExceptionRoots(List<String> startModules)
+      throws Refused, Json.Refused {
+    if (!Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      return List.of();
+    }
+    List<Binding> found = new ArrayList<>();
+    for (String[] pair : RTS_EXCEPTION_CAFS) {
+      Binding b = findEntry(pair[0], pair[1]);
+      if (b != null && "caf".equals(b.entry().get("kind"))) {
+        reach(key(b.entry().get("id")));
+        if (!startModules.contains(b.module())) {
+          startModules.add(b.module());
+        }
+        found.add(b);
+      }
+    }
+    return found;
+  }
+
+  private void registerExtraExceptionRoots(List<Binding> extras) throws Refused, Json.Refused {
+    for (Binding b : extras) {
+      String k = key(b.entry().get("id"));
+      int label = Json.num(b.entry().get("label"), "label");
+      cafCell("rts exception root " + b.module(), b.module(), k, label);
+    }
+  }
+
   public Info[] linkUnion(
       String module, String name, int arity, List<String> argReps, List<String> resultReps,
       String module2, String name2, int arity2, List<String> argReps2, List<String> resultReps2)
@@ -444,16 +483,19 @@ public final class Linker {
       reach(key(second.entry().get("id")));
     }
     Map<String, Object> e = entry.entry();
+    List<String> starts = new ArrayList<>();
+    starts.add(module);
     if (second != null) {
-      planStarts(java.util.List.of(module, second.module()));
-    } else {
-      plan(module);
+      starts.add(second.module());
     }
+    List<Binding> extraExc = reachExtraExceptionRoots(starts);
+    planStarts(starts);
     Code entryCode;
     CafRegistry.beginLinkStage();
     try {
       entryCode = instance(module);
       fillCafs();
+      registerExtraExceptionRoots(extraExc);
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
       CafRegistry.abortLinkStageIfActive();
@@ -490,15 +532,18 @@ public final class Linker {
       checkEntryShape(second, module2, name2, arity2, argReps2, resultReps2);
       reach(key(second.entry().get("id")));
     }
+    List<String> starts = new ArrayList<>();
+    starts.add(module);
     if (second != null) {
-      planStarts(java.util.List.of(module, second.module()));
-    } else {
-      plan(module);
+      starts.add(second.module());
     }
+    List<Binding> extraExc = reachExtraExceptionRoots(starts);
+    planStarts(starts);
     CafRegistry.beginLinkStage();
     try {
       instance(entry.module());
       fillCafs();
+      registerExtraExceptionRoots(extraExc);
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
       CafRegistry.abortLinkStageIfActive();
@@ -569,16 +614,19 @@ public final class Linker {
       reach(key(second.entry().get("id")));
     }
     Map<String, Object> e = entry.entry();
+    List<String> starts = new ArrayList<>();
+    starts.add(entry.module());
     if (second != null) {
-      planStarts(java.util.List.of(entry.module(), second.module()));
-    } else {
-      plan(entry.module());
+      starts.add(second.module());
     }
+    List<Binding> extraExc = reachExtraExceptionRoots(starts);
+    planStarts(starts);
     Code entryCode;
     CafRegistry.beginLinkStage();
     try {
       entryCode = instance(entry.module());
       fillCafs();
+      registerExtraExceptionRoots(extraExc);
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
       CafRegistry.abortLinkStageIfActive();
@@ -618,15 +666,18 @@ public final class Linker {
           List.of(), List.of("lifted"));
       reach(key(second.entry().get("id")));
     }
+    List<String> starts = new ArrayList<>();
+    starts.add(entry.module());
     if (second != null) {
-      planStarts(java.util.List.of(entry.module(), second.module()));
-    } else {
-      plan(entry.module());
+      starts.add(second.module());
     }
+    List<Binding> extraExc = reachExtraExceptionRoots(starts);
+    planStarts(starts);
     CafRegistry.beginLinkStage();
     try {
       instance(entry.module());
       fillCafs();
+      registerExtraExceptionRoots(extraExc);
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
       CafRegistry.abortLinkStageIfActive();
@@ -1363,6 +1414,26 @@ public final class Linker {
     }
   }
 
+  private final Map<String, Map<String, Map<String, Object>>> staticDefsByModule = new HashMap<>();
+
+  private Map<String, Map<String, Object>> moduleStaticDefs(String module)
+      throws Refused, Json.Refused {
+    Map<String, Map<String, Object>> map = staticDefsByModule.get(module);
+    if (map != null) {
+      return map;
+    }
+    map = new HashMap<>();
+    for (Object d : Json.arr(manifests.get(module).get("static_defs"), "static_defs")) {
+      Map<String, Object> dm = Json.obj(d, "static_def");
+      String dk = key(dm.get("id"));
+      if (map.put(dk, dm) != null) {
+        throw new Refused("duplicate static definition " + prettyKey(dk));
+      }
+    }
+    staticDefsByModule.put(module, map);
+    return map;
+  }
+
   /**
    * First visit to a static: run every check, resolve every argument, record its plan. Returns its static successors
    * in field order. Targets are resolved before the reference-in-word check, like the old builder.
@@ -1372,16 +1443,7 @@ public final class Linker {
     if (b == null) {
       throw new Refused("missing identity " + prettyKey(k));
     }
-    Map<String, Object> def = null;
-    for (Object d : Json.arr(manifests.get(b.module()).get("static_defs"), "static_defs")) {
-      Map<String, Object> dm = Json.obj(d, "static_def");
-      if (key(dm.get("id")).equals(k)) {
-        if (def != null) {
-          throw new Refused("duplicate static definition " + prettyKey(k));
-        }
-        def = dm;
-      }
-    }
+    Map<String, Object> def = moduleStaticDefs(b.module()).get(k);
     if (def == null) {
       throw new Refused("reachable binding " + prettyKey(k) + " is not a static constructor");
     }

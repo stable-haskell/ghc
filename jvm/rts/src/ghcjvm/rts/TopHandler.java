@@ -101,6 +101,10 @@ public final class TopHandler {
       return "ghc-internal:GHC.Internal.IO.Exception.IOError:\n\n"
           + "awaitEvent: invalid argument (Bad file descriptor)";
     }
+    if (payload == RtsExceptions.allocationLimitExceeded()) {
+      return "ghc-internal:GHC.Internal.IO.Exception.SomeAsyncException:\n\n"
+          + "allocation limit exceeded";
+    }
     if (payload instanceof Con con) {
       return con.info.name;
     }

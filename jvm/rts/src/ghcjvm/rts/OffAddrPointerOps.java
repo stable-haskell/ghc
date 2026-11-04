@@ -60,6 +60,9 @@ public final class OffAddrPointerOps {
           "REFUSED: Word8OffAddrAsAddr load with null Addr");
     }
     if ((byteOffset & 7L) != 0L) {
+      if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+        return base.readAddrOffByteOffset(byteOffset);
+      }
       throw new IllegalStateException(
           "REFUSED: Word8OffAddrAsAddr load at unaligned byte offset "
               + byteOffset

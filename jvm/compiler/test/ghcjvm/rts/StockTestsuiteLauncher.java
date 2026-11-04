@@ -71,7 +71,6 @@ public final class StockTestsuiteLauncher {
         } catch (Linker.Refused noZcMain) {
           if (noZcMain.getMessage() != null
               && noZcMain.getMessage().startsWith("no exported root binding ")) {
-            linker = new Linker(jarFiles);
             roots = linker.linkUnion(mod, name, 1, List.of(), List.of("lifted"),
                 "GHC.Internal.TopHandler", "flushStdHandles", 1, List.of(), List.of("lifted"));
           } else {
@@ -112,7 +111,7 @@ public final class StockTestsuiteLauncher {
       return;
     }
     int status = Main.runIo(jar, roots[0], roots[1], Abi.DEFAULT_FUEL,
-        Abi.DEFAULT_STACK_LIMIT, false, false, linker, captured);
+        2_097_152, false, false, linker, captured);
     if (status == Main.SIGNAL_TERMINAL_PENDING) {
       status = Main.deliverSignalTerminal();
     }

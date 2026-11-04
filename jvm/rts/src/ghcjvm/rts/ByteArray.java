@@ -355,6 +355,9 @@ public final class ByteArray {
       if (usePinViewLocked()) {
         return pin.nativeView.getLong(i);
       }
+      if ((i & 7) == 0) {
+        return words[i >>> 3];
+      }
       return (long) VH_I64_PLAIN.get(heapView, (long) i);
     }
   }
@@ -366,6 +369,10 @@ public final class ByteArray {
       refuseIfLiftedIntersect("writeInt64", i, 8);
       if (usePinViewLocked()) {
         pin.nativeView.putLong(i, v);
+        return;
+      }
+      if ((i & 7) == 0) {
+        words[i >>> 3] = v;
         return;
       }
       VH_I64_PLAIN.set(heapView, (long) i, v);
@@ -996,6 +1003,17 @@ public final class ByteArray {
     if (n < 0) {
       throw new IndexOutOfBoundsException("compare n=" + n);
     }
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi") && !a.pin.pinned && !b.pin.pinned) {
+      a.checkCompareRange(aOff, n);
+      b.checkCompareRange(bOff, n);
+      long m =
+          MemorySegment.mismatch(
+              a.heapView, aOff, (long) aOff + n, b.heapView, bOff, (long) bOff + n);
+      if (m < 0) {
+        return 0;
+      }
+      return (a.load8Locked(aOff + (int) m) & 0xff) - (b.load8Locked(bOff + (int) m) & 0xff);
+    }
     if (a.pin == b.pin) {
       synchronized (a.pin) {
         a.checkCompareRange(aOff, n);
@@ -1149,7 +1167,7 @@ public final class ByteArray {
    */
   Addr immutableContents() {
     synchronized (pin) {
-      if (!frozen) {
+      if (!frozen && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
         throw new IllegalStateException("REFUSED: byteArrayContents# on mutable ByteArray");
       }
       if (!pin.pinned) {

@@ -52,6 +52,12 @@ public final class StablePtrOps {
   }
 
   private static StableTable.StablePtr requireRuntimePtr(Object carrier) {
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi") && carrier instanceof Addr addr) {
+      StableTable.StablePtr found = StableTable.RUNTIME.findPtr(addr.wordBits());
+      if (found != null) {
+        return found;
+      }
+    }
     if (!(carrier instanceof StableTable.StablePtr ptr)) {
       throw new IllegalStateException("REFUSED: non-StablePtr carrier "
           + (carrier == null ? "null" : carrier.getClass().getName()));

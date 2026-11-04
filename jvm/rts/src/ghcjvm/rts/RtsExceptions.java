@@ -205,4 +205,14 @@ public final class RtsExceptions {
   public static Con awaitEventBadFd() {
     return AWAIT_EVENT_BAD_FD;
   }
+
+  private static final Info ALLOCATION_LIMIT_EXCEEDED_INFO =
+      Info.constructor("rts-placeholder:allocationLimitExceeded", 1, new byte[0]);
+
+  private static final Con ALLOCATION_LIMIT_EXCEEDED =
+      new Con.C0(ALLOCATION_LIMIT_EXCEEDED_INFO);
+
+  public static Con allocationLimitExceeded() {
+    return ALLOCATION_LIMIT_EXCEEDED;
+  }
 }

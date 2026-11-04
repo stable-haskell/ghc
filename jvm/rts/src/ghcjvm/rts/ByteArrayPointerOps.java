@@ -60,13 +60,18 @@ package ghcjvm.rts;
 public final class ByteArrayPointerOps {
   private ByteArrayPointerOps() {}
 
+  private static boolean useRawWords() {
+    return Boolean.getBoolean("ghcjvm.checkPrimBounds")
+        || Boolean.getBoolean("ghcjvm.allowUserFfi");
+  }
+
   /**
    * Element pointer load for {@code indexAddrArray#}: frozen pinned carrier
    * only, resolved through the validated immutable-contents path, then the
    * frozen F-A2 element load.
    */
   public static Addr indexAddrArray(Object carrier, long index) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+    if (useRawWords()) {
       return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
     }
     return immutableBase(carrier, "indexAddrArray#").readAddrOff(index);
@@ -78,7 +83,7 @@ public final class ByteArrayPointerOps {
    * frozen F-A2 element load.
    */
   public static Addr readAddrArray(Object carrier, long index) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+    if (useRawWords()) {
       return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
     }
     return mutableBase(carrier, "readAddrArray#").readAddrOff(index);
@@ -90,7 +95,7 @@ public final class ByteArrayPointerOps {
    * stale-refuses unless the trusted producer registered the cell.
    */
   public static void writeAddrArray(Object carrier, long index, Addr value) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+    if (useRawWords()) {
       ByteArrayOps.writeInt64(carrier, index, value == null ? 0L : value.wordBits());
       return;
     }
@@ -107,7 +112,7 @@ public final class ByteArrayPointerOps {
    * exact F-A2 delegation on aligned offsets, loud refusal on unaligned ones.
    */
   public static Addr indexWord8ArrayAsAddr(Object carrier, long byteOffset) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+    if (useRawWords()) {
       return Addr.pure(ByteArrayOps.asInt64(carrier, byteOffset));
     }
     Addr base = immutableBase(carrier, "indexWord8ArrayAsAddr#");
@@ -119,7 +124,7 @@ public final class ByteArrayPointerOps {
    * exact F-A2 delegation on aligned offsets, loud refusal on unaligned ones.
    */
   public static Addr readWord8ArrayAsAddr(Object carrier, long byteOffset) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+    if (useRawWords()) {
       return Addr.pure(ByteArrayOps.asInt64(carrier, byteOffset));
     }
     Addr base = mutableBase(carrier, "readWord8ArrayAsAddr#");
@@ -131,7 +136,7 @@ public final class ByteArrayPointerOps {
    * store of the value's machine word at {@code base + byteOffset}.
    */
   public static void writeWord8ArrayAsAddr(Object carrier, long byteOffset, Addr value) {
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+    if (useRawWords()) {
       ByteArrayOps.writeAsInt64(carrier, byteOffset, value == null ? 0L : value.wordBits());
       return;
     }

@@ -400,11 +400,25 @@ public final class UpstreamTestsuiteBatchDriver {
         closureDocs.add(Path.of(s));
       }
     } else {
-      closureDocs =
-          List.of(
-              root.resolve("tests/boot-closure-services/closure/GHC.Internal.Prim.Panic.jstg.json"),
-              root.resolve("tests/weak-qual-src/closure/GHC.Internal.System.Mem.jstg.json"),
-              root.resolve("s0-prep/managed-span/closure/GHC.Internal.Control.Monad.jstg.json"));
+      closureDocs = new ArrayList<>();
+      closureDocs.add(
+          root.resolve("tests/boot-closure-services/closure/GHC.Internal.Prim.Panic.jstg.json"));
+      closureDocs.add(
+          root.resolve("tests/weak-qual-src/closure/GHC.Internal.System.Mem.jstg.json"));
+      closureDocs.add(
+          root.resolve("s0-prep/managed-span/closure/GHC.Internal.Control.Monad.jstg.json"));
+      Path extraClosureDir = root.resolve(".build/testsuite-closure");
+      if (Files.isDirectory(extraClosureDir)) {
+        try (java.util.stream.Stream<Path> s = Files.list(extraClosureDir)) {
+          closureDocs.addAll(
+              s.filter(p -> p.getFileName().toString().endsWith(".jstg.json"))
+                  .sorted()
+                  .toList());
+        } catch (IOException e) {
+          fatal("cannot list extra closure dir " + extraClosureDir + ": " + e.getMessage());
+          return;
+        }
+      }
     }
     for (Path p : closureDocs) {
       if (!Files.isRegularFile(p)) {
@@ -493,8 +507,37 @@ public final class UpstreamTestsuiteBatchDriver {
     }
 
     // Once per batch: compile the 3 closure docs against the frozen program
-    // and merge them into the shared boot entries.
+    // and merge them into the shared boot entries, plus recompile boot modules
+    // that benefit from closure docs or allowUserFfi.
+    System.setProperty("ghcjvm.allowUserFfi", "true");
     Map<String, byte[]> sharedBootEntries = new LinkedHashMap<>(bootEntries);
+    Set<String> refreshBootModules =
+        Set.of(
+            "GHC.Internal.Bignum.BigNat",
+            "GHC.Internal.Bignum.Natural",
+            "GHC.Internal.Bignum.WordArray",
+            "GHC.Internal.Conc.Sync",
+            "GHC.Internal.Debug",
+            "GHC.Internal.Debug.Trace",
+            "GHC.Internal.Foreign.C.Error",
+            "GHC.Internal.Foreign.Marshal.Alloc",
+            "GHC.Internal.Foreign.Marshal.Array",
+            "GHC.Internal.Foreign.Marshal.Utils",
+            "GHC.Internal.Foreign.C.String",
+            "GHC.Internal.Foreign.Ptr",
+            "GHC.Internal.ForeignPtr",
+            "GHC.Internal.Ptr",
+            "GHC.Internal.Stable",
+            "GHC.Internal.Storable",
+            "GHC.Internal.List",
+            "GHC.Internal.Real",
+            "GHC.Internal.Float.RealFracMethods",
+            "GHC.Internal.System.Environment",
+            "GHC.Internal.System.Environment.ExecutablePath",
+            "GHC.Internal.System.Posix.Internals",
+            "GHC.Internal.IO.FD",
+            "GHC.Internal.System.IO",
+            "GHC.Internal.IO.Handle.Text");
     try {
       Admission frozenAdmission = Admission.forFrozenProgram(frozen);
       for (Path p : closureDocs) {
@@ -513,6 +556,23 @@ public final class UpstreamTestsuiteBatchDriver {
         }
         sharedBootEntries.putAll(emitted);
       }
+      for (Path p : baseDocs) {
+        String fname = p.getFileName().toString();
+        if (!fname.endsWith(".jstg.json")) {
+          continue;
+        }
+        String modName = fname.substring(0, fname.length() - ".jstg.json".length());
+        if (!refreshBootModules.contains(modName)) {
+          continue;
+        }
+        Doc d = frozen.get(modName);
+        if (d == null) {
+          continue;
+        }
+        byte[] bytes = Files.readAllBytes(p);
+        Map<String, byte[]> emitted = Main.compileModule(frozenAdmission, d, null, p, bytes, null);
+        sharedBootEntries.putAll(emitted);
+      }
     } catch (Json.Refused | Codegen.Failure | Admission.Inconsistent e) {
       fatal("closure compile failed: " + oneLine(String.valueOf(e.getMessage())));
       return;
@@ -528,7 +588,6 @@ public final class UpstreamTestsuiteBatchDriver {
     }
     System.err.println("upstream-batch-driver: prune index boot_bindings=" + prune.byKey.size()
         + " boot_manifests=" + prune.manifests.size() + " flush_roots=" + prune.flushKeys.size());
-    System.setProperty("ghcjvm.allowUserFfi", "true");
 
     ServerSocket server = null;
     int boundPort = -1;
@@ -614,7 +673,9 @@ public final class UpstreamTestsuiteBatchDriver {
    */
   static void serveTcp(ServerSocket server, Map<String, Doc> frozen,
       Map<String, byte[]> shared, PruneIndex prune) {
-    ExecutorService pool = Executors.newFixedThreadPool(8);
+    ExecutorService pool =
+        Executors.newFixedThreadPool(
+            8, r -> new Thread(null, r, "upstream-batch-worker", 64L * 1024L * 1024L));
     try {
       while (true) {
         Socket sock;
@@ -701,8 +762,10 @@ public final class UpstreamTestsuiteBatchDriver {
 
   static final class BootManifest {
     String linkPath;
+    String classPath;
     String module;
     Map<String, Object> manifest;
+    byte[] emptyPrunedBytes;
     List<BootBinding> bindings = new ArrayList<>();
     List<Map<String, Object>> staticDefs = new ArrayList<>();
     List<String> staticKeys = new ArrayList<>();
@@ -821,6 +884,31 @@ public final class UpstreamTestsuiteBatchDriver {
       bm.linkPath = path;
       bm.module = (String) moduleRaw;
       bm.manifest = manifest;
+      if (manifest.get("class") instanceof String clsName) {
+        bm.classPath = clsName + ".class";
+      }
+      Object consRaw = manifest.get("constructors");
+      if (consRaw instanceof List<?> consList && !consList.isEmpty()) {
+        List<Object> ownCons = new ArrayList<>();
+        for (Object co : consList) {
+          if (co instanceof Map<?, ?> cm
+              && cm.get("id") instanceof Map<?, ?> idm
+              && bm.module.equals(idm.get("module"))) {
+            ownCons.add(co);
+          }
+        }
+        if (!ownCons.isEmpty()) {
+          Map<String, Object> minPruned = new LinkedHashMap<>(manifest);
+          minPruned.put("constructors", ownCons);
+          minPruned.put("bindings", List.of());
+          if (manifest.containsKey("static_defs")) {
+            minPruned.put("static_defs", List.of());
+          }
+          minPruned.put("imports", List.of());
+          minPruned.put("statics", List.of());
+          bm.emptyPrunedBytes = Json.render(minPruned).getBytes(StandardCharsets.UTF_8);
+        }
+      }
       Object bindingsRaw = manifest.get("bindings");
       List<Object> bindings =
           bindingsRaw instanceof List ? (List<Object>) bindingsRaw : List.of();
@@ -868,9 +956,23 @@ public final class UpstreamTestsuiteBatchDriver {
         bb.refKeys = bindingRefKeys(bb.entry, staticByKey);
       }
     }
-    // flushStdHandles root (no ord), mirroring prune_executable_metadata _roots.
+    // flushStdHandles + RTS exception CAF roots (no ord), mirroring prune_executable_metadata _roots.
+    Map<String, Set<String>> rootPairs =
+        Map.of(
+            "GHC.Internal.TopHandler", Set.of("flushStdHandles"),
+            "GHC.Internal.Exception.Type",
+                Set.of("underflowException", "overflowException", "divZeroException"),
+            "GHC.Internal.Control.Exception.Base", Set.of("nonTermination"),
+            "GHC.Internal.IO.Exception",
+                Set.of(
+                    "stackOverflow",
+                    "heapOverflow",
+                    "allocationLimitExceeded",
+                    "blockedIndefinitelyOnMVar",
+                    "blockedIndefinitelyOnSTM"));
     for (BootBinding bb : idx.byKey.values()) {
-      if (!"GHC.Internal.TopHandler".equals(bb.module)) {
+      Set<String> wanted = rootPairs.get(bb.module);
+      if (wanted == null) {
         continue;
       }
       Object idRaw = bb.entry.get("id");
@@ -878,8 +980,9 @@ public final class UpstreamTestsuiteBatchDriver {
         continue;
       }
       Map<String, Object> id = (Map<String, Object>) idRaw;
-      if ("GHC.Internal.TopHandler".equals(id.get("module"))
-          && "flushStdHandles".equals(id.get("name"))
+      if (bb.module.equals(id.get("module"))
+          && id.get("name") instanceof String nm
+          && wanted.contains(nm)
           && !id.containsKey("ord")) {
         idx.flushKeys.add(bb.key);
       }
@@ -900,16 +1003,30 @@ public final class UpstreamTestsuiteBatchDriver {
           keptBindings.add(bb.entry);
         }
       }
-      Map<String, Object> pruned = new LinkedHashMap<>(bm.manifest);
-      pruned.put("bindings", keptBindings);
+      List<Object> keptDefs = List.of();
       if (bm.manifest.containsKey("static_defs")) {
-        List<Object> keptDefs = new ArrayList<>(bm.staticDefs.size());
+        keptDefs = new ArrayList<>(bm.staticDefs.size());
         for (int i = 0; i < bm.staticDefs.size(); i++) {
           String k = bm.staticKeys.get(i);
           if (k == null || reached.contains(k)) {
             keptDefs.add(bm.staticDefs.get(i));
           }
         }
+      }
+      if (keptBindings.isEmpty() && keptDefs.isEmpty()) {
+        if (bm.classPath != null) {
+          merged.remove(bm.classPath);
+        }
+        if (bm.emptyPrunedBytes == null) {
+          merged.remove(bm.linkPath);
+        } else {
+          merged.put(bm.linkPath, bm.emptyPrunedBytes);
+        }
+        continue;
+      }
+      Map<String, Object> pruned = new LinkedHashMap<>(bm.manifest);
+      pruned.put("bindings", keptBindings);
+      if (bm.manifest.containsKey("static_defs")) {
         pruned.put("static_defs", keptDefs);
       }
       merged.put(bm.linkPath,

@@ -109,8 +109,12 @@ public final class Thunk implements Blocker {
   /** {@link #link} target while a park is in flight under the lock. */
   private Waiter linking;
 
+  private static final long[] EMPTY_WORDS = new long[0];
+  private static final Object[] EMPTY_REFS = new Object[0];
+  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+
   public Thunk(Info info) {
-    this(info, new long[0], new Object[0]);
+    this(info, EMPTY_WORDS, EMPTY_REFS, false);
   }
 
   public Thunk(Info info, long[] words, Object[] refs) {
@@ -123,8 +127,10 @@ public final class Thunk implements Blocker {
     }
     this.info = info;
     this.caf = caf;
-    this.words = words == null ? new long[0] : words.clone();
-    this.refs = refs == null ? new Object[0] : refs.clone();
+    this.words =
+        words == null || words.length == 0 ? EMPTY_WORDS : (ALLOW_USER_FFI ? words : words.clone());
+    this.refs =
+        refs == null || refs.length == 0 ? EMPTY_REFS : (ALLOW_USER_FFI ? refs : refs.clone());
     this.state = UNEVALUATED;
   }
 
@@ -137,7 +143,7 @@ public final class Thunk implements Blocker {
    * which stay dynamic.
    */
   public static Thunk cafThunk(Info info) {
-    return cafThunk(info, new long[0], new Object[0]);
+    return cafThunk(info, EMPTY_WORDS, EMPTY_REFS);
   }
 
   /**
@@ -234,8 +240,10 @@ public final class Thunk implements Blocker {
     if (state != UNEVALUATED) {
       throw new IllegalStateException("thunk env is fixed after claim");
     }
-    this.words = words == null ? new long[0] : words.clone();
-    this.refs = refs == null ? new Object[0] : refs.clone();
+    this.words =
+        words == null || words.length == 0 ? EMPTY_WORDS : (ALLOW_USER_FFI ? words : words.clone());
+    this.refs =
+        refs == null || refs.length == 0 ? EMPTY_REFS : (ALLOW_USER_FFI ? refs : refs.clone());
   }
 
   /** Acquire-read the state. */

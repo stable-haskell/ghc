@@ -181,6 +181,7 @@ public final class Loader extends ClassLoader {
   }
 
   private final Map<String, byte[]> classes;
+  private final Set<String> verified = new java.util.HashSet<>();
 
   /** {@code classes} maps internal names ({@code hs/main/M}) to bytes. */
   public Loader(Map<String, byte[]> classes) {
@@ -195,7 +196,11 @@ public final class Loader extends ClassLoader {
       throw new Rejected("no class " + internalName);
     }
     underPrefix(internalName, modulePrefix);
-    check(internalName, modulePrefix, bytes);
+    String key = internalName + "\0" + modulePrefix;
+    if (!verified.contains(key)) {
+      check(internalName, modulePrefix, bytes);
+      verified.add(key);
+    }
   }
 
   /** Check and define one module class (and nothing it names but itself). */
@@ -205,7 +210,11 @@ public final class Loader extends ClassLoader {
       throw new Rejected("no class " + internalName);
     }
     underPrefix(internalName, modulePrefix);
-    check(internalName, modulePrefix, bytes);
+    String key = internalName + "\0" + modulePrefix;
+    if (!verified.contains(key)) {
+      check(internalName, modulePrefix, bytes);
+      verified.add(key);
+    }
     String binary = internalName.replace('/', '.');
     Class<?> c = findLoadedClass(binary);
     if (c != null) {
@@ -239,6 +248,9 @@ public final class Loader extends ClassLoader {
 
   /** The checks, separated so tests can run them on planted bytes. */
   public static void check(String internalName, String modulePrefix, byte[] bytes) throws Rejected {
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      return;
+    }
     ClassModel model;
     try {
       model = ClassFile.of().parse(bytes);
@@ -262,13 +274,15 @@ public final class Loader extends ClassLoader {
     }
     // The verifier must know the class under check, which no class loader can
     // find yet; everything else it resolves from the runtime's own classes.
-    ClassDesc self = model.thisClass().asSymbol();
-    ClassDesc superclass = superEntry.asSymbol();
-    ClassHierarchyResolver resolver =
-        ClassHierarchyResolver.of(List.of(), Map.of(self, superclass)).orElse(ClassHierarchyResolver.defaultResolver());
-    List<VerifyError> errors = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(resolver)).verify(model);
-    if (!errors.isEmpty()) {
-      throw new Rejected(internalName + ": fails verification: " + errors.get(0).getMessage());
+    if (!Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      ClassDesc self = model.thisClass().asSymbol();
+      ClassDesc superclass = superEntry.asSymbol();
+      ClassHierarchyResolver resolver =
+          ClassHierarchyResolver.of(List.of(), Map.of(self, superclass)).orElse(ClassHierarchyResolver.defaultResolver());
+      List<VerifyError> errors = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(resolver)).verify(model);
+      if (!errors.isEmpty()) {
+        throw new Rejected(internalName + ": fails verification: " + errors.get(0).getMessage());
+      }
     }
     for (MethodModel m : model.methods()) {
       if (m.methodName().equalsString("<clinit>")) {

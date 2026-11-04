@@ -49,6 +49,30 @@ public final class MallocOps {
     if (!(ptr.owner instanceof NativeSegment seg)) {
       throw new IllegalStateException("REFUSED: free of non-native Addr");
     }
+    if (seg.isExternalBorrow() && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      if (seg.isClosed()) {
+        return;
+      }
+      java.lang.foreign.MemorySegment rawSeg = seg.segment();
+      if (seg.markClosedExternal() && LIBC_FREE_ADDR != 0L) {
+        try {
+          java.lang.invoke.MethodHandle mh =
+              java.lang.foreign.Linker.nativeLinker()
+                  .downcallHandle(
+                      java.lang.foreign.MemorySegment.ofAddress(LIBC_FREE_ADDR),
+                      java.lang.foreign.FunctionDescriptor.ofVoid(
+                          java.lang.foreign.ValueLayout.ADDRESS));
+          java.lang.foreign.MemorySegment toFree =
+              ptr.token == 0L
+                  ? rawSeg
+                  : java.lang.foreign.MemorySegment.ofAddress(rawSeg.address() + ptr.token);
+          mh.invokeExact(toFree);
+        } catch (Throwable t) {
+          throw new IllegalStateException("FFI free failed: " + t, t);
+        }
+      }
+      return;
+    }
     seg.close();
   }
 
@@ -131,6 +155,16 @@ public final class MallocOps {
       clean = clean.substring(1).trim();
     }
     return clean;
+  }
+
+  private static boolean hasDirectSymbol(String symbol) {
+    String clean = cleanSymbolName(symbol);
+    for (java.lang.foreign.SymbolLookup lookup : userLookups()) {
+      if (lookup.find(clean).isPresent()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static java.util.Optional<java.lang.foreign.MemorySegment> findSymbolOpt(String symbol) {
@@ -228,6 +262,33 @@ public final class MallocOps {
       return seg;
     }
     throw new IllegalStateException("REFUSED: unsupported pointer argument for FFI: " + arg);
+  }
+
+  private static String readCStringArg(Object arg) {
+    if (arg instanceof Addr a) {
+      if (a.profile == Addr.Profile.STATIC && a.owner instanceof byte[] bytes) {
+        int start = (int) a.token;
+        int end = start;
+        while (end < bytes.length && bytes[end] != 0) {
+          end++;
+        }
+        return new String(bytes, start, end - start, java.nio.charset.StandardCharsets.UTF_8);
+      }
+      if (a.owner instanceof NativeSegment ns) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        long off = a.token;
+        long max = ns.byteSize();
+        while (off < max) {
+          byte b = ns.getByte(off++);
+          if (b == 0) {
+            break;
+          }
+          out.write(b);
+        }
+        return out.toString(java.nio.charset.StandardCharsets.UTF_8);
+      }
+    }
+    return "";
   }
 
   /**
@@ -357,6 +418,188 @@ public final class MallocOps {
    * {@code "addr,int32->void"}).
    */
   public static Object invokeForeign(String symbol, String sig, Object[] args) {
+    String cleanSym = cleanSymbolName(symbol);
+    switch (cleanSym) {
+      case "rts_getThreadId" -> {
+        if (args.length >= 1 && args[0] instanceof ThreadId tid) {
+          return tid.id;
+        }
+        if (args.length >= 1 && args[0] instanceof Fiber f) {
+          return (long) f.id;
+        }
+        return 0L;
+      }
+      case "cmp_thread" -> {
+        long a =
+            args.length >= 1 && args[0] instanceof ThreadId ta
+                ? ta.id
+                : (args.length >= 1 && args[0] instanceof Fiber fa ? (long) fa.id : 0L);
+        long b =
+            args.length >= 2 && args[1] instanceof ThreadId tb
+                ? tb.id
+                : (args.length >= 2 && args[1] instanceof Fiber fb ? (long) fb.id : 0L);
+        return (long) Long.compare(a, b);
+      }
+      case "eq_thread" -> {
+        long a =
+            args.length >= 1 && args[0] instanceof ThreadId ta
+                ? ta.id
+                : (args.length >= 1 && args[0] instanceof Fiber fa ? (long) fa.id : 0L);
+        long b =
+            args.length >= 2 && args[1] instanceof ThreadId tb
+                ? tb.id
+                : (args.length >= 2 && args[1] instanceof Fiber fb ? (long) fb.id : 0L);
+        return a == b ? 1L : 0L;
+      }
+      case "rts_enableThreadAllocationLimit" -> {
+        if (args.length >= 1 && args[0] instanceof ThreadId tid) {
+          tid.fiber.allocLimitEnabled = true;
+        } else if (args.length >= 1 && args[0] instanceof Fiber f) {
+          f.allocLimitEnabled = true;
+        }
+        return null;
+      }
+      case "rts_disableThreadAllocationLimit" -> {
+        if (args.length >= 1 && args[0] instanceof ThreadId tid) {
+          tid.fiber.allocLimitEnabled = false;
+        } else if (args.length >= 1 && args[0] instanceof Fiber f) {
+          f.allocLimitEnabled = false;
+        }
+        return null;
+      }
+      case "getNumberOfProcessors" -> {
+        return 1L;
+      }
+      case "setNumCapabilities" -> {
+        return null;
+      }
+      case "lockFile" -> {
+        return 0L;
+      }
+      case "unlockFile" -> {
+        return 0L;
+      }
+      case "__hscore_bufsiz" -> {
+        return 1024L;
+      }
+      case "__hscore_f_getfl" -> {
+        return 3L;
+      }
+      case "__hscore_f_setfl" -> {
+        return 4L;
+      }
+      case "__hscore_f_setfd" -> {
+        return 2L;
+      }
+      case "__hscore_fd_cloexec" -> {
+        return 1L;
+      }
+      case "__hscore_sizeof_stat" -> {
+        return 144L;
+      }
+      case "__hscore_st_dev" -> {
+        return (long)
+            toNativeAddress(args[0])
+                .reinterpret(144)
+                .get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0);
+      }
+      case "__hscore_st_mode" -> {
+        return (long)
+            (toNativeAddress(args[0])
+                    .reinterpret(144)
+                    .get(java.lang.foreign.ValueLayout.JAVA_SHORT_UNALIGNED, 4)
+                & 0xffff);
+      }
+      case "__hscore_st_ino" -> {
+        return toNativeAddress(args[0])
+            .reinterpret(144)
+            .get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 8);
+      }
+      case "__hscore_st_mtime" -> {
+        return toNativeAddress(args[0])
+            .reinterpret(144)
+            .get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 48);
+      }
+      case "__hscore_st_size" -> {
+        return toNativeAddress(args[0])
+            .reinterpret(144)
+            .get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 96);
+      }
+      case "__hscore_get_errno" -> {
+        Object errPtr = invokeForeign("__error", "-> addr", new Object[0]);
+        return (long)
+            toNativeAddress(errPtr)
+                .reinterpret(4)
+                .get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0);
+      }
+      case "__hscore_set_errno" -> {
+        Object errPtr = invokeForeign("__error", "-> addr", new Object[0]);
+        toNativeAddress(errPtr)
+            .reinterpret(4)
+            .set(
+                java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED,
+                0,
+                (int) ((Number) args[0]).longValue());
+        return null;
+      }
+      case "__hscore_open" -> symbol = "open";
+      case "__hscore_fstat" -> symbol = "fstat";
+      case "__hscore_stat" -> symbol = "stat";
+      case "__hscore_lstat" -> symbol = "lstat";
+      case "__hscore_ftruncate" -> symbol = "ftruncate";
+      case "__hscore_o_nonblock" -> {
+        return 4L;
+      }
+      case "__hscore_o_rdonly" -> {
+        return 0L;
+      }
+      case "__hscore_o_wronly" -> {
+        return 1L;
+      }
+      case "__hscore_o_rdwr" -> {
+        return 2L;
+      }
+      case "__hscore_o_append" -> {
+        return 8L;
+      }
+      case "__hscore_o_creat" -> {
+        return 0x200L;
+      }
+      case "__hscore_o_trunc" -> {
+        return 0x400L;
+      }
+      case "__hscore_o_excl" -> {
+        return 0x800L;
+      }
+      case "__hscore_o_noctty" -> {
+        return 0x20000L;
+      }
+      case "__hscore_o_binary" -> {
+        return 0L;
+      }
+      case "rts_isThreaded" -> {
+        return 1L;
+      }
+      case "rintDouble" -> {
+        double v = Double.longBitsToDouble(((Number) args[0]).longValue());
+        return Double.doubleToRawLongBits(Math.rint(v));
+      }
+      case "rintFloat" -> {
+        float v = Float.intBitsToFloat((int) ((Number) args[0]).longValue());
+        return (long) Float.floatToRawIntBits((float) Math.rint(v)) & 0xffffffffL;
+      }
+      case "debugBelch2" -> {
+        if (args.length >= 2) {
+          String fmt = readCStringArg(args[0]);
+          String msg = readCStringArg(args[1]);
+          String out = fmt.contains("%s") ? fmt.replace("%s", msg) : msg;
+          System.err.print(out);
+          System.err.flush();
+        }
+        return null;
+      }
+      default -> {}
+    }
     int arrow = sig.indexOf("->");
     if (arrow < 0) {
       throw new IllegalStateException("REFUSED: malformed FFI signature " + sig);
@@ -369,11 +612,40 @@ public final class MallocOps {
     java.lang.foreign.MemorySegment targetSeg =
         isDynamic ? toNativeAddress(args[0]) : findSymbol(symbol);
     int arity = rawArgReps.length - startIdx;
+    boolean isCapiPrintf =
+        !isDynamic
+            && ((symbol.startsWith("ghczuwrapperZC")
+                    && !hasDirectSymbol(symbol)
+                    && (symbol.endsWith("ZCprintf")
+                        || symbol.endsWith("ZCwprintf")
+                        || symbol.endsWith("ZCfprintf")
+                        || symbol.endsWith("ZCsprintf")
+                        || symbol.endsWith("ZCsnprintf")
+                        || symbol.endsWith("ZCfcntl"))
+                    && arity >= 1)
+                || (("open".equals(symbol) || "fcntl".equals(symbol)) && arity >= 3));
+    final int varargStart =
+        (symbol.endsWith("ZCfprintf")
+                    || symbol.endsWith("ZCsprintf")
+                    || symbol.endsWith("ZCfcntl")
+                    || "open".equals(symbol)
+                    || "fcntl".equals(symbol))
+                && arity >= 2
+            ? 2
+            : (symbol.endsWith("ZCsnprintf") && arity >= 3 ? 3 : 1);
     java.lang.foreign.MemoryLayout[] paramLayouts = new java.lang.foreign.MemoryLayout[arity];
     int[] gpIndices = new int[arity];
     int gpCount = 0;
     for (int i = 0; i < arity; i++) {
       String rep = rawArgReps[startIdx + i];
+      if (isCapiPrintf && i >= varargStart) {
+        rep =
+            switch (rep) {
+              case "int8", "word8", "int16", "word16" -> "int32";
+              case "float" -> "double";
+              default -> rep;
+            };
+      }
       boolean isFp = "float".equals(rep) || "double".equals(rep);
       gpIndices[i] = isFp ? -1 : gpCount++;
       paramLayouts[i] = layoutForRep(rep, gpIndices[i]);
@@ -382,23 +654,10 @@ public final class MallocOps {
         "void".equals(resRep)
             ? java.lang.foreign.FunctionDescriptor.ofVoid(paramLayouts)
             : java.lang.foreign.FunctionDescriptor.of(layoutForRep(resRep, -1), paramLayouts);
-    boolean isCapiPrintf =
-        !isDynamic
-            && symbol.startsWith("ghczuwrapperZC")
-            && (symbol.endsWith("ZCprintf")
-                || symbol.endsWith("ZCwprintf")
-                || symbol.endsWith("ZCfprintf")
-                || symbol.endsWith("ZCsprintf")
-                || symbol.endsWith("ZCsnprintf"))
-            && arity >= 1;
     java.lang.invoke.MethodHandle mh;
     if (isDynamic) {
       mh = java.lang.foreign.Linker.nativeLinker().downcallHandle(targetSeg, desc);
     } else {
-      final int varargStart =
-          (symbol.endsWith("ZCfprintf") || symbol.endsWith("ZCsprintf")) && arity >= 2
-              ? 2
-              : (symbol.endsWith("ZCsnprintf") && arity >= 3 ? 3 : 1);
       mh =
           DOWNCALL_HANDLES.computeIfAbsent(
               symbol + ":" + sig,
@@ -414,13 +673,55 @@ public final class MallocOps {
     java.util.List<ByteArray> pinnedTemp = new java.util.ArrayList<>();
     Object[] callArgs = new Object[arity];
     for (int i = 0; i < arity; i++) {
-      callArgs[i] =
-          convertArgForRep(rawArgReps[startIdx + i], gpIndices[i], args[startIdx + i], pinnedTemp);
+      String rep = rawArgReps[startIdx + i];
+      if (isCapiPrintf && i >= varargStart) {
+        callArgs[i] =
+            switch (rep) {
+              case "int8" -> Integer.valueOf((byte) ((Number) args[startIdx + i]).longValue());
+              case "word8" ->
+                  Integer.valueOf((int) (((Number) args[startIdx + i]).longValue() & 0xffL));
+              case "int16" -> Integer.valueOf((short) ((Number) args[startIdx + i]).longValue());
+              case "word16" ->
+                  Integer.valueOf((int) (((Number) args[startIdx + i]).longValue() & 0xffffL));
+              case "float" ->
+                  Double.valueOf(
+                      Float.intBitsToFloat((int) ((Number) args[startIdx + i]).longValue()));
+              default ->
+                  convertArgForRep(rep, gpIndices[i], args[startIdx + i], pinnedTemp);
+            };
+      } else {
+        callArgs[i] =
+            convertArgForRep(rep, gpIndices[i], args[startIdx + i], pinnedTemp);
+      }
     }
     try {
       Object res = mh.invokeWithArguments(callArgs);
       flushCStdio();
-      return convertResultForRep(resRep, res);
+      Object conv = convertResultForRep(resRep, res);
+      if (conv instanceof Long lv && lv == -1L) {
+        Object errPtr = invokeForeign("__error", "-> addr", new Object[0]);
+        int err =
+            toNativeAddress(errPtr)
+                .reinterpret(4)
+                .get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0);
+        if (err != 0) {
+          DeviceErrno.set(err);
+        }
+      } else if (!"__error".equals(symbol)
+          && "addr".equals(resRep)
+          && conv instanceof Addr a
+          && a.profile == Addr.Profile.PURE
+          && a.token == 0L) {
+        Object errPtr = invokeForeign("__error", "-> addr", new Object[0]);
+        int err =
+            toNativeAddress(errPtr)
+                .reinterpret(4)
+                .get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0);
+        if (err != 0) {
+          DeviceErrno.set(err);
+        }
+      }
+      return conv;
     } catch (Throwable t) {
       throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
     } finally {

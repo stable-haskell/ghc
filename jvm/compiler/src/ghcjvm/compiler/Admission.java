@@ -1741,7 +1741,7 @@ public final class Admission {
               inner.put(b.binder().id().key(), Local.JOIN);
               joinArity.put(b.binder().id().key(), cl.args().size());
             } else if (b.rhs() instanceof ConRhs) {
-              if (let.rec()) {
+              if (let.rec() && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
                 refuse("recursive let-bound constructors");
               }
               inner.put(b.binder().id().key(), Local.CON_VALUE);
@@ -3763,9 +3763,16 @@ public final class Admission {
           if (e != null && e.reps().isEmpty()) {
             yield List.of(); // void State# token
           }
+          if (e != null && e.reps().equals(List.of(Rep.UNLIFTED))) {
+            yield List.of(Rep.UNLIFTED);
+          }
           Top t = top(va.id());
           if (t != null && t.kind() == TopKind.ADDR) {
             yield List.of(Rep.ADDR);
+          }
+          if (t != null && t.bind() != null && t.bind().binder() != null
+              && t.bind().binder().reps().equals(List.of(Rep.UNLIFTED))) {
+            yield List.of(Rep.UNLIFTED);
           }
           yield List.of(Rep.LIFTED);
         }

@@ -108,9 +108,14 @@ public final class Capability {
    * {@link Fiber#capId} no longer names this capability, forward and do not
    * apply locally.
    */
+  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+
   public void drainInbox() {
     Scheduler s = scheduler;
     if (s == null) {
+      return;
+    }
+    if (ALLOW_USER_FFI && inbox.isEmpty()) {
       return;
     }
     // D-015: the whole poll-apply loop runs inside an owner activity, also

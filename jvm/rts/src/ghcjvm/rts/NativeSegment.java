@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class NativeSegment implements AutoCloseable {
   private final Arena arena; // null for borrowed direct-buffer storage
   private final MemorySegment segment;
+  private final boolean externalBorrow;
   /** CAS close: concurrent closers must not double-close the arena (MM-6). */
   private final AtomicBoolean closed = new AtomicBoolean(false);
   /** Storage-only atomic envelope + gate for this owner's allocation. */
@@ -40,6 +41,7 @@ public final class NativeSegment implements AutoCloseable {
     // Shared arena: BoundThread / foreign carriers must observe the same segment
     // (W1.14 / MM-6). Confined arenas throw WrongThreadException off-creator.
     this.arena = Arena.ofShared();
+    this.externalBorrow = false;
     MemorySegment envelope = arena.allocate(paddedBytes(bytes), 8);
     if ((envelope.address() & 7L) != 0L) {
       throw new AssertionError("native segment envelope misaligned");
@@ -49,8 +51,13 @@ public final class NativeSegment implements AutoCloseable {
   }
 
   private NativeSegment(MemorySegment borrowed) {
+    this(borrowed, false);
+  }
+
+  private NativeSegment(MemorySegment borrowed, boolean externalBorrow) {
     this.arena = null;
     this.segment = borrowed;
+    this.externalBorrow = externalBorrow;
     // Unpadded raw borrow: the exact span is its own envelope (narrow tails
     // whose cover would overhang stay held), with a dedicated fresh gate.
     this.atomicStorage = new AtomicStorage(borrowed, new Object());
@@ -59,6 +66,7 @@ public final class NativeSegment implements AutoCloseable {
   private NativeSegment(MemorySegment exact, AtomicStorage storage) {
     this.arena = null;
     this.segment = exact;
+    this.externalBorrow = false;
     this.atomicStorage = storage;
   }
 
@@ -103,7 +111,7 @@ public final class NativeSegment implements AutoCloseable {
     if (!buffer.isDirect() || buffer.isReadOnly()) {
       throw new IllegalArgumentException("borrowed pinned storage must be a writable direct buffer");
     }
-    return new NativeSegment(MemorySegment.ofBuffer(buffer.duplicate().clear()));
+    return new NativeSegment(MemorySegment.ofBuffer(buffer.duplicate().clear()), false);
   }
 
   /**
@@ -114,7 +122,15 @@ public final class NativeSegment implements AutoCloseable {
     if (external == null) {
       throw new IllegalArgumentException("borrowed external segment must not be null");
     }
-    return new NativeSegment(external);
+    return new NativeSegment(external, true);
+  }
+
+  boolean isExternalBorrow() {
+    return externalBorrow;
+  }
+
+  boolean markClosedExternal() {
+    return externalBorrow && closed.compareAndSet(false, true);
   }
 
   /**

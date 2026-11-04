@@ -532,14 +532,24 @@ public final class Main {
     try {
       try {
         DriveState d = new DriveState();
+        int stepCap = stepCap();
+        boolean stopOnRootDone = Boolean.getBoolean("ghcjvm.allowUserFfi");
         StartupTimings.Scope runMainPhase =
             StartupTimings.begin("haskell_run_main_io");
         try {
-          while (d.steps < 100000 && s.exitRequest == null && (d.more = s.stepCapability(0))) {
+          while (d.steps < stepCap
+              && s.exitRequest == null
+              && (!stopOnRootDone || f.state != FiberState.DONE)
+              && (d.more = s.stepCapability(0))) {
             d.steps++;
           }
-          awaitForeignRoot(s, f, d);
-          if (d.steps >= 100000 && d.more && !s.caps.get(0).runq.isEmpty()) {
+          if (!stopOnRootDone || f.state != FiberState.DONE) {
+            awaitForeignRoot(s, f, d);
+          }
+          if (d.steps >= stepCap
+              && d.more
+              && (!stopOnRootDone || f.state != FiberState.DONE)
+              && !s.caps.get(0).runq.isEmpty()) {
             // 100000 successes executed with work still pending: breach without
             // executing step 100001 (SR1; frozen cap is exactly 100000).
             o.guardBreach = true;
@@ -598,15 +608,21 @@ public final class Main {
             Fiber ff = s.newRoot(0, fuel, stackLimit, checking, flushInfo, false);
             DriveState fd = new DriveState();
             fd.steps = d.steps;
-            while (fd.steps < 100000
+            while (fd.steps < stepCap
                 && s.exitRequest == exitReq
-                && (fd.more = s.stepCapability(0))) {
+                && (!stopOnRootDone || ff.state != FiberState.DONE)
+                && (d.more = s.stepCapability(0))) {
               fd.steps++;
             }
-            awaitForeignRoot(s, ff, fd, exitReq);
+            if (!stopOnRootDone || ff.state != FiberState.DONE) {
+              awaitForeignRoot(s, ff, fd, exitReq);
+            }
             d.steps = fd.steps;
             boolean flushBreach =
-                fd.steps >= 100000 && fd.more && !s.caps.get(0).runq.isEmpty();
+                fd.steps >= stepCap
+                    && d.more
+                    && (!stopOnRootDone || ff.state != FiberState.DONE)
+                    && !s.caps.get(0).runq.isEmpty();
             if (flushBreach && mainClean) {
               o.guardBreach = true;
             } else if (flushBreach) {
@@ -702,6 +718,10 @@ public final class Main {
     awaitForeignRoot(s, f, d, null);
   }
 
+  private static int stepCap() {
+    return Boolean.getBoolean("ghcjvm.allowUserFfi") ? 20_000_000 : 100_000;
+  }
+
   /**
    * Identity-aware wait: breaks early only when the published exit request
    * differs from {@code active} (overtake). A pre-existing safe request
@@ -714,13 +734,24 @@ public final class Main {
     // lane whose completion re-enqueues it. Wait (drain + re-step)
     // until the root is terminal; any other idle-nonterminal root
     // still faults at mapping below.
+    int stepCap = stepCap();
+    boolean stopOnRootDone = Boolean.getBoolean("ghcjvm.allowUserFfi");
     for (;;) {
-      while (d.steps < 100000 && !d.more && s.exitRequest == active && waitForeignRoot(s, f)) {
-        while (d.steps < 100000 && s.exitRequest == active && (d.more = s.stepCapability(0))) {
+      while (d.steps < stepCap && !d.more && s.exitRequest == active && waitForeignRoot(s, f)) {
+        while (d.steps < stepCap
+            && s.exitRequest == active
+            && (!stopOnRootDone || f.state != FiberState.DONE)
+            && (d.more = s.stepCapability(0))) {
           d.steps++;
         }
+        if (stopOnRootDone && f.state == FiberState.DONE) {
+          return;
+        }
       }
-      if (d.steps >= 100000 || d.more) {
+      if (stopOnRootDone && f.state == FiberState.DONE) {
+        return;
+      }
+      if (d.steps >= stepCap || d.more) {
         return;
       }
       // Cancel-drive release guard: the beat releases on a cancelled
@@ -746,9 +777,27 @@ public final class Main {
       }
       boolean progressed = false;
       s.drainOwnerInbox(s.caps.get(0));
-      while (d.steps < 100000 && s.exitRequest == active && (d.more = s.stepCapability(0))) {
+      while (d.steps < stepCap
+          && s.exitRequest == active
+          && (!stopOnRootDone || f.state != FiberState.DONE)
+          && (d.more = s.stepCapability(0))) {
         d.steps++;
         progressed = true;
+      }
+      if (stopOnRootDone && f.state == FiberState.DONE) {
+        return;
+      }
+      if (!progressed && s.serviceIdleAllowUserFfi(f)) {
+        while (d.steps < stepCap
+            && s.exitRequest == active
+            && (!stopOnRootDone || f.state != FiberState.DONE)
+            && (d.more = s.stepCapability(0))) {
+          d.steps++;
+          progressed = true;
+        }
+        if (stopOnRootDone && f.state == FiberState.DONE) {
+          return;
+        }
       }
       if (!progressed) {
         return;

@@ -56,6 +56,8 @@ public final class Fiber implements Stack {
    */
   public final java.util.concurrent.atomic.AtomicLong allocCounter =
       new java.util.concurrent.atomic.AtomicLong();
+  /** When enabled, negative {@link #allocCounter} raises {@code AllocationLimitExceeded}. */
+  public volatile boolean allocLimitEnabled;
   private int wsp;
   private int rsp;
   /**
@@ -468,6 +470,11 @@ public final class Fiber implements Stack {
     return (Info) rs[rsp - 1];
   }
 
+  /** True if the current segment top is a MaskFrame with the given saved mask. */
+  boolean topIsMaskFrame(int mask) {
+    return rsp > 0 && wsp > 0 && rs[rsp - 1] == MaskFrame.frame() && ws[wsp - 1] == mask;
+  }
+
   /** Resume snap for async packaging: {@link #next}'s effective receiver and live registers. */
   ApStack.FrameSnap resumeSnap() {
     // Async unwind removes segment links; resume at their actual receiver.
@@ -784,6 +791,20 @@ public final class Fiber implements Stack {
 
   public String faultMessage() {
     return fault;
+  }
+
+  void clearFault() {
+    fault = null;
+  }
+
+  void clearStackOverflowFault() {
+    if (fault != null && fault.startsWith("stack limit exceeded:")) {
+      fault = null;
+    }
+  }
+
+  int stackLimit() {
+    return stackLimit;
   }
 
   void resetFuel() {

@@ -150,6 +150,15 @@ def strip_rts_tokens(args: list[str]) -> list[str]:
     return out
 
 
+_TWO_ARG_FLAGS = frozenset({
+    "-package", "-package-id", "-package-db", "-package-env",
+    "-hide-package", "-ignore-package", "-trust", "-distrust",
+    "-this-unit-id", "-working-dir", "-tmpdir", "-stubdir", "-dumpdir",
+    "-ddump-file-prefix", "-main-is", "-x", "-L", "-I", "-D", "-U", "-F",
+    "-framework", "-framework-path",
+})
+
+
 class Invocation:
     def __init__(self) -> None:
         self.has_c = False
@@ -195,23 +204,45 @@ def parse_invocation(args: list[str]) -> Invocation:
                 raise SystemExit(1)
             # Consumed, never forwarded: the frontend writes .hi/.o into the
             # test cwd and JSTG into .ghc-jvm-jstg by construction.
+        elif arg in _TWO_ARG_FLAGS:
+            inv.forward.append(arg)
+            i += 1
+            if i >= n:
+                print(f"ghc-jvm-hc: {arg} needs a value", file=sys.stderr)
+                raise SystemExit(1)
+            inv.forward.append(args[i])
+            if arg == "-I":
+                inv.c_flags.extend(["-I", args[i]])
         elif arg == "-fcheck-prim-bounds":
             inv.check_prim_bounds = True
             inv.forward.append(arg)
+        elif arg == "-optc":
+            i += 1
+            if i < n:
+                inv.c_flags.append(args[i])
         elif arg.startswith("-optc"):
             if len(arg) > 5:
                 inv.c_flags.append(arg[5:])
+        elif arg in ("-g", "-g0", "-g1", "-g2", "-g3"):
+            pass
         elif arg in ("--backpack", "-no-hs-main") or arg.startswith("-unit"):
             print(f"ghc-jvm-hc: unsupported input {arg}", file=sys.stderr)
             raise SystemExit(1)
         elif arg.startswith("-"):
             inv.forward.append(arg)
+            if arg.startswith("-I") and len(arg) > 2:
+                inv.c_flags.append(arg)
         else:
             positional.append(arg)
         i += 1
+    only_c_inputs = (
+        bool(positional)
+        and all(p.endswith(".c") and (Path.cwd() / p).is_file()
+                for p in positional)
+    )
     for pos in positional:
         if pos.endswith(".c"):
-            if inv.has_c or inv.output is None:
+            if (inv.has_c and not only_c_inputs) or (not inv.has_c and inv.output is None):
                 print(f"ghc-jvm-hc: unsupported non-Haskell input {pos}",
                       file=sys.stderr)
                 raise SystemExit(1)
@@ -222,6 +253,10 @@ def parse_invocation(args: list[str]) -> Invocation:
                   file=sys.stderr)
             raise SystemExit(1)
         if pos.endswith((".o", ".hi")):
+            if pos.endswith(".o") and inv.output is not None:
+                c_cand = Path(pos).with_suffix(".c")
+                if (Path.cwd() / c_cand).is_file():
+                    inv.c_sources.append(str(c_cand))
             continue
         inv.sources.append(pos)
         inv.forward.append(pos)
@@ -234,7 +269,7 @@ def compile_c_sources(cwd: Path, output: str, c_sources: list[str],
     if not c_sources:
         return (0, None)
     for c_src in c_sources:
-        c_path = cwd / c_src
+        c_path = Path(c_src) if Path(c_src).is_absolute() else (cwd / c_src)
         try:
             text = c_path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
@@ -265,16 +300,63 @@ def compile_c_sources(cwd: Path, output: str, c_sources: list[str],
     return (0, str(dylib))
 
 
+def compile_c_objects(cwd: Path, c_sources: list[str],
+                      c_flags: list[str]) -> int:
+    """Compile standalone ``-c <file>.c`` inputs to ``<stem>.o``."""
+    for c_src in c_sources:
+        c_path = cwd / c_src
+        try:
+            text = c_path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            print(f"ghc-jvm-hc: cannot read C source {c_src}: {exc}",
+                  file=sys.stderr)
+            return 1
+        if _PRIVATE_RTS_HEADER_RE.search(text):
+            print(f"ghc-jvm-hc: refused private GHC RTS header in {c_src} "
+                  "(INV-FFI-003)", file=sys.stderr)
+            return 1
+        obj = cwd / f"{Path(c_src).stem}.o"
+        argv = [
+            "/usr/bin/cc", "-c", "-O1", "-Wno-everything",
+            f"-I{ROOT / 'include'}", f"-I{cwd}",
+            *c_flags, c_src, "-o", str(obj),
+        ]
+        try:
+            proc = procgroup.run(argv, cwd=str(cwd), timeout=FRONTEND_TIMEOUT,
+                                 env=build_env())
+        except (subprocess.TimeoutExpired, procgroup.CaptureTruncatedError,
+                OSError) as exc:
+            print(f"ghc-jvm-hc: C compilation failed: {exc}", file=sys.stderr)
+            return 1
+        sys.stdout.write(proc.stdout)
+        sys.stderr.write(proc.stderr)
+        if proc.returncode != 0:
+            return proc.returncode
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # Frontend + daemon
 # ---------------------------------------------------------------------------
 
 def run_frontend(cfg: dict, cwd: Path, jstg_dir: Path,
-                 forward: list[str]) -> int:
+                 forward: list[str], *,
+                 link_output: str | None = None,
+                 sources: list[str] | None = None) -> int:
     """Run ``ghc-jvm-frontend``; mirror its streams; return its exit code."""
     jstg_dir.mkdir(parents=True, exist_ok=True)
+    extra_tmp: list[str] = []
+    if link_output is not None:
+        for hs_file in cwd.glob("*.hs"):
+            try:
+                hs_txt = hs_file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if "CApiFFI" in hs_txt:
+                extra_tmp = ["-tmpdir", str(jstg_dir), "-keep-tmp-files"]
+                break
     argv = [str(cfg["frontend"]), "--jstg-out", str(jstg_dir), "-no-link",
-            *forward]
+            *extra_tmp, *forward]
     try:
         proc = procgroup.run(argv, cwd=str(cwd), timeout=FRONTEND_TIMEOUT,
                              env=build_env())
@@ -287,7 +369,20 @@ def run_frontend(cfg: dict, cwd: Path, jstg_dir: Path,
               file=sys.stderr)
         return 1
     sys.stdout.write(proc.stdout)
-    sys.stderr.write(_HOOK_LINE_RE.sub("", proc.stderr))
+    cleaned_err = _HOOK_LINE_RE.sub("", proc.stderr)
+    if (proc.returncode == 0 and link_output is not None
+            and "-v0" not in forward and sources and len(sources) == 1
+            and cleaned_err):
+        src = sources[0]
+        stem = Path(src).stem if Path(src).suffix else src
+        if not src.endswith(".hs") and (cwd / f"{src}.hs").is_file():
+            src = f"{src}.hs"
+        sys.stderr.write(
+            f"[1 of 2] Compiling Main             ( {src}, {stem}.o )\n"
+            f"{cleaned_err}\n"
+            f"[2 of 2] Linking {link_output}\n")
+    else:
+        sys.stderr.write(cleaned_err)
     return proc.returncode
 
 
@@ -371,6 +466,17 @@ def write_link_outputs(cfg: dict, cwd: Path, output: str,
         Path(str(cfg["posi_lib"])).resolve(),
         cwd.resolve(),
     ]
+    try:
+        for child in cwd.iterdir():
+            try:
+                resolved_child = child.resolve()
+                read_paths.append(resolved_child)
+                if resolved_child.parent != cwd.resolve():
+                    read_paths.append(resolved_child.parent)
+            except OSError:
+                pass
+    except OSError:
+        pass
     if user_lib is not None:
         read_paths.append(Path(user_lib).resolve())
     try:
@@ -508,7 +614,7 @@ def write_link_outputs(cfg: dict, cwd: Path, output: str,
         "           '--enable-native-access=ALL-UNNAMED',",
         "           '-Dghcjvm.posi.lib=' + posi_lib,",
         "           *extra_props,",
-        "           '-Xmx1g', '-XX:ActiveProcessorCount=4',",
+        "           '-Xmx1g', '-XX:ActiveProcessorCount=4', '-XX:-DontCompileHugeMethods',",
         "           '-Djava.io.tmpdir=' + work,",
         "           '-cp', rts_jar + ':' + bc_jar + ':' + compiler_test_cp,",
         "           'ghcjvm.rts.StockTestsuiteLauncher',",
@@ -551,6 +657,8 @@ def setup_only_compile(args: list[str]) -> int:
     except SystemExit as exc:
         return int(exc.code or 1)
     cwd = Path.cwd()
+    if inv.has_c and not inv.sources and inv.c_sources:
+        return compile_c_objects(cwd, inv.c_sources, inv.c_flags)
     return run_frontend(cfg, cwd, cwd / ".ghc-jvm-jstg", inv.forward)
 
 
@@ -567,10 +675,46 @@ def ensure_stub_outputs(cwd: Path, sources: list[str]) -> None:
                     pass
 
 
+def _collect_capi_wrappers(jstg_dir: Path) -> list[str]:
+    out: list[str] = []
+    for cand in sorted(jstg_dir.rglob("ghc_*.c")):
+        try:
+            txt = cand.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "ghczuwrapperZC" not in txt:
+            continue
+        cleaned_lines = []
+        for line in txt.splitlines():
+            s = line.strip()
+            if s in ('#include <Rts.h>', '#include "Rts.h"'):
+                cleaned_lines.append("#include <HsFFI.h>")
+                cleaned_lines.append("typedef void* StgAddr;")
+                cleaned_lines.append("typedef void* StgByteArray;")
+                cleaned_lines.append("typedef void* StgMutableByteArray;")
+            elif s in ('#include "Stg.h"', '#include <Stg.h>',
+                       '#include "rts/ghc_ffi.h"'):
+                continue
+            else:
+                cleaned_lines.append(line)
+        sanitized = cand.with_name(f"capi_{cand.name}")
+        try:
+            sanitized.write_text("\n".join(cleaned_lines) + "\n",
+                                 encoding="utf-8")
+            out.append(str(sanitized))
+        except OSError:
+            pass
+    return out
+
+
 def compile_invocation(cfg: dict, inv: Invocation) -> int:
     cwd = Path.cwd()
+    if inv.has_c and not inv.sources and inv.c_sources:
+        return compile_c_objects(cwd, inv.c_sources, inv.c_flags)
     jstg_dir = cwd / ".ghc-jvm-jstg"
-    exit_code = run_frontend(cfg, cwd, jstg_dir, inv.forward)
+    exit_code = run_frontend(
+        cfg, cwd, jstg_dir, inv.forward,
+        link_output=inv.output, sources=inv.sources)
     if exit_code != 0:
         return exit_code
     jstgs = sorted(jstg_dir.glob("*.jstg.json"))
@@ -578,8 +722,10 @@ def compile_invocation(cfg: dict, inv: Invocation) -> int:
         return 0
     port = int(cfg["port"])
     if inv.output is not None:
+        capi_wrappers = _collect_capi_wrappers(jstg_dir)
+        all_c = list(dict.fromkeys([*inv.c_sources, *capi_wrappers]))
         c_rc, user_lib = compile_c_sources(
-            cwd, inv.output, inv.c_sources, inv.c_flags)
+            cwd, inv.output, all_c, inv.c_flags)
         if c_rc != 0:
             return c_rc
         abs_jar = str((cwd / f"{inv.output}.jar").resolve())

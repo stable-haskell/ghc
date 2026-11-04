@@ -42,10 +42,11 @@ public final class AddrAddFamily implements PrimopFamilySpi {
   }
 
   private static final ClassDesc CD_ADDR = ClassDesc.of("ghcjvm.rts.Addr");
+  private static final ClassDesc CD_OBJECT = ClassDesc.of("java.lang.Object");
   private static final MethodTypeDesc MT_ADDR_PLUS =
       MethodTypeDesc.of(CD_ADDR, CD_long);
-  private static final MethodTypeDesc MT_ADDR_MINUS =
-      MethodTypeDesc.of(CD_long, CD_ADDR);
+  private static final MethodTypeDesc MT_ADDR_MINUS_CARRIER =
+      MethodTypeDesc.of(CD_long, CD_OBJECT, CD_OBJECT);
   private static final MethodTypeDesc MT_ADDR_REM =
       MethodTypeDesc.of(CD_long, CD_long);
 
@@ -61,15 +62,11 @@ public final class AddrAddFamily implements PrimopFamilySpi {
       cb.invokevirtual(CD_ADDR, "plus", MT_ADDR_PLUS);
       cb.astore(r[0]);
     });
-    // minusAddr#: (ADDR, ADDR) -> INT via Addr.minus. Same call shape as
-    // plusAddr# (reference receiver, invokevirtual); the second address is
-    // the reference-lane argument and the difference rides the word lane.
+    // minusAddr#: (ADDR, ADDR) -> INT via Addr.minusCarrier.
     out.put("minusAddr#", (cb, a, r) -> {
       cb.aload(a[0]);
-      cb.checkcast(CD_ADDR);
       cb.aload(a[1]);
-      cb.checkcast(CD_ADDR);
-      cb.invokevirtual(CD_ADDR, "minus", MT_ADDR_MINUS);
+      cb.invokestatic(CD_ADDR, "minusCarrier", MT_ADDR_MINUS_CARRIER);
       cb.lstore(r[0]);
     });
     // remAddr#: (ADDR, INT) -> INT via Addr.rem. Same call shape as

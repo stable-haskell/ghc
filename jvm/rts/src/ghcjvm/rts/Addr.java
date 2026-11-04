@@ -260,6 +260,22 @@ public final class Addr {
     return token - other.token;
   }
 
+  public static long minusCarrier(Object left, Object right) {
+    if (left instanceof Addr a && right instanceof Addr b) {
+      return a.minus(b);
+    }
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      long lv = left instanceof StableTable.StablePtr sp1
+          ? sp1.id
+          : (left instanceof Addr a1 ? a1.wordBits() : 0L);
+      long rv = right instanceof StableTable.StablePtr sp2
+          ? sp2.id
+          : (right instanceof Addr a2 ? a2.wordBits() : 0L);
+      return lv - rv;
+    }
+    return ((Addr) left).minus((Addr) right);
+  }
+
   /**
    * {@code remAddr#}: unsigned address modulo (GHC {@code mo_wordURem}). Native
    * uses the absolute address, not the segment offset.
@@ -758,7 +774,21 @@ public final class Addr {
     refuseIfStatic("readAddrOffAddr#");
     require(Profile.NATIVE);
     requireOpenOwner();
-    long at = elementAddress(index, 8);
+    return readAddrOffAt(elementAddress(index, 8));
+  }
+
+  /**
+   * Byte-offset pointer load used by {@code OffAddrPointerOps} and {@code ByteArrayPointerOps}
+   * when {@code ghcjvm.allowUserFfi} permits unaligned byte offsets.
+   */
+  Addr readAddrOffByteOffset(long byteOffset) {
+    refuseIfStatic("readAddrOffAddr#");
+    require(Profile.NATIVE);
+    requireOpenOwner();
+    return readAddrOffAt(byteAddress(byteOffset));
+  }
+
+  private Addr readAddrOffAt(long at) {
     NativeSegment src = (NativeSegment) owner;
     long size = src.byteSize();
     if (at < 0 || at > size - 8) {
@@ -771,7 +801,7 @@ public final class Addr {
     // tables alone do not refuse; this explicit range check does. The
     // null-table fast path is one volatile read.
     NativeSegment.StablePtrCellTable lifted = src.liftedCells();
-    if (lifted != null) {
+    if (lifted != null && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
       for (long other : lifted.cells().keySet()) {
         if (at < other + 8 && other < at + 8) {
           throw new IllegalStateException(
@@ -790,6 +820,9 @@ public final class Addr {
     }
     NativeSegment.PointerCell cell = table == null ? null : table.cells().get(at);
     if (cell == null) {
+      if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+        return pure(bits);
+      }
       throw new IllegalStateException(
           "REFUSED: readAddrOffAddr# unregistered pointer cell at " + at);
     }
@@ -1000,7 +1033,7 @@ public final class Addr {
       if (seg.isClosed()) {
         throw new IllegalStateException("REFUSED: indexCharOffAddr# over a closed NATIVE carrier");
       }
-      if (!seg.segment().isReadOnly()) {
+      if (!seg.segment().isReadOnly() && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
         throw new IllegalStateException(
             "REFUSED: indexCharOffAddr# over mutable NATIVE (STATIC literal or read-only NATIVE only)");
       }
@@ -1054,7 +1087,10 @@ public final class Addr {
    * simply skip the guard.
    */
   void refuseIfLiftedIntersect(String op, long at, long width) {
-    if (width <= 0 || profile != Profile.NATIVE || !(owner instanceof NativeSegment seg)) {
+    if (width <= 0
+        || profile != Profile.NATIVE
+        || !(owner instanceof NativeSegment seg)
+        || Boolean.getBoolean("ghcjvm.allowUserFfi")) {
       return;
     }
     NativeSegment.StablePtrCellTable t = seg.liftedCells();
