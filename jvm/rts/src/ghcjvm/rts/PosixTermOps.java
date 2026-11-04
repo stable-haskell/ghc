@@ -113,6 +113,7 @@ public final class PosixTermOps {
     final int stModeOff;
     final int stModeWidth;
     final int stSizeOff;
+    final int stMtimeOff;
     final int sigsetBytes;
     final int sigttou;
     final int sigBlock;
@@ -135,6 +136,7 @@ public final class PosixTermOps {
         int stModeOff,
         int stModeWidth,
         int stSizeOff,
+        int stMtimeOff,
         int sigsetBytes,
         int sigttou,
         int sigBlock,
@@ -155,6 +157,7 @@ public final class PosixTermOps {
       this.stModeOff = stModeOff;
       this.stModeWidth = stModeWidth;
       this.stSizeOff = stSizeOff;
+      this.stMtimeOff = stMtimeOff;
       this.sigsetBytes = sigsetBytes;
       this.sigttou = sigttou;
       this.sigBlock = sigBlock;
@@ -169,13 +172,13 @@ public final class PosixTermOps {
   }
 
   private static final Layout DARWIN =
-      new Layout("darwin64", 72, 24, 8, 32, 20, 144, 4, 2, 96, 4, 22, 1, 3, 256, 8, 16, 17, 0, 1024);
+      new Layout("darwin64", 72, 24, 8, 32, 20, 144, 4, 2, 96, 48, 4, 22, 1, 3, 256, 8, 16, 17, 0, 1024);
 
   private static final Layout LINUX_X86_64 =
-      new Layout("linux-x86_64", 60, 12, 4, 17, 32, 144, 24, 4, 48, 128, 22, 0, 2, 2, 8, 6, 5, 0, 8192);
+      new Layout("linux-x86_64", 60, 12, 4, 17, 32, 144, 24, 4, 48, 88, 128, 22, 0, 2, 2, 8, 6, 5, 0, 8192);
 
   private static final Layout LINUX_AARCH64 =
-      new Layout("linux-aarch64", 60, 12, 4, 17, 32, 128, 16, 4, 48, 128, 22, 0, 2, 2, 8, 6, 5, 0, 8192);
+      new Layout("linux-aarch64", 60, 12, 4, 17, 32, 128, 16, 4, 48, 72, 128, 22, 0, 2, 2, 8, 6, 5, 0, 8192);
 
   /**
    * The pinned layout for this JVM. Refuses loudly on anything but a
@@ -251,6 +254,11 @@ public final class PosixTermOps {
     return layout().stSizeOff;
   }
 
+  /** D-054: the pinned {@code st_mtime} offset (Darwin 48, Linux x86_64 88, Linux aarch64 72). */
+  static int stMtimeOff() {
+    return layout().stMtimeOff;
+  }
+
   static int sigsetBytes() {
     return layout().sigsetBytes;
   }
@@ -292,7 +300,8 @@ public final class PosixTermOps {
 
   /**
    * {@code __hscore_sizeof_stat}: pinned {@code sizeof(struct stat)}
-   * (144 both profiles). Pure constant, errno untouched.
+   * (144 on Darwin aarch64 and Linux x86_64, 128 on Linux aarch64).
+   * Pure constant, errno untouched.
    */
   public static long sizeofStat() {
     return statStructSize();

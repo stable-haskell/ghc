@@ -610,12 +610,37 @@ int ghcd_tcp_request(
   }
   uint32_t offset = 0;
   int eff_timeout = (timeout_ms > 0) ? timeout_ms : 180000;
+  // One monotonic deadline for the whole response: every poll waits
+  // only the remaining milliseconds, so a slow peer cannot stretch
+  // the request past the cap one byte at a time.
+  struct timespec deadline;
+  if (clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) {
+    (void)close(fd);
+    return -1;
+  }
+  deadline.tv_sec += eff_timeout / 1000;
+  deadline.tv_nsec += (long)(eff_timeout % 1000) * 1000000L;
+  if (deadline.tv_nsec >= 1000000000L) {
+    deadline.tv_sec += 1;
+    deadline.tv_nsec -= 1000000000L;
+  }
   while (offset + 1U < resp_cap) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+      (void)close(fd);
+      return -1;
+    }
+    long rem_ms = (deadline.tv_sec - now.tv_sec) * 1000L
+        + (deadline.tv_nsec - now.tv_nsec) / 1000000L;
+    if (rem_ms <= 0) {
+      (void)close(fd);
+      return -2;
+    }
     struct pollfd pfd;
     pfd.fd = fd;
     pfd.events = POLLIN;
     pfd.revents = 0;
-    int prc = poll(&pfd, 1, eff_timeout);
+    int prc = poll(&pfd, 1, (int)rem_ms);
     if (prc == 0) {
       (void)close(fd);
       return -2;

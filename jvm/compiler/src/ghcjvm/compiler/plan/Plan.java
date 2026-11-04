@@ -3,6 +3,7 @@ package ghcjvm.compiler.plan;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Typed whole-method plan v1 (ADR 0026): the Haskell-produced record the
@@ -125,6 +126,33 @@ public final class Plan {
    * readers refuse v1.13 plans.
    */
   public static final String GATE_V113 = "native-plan-v1.13";
+
+  /**
+   * Every admitted plan gate, oldest first: the single set shared by
+   * {@link PlanVerify}, {@code PlanBridge.validateBytes}, and the
+   * collection return-only profile. Extend admission in this one place.
+   */
+  public static final List<String> ALL_GATES = List.of(
+      GATE, GATE_V11, GATE_V12, GATE_V13, GATE_V14, GATE_V15, GATE_V16,
+      GATE_V17, GATE_V18, GATE_V19, GATE_V110, GATE_V112, GATE_V113);
+
+  /** Set view of {@link #ALL_GATES} for admission checks. */
+  public static final Set<String> ALL_GATE_SET = Set.copyOf(ALL_GATES);
+
+  /**
+   * Admission-gate refusal text shared by every gate check, built from
+   * {@link #ALL_GATES} so extending the set updates every message.
+   */
+  public static String gateRefusal() {
+    StringBuilder out = new StringBuilder("admission.gate must be ");
+    for (int i = 0; i < ALL_GATES.size(); i++) {
+      if (i != 0) {
+        out.append(i == ALL_GATES.size() - 1 ? ", or " : ", ");
+      }
+      out.append('`').append(ALL_GATES.get(i)).append('`');
+    }
+    return out.toString();
+  }
 
   /** Sole v1 field owner: {@code ghcjvm/rts/Fiber}. */
   public static final String FIBER_OWNER = "ghcjvm/rts/Fiber";

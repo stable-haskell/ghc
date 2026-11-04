@@ -16,7 +16,6 @@
 -- @filepath@, @process@) plus the sibling pure modules are used.
 module PureSourceToJar
   ( PureSourceToJarSpec (..)
-  , compileSourceToJarPure
   , compileSourceToJarPureBytes
   , compileAstDocInMemoryPureBytes
   , PureEnvelopeToJarSpec (..)
@@ -46,7 +45,6 @@ import System.Directory
   , doesFileExist
   , findExecutable
   , getTemporaryDirectory
-  , listDirectory
   , makeAbsolute
   , removeDirectoryRecursive
   , removeFile
@@ -66,12 +64,10 @@ import EnvelopePackager
 import ExecutableJarAssembler
   ( ExecutableJarSpec (..)
   , PreloadedBootCache
-  , assembleExecutableJar
   , assembleExecutableJarBytes
   , assembleExecutableJarCachedBytes
   , assembleExecutableJarPrunedBytes
   , assembleExecutableJarPrunedCachedBytes
-  , assemblePrebuiltUserJarBytes
   , spliceExtraJarEntries
   )
 import JarWriter (decodeNameBytes, encodeUtf8)
@@ -231,23 +227,6 @@ compileSourceToJarPureBytes spec srcHs = do
           case envelopeResult of
             Left why -> return (Left why)
             Right env -> assembleExecutableJarBytes (toAssembleSpec spec env)
-
--- | Compile @srcHs@ to a standalone executable JAR at @outJar@ in a
--- fresh staging directory that is removed unconditionally.
-compileSourceToJarPure :: PureSourceToJarSpec -> FilePath -> FilePath -> IO (Either String ())
-compileSourceToJarPure spec srcHs outJar = do
-  pre <- verifyInputs spec srcHs
-  case pre of
-    Left why -> return (Left why)
-    Right _ -> bracket mintStage cleanupStage $ \stageDir -> do
-      frontendResult <- runFrontend spec srcHs stageDir
-      case frontendResult of
-        Left why -> return (Left why)
-        Right _ -> do
-          envelopeResult <- readEnvelope spec stageDir
-          case envelopeResult of
-            Left why -> return (Left why)
-            Right env -> assembleExecutableJar (toAssembleSpec spec env) outJar
 
 -- | Lower an already-parsed 'AstDoc' directly in memory through
 -- 'helloPackagedEnvelope' and assemble the standalone executable JAR
@@ -1080,71 +1059,6 @@ compileCompanionCSourcesPure spec extraCFlags cFiles = do
         Right (_, _, errText) ->
           return (Left ("pure envelope-to-jar: C compilation failed: " ++ errText))
 
--- | Fallback full-codegen compilation via @ghcjvm.compiler.Main@ when
--- companion @.c@ files are supplied or @module-envelope@ declines a
--- general Haskell module outside the Goal 0030 bound corpus.
-compileDocsWithJvmCompilerBytes
-  :: PureEnvelopeToJarSpec
-  -> [(FilePath, BS.ByteString)]
-  -> [(FilePath, BS.ByteString)]
-  -> IO (Either String BS.ByteString)
-compileDocsWithJvmCompilerBytes spec docs extraEntries =
-  bracket mintStage cleanupStage $ \stageDir -> do
-    writeRes <- forM docs $ \(fileName, bs) -> do
-      let p = stageDir </> takeFileName fileName
-      r <- try (BS.writeFile p bs) :: IO (Either IOException ())
-      case r of
-        Left err -> return (Left (show err))
-        Right () -> return (Right p)
-    case sequence writeRes of
-      Left why -> return (Left ("pure envelope-to-jar: cannot stage JSTG docs: " ++ why))
-      Right docPaths -> do
-        let repoRoot = takeDirectory (takeDirectory (takeDirectory (petjBootArchiveJar spec)))
-            closureDir = repoRoot </> ".build/testsuite-closure"
-            compDir = repoRoot </> ".build/jvm/compiler"
-            userJar = stageDir </> "user.jar"
-            combinedDocsTxt = concat [either (const "") id (decodeNameBytes bs) | (_, bs) <- docs]
-        hasClosure <- doesDirectoryExist closureDir
-        closurePaths <- if hasClosure
-          then do
-            names <- listDirectory closureDir
-            let cNames = [n | n <- sort names, ".jstg.json" `isSuffixOf` n]
-                modNames = [take (length n - length ".jstg.json") n | n <- cNames]
-            if any (`isInfixOf` combinedDocsTxt) modNames
-              then return [closureDir </> n | n <- cNames]
-              else return []
-          else return []
-        mJavaHome <- lookupEnv "JAVA_HOME"
-        mJavaExe <- findExecutable "java"
-        let javaExe = case mJavaHome of
-              Just jh | not (null jh) -> jh </> "bin/java"
-              _ -> maybe "java" id mJavaExe
-            cpStr = petjRtsClassesDir spec ++ ":" ++ compDir
-            bootDocsDir = takeDirectory (petjBootArchiveJar spec) </> "docs"
-            args =
-              [ "-Xmx1g"
-              , "-XX:ActiveProcessorCount=4"
-              , "-Dghcjvm.allowUserFfi=true"
-              , "-cp", cpStr
-              , "ghcjvm.compiler.Main"
-              , "--require-entry"
-              , "--boot-docs", bootDocsDir
-              , "--jar", userJar
-              ] ++ docPaths ++ closurePaths
-        res <- try (Process.readProcessWithExitCode javaExe args "") ::
-          IO (Either IOException (ExitCode, String, String))
-        case res of
-          Left err -> return (Left ("pure envelope-to-jar: JVM compiler spawn failed: " ++ show err))
-          Right (ExitSuccess, _, _) -> do
-            userBytesRes <- try (BS.readFile userJar) :: IO (Either IOException BS.ByteString)
-            case userBytesRes of
-              Right userBytes -> do
-                let jarSpec = toEnvelopeAssembleSpec spec []
-                assemblePrebuiltUserJarBytes jarSpec userBytes extraEntries
-              Left err -> return (Left ("pure envelope-to-jar: cannot read compiled user jar: " ++ show err))
-          Right (_, _, errText) ->
-            return (Left ("pure envelope-to-jar: codegen failed: " ++ errText))
-
 -- | Compile mixed inputs to a standalone executable JAR using an
 -- optional warm 'PreloadedBootCache'.
 compileInputsWithBootCachePureBytes
@@ -1183,7 +1097,6 @@ compileInputsWithBootCachePureBytes spec mCache inputs mStdin = case inputs of
                 Left why -> return (Left why)
                 Right filePairs -> do
                   let jstgInputs = stdinPairs ++ filePairs
-                      extraEntries = maybe [] (:[]) mCEntry
                   baseRes <- case (hsFiles, jstgInputs) of
                     (_, []) -> compileSourcesWithBootCachePureBytes spec mCache hsFiles
                     ([], jstg) -> compileJstgDocsWithBootCachePureBytes spec mCache jstg
@@ -1196,12 +1109,9 @@ compileInputsWithBootCachePureBytes spec mCache inputs mStdin = case inputs of
                   case (baseRes, mCEntry) of
                     (Right jarBytes, Nothing) -> return (Right jarBytes)
                     (Right jarBytes, Just cEntry) -> return (spliceExtraJarEntries [cEntry] jarBytes)
-                    (Left why, _)
-                      | (not (null extraEntries) || "module-envelope: declined:" `isInfixOf` why) && not (null hsFiles) -> do
-                          emitted <- emitJstgForSourcesPure spec hsFiles
-                          case emitted of
-                            Left _ -> return (Left why)
-                            Right pairs -> compileDocsWithJvmCompilerBytes spec (jstgInputs ++ pairs) extraEntries
+                    -- No JVM-compiler fallback: a pure-compile failure is
+                    -- returned as the Haskell error, never re-driven
+                    -- through ghcjvm.compiler.Main.
                     (Left why, _) -> return (Left why)
   where
     isJstgInput p = ".jstg.json" `isSuffixOf` p || ".jstg" `isSuffixOf` p

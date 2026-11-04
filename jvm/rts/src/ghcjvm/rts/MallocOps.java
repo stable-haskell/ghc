@@ -98,6 +98,7 @@ public final class MallocOps {
             java.lang.foreign.SymbolLookup.libraryLookup(
                 tmp, java.lang.foreign.Arena.global()));
         cachedUserLookups = null;
+        exportStubsDirty = true;
       } finally {
         java.nio.file.Files.deleteIfExists(tmp);
       }
@@ -232,6 +233,30 @@ public final class MallocOps {
   private static final java.util.concurrent.ConcurrentHashMap<String, java.lang.invoke.MethodHandle>
       DOWNCALL_HANDLES = new java.util.concurrent.ConcurrentHashMap<>();
 
+  /**
+   * F4: the OS thread's {@code errno} captured in native code immediately
+   * after the target C function returns, before the return trip to the
+   * JVM. Reading {@code errno} through a second downcall after {@code
+   * invokeWithArguments} returns crosses the JVM boundary again, so JVM
+   * activity between the two transitions could clobber the cell before
+   * it is read. Every downcall handle below is created with {@code
+   * CAPTURE_ERRNO}, which prepends the capture-state segment to the
+   * handle's parameter list (bound handles: segment first; the dynamic
+   * path below binds its target address at creation, so it is a bound
+   * handle too). The segment is thread-confined and used only for the
+   * synchronous duration of one downcall.
+   */
+  private static final java.lang.foreign.Linker.Option CAPTURE_ERRNO =
+      java.lang.foreign.Linker.Option.captureCallState("errno");
+  private static final java.lang.foreign.StructLayout CAPTURE_STATE_LAYOUT =
+      java.lang.foreign.Linker.Option.captureStateLayout();
+  private static final java.lang.invoke.VarHandle CAPTURED_ERRNO_HANDLE =
+      CAPTURE_STATE_LAYOUT.varHandle(
+          java.lang.foreign.MemoryLayout.PathElement.groupElement("errno"));
+  private static final ThreadLocal<java.lang.foreign.MemorySegment> CAPTURE_STATE_SEGMENT =
+      ThreadLocal.withInitial(
+          () -> java.lang.foreign.Arena.ofAuto().allocate(CAPTURE_STATE_LAYOUT));
+
   private static final java.util.concurrent.ConcurrentHashMap<String, Object> FOREIGN_EXPORTS =
       new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -240,6 +265,39 @@ public final class MallocOps {
 
   private static final java.util.concurrent.ConcurrentHashMap<Long, AdjustorEntry> ADJUSTOR_MAP =
       new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
+   * Static-pointer table ({@code hs_spt_lookup} / {@code hs_spt_key_count} /
+   * {@code hs_spt_keys}). Keyed by the 16-byte fingerprint ({@code w0}, {@code
+   * w1}) carried in the first two word fields of a {@code
+   * GHC.Internal.StaticPtr.StaticPtr} closure. Populated from {@link
+   * Con#noteConstructed} via {@link #registerStaticPtr}; first registration
+   * wins. Lookups return a {@link HeapAddrOps#fromValue} identity address so
+   * {@code addrToAny#} inverts back to the registered closure.
+   */
+  private record SptKey(long w0, long w1) {}
+
+  private static final java.util.concurrent.ConcurrentHashMap<SptKey, Con> STATIC_PTR_TABLE =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** Shared arena for {@code hs_spt_keys} 16-byte key buffers (process lifetime). */
+  private static final java.lang.foreign.Arena SPT_ARENA =
+      java.lang.foreign.Arena.ofShared();
+
+  /**
+   * Register a static-pointer closure under its fingerprint. Idempotent:
+   * the first registration wins, matching RTS link order.
+   */
+  public static void registerStaticPtr(long w0, long w1, Con con) {
+    if (con == null) {
+      return;
+    }
+    STATIC_PTR_TABLE.putIfAbsent(new SptKey(w0, w1), con);
+  }
+
+  private static long toLong(Object raw) {
+    return ((Number) raw).longValue();
+  }
 
   private static final Info BOXED_WORD_INFO =
       Info.constructor(
@@ -286,13 +344,16 @@ public final class MallocOps {
 
   static void clearForeignExports() {
     FOREIGN_EXPORTS.clear();
+    PUBLISHED_EXPORT_STUBS.clear();
     RESOLVED_LABELS.clear();
+    exportStubsDirty = true;
   }
 
   static void registerForeignExport(String rawName, Object closure) {
     if (rawName == null || closure == null) {
       return;
     }
+    exportStubsDirty = true;
     FOREIGN_EXPORTS.put(rawName, closure);
     int lastZc = rawName.lastIndexOf("ZC");
     if (lastZc >= 0 && lastZc + 2 < rawName.length()) {
@@ -304,6 +365,7 @@ public final class MallocOps {
         FOREIGN_EXPORTS.put(decoded.replace('\'', '_'), closure);
       }
     }
+    ensureUserStubsPublished();
   }
 
   private static String zDecode(String s) {
@@ -448,52 +510,150 @@ public final class MallocOps {
   }
 
   private static java.lang.foreign.MemorySegment toNativeAddress(Object arg) {
+    return toNativeAddress(
+        arg, new java.util.ArrayList<>(), new java.util.IdentityHashMap<>());
+  }
+
+  /**
+   * Address of a downcall argument, retaining every temporary owner in
+   * {@code keepAlive} through call completion (INV-FFI-002) and
+   * preserving pointer identity for repeated references in {@code
+   * aliases}: the same {@code ByteArray} / {@code HsArray} / {@code
+   * Addr} object passed twice (or at two {@code HsArray} indices)
+   * materializes once, so C-side pointer equality observes guest
+   * identity.
+   *
+   * <p>Retained per carrier: the auto {@code Arena} behind a copied
+   * {@code STATIC} string (a {@code NativeSegment.readOnlyCString}
+   * internal arena would be unreachable mid-call) or an {@code HsArray}
+   * pointer table (an anonymous {@code Arena.ofAuto()} would be
+   * unreachable mid-call), and the temporary {@code ByteBuffer} behind
+   * a non-pinned {@code ByteArray} view. The caller holds {@code
+   * keepAlive} and fences it after the downcall returns.
+   */
+  private static java.lang.foreign.MemorySegment toNativeAddress(
+      Object arg,
+      java.util.List<Object> keepAlive,
+      java.util.IdentityHashMap<Object, java.lang.foreign.MemorySegment> aliases) {
     if (arg == null) {
       return java.lang.foreign.MemorySegment.NULL;
     }
+    java.lang.foreign.MemorySegment aliased = aliases.get(arg);
+    if (aliased != null) {
+      return aliased;
+    }
     if (arg instanceof Addr a) {
       if (a.profile == Addr.Profile.PURE) {
-        if (a.token == 0L) {
-          return java.lang.foreign.MemorySegment.NULL;
-        }
-        return java.lang.foreign.MemorySegment.ofAddress(a.token);
+        java.lang.foreign.MemorySegment seg =
+            a.token == 0L
+                ? java.lang.foreign.MemorySegment.NULL
+                : java.lang.foreign.MemorySegment.ofAddress(a.token);
+        aliases.put(arg, seg);
+        return seg;
       }
       if (a.profile == Addr.Profile.STATIC && a.owner instanceof byte[] bytes) {
-        NativeSegment copy = NativeSegment.readOnlyCString(bytes);
-        return copy.segment().asSlice(a.token);
+        // Copy through a downcall-scoped auto arena retained in
+        // keepAlive (same bytes as NativeSegment.readOnlyCString, whose
+        // internal auto arena would be unreachable during the call).
+        java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofAuto();
+        java.lang.foreign.MemorySegment mem = arena.allocate((long) bytes.length, 1L);
+        if (bytes.length > 0) {
+          mem.asSlice(0, bytes.length)
+              .copyFrom(java.lang.foreign.MemorySegment.ofArray(bytes));
+        }
+        java.lang.foreign.MemorySegment seg = mem.asReadOnly().asSlice(a.token);
+        keepAlive.add(arg);
+        keepAlive.add(arena);
+        keepAlive.add(mem);
+        keepAlive.add(seg);
+        aliases.put(arg, seg);
+        return seg;
       }
       if (a.owner instanceof NativeSegment ns) {
         java.lang.foreign.MemorySegment base = ns.segment();
-        return a.token == 0L
-            ? base
-            : java.lang.foreign.MemorySegment.ofAddress(base.address() + a.token);
+        java.lang.foreign.MemorySegment seg =
+            a.token == 0L
+                ? base
+                : java.lang.foreign.MemorySegment.ofAddress(base.address() + a.token);
+        keepAlive.add(arg);
+        aliases.put(arg, seg);
+        return seg;
       }
       throw new IllegalStateException("REFUSED: unsupported Addr carrier for FFI");
     }
     if (arg instanceof ByteArray ba) {
       java.nio.ByteBuffer buf = ba.pin();
-      return java.lang.foreign.MemorySegment.ofBuffer(buf);
+      java.lang.foreign.MemorySegment seg = java.lang.foreign.MemorySegment.ofBuffer(buf);
+      keepAlive.add(arg);
+      keepAlive.add(buf);
+      keepAlive.add(seg);
+      aliases.put(arg, seg);
+      return seg;
     }
+    // D-053: an Array# has no single pinned address, so its slots are
+    // materialized only when every element denotes real native memory:
+    // ByteArray payloads (stable pin: the same array pins to the same
+    // address, so C-side pointer equality observes object identity, and
+    // payload reads/writes propagate), nested arrays (recurse), Addr
+    // (recurse). Lifted closures (functions, PAPs, constructors) have no
+    // machine word -- HeapAddrOps MANAGED identity is deliberately
+    // wordless -- so those still refuse instead of fabricating words from
+    // identityHashCode (unsound: not the elements, collides, writes lost).
     if (arg instanceof HsArray arr) {
-      int n = arr.length();
-      java.lang.foreign.MemorySegment seg =
-          java.lang.foreign.Arena.ofAuto().allocate(Math.max(8L, (long) n * 8L), 8L);
-      Object first = n > 0 ? arr.read(0) : null;
-      for (int i = 0; i < n; i++) {
-        Object elem = arr.read(i);
-        long word;
-        if (elem == null) {
-          word = 0L;
-        } else if (elem == first) {
-          word = 0x1000_0000L | (System.identityHashCode(first) & 0xffff_ffffL);
-        } else {
-          word = ((long) (i + 2) << 32) | (System.identityHashCode(elem) & 0xffff_ffffL);
-        }
-        seg.set(java.lang.foreign.ValueLayout.JAVA_LONG, (long) i * 8L, word);
-      }
+      return arrayAddressTable(arr, keepAlive, aliases);
+    }
+    // A StablePtr# downcall argument (e.g. hs_try_putmvar's HsStablePtr)
+    // crosses as its stable id word: the C side treats it as an opaque
+    // pointer value, and the RTS resolves it back through StableTable.
+    if (arg instanceof StableTable.StablePtr sp) {
+      java.lang.foreign.MemorySegment seg = java.lang.foreign.MemorySegment.ofAddress(sp.id);
+      aliases.put(arg, seg);
       return seg;
     }
     throw new IllegalStateException("REFUSED: unsupported pointer argument for FFI: " + arg);
+  }
+
+  /**
+   * Materialize an {@code HsArray} as a native word array for an
+   * {@code unsafe} FFI downcall (UnliftedFFITypes array arguments).
+   *
+   * <p>Every slot must denote real native memory; a lifted element
+   * refuses loudly. The table lives in the given auto arena (retained in
+   * {@code keepAlive} for the synchronous call; an anonymous arena would
+   * be unreachable mid-call); payload addresses come from stable pins.
+   * Repeated elements share one materialization through {@code aliases}.
+   */
+  private static java.lang.foreign.MemorySegment arrayAddressTable(HsArray arr) {
+    return arrayAddressTable(
+        arr, new java.util.ArrayList<>(), new java.util.IdentityHashMap<>());
+  }
+
+  private static java.lang.foreign.MemorySegment arrayAddressTable(
+      HsArray arr,
+      java.util.List<Object> keepAlive,
+      java.util.IdentityHashMap<Object, java.lang.foreign.MemorySegment> aliases) {
+    int n = arr.length();
+    java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofAuto();
+    java.lang.foreign.MemorySegment seg =
+        arena.allocate(Math.max(8L, (long) n * 8L), 8L);
+    keepAlive.add(arr);
+    keepAlive.add(arena);
+    keepAlive.add(seg);
+    aliases.put(arr, seg);
+    for (int i = 0; i < n; i++) {
+      Object elem = arr.read(i);
+      long word;
+      if (elem == null) {
+        word = 0L;
+      } else if (elem instanceof ByteArray || elem instanceof HsArray || elem instanceof Addr) {
+        word = toNativeAddress(elem, keepAlive, aliases).address();
+      } else {
+        throw new IllegalStateException(
+            "REFUSED: Array# element has no pinned FFI address: " + elem);
+      }
+      seg.set(java.lang.foreign.ValueLayout.JAVA_LONG, (long) i * 8L, word);
+    }
+    return seg;
   }
 
   private static String readCStringArg(Object arg) {
@@ -526,8 +686,18 @@ public final class MallocOps {
   /**
    * Invoke a C finalizer registered via {@code addCFinalizerToWeak#} when user
    * FFI is enabled (`-Dghcjvm.allowUserFfi=true`).
+   *
+   * <p>D-056: with a native function pointer this is a real C call (an
+   * INV-FFI-002 foreign call with registered roots): flag 0 downcalls a
+   * one-address function, nonzero a two-address function. A null or zero
+   * {@code fp} is a no-op. The device errno is captured and preserved
+   * across the downcall — a finalizer must not clobber the Haskell
+   * thread's errno.
    */
   static void invokeCFinalizer(Addr fp, Addr ptr, long flag, Addr env) {
+    if (fp == null || (fp.profile == Addr.Profile.PURE && fp.token == 0L)) {
+      return;
+    }
     java.lang.foreign.MemorySegment fnSeg = toNativeAddress(fp);
     if (fnSeg.equals(java.lang.foreign.MemorySegment.NULL)) {
       return;
@@ -549,28 +719,39 @@ public final class MallocOps {
     java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
     Boolean prevInCFinalizer = IN_C_FINALIZER.get();
     IN_C_FINALIZER.set(Boolean.TRUE);
+    int savedErrno = DeviceErrno.get();
+    java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
     try {
+      // Publish the pre-finalizer errno so C code reading errno observes
+      // it, then capture (and discard) the finalizer's own errno: a
+      // finalizer must not clobber the Haskell thread's cell.
+      setNativeErrno(savedErrno);
       if (flag == 0L) {
         java.lang.invoke.MethodHandle mh =
             linker.downcallHandle(
                 fnSeg,
                 java.lang.foreign.FunctionDescriptor.ofVoid(
-                    java.lang.foreign.ValueLayout.ADDRESS));
-        mh.invokeExact(toNativeAddress(ptr));
+                    java.lang.foreign.ValueLayout.ADDRESS),
+                CAPTURE_ERRNO);
+        mh.invokeExact(errnoState, toNativeAddress(ptr));
       } else {
         java.lang.invoke.MethodHandle mh =
             linker.downcallHandle(
                 fnSeg,
                 java.lang.foreign.FunctionDescriptor.ofVoid(
                     java.lang.foreign.ValueLayout.ADDRESS,
-                    java.lang.foreign.ValueLayout.ADDRESS));
-        mh.invokeExact(toNativeAddress(env), toNativeAddress(ptr));
+                    java.lang.foreign.ValueLayout.ADDRESS),
+                CAPTURE_ERRNO);
+        mh.invokeExact(errnoState, toNativeAddress(env), toNativeAddress(ptr));
       }
+      CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
       flushCStdio();
     } catch (Throwable t) {
       throw new IllegalStateException("FFI C finalizer failed: " + t, t);
     } finally {
       IN_C_FINALIZER.set(prevInCFinalizer);
+      DeviceErrno.set(savedErrno);
+      setNativeErrno(savedErrno);
     }
   }
 
@@ -593,7 +774,12 @@ public final class MallocOps {
   }
 
   private static Object convertArgForRep(
-      String rep, int gpIndex, Object raw, java.util.List<ByteArray> pinnedTemp) {
+      String rep,
+      int gpIndex,
+      Object raw,
+      java.util.List<ByteArray> pinnedTemp,
+      java.util.List<Object> keepAlive,
+      java.util.IdentityHashMap<Object, java.lang.foreign.MemorySegment> aliases) {
     return switch (rep) {
       case "int", "word", "int64", "word64" -> ((Number) raw).longValue();
       case "int32", "word32" -> (int) ((Number) raw).longValue();
@@ -613,7 +799,7 @@ public final class MallocOps {
         if (raw instanceof ByteArray ba && !ba.isFrozen() && !ba.isPinned()) {
           pinnedTemp.add(ba);
         }
-        yield toNativeAddress(raw);
+        yield toNativeAddress(raw, keepAlive, aliases);
       }
       default -> throw new IllegalStateException("REFUSED: unsupported FFI arg rep " + rep);
     };
@@ -649,11 +835,73 @@ public final class MallocOps {
   }
 
   /**
+   * D-052: the native {@code errno} lvalue behind {@code __error} (Darwin)
+   * or {@code __errno_location} (Linux/glibc), reinterpreted to 4 bytes.
+   * Empty when neither symbol resolves: {@link DeviceErrno} stays the only
+   * cell. Resolved directly (never via {@code invokeForeign}) so errno
+   * capture never recurses into the generic downcall below.
+   */
+  private static java.util.Optional<java.lang.foreign.MemorySegment> nativeErrnoCell() {
+    for (String sym : new String[] {"__error", "__errno_location"}) {
+      java.util.Optional<java.lang.foreign.MemorySegment> fn = findSymbolOpt(sym);
+      if (fn.isEmpty()) {
+        continue;
+      }
+      try {
+        java.lang.foreign.MemorySegment cell =
+            (java.lang.foreign.MemorySegment)
+                java.lang.foreign.Linker.nativeLinker()
+                    .downcallHandle(
+                        fn.get(),
+                        java.lang.foreign.FunctionDescriptor.of(
+                            java.lang.foreign.ValueLayout.ADDRESS))
+                    .invokeWithArguments();
+        if (cell != null && !cell.equals(java.lang.foreign.MemorySegment.NULL)) {
+          return java.util.Optional.of(cell.reinterpret(4));
+        }
+      } catch (Throwable ignored) {
+      }
+    }
+    return java.util.Optional.empty();
+  }
+
+  /** D-052: read the native {@code errno} cell, or 0 when it is unavailable. */
+  private static int getNativeErrno() {
+    try {
+      return nativeErrnoCell()
+          .map(
+              cell ->
+                  cell.get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0))
+          .orElse(0);
+    } catch (RuntimeException ignored) {
+      return 0;
+    }
+  }
+
+  /**
+   * D-052: publish {@code val} to the native {@code errno} cell, if any —
+   * unconditionally, including zero, so the native cell always mirrors the
+   * Haskell cell after a set.
+   */
+  private static void setNativeErrno(int val) {
+    try {
+      nativeErrnoCell()
+          .ifPresent(
+              cell ->
+                  cell.set(
+                      java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0, val));
+    } catch (RuntimeException ignored) {
+      // No libc errno cell on this profile: DeviceErrno stays the cell.
+    }
+  }
+
+  /**
    * Generic FFM downcall entrypoint for opt-in user C FFI (`-Dghcjvm.allowUserFfi=true`).
    * {@code sig} has the form {@code "arg1,arg2->res"} (e.g. {@code "double->double"} or
    * {@code "addr,int32->void"}).
    */
   public static Object invokeForeign(String symbol, String sig, Object[] args) {
+    ensureUserStubsPublished();
     String cleanSym = cleanSymbolName(symbol);
     switch (cleanSym) {
       case "rts_getThreadId" -> {
@@ -731,7 +979,7 @@ public final class MallocOps {
         return 1L;
       }
       case "__hscore_sizeof_stat" -> {
-        return 144L;
+        return PosixTermOps.sizeofStat();
       }
       case "__hscore_st_dev" -> {
         return (long)
@@ -753,8 +1001,8 @@ public final class MallocOps {
       }
       case "__hscore_st_mtime" -> {
         return toNativeAddress(args[0])
-            .reinterpret(144)
-            .get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 48);
+            .reinterpret(PosixTermOps.statStructSize())
+            .get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, PosixTermOps.stMtimeOff());
       }
       case "__hscore_st_size" -> {
         return toNativeAddress(args[0])
@@ -762,20 +1010,16 @@ public final class MallocOps {
             .get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 96);
       }
       case "__hscore_get_errno" -> {
-        Object errPtr = invokeForeign("__error", "-> addr", new Object[0]);
-        return (long)
-            toNativeAddress(errPtr)
-                .reinterpret(4)
-                .get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0);
+        // D-052: one cell — the admitted row reads DeviceErrno, so the
+        // user-FFI row must too; the native cell is synced on set/capture.
+        return (long) DeviceErrno.get();
       }
       case "__hscore_set_errno" -> {
-        Object errPtr = invokeForeign("__error", "-> addr", new Object[0]);
-        toNativeAddress(errPtr)
-            .reinterpret(4)
-            .set(
-                java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED,
-                0,
-                (int) ((Number) args[0]).longValue());
+        // D-052: publish to both cells so the admitted get_errno row and
+        // C code reading errno observe the same value.
+        int val = (int) ((Number) args[0]).longValue();
+        DeviceErrno.set(val);
+        setNativeErrno(val);
         return null;
       }
       case "__hscore_open" -> symbol = cleanSym = "open";
@@ -784,7 +1028,7 @@ public final class MallocOps {
       case "__hscore_lstat" -> symbol = cleanSym = "lstat";
       case "__hscore_ftruncate" -> symbol = cleanSym = "ftruncate";
       case "__hscore_o_nonblock" -> {
-        return 4L;
+        return (long) PosixSignalOps.oNonblock();
       }
       case "__hscore_o_rdonly" -> {
         return 0L;
@@ -843,6 +1087,79 @@ public final class MallocOps {
         if (args.length >= 1 && args[0] instanceof Addr fp) {
           freeAdjustorStub(fp);
         }
+        return null;
+      }
+      case "hs_spt_lookup" -> {
+        // GHC.Internal.StaticPtr.unsafeLookupStaticPtr: one addr arg, a
+        // Ptr Word64 over two little-endian words (w0, w1). A hit returns
+        // the HeapAddrOps identity address so addrToAny# inverts to the
+        // registered Con; a miss returns NULL (nullPtr check in Haskell).
+        if (args.length < 1) {
+          return Addr.nullAddr();
+        }
+        java.lang.foreign.MemorySegment keyPtr = toNativeAddress(args[0]);
+        if (keyPtr.equals(java.lang.foreign.MemorySegment.NULL)) {
+          return Addr.nullAddr();
+        }
+        java.lang.foreign.MemorySegment keyMem = keyPtr.reinterpret(16);
+        long w0 = keyMem.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 0);
+        long w1 = keyMem.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 8);
+        Con con = STATIC_PTR_TABLE.get(new SptKey(w0, w1));
+        if (con == null) {
+          return Addr.nullAddr();
+        }
+        return HeapAddrOps.fromValue(con);
+      }
+      case "hs_spt_key_count" -> {
+        return (long) STATIC_PTR_TABLE.size();
+      }
+      case "hs_spt_keys" -> {
+        // (Ptr a, CInt maxCount): write up to max native addresses of
+        // 16-byte (w0, w1) key buffers into the pointer array; return count.
+        if (args.length < 2) {
+          return 0L;
+        }
+        java.lang.foreign.MemorySegment outPtr = toNativeAddress(args[0]);
+        if (outPtr.equals(java.lang.foreign.MemorySegment.NULL)) {
+          return 0L;
+        }
+        int max = (int) toLong(args[1]);
+        if (max <= 0) {
+          return 0L;
+        }
+        java.lang.foreign.MemorySegment out = outPtr.reinterpret((long) max * 8L);
+        int count = 0;
+        for (SptKey k : STATIC_PTR_TABLE.keySet()) {
+          if (count >= max) {
+            break;
+          }
+          java.lang.foreign.MemorySegment keySeg = SPT_ARENA.allocate(16, 8);
+          keySeg.set(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 0, k.w0());
+          keySeg.set(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 8, k.w1());
+          out.set(
+              java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED,
+              (long) count * 8L,
+              keySeg.address());
+          count++;
+        }
+        return (long) count;
+      }
+      case "hs_try_putmvar" -> {
+        // Downcall shape (int cap, HsStablePtr sp); RTS takes ownership of
+        // the StablePtr and frees it after the non-blocking tryPut of ().
+        long cap = args.length >= 1 && args[0] instanceof Number n ? n.longValue() : 0L;
+        long spId = 0L;
+        if (args.length >= 2) {
+          Object spArg = args[1];
+          if (spArg instanceof StableTable.StablePtr sp) {
+            spId = sp.id;
+          } else if (spArg instanceof Number n) {
+            spId = n.longValue();
+          } else if (spArg != null) {
+            spId = toNativeAddress(spArg).address();
+          }
+        }
+        hsTryPutMvarUpcall((int) cap, spId);
         return null;
       }
       default -> {}
@@ -919,23 +1236,31 @@ public final class MallocOps {
         "void".equals(resRep)
             ? java.lang.foreign.FunctionDescriptor.ofVoid(paramLayouts)
             : java.lang.foreign.FunctionDescriptor.of(layoutForRep(resRep, -1), paramLayouts);
+    java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
     java.lang.invoke.MethodHandle mh;
     if (isDynamic) {
-      mh = java.lang.foreign.Linker.nativeLinker().downcallHandle(targetSeg, desc);
+      mh = linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
     } else {
       mh =
           DOWNCALL_HANDLES.computeIfAbsent(
               symbol + ":" + sig,
               k ->
                   isCapiPrintf
-                      ? java.lang.foreign.Linker.nativeLinker()
-                          .downcallHandle(
-                              targetSeg,
-                              desc,
-                              java.lang.foreign.Linker.Option.firstVariadicArg(varargStart))
-                      : java.lang.foreign.Linker.nativeLinker().downcallHandle(targetSeg, desc));
+                      ? linker.downcallHandle(
+                          targetSeg,
+                          desc,
+                          java.lang.foreign.Linker.Option.firstVariadicArg(varargStart),
+                          CAPTURE_ERRNO)
+                      : linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO));
     }
     java.util.List<ByteArray> pinnedTemp = new java.util.ArrayList<>();
+    // INV-FFI-002: every temporary owner materialized while converting
+    // arguments (auto arenas, ephemeral buffers, pointer tables) stays
+    // reachable through call completion; repeated references share one
+    // materialization through aliases.
+    java.util.List<Object> keepAlive = new java.util.ArrayList<>();
+    java.util.IdentityHashMap<Object, java.lang.foreign.MemorySegment> aliases =
+        new java.util.IdentityHashMap<>();
     Object[] callArgs = new Object[arity];
     for (int i = 0; i < arity; i++) {
       String rep = rawArgReps[startIdx + i];
@@ -952,45 +1277,44 @@ public final class MallocOps {
                   Double.valueOf(
                       Float.intBitsToFloat((int) ((Number) args[startIdx + i]).longValue()));
               default ->
-                  convertArgForRep(rep, gpIndices[i], args[startIdx + i], pinnedTemp);
+                  convertArgForRep(
+                      rep, gpIndices[i], args[startIdx + i], pinnedTemp, keepAlive, aliases);
             };
       } else {
         callArgs[i] =
-            convertArgForRep(rep, gpIndices[i], args[startIdx + i], pinnedTemp);
+            convertArgForRep(
+                rep, gpIndices[i], args[startIdx + i], pinnedTemp, keepAlive, aliases);
       }
     }
     try {
-      Object res = mh.invokeWithArguments(callArgs);
+      // D-052/F4: publish the Haskell errno to the native cell before the
+      // downcall — unconditionally, including zero — so C code reading
+      // errno observes the last __hscore_set_errno. The capture segment
+      // leads the handle's parameter list (F4), and native code fills it
+      // with the thread's errno immediately after the target returns, so
+      // the read below observes the call's errno without crossing the JVM
+      // boundary a second time.
+      int preErrno = DeviceErrno.get();
+      java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
+      setNativeErrno(preErrno);
+      Object[] capturedArgs = new Object[callArgs.length + 1];
+      capturedArgs[0] = errnoState;
+      System.arraycopy(callArgs, 0, capturedArgs, 1, callArgs.length);
+      Object res = mh.invokeWithArguments(capturedArgs);
+      // F4: read the captured cell — before flushCStdio or any other
+      // helper that might touch errno, and regardless of return type or
+      // value (void, LONG_MAX, 0, -1, null): void functions setting errno
+      // and strtol overflow would otherwise be missed.
+      int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+      DeviceErrno.set(postErrno);
       flushCStdio();
+      setNativeErrno(postErrno);
       Object conv = convertResultForRep(resRep, res);
       Fiber curFiber = DeviceErrno.BOUND.get();
       if (curFiber != null
           && (curFiber.raised != null
               || (curFiber.scheduler != null && curFiber.scheduler.exitRequest != null))) {
         return conv;
-      }
-      if (conv instanceof Long lv && lv == -1L) {
-        Object errPtr = invokeForeign("__error", "-> addr", new Object[0]);
-        int err =
-            toNativeAddress(errPtr)
-                .reinterpret(4)
-                .get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0);
-        if (err != 0) {
-          DeviceErrno.set(err);
-        }
-      } else if (!"__error".equals(symbol)
-          && "addr".equals(resRep)
-          && conv instanceof Addr a
-          && a.profile == Addr.Profile.PURE
-          && a.token == 0L) {
-        Object errPtr = invokeForeign("__error", "-> addr", new Object[0]);
-        int err =
-            toNativeAddress(errPtr)
-                .reinterpret(4)
-                .get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0);
-        if (err != 0) {
-          DeviceErrno.set(err);
-        }
       }
       return conv;
     } catch (Throwable t) {
@@ -1002,6 +1326,9 @@ public final class MallocOps {
         } catch (RuntimeException ignored) {
         }
       }
+      // No backing buffer or auto arena is collected before the native
+      // call finishes.
+      java.lang.ref.Reference.reachabilityFence(keepAlive);
     }
   }
 
@@ -1021,6 +1348,202 @@ public final class MallocOps {
 
   private static void freeAdjustorStub(Addr fp) {
     freeAdjustorRawAddr(toNativeAddress(fp).address());
+  }
+
+  /**
+   * The {@code ()} value put by {@code hs_try_putmvar} (GHC {@code
+   * TAG_CLOSURE(1, Unit_closure)}). Stored opaquely in the MVar; takers in
+   * the testsuite probe ignore the payload.
+   */
+  private static final Info HS_UNIT_INFO =
+      Info.constructor("ghc-internal:GHC.Internal.Tuple.()", 1, new byte[0], new String[0]);
+
+  private static final Con HS_UNIT = new Con.C0(HS_UNIT_INFO);
+
+  /**
+   * Unwrap a StablePtr referent to its {@code MVar}: the direct case is
+   * the {@code MVar} itself; a compiler-boxed payload may wrap it in one
+   * constructor's reference fields. Anything else (including a null or a
+   * non-constructor payload after bounded unwrapping) is not an MVar.
+   */
+  private static MVar asMVarReferent(Object referent) {
+    Object cur = referent;
+    for (int depth = 0; depth < 8 && cur != null; depth++) {
+      if (cur instanceof MVar mvar) {
+        return mvar;
+      }
+      if (cur instanceof Con.R1 r1) {
+        cur = r1.r0;
+      } else if (cur instanceof Con.R2 r2) {
+        cur = r2.r0 != null ? r2.r0 : r2.r1;
+      } else if (cur instanceof Con.W1R1 w1r1) {
+        cur = w1r1.r0;
+      } else {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Native upcall target behind {@code hs_try_putmvar(int cap, HsStablePtr
+   * sp)} (rts/RtsAPI.c): non-blocking {@code tryPutMVar mvar ()} of the
+   * StablePtr referent, then free the StablePtr (the call transfers
+   * ownership to the RTS). The capability argument selects no scheduler
+   * action on this single-capability target. Never blocks, never throws to
+   * the C caller: stale ids and non-MVar referents are silent no-ops.
+   */
+  public static void hsTryPutMvarUpcall(int cap, long spId) {
+    if (spId == 0L) {
+      return;
+    }
+    StableTable.StablePtr sp = StableTable.RUNTIME.findPtr(spId);
+    if (sp == null) {
+      return;
+    }
+    Object referent = sp.referent;
+    try {
+      StableTable.RUNTIME.free(spId);
+    } catch (RuntimeException ignored) {
+      // Already freed elsewhere: the put below still applies.
+    }
+    MVar mvar = asMVarReferent(referent);
+    if (mvar == null) {
+      return;
+    }
+    Scheduler sched = UPCALL_SCHEDULER.get();
+    Fiber f = sched.newUpcallFiber();
+    f.r[1] = HS_UNIT;
+    try {
+      mvar.tryPut(f);
+    } catch (RuntimeException ignored) {
+      // tryPut never parks; a closed runtime refuses loudly here instead.
+    } finally {
+      sched.finishUpcallFiber(f);
+    }
+  }
+
+  /**
+   * Publish native upcall stubs into a loaded user dylib (testsuite C
+   * stubs): {@code __ghc_jvm_hs_try_putmvar_fp} always, plus one {@code
+   * __ghc_jvm_export_<name>} cell per registered foreign export whose
+   * global exists in the dylib. The per-export descriptor comes from the
+   * {@code __ghc_jvm_export_sig_<name>} string global the Haskell driver
+   * emits beside each forwarder (first char: return; rest: args; {@code v}
+   * void, {@code l} 64-bit, {@code W}/{@code w} 32-bit, {@code S}/{@code s}
+   * 16-bit, {@code B}/{@code b} 8-bit, {@code f} float, {@code d} double,
+   * {@code p} pointer). Runs at link/load events only (dirty flag), so the
+   * per-call {@link #invokeForeign} fast path is one volatile read.
+   */
+  private static final java.util.concurrent.ConcurrentHashMap<String, Addr>
+      PUBLISHED_EXPORT_STUBS = new java.util.concurrent.ConcurrentHashMap<>();
+
+  private static volatile Addr cachedTryPutMVarStub;
+
+  private static volatile boolean exportStubsDirty = true;
+
+  static void ensureUserStubsPublished() {
+    if (!exportStubsDirty) {
+      return;
+    }
+    synchronized (MallocOps.class) {
+      if (!exportStubsDirty) {
+        return;
+      }
+      publishTryPutMVarCell();
+      for (java.util.Map.Entry<String, Object> e : FOREIGN_EXPORTS.entrySet()) {
+        String alias = e.getKey();
+        Object closure = e.getValue();
+        if (alias == null || alias.isEmpty() || closure == null) {
+          continue;
+        }
+        if (PUBLISHED_EXPORT_STUBS.containsKey(alias)) {
+          continue;
+        }
+        try {
+          String cell = "__ghc_jvm_export_" + alias;
+          if (findSymbolOpt(cell).isEmpty()) {
+            continue;
+          }
+          String typeDesc = readSigGlobal("__ghc_jvm_export_sig_" + alias);
+          if (typeDesc == null
+              || !typeDesc.matches("[vLlpWwSsBbfd][LlpWwSsBbfd]{0,15}")) {
+            continue;
+          }
+          Addr stub = allocateUpcallStub(closure, false, typeDesc);
+          writePointerCell(cell, toNativeAddress(stub).address());
+          PUBLISHED_EXPORT_STUBS.put(alias, stub);
+        } catch (Throwable ignored) {
+          // A missing global or refused stub leaves the C forwarder's
+          // null-pointer guard to answer; never fail the link for it.
+        }
+      }
+      exportStubsDirty = false;
+    }
+  }
+
+  private static void publishTryPutMVarCell() {
+    try {
+      Addr stub = cachedTryPutMVarStub;
+      if (stub == null) {
+        java.lang.invoke.MethodHandle mh =
+            java.lang.invoke.MethodHandles.lookup()
+                .findStatic(
+                    MallocOps.class,
+                    "hsTryPutMvarUpcall",
+                    java.lang.invoke.MethodType.methodType(
+                        void.class, int.class, long.class));
+        java.lang.foreign.FunctionDescriptor desc =
+            java.lang.foreign.FunctionDescriptor.ofVoid(
+                java.lang.foreign.ValueLayout.JAVA_INT,
+                java.lang.foreign.ValueLayout.JAVA_LONG);
+        java.lang.foreign.MemorySegment seg =
+            java.lang.foreign.Linker.nativeLinker()
+                .upcallStub(mh, desc, java.lang.foreign.Arena.global());
+        stub = NativeSegment.borrowExternal(seg.reinterpret(Long.MAX_VALUE)).addr(0);
+        cachedTryPutMVarStub = stub;
+      }
+      writePointerCell(
+          "__ghc_jvm_hs_try_putmvar_fp", toNativeAddress(stub).address());
+    } catch (Throwable ignored) {
+      // Without native access the C hs_try_putmvar wrapper stays a no-op.
+    }
+  }
+
+  private static String readSigGlobal(String symbol) {
+    java.util.Optional<java.lang.foreign.MemorySegment> opt = findSymbolOpt(symbol);
+    if (opt.isEmpty()) {
+      return null;
+    }
+    try {
+      java.lang.foreign.MemorySegment mem = opt.get().reinterpret(Long.MAX_VALUE);
+      java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+      for (long off = 0; off < 64; off++) {
+        byte b = mem.get(java.lang.foreign.ValueLayout.JAVA_BYTE, off);
+        if (b == 0) {
+          break;
+        }
+        out.write(b);
+      }
+      String s = out.toString(java.nio.charset.StandardCharsets.US_ASCII);
+      return s.isEmpty() ? null : s;
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  private static void writePointerCell(String symbol, long address) {
+    java.util.Optional<java.lang.foreign.MemorySegment> opt = findSymbolOpt(symbol);
+    if (opt.isEmpty()) {
+      return;
+    }
+    try {
+      opt.get()
+          .reinterpret(8)
+          .set(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 0, address);
+    } catch (RuntimeException ignored) {
+      // Read-only mapping: the forwarder's null guard answers instead.
+    }
   }
 
   @SuppressWarnings("unused")
@@ -1151,8 +1674,30 @@ public final class MallocOps {
       String rep = rawArgReps[startIdx + i].trim();
       Object raw = args[startIdx + i];
       if ("addr".equals(rep) || "unlifted".equals(rep)) {
-        Addr ptrAddr = raw instanceof Addr a ? a : Addr.nullAddr();
-        boxedArgs[i] = new Con.R1(BOXED_PTR_INFO, ptrAddr);
+        Object ptrPayload;
+        if (raw instanceof Addr a) {
+          ptrPayload = a;
+        } else if ("unlifted".equals(rep) && raw instanceof Number n) {
+          // A StablePtr# callback argument (e.g. foreign export ccall
+          // callbackPutMVar :: StablePtr (MVar ()) -> IO ()) crosses as
+          // its stable id word: resolve it back to the registered
+          // carrier so deRefStablePtr# sees a StablePtr, not an Addr.
+          StableTable.StablePtr found = StableTable.RUNTIME.findPtr(n.longValue());
+          if (found != null) {
+            ptrPayload = found;
+          } else if (n.longValue() == 0L) {
+            ptrPayload = Addr.nullAddr();
+          } else {
+            ptrPayload =
+                NativeSegment.borrowExternal(
+                        java.lang.foreign.MemorySegment.ofAddress(n.longValue())
+                            .reinterpret(Long.MAX_VALUE))
+                    .addr(0);
+          }
+        } else {
+          ptrPayload = Addr.nullAddr();
+        }
+        boxedArgs[i] = new Con.R1(BOXED_PTR_INFO, ptrPayload);
       } else {
         long wordBits = raw instanceof Number num ? num.longValue() : 0L;
         boxedArgs[i] = new Con.W1(BOXED_WORD_INFO, wordBits);
@@ -1302,7 +1847,216 @@ public final class MallocOps {
     }
   }
 
+  /** Linked {@code GHC.Internal.TopHandler.flushStdHandles} entry, when the
+   * program exports it (registered once per linked program, like the
+   * foreign-export table). Null when absent: the exit path then keeps its
+   * previous Java/C stdio flushing only. */
+  private static volatile Info shutdownFlushInfo = null;
+
+  /**
+   * Register the linked shutdown-flush entry for C-driven callback exits.
+   * Called once per linked program by the launcher after a successful
+   * link; a null entry keeps the previous flush behavior.
+   */
+  public static void registerShutdownFlush(Info flush) {
+    shutdownFlushInfo = flush;
+  }
+
+  /**
+   * Native {@code shutdownHaskellAndExit} for a C-driven callback: an
+   * uncaught {@code ExitSuccess} / {@code ExitFailure n} escaping a
+   * {@code foreign export ccall} top-level {@code IO} callback (e.g. C
+   * {@code main} calling {@code hsmain}) terminates the process with
+   * that exit code instead of returning into C. Never returns when it
+   * fires: buffered Java and C stdio are flushed first.
+   */
+
+  private static void exitIfUncaughtExitCode(Fiber sub, Scheduler subSched) {
+    if (sub == null || sub.raised == null || !HsException.USER.equals(sub.raised.tag())) {
+      return;
+    }
+    // The thrown value is usually an unevaluated thunk (throwIO does not
+    // force its argument), and throwIO wraps it in a SomeException
+    // existential: settle each layer to WHNF and look through the wrapper
+    // exactly as the top handler's pattern match would before deciding
+    // whether the value is an ExitCode.
+    Object payload = sub.raised.payload();
+    for (int round = 0; round < 3; round++) {
+      Object next = unwrapSomeException(settleExitPayload(payload, subSched));
+      if (next == payload) {
+        break;
+      }
+      payload = next;
+    }
+    if (!(payload instanceof Con con) || con.info == null || con.info.name == null) {
+      return;
+    }
+    String name = con.info.name;
+    boolean success =
+        "GHC.Internal.IO.Exception.ExitSuccess".equals(name)
+            || name.endsWith(":GHC.Internal.IO.Exception.ExitSuccess");
+    boolean failure =
+        "GHC.Internal.IO.Exception.ExitFailure".equals(name)
+            || name.endsWith(":GHC.Internal.IO.Exception.ExitFailure");
+    if (!success && !failure) {
+      return;
+    }
+    int code = 0;
+    if (failure) {
+      code = exitFailureCode(con);
+    }
+    // Pinned shutdown order: run the compiled flushStdHandles IO first so
+    // buffered Haskell stdout/stderr reach the descriptors, then flush
+    // Java and C stdio exactly as the main-path shutdown does.
+    runShutdownFlush(subSched);
+    flushCStdio();
+    System.out.flush();
+    System.err.flush();
+    System.exit(code);
+  }
+
+  /**
+   * Best-effort run of the registered {@code flushStdHandles} IO action
+   * on the callback scheduler before a foreign-export exit. Mirrors the
+   * main-path shutdown flush (same entry, same fuel/stack shape, same
+   * scheduler); any abort or host error is ignored and the Java/C stdio
+   * flushes below still run.
+   */
+  private static void runShutdownFlush(Scheduler subSched) {
+    Info flush = shutdownFlushInfo;
+    if (flush == null || subSched == null) {
+      return;
+    }
+    Fiber f = null;
+    try {
+      f = subSched.newRoot(0, Abi.DEFAULT_FUEL, 2_097_152, false, flush, false);
+      driveSubFiber(f, subSched);
+    } catch (RuntimeException | Error e) {
+      // Best effort only.
+    } finally {
+      if (f != null) {
+        try {
+          subSched.finishUpcallFiber(f);
+        } catch (RuntimeException | Error e) {
+          // Best effort only.
+        }
+      }
+    }
+  }
+
+  /**
+   * Settle a thrown payload to WHNF for {@code ExitCode} matching:
+   * chase published indirections, and force an unevaluated thunk on a
+   * fresh upcall fiber. Anything that cannot be settled safely
+   * (blackholes, evaluation aborts, host errors) keeps the original
+   * payload, which then simply does not match and the abort propagates
+   * as before.
+   */
+  private static Object settleExitPayload(Object payload, Scheduler subSched) {
+    Object cur = payload;
+    for (int depth = 0; depth < 8; depth++) {
+      if (!(cur instanceof Thunk t)) {
+        return cur;
+      }
+      int state = t.stateAcquire();
+      if (state == Thunk.INDIRECTION) {
+        Object next = t.payload();
+        if (next == null) {
+          return cur;
+        }
+        cur = next;
+      } else if (state == Thunk.UNEVALUATED && subSched != null) {
+        Fiber f = subSched.newUpcallFiber();
+        try {
+          f.pushInfo(Stop.frame(0, 1));
+          f.r[0] = cur;
+          f.next = ReEnter.frame();
+          if (driveSubFiber(f, subSched) != Abi.DONE) {
+            return cur;
+          }
+          cur = f.r[0];
+        } catch (RuntimeException | Error e) {
+          return cur;
+        } finally {
+          subSched.finishUpcallFiber(f);
+        }
+      } else {
+        return cur;
+      }
+    }
+    return cur;
+  }
+
+  /**
+   * Look through one {@code SomeException} existential layer to the
+   * wrapped exception value. The constructor carries its evidence
+   * (instance dictionary, callstack) ahead of the payload, so the value
+   * is the LAST reference field — exactly the field a compiled
+   * {@code case ... of SomeException _ _ e} binds. Anything else
+   * (including a {@code SomeException} with no readable reference field)
+   * passes through unchanged and simply does not match {@code ExitCode}
+   * below.
+   */
+  private static Object unwrapSomeException(Object payload) {
+    if (!(payload instanceof Con con) || con.info == null || con.info.name == null) {
+      return payload;
+    }
+    String name = con.info.name;
+    boolean some =
+        "GHC.Internal.Exception.Type.SomeException".equals(name)
+            || name.endsWith(":GHC.Internal.Exception.Type.SomeException");
+    if (!some) {
+      return payload;
+    }
+    java.util.List<Object> refs = new java.util.ArrayList<>();
+    if (con instanceof Con.R1 r1) {
+      refs.add(r1.r0);
+    } else if (con instanceof Con.R2 r2) {
+      refs.add(r2.r0);
+      refs.add(r2.r1);
+    } else if (con instanceof Con.W1R1 w1r1) {
+      refs.add(w1r1.r0);
+    } else if (con instanceof Con.ConN cn) {
+      for (int i = 0; ; i++) {
+        try {
+          refs.add(cn.r(i));
+        } catch (RuntimeException e) {
+          break;
+        }
+      }
+    }
+    for (int i = refs.size() - 1; i >= 0; i--) {
+      if (refs.get(i) != null) {
+        return refs.get(i);
+      }
+    }
+    return payload;
+  }
+
+  /**
+   * The {@code Int} inside an {@code ExitFailure} constructor (one lifted
+   * field holding a boxed {@code I#}). Unrecognized shapes fail closed
+   * to 1: an exit code was demanded, but no code could be read.
+   */
+  private static int exitFailureCode(Con con) {
+    Object field =
+        switch (con) {
+          case Con.R1 r1 -> r1.r0;
+          case Con.R2 r2 -> r2.r0;
+          case Con.W1R1 w1r1 -> w1r1.r0;
+          default -> null;
+        };
+    if (field instanceof Con.W1 w1) {
+      return (int) w1.w0;
+    }
+    if (field instanceof Number n) {
+      return n.intValue();
+    }
+    return 1;
+  }
+
   private static void propagateSubAbort(Fiber sub, Scheduler subSched, Fiber callingFiber) {
+    exitIfUncaughtExitCode(sub, subSched);
     if (callingFiber != null) {
       if (sub.raised != null) {
         callingFiber.raised = sub.raised;

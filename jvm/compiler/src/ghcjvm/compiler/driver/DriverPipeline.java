@@ -36,9 +36,8 @@ import java.util.stream.Stream;
  * subprocesses on the pinned install trees under the build lease
  * ({@code -Xmx1g -XX:ActiveProcessorCount=4}); no JNI, {@code
  * Unsafe}, or private JVM APIs are involved. The validator step runs
- * the installed {@code python -B -m jstg2} fallback until JVM
- * validator parity; installed-Python paths are reused, never
- * rewired.
+ * the JVM validator ({@code ghcjvm.validator.Validator}); no Python
+ * runs on this path.
  *
  * <p>The driver makes no process-group or supervision claim (see
  * {@link Subprocess}): a timeout ends the direct child only.

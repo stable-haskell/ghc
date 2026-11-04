@@ -327,8 +327,10 @@ public final class PosixSignalOps {
    * The only Java-side OS pin: {@code O_NONBLOCK} ({@code 0x4} Darwin FACT,
    * {@code 04000} Linux RECORDED). Anything else refuses. Proved on the
    * host by the read-back verification in the pipe-open path.
+   * Package-visible for the D-054 {@code __hscore_o_nonblock} row in
+   * {@link MallocOps#invokeForeign}.
    */
-  private static int oNonblock() {
+  static int oNonblock() {
     String os = System.getProperty("os.name", "");
     if (os.startsWith("Mac")) {
       return 0x4;

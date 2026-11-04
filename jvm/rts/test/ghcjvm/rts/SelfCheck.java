@@ -74,9 +74,13 @@ public final class SelfCheck {
     syncFrames();
     stmEmptyReadSet();
     rtsRaisedValues();
+    hsTryPutMvarUnitTag();
     uncaughtHaskellExit();
     if (H2aCStringCheck.run() != 0) {
       FAILURES.add("H2aCStringCheck");
+    }
+    if (ErrnoCaptureCheck.run() != 0) {
+      FAILURES.add("ErrnoCaptureCheck");
     }
     if (RtsIfaceCheck.run() != 0) {
       FAILURES.add("RtsIfaceCheck");
@@ -1656,6 +1660,23 @@ public final class SelfCheck {
             && !(handler.seen instanceof HsException),
         "status " + status + " ran=" + handler.ran + " saw=" + handler.saw
             + " seen=" + handler.seen + " fault=" + f.faultMessage());
+  }
+
+  /**
+   * {@code hs_try_putmvar} deposits {@code ()} with the RTS constructor
+   * tag 1 (TAG_CLOSURE(1, Unit_closure)), so generated {@code dataToTag#}
+   * ({@code info.tag - 1}) delivers 0.
+   */
+  private static void hsTryPutMvarUnitTag() {
+    MVar mvar = new MVar();
+    StableTable.StablePtr sp = StableTable.RUNTIME.mkPtr(mvar);
+    MallocOps.hsTryPutMvarUpcall(0, sp.id);
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    mvar.tryTake(f);
+    Object v = f.r[0];
+    check("hs_try_putmvar deposits () with constructor tag 1",
+        v instanceof Con.C0 && ((Con) v).tag() == 1,
+        "took " + (v == null ? "null" : v.getClass().getName()));
   }
 
   /** {@code nonTermination} and {@code blockedIndefinitelyOnMVar} placeholders are at WHNF. */

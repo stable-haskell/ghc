@@ -65,6 +65,11 @@ public final class CatchRetryFrame extends Code {
     Object right = f.popR();
     StmTxn leftTxn = (StmTxn) f.popR();
     if (f.raised == null || !HsException.STM_RETRY.equals(f.raised.tag())) {
+      // D-050: a non-retry exception abandons the child like the async
+      // walk (AsyncUnwind CatchRetryFrame arm): retain the child's reads
+      // in the outer transaction, discard its writes, then restore outer.
+      StmTxn current = f.currentTxn;
+      StmCatchOps.abortChild(outer, current);
       f.currentTxn = outer;
       return Abi.RAISE;
     }

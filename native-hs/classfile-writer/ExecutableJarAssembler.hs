@@ -25,7 +25,6 @@ module ExecutableJarAssembler
   ( ExecutableJarSpec (..)
   , PreloadedBootCache (..)
   , preloadBootCache
-  , assembleExecutableJar
   , assembleExecutableJarBytes
   , assembleExecutableJarCachedBytes
   , assembleExecutableJarPruned
@@ -372,24 +371,6 @@ assembleExecutableJarBytes spec = do
     case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
       Left why -> refuse why
       Right bytes -> Right bytes
-
--- | Assemble the archive and write it to @outJar@, creating parent
--- directories as needed.
-assembleExecutableJar :: ExecutableJarSpec -> FilePath -> IO (Either String ())
-assembleExecutableJar spec outJar = do
-  bytes <- assembleExecutableJarBytes spec
-  case bytes of
-    Left why -> return (Left why)
-    Right content -> do
-      mkResult <- try (createDirectoryIfMissing True (takeDirectory outJar))
-        :: IO (Either IOException ())
-      case mkResult of
-        Left err -> return (refuse ("cannot create output dir: " ++ show err))
-        Right _ -> do
-          writeResult <- try (BS.writeFile outJar content) :: IO (Either IOException ())
-          case writeResult of
-            Left err -> return (refuse ("cannot write " ++ outJar ++ ": " ++ show err))
-            Right _ -> return (Right ())
 
 -- | Pruned boot link entries: every entry must be a @STORED@
 -- @.link.json@ row, otherwise the stored archive is refused.

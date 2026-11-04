@@ -939,8 +939,33 @@ public final class SelfHostedBootstrapDriver {
         byte[] entryBytes, List<RawZipEntry> linkEntries) throws PruneError {
       Map<String, Object> entryDoc =
           (Map<String, Object>) CanonicalJson.parseCanonical(entryBytes, "META-INF/ghcjvm/entry.json");
-      String declaring = (String) entryDoc.get("declaring_module");
-      String rootKey = CanonicalJson.identityKey(entryDoc.get("entry"), "entry.json");
+      // Same fixed-entry refusals as prune.Pruner.entryRoot: exact
+      // record keys, schema 1, IO, and the recorded unnumbered
+      // :Main.main root identity.
+      String entryPath = "META-INF/ghcjvm/entry.json";
+      if (!entryDoc.keySet().equals(Set.of("declaring_module", "entry", "io", "schema"))) {
+        throw new PruneError(entryPath + ": unsupported executable-entry record");
+      }
+      if (!BigInteger.valueOf(1).equals(entryDoc.get("schema"))
+          || !Boolean.TRUE.equals(entryDoc.get("io"))) {
+        throw new PruneError(entryPath + ": expected schema 1 IO executable entry");
+      }
+      Object declaringRaw = entryDoc.get("declaring_module");
+      Object entryIdent = entryDoc.get("entry");
+      if (!(declaringRaw instanceof String declaring) || declaring.isEmpty()
+          || !(entryIdent instanceof Map<?, ?>)) {
+        throw new PruneError(entryPath + ": missing declaring module or root identity");
+      }
+      Map<?, ?> ident = (Map<?, ?>) entryIdent;
+      if (ident.size() != 5
+          || !"binding".equals(ident.get("entity"))
+          || !":Main".equals(ident.get("module"))
+          || !"main".equals(ident.get("name"))
+          || !"v".equals(ident.get("ns"))
+          || !"main".equals(ident.get("unit"))) {
+        throw new PruneError(entryPath + ": only the recorded unnumbered :Main.main root is supported");
+      }
+      String rootKey = CanonicalJson.identityKey(entryIdent, "entry root");
 
       // Pass 1: Build compact reachability graph one manifest at a time so
       // huge parsed JSON trees (e.g. GHC.Internal.Types) are never retained simultaneously.
@@ -951,6 +976,7 @@ public final class SelfHostedBootstrapDriver {
       Set<String> constructors = new HashSet<>();
       Set<String> roots = new HashSet<>();
       roots.add(rootKey);
+      List<String> flushMatches = new ArrayList<>();
 
       for (RawZipEntry le : linkEntries) {
         String path = le.name();
@@ -1007,21 +1033,30 @@ public final class SelfHostedBootstrapDriver {
               && "GHC.Internal.TopHandler".equals(id.get("module"))
               && "flushStdHandles".equals(id.get("name"))
               && !id.containsKey("ord")) {
-            roots.add(key);
+            flushMatches.add(key);
           }
           List<String> bdeps = new ArrayList<>();
           List<String> cdeps = new ArrayList<>();
           Object refsRaw = bm.get("refs");
+          // Same refusals as prune.Pruner.reachable: refs must be a
+          // list of binding/constructor maps (a static addr argument
+          // may omit refs). Anything else is refused, never skipped.
           if (refsRaw instanceof List<?> refs) {
             for (Object refObj : refs) {
-              Map<String, Object> ref = (Map<String, Object>) refObj;
-              String entity = (String) ref.get("entity");
+              if (!(refObj instanceof Map<?, ?> ref)) {
+                throw new PruneError("binding " + key + " has a non-object reference");
+              }
+              Object entity = ref.get("entity");
               if ("binding".equals(entity)) {
                 bdeps.add(CanonicalJson.identityKey(ref, key));
               } else if ("constructor".equals(entity)) {
                 cdeps.add(CanonicalJson.identityKey(ref, key));
+              } else {
+                throw new PruneError("binding " + key + " has an unsupported reference identity");
               }
             }
+          } else if (!"addr".equals(bm.get("kind"))) {
+            throw new PruneError("reachable binding " + key + " has no refs array");
           }
           if ("static".equals(bm.get("kind"))) {
             List<String> sdeps = staticDepsInMod.get(key);
@@ -1036,6 +1071,12 @@ public final class SelfHostedBootstrapDriver {
           }
         }
       }
+
+      // Same ambiguity refusal as prune.Pruner.roots.
+      if (flushMatches.size() > 1) {
+        throw new IllegalArgumentException("ambiguous GHC.Internal.TopHandler.flushStdHandles root");
+      }
+      roots.addAll(flushMatches);
 
       if (!declaring.equals(ownerByBinding.get(rootKey))) {
         throw new PruneError("entry root missing or not declared by " + declaring);

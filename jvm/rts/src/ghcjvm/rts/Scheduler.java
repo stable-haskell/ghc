@@ -233,6 +233,14 @@ public final class Scheduler implements Waker {
   private int rr;
   private boolean stopped;
   private int nextId = 1;
+  /**
+   * D-049: the scheduler's configured stack limit. Set from every
+   * {@link #newRoot} (the root's limit, from {@code --stack-limit} or
+   * {@link Abi#DEFAULT_STACK_LIMIT}); {@link #spawnFinalizerFibers} uses
+   * this root limit, while {@link #forkConfigured} copies the parent's
+   * limit, so no fork or finalizer invents its own cap.
+   */
+  private volatile int configuredStackLimit = Abi.DEFAULT_STACK_LIMIT;
   /** Decision 5: stale-token wakes refused (counted; test asserts). */
   int staleWakeRefused;
   /**
@@ -524,7 +532,8 @@ public final class Scheduler implements Waker {
    * native-faithful — the parent must not fail for it); {@code cap} outside
    * {@code [0, caps.size())}.
    *
-   * <p>Configures pre-publish: fresh stack + {@code Stop.frame(0, 0)};
+   * <p>Configures pre-publish: fresh stack at the parent's limit (D-049) +
+   * {@code Stop.frame(0, 0)};
    * RUNNING; empty async queue; {@code blockedOn}/{@code waitToken} null
    * (fresh fibers carry no park/wait tokens); mask copied from the parent
    * (local 0/1/2 encoding IS the inherited BLOCKEX|INTERRUPTIBLE state,
@@ -566,8 +575,7 @@ public final class Scheduler implements Waker {
     if (cap < 0 || cap >= caps.size()) {
       throw new IllegalArgumentException("forkConfigured: cap " + cap);
     }
-    int childStackLimit = Boolean.getBoolean("ghcjvm.allowUserFfi") ? parent.stackLimit() : 64;
-    Fiber f = new Fiber(Abi.DEFAULT_FUEL, childStackLimit, false);
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, parent.stackLimit(), false);
     f.capId = cap;
     f.mask = parent.mask;
     f.scheduler = this;
@@ -615,6 +623,7 @@ public final class Scheduler implements Waker {
       throw new IllegalArgumentException("newRoot entry");
     }
     Fiber f = new Fiber(fuel, stackLimit, checking);
+    configuredStackLimit = stackLimit;
     f.capId = cap;
     f.yieldToScheduler = true;
     f.asyncHarness = caps.get(cap).async;
@@ -1865,8 +1874,7 @@ public final class Scheduler implements Waker {
         if (d.action == null) {
           continue;
         }
-        int finStackLimit = Boolean.getBoolean("ghcjvm.allowUserFfi") ? 1_048_576 : 64;
-        Fiber fin = new Fiber(Abi.DEFAULT_FUEL, finStackLimit, false);
+        Fiber fin = new Fiber(Abi.DEFAULT_FUEL, configuredStackLimit, false);
         fin.capId = 0;
         fin.mask = Abi.UNMASKED;
         fin.scheduler = this;

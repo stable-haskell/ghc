@@ -23,10 +23,10 @@ public final class PlanCollection {
 
   private static final Set<String> KEYS =
       Set.of("method_plan_collection_schema", "plans");
-  private static final Set<String> RETURN_GATES = Set.of(
-      Plan.GATE, Plan.GATE_V11, Plan.GATE_V12, Plan.GATE_V13,
-      Plan.GATE_V14, Plan.GATE_V16, Plan.GATE_V17, Plan.GATE_V18,
-      Plan.GATE_V19, Plan.GATE_V110);
+  // The gate check shares Plan.ALL_GATE_SET (the same admission every
+  // other lane enforces); the return-only profile below still refuses
+  // non-return shapes such as the v1.5 tail transfer.
+  private static final Set<String> RETURN_GATES = Plan.ALL_GATE_SET;
 
   /** Immutable decoded pair, retaining exact original member/wrapper bytes. */
   public static final class Pair {

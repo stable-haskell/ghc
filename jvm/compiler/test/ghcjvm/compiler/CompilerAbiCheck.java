@@ -139,6 +139,9 @@ public final class CompilerAbiCheck {
     if (FFIAdmissionCheck.run() != 0) {
       FAILURES.add("FFIAdmissionCheck");
     }
+    if (SrcLocFileSharingCheck.run() != 0) {
+      FAILURES.add("SrcLocFileSharingCheck");
+    }
     cloneStackSeam();
     decodeStackSeam();
     failClosedZeroWidth();

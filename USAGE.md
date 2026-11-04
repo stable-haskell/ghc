@@ -23,8 +23,10 @@ This is the pinned GHC 9.14 / Java 25 prototype; compatibility remains scoped
 to the demonstrated programs and platform. See the
 [native-driver status and resource setup](#native-driver-retirement-gaps-provisional-bound-results-only)
 for the qualified results and remaining gaps. `install-demo` and
-`install-demo-native` retain the legacy Python normal command; they do not
-select the native normal command.
+`install-demo-native` install the Java-owned `jvm-unknown-java25-ghc` normal
+command (no Python on that path) and keep the legacy Python wrapper as
+`jvm-unknown-java25-ghc-legacy-py`; they do not select the native normal
+command.
 
 Preparation still needs a matching validated boot-library snapshot or seed
 list. `prepare-demo-stage` accepts `DEMO_SNAPSHOT_FROM` or
@@ -887,6 +889,9 @@ layout does not claim global Python execution/read exclusion, which is not requi
 `install-demo-native` retains that legacy normal command alongside the native
 compatibility command. The shared `install-demo-resources` target only copies
 already-prepared inputs; it does not build a compiler or install a driver.
+`tests/foundation/` contains no `install-demo` test and expects nothing of
+the legacy Python install: no foundation gate covers, requires, or pins
+`install-demo` behavior.
 The incremental `install-native-cli` target does not add the metadata planner.
 The native pruning route requires both fixed planner resources and refuses
 `--prune` when they are absent; ordinary compilation does not require them.

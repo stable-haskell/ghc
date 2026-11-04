@@ -1300,6 +1300,26 @@ public final class Admission {
     }
 
     /**
+     * Wired-in unboxed tuple constructor names: {@code "(#"}, {@code "#)"}
+     * around commas only (no spaces), e.g. {@code "(#,#)"}.
+     * GHC wires these in at every arity (T26537 needs arity 512) with no
+     * runtime constructor object (ADR 0012 section 3), so
+     * {@code GHC.Internal.Types} only lists arities up to 64 in its own
+     * source and any wider name is absent from the owner document.
+     */
+    static boolean isWiredInUnboxedTupleName(String name) {
+      if (name == null || name.length() < 4 || !name.startsWith("(#") || !name.endsWith("#)")) {
+        return false;
+      }
+      for (int i = 2; i < name.length() - 2; i++) {
+        if (name.charAt(i) != ',') {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /**
      * A constructor of another module of the program is described here as that
      * module's own document describes it. A caller's document built against an
      * older version of the module can name a constructor the module no longer
@@ -1314,6 +1334,13 @@ public final class Admission {
       }
       Constructor own = owner.constructors().get(id.key());
       if (own == null) {
+        // Wired-in unboxed tuples have no runtime constructor object and no
+        // owner entry at wide arities; the shape is fully described by the
+        // name, so there is nothing to agree on.
+        if ("tuple".equals(c.unboxed()) && c.tag() == 1 && "ghc-internal".equals(id.unit())
+            && "GHC.Internal.Types".equals(id.module()) && isWiredInUnboxedTupleName(id.name())) {
+          return;
+        }
         throw new Inconsistent(binding + ": constructor " + id + " is not a constructor of module " + id.module());
       }
       if (own.tag() != c.tag() || own.repArity() != c.repArity() || !Objects.equals(own.fieldReps(), c.fieldReps())) {

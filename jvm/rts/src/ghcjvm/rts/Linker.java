@@ -1762,6 +1762,9 @@ public final class Linker {
     } catch (IllegalArgumentException ex) {
       throw new Refused("static address " + prettyKey(k) + " has bytes that are not even-length lowercase hex");
     }
+    // The Linker never alters Addr bytes: ordinary string literals keep
+    // their exact bytes, and SrcLoc file normalization (when needed) is
+    // applied at compile time in Codegen's manifest only.
     Addr value = Addr.staticBytes(bytes);
     staticValues.put(k, value);
     return value;
@@ -1832,7 +1835,9 @@ public final class Linker {
 
   private static String prettyKey(String k) {
     try {
-      return pretty(Json.parse(k.getBytes(StandardCharsets.UTF_8)));
+      // D-062: bound the reparse like the constructor parse so a deep key
+      // text refuses with nesting-deeper-than-128 instead of overflowing.
+      return pretty(Json.parse(k.getBytes(StandardCharsets.UTF_8), Json.MAX_MANIFEST_DEPTH));
     } catch (Json.Refused e) {
       return k;
     }

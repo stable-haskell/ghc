@@ -54,6 +54,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -486,9 +487,21 @@ final class Codegen {
   Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts,
       WorkerBridge.Sub workerSub, PlanBridge.Selected planSel,
       PlanCollectionBridge.Selected collectionSel, FrameBridge.Selected frameSel) {
-    this.admission = admission;
-    this.doc = doc;
-    this.verdicts = verdicts;
+    // F1: shared SrcLoc file strings are never normalized in place. The
+    // rewrite below replaces shared file positions with dedicated
+    // synthetic bindings (originals untouched) and is a no-op when every
+    // file string is already private to its SrcLoc position.
+    SrcLocRewrite rewrite = rewriteSrcLoc(doc);
+    Doc fixed = rewrite.doc();
+    Admission adm = admission;
+    Map<String, Verdict> vs = verdicts;
+    if (fixed != doc) {
+      adm = admission.withOverlay(Map.of(fixed.module(), fixed));
+      vs = extendVerdictsForSrcLoc(adm, fixed, rewrite.rewritten(), verdicts);
+    }
+    this.admission = adm;
+    this.doc = fixed;
+    this.verdicts = vs;
     this.workerSub = workerSub;
     this.planSel = planSel;
     this.collectionSel = collectionSel;
@@ -566,6 +579,13 @@ final class Codegen {
     /** The local known functions of the enclosing top-level body. */
     final LocalFunctions known;
     final Set<String> zeroWidth = new HashSet<>();
+    /**
+     * Inline {@code let} nesting depth emitted into this block's method.
+     * Deep chains (MassiveArray: ~500 nested lets at ~168 bytes each)
+     * overflow the 64 KiB per-method limit, so {@link #let} outlines the
+     * remainder into a spill block past {@link #LET_SPILL_THRESHOLD}.
+     */
+    int letDepth;
     int next = 2; // 0 = this, 1 = the fiber
     Label loopHead;
     Ident loopFunction;
@@ -1890,7 +1910,153 @@ final class Codegen {
     }
   }
 
+  /**
+   * One block method holds at most this many nested inline {@code let}s.
+   * Past it the remainder rides the explicit Haskell stack into a spill
+   * block (same shape as a non-tail call frame), so straight-line chains
+   * like MassiveArray stay far under the 64 KiB per-method limit no matter
+   * how many bindings they hold. 150 lets at the observed ~168 bytes each
+   * is ~25 KiB per block method.
+   */
+  private static final int LET_SPILL_THRESHOLD = 150;
+
   private void let(LetE let, Cont k, Method m) throws Failure {
+    if (m.letDepth >= LET_SPILL_THRESHOLD && trySpillLet(let, k, m)) {
+      return;
+    }
+    m.letDepth++;
+    try {
+      letInline(let, k, m);
+    } finally {
+      m.letDepth--;
+    }
+  }
+
+  /**
+   * Outline a deep {@code let} remainder into a spill block. The live
+   * locals the remainder needs are pushed onto the explicit Haskell stack
+   * (words then refs, INV-STACK-003: nothing live stays only in Java
+   * locals) behind a reserve, followed by the spill block's own Info
+   * frame so the stack stays decodable in flight; the spill block pops
+   * its Info and the spill slots, then emits the remainder with the same
+   * continuation. Register banks are untouched, so the 64-register lane
+   * cap never binds here. Returns false when the remainder may return
+   * to this method's loop head (a self tail call is a cross-method
+   * {@code goto} away), leaving the chain inline as before.
+   */
+  private boolean trySpillLet(LetE let, Cont k, Method m) throws Failure {
+    if (m.loopFunction != null && (mentionsLoopApp(let, m.loopFunction) || mentionsLoopCont(k, m.loopFunction))) {
+      return false;
+    }
+    TreeSet<Ident> live = new TreeSet<>((a, b) -> a.key().compareTo(b.key()));
+    live.addAll(freeExpr(let, m, Set.of()));
+    live.addAll(freeCont(k, m));
+    live.removeIf(v -> !m.locals.containsKey(v.key()) || m.zeroWidth.contains(v.key()));
+    List<Ident> words = new ArrayList<>();
+    List<Ident> refs = new ArrayList<>();
+    Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    for (Ident v : live) {
+      (outerLocals.get(v.key()).ref() ? refs : words).add(v);
+    }
+    Map<String, Rep> outerReps = new HashMap<>(m.repEnv);
+    Map<String, Join> joins = new HashMap<>(m.joins);
+    Map<String, LocalFn> fns = new HashMap<>(m.fns);
+    LocalFunctions known = m.known;
+    Set<String> outerZero = new HashSet<>(m.zeroWidth);
+    BlockSpec spec = newBlock(Abi.RETURN_POINT, "<let spill to " + describe(k) + ">");
+    spec.wordArgs = 0;
+    spec.refArgs = 0;
+    spec.wordSlots = words.size();
+    spec.refSlots = refs.size();
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.ldc(words.size());
+    cb.ldc(refs.size() + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    for (Ident v : words) {
+      cb.aload(1);
+      cb.lload(outerLocals.get(v.key()).slot());
+      cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+    }
+    for (Ident v : refs) {
+      cb.aload(1);
+      cb.aload(outerLocals.get(v.key()).slot());
+      cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+    }
+    cb.aload(1);
+    infoLoad(spec.label).accept(cb);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    setNext(infoLoad(spec.label), m);
+    cb.ldc(Abi.CONTINUE);
+    cb.ireturn();
+    List<Ident> wordList = List.copyOf(words);
+    List<Ident> refList = List.copyOf(refs);
+    spec.body = scb -> guarded(() -> {
+      Method rm = new Method(scb, joins, fns, known);
+      rm.zeroWidth.addAll(outerZero);
+      scb.aload(1);
+      scb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      scb.pop(); // the spill block's own Info
+      for (int i = refList.size() - 1; i >= 0; i--) {
+        Ident v = refList.get(i);
+        Local l = rm.alloc(true);
+        rm.locals.put(v.key(), l);
+        rm.repEnv.put(v.key(), outerReps.get(v.key()));
+        scb.aload(1);
+        scb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+        scb.astore(l.slot());
+      }
+      for (int i = wordList.size() - 1; i >= 0; i--) {
+        Ident v = wordList.get(i);
+        Local l = rm.alloc(false);
+        rm.locals.put(v.key(), l);
+        rm.repEnv.put(v.key(), outerReps.get(v.key()));
+        scb.aload(1);
+        scb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
+        scb.lstore(l.slot());
+      }
+      letInline(let, k, rm);
+    });
+    return true;
+  }
+
+  /** Any {@code App} of {@code loopFn} in {@code e} (any position: conservative). */
+  private static boolean mentionsLoopApp(Expr e, Ident loopFn) {
+    return switch (e) {
+      case App app -> app.fun().key().equals(loopFn.key());
+      case LitE l -> false;
+      case ConE c -> false;
+      case OpE op -> false;
+      case CaseE c -> mentionsLoopApp(c.scrut(), loopFn)
+          || c.alts().stream().anyMatch(a -> mentionsLoopApp(a.rhs(), loopFn));
+      case LetE l -> l.binds().stream().anyMatch(b -> b.rhs() instanceof Closure cl
+          && mentionsLoopApp(cl.body(), loopFn)) || mentionsLoopApp(l.body(), loopFn);
+      case TickE t -> mentionsLoopApp(t.body(), loopFn);
+    };
+  }
+
+  /**
+   * Whether {@code k} can run a self tail call inline in the current
+   * method: alternative right-hand sides of an in-flight case do, join
+   * targets do not (their bodies run in their own methods).
+   */
+  private static boolean mentionsLoopCont(Cont k, Ident loopFn) {
+    return switch (k) {
+      case Tail t -> false;
+      case ToBlock tb -> false;
+      case Scrut s -> mentionsLoopApp(s.caseE().scrut(), loopFn)
+          || s.caseE().alts().stream().anyMatch(a -> mentionsLoopApp(a.rhs(), loopFn))
+          || mentionsLoopCont(s.outer(), loopFn);
+    };
+  }
+
+  private void letInline(LetE let, Cont k, Method m) throws Failure {
     if (!let.noEscape()) {
       // R-1: recursive groups mix thunks and fun-values; bind every slot,
       // allocate every Thunk/Pap, then fill environments so free-variable
@@ -3320,11 +3486,6 @@ final class Codegen {
     }
 
     @Override
-    public int catchPopFrame() {
-      return Codegen.this.catchPopFrame();
-    }
-
-    @Override
     public int catchPopFrame(List<Rep> incoming) {
       return Codegen.this.catchPopFrame(incoming);
     }
@@ -3762,38 +3923,6 @@ final class Codegen {
       cb.aload(1);
       cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
       cb.pop2(); // savedMask
-      cb.ldc(Abi.RETURN);
-      cb.ireturn();
-    };
-    return spec.label;
-  }
-
-  /**
-   * Success path for {@code catch#}: discard CatchFrame + handler, {@link Abi#RETURN}
-   * into the continuation frame below (or the caller when catch was tail).
-   */
-  private int catchPopFrame() {
-    BlockSpec spec = newBlock(Abi.RETURN_POINT, "<catch-pop>");
-    spec.wordArgs = 0;
-    spec.refArgs = 0;
-    spec.wordSlots = 0;
-    spec.refSlots = 0;
-    spec.body = cb -> {
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
-      cb.pop(); // pop-catch Info
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
-      cb.pop(); // CatchFrame
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
-      cb.pop(); // trampoline
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
-      cb.pop2(); // mask
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
-      cb.pop(); // handlerClosure
       cb.ldc(Abi.RETURN);
       cb.ireturn();
     };
@@ -4820,6 +4949,854 @@ final class Codegen {
     m.cb.invokestatic(CD_LIBDW, method, MT_LIBDW_ADDR);
     m.cb.astore(out.slot());
     return new Val(out, null);
+  }
+
+  /**
+   * Boot-archive {@code StaticString} paths carry the absolute Nix store
+   * build path ({@code /nix/store/<hash>/libraries/...}) in their
+   * {@code SrcLoc} file bytes, while the upstream call-stack normalizer
+   * strips only the relative {@code libraries/...} form. Normalize the
+   * absolute form back to the relative one so linked {@code Addr} values
+   * match Hadrian's relative paths. Pure ASCII prefix search: never
+   * decodes the payload, and every other byte array is returned
+   * untouched.
+   *
+   * <p>SrcLoc-only: callers must pass only bytes whose StaticString
+   * identity is in {@link #srcLocFileLiterals()}. Ordinary string
+   * literals and non-SrcLoc StaticStrings keep their exact bytes.
+   */
+  static byte[] normalizeNixStoreLibraryPath(byte[] raw) {
+    if (raw == null) {
+      return null;
+    }
+    byte[] storePrefix = "/nix/store/".getBytes(StandardCharsets.US_ASCII);
+    byte[] libsMarker = "/libraries/".getBytes(StandardCharsets.US_ASCII);
+    if (!startsWithBytes(raw, storePrefix)) {
+      return raw;
+    }
+    int at = indexOfBytes(raw, libsMarker, storePrefix.length);
+    if (at < 0) {
+      return raw;
+    }
+    byte[] out = new byte[raw.length - at - 1];
+    System.arraycopy(raw, at + 1, out, 0, out.length);
+    return out;
+  }
+
+  private static boolean startsWithBytes(byte[] haystack, byte[] prefix) {
+    if (haystack.length < prefix.length) {
+      return false;
+    }
+    for (int i = 0; i < prefix.length; i++) {
+      if (haystack[i] != prefix[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static int indexOfBytes(byte[] haystack, byte[] needle, int from) {
+    outer:
+    for (int i = Math.max(from, 0); i + needle.length <= haystack.length; i++) {
+      for (int j = 0; j < needle.length; j++) {
+        if (haystack[i + j] != needle[j]) {
+          continue outer;
+        }
+      }
+      return i;
+    }
+    return -1;
+  }
+
+  /**
+   * Identity keys of the {@code StaticString} bindings that carry a
+   * {@code SrcLoc} source-file path for the {@code Doc} being compiled.
+   *
+   * <p>A {@code SrcLoc} constructor application ({@code
+   * ghc-internal:GHC.Internal.Stack.Types.SrcLoc:d}, 7 arguments:
+   * package, module, file, startLine, startCol, endLine, endCol) names
+   * its file via its 3rd argument: either directly the StaticString id,
+   * or a thunk/fun binding that calls {@code unpackCString#} /
+   * {@code unpackCStringUtf8#} on the StaticString id. Only those
+   * StaticStrings are normalized in the manifest; every other literal
+   * keeps its exact bytes.
+   *
+   * <p>F1: a file string is listed here only when normalizing it in
+   * place is provably private to {@code SrcLoc} file positions (every
+   * reference in the whole document is a {@code SrcLoc} 3rd argument or
+   * the unpack payload of a thunk used only there, and neither the
+   * string nor any such thunk is exported). Anything shared with an
+   * ordinary string, with {@code SrcLoc} positions 0/1, or exported is
+   * left untouched; its {@code SrcLoc} positions are rewritten to
+   * dedicated synthetic bindings by {@link #rewriteSrcLocFileArgs}.
+   */
+  private Set<String> srcLocFileLiterals() {
+    SrcLocUses uses = SrcLocUses.of(doc);
+    Set<String> out = new HashSet<>();
+    for (String key : uses.stringsByKey.keySet()) {
+      if (uses.needsNormalization(key) && uses.exclusivePrivateFileUse(key)) {
+        out.add(key);
+      }
+    }
+    return out;
+  }
+
+  private static boolean isSrcLocCon(Ident con) {
+    return con != null
+        && "ghc-internal".equals(con.unit())
+        && "GHC.Internal.Stack.Types".equals(con.module())
+        && "SrcLoc".equals(con.name())
+        && "d".equals(con.ns());
+  }
+
+  private static boolean isUnpackCString(Ident fun) {
+    return fun != null
+        && ("unpackCString#".equals(fun.name()) || "unpackCStringUtf8#".equals(fun.name()));
+  }
+
+  private static boolean isUnpackCStringOp(String name) {
+    return "unpackCString#".equals(name) || "unpackCStringUtf8#".equals(name);
+  }
+
+  /**
+   * The outcome of the F1 {@code SrcLoc} file rewrite: the document to
+   * compile (the input instance when no shared file string needed a
+   * dedicated binding) and the top-level binding keys whose right-hand
+   * side was rewritten.
+   */
+  private record SrcLocRewrite(Doc doc, Set<String> rewritten) {}
+
+  /**
+   * Rewrite shared {@code SrcLoc} file positions to dedicated synthetic
+   * bindings (F1). A {@code SrcLoc} 3rd argument that resolves to a
+   * {@code StaticString} needing {@link #normalizeNixStoreLibraryPath}
+   * keeps its original binding when the string is provably private to
+   * file positions (see {@link SrcLocUses#exclusivePrivateFileUse});
+   * otherwise the occurrence is repointed at a fresh non-exported
+   * synthetic {@code StaticString} (normalized bytes), unpacked through
+   * a fresh synthetic thunk when the original position went through an
+   * {@code unpackCString#} thunk. Original bindings are never modified.
+   * The rewrite is idempotent: synthetic bytes never need normalization
+   * and rewritten positions no longer reference the originals.
+   */
+  static Doc rewriteSrcLocFileArgs(Doc doc) {
+    return rewriteSrcLoc(doc).doc();
+  }
+
+  private static SrcLocRewrite rewriteSrcLoc(Doc doc) {
+    SrcLocUses uses = SrcLocUses.of(doc);
+    return uses.rewrite();
+  }
+
+  /**
+   * Admit the F1 synthetic bindings and refresh the verdicts of
+   * rewritten bindings so their {@code refs} cover the synthetic file
+   * bindings the linker must reach. Bindings the caller already refused
+   * keep the caller's verdict.
+   */
+  private static Map<String, Verdict> extendVerdictsForSrcLoc(
+      Admission admission, Doc fixed, Set<String> rewritten, Map<String, Verdict> verdicts) {
+    Map<String, Verdict> out = new HashMap<>(verdicts);
+    for (Item item : fixed.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          String key = b.binder().id().key();
+          Verdict old = out.get(key);
+          if (old == null) {
+            out.put(key, admission.admitBind(fixed, b));
+          } else if (old.refusal() == null && rewritten.contains(key)) {
+            Verdict fresh = admission.admitBind(fixed, b);
+            out.put(key, fresh.refusal() == null ? fresh : old);
+          }
+        }
+      } else if (item instanceof StringItem s) {
+        String key = s.binder().id().key();
+        if (!out.containsKey(key)) {
+          out.put(key, admission.admit(fixed, s));
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Whole-document account of {@code SrcLoc} file sharing (F1).
+   *
+   * <p>A file travels either directly as a {@code StaticString} id in
+   * 3rd-argument position or unpacked through a thunk/fun binding.
+   * Normalizing a shared {@code StaticString} in place would also
+   * rewrite every ordinary string sharing it, so in-place normalization
+   * is allowed only for provably private file strings (see {@link
+   * #exclusivePrivateFileUse}); shared file positions are rewritten to
+   * dedicated synthetic bindings instead.
+   */
+  private static final class SrcLocUses {
+    final Doc doc;
+    final Map<String, Bind> bindsByKey = new HashMap<>();
+    final Map<String, StringItem> stringsByKey = new HashMap<>();
+    /** Every {@code VarArg} / call-target reference in the document, by key. */
+    final Map<String, Integer> totalUses = new HashMap<>();
+    /** References in {@code SrcLoc} 3rd-argument position, by key. */
+    final Map<String, Integer> arg2Uses = new HashMap<>();
+    /** Thunk keys whose body unpacks the string key. */
+    final Map<String, Set<String>> unpackUsers = new HashMap<>();
+    /** String keys unpacked anywhere in the thunk key's body. */
+    final Map<String, Set<String>> unpackTargets = new HashMap<>();
+    final Map<String, StringItem> synthAddrs = new LinkedHashMap<>();
+    final Map<String, Bind> synthThunks = new LinkedHashMap<>();
+    final Set<String> rewrittenBinds = new HashSet<>();
+
+    private SrcLocUses(Doc doc) {
+      this.doc = doc;
+    }
+
+    static SrcLocUses of(Doc doc) {
+      SrcLocUses u = new SrcLocUses(doc);
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            u.bindsByKey.putIfAbsent(b.binder().id().key(), b);
+          }
+        } else if (item instanceof StringItem s) {
+          u.stringsByKey.putIfAbsent(s.binder().id().key(), s);
+        }
+      }
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            u.countBind(b);
+          }
+        }
+      }
+      for (Map.Entry<String, Bind> e : u.bindsByKey.entrySet()) {
+        if (e.getValue().rhs() instanceof Closure cl) {
+          Set<String> targets = new HashSet<>();
+          collectUnpackTargets(cl.body(), u.stringsByKey.keySet(), targets);
+          if (!targets.isEmpty()) {
+            u.unpackTargets.put(e.getKey(), targets);
+            for (String t : targets) {
+              u.unpackUsers.computeIfAbsent(t, k -> new HashSet<>()).add(e.getKey());
+            }
+          }
+        }
+      }
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            if (b.rhs() instanceof ConRhs con) {
+              u.countSrcLocArg2(con.con(), con.args());
+            } else if (b.rhs() instanceof Closure cl) {
+              u.countSrcLocInExpr(cl.body());
+            }
+          }
+        }
+      }
+      return u;
+    }
+
+    private void countBind(Bind b) {
+      if (b.rhs() instanceof ConRhs con) {
+        countArgs(con.args());
+      } else if (b.rhs() instanceof Closure cl) {
+        countExpr(cl.body());
+      }
+    }
+
+    private void countArgs(List<Arg> args) {
+      for (Arg a : args) {
+        if (a instanceof VarArg va) {
+          totalUses.merge(va.id().key(), 1, Integer::sum);
+        }
+      }
+    }
+
+    private void countExpr(Expr e) {
+      if (e == null) {
+        return;
+      }
+      switch (e) {
+        case App app -> {
+          if (app.fun() != null) {
+            totalUses.merge(app.fun().key(), 1, Integer::sum);
+          }
+          countArgs(app.args());
+        }
+        case LitE ignored -> {}
+        case ConE con -> countArgs(con.args());
+        case OpE op -> countArgs(op.args());
+        case CaseE ce -> {
+          countExpr(ce.scrut());
+          for (Alt alt : ce.alts()) {
+            countExpr(alt.rhs());
+          }
+        }
+        case LetE le -> {
+          for (Bind b : le.binds()) {
+            countBind(b);
+          }
+          countExpr(le.body());
+        }
+        case TickE te -> countExpr(te.body());
+      }
+    }
+
+    private void countSrcLocArg2(Ident con, List<Arg> args) {
+      if (!isSrcLocCon(con) || args.size() != 7 || !(args.get(2) instanceof VarArg va)) {
+        return;
+      }
+      arg2Uses.merge(va.id().key(), 1, Integer::sum);
+    }
+
+    private void countSrcLocInExpr(Expr e) {
+      if (e == null) {
+        return;
+      }
+      switch (e) {
+        case ConE c -> countSrcLocArg2(c.con(), c.args());
+        case App ignored -> {}
+        case LitE ignored -> {}
+        case OpE ignored -> {}
+        case CaseE ce -> {
+          countSrcLocInExpr(ce.scrut());
+          for (Alt alt : ce.alts()) {
+            countSrcLocInExpr(alt.rhs());
+          }
+        }
+        case LetE le -> {
+          for (Bind b : le.binds()) {
+            if (b.rhs() instanceof ConRhs con) {
+              countSrcLocArg2(con.con(), con.args());
+            } else if (b.rhs() instanceof Closure cl) {
+              countSrcLocInExpr(cl.body());
+            }
+          }
+          countSrcLocInExpr(le.body());
+        }
+        case TickE te -> countSrcLocInExpr(te.body());
+      }
+    }
+
+    /**
+     * The {@code StaticString} key feeding a {@code SrcLoc} file
+     * argument: the id itself for a direct reference, or the unique
+     * unpacked string for a thunk/fun reference. Null for external or
+     * ambiguous references, which are left untouched.
+     */
+    String resolveFileString(VarArg file) {
+      String key = file.id().key();
+      if (stringsByKey.containsKey(key)) {
+        return key;
+      }
+      Bind target = bindsByKey.get(key);
+      if (target != null && target.rhs() instanceof Closure) {
+        Set<String> targets = unpackTargets.get(key);
+        if (targets != null && targets.size() == 1) {
+          return targets.iterator().next();
+        }
+      }
+      return null;
+    }
+
+    boolean needsNormalization(String stringKey) {
+      StringItem s = stringsByKey.get(stringKey);
+      if (s == null || s.bytes() == null) {
+        return false;
+      }
+      return !Arrays.equals(normalizeNixStoreLibraryPath(s.bytes()), s.bytes());
+    }
+
+    /**
+     * Whether normalizing the string in place is provably private to
+     * {@code SrcLoc} file positions: every reference in the whole
+     * document is either directly a {@code SrcLoc} 3rd argument or the
+     * unpack payload of a thunk used only as a {@code SrcLoc} 3rd
+     * argument, at least one such reference exists, and neither the
+     * string nor any such thunk is exported.
+     */
+    boolean exclusivePrivateFileUse(String stringKey) {
+      StringItem s = stringsByKey.get(stringKey);
+      if (s == null || s.binder().exported()) {
+        return false;
+      }
+      int direct = arg2Uses.getOrDefault(stringKey, 0);
+      Set<String> users = unpackUsers.getOrDefault(stringKey, Set.of());
+      int accounted = direct;
+      for (String thunk : users) {
+        Bind b = bindsByKey.get(thunk);
+        if (b == null || b.binder().exported() || !(b.rhs() instanceof Closure cl)) {
+          return false;
+        }
+        accounted += countVarInExpr(cl.body(), stringKey);
+        int total = totalUses.getOrDefault(thunk, 0);
+        int atArg2 = arg2Uses.getOrDefault(thunk, 0);
+        if (atArg2 <= 0 || total != atArg2) {
+          return false;
+        }
+      }
+      if (accounted <= 0) {
+        return false;
+      }
+      return totalUses.getOrDefault(stringKey, 0) == accounted;
+    }
+
+    private static int countVarInExpr(Expr e, String key) {
+      if (e == null) {
+        return 0;
+      }
+      int n = 0;
+      switch (e) {
+        case App app -> {
+          for (Arg a : app.args()) {
+            if (a instanceof VarArg va && va.id().key().equals(key)) {
+              n++;
+            }
+          }
+        }
+        case OpE op -> {
+          for (Arg a : op.args()) {
+            if (a instanceof VarArg va && va.id().key().equals(key)) {
+              n++;
+            }
+          }
+        }
+        case LitE ignored -> {}
+        case ConE ignored -> {}
+        case CaseE ce -> {
+          n += countVarInExpr(ce.scrut(), key);
+          for (Alt alt : ce.alts()) {
+            n += countVarInExpr(alt.rhs(), key);
+          }
+        }
+        case LetE le -> {
+          for (Bind b : le.binds()) {
+            if (b.rhs() instanceof Closure cl) {
+              n += countVarInExpr(cl.body(), key);
+            }
+          }
+          n += countVarInExpr(le.body(), key);
+        }
+        case TickE te -> n += countVarInExpr(te.body(), key);
+      }
+      return n;
+    }
+
+    /** Collect {@code StaticString} args of an {@code unpackCString#} call in the body. */
+    static void collectUnpackTargets(Expr e, Set<String> stringKeys, Set<String> out) {
+      if (e == null) {
+        return;
+      }
+      switch (e) {
+        case App app -> {
+          if (isUnpackCString(app.fun())) {
+            for (Arg a : app.args()) {
+              if (a instanceof VarArg va && stringKeys.contains(va.id().key())) {
+                out.add(va.id().key());
+              }
+            }
+          }
+        }
+        case OpE op -> {
+          if (op.op() != null && isUnpackCStringOp(op.op().name())) {
+            for (Arg a : op.args()) {
+              if (a instanceof VarArg va && stringKeys.contains(va.id().key())) {
+                out.add(va.id().key());
+              }
+            }
+          }
+        }
+        case LitE ignored -> {}
+        case ConE ignored -> {}
+        case CaseE ce -> {
+          collectUnpackTargets(ce.scrut(), stringKeys, out);
+          for (Alt alt : ce.alts()) {
+            collectUnpackTargets(alt.rhs(), stringKeys, out);
+          }
+        }
+        case LetE le -> {
+          for (Bind b : le.binds()) {
+            if (b.rhs() instanceof Closure cl) {
+              collectUnpackTargets(cl.body(), stringKeys, out);
+            }
+          }
+          collectUnpackTargets(le.body(), stringKeys, out);
+        }
+        case TickE te -> collectUnpackTargets(te.body(), stringKeys, out);
+      }
+    }
+
+    private static Ident unpackFunOf(Expr e) {
+      if (e == null) {
+        return null;
+      }
+      switch (e) {
+        case App app -> {
+          if (isUnpackCString(app.fun())) {
+            return app.fun();
+          }
+          return null;
+        }
+        case OpE op -> {
+          // Primop spellings carry no callee identity to mirror.
+          return null;
+        }
+        case LitE ignored -> { return null; }
+        case ConE ignored -> { return null; }
+        case CaseE ce -> {
+          Ident f = unpackFunOf(ce.scrut());
+          if (f != null) {
+            return f;
+          }
+          for (Alt alt : ce.alts()) {
+            f = unpackFunOf(alt.rhs());
+            if (f != null) {
+              return f;
+            }
+          }
+          return null;
+        }
+        case LetE le -> {
+          for (Bind b : le.binds()) {
+            if (b.rhs() instanceof Closure cl) {
+              Ident f = unpackFunOf(cl.body());
+              if (f != null) {
+                return f;
+              }
+            }
+          }
+          return unpackFunOf(le.body());
+        }
+        case TickE te -> { return unpackFunOf(te.body()); }
+      }
+    }
+
+    private static Expr replaceVarInExpr(Expr e, String from, Ident to) {
+      if (e == null) {
+        return null;
+      }
+      VarArg replacement = new VarArg(to);
+      switch (e) {
+        case App app -> {
+          List<Arg> args = app.args();
+          for (int i = 0; i < args.size(); i++) {
+            if (args.get(i) instanceof VarArg va && va.id().key().equals(from)) {
+              List<Arg> out = new ArrayList<>(args);
+              out.set(i, replacement);
+              for (int j = i + 1; j < out.size(); j++) {
+                if (out.get(j) instanceof VarArg w && w.id().key().equals(from)) {
+                  out.set(j, replacement);
+                }
+              }
+              return new App(app.fun(), List.copyOf(out));
+            }
+          }
+          return e;
+        }
+        case OpE op -> {
+          List<Arg> args = op.args();
+          for (int i = 0; i < args.size(); i++) {
+            if (args.get(i) instanceof VarArg va && va.id().key().equals(from)) {
+              List<Arg> out = new ArrayList<>(args);
+              out.set(i, replacement);
+              for (int j = i + 1; j < out.size(); j++) {
+                if (out.get(j) instanceof VarArg w && w.id().key().equals(from)) {
+                  out.set(j, replacement);
+                }
+              }
+              return new OpE(op.op(), List.copyOf(out), op.resultReps(), op.resultTycon());
+            }
+          }
+          return e;
+        }
+        case LitE ignored -> { return e; }
+        case ConE c -> {
+          List<Arg> args = c.args();
+          for (int i = 0; i < args.size(); i++) {
+            if (args.get(i) instanceof VarArg va && va.id().key().equals(from)) {
+              List<Arg> out = new ArrayList<>(args);
+              out.set(i, replacement);
+              for (int j = i + 1; j < out.size(); j++) {
+                if (out.get(j) instanceof VarArg w && w.id().key().equals(from)) {
+                  out.set(j, replacement);
+                }
+              }
+              return new ConE(c.con(), List.copyOf(out), c.argReps());
+            }
+          }
+          return e;
+        }
+        case CaseE ce -> {
+          Expr scrut = replaceVarInExpr(ce.scrut(), from, to);
+          List<Alt> alts = null;
+          for (int i = 0; i < ce.alts().size(); i++) {
+            Alt a = ce.alts().get(i);
+            Expr r = replaceVarInExpr(a.rhs(), from, to);
+            if (r != a.rhs()) {
+              if (alts == null) {
+                alts = new ArrayList<>(ce.alts());
+              }
+              alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), r));
+            }
+          }
+          if (scrut == ce.scrut() && alts == null) {
+            return e;
+          }
+          return new CaseE(scrut, ce.binder(), ce.altType(), alts == null ? ce.alts() : List.copyOf(alts));
+        }
+        case LetE le -> {
+          List<Bind> binds = null;
+          for (int i = 0; i < le.binds().size(); i++) {
+            Bind b = le.binds().get(i);
+            Bind nb = b;
+            if (b.rhs() instanceof Closure cl) {
+              Expr body = replaceVarInExpr(cl.body(), from, to);
+              if (body != cl.body()) {
+                nb = new Bind(b.binder(),
+                    new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body, cl.typeReps(), cl.deadEnd()));
+              }
+            }
+            if (nb != b) {
+              if (binds == null) {
+                binds = new ArrayList<>(le.binds());
+              }
+              binds.set(i, nb);
+            }
+          }
+          Expr body = replaceVarInExpr(le.body(), from, to);
+          if (binds == null && body == le.body()) {
+            return e;
+          }
+          return new LetE(le.noEscape(), le.rec(), binds == null ? le.binds() : List.copyOf(binds), body);
+        }
+        case TickE te -> {
+          Expr body = replaceVarInExpr(te.body(), from, to);
+          if (body == te.body()) {
+            return e;
+          }
+          return new TickE(te.tick(), body);
+        }
+      }
+    }
+
+    private static String synthKey(Ident orig, String name) {
+      Map<String, Object> id = new LinkedHashMap<>();
+      id.put("entity", "binding");
+      id.put("module", orig.module());
+      id.put("name", name);
+      id.put("ns", "v");
+      id.put("unit", orig.unit());
+      return Json.render(id);
+    }
+
+    private boolean taken(String key) {
+      if (bindsByKey.containsKey(key) || stringsByKey.containsKey(key)) {
+        return true;
+      }
+      for (StringItem s : synthAddrs.values()) {
+        if (s.binder().id().key().equals(key)) {
+          return true;
+        }
+      }
+      for (Bind b : synthThunks.values()) {
+        if (b.binder().id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private StringItem synthAddr(String stringKey) {
+      StringItem have = synthAddrs.get(stringKey);
+      if (have != null) {
+        return have;
+      }
+      StringItem orig = stringsByKey.get(stringKey);
+      byte[] norm = normalizeNixStoreLibraryPath(orig.bytes());
+      String base = orig.binder().id().name() + "$srclocFile";
+      String name = base;
+      for (int n = 1; taken(synthKey(orig.binder().id(), name)); n++) {
+        name = base + n;
+      }
+      Ident id = new Ident(synthKey(orig.binder().id(), name), "binding", orig.binder().id().unit(),
+          orig.binder().id().module(), "v", name, null, -1);
+      StringItem synth = new StringItem(new Binder(id, List.of(Rep.ADDR), false), norm);
+      synthAddrs.put(stringKey, synth);
+      stringsByKey.put(id.key(), synth);
+      return synth;
+    }
+
+    private Bind synthThunk(String stringKey, String viaThunkKey) {
+      if (synthThunks.containsKey(viaThunkKey)) {
+        return synthThunks.get(viaThunkKey);
+      }
+      Bind orig = bindsByKey.get(viaThunkKey);
+      if (!(orig.rhs() instanceof Closure cl) || !cl.free().isEmpty() || !cl.args().isEmpty()) {
+        return null;
+      }
+      if (unpackFunOf(cl.body()) == null) {
+        return null;
+      }
+      StringItem synthA = synthAddr(stringKey);
+      Expr body = replaceVarInExpr(cl.body(), stringKey, synthA.binder().id());
+      if (body == cl.body()) {
+        return null;
+      }
+      String base = orig.binder().id().name() + "$srclocThunk";
+      String name = base;
+      for (int n = 1; taken(synthKey(orig.binder().id(), name)); n++) {
+        name = base + n;
+      }
+      Ident id = new Ident(synthKey(orig.binder().id(), name), "binding", orig.binder().id().unit(),
+          orig.binder().id().module(), "v", name, null, -1);
+      Bind synth = new Bind(new Binder(id, orig.binder().reps(), false),
+          new Closure(cl.update(), cl.ccs(), List.of(), List.of(), body, cl.typeReps(), cl.deadEnd()));
+      synthThunks.put(viaThunkKey, synth);
+      bindsByKey.put(id.key(), synth);
+      return synth;
+    }
+
+    private Arg rewriteFileArg(VarArg file) {
+      String target = resolveFileString(file);
+      if (target == null || !needsNormalization(target) || exclusivePrivateFileUse(target)) {
+        return file;
+      }
+      if (stringsByKey.containsKey(file.id().key()) && !bindsByKey.containsKey(file.id().key())) {
+        return new VarArg(synthAddr(target).binder().id());
+      }
+      Bind thunk = synthThunk(target, file.id().key());
+      if (thunk == null) {
+        return file;
+      }
+      return new VarArg(thunk.binder().id());
+    }
+
+    private List<Arg> rewriteSrcLocArgs(Ident con, List<Arg> args) {
+      if (!isSrcLocCon(con) || args.size() != 7 || !(args.get(2) instanceof VarArg va)) {
+        return args;
+      }
+      Arg repl = rewriteFileArg(va);
+      if (repl == va) {
+        return args;
+      }
+      List<Arg> out = new ArrayList<>(args);
+      out.set(2, repl);
+      return List.copyOf(out);
+    }
+
+    private Bind rewriteBind(Bind b) {
+      if (b.rhs() instanceof ConRhs con) {
+        List<Arg> nargs = rewriteSrcLocArgs(con.con(), con.args());
+        if (nargs == con.args()) {
+          return b;
+        }
+        return new Bind(b.binder(), new ConRhs(con.ccs(), con.con(), nargs, con.ticks()));
+      }
+      if (b.rhs() instanceof Closure cl) {
+        Expr nb = rewriteExpr(cl.body());
+        if (nb == cl.body()) {
+          return b;
+        }
+        return new Bind(b.binder(),
+            new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), nb, cl.typeReps(), cl.deadEnd()));
+      }
+      return b;
+    }
+
+    private Expr rewriteExpr(Expr e) {
+      if (e == null) {
+        return null;
+      }
+      switch (e) {
+        case App ignored -> { return e; }
+        case LitE ignored -> { return e; }
+        case OpE ignored -> { return e; }
+        case ConE c -> {
+          List<Arg> nargs = rewriteSrcLocArgs(c.con(), c.args());
+          if (nargs == c.args()) {
+            return e;
+          }
+          return new ConE(c.con(), nargs, c.argReps());
+        }
+        case CaseE ce -> {
+          Expr scrut = rewriteExpr(ce.scrut());
+          List<Alt> alts = null;
+          for (int i = 0; i < ce.alts().size(); i++) {
+            Alt a = ce.alts().get(i);
+            Expr r = rewriteExpr(a.rhs());
+            if (r != a.rhs()) {
+              if (alts == null) {
+                alts = new ArrayList<>(ce.alts());
+              }
+              alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), r));
+            }
+          }
+          if (scrut == ce.scrut() && alts == null) {
+            return e;
+          }
+          return new CaseE(scrut, ce.binder(), ce.altType(), alts == null ? ce.alts() : List.copyOf(alts));
+        }
+        case LetE le -> {
+          List<Bind> binds = null;
+          for (int i = 0; i < le.binds().size(); i++) {
+            Bind b = le.binds().get(i);
+            Bind nb = rewriteBind(b);
+            if (nb != b) {
+              if (binds == null) {
+                binds = new ArrayList<>(le.binds());
+              }
+              binds.set(i, nb);
+            }
+          }
+          Expr body = rewriteExpr(le.body());
+          if (binds == null && body == le.body()) {
+            return e;
+          }
+          return new LetE(le.noEscape(), le.rec(), binds == null ? le.binds() : List.copyOf(binds), body);
+        }
+        case TickE te -> {
+          Expr body = rewriteExpr(te.body());
+          if (body == te.body()) {
+            return e;
+          }
+          return new TickE(te.tick(), body);
+        }
+      }
+    }
+
+    SrcLocRewrite rewrite() {
+      List<Item> items = new ArrayList<>(doc.bindings().size() + 2);
+      boolean any = false;
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          List<Bind> binds = new ArrayList<>(g.binds().size());
+          boolean groupChanged = false;
+          for (Bind b : g.binds()) {
+            Bind nb = rewriteBind(b);
+            binds.add(nb);
+            if (nb != b) {
+              groupChanged = true;
+              rewrittenBinds.add(b.binder().id().key());
+            }
+          }
+          items.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : g);
+          any |= groupChanged;
+        } else {
+          items.add(item);
+        }
+      }
+      if (!any) {
+        return new SrcLocRewrite(doc, Set.of());
+      }
+      for (StringItem s : synthAddrs.values()) {
+        items.add(s);
+      }
+      if (!synthThunks.isEmpty()) {
+        items.add(new BindGroup(false, List.copyOf(synthThunks.values())));
+      }
+      return new SrcLocRewrite(
+          new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items), doc.constructors(),
+              doc.tycons(), doc.externals(), doc.iface()),
+          Set.copyOf(rewrittenBinds));
+    }
   }
 
   private String registerExprLiteral(byte[] bytes) throws Failure {
@@ -8591,8 +9568,37 @@ final class Codegen {
     m.put("unit", doc.unit());
     m.put("module", doc.module());
     m.put("class", className);
-    List<Object> bindings = new ArrayList<>();
+    // SrcLoc file StaticStrings (HasCallStack metadata) are normalized to
+    // the relative libraries/... form; every other literal keeps its
+    // exact bytes.
+    Set<String> srcLocFiles = srcLocFileLiterals();
+    // F1: rewritten SrcLoc bindings carry refreshed verdicts (refs cover
+    // the synthetic file bindings), and synthetic bindings missing from
+    // the caller's order are appended in document order.
+    List<Verdict> effective = new ArrayList<>(order.size());
+    Set<String> seen = new HashSet<>();
     for (Verdict v : order) {
+      Verdict cur = verdicts.get(v.id().key());
+      effective.add(cur != null && v.refusal() == null && cur.refusal() == null ? cur : v);
+      seen.add(v.id().key());
+    }
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          Verdict cur = verdicts.get(b.binder().id().key());
+          if (cur != null && seen.add(cur.id().key())) {
+            effective.add(cur);
+          }
+        }
+      } else if (item instanceof StringItem s) {
+        Verdict cur = verdicts.get(s.binder().id().key());
+        if (cur != null && seen.add(cur.id().key())) {
+          effective.add(cur);
+        }
+      }
+    }
+    List<Object> bindings = new ArrayList<>();
+    for (Verdict v : effective) {
       Map<String, Object> b = new LinkedHashMap<>();
       b.put("id", parse(v.id().key()));
       List<Object> refs = new ArrayList<>();
@@ -8622,7 +9628,11 @@ final class Codegen {
           throw new Failure("addr binding " + v.id() + " has no string item");
         }
         b.put("kind", "addr");
-        b.put("bytes", HexFormat.of().formatHex(s.bytes()));
+        byte[] bytes = s.bytes();
+        if (srcLocFiles.contains(v.id().key())) {
+          bytes = normalizeNixStoreLibraryPath(bytes);
+        }
+        b.put("bytes", HexFormat.of().formatHex(bytes));
       } else {
         b.put("kind", "static");
       }
@@ -8633,6 +9643,8 @@ final class Codegen {
       b.put("id", parse(lit.getKey()));
       b.put("refs", List.of());
       b.put("kind", "addr");
+      // Expression literals are content-keyed and shared across uses, so a
+      // per-use SrcLoc normalization would corrupt other uses: keep exact bytes.
       b.put("bytes", HexFormat.of().formatHex(lit.getValue()));
       bindings.add(b);
     }

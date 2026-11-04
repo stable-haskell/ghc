@@ -947,27 +947,30 @@ install-demo-resources: ## Copy prepared compiler/frontend/boot/native resources
 	{ echo "install_prefix=$$P"; echo "install_utc=$$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "frontend_tools=$$TOOLS_DIR ($$CLANG_VER)"; } >> "$$P/share/ghc-jvm/provenance.txt"; \
 	echo "install-demo-resources: installed to $$P"
 
-install-demo: validator-build-fast ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the checkout)
+install-demo: validator-build-fast ## Install jvm-unknown-java25-ghc (Java launcher) to PREFIX=<dir> (outside the checkout)
 	@if [ -z "$(PREFIX)" ]; then echo "install-demo: PREFIX=<dir> is required" >&2; exit 2; fi
 	@if [ ! -f scripts/jvm_unknown_java25_ghc.py ]; then echo "install-demo: missing scripts/jvm_unknown_java25_ghc.py" >&2; exit 2; fi
 	@$(MAKE) install-demo-resources PREFIX="$(PREFIX)"
 	@set -eu; \
 	P="$(PREFIX)"; mkdir -p "$$P/bin" "$$P/libexec/ghc-jvm" "$$P/share/ghc-jvm"; \
-	install -m 755 scripts/jvm_unknown_java25_ghc.py "$$P/bin/jvm-unknown-java25-ghc"; \
+	install -m 755 scripts/jvm_unknown_java25_ghc.py "$$P/bin/jvm-unknown-java25-ghc-legacy-py"; \
 	PYBIN=$$(command -v "$(PYTHON)"); \
 	case "$$PYBIN" in /*) ;; *) echo "install-demo: cannot resolve absolute python for $(PYTHON)" >&2; exit 2;; esac; \
-	{ echo "#!$$PYBIN"; tail -n +2 "$$P/bin/jvm-unknown-java25-ghc"; } > "$$P/bin/jvm-unknown-java25-ghc.new"; \
-	mv "$$P/bin/jvm-unknown-java25-ghc.new" "$$P/bin/jvm-unknown-java25-ghc"; \
-	chmod 755 "$$P/bin/jvm-unknown-java25-ghc"; \
+	{ echo "#!$$PYBIN"; tail -n +2 "$$P/bin/jvm-unknown-java25-ghc-legacy-py"; } > "$$P/bin/jvm-unknown-java25-ghc-legacy-py.new"; \
+	mv "$$P/bin/jvm-unknown-java25-ghc-legacy-py.new" "$$P/bin/jvm-unknown-java25-ghc-legacy-py"; \
+	chmod 755 "$$P/bin/jvm-unknown-java25-ghc-legacy-py"; \
+	if [ -f scripts/jvm_java_toolchain.sh ]; then cp scripts/jvm_java_toolchain.sh "$$P/bin/jvm-unknown-java25-ghc"; chmod 755 "$$P/bin/jvm-unknown-java25-ghc"; fi; \
 	cp scripts/ghc_jvm.py scripts/procgroup.py scripts/agent_env.py scripts/demo_bootlib_index.py scripts/prune_executable_metadata.py "$$P/libexec/ghc-jvm/"; \
 	rm -rf "$$P/libexec/ghc-jvm/jstg2"; mkdir -p "$$P/libexec/ghc-jvm/jstg2"; \
 	for f in jstg2/*.py; do case "$$f" in *test_*) continue;; *) cp "$$f" "$$P/libexec/ghc-jvm/jstg2/";; esac; done; \
 	cp "$(BUILD_ROOT)/demo-bootlib/validator-pythonpath.txt" "$$P/libexec/ghc-jvm/validator-pythonpath.txt"; \
 	echo "install_python=$$PYBIN" >> "$$P/share/ghc-jvm/provenance.txt"; \
-	"$$P/bin/jvm-unknown-java25-ghc" --version; \
+	if [ -x "$$P/bin/jvm-unknown-java25-ghc" ]; then echo "install_main=jvm_java_toolchain.sh (Java launcher; no Python on this path)" >> "$$P/share/ghc-jvm/provenance.txt"; else echo "install_main=jvm-unknown-java25-ghc-legacy-py (Python wrapper; Java launcher source absent)" >> "$$P/share/ghc-jvm/provenance.txt"; fi; \
+	if [ -x "$$P/bin/jvm-unknown-java25-ghc" ]; then "$$P/bin/jvm-unknown-java25-ghc" --version; fi; \
+	"$$P/bin/jvm-unknown-java25-ghc-legacy-py" --version; \
 	echo "install-demo: installed to $$P"
 
-install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jvm-unknown-java25-ghc-java (same PREFIX layout; working Python command untouched)
+install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jvm-unknown-java25-ghc-java (same PREFIX layout; legacy Python wrapper untouched)
 	@if [ -z "$(PREFIX)" ]; then echo "install-demo-java: PREFIX=<dir> is required" >&2; exit 2; fi
 	@set -eu; \
 	P="$(PREFIX)"; \
@@ -5348,7 +5351,7 @@ install-native-command-supplied-envelope-provenance-check: ## Negative: a suppli
 	$(MAKE) --no-print-directory install-native-envelope-provenance-gate NATIVE_ENVELOPE_BIN="$$T/supplied-envelope" ENVELOPE_PRODUCER_ROOT=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-accepted > "$$T/gate.txt" 2>&1; \
 	echo "install-native-command-supplied-envelope-provenance-check: PASS (supplied binary without accepted roots refuses; explicit roots pass the gate)"
 
-install-demo-native: install-demo $(if $(NATIVE_JAR_BIN),,native-jar-build) $(if $(SUPERVISOR_BIN),,supervisor-build) install-native-cli ## Full native setup: install-demo + CLI build + supervisor build + CLI install into PREFIX (working Python command untouched)
+install-demo-native: install-demo $(if $(NATIVE_JAR_BIN),,native-jar-build) $(if $(SUPERVISOR_BIN),,supervisor-build) install-native-cli ## Full native setup: install-demo + CLI build + supervisor build + CLI install into PREFIX (legacy Python wrapper untouched)
 	echo "install-demo-native: installed to $(PREFIX)"
 
 rts-test-build-fast: ## Host-javac RTS tests into $(BUILD_ROOT)/jvm/rts-test

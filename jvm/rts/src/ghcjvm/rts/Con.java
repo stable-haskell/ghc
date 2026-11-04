@@ -65,6 +65,25 @@ public abstract class Con {
     return Shape.N;
   }
 
+  /**
+   * Static-pointer hook: a {@code StaticPtr} closure carries its 16-byte
+   * fingerprint in its first two word fields. Registration is idempotent
+   * ({@code putIfAbsent}); the table owns no GC roots beyond the closures
+   * themselves (INV-HEAP-002: the registered {@code Con} is already live).
+   * The unit-qualified form ({@code ghc-internal:...}) matches too.
+   */
+  static void noteConstructed(Con c, long w0, long w1) {
+    Info i = c.info;
+    if (i == null) {
+      return;
+    }
+    String n = i.name;
+    if ("GHC.Internal.StaticPtr.StaticPtr".equals(n)
+        || (n != null && n.endsWith(":GHC.Internal.StaticPtr.StaticPtr"))) {
+      MallocOps.registerStaticPtr(w0, w1, c);
+    }
+  }
+
   /** Build a constructor of the shape its field counts select. */
   public static Con make(Info info, long[] w, Object[] r) {
     return switch (shape(w.length, r.length)) {
@@ -104,6 +123,7 @@ public abstract class Con {
       super(info);
       this.w0 = w0;
       this.w1 = w1;
+      noteConstructed(this, w0, w1);
     }
   }
 
@@ -150,6 +170,9 @@ public abstract class Con {
       super(info);
       this.w = w.clone();
       this.r = r.clone();
+      if (w.length >= 2) {
+        noteConstructed(this, w[0], w[1]);
+      }
     }
 
     public long w(int i) {

@@ -94,9 +94,18 @@ public final class WorkerBridge {
     } catch (java.io.IOException e) {
       throw new Codegen.Failure("worker sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
     }
+    // Bounded read BEFORE any decode: at most MAX_BYTES + 1 so an
+    // oversized sidecar refuses without allocating it whole. The
+    // handle opens with NOFOLLOW_LINKS and closes via
+    // try-with-resources; the pre-check above stays fail-closed for
+    // directories/symlinks. Same discipline as FrameBridge.
     byte[] raw;
-    try {
-      raw = Files.readAllBytes(side);
+    try (java.io.InputStream in = Files.newInputStream(
+        side, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+      raw = FrameBridge.readBounded(
+          "worker sidecar", side, in, ghcjvm.compiler.plan.PlanDecode.MAX_BYTES);
+    } catch (java.nio.file.NoSuchFileException e) {
+      throw new Codegen.Failure("worker sidecar " + side + " refused: unreadable (vanished)");
     } catch (java.io.IOException e) {
       throw new Codegen.Failure("worker sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
     }

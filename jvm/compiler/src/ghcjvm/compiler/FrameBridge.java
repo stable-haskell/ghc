@@ -111,6 +111,17 @@ public final class FrameBridge {
 
   /** Bounded read: at most {@code maxBytes + 1}; refuses when exceeded. */
   static byte[] readBounded(Path side, InputStream in, int maxBytes) throws IOException {
+    return readBounded("frame sidecar", side, in, maxBytes);
+  }
+
+  /**
+   * Shared bounded read behind every bridge open: at most
+   * {@code maxBytes + 1} bytes, refusing without allocating an
+   * oversized sidecar whole. The caller opens with
+   * {@code NOFOLLOW_LINKS}; ownership of {@code in} stays its own.
+   */
+  static byte[] readBounded(String kind, Path side, InputStream in, int maxBytes)
+      throws IOException {
     try (java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
       byte[] buf = new byte[8192];
       int total = 0;
@@ -122,7 +133,7 @@ public final class FrameBridge {
         out.write(buf, 0, n);
         total += n;
         if (total > maxBytes) {
-          throw new IOException("frame sidecar " + side + " refused: exceeds " + maxBytes + " bytes");
+          throw new IOException(kind + " " + side + " refused: exceeds " + maxBytes + " bytes");
         }
       }
       return out.toByteArray();
@@ -192,13 +203,15 @@ public final class FrameBridge {
         && sel.caller().ns().equals(id.ns());
   }
 
+  // Lowercase only, matching WorkerBridge.isHex64 and the lowercase
+  // alphabet WorkerBridge.sha256Hex emits.
   private static boolean isHex64(String value) {
     if (value == null || value.length() != 64) {
       return false;
     }
     for (int i = 0; i < 64; i++) {
       char c = value.charAt(i);
-      if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') && !(c >= 'A' && c <= 'F')) {
+      if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) {
         return false;
       }
     }

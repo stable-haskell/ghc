@@ -240,9 +240,29 @@ class NativeInstallResourceLayout(unittest.TestCase):
         result = self.install("install-demo")
         self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
         self.assert_resources()
+        legacy = self.prefix / "bin/jvm-unknown-java25-ghc-legacy-py"
+        self.assertTrue(legacy.read_bytes().startswith(("#!" + sys.executable + "\n").encode()))
+        self.assertTrue(os.access(legacy, os.X_OK))
+        self.assertTrue(self.legacy_calls.is_file())
+        # This mock stage ships no scripts/jvm_java_toolchain.sh, so the
+        # conditional install-demo copy skips bin/jvm-unknown-java25-ghc.
+        self.assertFalse((self.stage / "scripts/jvm_java_toolchain.sh").exists())
+        self.assertFalse((self.prefix / "bin/jvm-unknown-java25-ghc").exists())
+
+    def test_install_demo_installs_java_launcher_when_toolchain_present(self):
+        toolchain = self.write("scripts/jvm_java_toolchain.sh",
+                               "#!/bin/sh\n"
+                               "if [ \"$1\" = \"--version\" ]; then echo 'fixture java launcher version'; exit 0; fi\n"
+                               "exit 1\n", 0o755)
+        self.prefix = self.root / "installed-java"
+        result = self.install("install-demo")
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
         command = self.prefix / "bin/jvm-unknown-java25-ghc"
-        self.assertTrue(command.read_bytes().startswith(("#!" + sys.executable + "\n").encode()))
+        self.assertEqual(command.read_bytes(), toolchain.read_bytes())
         self.assertTrue(os.access(command, os.X_OK))
+        legacy = self.prefix / "bin/jvm-unknown-java25-ghc-legacy-py"
+        self.assertTrue(legacy.read_bytes().startswith(("#!" + sys.executable + "\n").encode()))
+        self.assertTrue(os.access(legacy, os.X_OK))
         self.assertTrue(self.legacy_calls.is_file())
         lib = self.prefix / "libexec/ghc-jvm"
         for name in LEGACY_HELPERS:

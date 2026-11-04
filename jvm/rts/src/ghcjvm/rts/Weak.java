@@ -524,11 +524,16 @@ public final class Weak {
   }
 
   /**
-   * Run due C finalizers newest-first through the narrow one-pointer
-   * dispatchers. Both callees ignore their pointer argument and never touch
-   * errno, so these calls preserve both errno channels by construction. Any
-   * nonzero flag or unknown function is an invariant breach (admission
-   * refuses both) and throws loudly rather than issuing a wrong call.
+   * Run due C finalizers newest-first.
+   *
+   * <p>D-056: with {@code -Dghcjvm.allowUserFfi=true} and a {@link
+   * Addr.Profile#NATIVE} function pointer, the finalizer is a real C call
+   * through {@link MallocOps#invokeCFinalizer} (flag 0: one-address call,
+   * nonzero: two-address call); the device errno is preserved across it
+   * (INV-FFI-002). Otherwise any nonzero flag or unknown function is an
+   * invariant breach (admission refuses both) and throws loudly rather
+   * than issuing a wrong call; the known pool-release/backtrace-free
+   * narrow dispatchers ignore their pointer and never touch errno.
    */
   static void runCFinalizers(List<CFinalizer> due) {
     for (CFinalizer c : due) {

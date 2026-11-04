@@ -85,12 +85,6 @@ public interface CodegenCtx {
   int catchHandlerTrampoline();
 
   /**
-   * Today's {@code Codegen.catchPopFrame} (Codegen.java:1952). Used by the
-   * {@code catch#} handler.
-   */
-  int catchPopFrame();
-
-  /**
    * Compiled-frame {@code catch#} success path: the pop-catch
    * {@code RETURN_POINT} declares {@code incoming} (the actual
    * {@code op.resultReps()} lanes) and discards popFrameInfo,

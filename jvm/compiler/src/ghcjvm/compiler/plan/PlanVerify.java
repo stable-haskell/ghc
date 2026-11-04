@@ -358,26 +358,8 @@ public final class PlanVerify {
       if (!admission.sourceSha256().equals(plan.sourceSha256())) {
         refuse("admission.source_sha256 must equal the plan binding");
       }
-      if (!Plan.GATE.equals(admission.gate())
-          && !Plan.GATE_V11.equals(admission.gate())
-          && !Plan.GATE_V12.equals(admission.gate())
-          && !Plan.GATE_V13.equals(admission.gate())
-          && !Plan.GATE_V14.equals(admission.gate())
-          && !Plan.GATE_V15.equals(admission.gate())
-          && !Plan.GATE_V16.equals(admission.gate())
-          && !Plan.GATE_V17.equals(admission.gate())
-          && !Plan.GATE_V18.equals(admission.gate())
-          && !Plan.GATE_V19.equals(admission.gate())
-          && !Plan.GATE_V110.equals(admission.gate())
-          && !Plan.GATE_V112.equals(admission.gate())
-          && !Plan.GATE_V113.equals(admission.gate())) {
-        refuse("admission.gate must be `" + Plan.GATE + "`, `"
-            + Plan.GATE_V11 + "`, `" + Plan.GATE_V12 + "`, `"
-            + Plan.GATE_V13 + "`, `" + Plan.GATE_V14 + "`, `"
-            + Plan.GATE_V15 + "`, `" + Plan.GATE_V16 + "`, `"
-            + Plan.GATE_V17 + "`, `" + Plan.GATE_V18 + "`, `"
-            + Plan.GATE_V19 + "`, `" + Plan.GATE_V110 + "`, `"
-            + Plan.GATE_V112 + "`, or `" + Plan.GATE_V113 + "`");
+      if (!Plan.ALL_GATE_SET.contains(admission.gate())) {
+        refuse(Plan.gateRefusal());
       }
     }
 

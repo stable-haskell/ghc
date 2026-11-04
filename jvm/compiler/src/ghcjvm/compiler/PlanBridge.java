@@ -90,9 +90,18 @@ public final class PlanBridge {
     } catch (java.io.IOException e) {
       throw new Codegen.Failure("method plan sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
     }
+    // Bounded read BEFORE any decode: at most MAX_BYTES + 1 so an
+    // oversized sidecar refuses without allocating it whole. The
+    // handle opens with NOFOLLOW_LINKS and closes via
+    // try-with-resources; the pre-check above stays fail-closed for
+    // directories/symlinks. Same discipline as FrameBridge.
     byte[] raw;
-    try {
-      raw = Files.readAllBytes(side);
+    try (java.io.InputStream in = Files.newInputStream(
+        side, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+      raw = FrameBridge.readBounded(
+          "method plan sidecar", side, in, PlanDecode.MAX_BYTES);
+    } catch (java.nio.file.NoSuchFileException e) {
+      throw new Codegen.Failure("method plan sidecar " + side + " refused: unreadable (vanished)");
     } catch (java.io.IOException e) {
       throw new Codegen.Failure("method plan sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
     }
@@ -112,19 +121,9 @@ public final class PlanBridge {
     } catch (PlanRefused e) {
       throw new Codegen.Failure("method plan sidecar " + side + " refused: " + e.getMessage());
     }
-    if (!Plan.GATE.equals(plan.admission().gate())
-        && !Plan.GATE_V11.equals(plan.admission().gate())
-        && !Plan.GATE_V12.equals(plan.admission().gate())
-        && !Plan.GATE_V13.equals(plan.admission().gate())
-        && !Plan.GATE_V14.equals(plan.admission().gate())
-        && !Plan.GATE_V15.equals(plan.admission().gate())
-        && !Plan.GATE_V16.equals(plan.admission().gate())
-        && !Plan.GATE_V112.equals(plan.admission().gate())
-        && !Plan.GATE_V113.equals(plan.admission().gate())) {
-      throw new Codegen.Failure("method plan sidecar " + side + " refused: gate must be `"
-          + Plan.GATE + "`, `" + Plan.GATE_V11 + "`, `" + Plan.GATE_V12 + "`, `"
-          + Plan.GATE_V13 + "`, `" + Plan.GATE_V14 + "`, `" + Plan.GATE_V15 + "`, `"
-          + Plan.GATE_V16 + "`, `" + Plan.GATE_V112 + "`, or `" + Plan.GATE_V113 + "`");
+    if (!Plan.ALL_GATE_SET.contains(plan.admission().gate())) {
+      throw new Codegen.Failure(
+          "method plan sidecar " + side + " refused: " + Plan.gateRefusal());
     }
     String docSha = plan.docSha256();
     String sourceSha = plan.sourceSha256();

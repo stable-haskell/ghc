@@ -722,13 +722,16 @@ public final class PlanDecode {
     return (int) n;
   }
 
+  // Lowercase only, matching WorkerBridge.isHex64 and the lowercase
+  // alphabet WorkerBridge.sha256Hex emits.
   private static String sha(Object v, String what) {
     String text = str(v, what);
     if (text.length() != 64) {
       throw new PlanRefused(what + " must be 64 hex chars");
     }
     for (int i = 0; i < 64; i++) {
-      if (Character.digit(text.charAt(i), 16) < 0) {
+      char c = text.charAt(i);
+      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
         throw new PlanRefused(what + " must be 64 hex chars");
       }
     }

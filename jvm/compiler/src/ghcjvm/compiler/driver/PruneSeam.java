@@ -9,7 +9,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.ServiceLoader;
 
 /**
  * Opt-in metadata pruning on the compiled, assembled JAR.
@@ -26,11 +25,11 @@ import java.util.ServiceLoader;
  * ({@code compiler/prune/**}): only {@code bindings} and {@code
  * static_defs} entries may be filtered, and everything else in the
  * archive stays intact. The driver consumes that lane through the
- * frozen {@link Pruner} interface only. Until the lane delivery lands
- * in this tree, no {@link Pruner} is wired and a prune request fails
- * loudly rather than silently skipping the prune — that unwired
- * binding is tracked as unresolved driver work, not worked around
- * here.
+ * frozen {@link Pruner} interface only, wired directly to
+ * {@code ghcjvm.compiler.prune.Pruner#pruneProgramJar}: a prune
+ * request filters the assembled JAR bound to the attested SHA, and
+ * a pruner refusal fails loudly rather than silently skipping the
+ * prune.
  */
 public final class PruneSeam {
   private PruneSeam() {}
@@ -85,8 +84,9 @@ public final class PruneSeam {
 
   /**
    * Filters the attested original into a staged artifact through the
-   * single wired pruner. Without exactly one pruner the build fails
-   * loudly rather than silently skipping the prune.
+   * single wired pruner: an adapter over
+   * {@code ghcjvm.compiler.prune.Pruner#pruneProgramJar}. A pruner
+   * refusal fails loudly rather than silently skipping the prune.
    */
   public static Path pruneToStage(
       Path assembledJar, String attestedSha, Path stagedOut, Diagnostics diagnostics)
@@ -95,17 +95,20 @@ public final class PruneSeam {
     Objects.requireNonNull(attestedSha, "attestedSha");
     Objects.requireNonNull(stagedOut, "stagedOut");
     Objects.requireNonNull(diagnostics, "diagnostics");
-    List<Pruner> pruners = new ArrayList<>();
-    for (Pruner pruner : ServiceLoader.load(Pruner.class)) {
-      pruners.add(pruner);
-    }
-    if (pruners.isEmpty()) {
-      throw new IOException("prune requested but no Pruner wired; refusing to skip the prune");
-    }
-    if (pruners.size() > 1) {
-      throw new IOException(pruners.size() + " Pruners wired; exactly one is required");
-    }
-    Path staged = pruners.get(0).prune(assembledJar, attestedSha, stagedOut);
+    Pruner pruner = new Pruner() {
+      @Override
+      public Path prune(Path originalSnapshot, String originalSha256, Path stagedArtifact)
+          throws IOException {
+        try {
+          ghcjvm.compiler.prune.Pruner.pruneProgramJar(
+              originalSnapshot, stagedArtifact, originalSha256);
+        } catch (ghcjvm.compiler.prune.PruneError e) {
+          throw new RefusedException("metadata-prune", originalSnapshot, e.getMessage());
+        }
+        return stagedArtifact;
+      }
+    };
+    Path staged = pruner.prune(assembledJar, attestedSha, stagedOut);
     diagnostics.note("prune", "pruned " + assembledJar.getFileName() + " to " + staged.getFileName());
     return staged;
   }

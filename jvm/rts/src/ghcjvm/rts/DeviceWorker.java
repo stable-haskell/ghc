@@ -29,9 +29,11 @@ import java.util.concurrent.locks.LockSupport;
  * wait flag-agnostically.
  *
  * <p>Callers submit through their lane's lock-free queue and wait on a
- * per-task zero-permit semaphore: the wait parks however the caller's
- * flag is set and never spins (DV6-2; the old yield loop burned ~1.8 s
- * of CPU over a 3 s blocked write). The lane worker releases the
+ * per-task zero-permit semaphore: a bounded 2048-iteration spin precedes
+ * the uninterruptible park, so back-to-back submissions skip the kernel
+ * round trip while a blocked write still parks with zero CPU burn (DV6-2;
+ * the old yield loop burned ~1.8 s of CPU over a 3 s blocked write). The
+ * lane worker releases the
  * permit after its task, which also carries the result fields across
  * (release/acquire is the happens-before edge). Whole-call
  * serialization for writes still comes from the caller's monitor (see
@@ -151,7 +153,15 @@ public final class DeviceWorker {
       }
     }
 
-    /** Enqueue a task and wait parked (never spinning) for its permit. */
+    /**
+     * Enqueue a task and wait for its permit. A brief spin precedes the
+     * uninterruptible park: back-to-back submissions (T23071's tight
+     * write loop) usually complete within microseconds, and skipping the
+     * kernel round trip per call removes the ~60 us context-switch pair.
+     * {@code Semaphore.tryAcquire} never touches the caller's interrupt
+     * flag; over a blocked write the spin expires in under 2 us and the
+     * wait parks uninterruptibly with zero CPU burn (DV6-2, DV6-3, DV6-5).
+     */
     void submitAndAwait(Task t) {
       if (death != null || !worker.isAlive()) {
         throw new IllegalStateException("device worker died");
@@ -177,6 +187,12 @@ public final class DeviceWorker {
         throw new IllegalStateException("device worker died");
       }
       LockSupport.unpark(worker);
+      for (int i = 0; i < 2048; i++) {
+        if (t.gate.tryAcquire()) {
+          return;
+        }
+        Thread.onSpinWait();
+      }
       t.gate.acquireUninterruptibly();
     }
 
@@ -198,6 +214,21 @@ public final class DeviceWorker {
         // exactly once (FD1R-5), so the double drain is harmless.
         Task t = queue.peek();
         if (t == null) {
+          // Brief spin before parking: a tight submit loop (T23071)
+          // usually enqueues the next task within nanoseconds, and
+          // skipping the park/unpark round trip removes one kernel
+          // context switch per call. Bounded and CPU-cheap when idle.
+          boolean arrived = false;
+          for (int i = 0; i < 2048; i++) {
+            Thread.onSpinWait();
+            if (queue.peek() != null) {
+              arrived = true;
+              break;
+            }
+          }
+          if (arrived) {
+            continue;
+          }
           LockSupport.park();
           continue;
         }

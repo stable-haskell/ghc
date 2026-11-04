@@ -44,9 +44,11 @@ public final class SourceDriver {
    * @param timeout bound applied to each spawned subprocess
    * @param timings when true, per-phase timings are reported in the result
    *     and echoed to stderr
-   * @param prune when true, a wired {@code Pruner} filters the exported
-   *     units before compilation; without one the build fails loudly rather
-   *     than silently skipping the prune
+   * @param prune when true, the wired {@code driver.Pruner} adapter over
+   *     {@code prune.Pruner#pruneProgramJar} filters the assembled JAR
+   *     (after full production validation of the unchanged original);
+   *     a pruner refusal fails the build loudly rather than silently
+   *     skipping the prune
    */
   public record Request(
       String sourceSpelling,

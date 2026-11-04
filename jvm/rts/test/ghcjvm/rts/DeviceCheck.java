@@ -65,6 +65,7 @@ public final class DeviceCheck {
     writeErrnos();
     writeInterrupt();
     writeLockInterrupt();
+    writeMidInterrupt();
     writeCrossFd();
     writeFlagCpu();
     workerIdle();
@@ -463,6 +464,31 @@ public final class DeviceCheck {
         "A=262144 B=2 eB=0 bstate=BLOCKED flag=1 main-w3=2 main-e=0 ready=1\n";
     check("write: lock-wait interrupt still writes (B BLOCKED, main-w3, stdin ready)",
         g.rc() == 0 && "blocked".equals(g.gate())
+            && wantOutS.equals(g.stdout()) && wantReport.equals(g.report()),
+        "rc=" + g.rc() + " gate=" + quoted(g.gate())
+            + " outlen=" + g.stdoutBytes().length + " out=" + quoted(g.stdout())
+            + " report=" + quoted(g.report()));
+  }
+
+  // ---- interrupt during a blocked worker write with user FFI enabled (Finding 2) ----
+
+  private static void writeMidInterrupt() throws Exception {
+    // B's 1 MiB fd-1 write blocks in the lane worker (undrained stdout
+    // pipe) while B parks in the worker wait; the probe interrupts B
+    // mid-wait with ghcjvm.allowUserFfi=true set. The write must still
+    // land after the drain (B=1048576), the channel must stay open
+    // (main-w3=2), and B's flag must survive (flag=1): every write runs
+    // on the never-interrupted worker, never on the caller. The old
+    // direct caller write closed fd 1 here (B=-1, main-w3=-1).
+    Gated g = forkGated(ForkStdin.DEVNULL, "probe", "write-mid-interrupt");
+    byte[] wantOut = new byte[1048576 + 2];
+    Arrays.fill(wantOut, 0, 1048576, (byte) 'A');
+    wantOut[1048576] = 'M';
+    wantOut[1048576 + 1] = '\n';
+    String wantOutS = new String(wantOut, StandardCharsets.UTF_8);
+    String wantReport = "B=1048576 eB=0 bstate=WAITING flag=1 main-w3=2 main-e=0\n";
+    check("write: mid-write interrupt with user FFI leaves channel open (B, main-w3, flag)",
+        g.rc() == 0 && "midwaiting".equals(g.gate())
             && wantOutS.equals(g.stdout()) && wantReport.equals(g.report()),
         "rc=" + g.rc() + " gate=" + quoted(g.gate())
             + " outlen=" + g.stdoutBytes().length + " out=" + quoted(g.stdout())
@@ -1326,7 +1352,7 @@ public final class DeviceCheck {
 
   private static void probe(List<String> args) throws Exception {
     if (args.size() != 1) {
-      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|write-cross-fd|write-flag-cpu|worker-death|worker-race|worker-cas|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
+      System.err.println("usage: DeviceCheck probe <write|write-native|write-broken|write-partial|write-interrupt|write-lock-interrupt|write-mid-interrupt|write-cross-fd|write-flag-cpu|worker-death|worker-race|worker-cas|isatty|isatty-interrupt|isatty-closed|fdready|fdready-interrupt|locale|boundthreads>");
       System.exit(2);
     }
     switch (args.get(0)) {
@@ -1336,6 +1362,7 @@ public final class DeviceCheck {
       case "write-partial" -> probeWritePartial();
       case "write-interrupt" -> probeWriteInterrupt();
       case "write-lock-interrupt" -> probeWriteLockInterrupt();
+      case "write-mid-interrupt" -> probeWriteMidInterrupt();
       case "write-cross-fd" -> probeWriteCrossFd();
       case "write-flag-cpu" -> probeWriteFlagCpu();
       case "worker-death" -> probeWorkerDeath();
@@ -1547,6 +1574,68 @@ public final class DeviceCheck {
     System.err.println("A=" + aRet.get() + " B=" + bRet.get() + " eB=" + bErr.get()
         + " bstate=" + bstate + " flag=" + (bFlag.get() ? 1 : 0)
         + " main-w3=" + w3 + " main-e=" + e3 + " ready=" + ready);
+    System.err.flush();
+  }
+
+  /**
+   * The Finding-2 shape: B's large fd-1 write blocks in the lane worker
+   * (undrained stdout pipe) while B parks in submitAndAwait; the main
+   * probe thread interrupts B mid-wait with ghcjvm.allowUserFfi=true set.
+   * The write must still complete after the drain (the channel write ran
+   * on the never-interrupted worker, never on B), the channel must stay
+   * open, and B's interrupt flag must survive. Capture-then-print, like
+   * the write-broken and write-partial probes.
+   */
+  private static void probeWriteMidInterrupt() throws Exception {
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    byte[] big = new byte[1048576];
+    Arrays.fill(big, (byte) 'A');
+    Addr addrB = Addr.staticBytes(big);
+    AtomicLong bRet = new AtomicLong(-99L);
+    AtomicInteger bErr = new AtomicInteger(-99);
+    AtomicBoolean bFlag = new AtomicBoolean(false);
+    Thread b = new Thread(() -> {
+      bRet.set(DeviceWrite.write(1L, addrB, big.length));
+      bErr.set(DeviceErrno.get());
+      bFlag.set(Thread.currentThread().isInterrupted());
+    });
+    b.start();
+    boolean waiting = false;
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (System.nanoTime() < deadline) {
+      Thread.State st = b.getState();
+      if (st == Thread.State.WAITING) {
+        waiting = true;
+        break;
+      }
+      if (st == Thread.State.TERMINATED) {
+        break;
+      }
+      Thread.sleep(10);
+    }
+    if (!waiting) {
+      // B never parked in the worker wait: not the repro shape. The
+      // parent drains after any gate line, so B still finishes and the
+      // child exits; the gate mismatch fails loudly.
+      System.err.println("nowait bstate=" + b.getState() + " bret=" + bRet.get());
+      System.err.flush();
+      b.join(15000);
+      return;
+    }
+    // Interrupt mid-wait: the uninterruptible semaphore wait keeps B
+    // parked and keeps the flag set; the channel write proceeds on the
+    // never-interrupted worker.
+    b.interrupt();
+    String bstate = b.getState().name();
+    System.err.println("midwaiting");
+    System.err.flush();
+    b.join(15000);
+    Addr addrM = Addr.staticBytes(new byte[] {'M', '\n'});
+    long w3 = DeviceWrite.write(1L, addrM, 2L);
+    int e3 = DeviceErrno.get();
+    System.err.println("B=" + bRet.get() + " eB=" + bErr.get()
+        + " bstate=" + bstate + " flag=" + (bFlag.get() ? 1 : 0)
+        + " main-w3=" + w3 + " main-e=" + e3);
     System.err.flush();
   }
 
