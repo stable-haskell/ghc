@@ -95,6 +95,10 @@ public final class StockTestsuiteLauncher {
         roots = linker.linkUnion(mod, name, 1, List.of(), List.of("lifted"),
             "GHC.Internal.TopHandler", "flushStdHandles", 1, List.of(), List.of("lifted"));
       }
+      // The C-driven callback exit path (foreign export ccall) flushes
+      // buffered Haskell stdout/stderr by driving this same linked entry
+      // before terminating the process with the ExitCode status.
+      MallocOps.registerShutdownFlush(roots[1]);
     } catch (Linker.Refused e) {
       System.err.println("ghc-jvm: link refused: " + e.getMessage());
       System.exit(Main.hsExit(Abi.EXIT_LINK));

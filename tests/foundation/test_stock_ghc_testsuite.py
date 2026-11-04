@@ -8,7 +8,7 @@ handling, generated program scripts, ``.o``/``.hi`` stubs), the warm-JVM
 ``UpstreamTestsuiteBatchDriver`` TCP ``--port 0`` and
 ``"compile_only": true`` protocol, ``StockTestsuiteLauncher`` argv handling,
 and ``scripts/run_stock_ghc_testsuite.py --check`` without re-running the
-670 tests. JVM-backed cases skip loudly when the built toolchain is absent.
+1174 tests. JVM-backed cases skip loudly when the built toolchain is absent.
 """
 from __future__ import annotations
 
@@ -207,6 +207,62 @@ class ParseInvocationTest(unittest.TestCase):
         self.assertEqual(inv.forward, ["A.hs"])
 
 
+class OptLevelLinkDefaultTest(unittest.TestCase):
+    """INV-TEST-003: normal-way tests run with their exact flags.
+
+    ``run_frontend`` must forward the caller's flags verbatim and never
+    inject ``-O1`` (or any optimization level) for named link outputs.
+    """
+
+    def run_frontend_argv(self, forward: list[str],
+                          link_output: str | None) -> list[str]:
+        seen: dict[str, object] = {}
+        real_run = WRAPPER.procgroup.run
+
+        def fake_run(argv: list[str], **kwargs: object) -> object:
+            seen["argv"] = list(argv)
+            return type("Proc", (), {
+                "stdout": "", "stderr": "", "returncode": 0})()
+
+        cfg = {"frontend": "/fake/ghc-jvm-frontend"}
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp) / "case"
+            cwd.mkdir()
+            jstg_dir = Path(tmp) / "jstg"
+            WRAPPER.procgroup.run = fake_run  # type: ignore[assignment]
+            try:
+                rc = WRAPPER.run_frontend(
+                    cfg, cwd, jstg_dir, forward,
+                    link_output=link_output, sources=["Main.hs"])
+            finally:
+                WRAPPER.procgroup.run = real_run  # type: ignore[assignment]
+        self.assertEqual(rc, 0)
+        argv = seen["argv"]
+        assert isinstance(argv, list)
+        return [str(a) for a in argv]
+
+    def test_link_preserves_exact_normal_way_flags(self) -> None:
+        for name in ("T5920", "CarryOverflow", "T8726",
+                     "compareByteArrays", "AtomicPrimops"):
+            with self.subTest(link=name):
+                argv = self.run_frontend_argv(
+                    ["-dno-debug-output", "Main.hs"], f"/out/{name}")
+                self.assertNotIn("-O1", argv)
+                self.assertNotIn("-O", argv)
+                self.assertNotIn("-O0", argv)
+                self.assertNotIn("-O2", argv)
+                self.assertNotIn("-Wno-all", argv)
+
+    def test_explicit_opt_flag_passes_through_verbatim(self) -> None:
+        argv = self.run_frontend_argv(
+            ["-dno-debug-output", "-O1", "Main.hs"], "/out/T5920")
+        self.assertEqual(argv.count("-O1"), 1)
+
+    def test_no_link_preserves_exact_flags(self) -> None:
+        argv = self.run_frontend_argv(["-dno-debug-output", "A.hs"], None)
+        self.assertNotIn("-O1", argv)
+
+
 class HookStripTest(unittest.TestCase):
     def test_only_hook_line_stripped(self) -> None:
         stderr = ("ghc-jvm-frontend: wrote 3 documents: Main Foo Bar\n"
@@ -348,6 +404,58 @@ class DaemonProtocolTest(unittest.TestCase):
                               "jstg": []})
         self.assertEqual(res["status"], "io-error")
         self.assertIn("request needs", res["message"])
+
+    def test_native_hc_stock_cbits_launcher_and_jar(self) -> None:
+        import zipfile
+        native_hc = ROOT / ".build/native-cli/bin/jvm-unknown-java25-ghc"
+        if not native_hc.is_file():
+            self.skipTest("native jvm-unknown-java25-ghc not built")
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            cfg_path = tmp / "stock-config.json"
+            cfg_path.write_text(json.dumps({
+                "port": self.info["port"],
+                "frontend": self.info["frontend"],
+                "rts_jar": self.info["rts_jar"],
+                "bc_jar": self.info["bc_jar"],
+                "compiler_test_cp": self.info["compiler_test_cp"],
+                "posi_lib": self.info["posi_lib"],
+                "java_bin": self.info["java_bin"],
+                "ghc_version": "9.14",
+            }), encoding="utf-8")
+            (tmp / "helper.c").write_text(
+                "int c_triple(int x) { return x * 3; }\n",
+                encoding="utf-8")
+            (tmp / "Main.hs").write_text(
+                "{-# LANGUAGE ForeignFunctionInterface #-}\n"
+                "foreign import ccall unsafe \"c_triple\" c_triple :: Int -> Int\n"
+                "main :: IO ()\n"
+                "main = print (c_triple 14)\n",
+                encoding="utf-8")
+            env = dict(os.environ)
+            env["GHC_JVM_STOCK_CONFIG"] = str(cfg_path)
+            proc = subprocess.run(
+                [str(native_hc), "Main.hs", "helper.c", "-o", "Out"],
+                cwd=tmp, env=env,
+                text=True, capture_output=True, timeout=600)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            launcher = tmp / "Out"
+            out_jar = tmp / "Out.jar"
+            # Zero-Python launcher: a POSIX sh script, never a Python program.
+            head = launcher.read_bytes().split(b"\n", 1)[0]
+            self.assertEqual(head, b"#!/bin/sh")
+            self.assertTrue(out_jar.is_file(), "expected Out.jar beside Out")
+            with zipfile.ZipFile(out_jar, "r") as zf:
+                native_entries = [
+                    n for n in zf.namelist()
+                    if n.startswith("META-INF/native/lib")]
+                self.assertTrue(native_entries,
+                                "expected META-INF/native/lib* in JAR")
+            run_cp = subprocess.run(
+                [str(launcher)], cwd=tmp,
+                text=True, capture_output=True, timeout=300)
+            self.assertEqual(run_cp.returncode, 0, run_cp.stderr)
+            self.assertEqual(run_cp.stdout.strip(), "42")
 
     def test_z_quit_exits_zero(self) -> None:
         sock = socket.create_connection(
@@ -581,10 +689,10 @@ class RunnerParseTest(unittest.TestCase):
         self.assertEqual(by_test["a"]["outcome"], "expected_pass")
         self.assertEqual(by_test["b"]["outcome"], "unexpected_pass")
 
-    def test_live_declarations_total_670(self) -> None:
+    def test_live_declarations_total_1174(self) -> None:
         live = RUNNER.live_declarations()
         self.assertEqual(set(live), set(RUNNER.SUITES))
-        self.assertEqual(sum(live.values()), 670)
+        self.assertEqual(sum(live.values()), 1174)
 
     def test_helper_defined_names_indexed(self) -> None:
         text = (PINNED_SOURCE / "testsuite/tests/codeGen/should_fail/all.T"
@@ -641,7 +749,7 @@ class RunnerCheckTest(unittest.TestCase):
         report = json.loads(JSON_PATH.read_text(encoding="utf-8"))
         self.assertEqual(report["schema"], 1)
         self.assertEqual(report["threads"], 8)
-        self.assertEqual(report["total_declarations"], 670)
+        self.assertEqual(report["total_declarations"], 1174)
         self.assertEqual(report["summary"]["framework_failures"], 0)
         self.assertEqual(
             [t for t in report["tests"]
@@ -655,8 +763,7 @@ class RunnerCheckTest(unittest.TestCase):
         md = MD_PATH.read_text(encoding="utf-8")
         self.assertIn(report["summary_txt"].rstrip("\n"), md)
 
-    def test_native_hc_queries_and_zero_python_launcher_and_cbits_jar(self) -> None:
-        import zipfile
+    def test_native_hc_standalone_queries(self) -> None:
         native_hc = ROOT / ".build/native-cli/bin/jvm-unknown-java25-ghc"
         if not native_hc.is_file():
             self.skipTest("native jvm-unknown-java25-ghc not built")
@@ -674,50 +781,6 @@ class RunnerCheckTest(unittest.TestCase):
             check=True,
         )
         self.assertIn('"target platform string"', cp_info.stdout)
-
-        boot_jar = ROOT / ".build/boot-archive/boot-archive.jar"
-        frontend_ghc = ROOT / ".build/boot-archive/frontend/bin/ghc-jvm-frontend"
-        if not (boot_jar.is_file() and frontend_ghc.is_file()):
-            return
-        with tempfile.TemporaryDirectory() as raw:
-            tmp = Path(raw)
-            hs = tmp / "Main.hs"
-            cbits = tmp / "helper.c"
-            out_jar = tmp / "Out.jar"
-            cbits.write_text(
-                "int c_triple(int x) { return x * 3; }\n",
-                encoding="utf-8",
-            )
-            hs.write_text(
-                "foreign import ccall unsafe \"c_triple\" c_triple :: Int -> Int\n"
-                "main :: IO ()\n"
-                "main = print (c_triple 14)\n",
-                encoding="utf-8",
-            )
-            env = dict(os.environ)
-            env["GHC_JVM_FRONTEND_GHC"] = str(frontend_ghc)
-            env["GHC_JVM_BOOT_ARCHIVE_JAR"] = str(boot_jar)
-            subprocess.run(
-                [str(native_hc), str(hs), str(cbits), "-o", str(out_jar)],
-                cwd=tmp,
-                env=env,
-                text=True,
-                capture_output=True,
-                check=True,
-            )
-            with zipfile.ZipFile(out_jar, "r") as zf:
-                native_entries = [
-                    n for n in zf.namelist() if n.startswith("META-INF/native/lib")
-                ]
-                self.assertTrue(native_entries, "expected META-INF/native/lib* in JAR")
-            run_cp = subprocess.run(
-                ["java", "--enable-native-access=ALL-UNNAMED", "-jar", str(out_jar)],
-                cwd=tmp,
-                text=True,
-                capture_output=True,
-                check=True,
-            )
-            self.assertEqual(run_cp.stdout.strip(), "42")
 
 
 if __name__ == "__main__":

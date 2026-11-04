@@ -76,6 +76,14 @@ typedef void *HsStablePtr;
 #define HS_DOUBLE_MAX_EXP DBL_MAX_EXP
 #define HS_DOUBLE_MAX_10_EXP DBL_MAX_10_EXP
 
+/* RTS entry points provided by the GHC-JVM runtime stub driver
+   (native-hs/classfile-writer/StockTestsuiteHc.hs emits no-op
+   hs_init/hs_exit and a forwarding hs_try_putmvar into the test
+   dylib; MallocOps publishes the live upcall targets at link/load). */
+extern void hs_init(int *argc, char **argv[]);
+extern void hs_exit(void);
+extern void hs_try_putmvar(int capability, HsStablePtr mvar);
+
 #if defined(__cplusplus)
 }
 #endif

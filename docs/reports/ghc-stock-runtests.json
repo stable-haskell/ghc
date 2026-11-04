@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at_utc": "2026-11-04T11:16:03.424486+00:00",
+  "generated_at_utc": "2026-11-04T16:55:43.081313+00:00",
   "compatibility": {
     "ghc_source_profile": "GHC 9.14.1",
     "jstg_abi": "jstg-2.2-draft",
@@ -33,7 +33,31 @@
     "numeric/should_compile",
     "simplCore/should_run",
     "concurrent/should_run",
-    "ffi/should_run"
+    "ffi/should_run",
+    "array/should_run",
+    "deSugar/should_run",
+    "deriving/should_run",
+    "typecheck/should_run",
+    "cpranal/should_run",
+    "dmdanal/should_run",
+    "arityanal/should_run",
+    "callarity/should_run",
+    "simplStg/should_run",
+    "mdo/should_run",
+    "arrows/should_run",
+    "patsyn/should_run",
+    "overloadedlists/should_run",
+    "overloadedrecflds/should_run",
+    "overloadedstrings/should_run",
+    "qualifieddo/should_run",
+    "type-data/should_run",
+    "unlifted-datatypes/should_run",
+    "linear/should_run",
+    "dependent/should_run",
+    "indexed-types/should_run",
+    "parser/should_run",
+    "partial-sigs/should_run",
+    "simd/should_run"
   ],
   "declarations": {
     "codeGen/should_run": 175,
@@ -45,18 +69,42 @@
     "numeric/should_compile": 21,
     "simplCore/should_run": 90,
     "concurrent/should_run": 102,
-    "ffi/should_run": 74
+    "ffi/should_run": 74,
+    "array/should_run": 20,
+    "deSugar/should_run": 63,
+    "deriving/should_run": 40,
+    "typecheck/should_run": 148,
+    "cpranal/should_run": 2,
+    "dmdanal/should_run": 28,
+    "arityanal/should_run": 3,
+    "callarity/should_run": 1,
+    "simplStg/should_run": 6,
+    "mdo/should_run": 5,
+    "arrows/should_run": 6,
+    "patsyn/should_run": 16,
+    "overloadedlists/should_run": 5,
+    "overloadedrecflds/should_run": 18,
+    "overloadedstrings/should_run": 1,
+    "qualifieddo/should_run": 7,
+    "type-data/should_run": 5,
+    "unlifted-datatypes/should_run": 3,
+    "linear/should_run": 2,
+    "dependent/should_run": 2,
+    "indexed-types/should_run": 6,
+    "parser/should_run": 31,
+    "partial-sigs/should_run": 2,
+    "simd/should_run": 84
   },
-  "total_declarations": 670,
+  "total_declarations": 1174,
   "summary": {
-    "total_tests": 677,
-    "total_test_cases": 858,
-    "expected_passes": 475,
-    "expected_failures": 4,
-    "skipped": 332,
+    "total_tests": 1181,
+    "total_test_cases": 1351,
+    "expected_passes": 827,
+    "expected_failures": 5,
+    "skipped": 458,
     "missing_libs": 0,
-    "unexpected_failures": 45,
-    "unexpected_passes": 0,
+    "unexpected_failures": 54,
+    "unexpected_passes": 5,
     "unexpected_stat_failures": 0,
     "fragile": 2,
     "framework_failures": 0,
@@ -65,12 +113,9 @@
   "per_suite": {
     "codeGen/should_run": {
       "declarations": 175,
-      "expected_passes": 147,
+      "expected_passes": 150,
       "unexpected_failures": [
-        "CgStaticPointers",
-        "CgStaticPointersNoFullLazyness",
         "PopCnt",
-        "T12622",
         "T12757",
         "T12855",
         "T13825-unit",
@@ -91,15 +136,14 @@
     },
     "codeGen/should_compile": {
       "declarations": 58,
-      "expected_passes": 35,
+      "expected_passes": 36,
       "unexpected_failures": [
         "T10518",
         "T12355",
         "T18227A",
         "T3286",
         "T7574",
-        "T9329",
-        "massive_array"
+        "T9329"
       ],
       "unexpected_passes": [],
       "unexpected_stat_failures": [],
@@ -117,10 +161,8 @@
     },
     "primops/should_run": {
       "declarations": 53,
-      "expected_passes": 51,
-      "unexpected_failures": [
-        "T23071"
-      ],
+      "expected_passes": 52,
+      "unexpected_failures": [],
       "unexpected_passes": [],
       "unexpected_stat_failures": [],
       "fragile_failures": [],
@@ -137,12 +179,9 @@
     },
     "numeric/should_run": {
       "declarations": 69,
-      "expected_passes": 61,
+      "expected_passes": 64,
       "unexpected_failures": [
-        "CarryOverflow",
         "T22671",
-        "T24245",
-        "T8726",
         "foundation"
       ],
       "unexpected_passes": [],
@@ -172,11 +211,10 @@
     },
     "concurrent/should_run": {
       "declarations": 102,
-      "expected_passes": 79,
+      "expected_passes": 80,
       "unexpected_failures": [
         "AtomicPrimops",
-        "T367_letnoescape",
-        "hs_try_putmvar002"
+        "T367_letnoescape"
       ],
       "unexpected_passes": [],
       "unexpected_stat_failures": [],
@@ -185,18 +223,17 @@
     },
     "ffi/should_run": {
       "declarations": 74,
-      "expected_passes": 52,
+      "expected_passes": 53,
       "unexpected_failures": [
         "T14624",
+        "T16650c",
+        "T16650d",
         "T21305",
         "T24598",
         "T24598b",
         "T24598c",
         "T24818",
-        "T5402",
-        "T5594",
         "T9274",
-        "ffi002",
         "ffi023",
         "rts_clearMemory"
       ],
@@ -204,9 +241,447 @@
       "unexpected_stat_failures": [],
       "fragile_failures": [],
       "framework_failures": []
+    },
+    "array/should_run": {
+      "declarations": 20,
+      "expected_passes": 20,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "deSugar/should_run": {
+      "declarations": 63,
+      "expected_passes": 58,
+      "unexpected_failures": [
+        "T5742",
+        "dsrun023",
+        "mc03"
+      ],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "deriving/should_run": {
+      "declarations": 40,
+      "expected_passes": 40,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "typecheck/should_run": {
+      "declarations": 148,
+      "expected_passes": 135,
+      "unexpected_failures": [
+        "T19667",
+        "T3731",
+        "T4809",
+        "T5913",
+        "T7126",
+        "TestTypeableBinary",
+        "tcrun021",
+        "tcrun044"
+      ],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "cpranal/should_run": {
+      "declarations": 2,
+      "expected_passes": 0,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "dmdanal/should_run": {
+      "declarations": 28,
+      "expected_passes": 0,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "arityanal/should_run": {
+      "declarations": 3,
+      "expected_passes": 0,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "callarity/should_run": {
+      "declarations": 1,
+      "expected_passes": 1,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "simplStg/should_run": {
+      "declarations": 6,
+      "expected_passes": 0,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "mdo/should_run": {
+      "declarations": 5,
+      "expected_passes": 5,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "arrows/should_run": {
+      "declarations": 6,
+      "expected_passes": 6,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "patsyn/should_run": {
+      "declarations": 16,
+      "expected_passes": 13,
+      "unexpected_failures": [],
+      "unexpected_passes": [
+        "T13688"
+      ],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "overloadedlists/should_run": {
+      "declarations": 5,
+      "expected_passes": 3,
+      "unexpected_failures": [
+        "overloadedlistsrun02",
+        "overloadedlistsrun04"
+      ],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "overloadedrecflds/should_run": {
+      "declarations": 18,
+      "expected_passes": 15,
+      "unexpected_failures": [],
+      "unexpected_passes": [
+        "T17551b",
+        "overloadedlabelsrun04",
+        "overloadedrecfldsrun04"
+      ],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "overloadedstrings/should_run": {
+      "declarations": 1,
+      "expected_passes": 1,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "qualifieddo/should_run": {
+      "declarations": 7,
+      "expected_passes": 6,
+      "unexpected_failures": [],
+      "unexpected_passes": [
+        "qdorun006"
+      ],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "type-data/should_run": {
+      "declarations": 5,
+      "expected_passes": 3,
+      "unexpected_failures": [
+        "T22500"
+      ],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "unlifted-datatypes/should_run": {
+      "declarations": 3,
+      "expected_passes": 3,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "linear/should_run": {
+      "declarations": 2,
+      "expected_passes": 1,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "dependent/should_run": {
+      "declarations": 2,
+      "expected_passes": 1,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "indexed-types/should_run": {
+      "declarations": 6,
+      "expected_passes": 3,
+      "unexpected_failures": [
+        "GMapAssoc",
+        "GMapTop",
+        "T5719"
+      ],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "parser/should_run": {
+      "declarations": 31,
+      "expected_passes": 28,
+      "unexpected_failures": [
+        "MultilineStringsOverloaded",
+        "parser_unit_tests"
+      ],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "partial-sigs/should_run": {
+      "declarations": 2,
+      "expected_passes": 0,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
+    },
+    "simd/should_run": {
+      "declarations": 84,
+      "expected_passes": 0,
+      "unexpected_failures": [],
+      "unexpected_passes": [],
+      "unexpected_stat_failures": [],
+      "fragile_failures": [],
+      "framework_failures": []
     }
   },
   "tests": [
+    {
+      "suite": "array/should_run",
+      "test": "T21962",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr001",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr002",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr003",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr004",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr005",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr006",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr007",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr008",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr009",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr010",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr011",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr012",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr013",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr014",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr015",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr017",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr018",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr019",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "array/should_run",
+      "test": "arr020",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "arrows/should_run",
+      "test": "ArrowLambdaCase",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "arrows/should_run",
+      "test": "T3822",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "arrows/should_run",
+      "test": "arrowrun001",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "arrows/should_run",
+      "test": "arrowrun002",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "arrows/should_run",
+      "test": "arrowrun003",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "arrows/should_run",
+      "test": "arrowrun004",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "callarity/should_run",
+      "test": "StrictLet",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
     {
       "suite": "codeGen/should_compile",
       "test": "T10518",
@@ -498,8 +973,8 @@
       "suite": "codeGen/should_compile",
       "test": "massive_array",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "exit code non-0"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "codeGen/should_fail",
@@ -610,15 +1085,15 @@
       "suite": "codeGen/should_run",
       "test": "CgStaticPointers",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "codeGen/should_run",
       "test": "CgStaticPointersNoFullLazyness",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "codeGen/should_run",
@@ -743,8 +1218,8 @@
       "suite": "codeGen/should_run",
       "test": "T12622",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "codeGen/should_run",
@@ -2241,8 +2716,8 @@
       "suite": "concurrent/should_run",
       "test": "hs_try_putmvar002",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "exit code non-0"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "concurrent/should_run",
@@ -2310,6 +2785,720 @@
     {
       "suite": "concurrent/should_run",
       "test": "tryReadMVar2",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "DsDoExprFailMsg",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "DsLambdaCase",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "DsMonadCompFailMsg",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "DsMultiWayIf",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "DsPostfixOperators",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "DsStaticPointers",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "DsStrict",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "DsStrictData",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "DsStrictLet",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "Or5",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T10215",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T11193",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T11572",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T11601",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T11747",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T12595",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T13285",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T18151",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T18151x",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T19289",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T19680",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T19680A",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T20024",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T246",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T3126",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T3382",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T5742",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T8952",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T9238",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "T9844",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun001",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun002",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun003",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun004",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun005",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun006",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun007",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun008",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun009",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun010",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun011",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun012",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun013",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun014",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun015",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun016",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun017",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun018",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun019",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun020",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun021",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun022",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "dsrun023",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "mc01",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "mc02",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "mc03",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "mc04",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "mc05",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "mc06",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "mc07",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deSugar/should_run",
+      "test": "mc08",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "dependent/should_run",
+      "test": "T11964",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T10104",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T10447",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T10598_bug",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T10598_run",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T11535",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T14918",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T20371",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T2529",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T4136",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T4528a",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T5041",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T5628",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T5712",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T7401",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T7931",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T9576",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "T9830",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun-foldable1",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun-functor1",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun001",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun002",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun003",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun004",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun005",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun006",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun007",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun008",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun009",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun010",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun011",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun012",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun013",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun014",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun015",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun016",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun017",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun018",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun019",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun020",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "deriving/should_run",
+      "test": "drvrun021",
       "way": "normal",
       "outcome": "expected_pass",
       "reason": ""
@@ -2402,15 +3591,15 @@
       "suite": "ffi/should_run",
       "test": "T16650c",
       "way": "normal",
-      "outcome": "expected_pass",
-      "reason": ""
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (4)"
     },
     {
       "suite": "ffi/should_run",
       "test": "T16650d",
       "way": "normal",
-      "outcome": "expected_pass",
-      "reason": ""
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (4)"
     },
     {
       "suite": "ffi/should_run",
@@ -2535,15 +3724,15 @@
       "suite": "ffi/should_run",
       "test": "T5402",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "exit code non-0"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "ffi/should_run",
       "test": "T5594",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "exit code non-0"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "ffi/should_run",
@@ -2598,8 +3787,8 @@
       "suite": "ffi/should_run",
       "test": "ffi002",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "exit code non-0"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "ffi/should_run",
@@ -2763,6 +3952,90 @@
       "reason": "exit code non-0"
     },
     {
+      "suite": "indexed-types/should_run",
+      "test": "GMapAssoc",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "indexed-types/should_run",
+      "test": "GMapTop",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "indexed-types/should_run",
+      "test": "T11465a",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "indexed-types/should_run",
+      "test": "T2985",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "indexed-types/should_run",
+      "test": "T4235",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "indexed-types/should_run",
+      "test": "T5719",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "linear/should_run",
+      "test": "LinearTypeable",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "mdo/should_run",
+      "test": "mdorun001",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "mdo/should_run",
+      "test": "mdorun002",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "mdo/should_run",
+      "test": "mdorun003",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "mdo/should_run",
+      "test": "mdorun004",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "mdo/should_run",
+      "test": "mdorun005",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
       "suite": "numeric/should_compile",
       "test": "T10929",
       "way": "normal",
@@ -2892,8 +4165,8 @@
       "suite": "numeric/should_run",
       "test": "CarryOverflow",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (99): test timeout"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "numeric/should_run",
@@ -3032,8 +4305,8 @@
       "suite": "numeric/should_run",
       "test": "T24245",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "numeric/should_run",
@@ -3088,8 +4361,8 @@
       "suite": "numeric/should_run",
       "test": "T8726",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (99): test timeout"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "numeric/should_run",
@@ -3346,6 +4619,482 @@
     {
       "suite": "numeric/should_run",
       "test": "quotRem2Large",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedlists/should_run",
+      "test": "overloadedlistsrun01",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedlists/should_run",
+      "test": "overloadedlistsrun02",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "overloadedlists/should_run",
+      "test": "overloadedlistsrun03",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedlists/should_run",
+      "test": "overloadedlistsrun04",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "overloadedlists/should_run",
+      "test": "overloadedlistsrun05",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "T11228",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "T11671_run",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "T12243",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "T17551b",
+      "way": "normal",
+      "outcome": "unexpected_pass",
+      "reason": "unexpected"
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "hasfieldrun01",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "hasfieldrun02",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "hasfieldrun03",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "overloadedlabelsrun01",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "overloadedlabelsrun02",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "overloadedlabelsrun03",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "overloadedlabelsrun04",
+      "way": "normal",
+      "outcome": "unexpected_pass",
+      "reason": "unexpected"
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "overloadedrecflds_generics",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "overloadedrecfldsrun01",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "overloadedrecfldsrun02",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "overloadedrecfldsrun03",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "overloadedrecfldsrun04",
+      "way": "normal",
+      "outcome": "unexpected_pass",
+      "reason": "unexpected"
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "overloadedrecfldsrun05",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedrecflds/should_run",
+      "test": "overloadedrecfldsrun07",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "overloadedstrings/should_run",
+      "test": "overloadedstringsrun01",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "BinaryLiterals0",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "BinaryLiterals1",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "BinaryLiterals2",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "HexFloatLiterals",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "LexNegLit",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "MultilineStrings",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "MultilineStringsOverloaded",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "NegativeZero",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "NumericUnderscores0",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "NumericUnderscores1",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "ParserMultiWayIf",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "RecordDotSyntax1",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "RecordDotSyntax2",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "RecordDotSyntax3",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "RecordDotSyntax4",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "RecordDotSyntax5",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "T10807",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "T1344",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "T25375",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "T25609",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "T25784",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "T25937",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "T26415",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "operator",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "operator2",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "parser_unit_tests",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "readRun001",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "readRun002",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "readRun003",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "parser/should_run",
+      "test": "readRun004",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "T11224",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "T13688",
+      "way": "normal",
+      "outcome": "unexpected_pass",
+      "reason": "unexpected"
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "T14228",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "T24552",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "T9783",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "bidir-explicit",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "bidir-explicit-scope",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "eval",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "ex-prov-run",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "match",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "match-unboxed",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "records-poly-update",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "records-run",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "patsyn/should_run",
+      "test": "unboxed-wrapper",
       "way": "normal",
       "outcome": "expected_pass",
       "reason": ""
@@ -3641,8 +5390,8 @@
       "suite": "primops/should_run",
       "test": "T23071",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (99): test timeout"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "primops/should_run",
@@ -3792,6 +5541,55 @@
       "reason": ""
     },
     {
+      "suite": "qualifieddo/should_run",
+      "test": "qdorun001",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "qualifieddo/should_run",
+      "test": "qdorun002",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "qualifieddo/should_run",
+      "test": "qdorun003",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "qualifieddo/should_run",
+      "test": "qdorun004",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "qualifieddo/should_run",
+      "test": "qdorun005",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "qualifieddo/should_run",
+      "test": "qdorun006",
+      "way": "normal",
+      "outcome": "unexpected_pass",
+      "reason": "unexpected"
+    },
+    {
+      "suite": "qualifieddo/should_run",
+      "test": "qdorun007",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
       "suite": "simplCore/should_run",
       "test": "T16893",
       "way": "normal",
@@ -3846,7 +5644,1057 @@
       "way": "normal",
       "outcome": "unexpected_failure",
       "reason": "bad exit code (99): test timeout"
+    },
+    {
+      "suite": "type-data/should_run",
+      "test": "T22332a",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "type-data/should_run",
+      "test": "T22500",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "type-data/should_run",
+      "test": "T22948a",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "type-data/should_run",
+      "test": "T24620",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "DefaultExceptionContext",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "Defer01",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "EtaExpandLevPoly",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "IPLocation",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "IPRun",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "LevPolyResultInst",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "StrictPats",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T10284",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T10845",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T10846",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T11049",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T11120",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T11230",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T11715",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T12809",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T13435",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T13838",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T14218",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T14236",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T14341",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T14925",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T15598",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T1624",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T16453M0",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T16453M1",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T16453M2",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T16453M3",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T16453M4",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T16453M5",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T16453M6",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T16646",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T17104",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T1735",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T17594e",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T18324",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T18627",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T19397M0",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T19397M1",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T19397M2",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T19397M3",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T19397M4",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T19667",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "exit code non-0"
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T20768",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T21973a",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T21973b",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T22086",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T22510",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T23761",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T23761b",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T24411",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T25529",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T25998",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T2722",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T3500a",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T3500b",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T3731",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "stderr mismatch"
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T3731-short",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T3731_simple",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T4809",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T5570",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T5573a",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T5573b",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T5751",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T5759",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T5913",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (4)"
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T6117",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T7023",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T7126",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (4)"
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T7748",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T8492",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T8739",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T9497a-run",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T9497b-run",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T9497c-run",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T9858c",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "T9858d",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "TcCoercible",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "TcNullaryTC",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "TcTypeNatSimpleRun",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "TcTypeSymbolSimpleRun",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "TestTypeableBinary",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "TypeOf",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "TypeRep",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "Typeable1",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "TypeableEq",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "UnliftedNewtypesCoerceRun",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "UnliftedNewtypesDependentFamilyRun",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "UnliftedNewtypesFamilyRun",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "UnliftedNewtypesIdentityRun",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "UnliftedNewtypesRun",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "church",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "mc17",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun001",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun002",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun003",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun004",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun005",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun006",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun008",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun009",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun010",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun011",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun012",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun013",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun014",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun015",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun016",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun017",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun018",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun019",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun020",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun021",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun022",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun023",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun024",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun025",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun026",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun027",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun028",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun029",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun030",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun031",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun032",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun033",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun034",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun035",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun036",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun037",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun038",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun039",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun040",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun041",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun042",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun043",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun044",
+      "way": "normal",
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (3)"
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun045",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun046",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun047",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun048",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun049",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun050",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "tcrun051",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "typecheck/should_run",
+      "test": "testeq2",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "unlifted-datatypes/should_run",
+      "test": "T23549",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "unlifted-datatypes/should_run",
+      "test": "UnlData1",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
+    },
+    {
+      "suite": "unlifted-datatypes/should_run",
+      "test": "UnlGadt1",
+      "way": "normal",
+      "outcome": "expected_pass",
+      "reason": ""
     }
   ],
-  "summary_txt": "\nUnexpected results from:\nTEST=\"AtomicPrimops CarryOverflow CgStaticPointers CgStaticPointersNoFullLazyness PopCnt T10518 T12355 T12622 T12757 T12855 T13825-unit T14624 T15696_3 T17920 T18227A T21305 T22671 T22798 T23071 T24245 T24598 T24598b T24598c T24818 T25364 T26537 T3286 T367_letnoescape T5149 T5402 T5594 T5920 T7574 T8726 T9274 T9329 cgrun059 cgrun069 compareByteArrays ffi002 ffi023 foundation hs_try_putmvar002 massive_array rts_clearMemory\"\n\nSUMMARY for test run started at Wed Nov  4 20:11:15 2026 \n0:04:42.961811 spent to go through\n     677 total tests, which gave rise to\n     858 test cases, of which\n     332 were skipped\n       0 had missing libraries\n\n     475 expected passes\n       4 expected failures\n\n       0 caused framework failures\n       0 caused framework warnings\n       0 unexpected passes\n      45 unexpected failures\n       0 unexpected stat failures\n       2 fragile tests\n\nUnexpected failures:\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/concurrent/should_run/AtomicPrimops.run                AtomicPrimops [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/numeric/should_run/CarryOverflow.run                   CarryOverflow [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/cgrun059.run                        cgrun059 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/cgrun069.run                        cgrun069 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/CgStaticPointers.run                CgStaticPointers [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/CgStaticPointersNoFullLazyness.run  CgStaticPointersNoFullLazyness [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/compareByteArrays.run               compareByteArrays [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/ffi/should_run/ffi002.run                              ffi002 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/ffi/should_run/ffi023.run                              ffi023 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/numeric/should_run/foundation.run                      foundation [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/concurrent/should_run/hs_try_putmvar002.run            hs_try_putmvar002 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_compile/massive_array.run               massive_array [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/PopCnt.run                          PopCnt [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/ffi/should_run/rts_clearMemory.run                     rts_clearMemory [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_compile/T10518.run                      T10518 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_compile/T12355.run                      T12355 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/T12622.run                          T12622 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/T12757.run                          T12757 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/T12855.run                          T12855 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/T13825-unit.run                     T13825-unit [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/ffi/should_run/T14624.run                              T14624 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/T15696_3.run                        T15696_3 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/T17920.run                          T17920 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_compile/T18227A.run                     T18227A [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/ffi/should_run/T21305.run                              T21305 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/numeric/should_run/T22671.run                          T22671 [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/T22798.run                          T22798 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/primops/should_run/T23071.run                          T23071 [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/numeric/should_run/T24245.run                          T24245 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/ffi/should_run/T24598.run                              T24598 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/ffi/should_run/T24598b.run                             T24598b [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/ffi/should_run/T24598c.run                             T24598c [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/ffi/should_run/T24818.run                              T24818 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/T25364.run                          T25364 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/T26537.run                          T26537 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_compile/T3286.run                       T3286 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/concurrent/should_run/T367_letnoescape.run             T367_letnoescape [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_run/T5149.run                           T5149 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/ffi/should_run/T5402.run                               T5402 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/ffi/should_run/T5594.run                               T5594 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/simplCore/should_run/T5920.run                         T5920 [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_compile/T7574.run                       T7574 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/numeric/should_run/T8726.run                           T8726 [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/ffi/should_run/T9274.run                               T9274 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T111106Z/tmp/ghctest-hzva1cwc/test   spaces/codeGen/should_compile/T9329.run                       T9329 [exit code non-0] (normal)\n\n"
+  "summary_txt": "\nUnexpected results from:\nTEST=\"AtomicPrimops GMapAssoc GMapTop MultilineStringsOverloaded PopCnt T10518 T12355 T12757 T12855 T13688 T13825-unit T14624 T15696_3 T16650c T16650d T17551b T17920 T18227A T19667 T21305 T22500 T22671 T22798 T24598 T24598b T24598c T24818 T25364 T26537 T3286 T367_letnoescape T3731 T4809 T5149 T5719 T5742 T5913 T5920 T7126 T7574 T9274 T9329 TestTypeableBinary cgrun059 cgrun069 compareByteArrays dsrun023 ffi023 foundation mc03 overloadedlabelsrun04 overloadedlistsrun02 overloadedlistsrun04 overloadedrecfldsrun04 parser_unit_tests qdorun006 rts_clearMemory tcrun021 tcrun044\"\n\nSUMMARY for test run started at Thu Nov  5 01:50:10 2026 \n0:05:31.800558 spent to go through\n    1181 total tests, which gave rise to\n    1351 test cases, of which\n     458 were skipped\n       0 had missing libraries\n\n     827 expected passes\n       5 expected failures\n\n       0 caused framework failures\n       0 caused framework warnings\n       5 unexpected passes\n      54 unexpected failures\n       0 unexpected stat failures\n       2 fragile tests\n\nUnexpected passes:\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/overloadedrecflds/should_run/overloadedlabelsrun04.run   overloadedlabelsrun04 [unexpected] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/overloadedrecflds/should_run/overloadedrecfldsrun04.run  overloadedrecfldsrun04 [unexpected] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/qualifieddo/should_run/qdorun006.run                     qdorun006 [unexpected] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/patsyn/should_run/T13688.run                             T13688 [unexpected] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/overloadedrecflds/should_run/T17551b.run                 T17551b [unexpected] (normal)\n\nUnexpected failures:\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/concurrent/should_run/AtomicPrimops.run              AtomicPrimops [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/cgrun059.run                      cgrun059 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/cgrun069.run                      cgrun069 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/compareByteArrays.run             compareByteArrays [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/deSugar/should_run/dsrun023.run                      dsrun023 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/ffi023.run                            ffi023 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/numeric/should_run/foundation.run                    foundation [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/indexed-types/should_run/GMapAssoc.run               GMapAssoc [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/indexed-types/should_run/GMapTop.run                 GMapTop [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/deSugar/should_run/mc03.run                          mc03 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/parser/should_run/MultilineStringsOverloaded.run     MultilineStringsOverloaded [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/overloadedlists/should_run/overloadedlistsrun02.run  overloadedlistsrun02 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/overloadedlists/should_run/overloadedlistsrun04.run  overloadedlistsrun04 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/parser/should_run/parser_unit_tests.run              parser_unit_tests [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/PopCnt.run                        PopCnt [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/rts_clearMemory.run                   rts_clearMemory [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_compile/T10518.run                    T10518 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_compile/T12355.run                    T12355 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T12757.run                        T12757 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T12855.run                        T12855 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T13825-unit.run                   T13825-unit [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T14624.run                            T14624 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T15696_3.run                      T15696_3 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T16650c.run                           T16650c [bad exit code (4)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T16650d.run                           T16650d [bad exit code (4)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T17920.run                        T17920 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_compile/T18227A.run                   T18227A [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/T19667.run                      T19667 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T21305.run                            T21305 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/type-data/should_run/T22500.run                      T22500 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/numeric/should_run/T22671.run                        T22671 [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T22798.run                        T22798 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T24598.run                            T24598 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T24598b.run                           T24598b [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T24598c.run                           T24598c [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T24818.run                            T24818 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T25364.run                        T25364 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T26537.run                        T26537 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_compile/T3286.run                     T3286 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/concurrent/should_run/T367_letnoescape.run           T367_letnoescape [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/T3731.run                       T3731 [stderr mismatch] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/T4809.run                       T4809 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T5149.run                         T5149 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/indexed-types/should_run/T5719.run                   T5719 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/deSugar/should_run/T5742.run                         T5742 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/T5913.run                       T5913 [bad exit code (4)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/simplCore/should_run/T5920.run                       T5920 [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/T7126.run                       T7126 [bad exit code (4)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_compile/T7574.run                     T7574 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T9274.run                             T9274 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_compile/T9329.run                     T9329 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/tcrun021.run                    tcrun021 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/tcrun044.run                    tcrun044 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/TestTypeableBinary.run          TestTypeableBinary [bad exit code (3)] (normal)\n\n"
 }

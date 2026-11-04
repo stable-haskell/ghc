@@ -82,9 +82,11 @@ config.compiler = (
         + str(_jvm_repo / "scripts/ghc_testsuite_hc_wrapper.py")))
 # Static unprofiled toolchain (the profiling/dynamic branches of upstream
 # config/ghc's get_compiler_info never run here). Only ghci-way pre_cmd
-# strings read this, and those tests are skipped under --way normal, but
-# the attribute must exist when upstream .T files are collected.
+# strings read these, and those tests are skipped under --way normal, but
+# the attributes must exist when upstream .T files are collected
+# (overloadedrecflds/should_run reads ghc_th_way_flags at parse time).
 config.ghci_way_flags = "-static"
+config.ghc_th_way_flags = "-static"
 config.target_wrapper = ""
 # Upstream tempfile use (caller-owned TMPDIR, not the read-only symlinked
 # discovery tree); make normally supplies this bit of build-system state.

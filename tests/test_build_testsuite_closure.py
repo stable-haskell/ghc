@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Focused regression: testsuite-closure interface-hash consistency.
+
+`UpstreamTestsuiteBatchDriver` admits the combined boot + testsuite-closure
+program only when every `interface.imports` entry referencing a module in the
+program carries that module's `interface.hash` (`Main.agree`). Closure
+documents are compiled from source at `-O1` against the installed `-O1`
+`.hi` interfaces, so they agree as emitted: `check_closure_agrees`
+reports mismatches read-only, and stale documents are rebuilt, never
+hash-edited. These legs pin the read-only check on synthetic documents
+plus the `-O1` build flags; no frontend, Nix store, or `.build` tree runs
+here.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from build_testsuite_closure import (  # noqa: E402
+    _doc_module_name,
+    check_closure_agrees,
+)
+
+
+def _doc(name: str, unit: str, digest: str, imports: list) -> dict:
+    return {
+        "module": {"name": name, "unit": unit},
+        "interface": {"hash": digest, "imports": imports},
+        "bindings": [],
+    }
+
+
+class CheckClosureAgrees(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+
+        self.tmp = tempfile.TemporaryDirectory(prefix="closure-hashes-")
+        self.addCleanup(self.tmp.cleanup)
+        self.build = Path(self.tmp.name)
+        self.boot = self.build / "boot-archive" / "docs"
+        self.closure = self.build / "testsuite-closure"
+        self.boot.mkdir(parents=True)
+        self.closure.mkdir(parents=True)
+
+    def write(self, directory: Path, filename: str, doc: dict) -> Path:
+        path = directory / filename
+        path.write_text(
+            json.dumps(doc, separators=(",", ":"), ensure_ascii=False),
+            encoding="utf-8",
+        )
+        return path
+
+    def test_agreeing_program_reports_no_mismatches(self):
+        self.write(
+            self.boot,
+            "GHC.Internal.Base.jstg.json",
+            _doc("GHC.Internal.Base", "ghc-internal", "new-base-hash", []),
+        )
+        self.write(
+            self.closure,
+            "GHC.Internal.StaticPtr.jstg.json",
+            _doc(
+                "GHC.Internal.StaticPtr",
+                "ghc-internal",
+                "staticptr-hash",
+                [{"module": "GHC.Internal.Base", "hash": "new-base-hash"}],
+            ),
+        )
+        self.assertEqual(check_closure_agrees(self.build), [])
+
+    def test_stale_hash_is_reported_not_rewritten(self):
+        self.write(
+            self.boot,
+            "GHC.Internal.Base.jstg.json",
+            _doc("GHC.Internal.Base", "ghc-internal", "new-base-hash", []),
+        )
+        stale = self.write(
+            self.closure,
+            "GHC.Internal.StaticPtr.jstg.json",
+            _doc(
+                "GHC.Internal.StaticPtr",
+                "ghc-internal",
+                "staticptr-hash",
+                [{"module": "GHC.Internal.Base", "hash": "old-hi-hash"}],
+            ),
+        )
+        before = stale.read_bytes()
+        mismatches = check_closure_agrees(self.build)
+        self.assertEqual(len(mismatches), 1)
+        self.assertIn("GHC.Internal.StaticPtr", mismatches[0])
+        self.assertIn("GHC.Internal.Base", mismatches[0])
+        # Read-only: the stale document is byte-identical afterwards.
+        self.assertEqual(stale.read_bytes(), before)
+
+    def test_cross_unit_imports_are_ignored(self):
+        self.write(
+            self.boot,
+            "Control.Applicative.jstg.json",
+            _doc("Control.Applicative", "base-4.22.0.0", "boot-hash", []),
+        )
+        self.write(
+            self.closure,
+            "Data.Functor.Classes.jstg.json",
+            _doc(
+                "Data.Functor.Classes",
+                "other-unit",
+                "classes-hash",
+                [{"module": "Control.Applicative", "hash": "whatever"}],
+            ),
+        )
+        self.assertEqual(check_closure_agrees(self.build), [])
+
+    def test_unknown_modules_are_ignored(self):
+        self.write(
+            self.closure,
+            "Data.Functor.Classes.jstg.json",
+            _doc(
+                "Data.Functor.Classes",
+                "base-4.22.0.0",
+                "classes-hash",
+                [{"module": "Not.In.Program", "hash": "whatever"}],
+            ),
+        )
+        self.assertEqual(check_closure_agrees(self.build), [])
+
+    def test_doc_module_name_shapes(self):
+        self.assertEqual(
+            _doc_module_name({"module": {"name": "M", "unit": "u"}}), "M"
+        )
+        self.assertEqual(_doc_module_name({"module": "M"}), "M")
+        self.assertIsNone(_doc_module_name({"module": {"unit": "u"}}))
+        self.assertIsNone(_doc_module_name({}))
+
+    def test_ghc_internal_batch_build_uses_o1(self):
+        text = (ROOT / "scripts/build_testsuite_closure.py").read_text(
+            encoding="utf-8"
+        )
+        start = text.index('"--ghc-libdir", recipe["ghc_libdir"]')
+        argv = text[start : text.index("*targets,", start)]
+        self.assertIn('"-O1"', argv)
+        self.assertNotIn('"-O0"', argv)
+
+    def test_plain_build_uses_o1(self):
+        # Every non-batch closure document must also match the -O1 boot
+        # profile, or test programs referencing -O1 specializations fail
+        # admission with "program binding not found" (e.g. T24245 needing
+        # GHC.TypeNats.Experimental.$s^_$spowImpl).
+        text = (ROOT / "scripts/build_testsuite_closure.py").read_text(
+            encoding="utf-8"
+        )
+        start = text.index("def _build_plain(")
+        argv = text[start : text.index("internal = [s for s in missing")]
+        self.assertIn('"-O1"', argv)
+        self.assertNotIn('"-O0"', argv)
+
+    def test_oot_batch_build_uses_o1(self):
+        # Out-of-tree units (array/deepseq) compile whole-unit batches so
+        # same-unit interface hashes are self-consistent by construction;
+        # the batch must also match the -O1 boot profile.
+        text = (ROOT / "scripts/build_testsuite_closure.py").read_text(
+            encoding="utf-8"
+        )
+        start = text.index("def _build_oot_batch(")
+        argv = text[start : text.index("internal = [s for s in missing")]
+        self.assertIn('"-O1"', argv)
+        self.assertNotIn('"-O0"', argv)
+
+    def test_no_post_compile_hash_editing(self):
+        # The compiler's "compiled against another version" refusal is
+        # deliberate: the builder must never rewrite recorded hashes.
+        text = (ROOT / "scripts/build_testsuite_closure.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("normalize_closure_import_hashes", text)
+        self.assertNotIn('imp["hash"] =', text)
+        self.assertNotIn("realigned", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

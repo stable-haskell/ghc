@@ -3,12 +3,21 @@
 """Phase 28: stock upstream ``runtests.py`` execution with a warm-JVM ``$HC``.
 
 Runs the UNMODIFIED pinned ``testsuite/driver/runtests.py`` with
-``--threads=8`` across 10 upstream suites (670 ``test(`` declarations)::
+``--threads=8`` across 34 upstream suites (1174 ``test(`` declarations)::
 
     codeGen/should_run codeGen/should_compile codeGen/should_fail
     primops/should_run primops/should_compile
     numeric/should_run numeric/should_compile
     simplCore/should_run concurrent/should_run ffi/should_run
+    array/should_run deSugar/should_run deriving/should_run
+    typecheck/should_run cpranal/should_run dmdanal/should_run
+    arityanal/should_run callarity/should_run simplStg/should_run
+    mdo/should_run arrows/should_run patsyn/should_run
+    overloadedlists/should_run overloadedrecflds/should_run
+    overloadedstrings/should_run qualifieddo/should_run
+    type-data/should_run unlifted-datatypes/should_run linear/should_run
+    dependent/should_run indexed-types/should_run parser/should_run
+    partial-sigs/should_run simd/should_run
 
 ``$HC`` is ``scripts/ghc_testsuite_hc_wrapper.py`` (configured by
 ``tests/ghc-testsuite/jvm-fast-config.py``): each test compiles through
@@ -24,7 +33,7 @@ Usage:
 ``--run`` starts the daemon once, prepares owned scratch under
 ``.build/tmp/`` (daemon config, ``discovery/`` suite symlinks, upstream
 timeout tool), invokes stock ``runtests.py`` via ``procgroup.run``, and
-parses ``summary.txt`` / ``junit.xml`` / the 10 live ``all.T`` files.
+parses ``summary.txt`` / ``junit.xml`` / the 34 live ``all.T`` files.
 ``--write`` additionally writes ``docs/reports/ghc-stock-runtests.json``
 and ``docs/reports/GHC-STOCK-RUNTESTS.md``. ``--check`` validates the
 committed reports without re-running anything, verifying
@@ -83,10 +92,39 @@ SUITES = [
     "simplCore/should_run",
     "concurrent/should_run",
     "ffi/should_run",
+    "array/should_run",
+    "deSugar/should_run",
+    "deriving/should_run",
+    "typecheck/should_run",
+    "cpranal/should_run",
+    "dmdanal/should_run",
+    "arityanal/should_run",
+    "callarity/should_run",
+    "simplStg/should_run",
+    "mdo/should_run",
+    "arrows/should_run",
+    "patsyn/should_run",
+    "overloadedlists/should_run",
+    "overloadedrecflds/should_run",
+    "overloadedstrings/should_run",
+    "qualifieddo/should_run",
+    "type-data/should_run",
+    "unlifted-datatypes/should_run",
+    "linear/should_run",
+    "dependent/should_run",
+    "indexed-types/should_run",
+    "parser/should_run",
+    "partial-sigs/should_run",
+    "simd/should_run",
 ]
 
 TOP_LINKS = ["codeGen", "primops", "numeric", "simplCore", "concurrent",
-             "ffi"]
+             "ffi", "array", "deSugar", "deriving", "typecheck", "cpranal",
+             "dmdanal", "arityanal", "callarity", "simplStg", "mdo",
+             "arrows", "patsyn", "overloadedlists", "overloadedrecflds",
+             "overloadedstrings", "qualifieddo", "type-data",
+             "unlifted-datatypes", "linear", "dependent", "indexed-types",
+             "parser", "partial-sigs", "simd"]
 
 FAST_CONFIG = ROOT / "tests/ghc-testsuite/jvm-fast-config.py"
 JSON_PATH = ROOT / "docs/reports/ghc-stock-runtests.json"
@@ -100,7 +138,7 @@ DEFAULT_THREADS = 8
 CONFIG_TIMEOUT = 35
 CALIBRATE_SECONDS = "300"
 RUN_TIMEOUT = 10800
-DRIVER_START_TIMEOUT = 300
+DRIVER_START_TIMEOUT = 600
 
 
 def sha_file(path: Path) -> str:
@@ -446,7 +484,7 @@ _SECTION_RES = {
 }
 
 # Directories may contain spaces (upstream "test   spaces"); the test name
-# charset is restricted instead (verified across all 10 suites), so the
+# charset is restricted instead (verified across all 34 suites), so the
 # greedy directory still ends at the last two-space separator.
 _ENTRY_RE = re.compile(r"^   (.*)  ([A-Za-z0-9_'.-]+) \[(.*)\] \((\S+)\)\s*$")
 
@@ -484,7 +522,7 @@ def directory_suite(directory: str) -> str:
     parent = str(Path(base).parent)
     if parent in SUITES:
         return parent
-    raise ValueError(f"summary directory is outside the 10 suites: {directory}")
+    raise ValueError(f"summary directory is outside the 34 suites: {directory}")
 
 
 def parse_junit(path: Path) -> dict:
@@ -881,7 +919,7 @@ def check_reports() -> int:
             "want 0")
     per_suite = report.get("per_suite", {})
     if set(per_suite) != set(SUITES):
-        problems.append("per_suite does not cover exactly the 10 suites")
+        problems.append("per_suite does not cover exactly the 34 suites")
     else:
         for suite in SUITES:
             if per_suite[suite].get("declarations") != live[suite]:

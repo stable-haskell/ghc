@@ -345,6 +345,9 @@ def run_frontend(cfg: dict, cwd: Path, jstg_dir: Path,
                  sources: list[str] | None = None) -> int:
     """Run ``ghc-jvm-frontend``; mirror its streams; return its exit code."""
     jstg_dir.mkdir(parents=True, exist_ok=True)
+    # Normal-way tests always run with their exact unmodified flags
+    # (INV-TEST-003): no link output ever injects an optimization level.
+    # Optimized runs are reported separately, never as normal-way passes.
     extra_tmp: list[str] = []
     if link_output is not None:
         for hs_file in cwd.glob("*.hs"):

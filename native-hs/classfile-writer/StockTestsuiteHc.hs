@@ -22,7 +22,7 @@ module StockTestsuiteHc
 import Control.Exception (IOException, try)
 import Control.Monad (forM, forM_, when)
 import qualified Data.ByteString as BS
-import Data.Char (isDigit, isSpace, ord)
+import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, ord)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
 import Data.Maybe (isJust, isNothing)
 import Data.Word (Word32, Word8)
@@ -55,7 +55,7 @@ import System.IO (hFlush, hPutStr, hPutStrLn, stderr, stdout)
 import qualified System.Process as Process
 import Text.Read (readMaybe)
 import Jstg.Json (JVal (..), parseJson)
-import JarWriter (decodeNameBytes)
+import JarWriter (ZipEntryRaw (..), crc32, decodeNameBytes, readZipEntriesRaw, writeJarRaw)
 import PureSourceToJar (hasPrivateRtsHeader)
 
 foreign import ccall safe "ghcd_tcp_request"
@@ -80,6 +80,7 @@ data StockInvocation = StockInvocation
   { siHasC :: !Bool
   , siHasMake :: !Bool
   , siCheckPrimBounds :: !Bool
+  , siNoHsMain :: !Bool
   , siOutput :: !(Maybe FilePath)
   , siForward :: ![String]
   , siSources :: ![FilePath]
@@ -88,7 +89,7 @@ data StockInvocation = StockInvocation
   } deriving (Show, Eq)
 
 emptyStockInvocation :: StockInvocation
-emptyStockInvocation = StockInvocation False False False Nothing [] [] [] []
+emptyStockInvocation = StockInvocation False False False False Nothing [] [] [] []
 
 -- | Check whether @GHC_JVM_STOCK_CONFIG@ is set to a non-empty path.
 shouldRunStockHcMode :: IO Bool
@@ -305,7 +306,9 @@ parseStockInvocation cwd args = do
           in walk (inv { siCFlags = siCFlags inv ++ (if null extra then [] else [extra]) }) pos rest
       | flag `elem` ["-g", "-g0", "-g1", "-g2", "-g3"] =
           walk inv pos rest
-      | flag `elem` ["--backpack", "-no-hs-main"] || "-unit" `isPrefixOf` flag =
+      | flag == "-no-hs-main" =
+          walk (inv { siNoHsMain = True }) pos rest
+      | flag == "--backpack" || "-unit" `isPrefixOf` flag =
           Left ("ghc-jvm-hc: unsupported input " ++ flag)
       | "-" `isPrefixOf` flag =
           let cExtra = if "-I" `isPrefixOf` flag && length flag > 2 then [flag] else []
@@ -371,6 +374,9 @@ runStockFrontend
   -> IO Int
 runStockFrontend cfg cwd jstgDir forward mLinkOutput sources = do
   createDirectoryIfMissing True jstgDir
+  -- Normal-way tests always run with their exact unmodified flags
+  -- (INV-TEST-003): no link output ever injects an optimization level.
+  -- Optimized runs are reported separately, never as normal-way passes.
   extraTmp <- case mLinkOutput of
     Nothing -> return []
     Just _ -> do
@@ -386,7 +392,12 @@ runStockFrontend cfg cwd jstgDir forward mLinkOutput sources = do
             Left _ -> return False
           Left _ -> return False
       return (if or flags then ["-tmpdir", jstgDir, "-keep-tmp-files"] else [])
-  let argv = ["--jstg-out", jstgDir, "-no-link"] ++ extraTmp ++ forward
+  -- When linking, ask the frontend to write <Module>_stub.h for modules
+  -- with foreign export ccall into jstgDir (test C sources include it).
+  let linkFlags = case mLinkOutput of
+        Nothing -> []
+        Just _ -> ["-stubdir", jstgDir]
+      argv = ["--jstg-out", jstgDir, "-no-link"] ++ extraTmp ++ linkFlags ++ forward
       cp = (Process.proc (scFrontend cfg) argv)
         { Process.cwd = Just cwd
         , Process.close_fds = True
@@ -425,8 +436,8 @@ findRepoIncludeDir cfg =
       repoRoot = takeDirectory (takeDirectory (takeDirectory rtsPath))
   in repoRoot </> "include"
 
-compileStockCObjects :: StockConfig -> FilePath -> [FilePath] -> [String] -> IO Int
-compileStockCObjects cfg cwd cSources cFlags = go cSources
+compileStockCObjects :: StockConfig -> FilePath -> FilePath -> [FilePath] -> [String] -> IO Int
+compileStockCObjects cfg cwd jstgDir cSources cFlags = go cSources
   where
     repoInc = findRepoIncludeDir cfg
     go [] = return 0
@@ -447,7 +458,7 @@ compileStockCObjects cfg cwd cSources cFlags = go cSources
               return 1
             else do
               let obj = cwd </> (takeBaseName cSrc <.> "o")
-                  argv = ["-c", "-O1", "-Wno-everything", "-I" ++ repoInc, "-I" ++ cwd] ++ cFlags ++ [cSrc, "-o", obj]
+                  argv = ["-c", "-O1", "-Wno-everything", "-I" ++ repoInc, "-I" ++ cwd, "-I" ++ jstgDir] ++ cFlags ++ [cSrc, "-o", obj]
                   cp = (Process.proc "/usr/bin/cc" argv)
                     { Process.cwd = Just cwd
                     , Process.close_fds = True
@@ -467,9 +478,9 @@ compileStockCObjects cfg cwd cSources cFlags = go cSources
                     ExitSuccess -> go rest
                     ExitFailure n -> return n
 
-compileStockCSources :: StockConfig -> FilePath -> String -> [FilePath] -> [String] -> IO (Int, Maybe FilePath)
-compileStockCSources _ _ _ [] _ = return (0, Nothing)
-compileStockCSources cfg cwd output cSources cFlags = do
+compileStockCSources :: StockConfig -> FilePath -> String -> FilePath -> [FilePath] -> [String] -> IO (Int, Maybe FilePath)
+compileStockCSources _ _ _ _ [] _ = return (0, Nothing)
+compileStockCSources cfg cwd output jstgDir cSources cFlags = do
   let checkOne [] = return True
       checkOne (cSrc : rest) = do
         let cPath = if isAbsolute cSrc then cSrc else cwd </> cSrc
@@ -493,7 +504,7 @@ compileStockCSources cfg cwd output cSources cFlags = do
     else do
       let repoInc = findRepoIncludeDir cfg
           dylib = cwd </> ("lib" ++ takeFileName output ++ "_cbits.dylib")
-          argv = ["-dynamiclib", "-O1", "-Wno-everything", "-I" ++ repoInc, "-I" ++ cwd] ++ cFlags ++ cSources ++ ["-o", dylib]
+          argv = ["-dynamiclib", "-O1", "-Wno-everything", "-I" ++ repoInc, "-I" ++ cwd, "-I" ++ jstgDir] ++ cFlags ++ cSources ++ ["-o", dylib]
           cp = (Process.proc "/usr/bin/cc" argv)
             { Process.cwd = Just cwd
             , Process.close_fds = True
@@ -512,6 +523,218 @@ compileStockCSources cfg cwd output cSources cFlags = do
           case code of
             ExitSuccess -> return (0, Just dylib)
             ExitFailure n -> return (n, Nothing)
+
+-- | A @foreign export ccall@ prototype scraped from a frontend @_stub.h@:
+-- C return type, C name, and @(C type, C name)@ parameters.
+data ExportProto = ExportProto
+  { epRet :: !String
+  , epName :: !String
+  , epParams :: ![(String, String)]
+  } deriving (Show, Eq)
+
+-- | Parse @extern <ret> <name>(<params>);@ lines from a @_stub.h@ file.
+-- Drops varargs (@...@) and non-identifier names.
+parseStubPrototypes :: String -> [ExportProto]
+parseStubPrototypes txt = concatMap parseLine (lines txt)
+  where
+    parseLine line =
+      let s = trim line
+      in if "extern " `isPrefixOf` s && ";" `isSuffixOf` s
+        then case break (== '(') (drop 7 s) of
+          (decl, '(' : rest) ->
+            let declWs = words decl
+            in if null declWs
+              then []
+              else
+                let name = last declWs
+                    ret = unwords (init declWs)
+                    params = takeWhile (/= ')') rest
+                in if validCIdent name && "..." `notElem` words (map commaToSpace params)
+                  then [ExportProto ret name (parseParams params)]
+                  else []
+          _ -> []
+        else []
+    parseParams params =
+      let ps = splitComma params
+      in case ps of
+        ["void"] -> []
+        _ -> zipWith namedParam [1 :: Int ..] ps
+    -- | GHC's @_stub.h@ spells libffi-closure wrapper parameters as
+    -- @void *cif STG_UNUSED@. @STG_UNUSED@ is an RTS macro (@Rts.h@) that
+    -- the test-dylib compile cannot see (@HsFFI.h@ only), so drop it as a
+    -- whole word and reattach a @*@-prefixed name (@*@cif@) to its type.
+    namedParam i p =
+      case [w | w <- words p, w /= "STG_UNUSED"] of
+        [] -> ("int", "p" ++ show i)
+        ws ->
+          let rawNm = last ws
+              stars = takeWhile (== '*') rawNm
+              nm = dropWhile (== '*') rawNm
+              tn = unwords (init ws) ++ (if null stars then "" else " " ++ stars)
+          in if validCIdent nm && not (null (unwords (init ws)))
+            then (tn, nm)
+            else (unwords ws, "p" ++ show i)
+    splitComma = splitOn ','
+    splitOn _ [] = [""]
+    splitOn c (x : xs)
+      | x == c = "" : splitOn c xs
+      | otherwise = case splitOn c xs of
+          [] -> [[x]]
+          (h : t) -> (x : h) : t
+    commaToSpace ',' = ' '
+    commaToSpace c = c
+    trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+
+validCIdent :: String -> Bool
+validCIdent [] = False
+validCIdent (c : cs) = (c == '_' || isAlpha c) && all (\x -> x == '_' || isAlphaNum x) cs
+
+-- | Map a C type spelling to the one-letter descriptor the RTS upcall
+-- builder understands (first char: return; rest: args).
+cTypeCode :: String -> Maybe Char
+cTypeCode raw =
+  let t = unwords [w | w <- words raw, w `notElem` ["const", "volatile", "signed", "struct", "union", "enum"]]
+  in if '*' `elem` t
+    then Just 'p'
+    else case t of
+      _ | t `elem` ["void"] -> Just 'v'
+        | t `elem` ["HsInt", "HsWord", "HsLong", "long", "unsigned long", "long long"
+                   , "unsigned long long", "HsInt64", "HsWord64", "int64_t", "uint64_t"
+                   , "size_t", "ssize_t", "HsBool", "intptr_t", "uintptr_t"] -> Just 'l'
+        | t `elem` ["int", "HsInt32", "short", "HsInt16"] -> Just 'W'
+        | t `elem` ["unsigned int", "unsigned short", "HsWord32", "HsWord16", "HsChar"] -> Just 'w'
+        | t `elem` ["unsigned", "unsigned long int"] -> Just 'w'
+        | t `elem` ["char", "HsInt8", "int8_t", "signed char"] -> Just 'B'
+        | t `elem` ["unsigned char", "HsWord8", "uint8_t"] -> Just 'b'
+        | t `elem` ["float", "HsFloat"] -> Just 'f'
+        | t `elem` ["double", "HsDouble"] -> Just 'd'
+        | t `elem` ["HsPtr", "HsStablePtr", "HsFunPtr", "HsAddr"] -> Just 'p'
+        | otherwise -> Nothing
+
+exportSig :: ExportProto -> Maybe String
+exportSig (ExportProto ret _ params) = do
+  r <- cTypeCode ret
+  as <- mapM (cTypeCode . fst) params
+  return (r : as)
+
+-- | Render @ghc_jvm_exports_stub.c@: one null-guarded forwarder per
+-- export (through a global the RTS fills with a live FFM upcall stub),
+-- plus the @hs_try_putmvar@ forwarder and no-op @hs_init@/@hs_exit@.
+renderExportsStub :: [ExportProto] -> String
+renderExportsStub protos = unlines $
+  [ "/* Generated by ghc-jvm-hc: foreign-export forwarders + RTS shims. */"
+  , "#include <stddef.h>"
+  , "#include \"HsFFI.h\""
+  , ""
+  ] ++ concatMap renderProto live ++ renderShims
+  where
+    -- Pointer/sig globals need external linkage: the RTS patches them by
+    -- dlsym after loading the test dylib. Deduped by C name.
+    live = [(p, s) | p <- dedupeProtos protos, Just s <- [exportSig p]]
+    dedupeProtos = go []
+      where
+        go _ [] = []
+        go seen (p : ps)
+          | epName p `elem` seen = go seen ps
+          | otherwise = p : go (epName p : seen) ps
+    renderProto (ExportProto ret name params, sig) =
+      let tyName = "__ghc_jvm_ty_" ++ name
+          fpName = "__ghc_jvm_export_" ++ name
+          sigName = "__ghc_jvm_export_sig_" ++ name
+          pTypes = if null params then "void" else intercalate ", " (map fst params)
+          pDecls = if null params then "void" else intercalate ", " [t ++ " " ++ n | (t, n) <- params]
+          pArgs = intercalate ", " (map snd params)
+          call = "((" ++ tyName ++ ")" ++ fpName ++ ")(" ++ pArgs ++ ")"
+      in [ "void* " ++ fpName ++ " = 0;"
+         , "const char " ++ sigName ++ "[] = \"" ++ sig ++ "\";"
+         , "typedef " ++ ret ++ " (*" ++ tyName ++ ")(" ++ pTypes ++ ");"
+         , ret ++ " " ++ name ++ "(" ++ pDecls ++ ")"
+         , "{"
+         , "  if (!" ++ fpName ++ ")" ++ nullReturn ret
+         , "  " ++ (if ret == "void" then call ++ ";" else "return " ++ call ++ ";")
+         , "}"
+         , ""
+         ]
+    nullReturn ret
+      | ret == "void" = " { return; }"
+      | '*' `elem` ret = " { return 0; }"
+      | ret `elem` ["float", "double", "HsFloat", "HsDouble"] = " { return 0; }"
+      | otherwise = " { return 0; }"
+    renderShims =
+      [ "void* __ghc_jvm_hs_try_putmvar_fp = 0;"
+      , "void hs_try_putmvar(int cap, void* sp)"
+      , "{"
+      , "  if (__ghc_jvm_hs_try_putmvar_fp)"
+      , "  {"
+      , "    typedef void (*__ghc_jvm_try_t)(int, void*);"
+      , "    ((__ghc_jvm_try_t)__ghc_jvm_hs_try_putmvar_fp)(cap, sp);"
+      , "  }"
+      , "}"
+      , "void hs_init(int* argc, char*** argv) { (void)argc; (void)argv; }"
+      , "void hs_exit(void) {}"
+      ]
+
+-- | Read every @_stub.h@ in @jstgDir@ and write the companion
+-- @ghc_jvm_exports_stub.c@ for the test-dylib link.
+generateExportsStub :: FilePath -> IO (Maybe FilePath)
+generateExportsStub jstgDir = do
+  namesRes <- try (listDirectory jstgDir) :: IO (Either IOException [FilePath])
+  case namesRes of
+    Left _ -> return Nothing
+    Right names -> do
+      let hdrs = sort [jstgDir </> n | n <- names, "_stub.h" `isSuffixOf` n]
+      sigs <- fmap concat (forM hdrs $ \h -> do
+        bsRes <- try (BS.readFile h) :: IO (Either IOException BS.ByteString)
+        case bsRes of
+          Right bs -> case decodeNameBytes bs of
+            Right txt -> return (parseStubPrototypes txt)
+            Left _ -> return []
+          Left _ -> return [])
+      let out = jstgDir </> "ghc_jvm_exports_stub.c"
+      wRes <- try (writeFile out (renderExportsStub sigs)) :: IO (Either IOException ())
+      case wRes of
+        Right () -> return (Just out)
+        Left _ -> return Nothing
+
+-- | Synthesized @Main@ for @-no-hs-main@ links: the JVM starts here and
+-- calls the C @main@ (compiled as @ghc_jvm_c_main@) after RTS startup,
+-- marshalling @getProgName@/@getArgs@ into a null-terminated @argv@
+-- vector so argument access (including @argv[0]@) is sound.
+noHsMainMainSrc :: String
+noHsMainMainSrc = unlines
+  [ "{-# LANGUAGE ForeignFunctionInterface #-}"
+  , "module Main where"
+  , "import Foreign.C.String (CString, withCString)"
+  , "import Foreign.C.Types (CInt(..))"
+  , "import Foreign.Marshal.Array (withArray0)"
+  , "import Foreign.Ptr (Ptr, nullPtr)"
+  , "import System.Environment (getArgs, getProgName)"
+  , "import System.Exit (ExitCode(..), exitWith)"
+  , "foreign import ccall \"ghc_jvm_c_main\" c_main :: CInt -> Ptr CString -> IO CInt"
+  , "withCStrings :: [String] -> ([CString] -> IO a) -> IO a"
+  , "withCStrings [] k = k []"
+  , "withCStrings (s:ss) k = withCString s (\\cs -> withCStrings ss (\\css -> k (cs:css)))"
+  , "main :: IO ()"
+  , "main = do"
+  , "  prog <- getProgName"
+  , "  args <- getArgs"
+  , "  let allArgs = prog : args"
+  , "  rc <- withCStrings allArgs $ \\cstrs ->"
+  , "    withArray0 nullPtr cstrs $ \\argv ->"
+  , "      c_main (fromIntegral (length allArgs)) argv"
+  , "  if rc == 0 then return () else exitWith (ExitFailure (fromIntegral rc))"
+  ]
+
+-- | Stage the synthesized @Main.hs@ for a @-no-hs-main@ link.
+prepareNoHsMain :: FilePath -> StockInvocation -> IO StockInvocation
+prepareNoHsMain jstgDir inv = do
+  createDirectoryIfMissing True jstgDir
+  let mainHs = jstgDir </> "Main.hs"
+  _ <- try (writeFile mainHs noHsMainMainSrc) :: IO (Either IOException ())
+  return inv
+    { siSources = siSources inv ++ [mainHs]
+    , siForward = siForward inv ++ [mainHs]
+    }
 
 collectCapiWrappers :: FilePath -> IO [FilePath]
 collectCapiWrappers jstgDir = do
@@ -619,6 +842,41 @@ shQuote s = "'" ++ concatMap esc s ++ "'"
   where
     esc '\'' = "'\\''"
     esc c = [c]
+
+-- | Pack the test C dylib into the linked jar as a @STORED@
+-- @META-INF/native/<lib>@ entry so @Main@ picks it up via
+-- @registerEmbeddedLibrary@ (and the jar is self-contained beside the
+-- zero-Python launcher). @Nothing@ means no C sources: no rewrite.
+-- Returns @Just why@ on any refusal or IO failure.
+packUserLibIntoJar :: FilePath -> Maybe FilePath -> IO (Maybe String)
+packUserLibIntoJar _ Nothing = return Nothing
+packUserLibIntoJar absJar (Just ul) = do
+  let entryName = "META-INF/native/" ++ takeFileName ul
+  jarRes <- try (BS.readFile absJar) :: IO (Either IOException BS.ByteString)
+  case jarRes of
+    Left err -> return (Just ("ghc-jvm-hc: cannot read linked jar: " ++ show err))
+    Right jarBytes -> case readZipEntriesRaw jarBytes of
+      Left why -> return (Just ("ghc-jvm-hc: cannot parse linked jar: " ++ why))
+      Right entries
+        | any ((== entryName) . zerPath) entries ->
+            return (Just ("ghc-jvm-hc: linked jar already has " ++ entryName))
+        | otherwise -> do
+            libRes <- try (BS.readFile ul) :: IO (Either IOException BS.ByteString)
+            case libRes of
+              Left err -> return (Just ("ghc-jvm-hc: cannot read C library: " ++ show err))
+              Right libBytes
+                | toInteger (BS.length libBytes) > 0xFFFFFFFF ->
+                    return (Just "ghc-jvm-hc: C library exceeds the u4 bound")
+                | otherwise ->
+                    let newEntry = ZipEntryRaw entryName 0 (crc32 libBytes)
+                          (fromIntegral (BS.length libBytes)) libBytes
+                    in case writeJarRaw (entries ++ [newEntry]) of
+                      Left why -> return (Just ("ghc-jvm-hc: cannot repack linked jar: " ++ why))
+                      Right out -> do
+                        wRes <- try (BS.writeFile absJar out) :: IO (Either IOException ())
+                        case wRes of
+                          Left err -> return (Just ("ghc-jvm-hc: cannot write linked jar: " ++ show err))
+                          Right () -> return Nothing
 
 writeStockLinkOutputs
   :: StockConfig
@@ -741,11 +999,13 @@ writeStockLinkOutputs cfg cwd output absJar mUserLib checkPrimBounds = do
 compileStockInvocation :: StockConfig -> StockInvocation -> IO Int
 compileStockInvocation cfg inv = do
   cwd <- getCurrentDirectory
+  let jstgDir = cwd </> ".ghc-jvm-jstg"
   if siHasC inv && null (siSources inv) && not (null (siCSources inv))
-    then compileStockCObjects cfg cwd (siCSources inv) (siCFlags inv)
+    then compileStockCObjects cfg cwd jstgDir (siCSources inv) (siCFlags inv)
     else do
-      let jstgDir = cwd </> ".ghc-jvm-jstg"
-      feRc <- runStockFrontend cfg cwd jstgDir (siForward inv) (siOutput inv) (siSources inv)
+      -- -no-hs-main: stage the synthesized Main that calls ghc_jvm_c_main.
+      inv2 <- if siNoHsMain inv then prepareNoHsMain jstgDir inv else return inv
+      feRc <- runStockFrontend cfg cwd jstgDir (siForward inv2) (siOutput inv2) (siSources inv2)
       if feRc /= 0
         then return feRc
         else do
@@ -755,11 +1015,22 @@ compileStockInvocation cfg inv = do
                 Left _ -> []
           if null jstgs
             then return 0
-            else case siOutput inv of
+            else case siOutput inv2 of
               Just output -> do
                 capiWrappers <- collectCapiWrappers jstgDir
-                let allC = nub (siCSources inv ++ capiWrappers)
-                (cRc, mUserLib) <- compileStockCSources cfg cwd output allC (siCFlags inv)
+                -- Companion forwarders for foreign export ccall + the
+                -- hs_try_putmvar/hs_init/hs_exit shims, linked into the
+                -- test dylib whenever C sources (or a C main) are present.
+                mStub <- if null (siCSources inv2) && not (siNoHsMain inv2)
+                  then return Nothing
+                  else generateExportsStub jstgDir
+                let extraCFlags = siCFlags inv2
+                      ++ if siNoHsMain inv2 then ["-Dmain=ghc_jvm_c_main"] else []
+                    stubC = case mStub of
+                      Just stub -> [stub]
+                      Nothing -> []
+                    allC = nub (siCSources inv2 ++ capiWrappers ++ stubC)
+                (cRc, mUserLib) <- compileStockCSources cfg cwd output jstgDir allC extraCFlags
                 if cRc /= 0
                   then return cRc
                   else do
@@ -780,8 +1051,14 @@ compileStockInvocation cfg inv = do
                         | status /= "ok" -> do
                             hPutStrLn stderr msg
                             return 1
-                        | otherwise ->
-                            writeStockLinkOutputs cfg cwd output absJar mUserLib (siCheckPrimBounds inv)
+                        | otherwise -> do
+                            packRes <- packUserLibIntoJar absJar mUserLib
+                            case packRes of
+                              Just why -> do
+                                hPutStrLn stderr why
+                                return 1
+                              Nothing ->
+                                writeStockLinkOutputs cfg cwd output absJar mUserLib (siCheckPrimBounds inv2)
               Nothing -> do
                 let reqId = takeFileName cwd ++ ":compile"
                     jstgArr = "[" ++ intercalate "," (map jsonEscape jstgs) ++ "]"
@@ -799,7 +1076,7 @@ compileStockInvocation cfg inv = do
                         hPutStrLn stderr ("ghc-jvm-codegen: " ++ msg)
                         return 1
                     | otherwise -> do
-                        ensureStubOutputs cwd (siSources inv)
+                        ensureStubOutputs cwd (siSources inv2)
                         return 0
 
 -- | Run @jvm-unknown-java25-ghc@ in @$HC@ stock-testsuite mode.
@@ -833,8 +1110,12 @@ runStockHcMode rawArgs = do
             rc <- case mSetupOnly of
               Just "1" ->
                 if siHasC inv && null (siSources inv) && not (null (siCSources inv))
-                  then compileStockCObjects cfg cwd (siCSources inv) (siCFlags inv)
-                  else runStockFrontend cfg cwd (cwd </> ".ghc-jvm-jstg") (siForward inv) Nothing []
+                  then compileStockCObjects cfg cwd (cwd </> ".ghc-jvm-jstg") (siCSources inv) (siCFlags inv)
+                  else do
+                    invSetup <- if siNoHsMain inv
+                      then prepareNoHsMain (cwd </> ".ghc-jvm-jstg") inv
+                      else return inv
+                    runStockFrontend cfg cwd (cwd </> ".ghc-jvm-jstg") (siForward invSetup) Nothing []
               _ -> compileStockInvocation cfg inv
             if rc == 0
               then exitSuccess
