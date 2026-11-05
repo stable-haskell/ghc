@@ -886,6 +886,8 @@ public final class UpstreamTestsuiteBatchDriver {
     byte[] emptyPrunedBytes;
     byte[] flushPrunedBytes;
     boolean flushHasKept;
+    /** "module" strings of every constructor this manifest names (constructors, statics, static_defs). */
+    Set<String> referencedConModules = new HashSet<>();
     List<BootBinding> bindings = new ArrayList<>();
     List<Map<String, Object>> staticDefs = new ArrayList<>();
     List<String> staticKeys = new ArrayList<>();
@@ -897,6 +899,78 @@ public final class UpstreamTestsuiteBatchDriver {
     Map<String, BootManifest> manifests = new LinkedHashMap<>();
     List<String> flushKeys = new ArrayList<>();
     Set<String> flushReached = new HashSet<>();
+    /** Union of referencedConModules across manifests with flushHasKept. */
+    Set<String> flushConModules = new HashSet<>();
+  }
+
+  /**
+   * "module" strings of constructors named by one link manifest: each
+   * {@code constructors} entry id, each {@code statics} entry id whose
+   * kind is {@code "constructor"}, and each {@code static_defs}
+   * {@code con} plus {@code args} entries whose kind is
+   * {@code "constructor"} (via their {@code static} id).
+   */
+  @SuppressWarnings("unchecked")
+  static Set<String> conModulesOf(Map<String, Object> manifest) {
+    Set<String> out = new HashSet<>();
+    Object consRaw = manifest.get("constructors");
+    if (consRaw instanceof List) {
+      for (Object co : (List<Object>) consRaw) {
+        if (co instanceof Map) {
+          Object id = ((Map<String, Object>) co).get("id");
+          if (id instanceof Map) {
+            Object mod = ((Map<String, Object>) id).get("module");
+            if (mod instanceof String) {
+              out.add((String) mod);
+            }
+          }
+        }
+      }
+    }
+    Object staticsRaw = manifest.get("statics");
+    if (staticsRaw instanceof List) {
+      for (Object so : (List<Object>) staticsRaw) {
+        if (so instanceof Map) {
+          Map<String, Object> sm = (Map<String, Object>) so;
+          if ("constructor".equals(sm.get("kind")) && sm.get("id") instanceof Map) {
+            Object mod = ((Map<String, Object>) sm.get("id")).get("module");
+            if (mod instanceof String) {
+              out.add((String) mod);
+            }
+          }
+        }
+      }
+    }
+    Object defsRaw = manifest.get("static_defs");
+    if (defsRaw instanceof List) {
+      for (Object d : (List<Object>) defsRaw) {
+        if (!(d instanceof Map)) {
+          continue;
+        }
+        Map<String, Object> dm = (Map<String, Object>) d;
+        if (dm.get("con") instanceof Map) {
+          Object mod = ((Map<String, Object>) dm.get("con")).get("module");
+          if (mod instanceof String) {
+            out.add((String) mod);
+          }
+        }
+        if (dm.get("args") instanceof List) {
+          for (Object a : (List<Object>) dm.get("args")) {
+            if (!(a instanceof Map)) {
+              continue;
+            }
+            Map<String, Object> am = (Map<String, Object>) a;
+            if ("constructor".equals(am.get("kind")) && am.get("static") instanceof Map) {
+              Object mod = ((Map<String, Object>) am.get("static")).get("module");
+              if (mod instanceof String) {
+                out.add((String) mod);
+              }
+            }
+          }
+        }
+      }
+    }
+    return out;
   }
 
   @SuppressWarnings("unchecked")
@@ -1006,6 +1080,7 @@ public final class UpstreamTestsuiteBatchDriver {
       bm.linkPath = path;
       bm.module = (String) moduleRaw;
       bm.manifest = manifest;
+      bm.referencedConModules = conModulesOf(manifest);
       if (manifest.get("class") instanceof String clsName) {
         bm.classPath = clsName + ".class";
       }
@@ -1028,6 +1103,15 @@ public final class UpstreamTestsuiteBatchDriver {
           }
           minPruned.put("imports", List.of());
           minPruned.put("statics", List.of());
+          if (minPruned.containsKey("clabels")) {
+            minPruned.put("clabels", List.of());
+          }
+          if (minPruned.containsKey("exports")) {
+            minPruned.put("exports", List.of());
+          }
+          if (minPruned.containsKey("closures")) {
+            minPruned.put("closures", List.of());
+          }
           bm.emptyPrunedBytes = Json.render(minPruned).getBytes(StandardCharsets.UTF_8);
         }
       }
@@ -1163,6 +1247,7 @@ public final class UpstreamTestsuiteBatchDriver {
         }
         pruneSlots(pruned, idx.flushReached);
         bm.flushPrunedBytes = Json.render(pruned).getBytes(StandardCharsets.UTF_8);
+        idx.flushConModules.addAll(bm.referencedConModules);
       }
     }
     return idx;
@@ -1202,9 +1287,79 @@ public final class UpstreamTestsuiteBatchDriver {
     }
   }
 
-  /** Pruned replacement bytes for every boot manifest given the reached set. */
+  /** True when pruning would keep at least one binding or static def of this manifest. */
+  static boolean hasKeptBindingsOrDefs(BootManifest bm, PruneIndex prune, Set<String> extraModules,
+      Set<String> reached) {
+    if (!prune.flushReached.isEmpty() && !extraModules.contains(bm.module)) {
+      return bm.flushHasKept;
+    }
+    for (BootBinding bb : bm.bindings) {
+      if (bb.alwaysKeep || (bb.key != null && reached.contains(bb.key))) {
+        return true;
+      }
+    }
+    if (bm.manifest.containsKey("static_defs")) {
+      for (int i = 0; i < bm.staticDefs.size(); i++) {
+        String k = bm.staticKeys.get(i);
+        if (k == null || reached.contains(k)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Drop a fully pruned manifest unless its constructor table is still needed. */
+  static void dropUnlessConNeeded(Map<String, byte[]> merged, BootManifest bm,
+      Set<String> neededConModules) {
+    if (bm.classPath != null) {
+      merged.remove(bm.classPath);
+    }
+    if (bm.emptyPrunedBytes != null && neededConModules.contains(bm.module)) {
+      merged.put(bm.linkPath, bm.emptyPrunedBytes);
+    } else {
+      merged.remove(bm.linkPath);
+    }
+  }
+
+  /**
+   * "module" strings of constructors named by the test's own emitted
+   * manifests. Fails closed like {@link #computeReached}: an unparsable
+   * test manifest throws {@link IOException}.
+   */
+  @SuppressWarnings("unchecked")
+  static Set<String> collectTestConModules(Map<String, byte[]> emitted) throws IOException {
+    Set<String> out = new HashSet<>();
+    for (Map.Entry<String, byte[]> e : emitted.entrySet()) {
+      if (!e.getKey().endsWith(".link.json")) {
+        continue;
+      }
+      Object parsed;
+      try {
+        parsed = Json.parse(e.getValue(), Json.MAX_MANIFEST_DEPTH);
+      } catch (Json.Refused ex) {
+        throw new IOException(
+            e.getKey() + ": test link manifest refused: " + oneLine(String.valueOf(ex.getMessage())));
+      }
+      if (parsed instanceof Map) {
+        out.addAll(conModulesOf((Map<String, Object>) parsed));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Pruned replacement bytes for every boot manifest given the reached set.
+   *
+   * <p>A manifest with no kept bindings and no kept static defs keeps only
+   * its constructor table ({@code emptyPrunedBytes}) when its module is in
+   * {@code neededConModules}; otherwise both its class and its link manifest
+   * leave the jar, so unreachable constructor tables never reach the
+   * {@code Linker} (which registers every constructor of every manifest it
+   * parses).
+   */
   static void applyPruning(Map<String, byte[]> merged, Set<String> emittedLinkPaths,
-      PruneIndex prune, Set<String> reached) {
+      PruneIndex prune, Set<String> reached, Set<String> testConModules) {
     Set<String> extraModules = new HashSet<>();
     if (!prune.flushReached.isEmpty()) {
       for (String k : reached) {
@@ -1216,20 +1371,26 @@ public final class UpstreamTestsuiteBatchDriver {
         }
       }
     }
+    // Constructor modules the surviving program can name: the flush roots,
+    // the test's own manifests, and every boot manifest that survives
+    // pruning with kept bindings or defs.
+    Set<String> neededConModules = new HashSet<>(prune.flushConModules);
+    neededConModules.addAll(testConModules);
+    for (BootManifest bm : prune.manifests.values()) {
+      if (emittedLinkPaths.contains(bm.linkPath)) {
+        continue;
+      }
+      if (hasKeptBindingsOrDefs(bm, prune, extraModules, reached)) {
+        neededConModules.addAll(bm.referencedConModules);
+      }
+    }
     for (BootManifest bm : prune.manifests.values()) {
       if (emittedLinkPaths.contains(bm.linkPath)) {
         continue;
       }
       if (!prune.flushReached.isEmpty() && !extraModules.contains(bm.module)) {
         if (!bm.flushHasKept) {
-          if (bm.classPath != null) {
-            merged.remove(bm.classPath);
-          }
-          if (bm.emptyPrunedBytes == null) {
-            merged.remove(bm.linkPath);
-          } else {
-            merged.put(bm.linkPath, bm.emptyPrunedBytes);
-          }
+          dropUnlessConNeeded(merged, bm, neededConModules);
         } else {
           merged.put(bm.linkPath, bm.flushPrunedBytes);
         }
@@ -1252,14 +1413,7 @@ public final class UpstreamTestsuiteBatchDriver {
         }
       }
       if (keptBindings.isEmpty() && keptDefs.isEmpty()) {
-        if (bm.classPath != null) {
-          merged.remove(bm.classPath);
-        }
-        if (bm.emptyPrunedBytes == null) {
-          merged.remove(bm.linkPath);
-        } else {
-          merged.put(bm.linkPath, bm.emptyPrunedBytes);
-        }
+        dropUnlessConNeeded(merged, bm, neededConModules);
         continue;
       }
       Map<String, Object> pruned = new LinkedHashMap<>(bm.manifest);
@@ -1485,7 +1639,8 @@ public final class UpstreamTestsuiteBatchDriver {
             emittedLinkPaths.add(k);
           }
         }
-        applyPruning(merged, emittedLinkPaths, prune, reached);
+        Set<String> testConModules = collectTestConModules(emitted);
+        applyPruning(merged, emittedLinkPaths, prune, reached, testConModules);
       } catch (IOException e) {
         // Fail closed: refusing to ship a jar pruned against an
         // incomplete reachability set.
