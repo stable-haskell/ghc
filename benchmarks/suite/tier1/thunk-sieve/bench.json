@@ -1,0 +1,24 @@
+{
+  "id": "thunk-sieve",
+  "tier": 1,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "primes": 600
+  },
+  "parameter_bounds": {
+    "primes": [
+      50,
+      5000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "deterministic prime fold; no shared prime-list CAF",
+  "notes": "Local lazy sieve; seed-dependent lower bound 2 or 3."
+}

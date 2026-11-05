@@ -1,0 +1,29 @@
+{
+  "id": "thread-ring",
+  "tier": 3,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "threads": 32,
+    "hops": 20000
+  },
+  "parameter_bounds": {
+    "threads": [
+      2,
+      128
+    ],
+    "hops": [
+      100,
+      200000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "exact final counter seed+hops; stop propagated to all workers",
+  "notes": "Single token ring; no timing-dependent output."
+}

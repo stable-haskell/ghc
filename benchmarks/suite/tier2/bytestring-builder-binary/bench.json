@@ -1,0 +1,25 @@
+{
+  "id": "bytestring-builder-binary",
+  "tier": 2,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "records": 10000
+  },
+  "parameter_bounds": {
+    "records": [
+      100,
+      100000
+    ]
+  },
+  "dependencies": [
+    "base",
+    "bytestring"
+  ],
+  "immutable_setup": "none",
+  "oracle": "round-trip field equality; violations are errors",
+  "notes": "Explicit LE Builder ops; bytestring from pinned closure."
+}

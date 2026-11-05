@@ -1,0 +1,26 @@
+{
+  "policy": "differential-oracle",
+  "runtime_gate": [
+    "compile and run the pinned native reference",
+    "require its declared successful exit and structural assertions",
+    "store its exact stdout bytes and exit outcome",
+    "run the JVM artifact with identical parameters and seed schedule",
+    "compare stdout byte-for-byte and exit outcome",
+    "accept timing only if both match; otherwise measurement_eligible=false"
+  ],
+  "compiler_gate": [
+    "successful compiler/request status",
+    "no refused bindings",
+    "complete output artifact",
+    "produced program stdout/exit agrees with native",
+    "required Stage 1/Stage 2 identity checks for Hello"
+  ],
+  "forbidden": [
+    "whitespace normalization",
+    "line sorting",
+    "stderr filtering into stdout",
+    "replacing expected output after failure",
+    "editing oracle sources or references after observing a failure"
+  ],
+  "protected_inputs": ["oracle sources", "expected outputs", "parameter meaning", "decision thresholds"]
+}

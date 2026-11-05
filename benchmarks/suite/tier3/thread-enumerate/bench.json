@@ -1,0 +1,29 @@
+{
+  "id": "thread-enumerate",
+  "tier": 3,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "workers": 32,
+    "enumerations": 2000
+  },
+  "parameter_bounds": {
+    "workers": [
+      2,
+      128
+    ],
+    "enumerations": [
+      100,
+      20000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "workers held alive behind barriers",
+  "oracle": "deterministic membership counts; missing worker is an error",
+  "notes": "Related to T23071; no ThreadIds in output."
+}

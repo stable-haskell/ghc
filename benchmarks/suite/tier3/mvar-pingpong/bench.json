@@ -1,0 +1,24 @@
+{
+  "id": "mvar-pingpong",
+  "tier": 3,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "rounds": 10000
+  },
+  "parameter_bounds": {
+    "rounds": [
+      100,
+      100000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "exact final counter seed+2*rounds; mismatch is an error",
+  "notes": "Two workers, two MVars, parent join."
+}

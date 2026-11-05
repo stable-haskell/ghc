@@ -1,0 +1,30 @@
+{
+  "id": "stm-contended-bank",
+  "tier": 3,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "workers": 4,
+    "transfers": 2000
+  },
+  "parameter_bounds": {
+    "workers": [
+      1,
+      16
+    ],
+    "transfers": [
+      100,
+      20000
+    ]
+  },
+  "dependencies": [
+    "base",
+    "stm"
+  ],
+  "immutable_setup": "barrier-seeded retry/orElse round",
+  "oracle": "conserved funds, nonnegativity, transfer counts verified",
+  "notes": "One capability baseline; deterministic barriers only."
+}

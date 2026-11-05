@@ -1,0 +1,31 @@
+{
+  "id": "exception-catch-unwind",
+  "tier": 3,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "sync",
+    "async",
+    "cancel-O0"
+  ],
+  "parameters": {
+    "depth": 64,
+    "rounds": 2000
+  },
+  "parameter_bounds": {
+    "depth": [
+      8,
+      256
+    ],
+    "rounds": [
+      100,
+      20000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "cleanup counts verified; watchdog bounds cancel subvariant",
+  "notes": "Ready/ack barriers; masked setup for throwTo."
+}

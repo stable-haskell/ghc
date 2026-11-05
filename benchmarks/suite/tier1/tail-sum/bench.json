@@ -1,0 +1,25 @@
+{
+  "id": "tail-sum",
+  "tier": 1,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "int64",
+    "integer-tail"
+  ],
+  "parameters": {
+    "n": 1000000
+  },
+  "parameter_bounds": {
+    "n": [
+      1000,
+      100000000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "deterministic stdout vector + checksum; masked sum matches closed-form recurrence",
+  "notes": "Int64 tail loop plus separately named Integer variant (T5920 link)."
+}

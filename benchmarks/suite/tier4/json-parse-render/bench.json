@@ -1,0 +1,24 @@
+{
+  "id": "json-parse-render",
+  "tier": 4,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "fixture_bytes": 1048576
+  },
+  "parameter_bounds": {
+    "fixture_bytes": [
+      1048576,
+      1048576
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "immutable fixture bytes loaded in prepare; seed field rewritten at constant width per iteration",
+  "oracle": "structural equality of reparse; renderer preserves order/duplicates/numeric text/escapes",
+  "notes": "Fixture from fixtures/generate_json_fixture.py; renderer defined in Main.hs."
+}

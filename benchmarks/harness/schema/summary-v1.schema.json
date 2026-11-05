@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/ghc-jvm/summary-v1.schema.json",
+  "$title": "GHC-JVM native-vs-JVM derived summary v1",
+  "description": "Derived per-cell comparison with paired-block ratios, bootstrap intervals, and materiality labels.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "cells"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ghcjvm-native-jvm-summary-v1"
+    },
+    "campaign": {
+      "type": "string"
+    },
+    "baseline": {
+      "type": "string"
+    },
+    "materiality_threshold": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "cells": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "benchmark",
+          "variant",
+          "mode",
+          "runtime",
+          "opt_level",
+          "blocks",
+          "ratio",
+          "ci_lo",
+          "ci_hi",
+          "classification"
+        ],
+        "properties": {
+          "benchmark": {
+            "type": "string"
+          },
+          "variant": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "cold-e2e",
+              "phase-split",
+              "warm-jit"
+            ]
+          },
+          "runtime": {
+            "type": "string"
+          },
+          "opt_level": {
+            "type": "string"
+          },
+          "blocks": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "native_median_ns": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "jvm_median_ns": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "ratio": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "ci_lo": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "ci_hi": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "classification": {
+            "enum": [
+              "regression",
+              "improvement",
+              "inconclusive",
+              "unresolved"
+            ]
+          },
+          "censored_blocks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "jfr_triggered": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

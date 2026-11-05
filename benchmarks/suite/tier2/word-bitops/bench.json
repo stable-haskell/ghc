@@ -1,0 +1,25 @@
+{
+  "id": "word-bitops",
+  "tier": 2,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "direct",
+    "wrapper"
+  ],
+  "parameters": {
+    "words": 1000000
+  },
+  "parameter_bounds": {
+    "words": [
+      10000,
+      10000000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "deterministic mixed residues incl. zero/extrema",
+  "notes": "Wrapper variant mirrors pinned primops (foundation link); not T23071."
+}

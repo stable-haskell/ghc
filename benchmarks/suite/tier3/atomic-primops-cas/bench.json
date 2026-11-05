@@ -1,0 +1,29 @@
+{
+  "id": "atomic-primops-cas",
+  "tier": 3,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "workers": 4,
+    "increments": 5000
+  },
+  "parameter_bounds": {
+    "workers": [
+      1,
+      16
+    ],
+    "increments": [
+      100,
+      50000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "shared cell seeded per invocation",
+  "oracle": "exact final seed+2*workers*increments; retry counts are diagnostics",
+  "notes": "CAS loop + fetchAdd via pinned IORef atomics."
+}

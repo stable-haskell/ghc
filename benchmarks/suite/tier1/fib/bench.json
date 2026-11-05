@@ -1,0 +1,24 @@
+{
+  "id": "fib",
+  "tier": 1,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "n": 26
+  },
+  "parameter_bounds": {
+    "n": [
+      10,
+      35
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "deterministic fib values for n + seed mod 2",
+  "notes": "Naive non-tail recursion; no memo table."
+}

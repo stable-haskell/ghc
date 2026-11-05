@@ -1,0 +1,29 @@
+{
+  "id": "addr-scan-copy",
+  "tier": 2,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "bytes": 262144,
+    "rounds": 16
+  },
+  "parameter_bounds": {
+    "bytes": [
+      4096,
+      4194304
+    ],
+    "rounds": [
+      1,
+      64
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "owned buffers allocated/freed per invocation",
+  "oracle": "deterministic full-buffer checksums",
+  "notes": "Ptr/Storable lowering to address primops; no addresses in output."
+}

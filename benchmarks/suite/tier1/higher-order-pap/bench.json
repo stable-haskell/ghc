@@ -1,0 +1,25 @@
+{
+  "id": "higher-order-pap",
+  "tier": 1,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "opaque-pap",
+    "fusion"
+  ],
+  "parameters": {
+    "items": 50000
+  },
+  "parameter_bounds": {
+    "items": [
+      1000,
+      500000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "deterministic folded outputs; opaque boundary preserved for opaque-pap",
+  "notes": "f a b x = (x+a)*33+b; fusion variant timed separately."
+}

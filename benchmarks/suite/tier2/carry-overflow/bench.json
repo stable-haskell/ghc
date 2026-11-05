@@ -1,0 +1,24 @@
+{
+  "id": "carry-overflow",
+  "tier": 2,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "pairs": 100000
+  },
+  "parameter_bounds": {
+    "pairs": [
+      1000,
+      1000000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "primop results equal Integer reference; mismatches are errors",
+  "notes": "plusWord2#, addIntC#, subIntC# vs Integer reference."
+}

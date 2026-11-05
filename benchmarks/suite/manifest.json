@@ -1,0 +1,400 @@
+{
+  "schema": "ghcjvm-native-jvm-suite-manifest-v1",
+  "suite": {
+    "name": "native-vs-jvm-bench",
+    "ghc_source_profile": "stable-ghc-9.14",
+    "jstg_abi": "jstg-2.2-draft",
+    "rts_abi": "ghc-jvm-rts-0.4-draft",
+    "jvm_version": "25",
+    "machine_model": "64-bit",
+    "profiles": [
+      "native"
+    ]
+  },
+  "families": [
+    {
+      "id": "collatz",
+      "tier": 1,
+      "path": "tier1/collatz",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "starts": 10000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "fib",
+      "tier": 1,
+      "path": "tier1/fib",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "n": 26
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "higher-order-pap",
+      "tier": 1,
+      "path": "tier1/higher-order-pap",
+      "variants": [
+        "opaque-pap",
+        "fusion"
+      ],
+      "parameters": {
+        "items": 50000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "nqueens",
+      "tier": 1,
+      "path": "tier1/nqueens",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "board": 10
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "rb-tree-map",
+      "tier": 1,
+      "path": "tier1/rb-tree-map",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "keys": 10000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "tail-sum",
+      "tier": 1,
+      "path": "tier1/tail-sum",
+      "variants": [
+        "int64",
+        "integer-tail"
+      ],
+      "parameters": {
+        "n": 1000000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "tak",
+      "tier": 1,
+      "path": "tier1/tak",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "x": 18,
+        "y": 12,
+        "z": 6
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "thunk-sieve",
+      "tier": 1,
+      "path": "tier1/thunk-sieve",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "primes": 600
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "addr-scan-copy",
+      "tier": 2,
+      "path": "tier2/addr-scan-copy",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "bytes": 262144,
+        "rounds": 16
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "bignum-arith-show",
+      "tier": 2,
+      "path": "tier2/bignum-arith-show",
+      "variants": [
+        "arith",
+        "show",
+        "sentinel-t22671"
+      ],
+      "parameters": {
+        "bits": 4096,
+        "rounds": 32
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "bytearray-compare-copy",
+      "tier": 2,
+      "path": "tier2/bytearray-compare-copy",
+      "variants": [
+        "eq",
+        "first-diff",
+        "last-diff",
+        "copy"
+      ],
+      "parameters": {
+        "bytes": 262144,
+        "rounds": 16
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "bytestring-builder-binary",
+      "tier": 2,
+      "path": "tier2/bytestring-builder-binary",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "records": 10000
+      },
+      "dependencies": [
+        "base",
+        "bytestring"
+      ]
+    },
+    {
+      "id": "carry-overflow",
+      "tier": 2,
+      "path": "tier2/carry-overflow",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "pairs": 100000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "integer-divmod",
+      "tier": 2,
+      "path": "tier2/integer-divmod",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "bits": 256,
+        "pairs": 2000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "word-bitops",
+      "tier": 2,
+      "path": "tier2/word-bitops",
+      "variants": [
+        "direct",
+        "wrapper"
+      ],
+      "parameters": {
+        "words": 1000000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "atomic-primops-cas",
+      "tier": 3,
+      "path": "tier3/atomic-primops-cas",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "workers": 4,
+        "increments": 5000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "exception-catch-unwind",
+      "tier": 3,
+      "path": "tier3/exception-catch-unwind",
+      "variants": [
+        "sync",
+        "async",
+        "cancel-O0"
+      ],
+      "parameters": {
+        "depth": 64,
+        "rounds": 2000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "ffi-downcall-upcall",
+      "tier": 3,
+      "path": "tier3/ffi-downcall-upcall",
+      "variants": [
+        "unsafe-downcall",
+        "safe-downcall",
+        "callback",
+        "foreignptr-finalize"
+      ],
+      "parameters": {
+        "calls": 10000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "mvar-pingpong",
+      "tier": 3,
+      "path": "tier3/mvar-pingpong",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "rounds": 10000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "stm-contended-bank",
+      "tier": 3,
+      "path": "tier3/stm-contended-bank",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "workers": 4,
+        "transfers": 2000
+      },
+      "dependencies": [
+        "base",
+        "stm"
+      ]
+    },
+    {
+      "id": "thread-enumerate",
+      "tier": 3,
+      "path": "tier3/thread-enumerate",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "workers": 32,
+        "enumerations": 2000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "thread-ring",
+      "tier": 3,
+      "path": "tier3/thread-ring",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "threads": 32,
+        "hops": 20000
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "compile-module-graph",
+      "tier": 4,
+      "path": "tier4/compile-module-graph",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "modules": 16,
+        "functions_per_module": 32
+      },
+      "dependencies": [
+        "native-ghc",
+        "jvm-stage1-cli",
+        "jvm-ghcd"
+      ]
+    },
+    {
+      "id": "json-parse-render",
+      "tier": 4,
+      "path": "tier4/json-parse-render",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "fixture_bytes": 1048576
+      },
+      "dependencies": [
+        "base"
+      ]
+    },
+    {
+      "id": "self-compile-hello",
+      "tier": 4,
+      "path": "tier4/self-compile-hello",
+      "variants": [
+        "backend",
+        "source_composite"
+      ],
+      "parameters": {
+        "opt": "O1"
+      },
+      "dependencies": [
+        "native-ghc",
+        "jvm-stage1-cli",
+        "jvm-ghcd",
+        "jvm-stage2",
+        "jvm-java-batch"
+      ]
+    }
+  ]
+}

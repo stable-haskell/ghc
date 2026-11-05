@@ -1,0 +1,275 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/ghc-jvm/sample-v1.schema.json",
+  "$title": "GHC-JVM native-vs-JVM raw sample v1",
+  "description": "One append-only raw observation. Numbers are illustrative; no thresholds or verdicts live here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "benchmark",
+    "variant",
+    "mode",
+    "runtime",
+    "block",
+    "fork",
+    "iteration",
+    "input_manifest_sha256",
+    "artifact_sha256",
+    "warmup",
+    "wall_ns",
+    "outcome",
+    "oracle",
+    "measurement_eligible"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ghcjvm-native-jvm-sample-v1"
+    },
+    "benchmark": {
+      "type": "string",
+      "minLength": 1
+    },
+    "variant": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mode": {
+      "enum": [
+        "cold-e2e",
+        "phase-split",
+        "warm-jit"
+      ]
+    },
+    "runtime": {
+      "type": "string",
+      "minLength": 1
+    },
+    "campaign": {
+      "type": "string"
+    },
+    "block": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "fork": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "iteration": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "compiler": {
+      "type": "string"
+    },
+    "artifact_packaging": {
+      "type": "string"
+    },
+    "opt_level": {
+      "type": "string"
+    },
+    "effective_runtime_config": {
+      "type": "object"
+    },
+    "host": {
+      "type": "object"
+    },
+    "argv": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "start_clock_domain": {
+      "type": "string"
+    },
+    "end_clock_domain": {
+      "type": "string"
+    },
+    "input_manifest_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "artifact_sha256": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_hash": {
+      "type": "string"
+    },
+    "warmup": {
+      "type": "boolean"
+    },
+    "wall_ns": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "user_cpu_ns": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "system_cpu_ns": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "peak_rss_bytes": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "phases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "inclusive_ns",
+          "exclusive_ns"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "inclusive_ns": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "exclusive_ns": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "image_id": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "allocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bytes",
+        "scope"
+      ],
+      "properties": {
+        "bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "scope": {
+          "enum": [
+            "root carrier only",
+            "all registered carriers",
+            "process-wide supported estimate",
+            "incomplete",
+            "unavailable",
+            "native-rts"
+          ]
+        }
+      }
+    },
+    "gc": {
+      "type": "object"
+    },
+    "dispatch_counters": {
+      "type": "object"
+    },
+    "stdout_sha256": {
+      "type": "string"
+    },
+    "stderr_sha256": {
+      "type": "string"
+    },
+    "stdout_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "stderr_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "exit",
+            "signal",
+            "timeout",
+            "resource-limit",
+            "compile-refused",
+            "missing-diagnostic",
+            "warmup-unresolved",
+            "host-incident"
+          ]
+        },
+        "code": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "signal": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "censored": {
+          "type": "boolean"
+        }
+      }
+    },
+    "oracle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stdout_equal",
+        "exit_equal"
+      ],
+      "properties": {
+        "stdout_equal": {
+          "type": "boolean"
+        },
+        "exit_equal": {
+          "type": "boolean"
+        }
+      }
+    },
+    "measurement_eligible": {
+      "type": "boolean"
+    },
+    "note": {
+      "type": "string"
+    }
+  }
+}

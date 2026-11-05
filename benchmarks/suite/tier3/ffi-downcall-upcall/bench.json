@@ -1,0 +1,27 @@
+{
+  "id": "ffi-downcall-upcall",
+  "tier": 3,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "unsafe-downcall",
+    "safe-downcall",
+    "callback",
+    "foreignptr-finalize"
+  ],
+  "parameters": {
+    "calls": 10000
+  },
+  "parameter_bounds": {
+    "calls": [
+      100,
+      100000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "C library compiled once outside timed intervals",
+  "oracle": "unsigned transform values; exactly-once finalizer verified",
+  "notes": "C11 helper ffi_helper.c; allowlisted hashed library."
+}

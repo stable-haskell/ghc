@@ -1,0 +1,24 @@
+{
+  "id": "nqueens",
+  "tier": 1,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "board": 10
+  },
+  "parameter_bounds": {
+    "board": [
+      4,
+      12
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "deterministic solution counts for seed-cyclic column order",
+  "notes": "Row-by-row list backtracking; no bitboard."
+}

@@ -1,0 +1,8 @@
+{
+  "family": "compile-module-graph",
+  "generator": "generate_modules.py",
+  "parameters": {"modules": 16, "functions_per_module": 32},
+  "graph_shape": "module m references only module m-1 (strict DAG)",
+  "oracle": "generated program stdout/exit agrees with native; Stage 2 refusal recorded as unsupported, never replaced with Hello",
+  "cache_configurations": ["clean-application", "warm-daemon-clean-app", "backend-only", "source-composite"]
+}

@@ -1,0 +1,31 @@
+{
+  "id": "compile-module-graph",
+  "tier": 4,
+  "module": "Main",
+  "source": "generate_modules.py",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "modules": 16,
+    "functions_per_module": 32
+  },
+  "parameter_bounds": {
+    "modules": [
+      2,
+      32
+    ],
+    "functions_per_module": [
+      4,
+      64
+    ]
+  },
+  "dependencies": [
+    "native-ghc",
+    "jvm-stage1-cli",
+    "jvm-ghcd"
+  ],
+  "immutable_setup": "frozen generated sources before measurement",
+  "oracle": "produced program output agrees with native; Stage 2 refusal stays unsupported",
+  "notes": "Deterministic DAG via generate_modules.py; executed for the oracle gate."
+}

@@ -1,0 +1,29 @@
+{
+  "id": "integer-divmod",
+  "tier": 2,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "bits": 256,
+    "pairs": 2000
+  },
+  "parameter_bounds": {
+    "bits": [
+      8,
+      1024
+    ],
+    "pairs": [
+      100,
+      100000
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "reconstruction/remainder/sign laws checked; violations are errors",
+  "notes": "Related to T8726; zero denominators excluded."
+}

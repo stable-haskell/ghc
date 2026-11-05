@@ -1,0 +1,24 @@
+{
+  "id": "self-compile-hello",
+  "tier": 4,
+  "module": "Main",
+  "source": "Hello.hs",
+  "variants": [
+    "backend",
+    "source_composite"
+  ],
+  "parameters": {
+    "opt": "O1"
+  },
+  "parameter_bounds": {},
+  "dependencies": [
+    "native-ghc",
+    "jvm-stage1-cli",
+    "jvm-ghcd",
+    "jvm-stage2",
+    "jvm-java-batch"
+  ],
+  "immutable_setup": "frozen Hello.hs / Hello.jstg.json",
+  "oracle": "produced program stdout/exit agrees with native; Stage 1/Stage 2 identity checks",
+  "notes": "Separate backend vs source_composite rows; warm mode = persistent compiler session."
+}

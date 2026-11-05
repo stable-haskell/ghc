@@ -1,0 +1,26 @@
+{
+  "id": "tak",
+  "tier": 1,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "x": 18,
+    "y": 12,
+    "z": 6
+  },
+  "parameter_bounds": {
+    "x": [
+      8,
+      24
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "deterministic tak values with seed-mod-2 offset on all inputs",
+  "notes": "Standard Takeuchi function."
+}

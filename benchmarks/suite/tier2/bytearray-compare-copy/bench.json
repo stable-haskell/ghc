@@ -1,0 +1,32 @@
+{
+  "id": "bytearray-compare-copy",
+  "tier": 2,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "eq",
+    "first-diff",
+    "last-diff",
+    "copy"
+  ],
+  "parameters": {
+    "bytes": 262144,
+    "rounds": 16
+  },
+  "parameter_bounds": {
+    "bytes": [
+      4096,
+      4194304
+    ],
+    "rounds": [
+      1,
+      64
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "frozen comparison inputs per round",
+  "oracle": "deterministic signs + destination checksums",
+  "notes": "Pinned compareByteArrays# via local wrappers; sign only."
+}

@@ -1,0 +1,200 @@
+{
+  "seed_schedule": "seed(i) = 1 + ((seed_base + 104729*i) mod 2147483646)",
+  "warmup_policy": {
+    "min_warmup": 5,
+    "min_warmup_seconds": 10,
+    "max_warmup": 30,
+    "max_warmup_seconds": 90,
+    "forks": 12,
+    "iterations_per_fork": 15
+  },
+  "inputs": {
+    "collatz": {
+      "parameters": {
+        "starts": 10000
+      },
+      "seed_base": 12345,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "fib": {
+      "parameters": {
+        "n": 26
+      },
+      "seed_base": 20264,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "higher-order-pap": {
+      "parameters": {
+        "items": 50000
+      },
+      "seed_base": 28183,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "nqueens": {
+      "parameters": {
+        "board": 10
+      },
+      "seed_base": 36102,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "rb-tree-map": {
+      "parameters": {
+        "keys": 10000
+      },
+      "seed_base": 44021,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "tail-sum": {
+      "parameters": {
+        "n": 1000000
+      },
+      "seed_base": 51940,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "tak": {
+      "parameters": {
+        "x": 18,
+        "y": 12,
+        "z": 6
+      },
+      "seed_base": 59859,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "thunk-sieve": {
+      "parameters": {
+        "primes": 600
+      },
+      "seed_base": 67778,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "addr-scan-copy": {
+      "parameters": {
+        "bytes": 262144,
+        "rounds": 16
+      },
+      "seed_base": 75697,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "bignum-arith-show": {
+      "parameters": {
+        "bits": 4096,
+        "rounds": 32
+      },
+      "seed_base": 83616,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "bytearray-compare-copy": {
+      "parameters": {
+        "bytes": 262144,
+        "rounds": 16
+      },
+      "seed_base": 91535,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "bytestring-builder-binary": {
+      "parameters": {
+        "records": 10000
+      },
+      "seed_base": 99454,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "carry-overflow": {
+      "parameters": {
+        "pairs": 100000
+      },
+      "seed_base": 107373,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "integer-divmod": {
+      "parameters": {
+        "bits": 256,
+        "pairs": 2000
+      },
+      "seed_base": 115292,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "word-bitops": {
+      "parameters": {
+        "words": 1000000
+      },
+      "seed_base": 123211,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "atomic-primops-cas": {
+      "parameters": {
+        "workers": 4,
+        "increments": 5000
+      },
+      "seed_base": 131130,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "exception-catch-unwind": {
+      "parameters": {
+        "depth": 64,
+        "rounds": 2000
+      },
+      "seed_base": 139049,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "ffi-downcall-upcall": {
+      "parameters": {
+        "calls": 10000
+      },
+      "seed_base": 146968,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "mvar-pingpong": {
+      "parameters": {
+        "rounds": 10000
+      },
+      "seed_base": 154887,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "stm-contended-bank": {
+      "parameters": {
+        "workers": 4,
+        "transfers": 2000
+      },
+      "seed_base": 162806,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "thread-enumerate": {
+      "parameters": {
+        "workers": 32,
+        "enumerations": 2000
+      },
+      "seed_base": 170725,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "thread-ring": {
+      "parameters": {
+        "threads": 32,
+        "hops": 20000
+      },
+      "seed_base": 178644,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "compile-module-graph": {
+      "parameters": {
+        "modules": 16,
+        "functions_per_module": 32
+      },
+      "seed_base": 186563,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "json-parse-render": {
+      "parameters": {
+        "fixture_bytes": 1048576
+      },
+      "seed_base": 194482,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    },
+    "self-compile-hello": {
+      "parameters": {
+        "opt": "O1"
+      },
+      "seed_base": 202401,
+      "status": "initial; requires bounded pilot (<=8 adjustments, native O1 ~= 100ms)"
+    }
+  }
+}

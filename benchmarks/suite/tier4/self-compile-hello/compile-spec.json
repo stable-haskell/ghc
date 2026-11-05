@@ -1,0 +1,27 @@
+{
+  "family": "self-compile-hello",
+  "source": "Hello.hs",
+  "measurements": [
+    {
+      "key": "stage2.backend",
+      "description": "identical frozen Hello.jstg.json -> executable JAR",
+      "input": "frozen Hello.jstg.json",
+      "opt_binding": "frontend invocation that generated the JSTG document"
+    },
+    {
+      "key": "stage2.source_composite",
+      "description": "pinned native frontend Hello.hs -> JSTG, then Stage 2 JSTG -> JAR",
+      "input": "Hello.hs",
+      "opt_binding": "native frontend -O flag",
+      "warning": "not a JVM-hosted Haskell frontend"
+    }
+  ],
+  "prune_modes": ["host-assisted", "pure-haskell"],
+  "gates": [
+    "successful compiler/request status",
+    "no refused bindings",
+    "complete output artifact",
+    "produced program stdout/exit agrees with native",
+    "Stage 1/Stage 2 Hello pruned and unpruned JAR identity checks"
+  ]
+}

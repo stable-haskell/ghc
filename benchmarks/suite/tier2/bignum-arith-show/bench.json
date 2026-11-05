@@ -1,0 +1,31 @@
+{
+  "id": "bignum-arith-show",
+  "tier": 2,
+  "module": "Main",
+  "source": "Main.hs",
+  "variants": [
+    "arith",
+    "show",
+    "sentinel-t22671"
+  ],
+  "parameters": {
+    "bits": 4096,
+    "rounds": 32
+  },
+  "parameter_bounds": {
+    "bits": [
+      256,
+      16384
+    ],
+    "rounds": [
+      1,
+      128
+    ]
+  },
+  "dependencies": [
+    "base"
+  ],
+  "immutable_setup": "none",
+  "oracle": "deterministic residues and digit folds",
+  "notes": "Natural arithmetic is a separate subvariant; sentinel bits=1048576/seed=0 may timeout."
+}
