@@ -103,8 +103,10 @@ import EnvelopePackager
   ( PackagedEnvelope (..)
   , decodePackagedEnvelopeBytes
   , helloPackagedEnvelope
+  , normalizeNixStoreLibraryPath
   , packageEnvelope
   , packageEnvelopesToJar
+  , rewriteSrcLocFileArgs
   )
 import PureCompilerDaemon (normalizeDaemonArgv)
 import PureSourceToJar
@@ -114,8 +116,46 @@ import PureSourceToJar
   , compileSourceToJarPureBytes
   , compileSourcesViaModuleEnvelopePureBytes
   )
-import Jstg.Ast (AstDoc, readAstDoc)
+import Jstg.Ast
+  ( AstAlt (..)
+  , AstAltCon (..)
+  , AstAltType (..)
+  , AstArg (..)
+  , AstBind (..)
+  , AstBinder (..)
+  , AstDoc (..)
+  , AstExpr (..)
+  , AstIdent (..)
+  , AstItem (..)
+  , AstLiteral (..)
+  , AstRep (..)
+  , AstRhs (..)
+  , AstConstructor (..)
+  , AstExternal (..)
+  , AstTycon (..)
+  , ConstructorLayout (..)
+  , Entity (..)
+  , readAstDoc
+  )
 import Jstg.Json (parseJson)
+import ModuleRefCaseLower
+  ( caseGlobalRefs
+  , caseResumeLayout
+  , entryKind
+  , lowerRefCaseMethods
+  , sourceLabel
+  )
+import ModuleRequest
+  ( CaseResume (..)
+  , ModuleRequest (..)
+  , RefBodyAlt (..)
+  )
+import ModuleEnvelope (produceEnvelopeNative)
+import StockTestsuiteHc
+  ( StockInvocation (..)
+  , cleanFrontendStderr
+  , parseStockInvocation
+  )
 
 main :: IO ()
 main = do
@@ -3024,7 +3064,557 @@ runChecks = do
   checkJar
   checkJarRaw
   checkEnvelopePackager
+  checkSrcLocNormalize
+  checkGeneralEnvelopeSrcLocParity
+  checkAlgDefaultOnlySkipsConCheckcast
+  checkStockHcFhpcRefused
+  checkStockHcStderrPassthrough
   putStrLn "ClassFileWriterCheck: focused checks passed"
+
+-- ------------------------------------------------------------ SrcLoc file rewrite
+
+-- | Synthetic fixtures for the @SrcLoc@ 3rd-argument normalization:
+-- @srcFile@ carries a @/nix/store/.../libraries/...@ path,
+-- @srcThunk@ unpacks it, and @useLoc@ names it in @SrcLoc@ 3rd
+-- position. The raw paths pin 'normalizeNixStoreLibraryPath'
+-- directly; the hex forms below are what 'readAstDoc' produces, so
+-- every 'rewriteSrcLocFileArgs' fixture uses the encoded form.
+srclocStoreBytes :: String
+srclocStoreBytes =
+  "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-probe/libraries/base/Probe.hs"
+
+srclocNormBytes :: String
+srclocNormBytes = "libraries/base/Probe.hs"
+
+-- | Hex-encode a raw string the way @bytes@ fields arrive from
+-- 'readAstDoc': even-length lowercase hex.
+srclocHexEncode :: String -> String
+srclocHexEncode = concatMap encodeChar
+  where
+    encodeChar c = pad (go (fromEnum c) "")
+    go 0 acc = acc
+    go n acc = go (n `div` 16) ("0123456789abcdef" !! (n `mod` 16) : acc)
+    pad digits = case digits of
+      [] -> "00"
+      [d] -> ['0', d]
+      _ | even (length digits) -> digits
+        | otherwise -> '0' : digits
+
+srclocStoreHexBytes :: String
+srclocStoreHexBytes = srclocHexEncode srclocStoreBytes
+
+srclocNormHexBytes :: String
+srclocNormHexBytes = srclocHexEncode srclocNormBytes
+
+srclocIdent :: String -> AstIdent
+srclocIdent name =
+  AstIdent BindingEntity (Just "u") (Just "M") "v" name Nothing Nothing
+
+srclocStringBinder :: String -> Bool -> AstBinder
+srclocStringBinder name exported =
+  AstBinder (srclocIdent name) [AstRep "addr"] (Just exported)
+
+srclocCodeBinder :: String -> AstBinder
+srclocCodeBinder name =
+  AstBinder (srclocIdent name) [AstRep "lifted"] (Just False)
+
+srclocConIdent :: AstIdent
+srclocConIdent =
+  AstIdent ConstructorEntity (Just "ghc-internal")
+    (Just "GHC.Internal.Stack.Types") "d" "SrcLoc" Nothing Nothing
+
+srclocUnpackIdent :: AstIdent
+srclocUnpackIdent =
+  AstIdent BindingEntity (Just "ghc-internal")
+    (Just "GHC.Internal.CString") "v" "unpackCString#" Nothing Nothing
+
+srclocLit :: AstArg
+srclocLit = AstLitArg (CharLiteral "x")
+
+srclocThunk :: String -> String -> AstBind
+srclocThunk thunkName stringName =
+  AstBind (srclocCodeBinder thunkName)
+    (AstClosure "updatable" "" [] []
+      (AstApp srclocUnpackIdent [AstVar (srclocIdent stringName)])
+      Nothing Nothing)
+
+srclocUser :: String -> String -> AstBind
+srclocUser bindName fileName =
+  AstBind (srclocCodeBinder bindName)
+    (AstConRhs "" srclocConIdent
+      [ srclocLit, srclocLit, AstVar (srclocIdent fileName)
+      , srclocLit, srclocLit, srclocLit, srclocLit
+      ]
+      Nothing)
+
+srclocOtherUser :: String -> String -> AstBind
+srclocOtherUser bindName stringName =
+  AstBind (srclocCodeBinder bindName)
+    (AstClosure "updatable" "" [] []
+      (AstApp (srclocIdent "useString") [AstVar (srclocIdent stringName)])
+      Nothing Nothing)
+
+srclocDoc :: [(AstBinder, String)] -> [AstBind] -> AstDoc
+srclocDoc strings binds =
+  AstDoc "2.2-draft" "u" "M" []
+    ([AstString binder bytes | (binder, bytes) <- strings]
+      ++ [AstBindGroup False binds])
+    [] [] []
+
+srclocStringBytes :: AstDoc -> String -> Maybe String
+srclocStringBytes doc name =
+  case concatMap fromItem (astItems doc) of
+    [bytes] -> Just bytes
+    _ -> Nothing
+  where
+    fromItem (AstString binder bytes)
+      | identName (binderIdent binder) == name = [bytes]
+    fromItem _ = []
+
+srclocConArgs :: AstDoc -> String -> Maybe [AstArg]
+srclocConArgs doc name =
+  case concatMap fromItem (astItems doc) of
+    [args] -> Just args
+    _ -> Nothing
+  where
+    fromItem (AstBindGroup _ group) = concatMap fromBind group
+    fromItem _ = []
+    fromBind (AstBind binder (AstConRhs _ _ args _))
+      | identName (binderIdent binder) == name = [args]
+    fromBind _ = []
+
+srclocClosureBody :: AstDoc -> String -> Maybe AstExpr
+srclocClosureBody doc name =
+  case concatMap fromItem (astItems doc) of
+    [body] -> Just body
+    _ -> Nothing
+  where
+    fromItem (AstBindGroup _ group) = concatMap fromBind group
+    fromItem _ = []
+    fromBind (AstBind binder (AstClosure _ _ _ _ body _ _))
+      | identName (binderIdent binder) == name = [body]
+    fromBind _ = []
+
+srclocTopBinder :: AstDoc -> String -> Maybe AstBinder
+srclocTopBinder doc name =
+  case concatMap fromItem (astItems doc) of
+    [binder] -> Just binder
+    _ -> Nothing
+  where
+    fromItem (AstString binder _)
+      | identName (binderIdent binder) == name = [binder]
+    fromItem (AstBindGroup _ group) = concatMap fromBind group
+    fromItem _ = []
+    fromBind (AstBind binder _)
+      | identName (binderIdent binder) == name = [binder]
+    fromBind _ = []
+
+srclocArg2Name :: [AstArg] -> Maybe String
+srclocArg2Name [_, _, AstVar var, _, _, _, _] =
+  Just (identName var)
+srclocArg2Name _ = Nothing
+
+checkSrcLocNormalize :: IO ()
+checkSrcLocNormalize = do
+  assert "nix store library path normalizes"
+    (normalizeNixStoreLibraryPath srclocStoreBytes == srclocNormBytes)
+  assert "relative library path is untouched"
+    (normalizeNixStoreLibraryPath srclocNormBytes == srclocNormBytes)
+  assert "nix store path without libraries is untouched"
+    (normalizeNixStoreLibraryPath "/nix/store/eeee-other/x.hs"
+      == "/nix/store/eeee-other/x.hs")
+  assert "empty path is untouched" (normalizeNixStoreLibraryPath "" == "")
+  checkSrclocPrivateDirect
+  checkSrclocPrivateThunk
+  checkSrclocExportedShared
+  checkSrclocOrdinaryShared
+  checkSrclocArg0Shared
+
+checkSrclocPrivateDirect :: IO ()
+checkSrclocPrivateDirect = do
+  let doc = srclocDoc [(srclocStringBinder "srcFile" False, srclocStoreHexBytes)]
+              [srclocUser "useLoc" "srcFile"]
+      fixed = rewriteSrcLocFileArgs doc
+  assert "private direct file normalizes in place"
+    (srclocStringBytes fixed "srcFile" == Just srclocNormHexBytes)
+  assert "private direct rewrite adds no items"
+    (length (astItems fixed) == length (astItems doc))
+  assert "private direct rewrite is idempotent"
+    (rewriteSrcLocFileArgs fixed == fixed)
+  case srclocConArgs fixed "useLoc" >>= srclocArg2Name of
+    Just "srcFile" -> pure ()
+    other -> ioError (userError ("private direct arg2 moved: " ++ show other))
+
+checkSrclocPrivateThunk :: IO ()
+checkSrclocPrivateThunk = do
+  let doc = srclocDoc [(srclocStringBinder "srcFile" False, srclocStoreHexBytes)]
+              [srclocThunk "srcThunk" "srcFile", srclocUser "useLoc" "srcThunk"]
+      fixed = rewriteSrcLocFileArgs doc
+  assert "private thunk file normalizes in place"
+    (srclocStringBytes fixed "srcFile" == Just srclocNormHexBytes)
+  assert "private thunk rewrite adds no items"
+    (length (astItems fixed) == length (astItems doc))
+  assert "private thunk rewrite is idempotent"
+    (rewriteSrcLocFileArgs fixed == fixed)
+  case srclocConArgs fixed "useLoc" >>= srclocArg2Name of
+    Just "srcThunk" -> pure ()
+    other -> ioError (userError ("private thunk arg2 moved: " ++ show other))
+  assert "private thunk body is untouched"
+    (srclocClosureBody fixed "srcThunk"
+      == Just (AstApp srclocUnpackIdent [AstVar (srclocIdent "srcFile")]))
+
+checkSrclocExportedShared :: IO ()
+checkSrclocExportedShared = do
+  let doc = srclocDoc [(srclocStringBinder "srcFile" True, srclocStoreHexBytes)]
+              [srclocThunk "srcThunk" "srcFile", srclocUser "useLoc" "srcThunk"]
+      fixed = rewriteSrcLocFileArgs doc
+  assert "exported string bytes stay untouched"
+    (srclocStringBytes fixed "srcFile" == Just srclocStoreHexBytes)
+  assert "exported thunk body stays untouched"
+    (srclocClosureBody fixed "srcThunk"
+      == Just (AstApp srclocUnpackIdent [AstVar (srclocIdent "srcFile")]))
+  addrName <- case srclocSynthAddrs fixed of
+    [name] -> pure name
+    names -> ioError (userError ("exported rewrite mints one addr: " ++ show names))
+  assert "exported rewrite mints a normalized addr"
+    (srclocStringBytes fixed addrName == Just srclocNormHexBytes)
+  case srclocTopBinder fixed addrName of
+    Just binder -> assert "synthetic addr is not exported"
+      (binderExported binder == Just False)
+    Nothing -> ioError (userError "synthetic addr binder is missing")
+  thunkName <- case srclocSynthThunks fixed of
+    [name] -> pure name
+    names -> ioError (userError ("exported rewrite mints one thunk: " ++ show names))
+  case srclocTopBinder fixed thunkName of
+    Just binder -> assert "synthetic thunk is not exported"
+      (binderExported binder == Just False)
+    Nothing -> ioError (userError "synthetic thunk binder is missing")
+  assert "synthetic thunk unpacks the synthetic addr"
+    (srclocClosureBody fixed thunkName
+      == Just (AstApp srclocUnpackIdent [AstVar (srclocIdent addrName)]))
+  case srclocConArgs fixed "useLoc" >>= srclocArg2Name of
+    Just name | name == thunkName -> pure ()
+    other -> ioError (userError ("exported arg2 mispointed: " ++ show other))
+  assert "exported rewrite adds addr plus one thunk group"
+    (length (astItems fixed) == length (astItems doc) + 2)
+  assert "exported rewrite is idempotent"
+    (rewriteSrcLocFileArgs fixed == fixed)
+
+checkSrclocOrdinaryShared :: IO ()
+checkSrclocOrdinaryShared = do
+  let doc = srclocDoc [(srclocStringBinder "srcFile" False, srclocStoreHexBytes)]
+              [ srclocThunk "srcThunk" "srcFile"
+              , srclocUser "useLoc" "srcThunk"
+              , srclocOtherUser "ordinaryString" "srcFile"
+              ]
+      fixed = rewriteSrcLocFileArgs doc
+  assert "shared string bytes stay untouched"
+    (srclocStringBytes fixed "srcFile" == Just srclocStoreHexBytes)
+  assert "shared thunk body stays untouched"
+    (srclocClosureBody fixed "srcThunk"
+      == Just (AstApp srclocUnpackIdent [AstVar (srclocIdent "srcFile")]))
+  addrName <- case srclocSynthAddrs fixed of
+    [name] -> pure name
+    names -> ioError (userError ("shared rewrite mints one addr: " ++ show names))
+  assert "shared rewrite mints a normalized addr"
+    (srclocStringBytes fixed addrName == Just srclocNormHexBytes)
+  thunkName <- case srclocSynthThunks fixed of
+    [name] -> pure name
+    names -> ioError (userError ("shared rewrite mints one thunk: " ++ show names))
+  case srclocConArgs fixed "useLoc" >>= srclocArg2Name of
+    Just name | name == thunkName -> pure ()
+    other -> ioError (userError ("shared arg2 mispointed: " ++ show other))
+  assert "ordinary user still references the original string"
+    (srclocClosureBody fixed "ordinaryString"
+      == Just (AstApp (srclocIdent "useString") [AstVar (srclocIdent "srcFile")]))
+  assert "shared rewrite is idempotent"
+    (rewriteSrcLocFileArgs fixed == fixed)
+
+checkSrclocArg0Shared :: IO ()
+checkSrclocArg0Shared = do
+  let user = AstBind (srclocCodeBinder "useLoc")
+        (AstConRhs "" srclocConIdent
+          [ AstVar (srclocIdent "srcFile"), srclocLit
+          , AstVar (srclocIdent "srcFile")
+          , srclocLit, srclocLit, srclocLit, srclocLit
+          ]
+          Nothing)
+      doc = srclocDoc [(srclocStringBinder "srcFile" False, srclocStoreHexBytes)]
+              [user]
+      fixed = rewriteSrcLocFileArgs doc
+  assert "arg0-shared string bytes stay untouched"
+    (srclocStringBytes fixed "srcFile" == Just srclocStoreHexBytes)
+  addrName <- case srclocSynthAddrs fixed of
+    [name] -> pure name
+    names -> ioError (userError ("arg0 rewrite mints one addr: " ++ show names))
+  assert "arg0 rewrite mints no thunk"
+    (null (srclocSynthThunks fixed))
+  assert "arg0 rewrite mints a normalized addr"
+    (srclocStringBytes fixed addrName == Just srclocNormHexBytes)
+  case srclocConArgs fixed "useLoc" of
+    Just [AstVar arg0, _, AstVar arg2, _, _, _, _] -> do
+      assert "arg0 still references the original string"
+        (identName arg0 == "srcFile")
+      assert "only arg2 is repointed at the synthetic addr"
+        (identName arg2 == addrName)
+    other -> ioError (userError ("arg0 rewrite mispointed: " ++ show other))
+  assert "arg0 rewrite is idempotent"
+    (rewriteSrcLocFileArgs fixed == fixed)
+
+srclocSynthAddrs :: AstDoc -> [String]
+srclocSynthAddrs doc = concatMap fromItem (astItems doc)
+  where
+    fromItem (AstString binder _)
+      | "$srclocFile" `isSuffixOf` identName (binderIdent binder) =
+          [identName (binderIdent binder)]
+    fromItem _ = []
+
+srclocSynthThunks :: AstDoc -> [String]
+srclocSynthThunks doc = concatMap fromItem (astItems doc)
+  where
+    fromItem (AstBindGroup _ group) = concatMap fromBind group
+    fromItem _ = []
+    fromBind (AstBind binder _)
+      | "$srclocThunk" `isSuffixOf` identName (binderIdent binder) =
+          [identName (binderIdent binder)]
+    fromBind _ = []
+
+generalSrcLocFixture :: FilePath
+generalSrcLocFixture =
+  "tests/e2e/fixtures-finished-method/native-user-error/Main.jstg.json"
+
+generalSrcLocStorePath :: String
+generalSrcLocStorePath =
+  "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-probe/libraries/base/Main.hs"
+
+-- | Point the fixture's @main8@ SrcLoc file string at a store path,
+-- keeping or dropping the exported marks for the shared/private
+-- shapes. Byte and flag edits never change admission (identities and
+-- shapes are untouched).
+generalSrcLocSwap :: AstDoc -> Bool -> AstDoc
+generalSrcLocSwap doc exported = doc { astItems = map swap (astItems doc) }
+  where
+    storeHex = srclocHexEncode generalSrcLocStorePath
+    swap item = case item of
+      AstString binder _
+        | identName (binderIdent binder) == "main8" ->
+            AstString (binder { binderExported = Just exported }) storeHex
+      AstBindGroup rec group ->
+        AstBindGroup rec (map debind group)
+      _ -> item
+    debind bind@(AstBind binder rhs)
+      | identName (binderIdent binder) == "main7" =
+          AstBind (binder { binderExported = Just exported }) rhs
+      | otherwise = bind
+
+-- | End-to-end @SrcLoc@ normalization through the general native
+-- compiler path: the @native-user-error@ fixture document is admitted
+-- by 'produceEnvelopeNative' (the module-envelope producer the
+-- @jvm-unknown-java25-ghc@ CLI drives for every non-Hello module), so
+-- a store-path @SrcLoc@ file string exercises the general lowering
+-- with both the exported (shared) and the privatized shape. The
+-- emitted envelope must reference the normalized @libraries/...@
+-- bytes at every @SrcLoc@ position; the private shape must carry no
+-- store-path bytes at all, while the shared shape keeps the
+-- original binding untouched (a synthetic copy carries the
+-- normalized bytes).
+checkGeneralEnvelopeSrcLocParity :: IO ()
+checkGeneralEnvelopeSrcLocParity = do
+  text <- readFile generalSrcLocFixture
+  jval <- case parseJson text of
+    Left why -> ioError (userError ("general envelope fixture is not JSON: " ++ why))
+    Right v -> pure v
+  doc <- case readAstDoc jval of
+    Left why -> ioError (userError ("general envelope fixture is not JSTG: " ++ why))
+    Right d -> pure d
+  let hex64 c = replicate 64 c
+      storeHex = srclocHexEncode generalSrcLocStorePath
+      normHex = srclocHexEncode "libraries/base/Main.hs"
+      runFixture label input =
+        case produceEnvelopeNative (hex64 'e') (hex64 'f') jval input of
+          Left refusal -> ioError
+            (userError ("general envelope declined " ++ label ++ ": " ++ show refusal))
+          Right env -> pure (show env)
+  sharedShown <- runFixture "shared" (generalSrcLocSwap doc True)
+  assert "shared shape keeps the original string untouched"
+    (storeHex `isInfixOf` sharedShown)
+  assert "shared shape mints a normalized synthetic copy"
+    (normHex `isInfixOf` sharedShown && "$srclocFile" `isInfixOf` sharedShown)
+  privateShown <- runFixture "private" (generalSrcLocSwap doc False)
+  assert "private shape carries no store-path bytes"
+    (not (storeHex `isInfixOf` privateShown))
+  assert "private shape carries the normalized bytes"
+    (normHex `isInfixOf` privateShown)
+
+-- ------------------------------------------------------------ DEFAULT-only alg guard (T5913/T7126)
+
+-- | A DEFAULT-only algebraic case dispatches nothing: the scrutinee is
+-- already WHNF, but WHNF is not necessarily a Con — GHC leaves a
+-- single-method dictionary as a bare function Pap forced and bound as-is
+-- here (T5913/T7126 superclass selection). A checkcast would fault on such
+-- values. This pins the mirror of the @Codegen.java@ alg guard
+-- (@if (!alts.isEmpty())@ over non-DEFAULT alts): with zero data alts the
+-- tag dispatch (and its @checkcast Con@) is absent; with data alts present
+-- the dispatch carries exactly one @checkcast Con@. The native List lane
+-- (@ModuleRefCaseLower@: only the exact two-data-alt lane dispatches,
+-- otherwise @Right []@) and the algebraic lane (refuses anything but exact
+-- Leaf/Branch data arms) both satisfy this.
+-- Synthetic @[List]@ scrutinee fixtures for the production
+-- @lowerRefCaseMethods@ guard under test. Both fixtures case on
+-- @(mkList [])@ and print @[]@; the DEFAULT-only fixture has no data
+-- alternatives while the control has the @[]@/@:@ data alternatives.
+algLifted :: AstRep
+algLifted = AstRep "lifted"
+
+algListTc :: AstIdent
+algListTc = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "List" Nothing Nothing
+
+algNilCon :: AstIdent
+algNilCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "[]" Nothing Nothing
+
+algConsCon :: AstIdent
+algConsCon = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "d" ":" Nothing Nothing
+
+algLocalBinder :: String -> AstBinder
+algLocalBinder name =
+  AstBinder (AstIdent BindingEntity Nothing Nothing "v" name Nothing Nothing) [algLifted] Nothing
+
+algTopLM :: String -> LM.Identity
+algTopLM name = LM.Identity "binding" "main" "Main" name "v" Nothing Nothing
+
+-- | Lower one synthetic @List@ case fixture through production
+-- @lowerRefCaseMethods@ and report whether any emitted method carries
+-- the @FCheckCast "ghcjvm.rts.Con"@ tag dispatch. The alternative
+-- shapes are @(constructor, binders)@ pairs sharing one @putStrLn []@
+-- right-hand side.
+algLowerConCheckcasts :: String -> [(AstAltCon, [AstBinder])] -> IO [Bool]
+algLowerConCheckcasts name altSpecs = do
+  let putStrLnI = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.System.IO") "v" "putStrLn" Nothing Nothing
+      nilWorkerI = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "v" "[]" Nothing Nothing
+      mkListI = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.List") "v" "mkList" Nothing Nothing
+      rhs = AstApp putStrLnI [AstVar nilWorkerI]
+      alts = [AstAlt con binders rhs | (con, binders) <- altSpecs]
+      body = AstCase
+        (AstApp mkListI [AstVar nilWorkerI])
+        (algLocalBinder "wild")
+        (AlgAlt algListTc)
+        alts
+      clo = AstClosure "reentrant" "dont-care" [] [algLocalBinder "xs"] body (Just [algLifted]) Nothing
+      bind = AstBind
+        (AstBinder (AstIdent BindingEntity (Just "main") (Just "Main") "v" name Nothing Nothing) [algLifted] (Just True))
+        clo
+      doc = AstDoc
+        { astVersion = "2.2-draft"
+        , astUnit = "main"
+        , astModule = "Main"
+        , astHeader = []
+        , astItems = [AstBindGroup False [bind]]
+        , astConstructors =
+            [ AstConstructor algNilCon algListTc 1 0 (FieldReps [])
+            , AstConstructor algConsCon algListTc 2 2 (FieldReps [algLifted, algLifted])
+            ]
+        , astTycons = [AstTycon algListTc [(algNilCon, 1), (algConsCon, 2)]]
+        , astExternals =
+            [ AstExternal putStrLnI 0 "absent" "other" (Just [algLifted]) Nothing
+            , AstExternal mkListI 1 "absent" "other" (Just [algLifted]) Nothing
+            , AstExternal nilWorkerI 0 "constructor" "con-worker" (Just [algLifted]) Nothing
+            ]
+        }
+      ident = algTopLM name
+      mkListLM = LM.Identity "binding" "ghc-internal" "GHC.Internal.List" "mkList" "v" Nothing Nothing
+      putStrLnLM = LM.Identity "binding" "ghc-internal" "GHC.Internal.System.IO" "putStrLn" "v" Nothing Nothing
+      nilLM = LM.Identity "binding" "ghc-internal" "GHC.Internal.Types" "[]" "v" Nothing Nothing
+      req = ModuleRequest
+        { mrUnit = "main"
+        , mrModule = "Main"
+        , mrDocHash = replicate 64 'e'
+        , mrSrcHash = replicate 64 'f'
+        , mrBlockEntries = []
+        , mrProgramEntry = Nothing
+        , mrImports = []
+        , mrStatics =
+            [ LM.StaticEntry putStrLnLM "closure"
+            , LM.StaticEntry nilLM "static"
+            , LM.StaticEntry mkListLM "closure"
+            ]
+        , mrStaticDefs = []
+        , mrConstructors = []
+        , mrLiterals = []
+        , mrBindings = []
+        , mrInventory = []
+        , mrRefusedBindings = []
+        , mrRefusedRefs = []
+        , mrBodyAlts = []
+        }
+  expectedLabel <- case sourceLabel doc ident of
+    Left why -> ioError (userError ("alg fixture label refused: " ++ take 200 why))
+    Right v -> pure v
+  assert "alg fixture binds at label 0" (expectedLabel == 0)
+  layout <- case caseResumeLayout doc ident of
+    Left why -> ioError (userError ("alg fixture layout refused: " ++ take 200 why))
+    Right v -> pure v
+  assert "alg fixture resume layout is derived" (layout == [(1, 0, 0)])
+  let alt = RefCaseBodyAlt
+        { rbaIdent = ident
+        , rbaLabel = expectedLabel
+        , rbaKind = entryKind clo
+        , rbaArity = 1
+        , rbaInfoIndex = fromInteger expectedLabel
+        , rbaRefs = caseGlobalRefs body
+        , rbaCaptures = []
+        , rbaArgSpells = ["lifted"]
+        , rbaResultReps = ["lifted"]
+        , rbaResumes = [CaseResume (expectedLabel + 1) 1 0]
+        }
+  methods <- case lowerRefCaseMethods doc req alt of
+    Left why -> ioError (userError ("alg fixture lowering refused: " ++ take 200 why))
+    Right v -> pure v
+  assert "alg fixture lowers to at least one method" (not (null methods))
+  pure (map (any (== FCheckCast "ghcjvm.rts.Con") . fmCode) methods)
+
+checkAlgDefaultOnlySkipsConCheckcast :: IO ()
+checkAlgDefaultOnlySkipsConCheckcast = do
+  defaultOnly <- algLowerConCheckcasts "consumeD" [(DefaultAlt, [])]
+  assert "DEFAULT-only alg emits at least one method" (not (null defaultOnly))
+  assert "DEFAULT-only alg emits no Con checkcast" (not (or defaultOnly))
+  withData <- algLowerConCheckcasts "consumeC"
+    [ (DataAlt algNilCon, [])
+    , (DataAlt algConsCon, [algLocalBinder "f1", algLocalBinder "f2"])
+    ]
+  assert "data-alternative control emits at least one method" (not (null withData))
+  assert "data-alternative control carries its Con checkcast" (or withData)
+
+-- ------------------------------------------------------------ Stock $HC adapter normalizations (T19667/T3731)
+
+-- | @-fhpc@ is never silently stripped (ADR 0010 §1, T19667): it is
+-- forwarded to @ghc-jvm-frontend@, which refuses it loudly. Mirrors
+-- @parse_invocation@ in @scripts/ghc_testsuite_hc_wrapper.py@.
+checkStockHcFhpcRefused :: IO ()
+checkStockHcFhpcRefused = do
+  res <- parseStockInvocation "." ["-O0", "-fhpc", "Main.hs", "-o", "prog"]
+  case res of
+    Left why -> ioError (userError ("-fhpc parse refused: " ++ why))
+    Right inv -> do
+      assert "-fhpc is forwarded, never silently stripped" ("-fhpc" `elem` siForward inv)
+      assert "source still forwarded" ("Main.hs" `elem` siSources inv)
+      assert "other flags still forwarded" ("-O0" `elem` siForward inv)
+
+-- | Frontend stderr passes through byte-for-byte except the internal
+-- hook line (INV-TEST-003). The T3731 duplicate was fixed at its source
+-- (probe depanal silenced in @ghc-jvm-frontend@), never here: the
+-- doubled @GHC-52083@ errors of @polykinds/T22743.stderr@ must survive
+-- untouched. Mirrors @clean_frontend_stderr@ in
+-- @scripts/ghc_testsuite_hc_wrapper.py@.
+checkStockHcStderrPassthrough :: IO ()
+checkStockHcStderrPassthrough = do
+  let hook = "ghc-jvm-frontend: wrote 2 documents: Main Util\n"
+      warn = "T3731.hs:4:15: warning: [GHC-53692]\n    -XOverlappingInstances is deprecated\n"
+  assert "hook line is stripped, diagnostics untouched"
+    (cleanFrontendStderr (hook ++ warn) == warn)
+  let block = "T22743.hs:10:1: error: [GHC-52083]\n    The binder 'x'\n    cannot be assigned a fixed runtime representation.\n"
+      doubled = "\n" ++ block ++ "\n" ++ block
+  assert "repeated legitimate errors preserved byte-for-byte"
+    (cleanFrontendStderr doubled == doubled)
 
 -- | CLI emission mode: write the sample classes plus a sample bundle
 -- so a JVM harness can load @hs.main.ArithSample@,
