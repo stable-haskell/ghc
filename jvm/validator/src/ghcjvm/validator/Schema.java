@@ -26,6 +26,10 @@ import java.util.regex.Pattern;
 final class Schema {
   private Schema() {}
 
+  /** D-115: cached compiled patterns for regexSearch. */
+  private static final java.util.concurrent.ConcurrentHashMap<String, Pattern> PATTERN_CACHE =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
   /** One schema failure: the keyword, the instance path, and the message. */
   record Error(
       String validator, List<Object> path, List<Object> schemaPath, String message, List<Error> context) {
@@ -45,7 +49,181 @@ final class Schema {
   /** Whether {@code instance} satisfies {@code schema} (message-free). */
   static boolean valid(
       Map<String, Object> defs, Object schema, Value instance, Depth depth, String refusePath) {
-    return errors(defs, schema, instance, depth, refusePath).isEmpty();
+    return isValid(defs, schema, instance, depth, refusePath);
+  }
+
+  /**
+   * Message-free validity check without allocating path strings or error
+   * lists (including oneOf match counting). Used by {@link #valid} and by
+   * Structure's per-Ident oneOf fast path so valid Idents don't allocate
+   * diagnostics on the failing alternatives.
+   */
+  static boolean isValid(
+      Map<String, Object> defs, Object schema, Value instance, Depth depth, String refusePath) {
+    depth.enter(refusePath);
+    try {
+      return isValidBody(defs, schema, instance, depth, refusePath);
+    } finally {
+      depth.leave();
+    }
+  }
+
+  private static boolean isValidBody(
+      Map<String, Object> defs, Object schema, Value instance, Depth depth, String refusePath) {
+    if (schema instanceof Boolean b) {
+      return b;
+    }
+    Map<String, Object> sch = asMap(schema);
+    if (sch.containsKey("$ref")) {
+      String ref = (String) sch.get("$ref");
+      Object target = JstgSchema.resolve(defs, ref);
+      if (!isValidNested(defs, target, instance, depth, refusePath)) {
+        return false;
+      }
+    }
+    if (sch.containsKey("type")) {
+      if (!isType(instance, (String) sch.get("type"))) {
+        return false;
+      }
+    }
+    if (sch.containsKey("const")) {
+      if (!domEquals(sch.get("const"), instance)) {
+        return false;
+      }
+    }
+    if (sch.containsKey("enum")) {
+      boolean found = false;
+      for (Object option : asList(sch.get("enum"))) {
+        if (domEquals(option, instance)) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        return false;
+      }
+    }
+    if (sch.containsKey("required") && instance instanceof Value.Obj o) {
+      for (Object prop : asList(sch.get("required"))) {
+        if (!o.fields().containsKey(prop)) {
+          return false;
+        }
+      }
+    }
+    if (sch.containsKey("properties") && instance instanceof Value.Obj o) {
+      Map<String, Object> props = asMap(sch.get("properties"));
+      for (var entry : props.entrySet()) {
+        if (o.fields().containsKey(entry.getKey())) {
+          if (!isValidNested(defs, entry.getValue(), o.fields().get(entry.getKey()), depth, refusePath)) {
+            return false;
+          }
+        }
+      }
+    }
+    if (sch.containsKey("additionalProperties") && instance instanceof Value.Obj o) {
+      Object extra = sch.get("additionalProperties");
+      Map<String, Object> props =
+          sch.containsKey("properties") ? asMap(sch.get("properties")) : Map.of();
+      if (extra instanceof Boolean b && !b) {
+        for (String key : o.fields().keySet()) {
+          if (!props.containsKey(key)) {
+            return false;
+          }
+        }
+      }
+    }
+    if (sch.containsKey("items") && instance instanceof Value.Arr a) {
+      Object items = sch.get("items");
+      for (Value element : a.items()) {
+        if (!isValidNested(defs, items, element, depth, refusePath)) {
+          return false;
+        }
+      }
+    }
+    if (sch.containsKey("pattern") && instance instanceof Value.Str s) {
+      if (!regexSearch((String) sch.get("pattern"), s.text())) {
+        return false;
+      }
+    }
+    if (sch.containsKey("minLength") && instance instanceof Value.Str s) {
+      long min = ((Number) sch.get("minLength")).longValue();
+      if (s.text().length() < min) {
+        return false;
+      }
+    }
+    if (sch.containsKey("minimum") && instance instanceof Value.Num) {
+      long min = ((Number) sch.get("minimum")).longValue();
+      if (numValue(instance) < min) {
+        return false;
+      }
+    }
+    if (sch.containsKey("maximum") && instance instanceof Value.Num) {
+      long max = ((Number) sch.get("maximum")).longValue();
+      if (numValue(instance) > max) {
+        return false;
+      }
+    }
+    if (sch.containsKey("minItems") && instance instanceof Value.Arr a) {
+      long min = ((Number) sch.get("minItems")).longValue();
+      if (a.items().size() < min) {
+        return false;
+      }
+    }
+    if (sch.containsKey("uniqueItems") && instance instanceof Value.Arr a) {
+      Object unique = sch.get("uniqueItems");
+      if (unique instanceof Boolean b && b && !uniqueElements(a.items())) {
+        return false;
+      }
+    }
+    if (sch.containsKey("allOf")) {
+      for (Object branch : asList(sch.get("allOf"))) {
+        if (!isValidNested(defs, branch, instance, depth, refusePath)) {
+          return false;
+        }
+      }
+    }
+    if (sch.containsKey("oneOf")) {
+      int matches = 0;
+      for (Object branch : asList(sch.get("oneOf"))) {
+        if (isValidNested(defs, branch, instance, depth, refusePath)) {
+          matches++;
+          if (matches > 1) {
+            return false;
+          }
+        }
+      }
+      if (matches != 1) {
+        return false;
+      }
+    }
+    if (sch.containsKey("if")) {
+      boolean holds = isValidNested(defs, sch.get("if"), instance, depth, refusePath);
+      if (holds && sch.containsKey("then")) {
+        if (!isValidNested(defs, sch.get("then"), instance, depth, refusePath)) {
+          return false;
+        }
+      } else if (!holds && sch.containsKey("else")) {
+        if (!isValidNested(defs, sch.get("else"), instance, depth, refusePath)) {
+          return false;
+        }
+      }
+    }
+    if (sch.containsKey("not")) {
+      if (isValidNested(defs, sch.get("not"), instance, depth, refusePath)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean isValidNested(
+      Map<String, Object> defs, Object schema, Value instance, Depth depth, String refusePath) {
+    depth.enter(refusePath);
+    try {
+      return isValidBody(defs, schema, instance, depth, refusePath);
+    } finally {
+      depth.leave();
+    }
   }
 
   @SuppressWarnings("unchecked")
@@ -417,7 +595,7 @@ final class Schema {
    * Python's {@code $} also accepts).
    */
   private static boolean regexSearch(String pattern, String text) {
-    Pattern compiled = Pattern.compile(pattern);
+    Pattern compiled = PATTERN_CACHE.computeIfAbsent(pattern, Pattern::compile);
     if (compiled.matcher(text).matches()) {
       return true;
     }

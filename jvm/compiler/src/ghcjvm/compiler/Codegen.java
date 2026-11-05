@@ -404,6 +404,10 @@ final class Codegen {
   private boolean replayedFrameResume;
   final String className;
   private final ClassDesc thisClass;
+  /** D-085: post-rewrite SrcLoc file-literal key set, retained from construction. */
+  private final Set<String> srcLocFiles;
+  /** D-087: partitioned CAF shards, computed once after block emission finishes. */
+  private List<List<Map.Entry<String, Integer>>> cachedCafShards;
 
   // Tables the class and the manifest share, in index order.
   private final List<BlockSpec> blocks = new ArrayList<>();
@@ -434,7 +438,7 @@ final class Codegen {
   /** The {@link CodegenCtx} this codegen offers family handlers (S2-3 adapter). */
   private final CodegenCtx ctx = new CtxAdapter();
 
-  record Import(Ident id, int arity, List<Rep> argReps, List<Rep> resultReps) {}
+  record Import(Ident id, int arity, List<Rep> argReps, List<Rep> resultReps, int index) {}
 
   /** A block: its descriptor fields and the code that fills its method. */
   static final class BlockSpec {
@@ -508,6 +512,20 @@ final class Codegen {
     this.frameSel = frameSel;
     this.className = classNameOf(doc.unit(), doc.module());
     this.thisClass = ClassDesc.ofInternalName(className);
+    // D-085: retain the normalized file-literal key set from the fixed
+    // document so manifest() does not rebuild SrcLocUses from scratch.
+    this.srcLocFiles = computeSrcLocFileLiterals(fixed);
+  }
+
+  private static Set<String> computeSrcLocFileLiterals(Doc doc) {
+    SrcLocUses uses = SrcLocUses.of(doc);
+    Set<String> out = new HashSet<>();
+    for (String key : uses.stringsByKey.keySet()) {
+      if (uses.needsNormalization(key) && uses.exclusivePrivateFileUse(key)) {
+        out.add(key);
+      }
+    }
+    return Set.copyOf(out);
   }
 
   static String classNameOf(String unit, String module) {
@@ -776,6 +794,8 @@ final class Codegen {
     // so the shard plan below is exact. Aggregate checks stay ownerless (null
     // owner): a mechanical size limit refuses the module, never an unrelated
     // binding for F4 retry.
+    // D-087: partition CAF shards once and reuse across plan/helpers/ctor.
+    cachedCafShards = computeCafShards();
     try {
       checkShardPlan();
     } catch (Failure f) {
@@ -990,8 +1010,19 @@ final class Codegen {
    * CAF entries per {@code <init>} shard, by the shard holding the entry's block
    * label. Only entries with a statics slot emit code; empty shards emit no
    * helper and no call. Label order is deterministic, so the partition is.
+   *
+   * <p>D-087: computed once after block emission finishes and reused across
+   * {@link #checkShardPlan}, {@link #emitShardHelpers}, and
+   * {@link #constructorSharded}.
    */
   private List<List<Map.Entry<String, Integer>>> cafShards() {
+    if (cachedCafShards != null) {
+      return cachedCafShards;
+    }
+    return computeCafShards();
+  }
+
+  private List<List<Map.Entry<String, Integer>>> computeCafShards() {
     int shards = ClassLimits.shardCount(blocks.size(), ClassLimits.SHARD_BLOCKS);
     List<List<Map.Entry<String, Integer>>> out = new ArrayList<>();
     for (int k = 0; k < shards; k++) {
@@ -1017,6 +1048,30 @@ final class Codegen {
   private void runSingle(ClassBuilder clb) {
     MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
     clb.withMethodBody("run", mt, ClassFile.ACC_PUBLIC, cb -> {
+      if (blocks.isEmpty()) {
+        Label badOnly = cb.newLabel();
+        cb.iload(1);
+        cb.pop();
+        cb.goto_(badOnly);
+        cb.labelBinding(badOnly);
+        cb.aload(2);
+        cb.ldc("no block with this label");
+        cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+        cb.ireturn();
+        return;
+      }
+      // OPT-02: module-local dispatch loop. After a block returns CONTINUE,
+      // stay in this method when the next block lives in the same module
+      // instead of bouncing to Dispatcher.runInner. The guard mirrors the
+      // dispatcher's safe-point checks using only public, allowlisted Fiber
+      // state; any active check/async/alloc condition returns to the
+      // dispatcher. asyncHarness is deliberately not referenced (outside the
+      // generated-code allowlist); harness delivery happens on loop exit.
+      // Slot 3 holds the block status (pre-initialized so the loop-head
+      // StackMapTable frame is consistent on entry and backedge).
+      Label loopHead = cb.newLabel();
+      Label cont = cb.newLabel();
+      Label ret = cb.newLabel();
       Label bad = cb.newLabel();
       List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
       List<Label> targets = new ArrayList<>();
@@ -1025,20 +1080,50 @@ final class Codegen {
         targets.add(l);
         cases.add(java.lang.classfile.instruction.SwitchCase.of(b.label, l));
       }
+      cb.ldc(0);
+      cb.istore(3);
+      cb.labelBinding(loopHead);
       cb.iload(1);
-      if (blocks.isEmpty()) {
-        cb.pop();
-        cb.goto_(bad);
-      } else {
-        cb.tableswitch(0, blocks.size() - 1, bad, cases);
-      }
+      cb.tableswitch(0, blocks.size() - 1, bad, cases);
       for (int i = 0; i < blocks.size(); i++) {
         cb.labelBinding(targets.get(i));
         cb.aload(0);
         cb.aload(2);
         cb.invokevirtual(thisClass, "b" + blocks.get(i).label, MT_BLOCK);
-        cb.ireturn();
+        cb.goto_(cont);
       }
+      cb.labelBinding(cont);
+      cb.istore(3);
+      cb.iload(3);
+      cb.ifne(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "next", CD_INFO);
+      cb.ifnull(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "next", CD_INFO);
+      cb.getfield(CD_INFO, "code", CD_CODE);
+      cb.aload(0);
+      cb.if_acmpne(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "checking", CD_boolean);
+      cb.ifne(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "deliveringAsync", CD_boolean);
+      cb.ifne(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "allocLimitEnabled", CD_boolean);
+      cb.ifne(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "skipAsyncPoll", CD_boolean);
+      cb.ifne(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "next", CD_INFO);
+      cb.getfield(CD_INFO, "label", CD_int);
+      cb.istore(1);
+      cb.goto_(loopHead);
+      cb.labelBinding(ret);
+      cb.iload(3);
+      cb.ireturn();
       cb.labelBinding(bad);
       cb.aload(2);
       cb.ldc("no block with this label");
@@ -1060,6 +1145,13 @@ final class Codegen {
     int shards = ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS);
     MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
     clb.withMethodBody("run", mt, ClassFile.ACC_PUBLIC, cb -> {
+      // OPT-02: same module-local loop as runSingle, over runRange$k helpers.
+      Label loopHead = cb.newLabel();
+      Label cont = cb.newLabel();
+      Label ret = cb.newLabel();
+      cb.ldc(0);
+      cb.istore(3);
+      cb.labelBinding(loopHead);
       for (int k = 0; k < shards - 1; k++) {
         Label next = cb.newLabel();
         cb.iload(1);
@@ -1069,13 +1161,45 @@ final class Codegen {
         cb.iload(1);
         cb.aload(2);
         cb.invokevirtual(thisClass, "runRange$" + k, MT_RUN_RANGE);
-        cb.ireturn();
+        cb.goto_(cont);
         cb.labelBinding(next);
       }
       cb.aload(0);
       cb.iload(1);
       cb.aload(2);
       cb.invokevirtual(thisClass, "runRange$" + (shards - 1), MT_RUN_RANGE);
+      cb.goto_(cont);
+      cb.labelBinding(cont);
+      cb.istore(3);
+      cb.iload(3);
+      cb.ifne(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "next", CD_INFO);
+      cb.ifnull(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "next", CD_INFO);
+      cb.getfield(CD_INFO, "code", CD_CODE);
+      cb.aload(0);
+      cb.if_acmpne(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "checking", CD_boolean);
+      cb.ifne(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "deliveringAsync", CD_boolean);
+      cb.ifne(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "allocLimitEnabled", CD_boolean);
+      cb.ifne(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "skipAsyncPoll", CD_boolean);
+      cb.ifne(ret);
+      cb.aload(2);
+      cb.getfield(CD_FIBER, "next", CD_INFO);
+      cb.getfield(CD_INFO, "label", CD_int);
+      cb.istore(1);
+      cb.goto_(loopHead);
+      cb.labelBinding(ret);
+      cb.iload(3);
       cb.ireturn();
     });
   }
@@ -4774,9 +4898,12 @@ final class Codegen {
       // type_reps is present-and-empty; omitting the import key made the linker
       // refuse a valid void-result cross-module call).
       List<Rep> results = callee.typeReps() == null ? null : List.copyOf(callee.typeReps());
-      return new Import(f, callee.args().size(), List.copyOf(reps), results);
+      // D-073: store the 0-based insertion ordinal so importLoad stays O(1)
+      // without copying the key set; LinkedHashMap preserves encounter order
+      // for manifest().
+      return new Import(f, callee.args().size(), List.copyOf(reps), results, imports.size());
     });
-    int index = new ArrayList<>(imports.keySet()).indexOf(f.key());
+    int index = imp.index();
     return cb -> {
       cb.aload(0);
       cb.getfield(thisClass, "imports", CD_INFO_ARR);
@@ -5038,14 +5165,7 @@ final class Codegen {
    * dedicated synthetic bindings by {@link #rewriteSrcLocFileArgs}.
    */
   private Set<String> srcLocFileLiterals() {
-    SrcLocUses uses = SrcLocUses.of(doc);
-    Set<String> out = new HashSet<>();
-    for (String key : uses.stringsByKey.keySet()) {
-      if (uses.needsNormalization(key) && uses.exclusivePrivateFileUse(key)) {
-        out.add(key);
-      }
-    }
-    return out;
+    return srcLocFiles;
   }
 
   private static boolean isSrcLocCon(Ident con) {
@@ -9604,6 +9724,19 @@ final class Codegen {
         }
       }
     }
+    // D-078: pre-index declaring-document bindings and strings once
+    // (first-occurrence wins) instead of linear topIn/stringItem scans per verdict.
+    Map<String, Bind> bindIndex = new HashMap<>();
+    Map<String, StringItem> stringIndex = new HashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind bd : g.binds()) {
+          bindIndex.putIfAbsent(bd.binder().id().key(), bd);
+        }
+      } else if (item instanceof StringItem s) {
+        stringIndex.putIfAbsent(s.binder().id().key(), s);
+      }
+    }
     List<Object> bindings = new ArrayList<>();
     for (Verdict v : effective) {
       Map<String, Object> b = new LinkedHashMap<>();
@@ -9613,7 +9746,15 @@ final class Codegen {
         refs.add(parse(r));
       }
       b.put("refs", refs);
-      Admission.Top top = admission.topIn(doc, v.id());
+      Admission.Top top;
+      Bind indexed = bindIndex.get(v.id().key());
+      if (indexed != null) {
+        top = Admission.classify(doc, indexed);
+      } else if (stringIndex.containsKey(v.id().key())) {
+        top = new Admission.Top(Admission.TopKind.ADDR, 0, doc, null);
+      } else {
+        top = null;
+      }
       if (v.refusal() != null) {
         b.put("kind", "refused");
         b.put("refusal", v.refusal());
@@ -9630,7 +9771,7 @@ final class Codegen {
         b.put("kind", "caf");
         b.put("label", entryLabel.get(v.id().key()));
       } else if (top != null && top.kind() == Admission.TopKind.ADDR) {
-        StringItem s = stringItem(v.id());
+        StringItem s = stringIndex.get(v.id().key());
         if (s == null) {
           throw new Failure("addr binding " + v.id() + " has no string item");
         }

@@ -82,22 +82,25 @@ public final class Canonical {
    * start, matching the offsets Python's decoder reports.
    */
   private static Decoded decode(byte[] data) {
-    ArrayList<Integer> points = new ArrayList<>();
-    ArrayList<Integer> bytes = new ArrayList<>();
+    // Primitive buffers to avoid boxing every UTF-8 byte offset and code point.
+    int cap = Math.max(16, Math.min(data.length, 8192));
+    int[] points = new int[cap];
+    int[] bytes = new int[cap];
+    int n = 0;
     int i = 0;
     while (i < data.length) {
       int b0 = data[i] & 0xFF;
+      int cp;
+      int len;
       if (b0 <= 0x7F) {
-        points.add(b0);
-        bytes.add(i);
-        i++;
+        cp = b0;
+        len = 1;
       } else if (b0 >= 0xC2 && b0 <= 0xDF) {
         if (i + 1 >= data.length || !isContinuation(data[i + 1] & 0xFF)) {
           throw new CanonicalError(i, "invalid UTF-8");
         }
-        points.add(((b0 & 0x1F) << 6) | (data[i + 1] & 0x3F));
-        bytes.add(i);
-        i += 2;
+        cp = ((b0 & 0x1F) << 6) | (data[i + 1] & 0x3F);
+        len = 2;
       } else if (b0 >= 0xE0 && b0 <= 0xEF) {
         if (i + 2 >= data.length) {
           throw new CanonicalError(i, "invalid UTF-8");
@@ -110,9 +113,8 @@ public final class Canonical {
         if ((b0 == 0xE0 && b1 < 0xA0) || (b0 == 0xED && b1 > 0x9F)) {
           throw new CanonicalError(i, "invalid UTF-8");
         }
-        points.add(((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F));
-        bytes.add(i);
-        i += 3;
+        cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+        len = 3;
       } else if (b0 >= 0xF0 && b0 <= 0xF4) {
         if (i + 3 >= data.length) {
           throw new CanonicalError(i, "invalid UTF-8");
@@ -126,21 +128,28 @@ public final class Canonical {
         if ((b0 == 0xF0 && b1 < 0x90) || (b0 == 0xF4 && b1 > 0x8F)) {
           throw new CanonicalError(i, "invalid UTF-8");
         }
-        points.add(
-            ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F));
-        bytes.add(i);
-        i += 4;
+        cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F);
+        len = 4;
       } else {
         throw new CanonicalError(i, "invalid UTF-8");
       }
+      if (n == points.length) {
+        int next = Math.min(points.length * 2, data.length + 1);
+        if (next <= n) {
+          next = n + 1;
+        }
+        points = java.util.Arrays.copyOf(points, next);
+        bytes = java.util.Arrays.copyOf(bytes, next);
+      }
+      points[n] = cp;
+      bytes[n] = i;
+      n++;
+      i += len;
     }
-    int[] cp = new int[points.size()];
-    int[] bo = new int[points.size() + 1];
-    for (int k = 0; k < cp.length; k++) {
-      cp[k] = points.get(k);
-      bo[k] = bytes.get(k);
-    }
-    bo[cp.length] = data.length;
+    int[] cp = java.util.Arrays.copyOf(points, n);
+    int[] bo = new int[n + 1];
+    System.arraycopy(bytes, 0, bo, 0, n);
+    bo[n] = data.length;
     return new Decoded(cp, bo);
   }
 

@@ -62,7 +62,15 @@ final class JstgSchema {
     throw new IllegalArgumentException("unsupported schema reference " + ref);
   }
 
+  private static final Map<String, Object> DEFINITIONS = buildDefinitions();
+
+  private static final Map<String, Object> ROOT = buildRoot();
+
   static Map<String, Object> definitions() {
+    return DEFINITIONS;
+  }
+
+  private static Map<String, Object> buildDefinitions() {
     LinkedHashMap<String, Object> defs = new LinkedHashMap<>();
 
     defs.put("name", m("type", "string", "minLength", 1L));
@@ -587,6 +595,10 @@ final class JstgSchema {
 
   /** The stripped document root: node references in section arrays become empty schemas. */
   static Map<String, Object> root() {
+    return ROOT;
+  }
+
+  private static Map<String, Object> buildRoot() {
     return m(
         "type", "object",
         "additionalProperties", false,

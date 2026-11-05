@@ -122,21 +122,14 @@ public final class Primops {
    * inventoryDigest() below stays as the live-digest computation.
    */
 
-  /** Exception-family primops owned by Goal 0024 / W1.10. */
-  private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
-      "catch#",
-      "raise#",
-      "raiseIO#",
-      "maskAsyncExceptions#",
-      "maskUninterruptible#",
-      "unmaskAsyncExceptions#",
-      "getMaskingState#");
-
   /**
    * Array# / SmallArray# primops owned by Goal 0011 / W1.12 slice.
    * Core new/read/write (6) plus AR-2 discriminating shapes (copy / freeze /
    * unsafeFreeze / clone / cas). Remaining family rows stay refused — not
    * W1.12 done (honest slice accounting).
+   *
+   * <p>D-116: the unread EXCEPTION/MUTVAR/MVAR/STM/BYTEARRAY family sets and
+   * their predicates were removed; only this array family is read.
    */
   private static final java.util.Set<String> ARRAY_FAMILY = java.util.Set.of(
       "newArray#",
@@ -158,62 +151,9 @@ public final class Primops {
       "indexArray#",
       "indexSmallArray#");
 
-  /** MutVar + pointer-identity primops owned by Goal 0024 / W1.11. */
-  private static final java.util.Set<String> MUTVAR_FAMILY = java.util.Set.of(
-      "newMutVar#",
-      "readMutVar#",
-      "writeMutVar#",
-      "casMutVar#",
-      "reallyUnsafePtrEquality#");
-
-  /** MVar primops owned by Goal 0024 / W1.17 (RTS semantics from W1.3). */
-  private static final java.util.Set<String> MVAR_FAMILY = java.util.Set.of(
-      "newMVar#",
-      "takeMVar#",
-      "tryTakeMVar#",
-      "putMVar#",
-      "tryPutMVar#",
-      "readMVar#",
-      "tryReadMVar#",
-      "isEmptyMVar#");
-
-  /**
-   * STM primops for the W1.4 corpus surface ({@code StmTVarInc} /
-   * {@code StmOrElse}). {@code check#} stays refused.
-   */
-  private static final java.util.Set<String> STM_FAMILY = java.util.Set.of(
-      "atomically#",
-      "retry#",
-      "catchRetry#",
-      "catchSTM#",
-      "newTVar#",
-      "readTVar#",
-      "writeTVar#",
-      "readTVarIO#");
-
-  /** True for the W1.10 exception-family production rows. */
-  public static boolean isExceptionFamily(String name) {
-    return EXCEPTION_FAMILY.contains(name);
-  }
-
   /** True for the W1.12 Array#/SmallArray# production rows. */
   public static boolean isArrayFamily(String name) {
     return ARRAY_FAMILY.contains(name);
-  }
-
-  /** True for the W1.11 MutVar-family production rows. */
-  public static boolean isMutVarFamily(String name) {
-    return MUTVAR_FAMILY.contains(name);
-  }
-
-  /** True for the W1.17 MVar-family production rows. */
-  public static boolean isMVarFamily(String name) {
-    return MVAR_FAMILY.contains(name);
-  }
-
-  /** True for the W1.4 STM-family production rows. */
-  public static boolean isStmFamily(String name) {
-    return STM_FAMILY.contains(name);
   }
 
   /**
@@ -1218,109 +1158,7 @@ public final class Primops {
         List.of(Rep.VOID), need(e, "shrinkSmallMutableArray#")));
   }
 
-  private static final java.util.Set<String> BYTEARRAY_FAMILY = java.util.Set.of(
-      "newByteArray#",
-      "newPinnedByteArray#",
-      "newAlignedPinnedByteArray#",
-      "isMutableByteArrayPinned#",
-      "isByteArrayPinned#",
-      "isByteArrayWeaklyPinned#",
-      "isMutableByteArrayWeaklyPinned#",
-      "shrinkMutableByteArray#",
-      "resizeMutableByteArray#",
-      "unsafeFreezeByteArray#",
-      "unsafeThawByteArray#",
-      "sizeofByteArray#",
-      "sizeofMutableByteArray#",
-      "getSizeofMutableByteArray#",
-      "indexCharArray#",
-      "indexWideCharArray#",
-      "indexIntArray#",
-      "indexWordArray#",
-      "indexFloatArray#",
-      "indexDoubleArray#",
-      "indexInt8Array#",
-      "indexWord8Array#",
-      "indexInt16Array#",
-      "indexWord16Array#",
-      "indexInt32Array#",
-      "indexWord32Array#",
-      "indexInt64Array#",
-      "indexWord64Array#",
-      "indexWord8ArrayAsChar#",
-      "indexWord8ArrayAsWideChar#",
-      "indexWord8ArrayAsInt#",
-      "indexWord8ArrayAsWord#",
-      "indexWord8ArrayAsFloat#",
-      "indexWord8ArrayAsDouble#",
-      "indexWord8ArrayAsInt16#",
-      "indexWord8ArrayAsWord16#",
-      "indexWord8ArrayAsInt32#",
-      "indexWord8ArrayAsWord32#",
-      "indexWord8ArrayAsInt64#",
-      "indexWord8ArrayAsWord64#",
-      "readCharArray#",
-      "readWideCharArray#",
-      "readIntArray#",
-      "readWordArray#",
-      "readFloatArray#",
-      "readDoubleArray#",
-      "readInt8Array#",
-      "readWord8Array#",
-      "readInt16Array#",
-      "readWord16Array#",
-      "readInt32Array#",
-      "readWord32Array#",
-      "readInt64Array#",
-      "readWord64Array#",
-      "readWord8ArrayAsChar#",
-      "readWord8ArrayAsWideChar#",
-      "readWord8ArrayAsInt#",
-      "readWord8ArrayAsWord#",
-      "readWord8ArrayAsFloat#",
-      "readWord8ArrayAsDouble#",
-      "readWord8ArrayAsInt16#",
-      "readWord8ArrayAsWord16#",
-      "readWord8ArrayAsInt32#",
-      "readWord8ArrayAsWord32#",
-      "readWord8ArrayAsInt64#",
-      "readWord8ArrayAsWord64#",
-      "writeCharArray#",
-      "writeWideCharArray#",
-      "writeIntArray#",
-      "writeWordArray#",
-      "writeFloatArray#",
-      "writeDoubleArray#",
-      "writeInt8Array#",
-      "writeWord8Array#",
-      "writeInt16Array#",
-      "writeWord16Array#",
-      "writeInt32Array#",
-      "writeWord32Array#",
-      "writeInt64Array#",
-      "writeWord64Array#",
-      "writeWord8ArrayAsChar#",
-      "writeWord8ArrayAsWideChar#",
-      "writeWord8ArrayAsInt#",
-      "writeWord8ArrayAsWord#",
-      "writeWord8ArrayAsFloat#",
-      "writeWord8ArrayAsDouble#",
-      "writeWord8ArrayAsInt16#",
-      "writeWord8ArrayAsWord16#",
-      "writeWord8ArrayAsInt32#",
-      "writeWord8ArrayAsWord32#",
-      "writeWord8ArrayAsInt64#",
-      "writeWord8ArrayAsWord64#",
-      "compareByteArrays#",
-      "copyByteArray#",
-      "copyMutableByteArray#",
-      "copyMutableByteArrayNonOverlapping#",
-      "setByteArray#"
-  );
-
-  public static boolean isByteArrayFamily(String name) {
-    return BYTEARRAY_FAMILY.contains(name);
-  }
+  // D-116: BYTEARRAY_FAMILY set and isByteArrayFamily removed (unread).
 
   private static void registerByteArrayFamily() {
     Map<String, Emitter> e = new ByteArrayFamily().emitters();

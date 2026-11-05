@@ -67,7 +67,7 @@ final class Structure {
   private void identity(Value node, String path, List<String> allowed, String wrongRule) {
     ArrayList<String> kinds = new ArrayList<>();
     for (String kind : IDENTITY_KINDS) {
-      if (Schema.valid(defs, defs.get(kind), node, depth, path)) {
+      if (Schema.isValid(defs, defs.get(kind), node, depth, path)) {
         kinds.add(kind);
       }
     }
@@ -132,8 +132,10 @@ final class Structure {
           "let-no-escape", Map.of("binds", "V6.5"),
           "con", Map.of("arg_reps", "V6.2"));
 
+  private static final Object ROOT = JstgSchema.root();
+
   void document(Value.Obj doc) {
-    List<Schema.Error> errors = Schema.errors(defs, JstgSchema.root(), doc, depth, "#");
+    List<Schema.Error> errors = Schema.errors(defs, ROOT, doc, depth, "#");
     errors.sort(Schema::compareErrorPaths);
     for (Schema.Error error : errors) {
       Object top = error.path().isEmpty() ? null : error.path().get(0);

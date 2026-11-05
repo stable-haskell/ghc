@@ -46,6 +46,10 @@ final class Semantics {
   private final Map<String, Value> tyconTable = new LinkedHashMap<>();
   private final Map<String, Value> constructorTable = new LinkedHashMap<>();
   private final LinkedHashMap<String, IdentAt> resultTycons = new LinkedHashMap<>();
+  /** Pre-indexed constructor membership per tycon: tycon rendering to member constructor renderings. */
+  private final Map<String, Set<String>> tyconMembers = new LinkedHashMap<>();
+  /** Pre-indexed constructor tags per tycon: tycon rendering to (constructor rendering to tag). */
+  private final Map<String, Map<String, Integer>> tyconConTags = new LinkedHashMap<>();
 
   Semantics(Value.Obj doc, List<Finding> findings, Depth depth) {
     this.doc = doc;
@@ -84,6 +88,15 @@ final class Semantics {
     }
     for (Value entry : Value.items(doc, "constructors")) {
       constructorTable.putIfAbsent(Canonical.rendering(Value.field(entry, "id")), entry);
+    }
+    for (Map.Entry<String, Value> e : tyconTable.entrySet()) {
+      LinkedHashMap<String, Integer> tags = new LinkedHashMap<>();
+      for (Value con : Value.items((Value.Obj) e.getValue(), "constructors")) {
+        String ck = Canonical.rendering(Value.field((Value.Obj) con, "id"));
+        tags.putIfAbsent(ck, ((Value.Num) Value.field((Value.Obj) con, "tag")).number());
+      }
+      tyconMembers.put(e.getKey(), Set.copyOf(tags.keySet()));
+      tyconConTags.put(e.getKey(), Map.copyOf(tags));
     }
   }
 
@@ -683,7 +696,11 @@ final class Semantics {
       }
       Value.Obj foundEntry = (Value.Obj) found;
       int arity = ((Value.Num) Value.field(foundEntry, "rep_arity")).number();
-      if (arity != 0 || !Value.items(foundEntry, "field_reps").isEmpty()) {
+      // D-118: an unboxed constructor entry that omits field_reps triggers V6.6
+      // just like the Python oracle (jstg2/validate.py:847).
+      if (arity != 0
+          || !Value.has(foundEntry, "field_reps")
+          || !Value.items(foundEntry, "field_reps").isEmpty()) {
         add(
             "V6.6",
             where,
@@ -705,17 +722,13 @@ final class Semantics {
     if (alts.isEmpty()) {
       emptyAlts(expr, path);
     }
-    java.util.HashSet<String> tyconConstructors = null;
+    Set<String> tyconConstructors = null;
     if ("alg".equals(Value.text(altType, "t"))) {
       Value tycon = Value.field(altType, "tycon");
       String key = Canonical.rendering(tycon);
       usedTycons.putIfAbsent(key, new IdentAt(tycon, path + "/alt_type/tycon"));
-      Value entry = tyconTable.get(key);
-      if (entry != null) {
-        tyconConstructors = new java.util.HashSet<>();
-        for (Value con : Value.items(entry, "constructors")) {
-          tyconConstructors.add(Canonical.rendering(Value.field((Value.Obj) con, "id")));
-        }
+      if (tyconTable.containsKey(key)) {
+        tyconConstructors = tyconMembers.getOrDefault(key, Set.of());
       }
     } else if ("prim".equals(Value.text(altType, "t"))) {
       rep(Value.text(altType, "rep"), path + "/alt_type/rep");
@@ -984,18 +997,13 @@ final class Semantics {
     }
     for (int k = 0; k < constructors.size(); k++) {
       Value.Obj entry = (Value.Obj) constructors.get(k);
-      Value tycon = tyconTable.get(Canonical.rendering(Value.field(entry, "tycon")));
-      if (tycon == null) {
+      String tyconKey = Canonical.rendering(Value.field(entry, "tycon"));
+      if (!tyconTable.containsKey(tyconKey)) {
         continue;
       }
       String want = Canonical.rendering(Value.field(entry, "id"));
-      ArrayList<Value> listed = new ArrayList<>();
-      for (Value con : Value.items(tycon, "constructors")) {
-        if (Canonical.rendering(Value.field((Value.Obj) con, "id")).equals(want)) {
-          listed.add(con);
-        }
-      }
-      if (listed.isEmpty()) {
+      Map<String, Integer> tags = tyconConTags.getOrDefault(tyconKey, Map.of());
+      if (!tags.containsKey(want)) {
         add(
             "V9.3",
             "#/constructors/" + k + "/tycon",
@@ -1004,14 +1012,7 @@ final class Semantics {
                 + show(Value.field(entry, "id")));
       } else {
         int tag = ((Value.Num) Value.field(entry, "tag")).number();
-        boolean match = false;
-        for (Value con : listed) {
-          if (((Value.Num) Value.field((Value.Obj) con, "tag")).number() == tag) {
-            match = true;
-          }
-        }
-        if (!match) {
-          int listedTag = ((Value.Num) Value.field((Value.Obj) listed.get(0), "tag")).number();
+        if (tags.get(want) != tag) {
           add(
               "V9.3",
               "#/constructors/" + k + "/tag",
@@ -1022,7 +1023,7 @@ final class Semantics {
                   + "; "
                   + show(Value.field(entry, "tycon"))
                   + " lists it with tag "
-                  + listedTag);
+                  + tags.get(want));
         }
       }
     }

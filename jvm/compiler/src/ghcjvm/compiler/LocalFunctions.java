@@ -16,6 +16,7 @@ import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -59,26 +60,55 @@ final class LocalFunctions {
     Scan s = new Scan();
     s.expr(body);
     Map<String, Closure> chosen = new TreeMap<>(s.candidates);
-    boolean changed = true;
-    while (changed) {
-      changed = false;
-      for (String key : List.copyOf(chosen.keySet())) {
-        int arity = chosen.get(key).args().size();
-        for (Occurrence o : s.uses.getOrDefault(key, List.of())) {
-          boolean ok = switch (o.use()) {
-            case CALL -> o.args() == arity;
-            case FREE -> s.joins.contains(o.owner()) || chosen.containsKey(o.owner()) || o.owner().equals(key);
-            case OTHER -> false;
-          };
-          if (!ok) {
-            chosen.remove(key);
-            changed = true;
-            break;
-          }
+    // Reverse-dependency worklist: removing a candidate can only invalidate
+    // FREE uses owned by it, so only its dependents need rechecking.
+    // Preserves the exact greatest-fixed-point semantics without copying the
+    // key set every round.
+    Map<String, Set<String>> dependents = new HashMap<>();
+    for (Map.Entry<String, List<Occurrence>> e : s.uses.entrySet()) {
+      String key = e.getKey();
+      for (Occurrence o : e.getValue()) {
+        if (o.use() == Use.FREE && o.owner() != null) {
+          dependents.computeIfAbsent(o.owner(), k -> new HashSet<>()).add(key);
+        }
+      }
+    }
+    ArrayDeque<String> queue = new ArrayDeque<>();
+    for (String key : chosen.keySet()) {
+      if (hasBadUse(key, chosen.get(key).args().size(), s, chosen)) {
+        queue.add(key);
+      }
+    }
+    while (!queue.isEmpty()) {
+      String key = queue.removeFirst();
+      if (!chosen.containsKey(key)) {
+        continue;
+      }
+      if (!hasBadUse(key, chosen.get(key).args().size(), s, chosen)) {
+        continue;
+      }
+      chosen.remove(key);
+      for (String dep : dependents.getOrDefault(key, Set.of())) {
+        if (chosen.containsKey(dep)) {
+          queue.add(dep);
         }
       }
     }
     return new LocalFunctions(Map.copyOf(chosen));
+  }
+
+  private static boolean hasBadUse(String key, int arity, Scan s, Map<String, Closure> chosen) {
+    for (Occurrence o : s.uses.getOrDefault(key, List.of())) {
+      boolean ok = switch (o.use()) {
+        case CALL -> o.args() == arity;
+        case FREE -> s.joins.contains(o.owner()) || chosen.containsKey(o.owner()) || o.owner().equals(key);
+        case OTHER -> false;
+      };
+      if (!ok) {
+        return true;
+      }
+    }
+    return false;
   }
 
   boolean contains(Ident id) {

@@ -16,8 +16,8 @@ public final class ClassLimits {
   /** Blocks per {@code <init>} shard ({@code initInfos$k}); envelope: 1818 (CS1-2 option b). */
   public static final int SHARD_BLOCKS = 1818;
 
-  /** Blocks per {@code run} shard ({@code runRange$k}); envelope: 2000. */
-  public static final int RUN_SHARD_BLOCKS = 2000;
+  /** Blocks per {@code run} shard ({@code runRange$k}); envelope: 250 (OPT-01: under HotSpot 8K HugeMethodLimit). */
+  public static final int RUN_SHARD_BLOCKS = 250;
 
   /**
    * Worst-case {@code <init>} bytes per block: {@code dup}/{@code aload} (1) +

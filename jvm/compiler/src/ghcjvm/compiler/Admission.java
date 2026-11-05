@@ -1002,7 +1002,7 @@ public final class Admission {
   }
 
   /** Preserve lookup-time classification, including malformed-RHS behavior. */
-  private static Top classify(Doc doc, Bind bind) {
+  static Top classify(Doc doc, Bind bind) {
     if (bind.rhs() instanceof Closure closure && isThunkShape(closure)) {
       return new Top(TopKind.THUNK, 0, doc, bind);
     }
@@ -1041,7 +1041,7 @@ public final class Admission {
             c.ccs(cl.ccs());
             c.resultCapacity(cl.typeReps());
             c.known = LocalFunctions.of(cl.body());
-            c.expr(cl.body(), Map.of());
+            c.expr(cl.body(), new HashMap<>());
             c.heapThunkResult(cl);
             c.results(cl.body(), cl.typeReps());
             break;
@@ -1142,6 +1142,27 @@ public final class Admission {
     final Map<String, Integer> joinArity = new HashMap<>();
     final Map<String, List<Rep>> localReps = new HashMap<>();
     LocalFunctions known = LocalFunctions.NONE;
+
+    /** Rollback log entry for the mutable scope map (avoids O(D^2) copies). */
+    private record EnvUndo(String key, Local prev, boolean had) {}
+
+    private void putScope(Map<String, Local> env, List<EnvUndo> log, String key, Local val) {
+      boolean had = env.containsKey(key);
+      Local prev = env.get(key);
+      log.add(new EnvUndo(key, prev, had));
+      env.put(key, val);
+    }
+
+    private void rollbackScope(Map<String, Local> env, List<EnvUndo> log, int mark) {
+      for (int i = log.size() - 1; i >= mark; i--) {
+        EnvUndo u = log.remove(i);
+        if (u.had()) {
+          env.put(u.key(), u.prev());
+        } else {
+          env.remove(u.key());
+        }
+      }
+    }
 
     Check(Doc doc, Ident binding, List<String> declaredUnsupported) {
       this.doc = doc;
@@ -1765,11 +1786,11 @@ public final class Admission {
               }
             }
           }
-          Map<String, Local> inner = new HashMap<>(env);
-          inner.put(c.binder().id().key(), Local.VALUE);
+          List<EnvUndo> caseLog = new ArrayList<>();
+          putScope(env, caseLog, c.binder().id().key(), Local.VALUE);
           localReps.put(c.binder().id().key(), c.binder().reps());
           for (Alt alt : c.alts()) {
-            Map<String, Local> altEnv = new HashMap<>(inner);
+            int altMark = caseLog.size();
             if (alt.c().equals("data")) {
               Constructor constructor = con(alt.con());
               boxedConstructorBinders(constructor, alt.binders());
@@ -1783,74 +1804,122 @@ public final class Admission {
             }
             for (Binder b : alt.binders()) {
               reps(b.reps(), "alternative binder");
-              altEnv.put(b.id().key(), Local.VALUE);
+              putScope(env, caseLog, b.id().key(), Local.VALUE);
               localReps.put(b.id().key(), b.reps());
             }
-            expr(alt.rhs(), altEnv);
+            expr(alt.rhs(), env);
+            rollbackScope(env, caseLog, altMark);
           }
+          rollbackScope(env, caseLog, 0);
         }
         case LetE let -> {
-          Map<String, Local> inner = new HashMap<>(env);
           // R-2: register every binder's reps before funValueCapacity, so a
           // mutual fun-value group is not refused solely because of bind order.
           for (Bind b : let.binds()) {
             reps(b.binder().reps(), "let binder");
             localReps.put(b.binder().id().key(), b.binder().reps());
           }
+          List<Local> kinds = new ArrayList<>(let.binds().size());
           for (Bind b : let.binds()) {
             if (let.noEscape() && b.rhs() instanceof Closure cl) {
-              inner.put(b.binder().id().key(), Local.JOIN);
+              kinds.add(Local.JOIN);
               joinArity.put(b.binder().id().key(), cl.args().size());
             } else if (b.rhs() instanceof ConRhs) {
               if (let.rec() && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
                 refuse("recursive let-bound constructors");
               }
-              inner.put(b.binder().id().key(), Local.CON_VALUE);
+              kinds.add(Local.CON_VALUE);
             } else if (known.contains(b.binder().id())) {
-              inner.put(b.binder().id().key(), Local.FUNCTION);
+              kinds.add(Local.FUNCTION);
             } else if (b.rhs() instanceof Closure cl && isThunkShape(cl)) {
-              inner.put(b.binder().id().key(), Local.THUNK);
+              kinds.add(Local.THUNK);
             } else if (b.rhs() instanceof Closure cl && isFunValueShape(cl)) {
-              inner.put(b.binder().id().key(), Local.FUN_VALUE);
+              kinds.add(Local.FUN_VALUE);
               funValueCapacity(b.binder().id(), cl);
             } else {
               Closure cl = (Closure) b.rhs();
               refuse("let-bound closure " + b.binder().id() + " is " + cl.update() + " (a thunk or function value)");
             }
           }
-          for (Bind b : let.binds()) {
-            Map<String, Local> rhsEnv = let.rec() || let.noEscape() ? inner : env;
-            switch (b.rhs()) {
-              case Closure cl -> {
-                ccs(cl.ccs());
-                Map<String, Local> bodyEnv = new HashMap<>(rhsEnv);
-                for (Binder a : cl.args()) {
-                  reps(a.reps(), let.noEscape() ? "join argument" : "local function argument");
-                  bodyEnv.put(a.id().key(), Local.VALUE);
-                  localReps.put(a.id().key(), a.reps());
+          if (let.rec() || let.noEscape()) {
+            List<EnvUndo> letLog = new ArrayList<>();
+            for (int i = 0; i < let.binds().size(); i++) {
+              putScope(env, letLog, let.binds().get(i).binder().id().key(), kinds.get(i));
+            }
+            for (Bind b : let.binds()) {
+              switch (b.rhs()) {
+                case Closure cl -> {
+                  ccs(cl.ccs());
+                  int argMark = letLog.size();
+                  for (Binder a : cl.args()) {
+                    reps(a.reps(), let.noEscape() ? "join argument" : "local function argument");
+                    putScope(env, letLog, a.id().key(), Local.VALUE);
+                    localReps.put(a.id().key(), a.reps());
+                  }
+                  if (!let.noEscape() && known.contains(b.binder().id())) {
+                    capacity(b.binder().id(), cl.args());
+                  }
+                  expr(cl.body(), env);
+                  rollbackScope(env, letLog, argMark);
+                  if (!let.noEscape() && isThunkShape(cl)) {
+                    heapThunkResult(cl);
+                  }
                 }
-                if (!let.noEscape() && known.contains(b.binder().id())) {
-                  capacity(b.binder().id(), cl.args());
+                case ConRhs con -> {
+                  ccs(con.ccs());
+                  if (!con.ticks().isEmpty()) {
+                    needFeature("ticks", "ticks");
+                  }
+                  Constructor constructor = con(con.con());
+                  for (Arg a : con.args()) {
+                    arg(a, env);
+                  }
+                  boxedConstructorArgs(constructor, con.args());
                 }
-                expr(cl.body(), bodyEnv);
-                if (!let.noEscape() && isThunkShape(cl)) {
-                  heapThunkResult(cl);
-                }
-              }
-              case ConRhs con -> {
-                ccs(con.ccs());
-                if (!con.ticks().isEmpty()) {
-                  needFeature("ticks", "ticks");
-                }
-                Constructor constructor = con(con.con());
-                for (Arg a : con.args()) {
-                  arg(a, rhsEnv);
-                }
-                boxedConstructorArgs(constructor, con.args());
               }
             }
+            expr(let.body(), env);
+            rollbackScope(env, letLog, 0);
+          } else {
+            for (Bind b : let.binds()) {
+              switch (b.rhs()) {
+                case Closure cl -> {
+                  ccs(cl.ccs());
+                  List<EnvUndo> argLog = new ArrayList<>();
+                  for (Binder a : cl.args()) {
+                    reps(a.reps(), "local function argument");
+                    putScope(env, argLog, a.id().key(), Local.VALUE);
+                    localReps.put(a.id().key(), a.reps());
+                  }
+                  if (known.contains(b.binder().id())) {
+                    capacity(b.binder().id(), cl.args());
+                  }
+                  expr(cl.body(), env);
+                  rollbackScope(env, argLog, 0);
+                  if (isThunkShape(cl)) {
+                    heapThunkResult(cl);
+                  }
+                }
+                case ConRhs con -> {
+                  ccs(con.ccs());
+                  if (!con.ticks().isEmpty()) {
+                    needFeature("ticks", "ticks");
+                  }
+                  Constructor constructor = con(con.con());
+                  for (Arg a : con.args()) {
+                    arg(a, env);
+                  }
+                  boxedConstructorArgs(constructor, con.args());
+                }
+              }
+            }
+            List<EnvUndo> bodyLog = new ArrayList<>();
+            for (int i = 0; i < let.binds().size(); i++) {
+              putScope(env, bodyLog, let.binds().get(i).binder().id().key(), kinds.get(i));
+            }
+            expr(let.body(), env);
+            rollbackScope(env, bodyLog, 0);
           }
-          expr(let.body(), inner);
         }
         case TickE t -> needFeature("ticks", "tick " + t.tick());
       }

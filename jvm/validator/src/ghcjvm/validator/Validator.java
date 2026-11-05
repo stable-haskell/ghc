@@ -68,6 +68,9 @@ public final class Validator {
   /** Stack reserved for the validation worker thread; bounds recursion, never the verdict. */
   private static final long VALIDATOR_STACK_BYTES = 256L * 1024L * 1024L;
 
+  /** Reused immutable schema definitions (built once, not per Validator.run). */
+  private static final Map<String, Object> DEFS = JstgSchema.definitions();
+
   /**
    * Validates one JSTG v2 document given as bytes.
    *
@@ -164,7 +167,7 @@ public final class Validator {
     }
 
     Depth depth = new Depth();
-    Map<String, Object> defs = JstgSchema.definitions();
+    Map<String, Object> defs = DEFS;
     Header.profile(doc, findings);
     Header.interfaceSection(doc, findings);
     new Structure(defs, findings, depth).document(doc);
