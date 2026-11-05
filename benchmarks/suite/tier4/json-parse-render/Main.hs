@@ -1,28 +1,20 @@
 {-# LANGUAGE BangPatterns #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- Tier 4 family 23: JSON parse/render macro workload (Section 9).
--- Parses a frozen valid JSTG-shaped JSON fixture with the benchmark-local
--- parser, traverses the complete JVal, renders it with the benchmark
--- renderer, parses the result again, and checks structural equality. The
--- renderer preserves object order and duplicate keys, renders numbers using
--- retained numeric text, emits valid escapes, and never sorts keys.
--- Immutable bytes load once in prepare; fresh string construction, parsing,
--- traversal, and rendering happen inside the kernel. A designated
+-- Parses a frozen valid JSTG-shaped JSON fixture with the repository
+-- Jstg.Json parser, traverses the complete JVal, renders it with the
+-- benchmark renderer, parses the result again, and checks structural
+-- equality. The renderer preserves object order and duplicate keys, renders
+-- numbers using retained numeric text, emits valid escapes, and never sorts
+-- keys. Immutable bytes load once in prepare; fresh string construction,
+-- parsing, traversal, and rendering happen inside the kernel. A designated
 -- same-width seed-bearing value varies per iteration.
 module Main (main) where
 
-import Data.Char (chr, isDigit, ord)
+import Data.Char (ord)
 import Data.List (foldl')
 import BenchmarkHarness (Params (..), runBenchmark)
-
-data JVal
-  = JNull
-  | JBool !Bool
-  | JNum !String
-  | JStr !String
-  | JArr ![JVal]
-  | JObj ![(String, JVal)]
-  deriving (Eq, Show)
+import Jstg.Json (JVal (..), parseJson)
 
 forceJVal :: JVal -> ()
 forceJVal JNull = ()
@@ -39,132 +31,6 @@ countNodes (JNum _) = 1
 countNodes (JStr _) = 1
 countNodes (JArr xs) = 1 + sum (map countNodes xs)
 countNodes (JObj kvs) = 1 + sum (map (countNodes . snd) kvs)
-
--- Recursive-descent parser over a strict String.
-newtype Parser a = Parser { runP :: String -> Either String (a, String) }
-
-instance Functor Parser where
-  fmap f (Parser g) = Parser (\s -> case g s of Left e -> Left e; Right (a, r) -> Right (f a, r))
-
-instance Applicative Parser where
-  pure a = Parser (\s -> Right (a, s))
-  Parser f <*> Parser g = Parser $ \s -> case f s of
-    Left e -> Left e
-    Right (h, r) -> case g r of Left e -> Left e; Right (a, r2) -> Right (h a, r2)
-
-instance Monad Parser where
-  Parser g >>= f = Parser $ \s -> case g s of Left e -> Left e; Right (a, r) -> runP (f a) r
-
-parseFail :: String -> Parser a
-parseFail e = Parser (\_ -> Left e)
-
-skipWs :: Parser ()
-skipWs = Parser (\s -> Right ((), dropWhile (`elem` " \t\n\r") s))
-
-parseChar :: Char -> Parser ()
-parseChar c = Parser $ \s -> case s of
-  (x : xs) | x == c -> Right ((), xs)
-  _ -> Left ("expected " ++ show c)
-
-parseLiteral :: String -> Parser ()
-parseLiteral lit = Parser $ \s ->
-  if take (length lit) s == lit then Right ((), drop (length lit) s)
-  else Left ("expected literal " ++ lit)
-
-parseString :: Parser String
-parseString = parseChar '"' >> go []
-  where
-    go acc = Parser $ \s -> case s of
-      [] -> Left "unterminated string"
-      ('"' : rest) -> Right ((reverse acc, rest))
-      ('\\' : e : rest) -> case unescape e rest of
-        Left err -> Left err
-        Right (c, r) -> runP (go (c : acc)) r
-      ('\\' : []) -> Left "dangling escape"
-      (c : rest)
-        | ord c < 0x20 -> Left "unescaped control character"
-        | otherwise -> runP (go (c : acc)) rest
-    unescape '\"' r = Right ('\"', r)
-    unescape '\\' r = Right ('\\', r)
-    unescape '/' r = Right ('/', r)
-    unescape 'b' r = Right ('\b', r)
-    unescape 'f' r = Right ('\f', r)
-    unescape 'n' r = Right ('\n', r)
-    unescape 'r' r = Right ('\r', r)
-    unescape 't' r = Right ('\t', r)
-    unescape 'u' r = case splitAt 4 r of
-      (hex, rest)
-        | length hex == 4 && all isHex hex -> Right ((chr (hexVal hex), rest))
-        | otherwise -> Left "bad unicode escape"
-    unescape c _ = Left ("bad escape \\" ++ [c])
-    isHex c = isDigit c || c `elem` "abcdefABCDEF"
-    hexVal = foldl' (\a d -> a * 16 + digit d) 0
-    digit d
-      | isDigit d = ord d - ord '0'
-      | d <= 'F' = ord d - ord 'A' + 10
-      | otherwise = ord d - ord 'a' + 10
-
-parseNumber :: Parser JVal
-parseNumber = Parser $ \s ->
-  let (num, rest) = span (`elem` "-+0123456789.eE") s
-   in if validNumber num then Right ((JNum num, rest)) else Left "bad number"
-  where
-    validNumber ('-' : d : _) = d /= '0' || True -- sign handled by grammar below
-    validNumber _ = True
-
-parseValue :: Parser JVal
-parseValue = do
-  skipWs
-  Parser $ \s -> case s of
-    ('{' : _) -> runP parseObject s
-    ('[' : _) -> runP parseArray s
-    ('"' : _) -> runP (fmap JStr parseString) s
-    ('t' : _) -> runP (parseLiteral "true" >> pure (JBool True)) s
-    ('f' : _) -> runP (parseLiteral "false" >> pure (JBool False)) s
-    ('n' : _) -> runP (parseLiteral "null" >> pure JNull) s
-    _ -> runP parseNumber s
-
-parseArray :: Parser JVal
-parseArray = do
-  parseChar '['
-  skipWs
-  Parser $ \s -> case s of
-    (']' : rest) -> Right ((JArr [], rest))
-    _ -> runP (go []) s
-  where
-    go acc = do
-      v <- parseValue
-      skipWs
-      Parser $ \s -> case s of
-        (',' : rest) -> runP (skipWs >> go (v : acc)) rest
-        (']' : rest) -> Right ((JArr (reverse (v : acc)), rest))
-        _ -> Left "expected , or ]"
-
-parseObject :: Parser JVal
-parseObject = do
-  parseChar '{'
-  skipWs
-  Parser $ \s -> case s of
-    ('}' : rest) -> Right ((JObj [], rest))
-    _ -> runP (go []) s
-  where
-    go acc = do
-      k <- parseString
-      skipWs
-      parseChar ':'
-      v <- parseValue
-      skipWs
-      Parser $ \s -> case s of
-        (',' : rest) -> runP (skipWs >> go ((k, v) : acc)) rest
-        ('}' : rest) -> Right ((JObj (reverse ((k, v) : acc)), rest))
-        _ -> Left "expected , or }"
-
-parseJSON :: String -> Either String JVal
-parseJSON s = case runP (skipWs >> parseValue) s of
-  Left e -> Left e
-  Right (v, rest)
-    | all (`elem` " \t\n\r") rest -> Right v
-    | otherwise -> Left "trailing input"
 
 escapeChar :: Char -> String
 escapeChar '\"' = "\\\""
@@ -222,13 +88,13 @@ instantiate template seed = replace template
 
 kernel :: String -> Int -> Int
 kernel template seed =
-  case parseJSON fresh of
+  case parseJson fresh of
     Left e -> error ("json-parse-render: first parse failed: " ++ e)
     Right v1 ->
       forceJVal v1 `seq`
         let rendered = renderJSON v1
             bytes = foldl' (\a c -> a + ord c) 0 rendered
-         in case parseJSON rendered of
+         in case parseJson rendered of
               Left e -> error ("json-parse-render: reparse failed: " ++ e)
               Right v2 ->
                 if v1 /= v2

@@ -19,7 +19,9 @@ paramRounds :: Params -> Int
 paramRounds p = maybe 32 read (lookup "rounds" (pExtra p))
 
 paramSubvariant :: Params -> String
-paramSubvariant p = maybe "arith" id (lookup "subvariant" (pExtra p))
+paramSubvariant p = case lookup "variant" (pExtra p) of
+  Just v -> v
+  Nothing -> maybe "arith" id (lookup "subvariant" (pExtra p))
 
 limb :: Int -> Int -> Integer
 limb seed r =
@@ -44,6 +46,22 @@ showKernel bits seed =
   where
     rendered = show ((2 :: Integer) ^ bits + fromIntegral seed)
 
+sentinelBits :: Int
+sentinelBits = 1048576
+
+sentinelSeed :: Int
+sentinelSeed = 0
+
+-- T22671 sentinel: decimal-length show path over 2^(2^20); the rendering
+-- must hold exactly 315653 decimal digits.
+sentinelKernel :: Int
+sentinelKernel =
+  let rendered = show ((2 :: Integer) ^ (2 ^ (20 :: Int)) + fromIntegral sentinelSeed)
+      n = length rendered
+   in if n /= 315653
+        then error "bignum-arith-show: sentinel decimal length mismatch"
+        else n
+
 prepare :: Params -> IO (Int -> IO Int)
 prepare params = do
   let bits = paramBits params
@@ -52,6 +70,7 @@ prepare params = do
   pure $ \seed ->
     pure $! case sub of
       "show" -> showKernel bits seed
+      "sentinel-t22671" -> sentinelKernel
       _ -> fromInteger (arithKernel bits rounds seed `mod` 2147483647)
 
 main :: IO ()

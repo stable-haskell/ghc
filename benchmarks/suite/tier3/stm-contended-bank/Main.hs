@@ -28,6 +28,7 @@ retryRound seed = do
   full <- newTVarIO (10 :: Int)
   gate <- newEmptyMVar
   waiterDone <- newEmptyMVar
+  funderDone <- newEmptyMVar
   _ <- forkIO $ do
     v <- atomically $ do
       e <- readTVar empty
@@ -36,6 +37,7 @@ retryRound seed = do
   _ <- forkIO $ do
     takeMVar gate
     atomically $ writeTVar empty (7 :: Int)
+    putMVar funderDone ()
   -- orElse probe before funding: full wins deterministically.
   picked <- atomically $
     (readTVar empty >>= \e -> if e > 0 then pure e else retry)
@@ -43,6 +45,7 @@ retryRound seed = do
   when (picked /= 10) (error "stm-contended-bank: orElse picked wrong account")
   putMVar gate ()
   funded <- takeMVar waiterDone
+  takeMVar funderDone
   when (funded /= 7) (error "stm-contended-bank: retry wake value mismatch")
   pure (seed + picked + funded)
 

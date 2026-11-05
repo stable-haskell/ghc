@@ -10,7 +10,7 @@
 -- local implementation keeps the core ADT workload package-free.
 module Main (main) where
 
-import Data.List (foldl', nub, sort)
+import Data.List (foldl')
 import BenchmarkHarness (Params (..), runBenchmark)
 
 data Color = R | B deriving (Eq, Show)
@@ -69,10 +69,27 @@ nextLCG s i =
     ((fromIntegral s * 1103515245 + 12345 + fromIntegral i * 1013904223)
       `mod` 2147483648 :: Integer)
 
+-- Direct invariant checks over the tree shape: equal black heights on
+-- every path, no red/red edges, and a strictly ordered inorder walk.
+-- No sorting or nub inside the timed kernel.
+checkNoRedRed :: Tree -> Bool
+checkNoRedRed E = True
+checkNoRedRed (T col a _ _ b) =
+  (col == B || not (isRedT a || isRedT b)) && checkNoRedRed a && checkNoRedRed b
+  where
+    isRedT (T R _ _ _ _) = True
+    isRedT _ = False
+
+checkStrictlyOrdered :: [Int] -> Bool
+checkStrictlyOrdered [] = True
+checkStrictlyOrdered [_] = True
+checkStrictlyOrdered (x : y : rest) = x < y && checkStrictlyOrdered (y : rest)
+
 kernel :: Int -> Int -> Int
 kernel nkeys seed
   | blackHeight tree < 0 = error "rb-tree-map: red/black invariant violation"
-  | inorderKeys /= sort (nub keys_) = error "rb-tree-map: ordering violation"
+  | not (checkNoRedRed tree) = error "rb-tree-map: red/red violation"
+  | not (checkStrictlyOrdered inorderKeys) = error "rb-tree-map: ordering violation"
   | otherwise = valuesSum + foldl' (+) 0 hits
   where
     keys_ = [nextLCG seed i `mod` (2 * nkeys) | i <- [0 .. nkeys - 1]]

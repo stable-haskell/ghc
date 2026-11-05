@@ -52,6 +52,8 @@ int main(int argc, char **argv) {
     HsInt status = benchEntry();
     uint64_t t_main = now_ns();
 
+    fflush(stdout);
+    fflush(stderr);
     hs_exit();
     uint64_t t_exit = now_ns();
 

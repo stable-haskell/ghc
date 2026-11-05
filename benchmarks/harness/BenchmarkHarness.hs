@@ -139,7 +139,7 @@ runBenchmark name prepare = do
           , "iterations " ++ show n
           , "seed_base " ++ show (pSeedBase params)
           ]
-          ++ (if null extra then ["note " ++ extra] else [])
+          ++ (if null extra then [] else ["note " ++ extra])
           ++ [ printf "sample %d seed=%d result=%d wall_ns=%d" i s r d
              | (i, (s, (r, d))) <- zip [0 :: Int ..] (zip seeds timed) ]
         ))

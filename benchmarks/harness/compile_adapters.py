@@ -51,12 +51,14 @@ def build_command(
     java: str = "java",
     scope: str = "backend",
     prune: str = "host-assisted",
+    include_dirs: tuple[Path, ...] | list[Path] = (),
 ) -> list[str]:
     """Build the timed invocation argv for one compiler category.
 
     Raises CompileRefused for unsupported combinations (Stage 2 backend-only
     never accepts .hs input; a missing daemon socket is not silently served
-    by a CLI fallback).
+    by a CLI fallback; source_composite is a two-step pipeline built by
+    build_composite_steps, never a single pseudo-executable).
     """
     if compiler not in COMPILERS:
         raise CompileRefused(f"unknown compiler category: {compiler}")
@@ -64,16 +66,21 @@ def build_command(
         raise CompileRefused(f"unsupported opt level: {opt}")
 
     if compiler == "native-ghc":
-        return [
+        argv = [
             tool,
             f"-{opt}",
             "-rtsopts",
+        ]
+        for inc in include_dirs:
+            argv.append(f"-i{inc}")
+        argv += [
             "-outputdir",
             str(output.parent / "native-objects"),
             "-o",
             str(output),
             str(source),
         ]
+        return argv
     if compiler == "jvm-stage1-cli":
         # Cold Stage 1 must be explicitly --no-daemon; a daemon-served build
         # under this label would misattribute server work to CLI latency.
@@ -103,16 +110,47 @@ def build_command(
             argv += ["--prune" if prune == "host-assisted" else "--pure-haskell-prune"]
             return argv + ["-o", str(output), str(source)]
         if scope == "source_composite":
-            # Pinned native frontend .hs -> JSTG, then Stage 2 JSTG -> JAR.
-            # Labelled composite; never called a JVM-hosted Haskell frontend.
-            return [
-                "COMPOSITE",
-                f"native-frontend:{tool}",
-                f"stage2:{stage2_jar}",
-                str(source),
-                str(output),
-            ]
+            raise CompileRefused(
+                "source_composite is a two-step pipeline "
+                "(native frontend .hs -> JSTG, then Stage 2 JSTG -> JAR); "
+                "use build_composite_steps, never a COMPOSITE executable"
+            )
         raise CompileRefused(f"unknown stage2 scope: {scope}")
+
+
+def build_composite_steps(
+    *,
+    stage1_tool: str,
+    stage2_jar: Path,
+    source: Path,
+    output: Path,
+    opt: str = "O1",
+    repo_root: Path | None = None,
+    java: str = "java",
+    prune: str = "host-assisted",
+) -> tuple[list[str], Path, list[str]]:
+    """Two real sequential steps for the source_composite measurement.
+
+    Step 1 runs the pinned native frontend (``ghc-jvm-frontend --jstg-out``)
+    on the .hs source to emit ``<Module>.jstg.json``. Step 2 runs
+    ``java -jar <stage2>`` on that JSTG document to produce the program JAR.
+    Returns (step1_argv, jstg_path, step2_argv). Labelled composite; the
+    frontend step is never called a JVM-hosted Haskell frontend.
+    """
+    if source.suffix != ".hs":
+        raise CompileRefused(
+            "source_composite step 1 requires .hs input, "
+            f"not {source.suffix}"
+        )
+    jstg_dir = output.parent / "stage1-jstg"
+    jstg_path = jstg_dir / (source.stem + ".jstg.json")
+    step1 = [stage1_tool, "--jstg-out", str(jstg_dir), f"-{opt}", str(source)]
+    step2 = [java, "-jar", str(stage2_jar)]
+    if repo_root is not None:
+        step2 += ["--repo-root", str(repo_root)]
+    step2 += ["--prune" if prune == "host-assisted" else "--pure-haskell-prune"]
+    step2 += ["-o", str(output), str(jstg_path)]
+    return (step1, jstg_path, step2)
     # jvm-java-batch: separate optional Java backend variant.
     argv = [tool, "--admission-trace", f"-{opt}"]
     if repo_root is not None:

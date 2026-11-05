@@ -60,15 +60,22 @@ asyncRound = mask $ \restore -> do
   takeMVar done
 
 -- Non-allocating-loop cancellation with a bounded watchdog (O0 subvariant).
+-- The stop flag is always signaled and the worker's done ack is always
+-- consumed before the kernel returns; the watchdog kill fires only when
+-- the worker fails to observe the stop.
 cancelRound :: IO Int
 cancelRound = do
   stop <- newEmptyMVar
   done <- newEmptyMVar
   tid <- forkIO (spin stop done)
-  -- Bounded watchdog: the kill must land promptly.
-  r <- timeout 5_000_000 (killThread tid >> putMVar done () >> pure ())
+  -- Signal the stop, then join the worker through its done ack.
+  putMVar stop ()
+  r <- timeout 5_000_000 (takeMVar done)
   case r of
-    Nothing -> error "exception-catch-unwind: watchdog expired"
+    Nothing -> do
+      killThread tid
+      _ <- timeout 5_000_000 (takeMVar done)
+      error "exception-catch-unwind: watchdog expired"
     Just _ -> pure 1
   where
     spin stop done = loop

@@ -8,13 +8,19 @@ present; otherwise uses a POSIX process-group collector in this module.
 """
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+SUPERVISOR_SRC = Path(__file__).with_name("bench_supervisor.c")
+SUPERVISOR_CACHE = Path("/private/tmp/ghc-jvm-bench-supervisor")
 
 try:
     import resource as _resource
@@ -88,6 +94,173 @@ def _own_process_group() -> None:
     os.setpgid(0, 0)
 
 
+def ensure_supervisor_binary(cache_dir: Path | None = None) -> Path | None:
+    """Compile bench_supervisor.c once and cache the binary.
+
+    Prefers the shared ``/private/tmp/ghc-jvm-bench-supervisor`` cache and
+    falls back to ``cache_dir`` (typically the campaign output directory)
+    when the shared location is not writable. Returns the binary path, or
+    None when no C toolchain is available (the Python wait4 fallback is
+    used instead).
+    """
+    candidates = [SUPERVISOR_CACHE]
+    if cache_dir is not None:
+        candidates.append(Path(cache_dir) / "bench_supervisor")
+    for candidate in candidates:
+        try:
+            if (
+                candidate.is_file()
+                and candidate.stat().st_mtime >= SUPERVISOR_SRC.stat().st_mtime
+                and os.access(candidate, os.X_OK)
+            ):
+                return candidate
+        except OSError:
+            continue
+    cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+    if cc is None or not SUPERVISOR_SRC.is_file():
+        return None
+    defines = (
+        ["-DPLATFORM_RSS_KB=1"]
+        if sys.platform != "darwin"
+        else []
+    )
+    for candidate in candidates:
+        try:
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            proc = subprocess.run(
+                [cc, "-O2", "-std=c11", *defines,
+                 str(SUPERVISOR_SRC), "-o", str(candidate)],
+                capture_output=True,
+                timeout=120.0,
+            )
+            if proc.returncode == 0 and candidate.is_file():
+                candidate.chmod(0o755)
+                return candidate
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return None
+
+
+def _run_via_supervisor(
+    supervisor: Path,
+    argv: list[str],
+    *,
+    timeout_s: float,
+    stdout_limit: int,
+    stderr_limit: int,
+    platform: str,
+    env: dict | None,
+    cwd: Path | None,
+) -> SupervisedResult | None:
+    """Invoke the compiled supervisor; None when it cannot run."""
+    try:
+        tmp = Path(tempfile.mkdtemp(prefix="ghc-jvm-supervisor-"))
+        cmd = [
+            str(supervisor),
+            "--out", str(tmp),
+            "--stdout-limit", str(stdout_limit),
+            "--stderr-limit", str(stderr_limit),
+            "--timeout-ms", str(int(timeout_s * 1000)),
+            "--",
+            *argv,
+        ]
+        start_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=timeout_s + 30.0,
+                env=env,
+                cwd=str(cwd) if cwd is not None else None,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        wall_ns = time.clock_gettime(time.CLOCK_MONOTONIC) - start_ns
+        try:
+            report = json.loads(proc.stdout.decode("utf-8").splitlines()[-1])
+        except (IndexError, ValueError, UnicodeDecodeError):
+            return None
+        kind = str(report.get("exit_kind", "exit"))
+        if kind not in ("exit", "signal", "timeout"):
+            return None
+        stdout = _read_bounded(tmp / "stdout.bin", stdout_limit)
+        stderr = _read_bounded(tmp / "stderr.bin", stderr_limit)
+        return SupervisedResult(
+            wall_ns=int(report.get("wall_ns", wall_ns)),
+            user_cpu_ns=_as_ns(report.get("user_cpu_ns")),
+            system_cpu_ns=_as_ns(report.get("system_cpu_ns")),
+            peak_rss_bytes=_as_int(report.get("peak_rss_bytes")),
+            exit_kind=kind,
+            exit_code=_as_int(report.get("exit_code"))
+            if kind == "exit" else None,
+            signal_number=_as_int(report.get("signal"))
+            if kind == "signal" else None,
+            stdout=stdout[0],
+            stderr=stderr[0],
+            stdout_truncated=bool(report.get("stdout_truncated", stdout[1])),
+            stderr_truncated=bool(report.get("stderr_truncated", stderr[1])),
+            censored=kind == "timeout",
+        )
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _read_bounded(path: Path, limit: int) -> tuple[bytes, bool]:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return (b"", False)
+    return truncate_bytes(data, limit)
+
+
+def _as_int(value: object) -> int | None:
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_ns(value: object) -> int | None:
+    ivalue = _as_int(value)
+    if ivalue is None or ivalue < 0:
+        return None
+    return ivalue
+
+
+def _wait4_reap(
+    pid: int,
+    *,
+    timeout_s: float,
+) -> tuple[str, int, object | None]:
+    """Reap one child PID with wait4 and a monotonic deadline.
+
+    Returns (kind, status, rusage-or-None). On expiry the whole process
+    group is killed and the reap is retried synchronously; the caller
+    classifies the outcome as a timeout.
+    """
+    deadline = time.clock_gettime(time.CLOCK_MONOTONIC) + timeout_s
+    while True:
+        try:
+            wpid, status, ru = os.wait4(pid, os.WNOHANG)
+        except InterruptedError:
+            continue
+        except ChildProcessError:
+            return ("gone", 0, None)
+        if wpid == pid:
+            return ("reaped", status, ru)
+        if time.clock_gettime(time.CLOCK_MONOTONIC) >= deadline:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                _, status, ru = os.wait4(pid, 0)
+            except (InterruptedError, ChildProcessError):
+                return ("timeout", 0, None)
+            return ("timeout", status, ru)
+        time.sleep(0.005)
+
+
 def run_supervised(
     argv: list[str],
     *,
@@ -97,85 +270,139 @@ def run_supervised(
     platform: str | None = None,
     env: dict | None = None,
     cwd: Path | None = None,
+    supervisor: Path | str | None = None,
+    supervisor_dir: Path | str | None = None,
 ) -> SupervisedResult:
     """Run argv once in a dedicated process group with bounded cleanup.
 
-    Measures CLOCK_MONOTONIC wall time around the child lifetime, reaps with
-    resource usage where available, and kills the whole group (killpg) on
-    timeout so no descendant survives the supervisor.
+    Measures CLOCK_MONOTONIC wall time around the child lifetime, reaps the
+    child PID directly with wait4-style per-child ru_utime/ru_stime/ru_maxrss
+    (never cumulative RUSAGE_CHILDREN counters), and kills the whole group
+    (killpg) on timeout and after a clean reap so no descendant survives.
+    Prefers the compiled bench_supervisor binary; the Python path below is
+    an equivalent fallback using os.wait4 on the child PID.
     """
     if platform is None:
         platform = "darwin" if sys.platform == "darwin" else "linux"
+    if supervisor is None:
+        supervisor = ensure_supervisor_binary(
+            Path(supervisor_dir) if supervisor_dir is not None else None
+        )
+    if supervisor is not None:
+        via = _run_via_supervisor(
+            Path(supervisor),
+            list(argv),
+            timeout_s=timeout_s,
+            stdout_limit=stdout_limit,
+            stderr_limit=stderr_limit,
+            platform=platform,
+            env=env,
+            cwd=cwd,
+        )
+        if via is not None:
+            return via
+    # Python fallback: file-backed child output plus os.wait4 on the child
+    # PID for genuine per-child CPU/RSS accounting.
     start_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
-    proc = subprocess.Popen(
-        argv,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        stdin=subprocess.DEVNULL,
-        preexec_fn=_own_process_group,
-        env=env,
-        cwd=str(cwd) if cwd is not None else None,
-    )
+    out_tmp = tempfile.TemporaryFile(prefix="ghc-jvm-bench-out-")
+    err_tmp = tempfile.TemporaryFile(prefix="ghc-jvm-bench-err-")
     try:
-        raw_out, raw_err = proc.communicate(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        # Bounded cleanup: terminate the whole process group, not just the
-        # direct child, then reap.
+        try:
+            proc = subprocess.Popen(
+                argv,
+                stdout=out_tmp,
+                stderr=err_tmp,
+                stdin=subprocess.DEVNULL,
+                preexec_fn=_own_process_group,
+                env=env,
+                cwd=str(cwd) if cwd is not None else None,
+            )
+        except FileNotFoundError:
+            raise
+        except OSError as exc:
+            end_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
+            return SupervisedResult(
+                wall_ns=end_ns - start_ns,
+                user_cpu_ns=None,
+                system_cpu_ns=None,
+                peak_rss_bytes=None,
+                exit_kind="error",
+                exit_code=None,
+                signal_number=None,
+                stdout=b"",
+                stderr=str(exc).encode("utf-8", "replace"),
+                stdout_truncated=False,
+                stderr_truncated=False,
+                censored=True,
+            )
+        outcome, status, ru = _wait4_reap(proc.pid, timeout_s=timeout_s)
+        end_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
+        # No descendant may survive: clean reaps kill the group too.
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
+        except (ProcessLookupError, PermissionError, ChildProcessError):
             pass
-        raw_out, raw_err = proc.communicate()
-        end_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
-        stdout, out_tr = truncate_bytes(raw_out or b"", stdout_limit)
-        stderr, err_tr = truncate_bytes(raw_err or b"", stderr_limit)
+        raw_out = _read_temp(out_tmp, stdout_limit)
+        raw_err = _read_temp(err_tmp, stderr_limit)
+        if outcome == "timeout":
+            return SupervisedResult(
+                wall_ns=end_ns - start_ns,
+                user_cpu_ns=None,
+                system_cpu_ns=None,
+                peak_rss_bytes=None,
+                exit_kind="timeout",
+                exit_code=None,
+                signal_number=None,
+                stdout=raw_out[0],
+                stderr=raw_err[0],
+                stdout_truncated=raw_out[1],
+                stderr_truncated=raw_err[1],
+                censored=True,
+            )
+        user_ns: int | None = None
+        sys_ns: int | None = None
+        rss: int | None = None
+        if ru is not None:
+            try:
+                user_ns = int(ru.ru_utime * 1e9)
+                sys_ns = int(ru.ru_stime * 1e9)
+                rss = normalize_rss(int(ru.ru_maxrss), platform)
+            except (AttributeError, ValueError):
+                user_ns, sys_ns, rss = None, None, None
+        if os.WIFEXITED(status):
+            kind, code, sig = "exit", os.WEXITSTATUS(status), None
+        elif os.WIFSIGNALED(status):
+            kind, code, sig = "signal", None, os.WTERMSIG(status)
+        else:
+            kind, code, sig = classify_wait(-1)
         return SupervisedResult(
             wall_ns=end_ns - start_ns,
-            user_cpu_ns=None,
-            system_cpu_ns=None,
-            peak_rss_bytes=None,
-            exit_kind="timeout",
-            exit_code=None,
-            signal_number=None,
-            stdout=stdout,
-            stderr=stderr,
-            stdout_truncated=out_tr,
-            stderr_truncated=err_tr,
-            censored=True,
+            user_cpu_ns=user_ns,
+            system_cpu_ns=sys_ns,
+            peak_rss_bytes=rss,
+            exit_kind=kind,
+            exit_code=code,
+            signal_number=sig,
+            stdout=raw_out[0],
+            stderr=raw_err[0],
+            stdout_truncated=raw_out[1],
+            stderr_truncated=raw_err[1],
+            censored=False,
         )
-    end_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
-    kind, code, sig = classify_wait(proc.returncode)
-    user_ns: int | None = None
-    sys_ns: int | None = None
-    rss: int | None = None
-    if _resource is not None:
-        usage = _resource.getrusage(_resource.RUSAGE_CHILDREN)
-        # ru_utime/ru_stime are cumulative over reaped children; the delta for
-        # this child is the supervisor's own before/after difference, so the
-        # caller must snapshot around the campaign, not per sample. We still
-        # report the raw cumulative counters with an explicit marker.
-        user_ns = int(usage.ru_utime * 1e9)
-        sys_ns = int(usage.ru_stime * 1e9)
-        try:
-            rss = normalize_rss(int(usage.ru_maxrss), platform)
-        except ValueError:
-            rss = None
-    stdout, out_tr = truncate_bytes(raw_out or b"", stdout_limit)
-    stderr, err_tr = truncate_bytes(raw_err or b"", stderr_limit)
-    return SupervisedResult(
-        wall_ns=end_ns - start_ns,
-        user_cpu_ns=user_ns,
-        system_cpu_ns=sys_ns,
-        peak_rss_bytes=rss,
-        exit_kind=kind,
-        exit_code=code,
-        signal_number=sig,
-        stdout=stdout,
-        stderr=stderr,
-        stdout_truncated=out_tr,
-        stderr_truncated=err_tr,
-        censored=False,
-    )
+    finally:
+        out_tmp.close()
+        err_tmp.close()
+
+
+def _read_temp(tmp: object, limit: int) -> tuple[bytes, bool]:
+    try:
+        tmp.seek(0)  # type: ignore[union-attr]
+        data = tmp.read()  # type: ignore[union-attr]
+    except OSError:
+        return (b"", False)
+    if not isinstance(data, bytes):
+        data = bytes(data)
+    return truncate_bytes(data, limit)
 
 
 @dataclass

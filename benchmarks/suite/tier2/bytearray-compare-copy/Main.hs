@@ -71,7 +71,9 @@ paramRounds :: Params -> Int
 paramRounds p = maybe 16 read (lookup "rounds" (pExtra p))
 
 paramSubvariant :: Params -> String
-paramSubvariant p = maybe "eq" id (lookup "subvariant" (pExtra p))
+paramSubvariant p = case lookup "variant" (pExtra p) of
+  Just v -> v
+  Nothing -> maybe "eq" id (lookup "subvariant" (pExtra p))
 
 -- One round of the selected subvariant; returns (sign, checksum).
 roundOp :: String -> Int -> Int -> Int -> IO (Int, Int)

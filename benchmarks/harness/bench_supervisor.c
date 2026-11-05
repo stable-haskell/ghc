@@ -7,21 +7,35 @@
  *   - dedicated process group (setpgid + killpg) for bounded cleanup,
  *   - file-backed stdout/stderr capture with explicit size limits.
  *
+ * The child writes directly to the output files (open + dup2): no
+ * un-drained pipe sits between the child and the reap loop, so a child
+ * that writes more than 64 KiB can never deadlock the supervisor.
+ * After reaping, killpg is issued unconditionally so no lingering
+ * grandchild survives even a clean child exit. The byte-capture bound is
+ * enforced on the files (truncate + truncated flag).
+ *
  * Normalizes ru_maxrss to bytes via -DPLATFORM_RSS_KB (Linux, value is KiB)
  * or the default Darwin-bytes convention; the caller records which policy
  * was used. A genuine re-exec retains the PID, so whole-process accounting
  * covers every image.
  *
  * Usage:
- *   bench_supervisor --out DIR --stdout-limit BYTES --stderr-limit BYTES
- *                    --timeout-ms MS -- cmd [args...]
+ *   bench_supervisor --out DIR [--stdout-file PATH] [--stderr-file PATH]
+ *                    [--stdout-limit BYTES] [--stderr-limit BYTES]
+ *                    [--timeout-ms MS] -- cmd [args...]
  * Report (JSON, single line on stdout):
  *   wall_ns, user_cpu_ns, system_cpu_ns, peak_rss_bytes,
  *   exit_kind (exit|signal|timeout), exit_code, signal,
  *   stdout_bytes, stderr_bytes, stdout_truncated, stderr_truncated.
  */
+#ifdef __APPLE__
+/* wait4 and ru_maxrss need the full Darwin C level, which a strict
+ * _POSIX_C_SOURCE definition would hide. */
+#define _DARWIN_C_SOURCE 1
+#else
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -30,6 +44,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -48,8 +63,9 @@ static uint64_t tv_to_ns(struct timeval tv) {
 
 static void usage(const char *prog) {
     fprintf(stderr,
-            "usage: %s --out DIR [--stdout-limit B] [--stderr-limit B] "
-            "[--timeout-ms MS] -- cmd [args...]\n",
+            "usage: %s --out DIR [--stdout-file PATH] [--stderr-file PATH]\n"
+            "                  [--stdout-limit B] [--stderr-limit B]\n"
+            "                  [--timeout-ms MS] -- cmd [args...]\n",
             prog);
 }
 
@@ -63,47 +79,39 @@ static long parse_long(const char *s) {
     return v;
 }
 
-/* Copy at most `limit` bytes from fd to path; report bytes kept + truncated. */
-static int capture_fd(int fd, const char *path, long limit,
-                      long *kept, int *truncated) {
-    int out = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (out < 0) return -1;
-    char buf[65536];
-    long stored = 0, seen = 0;
-    for (;;) {
-        ssize_t n = read(fd, buf, sizeof buf);
-        if (n == 0) break;
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            close(out);
-            return -1;
-        }
-        seen += n;
-        if (stored < limit) {
-            long room = limit - stored;
-            ssize_t w = write(out, buf, (size_t)(n < room ? n : room));
-            if (w < 0) {
-                close(out);
-                return -1;
-            }
-            stored += w;
-        }
-        /* Drain without storing once over the limit. */
+/* Enforce the byte-capture bound on a finished output file. */
+static int bound_file(const char *path, long limit, long *kept, int *truncated) {
+    struct stat st;
+    if (stat(path, &st) < 0) {
+        *kept = 0;
+        *truncated = 0;
+        return -1;
     }
-    close(out);
-    *kept = stored;
-    *truncated = (seen > limit);
+    if ((long)st.st_size > limit) {
+        if (truncate(path, (off_t)limit) < 0) return -1;
+        *kept = limit;
+        *truncated = 1;
+    } else {
+        *kept = (long)st.st_size;
+        *truncated = 0;
+    }
     return 0;
 }
 
 int main(int argc, char **argv) {
     const char *outdir = NULL;
+    const char *stdout_path_arg = NULL;
+    const char *stderr_path_arg = NULL;
     long stdout_limit = 1048576;      /* 1 MiB default (Section 16) */
     long stderr_limit = 16777216;     /* 16 MiB default */
     long timeout_ms = 30000;          /* 30 s cold default */
     int cmd_at = -1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--out") && i + 1 < argc) outdir = argv[++i];
+        else if (!strcmp(argv[i], "--stdout-file") && i + 1 < argc)
+            stdout_path_arg = argv[++i];
+        else if (!strcmp(argv[i], "--stderr-file") && i + 1 < argc)
+            stderr_path_arg = argv[++i];
         else if (!strcmp(argv[i], "--stdout-limit") && i + 1 < argc)
             stdout_limit = parse_long(argv[++i]);
         else if (!strcmp(argv[i], "--stderr-limit") && i + 1 < argc)
@@ -118,18 +126,42 @@ int main(int argc, char **argv) {
             return 2;
         }
     }
-    if (!outdir || cmd_at < 0 || cmd_at >= argc) {
+    if (cmd_at < 0 || cmd_at >= argc) {
+        usage(argv[0]);
+        return 2;
+    }
+    if (outdir) {
+        /* Best effort: the Python harness normally passes an existing dir. */
+        (void)mkdir(outdir, 0700);
+    }
+    char out_path[4096], err_path[4096];
+    if (stdout_path_arg) {
+        snprintf(out_path, sizeof out_path, "%s", stdout_path_arg);
+    } else if (outdir) {
+        snprintf(out_path, sizeof out_path, "%s/stdout.bin", outdir);
+    } else {
+        usage(argv[0]);
+        return 2;
+    }
+    if (stderr_path_arg) {
+        snprintf(err_path, sizeof err_path, "%s", stderr_path_arg);
+    } else if (outdir) {
+        snprintf(err_path, sizeof err_path, "%s/stderr.bin", outdir);
+    } else {
         usage(argv[0]);
         return 2;
     }
 
-    char out_path[4096], err_path[4096];
-    snprintf(out_path, sizeof out_path, "%s/stdout.bin", outdir);
-    snprintf(err_path, sizeof err_path, "%s/stderr.bin", outdir);
-
-    int stdout_pipe[2], stderr_pipe[2];
-    if (pipe(stdout_pipe) < 0 || pipe(stderr_pipe) < 0) {
-        perror("pipe");
+    /* Child output goes straight to the files: no pipe, no drain race. */
+    int out_fd = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (out_fd < 0) {
+        perror("bench_supervisor: open stdout file");
+        return 2;
+    }
+    int err_fd = open(err_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (err_fd < 0) {
+        perror("bench_supervisor: open stderr file");
+        close(out_fd);
         return 2;
     }
 
@@ -137,24 +169,24 @@ int main(int argc, char **argv) {
     pid_t pid = fork();
     if (pid < 0) {
         perror("fork");
+        close(out_fd);
+        close(err_fd);
         return 2;
     }
     if (pid == 0) {
         /* Child: lead a fresh process group for bounded cleanup. */
         if (setpgid(0, 0) < 0) _exit(127);
-        dup2(stdout_pipe[1], STDOUT_FILENO);
-        dup2(stderr_pipe[1], STDERR_FILENO);
-        close(stdout_pipe[0]);
-        close(stdout_pipe[1]);
-        close(stderr_pipe[0]);
-        close(stderr_pipe[1]);
+        if (dup2(out_fd, STDOUT_FILENO) < 0) _exit(127);
+        if (dup2(err_fd, STDERR_FILENO) < 0) _exit(127);
+        close(out_fd);
+        close(err_fd);
         execvp(argv[cmd_at], &argv[cmd_at]);
         _exit(127);
     }
-    close(stdout_pipe[1]);
-    close(stderr_pipe[1]);
+    close(out_fd);
+    close(err_fd);
 
-    /* Nonblocking deadline loop: reap with wait4, kill the group on expiry. */
+    /* Reap with wait4; kill the group on deadline expiry. */
     int status = 0;
     struct rusage ru;
     memset(&ru, 0, sizeof ru);
@@ -184,18 +216,15 @@ int main(int argc, char **argv) {
     }
     uint64_t t1 = now_ns();
 
+    /* No descendant may survive this supervisor, even on a clean exit. */
+    killpg(pid, SIGKILL);
+
     long out_kept = 0, err_kept = 0;
     int out_tr = 0, err_tr = 0;
-    /* Pipes are drained after the child exits; output beyond the deadline
-     * that arrived before SIGKILL is still captured up to the limits. */
-    if (capture_fd(stdout_pipe[0], out_path, stdout_limit, &out_kept, &out_tr) < 0)
-        fprintf(stderr, "bench_supervisor: stdout capture failed\n");
-    if (capture_fd(stderr_pipe[0], err_path, stderr_limit, &err_kept, &err_tr) < 0)
-        fprintf(stderr, "bench_supervisor: stderr capture failed\n");
-    close(stdout_pipe[0]);
-    close(stderr_pipe[0]);
-    /* Belt and suspenders: no descendant may survive this supervisor. */
-    if (timed_out) killpg(pid, SIGKILL);
+    if (bound_file(out_path, stdout_limit, &out_kept, &out_tr) < 0)
+        fprintf(stderr, "bench_supervisor: stdout bound failed\n");
+    if (bound_file(err_path, stderr_limit, &err_kept, &err_tr) < 0)
+        fprintf(stderr, "bench_supervisor: stderr bound failed\n");
 
 #ifdef PLATFORM_RSS_KB
     long rss_bytes = (long)ru.ru_maxrss * 1024L;

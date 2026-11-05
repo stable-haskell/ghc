@@ -1,18 +1,30 @@
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE MagicHash #-}
 {-# LANGUAGE NumericUnderscores #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- Tier 2 family 15: 64-bit word bit operations (Section 9).
 -- Generates words with next(x) = 6364136223846793005*x + 1442695040888963407
 -- mod 2^64; computes popcount, leading/trailing zero counts, byte swap, and
 -- narrow/widen conversions; mixes every result. Explicit zero and extrema
--- cases are included. The wrapper variant routes the same operations
--- through local wrappers mirroring the pinned primops (relates to
--- foundation); it is not labelled as a reproduction of T23071.
+-- cases are included. The direct variant calls the raw GHC primops
+-- (popCnt64#, clz64#, ctz64#, byteSwap64#) inline; the wrapper variant
+-- routes the same operations through boxed Data.Bits / GHC.Word wrappers
+-- behind NOINLINE boundaries, so the two variants exercise distinct paths.
+-- Neither variant is labelled as a reproduction of T23071.
 module Main (main) where
 
-import Data.Bits
+import Data.Bits (countLeadingZeros, countTrailingZeros, popCount)
 import Data.List (foldl')
 import Data.Word (Word16, Word32, Word64, Word8, byteSwap64)
+import GHC.Exts
+  ( Int (..),
+    byteSwap64#,
+    clz64#,
+    ctz64#,
+    popCnt64#,
+    word2Int#,
+  )
+import GHC.Word (Word64 (W64#))
 import BenchmarkHarness (Params (..), runBenchmark)
 
 paramWords :: Params -> Int
@@ -24,24 +36,43 @@ paramVariant p = maybe "direct" id (lookup "variant" (pExtra p))
 nextWord :: Word64 -> Word64
 nextWord x = 6364136223846793005 * x + 1442695040888963407
 
--- Pinned-primop mirrors: these lower to the same primops as Data.Bits.
-popCntW64 :: Word64 -> Int
-popCntW64 = popCount
+-- Direct raw-primop operations, inlined at each use site.
+directPop :: Word64 -> Int
+directPop (W64# w#) = I# (word2Int# (popCnt64# w#))
 
-clzW64 :: Word64 -> Int
-clzW64 = countLeadingZeros
+directClz :: Word64 -> Int
+directClz (W64# w#) = I# (word2Int# (clz64# w#))
 
-ctzW64 :: Word64 -> Int
-ctzW64 = countTrailingZeros
+directCtz :: Word64 -> Int
+directCtz (W64# w#) = I# (word2Int# (ctz64# w#))
+
+directSwap :: Word64 -> Word64
+directSwap (W64# w#) = W64# (byteSwap64# w#)
+
+-- Boxed wrappers behind NOINLINE boundaries: distinct code path.
+{-# NOINLINE wrapPop #-}
+wrapPop :: Word64 -> Int
+wrapPop = popCount
+
+{-# NOINLINE wrapClz #-}
+wrapClz :: Word64 -> Int
+wrapClz = countLeadingZeros
+
+{-# NOINLINE wrapCtz #-}
+wrapCtz :: Word64 -> Int
+wrapCtz = countTrailingZeros
+
+{-# NOINLINE wrapSwap #-}
+wrapSwap :: Word64 -> Word64
+wrapSwap = byteSwap64
 
 mixWord :: Bool -> Word64 -> Int
 mixWord useWrapper w =
   pop + clz + ctz + fromIntegral swapped + narrow + wide
   where
     (pop, clz, ctz, swapped)
-      | useWrapper = (popCntW64 w, clzW64 w, ctzW64 w, byteSwap64 w)
-      | otherwise =
-          (popCount w, countLeadingZeros w, countTrailingZeros w, byteSwap64 w)
+      | useWrapper = (wrapPop w, wrapClz w, wrapCtz w, wrapSwap w)
+      | otherwise = (directPop w, directClz w, directCtz w, directSwap w)
     narrow = fromIntegral (fromIntegral w :: Word8) + fromIntegral (fromIntegral w :: Word16)
     wide = fromIntegral (fromIntegral (fromIntegral w :: Word32) :: Word64) `mod` 1000003
 

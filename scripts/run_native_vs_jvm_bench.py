@@ -19,7 +19,9 @@ import argparse
 import hashlib
 import json
 import os
+import platform as platform_mod
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -35,6 +37,7 @@ from collectors import (  # noqa: E402
     DEFAULT_COMPILE_TIMEOUT_S,
     DEFAULT_FORK_TIMEOUT_S,
     classify_wait,
+    ensure_supervisor_binary,
     normalize_rss,
     run_supervised,
     split_daemon_accounting,
@@ -44,6 +47,7 @@ from compile_adapters import (  # noqa: E402
     CompileRefused,
     artifact_footprint,
     build_command,
+    build_composite_steps,
     resolve_toolchain,
 )
 from protocol import (  # noqa: E402
@@ -120,13 +124,17 @@ def select_cells(manifest: dict, *, tier: str, only: list[str]) -> list[dict]:
         if only_set and family["id"] not in only_set:
             continue
         for variant in family["variants"]:
+            params = dict(family.get("parameters", {}))
+            params.update(
+                family.get("variant_parameters", {}).get(variant, {})
+            )
             cells.append(
                 {
                     "id": family["id"],
                     "tier": family["tier"],
                     "path": family["path"],
                     "variant": variant,
-                    "parameters": family["parameters"],
+                    "parameters": params,
                 }
             )
     return cells
@@ -153,6 +161,66 @@ def load_resume(path: Path) -> set[str]:
     return done
 
 
+def materialize_module_graph(cell: dict, build_dir: Path) -> Path:
+    """Freeze the 16-module Haskell graph into the staging directory.
+
+    Runs generate_modules.py (never passed to GHC as a source) and returns
+    the generated Main.hs that the compiler actually consumes.
+    """
+    params = cell.get("parameters", {})
+    modules = int(params.get("modules", 16))
+    functions = int(params.get("functions_per_module", 32))
+    srcgen = build_dir / "srcgen"
+    main_hs = srcgen / "Main.hs"
+    if main_hs.is_file():
+        return main_hs
+    srcgen.mkdir(parents=True, exist_ok=True)
+    generator = SUITE_DIR / "tier4" / "compile-module-graph" / "generate_modules.py"
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(generator),
+             "--modules", str(modules),
+             "--functions", str(functions),
+             "--seed", "0",
+             "--out", str(srcgen)],
+            capture_output=True,
+            timeout=120.0,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise CompileRefused(f"module-graph generation failed: {exc}")
+    if proc.returncode != 0 or not main_hs.is_file():
+        raise CompileRefused(
+            "module-graph generation failed: "
+            + proc.stderr.decode("utf-8", "replace")[-500:]
+        )
+    return main_hs
+
+
+def resolve_cell_source(cell: dict, build_dir: Path) -> Path:
+    """Map a family descriptor to the compilable source file.
+
+    The compile-module-graph family materializes its generated Main.hs in
+    the staging directory; generate_modules.py itself is never compiler
+    input.
+    """
+    if cell["id"] == "compile-module-graph":
+        return materialize_module_graph(cell, build_dir)
+    src_dir = SUITE_DIR / cell["path"]
+    descriptor = json.loads((src_dir / "bench.json").read_text(encoding="utf-8"))
+    source = src_dir / descriptor["source"]
+    if source.name == "generate_modules.py":
+        return materialize_module_graph(cell, build_dir)
+    return source
+
+
+def harness_include_dirs(cell: dict) -> list[Path]:
+    """Extra GHC -i roots: harness always, jstg-reader for json-parse-render."""
+    dirs = [HARNESS_DIR]
+    if cell["id"] == "json-parse-render":
+        dirs.append(ROOT / "native-hs" / "jstg-reader")
+    return dirs
+
+
 def compile_cell(
     cell: dict,
     *,
@@ -167,12 +235,16 @@ def compile_cell(
     artifact: str,
     profile: str,
     timeout_s: float,
+    scope: str = "backend",
+    prune: str = "host-assisted",
 ) -> dict:
     """Time one compilation through the selected category (Section 10).
 
     Returns a record with status, artifact identity, footprint, and phase
     spans. Missing toolchains produce a missing-prerequisite record, never a
-    silent rebuild or a timed bootstrap.
+    silent rebuild or a timed bootstrap. The source_composite scope executes
+    two real sequential steps (pinned native frontend to JSTG, then Stage 2
+    JSTG to JAR), never a COMPOSITE pseudo-executable.
     """
     record: dict = {
         "benchmark": cell["id"],
@@ -180,20 +252,65 @@ def compile_cell(
         "compiler": compiler,
         "opt": opt,
         "profile": profile,
+        "scope": scope,
+        "prune": prune,
         "status": "unknown",
     }
-    src_dir = SUITE_DIR / cell["path"]
-    descriptor = json.loads((src_dir / "bench.json").read_text(encoding="utf-8"))
-    source = src_dir / descriptor["source"]
     build_dir = out_dir / "build" / cell["id"] / cell["variant"] / compiler / opt
     build_dir.mkdir(parents=True, exist_ok=True)
     try:
+        source = resolve_cell_source(cell, build_dir)
+    except CompileRefused as exc:
+        record["status"] = "missing-prerequisite"
+        record["note"] = str(exc)
+        return record
+    if cell["id"] == "self-compile-hello" and compiler == "jvm-stage2":
+        if cell["variant"] == "backend":
+            frozen = source.parent / "Hello.jstg.json"
+            if frozen.is_file():
+                source = frozen
+            else:
+                record["status"] = "missing-prerequisite"
+                record["note"] = (
+                    "stage2.backend requires the frozen Hello.jstg.json fixture"
+                )
+                return record
+        elif cell["variant"] == "source_composite":
+            scope = "source_composite"
+            record["scope"] = scope
+
+    def _timed(argv: list[str]) -> dict:
+        start_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
+        try:
+            proc = subprocess.run(argv, capture_output=True, timeout=timeout_s)
+            wall_ns = time.clock_gettime(time.CLOCK_MONOTONIC) - start_ns
+            return {
+                "wall_ns": wall_ns,
+                "exit_code": proc.returncode,
+                "status": "ok" if proc.returncode == 0 else "compile-failed",
+                "stderr_tail": proc.stderr.decode("utf-8", "replace")[-500:],
+            }
+        except subprocess.TimeoutExpired:
+            return {"status": "timeout", "censored": True}
+        except FileNotFoundError as exc:
+            return {
+                "status": "missing-prerequisite",
+                "note": f"toolchain not found: {exc}",
+            }
+
+    try:
         if compiler == "native-ghc":
             tool = resolve_toolchain(native_ghc or "ghc", name="native-ghc")
+            includes = harness_include_dirs(cell)
+            if cell["id"] == "compile-module-graph":
+                # Sibling generated modules live next to Main.hs.
+                includes = includes + [source.parent]
             argv = build_command(
                 compiler, tool=tool, source=source,
                 output=build_dir / "program", opt=opt,
+                include_dirs=includes,
             )
+            outcome = _timed(argv)
         elif compiler in ("jvm-stage1-cli", "jvm-ghcd"):
             tool = resolve_toolchain(stage1 or "jvm-unknown-java25-ghc", name=compiler)
             argv = build_command(
@@ -202,45 +319,69 @@ def compile_cell(
                 repo_root=repo_root,
                 socket=out_dir / "ghcd.sock",
             )
+            outcome = _timed(argv)
+        elif compiler == "jvm-stage2" and scope == "source_composite":
+            if stage2_jar is None:
+                raise CompileRefused("jvm-stage2 requires --stage2-jar")
+            tool = resolve_toolchain(
+                stage1 or "jvm-unknown-java25-ghc", name="jvm-stage1-cli"
+            )
+            step1, jstg_path, step2 = build_composite_steps(
+                stage1_tool=tool, stage2_jar=stage2_jar, source=source,
+                output=build_dir / "program.jar", opt=opt,
+                repo_root=repo_root, java=java, prune=prune,
+            )
+            jstg_path.parent.mkdir(parents=True, exist_ok=True)
+            first = _timed(step1)
+            if first.get("status") != "ok" or not jstg_path.is_file():
+                outcome = first
+                if outcome.get("status") == "ok":
+                    outcome = {
+                        "status": "compile-failed",
+                        "note": "frontend step produced no JSTG document",
+                    }
+            else:
+                outcome = _timed(step2)
+                for key in ("step1_wall_ns",):
+                    outcome[key] = first.get("wall_ns")
         elif compiler == "jvm-stage2":
             if stage2_jar is None:
                 raise CompileRefused("jvm-stage2 requires --stage2-jar")
+            if source.suffix != ".json":
+                raise CompileRefused(
+                    "stage2.backend accepts frozen JSTG JSON only, "
+                    f"not {source.suffix}"
+                )
             argv = build_command(
-                compiler, tool="stage2", source=source.with_suffix(".json"),
+                compiler, tool="stage2", source=source,
                 output=build_dir / "program.jar", opt=opt,
                 repo_root=repo_root, stage2_jar=stage2_jar, java=java,
+                scope="backend", prune=prune,
             )
+            outcome = _timed(argv)
         else:
             tool = resolve_toolchain(stage1 or "jvm-unknown-java25-ghc", name=compiler)
             argv = build_command(
                 compiler, tool=tool, source=source,
                 output=build_dir / "program.jar", opt=opt, repo_root=repo_root,
             )
+            outcome = _timed(argv)
     except CompileRefused as exc:
         record["status"] = "missing-prerequisite"
         record["note"] = str(exc)
         return record
 
-    start_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
-    try:
-        proc = subprocess.run(
-            [a for a in argv if a != "COMPOSITE"],
-            capture_output=True,
-            timeout=timeout_s,
-        )
-        wall_ns = time.clock_gettime(time.CLOCK_MONOTONIC) - start_ns
-        record["wall_ns"] = wall_ns
-        record["exit_code"] = proc.returncode
-        record["status"] = "ok" if proc.returncode == 0 else "compile-failed"
-    except subprocess.TimeoutExpired:
-        record["status"] = "timeout"
-        record["censored"] = True
-    except FileNotFoundError as exc:
-        record["status"] = "missing-prerequisite"
-        record["note"] = f"toolchain not found: {exc}"
+    record.update({k: v for k, v in outcome.items() if k != "stderr_tail"})
+    if outcome.get("status") not in ("ok",):
+        if "note" not in record and outcome.get("stderr_tail"):
+            record["note"] = outcome["stderr_tail"]
+        return record
+    for artifact_path in (build_dir / "program", build_dir / "program.jar"):
+        if artifact_path.is_file():
+            record["artifact_sha256"] = sha256_file(artifact_path)
+            break
     jar = build_dir / "program.jar"
     if jar.is_file() and record.get("status") == "ok":
-        record["artifact_sha256"] = sha256_file(jar)
         fp = artifact_footprint(jar)
         record["footprint"] = {
             "compressed": fp.categories_compressed,
@@ -303,6 +444,7 @@ def run_warm_cell(
     timeout_s: float,
     out_dir: Path,
     cell_label: str,
+    extra_args: list[str] | None = None,
 ) -> tuple[list[dict], dict]:
     """One warm-jit fork: single process, W warmup + N measured iterations.
 
@@ -322,6 +464,7 @@ def run_warm_cell(
         f"--iterations={iterations}",
         f"--metrics-out={metrics_path}",
     ]
+    argv += list(extra_args or [])
     result = run_supervised(argv, timeout_s=timeout_s)
     check = check_metrics_file(metrics_path, iterations)
     diagnostics = {
@@ -347,51 +490,87 @@ def run_warm_cell(
     return records, diagnostics
 
 
+JVM_RUNTIMES = ("temurin", "graalvm")
+
+
 def summarize_cells(
     samples_by_cell: dict[str, dict[str, list[float]]],
+    cell_meta: dict[str, dict],
     *,
     threshold: float,
     jfr_threshold: float,
 ) -> list[dict]:
-    """Paired-block ratios, bootstrap CIs, and materiality labels (Section 7)."""
+    """Paired-block ratios, bootstrap CIs, and materiality labels (Section 7).
+
+    samples_by_cell maps campaign keys ``benchmark:variant:mode:opt`` to
+    per-runtime fork-statistic lists. One summary cell is emitted per JVM
+    runtime pairing native against that runtime; every cell carries its full
+    cell_key so --compare matches accurately. Unpaired sides yield real
+    per-runtime statistics with an unresolved classification and a note,
+    never invented ratios.
+    """
     cells = []
     for key, series in samples_by_cell.items():
-        benchmark, variant, runtime, mode, opt = key.split(":")
-        native = series.get("native", [])
-        jvm = series.get("jvm", [])
-        n = min(len(native), len(jvm))
-        blocks = [
-            {"native": native[i], "jvm": jvm[i], "censored": False}
-            for i in range(n)
-        ]
-        complete, censored = drop_censored_blocks(blocks)
-        if len(complete) < 2:
-            cells.append(
-                {
-                    "benchmark": benchmark, "variant": variant, "mode": mode,
-                    "runtime": runtime, "opt_level": opt,
-                    "blocks": len(complete), "ratio": None, "ci_lo": None,
-                    "ci_hi": None, "classification": "unresolved",
-                    "censored_blocks": censored, "jfr_triggered": False,
-                }
-            )
-            continue
-        ratios = paired_ratios(
-            [b["jvm"] for b in complete], [b["native"] for b in complete]
-        )
-        ratio = log_mean_ratio(ratios)
-        ci_lo, ci_hi = block_bootstrap_ci(ratios, seed=0xC10C)
-        cells.append(
-            {
+        benchmark, variant, mode, opt = key.split(":")
+        meta = cell_meta.get(key, {})
+        for jvm_runtime in JVM_RUNTIMES:
+            native = series.get("native", [])
+            jvm = series.get(jvm_runtime, [])
+            n = min(len(native), len(jvm))
+            blocks = [
+                {"native": native[i], "jvm": jvm[i], "censored": False}
+                for i in range(n)
+            ]
+            complete, censored = drop_censored_blocks(blocks)
+            cell: dict = {
                 "benchmark": benchmark, "variant": variant, "mode": mode,
-                "runtime": runtime, "opt_level": opt,
-                "blocks": len(complete), "ratio": ratio, "ci_lo": ci_lo,
-                "ci_hi": ci_hi,
-                "classification": classify_compare(ci_lo, ci_hi, threshold=threshold),
+                "runtime": jvm_runtime, "opt_level": opt,
+                "cell_key": cell_key(
+                    {"id": benchmark, "variant": variant}, jvm_runtime,
+                    mode, opt,
+                ),
+                "input_manifest_sha256": meta.get("input_manifest_sha256"),
+                "artifact_packaging": meta.get("artifact_packaging"),
+                "compiler": meta.get("compiler"),
+                "jdk_version": meta.get("jdk_version"),
+                "platform": meta.get("platform"),
+                "blocks": len(complete),
                 "censored_blocks": censored,
-                "jfr_triggered": should_trigger_jfr(ratio, ci_lo, ci_hi, threshold=jfr_threshold),
+                "native_blocks": len(native),
+                "jvm_blocks": len(jvm),
+                "native_mean_ns": (
+                    sum(native) / len(native) if native else None
+                ),
+                "jvm_mean_ns": sum(jvm) / len(jvm) if jvm else None,
             }
-        )
+            if len(complete) < 2:
+                missing = (
+                    "native" if len(native) < 2
+                    else jvm_runtime
+                )
+                cell.update(
+                    ratio=None, ci_lo=None, ci_hi=None,
+                    classification="unresolved",
+                    note=f"unpaired: {missing} side has <2 blocks",
+                    jfr_triggered=False,
+                )
+            else:
+                ratios = paired_ratios(
+                    [b["jvm"] for b in complete],
+                    [b["native"] for b in complete],
+                )
+                ratio = log_mean_ratio(ratios)
+                ci_lo, ci_hi = block_bootstrap_ci(ratios, seed=0xC10C)
+                cell.update(
+                    ratio=ratio, ci_lo=ci_lo, ci_hi=ci_hi,
+                    classification=classify_compare(
+                        ci_lo, ci_hi, threshold=threshold
+                    ),
+                    jfr_triggered=should_trigger_jfr(
+                        ratio, ci_lo, ci_hi, threshold=jfr_threshold
+                    ),
+                )
+            cells.append(cell)
     return cells
 
 
@@ -431,6 +610,207 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+COMPILER_FOR_FLAG = {
+    "native": ["native-ghc"],
+    "stage1": ["jvm-stage1-cli"],
+    "ghcd": ["jvm-ghcd"],
+    "stage2": ["jvm-stage2"],
+    "java-batch": ["jvm-java-batch"],
+    "all": list(COMPILERS),
+}
+
+SCOPE_FOR_FLAG = {
+    "backend": ["backend"],
+    "source": ["source_composite"],
+    "both": ["backend", "source_composite"],
+}
+
+PRUNE_FOR_ARTIFACT = {
+    "pruned": ["host-assisted"],
+    "unpruned": ["pure-haskell"],
+    "both": ["host-assisted", "pure-haskell"],
+}
+
+
+def capture_environment(java: str) -> tuple[str | None, str, str]:
+    """Record the JDK version, platform, and host once per campaign."""
+    jdk_version: str | None = None
+    try:
+        proc = subprocess.run(
+            [java, "-version"], capture_output=True, timeout=30.0
+        )
+        blob = (proc.stderr or b"") + (proc.stdout or b"")
+        text = blob.decode("utf-8", "replace")
+        first = text.splitlines()[0].strip() if text.splitlines() else ""
+        jdk_version = first or None
+    except (OSError, subprocess.TimeoutExpired):
+        jdk_version = None
+    try:
+        host = socket.gethostname()
+    except OSError:
+        host = "unknown"
+    plat = f"{sys.platform}-{platform_mod.machine()}"
+    return jdk_version, plat, host
+
+
+def json_fixture_path() -> Path:
+    """Absolute 1 MiB json-parse-render fixture (generated if stale)."""
+    path = SUITE_DIR / "fixtures" / "jstg-sample.json"
+    try:
+        if path.is_file() and path.stat().st_size == 1048576:
+            return path.resolve()
+    except OSError:
+        pass
+    generator = SUITE_DIR / "fixtures" / "generate_json_fixture.py"
+    subprocess.run(
+        [sys.executable, str(generator), "--out", str(path)],
+        check=True, timeout=300.0,
+    )
+    return path.resolve()
+
+
+def cell_param_args(cell: dict) -> list[str]:
+    """Manifest family parameters as --key=value kernel arguments."""
+    args = []
+    for key in sorted(cell.get("parameters", {})):
+        if key == "seed":
+            continue
+        args.append(f"--{key}={cell['parameters'][key]}")
+    return args
+
+
+def ensure_runtime_program(
+    cell: dict,
+    *,
+    runtime: str,
+    out_dir: Path,
+    repo_root: Path,
+    native_ghc: str | None,
+    stage1: str | None,
+    stage2_jar: Path | None,
+    java: str,
+    opt: str,
+    profile: str,
+    prune: str,
+    compile_timeout_s: float,
+) -> tuple[Path | None, str, str | None]:
+    """Build (or reuse) the executable program for one runtime.
+
+    Returns (program_path or None, builder_label, missing_reason or None).
+    Only the runtime/compiler whose binary or jar is actually missing yields
+    a missing-prerequisite; available toolchains are executed.
+    """
+    if runtime == "native":
+        rec = compile_cell(
+            cell, compiler="native-ghc", opt=opt, out_dir=out_dir,
+            repo_root=repo_root, native_ghc=native_ghc, stage1=stage1,
+            stage2_jar=stage2_jar, java=java, artifact="pruned",
+            profile=profile, timeout_s=compile_timeout_s,
+        )
+        program = (
+            out_dir / "build" / cell["id"] / cell["variant"]
+            / "native-ghc" / opt / "program"
+        )
+        if rec.get("status") == "ok" and program.is_file():
+            return program, "native-ghc", None
+        return None, "native-ghc", str(
+            rec.get("note", rec.get("status", "unknown"))
+        )
+    if stage2_jar is not None and stage2_jar.is_file():
+        frozen = SUITE_DIR / cell["path"] / "Hello.jstg.json"
+        if cell["id"] == "self-compile-hello" and frozen.is_file():
+            scope = (
+                "source_composite" if cell["variant"] == "source_composite"
+                else "backend"
+            )
+        else:
+            scope = "source_composite"
+        rec = compile_cell(
+            cell, compiler="jvm-stage2", opt=opt, out_dir=out_dir,
+            repo_root=repo_root, native_ghc=native_ghc, stage1=stage1,
+            stage2_jar=stage2_jar, java=java, artifact="pruned",
+            profile=profile, timeout_s=compile_timeout_s, scope=scope,
+            prune=prune,
+        )
+        program = (
+            out_dir / "build" / cell["id"] / cell["variant"]
+            / "jvm-stage2" / opt / "program.jar"
+        )
+        if rec.get("status") == "ok" and program.is_file():
+            return program, "jvm-stage2", None
+        return None, "jvm-stage2", str(
+            rec.get("note", rec.get("status", "unknown"))
+        )
+    try:
+        resolve_toolchain(stage1 or "jvm-unknown-java25-ghc", name="jvm-stage1-cli")
+    except CompileRefused as exc:
+        return None, "jvm-stage1-cli", str(exc)
+    rec = compile_cell(
+        cell, compiler="jvm-stage1-cli", opt=opt, out_dir=out_dir,
+        repo_root=repo_root, native_ghc=native_ghc, stage1=stage1,
+        stage2_jar=stage2_jar, java=java, artifact="pruned",
+        profile=profile, timeout_s=compile_timeout_s,
+    )
+    program = (
+        out_dir / "build" / cell["id"] / cell["variant"]
+        / "jvm-stage1-cli" / opt / "program.jar"
+    )
+    if rec.get("status") == "ok" and program.is_file():
+        return program, "jvm-stage1-cli", None
+    return None, "jvm-stage1-cli", str(
+        rec.get("note", rec.get("status", "unknown"))
+    )
+
+
+def maybe_jfr_rerun(
+    *,
+    cell_summary: dict,
+    program: Path | None,
+    benchmark_argv: list[str],
+    java: str,
+    out_dir: Path,
+    jfr_threshold: float,
+) -> None:
+    """Best-effort JFR diagnostic rerun for a triggered cell (Section 15)."""
+    if program is None or program.suffix != ".jar":
+        cell_summary["jfr_note"] = "jfr skipped: no JVM program artifact"
+        return
+    settings = HARNESS_DIR / "jfr" / "benchmark.jfc"
+    if not settings.is_file():
+        cell_summary["jfr_note"] = "jfr skipped: settings file absent"
+        return
+    if shutil.which("jfr") is None:
+        cell_summary["jfr_note"] = "jfr skipped: jfr tool absent"
+        return
+    recording = (
+        out_dir / "jfr"
+        / f"{cell_summary['benchmark']}-{cell_summary['variant']}"
+        / "recording.jfr"
+    )
+    recording.parent.mkdir(parents=True, exist_ok=True)
+    prefix = jfr_launch_argv(
+        java=java, settings=settings, recording_path=recording
+    )
+    argv = prefix + ["-jar", str(program)] + benchmark_argv
+    try:
+        proc = subprocess.run(argv, capture_output=True, timeout=600.0)
+        if proc.returncode != 0 or not recording.is_file():
+            cell_summary["jfr_note"] = "jfr rerun failed"
+            return
+        dump = subprocess.run(
+            ["jfr", "print", "--json", str(recording)],
+            capture_output=True, timeout=300.0,
+        )
+        payload = json.loads(dump.stdout.decode("utf-8"))
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        cell_summary["jfr_note"] = f"jfr rerun failed: {exc}"
+        return
+    hot = parse_jfr_hot_methods(payload)
+    total = sum(h.samples for h in hot) or None
+    write_hot_lists(recording.parent, hot, total_samples=total, jfr_json=payload)
+    cell_summary["jfr_note"] = f"jfr hot list written ({len(hot)} methods)"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -453,52 +833,269 @@ def main(argv: list[str] | None = None) -> int:
     if args.resume:
         done = load_resume(args.resume)
 
+    jdk_version, plat, host = capture_environment(args.java)
+    ensure_supervisor_binary(out)
+    prune_default = PRUNE_FOR_ARTIFACT[args.artifact][0]
+
     deadline = time.monotonic() + args.budget_seconds
     raw_path = out / "samples.jsonl"
-    natives: dict[str, bytes] = {}
-    samples_by_cell: dict[str, dict[str, list[float]]] = {}
+    samples_by_cell: dict[str, dict[str, list[dict]]] = {}
+    cell_meta: dict[str, dict] = {}
+    programs: dict[str, Path] = {}
 
     with raw_path.open("a", encoding="utf-8") as raw:
+        if args.compile:
+            scopes = SCOPE_FOR_FLAG[args.compile_scope]
+            for cell in cells:
+                for compiler in COMPILER_FOR_FLAG[args.compiler]:
+                    for scope in scopes:
+                        if compiler != "jvm-stage2" and scope != "backend":
+                            continue
+                        for prune in PRUNE_FOR_ARTIFACT[args.artifact]:
+                            rec = compile_cell(
+                                cell, compiler=compiler, opt=args.opt,
+                                out_dir=out, repo_root=ROOT,
+                                native_ghc=args.native_ghc,
+                                stage1=args.stage1,
+                                stage2_jar=args.stage2_jar, java=args.java,
+                                artifact=args.artifact, profile=args.profile,
+                                timeout_s=DEFAULT_COMPILE_TIMEOUT_S,
+                                scope=scope, prune=prune,
+                            )
+                            rec["type"] = "compile"
+                            raw.write(json.dumps(rec) + "\n")
         for cell in cells:
             if time.monotonic() > deadline:
                 print("run_native_vs_jvm_bench: campaign budget exhausted",
                       file=sys.stderr)
                 break
-            seed_base = calibration["inputs"].get(cell["id"], {}).get("seed_base", args.seed)
+            seed_base = calibration["inputs"].get(cell["id"], {}).get(
+                "seed_base", args.seed
+            )
+            input_sha = hashlib.sha256(
+                json.dumps(cell["parameters"], sort_keys=True).encode()
+            ).hexdigest()
+            ck = f"{cell['id']}:{cell['variant']}:{mode}:{args.opt}"
+            cell_meta[ck] = {
+                "input_manifest_sha256": input_sha,
+                "artifact_packaging": args.artifact,
+                "compiler": None,
+                "jdk_version": jdk_version,
+                "platform": plat,
+            }
+            samples_by_cell.setdefault(ck, {})
             runtimes = (
                 ["native", "temurin"] if args.jvm == "temurin"
                 else ["native", "graalvm"] if args.jvm == "graal"
                 else ["native", "temurin", "graalvm"]
             )
+            reference: dict[int, tuple[bytes, int | None]] = {}
             for runtime in runtimes:
                 key = cell_key(cell, runtime, mode, args.opt)
                 if key in done:
                     continue
-                # Placeholder program path: real artifact resolution happens
-                # in the compile stage; runtime-only selection records a
-                # missing-prerequisite instead of timing the wrong binary.
-                record = new_sample(
-                    benchmark=cell["id"], variant=cell["variant"], mode=mode,
-                    runtime=runtime, block=0, fork=0,
-                    input_manifest_sha256=hashlib.sha256(
-                        json.dumps(cell["parameters"], sort_keys=True).encode()
-                    ).hexdigest(),
-                    artifact_sha256="missing-prerequisite",
-                    wall_ns=None, outcome_kind="missing-diagnostic",
-                    oracle=check_oracle(b"", 0, b"", 1),
-                    campaign=args.tier,
+                program, builder, missing = ensure_runtime_program(
+                    cell, runtime=runtime, out_dir=out, repo_root=ROOT,
+                    native_ghc=args.native_ghc, stage1=args.stage1,
+                    stage2_jar=args.stage2_jar, java=args.java, opt=args.opt,
+                    profile=args.profile, prune=prune_default,
+                    compile_timeout_s=DEFAULT_COMPILE_TIMEOUT_S,
                 )
-                record["cell_key"] = key
-                record["note"] = (
-                    "artifact not built in this invocation; run with --compile "
-                    "or point the harness at prebuilt artifacts"
-                )
-                raw.write(json.dumps(record) + "\n")
+                if runtime == "native" and cell_meta[ck]["compiler"] is None:
+                    cell_meta[ck]["compiler"] = builder
+                if program is None:
+                    record = new_sample(
+                        benchmark=cell["id"], variant=cell["variant"],
+                        mode=mode, runtime=runtime, block=0, fork=0,
+                        input_manifest_sha256=input_sha,
+                        artifact_sha256="missing-prerequisite",
+                        wall_ns=None, outcome_kind="missing-prerequisite",
+                        oracle=check_oracle(b"", 0, b"", 1),
+                        campaign=args.tier, cell_key=key,
+                        opt_level=args.opt,
+                        artifact_packaging=args.artifact, compiler=builder,
+                        jdk_version=jdk_version, platform=plat,
+                        argv=[builder], host=host, clock="CLOCK_MONOTONIC",
+                    )
+                    record["note"] = (
+                        f"missing prerequisite for {runtime}: {missing}"
+                    )
+                    raw.write(json.dumps(record) + "\n")
+                    continue
+                programs[key] = program
+                if runtime != "native" and cell_meta[ck]["compiler"] in (
+                    None, "native-ghc",
+                ):
+                    cell_meta[ck]["compiler"] = builder
+                extra = cell_param_args(cell)
+                if cell["id"] == "json-parse-render":
+                    extra.append(f"--fixture={json_fixture_path()}")
+                label = f"{cell['id']}-{cell['variant']}-{runtime}-{mode}"
+                fork_samples: list[dict] = []
+                if mode == "warm-jit":
+                    records, diagnostics = run_warm_cell(
+                        cell, runtime=runtime, program=program, java=args.java,
+                        warmup=args.warmup, iterations=args.iterations,
+                        seed_base=seed_base,
+                        timeout_s=DEFAULT_FORK_TIMEOUT_S, out_dir=out,
+                        cell_label=label, extra_args=extra,
+                    )
+                    if not diagnostics.get("metrics_ok"):
+                        record = new_sample(
+                            benchmark=cell["id"], variant=cell["variant"],
+                            mode=mode, runtime=runtime, block=0, fork=0,
+                            input_manifest_sha256=input_sha,
+                            artifact_sha256=sha256_file(program)
+                            if program.is_file() else "unknown",
+                            wall_ns=None, outcome_kind="missing-diagnostic",
+                            oracle=check_oracle(b"", 0, b"", 1),
+                            campaign=args.tier, cell_key=key,
+                            opt_level=args.opt,
+                            artifact_packaging=args.artifact,
+                            compiler=builder, jdk_version=jdk_version,
+                            platform=plat, host=host, clock="CLOCK_MONOTONIC",
+                        )
+                        record["note"] = (
+                            "warm metrics invalid: "
+                            + str(diagnostics.get("metrics_reason"))
+                        )
+                        raw.write(json.dumps(record) + "\n")
+                        continue
+                    result_blob = "\n".join(
+                        f"{r['seed']}={r['result']}" for r in records
+                    ).encode()
+                    if runtime == "native":
+                        reference[-1] = (result_blob, 0)
+                        oracle = check_oracle(result_blob, 0, result_blob, 0)
+                    else:
+                        native_blob = reference.get(-1, (b"", 1))[0]
+                        oracle = check_oracle(
+                            native_blob, 0, result_blob,
+                            0 if native_blob == result_blob else 1,
+                        )
+                    eligible = oracle.measurement_eligible
+                    for i, rec in enumerate(records):
+                        sample = new_sample(
+                            benchmark=cell["id"], variant=cell["variant"],
+                            mode=mode, runtime=runtime, block=0, fork=0,
+                            input_manifest_sha256=input_sha,
+                            artifact_sha256=sha256_file(program),
+                            wall_ns=rec["wall_ns"],
+                            outcome_kind="exit", oracle=oracle,
+                            campaign=args.tier, cell_key=key,
+                            opt_level=args.opt,
+                            artifact_packaging=args.artifact,
+                            compiler=builder, jdk_version=jdk_version,
+                            platform=plat, host=host, clock="CLOCK_MONOTONIC",
+                        )
+                        sample["iteration"] = i
+                        sample["seed"] = rec["seed"]
+                        raw.write(json.dumps(sample) + "\n")
+                    fork_stat = (
+                        sum(r["wall_ns"] for r in records) / len(records)
+                        if records and eligible else None
+                    )
+                    fork_samples.append(
+                        {"value": fork_stat, "censored": False,
+                         "eligible": eligible and fork_stat is not None}
+                    )
+                else:
+                    forks = args.forks
+                    if args.calibrate:
+                        forks = max(1, forks)
+                    cold = run_cold_cell(
+                        cell, runtime=runtime, program=program, java=args.java,
+                        forks=1 if args.calibrate else forks,
+                        seed_base=seed_base, extra_args=extra,
+                        timeout_s=DEFAULT_FORK_TIMEOUT_S, out_dir=out,
+                    )
+                    if args.calibrate and forks > 1:
+                        rest = run_cold_cell(
+                            cell, runtime=runtime, program=program,
+                            java=args.java, forks=forks - 1,
+                            seed_base=seed_base + 104729,
+                            extra_args=extra,
+                            timeout_s=DEFAULT_FORK_TIMEOUT_S, out_dir=out,
+                        )
+                        # Realign rest seeds onto the shared schedule.
+                        cold = cold + rest
+                    for i, sample_rec in enumerate(cold):
+                        seed = sample_rec["seed"]
+                        if runtime == "native":
+                            reference[seed] = (
+                                sample_rec["stdout"],
+                                sample_rec["exit_code"],
+                            )
+                            oracle = check_oracle(
+                                sample_rec["stdout"],
+                                sample_rec["exit_code"] or 0,
+                                sample_rec["stdout"],
+                                sample_rec["exit_code"] or 0,
+                            )
+                        else:
+                            native_out = reference.get(seed)
+                            if native_out is None:
+                                oracle = check_oracle(b"", 0, b"", 1)
+                            else:
+                                oracle = check_oracle(
+                                    native_out[0], native_out[1] or 0,
+                                    sample_rec["stdout"],
+                                    sample_rec["exit_code"] or 0,
+                                )
+                        eligible = (
+                            oracle.measurement_eligible
+                            and not sample_rec["censored"]
+                        )
+                        record = new_sample(
+                            benchmark=cell["id"], variant=cell["variant"],
+                            mode=mode, runtime=runtime, block=i, fork=i,
+                            input_manifest_sha256=input_sha,
+                            artifact_sha256=sha256_file(program),
+                            wall_ns=sample_rec["wall_ns"],
+                            outcome_kind=sample_rec["outcome"],
+                            oracle=oracle, campaign=args.tier, cell_key=key,
+                            opt_level=args.opt,
+                            artifact_packaging=args.artifact,
+                            compiler=builder, jdk_version=jdk_version,
+                            platform=plat, host=host, clock="CLOCK_MONOTONIC",
+                        )
+                        record["user_cpu_ns"] = sample_rec["user_cpu_ns"]
+                        record["system_cpu_ns"] = sample_rec["system_cpu_ns"]
+                        record["peak_rss_bytes"] = sample_rec["peak_rss_bytes"]
+                        if mode == "phase-split":
+                            record["phases"] = []
+                        raw.write(json.dumps(record) + "\n")
+                        if eligible:
+                            fork_samples.append(
+                                {"value": float(sample_rec["wall_ns"]),
+                                 "censored": False, "eligible": True}
+                            )
+                        elif sample_rec["censored"]:
+                            fork_samples.append(
+                                {"value": None, "censored": True,
+                                 "eligible": False}
+                            )
+                series = samples_by_cell[ck].setdefault(runtime, [])
+                series.extend(fork_samples)
 
+    flat: dict[str, dict[str, list[float]]] = {}
+    for ck, series in samples_by_cell.items():
+        flat[ck] = {
+            runtime: [s["value"] for s in samples if s.get("eligible")]
+            for runtime, samples in series.items()
+        }
     summary = {
         "schema": "ghcjvm-native-jvm-summary-v1",
         "materiality_threshold": 0.05,
-        "cells": summarize_cells(samples_by_cell, threshold=0.05,
+        "mode": mode,
+        "opt": args.opt,
+        "tier": args.tier,
+        "environment": {
+            "jdk_version": jdk_version,
+            "platform": plat,
+            "host": host,
+        },
+        "cells": summarize_cells(flat, cell_meta, threshold=0.05,
                                  jfr_threshold=args.jfr_threshold),
     }
 
@@ -509,13 +1106,53 @@ def main(argv: list[str] | None = None) -> int:
             print(f"run_native_vs_jvm_bench: cannot read baseline: {exc}",
                   file=sys.stderr)
             return 2
-        base_cells = {c.get("cell_key", ""): c for c in baseline.get("cells", [])}
+        base_cells = {
+            c.get("cell_key", ""): c for c in baseline.get("cells", [])
+        }
         for cell_summary in summary["cells"]:
-            base = base_cells.get(cell_summary.get("cell_key", ""), {})
-            problems = check_baseline_compatible(cell_summary, base) if base else ["no baseline cell"]
+            base = base_cells.get(cell_summary.get("cell_key", ""))
+            if base is None:
+                cell_summary["classification"] = "unresolved"
+                cell_summary["baseline_note"] = "no baseline cell"
+                continue
+            problems = check_baseline_compatible(cell_summary, base)
             if problems:
                 cell_summary["classification"] = "unresolved"
                 cell_summary["baseline_note"] = "; ".join(problems)
+                continue
+            candidate_ratio = cell_summary.get("ratio")
+            baseline_ratio = base.get("ratio")
+            if candidate_ratio is None or not baseline_ratio:
+                cell_summary["classification"] = "unresolved"
+                cell_summary["baseline_note"] = (
+                    "missing ratio for candidate/baseline comparison"
+                )
+                continue
+            relative = candidate_ratio / baseline_ratio
+            cell_summary["baseline_ratio"] = baseline_ratio
+            cell_summary["baseline_relative"] = relative
+            if relative > 1 + 0.05:
+                cell_summary["classification"] = "regression"
+            elif relative < 1 - 0.05:
+                cell_summary["classification"] = "improvement"
+            else:
+                cell_summary["classification"] = "inconclusive"
+
+    if args.jfr:
+        for cell_summary in summary["cells"]:
+            if not cell_summary.get("jfr_triggered"):
+                continue
+            program = programs.get(cell_summary["cell_key"])
+            maybe_jfr_rerun(
+                cell_summary=cell_summary, program=program,
+                benchmark_argv=[
+                    f"--variant={cell_summary['variant']}",
+                    f"--warmup={args.warmup}",
+                    f"--iterations={args.iterations}",
+                ],
+                java=args.java, out_dir=out,
+                jfr_threshold=args.jfr_threshold,
+            )
 
     json_path = args.json or (out / "summary.json")
     json_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

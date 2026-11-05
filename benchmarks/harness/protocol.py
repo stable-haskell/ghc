@@ -41,6 +41,10 @@ BASELINE_COMPAT_KEYS = (
     "opt_level",
     "input_manifest_sha256",
     "artifact_packaging",
+    "compiler",
+    "jdk_version",
+    "platform",
+    "cell_key",
 )
 
 
@@ -257,6 +261,15 @@ def new_sample(
     outcome_kind: str,
     oracle: OracleResult,
     campaign: str = "",
+    cell_key: str | None = None,
+    opt_level: str | None = None,
+    artifact_packaging: str | None = None,
+    compiler: str | None = None,
+    jdk_version: str | None = None,
+    platform: str | None = None,
+    argv: list[str] | None = None,
+    host: str | None = None,
+    clock: str | None = None,
 ) -> dict:
     """Build a schema-conformant raw sample record (Section 13)."""
     return {
@@ -266,6 +279,15 @@ def new_sample(
         "mode": mode,
         "runtime": runtime,
         "campaign": campaign,
+        "cell_key": cell_key,
+        "opt_level": opt_level,
+        "artifact_packaging": artifact_packaging,
+        "compiler": compiler,
+        "jdk_version": jdk_version,
+        "platform": platform,
+        "argv": list(argv) if argv is not None else None,
+        "host": host,
+        "clock": clock,
         "block": block,
         "fork": fork,
         "iteration": None,

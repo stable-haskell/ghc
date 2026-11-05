@@ -156,6 +156,12 @@
         "bits": 4096,
         "rounds": 32
       },
+      "variant_parameters": {
+        "sentinel-t22671": {
+          "bits": 1048576,
+          "seed": 0
+        }
+      },
       "dependencies": [
         "base"
       ]
