@@ -54,9 +54,13 @@ public final class HeapClosureCaptureCheck {
         IllegalArgumentException.class);
     rejects("negative ref count", () -> HeapClosureOps.captureRefs(refs, -1),
         IllegalArgumentException.class);
-    rejects("over-capacity word count", () -> HeapClosureOps.captureWords(new long[65], 65),
+    rejects("over-capacity word count",
+        () -> HeapClosureOps.captureWords(
+            new long[Abi.REGISTER_CAPACITY + 1], Abi.REGISTER_CAPACITY + 1),
         IllegalArgumentException.class);
-    rejects("over-capacity ref count", () -> HeapClosureOps.captureRefs(new Object[65], 65),
+    rejects("over-capacity ref count",
+        () -> HeapClosureOps.captureRefs(
+            new Object[Abi.REGISTER_CAPACITY + 1], Abi.REGISTER_CAPACITY + 1),
         IllegalArgumentException.class);
     rejects("past-length word count", () -> HeapClosureOps.captureWords(new long[2], 3),
         IllegalArgumentException.class);

@@ -44,8 +44,22 @@ public final class FrameStableReserveCheck {
     Info pad = info("pad-frame", Abi.RETURN_POINT, 0, 0);
     Info savedResume = info("saved-ref-resume", Abi.RETURN_POINT, 1, 1);
     Object savedRef = new Object();
+    // Reserve-then-push like production code: raw pushes are only valid
+    // within already-reserved space, and the initial banks no longer span
+    // the whole quantum. The filled 1024-deep segment is unchanged.
+    if (!fiber.reserve(0, 1)) {
+      throw new AssertionError("setup reserve old-frame: " + fiber.faultMessage());
+    }
     fiber.pushInfo(oldInfo);
-    for (int i = 0; i < Abi.INITIAL_STACK - 3; i++) fiber.pushInfo(pad);
+    for (int i = 0; i < Abi.INITIAL_STACK - 3; i++) {
+      if (!fiber.reserve(0, 1)) {
+        throw new AssertionError("setup reserve pad " + i + ": " + fiber.faultMessage());
+      }
+      fiber.pushInfo(pad);
+    }
+    if (!fiber.reserve(0, 2)) {
+      throw new AssertionError("setup reserve saved: " + fiber.faultMessage());
+    }
     fiber.pushR(savedRef);
     fiber.pushInfo(savedResume);
     fiber.r[0] = savedRef;

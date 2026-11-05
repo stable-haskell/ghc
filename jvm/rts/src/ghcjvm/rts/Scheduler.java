@@ -857,10 +857,20 @@ public final class Scheduler implements Waker {
     }
   }
 
-  /** Caller holds {@link RtsLock#LOCK}. */
+  /**
+   * Caller holds {@link RtsLock#LOCK}. The {@link Fiber#runQueueCap} flag
+   * makes the common case O(1): a fiber known to be off-queue skips the
+   * linear scan. The flag is authoritative for Scheduler-owned mutations,
+   * but direct queue surgery (test scaffolding) can leave it stale, so a
+   * set flag is confirmed against the recorded queue before refusing —
+   * that path heals the flag instead of stranding the fiber.
+   */
   private boolean enqueueLocked(Fiber f) {
     if (f.runQueueCap >= 0) {
-      return false;
+      if (caps.get(f.runQueueCap).runq.contains(f)) {
+        return false;
+      }
+      f.runQueueCap = -1;
     }
     Capability c = caps.get(f.capId);
     c.runq.addLast(f);
@@ -868,10 +878,13 @@ public final class Scheduler implements Waker {
     return true;
   }
 
-  /** Caller holds {@link RtsLock#LOCK}. */
+  /**
+   * Caller holds {@link RtsLock#LOCK}. Clears the flag on removal, and
+   * heals a stale flag when the fiber is absent from its recorded queue.
+   */
   private boolean dequeueLocked(Fiber f) {
     boolean removed = caps.get(f.capId).runq.remove(f);
-    if (removed) {
+    if (removed || f.runQueueCap == f.capId) {
       f.runQueueCap = -1;
     }
     return removed;

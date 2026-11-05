@@ -772,7 +772,12 @@ public final class RtsIfaceCheck {
       Fiber senderA = s.newFiber(0);
       Fiber senderB = s.newFiber(0);
       // Drain runq so throwTo does not race with step.
-      s.caps.get(0).runq.clear();
+      synchronized (RtsLock.LOCK) {
+        for (Fiber f : s.caps.get(0).runq) {
+          f.runQueueCap = -1;
+        }
+        s.caps.get(0).runq.clear();
+      }
 
       HsException exA = new HsException("fromA", null);
       HsException exB = new HsException("fromB", null);

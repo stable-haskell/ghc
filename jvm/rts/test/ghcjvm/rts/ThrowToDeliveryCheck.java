@@ -997,6 +997,9 @@ public final class ThrowToDeliveryCheck {
   private static void clearRunq(Scheduler s) {
     synchronized (RtsLock.LOCK) {
       for (Capability c : s.caps) {
+        for (Fiber f : c.runq) {
+          f.runQueueCap = -1;
+        }
         c.runq.clear();
       }
     }
@@ -1004,7 +1007,11 @@ public final class ThrowToDeliveryCheck {
 
   private static void addRunq(Scheduler s, Fiber f) {
     synchronized (RtsLock.LOCK) {
+      // Remove-then-add: idempotent like the scheduler API, so a fiber the
+      // test already queued is moved to the tail instead of duplicated.
+      s.caps.get(f.capId).runq.remove(f);
       s.caps.get(f.capId).runq.addLast(f);
+      f.runQueueCap = f.capId;
     }
   }
 

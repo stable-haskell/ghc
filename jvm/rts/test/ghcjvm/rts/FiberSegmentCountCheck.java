@@ -92,7 +92,15 @@ public final class FiberSegmentCountCheck {
     if (withStop) {
       fiber.pushInfo(Stop.frame(0, 0));
     }
+    // Reserve-then-push like production code: raw pushes are only valid
+    // within already-reserved space, and the initial banks no longer span
+    // the whole quantum. The 1024-deep fill and the spill it triggers are
+    // unchanged.
     for (int i = 0; i < Abi.INITIAL_STACK; i++) {
+      if (!fiber.reserve(1, 0)) {
+        check(name + " fill reserve", false);
+        return;
+      }
       fiber.pushW(i);
     }
 

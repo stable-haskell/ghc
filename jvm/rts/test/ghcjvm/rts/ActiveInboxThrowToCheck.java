@@ -623,7 +623,10 @@ public final class ActiveInboxThrowToCheck {
 
   private static void addRunq(Scheduler s, Fiber f) {
     synchronized (RtsLock.LOCK) {
+      // Remove-then-add: idempotent like the scheduler API.
+      s.caps.get(f.capId).runq.remove(f);
       s.caps.get(f.capId).runq.addLast(f);
+      f.runQueueCap = f.capId;
     }
   }
 

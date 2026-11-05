@@ -12,6 +12,9 @@ import java.util.List;
  *
  * <p>Run: {@code timeout 120 java -Xmx1g -Xverify:all -cp <rts>:<rts-test>
  * ghcjvm.rts.RtsTier1PerfCheck}. Also driven by {@link SelfCheck}.
+ *
+ * <p>Sections: register capacity, thunk env release, Pap sharing, MVar
+ * reachability without try-read, flush breach, fiber initial capacity.
  */
 public final class RtsTier1PerfCheck {
   private RtsTier1PerfCheck() {}
@@ -52,6 +55,11 @@ public final class RtsTier1PerfCheck {
       flushForeignWaitBreach();
     } catch (Throwable t) {
       check("tier1-flush-ran", false, t.toString());
+    }
+    try {
+      fiberInitialCapacity();
+    } catch (Throwable t) {
+      check("tier1-initcap-ran", false, t.toString());
     }
     return FAILURES.size();
   }
@@ -171,6 +179,47 @@ public final class RtsTier1PerfCheck {
             + " deaths=" + pass.deaths);
     check("tier1-mvar-no-try-read", trace.stream().noneMatch(e -> e.contains("try-read")),
         "trace=" + trace);
+  }
+
+  /**
+   * OPT-11 floor: fresh fibers start at 64 slots per lane (1024 bytes
+   * total), the explicit size clamps to the stack limit, and deeper
+   * stacks grow on demand through {@link Fiber#reserve} with exact
+   * accounting.
+   */
+  private static void fiberInitialCapacity() {
+    Fiber fresh = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+    check("tier1-initcap-fresh-64-slots", fresh.allocatedStackBytes() == 2L * 64 * 8L,
+        "bytes=" + fresh.allocatedStackBytes());
+    Fiber clamped = new Fiber(Abi.DEFAULT_FUEL, 16, false);
+    check("tier1-initcap-clamped-to-limit", clamped.allocatedStackBytes() == 2L * 16 * 8L,
+        "bytes=" + clamped.allocatedStackBytes());
+    Fiber explicit = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false, 512);
+    check("tier1-initcap-explicit-size", explicit.allocatedStackBytes() == 2L * 512 * 8L,
+        "bytes=" + explicit.allocatedStackBytes());
+    Fiber floored = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false, 8);
+    check("tier1-initcap-floor-64", floored.allocatedStackBytes() == 2L * 64 * 8L,
+        "bytes=" + floored.allocatedStackBytes());
+    Fiber grower = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+    long before = grower.allocatedStackBytes();
+    boolean ok = grower.reserve(65, 0);
+    check("tier1-initcap-grow-on-demand",
+        ok && grower.allocatedStackBytes() == before + (128L - 64L) * 8L,
+        "ok=" + ok + " bytes=" + grower.allocatedStackBytes());
+    Fiber spill = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+    for (int i = 0; i < Abi.INITIAL_STACK; i++) {
+      if (!spill.reserve(1, 0)) {
+        check("tier1-initcap-spill-setup", false, spill.faultMessage());
+        return;
+      }
+      spill.pushW(i);
+    }
+    check("tier1-initcap-spill-setup", true, "");
+    long full = spill.allocatedStackBytes();
+    check("tier1-initcap-spill-quantum",
+        spill.reserve(1, 0) && spill.segmentCount() == 2
+            && spill.allocatedStackBytes() == full + 2L * Abi.INITIAL_STACK * 8L,
+        "segments=" + spill.segmentCount() + " bytes=" + spill.allocatedStackBytes());
   }
 
   private static void flushForeignWaitBreach() {

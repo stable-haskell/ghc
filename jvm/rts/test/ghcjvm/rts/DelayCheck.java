@@ -497,7 +497,9 @@ public final class DelayCheck {
     f.scheduler = s;
     f.pushInfo(Stop.frame(0, 0));
     synchronized (RtsLock.LOCK) {
+      s.caps.get(0).runq.remove(f);
       s.caps.get(0).runq.addLast(f);
+      f.runQueueCap = 0;
     }
     return f;
   }

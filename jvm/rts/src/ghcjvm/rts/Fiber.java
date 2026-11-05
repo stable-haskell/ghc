@@ -11,7 +11,8 @@ import java.util.List;
  * One Haskell thread's machine state (ADR 0012 section 2).
  *
  * <p>Registers carry arguments and results; the explicit stack carries frames
- * in segments of {@link Abi#INITIAL_STACK} slots per lane, linked by
+ * in banks that start at 64 slots per lane and grow on demand, spilling
+ * into segments of {@link Abi#INITIAL_STACK} slots per lane linked by
  * {@link UnderflowFrame} (Goal 0007). Both lanes are {@code long} and
  * {@code Object}. {@code Float#} and {@code Double#} travel in the word lane
  * as raw bits. Implements {@link Stack}.
@@ -35,8 +36,16 @@ public final class Fiber implements Stack {
   /** Reference-lane registers. */
   public final Object[] r = new Object[Abi.REGISTER_CAPACITY];
 
-  private long[] ws = new long[Abi.INITIAL_STACK];
-  private Object[] rs = new Object[Abi.INITIAL_STACK];
+  /**
+   * Initial explicit-stack bank size, in slots per lane. Short-lived
+   * fibers start here instead of at the full segment quantum and grow on
+   * demand through {@link #reserve}; the spill quantum stays {@link
+   * Abi#INITIAL_STACK}.
+   */
+  private static final int INITIAL_BANK_SLOTS = 64;
+
+  private long[] ws;
+  private Object[] rs;
 
   /**
    * Allocated stack slots across the attached chain (words + refs).
@@ -45,7 +54,7 @@ public final class Fiber implements Stack {
    * the departing banks. Failed reserves mutate nothing and leave this
    * unchanged. Volatile for remote-coherent publication.
    */
-  private volatile long allocatedStackSlots = 2L * Abi.INITIAL_STACK;
+  private volatile long allocatedStackSlots;
   /**
    * Guest logical allocation counter (signed Int64 bytes, initially 0).
    * Native contract: charge subtracts with wrap, the setter replaces,
@@ -300,9 +309,24 @@ public final class Fiber implements Stack {
   private String fault;
 
   public Fiber(long fuel, int stackLimit, boolean checking) {
+    this(fuel, stackLimit, checking, INITIAL_BANK_SLOTS);
+  }
+
+  /**
+   * Full initialization with an explicit initial bank size, in slots per
+   * lane. The initial banks are {@code Math.max(64, initialCapacity)}
+   * clamped to the stack limit; deeper stacks grow on demand through
+   * {@link #reserve} (doubling, bounded by {@code stackLimit}) and spill
+   * in {@link Abi#INITIAL_STACK} quanta as before.
+   */
+  public Fiber(long fuel, int stackLimit, boolean checking, int initialCapacity) {
     if (fuel <= 0 || stackLimit <= 0) {
       throw new IllegalArgumentException("fuel and stack limit must be positive");
     }
+    int init = Math.min(Math.max(INITIAL_BANK_SLOTS, initialCapacity), stackLimit);
+    this.ws = new long[init];
+    this.rs = new Object[init];
+    this.allocatedStackSlots = 2L * init;
     this.fuel = fuel;
     this.fuelReset = fuel;
     this.stackLimit = stackLimit;

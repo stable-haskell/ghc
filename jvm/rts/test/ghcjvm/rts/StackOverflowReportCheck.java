@@ -54,32 +54,47 @@ public final class StackOverflowReportCheck {
 
   // ---- canned fixtures (shared by parent probes and child verbs) ----
 
-  /** Fresh-fiber limit: 64*8 = 512, distinct from the 16384 fresh total. */
+  /** Fresh-fiber limit: 64*8 = 512, distinct from the 1024 fresh total. */
   private static final int SELF_STACK_LIMIT = 64;
   /** Shared A/B limit: 8192*8 = 65536, distinct from 16384 and 24576. */
   private static final int SHARED_STACK_LIMIT = 8192;
   /** Spill/restore limit: headroom for full banks plus the spill pair. */
   private static final int BIG_STACK_LIMIT = 1 << 20;
   /** B's unpushed growth request (exact discriminating recipe). */
-  private static final int GROWN_WORDS = 1025;
+  private static final int GROWN_WORDS = 65;
   /** Scheduler program name pinned by the report-target child. */
   private static final String TARGET_PROG = "sor-target";
   /** Scheduler program name pinned by the report-spilled child. */
   private static final String SPILLED_PROG = "sor-spilled";
 
-  /** Fresh fiber: two INITIAL_STACK banks (16384 at INITIAL_STACK 1024). */
+  /**
+   * Initial banks per lane. Mirrors {@code Fiber}'s 64-slot floor: size
+   * expectations stay arithmetic off declared constants, never off the
+   * accessor under test.
+   */
+  private static final int INITIAL_BANKS = 64;
+
+  /** Fresh fiber: two 64-slot initial banks (1024 bytes). */
   private static long freshWant() {
+    return 2L * INITIAL_BANKS * 8L;
+  }
+
+  /** B: word bank doubles (64 -&gt; 128), ref bank stays (1536 bytes). */
+  private static long grownWant() {
+    return (3L * INITIAL_BANKS) * 8L;
+  }
+
+  /**
+   * Saved segment after the fill grows to full-quantum banks: the restore
+   * target (16384 bytes).
+   */
+  private static long savedWant() {
     return 2L * Abi.INITIAL_STACK * 8L;
   }
 
-  /** B: word bank doubles (1024 -&gt; 2048), ref bank stays (24576). */
-  private static long grownWant() {
-    return 3L * Abi.INITIAL_STACK * 8L;
-  }
-
-  /** Spilled: initial banks plus the combined new banks (32768). */
+  /** Spilled: full-quantum saved banks plus the combined new banks (32768). */
   private static long spilledWant() {
-    return 2L * freshWant();
+    return 2L * savedWant();
   }
 
   private static Fiber freshCanned(int stackLimit) {
@@ -158,7 +173,7 @@ public final class StackOverflowReportCheck {
     Fiber target = grownCanned();
     bindForReport(s, current, 1);
     ThreadId targetTid = bindForReport(s, target, 2);
-    // Called FROM A (16384) WITH B's tid: must report B's 24576.
+    // Called FROM A (1024) WITH B's tid: must report B's 1536.
     StackOverflowReportOps.reportOverflow(current, targetTid);
   }
 
@@ -263,8 +278,8 @@ public final class StackOverflowReportCheck {
 
   private static void restoreCounter() {
     Fiber f = restoredCanned();
-    check("restore-counter-returns-fresh", f.allocatedStackBytes() == freshWant(),
-        "got=" + f.allocatedStackBytes() + " want=" + freshWant());
+    check("restore-counter-returns-saved", f.allocatedStackBytes() == savedWant(),
+        "got=" + f.allocatedStackBytes() + " want=" + savedWant());
   }
 
   private static void failedReserve() {
@@ -382,7 +397,7 @@ public final class StackOverflowReportCheck {
 
   private static void endToEndRestored() throws Exception {
     ChildRun r = runChild("report-restored");
-    byte[] want = expectedMessage(null, freshWant());
+    byte[] want = expectedMessage(null, savedWant());
     check("restored-rc0", r.rc() == 0, "rc=" + r.rc());
     check("restored-stderr-exact", Arrays.equals(r.stderr(), want),
         "got=" + quotedBytes(r.stderr()) + " want=" + quotedBytes(want));

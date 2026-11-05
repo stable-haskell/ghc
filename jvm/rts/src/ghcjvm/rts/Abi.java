@@ -95,7 +95,11 @@ public final class Abi {
    */
   public static final int DEFAULT_STACK_LIMIT = 64_000_000;
 
-  /** Initial explicit-stack capacity, in slots per lane. */
+  /**
+   * Explicit-stack segment quantum, in slots per lane: spill banks and the
+   * per-segment growth ceiling are sized in these units. Initial banks
+   * start smaller (see {@code Fiber}); the quantum itself is unchanged.
+   */
   public static final int INITIAL_STACK = 1024;
 
   // Masking (Goal 0008 freeze). Values match GHC rts/Exception.cmm getMaskingState#:

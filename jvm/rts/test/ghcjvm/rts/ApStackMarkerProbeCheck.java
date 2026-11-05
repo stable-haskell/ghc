@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Marker boundary probes for the S1-VT resume-marker replay ({@code ApStack}).
  *
  * <p>Lineage: the S1-VT fix replays a captured {@code <async-resume>} snap by
- * installing its 64-word/65-ref register image directly into the banks and
+ * installing its full-bank register image directly into the banks and
  * pushing a two-slot {@code <apstack-resume>} marker (receiver plus Info)
  * instead of round-tripping the image through the slot-counted stack. The
  * baseline evidence (ThrowToDeliveryCheck 83 green, ApStackResumeBoundCheck 24
@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <ol>
  *   <li>Live-prefix coverage: at the marker block ({@code f.next} is the
- *       marker, full-bank args 64/64) the checking live extent admits the
+ *       marker, full-bank register args) the checking live extent admits the
  *       whole installed image and a {@link RootSnapshot} covers every
  *       installed root in its live prefix. Before the dispatcher's RETURN arm
  *       re-points {@code f.next} at the marker, only the small-args receiver
@@ -124,10 +124,11 @@ public final class ApStackMarkerProbeCheck {
     }
     ApStack ap = (ApStack) t.payload();
     ApStack.FrameSnap snap = ap.frames().get(0);
-    boolean captured = snap.words.length == 64 && snap.refs.length == 65;
+    int reg = Abi.REGISTER_CAPACITY;
+    boolean captured = snap.words.length == reg && snap.refs.length == reg + 1;
     boolean regsOk = true;
     boolean tailNull = true;
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < reg; i++) {
       if (i < 8) {
         regsOk &= snap.refs[i] == live[i];
       } else if (snap.refs[i] != null) {
@@ -147,14 +148,14 @@ public final class ApStackMarkerProbeCheck {
         "st=" + st2 + " ran=" + recv.ran.get() + " prefix=" + recv.prefixOk.get()
             + " fault=" + g.faultMessage());
     check("marker-live: replay depth stays within the lane",
-        g.stackDepthRefs() <= 64 && g.stackDepthWords() <= 64,
+        g.stackDepthRefs() <= Abi.REGISTER_CAPACITY && g.stackDepthWords() <= Abi.REGISTER_CAPACITY,
         "refs=" + g.stackDepthRefs() + " words=" + g.stackDepthWords());
   }
 
   // ------------------------------------------------------- clone/bitmap group
 
   private static void cloneBitmapProbes() {
-    Object[] bank = new Object[64];
+    Object[] bank = new Object[Abi.REGISTER_CAPACITY];
     for (int i = 0; i < bank.length; i++) {
       bank[i] = new Object();
     }
@@ -167,13 +168,13 @@ public final class ApStackMarkerProbeCheck {
         st == Abi.RETURN && "<apstack-resume>".equals(f.topInfo().name) && f.next == receiver,
         "st=" + st + " top=" + f.topInfo().name);
     boolean installed = true;
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < Abi.REGISTER_CAPACITY; i++) {
       installed &= f.r[i] == bank[i];
     }
     check("marker-clone: full bank installed by identity", installed, "bank mismatch");
     Info marker = f.topInfo();
     check("marker-clone: marker descriptor is full-bank 0W/1R return point",
-        marker.refArgs == 64 && marker.wordArgs == 64
+        marker.refArgs == Abi.REGISTER_CAPACITY && marker.wordArgs == Abi.REGISTER_CAPACITY
             && marker.wordSlots == 0 && marker.refSlots == 1
             && marker.kind == Abi.RETURN_POINT,
         "refArgs=" + marker.refArgs + " wordArgs=" + marker.wordArgs
@@ -199,7 +200,7 @@ public final class ApStackMarkerProbeCheck {
         }
       }
       check("marker-live: marker block covers every installed root",
-          fr.liveRefArgs == 64 && covered == 64
+          fr.liveRefArgs == Abi.REGISTER_CAPACITY && covered == Abi.REGISTER_CAPACITY
               && fr.state == FiberState.RUNNING && fr.park == RootSnapshot.ParkClass.STRONG,
           "liveRefArgs=" + fr.liveRefArgs + " covered=" + covered);
     } catch (RootSnapshot.SnapshotFailedException e) {
@@ -335,8 +336,9 @@ public final class ApStackMarkerProbeCheck {
       }
     }
     check("marker-reunwind: real resume carries the receiver, nulls beyond",
-        innerAp.frameCount() == 1 && first.words.length == 64 && first.refs.length == 65
-            && first.refs[64] == innerBody.self && nonNull == 0,
+        innerAp.frameCount() == 1 && first.words.length == Abi.REGISTER_CAPACITY
+            && first.refs.length == Abi.REGISTER_CAPACITY + 1
+            && first.refs[Abi.REGISTER_CAPACITY] == innerBody.self && nonNull == 0,
         "frames=" + innerAp.frameCount() + " nonNull=" + nonNull);
 
     Thunk t3 = new Thunk(new MkOuter(outerRuns).self);
@@ -378,8 +380,10 @@ public final class ApStackMarkerProbeCheck {
         && frames.get(0).words.length == 0 && frames.get(0).refs.length == 1
         && frames.get(0).refs[0] == innerBody.self
         && frames.get(1).info == AsyncResume.frame()
-        && frames.get(1).words.length == 64 && frames.get(1).refs.length == 65;
-    Object recv2 = frames.size() == 2 ? frames.get(1).refs[64] : null;
+        && frames.get(1).words.length == Abi.REGISTER_CAPACITY
+        && frames.get(1).refs.length == Abi.REGISTER_CAPACITY + 1;
+    Object recv2 =
+        frames.size() == 2 ? frames.get(1).refs[Abi.REGISTER_CAPACITY] : null;
     boolean recvIsMarker = recv2 instanceof Info ri && "<apstack-resume>".equals(ri.name);
     check("marker-reunwind: chunk nests marker snap under a marker-addressed resume",
         shape && recvIsMarker, "frames=" + frames.size());
@@ -396,7 +400,8 @@ public final class ApStackMarkerProbeCheck {
     check("marker-reunwind: outer bodies never ran", outerRuns.get() == 0,
         "outerRuns=" + outerRuns.get());
     check("marker-reunwind: replay depth stays within the lane",
-        h.stackDepthRefs() <= 64 && h.stackDepthWords() <= 64,
+        h.stackDepthRefs() <= Abi.REGISTER_CAPACITY
+            && h.stackDepthWords() <= Abi.REGISTER_CAPACITY,
         "refs=" + h.stackDepthRefs() + " words=" + h.stackDepthWords());
   }
 

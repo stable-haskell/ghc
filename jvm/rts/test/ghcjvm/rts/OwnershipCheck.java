@@ -538,8 +538,13 @@ public final class OwnershipCheck {
               0);
 
       synchronized (RtsLock.LOCK) {
+        // Remove-then-add: idempotent like the scheduler API.
+        s.caps.get(0).runq.remove(faulting);
         s.caps.get(0).runq.addLast(faulting);
+        faulting.runQueueCap = 0;
+        s.caps.get(0).runq.remove(sibling);
         s.caps.get(0).runq.addLast(sibling);
+        sibling.runQueueCap = 0;
       }
 
       Throwable escaped = null;

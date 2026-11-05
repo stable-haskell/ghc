@@ -46,7 +46,9 @@ public final class ThunkCancelCheck {
   private static Fiber newUnqueued(Scheduler s) {
     Fiber f = s.newFiber(0);
     synchronized (RtsLock.LOCK) {
-      s.caps.get(0).runq.remove(f);
+      if (s.caps.get(0).runq.remove(f)) {
+        f.runQueueCap = -1;
+      }
     }
     f.yieldToScheduler = false;
     return f;

@@ -33,6 +33,11 @@ public final class ApStackValCheck {
   private static int checks;
   private static final long SENTINEL = 0x123456789abcdef0L;
   private static final long[] ECHO_OFFSETS = {0, 1, -1, Long.MAX_VALUE, Long.MIN_VALUE};
+  /**
+   * Register-bank width under test. All flat slot offsets derive from this
+   * (resume snap: header + bank + bank+1 refs), never from a literal width.
+   */
+  private static final int REG = Abi.REGISTER_CAPACITY;
 
   private static void check(String name, boolean ok) {
     if (!ok) {
@@ -248,14 +253,15 @@ public final class ApStackValCheck {
   }
 
   /**
-   * Top-first runs over the real capture: resume {@code 1+64+65 = 130} slots
-   * at 0, apply/word {@code 1+1+0 = 2} at 130, apply/ref {@code 1+0+1 = 2} at
-   * 132, mask {@code 1+1+0 = 2} at 134; extent 136.
+   * Top-first runs over the real capture: resume {@code 1+REG+(REG+1)} slots
+   * at 0, apply/word {@code 1+1+0 = 2} at {@code 2*REG+2}, apply/ref {@code
+   * 1+0+1 = 2} at {@code 2*REG+4}, mask {@code 1+1+0 = 2} at {@code
+   * 2*REG+6}; extent {@code 2*REG+8}.
    */
   private static void hitBattery(RealCapture real) {
-    expectHit("hit regA", real.ap, 65, real.regA);
-    expectHit("hit regB", real.ap, 66, real.regB);
-    expectHit("hit shower", real.ap, 133, real.shower);
+    expectHit("hit regA", real.ap, REG + 1, real.regA);
+    expectHit("hit regB", real.ap, REG + 2, real.regB);
+    expectHit("hit shower", real.ap, 2 * REG + 5, real.shower);
   }
 
   private static void faultBattery(RealCapture real) {
@@ -263,15 +269,15 @@ public final class ApStackValCheck {
     expectFault("fault min", real.ap, Long.MIN_VALUE, "negative");
     expectFault("fault resume header", real.ap, 0, "header slot");
     expectFault("fault resume word0", real.ap, 1, "word-lane slot");
-    expectFault("fault resume word63", real.ap, 64, "word-lane slot");
-    expectFault("fault null reg", real.ap, 67, "null ref slot");
-    expectFault("fault receiver info", real.ap, 129, "Info ref slot");
-    expectFault("fault word header", real.ap, 130, "header slot");
-    expectFault("fault word lane", real.ap, 131, "word-lane slot");
-    expectFault("fault ref header", real.ap, 132, "header slot");
-    expectFault("fault mask header", real.ap, 134, "header slot");
-    expectFault("fault mask word", real.ap, 135, "word-lane slot");
-    expectFault("fault past end", real.ap, 136, "out of bounds");
+    expectFault("fault resume word-top", real.ap, REG, "word-lane slot");
+    expectFault("fault null reg", real.ap, REG + 3, "null ref slot");
+    expectFault("fault receiver info", real.ap, 2 * REG + 1, "Info ref slot");
+    expectFault("fault word header", real.ap, 2 * REG + 2, "header slot");
+    expectFault("fault word lane", real.ap, 2 * REG + 3, "word-lane slot");
+    expectFault("fault ref header", real.ap, 2 * REG + 4, "header slot");
+    expectFault("fault mask header", real.ap, 2 * REG + 6, "header slot");
+    expectFault("fault mask word", real.ap, 2 * REG + 7, "word-lane slot");
+    expectFault("fault past end", real.ap, 2 * REG + 8, "out of bounds");
     expectFault("fault huge", real.ap, Long.MAX_VALUE, "out of bounds");
   }
 
@@ -313,9 +319,9 @@ public final class ApStackValCheck {
     int entered = real.ap.entry().code.run(0, g);
     check("entered: restore runs", entered == Abi.RETURN);
     check("entered: seam observes entry", real.ap.isEntered());
-    expectEnteredEcho("entered: formerly-valid slot", real.ap, 133);
+    expectEnteredEcho("entered: formerly-valid slot", real.ap, 2 * REG + 5);
     expectEnteredEcho("entered: header slot", real.ap, 0);
-    expectEnteredEcho("entered: past end", real.ap, 136);
+    expectEnteredEcho("entered: past end", real.ap, 2 * REG + 8);
     expectEnteredEcho("entered: negative", real.ap, -1);
     expectEnteredEcho("entered: huge", real.ap, Long.MAX_VALUE);
   }
@@ -335,7 +341,7 @@ public final class ApStackValCheck {
    * frames-above-update stack, same live registers in {@code r[0..1]}), plus
    * an {@code Addr#}, a SIMD vector, and a {@code MutVar#} cell in {@code
    * r[2..4]}, a valid FUNCTION Info in {@code r[5]}, and a THUNK Info in
-   * {@code r[6]}. The mapped slots are offsets 67..71.
+   * {@code r[6]}. The mapped slots are offsets {@code REG+3..REG+7}.
    */
   private static CarrierCapture buildRealWithCarriers() {
     Scheduler s = new Scheduler(1);
@@ -413,11 +419,11 @@ public final class ApStackValCheck {
    * Info is preserved as a real value; the THUNK Info refuses as metadata.
    */
   private static void carrierBattery(CarrierCapture carrier) {
-    expectFault("carrier addr", carrier.ap, 67, "Addr#");
-    expectFault("carrier vector", carrier.ap, 68, "vector");
-    expectFault("carrier mutvar", carrier.ap, 69, "MutVar#");
-    expectHit("carrier fun", carrier.ap, 70, carrier.fun);
-    expectFault("carrier thunk-info", carrier.ap, 71, "Info ref slot");
+    expectFault("carrier addr", carrier.ap, REG + 3, "Addr#");
+    expectFault("carrier vector", carrier.ap, REG + 4, "vector");
+    expectFault("carrier mutvar", carrier.ap, REG + 5, "MutVar#");
+    expectHit("carrier fun", carrier.ap, REG + 6, carrier.fun);
+    expectFault("carrier thunk-info", carrier.ap, REG + 7, "Info ref slot");
   }
 
   /** Minimal single-frame carrier: one apply/ref frame, payload at index 1. */

@@ -83,6 +83,9 @@ public final class ApStackMaskResumeCheck {
   private static void clearRunq(Scheduler s) {
     synchronized (RtsLock.LOCK) {
       for (Capability c : s.caps) {
+        for (Fiber f : c.runq) {
+          f.runQueueCap = -1;
+        }
         c.runq.clear();
       }
     }

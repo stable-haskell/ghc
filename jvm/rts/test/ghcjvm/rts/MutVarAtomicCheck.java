@@ -249,8 +249,12 @@ public final class MutVarAtomicCheck {
     }
     boolean fieldOk = f.r[0] instanceof Con.W1 w && w.w0 == 11;
     check("selector/R1: cell forces to field 0 (I# 11)", fieldOk, "r0=" + f.r[0]);
-    check("selector/R1: shared z identity still holds after evaluation",
-        ((Thunk) mv.read()).refs()[0] == res[1], "refs=" + mv.read());
+    // INV-HEAP-002: evaluation publishes the field and releases the
+    // selector's captured environment (the pre-evaluation capture identity
+    // stays pinned by modify2InstallShape on the unevaluated thunk).
+    check("selector/R1: evaluated selector releases its captured environment",
+        ((Thunk) mv.read()).refs().length == 0,
+        "refs=" + java.util.Arrays.toString(((Thunk) mv.read()).refs()));
   }
 
   private static void selectorFieldConN() {
