@@ -978,32 +978,67 @@ public final class ByteArray {
         if (n == 0) {
           return;
         }
-        byte[] tmp = new byte[n];
-        for (int i = 0; i < n; i++) {
-          tmp[i] = src.load8Locked(srcOff + i);
-        }
-        for (int i = 0; i < n; i++) {
-          dst.store8Locked(dstOff + i, tmp[i]);
-        }
+        // One bulk transfer with memmove semantics: same-buffer overlap
+        // copies correctly with no staging allocation.
+        MemorySegment.copy(
+            src.liveSegmentLocked(), srcOff, dst.liveSegmentLocked(), dstOff, n);
       }
       return;
     }
+    // Distinct pins: at most one Pin monitor is held at a time, so the
+    // range stages through one snapshot, transferred both ways in bulk.
     byte[] snap;
     synchronized (src.pin) {
       src.checkCopyRange(srcOff, n);
       src.refuseIfLiftedCells("copyByteArray#");
       snap = new byte[n];
-      for (int i = 0; i < n; i++) {
-        snap[i] = src.load8Locked(srcOff + i);
+      if (n > 0) {
+        MemorySegment.copy(src.liveSegmentLocked(), srcOff, MemorySegment.ofArray(snap), 0, n);
       }
     }
     synchronized (dst.pin) {
       dst.mutate();
       dst.checkCopyRange(dstOff, n);
       dst.refuseIfLiftedCells("copyByteArray#");
-      for (int i = 0; i < n; i++) {
-        dst.store8Locked(dstOff + i, snap[i]);
+      if (n > 0) {
+        MemorySegment.copy(MemorySegment.ofArray(snap), 0, dst.liveSegmentLocked(), dstOff, n);
       }
+    }
+  }
+
+  /**
+   * Bulk copy of {@code [srcOff, srcOff+n)} to a native segment. Takes the
+   * source Pin only; no staging allocation. The caller validates the
+   * destination span (and the vendor overlap precondition) before calling;
+   * source bounds and lifted-cell checks run here under the Pin.
+   */
+  void copyRangeToSegment(int srcOff, MemorySegment dstSeg, long dstOff, int n) {
+    synchronized (pin) {
+      checkCopyRange(srcOff, n);
+      refuseIfLiftedCells("copyByteArray#");
+      if (n == 0) {
+        return;
+      }
+      MemorySegment.copy(liveSegmentLocked(), srcOff, dstSeg, dstOff, n);
+    }
+  }
+
+  /**
+   * Bulk copy of {@code [srcOff, srcOff+n)} from a native segment into
+   * {@code [dstOff, dstOff+n)}. Takes the destination Pin only; no staging
+   * allocation. The caller validates the source span before calling;
+   * destination bounds, mutability, and lifted-cell checks run here under
+   * the Pin.
+   */
+  void copyFromSegment(int dstOff, MemorySegment srcSeg, long srcOff, int n) {
+    synchronized (pin) {
+      mutate();
+      checkCopyRange(dstOff, n);
+      refuseIfLiftedCells("copyByteArray#");
+      if (n == 0) {
+        return;
+      }
+      MemorySegment.copy(srcSeg, srcOff, liveSegmentLocked(), dstOff, n);
     }
   }
 
@@ -1401,6 +1436,15 @@ public final class ByteArray {
     return pin.pinned && pin.nativeView != null;
   }
 
+  /**
+   * The live exact-capacity segment for bulk transfers. Requires the shared
+   * Pin monitor: the pinned FFM view when a live native view exists, else
+   * the heap view.
+   */
+  private MemorySegment liveSegmentLocked() {
+    return usePinViewLocked() ? pin.atomicView : heapView();
+  }
+
   /** Requires the shared Pin monitor. */
   private byte load8Locked(int i) {
     if (usePinViewLocked()) {
@@ -1430,13 +1474,11 @@ public final class ByteArray {
     if (n == 0) {
       return;
     }
-    if (!src.usePinViewLocked() && !dst.usePinViewLocked()) {
-      MemorySegment.copy(src.heapView(), srcOff, dst.heapView(), dstOff, n);
-      return;
-    }
-    for (int i = 0; i < n; i++) {
-      dst.store8Locked(dstOff + i, src.load8Locked(srcOff + i));
-    }
+    // Every representation pair moves in one bulk transfer with memmove
+    // semantics (same-buffer overlap copies correctly); the caller holds
+    // the source Pin and owns the destination (or its Pin).
+    MemorySegment.copy(
+        src.liveSegmentLocked(), srcOff, dst.liveSegmentLocked(), dstOff, n);
   }
 
   private void mutate() {

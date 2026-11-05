@@ -230,7 +230,16 @@ public final class MallocOps {
   private static final java.util.concurrent.ConcurrentHashMap<String, Addr> RESOLVED_LABELS =
       new java.util.concurrent.ConcurrentHashMap<>();
 
-  private static final java.util.concurrent.ConcurrentHashMap<String, java.lang.invoke.MethodHandle>
+  /**
+   * D-072: composite downcall cache key so the handle lookup probes BEFORE
+   * the signature split products, symbol resolution, and descriptor build
+   * on the hot path. The variadic bit is part of the key because the CABI
+   * vararg handle shape differs from the fixed handle for the same symbol
+   * and signature.
+   */
+  private record DowncallKey(String symbol, String sig, boolean variadic) {}
+
+  private static final java.util.concurrent.ConcurrentHashMap<DowncallKey, java.lang.invoke.MethodHandle>
       DOWNCALL_HANDLES = new java.util.concurrent.ConcurrentHashMap<>();
 
   /**
@@ -835,6 +844,35 @@ public final class MallocOps {
   }
 
   /**
+   * D-072: the cached {@code __error} / {@code __errno_location} downcall
+   * handle, resolved once at class init instead of on every foreign call
+   * (the old path ran two symbol lookups plus a fresh {@code
+   * downcallHandle} per call). Null when neither symbol resolves:
+   * {@link DeviceErrno} stays the only cell.
+   */
+  private static final java.lang.invoke.MethodHandle ERRNO_LOCATION_HANDLE =
+      initErrnoLocationHandle();
+
+  private static java.lang.invoke.MethodHandle initErrnoLocationHandle() {
+    for (String sym : new String[] {"__error", "__errno_location"}) {
+      try {
+        java.util.Optional<java.lang.foreign.MemorySegment> fn = findSymbolOpt(sym);
+        if (fn.isEmpty()) {
+          continue;
+        }
+        return java.lang.foreign.Linker.nativeLinker()
+            .downcallHandle(
+                fn.get(),
+                java.lang.foreign.FunctionDescriptor.of(
+                    java.lang.foreign.ValueLayout.ADDRESS));
+      } catch (Throwable ignored) {
+        // Try the next spelling; absence is reported by the null handle.
+      }
+    }
+    return null;
+  }
+
+  /**
    * D-052: the native {@code errno} lvalue behind {@code __error} (Darwin)
    * or {@code __errno_location} (Linux/glibc), reinterpreted to 4 bytes.
    * Empty when neither symbol resolves: {@link DeviceErrno} stays the only
@@ -842,25 +880,17 @@ public final class MallocOps {
    * capture never recurses into the generic downcall below.
    */
   private static java.util.Optional<java.lang.foreign.MemorySegment> nativeErrnoCell() {
-    for (String sym : new String[] {"__error", "__errno_location"}) {
-      java.util.Optional<java.lang.foreign.MemorySegment> fn = findSymbolOpt(sym);
-      if (fn.isEmpty()) {
-        continue;
+    java.lang.invoke.MethodHandle mh = ERRNO_LOCATION_HANDLE;
+    if (mh == null) {
+      return java.util.Optional.empty();
+    }
+    try {
+      java.lang.foreign.MemorySegment cell =
+          (java.lang.foreign.MemorySegment) mh.invokeWithArguments();
+      if (cell != null && !cell.equals(java.lang.foreign.MemorySegment.NULL)) {
+        return java.util.Optional.of(cell.reinterpret(4));
       }
-      try {
-        java.lang.foreign.MemorySegment cell =
-            (java.lang.foreign.MemorySegment)
-                java.lang.foreign.Linker.nativeLinker()
-                    .downcallHandle(
-                        fn.get(),
-                        java.lang.foreign.FunctionDescriptor.of(
-                            java.lang.foreign.ValueLayout.ADDRESS))
-                    .invokeWithArguments();
-        if (cell != null && !cell.equals(java.lang.foreign.MemorySegment.NULL)) {
-          return java.util.Optional.of(cell.reinterpret(4));
-        }
-      } catch (Throwable ignored) {
-      }
+    } catch (Throwable ignored) {
     }
     return java.util.Optional.empty();
   }
@@ -1174,26 +1204,6 @@ public final class MallocOps {
     boolean isDynamic = "<dynamic>".equals(symbol);
     int startIdx = isDynamic ? 1 : 0;
     int arity = rawArgReps.length - startIdx;
-    java.lang.foreign.MemorySegment targetSeg;
-    if (isDynamic) {
-      targetSeg = toNativeAddress(args[0]);
-      AdjustorEntry adj = ADJUSTOR_MAP.get(targetSeg.address());
-      if (adj != null) {
-        return invokeForeignExport(
-            StablePtrOps.deRef(adj.hptr()), rawArgReps, startIdx, resRep, args);
-      }
-    } else {
-      java.util.Optional<java.lang.foreign.MemorySegment> opt = findSymbolOpt(cleanSym);
-      if (opt.isPresent()) {
-        targetSeg = opt.get();
-      } else {
-        Object exportClosure = lookupForeignExport(cleanSym);
-        if (exportClosure != null) {
-          return invokeForeignExport(exportClosure, rawArgReps, startIdx, resRep, args);
-        }
-        throw new IllegalStateException("REFUSED: unresolved C symbol " + cleanSym);
-      }
-    }
     boolean isCapiPrintf =
         !isDynamic
             && ((symbol.startsWith("ghczuwrapperZC")
@@ -1215,43 +1225,77 @@ public final class MallocOps {
                 && arity >= 2
             ? 2
             : (symbol.endsWith("ZCsnprintf") && arity >= 3 ? 3 : 1);
-    java.lang.foreign.MemoryLayout[] paramLayouts = new java.lang.foreign.MemoryLayout[arity];
+    // D-072: effective per-arg reps and GP indices are cheap to derive;
+    // the symbol resolution and descriptor build below are not, so they
+    // run only on a cache miss.
+    String[] effReps = new String[arity];
     int[] gpIndices = new int[arity];
-    int gpCount = 0;
-    for (int i = 0; i < arity; i++) {
-      String rep = rawArgReps[startIdx + i];
-      if (isCapiPrintf && i >= varargStart) {
-        rep =
-            switch (rep) {
-              case "int8", "word8", "int16", "word16" -> "int32";
-              case "float" -> "double";
-              default -> rep;
-            };
+    {
+      int gpCount = 0;
+      for (int i = 0; i < arity; i++) {
+        String rep = rawArgReps[startIdx + i];
+        if (isCapiPrintf && i >= varargStart) {
+          rep =
+              switch (rep) {
+                case "int8", "word8", "int16", "word16" -> "int32";
+                case "float" -> "double";
+                default -> rep;
+              };
+        }
+        effReps[i] = rep;
+        boolean isFp = "float".equals(rep) || "double".equals(rep);
+        gpIndices[i] = isFp ? -1 : gpCount++;
       }
-      boolean isFp = "float".equals(rep) || "double".equals(rep);
-      gpIndices[i] = isFp ? -1 : gpCount++;
-      paramLayouts[i] = layoutForRep(rep, gpIndices[i]);
     }
-    java.lang.foreign.FunctionDescriptor desc =
-        "void".equals(resRep)
-            ? java.lang.foreign.FunctionDescriptor.ofVoid(paramLayouts)
-            : java.lang.foreign.FunctionDescriptor.of(layoutForRep(resRep, -1), paramLayouts);
+    DowncallKey downcallKey = isDynamic ? null : new DowncallKey(cleanSym, sig, isCapiPrintf);
+    java.lang.invoke.MethodHandle mh =
+        downcallKey == null ? null : DOWNCALL_HANDLES.get(downcallKey);
     java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
-    java.lang.invoke.MethodHandle mh;
-    if (isDynamic) {
-      mh = linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
-    } else {
-      mh =
-          DOWNCALL_HANDLES.computeIfAbsent(
-              symbol + ":" + sig,
-              k ->
-                  isCapiPrintf
-                      ? linker.downcallHandle(
-                          targetSeg,
-                          desc,
-                          java.lang.foreign.Linker.Option.firstVariadicArg(varargStart),
-                          CAPTURE_ERRNO)
-                      : linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO));
+    if (mh == null) {
+      java.lang.foreign.MemorySegment targetSeg;
+      if (isDynamic) {
+        targetSeg = toNativeAddress(args[0]);
+        AdjustorEntry adj = ADJUSTOR_MAP.get(targetSeg.address());
+        if (adj != null) {
+          return invokeForeignExport(
+              StablePtrOps.deRef(adj.hptr()), rawArgReps, startIdx, resRep, args);
+        }
+      } else {
+        java.util.Optional<java.lang.foreign.MemorySegment> opt = findSymbolOpt(cleanSym);
+        if (opt.isPresent()) {
+          targetSeg = opt.get();
+        } else {
+          Object exportClosure = lookupForeignExport(cleanSym);
+          if (exportClosure != null) {
+            return invokeForeignExport(exportClosure, rawArgReps, startIdx, resRep, args);
+          }
+          throw new IllegalStateException("REFUSED: unresolved C symbol " + cleanSym);
+        }
+      }
+      java.lang.foreign.MemoryLayout[] paramLayouts = new java.lang.foreign.MemoryLayout[arity];
+      for (int i = 0; i < arity; i++) {
+        paramLayouts[i] = layoutForRep(effReps[i], gpIndices[i]);
+      }
+      java.lang.foreign.FunctionDescriptor desc =
+          "void".equals(resRep)
+              ? java.lang.foreign.FunctionDescriptor.ofVoid(paramLayouts)
+              : java.lang.foreign.FunctionDescriptor.of(layoutForRep(resRep, -1), paramLayouts);
+      java.lang.invoke.MethodHandle fresh;
+      if (isDynamic) {
+        fresh = linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
+        mh = fresh;
+      } else {
+        fresh =
+            isCapiPrintf
+                ? linker.downcallHandle(
+                    targetSeg,
+                    desc,
+                    java.lang.foreign.Linker.Option.firstVariadicArg(varargStart),
+                    CAPTURE_ERRNO)
+                : linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
+        java.lang.invoke.MethodHandle raced = DOWNCALL_HANDLES.putIfAbsent(downcallKey, fresh);
+        mh = raced != null ? raced : fresh;
+      }
     }
     java.util.List<ByteArray> pinnedTemp = new java.util.ArrayList<>();
     // INV-FFI-002: every temporary owner materialized while converting

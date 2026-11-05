@@ -83,6 +83,28 @@ import java.util.List;
  */
 public final class WeakTrace {
   /**
+   * Per-class reflected field cache so reachability scans do not repeatedly
+   * call {@code getDeclaredFields()} and {@code setAccessible(true)}. The
+   * cached arrays are never mutated by the tracer; {@code setAccessible}
+   * persists on the cached {@code Field} objects, so each class pays
+   * reflection once per process. Retained by {@code ClassValue} semantics:
+   * entries are collected with their class.
+   */
+  private static final ClassValue<java.lang.reflect.Field[]> REFLECTED_FIELDS =
+      new ClassValue<>() {
+        @Override
+        protected java.lang.reflect.Field[] computeValue(Class<?> type) {
+          java.lang.reflect.Field[] fields = type.getDeclaredFields();
+          try {
+            java.lang.reflect.AccessibleObject.setAccessible(fields, true);
+          } catch (RuntimeException e) {
+            // Leave per-field setAccessible to the use sites (fail-closed).
+          }
+          return fields;
+        }
+      };
+
+  /**
    * Per-pass resource budget, frozen before the first transition. Every bound
    * is checked <em>before</em> the transition it guards: the wall deadline
    * before every root, dequeue, edge, round, key-walk hop, selection, scan
@@ -1308,7 +1330,7 @@ public final class WeakTrace {
     Class<?> klass = c.getClass();
     boolean generated = isGeneratedModule(klass, ledger);
     while (klass != null && klass != Object.class) {
-      for (java.lang.reflect.Field field : klass.getDeclaredFields()) {
+      for (java.lang.reflect.Field field : REFLECTED_FIELDS.get(klass)) {
         ledger.beforeScan();
         if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
           continue;
@@ -1367,7 +1389,7 @@ public final class WeakTrace {
     boolean statics = false;
     boolean cons = false;
     while (klass != null && klass != Object.class) {
-      for (java.lang.reflect.Field field : klass.getDeclaredFields()) {
+      for (java.lang.reflect.Field field : REFLECTED_FIELDS.get(klass)) {
         ledger.beforeScan();
         if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
           continue;
@@ -1494,20 +1516,16 @@ public final class WeakTrace {
   }
 
   /**
-   * The full value through the non-consuming typed read on a scratch fiber
-   * (interim; U-MVAR-PEEK asks for a dedicated peek that also skips the
-   * harness trace append). Empty contributes nothing. A full MVar holding a
-   * null value is a valid absent edge and is skipped (M3).
+   * The full value through the non-consuming {@link MVar#peekTrace} read:
+   * no scratch fiber and no harness trace append (D-104). Empty
+   * contributes nothing. A full MVar holding a null value is a valid
+   * absent edge and is skipped (M3).
    */
   private static void pushMVar(
       MVar mv, ArrayDeque<Object> work, IdentityHashMap<Object, Boolean> marked, Ledger ledger) {
-    Fiber scratch = new Fiber(Abi.DEFAULT_FUEL, 64, false);
-    scratch.pushInfo(Stop.frame(0, 1));
-    if (mv.tryRead(scratch) != Abi.CONTINUE || scratch.w[0] != 1) {
-      return;
-    }
-    if (scratch.r[0] != null) {
-      offer(work, scratch.r[0], marked, ledger);
+    Object val = mv.peekTrace();
+    if (val != null) {
+      offer(work, val, marked, ledger);
     }
   }
 }

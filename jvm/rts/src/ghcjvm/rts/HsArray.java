@@ -55,9 +55,9 @@ public final class HsArray {
   /** {@code newArray#} / {@code newSmallArray#}: allocate and fill with {@code init}. */
   public static HsArray newFilled(int n, Object init) {
     HsArray a = new HsArray(n);
-    for (int i = 0; i < n; i++) {
-      ELEM.set(a.payload, i, init);
-    }
+    // Bulk fill (plain stores, same as the VarHandle loop): one intrinsic
+    // instead of N element stores.
+    Arrays.fill(a.payload, init);
     return a;
   }
 

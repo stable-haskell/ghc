@@ -27,7 +27,15 @@ public final class AsyncHarness {
 
   private final AtomicLong nextSeq = new AtomicLong(1);
   private final List<String> events = new ArrayList<>();
+  /**
+   * Bounded recent-request record (bookkeeping only; pending/deferred live
+   * on the Fiber). Capped so long-running programs cannot retain every
+   * {@link AsyncReq} for the life of the process; the oldest entry is
+   * evicted past the cap.
+   */
   private final ArrayDeque<AsyncReq> all = new ArrayDeque<>();
+  /** Maximum retained entries in {@link #all}. */
+  private static final int MAX_RETAINED = 1024;
   /**
    * Request most recently raised by {@link #tryDeliver} (attribution / FR-1).
    * Not a release source — raise-site release uses {@link AsyncReq#sender}
@@ -90,6 +98,9 @@ public final class AsyncHarness {
     }
     target.enqueueAsync(req);
     synchronized (all) {
+      if (all.size() >= MAX_RETAINED) {
+        all.removeFirst();
+      }
       all.addLast(req);
     }
     record("enqueue " + req);

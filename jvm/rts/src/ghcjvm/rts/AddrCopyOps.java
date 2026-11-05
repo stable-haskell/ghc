@@ -63,7 +63,7 @@ public final class AddrCopyOps {
       throw new IndexOutOfBoundsException(op + " negative length: " + len);
     }
     int n = checkedLen(op, len);
-    byte[] snap = snapshotSrc(op, s, n);
+    MemorySegment srcSeg = validatedSrcSegment(op, s, n);
     NativeSegment seg = checkedNativeDst(op, d, n);
     if (n == 0) {
       return;
@@ -74,15 +74,32 @@ public final class AddrCopyOps {
     // ordinary valid words — no silent divergence).
     s.refuseIfLiftedIntersect(op, s.token, n);
     d.refuseIfLiftedIntersect(op, d.token, n);
-    MemorySegment.copy(MemorySegment.ofArray(snap), 0, seg.segment(), d.token, n);
+    if (s.profile == Addr.Profile.STATIC) {
+      // No staging: bulk-copy the literal part straight into the
+      // destination, then the single NUL terminator when covered.
+      byte[] payload = (byte[]) s.owner;
+      long start = s.token;
+      int head = (int) Math.min((long) n, (long) payload.length - start);
+      if (head > 0) {
+        MemorySegment.copy(srcSeg, start, seg.segment(), d.token, head);
+      }
+      if (head < n) {
+        seg.setByte(d.token + head, (byte) 0);
+      }
+      return;
+    }
+    // Direct segment-to-segment transfer with memmove semantics: same or
+    // aliased owners overlap correctly with no snapshot allocation.
+    MemorySegment.copy(srcSeg, s.token, seg.segment(), d.token, n);
   }
 
   /**
-   * Validated source snapshot: NATIVE reads the live segment span, STATIC
-   * reads the payload plus the NUL terminator, PURE refuses. Both spans are
-   * validated before the destination write.
+   * Validated source span: NATIVE returns the live segment, STATIC returns
+   * the literal payload segment (the caller appends the NUL terminator
+   * when the span covers it), PURE refuses. Both spans are validated
+   * before the destination write; no bytes are staged.
    */
-  private static byte[] snapshotSrc(String op, Addr s, int n) {
+  private static MemorySegment validatedSrcSegment(String op, Addr s, int n) {
     if (s.profile == Addr.Profile.PURE) {
       throw new IllegalStateException("REFUSED: " + op + " on a pure Addr# token");
     }
@@ -101,12 +118,7 @@ public final class AddrCopyOps {
       if (end > (long) payload.length + 1) {
         throw new IndexOutOfBoundsException(op + " static src range overruns span");
       }
-      byte[] out = new byte[n];
-      for (int i = 0; i < n; i++) {
-        long at = start + i;
-        out[i] = at == payload.length ? (byte) 0 : payload[(int) at];
-      }
-      return out;
+      return MemorySegment.ofArray(payload);
     }
     if (!(s.owner instanceof NativeSegment seg) || seg.isClosed()) {
       throw new IllegalStateException("REFUSED: " + op + " src owner closed or missing");
@@ -118,11 +130,7 @@ public final class AddrCopyOps {
     if ((long) n > size - s.token) {
       throw new IndexOutOfBoundsException(op + " src range overruns span");
     }
-    byte[] out = new byte[n];
-    if (n > 0) {
-      MemorySegment.copy(seg.segment(), s.token, MemorySegment.ofArray(out), 0, n);
-    }
-    return out;
+    return seg.segment();
   }
 
   /** NATIVE-only destination span check (STATIC/PURE/closed/bounds refused). */

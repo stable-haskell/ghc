@@ -58,6 +58,14 @@ public final class Scheduler implements Waker {
             }
           : Collections.synchronizedList(new ArrayList<>());
 
+  /**
+   * True exactly when {@link #trace} retains entries. Guards per-step
+   * string formatting on the dispatch fast path: in production the trace
+   * is a discarding list, so building {@code "run " + id} strings would
+   * allocate on every dispatch for nothing.
+   */
+  private final boolean recordTrace = !Boolean.getBoolean("ghcjvm.allowUserFfi");
+
   public final List<Capability> caps = new ArrayList<>();
 
   /**
@@ -285,6 +293,29 @@ public final class Scheduler implements Waker {
   public List<Fiber> fibersSnapshot() {
     synchronized (RtsLock.LOCK) {
       return new ArrayList<>(registry);
+    }
+  }
+
+  /**
+   * D-117: scan the registry under {@link RtsLock#LOCK} for a live timer
+   * waiter on {@code ts} without copying the registry. The foreign-wait
+   * beat calls this on every beat; the old {@link #fibersSnapshot} copy
+   * allocated O(registry) garbage per beat.
+   */
+  boolean hasUnmaskedTimerWaiter(TimerService ts) {
+    synchronized (RtsLock.LOCK) {
+      for (Fiber g : registry) {
+        if (g.state == FiberState.BLOCKED
+            && g.scheduler == this
+            && g.blockedOn instanceof TimerService.Handle h
+            && h.edge != null
+            && g.waitToken == h.edge
+            && h.fiber == g
+            && h.edge.resource == ts) {
+          return true;
+        }
+      }
+      return false;
     }
   }
 
@@ -815,25 +846,35 @@ public final class Scheduler implements Waker {
    */
   public void block(Fiber f) {
     synchronized (RtsLock.LOCK) {
+      if (f.runQueueCap < 0) {
+        return;
+      }
       if (dequeueLocked(f)) {
-        trace.add("block " + f.id);
+        if (recordTrace) {
+          trace.add("block " + f.id);
+        }
       }
     }
   }
 
   /** Caller holds {@link RtsLock#LOCK}. */
   private boolean enqueueLocked(Fiber f) {
-    Capability c = caps.get(f.capId);
-    if (c.runq.contains(f)) {
+    if (f.runQueueCap >= 0) {
       return false;
     }
+    Capability c = caps.get(f.capId);
     c.runq.addLast(f);
+    f.runQueueCap = c.id;
     return true;
   }
 
   /** Caller holds {@link RtsLock#LOCK}. */
   private boolean dequeueLocked(Fiber f) {
-    return caps.get(f.capId).runq.remove(f);
+    boolean removed = caps.get(f.capId).runq.remove(f);
+    if (removed) {
+      f.runQueueCap = -1;
+    }
+    return removed;
   }
 
   /**
@@ -886,6 +927,9 @@ public final class Scheduler implements Waker {
     // before publishing capId, preserving per-fiber FIFO.
     ArrayDequeDrain.moveFiberMessages(from.inbox, dest.inbox, f);
     boolean wasQueued = from.runq.remove(f);
+    if (wasQueued) {
+      f.runQueueCap = -1;
+    }
     f.capId = to;
     // DO-5 / DN-3: pending/deferred live on Fiber; re-point harness to dest cap.
     f.asyncHarness = dest.async;
@@ -894,8 +938,9 @@ public final class Scheduler implements Waker {
         && f.blockedOn == null
         && f.state != FiberState.BLOCKED
         && f.state != FiberState.DONE
-        && !dest.runq.contains(f)) {
+        && f.runQueueCap < 0) {
       dest.runq.addLast(f);
+      f.runQueueCap = to;
     }
     trace.add("migrate " + f.id + " cap=" + to);
   }
@@ -1510,7 +1555,11 @@ public final class Scheduler implements Waker {
    */
   Fiber takeNext(Capability c) {
     synchronized (RtsLock.LOCK) {
-      return c.runq.pollFirst();
+      Fiber f = c.runq.pollFirst();
+      if (f != null) {
+        f.runQueueCap = -1;
+      }
+      return f;
     }
   }
 
@@ -2121,20 +2170,26 @@ public final class Scheduler implements Waker {
       Fiber f = takeNext(c);
       if (f != null) {
         worked = true;
-        synchronized (RtsLock.LOCK) {
-          trace.add("run " + f.id + " cap=" + c.id);
+        if (recordTrace) {
+          synchronized (RtsLock.LOCK) {
+            trace.add("run " + f.id + " cap=" + c.id);
+          }
         }
         StmTxn.Outcome resumed = resumeStm(f);
         if (resumed == StmTxn.Outcome.RETRY) {
-          synchronized (RtsLock.LOCK) {
-            trace.add("block " + f.id);
+          if (recordTrace) {
+            synchronized (RtsLock.LOCK) {
+              trace.add("block " + f.id);
+            }
           }
         } else if (resumed == StmTxn.Outcome.COMMITTED
             || resumed == StmTxn.Outcome.ABORTED
             || resumed == StmTxn.Outcome.CONFLICT) {
           if (!ready(f)) {
-            synchronized (RtsLock.LOCK) {
-              trace.add("ready-refuse-stm " + f.id);
+            if (recordTrace) {
+              synchronized (RtsLock.LOCK) {
+                trace.add("ready-refuse-stm " + f.id);
+              }
             }
           }
         } else {
@@ -2480,6 +2535,9 @@ public final class Scheduler implements Waker {
         }
       }
       for (Capability c : caps) {
+        for (Fiber f : c.runq) {
+          f.runQueueCap = -1;
+        }
         c.runq.clear();
         // Messages posted after the final drain are applied or left; do not
         // clear (freeze: dropping the inbox is not defined).

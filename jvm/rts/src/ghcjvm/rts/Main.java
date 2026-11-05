@@ -621,14 +621,10 @@ public final class Main {
               awaitForeignRoot(s, ff, fd, exitReq);
             }
             d.steps = fd.steps;
-            boolean flushBreach =
-                fd.steps >= stepCap
-                    && d.more
-                    && (!stopOnRootDone || ff.state != FiberState.DONE)
-                    && !s.caps.get(0).runq.isEmpty();
-            if (flushBreach && mainClean) {
+            boolean breach = flushBreach(fd.steps >= stepCap, d, fd, ff, stopOnRootDone, s);
+            if (breach && mainClean) {
               o.guardBreach = true;
-            } else if (flushBreach) {
+            } else if (breach) {
               o.cleanupDiags.add("post-failure flush step cap exhausted");
             } else if (mainClean) {
               takeSnapshot(s, ff, o);
@@ -721,6 +717,20 @@ public final class Main {
    */
   static void awaitForeignRoot(Scheduler s, Fiber f, DriveState d) {
     awaitForeignRoot(s, f, d, null);
+  }
+
+  /**
+   * D-114: the flush step-cap breach guard reads the terminal step flag
+   * from BOTH the main drive and the foreign-wait drive. A step cap
+   * crossed inside the foreign wait stores its last {@code stepCapability}
+   * result on {@code fd.more}; checking only {@code d.more} would miss
+   * the breach. Package-visible for the tier-1 regression probe.
+   */
+  static boolean flushBreach(boolean capped, DriveState d, DriveState fd, Fiber ff,
+      boolean stopOnRootDone, Scheduler s) {
+    boolean more = d.more || (fd != null && fd.more);
+    return capped && more && (!stopOnRootDone || ff.state != FiberState.DONE)
+        && !s.caps.get(0).runq.isEmpty();
   }
 
   private static int stepCap() {
@@ -847,18 +857,7 @@ public final class Main {
       if (f.state != FiberState.DONE) {
         TimerService ts = s.timers();
         if (ts != null) {
-          for (Fiber g : s.fibersSnapshot()) {
-            if (g.state == FiberState.BLOCKED
-                && g.scheduler == s
-                && g.blockedOn instanceof TimerService.Handle h
-                && h.edge != null
-                && g.waitToken == h.edge
-                && h.fiber == g
-                && h.edge.resource == ts) {
-              timerPending = true;
-              break;
-            }
-          }
+          timerPending = s.hasUnmaskedTimerWaiter(ts);
         }
       }
       waiting =

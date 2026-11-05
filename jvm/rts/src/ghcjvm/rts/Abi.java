@@ -78,11 +78,11 @@ public final class Abi {
 
   /**
    * Registers per lane. A call that needs more is refused by the compiler.
-   * 64-bank target profile (Goal 0024 decision 2026-10-15, ADR 0012
-   * profile-selected cap): exactly64 suffices for unpackX64; 65 stays
-   * the profile refusal bound, not a permanent 64 refusal.
+   * 256-bank target profile (tier-1 sizing: unblocks the remaining
+   * register-pressure refusals with zero calling-convention change; every
+   * use is symbolic off this constant).
    */
-  public static final int REGISTER_CAPACITY = 64;
+  public static final int REGISTER_CAPACITY = 256;
 
   /** Backedge polls between two yields. */
   public static final long DEFAULT_FUEL = 1L << 16;

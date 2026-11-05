@@ -20,17 +20,16 @@ import java.lang.foreign.MemorySegment;
  * {@code ReadWriteEffect}).
  *
  * <p>{@link #toAddr(Object, long, Object, long)} serves both frozen and
- * mutable source rows: it stages the requested source range through a
- * fresh private {@code ByteArray} via {@link ByteArray#copy}, which
- * validates the span against the logical length and snapshots the bytes
- * under ONE source-Pin acquisition (ADR 0022 D2: no separate {@code
- * payload()} + {@code length()} acquisitions, whose bound could cover a
- * different state than the snapshot). The staged bytes then move to
- * checked native storage. {@link #fromAddr(Object, Object, long, long)}
- * stages the checked native/STATIC bytes in a temporary {@code ByteArray}
- * and routes the destination write through {@link ByteArray#copy}, so
- * destination bounds, the mutable-only rule (frozen destinations refuse),
- * and the Pin discipline stay owned by {@code ByteArray}. No shared
+ * mutable source rows: it bulk-copies the requested source range straight
+ * into checked native storage, which validates the span against the
+ * logical length and moves the bytes under ONE source-Pin acquisition
+ * (ADR 0022 D2: no separate {@code payload()} + {@code length()}
+ * acquisitions, whose bound could cover a different state than the copy).
+ * {@link #fromAddr(Object, Object, long, long)} bulk-copies the checked
+ * native/STATIC snapshot into the destination through the {@code ByteArray}
+ * bulk helper, so destination bounds, the mutable-only rule (frozen
+ * destinations refuse), and the Pin discipline stay owned by {@code
+ * ByteArray}. No staging {@code ByteArray}, no per-byte loops, no shared
  * {@code ByteArray} edit or ordering change; direct unlocked
  * destination-segment writes are never performed. Both spans are
  * validated before any mutation. The vendor "Addr must not point into
@@ -74,21 +73,16 @@ public final class ByteArrayAddrCopyOps {
     // Capacity pre-refusal (no Pin needed: capacity is final and always
     // covers the logical length, so off+n past capacity is definitely out
     // of span). This only ever refuses; the authoritative logical-length
-    // bound stays inside ByteArray.copy below. It keeps absurd lengths
-    // from sizing the stage before the span is proven.
+    // bound stays inside the bulk copy below. It keeps absurd lengths
+    // from sizing anything before the span is proven.
     if (n > s.capacity() - off) {
       throw new IndexOutOfBoundsException("toAddr src range overruns span");
     }
-    // ADR 0022 D2: ByteArray.copy binds the source span bound and the
-    // source snapshot under ONE source-Pin acquisition; the fresh stage
-    // is thread-private, so stage.payload() observes exactly those bytes.
-    ByteArray stage = new ByteArray(n);
-    ByteArray.copy(s, off, stage, 0, n);
-    if (n == 0) {
-      return;
-    }
-    byte[] snap = stage.payload();
-    MemorySegment.copy(MemorySegment.ofArray(snap), 0, seg.segment(), d.token, n);
+    // ADR 0022 D2: the bulk copy binds the source span bound and the
+    // source bytes under ONE source-Pin acquisition, straight into the
+    // checked native span — no staging array, no temporary ByteArray.
+    // The zero-length range still validates under the Pin.
+    s.copyRangeToSegment(off, seg.segment(), d.token, n);
   }
 
   /**
@@ -113,23 +107,12 @@ public final class ByteArrayAddrCopyOps {
       throw new IndexOutOfBoundsException("fromAddr negative length: " + len);
     }
     int n = checkedLen(len);
-    byte[] snap = snapshotAddr(s, n);
-    ByteArray stage = new ByteArray(n);
-    for (int i = 0; i < n; i++) {
-      stage.writeInt8(i, snap[i]);
-    }
-    ByteArray.copy(stage, 0, d, off, n);
-  }
-
-  /**
-   * Validated Addr snapshot: NATIVE reads the live segment span, STATIC
-   * reads the payload plus the NUL terminator, PURE refuses.
-   */
-  private static byte[] snapshotAddr(Addr s, int n) {
     if (s.profile == Addr.Profile.PURE) {
       throw new IllegalStateException("REFUSED: fromAddr on a pure Addr# token");
     }
     if (s.profile == Addr.Profile.STATIC) {
+      // No staging: bulk-copy the literal part straight into the
+      // destination, then the single NUL terminator when covered.
       byte[] payload = (byte[]) s.owner;
       long start = s.token;
       if (start < 0) {
@@ -144,12 +127,17 @@ public final class ByteArrayAddrCopyOps {
       if (end > (long) payload.length + 1) {
         throw new IndexOutOfBoundsException("fromAddr static src range overruns span");
       }
-      byte[] out = new byte[n];
-      for (int i = 0; i < n; i++) {
-        long at = start + i;
-        out[i] = at == payload.length ? (byte) 0 : payload[(int) at];
+      int head = (int) Math.min((long) n, (long) payload.length - start);
+      if (head > 0) {
+        d.copyFromSegment(off, MemorySegment.ofArray(payload), start, head);
+      } else {
+        // Zero-length or terminator-only: still validate the destination.
+        d.copyFromSegment(off, MemorySegment.ofArray(payload), start, 0);
       }
-      return out;
+      if (head < n) {
+        d.writeInt8(off + head, (byte) 0);
+      }
+      return;
     }
     if (!(s.owner instanceof NativeSegment seg) || seg.isClosed()) {
       throw new IllegalStateException("REFUSED: fromAddr src owner closed or missing");
@@ -161,11 +149,8 @@ public final class ByteArrayAddrCopyOps {
     if ((long) n > size - s.token) {
       throw new IndexOutOfBoundsException("fromAddr src range overruns span");
     }
-    byte[] out = new byte[n];
-    if (n > 0) {
-      MemorySegment.copy(seg.segment(), s.token, MemorySegment.ofArray(out), 0, n);
-    }
-    return out;
+    // No staging: bulk transfer straight into the destination ByteArray.
+    d.copyFromSegment(off, seg.segment(), s.token, n);
   }
 
   /** NATIVE-only destination span check (STATIC/PURE/closed/bounds refused). */

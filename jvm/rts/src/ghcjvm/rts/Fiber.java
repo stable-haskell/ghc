@@ -139,6 +139,14 @@ public final class Fiber implements Stack {
   public int id;
   /** Capability index. */
   public int capId;
+  /**
+   * O(1) run-queue membership: the capability id whose {@code runq} holds
+   * this fiber, or -1 when queued nowhere. Maintained by {@link Scheduler}
+   * under {@link RtsLock#LOCK} on every enqueue, dequeue, poll, steal,
+   * migration, and clear; read under the same lock. A fiber is on at most
+   * one run queue at a time.
+   */
+  int runQueueCap = -1;
   /** When set, {@link Abi#YIELD} returns to the scheduler instead of resuming. */
   public boolean yieldToScheduler;
   /** Test/handshake: fiber still inside an accelerator frame. */

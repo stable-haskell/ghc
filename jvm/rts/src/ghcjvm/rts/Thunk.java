@@ -104,8 +104,23 @@ public final class Thunk implements Blocker {
    * which is the safe default; the owner always observes its own claim.
    */
   private Fiber owner;
-  /** Waiters parked under {@link RtsLock#LOCK}; lazily allocated. */
-  private List<Waiter> waiters;
+  /**
+   * Waiters parked under {@link RtsLock#LOCK}; lazily allocated. Volatile
+   * for the {@link #wakeWaiters} fast path: a publisher that observes no
+   * waiters returns without taking the lock. No wakeup is lost: every
+   * parker re-checks the state under the lock before linking and again
+   * after linking, so a publish that slips between the fast-path read and
+   * the link is still observed by the parker itself (INV-RTS-004).
+   */
+  private volatile List<Waiter> waiters;
+  /**
+   * Volatile waiter-presence flag (INV-RTS-004). Set under {@link
+   * RtsLock#LOCK} when a waiter links, cleared under the lock when the
+   * last waiter leaves. The fast path reads this volatile before touching
+   * the list; the list itself is only ever traversed or mutated under the
+   * lock.
+   */
+  private volatile boolean hasWaiters;
   /** {@link #link} target while a park is in flight under the lock. */
   private Waiter linking;
 
@@ -294,6 +309,7 @@ public final class Thunk implements Blocker {
       waiters = new ArrayList<>();
     }
     waiters.add(linking);
+    hasWaiters = true;
     linking = null;
   }
 
@@ -339,6 +355,12 @@ public final class Thunk implements Blocker {
     PAYLOAD.setRelease(this, value);
     owner = null;
     STATE.setRelease(this, INDIRECTION);
+    // INV-HEAP-002: the captured environment is semantically unreachable
+    // once the indirection is published (reachability follows the payload
+    // for INDIRECTION; gate primops refuse non-UNEVALUATED thunks), so
+    // release the arrays for the lifetime of this indirection cell.
+    words = EMPTY_WORDS;
+    refs = EMPTY_REFS;
     wakeWaiters();
   }
 
@@ -373,6 +395,9 @@ public final class Thunk implements Blocker {
     PAYLOAD.setRelease(this, new RaiseClosure(ex));
     owner = null;
     STATE.setRelease(this, INDIRECTION);
+    // INV-HEAP-002: same captured-environment release as #publish.
+    words = EMPTY_WORDS;
+    refs = EMPTY_REFS;
     wakeWaiters();
   }
 
@@ -483,17 +508,32 @@ public final class Thunk implements Blocker {
       if (waiters != null) {
         waiters.clear();
       }
+      hasWaiters = false;
     }
   }
 
+  /**
+   * Wake every parked waiter exactly once. The volatile {@link #hasWaiters}
+   * fast path skips the {@link RtsLock#LOCK} acquisition entirely when no
+   * waiter was ever linked (the common uncontended-update case); the lock
+   * is still taken whenever a waiter may exist, and the list is re-checked
+   * under it. Parking re-checks the state under the lock both before and
+   * after linking, so a concurrent link missed by the fast path still
+   * observes the published state itself (INV-RTS-004).
+   */
   private void wakeWaiters() {
+    if (!hasWaiters) {
+      return;
+    }
     List<Waiter> ws;
     synchronized (RtsLock.LOCK) {
       if (waiters == null || waiters.isEmpty()) {
+        hasWaiters = false;
         return;
       }
       ws = new ArrayList<>(waiters);
       waiters.clear();
+      hasWaiters = false;
       for (Waiter w : ws) {
         postWake(w);
       }
@@ -602,6 +642,9 @@ public final class Thunk implements Blocker {
       Waiter w = it.next();
       if (w.fiber == fiber && (token == null || w.edge == token)) {
         it.remove();
+        if (waiters.isEmpty()) {
+          hasWaiters = false;
+        }
         return true;
       }
     }

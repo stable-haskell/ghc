@@ -82,6 +82,9 @@ public final class SelfCheck {
     if (ErrnoCaptureCheck.run() != 0) {
       FAILURES.add("ErrnoCaptureCheck");
     }
+    if (RtsTier1PerfCheck.run() != 0) {
+      FAILURES.add("RtsTier1PerfCheck");
+    }
     if (RtsIfaceCheck.run() != 0) {
       FAILURES.add("RtsIfaceCheck");
     }

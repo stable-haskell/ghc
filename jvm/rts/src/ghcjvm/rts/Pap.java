@@ -156,14 +156,16 @@ public final class Pap {
     System.arraycopy(words, 0, nw, 0, words.length);
     nw[words.length] = w;
     int left = arityLeft - 1;
-    Object[] clonedRefs = refs.length == 0 ? EMPTY_REFS : refs.clone();
+    // The reference lane is immutable and unchanged by a word apply: share
+    // it instead of cloning (post-seal PAP payloads are never mutated).
+    Object[] sharedRefs = refs.length == 0 ? EMPTY_REFS : refs;
     if (left == 0) {
-      return new Saturated(fun, nw, clonedRefs);
+      return new Saturated(fun, nw, sharedRefs);
     }
     byte[] nr = new byte[argReps.length + 1];
     System.arraycopy(argReps, 0, nr, 0, argReps.length);
     nr[argReps.length] = Abi.REP_INT;
-    return new Pap(info, fun, nw, clonedRefs, nr, left, false);
+    return new Pap(info, fun, nw, sharedRefs, nr, left, false);
   }
 
   /**
@@ -178,14 +180,16 @@ public final class Pap {
     System.arraycopy(refs, 0, nrefs, 0, refs.length);
     nrefs[refs.length] = r;
     int left = arityLeft - 1;
-    long[] clonedWords = words.length == 0 ? EMPTY_WORDS : words.clone();
+    // The word lane is immutable and unchanged by a reference apply: share
+    // it instead of cloning (post-seal PAP payloads are never mutated).
+    long[] sharedWords = words.length == 0 ? EMPTY_WORDS : words;
     if (left == 0) {
-      return new Saturated(fun, clonedWords, nrefs);
+      return new Saturated(fun, sharedWords, nrefs);
     }
     byte[] nr = new byte[argReps.length + 1];
     System.arraycopy(argReps, 0, nr, 0, argReps.length);
     nr[argReps.length] = Abi.REP_REF;
-    return new Pap(info, fun, clonedWords, nrefs, nr, left, false);
+    return new Pap(info, fun, sharedWords, nrefs, nr, left, false);
   }
 
   /**
@@ -198,13 +202,15 @@ public final class Pap {
       throw new IllegalStateException("PAP is already saturated");
     }
     int left = arityLeft - 1;
-    long[] clonedWords = words.length == 0 ? EMPTY_WORDS : words.clone();
-    Object[] clonedRefs = refs.length == 0 ? EMPTY_REFS : refs.clone();
+    // A void apply changes no payload lane: share every array instead of
+    // cloning (post-seal PAP payloads are never mutated).
+    long[] sharedWords = words.length == 0 ? EMPTY_WORDS : words;
+    Object[] sharedRefs = refs.length == 0 ? EMPTY_REFS : refs;
     if (left == 0) {
-      return new Saturated(fun, clonedWords, clonedRefs);
+      return new Saturated(fun, sharedWords, sharedRefs);
     }
-    byte[] clonedReps = argReps.length == 0 ? EMPTY_REPS : argReps.clone();
-    return new Pap(info, fun, clonedWords, clonedRefs, clonedReps, left, false);
+    byte[] sharedReps = argReps.length == 0 ? EMPTY_REPS : argReps;
+    return new Pap(info, fun, sharedWords, sharedRefs, sharedReps, left, false);
   }
 
   /** Install saturated arguments onto {@code f} and set {@code f.next}. */
