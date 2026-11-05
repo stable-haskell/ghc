@@ -6589,3 +6589,11 @@ native-closed-literal-caf-check: ## Build and run the source-derived literal-CAF
 	  -outputdir "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/closed-literal-caf-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/closed-literal-caf-check" +RTS -M384m -RTS
+
+.PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
+bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
+	@nix develop --offline --ignore-environment -c python3 scripts/run_native_vs_jvm_bench.py $(BENCH_ARGS)
+
+bench-native-vs-jvm-check: ## Self-test the Native vs JVM benchmark harness, protocol, and statistics
+	@nix develop --offline --ignore-environment -c python3 -m unittest discover -s tests/bench -p "test_*.py" -v
+
