@@ -4306,13 +4306,20 @@ final class Codegen {
         otherwise(deflt, outer, m);
       }
       case "alg" -> {
+        // A DEFAULT-only algebraic case dispatches nothing: the scrutinee
+        // is already WHNF (enterThenCase ran above), but WHNF is not
+        // necessarily a Con — GHC leaves a single-method dictionary as a
+        // bare function Pap forced and bound as-is here (T5913/T7126
+        // superclass selection). A checkcast would fault on such values.
         Local tag = m.alloc(false);
-        cb.aload(scrut.slot());
-        cb.checkcast(CD_CON);
-        cb.getfield(CD_CON, "info", CD_INFO);
-        cb.getfield(CD_INFO, "tag", CD_int);
-        cb.i2l();
-        cb.lstore(tag.slot());
+        if (!alts.isEmpty()) {
+          cb.aload(scrut.slot());
+          cb.checkcast(CD_CON);
+          cb.getfield(CD_CON, "info", CD_INFO);
+          cb.getfield(CD_INFO, "tag", CD_int);
+          cb.i2l();
+          cb.lstore(tag.slot());
+        }
         for (Alt a : alts) {
           Constructor con = doc.constructors().get(a.con().key());
           if (con == null) {

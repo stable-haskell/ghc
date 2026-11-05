@@ -44,6 +44,7 @@ public final class CaseAlternativeAdmissionCheck {
     malformedDispatch();
     positiveDispatch();
     existingSpecialCases();
+    defaultOnlyAlgSkipsConCheckcast();
     System.out.println("CaseAlternativeAdmissionCheck: " + checks + " checks passed");
   }
 
@@ -246,6 +247,47 @@ public final class CaseAlternativeAdmissionCheck {
       emits("alg data twin", ordinary("alg", "data", besideDefault));
       emits("multi data twin", ordinary("multi", "data", besideDefault));
     }
+  }
+
+  /**
+   * A DEFAULT-only algebraic case dispatches nothing: the scrutinee is
+   * already WHNF, but WHNF is not necessarily a {@code Con} (GHC leaves a
+   * single-method dictionary as a bare function {@code Pap}, forced and
+   * bound as-is here — T5913/T7126 superclass selection). The emitter
+   * must not {@code checkcast} the scrutinee to {@code ghcjvm.rts.Con},
+   * which faults on such values at the case checkcast.
+   */
+  private static void defaultOnlyAlgSkipsConCheckcast() throws Exception {
+    Fixture fixture = ordinary("alg", "default", false);
+    Map<String, Verdict> verdicts = new LinkedHashMap<>();
+    for (var item : fixture.doc().bindings()) {
+      if (item instanceof BindGroup group) {
+        for (Bind bind : group.binds()) {
+          Verdict verdict = fixture.admission().admitBind(fixture.doc(), bind);
+          check("default-only alg admits " + bind.binder().id().name(), verdict.refusal() == null,
+              verdict.refusal());
+          verdicts.put(verdict.id().key(), verdict);
+        }
+      }
+    }
+    Codegen codegen = new Codegen(fixture.admission(), fixture.doc(), verdicts);
+    byte[] bytes = codegen.compile();
+    String name = Codegen.classNameOf(fixture.doc().unit(), fixture.doc().module());
+    new Loader(Map.of(name, bytes)).verify(name, name);
+    int conCheckcasts = 0;
+    var parsed = java.lang.classfile.ClassFile.of().parse(bytes);
+    for (var method : parsed.methods()) {
+      var code = method.code().orElse(null);
+      if (code == null) continue;
+      for (var element : code) {
+        if (element instanceof java.lang.classfile.instruction.TypeCheckInstruction typeCheck
+            && typeCheck.opcode() == java.lang.classfile.Opcode.CHECKCAST
+            && typeCheck.type().asInternalName().equals("ghcjvm/rts/Con")) {
+          conCheckcasts++;
+        }
+      }
+    }
+    check("default-only alg emits no Con checkcast", conCheckcasts == 0, conCheckcasts);
   }
 
   private static void existingSpecialCases() throws Exception {

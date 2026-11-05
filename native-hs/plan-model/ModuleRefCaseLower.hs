@@ -6,7 +6,7 @@
 -- stack payloads. External callable shapes are never guessed: Apply consumes
 -- source-proven lifted values and the source case proves its result lanes.
 module ModuleRefCaseLower
-  ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, casePrivateInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods, schedPrivateCount, caseSpineScopes, requestSpineScopes, sourceLabel ) where
+  ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, casePrivateInfos, caseResumeLayout, caseGlobalRefs, entryKind, lowerRefCaseMethods, schedPrivateCount, caseSpineScopes, requestSpineScopes, sourceLabel ) where
 
 import ModuleGlobalRefs (caseGlobalRefs)
 import ModuleParkedInputLower (parkedInputShape, parkedBlockLayout, parkedPrivateCount)
@@ -618,8 +618,17 @@ lowerRefCaseMethods doc req alt = do
         -- Branches may themselves suspend; emit each RHS with the same
         -- source-derived label environment rather than flattening cases.
         codes <- mapM (\(name,setup,rhs) -> do c <- emit env ps rhs; pure (FLabel name:setup++c)) branch
+        -- A DEFAULT-only algebraic case dispatches nothing: the scrutinee
+        -- is already WHNF, but WHNF is not necessarily a Con — GHC leaves
+        -- a single-method dictionary as a bare function Pap forced and
+        -- bound as-is here (T5913/T7126 superclass selection). A checkcast
+        -- would fault on such values. Mirror of Codegen.java alg guard
+        -- (@if (!alts.isEmpty())@ over non-DEFAULT alts): only the exact
+        -- two-data-alt List lane emits the Con tag dispatch; anything else
+        -- (including DEFAULT-only) emits no checkcast.
         dispatch <- case typ of
           AlgAlt _ | length alts == 2 -> listDispatch env alts
+          AlgAlt _ -> Right []
           _ -> Right []
         pure (FinishedMethod ident owner ("b"++show (crLabel r)) descriptor
           (mrDocHash req) (mrSrcHash req) (maximum (2:[s + if v `elem` wordIds then 3 else 2 | (v,s)<-env])) [info]

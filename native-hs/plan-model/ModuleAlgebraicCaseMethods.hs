@@ -44,6 +44,11 @@ lowerAlgebraicCaseMethods doc req alt@RefAlgebraicBodyAlt{}=do
  let leaf=[(treeAlternativeTag a,treeAlternativeIndex a) | a<-treeCaseAlternatives source,length (treeAlternativeFields a)==1]
      branch=[treeAlternativeIndex a | a<-treeCaseAlternatives source,length (treeAlternativeFields a)==2]
  (leafTag,leafIndex,branchIndex)<-case (leaf,branch) of ([(tag,index)],[other])->Right (tag,index,other);_->Left "algebraic dispatch lacks exact Leaf/Branch source arms"
+ -- DEFAULT-only algebraic cases never reach this dispatch: the line above
+ -- refuses anything but exact Leaf/Branch data arms. Were a DEFAULT-only
+ -- case (T5913/T7126 superclass selection, scrutinee a bare function Pap)
+ -- to arrive here, the Con checkcast below must be skipped per the
+ -- Codegen.java alg guard (@if (!alts.isEmpty())@).
  let dispatch=bankRead R 0++[FCheckCast "ghcjvm.rts.Con",FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;"
        ,FGetField "ghcjvm.rts.Info" "tag" "I",FStoreInt 2,FLoadInt 2,FI2L,FLdcLong (toInteger leafTag),FLCmp
        ,FIfEq (armLabel leafIndex),FGoto (armLabel branchIndex)]
