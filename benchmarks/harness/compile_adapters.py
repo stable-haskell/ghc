@@ -38,6 +38,21 @@ class CompileRefused(Exception):
     """A compiler binding refused the workload; timing is not accepted."""
 
 
+PROFILES = ("native", "pure")
+
+
+def jvm_profile_defines(profile: str) -> list[str]:
+    """JVM system properties pinning the RTS profile for a launch.
+
+    ``pure`` disables user FFI (``allowUserFfi=false``); ``native`` permits
+    it. Raises CompileRefused for an unknown profile.
+    """
+    if profile not in PROFILES:
+        raise CompileRefused(f"unknown profile: {profile}")
+    allow_ffi = "false" if profile == "pure" else "true"
+    return [f"-Dghcjvm.profile={profile}", f"-Dghcjvm.allowUserFfi={allow_ffi}"]
+
+
 def build_command(
     compiler: str,
     *,
@@ -52,6 +67,7 @@ def build_command(
     scope: str = "backend",
     prune: str = "host-assisted",
     include_dirs: tuple[Path, ...] | list[Path] = (),
+    profile: str = "native",
 ) -> list[str]:
     """Build the timed invocation argv for one compiler category.
 
@@ -64,6 +80,8 @@ def build_command(
         raise CompileRefused(f"unknown compiler category: {compiler}")
     if opt not in ("O0", "O1", "O2"):
         raise CompileRefused(f"unsupported opt level: {opt}")
+    if profile not in PROFILES:
+        raise CompileRefused(f"unknown profile: {profile}")
 
     if compiler == "native-ghc":
         argv = [
@@ -84,14 +102,16 @@ def build_command(
     if compiler == "jvm-stage1-cli":
         # Cold Stage 1 must be explicitly --no-daemon; a daemon-served build
         # under this label would misattribute server work to CLI latency.
-        argv = [tool, "--no-daemon", f"-{opt}", "--prune"]
+        argv = [tool, "--no-daemon", f"-{opt}", "--prune",
+                "--profile", profile]
         if repo_root is not None:
             argv += ["--repo-root", str(repo_root)]
         return argv + ["-o", str(output), str(source)]
     if compiler == "jvm-ghcd":
         if socket is None:
             raise CompileRefused("jvm-ghcd requires an explicit daemon socket")
-        argv = [tool, "--daemon", "--socket", str(socket), f"-{opt}", "--prune"]
+        argv = [tool, "--daemon", "--socket", str(socket), f"-{opt}",
+                "--prune", "--profile", profile]
         if repo_root is not None:
             argv += ["--repo-root", str(repo_root)]
         return argv + ["-o", str(output), str(source)]
@@ -104,10 +124,12 @@ def build_command(
                     "stage2.backend accepts frozen JSTG JSON only, "
                     f"not {source.suffix}"
                 )
-            argv = [java, "-jar", str(stage2_jar)]
+            argv = [java, *jvm_profile_defines(profile),
+                    "-jar", str(stage2_jar)]
             if repo_root is not None:
                 argv += ["--repo-root", str(repo_root)]
             argv += ["--prune" if prune == "host-assisted" else "--pure-haskell-prune"]
+            argv += ["--profile", profile]
             return argv + ["-o", str(output), str(source)]
         if scope == "source_composite":
             raise CompileRefused(
@@ -116,6 +138,14 @@ def build_command(
                 "use build_composite_steps, never a COMPOSITE executable"
             )
         raise CompileRefused(f"unknown stage2 scope: {scope}")
+    if compiler == "jvm-java-batch":
+        # Separate optional Java backend variant.
+        argv = [tool, "--admission-trace", f"-{opt}",
+                "--profile", profile]
+        if repo_root is not None:
+            argv += ["--repo-root", str(repo_root)]
+        return argv + ["-o", str(output), str(source)]
+    raise CompileRefused(f"unknown compiler category: {compiler}")
 
 
 def build_composite_steps(
@@ -128,6 +158,7 @@ def build_composite_steps(
     repo_root: Path | None = None,
     java: str = "java",
     prune: str = "host-assisted",
+    profile: str = "native",
 ) -> tuple[list[str], Path, list[str]]:
     """Two real sequential steps for the source_composite measurement.
 
@@ -137,6 +168,8 @@ def build_composite_steps(
     Returns (step1_argv, jstg_path, step2_argv). Labelled composite; the
     frontend step is never called a JVM-hosted Haskell frontend.
     """
+    if profile not in PROFILES:
+        raise CompileRefused(f"unknown profile: {profile}")
     if source.suffix != ".hs":
         raise CompileRefused(
             "source_composite step 1 requires .hs input, "
@@ -145,17 +178,13 @@ def build_composite_steps(
     jstg_dir = output.parent / "stage1-jstg"
     jstg_path = jstg_dir / (source.stem + ".jstg.json")
     step1 = [stage1_tool, "--jstg-out", str(jstg_dir), f"-{opt}", str(source)]
-    step2 = [java, "-jar", str(stage2_jar)]
+    step2 = [java, *jvm_profile_defines(profile), "-jar", str(stage2_jar)]
     if repo_root is not None:
         step2 += ["--repo-root", str(repo_root)]
     step2 += ["--prune" if prune == "host-assisted" else "--pure-haskell-prune"]
+    step2 += ["--profile", profile]
     step2 += ["-o", str(output), str(jstg_path)]
     return (step1, jstg_path, step2)
-    # jvm-java-batch: separate optional Java backend variant.
-    argv = [tool, "--admission-trace", f"-{opt}"]
-    if repo_root is not None:
-        argv += ["--repo-root", str(repo_root)]
-    return argv + ["-o", str(output), str(source)]
 
 
 def classify_jar_entry(name: str) -> str:

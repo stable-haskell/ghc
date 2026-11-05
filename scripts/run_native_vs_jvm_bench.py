@@ -48,6 +48,7 @@ from compile_adapters import (  # noqa: E402
     artifact_footprint,
     build_command,
     build_composite_steps,
+    jvm_profile_defines,
     resolve_toolchain,
 )
 from protocol import (  # noqa: E402
@@ -308,7 +309,7 @@ def compile_cell(
             argv = build_command(
                 compiler, tool=tool, source=source,
                 output=build_dir / "program", opt=opt,
-                include_dirs=includes,
+                include_dirs=includes, profile=profile,
             )
             outcome = _timed(argv)
         elif compiler in ("jvm-stage1-cli", "jvm-ghcd"):
@@ -317,7 +318,7 @@ def compile_cell(
                 compiler, tool=tool, source=source,
                 output=build_dir / "program.jar", opt=opt,
                 repo_root=repo_root,
-                socket=out_dir / "ghcd.sock",
+                socket=out_dir / "ghcd.sock", profile=profile,
             )
             outcome = _timed(argv)
         elif compiler == "jvm-stage2" and scope == "source_composite":
@@ -330,6 +331,7 @@ def compile_cell(
                 stage1_tool=tool, stage2_jar=stage2_jar, source=source,
                 output=build_dir / "program.jar", opt=opt,
                 repo_root=repo_root, java=java, prune=prune,
+                profile=profile,
             )
             jstg_path.parent.mkdir(parents=True, exist_ok=True)
             first = _timed(step1)
@@ -356,7 +358,7 @@ def compile_cell(
                 compiler, tool="stage2", source=source,
                 output=build_dir / "program.jar", opt=opt,
                 repo_root=repo_root, stage2_jar=stage2_jar, java=java,
-                scope="backend", prune=prune,
+                scope="backend", prune=prune, profile=profile,
             )
             outcome = _timed(argv)
         else:
@@ -364,6 +366,7 @@ def compile_cell(
             argv = build_command(
                 compiler, tool=tool, source=source,
                 output=build_dir / "program.jar", opt=opt, repo_root=repo_root,
+                profile=profile,
             )
             outcome = _timed(argv)
     except CompileRefused as exc:
@@ -392,6 +395,11 @@ def compile_cell(
     return record
 
 
+def jvm_runtime_argv(java: str, program: Path, profile: str) -> list[str]:
+    """Launch argv for a JVM program JAR under the campaign profile."""
+    return [java, *jvm_profile_defines(profile), "-jar", str(program)]
+
+
 def run_cold_cell(
     cell: dict,
     *,
@@ -403,13 +411,14 @@ def run_cold_cell(
     extra_args: list[str],
     timeout_s: float,
     out_dir: Path,
+    profile: str = "native",
 ) -> list[dict]:
     """Fresh-process randomized paired blocks for cold-e2e (Section 3)."""
     samples = []
     if runtime == "native":
         base_argv = [str(program)]
     else:
-        base_argv = [java, "-jar", str(program)]
+        base_argv = jvm_runtime_argv(java, program, profile)
     for fork in range(forks):
         seed = 1 + ((seed_base + 104729 * fork) % 2147483646)
         argv = base_argv + [f"--seed={seed}", f"--variant={cell['variant']}"] + extra_args
@@ -445,6 +454,7 @@ def run_warm_cell(
     out_dir: Path,
     cell_label: str,
     extra_args: list[str] | None = None,
+    profile: str = "native",
 ) -> tuple[list[dict], dict]:
     """One warm-jit fork: single process, W warmup + N measured iterations.
 
@@ -456,7 +466,7 @@ def run_warm_cell(
     if runtime == "native":
         argv = [str(program)]
     else:
-        argv = [java, "-jar", str(program)]
+        argv = jvm_runtime_argv(java, program, profile)
     argv += [
         f"--seed={seed_base}",
         f"--variant={cell['variant']}",
@@ -679,6 +689,320 @@ def cell_param_args(cell: dict) -> list[str]:
     return args
 
 
+# Bounded calibration pilot (Section 4): scale one linear repetition
+# parameter toward the 50-500ms single-fork window. At most
+# CALIBRATE_MAX_ADJUSTMENTS adjustments per cell; the pilot never runs
+# measured forks itself.
+CALIBRATE_MIN_NS = 50_000_000
+CALIBRATE_MAX_NS = 500_000_000
+CALIBRATE_TARGET_NS = 150_000_000
+CALIBRATE_MAX_ADJUSTMENTS = 8
+CALIBRATE_SEED_OFFSET = 104729 * 100003
+
+LINEAR_PARAM_EXCLUDE = ("seed", "seed_base")
+
+
+def select_linear_param(params: dict) -> str | None:
+    """Pick the cell's linear repetition parameter, if any.
+
+    Heuristic: the first sorted numeric parameter outside the seed
+    schedule. Families expose one scale knob each (n, starts, items,
+    board, keys, ...); non-numeric-only cells report None and skip.
+    """
+    for key in sorted(params):
+        if key in LINEAR_PARAM_EXCLUDE:
+            continue
+        value = params[key]
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)) and value > 0:
+            return key
+    return None
+
+
+def scale_linear_param(
+    current: int | float,
+    measured_ns: int | None,
+    *,
+    target_ns: int = CALIBRATE_TARGET_NS,
+) -> int | float | None:
+    """Scale one repetition parameter toward the target runtime.
+
+    Returns the adjusted value, or None when no adjustment applies
+    (unmeasurable sample or already proportional). The per-step factor is
+    clamped to [0.1, 10] so one noisy probe cannot explode the workload.
+    """
+    if measured_ns is None or measured_ns <= 0:
+        return None
+    if isinstance(current, bool) or not isinstance(current, (int, float)):
+        return None
+    if current <= 0:
+        return None
+    factor = target_ns / measured_ns
+    factor = min(10.0, max(0.1, factor))
+    if isinstance(current, int):
+        return max(1, round(current * factor))
+    return max(1e-9, current * factor)
+
+
+def pilot_calibrate(
+    initial: int | float,
+    measure_ns,
+    *,
+    max_adjustments: int = CALIBRATE_MAX_ADJUSTMENTS,
+    target_ns: int = CALIBRATE_TARGET_NS,
+    min_ns: int = CALIBRATE_MIN_NS,
+    max_ns: int = CALIBRATE_MAX_NS,
+) -> tuple[int | float, list[dict]]:
+    """Bounded pilot loop over a measurement callable (pure; unit-testable).
+
+    measure_ns(value) returns single-fork wall_ns or None when the probe
+    failed. Probes at most max_adjustments + 1 times and adjusts at most
+    max_adjustments times; returns (final_value, adjustment_log).
+    """
+    current = initial
+    log: list[dict] = []
+    for step in range(max_adjustments + 1):
+        measured = measure_ns(current)
+        entry: dict = {"value": current, "measured_ns": measured}
+        if measured is None or measured <= 0:
+            entry["action"] = "stop-unmeasurable"
+            log.append(entry)
+            break
+        if min_ns <= measured <= max_ns:
+            entry["action"] = "in-window"
+            log.append(entry)
+            break
+        if step >= max_adjustments:
+            entry["action"] = "budget-exhausted"
+            log.append(entry)
+            break
+        scaled = scale_linear_param(current, measured, target_ns=target_ns)
+        if scaled is None or scaled == current:
+            entry["action"] = "stable"
+            log.append(entry)
+            break
+        entry["action"] = "adjust"
+        entry["next"] = scaled
+        log.append(entry)
+        current = scaled
+    return current, log
+
+
+def write_calibration(out_dir: Path, calibrated: dict[str, dict]) -> Path:
+    """Persist the calibrated input record for the campaign."""
+    path = out_dir / "calibration.json"
+    payload = {"schema": "ghcjvm-calibration-v1", "cells": calibrated}
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def calibrate_cell(
+    cell: dict,
+    *,
+    runtime: str,
+    program: Path,
+    java: str,
+    seed_base: int,
+    timeout_s: float,
+    profile: str = "native",
+    max_adjustments: int = CALIBRATE_MAX_ADJUSTMENTS,
+) -> dict:
+    """Run the bounded pilot for one cell and fix its input parameters.
+
+    Times single pilot forks (on a fixed off-schedule seed so the measured
+    seed schedule is untouched), scales the linear repetition parameter,
+    and writes the result back into ``cell["parameters"]`` in place.
+    Returns the calibration record for calibration.json.
+    """
+    params = dict(cell.get("parameters", {}))
+    key = select_linear_param(params)
+    record: dict = {
+        "benchmark": cell["id"],
+        "variant": cell["variant"],
+        "parameter": key,
+        "target_window_ns": [CALIBRATE_MIN_NS, CALIBRATE_MAX_NS],
+        "max_adjustments": max_adjustments,
+    }
+    if key is None:
+        record["status"] = "skipped-no-linear-param"
+        record["parameters"] = params
+        return record
+    pilot_seed = 1 + ((seed_base + CALIBRATE_SEED_OFFSET) % 2147483646)
+    if program.suffix == ".jar":
+        base = jvm_runtime_argv(java, program, profile)
+    else:
+        base = [str(program)]
+
+    def measure(value: int | float) -> int | None:
+        trial = dict(params)
+        trial[key] = value
+        extra = [
+            f"--{k}={trial[k]}" for k in sorted(trial) if k != "seed"
+        ]
+        if cell["id"] == "json-parse-render":
+            extra.append(f"--fixture={json_fixture_path()}")
+        argv = (
+            base + [f"--seed={pilot_seed}",
+                    f"--variant={cell['variant']}"] + extra
+        )
+        try:
+            result = run_supervised(argv, timeout_s=timeout_s)
+        except Exception:
+            return None
+        if result.censored or result.exit_kind != "exit":
+            return None
+        if (result.exit_code or 0) != 0 or result.wall_ns <= 0:
+            return None
+        return result.wall_ns
+
+    initial = params[key]
+    final, log = pilot_calibrate(
+        initial, measure, max_adjustments=max_adjustments
+    )
+    params[key] = final
+    cell["parameters"] = params
+    record.update(
+        status="calibrated",
+        initial=initial,
+        final=final,
+        parameters=params,
+        adjustments=log,
+        pilot_seed=pilot_seed,
+        in_window=any(e.get("action") == "in-window" for e in log),
+    )
+    return record
+
+
+def maybe_perf_rerun(
+    *,
+    cell_summary: dict,
+    base_argv: list[str] | None,
+    program: Path | None,
+    benchmark_argv: list[str],
+    out_dir: Path,
+    timeout_s: float,
+) -> None:
+    """Bounded diagnostic perf/time probe for a threshold-exceeding cell.
+
+    Runs one single-seed probe (plus ``perf stat`` hardware counters when
+    the tool exists) and records a structured native-perf diagnostic
+    summary under <out>/perf/. Diagnostic probes are excluded from headline
+    timing. A missing program or absent perf tool yields an explicit
+    skipped/absent record, never silence.
+    """
+    dest = (
+        out_dir / "perf"
+        / f"{cell_summary['benchmark']}-{cell_summary['variant']}"
+        f"-{cell_summary.get('runtime', 'unknown')}"
+    )
+    dest.mkdir(parents=True, exist_ok=True)
+    summary: dict = {
+        "benchmark": cell_summary["benchmark"],
+        "variant": cell_summary["variant"],
+        "runtime": cell_summary.get("runtime"),
+        "program": str(program) if program is not None else None,
+        "benchmark_argv": list(benchmark_argv),
+    }
+    if base_argv is None or program is None or not program.is_file():
+        summary["status"] = "skipped-no-program"
+        (dest / "perf-summary.json").write_text(
+            json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+        )
+        cell_summary["perf_note"] = "perf skipped: no program artifact"
+        return
+    try:
+        result = run_supervised(
+            base_argv + benchmark_argv, timeout_s=timeout_s
+        )
+        summary["probe"] = {
+            "wall_ns": result.wall_ns,
+            "exit_code": result.exit_code,
+            "exit_kind": result.exit_kind,
+            "censored": result.censored,
+        }
+    except Exception as exc:
+        summary["probe_error"] = str(exc)
+    perf = shutil.which("perf")
+    if perf is None:
+        summary["tool"] = "perf-absent"
+        summary["status"] = (
+            "summary-without-perf-counters"
+            if "probe" in summary else "probe-failed-no-perf"
+        )
+    else:
+        argv = [
+            perf, "stat", "-x,", "-e",
+            "cycles,instructions,cache-misses",
+            "--", *base_argv, *benchmark_argv,
+        ]
+        try:
+            proc = subprocess.run(argv, capture_output=True, timeout=timeout_s)
+            summary["tool"] = "perf-stat"
+            summary["returncode"] = proc.returncode
+            summary["stderr_tail"] = proc.stderr.decode(
+                "utf-8", "replace"
+            )[-2000:]
+            summary["status"] = (
+                "ok" if proc.returncode == 0 else "perf-failed"
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            summary["tool"] = "perf-stat"
+            summary["status"] = f"perf-failed: {exc}"
+    (dest / "perf-summary.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
+    cell_summary["perf_note"] = (
+        f"perf diagnostic written ({summary['status']})"
+    )
+
+
+def run_perf_diagnostics(
+    summary: dict,
+    programs: dict[str, Path],
+    *,
+    java: str,
+    profile: str,
+    mode: str,
+    opt: str,
+    out_dir: Path,
+    timeout_s: float,
+) -> None:
+    """Probe every threshold-exceeding cell once --perf is passed.
+
+    Prefers the native reference binary for the diagnostic probe (a
+    native-perf diagnostic); falls back to the cell's JVM program with
+    the campaign profile flags. Untriggered cells are left alone.
+    """
+    for cell_summary in summary["cells"]:
+        if not cell_summary.get("jfr_triggered"):
+            continue
+        benchmark = cell_summary["benchmark"]
+        variant = cell_summary["variant"]
+        native_key = f"{benchmark}:{variant}:native:{mode}:{opt}"
+        native_program = programs.get(native_key)
+        if native_program is not None and native_program.is_file():
+            # Native diagnostic probe: the reference binary itself.
+            base_argv: list[str] | None = [str(native_program)]
+            probe_program: Path | None = native_program
+        else:
+            jvm_program = programs.get(cell_summary["cell_key"])
+            if jvm_program is not None and jvm_program.is_file():
+                base_argv = jvm_runtime_argv(java, jvm_program, profile)
+            else:
+                base_argv = None
+            probe_program = jvm_program
+        maybe_perf_rerun(
+            cell_summary=cell_summary, base_argv=base_argv,
+            program=probe_program,
+            benchmark_argv=[
+                f"--variant={variant}",
+                "--seed=1",
+            ],
+            out_dir=out_dir, timeout_s=timeout_s,
+        )
+
+
 def ensure_runtime_program(
     cell: dict,
     *,
@@ -770,6 +1094,7 @@ def maybe_jfr_rerun(
     java: str,
     out_dir: Path,
     jfr_threshold: float,
+    profile: str = "native",
 ) -> None:
     """Best-effort JFR diagnostic rerun for a triggered cell (Section 15)."""
     if program is None or program.suffix != ".jar":
@@ -791,6 +1116,7 @@ def maybe_jfr_rerun(
     prefix = jfr_launch_argv(
         java=java, settings=settings, recording_path=recording
     )
+    prefix[1:1] = jvm_profile_defines(profile)
     argv = prefix + ["-jar", str(program)] + benchmark_argv
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=600.0)
@@ -842,6 +1168,7 @@ def main(argv: list[str] | None = None) -> int:
     samples_by_cell: dict[str, dict[str, list[dict]]] = {}
     cell_meta: dict[str, dict] = {}
     programs: dict[str, Path] = {}
+    calibrated: dict[str, dict] = {}
 
     with raw_path.open("a", encoding="utf-8") as raw:
         if args.compile:
@@ -927,6 +1254,15 @@ def main(argv: list[str] | None = None) -> int:
                     None, "native-ghc",
                 ):
                     cell_meta[ck]["compiler"] = builder
+                cal_key = f"{cell['id']}:{cell['variant']}"
+                if args.calibrate and cal_key not in calibrated:
+                    calibrated[cal_key] = calibrate_cell(
+                        cell, runtime=runtime, program=program,
+                        java=args.java, seed_base=seed_base,
+                        timeout_s=DEFAULT_FORK_TIMEOUT_S,
+                        profile=args.profile,
+                    )
+                    write_calibration(out, calibrated)
                 extra = cell_param_args(cell)
                 if cell["id"] == "json-parse-render":
                     extra.append(f"--fixture={json_fixture_path()}")
@@ -939,6 +1275,7 @@ def main(argv: list[str] | None = None) -> int:
                         seed_base=seed_base,
                         timeout_s=DEFAULT_FORK_TIMEOUT_S, out_dir=out,
                         cell_label=label, extra_args=extra,
+                        profile=args.profile,
                     )
                     if not diagnostics.get("metrics_ok"):
                         record = new_sample(
@@ -1000,25 +1337,13 @@ def main(argv: list[str] | None = None) -> int:
                          "eligible": eligible and fork_stat is not None}
                     )
                 else:
-                    forks = args.forks
-                    if args.calibrate:
-                        forks = max(1, forks)
                     cold = run_cold_cell(
                         cell, runtime=runtime, program=program, java=args.java,
-                        forks=1 if args.calibrate else forks,
+                        forks=args.forks,
                         seed_base=seed_base, extra_args=extra,
                         timeout_s=DEFAULT_FORK_TIMEOUT_S, out_dir=out,
+                        profile=args.profile,
                     )
-                    if args.calibrate and forks > 1:
-                        rest = run_cold_cell(
-                            cell, runtime=runtime, program=program,
-                            java=args.java, forks=forks - 1,
-                            seed_base=seed_base + 104729,
-                            extra_args=extra,
-                            timeout_s=DEFAULT_FORK_TIMEOUT_S, out_dir=out,
-                        )
-                        # Realign rest seeds onto the shared schedule.
-                        cold = cold + rest
                     for i, sample_rec in enumerate(cold):
                         seed = sample_rec["seed"]
                         if runtime == "native":
@@ -1077,6 +1402,15 @@ def main(argv: list[str] | None = None) -> int:
                             )
                 series = samples_by_cell[ck].setdefault(runtime, [])
                 series.extend(fork_samples)
+            if args.calibrate:
+                missing_key = f"{cell['id']}:{cell['variant']}"
+                if missing_key not in calibrated:
+                    calibrated[missing_key] = {
+                        "benchmark": cell["id"],
+                        "variant": cell["variant"],
+                        "status": "skipped-no-program",
+                    }
+                    write_calibration(out, calibrated)
 
     flat: dict[str, dict[str, list[float]]] = {}
     for ck, series in samples_by_cell.items():
@@ -1152,7 +1486,15 @@ def main(argv: list[str] | None = None) -> int:
                 ],
                 java=args.java, out_dir=out,
                 jfr_threshold=args.jfr_threshold,
+                profile=args.profile,
             )
+
+    if args.perf:
+        run_perf_diagnostics(
+            summary, programs, java=args.java, profile=args.profile,
+            mode=mode, opt=args.opt, out_dir=out,
+            timeout_s=DEFAULT_FORK_TIMEOUT_S,
+        )
 
     json_path = args.json or (out / "summary.json")
     json_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
