@@ -131,6 +131,7 @@ import Jstg.Ast
   , Entity (..)
   )
 import Jstg.Json (JVal)
+import Jstg.SrcLocRewrite (rewriteSrcLocFileArgs)
 import IntNonTailCallFrame (idArity, idRefs, idSavedRefs, idSavedWords, idWords, resumeInfoDescriptor)
 import FinishedBodyAdapter (adaptPureBody)
 import ModuleCollection
@@ -422,7 +423,12 @@ invalid = either (Left . InvalidDocument) Right
 -- disagreement refuses the envelope with its kind, so drivers can
 -- tell a scope decline from a self-contradictory document.
 produceEnvelope :: String -> String -> AstDoc -> Either EnvelopeRefusal Envelope
-produceEnvelope docHash srcHash doc = do
+produceEnvelope docHash srcHash rawDoc = do
+  -- Normalize SrcLoc file positions before admission: the general
+  -- producer treats store paths exactly like the pinned Hello join
+  -- ('helloPackagedEnvelope'), so either native path emits the same
+  -- relative 'libraries/...' bytes.
+  let doc = rewriteSrcLocFileArgs rawDoc
   invalid (checkLowerHex "doc_sha256" docHash)
   invalid (checkLowerHex "source_sha256" srcHash)
   admitted <- admissionGate doc
@@ -481,7 +487,12 @@ selectEnvelopeRoute admitted doc =
 -- typed projectors read the decoded document). Every existing
 -- caller keeps 'produceEnvelope'.
 produceEnvelopeNative :: String -> String -> JVal -> AstDoc -> Either EnvelopeRefusal Envelope
-produceEnvelopeNative docHash srcHash raw doc = do
+produceEnvelopeNative docHash srcHash raw rawDoc = do
+  -- Normalize SrcLoc file positions before admission: the general
+  -- producer treats store paths exactly like the pinned Hello join
+  -- ('helloPackagedEnvelope'), so either native path emits the same
+  -- relative 'libraries/...' bytes.
+  let doc = rewriteSrcLocFileArgs rawDoc
   invalid (checkLowerHex "doc_sha256" docHash)
   invalid (checkLowerHex "source_sha256" srcHash)
   admitted <- admissionGate doc
@@ -747,7 +758,10 @@ collectionEnvelope docHash srcHash raw doc = do
 -- library envelope omits the entry keys. Only the designated entry
 -- triple may take HelloRoute.
 produceHelperEnvelope :: String -> String -> JVal -> AstDoc -> Either EnvelopeRefusal LibraryEnvelope
-produceHelperEnvelope docHash srcHash raw doc = do
+produceHelperEnvelope docHash srcHash raw rawDoc = do
+  -- Normalize SrcLoc file positions before admission, like the pinned
+  -- Hello join and the other general entries.
+  let doc = rewriteSrcLocFileArgs rawDoc
   invalid (checkLowerHex "doc_sha256" docHash)
   invalid (checkLowerHex "source_sha256" srcHash)
   admitted <- admissionGate doc

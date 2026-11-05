@@ -65,7 +65,7 @@ import java.util.zip.CRC32;
 public final class SelfHostedBootstrapDriver {
   private SelfHostedBootstrapDriver() {}
 
-  /** Expected 18-module closure for the self-hosted Stage 2 compiler. */
+  /** Expected 19-module closure for the self-hosted Stage 2 compiler. */
   public static final Set<String> EXPECTED_SELF_HOSTED_MODULES = Set.of(
       "ClassFileWriter",
       "Data.ByteString",
@@ -79,6 +79,7 @@ public final class SelfHostedBootstrapDriver {
       "JarWriter",
       "Jstg.Ast",
       "Jstg.Json",
+      "Jstg.SrcLocRewrite",
       "LinkMetadata",
       "Main",
       "MetadataPrunePlan",
@@ -218,7 +219,7 @@ public final class SelfHostedBootstrapDriver {
       }
       if (!emittedNames.equals(EXPECTED_SELF_HOSTED_MODULES)) {
         throw new IllegalStateException(
-            "expected 18 self-hosted modules " + EXPECTED_SELF_HOSTED_MODULES
+            "expected 19 self-hosted modules " + EXPECTED_SELF_HOSTED_MODULES
                 + ", got " + emittedNames);
       }
 

@@ -5,7 +5,7 @@ Verifies that `.build/deliverables/ghc-on-jvm.jar` is a self-hosted JVM-resident
 Haskell compiler JAR containing the Haskell compiler modules (`ClassFileWriter`,
 `JarWriter`, `EnvelopePackager`, `ModuleTailLower`, `FinishedMethod`,
 `PlanModel`, `LinkMetadata`, `MetadataReachability`, `MetadataPrunePlan`,
-`Jstg.Ast`, `Jstg.Json`, `Main`, and `base`-only `bytestring`/`containers`
+`Jstg.Ast`, `Jstg.Json`, `Jstg.SrcLocRewrite`, `Main`, and `base`-only `bytestring`/`containers`
 shims) compiled to JVM bytecode with 0 refused bindings, executes with zero
 Python in `PATH` (`INV-COMP-006`), and produces byte-for-byte identical output
 JARs to Stage 1 (`.build/native-cli/bin/jvm-unknown-java25-ghc`) in both normal
@@ -45,6 +45,7 @@ EXPECTED_COMPILER_MODULES = (
     "MetadataPrunePlan",
     "Jstg.Ast",
     "Jstg.Json",
+    "Jstg.SrcLocRewrite",
     "Main",
     "Data.ByteString",
     "Data.ByteString.Builder",

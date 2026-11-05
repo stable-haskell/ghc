@@ -1074,7 +1074,7 @@ native-scheduling-captured-check-build: ## Build-only: compile the strict captur
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/scheduling-captured-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/scheduling-captured-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan-model/ModuleSchedulingCapturedCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/scheduling-captured-check"
@@ -1382,7 +1382,7 @@ native-module-envelope-build: ## Strict single-job build of the native finished-
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelope-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelope-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope \
 	  native-hs/native-jar-cli/EnvelopeMain.hs \
@@ -1409,7 +1409,7 @@ native-lazy-list-take-check: native-module-envelope-build ## Check source-derive
 	@mkdir -p "$(BUILD_ROOT)/native-cli/lazy-list-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; for CHECK in ModuleLazyListTakePlanCheck ModuleLazyListTakeMethodsCheck; do \
 	  timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	    -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	    -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	    -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	    "native-hs/plan-model/$$CHECK.hs" -outputdir "$(BUILD_ROOT)/native-cli/lazy-list-check-obj" \
 	    -o "$(BUILD_ROOT)/native-cli/bin/lazy-list-check"; \
@@ -1432,7 +1432,7 @@ compiler-native-lazy-list-take-check: native-lazy-list-take-check compiler-build
 native-local-function-plan-check: ## Check source-derived recursive local-function environments and refusals without rebuilding the envelope CLI
 	@mkdir -p "$(BUILD_ROOT)/native-cli/local-function-plan-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan-model/ModuleLocalFunctionPlanCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/local-function-plan-obj" \
@@ -1444,7 +1444,7 @@ native-local-function-plan-check: ## Check source-derived recursive local-functi
 native-closed-literal-caf-check: ## Check source-derived closed I#-literal CAF entries and refusals without rebuilding the envelope CLI
 	@mkdir -p "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan-model/ModuleClosedLiteralCafPlanCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" \
@@ -1456,7 +1456,7 @@ native-closed-literal-caf-check: ## Check source-derived closed I#-literal CAF e
 native-local-function-caf-check: ## Check private local-function CAF ownership and refusal geometry
 	@mkdir -p "$(BUILD_ROOT)/native-cli/local-function-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan-model/ModuleLocalFunctionCafCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/local-function-caf-check-obj" \
@@ -1469,7 +1469,7 @@ SCHEDULING_JSTG ?=
 native-sched-seq-check: ## Check source-derived MVar-sequencing spine facts, refusals and emission order
 	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-seq-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan-model/ModuleSchedSeqCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-seq-check-obj" \
@@ -1481,7 +1481,7 @@ native-sched-seq-check: ## Check source-derived MVar-sequencing spine facts, ref
 native-sched-sat-check: ## Check sat-action capture plans and staged construction
 	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-sat-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan-model/ModuleSchedSatCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-sat-check-obj" \
@@ -1493,7 +1493,7 @@ native-sched-sat-check: ## Check sat-action capture plans and staged constructio
 native-sched-catch-check: ## Check catch-frame emission helpers
 	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-catch-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan-model/ModuleSchedCatchCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-catch-check-obj" \
@@ -1504,7 +1504,7 @@ native-sched-catch-check: ## Check catch-frame emission helpers
 native-boxed-word-call-check: ## Check source-derived imported word-call CAF lowering, I# boxing and refusals without rebuilding the envelope CLI
 	@mkdir -p "$(BUILD_ROOT)/native-cli/boxed-word-call-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan-model/ModuleBoxedWordCallCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/boxed-word-call-check-obj" \
@@ -1517,7 +1517,7 @@ native-lexical-thunk-check: native-module-envelope-build ## Check source-owned c
 	@mkdir -p "$(BUILD_ROOT)/native-cli/lexical-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; for CHECK in ModuleLexicalThunkMethodsCheck ModuleLexicalThunkRouteCheck; do \
 	  timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	    -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	    -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	    -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	    "native-hs/plan-model/$$CHECK.hs" -outputdir "$(BUILD_ROOT)/native-cli/lexical-check-obj" \
 	    -o "$(BUILD_ROOT)/native-cli/bin/lexical-check"; \
@@ -1553,7 +1553,7 @@ rts-heap-capture-check: rts-build-fast ## Check bounded lexical capture prefixes
 native-fma-worker-check-build: ## Build the source-bound native FMA worker-library regression
 	@mkdir -p "$(BUILD_ROOT)/native-cli/fma-worker-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  native-hs/plan-model/ModuleFmaWorkerRouteCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/fma-worker-check-obj" -o "$(BUILD_ROOT)/native-cli/bin/fma-worker-check"
@@ -1571,7 +1571,7 @@ compiler-native-fma-worker-check: native-fma-worker-check compiler-build-fast ##
 native-stm-app-check-build: ## Build the source-bound STM application-shape regression (synthetic fixtures only, no JVM)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/stm-app-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -main-is Main \
 	  native-hs/plan-model/ModuleStmAppCheck.hs \
@@ -1583,7 +1583,7 @@ native-module-envelope-check-build: ## Strict envelope producer checks (exact -i
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelopecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelopecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope-check \
 	  -main-is Main \
@@ -1598,8 +1598,9 @@ native-module-envelope-check-build: ## Strict envelope producer checks (exact -i
 ENVELOPE_REUSE_142_OBJS = CharChr.o CharOrd.o CharPredicate.o CharPredicateLiteral.o DoubleAdd.o DoubleAddLiteral.o DoubleDiv.o DoubleDivLiteral.o DoubleMul.o DoubleMulLiteral.o DoubleSubLiteral.o EqualProject.o FloatAdd.o FloatAddLiteral.o FloatDiv.o FloatDivLiteral.o FloatMul.o FloatMulLiteral.o FloatSubLiteral.o FpAbs.o FpBitcast.o FpCompare.o FpCompareCase.o FpCompareEmit.o FpConvert.o FpNegate.o FpSqrt.o FpSubtract.o Int1632Arithmetic.o Int1632Predicate.o Int64Arithmetic.o Int64ArithmeticLiteral.o Int64CaseTree.o Int64Chain.o Int64EqualityCase.o Int64Negate.o Int64OrderCase.o Int64Predicate.o Int64PredicateLiteral.o Int64QuotRem.o Int64Shift.o Int64ShiftLiteral.o Int64ToInt.o Int64Word64Cast.o Int8Arithmetic.o Int8Predicate.o IntArithmetic.o IntArithmeticLiteral.o IntBit.o IntBitCaseTree.o IntBitLiteral.o IntCaseTree.o IntChain.o IntChainThree.o IntComplement.o IntJoin.o IntNarrow.o IntNegate.o IntNonTailCallFrame.o IntNonTailCallShape.o IntOrderCase.o IntPredicate.o IntPredicateLiteral.o IntPrimitiveCase.o IntQuotRem.o IntShift.o IntShiftLiteral.o IntTailCall.o IntToInt64.o Jstg/Ast.o Jstg/Gate.o Jstg/Json.o LowerAddLiteral.o Lowerer.o PlanAdmission.o PlanLower.o PlanModel.o PlanRoute.o SizedIntArithmeticLiteral.o SizedIntCaseTree.o SizedIntCast.o SizedIntNegate.o SizedIntQuotRem.o SizedIntShift.o SizedWordArithmeticLiteral.o SizedWordBit.o SizedWordBitCaseTree.o SizedWordCaseTree.o SizedWordCast.o SizedWordComplement.o SizedWordQuotRem.o SizedWordShift.o T1Encoder.o Word1632Arithmetic.o Word1632Predicate.o Word64Arithmetic.o Word64ArithmeticLiteral.o Word64Bit.o Word64BitCaseTree.o Word64BitLiteral.o Word64CaseTree.o Word64Cast.o Word64EqualityCase.o Word64Not.o Word64OrderCase.o Word64Predicate.o Word64PredicateLiteral.o Word64QuotRem.o Word64Shift.o Word64ShiftLiteral.o Word8Arithmetic.o Word8Predicate.o WordBit.o WordBitCaseTree.o WordBitLiteral.o WordBitReverse.o WordBitReverseNative.o WordBitReverseWide.o WordByteSwap.o WordCaseTree.o WordCast.o WordChain.o WordClz.o WordClz16.o WordClz32.o WordClz64.o WordClz8.o WordComplement.o WordCtz.o WordEquality.o WordJoin.o WordLiteral.o WordNarrow.o WordOrder.o WordOrderCase.o WordPopCount.o WordPredicateLiteral.o WordPrimitiveCase.o WordProject.o WordQuotRem.o WordShift.o WordShiftLiteral.o
 
 # Reuse-only envelope check build. ModuleEnvelopeCheck is module Main;
-# its project closure beyond the check itself is exactly the 13
-# envelope-delta modules plus Jstg.Ast/Jstg.Json from the sealed v24
+# its project closure beyond the check itself is exactly the 14
+# envelope-delta modules (the 13 below plus Jstg.SrcLocRewrite, pulled
+# in by ModuleEnvelope) plus Jstg.Ast/Jstg.Json from the sealed v24
 # check objects (statically verified from the check's import list:
 # LinkMetadata, FinishedMethod, Jstg.Ast, Jstg.Json, ModuleCollection,
 # ModuleEnvelope, ModuleScaffold, ModuleTailLower). The current
@@ -1618,25 +1619,32 @@ ENVELOPE_REUSE_142_OBJS = CharChr.o CharOrd.o CharPredicate.o CharPredicateLiter
 # caller-bound dirs are never written.
 .PHONY: native-module-envelope-check-reuse-build
 .NOTPARALLEL: native-module-envelope-check-reuse-build
-native-module-envelope-check-reuse-build: ## Strict envelope check build reusing sealed objects (ghc -c the changed ModuleEnvelope plus ModuleEnvelopeCheck.hs against caller-bound READONLY reuse .hi + envelope-delta .hi with owned objdir first, then explicit link of the new check .o + recompiled ModuleEnvelope.o + 11 delta library .o + bound 142 reuse .o; caller supplies JAR_REUSE_OBJDIR and ENVELOPE_REUSE_OBJDIR)
+native-module-envelope-check-reuse-build: ## Strict envelope check build reusing sealed objects (ghc -c the changed ModuleEnvelope plus Jstg.SrcLocRewrite plus ModuleEnvelopeCheck.hs against caller-bound READONLY reuse .hi + envelope-delta .hi with owned objdir first, then explicit link of the new check .o + recompiled ModuleEnvelope.o + recompiled Jstg.SrcLocRewrite.o + 11 delta library .o + bound 142 reuse .o; caller supplies JAR_REUSE_OBJDIR and ENVELOPE_REUSE_OBJDIR)
 	@set -eu; \
 	: "$${JAR_REUSE_OBJDIR:?caller must supply JAR_REUSE_OBJDIR}"; \
 	: "$${ENVELOPE_REUSE_OBJDIR:?caller must supply ENVELOPE_REUSE_OBJDIR}"; \
-	OUTDIR="$(BUILD_ROOT)/native-cli/envelopecheckreuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelopecheckreuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/envelopecheckreuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelopecheckreuse-dumps"; mkdir -p "$$OUTDIR" "$$OUTDIR/Jstg" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" -i"$$ENVELOPE_REUSE_OBJDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-check-reuse \
+	  native-hs/jstg-ast/Jstg/SrcLocRewrite.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Jstg/SrcLocRewrite.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" -i"$$ENVELOPE_REUSE_OBJDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-check-reuse \
 	  native-hs/plan-model/ModuleEnvelope.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleEnvelope.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" -i"$$ENVELOPE_REUSE_OBJDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-check-reuse \
 	  -main-is Main \
 	  native-hs/plan-model/ModuleEnvelopeCheck.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi"; \
 	test -r "$$OUTDIR/Main.o"; \
+	test -r "$$OUTDIR/Jstg/SrcLocRewrite.o"; \
 	test -r "$$OUTDIR/ModuleEnvelope.o"; \
 	test -r "$$ENVELOPE_REUSE_OBJDIR/LinkMetadata.o"; \
 	test -r "$$ENVELOPE_REUSE_OBJDIR/FinishedMethod.o"; \
@@ -1649,12 +1657,12 @@ native-module-envelope-check-reuse-build: ## Strict envelope check build reusing
 	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleProduce.o"; \
 	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleTailLower.o"; \
 	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleScaffold.o"; \
-	set -- "$$OUTDIR/Main.o" "$$OUTDIR/ModuleEnvelope.o" "$$ENVELOPE_REUSE_OBJDIR/LinkMetadata.o" "$$ENVELOPE_REUSE_OBJDIR/FinishedMethod.o" "$$ENVELOPE_REUSE_OBJDIR/FinishedBodyAdapter.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleBody.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRequest.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleCollection.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRefTailLower.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRefTailJoin.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleProduce.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleTailLower.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleScaffold.o"; \
+	set -- "$$OUTDIR/Main.o" "$$OUTDIR/ModuleEnvelope.o" "$$OUTDIR/Jstg/SrcLocRewrite.o" "$$ENVELOPE_REUSE_OBJDIR/LinkMetadata.o" "$$ENVELOPE_REUSE_OBJDIR/FinishedMethod.o" "$$ENVELOPE_REUSE_OBJDIR/FinishedBodyAdapter.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleBody.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRequest.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleCollection.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRefTailLower.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRefTailJoin.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleProduce.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleTailLower.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleScaffold.o"; \
 	for obj in $(ENVELOPE_REUSE_142_OBJS); do \
 	  test -r "$$JAR_REUSE_OBJDIR/$$obj"; set -- "$$@" "$$JAR_REUSE_OBJDIR/$$obj"; \
 	done; \
 	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  "$$@" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/module-envelope-check"
 
@@ -1923,89 +1931,96 @@ native-jar-cli-reuse-build: ## Strict CLI-only production build reusing the seal
 # Owned obj/dumps only; the reuse dir is never written.
 .PHONY: native-envelope-reuse-build
 .NOTPARALLEL: native-envelope-reuse-build
-native-envelope-reuse-build: ## Strict CLI-only envelope build reusing the sealed check objects (ghc -c ONLY the 13 envelope-delta modules in dependency order against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of the 13 new .o + the bound 142 reuse .o; same qualified flags/packages as native-module-envelope-build; caller supplies JAR_REUSE_OBJDIR)
+native-envelope-reuse-build: ## Strict CLI-only envelope build reusing the sealed check objects (ghc -c ONLY the 14 envelope-delta modules in dependency order against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of the 14 new .o + the bound 142 reuse .o; same qualified flags/packages as native-module-envelope-build; caller supplies JAR_REUSE_OBJDIR)
 	@set -eu; \
 	: "$${JAR_REUSE_OBJDIR:?caller must supply JAR_REUSE_OBJDIR}"; \
-	OUTDIR="$(BUILD_ROOT)/native-cli/envelope-reuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelope-reuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/envelope-reuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelope-reuse-dumps"; mkdir -p "$$OUTDIR" "$$OUTDIR/Jstg" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/jstg-ast/Jstg/SrcLocRewrite.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Jstg/SrcLocRewrite.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/link-metadata/LinkMetadata.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/LinkMetadata.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/plan-model/FinishedMethod.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/FinishedMethod.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/plan-model/FinishedBodyAdapter.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/FinishedBodyAdapter.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/plan-model/ModuleBody.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleBody.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/plan-model/ModuleRequest.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleRequest.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/plan-model/ModuleCollection.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleCollection.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/plan-model/ModuleRefTailLower.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleRefTailLower.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/plan-model/ModuleRefTailJoin.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleRefTailJoin.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/plan-model/ModuleProduce.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleProduce.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/plan-model/ModuleTailLower.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleTailLower.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/plan-model/ModuleScaffold.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleScaffold.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/plan-model/ModuleEnvelope.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleEnvelope.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/native-jar-cli/EnvelopeMain.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi"; \
 	test -r "$$OUTDIR/Main.o"; \
+	test -r "$$OUTDIR/Jstg/SrcLocRewrite.o"; \
 	test -r "$$OUTDIR/LinkMetadata.o"; \
 	test -r "$$OUTDIR/FinishedMethod.o"; \
 	test -r "$$OUTDIR/FinishedBodyAdapter.o"; \
@@ -2018,7 +2033,7 @@ native-envelope-reuse-build: ## Strict CLI-only envelope build reusing the seale
 	test -r "$$OUTDIR/ModuleTailLower.o"; \
 	test -r "$$OUTDIR/ModuleScaffold.o"; \
 	test -r "$$OUTDIR/ModuleEnvelope.o"; \
-	set -- "$$OUTDIR/Main.o" "$$OUTDIR/LinkMetadata.o" "$$OUTDIR/FinishedMethod.o" "$$OUTDIR/FinishedBodyAdapter.o" "$$OUTDIR/ModuleBody.o" "$$OUTDIR/ModuleRequest.o" "$$OUTDIR/ModuleCollection.o" "$$OUTDIR/ModuleRefTailLower.o" "$$OUTDIR/ModuleRefTailJoin.o" "$$OUTDIR/ModuleProduce.o" "$$OUTDIR/ModuleTailLower.o" "$$OUTDIR/ModuleScaffold.o" "$$OUTDIR/ModuleEnvelope.o"; \
+	set -- "$$OUTDIR/Main.o" "$$OUTDIR/Jstg/SrcLocRewrite.o" "$$OUTDIR/LinkMetadata.o" "$$OUTDIR/FinishedMethod.o" "$$OUTDIR/FinishedBodyAdapter.o" "$$OUTDIR/ModuleBody.o" "$$OUTDIR/ModuleRequest.o" "$$OUTDIR/ModuleCollection.o" "$$OUTDIR/ModuleRefTailLower.o" "$$OUTDIR/ModuleRefTailJoin.o" "$$OUTDIR/ModuleProduce.o" "$$OUTDIR/ModuleTailLower.o" "$$OUTDIR/ModuleScaffold.o" "$$OUTDIR/ModuleEnvelope.o"; \
 	for obj in \
 	  CharChr.o CharOrd.o CharPredicate.o CharPredicateLiteral.o DoubleAdd.o DoubleAddLiteral.o \
 	  DoubleDiv.o DoubleDivLiteral.o DoubleMul.o DoubleMulLiteral.o DoubleSubLiteral.o EqualProject.o \
@@ -2048,7 +2063,7 @@ native-envelope-reuse-build: ## Strict CLI-only envelope build reusing the seale
 	  test -r "$$JAR_REUSE_OBJDIR/$$obj"; set -- "$$@" "$$JAR_REUSE_OBJDIR/$$obj"; \
 	done; \
 	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  "$$@" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope"
 
@@ -2689,7 +2704,7 @@ native-module-produce-check-build: ## Strict structural producer checks (exact -
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduleproducecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduleproduce-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-produce-check \
 	  -main-is Main \
@@ -2708,7 +2723,7 @@ native-apply-tail-check-build: ## Source-derived generic tail application checks
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/applytailcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/applytail-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix apply-tail-check \
 	  -main-is Main \
@@ -2725,7 +2740,7 @@ native-static-import-check-build: ## Build exact source-field provenance and ref
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/staticimportcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/staticimportcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix static-import-check \
 	  -main-is Main native-hs/plan-model/StaticImportSourceCheck.hs \
@@ -2740,7 +2755,7 @@ native-ref-case-check-build: ## Source-derived REF case and continuation checks 
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/refcasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/refcase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix ref-case-check \
 	  -main-is Main \
@@ -2757,7 +2772,7 @@ native-parked-input-check-build: ## Source-derived parked-input nested-case fami
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-check \
 	  -main-is Main \
@@ -2773,7 +2788,7 @@ native-parked-input-foreign-check-build: ## Source-derived parked-input foreign-
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputforeigncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-foreign-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-foreign-check \
 	  -main-is Main \
@@ -2802,7 +2817,7 @@ native-module-scaffold-check-build: ## Strict module scaffold assembly checks (e
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulescaffoldcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulescaffold-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-scaffold-check \
 	  -main-is Main \
@@ -2815,7 +2830,7 @@ native-module-tail-vs-vector-check-build: ## Strict producer-vs-vector acceptanc
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduletailvsvectorcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduletailvsvector-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-tail-vs-vector-check \
 	  -main-is Main \
@@ -2828,7 +2843,7 @@ native-module-collection-mutant-check-build: ## Strict bound-collection mutant c
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulecollectionmutantcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulecollectionmutant-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-collection-mutant-check \
 	  -main-is Main \
@@ -2841,7 +2856,7 @@ native-module-production-check-build: ## Strict production-path regression check
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduleproductioncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduleproduction-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-production-check \
 	  -main-is Main \
@@ -2875,12 +2890,12 @@ native-finished-body-adapter-check-build: ## Strict single-job build of the pure
 
 .PHONY: native-classfile-writer-check-build
 .NOTPARALLEL: native-classfile-writer-check-build
-native-classfile-writer-check-build: ## Strict single-job build of the pure-Haskell classfile writer check (same qualified argv shape as native-finished-body-adapter-check-build; exact -i closure classfile-writer, plan-model, jstg-reader, jstg-ast, link-metadata, metadata-reachability; base/bytestring/containers/directory/filepath/process packages; separate owned obj/dumps; pure legs, no tools needed)
+native-classfile-writer-check-build: ## Strict single-job build of the pure-Haskell classfile writer check (same qualified argv shape as native-finished-body-adapter-check-build; exact -i closure classfile-writer, plan-model, jstg-reader, jstg-ast, link-metadata, metadata-reachability plus the producer lane closure (ModuleEnvelope general-path parity); base/bytestring/containers/directory/filepath/process/unix packages; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/classfilewritercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/classfilewriter-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/classfile-writer -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
+	  -inative-hs/classfile-writer -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix classfile-writer-check \
 	  -main-is Main \
 	  native-hs/classfile-writer/ghcd_posix_ipc.c \
@@ -6553,7 +6568,7 @@ native-bytearray-lifecycle-lower-check-build: ## Build and run the native ByteAr
 	@mkdir -p "$(BUILD_ROOT)/native-cli/lifecycle-lowercheck-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
 	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -main-is Main native-hs/plan-bytearray-lifecycle/ByteArrayLifecycleLowerCheck.hs \
@@ -6567,7 +6582,7 @@ native-closed-literal-caf-check: ## Build and run the source-derived literal-CAF
 	@mkdir -p "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
 	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
 	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -main-is Main native-hs/plan-model/ModuleClosedLiteralCafPlanCheck.hs \

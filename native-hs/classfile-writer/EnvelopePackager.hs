@@ -29,9 +29,11 @@
 -- this path.
 module EnvelopePackager
   ( PackagedEnvelope (..)
+  , normalizeNixStoreLibraryPath
   , packageEnvelope
   , packageEnvelopesToJar
   , helloPackagedEnvelope
+  , rewriteSrcLocFileArgs
   , decodePackagedEnvelope
   , decodePackagedEnvelopeBytes
   ) where
@@ -39,6 +41,7 @@ module EnvelopePackager
 import qualified Data.ByteString as BS
 import Data.Char (isDigit)
 import Data.List (nub, sort, sortOn)
+import Jstg.SrcLocRewrite (normalizeNixStoreLibraryPath, rewriteSrcLocFileArgs)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust)
 import Data.Word (Word8)
@@ -525,9 +528,10 @@ helloStaticWants =
 -- the class, link manifest and entry record all describe the
 -- identical lowering.
 helloPackagedEnvelope :: String -> String -> AstDoc -> Either String PackagedEnvelope
-helloPackagedEnvelope docHash srcHash doc = do
+helloPackagedEnvelope docHash srcHash rawDoc = do
   checkHex "doc_sha256" docHash
   checkHex "source_sha256" srcHash
+  let doc = rewriteSrcLocFileArgs rawDoc
   importsTable <- case helloCallableIdentities doc of
     Left why -> refuse ("callable imports refused: " ++ why)
     Right ids -> Right ids
@@ -548,7 +552,7 @@ helloPackagedEnvelope docHash srcHash doc = do
       dataBindings =
         [ident | HelloString ident _ <- classified]
           ++ [ident | HelloStatic ident _ _ <- classified]
-  entryId <- helloEntry methods
+  entryId <- helloEntry (astUnit doc) methods
   entryLabel <- helloEntryLabel methods entryId
   Right PackagedEnvelope
     { peUnit = astUnit doc
@@ -963,14 +967,23 @@ helloStaticKind doc rows target =
         _ -> False
 
 -- | The whole-program entry is the single @:Main.main@ method
--- binding; libraries (no such binding) and ambiguity refuse.
-helloEntry :: [FinishedMethod] -> Either String LM.Identity
-helloEntry methods =
-  case [binding | binding <- map fmBinding methods
-                , LM.identModule binding == ":Main"
-                , LM.identName binding == "main"] of
+-- binding; libraries (no such binding) and ambiguity refuse. The
+-- identity test is exact (unit @main@, module @:Main@, @v@,
+-- unnumbered), mirroring @LinkMetadata.isRootMain@ and the Java
+-- root-main rule.
+helloEntry :: String -> [FinishedMethod] -> Either String LM.Identity
+helloEntry docUnit methods =
+  case [binding | binding <- map fmBinding methods, isMainRoot docUnit binding] of
     [one] -> Right one
     _ -> refuse "entry is not exactly one :Main.main method binding"
+  where
+    isMainRoot unit ident =
+      unit == "main"
+      && LM.identUnit ident == "main"
+      && LM.identModule ident == ":Main"
+      && LM.identName ident == "main"
+      && LM.identNs ident == "v"
+      && LM.identOrd ident == Nothing
 
 -- | The entry label is the entry's method position in @b0@..@b4@
 -- order, read off the methods, never hardcoded.
