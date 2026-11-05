@@ -26,7 +26,14 @@ import java.lang.classfile.MethodModel;
 import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -37,7 +44,7 @@ import java.util.Optional;
 /**
  * Tier-1 compiler/perf regression gate (OPT-01 sharding, OPT-02-revert
  * single-dispatch guard, D-073, D-078, D-116, sharded dispatch, validator
- * D-115/D-118 via reflective delegation to ValidatorPerfTier1Check).
+ * D-115/D-118 inlined via reflective access to validator classes).
  */
 public final class PerfCompilerTier1Check {
   private PerfCompilerTier1Check() {}
@@ -362,24 +369,365 @@ public final class PerfCompilerTier1Check {
   }
 
   /**
-   * Validator tier-1 (D-115 pattern cache, D-118 missing field_reps) via
-   * reflective delegation to ValidatorPerfTier1Check. Reflection keeps this
-   * module compiling without validator on the compiler-test build
-   * classpath; the gate fails closed when the validator gate class is
-   * absent from the runtime classpath instead of silently skipping the
-   * D-115/D-118 assertions.
+   * Validator tier-1 (D-115 pattern cache, D-118 missing field_reps)
+   * inlined via reflective access to validator classes. Reflection keeps
+   * this module compiling without validator on the compiler-test build
+   * classpath; the gate fails closed when validator classes are absent
+   * instead of silently skipping the D-115/D-118 assertions.
+   *
+   * <p>Resolution order: {@code PerfCompilerTier1Check.class.getClassLoader()}
+   * first (validator on -cp), else a {@link URLClassLoader} over
+   * {@code Path.of(System.getProperty("ghcjvm.build.root",
+   * System.getenv().getOrDefault("BUILD_ROOT", ".build"))).resolve("jvm/validator")}
+   * falling back to the packaged validator jar.
    */
   private static void validatorTier1() {
+    ClassLoader loader = validatorLoader();
+    if (loader == null) {
+      check("tier1: validator classes on classpath", false,
+          "ghcjvm.validator.Validator not found on -cp and no validator tree at "
+              + "BUILD_ROOT/jvm/validator (or validator jar) so D-115/D-118 cannot execute");
+      return;
+    }
     try {
-      Class<?> gate = Class.forName("ghcjvm.validator.ValidatorPerfTier1Check");
-      int n = ((Integer) gate.getMethod("run").invoke(null)).intValue();
-      check("tier1: ValidatorPerfTier1Check green", n == 0, "failures=" + n);
+      // Fail closed when any of the named validator contracts is absent.
+      Class.forName("ghcjvm.validator.Validator", false, loader);
+      Class<?> schemaClass = Class.forName("ghcjvm.validator.Schema", false, loader);
+      Class<?> canonicalClass = Class.forName("ghcjvm.validator.Canonical", false, loader);
+      Class<?> jstgSchemaClass = Class.forName("ghcjvm.validator.JstgSchema", false, loader);
+      Class.forName("ghcjvm.validator.Structure", false, loader);
+      Class<?> valueClass = Class.forName("ghcjvm.validator.Value", false, loader);
+      Class<?> valueObjClass = Class.forName("ghcjvm.validator.Value$Obj", false, loader);
+      Class<?> valueArrClass = Class.forName("ghcjvm.validator.Value$Arr", false, loader);
+      Class<?> valueStrClass = Class.forName("ghcjvm.validator.Value$Str", false, loader);
+      Class<?> valueNumClass = Class.forName("ghcjvm.validator.Value$Num", false, loader);
+      Class<?> depthClass = Class.forName("ghcjvm.validator.Depth", false, loader);
+      Class<?> semanticsClass = Class.forName("ghcjvm.validator.Semantics", false, loader);
+      Class<?> findingClass = Class.forName("ghcjvm.validator.Finding", false, loader);
+      validatorStaticReuse(jstgSchemaClass);
+      validatorPatternCacheD115(schemaClass, jstgSchemaClass, valueClass, valueStrClass, depthClass);
+      validatorIsValidFastPath(schemaClass, jstgSchemaClass, valueClass, valueStrClass, valueNumClass,
+          depthClass);
+      validatorCanonicalBuffers(canonicalClass, valueStrClass);
+      validatorDuplicateConTagsAnyMatch(semanticsClass, valueObjClass, valueArrClass, valueStrClass,
+          valueNumClass, depthClass, findingClass, valueClass);
+      validatorTagToEnumD118(semanticsClass, valueObjClass, valueArrClass, valueStrClass,
+          valueNumClass, depthClass, findingClass, valueClass);
     } catch (ClassNotFoundException e) {
-      check("tier1: ValidatorPerfTier1Check on classpath", false,
-          "ghcjvm.validator.ValidatorPerfTier1Check not found; run with the validator class tree "
-              + "on -cp (validator-build-fast) so D-115/D-118 execute");
+      check("tier1: validator classes on classpath", false, e.toString());
     } catch (Exception e) {
-      check("tier1: ValidatorPerfTier1Check green", false, String.valueOf(e));
+      check("tier1: validator tier1", false, String.valueOf(e));
+    }
+  }
+
+  private static ClassLoader validatorLoader() {
+    try {
+      Class.forName("ghcjvm.validator.Validator", false,
+          PerfCompilerTier1Check.class.getClassLoader());
+      return PerfCompilerTier1Check.class.getClassLoader();
+    } catch (ClassNotFoundException expected) {
+      // Fall through to the validator output tree.
+    }
+    try {
+      String rootProp = System.getProperty("ghcjvm.build.root",
+          System.getenv().getOrDefault("BUILD_ROOT", ".build"));
+      Path root = Path.of(rootProp);
+      Path validatorDir = root.resolve("jvm/validator");
+      if (Files.isDirectory(validatorDir)) {
+        return new URLClassLoader(new URL[] {validatorDir.toUri().toURL()},
+            PerfCompilerTier1Check.class.getClassLoader());
+      }
+      Path jarFallback = root.resolve("jars/ghc-jvm-validator.jar");
+      if (Files.isRegularFile(jarFallback)) {
+        return new URLClassLoader(new URL[] {jarFallback.toUri().toURL()},
+            PerfCompilerTier1Check.class.getClassLoader());
+      }
+      Path jarActual = root.resolve("jvm/ghc-jvm-validator.jar");
+      if (Files.isRegularFile(jarActual)) {
+        return new URLClassLoader(new URL[] {jarActual.toUri().toURL()},
+            PerfCompilerTier1Check.class.getClassLoader());
+      }
+    } catch (Exception e) {
+      return null;
+    }
+    return null;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void validatorStaticReuse(Class<?> jstgSchemaClass) {
+    try {
+      Method definitions = jstgSchemaClass.getDeclaredMethod("definitions");
+      definitions.setAccessible(true);
+      Object d1 = definitions.invoke(null);
+      Object d2 = definitions.invoke(null);
+      check("tier1: JstgSchema.definitions cached", d1 == d2, "new instance per call");
+      Method root = jstgSchemaClass.getDeclaredMethod("root");
+      root.setAccessible(true);
+      Object r1 = root.invoke(null);
+      Object r2 = root.invoke(null);
+      check("tier1: JstgSchema.root cached", r1 == r2, "new instance per call");
+    } catch (Exception e) {
+      check("tier1: JstgSchema static reuse", false, e.toString());
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void validatorPatternCacheD115(Class<?> schemaClass, Class<?> jstgSchemaClass,
+      Class<?> valueClass, Class<?> valueStrClass, Class<?> depthClass) {
+    try {
+      Field cacheField = schemaClass.getDeclaredField("PATTERN_CACHE");
+      cacheField.setAccessible(true);
+      Object cacheObj = cacheField.get(null);
+      Class<?> chm = Class.forName("java.util.concurrent.ConcurrentHashMap");
+      if (!chm.isInstance(cacheObj)) {
+        check("tier1: D-115 PATTERN_CACHE present", false, "missing or wrong type");
+        return;
+      }
+      Map<Object, Object> cache = (Map<Object, Object>) cacheObj;
+      int before = cache.size();
+      Method definitions = jstgSchemaClass.getDeclaredMethod("definitions");
+      definitions.setAccessible(true);
+      Map<String, Object> defs = (Map<String, Object>) definitions.invoke(null);
+      Object depth = newValidatorDepth(depthClass);
+      Object instance = newValidatorStr(valueStrClass, "ab12");
+      Map<String, Object> schema = Map.of("type", "string", "pattern", "^[a-z0-9]*$");
+      Method isValid = schemaClass.getDeclaredMethod("isValid", Map.class, Object.class, valueClass,
+          depthClass, String.class);
+      isValid.setAccessible(true);
+      boolean ok = ((Boolean) isValid.invoke(null, defs, schema, instance, depth, "#")).booleanValue();
+      check("tier1: D-115 regex validates", ok, "false");
+      check("tier1: D-115 pattern cached",
+          cache.size() > before || cache.containsKey("^[a-z0-9]*$"),
+          "size=" + cache.size());
+    } catch (Exception e) {
+      check("tier1: D-115 PATTERN_CACHE present", false, e.toString());
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void validatorIsValidFastPath(Class<?> schemaClass, Class<?> jstgSchemaClass,
+      Class<?> valueClass, Class<?> valueStrClass, Class<?> valueNumClass, Class<?> depthClass) {
+    Method isValid;
+    try {
+      isValid = schemaClass.getDeclaredMethod("isValid", Map.class, Object.class, valueClass,
+          depthClass, String.class);
+      isValid.setAccessible(true);
+    } catch (NoSuchMethodException e) {
+      check("tier1: Schema.isValid present", false, "missing");
+      return;
+    }
+    check("tier1: Schema.isValid present", true, "");
+    try {
+      Method definitions = jstgSchemaClass.getDeclaredMethod("definitions");
+      definitions.setAccessible(true);
+      Map<String, Object> defs = (Map<String, Object>) definitions.invoke(null);
+      Object depth = newValidatorDepth(depthClass);
+      Object str = newValidatorStr(valueStrClass, "hello");
+      Map<String, Object> schema = Map.of("type", "string", "minLength", 1L);
+      boolean valid = ((Boolean) isValid.invoke(null, defs, schema, str, depth, "#")).booleanValue();
+      check("tier1: isValid agrees on valid", valid, "false");
+      Object num = newValidatorNum(valueNumClass, 3);
+      boolean rejects = ((Boolean) isValid.invoke(null, defs, schema, num, depth, "#")).booleanValue();
+      check("tier1: isValid rejects wrong type", !rejects, "true");
+      Map<String, Object> oneOf = Map.of("oneOf", List.of(Map.of("const", "a"), Map.of("const", "b"),
+          Map.of("const", "c"), Map.of("const", "d"), Map.of("type", "string")));
+      Object x = newValidatorStr(valueStrClass, "x");
+      boolean oneOfOk =
+          ((Boolean) isValid.invoke(null, defs, oneOf, x, depth, "#")).booleanValue();
+      check("tier1: isValid oneOf valid Ident-like", oneOfOk, "false");
+    } catch (Exception e) {
+      check("tier1: Schema.isValid fast path", false, e.toString());
+    }
+  }
+
+  private static void validatorCanonicalBuffers(Class<?> canonicalClass, Class<?> valueStrClass) {
+    try {
+      String text = "\"h\u00e9llo\"";
+      byte[] data = text.getBytes(StandardCharsets.UTF_8);
+      Method parse = canonicalClass.getMethod("parse", byte[].class);
+      Object v = parse.invoke(null, (Object) data);
+      boolean ok = false;
+      String detail = String.valueOf(v);
+      if (valueStrClass.isInstance(v)) {
+        Method textMethod = valueStrClass.getMethod("text");
+        Object t = textMethod.invoke(v);
+        ok = "h\u00e9llo".equals(t);
+        detail = String.valueOf(t);
+      }
+      check("tier1: Canonical parses UTF-8", ok, detail);
+    } catch (Exception e) {
+      check("tier1: Canonical parses UTF-8", false, e.toString());
+    }
+  }
+
+  private static Object newValidatorDepth(Class<?> depthClass) throws Exception {
+    Constructor<?> ctor = depthClass.getDeclaredConstructor();
+    ctor.setAccessible(true);
+    return ctor.newInstance();
+  }
+
+  private static Object newValidatorStr(Class<?> strClass, String text) throws Exception {
+    Constructor<?> ctor = strClass.getDeclaredConstructor(String.class);
+    ctor.setAccessible(true);
+    return ctor.newInstance(text);
+  }
+
+  private static Object newValidatorNum(Class<?> numClass, int number) throws Exception {
+    Constructor<?> ctor = numClass.getDeclaredConstructor(int.class);
+    ctor.setAccessible(true);
+    return ctor.newInstance(number);
+  }
+
+  private static Object newValidatorObj(Class<?> objClass, LinkedHashMap<String, Object> fields)
+      throws Exception {
+    Constructor<?> ctor = objClass.getDeclaredConstructor(LinkedHashMap.class);
+    ctor.setAccessible(true);
+    return ctor.newInstance(fields);
+  }
+
+  private static Object newValidatorArr(Class<?> arrClass, List<Object> items) throws Exception {
+    Constructor<?> ctor = arrClass.getDeclaredConstructor(List.class);
+    ctor.setAccessible(true);
+    return ctor.newInstance(items);
+  }
+
+  private static LinkedHashMap<String, Object> validatorFields(Object... kv) {
+    LinkedHashMap<String, Object> out = new LinkedHashMap<>();
+    for (int k = 0; k < kv.length; k += 2) {
+      out.put((String) kv[k], kv[k + 1]);
+    }
+    return out;
+  }
+
+  private static Object validatorDupTagDoc(Class<?> objClass, Class<?> strClass, Class<?> numClass,
+      Class<?> arrClass, int entryTag) throws Exception {
+    Object conId = newValidatorObj(objClass,
+        validatorFields("entity", newValidatorStr(strClass, "constructor"), "module",
+            newValidatorStr(strClass, "M"), "name", newValidatorStr(strClass, "C"), "ns",
+            newValidatorStr(strClass, "d"), "unit", newValidatorStr(strClass, "u")));
+    Object tyconId = newValidatorObj(objClass,
+        validatorFields("entity", newValidatorStr(strClass, "tycon"), "module",
+            newValidatorStr(strClass, "M"), "name", newValidatorStr(strClass, "T"), "ns",
+            newValidatorStr(strClass, "t"), "unit", newValidatorStr(strClass, "u")));
+    Object listed1 = newValidatorObj(objClass,
+        validatorFields("id", conId, "tag", newValidatorNum(numClass, 1)));
+    Object listed2 = newValidatorObj(objClass,
+        validatorFields("id", conId, "tag", newValidatorNum(numClass, 2)));
+    Object tyconEntry = newValidatorObj(objClass,
+        validatorFields("id", tyconId, "constructors",
+            newValidatorArr(arrClass, List.of(listed1, listed2))));
+    Object conEntry = newValidatorObj(objClass, validatorFields("id", conId, "tycon", tyconId,
+        "tag", newValidatorNum(numClass, entryTag)));
+    Object module = newValidatorObj(objClass, validatorFields("unit",
+        newValidatorStr(strClass, "u"), "name", newValidatorStr(strClass, "M")));
+    return newValidatorObj(objClass,
+        validatorFields("module", module, "bindings",
+            newValidatorArr(arrClass, List.of()), "externals",
+            newValidatorArr(arrClass, List.of()), "tycons",
+            newValidatorArr(arrClass, List.of(tyconEntry)), "constructors",
+            newValidatorArr(arrClass, List.of(conEntry)), "requires",
+            newValidatorArr(arrClass, List.of())));
+  }
+
+  private static void validatorDuplicateConTagsAnyMatch(Class<?> semanticsClass, Class<?> objClass,
+      Class<?> arrClass, Class<?> strClass, Class<?> numClass, Class<?> depthClass,
+      Class<?> findingClass, Class<?> valueClass) {
+    try {
+      Method tables = semanticsClass.getDeclaredMethod("tables");
+      tables.setAccessible(true);
+      Constructor<?> ctor =
+          semanticsClass.getDeclaredConstructor(objClass, List.class, depthClass);
+      ctor.setAccessible(true);
+      Method rule = findingClass.getMethod("rule");
+      Method message = findingClass.getMethod("message");
+      List<Object> findings = new ArrayList<>();
+      Object doc2 = validatorDupTagDoc(objClass, strClass, numClass, arrClass, 2);
+      Object sem2 = ctor.newInstance(doc2, findings, newValidatorDepth(depthClass));
+      tables.invoke(sem2);
+      boolean hasV93 = false;
+      for (Object f : findings) {
+        if ("V9.3".equals(rule.invoke(f))) {
+          hasV93 = true;
+        }
+      }
+      check("tier1: duplicate tycon tags any-match (entry tag 2)", !hasV93,
+          "findings=" + findings);
+      List<Object> findings3 = new ArrayList<>();
+      Object doc3 = validatorDupTagDoc(objClass, strClass, numClass, arrClass, 3);
+      Object sem3 = ctor.newInstance(doc3, findings3, newValidatorDepth(depthClass));
+      tables.invoke(sem3);
+      boolean fires = false;
+      boolean namesFirst = false;
+      for (Object f : findings3) {
+        if ("V9.3".equals(rule.invoke(f))) {
+          fires = true;
+          Object msg = message.invoke(f);
+          if (msg instanceof String s && s.contains("lists it with tag 1")) {
+            namesFirst = true;
+          }
+        }
+      }
+      check("tier1: duplicate tycon tags mismatch fires V9.3", fires, "findings=" + findings3);
+      check("tier1: duplicate tycon tags diagnostic names first tag", namesFirst,
+          "findings=" + findings3);
+    } catch (Exception e) {
+      check("tier1: duplicate tycon tags any-match", false, e.toString());
+    }
+  }
+
+  private static void validatorTagToEnumD118(Class<?> semanticsClass, Class<?> objClass,
+      Class<?> arrClass, Class<?> strClass, Class<?> numClass, Class<?> depthClass,
+      Class<?> findingClass, Class<?> valueClass) {
+    try {
+      Object conId = newValidatorObj(objClass,
+          validatorFields("entity", newValidatorStr(strClass, "constructor"), "module",
+              newValidatorStr(strClass, "M"), "name", newValidatorStr(strClass, "C"), "ns",
+              newValidatorStr(strClass, "d"), "unit", newValidatorStr(strClass, "u")));
+      Object tyconId = newValidatorObj(objClass,
+          validatorFields("entity", newValidatorStr(strClass, "tycon"), "module",
+              newValidatorStr(strClass, "M"), "name", newValidatorStr(strClass, "T"), "ns",
+              newValidatorStr(strClass, "t"), "unit", newValidatorStr(strClass, "u")));
+      Object conEntry = newValidatorObj(objClass,
+          validatorFields("id", conId, "tycon", tyconId, "tag", newValidatorNum(numClass, 1),
+              "rep_arity", newValidatorNum(numClass, 0)));
+      Object listedCon = newValidatorObj(objClass,
+          validatorFields("id", conId, "tag", newValidatorNum(numClass, 1)));
+      Object tyconEntry = newValidatorObj(objClass, validatorFields("id", tyconId, "constructors",
+          newValidatorArr(arrClass, List.of(listedCon))));
+      Object module = newValidatorObj(objClass, validatorFields("unit",
+          newValidatorStr(strClass, "u"), "name", newValidatorStr(strClass, "M")));
+      Object doc = newValidatorObj(objClass,
+          validatorFields("module", module, "bindings", newValidatorArr(arrClass, List.of()),
+              "externals", newValidatorArr(arrClass, List.of()), "tycons",
+              newValidatorArr(arrClass, List.of(tyconEntry)), "constructors",
+              newValidatorArr(arrClass, List.of(conEntry)), "requires",
+              newValidatorArr(arrClass, List.of())));
+      List<Object> findings = new ArrayList<>();
+      Object depth = newValidatorDepth(depthClass);
+      Constructor<?> ctor =
+          semanticsClass.getDeclaredConstructor(objClass, List.class, depthClass);
+      ctor.setAccessible(true);
+      Object sem = ctor.newInstance(doc, findings, depth);
+      Object op = newValidatorObj(objClass, validatorFields("k",
+          newValidatorStr(strClass, "primop"), "name", newValidatorStr(strClass, "tagToEnum#")));
+      Object expr = newValidatorObj(objClass,
+          validatorFields("e", newValidatorStr(strClass, "op"), "op", op, "args",
+              newValidatorArr(arrClass, List.of(newValidatorNum(numClass, 0))), "result_reps",
+              newValidatorArr(arrClass, List.of(newValidatorStr(strClass, "lifted"))),
+              "result_tycon", tyconId));
+      Method m = semanticsClass.getDeclaredMethod("opResultTycon", objClass, String.class);
+      m.setAccessible(true);
+      m.invoke(sem, expr, "#/rhs");
+      Method rule = findingClass.getMethod("rule");
+      boolean hasV66 = false;
+      for (Object f : findings) {
+        if ("V6.6".equals(rule.invoke(f))) {
+          hasV66 = true;
+        }
+      }
+      check("tier1: D-118 missing field_reps triggers V6.6", hasV66, "findings=" + findings);
+    } catch (Exception e) {
+      check("tier1: D-118 missing field_reps triggers V6.6", false, e.toString());
     }
   }
 }
