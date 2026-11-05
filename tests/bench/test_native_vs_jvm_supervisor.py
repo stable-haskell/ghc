@@ -89,7 +89,7 @@ class CleanupTests(unittest.TestCase):
             "import subprocess, sys, os, time, pathlib; "
             "subprocess.Popen([sys.executable, '-c', "
             "\"import time, os, pathlib; "
-            "pathlib.Path(os.environ['BENCH_MARKER']).touch(); "
+            "pathlib.Path(os.environ['BENCH_MARKER']).write_text(str(os.getpid())); "
             "time.sleep(60)\"]); "
             "time.sleep(60)"
         )
@@ -99,17 +99,18 @@ class CleanupTests(unittest.TestCase):
         )
         self.assertEqual(result.exit_kind, "timeout")
         self.assertTrue(result.censored)
+        self.assertTrue(marker.exists(), "grandchild did not start before timeout")
+        grandchild_pid = int(marker.read_text(encoding="utf-8").strip())
         # Give the kill a moment, then check no descendant survives.
-        time.sleep(1.0)
-        probe = subprocess.run(
-            ["pgrep", "-f", f"bench-grandchild-{os.getpid()}"],
-            capture_output=True,
-        )
-        self.assertNotEqual(
-            probe.returncode, 0, "descendant process group survived the supervisor"
-        )
+        time.sleep(0.5)
+        alive = True
+        try:
+            os.kill(grandchild_pid, 0)
+        except ProcessLookupError:
+            alive = False
         if marker.exists():
             marker.unlink()
+        self.assertFalse(alive, "descendant process group survived the supervisor")
 
     def test_clean_exit_needs_no_kill(self) -> None:
         result = run_supervised(
