@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at_utc": "2026-11-04T16:55:43.081313+00:00",
+  "generated_at_utc": "2026-11-05T04:02:03.118488+00:00",
   "compatibility": {
     "ghc_source_profile": "GHC 9.14.1",
     "jstg_abi": "jstg-2.2-draft",
@@ -99,11 +99,11 @@
   "summary": {
     "total_tests": 1181,
     "total_test_cases": 1351,
-    "expected_passes": 827,
+    "expected_passes": 844,
     "expected_failures": 5,
     "skipped": 458,
     "missing_libs": 0,
-    "unexpected_failures": 54,
+    "unexpected_failures": 37,
     "unexpected_passes": 5,
     "unexpected_stat_failures": 0,
     "fragile": 2,
@@ -113,16 +113,12 @@
   "per_suite": {
     "codeGen/should_run": {
       "declarations": 175,
-      "expected_passes": 150,
+      "expected_passes": 154,
       "unexpected_failures": [
         "PopCnt",
-        "T12757",
-        "T12855",
         "T13825-unit",
-        "T15696_3",
         "T17920",
         "T22798",
-        "T25364",
         "T26537",
         "T5149",
         "cgrun059",
@@ -136,12 +132,10 @@
     },
     "codeGen/should_compile": {
       "declarations": 58,
-      "expected_passes": 36,
+      "expected_passes": 38,
       "unexpected_failures": [
         "T10518",
         "T12355",
-        "T18227A",
-        "T3286",
         "T7574",
         "T9329"
       ],
@@ -161,8 +155,10 @@
     },
     "primops/should_run": {
       "declarations": 53,
-      "expected_passes": 52,
-      "unexpected_failures": [],
+      "expected_passes": 51,
+      "unexpected_failures": [
+        "T23071"
+      ],
       "unexpected_passes": [],
       "unexpected_stat_failures": [],
       "fragile_failures": [],
@@ -179,9 +175,11 @@
     },
     "numeric/should_run": {
       "declarations": 69,
-      "expected_passes": 64,
+      "expected_passes": 62,
       "unexpected_failures": [
+        "CarryOverflow",
         "T22671",
+        "T8726",
         "foundation"
       ],
       "unexpected_passes": [],
@@ -223,7 +221,7 @@
     },
     "ffi/should_run": {
       "declarations": 74,
-      "expected_passes": 53,
+      "expected_passes": 54,
       "unexpected_failures": [
         "T14624",
         "T16650c",
@@ -233,7 +231,6 @@
         "T24598b",
         "T24598c",
         "T24818",
-        "T9274",
         "ffi023",
         "rts_clearMemory"
       ],
@@ -275,16 +272,9 @@
     },
     "typecheck/should_run": {
       "declarations": 148,
-      "expected_passes": 135,
+      "expected_passes": 142,
       "unexpected_failures": [
-        "T19667",
-        "T3731",
-        "T4809",
-        "T5913",
-        "T7126",
-        "TestTypeableBinary",
-        "tcrun021",
-        "tcrun044"
+        "T19667"
       ],
       "unexpected_passes": [],
       "unexpected_stat_failures": [],
@@ -367,11 +357,8 @@
     },
     "overloadedlists/should_run": {
       "declarations": 5,
-      "expected_passes": 3,
-      "unexpected_failures": [
-        "overloadedlistsrun02",
-        "overloadedlistsrun04"
-      ],
+      "expected_passes": 5,
+      "unexpected_failures": [],
       "unexpected_passes": [],
       "unexpected_stat_failures": [],
       "fragile_failures": [],
@@ -450,12 +437,8 @@
     },
     "indexed-types/should_run": {
       "declarations": 6,
-      "expected_passes": 3,
-      "unexpected_failures": [
-        "GMapAssoc",
-        "GMapTop",
-        "T5719"
-      ],
+      "expected_passes": 6,
+      "unexpected_failures": [],
       "unexpected_passes": [],
       "unexpected_stat_failures": [],
       "fragile_failures": [],
@@ -463,9 +446,8 @@
     },
     "parser/should_run": {
       "declarations": 31,
-      "expected_passes": 28,
+      "expected_passes": 29,
       "unexpected_failures": [
-        "MultilineStringsOverloaded",
         "parser_unit_tests"
       ],
       "unexpected_passes": [],
@@ -777,8 +759,8 @@
       "suite": "codeGen/should_compile",
       "test": "T18227A",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "exit code non-0"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "codeGen/should_compile",
@@ -854,8 +836,8 @@
       "suite": "codeGen/should_compile",
       "test": "T3286",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "exit code non-0"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "codeGen/should_compile",
@@ -1225,15 +1207,15 @@
       "suite": "codeGen/should_run",
       "test": "T12757",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "codeGen/should_run",
       "test": "T12855",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "codeGen/should_run",
@@ -1288,8 +1270,8 @@
       "suite": "codeGen/should_run",
       "test": "T15696_3",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "codeGen/should_run",
@@ -1498,8 +1480,8 @@
       "suite": "codeGen/should_run",
       "test": "T25364",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "codeGen/should_run",
@@ -3752,8 +3734,8 @@
       "suite": "ffi/should_run",
       "test": "T9274",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "ffi/should_run",
@@ -3955,15 +3937,15 @@
       "suite": "indexed-types/should_run",
       "test": "GMapAssoc",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "indexed-types/should_run",
       "test": "GMapTop",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "indexed-types/should_run",
@@ -3990,8 +3972,8 @@
       "suite": "indexed-types/should_run",
       "test": "T5719",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "linear/should_run",
@@ -4165,8 +4147,8 @@
       "suite": "numeric/should_run",
       "test": "CarryOverflow",
       "way": "normal",
-      "outcome": "expected_pass",
-      "reason": ""
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (99): test timeout"
     },
     {
       "suite": "numeric/should_run",
@@ -4361,8 +4343,8 @@
       "suite": "numeric/should_run",
       "test": "T8726",
       "way": "normal",
-      "outcome": "expected_pass",
-      "reason": ""
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (99): test timeout"
     },
     {
       "suite": "numeric/should_run",
@@ -4537,7 +4519,7 @@
       "test": "foundation",
       "way": "normal",
       "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "reason": "bad exit code (99): test timeout"
     },
     {
       "suite": "numeric/should_run",
@@ -4634,8 +4616,8 @@
       "suite": "overloadedlists/should_run",
       "test": "overloadedlistsrun02",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "overloadedlists/should_run",
@@ -4648,8 +4630,8 @@
       "suite": "overloadedlists/should_run",
       "test": "overloadedlistsrun04",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "overloadedlists/should_run",
@@ -4837,8 +4819,8 @@
       "suite": "parser/should_run",
       "test": "MultilineStringsOverloaded",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "parser/should_run",
@@ -5390,8 +5372,8 @@
       "suite": "primops/should_run",
       "test": "T23071",
       "way": "normal",
-      "outcome": "expected_pass",
-      "reason": ""
+      "outcome": "unexpected_failure",
+      "reason": "bad exit code (99): test timeout"
     },
     {
       "suite": "primops/should_run",
@@ -6062,8 +6044,8 @@
       "suite": "typecheck/should_run",
       "test": "T3731",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "stderr mismatch"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "typecheck/should_run",
@@ -6083,8 +6065,8 @@
       "suite": "typecheck/should_run",
       "test": "T4809",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "typecheck/should_run",
@@ -6125,8 +6107,8 @@
       "suite": "typecheck/should_run",
       "test": "T5913",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (4)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "typecheck/should_run",
@@ -6146,8 +6128,8 @@
       "suite": "typecheck/should_run",
       "test": "T7126",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (4)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "typecheck/should_run",
@@ -6237,8 +6219,8 @@
       "suite": "typecheck/should_run",
       "test": "TestTypeableBinary",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "typecheck/should_run",
@@ -6454,8 +6436,8 @@
       "suite": "typecheck/should_run",
       "test": "tcrun021",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "typecheck/should_run",
@@ -6615,8 +6597,8 @@
       "suite": "typecheck/should_run",
       "test": "tcrun044",
       "way": "normal",
-      "outcome": "unexpected_failure",
-      "reason": "bad exit code (3)"
+      "outcome": "expected_pass",
+      "reason": ""
     },
     {
       "suite": "typecheck/should_run",
@@ -6696,5 +6678,5 @@
       "reason": ""
     }
   ],
-  "summary_txt": "\nUnexpected results from:\nTEST=\"AtomicPrimops GMapAssoc GMapTop MultilineStringsOverloaded PopCnt T10518 T12355 T12757 T12855 T13688 T13825-unit T14624 T15696_3 T16650c T16650d T17551b T17920 T18227A T19667 T21305 T22500 T22671 T22798 T24598 T24598b T24598c T24818 T25364 T26537 T3286 T367_letnoescape T3731 T4809 T5149 T5719 T5742 T5913 T5920 T7126 T7574 T9274 T9329 TestTypeableBinary cgrun059 cgrun069 compareByteArrays dsrun023 ffi023 foundation mc03 overloadedlabelsrun04 overloadedlistsrun02 overloadedlistsrun04 overloadedrecfldsrun04 parser_unit_tests qdorun006 rts_clearMemory tcrun021 tcrun044\"\n\nSUMMARY for test run started at Thu Nov  5 01:50:10 2026 \n0:05:31.800558 spent to go through\n    1181 total tests, which gave rise to\n    1351 test cases, of which\n     458 were skipped\n       0 had missing libraries\n\n     827 expected passes\n       5 expected failures\n\n       0 caused framework failures\n       0 caused framework warnings\n       5 unexpected passes\n      54 unexpected failures\n       0 unexpected stat failures\n       2 fragile tests\n\nUnexpected passes:\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/overloadedrecflds/should_run/overloadedlabelsrun04.run   overloadedlabelsrun04 [unexpected] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/overloadedrecflds/should_run/overloadedrecfldsrun04.run  overloadedrecfldsrun04 [unexpected] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/qualifieddo/should_run/qdorun006.run                     qdorun006 [unexpected] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/patsyn/should_run/T13688.run                             T13688 [unexpected] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/overloadedrecflds/should_run/T17551b.run                 T17551b [unexpected] (normal)\n\nUnexpected failures:\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/concurrent/should_run/AtomicPrimops.run              AtomicPrimops [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/cgrun059.run                      cgrun059 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/cgrun069.run                      cgrun069 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/compareByteArrays.run             compareByteArrays [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/deSugar/should_run/dsrun023.run                      dsrun023 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/ffi023.run                            ffi023 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/numeric/should_run/foundation.run                    foundation [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/indexed-types/should_run/GMapAssoc.run               GMapAssoc [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/indexed-types/should_run/GMapTop.run                 GMapTop [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/deSugar/should_run/mc03.run                          mc03 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/parser/should_run/MultilineStringsOverloaded.run     MultilineStringsOverloaded [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/overloadedlists/should_run/overloadedlistsrun02.run  overloadedlistsrun02 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/overloadedlists/should_run/overloadedlistsrun04.run  overloadedlistsrun04 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/parser/should_run/parser_unit_tests.run              parser_unit_tests [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/PopCnt.run                        PopCnt [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/rts_clearMemory.run                   rts_clearMemory [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_compile/T10518.run                    T10518 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_compile/T12355.run                    T12355 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T12757.run                        T12757 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T12855.run                        T12855 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T13825-unit.run                   T13825-unit [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T14624.run                            T14624 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T15696_3.run                      T15696_3 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T16650c.run                           T16650c [bad exit code (4)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T16650d.run                           T16650d [bad exit code (4)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T17920.run                        T17920 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_compile/T18227A.run                   T18227A [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/T19667.run                      T19667 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T21305.run                            T21305 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/type-data/should_run/T22500.run                      T22500 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/numeric/should_run/T22671.run                        T22671 [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T22798.run                        T22798 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T24598.run                            T24598 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T24598b.run                           T24598b [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T24598c.run                           T24598c [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T24818.run                            T24818 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T25364.run                        T25364 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T26537.run                        T26537 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_compile/T3286.run                     T3286 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/concurrent/should_run/T367_letnoescape.run           T367_letnoescape [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/T3731.run                       T3731 [stderr mismatch] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/T4809.run                       T4809 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_run/T5149.run                         T5149 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/indexed-types/should_run/T5719.run                   T5719 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/deSugar/should_run/T5742.run                         T5742 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/T5913.run                       T5913 [bad exit code (4)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/simplCore/should_run/T5920.run                       T5920 [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/T7126.run                       T7126 [bad exit code (4)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_compile/T7574.run                     T7574 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/ffi/should_run/T9274.run                             T9274 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/codeGen/should_compile/T9329.run                     T9329 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/tcrun021.run                    tcrun021 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/tcrun044.run                    tcrun044 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261104T165003Z/tmp/ghctest-v6jo_tgd/test   spaces/typecheck/should_run/TestTypeableBinary.run          TestTypeableBinary [bad exit code (3)] (normal)\n\n"
+  "summary_txt": "\nUnexpected results from:\nTEST=\"AtomicPrimops CarryOverflow PopCnt T10518 T12355 T13688 T13825-unit T14624 T16650c T16650d T17551b T17920 T19667 T21305 T22500 T22671 T22798 T23071 T24598 T24598b T24598c T24818 T26537 T367_letnoescape T5149 T5742 T5920 T7574 T8726 T9329 cgrun059 cgrun069 compareByteArrays dsrun023 ffi023 foundation mc03 overloadedlabelsrun04 overloadedrecfldsrun04 parser_unit_tests qdorun006 rts_clearMemory\"\n\nSUMMARY for test run started at Thu Nov  5 12:54:27 2026 \n0:07:35.721188 spent to go through\n    1181 total tests, which gave rise to\n    1351 test cases, of which\n     458 were skipped\n       0 had missing libraries\n\n     844 expected passes\n       5 expected failures\n\n       0 caused framework failures\n       0 caused framework warnings\n       5 unexpected passes\n      37 unexpected failures\n       0 unexpected stat failures\n       2 fragile tests\n\nUnexpected passes:\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/overloadedrecflds/should_run/overloadedlabelsrun04.run   overloadedlabelsrun04 [unexpected] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/overloadedrecflds/should_run/overloadedrecfldsrun04.run  overloadedrecfldsrun04 [unexpected] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/qualifieddo/should_run/qdorun006.run                     qdorun006 [unexpected] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/patsyn/should_run/T13688.run                             T13688 [unexpected] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/overloadedrecflds/should_run/T17551b.run                 T17551b [unexpected] (normal)\n\nUnexpected failures:\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/concurrent/should_run/AtomicPrimops.run     AtomicPrimops [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/numeric/should_run/CarryOverflow.run        CarryOverflow [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/codeGen/should_run/cgrun059.run             cgrun059 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/codeGen/should_run/cgrun069.run             cgrun069 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/codeGen/should_run/compareByteArrays.run    compareByteArrays [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/deSugar/should_run/dsrun023.run             dsrun023 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/ffi/should_run/ffi023.run                   ffi023 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/numeric/should_run/foundation.run           foundation [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/deSugar/should_run/mc03.run                 mc03 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/parser/should_run/parser_unit_tests.run     parser_unit_tests [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/codeGen/should_run/PopCnt.run               PopCnt [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/ffi/should_run/rts_clearMemory.run          rts_clearMemory [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/codeGen/should_compile/T10518.run           T10518 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/codeGen/should_compile/T12355.run           T12355 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/codeGen/should_run/T13825-unit.run          T13825-unit [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/ffi/should_run/T14624.run                   T14624 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/ffi/should_run/T16650c.run                  T16650c [bad exit code (4)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/ffi/should_run/T16650d.run                  T16650d [bad exit code (4)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/codeGen/should_run/T17920.run               T17920 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/typecheck/should_run/T19667.run             T19667 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/ffi/should_run/T21305.run                   T21305 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/type-data/should_run/T22500.run             T22500 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/numeric/should_run/T22671.run               T22671 [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/codeGen/should_run/T22798.run               T22798 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/primops/should_run/T23071.run               T23071 [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/ffi/should_run/T24598.run                   T24598 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/ffi/should_run/T24598b.run                  T24598b [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/ffi/should_run/T24598c.run                  T24598c [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/ffi/should_run/T24818.run                   T24818 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/codeGen/should_run/T26537.run               T26537 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/concurrent/should_run/T367_letnoescape.run  T367_letnoescape [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/codeGen/should_run/T5149.run                T5149 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/deSugar/should_run/T5742.run                T5742 [bad exit code (3)] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/simplCore/should_run/T5920.run              T5920 [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/codeGen/should_compile/T7574.run            T7574 [exit code non-0] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/numeric/should_run/T8726.run                T8726 [bad exit code (99): test timeout] (normal)\n   /Users/angerman/Projects/zw3rk/jvm-ghc/.build/tmp/stock-ghc-testsuite-20261105T035417Z/tmp/ghctest-bjagr2do/test   spaces/codeGen/should_compile/T9329.run            T9329 [exit code non-0] (normal)\n\n"
 }
