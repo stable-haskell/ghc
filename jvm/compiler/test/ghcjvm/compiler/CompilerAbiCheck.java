@@ -136,6 +136,9 @@ public final class CompilerAbiCheck {
     md5Foreign();
     libdwDisabled();
     ipeForeign();
+    if (PerfCompilerTier1Check.run() != 0) {
+      FAILURES.add("PerfCompilerTier1Check");
+    }
     if (FFIAdmissionCheck.run() != 0) {
       FAILURES.add("FFIAdmissionCheck");
     }

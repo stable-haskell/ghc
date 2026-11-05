@@ -1048,30 +1048,10 @@ final class Codegen {
   private void runSingle(ClassBuilder clb) {
     MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
     clb.withMethodBody("run", mt, ClassFile.ACC_PUBLIC, cb -> {
-      if (blocks.isEmpty()) {
-        Label badOnly = cb.newLabel();
-        cb.iload(1);
-        cb.pop();
-        cb.goto_(badOnly);
-        cb.labelBinding(badOnly);
-        cb.aload(2);
-        cb.ldc("no block with this label");
-        cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
-        cb.ireturn();
-        return;
-      }
-      // OPT-02: module-local dispatch loop. After a block returns CONTINUE,
-      // stay in this method when the next block lives in the same module
-      // instead of bouncing to Dispatcher.runInner. The guard mirrors the
-      // dispatcher's safe-point checks using only public, allowlisted Fiber
-      // state; any active check/async/alloc condition returns to the
-      // dispatcher. asyncHarness is deliberately not referenced (outside the
-      // generated-code allowlist); harness delivery happens on loop exit.
-      // Slot 3 holds the block status (pre-initialized so the loop-head
-      // StackMapTable frame is consistent on entry and backedge).
-      Label loopHead = cb.newLabel();
-      Label cont = cb.newLabel();
-      Label ret = cb.newLabel();
+      // Single-dispatch shape (OPT-02 reverted): every block returns its
+      // status to Dispatcher.runInner, which owns the block-boundary
+      // async/delivery checks (INV-RTS-002: deferredAsync, pending async,
+      // capability inbox drain). No in-method re-dispatch loop.
       Label bad = cb.newLabel();
       List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
       List<Label> targets = new ArrayList<>();
@@ -1080,50 +1060,20 @@ final class Codegen {
         targets.add(l);
         cases.add(java.lang.classfile.instruction.SwitchCase.of(b.label, l));
       }
-      cb.ldc(0);
-      cb.istore(3);
-      cb.labelBinding(loopHead);
       cb.iload(1);
-      cb.tableswitch(0, blocks.size() - 1, bad, cases);
+      if (blocks.isEmpty()) {
+        cb.pop();
+        cb.goto_(bad);
+      } else {
+        cb.tableswitch(0, blocks.size() - 1, bad, cases);
+      }
       for (int i = 0; i < blocks.size(); i++) {
         cb.labelBinding(targets.get(i));
         cb.aload(0);
         cb.aload(2);
         cb.invokevirtual(thisClass, "b" + blocks.get(i).label, MT_BLOCK);
-        cb.goto_(cont);
+        cb.ireturn();
       }
-      cb.labelBinding(cont);
-      cb.istore(3);
-      cb.iload(3);
-      cb.ifne(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "next", CD_INFO);
-      cb.ifnull(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "next", CD_INFO);
-      cb.getfield(CD_INFO, "code", CD_CODE);
-      cb.aload(0);
-      cb.if_acmpne(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "checking", CD_boolean);
-      cb.ifne(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "deliveringAsync", CD_boolean);
-      cb.ifne(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "allocLimitEnabled", CD_boolean);
-      cb.ifne(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "skipAsyncPoll", CD_boolean);
-      cb.ifne(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "next", CD_INFO);
-      cb.getfield(CD_INFO, "label", CD_int);
-      cb.istore(1);
-      cb.goto_(loopHead);
-      cb.labelBinding(ret);
-      cb.iload(3);
-      cb.ireturn();
       cb.labelBinding(bad);
       cb.aload(2);
       cb.ldc("no block with this label");
@@ -1145,13 +1095,9 @@ final class Codegen {
     int shards = ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS);
     MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
     clb.withMethodBody("run", mt, ClassFile.ACC_PUBLIC, cb -> {
-      // OPT-02: same module-local loop as runSingle, over runRange$k helpers.
-      Label loopHead = cb.newLabel();
-      Label cont = cb.newLabel();
-      Label ret = cb.newLabel();
-      cb.ldc(0);
-      cb.istore(3);
-      cb.labelBinding(loopHead);
+      // Single-dispatch shape (OPT-02 reverted): each shard helper returns
+      // its status to Dispatcher.runInner, which owns the block-boundary
+      // async/delivery checks (INV-RTS-002). No in-method re-dispatch loop.
       for (int k = 0; k < shards - 1; k++) {
         Label next = cb.newLabel();
         cb.iload(1);
@@ -1161,45 +1107,13 @@ final class Codegen {
         cb.iload(1);
         cb.aload(2);
         cb.invokevirtual(thisClass, "runRange$" + k, MT_RUN_RANGE);
-        cb.goto_(cont);
+        cb.ireturn();
         cb.labelBinding(next);
       }
       cb.aload(0);
       cb.iload(1);
       cb.aload(2);
       cb.invokevirtual(thisClass, "runRange$" + (shards - 1), MT_RUN_RANGE);
-      cb.goto_(cont);
-      cb.labelBinding(cont);
-      cb.istore(3);
-      cb.iload(3);
-      cb.ifne(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "next", CD_INFO);
-      cb.ifnull(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "next", CD_INFO);
-      cb.getfield(CD_INFO, "code", CD_CODE);
-      cb.aload(0);
-      cb.if_acmpne(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "checking", CD_boolean);
-      cb.ifne(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "deliveringAsync", CD_boolean);
-      cb.ifne(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "allocLimitEnabled", CD_boolean);
-      cb.ifne(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "skipAsyncPoll", CD_boolean);
-      cb.ifne(ret);
-      cb.aload(2);
-      cb.getfield(CD_FIBER, "next", CD_INFO);
-      cb.getfield(CD_INFO, "label", CD_int);
-      cb.istore(1);
-      cb.goto_(loopHead);
-      cb.labelBinding(ret);
-      cb.iload(3);
       cb.ireturn();
     });
   }
@@ -9724,17 +9638,20 @@ final class Codegen {
         }
       }
     }
-    // D-078: pre-index declaring-document bindings and strings once
-    // (first-occurrence wins) instead of linear topIn/stringItem scans per verdict.
-    Map<String, Bind> bindIndex = new HashMap<>();
-    Map<String, StringItem> stringIndex = new HashMap<>();
+    // D-078: pre-index declaring-document bindings and strings in one
+    // pass over doc.bindings() (first-occurrence wins across both kinds)
+    // instead of linear topIn/stringItem scans per verdict. A single
+    // unified map reproduces Admission.topIn's document-order resolution
+    // exactly when a key pathologically names both a Binding and a
+    // StringLit.
+    Map<String, Object> topIndex = new HashMap<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind bd : g.binds()) {
-          bindIndex.putIfAbsent(bd.binder().id().key(), bd);
+          topIndex.putIfAbsent(bd.binder().id().key(), bd);
         }
       } else if (item instanceof StringItem s) {
-        stringIndex.putIfAbsent(s.binder().id().key(), s);
+        topIndex.putIfAbsent(s.binder().id().key(), s);
       }
     }
     List<Object> bindings = new ArrayList<>();
@@ -9747,10 +9664,10 @@ final class Codegen {
       }
       b.put("refs", refs);
       Admission.Top top;
-      Bind indexed = bindIndex.get(v.id().key());
-      if (indexed != null) {
-        top = Admission.classify(doc, indexed);
-      } else if (stringIndex.containsKey(v.id().key())) {
+      Object indexed = topIndex.get(v.id().key());
+      if (indexed instanceof Bind bd) {
+        top = Admission.classify(doc, bd);
+      } else if (indexed instanceof StringItem) {
         top = new Admission.Top(Admission.TopKind.ADDR, 0, doc, null);
       } else {
         top = null;
@@ -9771,8 +9688,8 @@ final class Codegen {
         b.put("kind", "caf");
         b.put("label", entryLabel.get(v.id().key()));
       } else if (top != null && top.kind() == Admission.TopKind.ADDR) {
-        StringItem s = stringIndex.get(v.id().key());
-        if (s == null) {
+        Object found = topIndex.get(v.id().key());
+        if (!(found instanceof StringItem s)) {
           throw new Failure("addr binding " + v.id() + " has no string item");
         }
         b.put("kind", "addr");

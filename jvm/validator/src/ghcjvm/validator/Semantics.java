@@ -4,6 +4,7 @@ package ghcjvm.validator;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,8 +49,15 @@ final class Semantics {
   private final LinkedHashMap<String, IdentAt> resultTycons = new LinkedHashMap<>();
   /** Pre-indexed constructor membership per tycon: tycon rendering to member constructor renderings. */
   private final Map<String, Set<String>> tyconMembers = new LinkedHashMap<>();
-  /** Pre-indexed constructor tags per tycon: tycon rendering to (constructor rendering to tag). */
-  private final Map<String, Map<String, Integer>> tyconConTags = new LinkedHashMap<>();
+  /**
+   * Pre-indexed constructor tags per tycon: tycon rendering to (constructor
+   * rendering to every listed tag). The set preserves the original any-match
+   * V9.3 semantics when a tycon pathologically lists one constructor twice
+   * with different tags, while key lookup stays O(1).
+   */
+  private final Map<String, Map<String, Set<Integer>>> tyconConTags = new LinkedHashMap<>();
+  /** First-listed tag per (tycon, constructor), for the V9.3 diagnostic (old listed.get(0)). */
+  private final Map<String, Map<String, Integer>> tyconConFirstTag = new LinkedHashMap<>();
 
   Semantics(Value.Obj doc, List<Finding> findings, Depth depth) {
     this.doc = doc;
@@ -90,13 +98,21 @@ final class Semantics {
       constructorTable.putIfAbsent(Canonical.rendering(Value.field(entry, "id")), entry);
     }
     for (Map.Entry<String, Value> e : tyconTable.entrySet()) {
-      LinkedHashMap<String, Integer> tags = new LinkedHashMap<>();
+      LinkedHashMap<String, LinkedHashSet<Integer>> tags = new LinkedHashMap<>();
+      LinkedHashMap<String, Integer> first = new LinkedHashMap<>();
       for (Value con : Value.items((Value.Obj) e.getValue(), "constructors")) {
         String ck = Canonical.rendering(Value.field((Value.Obj) con, "id"));
-        tags.putIfAbsent(ck, ((Value.Num) Value.field((Value.Obj) con, "tag")).number());
+        int tag = ((Value.Num) Value.field((Value.Obj) con, "tag")).number();
+        tags.computeIfAbsent(ck, k -> new LinkedHashSet<>()).add(tag);
+        first.putIfAbsent(ck, tag);
+      }
+      LinkedHashMap<String, Set<Integer>> frozen = new LinkedHashMap<>();
+      for (Map.Entry<String, LinkedHashSet<Integer>> t : tags.entrySet()) {
+        frozen.put(t.getKey(), Set.copyOf(t.getValue()));
       }
       tyconMembers.put(e.getKey(), Set.copyOf(tags.keySet()));
-      tyconConTags.put(e.getKey(), Map.copyOf(tags));
+      tyconConTags.put(e.getKey(), Map.copyOf(frozen));
+      tyconConFirstTag.put(e.getKey(), Map.copyOf(first));
     }
   }
 
@@ -1002,7 +1018,7 @@ final class Semantics {
         continue;
       }
       String want = Canonical.rendering(Value.field(entry, "id"));
-      Map<String, Integer> tags = tyconConTags.getOrDefault(tyconKey, Map.of());
+      Map<String, Set<Integer>> tags = tyconConTags.getOrDefault(tyconKey, Map.of());
       if (!tags.containsKey(want)) {
         add(
             "V9.3",
@@ -1012,7 +1028,10 @@ final class Semantics {
                 + show(Value.field(entry, "id")));
       } else {
         int tag = ((Value.Num) Value.field(entry, "tag")).number();
-        if (tags.get(want) != tag) {
+        // Any-match: a duplicate listing agrees when ANY listed tag matches.
+        if (!tags.get(want).contains(tag)) {
+          int listedTag =
+              tyconConFirstTag.getOrDefault(tyconKey, Map.of()).getOrDefault(want, tag);
           add(
               "V9.3",
               "#/constructors/" + k + "/tag",
@@ -1023,7 +1042,7 @@ final class Semantics {
                   + "; "
                   + show(Value.field(entry, "tycon"))
                   + " lists it with tag "
-                  + tags.get(want));
+                  + listedTag);
         }
       }
     }

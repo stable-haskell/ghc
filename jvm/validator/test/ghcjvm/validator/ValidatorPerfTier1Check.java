@@ -30,6 +30,7 @@ public final class ValidatorPerfTier1Check {
     isValidFastPath();
     canonicalBuffers();
     tagToEnumMissingFieldReps();
+    duplicateConTagsAnyMatch();
     return FAILURES.size();
   }
 
@@ -122,6 +123,87 @@ public final class ValidatorPerfTier1Check {
 
   private static Value.Obj obj(Map<String, Value> fields) {
     return new Value.Obj(new LinkedHashMap<>(fields));
+  }
+
+  private static Value.Obj dupTagDoc(int entryTag) {
+    LinkedHashMap<String, Value> conId = new LinkedHashMap<>();
+    conId.put("entity", new Value.Str("constructor"));
+    conId.put("module", new Value.Str("M"));
+    conId.put("name", new Value.Str("C"));
+    conId.put("ns", new Value.Str("d"));
+    conId.put("unit", new Value.Str("u"));
+    LinkedHashMap<String, Value> tyconId = new LinkedHashMap<>();
+    tyconId.put("entity", new Value.Str("tycon"));
+    tyconId.put("module", new Value.Str("M"));
+    tyconId.put("name", new Value.Str("T"));
+    tyconId.put("ns", new Value.Str("t"));
+    tyconId.put("unit", new Value.Str("u"));
+    // Pathological tycon: constructor C listed twice, tags 1 then 2 in
+    // order (so the V9.2 sequential check stays quiet).
+    LinkedHashMap<String, Value> listed1 = new LinkedHashMap<>();
+    listed1.put("id", obj(conId));
+    listed1.put("tag", new Value.Num(1));
+    LinkedHashMap<String, Value> listed2 = new LinkedHashMap<>();
+    listed2.put("id", obj(conId));
+    listed2.put("tag", new Value.Num(2));
+    LinkedHashMap<String, Value> tyconEntry = new LinkedHashMap<>();
+    tyconEntry.put("id", obj(tyconId));
+    tyconEntry.put("constructors", new Value.Arr(List.of(obj(listed1), obj(listed2))));
+    LinkedHashMap<String, Value> conEntry = new LinkedHashMap<>();
+    conEntry.put("id", obj(conId));
+    conEntry.put("tycon", obj(tyconId));
+    conEntry.put("tag", new Value.Num(entryTag));
+    LinkedHashMap<String, Value> module = new LinkedHashMap<>();
+    module.put("unit", new Value.Str("u"));
+    module.put("name", new Value.Str("M"));
+    LinkedHashMap<String, Value> docFields = new LinkedHashMap<>();
+    docFields.put("module", obj(module));
+    docFields.put("bindings", new Value.Arr(List.of()));
+    docFields.put("externals", new Value.Arr(List.of()));
+    docFields.put("tycons", new Value.Arr(List.of(obj(tyconEntry))));
+    docFields.put("constructors", new Value.Arr(List.of(obj(conEntry))));
+    docFields.put("requires", new Value.Arr(List.of()));
+    return obj(docFields);
+  }
+
+  /**
+   * Duplicate-listing tag agreement keeps the original any-match semantics:
+   * an entry tag matching ANY listed tag is quiet; a tag matching none
+   * fires V9.3 with the first-listed tag in the diagnostic.
+   */
+  private static void duplicateConTagsAnyMatch() {
+    try {
+      Method tables = Semantics.class.getDeclaredMethod("tables");
+      tables.setAccessible(true);
+      List<Finding> findings = new ArrayList<>();
+      tables.invoke(new Semantics(dupTagDoc(2), findings, new Depth()));
+      boolean hasV93 = false;
+      for (Finding f : findings) {
+        if (f.rule().equals("V9.3")) {
+          hasV93 = true;
+        }
+      }
+      check("tier1: duplicate tycon tags any-match (entry tag 2)", !hasV93,
+          "findings=" + findings);
+      List<Finding> findings3 = new ArrayList<>();
+      tables.invoke(new Semantics(dupTagDoc(3), findings3, new Depth()));
+      boolean fires = false;
+      boolean namesFirst = false;
+      for (Finding f : findings3) {
+        if (f.rule().equals("V9.3")) {
+          fires = true;
+          if (f.message().contains("lists it with tag 1")) {
+            namesFirst = true;
+          }
+        }
+      }
+      check("tier1: duplicate tycon tags mismatch fires V9.3", fires,
+          "findings=" + findings3);
+      check("tier1: duplicate tycon tags diagnostic names first tag", namesFirst,
+          "findings=" + findings3);
+    } catch (Exception e) {
+      check("tier1: duplicate tycon tags any-match", false, e.toString());
+    }
   }
 
   private static void tagToEnumMissingFieldReps() {
