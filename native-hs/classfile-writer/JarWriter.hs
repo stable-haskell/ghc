@@ -61,17 +61,26 @@ refuseUnless :: Bool -> String -> Either String ()
 refuseUnless True _ = Right ()
 refuseUnless False msg = Left ("jar writer: " ++ msg)
 
+-- | Little-endian 16-bit header field as a single 2-byte chunk
+-- (one allocation instead of two singleton 'B.word8' chunks).
 u2le :: Int -> B.Builder
-u2le n =
-  B.word8 (fromIntegral (n .&. 0xff))
-    <> B.word8 (fromIntegral ((n `shiftR` 8) .&. 0xff))
+u2le n = B.word16LE (fromIntegral n)
 
+-- | Little-endian 32-bit header field as a single 4-byte chunk
+-- (one allocation instead of four singleton 'B.word8' chunks).
 u4le :: Word32 -> B.Builder
-u4le n =
-  B.word8 (fromIntegral (n .&. 0xff))
-    <> B.word8 (fromIntegral ((n `shiftR` 8) .&. 0xff))
-    <> B.word8 (fromIntegral ((n `shiftR` 16) .&. 0xff))
-    <> B.word8 (fromIntegral ((n `shiftR` 24) .&. 0xff))
+u4le = B.word32LE
+
+-- | ZIP signatures as single 4-byte chunks instead of four
+-- singleton 'B.word8' chunks each.
+sigLocal :: B.Builder
+sigLocal = B.byteString (BS.pack [0x50, 0x4b, 0x03, 0x04])
+
+sigCentral :: B.Builder
+sigCentral = B.byteString (BS.pack [0x50, 0x4b, 0x01, 0x02])
+
+sigEnd :: B.Builder
+sigEnd = B.byteString (BS.pack [0x50, 0x4b, 0x05, 0x06])
 
 -- | Standard UTF-8 encoding of one character. UTF-16 surrogate code
 -- points (@0xD800@-@0xDFFF@) are refused: standard UTF-8 has no
@@ -208,7 +217,7 @@ dosDate = u2le 0x0021
 
 localHeader :: JarEntry -> B.Builder
 localHeader entry =
-  B.word8 0x50 <> B.word8 0x4b <> B.word8 0x03 <> B.word8 0x04
+  sigLocal
     <> u2le 20
     <> u2le 0x0800
     <> u2le 0
@@ -223,7 +232,7 @@ localHeader entry =
 
 centralHeader :: Int -> JarEntry -> B.Builder
 centralHeader offset entry =
-  B.word8 0x50 <> B.word8 0x4b <> B.word8 0x01 <> B.word8 0x02
+  sigCentral
     <> u2le 20
     <> u2le 20
     <> u2le 0x0800
@@ -244,7 +253,7 @@ centralHeader offset entry =
 
 endRecord :: Int -> Int -> Int -> B.Builder
 endRecord count cdSize cdOffset =
-  B.word8 0x50 <> B.word8 0x4b <> B.word8 0x05 <> B.word8 0x06
+  sigEnd
     <> u2le 0
     <> u2le 0
     <> u2le count
@@ -549,7 +558,7 @@ toRawEntry entry = do
 
 rawLocalHeader :: RawEntry -> B.Builder
 rawLocalHeader entry =
-  B.word8 0x50 <> B.word8 0x4b <> B.word8 0x03 <> B.word8 0x04
+  sigLocal
     <> u2le 20
     <> u2le 0x0800
     <> u2le (rawMethod entry)
@@ -564,7 +573,7 @@ rawLocalHeader entry =
 
 rawCentralHeader :: Int -> RawEntry -> B.Builder
 rawCentralHeader offset entry =
-  B.word8 0x50 <> B.word8 0x4b <> B.word8 0x01 <> B.word8 0x02
+  sigCentral
     <> u2le 20
     <> u2le 20
     <> u2le 0x0800

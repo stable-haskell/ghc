@@ -41,6 +41,7 @@ import Control.Exception (IOException, try)
 import Data.Char (toUpper)
 import Text.Read (readMaybe)
 import Data.List (isPrefixOf, isSuffixOf, sort)
+import Data.Word (Word32)
 import qualified Data.Set as Set
 import System.Directory
   ( createDirectoryIfMissing
@@ -503,7 +504,11 @@ assembleExecutableJarPruned bootLinksStoredJar spec outJar = do
 data PreloadedBootCache = PreloadedBootCache
   { pbcBootEntries :: ![ZipEntryRaw]
   , pbcBootKept :: ![ZipEntryRaw]
-  , pbcStoredLinks :: ![(FilePath, BS.ByteString)]
+  -- | Stored boot-link payloads with their 'crc32' precomputed and
+  -- validated once at cache construction: cached pruning reuses the
+  -- stored CRC32 in @O(1)@ instead of re-hashing ~47 MB of payloads
+  -- per request.
+  , pbcStoredLinks :: ![(FilePath, BS.ByteString, Word32)]
   , pbcStoredLinkVals :: [LM.JVal]
   , pbcDepEntries :: ![ZipEntryRaw]
   , pbcRtsEntries :: ![ZipEntryRaw]
@@ -544,12 +549,23 @@ preloadBootCache bootArchiveJar mBootLinksStoredJar bcprovJar rtsDir mNativeDir 
       Nothing -> Right ([], [])
       Just storedBytes -> do
         links <- prunedBootLinks storedBytes
+        -- Precompute each payload CRC32 once and validate it against
+        -- the boot archive rows here: cached pruning reuses the stored
+        -- CRC32 in @O(1)@ instead of re-hashing ~47 MB per request.
+        let withCrc =
+              [(path, payload, crc32 payload) | (path, payload) <- links]
+        case [(zerPath e, zerCrc32 e, zerUncompSize e)
+              | e <- bootEntries, ".link.json" `isSuffixOf` zerPath e]
+          == [(path, storedCrc, fromIntegral (BS.length payload))
+              | (path, payload, storedCrc) <- withCrc] of
+          True -> Right ()
+          False -> refuse "stored boot links disagree with boot archive .link.json entries (path, CRC32 or uncompressed size)"
         let lazyVals =
               [ val
               | (path, payload) <- links
               , Right val <- [parseStoredJson path payload]
               ]
-        Right (links, lazyVals)
+        Right (withCrc, lazyVals)
     Right PreloadedBootCache
       { pbcBootEntries = bootEntries
       , pbcBootKept = bootKept
@@ -595,10 +611,12 @@ assembleExecutableJarPrunedCachedBytes cache spec = do
   case storedLinks of
     [] -> refuse "boot links archive contributes no entries"
     _ -> Right ()
+  -- Reuse the CRC32 values validated at cache construction time:
+  -- no payload re-hashing on the cached prune path.
   case [(zerPath e, zerCrc32 e, zerUncompSize e)
         | e <- bootEntries, ".link.json" `isSuffixOf` zerPath e]
-    == [(path, crc32 payload, fromIntegral (BS.length payload))
-        | (path, payload) <- storedLinks] of
+    == [(path, storedCrc, fromIntegral (BS.length payload))
+        | (path, payload, storedCrc) <- storedLinks] of
     True -> Right ()
     False -> refuse "stored boot links disagree with boot archive .link.json entries (path, CRC32 or uncompressed size)"
   case length storedLinkVals == length storedLinks of
@@ -615,7 +633,7 @@ assembleExecutableJarPrunedCachedBytes cache spec = do
         | entry <- user, ".link.json" `isSuffixOf` zerPath entry]
       userKept =
         [entry | entry <- user, not (".link.json" `isSuffixOf` zerPath entry)]
-      linkPaths = map fst storedLinks ++ map fst userLinks
+      linkPaths = [path | (path, _, _) <- storedLinks] ++ map fst userLinks
   entryVal <- case
     [zerPayload entry | entry <- userKept, zerPath entry == "META-INF/ghcjvm/entry.json"] of
     [payload] -> parseStoredJson "META-INF/ghcjvm/entry.json" payload

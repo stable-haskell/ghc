@@ -13,7 +13,8 @@ import ModuleParkedInputLower (parkedInputShape, parkedBlockLayout, parkedPrivat
 import ModuleLocalFunctionInfo (deriveLexicalInfosWithMembers, lexicalRouteIsStandalone)
 import ModulePrivateInfo (closedLetSource, closedLetMethods)
 import Control.Monad (unless)
-import Data.List (elemIndex, nub)
+import Data.List (elemIndex)
+import qualified Data.Set as Set
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -41,6 +42,38 @@ import ModuleSchedCatch
   , catchEnterOps, catchPopOps, catchPushOps, catchTrampolineOps, catchTrampolinePrefix
   , checkCatchEnter, checkCatchPop, checkCatchPush, checkCatchTrampoline )
 import ModuleStmMainLower (mainMain1Shape, mainRunContinuationShape, mainWMainProof, mainWMainShape, mwmLevels)
+
+-- | Order-preserving duplicate removal with 'Data.Set': the exact
+-- output of 'Data.List.nub' (first occurrences in order) in
+-- @O(n log n)@ instead of @O(n^2)@.
+ordNub :: Ord a => [a] -> [a]
+ordNub = ordNubOn id
+
+-- | Keyed order-preserving duplicate removal, exact 'nub' output for
+-- a key that is injective on the element equality.
+ordNubOn :: Ord b => (a -> b) -> [a] -> [a]
+ordNubOn keyOf = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs) =
+      let k = keyOf x
+      in if k `Set.member` seen
+        then go seen xs
+        else x : go (Set.insert k seen) xs
+
+-- | 'AstIdent' carries no 'Ord' instance; dedup on its exact identity
+-- key (every field 'Eq' compares), so 'ordNubIdent' agrees with 'nub'
+-- on every input.
+ordNubIdent :: [AstIdent] -> [AstIdent]
+ordNubIdent = ordNubOn identKey
+  where
+    identKey i =
+      ( entityCode (identEntity i), identUnit i, identModule i
+      , identNamespace i, identName i, identParent i, identOrdinal i
+      )
+    entityCode BindingEntity = 0 :: Int
+    entityCode ConstructorEntity = 1
+    entityCode TyconEntity = 2
 
 key :: AstIdent -> Maybe LM.Identity
 key (AstIdent BindingEntity (Just u) (Just m) "v" n p o)
@@ -137,7 +170,7 @@ canonical entity name i = identEntity i == entity && identName i == name
   && identParent i == Nothing && identOrdinal i == Nothing
 
 free :: AstExpr -> [AstIdent]
-free e = nub $ case e of
+free e = ordNubIdent $ case e of
   AstApp f as -> [v | v <- f : [a | AstVar a <- as], key v == Nothing, v /= voidPrimIdentity]
   AstCon _ as _ -> [v | AstVar v <- as, key v == Nothing, v /= voidPrimIdentity]
   AstCase s b _ as -> free s ++ concat
@@ -185,7 +218,7 @@ points e = case e of
       _ -> Left "REF case type is outside the bounded family"
     unless (case scrut of AstApp{} -> True; _ -> False)
       (Left "REF case scrutinee is not an application")
-    let saved = nub (concat [filter (`notElem` (binderIdent b : map binderIdent bs)) (free r)
+    let saved = ordNubIdent (concat [filter (`notElem` (binderIdent b : map binderIdent bs)) (free r)
                             | AstAlt _ bs r <- alts])
     rest <- concat <$> mapM (\(AstAlt _ _ r) -> points r) alts
     unless (isInt typ || null saved || all (\(AstAlt _ bs r) -> all (`notElem` free r) (binderIdent b:map binderIdent bs)) alts)
@@ -314,11 +347,19 @@ caseSpineScopes doc ident = do
   base <- sourceLabel doc ident
   infos <- caseMethodInfos doc ident
   let flat = flatSpineSites sites
-      allIds = nub (map binderIdent (argsOf rhs) ++ schedTreeBinders sites)
+      allIds = ordNubIdent (map binderIdent (argsOf rhs) ++ schedTreeBinders sites)
       schedEnv = zip allIds [2..]
-      liveAfters = [nub (concatMap schedSiteFrees (drop (i + 1) flat) ++ schedTailFrees tailV
-        ++ concat [schedTailFrees st | st <- allSubTails])
-        | i <- [0 .. length flat - 1]]
+      -- Live-after sets in one reverse pass: @sufFrees@ carries the
+      -- ordered unique free set of each suffix, so site @i@ reuses its
+      -- successor suffix instead of rescanning it, giving @O(f * l)@
+      -- for @f@ sites of @l@ live binders instead of @O(f^2)@ rescans
+      -- plus a 'nub' per site; the listed order matches the old
+      -- suffix-concat 'nub' exactly.
+      tailFreesHere = schedTailFrees tailV
+        ++ concat [schedTailFrees st | st <- allSubTails]
+      sufFrees = drop 1
+        (scanr (\site acc -> ordNubIdent (schedSiteFrees site ++ acc)) [] flat)
+      liveAfters = [ordNubIdent (suf ++ tailFreesHere) | suf <- sufFrees]
       allSubTails = subTails sites
       subTails = concatMap (\site -> case schedScrut site of
         ScrutLetSat _ sub subTail -> subTail : subTails sub
@@ -338,7 +379,7 @@ caseSpineScopes doc ident = do
         (Left "scheduling spine scope saved lanes disagree with placed info")
       unless (if miIncomingR info == 0 then null incoming else length incoming <= 2)
         (Left "scheduling spine scope incoming lanes disagree with placed info")
-      pure (SpineMethodScope ident info (length savedSlots) (nub (savedSlots ++ map incomingSlot incoming ++ liveSlots live env)) savedSlots incoming)
+      pure (SpineMethodScope ident info (length savedSlots) (ordNub (savedSlots ++ map incomingSlot incoming ++ liveSlots live env)) savedSlots incoming)
     liveSlots live env = [slot | v <- live, Just slot <- [lookup v env]]
     spineIncoming env live site = case (schedScrut site, schedCase site) of
       (ScrutLetSat sat _ _, _) ->
@@ -573,9 +614,9 @@ lowerRefCaseMethods doc req alt = do
       && rbaResultReps alt == map repSpelling (maybe [] id (repsOf rhs))
       && rbaRefs alt == caseGlobalRefs (bodyOf rhs) && null (rbaCaptures alt))
     (Left "REF case entry metadata disagrees with source")
-  unless (length (nub (map binderIdent formals ++ locals (bodyOf rhs))) <= 62)
+  unless (length (ordNubIdent (map binderIdent formals ++ locals (bodyOf rhs))) <= 62)
     (Left "REF case local bank exceeds bounded slot count")
-  let allIds = nub (map binderIdent formals ++ locals (bodyOf rhs))
+  let allIds = ordNubIdent (map binderIdent formals ++ locals (bodyOf rhs))
       slots = scanl (\slot v -> slot + if v `elem` wordIds then 2 else 1) 2 allIds
       env = zip allIds slots
       maxLocals = 1 + last slots
@@ -790,7 +831,7 @@ flatSpineSites = concatMap (\site -> site : concatMap flatOne (schedSubSites sit
 -- | All binders across a site tree: case binders, alternative binders
 -- and sat-let binders, recursively.
 schedTreeBinders :: [SchedSite] -> [AstIdent]
-schedTreeBinders = nub . concatMap one
+schedTreeBinders = ordNubIdent . concatMap one
   where
     one site = schedBinders site ++ schedTreeBinders (schedSubSites site)
 
@@ -850,9 +891,15 @@ lowerSchedSpineMethods doc req alt = do
   -- live result lanes are bound; dead lanes are dropped, so the resume
   -- never reads a slot it did not just preserve.
   let flat = flatSpineSites sites
-      liveAfters = [nub (concatMap schedSiteFrees (drop (i + 1) flat) ++ schedTailFrees tailV
-        ++ concat [schedTailFrees st | st <- allSubTails sites])
-        | i <- [0 .. length flat - 1]]
+      -- Live-after sets in one reverse pass (see 'caseSpineScopes'):
+      -- each site reuses its successor suffix instead of rescanning
+      -- it, giving @O(f * l)@ instead of @O(f^2)@ rescans plus a 'nub'
+      -- per site, with the exact old suffix-concat order.
+      tailFreesHere = schedTailFrees tailV
+        ++ concat [schedTailFrees st | st <- allSubTails sites]
+      sufFrees = drop 1
+        (scanr (\site acc -> ordNubIdent (schedSiteFrees site ++ acc)) [] flat)
+      liveAfters = [ordNubIdent (suf ++ tailFreesHere) | suf <- sufFrees]
       allSubTails = concatMap collectSubTails
       collectSubTails site = case schedScrut site of
         ScrutLetSat _ sub subTail -> subTail : concatMap collectSubTails sub
@@ -887,7 +934,7 @@ lowerSchedSpineMethods doc req alt = do
   let resumes = bodyAltResumes alt
       formals = argsOf rhs
       spells = [case binderReps b of [] -> "void"; _ -> "lifted" | b <- formals]
-      allIds = nub (map binderIdent formals ++ schedTreeBinders sites)
+      allIds = ordNubIdent (map binderIdent formals ++ schedTreeBinders sites)
       schedEnv = zip allIds [2..]
       baseMax = 2 + length allIds
   (caps, catchTails, privInfos) <- schedPrivateRows doc ident base (length flat)

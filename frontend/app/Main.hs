@@ -61,11 +61,12 @@ module Main (main) where
 
 import Control.Exception (IOException, throwIO, try)
 import Control.Monad (forM_, unless, when)
-import Control.Monad.Catch (bracket_)
 import Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString.Builder as BB
 import Data.IORef
 import Data.List (group, intercalate, sort, sortOn)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesFileExist, getPermissions, readable, renameFile)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
@@ -75,9 +76,11 @@ import System.IO (hPutStrLn, stderr, withBinaryFile, IOMode (..))
 import qualified GHC as G
 import GHC.Driver.Backend (backendName)
 import GHC.Driver.Backend.Internal (BackendName (..))
-import GHC.Driver.Env (hsc_HUG, hsc_hooks, hsc_logger, hsc_tmpfs)
+import GHC.Driver.Env (hsc_HUG, hsc_all_home_unit_ids, hsc_hooks, hsc_logger, hsc_tmpfs)
+import qualified GHC.Driver.Make as Make
+import GHC.Driver.Messager (Messager, batchMsg, batchMultiMsg)
 import GHC.Driver.Hooks (Hooks (..))
-import GHC.Driver.Monad (getSession, modifySession, reflectGhc, reifyGhc)
+import GHC.Driver.Monad (getSession, modifySession)
 import GHC.Driver.Pipeline (runPhase)
 import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
 import GHC.Driver.Session
@@ -113,8 +116,11 @@ import GHC.Unit.Home.ModInfo (hm_iface)
 import GHC.Unit.Module (Module, mkModule, moduleName, moduleNameString, moduleUnit)
 import GHC.Unit.Module.Graph (ModuleGraph, mgModSummaries)
 import GHC.Unit.Module.ModIface (mi_mod_hash)
+import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
+import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
+import GHC.Types.SourceError (throwErrors)
 import GHC.Unit.Module.Location (ml_hs_file)
-import GHC.Unit.Module.ModSummary (ms_home_imps, ms_hsc_src, ms_hspp_opts, ms_location, ms_mod, ms_mod_name)
+import GHC.Unit.Module.ModSummary (ModSummary, ms_home_imps, ms_hsc_src, ms_hspp_opts, ms_location, ms_mod, ms_mod_name)
 import GHC.Stg.Syntax (CgStgRhs, CgStgTopBinding, GenStgBinding (..), GenStgRhs (..), GenStgTopBinding (..))
 import GHC.Version (cProjectVersion)
 
@@ -310,16 +316,17 @@ installJstgOnlyPhaseHook allowed outDir = do
   modifySession $ \e ->
     e {hsc_hooks = (hsc_hooks e) {runPhaseHook = Just (PhaseHook hooked)}}
 
--- | Run a probe 'G.Ghc' action with GHC diagnostics silenced. The
--- caller is a read-only probe (the module-pragma refusal depanal):
--- 'G.load' re-runs dependency analysis afterwards and re-emits every
--- warning itself. The hook swallows all four 'LogAction' arguments;
--- 'bracket_' restores the logger even when the probe throws.
-withSilencedDiagnostics :: G.Ghc a -> G.Ghc a
-withSilencedDiagnostics =
-  bracket_ (G.pushLogHookM (const silenceAll)) G.popLogHookM
-  where
-    silenceAll _ _ _ _ = pure ()
+-- | The batch progress messager 'G.load' uses (@mkBatchMsg@ in
+-- @GHC.Driver.Make@, not exported): per-module @[n of m] Compiling@
+-- lines stay identical to the two-pass driver.
+batchMessager :: G.Ghc Messager
+batchMessager = do
+  env <- getSession
+  pure
+    ( if Set.size (hsc_all_home_unit_ids env) > 1
+        then batchMultiMsg
+        else batchMsg
+    )
 
 main :: IO ()
 main = do
@@ -374,9 +381,8 @@ main = do
       _ -> pure df1
     _ <- G.setSessionDynFlags (gopt_set dfIsolated Opt_ForceRecomp)
     let optArg = last ("-O0" : filter isOptArg (optRest opts))
-    forM_ outDir $ \dir -> do
+    forM_ outDir $ \dir ->
       liftIO (createDirectoryIfMissing True dir)
-      installHook (optJstgOnly opts) optArg pending failures
     targets <- mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) files
     G.setTargets targets
     -- Pre-depanal boundary: pragma flags are applied by T_FileArgs before
@@ -387,16 +393,30 @@ main = do
       installJstgOnlyPhaseHook allowedBackend dir
     -- An OPTIONS_GHC pragma sets a refused flag in its module's own flags,
     -- which the command line never shows (Goal 0005 freeze section 11, N11).
-    -- A module that does not parse is left to G.load, which reports it.
+    -- A module that does not parse is left to the 'load'' error path
+    -- below, which reports it.
     --
-    -- The probe depanal runs with diagnostics silenced: G.load below
-    -- re-runs dependency analysis itself, re-emitting every warning. Without
-    -- silencing, parse-time warnings (e.g. a deprecated LANGUAGE pragma,
-    -- T3731) print twice while raw GHC prints them once (INV-TEST-003).
-    -- Parse errors are recorded per-module, not logged, so silencing loses
-    -- nothing: G.load still reports them exactly once.
-    graph0 <- withSilencedDiagnostics $
-      G.handleSourceError (const (pure Nothing)) (Just <$> G.depanal [] False)
+    -- Single dependency-analysis pass: 'G.depanalE' with diagnostics
+    -- enabled runs the downsweep once, printing every warning exactly
+    -- once (T3731, INV-TEST-003); 'Make.load'' below compiles that graph
+    -- directly instead of 'G.load' re-running the whole downsweep (file
+    -- hashing, preprocessing and header parsing under 'Opt_ForceRecomp').
+    -- On dependency-analysis failure the graph is empty and the errors
+    -- rethrow after 'load'', exactly as 'G.load' ('loadWithCache') does.
+    messager <- batchMessager
+    (depErrs, graph) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
+    -- A failed downsweep leaves an empty graph (as the old caught probe
+    -- did with 'Nothing'): refusal checks see no modules and discovery
+    -- refuses loudly below.
+    let graph0 = if isEmptyMessages depErrs then Just graph else Nothing
+        -- Home file summaries indexed by module for the codegen hook:
+        -- one 'Map' lookup per compiled module instead of a linear
+        -- graph scan (@O(m log m)@ total instead of @O(m^2)@). The
+        -- value lists keep graph order, so the match below sees
+        -- exactly what the old comprehension saw.
+        summaryIndex =
+          Map.fromListWith (flip (++))
+            [(ms_mod ms, [ms]) | ms <- mgModSummaries graph, ms_hsc_src ms == HsSrcFile]
     forM_ (maybe [] mgModSummaries graph0) $ \ms -> do
       let refusedHere = refusedFlags (optJstgOnly opts) (ms_hspp_opts ms)
       unless (null refusedHere) $
@@ -414,10 +434,15 @@ main = do
     -- isolation) is identical to the compile path above; passing the
     -- compile flags is the caller's construction, enforced driver-side
     -- by building both argv from one definition.
+    -- The codegen hook reads the same graph 'load'' compiles, so it
+    -- is installed after dependency analysis with the summary index.
+    forM_ outDir $ \_ ->
+      installHook (optJstgOnly opts) optArg summaryIndex pending failures
     case optDiscover opts of
       Just out -> liftIO (emitDiscovered out graph0) >> liftIO (exitWith ExitSuccess)
       Nothing -> pure ()
-    res <- G.load G.LoadAllTargets
+    res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just messager) graph
+    unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
     -- A module's interface, and with it its ABI hash, is made after codegen,
     -- so the documents are completed and written here (spec V2.7).
     when (G.succeeded res) $ forM_ outDir $ \dir -> do
@@ -429,13 +454,14 @@ main = do
         case own of
           Nothing -> modifyIORef' failures ((name, ["no interface after compilation"]) :)
           Just h -> writeDocument dir written name (withInterface h (nubSort deps) doc)
-    graph <- G.getModuleGraph
-    pure (res, map (moduleNameString . ms_mod_name) (mgModSummaries graph))
+    finalGraph <- G.getModuleGraph
+    pure (res, map (moduleNameString . ms_mod_name) (mgModSummaries finalGraph))
   unless (G.succeeded ok) (exitWith (ExitFailure 1))
   fails <- readIORef failures
   forM_ (reverse fails) $ \(m, msgs) -> forM_ msgs $ \msg -> hPutStrLn stderr ("ghc-jvm-frontend: " ++ m ++ ": " ++ msg)
   docs <- readIORef written
-  let missing = if optHook opts then filter (`notElem` docs) compiled else []
+  let docSet = Set.fromList docs
+      missing = if optHook opts then filter (`Set.notMember` docSet) compiled else []
   forM_ missing $ \m -> hPutStrLn stderr ("ghc-jvm-frontend: " ++ m ++ ": no JSTG document was written")
   when (not (null fails) || not (null missing)) (exitWith (ExitFailure 3))
   when (optHook opts) $ hPutStrLn stderr ("ghc-jvm-frontend: wrote " ++ show (length docs) ++ " documents: " ++ unwords (sort docs))
@@ -543,20 +569,19 @@ emitDiscovered out mgraph = case mgraph of
               hPutStrLn stderr ("ghc-jvm-frontend: discovered source for " ++ name ++ " is missing or unreadable: " ++ absolute ++ "; refusing discovery")
               exitWith (ExitFailure 1)
 
-installHook :: Bool -> String -> IORef [(String, Module, [Module], J)] -> IORef [(String, [String])] -> G.Ghc ()
-installHook jstgOnly optArg pending failures = do
+installHook :: Bool -> String -> Map.Map Module [ModSummary] -> IORef [(String, Module, [Module], J)] -> IORef [(String, [String])] -> G.Ghc ()
+installHook jstgOnly optArg summaryIndex pending failures = do
   env <- getSession
-  session <- reifyGhc pure
   let logger = hsc_logger env
       tmpfs = hsc_tmpfs env
       hook cfg ipm tycons ccs binds = do
         let this = stgToCmmThisModule cfg
             name = moduleNameString (moduleName this)
         -- The module's effective flags, with its OPTIONS_GHC, are those of its
-        -- summary; `load` puts the module graph in the session before it
-        -- compiles (GHC.Driver.Make).
-        graph <- liftIO (reflectGhc G.getModuleGraph session)
-        liftIO $ case [ms | ms <- mgModSummaries graph, ms_mod ms == this, ms_hsc_src ms == HsSrcFile] of
+        -- summary. The index covers the dependency-analysis graph 'load''
+        -- compiles, in graph order, so this lookup sees exactly what the
+        -- old per-module graph scan saw, in @O(log m)@.
+        liftIO $ case Map.findWithDefault [] this summaryIndex of
           [ms] -> case exportModule (ExportInput this optArg (generalFlagsOn (ms_hspp_opts ms)) cProjectVersion (producerVersion jstgOnly) tycons binds) of
             Left msgs -> modifyIORef' failures ((name, msgs) :)
             Right doc -> modifyIORef' pending ((name, this, [mkModule (moduleUnit this) (unLoc n) | (_, _, n) <- ms_home_imps ms], doc) :)

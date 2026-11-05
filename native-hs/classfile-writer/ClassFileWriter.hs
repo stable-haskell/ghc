@@ -36,10 +36,11 @@ module ClassFileWriter
 import qualified Data.ByteString as BS
 import Data.Bits (shiftR, (.&.))
 import Data.Char (ord)
-import Data.List (nub)
+import Data.List (sortOn)
 import qualified Data.IntMap.Strict as IntMap
 import qualified Data.IntSet as IntSet
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word8)
 import FinishedMethod
   ( FinishedMethod (..)
@@ -97,9 +98,9 @@ writeModuleCodeClass spec = do
   check (not (null methods)) "empty method list"
   mapM_ (validateMethod cls) methods
   let names = map fmName methods
-  check (length (nub names) == length names) "duplicate method name"
+  check (hasNoDups names) "duplicate method name"
   vals <- mapM dispatchValue methods
-  check (length (nub vals) == length vals) "duplicate dispatch label"
+  check (hasNoDupsInt vals) "duplicate dispatch label"
   validatePublicNames allInfos pubNames
   validateBodyLiterals lits
   validateCafs allInfos cafs
@@ -139,14 +140,19 @@ writeModuleCodeClass spec = do
           let (c1, bytes) = buildField c fieldSpec
           in (c1, acc ++ bytes)
     buildMethods :: CP -> [BuiltMethod] -> Either String (CP, [Word8])
-    buildMethods cp bms = foldl buildOne (Right (cp, [])) bms
+    buildMethods cp bms = do
+      -- Per-method byte chunks accumulate in reverse and concatenate
+      -- once, so serializing @m@ methods is @O(total bytes)@ instead
+      -- of @O(m * total bytes)@; the flattened order is unchanged.
+      (c, revChunks) <- foldl buildOne (Right (cp, [])) bms
+      Right (c, concat (reverse revChunks))
       where
-        buildOne :: Either String (CP, [Word8]) -> BuiltMethod -> Either String (CP, [Word8])
+        buildOne :: Either String (CP, [[Word8]]) -> BuiltMethod -> Either String (CP, [[Word8]])
         buildOne acc bm = do
-          (c, bytes) <- acc
+          (c, revChunks) <- acc
           checkBuilt bm
           let (c1, bytes1) = buildMethod c bm
-          Right (c1, bytes ++ bytes1)
+          Right (c1, bytes1 : revChunks)
         -- | Every @u2@-sized method field refuses overflow instead of
         -- silently truncating: @max_stack@, @max_locals@ and
         -- @code_length@ all travel as two bytes on the wire.
@@ -185,6 +191,42 @@ fiberClass = "ghcjvm/rts/Fiber"
 
 infoClass :: String
 infoClass = "ghcjvm/rts/Info"
+
+-- | Order-preserving duplicate removal: the exact output of
+-- 'Data.List.nub' (first occurrences in order) in @O(n log n)@
+-- via 'Data.Set' instead of @O(n^2)@. Only 'Set' operations in
+-- the Stage 2 shim ('empty', 'member', 'insert') are used, so
+-- Stage 1 and Stage 2 emit identical bytes.
+ordNub :: Ord a => [a] -> [a]
+ordNub = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | Pairwise-distinctness checks in @O(n log n)@: the exact
+-- predicates the @length (nub xs) == length xs@ forms below used
+-- to express, without the @O(n^2)@ spine.
+hasNoDups :: Ord a => [a] -> Bool
+hasNoDups xs = Set.size (Set.fromList xs) == length xs
+
+-- | 'hasNoDups' for 'Int' keys via 'Data.IntSet'.
+hasNoDupsInt :: [Int] -> Bool
+hasNoDupsInt xs = IntSet.size (IntSet.fromList xs) == length xs
+
+-- | Order-preserving duplicate removal keeping the LAST occurrence
+-- with each offset (the exact output of the local @dedupeFrames@ /
+-- @dedupeOffsets@ helpers below) in @O(n log n)@ via 'Data.IntSet'
+-- instead of @O(n^2)@: sweep right-to-left keeping first-seen,
+-- then restore order.
+dedupeKeepLastOffset :: [(Int, FlowState)] -> [(Int, FlowState)]
+dedupeKeepLastOffset xs = reverse (go IntSet.empty (reverse xs))
+  where
+    go _ [] = []
+    go seen ((off, st) : rest)
+      | off `IntSet.member` seen = go seen rest
+      | otherwise = (off, st) : go (IntSet.insert off seen) rest
 
 -- | One finished method ready to serialize.
 data BuiltMethod = BuiltMethod
@@ -296,7 +338,7 @@ validateMethod cls m = do
   let labels = [name | FLabel name <- fmCode m]
   unless (all validLabel labels)
     (Left (ctx ++ ": bad label"))
-  unless (length (nub labels) == length labels)
+  unless (hasNoDups labels)
     (Left (ctx ++ ": duplicate label"))
   let targets =
         [t | FGoto t <- fmCode m] ++ [t | FIfNe t <- fmCode m]
@@ -306,7 +348,7 @@ validateMethod cls m = do
   mapM_ (checkOp ctx (fmMaxLocals m)) (fmCode m)
   mapM_ (checkInfo ctx) (fmInfos m)
   let indices = map miIndex (fmInfos m)
-  unless (length (nub indices) == length indices)
+  unless (hasNoDupsInt indices)
     (Left (ctx ++ ": duplicate info index"))
   where
     unless :: Bool -> Either String () -> Either String ()
@@ -616,7 +658,7 @@ validateBodyLiterals lits = do
       payloads = map snd lits
   refuseUnless (idxs == [0 .. length lits - 1])
     "body literal indices are not dense 0..n-1 in order"
-  refuseUnless (length (nub payloads) == length payloads)
+  refuseUnless (hasNoDups payloads)
     "body literal payloads are not pairwise distinct"
 
 -- | CAF slots carry a non-negative statics index, a non-empty key,
@@ -629,9 +671,9 @@ validateCafs infos cafs = do
       staticsIdxs = [s | (s, _, _) <- cafs]
       keys = [k | (_, k, _) <- cafs]
       infoIdxs = [i | (_, _, i) <- cafs]
-  refuseUnless (length (nub staticsIdxs) == length staticsIdxs)
+  refuseUnless (hasNoDupsInt staticsIdxs)
     "duplicate CAF statics index"
-  refuseUnless (length (nub keys) == length keys)
+  refuseUnless (hasNoDups keys)
     "duplicate CAF key"
   refuseUnless (IntSet.size (IntSet.fromList infoIdxs) == length infoIdxs)
     "duplicate CAF info index"
@@ -1466,16 +1508,11 @@ encodeFrame cp newOffsets delta st = do
 encodeFrames :: CP -> Map.Map Int Int -> [(Int, FlowState)] -> Either String (CP, [Word8])
 encodeFrames cp newOffsets frames = go cp (-1) sorted []
   where
+    -- Both callers dedupe offsets first, so the stable ascending
+    -- @sortOn@ order matches the old insertion sort exactly, in
+    -- @O(f log f)@ instead of @O(f^2)@.
     sorted :: [(Int, FlowState)]
-    sorted = insertSorted frames
-    insertSorted :: [(Int, FlowState)] -> [(Int, FlowState)]
-    insertSorted [] = []
-    insertSorted ((off, st) : rest) = insertOne (off, st) (insertSorted rest)
-    insertOne :: (Int, FlowState) -> [(Int, FlowState)] -> [(Int, FlowState)]
-    insertOne x [] = [x]
-    insertOne x@(o, _) (y@(p, _) : ys)
-      | o <= p = x : y : ys
-      | otherwise = y : insertOne x ys
+    sorted = sortOn fst frames
     go :: CP -> Int -> [(Int, FlowState)] -> [[Word8]] -> Either String (CP, [Word8])
     go c _ [] acc = Right (c, u2 (length frames) ++ concat acc)
     go c prev ((off, st) : rest) acc = do
@@ -1585,29 +1622,32 @@ emitBodyLiterals cls cp dep lits =
       anew =
         [0xbd, fromIntegral ((objIdx `shiftR` 8) .&. 0xff), fromIntegral (objIdx .&. 0xff)]
       dep0 = bumps [1, 1, 0] dep
-      (cp3, dep1, items) = foldl stepLit (cp2, dep0, []) lits
+      -- Per-literal item lists accumulate in reverse and flatten once,
+      -- so pooling @l@ literals of @b@ total payload bytes is @O(b)@
+      -- instead of @O(b^2)@; the flattened order is unchanged.
+      (cp3, dep1, litRev) = foldl stepLit (cp2, dep0, []) lits
       (cp4, putB) = fieldRefBytes 0xb5 cls "bodyLiterals" "[Ljava/lang/Object;" cp3
       dep2 = bump (-2) dep1
-  in (cp4, dep2, [IRaw [0x2a], IRaw nB, IRaw anew] ++ items ++ [IRaw putB])
+  in (cp4, dep2, [IRaw [0x2a], IRaw nB, IRaw anew] ++ reverse litRev ++ [IRaw putB])
   where
     stepLit :: (CP, Depth, [Item]) -> (Int, [Word8]) -> (CP, Depth, [Item])
-    stepLit (c, d, acc) (idx, payload) =
+    stepLit (c, d, rev) (idx, payload) =
       let (c1, idxB) = pushInt idx c
           (c2, lenB) = pushInt (length payload) c1
           (c3, addrB) = methodRefBytes 0xb8 "ghcjvm/rts/Addr" "staticBytes"
             "([B)Lghcjvm/rts/Addr;" c2
           d0 = bumps [1, 1, 1, 0] d
-          (c4, d1, byteItems) = foldl stepByte (c3, d0, []) (zip [0 ..] payload)
+          (c4, d1, byteRev) = foldl stepByte (c3, d0, []) (zip [0 ..] payload)
           d2 = bumps [0, -3] d1
-      in (c4, d2,
-          acc ++ [IRaw [0x59], IRaw idxB, IRaw lenB, IRaw [0xbc, 8]]
-            ++ byteItems ++ [IRaw addrB, IRaw [0x53]])
+          chunk = [IRaw [0x59], IRaw idxB, IRaw lenB, IRaw [0xbc, 8]]
+            ++ reverse byteRev ++ [IRaw addrB, IRaw [0x53]]
+      in (c4, d2, reverse chunk ++ rev)
     stepByte :: (CP, Depth, [Item]) -> (Int, Word8) -> (CP, Depth, [Item])
-    stepByte (c, d, acc) (bidx, bval) =
+    stepByte (c, d, rev) (bidx, bval) =
       let (c1, iB) = pushInt bidx c
           (c2, vB) = pushInt (fromIntegral bval) c1
       in (c2, bumps [1, 1, 1, -3] d,
-          acc ++ [IRaw [0x59], IRaw iB, IRaw vB, IRaw [0x54]])
+          IRaw [0x54] : IRaw vB : IRaw iB : IRaw [0x59] : rev)
 
 -- | CAF registration after the @infos@ store (exactly
 -- @ModuleCodeWriter@ lines 3307-3319): per slot @aload_2@, the
@@ -1617,10 +1657,14 @@ emitBodyLiterals cls cp dep lits =
 -- peaks at depth 6.
 emitCafs :: String -> CP -> Depth -> [(Int, String, Int)] -> (CP, Depth, [Item])
 emitCafs _ cp dep [] = (cp, dep, [])
-emitCafs cls cp dep cafs = foldl step (cp, dep, []) cafs
+emitCafs cls cp dep cafs =
+  -- Per-slot items accumulate in reverse and flatten once, so
+  -- registering @k@ slots is @O(k)@ instead of @O(k^2)@.
+  let (c, d, rev) = foldl step (cp, dep, []) cafs
+  in (c, d, reverse rev)
   where
     step :: (CP, Depth, [Item]) -> (Int, String, Int) -> (CP, Depth, [Item])
-    step (c, d, acc) (staticsIdx, key, infoIdx) =
+    step (c, d, rev) (staticsIdx, key, infoIdx) =
       let (c1, sB) = pushInt staticsIdx c
           (c2, regB) = refBytes cpField 0xb2 "ghcjvm/rts/CafRegistry" "RUNTIME"
             "Lghcjvm/rts/CafRegistry;" c1
@@ -1633,10 +1677,9 @@ emitCafs cls cp dep cafs = foldl step (cp, dep, []) cafs
             "(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;" c6
           d1 = bumps [1, 1, 1, 1, 1, 0, 1, -1, 0, -2, -3] d
       in (c7, d1,
-          acc ++ [ IRaw [0x2c], IRaw sB, IRaw regB, IRaw kB, IRaw [0x2a]
-                 , IRaw fB, IRaw iB, IRaw [0x32], IRaw cafB, IRaw putB
-                 , IRaw [0x53]
-                 ])
+          IRaw [0x53] : IRaw putB : IRaw cafB : IRaw [0x32] : IRaw iB
+            : IRaw fB : IRaw [0x2a] : IRaw kB : IRaw regB : IRaw sB
+            : IRaw [0x2c] : rev)
 
 -- | The public constructor: super call, table stores, the body-literal
 -- pool, the @infos@ array fill, CAF registration, and @return@.
@@ -1663,13 +1706,15 @@ emitConstructor cls pubNames lits cafs cp methods = do
       anewBytes =
         [0xbd, fromIntegral ((infoArrIdx `shiftR` 8) .&. 0xff), fromIntegral (infoArrIdx .&. 0xff)]
       depInfos = bumps [1, 1, 0] depLits
-      (cp8, depMid, entries) = foldl stepEntry (cp7, depInfos, []) allInfos
+      -- Per-entry items accumulate in reverse and flatten once, so
+      -- filling @e@ info slots is @O(e)@ instead of @O(e^2)@.
+      (cp8, depMid, entriesRev) = foldl stepEntry (cp7, depInfos, []) allInfos
       (cp9, putInfos) = fieldRefBytes 0xb5 cls "infos" "[Lghcjvm/rts/Info;" cp8
       depAfterInfos = bump (-2) depMid
       (cp10, depEnd, cafItems) = emitCafs cls cp9 depAfterInfos cafs
       items = base ++ litItems
         ++ [IRaw [0x2a], IRaw slotBytes, IRaw anewBytes]
-        ++ entries ++ [IRaw putInfos] ++ cafItems ++ [IRaw [0xb1]]
+        ++ reverse entriesRev ++ [IRaw putInfos] ++ cafItems ++ [IRaw [0xb1]]
   (bytes, _, _) <- layoutItems items
   let (_, peak) = depEnd
   Right (cp10, BuiltMethod 0x0001 "<init>" ctorDesc peak 4 bytes Nothing)
@@ -1677,9 +1722,9 @@ emitConstructor cls pubNames lits cafs cp methods = do
     allInfos :: [MethodInfo]
     allInfos = concatMap fmInfos methods
     stepEntry :: (CP, Depth, [Item]) -> MethodInfo -> (CP, Depth, [Item])
-    stepEntry (c, d, acc) info =
+    stepEntry (c, d, rev) info =
       let (c1, d1, eItems) = emitInfoEntry pubNames c d info
-      in (c1, d1, acc ++ eItems)
+      in (c1, d1, reverse eItems ++ rev)
 
 -- | The public @info(int)@ lookup: the direct indexed @infos@ read.
 emitInfoLookup :: String -> CP -> Either String (CP, BuiltMethod)
@@ -1697,16 +1742,25 @@ emitInfoLookup cls cp = do
 -- carries a @full_frame@ over @[this, int, Fiber]@.
 emitRun :: String -> CP -> [FinishedMethod] -> [Int] -> Either String (CP, BuiltMethod)
 emitRun cls cp methods vals = do
-  let pairs = sortPairs (zip vals methods)
+  -- Dispatch labels arrive validated pairwise-distinct, so the stable
+  -- ascending @sortOn@ order matches the old quicksort exactly, in
+  -- @O(m log m)@ instead of @O(m^2)@.
+  let pairs = sortOn fst (zip vals methods)
       lo = minimum vals
-      placed target = [armOf v | (v, _) <- pairs, v == target]
+      -- One @IntMap@ lookup per dense switch slot instead of a linear
+      -- scan of the method pairs: @O(r log m)@ for @r@ slots.
+      byVal = IntMap.fromList pairs
       armOf v = "run_arm_" ++ show v
       defName = "run_bad"
-      dense = [(v, single (placed v)) | v <- [lo .. maximum vals]]
-      single [name] = name
-      single _ = defName
+      armFor v = case IntMap.lookup v byVal of
+        Just _ -> armOf v
+        Nothing -> defName
+      dense = [(v, armFor v) | v <- [lo .. maximum vals]]
       entryLocals = FlowState [FObj cls, FInt, FObj fiberClass] []
-      (cp1, armCalls) = foldl buildCall (cp, []) pairs
+      -- Arm call bytes accumulate in reverse and flatten once, so
+      -- building @m@ arms is @O(m)@ instead of @O(m^2)@.
+      (cp1, armCallsRev) = foldl buildCall (cp, []) pairs
+      armCalls = reverse armCallsRev
       (cp2, strB) = ldcString "no block with this label" cp1
       (cp3, faultB) = methodRefBytes 0xb6 fiberClass "fault" "(Ljava/lang/String;)I" cp2
       items =
@@ -1718,14 +1772,10 @@ emitRun cls cp methods vals = do
   (cp4, frameBytes) <- encodeFrames cp3 Map.empty (dedupeFrames rawFrames)
   Right (cp4, BuiltMethod 0x0011 "run" "(ILghcjvm/rts/Fiber;)I" 2 3 bytes (Just frameBytes))
   where
-    sortPairs :: [(Int, FinishedMethod)] -> [(Int, FinishedMethod)]
-    sortPairs [] = []
-    sortPairs ((v, m) : rest) = sortPairs [(w, n) | (w, n) <- rest, w < v]
-      ++ [(v, m)] ++ sortPairs [(w, n) | (w, n) <- rest, w >= v]
     buildCall :: (CP, [(Int, [Word8])]) -> (Int, FinishedMethod) -> (CP, [(Int, [Word8])])
-    buildCall (c, acc) (v, m) =
+    buildCall (c, rev) (v, m) =
       let (c1, callB) = methodRefBytes 0xb7 cls (fmName m) "(Lghcjvm/rts/Fiber;)I" c
-      in (c1, acc ++ [(v, callB)])
+      in (c1, (v, callB) : rev)
     armItems :: (Int -> String) -> (Int, [Word8]) -> [Item]
     armItems nameOf (v, callB) =
       [ILab (nameOf v), IRaw [0x2a, 0x2c], IRaw callB, IRaw [0xac]]
@@ -1734,10 +1784,7 @@ emitRun cls cp methods vals = do
       Nothing -> Left ("classfile writer: run arm without an offset: " ++ name)
       Just off -> Right (off, st)
     dedupeFrames :: [(Int, FlowState)] -> [(Int, FlowState)]
-    dedupeFrames [] = []
-    dedupeFrames ((off, st) : rest)
-      | any (\(o, _) -> o == off) rest = dedupeFrames rest
-      | otherwise = (off, st) : dedupeFrames rest
+    dedupeFrames = dedupeKeepLastOffset
 
 -- | One private worker: replay the op stream, resolve branches,
 -- compute @max_stack@ by dataflow, and frame every label past the
@@ -1748,20 +1795,26 @@ emitMethodCode cls cp m = do
       code = fmCode m
       entry = FlowState (FObj cls : FObj fiberClass : replicate (maxL - 2) FTop) []
   (states, peak) <- analyzeFlow code entry
-  let (cp1, items) = foldl buildItem (cp, []) code
+  -- Instruction items accumulate in reverse and flatten once, so
+  -- replaying @n@ ops is @O(n)@ instead of @O(n^2)@.
+  let (cp1, itemsRev) = foldl buildItem (cp, []) code
+      items = reverse itemsRev
   (bytes, _, itemOffs) <- layoutItems items
   let newOffsets = Map.fromList
         [(i, off) | (i, op, off) <- zip3 [0 ..] code itemOffs, isNewOp op]
       labelIndex = Map.fromList
         [(name, i) | (i, FLabel name) <- zip [0 ..] code]
-      branchTargets = nub [t | op <- code, t <- opTargets op]
+      -- Positional offset map: @O(log n)@ lookup per branch/label
+      -- instead of the @O(n)@ linear @(!!)@ scan.
+      offMap = IntMap.fromDistinctAscList (zip [0 ..] itemOffs)
+      branchTargets = ordNub [t | op <- code, t <- opTargets op]
       targetOffs =
-        [itemOffs !! li | t <- branchTargets, Just li <- [Map.lookup t labelIndex]]
+        [off | t <- branchTargets, Just li <- [Map.lookup t labelIndex]
+             , Just off <- [IntMap.lookup li offMap]]
       rawFrames =
         [ (off, st)
-        | (i, op) <- zip [0 ..] code
+        | (i, op, off) <- zip3 [0 ..] code itemOffs
         , FLabel _ <- [op]
-        , let off = itemOffs !! i
         , off > 0 || off `elem` targetOffs
         , Just st <- [Map.lookup i states]
         ]
@@ -1771,9 +1824,9 @@ emitMethodCode cls cp m = do
   Right (cp2, BuiltMethod 0x0012 (fmName m) (fmDescriptor m) peak maxL bytes frames)
   where
     buildItem :: (CP, [Item]) -> FinishedOp -> (CP, [Item])
-    buildItem (c, acc) op =
+    buildItem (c, rev) op =
       let (c1, eItems) = opToItem c op
-      in (c1, acc ++ eItems)
+      in (c1, reverse eItems ++ rev)
     opTargets :: FinishedOp -> [String]
     opTargets (FGoto t) = [t]
     opTargets (FIfNe t) = [t]
@@ -1784,7 +1837,4 @@ emitMethodCode cls cp m = do
     isNewOp (FNew _) = True
     isNewOp _ = False
     dedupeOffsets :: [(Int, FlowState)] -> [(Int, FlowState)]
-    dedupeOffsets [] = []
-    dedupeOffsets ((off, st) : rest)
-      | any (\(o, _) -> o == off) rest = dedupeOffsets rest
-      | otherwise = (off, st) : dedupeOffsets rest
+    dedupeOffsets = dedupeKeepLastOffset
