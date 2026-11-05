@@ -23,6 +23,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from build_testsuite_closure import (  # noqa: E402
     _doc_module_name,
+    _oot_include_dirs,
+    _oot_module_dir,
     check_closure_agrees,
 )
 
@@ -169,6 +171,35 @@ class CheckClosureAgrees(unittest.TestCase):
         argv = text[start : text.index("internal = [s for s in missing")]
         self.assertIn('"-O1"', argv)
         self.assertNotIn('"-O0"', argv)
+
+    def test_oot_src_subdir_resolution(self):
+        # containers/binary/text nest their module tree under src/ while
+        # include/ stays at the package root; top-level units resolve in
+        # place. This pins the layout contract without invoking the
+        # frontend, Nix store, or `.build` tree.
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="oot-layout-") as tmp:
+            root = Path(tmp)
+            (root / "src" / "Data").mkdir(parents=True)
+            (root / "src" / "Data" / "Map.hs").write_text(
+                "module Data.Map where\n", encoding="utf-8"
+            )
+            (root / "include").mkdir()
+            (root / "Data").mkdir()
+            (root / "Data" / "Set.hs").write_text(
+                "module Data.Set where\n", encoding="utf-8"
+            )
+            self.assertEqual(
+                _oot_module_dir(root, "containers-0.8", "Data.Map"), root / "src"
+            )
+            self.assertEqual(
+                _oot_module_dir(root, "containers-0.8", "Data.Set"), root
+            )
+            self.assertEqual(
+                _oot_include_dirs(root, "containers-0.8", "Data.Map"),
+                [str(root / "include")],
+            )
 
     def test_no_post_compile_hash_editing(self):
         # The compiler's "compiled against another version" refusal is

@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Deterministic builder for `.build/testsuite-closure/*.jstg.json` (Goal 0035).
 
-Ensures the 70 extra boot/base/deepseq/array/ghc-experimental JSTG closure
-modules used by `UpstreamTestsuiteBatchDriver` during the stock GHC 9.14
-testsuite campaign exist under `<build>/testsuite-closure/`. When all 70
-documents are already present on disk, `ensure_testsuite_closure` is a
-zero-cost no-op. When any are missing (e.g., on a clean `.build/` tree),
+Ensures the extra boot/base/deepseq/array/ghc-experimental/containers/
+bytestring/binary/text/transformers/mtl/ghc-boot/ghc-boot-th/ghc-internal
+JSTG closure modules used by `UpstreamTestsuiteBatchDriver` during the
+stock GHC 9.14 testsuite campaign exist under `<build>/testsuite-closure/`.
+When all documents are already present on disk, `ensure_testsuite_closure`
+is a zero-cost no-op. When any are missing (e.g., on a clean `.build/` tree),
 they are compiled deterministically from the pinned GHC 9.14 source tree
-using the pinned `ghc-jvm-frontend`.
+(plus fixed-output out-of-tree package sources) using the pinned
+`ghc-jvm-frontend`.
 """
 from __future__ import annotations
 
@@ -35,6 +37,70 @@ OOT_SOURCES: dict[str, list[Path]] = {
     "deepseq-1.5.1.0": [
         Path("/nix/store/an4hgjryclnab4d8w6a0v8las7h7dydi-deepseq-1.5.1.0-src"),
     ],
+    "binary-0.8.9.3": [
+        Path("/nix/store/447lk79hm0b9adxdd78zkjf6anrmhrxa-binary-0.8.9.3-src"),
+    ],
+    "bytestring-0.12.2.0": [
+        Path("/nix/store/2lgg9sp9bl259s7whh5mx3f17ipvp9w4-bytestring-0.12.2.0-src"),
+    ],
+    "containers-0.8": [
+        Path("/nix/store/0v4gk5szwk9sh6l0pjn4qakjmr83pf33-containers-0.8-src"),
+    ],
+    "mtl-2.3.1": [
+        Path("/nix/store/l9zp7c4rfj4s4spm20dqbd2q7f437cdf-mtl-2.3.1-src"),
+    ],
+    "text-2.1.3": [
+        Path("/nix/store/7lq93a2b6caqdwaqz37wynhqcdmdmf3m-text-2.1.3-src"),
+    ],
+    "transformers-0.6.1.2": [
+        Path("/nix/store/7jpcn8xlg7m4hdh1isca7pnd4m8408jf-transformers-0.6.1.2-src"),
+    ],
+}
+
+# Units whose Haskell module tree lives under a `src/` subdirectory of the
+# package root (their `include/` directory, when present, stays at the root).
+OOT_SRC_SUBDIR: dict[str, str] = {
+    "binary-0.8.9.3": "src",
+    "containers-0.8": "src",
+    "text-2.1.3": "src",
+}
+
+# In-tree units whose closure modules share same-unit imports: they compile
+# as one frontend batch per unit (self-consistent interface hashes), not
+# via the one-module `_build_plain` path used for the standalone base docs.
+IN_TREE_BATCH_UNITS: frozenset[str] = frozenset({
+    "ghc-boot-9.14",
+})
+
+# Extra frontend flags per out-of-tree unit, mirroring the package's own
+# build: bytestring's `common language` default-extensions plus the
+# non-JS `-DPURE_HASKELL=0` branch; text's only default-extension
+# (NondecreasingIndentation). Intra-batch interface hashes stay
+# self-consistent regardless; cross-unit imports resolve to the
+# installed -O1 `.hi` files either way.
+OOT_EXTRA_FLAGS: dict[str, list[str]] = {
+    "bytestring-0.12.2.0": [
+        "-DPURE_HASKELL=0",
+        "-XBangPatterns",
+        "-XDeriveDataTypeable",
+        "-XDeriveGeneric",
+        "-XDeriveLift",
+        "-XFlexibleContexts",
+        "-XFlexibleInstances",
+        "-XLambdaCase",
+        "-XMagicHash",
+        "-XMultiWayIf",
+        "-XNamedFieldPuns",
+        "-XPatternSynonyms",
+        "-XRankNTypes",
+        "-XScopedTypeVariables",
+        "-XStandaloneDeriving",
+        "-XTupleSections",
+        "-XTypeApplications",
+        "-XTypeOperators",
+        "-XUnboxedTuples",
+    ],
+    "text-2.1.3": ["-XNondecreasingIndentation"],
 }
 
 
@@ -54,7 +120,33 @@ def _oot_src_root(
     for root in OOT_SOURCES.get(unit_id, []):
         if (root / rel).is_file():
             return root
+        sub = OOT_SRC_SUBDIR.get(unit_id, "")
+        if sub and (root / sub / rel).is_file():
+            return root
     return None
+
+
+def _oot_module_dir(pkg_root: Path, unit_id: str, mod_name: str) -> Path:
+    """Directory holding `mod_name`'s source tree under `pkg_root`.
+
+    Most out-of-tree packages keep modules at the root; containers, binary
+    and text nest them under `src/` (checked by `_oot_src_root` first).
+    """
+    rel = mod_name.replace(".", "/") + ".hs"
+    sub = OOT_SRC_SUBDIR.get(unit_id, "")
+    if sub and (pkg_root / sub / rel).is_file():
+        return pkg_root / sub
+    return pkg_root
+
+
+def _oot_include_dirs(pkg_root: Path, unit_id: str, mod_name: str) -> list[str]:
+    """Candidate `-I` roots: package `include/` plus module-tree `include/`."""
+    out: list[str] = []
+    for cand in (pkg_root / "include",
+                 _oot_module_dir(pkg_root, unit_id, mod_name) / "include"):
+        if cand.is_dir() and str(cand) not in out:
+            out.append(str(cand))
+    return out
 
 
 def _ghc_internal_recipe() -> dict[str, str] | None:
@@ -175,6 +267,114 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # ghc-experimental-9.1400.0
     ("GHC.TypeLits.Experimental.jstg.json", "ghc-experimental-9.1400.0", "libraries/ghc-experimental/src", "GHC.TypeLits.Experimental"),
     ("GHC.TypeNats.Experimental.jstg.json", "ghc-experimental-9.1400.0", "libraries/ghc-experimental/src", "GHC.TypeNats.Experimental"),
+    # ghc-internal (extra stock-testsuite bindings; GHC.Internal.TH.Syntax
+    # is deliberately absent: 5544 bindings exceed the Stage-1 class
+    # footprint, refused under ADR 0012 section 1 "Stage 2: shard classes",
+    # so type-data T22500 stays failing on $fQuoteQ by architectural bound)
+    ("GHC.Internal.Control.Monad.IO.Class.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Control.Monad.IO.Class"),
+    ("GHC.Internal.PrimopWrappers.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.PrimopWrappers"),
+    # ghc-boot-9.14 (in-tree batch)
+    ("ghc-boot-9.14_GHC.Utils.Encoding.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Utils.Encoding"),
+    ("ghc-boot-9.14_GHC.Utils.Encoding.UTF8.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Utils.Encoding.UTF8"),
+    # containers-0.8 (out-of-tree batch, src/ layout)
+    ("containers-0.8_Data.Map.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Internal"),
+    ("containers-0.8_Data.Set.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Set.Internal"),
+    ("containers-0.8_Utils.Containers.Internal.BitQueue.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.BitQueue"),
+    ("containers-0.8_Utils.Containers.Internal.BitUtil.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.BitUtil"),
+    ("containers-0.8_Utils.Containers.Internal.EqOrdUtil.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.EqOrdUtil"),
+    ("containers-0.8_Utils.Containers.Internal.Prelude.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.Prelude"),
+    ("containers-0.8_Utils.Containers.Internal.PtrEquality.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.PtrEquality"),
+    ("containers-0.8_Utils.Containers.Internal.StrictMaybe.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.StrictMaybe"),
+    ("containers-0.8_Utils.Containers.Internal.StrictPair.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.StrictPair"),
+    # bytestring-0.12.2.0 (out-of-tree batch)
+    ("bytestring-0.12.2.0_Data.ByteString.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString"),
+    ("bytestring-0.12.2.0_Data.ByteString.Char8.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Char8"),
+    ("bytestring-0.12.2.0_Data.ByteString.Internal.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Internal"),
+    ("bytestring-0.12.2.0_Data.ByteString.Internal.Pure.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Internal.Pure"),
+    ("bytestring-0.12.2.0_Data.ByteString.Internal.Type.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Internal.Type"),
+    ("bytestring-0.12.2.0_Data.ByteString.Lazy.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Lazy"),
+    ("bytestring-0.12.2.0_Data.ByteString.Lazy.Char8.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Lazy.Char8"),
+    ("bytestring-0.12.2.0_Data.ByteString.Lazy.Internal.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Lazy.Internal"),
+    ("bytestring-0.12.2.0_Data.ByteString.Lazy.ReadInt.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Lazy.ReadInt"),
+    ("bytestring-0.12.2.0_Data.ByteString.Lazy.ReadNat.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Lazy.ReadNat"),
+    ("bytestring-0.12.2.0_Data.ByteString.ReadInt.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.ReadInt"),
+    ("bytestring-0.12.2.0_Data.ByteString.ReadNat.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.ReadNat"),
+    ("bytestring-0.12.2.0_Data.ByteString.Short.Internal.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Short.Internal"),
+    ("bytestring-0.12.2.0_Data.ByteString.Unsafe.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Unsafe"),
+    ("bytestring-0.12.2.0_Data.ByteString.Utils.ByteOrder.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Utils.ByteOrder"),
+    ("bytestring-0.12.2.0_Data.ByteString.Utils.UnalignedAccess.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Utils.UnalignedAccess"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.ASCII.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder.ASCII"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.Internal.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder.Internal"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.Prim.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder.Prim"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.Prim.ASCII.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder.Prim.ASCII"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.Prim.Binary.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder.Prim.Binary"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.Prim.Internal.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder.Prim.Internal"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.Prim.Internal.Base16.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder.Prim.Internal.Base16"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.Prim.Internal.Floating.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder.Prim.Internal.Floating"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.RealFloat.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder.RealFloat"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.RealFloat.D2S.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder.RealFloat.D2S"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.RealFloat.F2S.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder.RealFloat.F2S"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.RealFloat.Internal.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder.RealFloat.Internal"),
+    ("bytestring-0.12.2.0_Data.ByteString.Builder.RealFloat.TableGenerator.jstg.json", "bytestring-0.12.2.0", "libraries/bytestring", "Data.ByteString.Builder.RealFloat.TableGenerator"),
+    # binary-0.8.9.3 (out-of-tree batch, src/ layout)
+    ("binary-0.8.9.3_Data.Binary.jstg.json", "binary-0.8.9.3", "libraries/binary", "Data.Binary"),
+    ("binary-0.8.9.3_Data.Binary.Builder.jstg.json", "binary-0.8.9.3", "libraries/binary", "Data.Binary.Builder"),
+    ("binary-0.8.9.3_Data.Binary.Class.jstg.json", "binary-0.8.9.3", "libraries/binary", "Data.Binary.Class"),
+    ("binary-0.8.9.3_Data.Binary.FloatCast.jstg.json", "binary-0.8.9.3", "libraries/binary", "Data.Binary.FloatCast"),
+    ("binary-0.8.9.3_Data.Binary.Generic.jstg.json", "binary-0.8.9.3", "libraries/binary", "Data.Binary.Generic"),
+    ("binary-0.8.9.3_Data.Binary.Get.jstg.json", "binary-0.8.9.3", "libraries/binary", "Data.Binary.Get"),
+    ("binary-0.8.9.3_Data.Binary.Get.Internal.jstg.json", "binary-0.8.9.3", "libraries/binary", "Data.Binary.Get.Internal"),
+    ("binary-0.8.9.3_Data.Binary.Internal.jstg.json", "binary-0.8.9.3", "libraries/binary", "Data.Binary.Internal"),
+    ("binary-0.8.9.3_Data.Binary.Put.jstg.json", "binary-0.8.9.3", "libraries/binary", "Data.Binary.Put"),
+    # text-2.1.3 (out-of-tree batch, src/ layout)
+    ("text-2.1.3_Data.Text.jstg.json", "text-2.1.3", "libraries/text", "Data.Text"),
+    ("text-2.1.3_Data.Text.Array.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Array"),
+    ("text-2.1.3_Data.Text.Encoding.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Encoding"),
+    ("text-2.1.3_Data.Text.Encoding.Error.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Encoding.Error"),
+    ("text-2.1.3_Data.Text.Foreign.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Foreign"),
+    ("text-2.1.3_Data.Text.Internal.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal"),
+    ("text-2.1.3_Data.Text.Internal.ArrayUtils.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.ArrayUtils"),
+    ("text-2.1.3_Data.Text.Internal.ByteStringCompat.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.ByteStringCompat"),
+    ("text-2.1.3_Data.Text.Internal.Encoding.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Encoding"),
+    ("text-2.1.3_Data.Text.Internal.Encoding.Fusion.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Encoding.Fusion"),
+    ("text-2.1.3_Data.Text.Internal.Encoding.Fusion.Common.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Encoding.Fusion.Common"),
+    ("text-2.1.3_Data.Text.Internal.Encoding.Utf16.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Encoding.Utf16"),
+    ("text-2.1.3_Data.Text.Internal.Encoding.Utf32.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Encoding.Utf32"),
+    ("text-2.1.3_Data.Text.Internal.Encoding.Utf8.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Encoding.Utf8"),
+    ("text-2.1.3_Data.Text.Internal.Fusion.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Fusion"),
+    ("text-2.1.3_Data.Text.Internal.Fusion.CaseMapping.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Fusion.CaseMapping"),
+    ("text-2.1.3_Data.Text.Internal.Fusion.Common.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Fusion.Common"),
+    ("text-2.1.3_Data.Text.Internal.Fusion.Size.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Fusion.Size"),
+    ("text-2.1.3_Data.Text.Internal.Fusion.Types.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Fusion.Types"),
+    ("text-2.1.3_Data.Text.Internal.IsAscii.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.IsAscii"),
+    ("text-2.1.3_Data.Text.Internal.Lazy.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Lazy"),
+    ("text-2.1.3_Data.Text.Internal.Lazy.Encoding.Fusion.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Lazy.Encoding.Fusion"),
+    ("text-2.1.3_Data.Text.Internal.Lazy.Fusion.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Lazy.Fusion"),
+    ("text-2.1.3_Data.Text.Internal.Lazy.Search.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Lazy.Search"),
+    ("text-2.1.3_Data.Text.Internal.Measure.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Measure"),
+    ("text-2.1.3_Data.Text.Internal.PrimCompat.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.PrimCompat"),
+    ("text-2.1.3_Data.Text.Internal.Private.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Private"),
+    ("text-2.1.3_Data.Text.Internal.Reverse.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Reverse"),
+    ("text-2.1.3_Data.Text.Internal.Search.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Search"),
+    ("text-2.1.3_Data.Text.Internal.StrictBuilder.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.StrictBuilder"),
+    ("text-2.1.3_Data.Text.Internal.Transformation.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Transformation"),
+    ("text-2.1.3_Data.Text.Internal.Unsafe.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Unsafe"),
+    ("text-2.1.3_Data.Text.Internal.Unsafe.Char.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Unsafe.Char"),
+    ("text-2.1.3_Data.Text.Lazy.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Lazy"),
+    ("text-2.1.3_Data.Text.Lazy.Encoding.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Lazy.Encoding"),
+    ("text-2.1.3_Data.Text.Show.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Show"),
+    ("text-2.1.3_Data.Text.Unsafe.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Unsafe"),
+    # transformers-0.6.1.2 (out-of-tree batch)
+    ("transformers-0.6.1.2_Control.Monad.Signatures.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Signatures"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.Class.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Class"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.Reader.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Reader"),
+    # mtl-2.3.1 (out-of-tree batch)
+    ("mtl-2.3.1_Control.Monad.Cont.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Cont.Class"),
+    ("mtl-2.3.1_Control.Monad.Error.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Error.Class"),
+    ("mtl-2.3.1_Control.Monad.Reader.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Reader.Class"),
+    ("mtl-2.3.1_Control.Monad.State.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.State.Class"),
+    ("mtl-2.3.1_Control.Monad.Writer.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Writer.Class"),
 ]
 
 
@@ -273,7 +473,7 @@ def check_closure_agrees(build: Path | None = None) -> list[str]:
 
 
 def ensure_testsuite_closure(build: Path | None = None) -> Path:
-    """Ensure all 70 closure `.jstg.json` files exist in `<build>/testsuite-closure`."""
+    """Ensure all closure `.jstg.json` files exist in `<build>/testsuite-closure`."""
     build_dir = (build if build is not None else (ROOT / ".build")).resolve()
     closure_dir = build_dir / "testsuite-closure"
     closure_dir.mkdir(parents=True, exist_ok=True)
@@ -339,9 +539,18 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
             # documents' own hashes by construction. Cross-unit imports
             # resolve to the installed -O1 `.hi` files, as for in-tree
             # specs. -O1 matches the boot profile throughout.
+            # Batch tuples carry the package root; the module tree may live
+            # under `src/` (see OOT_SRC_SUBDIR).
+            mod_dir = _oot_module_dir(batch[0][2], unit_id, batch[0][3])
+            inc_dirs: list[str] = []
+            for _out_name, _unit, pkg_root, mod_name in batch:
+                for inc in _oot_include_dirs(pkg_root, unit_id, mod_name):
+                    if inc not in inc_dirs:
+                        inc_dirs.append(inc)
             targets = [
-                str(src_root / (mod_name.replace(".", "/") + ".hs"))
-                for _out_name, _unit, src_root, mod_name in batch
+                str(_oot_module_dir(pkg_root, unit_id, mod_name)
+                    / (mod_name.replace(".", "/") + ".hs"))
+                for _out_name, _unit, pkg_root, mod_name in batch
             ]
             argv = [
                 str(frontend),
@@ -350,8 +559,9 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
                 "-no-link",
                 "-this-unit-id", unit_id,
                 *_plain_flags(unit_id),
-                f"-i{batch[0][2]}",
-                f"-I{batch[0][2]}/include",
+                *OOT_EXTRA_FLAGS.get(unit_id, []),
+                f"-i{mod_dir}",
+                *[f"-I{inc}" for inc in inc_dirs],
                 "-outputdir", str(obj_dir),
                 *targets,
             ]
@@ -361,6 +571,39 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
                 if emitted.is_file():
                     shutil.move(str(emitted), str(closure_dir / out_name))
 
+        def _build_in_tree_batch(
+            unit_id: str, batch: list[tuple[str, str, Path, str]]
+        ) -> None:
+            # One frontend invocation for a whole in-tree unit (ghc-boot /
+            # ghc-boot-th): same-unit interface hashes are self-consistent
+            # by construction. Cross-unit imports resolve to the installed
+            # -O1 `.hi` files. -O1 matches the boot profile throughout.
+            src_dir = batch[0][2]
+            targets = [
+                str(src_dir / (mod_name.replace(".", "/") + ".hs"))
+                for _out_name, _unit, _src, mod_name in batch
+            ]
+            batch_argv = [
+                str(frontend),
+                "--jstg-out", str(stage_out),
+                "-O1",
+                "-no-link",
+                "-this-unit-id", unit_id,
+                *_plain_flags(unit_id),
+                f"-i{src_dir}",
+                "-outputdir", str(obj_dir),
+                *targets,
+            ]
+            subprocess.run(batch_argv, check=True, capture_output=True, text=True, timeout=600)
+            for out_name, _unit, _src, mod_name in batch:
+                emitted = stage_out / f"{mod_name}.jstg.json"
+                if emitted.is_file():
+                    shutil.move(str(emitted), str(closure_dir / out_name))
+
+        # In-tree units whose modules share same-unit imports must compile
+        # as one batch (recorded same-unit hashes are then self-consistent
+        # by construction, like the out-of-tree batches below).
+        in_tree_batches: dict[str, list[tuple[str, str, Path, str]]] = {}
         internal = [s for s in missing if s[1] == "ghc-internal"]
         others = [s for s in missing if s[1] != "ghc-internal"]
         oot_batches: dict[str, list[tuple[str, str, Path, str]]] = {}
@@ -368,6 +611,11 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
             src_root = PINNED_SOURCE / src_rel
             hs_path = src_root / (mod_name.replace(".", "/") + ".hs")
             if hs_path.is_file():
+                if unit_id in IN_TREE_BATCH_UNITS:
+                    in_tree_batches.setdefault(unit_id, []).append(
+                        (out_name, unit_id, src_root, mod_name)
+                    )
+                    continue
                 _build_plain(out_name, unit_id, src_root, hs_path, mod_name)
                 continue
             # Out-of-tree package (array/deepseq): batch per unit below.
@@ -379,17 +627,34 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
             )
         for unit_id, batch in oot_batches.items():
             _build_oot_batch(unit_id, batch)
+        for unit_id, batch in in_tree_batches.items():
+            _build_in_tree_batch(unit_id, batch)
 
-        internal_targets: list[tuple[str, str, Path, Path]] = []
+        internal_targets: list[tuple[str, str, Path, Path | None]] = []
+        gen_build_dir: Path | None = None
+        _recipe_probe = _ghc_internal_recipe()
+        if _recipe_probe is not None:
+            gen_build_dir = Path(_recipe_probe["gen_build"])
         for out_name, unit_id, src_rel, mod_name in internal:
             src_root = PINNED_SOURCE / src_rel
             hs_path = src_root / (mod_name.replace(".", "/") + ".hs")
             if hs_path.is_file():
                 internal_targets.append((out_name, mod_name, src_root, hs_path))
+                continue
+            # Generated-only module (e.g. PrimopWrappers): present only
+            # under the oracle's generated build dir; the recipe below
+            # prefers that copy. Without a recipe there is no source.
+            if gen_build_dir is not None and (
+                gen_build_dir / (mod_name.replace(".", "/") + ".hs")
+            ).is_file():
+                internal_targets.append((out_name, mod_name, src_root, None))
         if internal_targets:
             recipe = _ghc_internal_recipe()
             if recipe is None:
                 for out_name, mod_name, src_root, hs_path in internal_targets:
+                    if hs_path is None:
+                        # Generated-only module with no recipe: no source.
+                        continue
                     _build_plain(out_name, "ghc-internal", src_root, hs_path, mod_name)
             else:
                 # Generated-first sources (a .hsc module would only exist
@@ -398,7 +663,12 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
                 for _out_name, mod_name, _src_root, hs_path in internal_targets:
                     rel = mod_name.replace(".", "/") + ".hs"
                     gen_hs = Path(recipe["gen_build"]) / rel
-                    targets.append(str(gen_hs if gen_hs.is_file() else hs_path))
+                    if gen_hs.is_file():
+                        targets.append(str(gen_hs))
+                    elif hs_path is not None:
+                        targets.append(str(hs_path))
+                    else:  # pragma: no cover -- filtered at collection
+                        raise RuntimeError(f"no source for {mod_name}")
                 argv = [
                     str(frontend),
                     "--ghc-libdir", recipe["ghc_libdir"],
