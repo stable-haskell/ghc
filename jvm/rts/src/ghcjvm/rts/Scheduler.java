@@ -2081,8 +2081,10 @@ public final class Scheduler implements Waker {
           trace.add("ready-refuse-yield " + f.id);
         }
       }
-      synchronized (RtsLock.LOCK) {
-        trace.add("yield " + f.id);
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("yield " + f.id);
+        }
       }
       // M1 hook: YIELD-boundary pass service for the production performGC
       // route (single-cap stopped world only; malformed yields skip with
@@ -2090,8 +2092,10 @@ public final class Scheduler implements Waker {
       // ahead of f, so performGC-due actions run before f resumes.
       serviceYieldBoundaryPass(c, f);
     } else if (st == Abi.BLOCK) {
-      synchronized (RtsLock.LOCK) {
-        trace.add("block " + f.id);
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("block " + f.id);
+        }
       }
       // M1 hook: BLOCK-boundary pass service (single-cap stopped world only;
       // malformed boundaries skip with the owed pass preserved). Claimed
@@ -2100,14 +2104,18 @@ public final class Scheduler implements Waker {
     } else if (st == Abi.DONE) {
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
-        trace.add("done " + f.id);
+        if (recordTrace) {
+          trace.add("done " + f.id);
+        }
       }
       ackThrowers(f, "dead");
       drainOwnerInbox(c);
     } else if (st == Abi.FAULT) {
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
-        trace.add("fault " + f.id);
+        if (recordTrace) {
+          trace.add("fault " + f.id);
+        }
       }
       f.revertOwnedBlackholes();
       ackThrowers(f, "dead");
@@ -2119,13 +2127,17 @@ public final class Scheduler implements Waker {
       // exitRequest and performs the ordered shutdown.
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
-        trace.add("exit-request " + f.id);
+        if (recordTrace) {
+          trace.add("exit-request " + f.id);
+        }
       }
       ackThrowers(f, "dead");
       drainOwnerInbox(c);
     } else {
-      synchronized (RtsLock.LOCK) {
-        trace.add("status " + st + " " + f.id);
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("status " + st + " " + f.id);
+        }
       }
     }
     runNormal = true;
@@ -2259,20 +2271,26 @@ public final class Scheduler implements Waker {
         f = takeNext(c);
         if (f != null) {
           rr = (idx + 1) % caps.size();
-          synchronized (RtsLock.LOCK) {
-            trace.add("run " + f.id + " cap=" + c.id);
+          if (recordTrace) {
+            synchronized (RtsLock.LOCK) {
+              trace.add("run " + f.id + " cap=" + c.id);
+            }
           }
           StmTxn.Outcome resumed = resumeStm(f);
           if (resumed == StmTxn.Outcome.RETRY) {
-            synchronized (RtsLock.LOCK) {
-              trace.add("block " + f.id);
+            if (recordTrace) {
+              synchronized (RtsLock.LOCK) {
+                trace.add("block " + f.id);
+              }
             }
           } else if (resumed == StmTxn.Outcome.COMMITTED
               || resumed == StmTxn.Outcome.ABORTED
               || resumed == StmTxn.Outcome.CONFLICT) {
             if (!ready(f)) {
-              synchronized (RtsLock.LOCK) {
-                trace.add("ready-refuse-stm " + f.id);
+              if (recordTrace) {
+                synchronized (RtsLock.LOCK) {
+                  trace.add("ready-refuse-stm " + f.id);
+                }
               }
             }
           } else {

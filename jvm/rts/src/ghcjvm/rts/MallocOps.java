@@ -98,6 +98,8 @@ public final class MallocOps {
             java.lang.foreign.SymbolLookup.libraryLookup(
                 tmp, java.lang.foreign.Arena.global()));
         cachedUserLookups = null;
+        // Library set changed: drop cached downcall plans (D-072).
+        DOWNCALL_PLANS.clear();
         exportStubsDirty = true;
       } finally {
         java.nio.file.Files.deleteIfExists(tmp);
@@ -231,16 +233,32 @@ public final class MallocOps {
       new java.util.concurrent.ConcurrentHashMap<>();
 
   /**
-   * D-072: composite downcall cache key so the handle lookup probes BEFORE
-   * the signature split products, symbol resolution, and descriptor build
-   * on the hot path. The variadic bit is part of the key because the CABI
-   * vararg handle shape differs from the fixed handle for the same symbol
-   * and signature.
+   * D-072: composite downcall cache key so the plan lookup probes BEFORE the
+   * signature split products, symbol resolution, and descriptor build on the
+   * hot path. The key is (symbol, signature): the variadic shape, parsed
+   * reps, and GP indices are pure functions of the key while the native
+   * library set is stable, so a hit skips splitting and array allocations on
+   * every call. The map is cleared whenever the library set can change.
    */
-  private record DowncallKey(String symbol, String sig, boolean variadic) {}
+  private record DowncallKey(String symbol, String sig) {}
 
-  private static final java.util.concurrent.ConcurrentHashMap<DowncallKey, java.lang.invoke.MethodHandle>
-      DOWNCALL_HANDLES = new java.util.concurrent.ConcurrentHashMap<>();
+  /**
+   * D-072: cached per-(symbol, signature) downcall plan. A hit skips the
+   * {@code sig} split, the per-arg rep/GP-index derivation, symbol
+   * resolution, and descriptor/handle construction.
+   */
+  private record DowncallPlan(
+      java.lang.invoke.MethodHandle mh,
+      String resRep,
+      String[] rawArgReps,
+      int startIdx,
+      int arity,
+      boolean isCapiPrintf,
+      int varargStart,
+      int[] gpIndices) {}
+
+  private static final java.util.concurrent.ConcurrentHashMap<DowncallKey, DowncallPlan> DOWNCALL_PLANS =
+      new java.util.concurrent.ConcurrentHashMap<>();
 
   /**
    * F4: the OS thread's {@code errno} captured in native code immediately
@@ -355,6 +373,7 @@ public final class MallocOps {
     FOREIGN_EXPORTS.clear();
     PUBLISHED_EXPORT_STUBS.clear();
     RESOLVED_LABELS.clear();
+    DOWNCALL_PLANS.clear();
     exportStubsDirty = true;
   }
 
@@ -1194,64 +1213,84 @@ public final class MallocOps {
       }
       default -> {}
     }
-    int arrow = sig.indexOf("->");
-    if (arrow < 0) {
-      throw new IllegalStateException("REFUSED: malformed FFI signature " + sig);
-    }
-    String argPart = sig.substring(0, arrow).trim();
-    String resRep = sig.substring(arrow + 2).trim();
-    String[] rawArgReps = argPart.isEmpty() ? new String[0] : argPart.split(",");
+    // D-072: plan probe BEFORE the signature split products, so a cached
+    // downcall skips splitting, array allocations, symbol resolution, and
+    // descriptor/handle construction on every call.
     boolean isDynamic = "<dynamic>".equals(symbol);
-    int startIdx = isDynamic ? 1 : 0;
-    int arity = rawArgReps.length - startIdx;
-    boolean isCapiPrintf =
-        !isDynamic
-            && ((symbol.startsWith("ghczuwrapperZC")
-                    && !hasDirectSymbol(symbol)
-                    && (symbol.endsWith("ZCprintf")
-                        || symbol.endsWith("ZCwprintf")
-                        || symbol.endsWith("ZCfprintf")
-                        || symbol.endsWith("ZCsprintf")
-                        || symbol.endsWith("ZCsnprintf")
-                        || symbol.endsWith("ZCfcntl"))
-                    && arity >= 1)
-                || (("open".equals(symbol) || "fcntl".equals(symbol)) && arity >= 3));
-    final int varargStart =
-        (symbol.endsWith("ZCfprintf")
-                    || symbol.endsWith("ZCsprintf")
-                    || symbol.endsWith("ZCfcntl")
-                    || "open".equals(symbol)
-                    || "fcntl".equals(symbol))
-                && arity >= 2
-            ? 2
-            : (symbol.endsWith("ZCsnprintf") && arity >= 3 ? 3 : 1);
-    // D-072: effective per-arg reps and GP indices are cheap to derive;
-    // the symbol resolution and descriptor build below are not, so they
-    // run only on a cache miss.
-    String[] effReps = new String[arity];
-    int[] gpIndices = new int[arity];
-    {
-      int gpCount = 0;
-      for (int i = 0; i < arity; i++) {
-        String rep = rawArgReps[startIdx + i];
-        if (isCapiPrintf && i >= varargStart) {
-          rep =
-              switch (rep) {
-                case "int8", "word8", "int16", "word16" -> "int32";
-                case "float" -> "double";
-                default -> rep;
-              };
-        }
-        effReps[i] = rep;
-        boolean isFp = "float".equals(rep) || "double".equals(rep);
-        gpIndices[i] = isFp ? -1 : gpCount++;
+    DowncallKey planKey = isDynamic ? null : new DowncallKey(cleanSym, sig);
+    DowncallPlan cachedPlan = planKey == null ? null : DOWNCALL_PLANS.get(planKey);
+    final java.lang.invoke.MethodHandle mh;
+    final String resRep;
+    final String[] rawArgReps;
+    final int startIdx;
+    final int arity;
+    final boolean isCapiPrintf;
+    final int varargStart;
+    final int[] gpIndices;
+    if (cachedPlan != null) {
+      mh = cachedPlan.mh();
+      resRep = cachedPlan.resRep();
+      rawArgReps = cachedPlan.rawArgReps();
+      startIdx = cachedPlan.startIdx();
+      arity = cachedPlan.arity();
+      isCapiPrintf = cachedPlan.isCapiPrintf();
+      varargStart = cachedPlan.varargStart();
+      gpIndices = cachedPlan.gpIndices();
+    } else {
+      int arrow = sig.indexOf("->");
+      if (arrow < 0) {
+        throw new IllegalStateException("REFUSED: malformed FFI signature " + sig);
       }
-    }
-    DowncallKey downcallKey = isDynamic ? null : new DowncallKey(cleanSym, sig, isCapiPrintf);
-    java.lang.invoke.MethodHandle mh =
-        downcallKey == null ? null : DOWNCALL_HANDLES.get(downcallKey);
-    java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
-    if (mh == null) {
+      String argPart = sig.substring(0, arrow).trim();
+      resRep = sig.substring(arrow + 2).trim();
+      rawArgReps = argPart.isEmpty() ? new String[0] : argPart.split(",");
+      startIdx = isDynamic ? 1 : 0;
+      arity = rawArgReps.length - startIdx;
+      isCapiPrintf =
+          !isDynamic
+              && ((symbol.startsWith("ghczuwrapperZC")
+                      && !hasDirectSymbol(symbol)
+                      && (symbol.endsWith("ZCprintf")
+                          || symbol.endsWith("ZCwprintf")
+                          || symbol.endsWith("ZCfprintf")
+                          || symbol.endsWith("ZCsprintf")
+                          || symbol.endsWith("ZCsnprintf")
+                          || symbol.endsWith("ZCfcntl"))
+                      && arity >= 1)
+                  || (("open".equals(symbol) || "fcntl".equals(symbol)) && arity >= 3));
+      varargStart =
+          (symbol.endsWith("ZCfprintf")
+                      || symbol.endsWith("ZCsprintf")
+                      || symbol.endsWith("ZCfcntl")
+                      || "open".equals(symbol)
+                      || "fcntl".equals(symbol))
+                  && arity >= 2
+              ? 2
+              : (symbol.endsWith("ZCsnprintf") && arity >= 3 ? 3 : 1);
+      // D-072: effective per-arg reps and GP indices are cheap to derive;
+      // the symbol resolution and descriptor build below are not, so they
+      // run only on a cache miss.
+      String[] effReps = new String[arity];
+      int[] gp = new int[arity];
+      {
+        int gpCount = 0;
+        for (int i = 0; i < arity; i++) {
+          String rep = rawArgReps[startIdx + i];
+          if (isCapiPrintf && i >= varargStart) {
+            rep =
+                switch (rep) {
+                  case "int8", "word8", "int16", "word16" -> "int32";
+                  case "float" -> "double";
+                  default -> rep;
+                };
+          }
+          effReps[i] = rep;
+          boolean isFp = "float".equals(rep) || "double".equals(rep);
+          gp[i] = isFp ? -1 : gpCount++;
+        }
+      }
+      gpIndices = gp;
+      java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
       java.lang.foreign.MemorySegment targetSeg;
       if (isDynamic) {
         targetSeg = toNativeAddress(args[0]);
@@ -1274,7 +1313,7 @@ public final class MallocOps {
       }
       java.lang.foreign.MemoryLayout[] paramLayouts = new java.lang.foreign.MemoryLayout[arity];
       for (int i = 0; i < arity; i++) {
-        paramLayouts[i] = layoutForRep(effReps[i], gpIndices[i]);
+        paramLayouts[i] = layoutForRep(effReps[i], gp[i]);
       }
       java.lang.foreign.FunctionDescriptor desc =
           "void".equals(resRep)
@@ -1293,8 +1332,11 @@ public final class MallocOps {
                     java.lang.foreign.Linker.Option.firstVariadicArg(varargStart),
                     CAPTURE_ERRNO)
                 : linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
-        java.lang.invoke.MethodHandle raced = DOWNCALL_HANDLES.putIfAbsent(downcallKey, fresh);
-        mh = raced != null ? raced : fresh;
+        DowncallPlan freshPlan =
+            new DowncallPlan(
+                fresh, resRep, rawArgReps, startIdx, arity, isCapiPrintf, varargStart, gp);
+        DowncallPlan raced = DOWNCALL_PLANS.putIfAbsent(planKey, freshPlan);
+        mh = raced != null ? raced.mh() : fresh;
       }
     }
     java.util.List<ByteArray> pinnedTemp = new java.util.ArrayList<>();
@@ -2162,6 +2204,9 @@ public final class MallocOps {
       }
       synchronized (RtsLock.LOCK) {
         cap0.runq.remove(sub);
+        if (sub.runQueueCap == 0) {
+          sub.runQueueCap = -1;
+        }
         if (sub.state == FiberState.READY) {
           sub.state = FiberState.RUNNING;
         }

@@ -96,6 +96,9 @@ public final class ThrowToBlocker implements Blocker {
         int id = sender.capId;
         if (id >= 0 && id < sched.caps.size()) {
           sched.caps.get(id).runq.remove(sender);
+          if (sender.runQueueCap == id) {
+            sender.runQueueCap = -1;
+          }
         }
       }
       WaitEdge edge =
