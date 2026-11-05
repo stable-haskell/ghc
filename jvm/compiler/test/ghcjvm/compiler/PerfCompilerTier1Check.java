@@ -31,6 +31,9 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
+import javax.tools.JavaCompiler;
+import javax.tools.StandardJavaFileManager;
+import javax.tools.ToolProvider;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -379,16 +382,18 @@ public final class PerfCompilerTier1Check {
    * first (validator on -cp), else a {@link URLClassLoader} over
    * {@code Path.of(System.getProperty("ghcjvm.build.root",
    * System.getenv().getOrDefault("BUILD_ROOT", ".build"))).resolve("jvm/validator")}
-   * falling back to the packaged validator jar.
+   * falling back to the packaged validator jar, and finally to an on-the-fly
+   * {@code javax.tools} compilation of {@code jvm/validator/src} into a temp
+   * dir (clean checkout where {@code validator-build-fast} has not run).
    */
   private static void validatorTier1() {
     ClassLoader loader = validatorLoader();
     if (loader == null) {
       check("tier1: validator classes on classpath", false,
-          "ghcjvm.validator.Validator not found on -cp and no validator tree at "
-              + "BUILD_ROOT/jvm/validator (or validator jar) so D-115/D-118 cannot execute");
-      return;
-    }
+          "ghcjvm.validator.Validator not found on -cp, no validator tree at "
+              + "BUILD_ROOT/jvm/validator (or validator jar), and on-the-fly "
+              + "fallback compilation failed, so D-115/D-118 cannot execute");
+    } else {
     try {
       // Fail closed when any of the named validator contracts is absent.
       Class.forName("ghcjvm.validator.Validator", false, loader);
@@ -418,6 +423,8 @@ public final class PerfCompilerTier1Check {
     } catch (Exception e) {
       check("tier1: validator tier1", false, String.valueOf(e));
     }
+    }
+    validatorCleanCheckoutFallback();
   }
 
   private static ClassLoader validatorLoader() {
@@ -450,7 +457,194 @@ public final class PerfCompilerTier1Check {
     } catch (Exception e) {
       return null;
     }
+    // Clean checkout: no prebuilt validator tree or jar on disk
+    // (validator-build-fast has not run). Compile the validator sources on
+    // the fly into a temp dir and load from there.
+    return compileValidatorFallback();
+  }
+
+  /**
+   * Locate the validator source root (the {@code src} dir containing
+   * {@code ghcjvm/validator/Validator.java}). Candidates are derived from the
+   * build root (whose parent is the checkout when it is named {@code .build})
+   * and from the JVM working directory. Returns {@code null} when no source
+   * tree is found.
+   */
+  static Path locateValidatorSources() {
+    List<Path> candidates = new ArrayList<>();
+    try {
+      String rootProp = System.getProperty("ghcjvm.build.root",
+          System.getenv().getOrDefault("BUILD_ROOT", ".build"));
+      Path root = Path.of(rootProp).toAbsolutePath().normalize();
+      Path repo = root.getFileName() != null && root.getFileName().toString().equals(".build")
+          ? root.getParent()
+          : root;
+      if (repo != null) {
+        candidates.add(repo.resolve("jvm/validator/src"));
+      }
+    } catch (Exception ignored) {
+      // Fall through to the working-directory candidate below.
+    }
+    try {
+      candidates.add(Path.of(System.getProperty("user.dir", ".")).toAbsolutePath().normalize()
+          .resolve("jvm/validator/src"));
+    } catch (Exception ignored) {
+      // No usable working directory; candidates list stands as-is.
+    }
+    for (Path src : candidates) {
+      try {
+        if (src != null && Files.isRegularFile(src.resolve("ghcjvm/validator/Validator.java"))) {
+          return src;
+        }
+      } catch (Exception ignored) {
+        // Try the next candidate.
+      }
+    }
     return null;
+  }
+
+  /**
+   * Compile every {@code .java} file under {@code srcDir} into {@code outDir}
+   * with the system Java compiler. The validator is pure JDK, so no classpath
+   * is needed. Returns {@code true} only when compilation succeeds and the
+   * compiled {@code Validator} class is present.
+   */
+  static boolean compileValidatorSources(Path srcDir, Path outDir) {
+    JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+    if (compiler == null) {
+      return false;
+    }
+    try (java.util.stream.Stream<Path> walk = Files.walk(srcDir)) {
+      List<String> sources =
+          walk.filter(p -> p.toString().endsWith(".java")).map(Path::toString).sorted().toList();
+      if (sources.isEmpty()) {
+        return false;
+      }
+      try (StandardJavaFileManager fm =
+          compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+        JavaCompiler.CompilationTask task = compiler.getTask(null, fm, null,
+            List.of("-d", outDir.toString()), null, fm.getJavaFileObjectsFromStrings(sources));
+        if (!Boolean.TRUE.equals(task.call())) {
+          return false;
+        }
+      }
+    } catch (Exception e) {
+      return false;
+    }
+    return Files.isRegularFile(outDir.resolve("ghcjvm/validator/Validator.class"));
+  }
+
+  /**
+   * Create a temp dir for on-the-fly validator compilation. The dir is removed
+   * on JVM exit via a shutdown hook (plus best-effort {@code deleteOnExit}).
+   */
+  static Path newValidatorFallbackDir() throws java.io.IOException {
+    Path tmp = Files.createTempDirectory("ghcjvm-validator-fallback-");
+    tmp.toFile().deleteOnExit();
+    Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+      try (java.util.stream.Stream<Path> walk = Files.walk(tmp)) {
+        walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+          try {
+            Files.deleteIfExists(p);
+          } catch (Exception ignored) {
+            // Best effort cleanup on exit.
+          }
+        });
+      } catch (Exception ignored) {
+        // Best effort cleanup on exit.
+      }
+    }));
+    return tmp;
+  }
+
+  /**
+   * Clean-checkout fallback for {@link #validatorLoader}: compile
+   * {@code jvm/validator/src} on the fly into a temp dir (deleted on exit)
+   * and return a {@link URLClassLoader} over it. Returns {@code null} when the
+   * sources cannot be found, no system compiler is available, or compilation
+   * fails.
+   */
+  static ClassLoader compileValidatorFallback() {
+    try {
+      Path src = locateValidatorSources();
+      if (src == null) {
+        return null;
+      }
+      Path tmp = newValidatorFallbackDir();
+      if (!compileValidatorSources(src, tmp)) {
+        return null;
+      }
+      URLClassLoader loader = new URLClassLoader(new URL[] {tmp.toUri().toURL()},
+          PerfCompilerTier1Check.class.getClassLoader());
+      // Fail closed unless the freshly compiled tree actually loads.
+      Class.forName("ghcjvm.validator.Validator", false, loader);
+      return loader;
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  /**
+   * Unit assertion for the clean-checkout fallback path: compile the validator
+   * sources into a fresh temp dir (ignoring any prebuilt tree or jar) and
+   * drive one {@code Schema.isValid} probe through an isolated loader over
+   * that dir. Fails closed when the sources, the system compiler, or the
+   * probe result is missing.
+   */
+  private static void validatorCleanCheckoutFallback() {
+    Path src = locateValidatorSources();
+    if (src == null) {
+      check("tier1: clean-checkout fallback sources present", false,
+          "jvm/validator/src/ghcjvm/validator/Validator.java not found");
+      return;
+    }
+    check("tier1: clean-checkout fallback sources present", true, "");
+    if (ToolProvider.getSystemJavaCompiler() == null) {
+      check("tier1: clean-checkout fallback system compiler present", false,
+          "ToolProvider.getSystemJavaCompiler() returned null (JRE without javac?)");
+      return;
+    }
+    check("tier1: clean-checkout fallback system compiler present", true, "");
+    Path tmp;
+    try {
+      tmp = newValidatorFallbackDir();
+    } catch (Exception e) {
+      check("tier1: clean-checkout fallback temp dir", false, e.toString());
+      return;
+    }
+    if (!compileValidatorSources(src, tmp)) {
+      check("tier1: clean-checkout fallback compiles validator", false,
+          "on-the-fly javac of jvm/validator/src failed");
+      return;
+    }
+    check("tier1: clean-checkout fallback compiles validator", true, "");
+    try {
+      URL url = tmp.toUri().toURL();
+      try (URLClassLoader loader = new URLClassLoader(new URL[] {url}, null)) {
+        Class<?> validatorClass = Class.forName("ghcjvm.validator.Validator", false, loader);
+        check("tier1: clean-checkout fallback loads Validator",
+            validatorClass.getClassLoader() == loader, "wrong loader");
+        Class<?> schemaClass = Class.forName("ghcjvm.validator.Schema", false, loader);
+        Class<?> jstgSchemaClass = Class.forName("ghcjvm.validator.JstgSchema", false, loader);
+        Class<?> valueClass = Class.forName("ghcjvm.validator.Value", false, loader);
+        Class<?> valueStrClass = Class.forName("ghcjvm.validator.Value$Str", false, loader);
+        Class<?> depthClass = Class.forName("ghcjvm.validator.Depth", false, loader);
+        Method definitions = jstgSchemaClass.getDeclaredMethod("definitions");
+        definitions.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> defs = (Map<String, Object>) definitions.invoke(null);
+        Object depth = newValidatorDepth(depthClass);
+        Object str = newValidatorStr(valueStrClass, "fallback-ok");
+        Method isValid = schemaClass.getDeclaredMethod("isValid", Map.class, Object.class,
+            valueClass, depthClass, String.class);
+        isValid.setAccessible(true);
+        boolean valid = ((Boolean) isValid.invoke(null, defs,
+            Map.of("type", "string", "minLength", 1L), str, depth, "#")).booleanValue();
+        check("tier1: clean-checkout fallback validates", valid, "false");
+      }
+    } catch (Exception e) {
+      check("tier1: clean-checkout fallback validates", false, e.toString());
+    }
   }
 
   @SuppressWarnings("unchecked")
