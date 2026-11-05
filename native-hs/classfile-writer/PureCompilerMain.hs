@@ -100,6 +100,8 @@ parseArgs = go emptyOptions
     go _ ("--jstg-out" : []) = Left "--jstg-out needs a directory or -"
     go opts ("-ddump-jstg" : rest) = go (opts { optDumpJstg = True }) rest
     go opts ("-ddump-to-file" : rest) = go opts rest
+    -- @-fhpc@ is refused (ADR 0010 §1, T19667): no clause consumes it,
+    -- so it falls through to the generic unknown-flag refusal below.
     go opts ("-i" : dir : rest)
       | "-" `isPrefixOf` dir = Left "-i needs a directory"
       | otherwise = go (opts { optIncludes = optIncludes opts ++ [dir] }) rest

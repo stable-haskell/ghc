@@ -61,6 +61,7 @@ module Main (main) where
 
 import Control.Exception (IOException, throwIO, try)
 import Control.Monad (forM_, unless, when)
+import Control.Monad.Catch (bracket_)
 import Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString.Builder as BB
 import Data.IORef
@@ -309,6 +310,17 @@ installJstgOnlyPhaseHook allowed outDir = do
   modifySession $ \e ->
     e {hsc_hooks = (hsc_hooks e) {runPhaseHook = Just (PhaseHook hooked)}}
 
+-- | Run a probe 'G.Ghc' action with GHC diagnostics silenced. The
+-- caller is a read-only probe (the module-pragma refusal depanal):
+-- 'G.load' re-runs dependency analysis afterwards and re-emits every
+-- warning itself. The hook swallows all four 'LogAction' arguments;
+-- 'bracket_' restores the logger even when the probe throws.
+withSilencedDiagnostics :: G.Ghc a -> G.Ghc a
+withSilencedDiagnostics =
+  bracket_ (G.pushLogHookM (const silenceAll)) G.popLogHookM
+  where
+    silenceAll _ _ _ _ = pure ()
+
 main :: IO ()
 main = do
   opts <- either usage pure . parseOpts =<< getArgs
@@ -376,7 +388,15 @@ main = do
     -- An OPTIONS_GHC pragma sets a refused flag in its module's own flags,
     -- which the command line never shows (Goal 0005 freeze section 11, N11).
     -- A module that does not parse is left to G.load, which reports it.
-    graph0 <- G.handleSourceError (const (pure Nothing)) (Just <$> G.depanal [] False)
+    --
+    -- The probe depanal runs with diagnostics silenced: G.load below
+    -- re-runs dependency analysis itself, re-emitting every warning. Without
+    -- silencing, parse-time warnings (e.g. a deprecated LANGUAGE pragma,
+    -- T3731) print twice while raw GHC prints them once (INV-TEST-003).
+    -- Parse errors are recorded per-module, not logged, so silencing loses
+    -- nothing: G.load still reports them exactly once.
+    graph0 <- withSilencedDiagnostics $
+      G.handleSourceError (const (pure Nothing)) (Just <$> G.depanal [] False)
     forM_ (maybe [] mgModSummaries graph0) $ \ms -> do
       let refusedHere = refusedFlags (optJstgOnly opts) (ms_hspp_opts ms)
       unless (null refusedHere) $

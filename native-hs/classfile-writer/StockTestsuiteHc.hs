@@ -17,6 +17,9 @@ module StockTestsuiteHc
   , runStockHcMode
   , isStandaloneGhcQuery
   , runStandaloneGhcQuery
+  , parseStockInvocation
+  , StockInvocation (..)
+  , cleanFrontendStderr
   ) where
 
 import Control.Exception (IOException, try)
@@ -306,6 +309,9 @@ parseStockInvocation cwd args = do
           in walk (inv { siCFlags = siCFlags inv ++ (if null extra then [] else [extra]) }) pos rest
       | flag `elem` ["-g", "-g0", "-g1", "-g2", "-g3"] =
           walk inv pos rest
+      -- @-fhpc@ is never consumed here (ADR 0010 §1, T19667): it falls
+      -- through to the generic dash-flag case below and is forwarded to
+      -- @ghc-jvm-frontend@, which refuses it loudly.
       | flag == "-no-hs-main" =
           walk (inv { siNoHsMain = True }) pos rest
       | flag == "--backpack" || "-unit" `isPrefixOf` flag =
@@ -364,6 +370,18 @@ stripHookLines :: String -> String
 stripHookLines errTxt =
   unlines [l | l <- lines errTxt, not (isHookLine l)]
 
+-- | Strip the internal frontend hook status line; nothing else.
+-- GHC diagnostics pass through byte-for-byte (INV-TEST-003): the
+-- @ghc-jvm-frontend@ duplicate-warning source fix (probe depanal
+-- silenced) makes @T3731@ emit its deprecation warning exactly once,
+-- so no stderr normalization beyond the hook line is performed. In
+-- particular, legitimately repeated diagnostics such as the doubled
+-- @GHC-52083@ errors in @polykinds/T22743.stderr@ are preserved
+-- untouched. Mirrors @clean_frontend_stderr@ in
+-- @scripts/ghc_testsuite_hc_wrapper.py@.
+cleanFrontendStderr :: String -> String
+cleanFrontendStderr = stripHookLines
+
 runStockFrontend
   :: StockConfig
   -> FilePath
@@ -410,7 +428,7 @@ runStockFrontend cfg cwd jstgDir forward mLinkOutput sources = do
       return 1
     Right (code, outTxt, errTxt) -> do
       hPutStr stdout outTxt
-      let cleanedErr = stripHookLines errTxt
+      let cleanedErr = cleanFrontendStderr errTxt
           rc = case code of
             ExitSuccess -> 0
             ExitFailure n -> n

@@ -34,7 +34,7 @@ stdenv.mkDerivation {
       'ghcLibdir :: Maybe FilePath' \
       'ghcLibdir = Just "${oracle}/lib"' \
       > src/GhcJvm/Frontend/Paths.hs
-    ${oracle}/bin/ghc -O1 -Wall -package ghc -isrc -outputdir build \
+    ${oracle}/bin/ghc -O1 -Wall -package ghc -package exceptions -isrc -outputdir build \
       -o ghc-jvm-frontend app/Main.hs
     runHook postBuild
   '';

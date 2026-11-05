@@ -130,6 +130,8 @@ parseCliArgs rawArgs = go defaultOptions rawArgs
     go opts ("--prune" : rest) = go (opts { optPrune = True }) rest
     go opts ("--pure-haskell-prune" : rest) =
       go (opts { optPrune = True, optPureHaskellPrune = True }) rest
+    -- @-fhpc@ is refused (ADR 0010 §1, T19667): no clause consumes it,
+    -- so it falls through to the generic unrecognized-option refusal below.
     go opts ("-O" : rest) = go (opts { optOptLevel = "-O1" }) rest
     go opts ("-O0" : rest) = go (opts { optOptLevel = "-O0" }) rest
     go opts ("-O1" : rest) = go (opts { optOptLevel = "-O1" }) rest

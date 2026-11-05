@@ -372,7 +372,7 @@ def run_frontend(cfg: dict, cwd: Path, jstg_dir: Path,
               file=sys.stderr)
         return 1
     sys.stdout.write(proc.stdout)
-    cleaned_err = _HOOK_LINE_RE.sub("", proc.stderr)
+    cleaned_err = clean_frontend_stderr(proc.stderr)
     if (proc.returncode == 0 and link_output is not None
             and "-v0" not in forward and sources and len(sources) == 1
             and cleaned_err):
@@ -708,6 +708,20 @@ def _collect_capi_wrappers(jstg_dir: Path) -> list[str]:
         except OSError:
             pass
     return out
+
+
+def clean_frontend_stderr(text: str) -> str:
+    """Strip the internal frontend hook status line; nothing else.
+
+    GHC diagnostics pass through byte-for-byte (INV-TEST-003): the
+    ``ghc-jvm-frontend`` duplicate-warning source fix (probe depanal
+    silenced) makes ``T3731`` emit its deprecation warning exactly once,
+    so no stderr normalization beyond the hook line is performed. In
+    particular, legitimately repeated diagnostics such as the doubled
+    ``GHC-52083`` errors in ``polykinds/T22743.stderr`` are preserved
+    untouched.
+    """
+    return _HOOK_LINE_RE.sub("", text)
 
 
 def compile_invocation(cfg: dict, inv: Invocation) -> int:
