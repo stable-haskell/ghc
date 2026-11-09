@@ -94,8 +94,8 @@ public final class MallocOps {
             java.lang.foreign.SymbolLookup.libraryLookup(
                 tmp, java.lang.foreign.Arena.global()));
         cachedUserLookups = null;
-        // Library set changed: drop cached downcall plans (D-072).
-        DOWNCALL_PLANS.clear();
+        // Library set changed: drop cached downcall plans (D-072/WT-1B).
+        FfiCallSite.clearCache();
         exportStubsDirty = true;
       } finally {
         java.nio.file.Files.deleteIfExists(tmp);
@@ -184,7 +184,7 @@ public final class MallocOps {
     return false;
   }
 
-  private static Object wrapLibcHeapResult(
+  static Object wrapLibcHeapResult(
       String cleanSym, String resRep, Object res, Object[] args, int startIdx) {
     if (!isLibcHeapAllocator(cleanSym) || !"addr".equals(resRep)) {
       return null;
@@ -226,7 +226,7 @@ public final class MallocOps {
     return out;
   }
 
-  private static void flushCStdio() {
+  static void flushCStdio() {
     if (MH_FFLUSH != null) {
       try {
         int unused = (int) MH_FFLUSH.invokeExact(java.lang.foreign.MemorySegment.NULL);
@@ -263,7 +263,7 @@ public final class MallocOps {
     }
   }
 
-  private static String cleanSymbolName(String symbol) {
+  static String cleanSymbolName(String symbol) {
     String clean = symbol == null ? "" : symbol.trim();
     int sp = clean.lastIndexOf(' ');
     if (sp >= 0) {
@@ -275,7 +275,7 @@ public final class MallocOps {
     return clean;
   }
 
-  private static boolean hasDirectSymbol(String symbol) {
+  static boolean hasDirectSymbol(String symbol) {
     String clean = cleanSymbolName(symbol);
     for (java.lang.foreign.SymbolLookup lookup : userLookups()) {
       if (lookup.find(clean).isPresent()) {
@@ -319,33 +319,11 @@ public final class MallocOps {
   private static final java.util.concurrent.ConcurrentHashMap<String, Addr> RESOLVED_LABELS =
       new java.util.concurrent.ConcurrentHashMap<>();
 
-  /**
-   * D-072: composite downcall cache key so the plan lookup probes BEFORE the
-   * signature split products, symbol resolution, and descriptor build on the
-   * hot path. The key is (symbol, signature): the variadic shape, parsed
-   * reps, and GP indices are pure functions of the key while the native
-   * library set is stable, so a hit skips splitting and array allocations on
-   * every call. The map is cleared whenever the library set can change.
-   */
-  private record DowncallKey(String symbol, String sig) {}
-
-  /**
-   * D-072: cached per-(symbol, signature) downcall plan. A hit skips the
-   * {@code sig} split, the per-arg rep/GP-index derivation, symbol
-   * resolution, and descriptor/handle construction.
-   */
-  private record DowncallPlan(
-      java.lang.invoke.MethodHandle mh,
-      String resRep,
-      String[] rawArgReps,
-      int startIdx,
-      int arity,
-      boolean isCapiPrintf,
-      int varargStart,
-      int[] gpIndices) {}
-
-  private static final java.util.concurrent.ConcurrentHashMap<DowncallKey, DowncallPlan> DOWNCALL_PLANS =
-      new java.util.concurrent.ConcurrentHashMap<>();
+  // WT-1B: the D-072 plan cache retired in favor of FfiCallSite, which
+  // caches the pre-classified SpecialKind plus the pre-bound symbol,
+  // descriptor, and errno-capturing handle per (symbol, resultRep, argReps).
+  // Cache invalidation on library-set change routes through
+  // FfiCallSite.clearCache() at the two sites below.
 
   /**
    * F4: the OS thread's {@code errno} captured in native code immediately
@@ -360,14 +338,14 @@ public final class MallocOps {
    * handle too). The segment is thread-confined and used only for the
    * synchronous duration of one downcall.
    */
-  private static final java.lang.foreign.Linker.Option CAPTURE_ERRNO =
+  static final java.lang.foreign.Linker.Option CAPTURE_ERRNO =
       java.lang.foreign.Linker.Option.captureCallState("errno");
   private static final java.lang.foreign.StructLayout CAPTURE_STATE_LAYOUT =
       java.lang.foreign.Linker.Option.captureStateLayout();
-  private static final java.lang.invoke.VarHandle CAPTURED_ERRNO_HANDLE =
+  static final java.lang.invoke.VarHandle CAPTURED_ERRNO_HANDLE =
       CAPTURE_STATE_LAYOUT.varHandle(
           java.lang.foreign.MemoryLayout.PathElement.groupElement("errno"));
-  private static final ThreadLocal<java.lang.foreign.MemorySegment> CAPTURE_STATE_SEGMENT =
+  static final ThreadLocal<java.lang.foreign.MemorySegment> CAPTURE_STATE_SEGMENT =
       ThreadLocal.withInitial(
           () -> java.lang.foreign.Arena.ofAuto().allocate(CAPTURE_STATE_LAYOUT));
 
@@ -460,7 +438,7 @@ public final class MallocOps {
     FOREIGN_EXPORTS.clear();
     PUBLISHED_EXPORT_STUBS.clear();
     RESOLVED_LABELS.clear();
-    DOWNCALL_PLANS.clear();
+    FfiCallSite.clearCache();
     exportStubsDirty = true;
   }
 
@@ -543,7 +521,7 @@ public final class MallocOps {
     return out.toString();
   }
 
-  private static Object lookupForeignExport(String cleanSym) {
+  static Object lookupForeignExport(String cleanSym) {
     return FOREIGN_EXPORTS.get(cleanSym);
   }
 
@@ -623,7 +601,7 @@ public final class MallocOps {
     }
   }
 
-  private static java.lang.foreign.MemorySegment toNativeAddress(Object arg) {
+  static java.lang.foreign.MemorySegment toNativeAddress(Object arg) {
     return toNativeAddress(
         arg, new java.util.ArrayList<>(), new java.util.IdentityHashMap<>());
   }
@@ -645,7 +623,7 @@ public final class MallocOps {
    * a non-pinned {@code ByteArray} view. The caller holds {@code
    * keepAlive} and fences it after the downcall returns.
    */
-  private static java.lang.foreign.MemorySegment toNativeAddress(
+  static java.lang.foreign.MemorySegment toNativeAddress(
       Object arg,
       java.util.List<Object> keepAlive,
       java.util.IdentityHashMap<Object, java.lang.foreign.MemorySegment> aliases) {
@@ -882,7 +860,7 @@ public final class MallocOps {
     }
   }
 
-  private static java.lang.foreign.MemoryLayout layoutForRep(String rep, int gpIndex) {
+  static java.lang.foreign.MemoryLayout layoutForRep(String rep, int gpIndex) {
     return switch (rep) {
       case "int", "word", "int64", "word64" -> java.lang.foreign.ValueLayout.JAVA_LONG;
       case "int32", "word32" -> java.lang.foreign.ValueLayout.JAVA_INT;
@@ -900,7 +878,7 @@ public final class MallocOps {
     };
   }
 
-  private static Object convertArgForRep(
+  static Object convertArgForRep(
       String rep,
       int gpIndex,
       Object raw,
@@ -932,7 +910,7 @@ public final class MallocOps {
     };
   }
 
-  private static Object convertResultForRep(String rep, Object res) {
+  static Object convertResultForRep(String rep, Object res) {
     return switch (rep) {
       case "void" -> null;
       case "int", "word", "int64", "word64" -> ((Number) res).longValue();
@@ -1031,7 +1009,7 @@ public final class MallocOps {
    * unconditionally, including zero, so the native cell always mirrors the
    * Haskell cell after a set.
    */
-  private static void setNativeErrno(int val) {
+  static void setNativeErrno(int val) {
     try {
       nativeErrnoCell()
           .ifPresent(
@@ -1330,210 +1308,76 @@ public final class MallocOps {
       }
       default -> {}
     }
-    // D-072: plan probe BEFORE the signature split products, so a cached
-    // downcall skips splitting, array allocations, symbol resolution, and
-    // descriptor/handle construction on every call.
-    boolean isDynamic = "<dynamic>".equals(symbol);
-    DowncallKey planKey = isDynamic ? null : new DowncallKey(cleanSym, sig);
-    DowncallPlan cachedPlan = planKey == null ? null : DOWNCALL_PLANS.get(planKey);
-    final java.lang.invoke.MethodHandle mh;
-    final String resRep;
-    final String[] rawArgReps;
-    final int startIdx;
-    final int arity;
-    final boolean isCapiPrintf;
-    final int varargStart;
-    final int[] gpIndices;
-    if (cachedPlan != null) {
-      mh = cachedPlan.mh();
-      resRep = cachedPlan.resRep();
-      rawArgReps = cachedPlan.rawArgReps();
-      startIdx = cachedPlan.startIdx();
-      arity = cachedPlan.arity();
-      isCapiPrintf = cachedPlan.isCapiPrintf();
-      varargStart = cachedPlan.varargStart();
-      gpIndices = cachedPlan.gpIndices();
-    } else {
-      int arrow = sig.indexOf("->");
-      if (arrow < 0) {
-        throw new IllegalStateException("REFUSED: malformed FFI signature " + sig);
-      }
-      String argPart = sig.substring(0, arrow).trim();
-      resRep = sig.substring(arrow + 2).trim();
-      rawArgReps = argPart.isEmpty() ? new String[0] : argPart.split(",");
-      startIdx = isDynamic ? 1 : 0;
-      arity = rawArgReps.length - startIdx;
-      isCapiPrintf =
-          !isDynamic
-              && ((symbol.startsWith("ghczuwrapperZC")
-                      && !hasDirectSymbol(symbol)
-                      && (symbol.endsWith("ZCprintf")
-                          || symbol.endsWith("ZCwprintf")
-                          || symbol.endsWith("ZCfprintf")
-                          || symbol.endsWith("ZCsprintf")
-                          || symbol.endsWith("ZCsnprintf")
-                          || symbol.endsWith("ZCfcntl"))
-                      && arity >= 1)
-                  || (("open".equals(symbol) || "fcntl".equals(symbol)) && arity >= 3));
-      varargStart =
-          (symbol.endsWith("ZCfprintf")
-                      || symbol.endsWith("ZCsprintf")
-                      || symbol.endsWith("ZCfcntl")
-                      || "open".equals(symbol)
-                      || "fcntl".equals(symbol))
-                  && arity >= 2
-              ? 2
-              : (symbol.endsWith("ZCsnprintf") && arity >= 3 ? 3 : 1);
-      // D-072: effective per-arg reps and GP indices are cheap to derive;
-      // the symbol resolution and descriptor build below are not, so they
-      // run only on a cache miss.
-      String[] effReps = new String[arity];
-      int[] gp = new int[arity];
-      {
-        int gpCount = 0;
-        for (int i = 0; i < arity; i++) {
-          String rep = rawArgReps[startIdx + i];
-          if (isCapiPrintf && i >= varargStart) {
-            rep =
-                switch (rep) {
-                  case "int8", "word8", "int16", "word16" -> "int32";
-                  case "float" -> "double";
-                  default -> rep;
-                };
-          }
-          effReps[i] = rep;
-          boolean isFp = "float".equals(rep) || "double".equals(rep);
-          gp[i] = isFp ? -1 : gpCount++;
-        }
-      }
-      gpIndices = gp;
-      java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
-      java.lang.foreign.MemorySegment targetSeg;
-      if (isDynamic) {
-        targetSeg = toNativeAddress(args[0]);
-        AdjustorEntry adj = ADJUSTOR_MAP.get(targetSeg.address());
-        if (adj != null) {
-          return invokeForeignExport(
-              StablePtrOps.deRef(adj.hptr()), rawArgReps, startIdx, resRep, args);
-        }
-      } else {
-        java.util.Optional<java.lang.foreign.MemorySegment> opt = findSymbolOpt(cleanSym);
-        if (opt.isPresent()) {
-          targetSeg = opt.get();
-        } else {
-          Object exportClosure = lookupForeignExport(cleanSym);
-          if (exportClosure != null) {
-            return invokeForeignExport(exportClosure, rawArgReps, startIdx, resRep, args);
-          }
-          throw new IllegalStateException("REFUSED: unresolved C symbol " + cleanSym);
-        }
-      }
-      java.lang.foreign.MemoryLayout[] paramLayouts = new java.lang.foreign.MemoryLayout[arity];
-      for (int i = 0; i < arity; i++) {
-        paramLayouts[i] = layoutForRep(effReps[i], gp[i]);
-      }
-      java.lang.foreign.FunctionDescriptor desc =
-          "void".equals(resRep)
-              ? java.lang.foreign.FunctionDescriptor.ofVoid(paramLayouts)
-              : java.lang.foreign.FunctionDescriptor.of(layoutForRep(resRep, -1), paramLayouts);
-      java.lang.invoke.MethodHandle fresh;
-      if (isDynamic) {
-        fresh = linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
-        mh = fresh;
-      } else {
-        fresh =
-            isCapiPrintf
-                ? linker.downcallHandle(
-                    targetSeg,
-                    desc,
-                    java.lang.foreign.Linker.Option.firstVariadicArg(varargStart),
-                    CAPTURE_ERRNO)
-                : linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
-        DowncallPlan freshPlan =
-            new DowncallPlan(
-                fresh, resRep, rawArgReps, startIdx, arity, isCapiPrintf, varargStart, gp);
-        DowncallPlan raced = DOWNCALL_PLANS.putIfAbsent(planKey, freshPlan);
-        mh = raced != null ? raced.mh() : fresh;
-      }
+    // WT-1B: the cached FfiCallSite holds the pre-classified SpecialKind
+    // and the pre-bound symbol address, descriptor, and errno-capturing
+    // handle, so the hot path skips the split, the lookups, and the handle
+    // construction on every call (retiring the D-072 plan cache).
+    return FfiCallSite.lookupSig(symbol, sig).invoke(args);
+  }
+
+  /**
+   * WT-1B: look up (or construct and cache) the pre-bound call site for
+   * {@code (symbol, resultRep, argReps)}. The {@code SpecialKind}, symbol
+   * address, descriptor, and downcall handles are fixed at construction.
+   */
+  public static FfiCallSite lookupCallSite(String symbol, int resultRep, int[] argReps) {
+    return FfiCallSite.lookup(symbol, resultRep, argReps);
+  }
+
+  /** WT-1B: primitive fast path for 0-{@code long} C calls returning a word. */
+  public static long invokeForeignLong0(String symbol, int resultRep) {
+    return FfiCallSite.invokeForeignLong0(symbol, resultRep);
+  }
+
+  /** WT-1B: primitive fast path for 1-{@code long} C calls returning a word. */
+  public static long invokeForeignLong1(String symbol, int resultRep, int arg0Rep, long a0) {
+    return FfiCallSite.invokeForeignLong1(symbol, resultRep, arg0Rep, a0);
+  }
+
+  /** WT-1B: primitive fast path for 2-{@code long} C calls returning a word. */
+  public static long invokeForeignLong2(
+      String symbol, int resultRep, int arg0Rep, int arg1Rep, long a0, long a1) {
+    return FfiCallSite.invokeForeignLong2(symbol, resultRep, arg0Rep, arg1Rep, a0, a1);
+  }
+
+  /** WT-1B: primitive fast path for 3-{@code long} C calls returning a word. */
+  public static long invokeForeignLong3(
+      String symbol,
+      int resultRep,
+      int arg0Rep,
+      int arg1Rep,
+      int arg2Rep,
+      long a0,
+      long a1,
+      long a2) {
+    return FfiCallSite.invokeForeignLong3(symbol, resultRep, arg0Rep, arg1Rep, arg2Rep, a0, a1, a2);
+  }
+
+  /** WT-1B: primitive fast path for 1-{@code long} C calls returning void. */
+  public static void invokeForeignVoid1(String symbol, int arg0Rep, long a0) {
+    FfiCallSite.invokeForeignVoid1(symbol, arg0Rep, a0);
+  }
+
+  /** WT-1B: primitive fast path for 2-{@code long} C calls returning void. */
+  public static void invokeForeignVoid2(String symbol, int arg0Rep, int arg1Rep, long a0, long a1) {
+    FfiCallSite.invokeForeignVoid2(symbol, arg0Rep, arg1Rep, a0, a1);
+  }
+
+  /**
+   * WT-1B: nullable adjustor behind a dynamic function-pointer address.
+   * {@link FfiCallSite} compares against {@link #NO_ADJUSTOR} (never a
+   * legal downcall result alias) to detect absence; a present entry is
+   * invoked exactly like the legacy dynamic path.
+   */
+  static final Object NO_ADJUSTOR = new Object();
+
+  static Object tryDynamicAdjustor(
+      long address, String[] rawArgReps, int startIdx, String resRep, Object[] args) {
+    AdjustorEntry adj = ADJUSTOR_MAP.get(address);
+    if (adj == null) {
+      return NO_ADJUSTOR;
     }
-    java.util.List<ByteArray> pinnedTemp = new java.util.ArrayList<>();
-    // INV-FFI-002: every temporary owner materialized while converting
-    // arguments (auto arenas, ephemeral buffers, pointer tables) stays
-    // reachable through call completion; repeated references share one
-    // materialization through aliases.
-    java.util.List<Object> keepAlive = new java.util.ArrayList<>();
-    java.util.IdentityHashMap<Object, java.lang.foreign.MemorySegment> aliases =
-        new java.util.IdentityHashMap<>();
-    Object[] callArgs = new Object[arity];
-    for (int i = 0; i < arity; i++) {
-      String rep = rawArgReps[startIdx + i];
-      if (isCapiPrintf && i >= varargStart) {
-        callArgs[i] =
-            switch (rep) {
-              case "int8" -> Integer.valueOf((byte) ((Number) args[startIdx + i]).longValue());
-              case "word8" ->
-                  Integer.valueOf((int) (((Number) args[startIdx + i]).longValue() & 0xffL));
-              case "int16" -> Integer.valueOf((short) ((Number) args[startIdx + i]).longValue());
-              case "word16" ->
-                  Integer.valueOf((int) (((Number) args[startIdx + i]).longValue() & 0xffffL));
-              case "float" ->
-                  Double.valueOf(
-                      Float.intBitsToFloat((int) ((Number) args[startIdx + i]).longValue()));
-              default ->
-                  convertArgForRep(
-                      rep, gpIndices[i], args[startIdx + i], pinnedTemp, keepAlive, aliases);
-            };
-      } else {
-        callArgs[i] =
-            convertArgForRep(
-                rep, gpIndices[i], args[startIdx + i], pinnedTemp, keepAlive, aliases);
-      }
-    }
-    try {
-      // D-052/F4: publish the Haskell errno to the native cell before the
-      // downcall — unconditionally, including zero — so C code reading
-      // errno observes the last __hscore_set_errno. The capture segment
-      // leads the handle's parameter list (F4), and native code fills it
-      // with the thread's errno immediately after the target returns, so
-      // the read below observes the call's errno without crossing the JVM
-      // boundary a second time.
-      int preErrno = DeviceErrno.get();
-      java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
-      setNativeErrno(preErrno);
-      Object[] capturedArgs = new Object[callArgs.length + 1];
-      capturedArgs[0] = errnoState;
-      System.arraycopy(callArgs, 0, capturedArgs, 1, callArgs.length);
-      Object res = mh.invokeWithArguments(capturedArgs);
-      // F4: read the captured cell — before flushCStdio or any other
-      // helper that might touch errno, and regardless of return type or
-      // value (void, LONG_MAX, 0, -1, null): void functions setting errno
-      // and strtol overflow would otherwise be missed.
-      int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-      DeviceErrno.set(postErrno);
-      flushCStdio();
-      setNativeErrno(postErrno);
-      Object libcHeap = wrapLibcHeapResult(cleanSym, resRep, res, args, startIdx);
-      Object conv = libcHeap != null ? libcHeap : convertResultForRep(resRep, res);
-      Fiber curFiber = DeviceErrno.BOUND.get();
-      if (curFiber != null
-          && (curFiber.raised != null
-              || (curFiber.scheduler != null && curFiber.scheduler.exitRequest != null))) {
-        return conv;
-      }
-      return conv;
-    } catch (Throwable t) {
-      throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
-    } finally {
-      for (ByteArray ba : pinnedTemp) {
-        try {
-          ba.unpin();
-        } catch (RuntimeException ignored) {
-        }
-      }
-      // No backing buffer or auto arena is collected before the native
-      // call finishes.
-      java.lang.ref.Reference.reachabilityFence(keepAlive);
-    }
+    return invokeForeignExport(StablePtrOps.deRef(adj.hptr()), rawArgReps, startIdx, resRep, args);
   }
 
   private static Addr createAdjustorStub(Object hptr, Object typeStrArg) {
@@ -1870,7 +1714,7 @@ public final class MallocOps {
     };
   }
 
-  private static Object invokeForeignExport(
+  static Object invokeForeignExport(
       Object exportClosure, String[] rawArgReps, int startIdx, String resRep, Object[] args) {
     int arity = rawArgReps.length - startIdx;
     Object[] boxedArgs = new Object[arity];

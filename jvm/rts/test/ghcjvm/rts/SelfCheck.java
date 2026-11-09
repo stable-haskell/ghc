@@ -95,6 +95,20 @@ public final class SelfCheck {
       FAILURES.add("RtsIfaceCheck");
     }
     SpecializedConPerfCheck.main(new String[0]);
+    // WT-1B: run the FFI MethodHandle check when present. Reflection (never
+    // a direct call) keeps this file conflict-free for parallel workers;
+    // standalone runs via `... ghcjvm.rts.FfiMethodHandlePerfCheck`.
+    try {
+      Object perfStatus =
+          Class.forName("ghcjvm.rts.FfiMethodHandlePerfCheck").getMethod("run").invoke(null);
+      if (!(perfStatus instanceof Integer ok) || ok.intValue() != 0) {
+        FAILURES.add("FfiMethodHandlePerfCheck");
+      }
+    } catch (ClassNotFoundException absent) {
+      // Standalone-only run; nothing to add.
+    } catch (ReflectiveOperationException e) {
+      FAILURES.add("FfiMethodHandlePerfCheck");
+    }
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
