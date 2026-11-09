@@ -76,10 +76,29 @@ public final class ByteArrayPointerOps {
    * frozen F-A2 element load.
    */
   public static Addr indexAddrArray(Object carrier, long index) {
+    Addr base = immutableBase(carrier, "indexAddrArray#");
+    // D-110: alignment + registered F-A2 cell first; only raw-word decode
+    // when allowUserFfi and no cell is registered at the offset.
+    long at;
+    try {
+      at = Math.addExact(base.token, Math.multiplyExact(index, 8L));
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*8");
+    }
+    if ((at & 7L) != 0L) {
+      throw new IllegalStateException(
+          "REFUSED: indexAddrArray# at unaligned cell " + at);
+    }
+    if (base.owner instanceof NativeSegment seg) {
+      NativeSegment.PointerCellTable table = seg.pointerCells();
+      if (table != null && table.cells().containsKey(at)) {
+        return base.readAddrOff(index);
+      }
+    }
     if (useRawWords()) {
       return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
     }
-    return immutableBase(carrier, "indexAddrArray#").readAddrOff(index);
+    return base.readAddrOff(index);
   }
 
   /**
@@ -88,10 +107,27 @@ public final class ByteArrayPointerOps {
    * frozen F-A2 element load.
    */
   public static Addr readAddrArray(Object carrier, long index) {
+    Addr base = mutableBase(carrier, "readAddrArray#");
+    long at;
+    try {
+      at = Math.addExact(base.token, Math.multiplyExact(index, 8L));
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*8");
+    }
+    if ((at & 7L) != 0L) {
+      throw new IllegalStateException(
+          "REFUSED: readAddrArray# at unaligned cell " + at);
+    }
+    if (base.owner instanceof NativeSegment seg) {
+      NativeSegment.PointerCellTable table = seg.pointerCells();
+      if (table != null && table.cells().containsKey(at)) {
+        return base.readAddrOff(index);
+      }
+    }
     if (useRawWords()) {
       return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
     }
-    return mutableBase(carrier, "readAddrArray#").readAddrOff(index);
+    return base.readAddrOff(index);
   }
 
   /**

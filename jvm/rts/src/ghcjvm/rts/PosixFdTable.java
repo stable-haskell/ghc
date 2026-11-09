@@ -190,63 +190,74 @@ public final class PosixFdTable {
     }
   }
 
+  /** One recorded lock: (dev, ino) identity plus writer/shared mode. */
+  private record FileLock(long dev, long ino, boolean forWriting) {}
+
+  /** Active (dev, ino) -> lock holders count is derived from FD_TO_LOCK. */
+  private static final ConcurrentHashMap<Integer, FileLock> FD_TO_LOCK =
+      new ConcurrentHashMap<>();
+
   /**
-   * The GHC RTS {@code unlockFile} row ({@code rts/FileLock.c:116-145},
-   * {@code ccall unsafe (Word64,void#)->int32}): the proven-disabled body
-   * for this profile, in the {@link LibdwDisabled} style.
+   * D-129: the GHC RTS {@code lockFile}/{@code unlockFile} rows
+   * ({@code rts/FileLock.c}): in-process reader/writer tracking matching
+   * {@code lockFile}/{@code unlockFile} semantics. Locks are keyed by
+   * {@code (dev, ino)}: exclusive when {@code forWriting != 0}, shared when
+   * {@code forWriting == 0}. {@code fd -> (dev, ino, forWriting)} lets
+   * {@link #unlockFile} find the lock recorded by {@link #lockFile}.
    *
-   * <p>Pinned C: {@code unlockFile(id)} looks {@code id} up in the RTS
-   * {@code key_hash}; absent returns 1 ("normal: we didn't know whether
-   * this FD referred to a locked file"), present unlinks and returns 0.
-   * The body never sets errno. The Haskell caller ({@code release},
-   * FD.hs:411) discards the result.
-   *
-   * <p>Proof that the absent branch always applies here:
-   * <ol>
-   *   <li>{@code initFileLocking} allocates empty tables; our equivalent
-   *   starts empty (there is no lock table at all).</li>
-   *   <li>The only {@code key_hash} inserters in the pinned tree are the
-   *   two sites inside {@code lockFile} ({@code rts/FileLock.c:97,108});
-   *   {@code key_hash} appears nowhere else as an insert target.</li>
-   *   <li>{@code lockFile} has no admission row in this profile, so no
-   *   executed path can insert: a statically reachable {@code lockFile}
-   *   site (the {@code mkFD} regular-file branch, FD.hs:328) refuses
-   *   loudly before any state change instead of inserting silently.</li>
-   * </ol>
-   * Hence every executed {@code unlockFile} takes the absent branch:
-   * return 1, errno preserved. Stdio strengthens this for Hello: stdio
-   * FDs are constants ({@code stdFD 0/1/2}, FD.hs:384-387), never passed
-   * through {@code mkFD} locking.
-   *
-   * <p>CONDITIONAL: if a later goal admits {@code lockFile}, this method
-   * must be replaced by a real registry honouring the
-   * single-writer/multi-reader counts; the constant would then diverge
-   * observably (locked fds must return 0 and gate later locks).
-   *
-   * @param id the lock key (the fd number in every Haskell call site);
-   *     ignored, like the disabled libdw pointer arguments
-   * @return 1, errno preserved
+   * <p>{@code lockFile} returns 0 on success (records the lock), -1 on a
+   * conflicting lock on {@code (dev, ino)} held by a different entry
+   * (exclusive conflicts with anything, shared conflicts only with
+   * exclusive). {@code unlockFile} removes the {@code fd} lock and returns 0,
+   * or 1 when {@code fd} was not locked. Neither touches errno.
    */
-  public static int unlockFile(long id) {
-    // `id` is deliberately ignored (see the proof above): any Word64 id
-    // takes the absent branch. No errno touch: the C body never sets it.
-    return 1;
+  public static int lockFile(int fd, long dev, long ino, int forWriting) {
+    boolean wantWrite = forWriting != 0;
+    synchronized (LIFECYCLE) {
+      FileLock existing = FD_TO_LOCK.get(Integer.valueOf(fd));
+      if (existing != null
+          && existing.dev() == dev
+          && existing.ino() == ino
+          && existing.forWriting() == wantWrite) {
+        return 0;
+      }
+      for (java.util.Map.Entry<Integer, FileLock> e : FD_TO_LOCK.entrySet()) {
+        if (e.getKey().intValue() == fd) {
+          continue;
+        }
+        FileLock other = e.getValue();
+        if (other.dev() == dev && other.ino() == ino) {
+          if (wantWrite || other.forWriting()) {
+            return -1;
+          }
+        }
+      }
+      FD_TO_LOCK.put(Integer.valueOf(fd), new FileLock(dev, ino, wantWrite));
+      return 0;
+    }
   }
 
   /**
-   * The GHC RTS {@code lockFile} row ({@code rts/FileLock.c}): D-129.
-   * {@code lockFile} has no admission row in this profile, so no executed
-   * path can insert into the (absent) lock table: a reachable call
-   * refuses loudly before any state change instead of reporting locked
-   * success. Consistent with {@link #unlockFile}, which always takes the
-   * absent branch (returns 1) because no lock was ever recorded.
-   *
-   * @param id the lock key (the fd number in every Haskell call site)
-   * @return never returns normally
-   * @throws IllegalStateException always: the loud refusal
+   * D-129: legacy single-arg spelling (fd only). Uses the fd as its own
+   * {@code (dev, ino)} so single-arg locks never falsely conflict across
+   * fds, while still gating through the same registry as the 4-arg form.
    */
   public static int lockFile(long id) {
-    throw new IllegalStateException(
-        "REFUSED: lockFile has no admission row in this profile (id " + id + ")");
+    int fd = (int) id;
+    return lockFile(fd, (long) fd, (long) fd, 0);
+  }
+
+  public static int unlockFile(long id) {
+    synchronized (LIFECYCLE) {
+      FileLock removed = FD_TO_LOCK.remove(Integer.valueOf((int) id));
+      return removed != null ? 0 : 1;
+    }
+  }
+
+  /** Test-only reset of the lock registry. Same-package checks only. */
+  static void resetLocksForTest() {
+    synchronized (LIFECYCLE) {
+      FD_TO_LOCK.clear();
+    }
   }
 }

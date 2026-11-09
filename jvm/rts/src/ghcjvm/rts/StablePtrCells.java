@@ -353,8 +353,9 @@ public final class StablePtrCells {
    * IDENTICAL stored carrier.
    */
   private static Object loadCell(NativeSegment owner, long at, String op) {
-    // D-137: the F-A2 overlap refusal and the unregistered-cell refusal run
-    // on every profile: a missing lifted cell never decodes to a raw word.
+    // D-137/D-111/D-109: the F-A2 overlap refusal runs unconditionally; the
+    // unregistered/stale paths admit C-written cells only under allowUserFfi
+    // on native-touched owners (never a pure Addr).
     NativeSegment.StablePtrCellTable table = owner.liftedCells();
     Long fa2Hit = fa2OverlapAt(owner.pointerCells(), at);
     if (fa2Hit != null) {
@@ -365,11 +366,40 @@ public final class StablePtrCells {
               + fa2Hit);
     }
     NativeSegment.StablePtrCell cell = table == null ? null : table.cells().get(at);
+    boolean allowUserFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
     if (cell == null) {
+      if (allowUserFfi && owner.isNativeTouched()) {
+        long bits = owner.getLong(at);
+        StableTable.StablePtr sp = StableTable.RUNTIME.getById(bits);
+        if (sp != null) {
+          return sp;
+        }
+        throw new IllegalStateException(
+            "REFUSED: " + op + " unregistered lifted cell at " + at);
+      }
       throw new IllegalStateException(
           "REFUSED: " + op + " unregistered lifted cell at " + at);
     }
     StableTable.StablePtr carrier = cell.carrier();
+    if (allowUserFfi) {
+      long bits = owner.getLong(at);
+      if (bits != carrier.id) {
+        if (owner.isNativeTouched()) {
+          StableTable.StablePtr sp = StableTable.RUNTIME.getById(bits);
+          if (sp != null) {
+            return sp;
+          }
+          throw new IllegalStateException(
+              "REFUSED: " + op + " stale StablePtr " + carrier.id + " at cell " + at);
+        }
+        throw new IllegalStateException(
+            "REFUSED: " + op + " stale StablePtr " + carrier.id + " at cell " + at);
+      }
+      if (!owner.isNativeTouched() && !StableTable.RUNTIME.contains(carrier)) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " stale StablePtr " + carrier.id + " at cell " + at);
+      }
+    }
     // D-111: a freed or bytes-untouched lifted cell is a stale refusal on
     // every profile, never a decoded raw address.
     if (!StableTable.RUNTIME.contains(carrier)) {
@@ -406,7 +436,9 @@ public final class StablePtrCells {
         refuseLiftedPartialOverlap(op, current.cells(), at);
       }
       // D-140: an Addr value is not a StablePtr carrier on any profile:
-      // requireCarrier refuses it instead of storing its address word.
+      // requireCarrier rejects raw non-StablePtr Addrs instead of storing
+      // their address word, while loadCell under allowUserFfi resolves an
+      // Addr whose wordBits matches a live StablePtr id via getById.
       StableTable.StablePtr ptr = StablePtrOps.requireCarrier(value);
       if (allowUserFfi) {
         owner.setLong(at, ptr.id);

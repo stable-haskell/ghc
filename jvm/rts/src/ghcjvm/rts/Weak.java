@@ -583,6 +583,18 @@ public final class Weak {
     }
   }
 
+  /**
+   * D-099 batch pre-validation: validate this weak's C finalizers without
+   * claiming, so a multi-weak batch throws before ANY weak is claimed.
+   */
+  void validateCFinalizers() {
+    List<CFinalizer> due;
+    synchronized (this) {
+      due = new ArrayList<>(cFinalizers);
+    }
+    validateCFinalizers(due);
+  }
+
   private static boolean isPoolRelease(Addr a) {
     return a.profile == Addr.Profile.PURE
         && a.token == LibdwDisabled.poolReleaseAddress().token;

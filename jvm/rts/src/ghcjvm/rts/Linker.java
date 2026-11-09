@@ -174,11 +174,18 @@ public final class Linker {
    * OPT-14 binding indexes built once at construction so {@link #findEntry},
    * {@link #findRoot}, and {@link #reachExtraExceptionRoots} do not rescan
    * all bindings per lookup. Index misses fall back to the legacy linear
-   * scan, so behavior is identical even for unindexable shapes.
+   * scan, so behavior is identical even for unindexable shapes. Structured
+   * keys (never NUL-delimited strings) so embedded {@code \u0000} can never
+   * collide.
    */
-  private final Map<String, Binding> entryIndex = new HashMap<>();
-  private final Set<String> ambiguousEntries = new HashSet<>();
-  private final Map<String, Binding> rootIndex = new HashMap<>();
+  record EntryKey(String module, String name) {}
+
+  record RootKey(
+      String declaringModule, String entity, String unit, String module, String name, String ns) {}
+
+  private final Map<EntryKey, Binding> entryIndex = new HashMap<>();
+  private final Set<EntryKey> ambiguousEntries = new HashSet<>();
+  private final Map<RootKey, Binding> rootIndex = new HashMap<>();
   private final List<Binding> fstableExports = new ArrayList<>();
   /** OPT-14: memoized {@link #prettyKey} renders (parse once per distinct key). */
   private final Map<String, String> prettyCache = new HashMap<>();
@@ -321,8 +328,10 @@ public final class Linker {
   }
 
   /**
-   * OPT-14: index exported bindings once at construction. Keys use {@code \0}
-   * separators (NUL cannot appear in JSON-rendered identities).
+   * OPT-14: index exported bindings once at construction. Structured keys
+   * (never NUL-delimited strings) so embedded {@code \u0000} can never
+   * collide. Every {@code $fstableZC} binding reaches
+   * {@link #fstableExports}, even on duplicate {@code (module, name)}.
    */
   private void buildLookupIndexes() throws Json.Refused {
     for (Binding b : bindings.values()) {
@@ -332,33 +341,31 @@ public final class Linker {
       } catch (Json.Refused unparseable) {
         continue;
       }
-      if (id.containsKey("ord")) {
-        continue;
-      }
+      boolean hasOrd = id.containsKey("ord");
       Object modObj = id.get("module");
       Object nameObj = id.get("name");
-      if (modObj instanceof String idMod && nameObj instanceof String idName) {
+      if (!hasOrd && modObj instanceof String idMod && nameObj instanceof String idName) {
         if (b.module().equals(idMod)) {
-          String ek = idMod + "\0" + idName;
-          if (ambiguousEntries.contains(ek)) {
-            continue;
-          }
-          Binding prior = entryIndex.putIfAbsent(ek, b);
-          if (prior != null && prior != b) {
-            entryIndex.remove(ek);
-            ambiguousEntries.add(ek);
+          EntryKey ek = new EntryKey(idMod, idName);
+          if (!ambiguousEntries.contains(ek)) {
+            Binding prior = entryIndex.putIfAbsent(ek, b);
+            if (prior != null && prior != b) {
+              entryIndex.remove(ek);
+              ambiguousEntries.add(ek);
+            }
           }
         }
       }
       Object entObj = id.get("entity");
       Object unitObj = id.get("unit");
       Object nsObj = id.get("ns");
-      if (modObj instanceof String idMod2
+      if (!hasOrd
+          && modObj instanceof String idMod2
           && nameObj instanceof String idName2
           && entObj instanceof String ent
           && unitObj instanceof String unit
           && nsObj instanceof String ns) {
-        String rk = b.module() + "\0" + ent + "\0" + unit + "\0" + idMod2 + "\0" + idName2 + "\0" + ns;
+        RootKey rk = new RootKey(b.module(), ent, unit, idMod2, idName2, ns);
         rootIndex.putIfAbsent(rk, b);
       }
       if (nameObj instanceof String nm && nm.startsWith("$fstableZC")) {
@@ -382,7 +389,7 @@ public final class Linker {
   private Binding findEntry(String module, String name) throws Refused, Json.Refused {
     // OPT-14: O(1) index probe; misses and unindexable shapes fall back to
     // the legacy scan so behavior is identical.
-    String ek = module + "\0" + name;
+    EntryKey ek = new EntryKey(module, name);
     if (ambiguousEntries.contains(ek)) {
       throw new Refused("ambiguous entry " + module + "." + name);
     }
@@ -427,7 +434,7 @@ public final class Linker {
         && rootId.get("name") instanceof String rName
         && rootId.get("ns") instanceof String rNs) {
       Binding indexed =
-          rootIndex.get(declaringModule + "\0" + rEnt + "\0" + rUnit + "\0" + rMod + "\0" + rName + "\0" + rNs);
+          rootIndex.get(new RootKey(declaringModule, rEnt, rUnit, rMod, rName, rNs));
       if (indexed != null) {
         return indexed;
       }
@@ -1943,9 +1950,14 @@ public final class Linker {
    */
   private static Object labelValue(String key, String name, String what) throws Refused {
     // D-090: the disabled stubs apply to function labels only, matching
-    // Codegen.loadLabelLiteral. Legacy manifests record no "what" and keep
-    // the stub behavior; a recorded data label resolves natively.
+    // Codegen.loadLabelLiteral. A recorded data "what" resolves natively via
+    // MallocOps.resolveLabel under allowUserFfi; legacy manifests with no
+    // "what" check the native symbol first and resolve it when present.
     boolean isFunction = what == null || "function".equals(what);
+    boolean allowUserFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
+    if (allowUserFfi && "data".equals(what) && name != null && !name.isEmpty()) {
+      return MallocOps.resolveLabel(name);
+    }
     if (isFunction) {
       if ("libdwPoolRelease".equals(name)) {
         return LibdwDisabled.poolReleaseAddress();
@@ -1954,7 +1966,12 @@ public final class Linker {
         return LibdwDisabled.backtraceFreeAddress();
       }
     }
-    if (Boolean.getBoolean("ghcjvm.allowUserFfi")
+    if (allowUserFfi && what == null && name != null && !name.isEmpty()) {
+      if (MallocOps.findSymbolOpt(name).isPresent()) {
+        return MallocOps.resolveLabel(name);
+      }
+    }
+    if (allowUserFfi
         && name != null
         && !name.isEmpty()
         && !"enabled_capabilities".equals(name)

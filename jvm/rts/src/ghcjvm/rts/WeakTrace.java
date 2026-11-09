@@ -629,6 +629,12 @@ public final class WeakTrace {
       ArrayList<Weak> claimed = new ArrayList<>(deaths.size());
       ArrayList<Death> records = new ArrayList<>(deaths.size());
       ledger.beforeCommit(deaths.size());
+      // D-099: pre-validate every dead weak's C finalizers BEFORE the claiming
+      // loop, so an invalid finalizer in a multi-weak batch throws before ANY
+      // weak is claimed (no lost Haskell Death record).
+      for (Weak w : deaths) {
+        w.validateCFinalizers();
+      }
       for (Weak w : deaths) {
         Death d = Weak.claimPassDeath(w);
         if (d == null) {

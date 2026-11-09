@@ -32,6 +32,10 @@ public final class NativeSegment implements AutoCloseable {
   private final Arena arena; // null for borrowed direct-buffer storage
   private final MemorySegment segment;
   private final boolean externalBorrow;
+  /** D-069/D-083: libc-heap borrow (calloc/malloc/realloc/...) — freeable via libc free. */
+  private final boolean libcHeapBorrow;
+  /** D-109/D-137: set when C may have written through this owner (downcall arg or external borrow). */
+  private volatile boolean nativeTouched;
   /** CAS close: concurrent closers must not double-close the arena (MM-6). */
   private final AtomicBoolean closed = new AtomicBoolean(false);
   /** Storage-only atomic envelope + gate for this owner's allocation. */
@@ -42,6 +46,7 @@ public final class NativeSegment implements AutoCloseable {
     // (W1.14 / MM-6). Confined arenas throw WrongThreadException off-creator.
     this.arena = Arena.ofShared();
     this.externalBorrow = false;
+    this.libcHeapBorrow = false;
     MemorySegment envelope = arena.allocate(paddedBytes(bytes), 8);
     if ((envelope.address() & 7L) != 0L) {
       throw new AssertionError("native segment envelope misaligned");
@@ -55,9 +60,17 @@ public final class NativeSegment implements AutoCloseable {
   }
 
   private NativeSegment(MemorySegment borrowed, boolean externalBorrow) {
+    this(borrowed, externalBorrow, false);
+  }
+
+  private NativeSegment(MemorySegment borrowed, boolean externalBorrow, boolean libcHeapBorrow) {
     this.arena = null;
     this.segment = borrowed;
     this.externalBorrow = externalBorrow;
+    this.libcHeapBorrow = libcHeapBorrow;
+    if (externalBorrow) {
+      this.nativeTouched = true;
+    }
     // Unpadded raw borrow: the exact span is its own envelope (narrow tails
     // whose cover would overhang stay held), with a dedicated fresh gate.
     this.atomicStorage = new AtomicStorage(borrowed, new Object());
@@ -67,6 +80,7 @@ public final class NativeSegment implements AutoCloseable {
     this.arena = null;
     this.segment = exact;
     this.externalBorrow = false;
+    this.libcHeapBorrow = false;
     this.atomicStorage = storage;
   }
 
@@ -122,15 +136,58 @@ public final class NativeSegment implements AutoCloseable {
     if (external == null) {
       throw new IllegalArgumentException("borrowed external segment must not be null");
     }
-    return new NativeSegment(external, true);
+    return new NativeSegment(external, true, false);
+  }
+
+  /**
+   * D-069/D-083: libc-heap borrow for pointers returned by C heap allocators
+   * ({@code calloc}/{@code realloc}/{@code malloc}/{@code strdup}/{@code strndup}/
+   * {@code aligned_alloc}/{@code valloc}/{@code realpath}). Distinct from
+   * {@link #borrowExternal}: {@code libcHeapBorrow} is true, so
+   * {@link MallocOps#free} routes it to libc {@code free} instead of the
+   * borrowed-storage refusal.
+   */
+  static NativeSegment borrowLibcHeap(MemorySegment external) {
+    if (external == null) {
+      throw new IllegalArgumentException("borrowed libc-heap segment must not be null");
+    }
+    return new NativeSegment(external, true, true);
   }
 
   boolean isExternalBorrow() {
     return externalBorrow;
   }
 
+  boolean isLibcHeapBorrow() {
+    return libcHeapBorrow;
+  }
+
   boolean markClosedExternal() {
     return externalBorrow && closed.compareAndSet(false, true);
+  }
+
+  boolean markClosedLibcHeap() {
+    return libcHeapBorrow && closed.compareAndSet(false, true);
+  }
+
+  /** D-111/D-137: mark the old realloc input closed without freeing (C already handled it). */
+  boolean markClosedForRealloc() {
+    return closed.compareAndSet(false, true);
+  }
+
+  /** Raw segment without the open check (libc-free path captures before marking closed). */
+  MemorySegment rawSegment() {
+    return segment;
+  }
+
+  /** D-109/D-137: C may have written through this owner. */
+  void markNativeTouched() {
+    nativeTouched = true;
+  }
+
+  /** D-109/D-137: whether this owner was ever passed to C or borrowed from C. */
+  boolean isNativeTouched() {
+    return nativeTouched;
   }
 
   /**

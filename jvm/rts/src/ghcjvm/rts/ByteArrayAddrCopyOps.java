@@ -130,11 +130,17 @@ public final class ByteArrayAddrCopyOps {
       if (end > (long) payload.length + 1) {
         throw new IndexOutOfBoundsException("fromAddr static src range overruns span");
       }
-      int head = (int) Math.min((long) n, (long) payload.length - start);
+      int head = (int) Math.max(0L, Math.min((long) n, (long) payload.length - start));
+      if (n == 0) {
+        // D-141: zero-length copies validate the destination but never write
+        // a NUL byte (end-exact after the terminator must not write at off-1).
+        d.copyFromSegment(off, MemorySegment.ofArray(payload), 0, 0);
+        return;
+      }
       if (head > 0) {
         d.copyFromSegment(off, MemorySegment.ofArray(payload), start, head);
       } else {
-        // Zero-length or terminator-only: still validate the destination.
+        // Terminator-only: still validate the destination.
         d.copyFromSegment(off, MemorySegment.ofArray(payload), start, 0);
       }
       if (head < n) {

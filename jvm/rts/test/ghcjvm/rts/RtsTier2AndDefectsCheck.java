@@ -29,6 +29,7 @@ import java.util.Map;
  * deterministic in-process probe can observe; they are covered by code
  * review against the cited call sites instead of a probe here.
  */
+@SuppressWarnings("restricted")
 public final class RtsTier2AndDefectsCheck {
   private RtsTier2AndDefectsCheck() {}
 
@@ -162,6 +163,56 @@ public final class RtsTier2AndDefectsCheck {
       ffiLabelRows();
     } catch (Throwable t) {
       check("tier2-ffi-ran", false, t.toString());
+    }
+    try {
+      libcHeapFree();
+    } catch (Throwable t) {
+      check("tier2-libc-ran", false, t.toString());
+    }
+    try {
+      cWrittenAddrCells();
+    } catch (Throwable t) {
+      check("tier2-caddr-ran", false, t.toString());
+    }
+    try {
+      cWrittenStableCells();
+    } catch (Throwable t) {
+      check("tier2-cstable-ran", false, t.toString());
+    }
+    try {
+      fileLockTracking();
+    } catch (Throwable t) {
+      check("tier2-flock-ran", false, t.toString());
+    }
+    try {
+      terminalNoRewrite();
+    } catch (Throwable t) {
+      check("tier2-term-ran", false, t.toString());
+    }
+    try {
+      weakBatchPrevalidation();
+    } catch (Throwable t) {
+      check("tier2-weakbatch-ran", false, t.toString());
+    }
+    try {
+      crossOwnerMinus();
+    } catch (Throwable t) {
+      check("tier2-minus-ran", false, t.toString());
+    }
+    try {
+      heapInfoConcurrent();
+    } catch (Throwable t) {
+      check("tier2-heapconc-ran", false, t.toString());
+    }
+    try {
+      linkerStructuredKeys();
+    } catch (Throwable t) {
+      check("tier2-linkkey-ran", false, t.toString());
+    }
+    try {
+      staticCopyZeroNoNul();
+    } catch (Throwable t) {
+      check("tier2-static0-ran", false, t.toString());
     }
     return FAILURES.size();
   }
@@ -882,15 +933,20 @@ public final class RtsTier2AndDefectsCheck {
   // ---------------------------------------------------------- D-129/D-130/D-131
 
   private static void ffiLabelRows() {
-    // D-129: lockFile has no admission row: it refuses loudly instead of
-    // reporting locked success.
-    boolean lockThrew = false;
+    // D-129: lockFile records an in-process lock (mkFD regular-file branch).
+    PosixFdTable.resetLocksForTest();
     try {
-      MallocOps.invokeForeign("lockFile", "int64->int32", new Object[] {3L});
-    } catch (IllegalStateException e) {
-      lockThrew = e.getMessage() != null && e.getMessage().contains("REFUSED");
+      long rc =
+          ((Number) MallocOps.invokeForeign("lockFile", "int64->int32", new Object[] {3L}))
+              .longValue();
+      check("d129-lockfile-tracks", rc == 0L, "lockFile rc=" + rc);
+      long un =
+          ((Number) MallocOps.invokeForeign("unlockFile", "int64->int32", new Object[] {3L}))
+              .longValue();
+      check("d129-unlockfile-tracks", un == 0L, "unlockFile rc=" + un);
+    } finally {
+      PosixFdTable.resetLocksForTest();
     }
-    check("d129-lockfile-refused", lockThrew, "lockFile reported success");
     // D-130: st_mtime validates the stat carrier like statSize/statMode.
     expectRefused("d130-pure-refused", () -> PosixTermOps.statMtime(Addr.pure(8L)));
     NativeSegment seg = new NativeSegment(8);
@@ -907,5 +963,322 @@ public final class RtsTier2AndDefectsCheck {
       zdThrew = e.getMessage() != null && e.getMessage().contains("REFUSED");
     }
     check("d131-zd-refused", zdThrew, "unresolved label did not refuse");
+  }
+
+  // ---------------------------------------------------------- Finding 1 (D-069/D-083)
+
+  private static void libcHeapFree() {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      NativeSegment ext = NativeSegment.borrowExternal(
+          java.lang.foreign.MemorySegment.ofAddress(0x10000L));
+      check("f1-external-not-libc", !ext.isLibcHeapBorrow() && ext.isNativeTouched(),
+          "borrowExternal flags");
+      expectRefused("f1-external-still-refused", () -> MallocOps.free(ext.addr(0)));
+      NativeSegment libc = NativeSegment.borrowLibcHeap(
+          java.lang.foreign.MemorySegment.ofAddress(0x20000L).reinterpret(8));
+      check("f1-libc-flag", libc.isLibcHeapBorrow() && libc.isNativeTouched(), "libc flags");
+      Object out = MallocOps.invokeForeign("malloc", "word64->addr", new Object[] {8L});
+      if (out instanceof Addr a && a.owner instanceof NativeSegment seg) {
+        check("f1-malloc-libc", seg.isLibcHeapBorrow(), "malloc must be libc borrow");
+        MallocOps.free(a);
+        check("f1-malloc-free", seg.isClosed(), "malloc free must close");
+        MallocOps.free(a);
+        check("f1-malloc-double-noop", true, "");
+      } else {
+        check("f1-malloc-addr", false, "malloc did not return native Addr: " + out);
+      }
+    } finally {
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- Finding 2 (D-109/D-137)
+
+  private static void cWrittenAddrCells() {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      NativeSegment seg = new NativeSegment(16);
+      try {
+        Addr base = seg.addr(0);
+        base.writeInt64Off(0, 0x12345678L);
+        boolean threw = false;
+        try {
+          base.readAddrOff(0);
+        } catch (IllegalStateException e) {
+          threw = e.getMessage() != null && e.getMessage().contains("unregistered");
+        }
+        check("f2-untouched-refused", threw, "untouched word decoded");
+        seg.markNativeTouched();
+        Addr got = base.readAddrOff(0);
+        check("f2-touched-native", got != null && got.profile == Addr.Profile.NATIVE,
+            "touched must decode NATIVE, got " + got);
+      } finally {
+        seg.close();
+      }
+    } finally {
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- Finding 3 (D-109/D-111/D-137)
+
+  private static void cWrittenStableCells() {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      NativeSegment seg = new NativeSegment(32);
+      try {
+        Addr base = seg.addr(0);
+        boolean threw = false;
+        try {
+          StablePtrCells.indexStablePtrOffAddr(base, 0);
+        } catch (IllegalStateException e) {
+          threw = e.getMessage() != null && e.getMessage().contains("unregistered");
+        }
+        check("f3-untouched-refused", threw, "untouched lifted decoded");
+        StableTable.StablePtr sp = StableTable.RUNTIME.mkPtr("f3-key");
+        try {
+          seg.markNativeTouched();
+          seg.setLong(0, sp.id);
+          Object back = StablePtrCells.indexStablePtrOffAddr(base, 0);
+          check("f3-touched-resolves", back == sp, "touched must resolve sp, got " + back);
+          StableTable.StablePtr sp1 = StableTable.RUNTIME.mkPtr("f3-sp1");
+          StableTable.StablePtr sp2 = StableTable.RUNTIME.mkPtr("f3-sp2");
+          try {
+            StablePtrCells.writeStablePtrOffAddr(base, 1, sp1);
+            seg.setLong(8, sp2.id);
+            Object cur = StablePtrCells.readStablePtrOffAddr(base, 1);
+            check("f3-overwrite-resolves-new", cur == sp2, "C overwrite must return sp2");
+          } finally {
+            StableTable.RUNTIME.free(sp1.id);
+            StableTable.RUNTIME.free(sp2.id);
+          }
+        } finally {
+          StableTable.RUNTIME.free(sp.id);
+        }
+      } finally {
+        seg.close();
+      }
+    } finally {
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- Finding 4 (D-129)
+
+  private static void fileLockTracking() {
+    PosixFdTable.resetLocksForTest();
+    try {
+      check("f4-lock-shared", PosixFdTable.lockFile(10, 7L, 9L, 0) == 0, "shared lock");
+      check("f4-lock-shared2", PosixFdTable.lockFile(11, 7L, 9L, 0) == 0, "second shared");
+      check("f4-lock-excl-conflict", PosixFdTable.lockFile(12, 7L, 9L, 1) == -1, "excl conflict");
+      check("f4-unlock", PosixFdTable.unlockFile(10) == 0, "unlock 10");
+      check("f4-unlock-again", PosixFdTable.unlockFile(10) == 1, "second unlock is 1");
+      check("f4-excl-still", PosixFdTable.lockFile(12, 7L, 9L, 1) == -1, "still conflicts");
+      check("f4-unlock11", PosixFdTable.unlockFile(11) == 0, "unlock 11");
+      check("f4-excl-now", PosixFdTable.lockFile(12, 7L, 9L, 1) == 0, "excl after release");
+      check("f4-unlock12", PosixFdTable.unlockFile(12) == 0, "unlock 12");
+    } finally {
+      PosixFdTable.resetLocksForTest();
+    }
+  }
+
+  // ---------------------------------------------------------- Finding 5 (D-102)
+
+  private static final class ExitRequest extends Code {
+    @Override
+    public int run(int label, Fiber f) {
+      return Abi.EXIT_REQUEST;
+    }
+
+    @Override
+    public Info info(int label) {
+      return Info.block(this, 0, Abi.FUNCTION, "f5-exit", 0, 0, 0, 0);
+    }
+  }
+
+  private static void terminalNoRewrite() {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      Scheduler s = new Scheduler(1);
+      ExitRequest code = new ExitRequest();
+      Fiber f = new Fiber(100, 256, false);
+      f.scheduler = s;
+      f.capId = 0;
+      f.next = code.info(0);
+      int rc = Dispatcher.run(f);
+      check("f5-exit-request", rc == Abi.EXIT_REQUEST, "rc=" + rc);
+      Fault fault = new Fault();
+      Fiber g = new Fiber(100, 256, false);
+      g.scheduler = s;
+      g.capId = 0;
+      g.next = fault.info(0);
+      int frc = Dispatcher.run(g);
+      check("f5-fault", frc == Abi.FAULT, "rc=" + frc);
+    } finally {
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- Finding 6 (D-099)
+
+  private static void weakBatchPrevalidation() {
+    Addr rel = LibdwDisabled.poolReleaseAddress();
+    Weak.CFinalizer good = new Weak.CFinalizer(rel, Addr.nullAddr(), 0L, Addr.nullAddr());
+    Weak.CFinalizer bad = new Weak.CFinalizer(rel, Addr.nullAddr(), 1L, Addr.nullAddr());
+    NativeSegment seg = new NativeSegment(16);
+    Weak.CFinalizer unknown =
+        new Weak.CFinalizer(seg.addr(0), Addr.nullAddr(), 0L, Addr.nullAddr());
+    seg.close();
+    boolean threw = false;
+    try {
+      Weak.validateCFinalizers(java.util.List.of(good, bad));
+    } catch (IllegalStateException e) {
+      threw = e.getMessage() != null && e.getMessage().contains("REFUSED");
+    }
+    check("f6-batch-throws", threw, "mixed batch passed");
+    boolean threw2 = false;
+    try {
+      Weak.validateCFinalizers(java.util.List.of(good, unknown));
+    } catch (IllegalStateException e) {
+      threw2 = e.getMessage() != null && e.getMessage().contains("REFUSED");
+    }
+    check("f6-batch-unknown-throws", threw2, "unknown batch passed");
+  }
+
+  // ---------------------------------------------------------- Finding 8 (D-135)
+
+  private static void crossOwnerMinus() {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      NativeSegment seg = new NativeSegment(32);
+      try {
+        Addr p = seg.addr(0);
+        long base = seg.baseAddress();
+        Addr q = NativeSegment.borrowExternal(
+                java.lang.foreign.MemorySegment.ofAddress(base + 8).reinterpret(16))
+            .addr(0);
+        check("f8-borrow-minus", q.minus(p) == 8L, "q-p=" + q.minus(p));
+        expectRefused("f8-cross-profile", () -> p.minus(Addr.pure(0L)));
+      } finally {
+        seg.close();
+      }
+    } finally {
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- Finding 10 (OPT-14)
+
+  private static void heapInfoConcurrent() throws Exception {
+    Done code = new Done();
+    Info info = Info.thunk(code, 0, "f10-conc");
+    NativeSegment s1 = new NativeSegment(16);
+    NativeSegment s2 = new NativeSegment(16);
+    try {
+      info.attachHeapInfoLazy(
+          () -> new Info.HeapInfo(s1.addr(0), s2.addr(0), 1, 0, 0, 1, new int[] {0}));
+      int threads = 8;
+      java.util.concurrent.ExecutorService pool =
+          java.util.concurrent.Executors.newFixedThreadPool(threads);
+      try {
+        java.util.List<java.util.concurrent.Future<Info.HeapInfo>> futs = new java.util.ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+          futs.add(pool.submit(info::heapInfo));
+        }
+        Info.HeapInfo first = null;
+        boolean allNonNull = true;
+        for (java.util.concurrent.Future<Info.HeapInfo> f : futs) {
+          Info.HeapInfo h = f.get(30, java.util.concurrent.TimeUnit.SECONDS);
+          if (h == null) {
+            allNonNull = false;
+          } else if (first == null) {
+            first = h;
+          } else if (first != h) {
+            allNonNull = false;
+          }
+        }
+        check("f10-concurrent-nonnull", allNonNull && first != null, "concurrent heapInfo");
+      } finally {
+        pool.shutdownNow();
+      }
+    } finally {
+      s1.close();
+      s2.close();
+    }
+  }
+
+  // ---------------------------------------------------------- Finding 12 (OPT-14)
+
+  private static void linkerStructuredKeys() throws Exception {
+    Map<String, Object> idNul = tier2BindingId("u", "M", "a\u0000b");
+    Map<String, Object> idPlain = tier2BindingId("u", "M", "a");
+    Map<String, Object> bNul = new HashMap<>();
+    bNul.put("id", idNul);
+    bNul.put("refs", List.of());
+    bNul.put("kind", "function");
+    Map<String, Object> bPlain = new HashMap<>();
+    bPlain.put("id", idPlain);
+    bPlain.put("refs", List.of());
+    bPlain.put("kind", "function");
+    Map<String, Object> manifest = new HashMap<>();
+    manifest.put("format", "ghc-jvm-link");
+    manifest.put("version", 2);
+    manifest.put("rts_abi", Abi.RTS_ABI);
+    manifest.put("unit", "u");
+    manifest.put("module", "M");
+    manifest.put("bindings", List.of(bNul, bPlain));
+    manifest.put("constructors", List.of());
+    Map<String, byte[]> files = new HashMap<>();
+    files.put("M.link.json", Json.render(manifest).getBytes(StandardCharsets.UTF_8));
+    Linker linker = new Linker(files);
+    check("f12-nul-distinct", linker.hasBinding("M", "a\u0000b") && linker.hasBinding("M", "a"),
+        "NUL key collision");
+    check("f12-nul-miss", !linker.hasBinding("M", "a\u0000"), "phantom NUL binding");
+  }
+
+  // ---------------------------------------------------------- Finding 15 (D-141)
+
+  private static void staticCopyZeroNoNul() {
+    byte[] payload = new byte[] {'h', 'i'};
+    Addr src = Addr.staticBytes(payload);
+    Addr endExact = src.plus(3);
+    ByteArray dst = new ByteArray(8, true);
+    dst.writeInt8(0, (byte) 0x5A);
+    ByteArrayAddrCopyOps.fromAddr(endExact, dst, 0, 0);
+    long kept = dst.readInt8(0);
+    check("f15-zero-no-nul", kept == 0x5AL, "dst byte=" + kept);
+    boolean threw = false;
+    try {
+      ByteArrayAddrCopyOps.fromAddr(endExact, dst, 9, 0);
+    } catch (IndexOutOfBoundsException e) {
+      threw = true;
+    }
+    check("f15-zero-past-end", threw, "past-end zero copy passed");
   }
 }

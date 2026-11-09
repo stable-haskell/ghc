@@ -122,6 +122,15 @@ public final class StableTable {
   }
 
   /**
+   * D-109/D-137: live StablePtr by id for C-written lifted cells. Returns the
+   * live carrier iff {@link #contains} holds, else null (never a raw Addr).
+   */
+  StablePtr getById(long id) {
+    StablePtr sp = ptrs.get(id);
+    return sp != null && ptrs.get(sp.id) == sp ? sp : null;
+  }
+
+  /**
    * GC-trace accessor (Goal 0024 weak family, U-STABLE-ENUM). Copy of
    * the live stable pointers (freed ids are already removed from the
    * map). Weakly consistent; safe at a GC safe point. Stable names

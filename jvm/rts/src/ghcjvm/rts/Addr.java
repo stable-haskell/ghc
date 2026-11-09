@@ -33,6 +33,7 @@ import java.util.Map;
  * identity plus token; only the zero-offset inverse is valid;
  * numeric/ordered/memory/FFI uses refuse (no fake native bits).
  */
+@SuppressWarnings("restricted")
 public final class Addr {
   public enum Profile {
     NATIVE,
@@ -248,9 +249,50 @@ public final class Addr {
    */
   public long minus(Addr other) {
     refuseIfStatic("minusAddr#");
+    if (other == null) {
+      throw new IllegalStateException("REFUSED: minusAddr# with null Addr");
+    }
+    if (other.profile == Profile.STATIC) {
+      throw new IllegalStateException("REFUSED: minusAddr# on a static Addr# byte region");
+    }
+    if (this.profile != other.profile) {
+      throw new IllegalStateException(
+          "REFUSED: minusAddr# cross-profile: " + this.profile + " vs " + other.profile);
+    }
+    if (profile == Profile.NATIVE
+        && owner != other.owner
+        && Boolean.getBoolean("ghcjvm.allowUserFfi")
+        && owner instanceof NativeSegment seg1
+        && other.owner instanceof NativeSegment seg2
+        && !seg1.isClosed()
+        && !seg2.isClosed()) {
+      long w1 = wordBits();
+      long w2 = other.wordBits();
+      long base1;
+      long base2;
+      try {
+        base1 = seg1.baseAddress();
+        base2 = seg2.baseAddress();
+      } catch (IllegalStateException e) {
+        requireCompatible(other, "minusAddr#");
+        return token - other.token;
+      }
+      long size1 = seg1.byteSize();
+      long size2 = seg2.byteSize();
+      boolean seg1Borrow = seg1.isExternalBorrow() || seg1.isLibcHeapBorrow();
+      boolean seg2Borrow = seg2.isExternalBorrow() || seg2.isLibcHeapBorrow();
+      boolean w1In2 = Long.compareUnsigned(w1 - base2, size2) <= 0;
+      boolean w2In1 = Long.compareUnsigned(w2 - base1, size1) <= 0;
+      if ((seg1Borrow && w1In2) || (seg2Borrow && w2In1)) {
+        return w1 - w2;
+      }
+    }
     // D-135: same profile and (for native) same owner on every profile;
-    // no cross-profile or cross-owner word subtraction under allowUserFfi.
+    // unrelated owners still refuse via requireCompatible.
     requireCompatible(other, "minusAddr#");
+    if (profile == Profile.NATIVE) {
+      return wordBits() - other.wordBits();
+    }
     return token - other.token;
   }
 
@@ -828,8 +870,14 @@ public final class Addr {
     }
     NativeSegment.PointerCell cell = table == null ? null : table.cells().get(at);
     if (cell == null) {
-      // D-109: an unregistered nonzero word refuses on every profile:
-      // no arbitrary long-to-Addr conversion.
+      // D-109/D-137: C-written cells in native-touched owners decode under
+      // allowUserFfi as NATIVE external borrows (never pure); pure-only
+      // owners still refuse even under allowUserFfi.
+      if (Boolean.getBoolean("ghcjvm.allowUserFfi") && src.isNativeTouched()) {
+        return NativeSegment.borrowExternal(
+                MemorySegment.ofAddress(bits).reinterpret(Long.MAX_VALUE))
+            .addr(0);
+      }
       throw new IllegalStateException(
           "REFUSED: readAddrOffAddr# unregistered pointer cell at " + at);
     }

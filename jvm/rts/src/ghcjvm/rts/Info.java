@@ -133,13 +133,12 @@ public final class Info {
    * images.
    */
   public HeapInfo heapInfo() {
-    HeapInfo h = heapInfo;
+    HeapInfo h = this.heapInfo;
     if (h != null) {
       return h;
     }
-    java.util.function.Supplier<HeapInfo> s = heapInfoSupplier;
-    if (s == null) {
-      return null;
+    if (this.heapInfoSupplier == null) {
+      return this.heapInfo;
     }
     synchronized (this) {
       h = heapInfo;
@@ -156,11 +155,11 @@ public final class Info {
       } catch (RuntimeException | Error materializeFailed) {
         fresh = null;
       }
-      heapInfoSupplier = null;
       if (fresh != null) {
-        heapInfo = fresh;
+        this.heapInfo = fresh;
       }
-      return heapInfo;
+      this.heapInfoSupplier = null;
+      return this.heapInfo;
     }
   }
 

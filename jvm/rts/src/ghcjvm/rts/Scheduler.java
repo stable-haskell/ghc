@@ -249,6 +249,15 @@ public final class Scheduler implements Waker {
    * limit, so no fork or finalizer invents its own cap.
    */
   private volatile int configuredStackLimit = Abi.DEFAULT_STACK_LIMIT;
+  /**
+   * D-075/D-076: last main-root stack limit, shared across scheduler
+   * instances (upcall schedulers are per-carrier-thread instances that never
+   * see Main's --stack-limit otherwise). Updated in {@link #newRoot} for
+   * main roots; new schedulers initialize from it.
+   */
+  private static volatile int lastRootStackLimit = Abi.DEFAULT_STACK_LIMIT;
+  /** D-088: retained fibers from the last census pass (skip in idle deadlock scan). */
+  private volatile java.util.Set<Fiber> lastCensusRetained = java.util.Set.of();
   /** Decision 5: stale-token wakes refused (counted; test asserts). */
   int staleWakeRefused;
   /**
@@ -430,6 +439,7 @@ public final class Scheduler implements Waker {
     if (ncaps < 1) {
       throw new IllegalArgumentException("ncaps");
     }
+    this.configuredStackLimit = lastRootStackLimit;
     for (int i = 0; i < ncaps; i++) {
       Capability c = new Capability(i);
       c.scheduler = this;
@@ -513,6 +523,16 @@ public final class Scheduler implements Waker {
    */
   int configuredStackLimit() {
     return configuredStackLimit;
+  }
+
+  void setConfiguredStackLimit(int limit) {
+    if (limit > 0) {
+      configuredStackLimit = limit;
+    }
+  }
+
+  static int lastRootStackLimit() {
+    return lastRootStackLimit;
   }
 
   Fiber newUpcallFiber() {
@@ -667,6 +687,9 @@ public final class Scheduler implements Waker {
     }
     Fiber f = new Fiber(fuel, stackLimit, checking);
     configuredStackLimit = stackLimit;
+    if (osBound) {
+      lastRootStackLimit = stackLimit;
+    }
     f.capId = cap;
     f.yieldToScheduler = true;
     f.asyncHarness = caps.get(cap).async;
@@ -1719,6 +1742,21 @@ public final class Scheduler implements Waker {
   }
 
   boolean wakeDeadlockedFibers(ThreadCensus.CollectResult result, Fiber exclude) {
+    if (result != null && result.pass != null && !result.pass.aborted) {
+      RootSnapshot cacheSnap = result.pass.censusSnapshot();
+      boolean[] cacheRetained = result.pass.censusRetainedCopy();
+      if (cacheSnap != null && cacheRetained != null) {
+        java.util.Set<Fiber> retainedSet =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        java.util.List<Fiber> cacheOwners = cacheSnap.fiberOwners();
+        for (int i = 0; i < cacheOwners.size() && i < cacheRetained.length; i++) {
+          if (cacheRetained[i] && cacheOwners.get(i) != null) {
+            retainedSet.add(cacheOwners.get(i));
+          }
+        }
+        lastCensusRetained = java.util.Set.copyOf(retainedSet);
+      }
+    }
     if (!Boolean.getBoolean("ghcjvm.allowUserFfi")
         || result == null
         || result.pass == null
@@ -1787,20 +1825,42 @@ public final class Scheduler implements Waker {
     }
     // D-088: fibers the census retained (foreign/timer/NIO roots) are not
     // deadlocked: skip them here exactly as wakeDeadlockedFibers does, so a
-    // waiter kept alive by the census is never raised on by this walk.
-    java.util.Set<Fiber> idleRetained = null;
+    // waiter kept alive by the census is never raised on by this walk. The
+    // last census retained set covers a census that ran on the preceding
+    // BLOCK transition (which cleared pendingPass); when both are empty, run
+    // a fresh census before raising.
+    java.util.Set<Fiber> idleRetained =
+        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     if (idlePass != null && idlePass.pass != null) {
       RootSnapshot snap = idlePass.pass.censusSnapshot();
       boolean[] retained = idlePass.pass.censusRetainedCopy();
       if (snap != null && retained != null) {
         java.util.List<Fiber> owners = snap.fiberOwners();
-        idleRetained =
-            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         for (int i = 0; i < owners.size() && i < retained.length; i++) {
           if (retained[i] && owners.get(i) != null) {
             idleRetained.add(owners.get(i));
           }
         }
+      }
+    }
+    idleRetained.addAll(lastCensusRetained);
+    if (idleRetained.isEmpty()) {
+      try {
+        ThreadCensus.CollectResult fresh = ThreadCensus.collectRuntime(this, root);
+        if (fresh != null && fresh.pass != null && !fresh.pass.aborted) {
+          RootSnapshot freshSnap = fresh.pass.censusSnapshot();
+          boolean[] freshRetained = fresh.pass.censusRetainedCopy();
+          if (freshSnap != null && freshRetained != null) {
+            java.util.List<Fiber> freshOwners = freshSnap.fiberOwners();
+            for (int i = 0; i < freshOwners.size() && i < freshRetained.length; i++) {
+              if (freshRetained[i] && freshOwners.get(i) != null) {
+                idleRetained.add(freshOwners.get(i));
+              }
+            }
+            lastCensusRetained = java.util.Set.copyOf(idleRetained);
+          }
+        }
+      } catch (RuntimeException | Error ignored) {
       }
     }
     synchronized (RtsLock.LOCK) {
@@ -1816,7 +1876,7 @@ public final class Scheduler implements Waker {
             if (bf.state != FiberState.BLOCKED) {
               continue;
             }
-            if (idleRetained != null && idleRetained.contains(bf)) {
+            if (idleRetained.contains(bf)) {
               continue;
             }
             if (Boolean.FALSE.equals(censusEligibility.get(bf))) {
