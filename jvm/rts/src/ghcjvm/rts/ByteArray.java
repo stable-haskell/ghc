@@ -38,11 +38,17 @@ import java.nio.ByteOrder;
  *
  * <p>ADR 0022 ordering (D2): the shared {@link Pin} monitor encloses the
  * frozen guard, logical bounds, representation selection, and one VarHandle
- * op. Plain guest R/W, set, freezeCopy, length/pin observations, payload
+ * op. Pinned guest R/W, set, freezeCopy, length/pin observations, payload
  * snapshots, and copies are guarded too (explicit monitor-HB strengthening;
- * INV-RTS-004). At most one Pin monitor is ever held at a time, so guest
- * entrypoints cannot deadlock against each other. Private helpers suffixed or
- * documented "Locked" require the caller to hold this array's Pin monitor.
+ * INV-RTS-004). Unpinned heap-only arrays instead use a lock-free fast path:
+ * {@code Pin.pinned}/{@code Pin.nativeView}/{@code Pin.nativeOwner} and the
+ * logical length are volatile, and with no native view and no lifted cells
+ * the fast path serves {@code length()}, every plain lane, and
+ * unpinned/unpinned copy/compare from {@code words[]} and the cached heap
+ * view without taking the monitor. At most one Pin monitor is ever held at
+ * a time, so guest entrypoints cannot deadlock against each other. Private
+ * helpers suffixed or documented "Locked" require the caller to hold this
+ * array's Pin monitor.
  *
  * <p>ADR 0022 seam (D4): ten atomic entrypoints take int BYTE offsets and
  * refuse frozen arrays (including reads), unaligned lanes, and out-of-logical
@@ -67,8 +73,6 @@ public final class ByteArray {
   /** Pinned machine-model endianness (INV-COMP-003 / MM-7). */
   public static final ByteOrder NATIVE_ORDER = ByteOrder.LITTLE_ENDIAN;
 
-  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
-
   /** Aligned little-endian int handle: int32 atomics (ADR 0022 D1). */
   private static final VarHandle VH_I32_ATOMIC =
       ValueLayout.JAVA_INT.withOrder(NATIVE_ORDER).varHandle();
@@ -90,7 +94,7 @@ public final class ByteArray {
 
   /** Shared logical length so freeze aliases observe shrink (MM-8). */
   private static final class Length {
-    int value;
+    volatile int value;
 
     Length(int v) {
       this.value = v;
@@ -103,10 +107,10 @@ public final class ByteArray {
    * hold this slot's monitor (ADR 0022 D2 monitor-HB strengthening).
    */
   private static final class Pin {
-    boolean pinned;
+    volatile boolean pinned;
     /** Effective alignment shared by freeze/thaw aliases of this allocation. */
     final long alignment;
-    ByteBuffer nativeView;
+    volatile ByteBuffer nativeView;
     /**
      * Canonical FFM view of {@link #nativeView} (same exact-capacity span),
      * for aligned atomic ops on pinned storage. Null iff no live view.
@@ -131,7 +135,7 @@ public final class ByteArray {
      * logical span), never a duplicate returned by pin() nor the padded
      * CAS-only envelope. Replacing/dropping the view clears it.
      */
-    NativeSegment nativeOwner;
+    volatile NativeSegment nativeOwner;
     /**
      * D-125: armed by {@link ByteArray#markNativeTouched} when C may write
      * through the pinned view before the canonical owner exists (a fresh
@@ -189,9 +193,9 @@ public final class ByteArray {
    * Padded heap envelope: full {@code long[]} segment ({@code words.length*8}
    * bytes) retaining real padding for narrow cover CX. Shared by aliases.
    */
-  private MemorySegment heapEnvelope;
+  private volatile MemorySegment heapEnvelope;
   /** Exact-capacity heap view of {@link #words}; padding inaccessible. */
-  private MemorySegment heapView;
+  private volatile MemorySegment heapView;
   /** Exact byte capacity; never changes (freeze/shrink keep storage). */
   private final int capacity;
   private final Length logical;
@@ -242,6 +246,12 @@ public final class ByteArray {
     return env;
   }
 
+  /**
+   * Cached heap view (the {@code cachedHeapView} role): lazily initialized
+   * once, then reused by every unaligned lock-free access so no {@code
+   * MemorySegment.ofArray(words)} wrapper is allocated per call. Volatile
+   * publication; a benign race only builds an equivalent view twice.
+   */
   private MemorySegment heapView() {
     MemorySegment view = heapView;
     if (view == null) {
@@ -257,6 +267,9 @@ public final class ByteArray {
   }
 
   public int length() {
+    if (!pin.pinned) {
+      return logical.value;
+    }
     synchronized (pin) {
       return logical.value;
     }
@@ -374,6 +387,13 @@ public final class ByteArray {
   }
 
   public byte readInt8(int i) {
+    if (!pin.pinned) {
+      int lim = logical.value;
+      if (i < 0 || i > lim - 1) {
+        bounds(i, 1);
+      }
+      return (byte) (words[i >>> 3] >>> ((i & 7) << 3));
+    }
     synchronized (pin) {
       bounds(i, 1);
       return load8Locked(i);
@@ -381,6 +401,16 @@ public final class ByteArray {
   }
 
   public void writeInt8(int i, byte v) {
+    if (!pin.pinned) {
+      mutate();
+      int lim = logical.value;
+      if (i < 0 || i > lim - 1) {
+        bounds(i, 1);
+      }
+      int shift = (i & 7) << 3;
+      words[i >>> 3] = (words[i >>> 3] & ~(0xFFL << shift)) | ((v & 0xFFL) << shift);
+      return;
+    }
     synchronized (pin) {
       mutate();
       bounds(i, 1);
@@ -390,6 +420,13 @@ public final class ByteArray {
   }
 
   public short readInt16(int i) {
+    if (!pin.pinned) {
+      int lim = logical.value;
+      if (i < 0 || i > lim - 2) {
+        bounds(i, 2);
+      }
+      return (short) VH_I16_PLAIN.get(heapView(), (long) i);
+    }
     synchronized (pin) {
       bounds(i, 2);
       if (usePinViewLocked()) {
@@ -400,6 +437,15 @@ public final class ByteArray {
   }
 
   public void writeInt16(int i, short v) {
+    if (!pin.pinned) {
+      mutate();
+      int lim = logical.value;
+      if (i < 0 || i > lim - 2) {
+        bounds(i, 2);
+      }
+      VH_I16_PLAIN.set(heapView(), (long) i, v);
+      return;
+    }
     synchronized (pin) {
       mutate();
       bounds(i, 2);
@@ -413,6 +459,16 @@ public final class ByteArray {
   }
 
   public int readInt32(int i) {
+    if (!pin.pinned) {
+      int lim = logical.value;
+      if (i < 0 || i > lim - 4) {
+        bounds(i, 4);
+      }
+      if ((i & 3) == 0) {
+        return (int) (words[i >>> 3] >>> ((i & 7) << 3));
+      }
+      return (int) VH_I32_PLAIN.get(heapView(), (long) i);
+    }
     synchronized (pin) {
       bounds(i, 4);
       if (usePinViewLocked()) {
@@ -423,6 +479,21 @@ public final class ByteArray {
   }
 
   public void writeInt32(int i, int v) {
+    if (!pin.pinned) {
+      mutate();
+      int lim = logical.value;
+      if (i < 0 || i > lim - 4) {
+        bounds(i, 4);
+      }
+      if ((i & 3) == 0) {
+        int shift = (i & 7) << 3;
+        words[i >>> 3] =
+            (words[i >>> 3] & ~(0xFFFFFFFFL << shift)) | ((v & 0xFFFFFFFFL) << shift);
+        return;
+      }
+      VH_I32_PLAIN.set(heapView(), (long) i, v);
+      return;
+    }
     synchronized (pin) {
       mutate();
       bounds(i, 4);
@@ -436,6 +507,16 @@ public final class ByteArray {
   }
 
   public long readInt64(int i) {
+    if (!pin.pinned) {
+      int lim = logical.value;
+      if (i < 0 || i > lim - 8) {
+        bounds(i, 8);
+      }
+      if ((i & 7) == 0) {
+        return words[i >>> 3];
+      }
+      return (long) VH_I64_PLAIN.get(heapView(), (long) i);
+    }
     synchronized (pin) {
       bounds(i, 8);
       if (usePinViewLocked()) {
@@ -449,6 +530,19 @@ public final class ByteArray {
   }
 
   public void writeInt64(int i, long v) {
+    if (!pin.pinned) {
+      mutate();
+      int lim = logical.value;
+      if (i < 0 || i > lim - 8) {
+        bounds(i, 8);
+      }
+      if ((i & 7) == 0) {
+        words[i >>> 3] = v;
+        return;
+      }
+      VH_I64_PLAIN.set(heapView(), (long) i, v);
+      return;
+    }
     synchronized (pin) {
       mutate();
       bounds(i, 8);
@@ -466,6 +560,16 @@ public final class ByteArray {
   }
 
   public float readFloat(int i) {
+    if (!pin.pinned) {
+      int lim = logical.value;
+      if (i < 0 || i > lim - 4) {
+        bounds(i, 4);
+      }
+      if ((i & 3) == 0) {
+        return Float.intBitsToFloat((int) (words[i >>> 3] >>> ((i & 7) << 3)));
+      }
+      return (float) VH_F32_PLAIN.get(heapView(), (long) i);
+    }
     synchronized (pin) {
       bounds(i, 4);
       if (usePinViewLocked()) {
@@ -476,6 +580,22 @@ public final class ByteArray {
   }
 
   public void writeFloat(int i, float v) {
+    if (!pin.pinned) {
+      mutate();
+      int lim = logical.value;
+      if (i < 0 || i > lim - 4) {
+        bounds(i, 4);
+      }
+      if ((i & 3) == 0) {
+        int bits = Float.floatToRawIntBits(v);
+        int shift = (i & 7) << 3;
+        words[i >>> 3] =
+            (words[i >>> 3] & ~(0xFFFFFFFFL << shift)) | ((bits & 0xFFFFFFFFL) << shift);
+        return;
+      }
+      VH_F32_PLAIN.set(heapView(), (long) i, v);
+      return;
+    }
     synchronized (pin) {
       mutate();
       bounds(i, 4);
@@ -489,6 +609,16 @@ public final class ByteArray {
   }
 
   public double readDouble(int i) {
+    if (!pin.pinned) {
+      int lim = logical.value;
+      if (i < 0 || i > lim - 8) {
+        bounds(i, 8);
+      }
+      if ((i & 7) == 0) {
+        return Double.longBitsToDouble(words[i >>> 3]);
+      }
+      return (double) VH_F64_PLAIN.get(heapView(), (long) i);
+    }
     synchronized (pin) {
       bounds(i, 8);
       if (usePinViewLocked()) {
@@ -499,6 +629,19 @@ public final class ByteArray {
   }
 
   public void writeDouble(int i, double v) {
+    if (!pin.pinned) {
+      mutate();
+      int lim = logical.value;
+      if (i < 0 || i > lim - 8) {
+        bounds(i, 8);
+      }
+      if ((i & 7) == 0) {
+        words[i >>> 3] = Double.doubleToRawLongBits(v);
+        return;
+      }
+      VH_F64_PLAIN.set(heapView(), (long) i, v);
+      return;
+    }
     synchronized (pin) {
       mutate();
       bounds(i, 8);
@@ -1037,6 +1180,25 @@ public final class ByteArray {
     if (n < 0) {
       throw new IndexOutOfBoundsException("copy n=" + n);
     }
+    if (!src.pin.pinned && !dst.pin.pinned) {
+      // Lock-free unpinned fast path: heap-only arrays carry no lifted
+      // cells, so bounds plus mutability are the whole contract. Word
+      // multiples move through the JVM arraycopy intrinsic (memmove
+      // semantics, same-array overlap included); mixed spans use one bulk
+      // segment transfer between the cached heap views.
+      src.checkCopyRange(srcOff, n);
+      dst.mutate();
+      dst.checkCopyRange(dstOff, n);
+      if (n == 0) {
+        return;
+      }
+      if ((srcOff & 7) == 0 && (dstOff & 7) == 0 && (n & 7) == 0) {
+        System.arraycopy(src.words, srcOff >>> 3, dst.words, dstOff >>> 3, n >>> 3);
+        return;
+      }
+      MemorySegment.copy(src.heapView(), srcOff, dst.heapView(), dstOff, n);
+      return;
+    }
     if (src.pin == dst.pin) {
       synchronized (src.pin) {
         src.checkCopyRange(srcOff, n);
@@ -1124,12 +1286,43 @@ public final class ByteArray {
     if (n < 0) {
       throw new IndexOutOfBoundsException("compare n=" + n);
     }
-    if (((a.frozen && b.frozen) || ALLOW_USER_FFI)
-        && !a.pin.pinned
-        && !b.pin.pinned) {
+    if (!a.pin.pinned && !b.pin.pinned) {
+      // Lock-free unpinned fast path: heap-only arrays carry no lifted
+      // cells, so logical bounds are the whole contract. Word-aligned spans
+      // compare 64-bit words directly (little-endian words compare as
+      // unsigned byte-reversed magnitudes); anything else falls back to the
+      // vectorized mismatch over the cached heap envelopes.
       a.checkCompareRange(aOff, n);
       b.checkCompareRange(bOff, n);
       if (n == 0) {
+        return 0;
+      }
+      if (a == b && aOff == bOff) {
+        return 0;
+      }
+      if ((aOff & 7) == 0 && (bOff & 7) == 0) {
+        int aw = aOff >>> 3;
+        int bw = bOff >>> 3;
+        int fullWords = n >>> 3;
+        for (int k = 0; k < fullWords; k++) {
+          long wa = a.words[aw + k];
+          long wb = b.words[bw + k];
+          if (wa != wb) {
+            return Long.compareUnsigned(Long.reverseBytes(wa), Long.reverseBytes(wb));
+          }
+        }
+        int tail = n & 7;
+        if (tail != 0) {
+          long wa = a.words[aw + fullWords];
+          long wb = b.words[bw + fullWords];
+          for (int j = 0; j < tail; j++) {
+            int ba = (int) ((wa >>> (j << 3)) & 0xff);
+            int bb = (int) ((wb >>> (j << 3)) & 0xff);
+            if (ba != bb) {
+              return ba - bb;
+            }
+          }
+        }
         return 0;
       }
       long diff = MemorySegment.mismatch(

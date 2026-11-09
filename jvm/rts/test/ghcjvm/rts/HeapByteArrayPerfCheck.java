@@ -51,6 +51,16 @@ public final class HeapByteArrayPerfCheck {
       check("heapba-ran-copy", false, t.toString());
     }
     try {
+      compareFastPath();
+    } catch (Throwable t) {
+      check("heapba-ran-compare-fast", false, t.toString());
+    }
+    try {
+      copyFastPath();
+    } catch (Throwable t) {
+      check("heapba-ran-copy-fast", false, t.toString());
+    }
+    try {
       shrinkResizeFreeze();
     } catch (Throwable t) {
       check("heapba-ran-resize", false, t.toString());
@@ -190,6 +200,170 @@ public final class HeapByteArrayPerfCheck {
       }
     }
     check("heapba-set-range", setOk, "setRange mismatch");
+  }
+
+  /** Unpinned compare fast path: aligned/unaligned, head/tail diffs, signs. */
+  private static void compareFastPath() {
+    ByteArray a = ByteArrayOps.newByteArray(40);
+    ByteArray b = ByteArrayOps.newByteArray(40);
+    for (int i = 0; i < 40; i++) {
+      ByteArrayOps.writeWord8(a, i, i * 3 + 1);
+      ByteArrayOps.writeWord8(b, i, i * 3 + 1);
+    }
+    check("heapba-cmp-aligned-equal", ByteArrayOps.compare(a, 0, b, 0, 32) == 0, "equal differs");
+    check("heapba-cmp-self", ByteArrayOps.compare(a, 8, a, 8, 16) == 0, "self differs");
+    check("heapba-cmp-empty", ByteArrayOps.compare(a, 40, b, 40, 0) == 0, "empty differs");
+    // First-word diff, aligned: sign follows the unsigned byte order.
+    ByteArrayOps.writeWord8(b, 0, 0xFF);
+    check("heapba-cmp-aligned-first-diff",
+        ByteArrayOps.compare(a, 0, b, 0, 32) < 0
+            && ByteArrayOps.compare(b, 0, a, 0, 32) > 0,
+        "first-diff sign wrong");
+    ByteArrayOps.writeWord8(b, 0, 1);
+    // Last-word diff, aligned.
+    ByteArrayOps.writeWord8(b, 31, 0xFF);
+    check("heapba-cmp-aligned-last-diff",
+        ByteArrayOps.compare(a, 0, b, 0, 32) < 0
+            && ByteArrayOps.compare(b, 0, a, 0, 32) > 0,
+        "last-diff sign wrong");
+    ByteArrayOps.writeWord8(b, 31, 31 * 3 + 1);
+    check("heapba-cmp-aligned-restored", ByteArrayOps.compare(a, 0, b, 0, 32) == 0, "restore differs");
+    // Tail diff: n is not a word multiple; the diff sits in the tail bytes.
+    ByteArrayOps.writeWord8(b, 34, 0xFF);
+    check("heapba-cmp-aligned-tail-diff",
+        ByteArrayOps.compare(a, 0, b, 0, 35) < 0
+            && ByteArrayOps.compare(b, 0, a, 0, 35) > 0
+            && ByteArrayOps.compare(a, 0, b, 0, 34) == 0,
+        "tail-diff wrong");
+    ByteArrayOps.writeWord8(b, 34, 34 * 3 + 1);
+    check("heapba-cmp-aligned-tail-equal",
+        ByteArrayOps.compare(a, 0, b, 0, 35) == 0, "tail-equal differs");
+    // Unaligned offsets: equal, first-diff, last-diff.
+    check("heapba-cmp-unaligned-equal",
+        ByteArrayOps.compare(a, 1, b, 1, 37) == 0, "unaligned equal differs");
+    ByteArrayOps.writeWord8(b, 1, 0xFF);
+    check("heapba-cmp-unaligned-first-diff",
+        ByteArrayOps.compare(a, 1, b, 1, 37) < 0
+            && ByteArrayOps.compare(b, 1, a, 1, 37) > 0,
+        "unaligned first-diff sign wrong");
+    ByteArrayOps.writeWord8(b, 1, 1 * 3 + 1);
+    ByteArrayOps.writeWord8(b, 37, 0xFF);
+    check("heapba-cmp-unaligned-last-diff",
+        ByteArrayOps.compare(a, 1, b, 1, 37) < 0
+            && ByteArrayOps.compare(b, 1, a, 1, 37) > 0,
+        "unaligned last-diff sign wrong");
+    ByteArrayOps.writeWord8(b, 37, 37 * 3 + 1);
+    // Same array, overlapping ranges: [0,16) vs [8,24) differ at index 0.
+    check("heapba-cmp-overlap-same",
+        ByteArrayOps.compare(a, 0, a, 8, 16) != 0
+            && ByteArrayOps.compare(a, 0, a, 0, 40) == 0,
+        "same-array overlap wrong");
+    // Frozen unpinned arrays compare without monitors too.
+    ByteArray frozen = ByteArrayOps.freeze(a);
+    check("heapba-cmp-frozen", ByteArrayOps.compare(frozen, 0, b, 0, 40) == 0, "frozen differs");
+    // Out-of-range compares refuse.
+    boolean refused = false;
+    try {
+      ByteArrayOps.compare(a, 0, b, 0, 41);
+    } catch (IndexOutOfBoundsException expected) {
+      refused = true;
+    }
+    check("heapba-cmp-refuses-past-end", refused, "past-end compare allowed");
+    refused = false;
+    try {
+      ByteArrayOps.compare(a, 0, b, 0, -1);
+    } catch (IndexOutOfBoundsException | ArithmeticException expected) {
+      refused = true;
+    }
+    check("heapba-cmp-refuses-negative", refused, "negative compare allowed");
+  }
+
+  /** Unpinned copy fast path: aligned/unaligned, overlap both directions. */
+  private static void copyFastPath() {
+    ByteArray src = ByteArrayOps.newByteArray(32);
+    ByteArray dst = ByteArrayOps.newByteArray(32);
+    for (int i = 0; i < 32; i++) {
+      ByteArrayOps.writeWord8(src, i, 0xA0 + i);
+    }
+    // Aligned word-multiple copy (System.arraycopy path).
+    ByteArrayOps.copy(src, 0, dst, 0, 32);
+    check("heapba-copy-aligned-full", ByteArrayOps.compare(src, 0, dst, 0, 32) == 0, "aligned copy differs");
+    // Aligned sub-range at a word offset.
+    ByteArrayOps.set(dst, 0, 32, (byte) 0);
+    ByteArrayOps.copy(src, 8, dst, 16, 16);
+    boolean subOk = true;
+    for (int i = 0; i < 32; i++) {
+      long want = (i >= 16 && i < 32) ? 0xA0L + (i - 8) : 0L;
+      if (ByteArrayOps.indexWord8(dst, i) != want) {
+        subOk = false;
+      }
+    }
+    check("heapba-copy-aligned-sub", subOk, "aligned sub-range differs");
+    // Unaligned offsets and odd length (segment path).
+    ByteArrayOps.set(dst, 0, 32, (byte) 0);
+    ByteArrayOps.copy(src, 1, dst, 3, 17);
+    boolean unOk = true;
+    for (int i = 0; i < 32; i++) {
+      long want = (i >= 3 && i < 20) ? 0xA0L + (i - 2) : 0L;
+      if (ByteArrayOps.indexWord8(dst, i) != want) {
+        unOk = false;
+      }
+    }
+    check("heapba-copy-unaligned", unOk, "unaligned copy differs");
+    // Overlapping same-array copies in both directions, aligned and not.
+    ByteArray both = ByteArrayOps.newByteArray(32);
+    for (int i = 0; i < 32; i++) {
+      ByteArrayOps.writeWord8(both, i, i);
+    }
+    ByteArrayOps.copy(both, 0, both, 8, 16);
+    boolean fwdOk = true;
+    for (int i = 0; i < 16; i++) {
+      if (ByteArrayOps.indexWord8(both, 8 + i) != i) {
+        fwdOk = false;
+      }
+    }
+    check("heapba-copy-overlap-fwd", fwdOk, "forward overlap differs");
+    for (int i = 0; i < 32; i++) {
+      ByteArrayOps.writeWord8(both, i, 0x40 + i);
+    }
+    ByteArrayOps.copy(both, 8, both, 0, 16);
+    boolean backOk = true;
+    for (int i = 0; i < 16; i++) {
+      if (ByteArrayOps.indexWord8(both, i) != 0x40 + 8 + i) {
+        backOk = false;
+      }
+    }
+    check("heapba-copy-overlap-back", backOk, "backward overlap differs");
+    for (int i = 0; i < 32; i++) {
+      ByteArrayOps.writeWord8(both, i, i);
+    }
+    ByteArrayOps.copy(both, 1, both, 5, 13);
+    boolean unOverlapOk = true;
+    for (int i = 0; i < 13; i++) {
+      if (ByteArrayOps.indexWord8(both, 5 + i) != 1 + i) {
+        unOverlapOk = false;
+      }
+    }
+    check("heapba-copy-overlap-unaligned", unOverlapOk, "unaligned overlap differs");
+    // Zero-length copy at the exact end is a no-op.
+    ByteArrayOps.copy(src, 32, dst, 32, 0);
+    check("heapba-copy-empty", ByteArrayOps.compare(src, 0, dst, 0, 0) == 0, "empty copy failed");
+    // Copies into frozen arrays refuse; past-end ranges refuse.
+    ByteArray frozen = ByteArrayOps.freeze(ByteArrayOps.newByteArray(32));
+    boolean refused = false;
+    try {
+      ByteArrayOps.copy(src, 0, frozen, 0, 32);
+    } catch (IllegalStateException expected) {
+      refused = true;
+    }
+    check("heapba-copy-refuses-frozen", refused, "copy into frozen allowed");
+    refused = false;
+    try {
+      ByteArrayOps.copy(src, 0, dst, 0, 33);
+    } catch (IndexOutOfBoundsException expected) {
+      refused = true;
+    }
+    check("heapba-copy-refuses-past-end", refused, "past-end copy allowed");
   }
 
   /** Shrink zeroes the tail, in-place resize reuses storage, grow copies. */
