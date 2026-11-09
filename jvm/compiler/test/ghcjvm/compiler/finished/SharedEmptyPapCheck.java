@@ -63,7 +63,7 @@ public final class SharedEmptyPapCheck {
         () -> FinishedModuleReplay.verify(mutate(good, 7,
             new FinishedModuleReplay.LoadOp("aload", 0)), module));
     expectRefused("non-immediate final void refuses",
-        () -> FinishedModuleReplay.verify(mutate(good, 29,
+        () -> FinishedModuleReplay.verify(mutate(good, 30,
             new FinishedModuleReplay.PopOp()), module));
     expectRefused("action slot overwritten before the stage refuses",
         () -> FinishedModuleReplay.verify(insertAt(good, 10,
@@ -79,10 +79,10 @@ public final class SharedEmptyPapCheck {
             List.of(workerMethod(info(7,
                 FinishedModuleReplay.InfoKind.FUNCTION, "w", 3)), good)));
     expectRefused("undeclared worker row refuses",
-        () -> FinishedModuleReplay.verify(mutate(good, 2,
+        () -> FinishedModuleReplay.verify(mutate(good, 3,
             new FinishedModuleReplay.LdcIntOp(9)), module));
     expectRefused("swapped construction triple refuses",
-        () -> FinishedModuleReplay.verify(mutate(good, 8,
+        () -> FinishedModuleReplay.verify(mutate(good, 5,
             new FinishedModuleReplay.InvokeOp("invokestatic",
                 "ghcjvm.rts.Pap", "descriptor",
                 "(Ljava/lang/String;)Lghcjvm/rts/Info;")), module));
@@ -110,7 +110,7 @@ public final class SharedEmptyPapCheck {
     List<FinishedModuleReplay.FinishedMethod> module =
         List.of(workerMethod, good);
     expectRefused("altered second-stage feed refuses",
-        () -> FinishedModuleReplay.verify(mutate(good, 19,
+        () -> FinishedModuleReplay.verify(mutate(good, 25,
             new FinishedModuleReplay.LoadOp("aload", 2)), module));
     expectRefused("gap between stages refuses",
         () -> FinishedModuleReplay.verify(insertAt(good, 24,
