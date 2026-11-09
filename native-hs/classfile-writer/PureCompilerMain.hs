@@ -24,6 +24,7 @@ import System.Directory
   , findExecutable
   , getCurrentDirectory
   , getTemporaryDirectory
+  , makeAbsolute
   , removeDirectoryRecursive
   , removeFile
   )
@@ -125,6 +126,14 @@ checkHostOsDefine def
       Left "refuses -Djvm_HOST_OS: there is no jvm_HOST_OS predicate on this target (jvm_HOST_ARCH and java25_HOST_OS only)"
   | otherwise = Right ()
 
+-- | Validate an @-optP@ payload: when it names a preprocessor macro
+-- definition (a @-D@ payload), the definition faces the same
+-- host-OS refusal as a direct @-D@ flag.
+checkOptPDefine :: String -> Either String ()
+checkOptPDefine val
+  | "-D" `isPrefixOf` val = checkHostOsDefine (drop 2 val)
+  | otherwise = Right ()
+
 parseArgs :: [String] -> Either String Options
 parseArgs = go emptyOptions
   where
@@ -175,7 +184,9 @@ parseArgs = go emptyOptions
           go (opts { optExtraArgs = optExtraArgs opts ++ ["-U", undef] }) rest
     go _ ("-U" : []) = Left "-U needs a macro to undefine"
     go opts ("-optP" : val : rest) =
-      go (opts { optExtraArgs = optExtraArgs opts ++ ["-optP", val] }) rest
+      case checkOptPDefine val of
+        Left why -> Left why
+        Right _ -> go (opts { optExtraArgs = optExtraArgs opts ++ ["-optP", val] }) rest
     go _ ("-optP" : []) = Left "-optP needs a preprocessor argument"
     go opts ("-odir" : dir : rest)
       | "-" `isPrefixOf` dir = Left "-odir needs a directory"
@@ -198,9 +209,14 @@ parseArgs = go emptyOptions
       | arg == "-optP" = Left "-optP needs a preprocessor argument"
       | arg == "-odir" = Left "-odir needs a directory"
       -- @-odir@ precedes @-o@: the attached directory form shares
-      -- the @-o@ prefix.
+      -- the @-o@ prefix. @-optP@ precedes @-o@ for the same reason:
+      -- @-optP...@ starts with @-o@.
       | "-odir" `isPrefixOf` arg && length arg > 5 =
           go (opts { optOdir = Just (drop 5 arg) }) rest
+      | "-optP" `isPrefixOf` arg && length arg > 5 =
+          case checkOptPDefine (drop 5 arg) of
+            Left why -> Left why
+            Right _ -> go (opts { optExtraArgs = optExtraArgs opts ++ [arg] }) rest
       | "-o" `isPrefixOf` arg && length arg > 2 =
           go (opts { optOut = Just (drop 2 arg), optOutGiven = True }) rest
       | "-D" `isPrefixOf` arg && length arg > 2 =
@@ -209,8 +225,6 @@ parseArgs = go emptyOptions
             Left why -> Left why
             Right _ -> go (opts { optExtraArgs = optExtraArgs opts ++ [arg] }) rest
       | "-U" `isPrefixOf` arg && length arg > 2 =
-          go (opts { optExtraArgs = optExtraArgs opts ++ [arg] }) rest
-      | "-optP" `isPrefixOf` arg && length arg > 5 =
           go (opts { optExtraArgs = optExtraArgs opts ++ [arg] }) rest
       | "-i" `isPrefixOf` arg && length arg > 2 =
           go (opts { optIncludes = optIncludes opts ++ [drop 2 arg] }) rest
@@ -498,58 +512,76 @@ findPreprocessor toolsDir = do
 -- | Run the C preprocessor over already-unliterated Haskell source
 -- text with the target predicates (@-Djvm_HOST_ARCH=1@,
 -- @-Djava25_HOST_OS=1@) plus the caller @-I@/@-D@/@-U@/@-optP@
--- flags. Both stages run through owned temporary files, so no pipe
--- deadlock is possible; the stage directory is removed afterwards.
+-- flags. @srcPath@ locates the source file (its directory is
+-- prepended to the @-I@ search path so @#include "local.h"@ beside
+-- the source resolves) and @clientCwd@ resolves relative @-I@
+-- directories. Both stages run through owned temporary files, so no
+-- pipe deadlock is possible; the stage directory is removed
+-- afterwards. @-traditional-cpp@ keeps @//@ from ever lexing as a
+-- C99 comment, so operators like @xs // [...]@ survive.
 runCPreprocessor
-  :: PureEnvelopeToJarSpec -> Options -> String -> IO (Either String String)
-runCPreprocessor spec opts content = do
+  :: PureEnvelopeToJarSpec -> Options -> FilePath -> FilePath -> String -> IO (Either String String)
+runCPreprocessor spec opts srcPath clientCwd content = do
   cppResult <- findPreprocessor (petjFrontendToolsDir spec)
   case cppResult of
     Left why -> return (Left why)
     Right cppExe -> do
-      stageResult <- try mintCppStage :: IO (Either IOException FilePath)
-      case stageResult of
-        Left err -> return (Left ("cannot create preprocessor stage: " ++ show err))
-        Right stageDir -> do
-          let inFile = stageDir </> "input.hs"
-              outFile = stageDir </> "output.hspp"
-          writeResult <- try (writeFile inFile content) :: IO (Either IOException ())
-          case writeResult of
-            Left err -> do
-              cleanupCppStage stageDir
-              return (Left ("cannot stage preprocessor input: " ++ show err))
-            Right _ -> do
-              oldPath <- lookupEnv "PATH"
-              let combined = case oldPath of
-                    Just parent | not (null parent) ->
-                      petjFrontendToolsDir spec ++ ":" ++ parent
-                    _ -> petjFrontendToolsDir spec
-                  args =
-                    ["-E", "-x", "c", "-P", inFile, "-o", outFile]
-                      ++ ["-I" ++ dir | dir <- optIncludes opts]
-                      ++ toCppArgs (optExtraArgs opts)
-                      ++ targetCppDefines
-                  cp = (Process.proc cppExe args)
-                    { Process.env = Just [("PATH", combined)]
-                    , Process.cwd = Just stageDir
-                    , Process.close_fds = True
-                    }
-              procResult <- try (Process.readCreateProcessWithExitCode cp "") ::
-                IO (Either IOException (ExitCode, String, String))
-              case procResult of
-                Left err -> do
-                  cleanupCppStage stageDir
-                  return (Left ("preprocessor spawn failed: " ++ show err))
-                Right (exitCode, _, errText) -> case exitCode of
-                  ExitSuccess -> do
-                    outResult <- try (readFile outFile) :: IO (Either IOException String)
-                    cleanupCppStage stageDir
-                    case outResult of
-                      Left err -> return (Left ("cannot read preprocessor output: " ++ show err))
-                      Right out -> return (Right out)
-                  _ -> do
-                    cleanupCppStage stageDir
-                    return (Left ("preprocessing failed: " ++ errText))
+      absPathResult <- try (makeAbsolute (resolveClientPath clientCwd srcPath)) :: IO (Either IOException FilePath)
+      case absPathResult of
+        Left err -> return (Left ("cannot resolve source path: " ++ show err))
+        Right absSrcPath -> do
+          absIncResults <- forM (optIncludes opts) $ \dir -> do
+            absResult <- try (makeAbsolute (resolveClientPath clientCwd dir)) :: IO (Either IOException FilePath)
+            case absResult of
+              Left err -> return (Left ("cannot resolve include dir: " ++ show err))
+              Right absDir -> return (Right absDir)
+          case sequence absIncResults of
+            Left why -> return (Left why)
+            Right absIncDirs -> do
+              stageResult <- try mintCppStage :: IO (Either IOException FilePath)
+              case stageResult of
+                Left err -> return (Left ("cannot create preprocessor stage: " ++ show err))
+                Right stageDir -> do
+                  let inFile = stageDir </> "input.hs"
+                      outFile = stageDir </> "output.hspp"
+                  writeResult <- try (writeFile inFile content) :: IO (Either IOException ())
+                  case writeResult of
+                    Left err -> do
+                      cleanupCppStage stageDir
+                      return (Left ("cannot stage preprocessor input: " ++ show err))
+                    Right _ -> do
+                      oldPath <- lookupEnv "PATH"
+                      let combined = case oldPath of
+                            Just parent | not (null parent) ->
+                              petjFrontendToolsDir spec ++ ":" ++ parent
+                            _ -> petjFrontendToolsDir spec
+                          args =
+                            ["-E", "-undef", "-traditional-cpp", "-x", "c", "-P", inFile, "-o", outFile]
+                              ++ ["-I" ++ takeDirectory absSrcPath]
+                              ++ ["-I" ++ dir | dir <- absIncDirs]
+                              ++ toCppArgs (optExtraArgs opts)
+                              ++ targetCppDefines
+                          cp = (Process.proc cppExe args)
+                            { Process.env = Just [("PATH", combined)]
+                            , Process.cwd = Just stageDir
+                            , Process.close_fds = True
+                            }
+                      procResult <- try (Process.readCreateProcessWithExitCode cp "") ::
+                        IO (Either IOException (ExitCode, String, String))
+                      case procResult of
+                        Left err -> do
+                          cleanupCppStage stageDir
+                          return (Left ("preprocessor spawn failed: " ++ show err))
+                        Right (exitCode, _, errText) -> case exitCode of
+                          ExitSuccess -> do
+                            outResult <- try (readFile outFile) :: IO (Either IOException String)
+                            cleanupCppStage stageDir
+                            case outResult of
+                              Left err -> return (Left ("cannot read preprocessor output: " ++ show err))
+                              Right out -> return (Right out)
+                          _ -> do
+                            cleanupCppStage stageDir
+                            return (Left ("preprocessing failed: " ++ errText))
   where
     -- | A fresh unique stage directory under the temporary
     -- directory (one per @-E@ input, so concurrent daemon jobs
@@ -573,8 +605,8 @@ runCPreprocessor spec opts content = do
 -- predicates (@-Djvm_HOST_ARCH=1@, @-Djava25_HOST_OS=1@). Output goes
 -- to @-o <file>@ (@-@ for stdout), or to @<input>.hspp@ beside the
 -- input as GHC does. Returns the stdout payload when it is @-@.
-runPreprocessJob :: PureEnvelopeToJarSpec -> Options -> IO (Either JobError (Maybe BS.ByteString, Bool))
-runPreprocessJob spec opts = do
+runPreprocessJob :: PureEnvelopeToJarSpec -> FilePath -> Options -> IO (Either JobError (Maybe BS.ByteString, Bool))
+runPreprocessJob spec clientCwd opts = do
   let inputs = optSources opts
   dirs <- filterM doesDirectoryExist inputs
   case dirs of
@@ -616,7 +648,7 @@ runPreprocessJob spec opts = do
           Right content -> do
             let unlit = unlitSource path content
             processed <- if optCpp cppOpts || hasCppPragma content
-              then runCPreprocessor cppSpec cppOpts unlit
+              then runCPreprocessor cppSpec cppOpts path clientCwd unlit
               else return (Right unlit)
             case processed of
               Left why -> return (Left why)
@@ -773,11 +805,12 @@ readJstgLabeled jstgFiles hasStdin mStdin = do
 linkRowsMode
   :: PureEnvelopeToJarSpec
   -> Maybe PreloadedBootCache
+  -> FilePath
   -> Options
   -> Maybe BS.ByteString
   -> FilePath
   -> IO (Either JobError (Maybe BS.ByteString, Bool))
-linkRowsMode spec mCache opts mStdin outJar = do
+linkRowsMode spec mCache clientCwd opts mStdin outJar = do
   let inputs = optSources opts
   dirs <- filterM doesDirectoryExist inputs
   let isDirInput p = p `elem` dirs
@@ -785,56 +818,155 @@ linkRowsMode spec mCache opts mStdin outJar = do
       jstgFiles = [p | p <- inputs, not (isDirInput p), isJstgInput p]
       classInputs = [p | p <- inputs, isDirInput p || isClassRowFile p]
       cFiles = [p | p <- inputs, not (isDirInput p), p /= "-", not (isHsInput p), not (isJstgInput p), not (isClassRowFile p)]
+      hasLibRows = not (null classInputs)
   cLibRes <- if null cFiles
     then return (Right Nothing)
     else fmap Just <$> compileCompanionCSourcesPure spec [] cFiles
   case cLibRes of
     Left why -> return (Left (JobFailed why))
-    Right mCEntry -> do
-      labeledResult <- readJstgLabeled jstgFiles ("-" `elem` inputs) mStdin
-      case labeledResult of
-        Left why -> return (Left (JobFailed why))
-        Right filePairs -> do
-          emitResult <- if null hsFiles
-            then return (Right [])
-            else emitJstgForSourcesPure spec hsFiles
-          case emitResult of
-            Left why -> return (Left (JobFailed why))
-            Right emitted -> do
-              let labeled = filePairs ++ emitted
-              case parseJstgDocsPure "pure jstg-to-jar: " labeled of
-                Left why -> return (Left (JobFailed why))
-                Right docs -> do
-                  envsResult <- if null docs
-                    then return (Right [])
-                    else stageJstgDocsToEnvelopesPure spec docs
-                  case envsResult of
-                    Left why -> return (Left (JobFailed why))
-                    Right envs -> case envelopesToClassRows (optLib opts) envs of
+    Right mCEntry
+      | not hasLibRows && (isJust (optJstgOut opts) || optDumpJstg opts) ->
+          linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry
+      | otherwise ->
+          linkHsJstgRowsMode spec mCache opts mStdin outJar mCEntry jstgFiles hsFiles classInputs
+
+-- | Lower already-parsed JSTG documents to envelopes, combine with
+-- the given Class-phase rows and link the JAR. In library mode
+-- (@optLib@) the whole-program entry record never reaches the
+-- library JAR: a @-c@ directory of an executable program still
+-- carries @META-INF/ghcjvm/entry.json@, which is filtered out here.
+linkDocsRowsMode
+  :: PureEnvelopeToJarSpec
+  -> Maybe PreloadedBootCache
+  -> Options
+  -> FilePath
+  -> Maybe (FilePath, BS.ByteString)
+  -> [FilePath]
+  -> [(FilePath, BS.ByteString)]
+  -> IO (Either JobError Bool)
+linkDocsRowsMode spec mCache opts outJar mCEntry classInputs docs = do
+  envsResult <- if null docs
+    then return (Right [])
+    else stageJstgDocsToEnvelopesPure spec docs
+  case envsResult of
+    Left why -> return (Left (JobFailed why))
+    Right envs -> case envelopesToClassRows (optLib opts) envs of
+      Left why -> return (Left (JobFailed why))
+      Right envRows -> do
+        rowsResult <- if null classInputs
+          then return (Right [])
+          else collectClassRowsPure classInputs
+        case rowsResult of
+          Left why -> return (Left (JobFailed why))
+          Right classRows -> do
+            let allRows
+                  | optLib opts =
+                      [(path, bytes) | (path, bytes) <- envRows ++ classRows, path /= "META-INF/ghcjvm/entry.json"]
+                  | otherwise = envRows ++ classRows
+                requireEntry = not (optLib opts)
+            jarRes <- assembleRowsWithBootCachePureBytes spec mCache requireEntry allRows
+            case jarRes of
+              Left why -> return (Left (JobFailed why))
+              Right jarBytes -> do
+                let finalRes = case mCEntry of
+                      Nothing -> Right jarBytes
+                      Just cEntry -> spliceExtraJarEntries [cEntry] jarBytes
+                case finalRes of
+                  Left why -> return (Left (JobFailed why))
+                  Right content -> do
+                    wRes <- writeJarBytesEither outJar content
+                    case wRes of
                       Left why -> return (Left (JobFailed why))
-                      Right envRows -> do
-                        rowsResult <- if null classInputs
-                          then return (Right [])
-                          else collectClassRowsPure classInputs
-                        case rowsResult of
-                          Left why -> return (Left (JobFailed why))
-                          Right classRows -> do
-                            let allRows = envRows ++ classRows
-                                requireEntry = not (optLib opts)
-                            jarRes <- assembleRowsWithBootCachePureBytes spec mCache requireEntry allRows
-                            case jarRes of
-                              Left why -> return (Left (JobFailed why))
-                              Right jarBytes -> do
-                                let finalRes = case mCEntry of
-                                      Nothing -> Right jarBytes
-                                      Just cEntry -> spliceExtraJarEntries [cEntry] jarBytes
-                                case finalRes of
-                                  Left why -> return (Left (JobFailed why))
-                                  Right content -> do
-                                    wRes <- writeJarBytesEither outJar content
-                                    case wRes of
-                                      Left why -> return (Left (JobFailed why))
-                                      Right () -> return (Right (Nothing, isJust mCache))
+                      Right () -> return (Right (isJust mCache))
+
+-- | Link through 'JarLink' from @.hs@/@.lhs@/@.jstg@/stdin sources
+-- combined with the given @.class@ rows, then assemble.
+linkHsJstgRowsMode
+  :: PureEnvelopeToJarSpec
+  -> Maybe PreloadedBootCache
+  -> Options
+  -> Maybe BS.ByteString
+  -> FilePath
+  -> Maybe (FilePath, BS.ByteString)
+  -> [FilePath]
+  -> [FilePath]
+  -> [FilePath]
+  -> IO (Either JobError (Maybe BS.ByteString, Bool))
+linkHsJstgRowsMode spec mCache opts mStdin outJar mCEntry jstgFiles hsFiles classInputs = do
+  labeledResult <- readJstgLabeled jstgFiles ("-" `elem` optSources opts) mStdin
+  case labeledResult of
+    Left why -> return (Left (JobFailed why))
+    Right filePairs -> do
+      emitResult <- if null hsFiles
+        then return (Right [])
+        else emitJstgForSourcesPure spec hsFiles
+      case emitResult of
+        Left why -> return (Left (JobFailed why))
+        Right emitted -> do
+          let labeled = filePairs ++ emitted
+          case parseJstgDocsPure "pure jstg-to-jar: " labeled of
+            Left why -> return (Left (JobFailed why))
+            Right docs -> do
+              linkResult <- linkDocsRowsMode spec mCache opts outJar mCEntry classInputs docs
+              case linkResult of
+                Left err -> return (Left err)
+                Right usedCache -> return (Right (Nothing, usedCache))
+
+-- | Library link from JSTG-phase inputs with @--jstg-out@ or
+-- @-ddump-jstg@: the documents are emitted first; without @-o@ the
+-- JSTG stop wins and no library JAR is linked, otherwise the
+-- library JAR links too.
+linkLibJstgMode
+  :: PureEnvelopeToJarSpec
+  -> Maybe PreloadedBootCache
+  -> FilePath
+  -> Options
+  -> Maybe BS.ByteString
+  -> FilePath
+  -> Maybe (FilePath, BS.ByteString)
+  -> IO (Either JobError (Maybe BS.ByteString, Bool))
+linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry = do
+  docsResult <- gatherJstgDocs spec (optSources opts) mStdin
+  case docsResult of
+    Left why -> return (Left (JobFailed why))
+    Right docs -> case optJstgOut opts of
+      Just "-" -> do
+        let payload = BS.concat [ensureNewline bytes | (_, bytes) <- docs]
+        if optOutGiven opts
+          then linkDocsAndReport payload docs
+          else return (Right (Just payload, False))
+      Just dir -> do
+        mkResult <- try (createDirectoryIfMissing True dir) :: IO (Either IOException ())
+        case mkResult of
+          Left err -> return (Left (JobFailed ("cannot create JSTG output dir " ++ dir ++ ": " ++ show err)))
+          Right _ -> do
+            writeResult <- writeDocs dir docs
+            case writeResult of
+              Left why -> return (Left (JobFailed why))
+              Right _ -> if optOutGiven opts
+                then linkDocsAndReport BS.empty docs
+                else return (Right (Nothing, False))
+      Nothing -> do
+        let dumpDir = case takeDirectory outJar of
+              "" -> clientCwd
+              d -> d
+        mkResult <- try (createDirectoryIfMissing True dumpDir) :: IO (Either IOException ())
+        case mkResult of
+          Left err -> return (Left (JobFailed ("cannot create JSTG dump dir " ++ dumpDir ++ ": " ++ show err)))
+          Right _ -> do
+            writeResult <- writeDocs dumpDir docs
+            case writeResult of
+              Left why -> return (Left (JobFailed why))
+              Right _ -> linkDocsAndReport BS.empty docs
+  where
+    linkDocsAndReport :: BS.ByteString -> [(FilePath, BS.ByteString)] -> IO (Either JobError (Maybe BS.ByteString, Bool))
+    linkDocsAndReport payload docs = do
+      linkResult <- linkDocsRowsMode spec mCache opts outJar mCEntry [] docs
+      case linkResult of
+        Left err -> return (Left err)
+        Right usedCache
+          | BS.null payload -> return (Right (Nothing, usedCache))
+          | otherwise -> return (Right (Just payload, usedCache))
 
 -- | Link through 'JarLink' from Haskell and JSTG inputs with no
 -- @.class@ rows and no library request: the established executable
@@ -981,13 +1113,13 @@ runLinkJob spec mCache clientCwd opts mStdin = do
                 Just out -> out
                 Nothing -> defaultOutputJar inputs
           if hasRows || optLib opts
-            then linkRowsMode spec mCache opts mStdin outJar
+            then linkRowsMode spec mCache clientCwd opts mStdin outJar
             else linkEnvelopesMode spec mCache clientCwd opts mStdin outJar
 
 -- | Run the compiler once the repository root and spec are known.
 runCompiler :: PureEnvelopeToJarSpec -> Options -> IO ()
 runCompiler spec opts
-  | optStop opts == StopPreprocess = runJobCli (runPreprocessJob spec opts)
+  | optStop opts == StopPreprocess = runJobCli (runPreprocessJob spec "." opts)
   | otherwise = do
       let inputs = optSources opts
       stdinResult <- readStdinInput inputs
@@ -1017,19 +1149,29 @@ executeDaemonCompileJob daemonRepo mBootCache clientCwd normArgs stdinBytes =
       return (2, BS.empty, encodeUtf8Bs ("jvm-unknown-java25-ghc: " ++ why ++ "\n" ++ usageString ++ "\n"), False)
     Right rawOpts -> do
       let rawInputs = optSources rawOpts
-          rawOut = case optOut rawOpts of
-            Just out -> out
-            Nothing -> defaultOutputJar rawInputs
-          resolvedOut = resolveClientPath clientCwd rawOut
+          -- Non-link stops produce no JAR: without @-o@ there is no
+          -- output (preprocessing writes @.hspp@ beside the input,
+          -- @-c@ writes into the output directory), so the link
+          -- default (@Main.jar@) must not leak into them.
+          resolvedOutOpt = case optOut rawOpts of
+            Just "-" -> Just "-"
+            Just out -> Just (resolveClientPath clientCwd out)
+            Nothing -> case optStop rawOpts of
+              StopLink -> Just (resolveClientPath clientCwd (defaultOutputJar rawInputs))
+              _ -> Nothing
           resolvedInputs = map (resolveClientPath clientCwd) rawInputs
           resolvedIncludes = map (resolveClientPath clientCwd) (optIncludes rawOpts)
           resolvedJstgOut = case optJstgOut rawOpts of
             Nothing -> Nothing
             Just "-" -> Just "-"
             Just dir -> Just (resolveClientPath clientCwd dir)
-          resolvedOdir = fmap (resolveClientPath clientCwd) (optOdir rawOpts)
+          resolvedOdir = case optOdir rawOpts of
+            Just d -> Just (resolveClientPath clientCwd d)
+            Nothing
+              | optStop rawOpts == StopClasses && isNothing (optOut rawOpts) -> Just clientCwd
+              | otherwise -> Nothing
           opts = rawOpts
-            { optOut = Just resolvedOut
+            { optOut = resolvedOutOpt
             , optIncludes = resolvedIncludes
             , optSources = resolvedInputs
             , optJstgOut = resolvedJstgOut
@@ -1049,7 +1191,7 @@ executeDaemonCompileJob daemonRepo mBootCache clientCwd normArgs stdinBytes =
           case specResult of
             Left why -> return (1, BS.empty, errLine why, False)
             Right spec -> case optStop opts of
-              StopPreprocess -> runJobTuple (runPreprocessJob spec opts) hasCache
+              StopPreprocess -> runJobTuple (runPreprocessJob spec clientCwd opts) hasCache
               StopClasses -> runJobTuple (runClassesJob spec clientCwd opts mStdin) hasCache
               StopLink -> runJobTuple (runLinkJob spec mBootCache clientCwd opts mStdin) hasCache
   where

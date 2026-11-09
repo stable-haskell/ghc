@@ -670,7 +670,13 @@ spliceExtraJarEntries extraRows jarBytes = do
   entries <- case readZipEntriesRaw jarBytes of
     Left why -> refuse ("cannot read assembled jar: " ++ why)
     Right parsed -> Right parsed
-  let kept = [e | e <- entries, zerPath e /= "META-INF/MANIFEST.MF"]
+  let hasEntry = any (\e -> zerPath e == entryRecordPath) entries
+      -- A library JAR keeps its existing manifest and gains no
+      -- @Main-Class@: only an entry-carrying JAR is re-manifested
+      -- with the launcher class.
+      kept = if hasEntry
+        then [e | e <- entries, zerPath e /= "META-INF/MANIFEST.MF"]
+        else entries
       extras = storedRaws extraRows
       combined = kept ++ extras
       paths = map zerPath combined
@@ -678,7 +684,10 @@ spliceExtraJarEntries extraRows jarBytes = do
     0 -> Right ()
     _ -> refuse "duplicate zip entry across extra assembly sources"
   mapM_ (checkClassPlacement . zerPath) combined
-  case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
+  case writeJarWithManifestRaw
+         (if hasEntry then Just jarMainClass else Nothing)
+         (if hasEntry then manifestExtras else [])
+         combined of
     Left why -> refuse why
     Right bytes -> Right bytes
 
@@ -737,6 +746,15 @@ libraryManifestRow = case encodeUtf8 "Manifest-Version: 1.0\r\n" of
   Right bytes -> ("META-INF/MANIFEST.MF", bytes)
   Left _ -> ("META-INF/MANIFEST.MF", BS.empty)
 
+-- | Drop the whole-program entry record for a library link: a @-c@
+-- directory of an executable program still carries
+-- @META-INF/ghcjvm/entry.json@, which must never reach a library
+-- JAR (it would re-add @Main-Class@).
+stripEntryForLibrary :: Bool -> [(FilePath, BS.ByteString)] -> [(FilePath, BS.ByteString)]
+stripEntryForLibrary requireEntry rows
+  | requireEntry = rows
+  | otherwise = [(path, bytes) | (path, bytes) <- rows, path /= entryRecordPath]
+
 -- | Inject the library manifest row when the rows carry no entry
 -- record; executable rows pass through unchanged.
 withLibraryManifest :: [(FilePath, BS.ByteString)] -> [(FilePath, BS.ByteString)]
@@ -754,23 +772,24 @@ withLibraryManifest rows
 -- classes refuse exactly as in the envelope paths.
 userRowsEntries :: Bool -> [(FilePath, BS.ByteString)] -> Either String [ZipEntryRaw]
 userRowsEntries requireEntry rows = do
-  case rows of
+  let effective = stripEntryForLibrary requireEntry rows
+  case effective of
     [] -> refuse "no user rows given"
     _ -> Right ()
-  case [path | (path, _) <- rows, null path] of
+  case [path | (path, _) <- effective, null path] of
     [] -> Right ()
     _ -> refuse "user row with an empty path"
-  let paths = map fst rows
+  let paths = map fst effective
   case length paths - Set.size (Set.fromList paths) of
     0 -> Right ()
     _ -> refuse "duplicate zip entry across user rows"
-  mapM_ checkUserRow rows
+  mapM_ checkUserRow effective
   case (requireEntry, entryRecordPath `elem` paths) of
     (True, False) ->
       refuse "no entry point: user rows carry no META-INF/ghcjvm/entry.json (use --make-lib-jar for a library JAR)"
     _ -> Right ()
-  mapM_ (checkClassPlacement . fst) rows
-  Right (storedRaws rows)
+  mapM_ (checkClassPlacement . fst) effective
+  Right (storedRaws effective)
   where
     checkUserRow (path, bytes)
       | ".class" `isSuffixOf` path = checkClassMagic path bytes
@@ -799,12 +818,12 @@ assembleUserRowsJarBytes spec requireEntry rows = do
   return $ do
     boot <- bootBytes >>= bootRaws
     dep <- depBytes >>= depRaws
-    user <- userRowsEntries requireEntry (withLibraryManifest rows)
+    user <- userRowsEntries requireEntry (withLibraryManifest (stripEntryForLibrary requireEntry rows))
     rtsEntries <- rts
     nativeEntries <- native
     licenseEntries <- licenses
     let mainClass =
-          if entryRecordPath `elem` map zerPath user then Just jarMainClass else Nothing
+          if requireEntry && entryRecordPath `elem` map zerPath user then Just jarMainClass else Nothing
         -- The writer refuses manifest extras without a main class, so
         -- a library JAR (no entry record) carries no extras.
         extras = case mainClass of
@@ -828,14 +847,14 @@ assembleUserRowsJarCachedBytes
   -> [(FilePath, BS.ByteString)]
   -> Either String BS.ByteString
 assembleUserRowsJarCachedBytes cache requireEntry rows = do
-  user <- userRowsEntries requireEntry (withLibraryManifest rows)
+  user <- userRowsEntries requireEntry (withLibraryManifest (stripEntryForLibrary requireEntry rows))
   let boot = pbcBootEntries cache
       rtsEntries = pbcRtsEntries cache
       dep = pbcDepEntries cache
       nativeEntries = pbcNativeEntries cache
       licenseEntries = pbcLicenseEntries cache
       mainClass =
-        if entryRecordPath `elem` map zerPath user then Just jarMainClass else Nothing
+        if requireEntry && entryRecordPath `elem` map zerPath user then Just jarMainClass else Nothing
       extras = case mainClass of
         Nothing -> []
         Just _ -> manifestExtras

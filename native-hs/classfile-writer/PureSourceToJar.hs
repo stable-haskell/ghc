@@ -615,10 +615,145 @@ runEnvelopeFrontend spec absSources absIncludes stageDir =
       ('-' : _) -> True
       _ -> False
 
+-- | The exact bytes of
+-- @tests/e2e/fixtures-finished-method/hello-main.jstg.json@: the entry
+-- document staged when no user triple carries @:Main@, so entry-less
+-- helper sets take the helper route behind this entry. The literal is
+-- printable ASCII by construction (only @\"@ and @\\@ are escaped).
+syntheticEntryJstgText :: String
+syntheticEntryJstgText =
+  "{\"bindings\":[{\"binder\":{\"exported\":true,\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"$trModule2\",\"ns\":\"v\",\"unit\":\"main\"},\"reps" ++
+  "\":[\"addr\"]},\"bytes\":\"4d61696e\",\"kind\":\"string\"},{\"binder\":{\"exported\":true,\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"$trModul" ++
+  "e4\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"addr\"]},\"bytes\":\"6d61696e\",\"kind\":\"string\"},{\"binder\":{\"exported\":true,\"id\":{\"entity\":\"bindin" ++
+  "g\",\"module\":\"Main\",\"name\":\"main3\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"addr\"]},\"bytes\":\"48656c6c6f204a564d21\",\"kind\":\"string\"},{\"binds" ++
+  "\":[{\"binder\":{\"exported\":true,\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"main2\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"lifted\"]}," ++
+  "\"rhs\":{\"args\":[],\"body\":{\"args\":[{\"var\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"main3\",\"ns\":\"v\",\"unit\":\"main\"}}],\"e\":\"app\"" ++
+  ",\"fun\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.CString\",\"name\":\"unpackCString#\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}},\"ccs\":\"caf\",\"free" ++
+  "\":[],\"kind\":\"closure\",\"type_reps\":[\"lifted\"],\"update\":\"updatable\"}}],\"kind\":\"bind\",\"rec\":false},{\"binds\":[{\"binder\":{\"exported\":true,\"" ++
+  "id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"main1\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"lifted\"]},\"rhs\":{\"args\":[{\"id\":{\"entity" ++
+  "\":\"binding\",\"name\":\"void\",\"ns\":\"v\",\"ord\":0},\"reps\":[]}],\"body\":{\"args\":[{\"var\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.IO.Handle." ++
+  "FD\",\"name\":\"stdout\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}},{\"var\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"main2\",\"ns\":\"v\",\"unit\":" ++
+  "\"main\"}},{\"var\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.Types\",\"name\":\"True\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}},{\"var\":{\"entity\":\"" ++
+  "binding\",\"module\":\"GHC.Internal.Prim\",\"name\":\"void#\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}}],\"e\":\"app\",\"fun\":{\"entity\":\"binding\",\"module\"" ++
+  ":\"GHC.Internal.IO.Handle.Text\",\"name\":\"hPutStr2\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}},\"ccs\":\"dont-care\",\"free\":[],\"kind\":\"closure\",\"type_re" ++
+  "ps\":[\"lifted\"],\"update\":\"reentrant\"}}],\"kind\":\"bind\",\"rec\":false},{\"binds\":[{\"binder\":{\"exported\":true,\"id\":{\"entity\":\"binding\",\"modul" ++
+  "e\":\"Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"lifted\"]},\"rhs\":{\"args\":[{\"id\":{\"entity\":\"binding\",\"name\":\"void\",\"ns" ++
+  "\":\"v\",\"ord\":0},\"reps\":[]}],\"body\":{\"args\":[{\"var\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.Prim\",\"name\":\"void#\",\"ns\":\"v\",\"unit\"" ++
+  ":\"ghc-internal\"}}],\"e\":\"app\",\"fun\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"main1\",\"ns\":\"v\",\"unit\":\"main\"}},\"ccs\":\"dont-care\"" ++
+  ",\"free\":[],\"kind\":\"closure\",\"type_reps\":[\"lifted\"],\"update\":\"reentrant\"}}],\"kind\":\"bind\",\"rec\":false},{\"binds\":[{\"binder\":{\"exported\":" ++
+  "true,\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"main4\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"lifted\"]},\"rhs\":{\"args\":[{\"id\":{\"" ++
+  "entity\":\"binding\",\"name\":\"void\",\"ns\":\"v\",\"ord\":0},\"reps\":[]}],\"body\":{\"args\":[{\"var\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":" ++
+  "\"main1\",\"ns\":\"v\",\"unit\":\"main\"}},{\"var\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.Prim\",\"name\":\"void#\",\"ns\":\"v\",\"unit\":\"ghc-inte" ++
+  "rnal\"}}],\"e\":\"app\",\"fun\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.TopHandler\",\"name\":\"runMainIO1\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}}," ++
+  "\"ccs\":\"dont-care\",\"free\":[],\"kind\":\"closure\",\"type_reps\":[\"lifted\"],\"update\":\"reentrant\"}}],\"kind\":\"bind\",\"rec\":false},{\"binds\":[{\"bi" ++
+  "nder\":{\"exported\":true,\"id\":{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"lifted\"]},\"rhs\":{" ++
+  "\"args\":[{\"id\":{\"entity\":\"binding\",\"name\":\"void\",\"ns\":\"v\",\"ord\":0},\"reps\":[]}],\"body\":{\"args\":[{\"var\":{\"entity\":\"binding\",\"module" ++
+  "\":\"GHC.Internal.Prim\",\"name\":\"void#\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}}],\"e\":\"app\",\"fun\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\"" ++
+  ":\"main4\",\"ns\":\"v\",\"unit\":\"main\"}},\"ccs\":\"dont-care\",\"free\":[],\"kind\":\"closure\",\"type_reps\":[\"lifted\"],\"update\":\"reentrant\"}}],\"kind" ++
+  "\":\"bind\",\"rec\":false},{\"binds\":[{\"binder\":{\"exported\":true,\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"$trModule3\",\"ns\":\"v\",\"" ++
+  "unit\":\"main\"},\"reps\":[\"lifted\"]},\"rhs\":{\"args\":[{\"var\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"$trModule4\",\"ns\":\"v\",\"unit\":\"" ++
+  "main\"}}],\"ccs\":\"dont-care\",\"con\":{\"entity\":\"constructor\",\"module\":\"GHC.Internal.Types\",\"name\":\"TrNameS\",\"ns\":\"d\",\"unit\":\"ghc-internal" ++
+  "\"},\"kind\":\"con\"}}],\"kind\":\"bind\",\"rec\":false},{\"binds\":[{\"binder\":{\"exported\":true,\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":" ++
+  "\"$trModule1\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"lifted\"]},\"rhs\":{\"args\":[{\"var\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"$trModu" ++
+  "le2\",\"ns\":\"v\",\"unit\":\"main\"}}],\"ccs\":\"dont-care\",\"con\":{\"entity\":\"constructor\",\"module\":\"GHC.Internal.Types\",\"name\":\"TrNameS\",\"ns\":" ++
+  "\"d\",\"unit\":\"ghc-internal\"},\"kind\":\"con\"}}],\"kind\":\"bind\",\"rec\":false},{\"binds\":[{\"binder\":{\"exported\":true,\"id\":{\"entity\":\"binding\"," ++
+  "\"module\":\"Main\",\"name\":\"$trModule\",\"ns\":\"v\",\"unit\":\"main\"},\"reps\":[\"lifted\"]},\"rhs\":{\"args\":[{\"var\":{\"entity\":\"binding\",\"module\"" ++
+  ":\"Main\",\"name\":\"$trModule3\",\"ns\":\"v\",\"unit\":\"main\"}},{\"var\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"$trModule1\",\"ns\":\"v\",\"u" ++
+  "nit\":\"main\"}}],\"ccs\":\"dont-care\",\"con\":{\"entity\":\"constructor\",\"module\":\"GHC.Internal.Types\",\"name\":\"Module\",\"ns\":\"d\",\"unit\":\"ghc-in" ++
+  "ternal\"},\"kind\":\"con\"}}],\"kind\":\"bind\",\"rec\":false}],\"constructors\":[{\"field_reps\":[\"lifted\",\"lifted\"],\"id\":{\"entity\":\"constructor\",\"m" ++
+  "odule\":\"GHC.Internal.Types\",\"name\":\"Module\",\"ns\":\"d\",\"unit\":\"ghc-internal\"},\"rep_arity\":2,\"tag\":1,\"tycon\":{\"entity\":\"tycon\",\"module\":" ++
+  "\"GHC.Internal.Types\",\"name\":\"Module\",\"ns\":\"t\",\"unit\":\"ghc-internal\"}},{\"field_reps\":[\"addr\"],\"id\":{\"entity\":\"constructor\",\"module\":\"G" ++
+  "HC.Internal.Types\",\"name\":\"TrNameS\",\"ns\":\"d\",\"unit\":\"ghc-internal\"},\"rep_arity\":1,\"tag\":1,\"tycon\":{\"entity\":\"tycon\",\"module\":\"GHC.Inte" ++
+  "rnal.Types\",\"name\":\"TrName\",\"ns\":\"t\",\"unit\":\"ghc-internal\"}},{\"field_reps\":[],\"id\":{\"entity\":\"constructor\",\"module\":\"GHC.Internal.Types" ++
+  "\",\"name\":\"True\",\"ns\":\"d\",\"unit\":\"ghc-internal\"},\"rep_arity\":0,\"tag\":2,\"tycon\":{\"entity\":\"tycon\",\"module\":\"GHC.Internal.Types\",\"name" ++
+  "\":\"Bool\",\"ns\":\"t\",\"unit\":\"ghc-internal\"}}],\"externals\":[{\"arity\":1,\"details\":\"other\",\"id\":{\"entity\":\"binding\",\"module\":\"GHC.Internal" ++
+  ".CString\",\"name\":\"unpackCString#\",\"ns\":\"v\",\"unit\":\"ghc-internal\"},\"lf\":\"function\",\"reps\":[\"lifted\"]},{\"arity\":0,\"details\":\"other\",\"i" ++
+  "d\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.IO.Handle.FD\",\"name\":\"stdout\",\"ns\":\"v\",\"unit\":\"ghc-internal\"},\"lf\":\"thunk\",\"reps\":[\"li" ++
+  "fted\"]},{\"arity\":4,\"details\":\"other\",\"id\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.IO.Handle.Text\",\"name\":\"hPutStr2\",\"ns\":\"v\",\"unit" ++
+  "\":\"ghc-internal\"},\"lf\":\"function\",\"reps\":[\"lifted\"]},{\"arity\":0,\"details\":\"other\",\"id\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.Prim" ++
+  "\",\"name\":\"void#\",\"ns\":\"v\",\"unit\":\"ghc-internal\"},\"lf\":\"absent\",\"reps\":[]},{\"arity\":2,\"details\":\"other\",\"id\":{\"entity\":\"binding\"," ++
+  "\"module\":\"GHC.Internal.TopHandler\",\"name\":\"runMainIO1\",\"ns\":\"v\",\"unit\":\"ghc-internal\"},\"lf\":\"function\",\"reps\":[\"lifted\"]},{\"arity\":0," ++
+  "\"details\":\"con-worker\",\"id\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.Types\",\"name\":\"True\",\"ns\":\"v\",\"unit\":\"ghc-internal\"},\"lf\":\"c" ++
+  "onstructor\",\"reps\":[\"lifted\"]}],\"format\":\"jstg\",\"interface\":{\"hash\":\"f31ca14d7c443b3def3cf5e71fb9af76\",\"imports\":[]},\"module\":{\"name\":\"Mai" ++
+  "n\",\"unit\":\"main\"},\"opt\":\"-O1\",\"opt_flags\":[\"Opt_AutoLinkPackages\",\"Opt_CSE\",\"Opt_CallArity\",\"Opt_CaseFolding\",\"Opt_CaseMerge\",\"Opt_CfgBloc" ++
+  "klayout\",\"Opt_CmmControlFlow\",\"Opt_CmmElimCommonBlocks\",\"Opt_CmmSink\",\"Opt_CmmStaticPred\",\"Opt_CompactUnwind\",\"Opt_CoreConstantFolding\",\"Opt_CprAn" ++
+  "al\",\"Opt_CrossModuleSpecialise\",\"Opt_DiagnosticsShowCaret\",\"Opt_DoCleverArgEtaExpansion\",\"Opt_DoEtaReduction\",\"Opt_DoLambdaEtaExpansion\",\"Opt_DumpWi" ++
+  "thWays\",\"Opt_EmbedManifest\",\"Opt_EnableRewriteRules\",\"Opt_Exitification\",\"Opt_ExternalDynamicRefs\",\"Opt_FamAppCache\",\"Opt_FloatIn\",\"Opt_ForceRecom" ++
+  "p\",\"Opt_FullLaziness\",\"Opt_GenManifest\",\"Opt_GhciDoLoadTargets\",\"Opt_GhciHistory\",\"Opt_GhciSandbox\",\"Opt_HelpfulErrors\",\"Opt_IgnoreAsserts\",\"Opt" ++
+  "_InlineGenerics\",\"Opt_KeepHiFiles\",\"Opt_KeepOFiles\",\"Opt_LocalFloatOut\",\"Opt_LocalFloatOutTopLevel\",\"Opt_Loopification\",\"Opt_NumConstantFolding\",\"" ++
+  "Opt_OmitYields\",\"Opt_PIC\",\"Opt_PrintBindContents\",\"Opt_ProfCountEntries\",\"Opt_ProfManualCcs\",\"Opt_RPath\",\"Opt_SharedImplib\",\"Opt_ShowErrorContext" ++
+  "\",\"Opt_ShowHoleConstraints\",\"Opt_ShowMatchesOfHoleFits\",\"Opt_ShowProvOfHoleFits\",\"Opt_ShowTypeAppOfHoleFits\",\"Opt_ShowTypeOfHoleFits\",\"Opt_ShowValid" ++
+  "HoleFits\",\"Opt_SimplPreInlining\",\"Opt_SolveConstantDicts\",\"Opt_SortBySizeHoleFits\",\"Opt_SortValidHoleFits\",\"Opt_SpecEval\",\"Opt_Specialise\",\"Opt_Sp" ++
+  "ecialiseIncoherents\",\"Opt_StgCSE\",\"Opt_Strictness\",\"Opt_SuppressStgReps\",\"Opt_UnboxSmallStrictFields\",\"Opt_UnoptimizedCoreForInterpreter\",\"Opt_Versi" ++
+  "onMacros\",\"Opt_WorkerWrapper\",\"Opt_WriteSelfRecompInfo\"],\"producer\":{\"frontend\":\"ghc-jvm-frontend 0.1\",\"ghc\":\"9.14\"},\"profile\":{\"jstg_abi\":\"" ++
+  "jstg-2.2-draft\",\"machine_model\":\"jvm64\",\"profile_id\":\"stable-ghc-9.14\",\"source_profile\":\"stable-ghc-9.14\",\"word_bits\":64},\"requires\":[],\"tycon" ++
+  "s\":[{\"constructors\":[{\"id\":{\"entity\":\"constructor\",\"module\":\"GHC.Internal.Types\",\"name\":\"False\",\"ns\":\"d\",\"unit\":\"ghc-internal\"},\"tag\"" ++
+  ":1},{\"id\":{\"entity\":\"constructor\",\"module\":\"GHC.Internal.Types\",\"name\":\"True\",\"ns\":\"d\",\"unit\":\"ghc-internal\"},\"tag\":2}],\"id\":{\"entity" ++
+  "\":\"tycon\",\"module\":\"GHC.Internal.Types\",\"name\":\"Bool\",\"ns\":\"t\",\"unit\":\"ghc-internal\"}},{\"constructors\":[{\"id\":{\"entity\":\"constructor\"" ++
+  ",\"module\":\"GHC.Internal.Types\",\"name\":\"Module\",\"ns\":\"d\",\"unit\":\"ghc-internal\"},\"tag\":1}],\"id\":{\"entity\":\"tycon\",\"module\":\"GHC.Interna" ++
+  "l.Types\",\"name\":\"Module\",\"ns\":\"t\",\"unit\":\"ghc-internal\"}},{\"constructors\":[{\"id\":{\"entity\":\"constructor\",\"module\":\"GHC.Internal.Types\"," ++
+  "\"name\":\"TrNameS\",\"ns\":\"d\",\"unit\":\"ghc-internal\"},\"tag\":1},{\"id\":{\"entity\":\"constructor\",\"module\":\"GHC.Internal.Types\",\"name\":\"TrNameD" ++
+  "\",\"ns\":\"d\",\"unit\":\"ghc-internal\"},\"tag\":2}],\"id\":{\"entity\":\"tycon\",\"module\":\"GHC.Internal.Types\",\"name\":\"TrName\",\"ns\":\"t\",\"unit\":" ++
+  "\"ghc-internal\"}}],\"version\":\"2.2-draft\"}"
+
+-- | The synthetic entry document bytes ('encodeUtf8' of
+-- 'syntheticEntryJstgText').
+syntheticEntryJstgBytes :: BS.ByteString
+syntheticEntryJstgBytes = case encodeUtf8 syntheticEntryJstgText of
+  Right bytes -> bytes
+  -- Unreachable for the ASCII literal above; totality only.
+  Left _ -> BS.empty
+
+-- | The placeholder source staged beside the synthetic entry
+-- document (downstream bytes do not depend on source hashes).
+syntheticEntrySourceText :: String
+syntheticEntrySourceText =
+  "module Main where\nmain :: IO ()\nmain = putStrLn \"Hello JVM!\"\n"
+
+-- | Whether the triple set carries a @Main@ entry triple (its output
+-- is @\<stageDir\>/Main.env.json@) whose JSTG document actually
+-- defines @:Main@. Anything else (no @Main@ triple, or a @Main@
+-- document without @:Main@) needs the synthetic entry triple.
+hasMainEntryTriple :: FilePath -> [(FilePath, FilePath, FilePath)] -> IO Bool
+hasMainEntryTriple stageDir triples =
+  case [doc | (doc, _, out) <- triples, out == stageDir </> "Main" <.> "env.json"] of
+    [doc] -> do
+      bytesResult <- try (BS.readFile doc) :: IO (Either IOException BS.ByteString)
+      case bytesResult of
+        Left _ -> return False
+        Right bytes -> case decodeNameBytes bytes of
+          Left _ -> return False
+          Right text -> return ("\"module\":\":Main\"" `isInfixOf` text)
+    _ -> return False
+
+-- | Stage the synthetic entry triple in @stageDir@, returning its
+-- @--doc@/@--source@/@--out@/@--entry-doc@ arguments: every user
+-- triple then takes the helper route ('produceHelperEnvelope' plus
+-- 'encodeLibraryEnvelope'). Callers keep reading only the user
+-- triples, ignoring the synthetic output.
+stageSyntheticEntry :: FilePath -> IO (Either String [String])
+stageSyntheticEntry stageDir = do
+  let synthDoc = stageDir </> "__ghcjvm_synth_entry.jstg.json"
+      synthSrc = stageDir </> "__ghcjvm_synth_entry.hs"
+      synthOut = stageDir </> "__ghcjvm_synth_entry.env.json"
+  docResult <- try (BS.writeFile synthDoc syntheticEntryJstgBytes) :: IO (Either IOException ())
+  case docResult of
+    Left err -> return (refuse ("cannot stage synthetic entry document: " ++ show err))
+    Right _ -> do
+      srcResult <- try (writeFile synthSrc syntheticEntrySourceText) :: IO (Either IOException ())
+      case srcResult of
+        Left err -> return (refuse ("cannot stage synthetic entry source: " ++ show err))
+        Right _ -> return (Right
+          ["--doc", synthDoc, "--source", synthSrc, "--out", synthOut
+          , "--entry-doc", synthDoc])
+
 -- | Run the pinned module-envelope producer in @stageDir@ with a
 -- @PATH@-only child environment over all @(doc, src, out)@
 -- triples, plus @--entry-doc@ when more than one module is
--- compiled (the entry module is @Main@).
+-- compiled (the entry module is @Main@). When no triple carries a
+-- @Main@ entry document defining @:Main@ (for example compiling
+-- @Helper.hs@ alone), a synthetic entry triple is staged and named
+-- via @--entry-doc@ so every user triple takes the helper route.
 runModuleEnvelope
   :: PureEnvelopeToJarSpec
   -> [(FilePath, String, FilePath)]
@@ -646,19 +781,27 @@ runModuleEnvelope spec _ triples stageDir = do
                     [entryDoc] -> ["--entry-doc", entryDoc]
                     _ -> []
                 _ -> []
-              args = tripleArgs ++ entryArgs ++ ["--sha256sum", absSha]
-              cp = (Process.proc absExe args)
-                { Process.env = Just [("PATH", combined)]
-                , Process.cwd = Just stageDir
-                , Process.close_fds = True
-                }
-          result <- try (Process.readCreateProcessWithExitCode cp "") ::
-            IO (Either IOException (ExitCode, String, String))
-          case result of
-            Left err -> return (refuse ("module-envelope spawn failed: " ++ show err))
-            Right (exitCode, _stdoutText, stderrText) -> case exitCode of
-              ExitSuccess -> return (Right ())
-              _ -> return (refuse ("module-envelope failed: " ++ stderrText))
+          hasEntry <- hasMainEntryTriple stageDir triples
+          synthResult <- if hasEntry
+            then return (Right [] :: Either String [String])
+            else stageSyntheticEntry stageDir
+          case synthResult of
+            Left why -> return (Left why)
+            Right synthArgs -> do
+              let activeEntryArgs = if null synthArgs then entryArgs else []
+                  args = tripleArgs ++ synthArgs ++ activeEntryArgs ++ ["--sha256sum", absSha]
+                  cp = (Process.proc absExe args)
+                    { Process.env = Just [("PATH", combined)]
+                    , Process.cwd = Just stageDir
+                    , Process.close_fds = True
+                    }
+              result <- try (Process.readCreateProcessWithExitCode cp "") ::
+                IO (Either IOException (ExitCode, String, String))
+              case result of
+                Left err -> return (refuse ("module-envelope spawn failed: " ++ show err))
+                Right (exitCode, _stdoutText, stderrText) -> case exitCode of
+                  ExitSuccess -> return (Right ())
+                  _ -> return (refuse ("module-envelope failed: " ++ stderrText))
 
 -- | Read and decode every @.env.json@ with
 -- 'decodePackagedEnvelopeBytes'.
