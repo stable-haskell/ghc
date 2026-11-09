@@ -224,6 +224,21 @@ public final class RtsTier2AndDefectsCheck {
     } catch (Throwable t) {
       check("tier2-static0-ran", false, t.toString());
     }
+    try {
+      freshPinnedDowncallOwner();
+    } catch (Throwable t) {
+      check("tier2-d125-ran", false, t.toString());
+    }
+    try {
+      idleCensusReplacesStaleRetention();
+    } catch (Throwable t) {
+      check("tier2-d128-ran", false, t.toString());
+    }
+    try {
+      idleNoFinalizerDeathStillDeadlocks();
+    } catch (Throwable t) {
+      check("tier2-d129-ran", false, t.toString());
+    }
     return FAILURES.size();
   }
 
@@ -1412,5 +1427,157 @@ public final class RtsTier2AndDefectsCheck {
       threw = true;
     }
     check("f15-zero-past-end", threw, "past-end zero copy passed");
+  }
+
+  // ---------------------------------------------------------- D-125 (fresh pinned downcall owner)
+
+  /**
+   * D-125: a fresh pinned {@code ByteArray} has no canonical native owner
+   * until the contents path runs, yet a C downcall through the pinned view
+   * may write pointer cells there. The downcall must arm the sticky mark,
+   * so a later {@code contentsAddr().readAddrOff(0)} decodes the C-written
+   * word instead of refusing it as an unregistered cell.
+   */
+  private static void freshPinnedDowncallOwner() {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    NativeSegment target = new NativeSegment(16);
+    NativeSegment cell = new NativeSegment(8);
+    try {
+      ByteArray dest = ByteArrayOps.newPinnedByteArray(16);
+      check("d125-fresh-no-owner", dest.nativeSegment() == null,
+          "fresh pinned array already has an owner");
+      cell.setLong(0, target.baseAddress());
+      MallocOps.invokeForeign("memcpy", "addr,addr,word->addr",
+          new Object[] {dest, cell.addr(0), 8L});
+      Addr base = ByteArrayOps.mutableByteArrayContents(dest);
+      Addr got = base.readAddrOff(0);
+      check("d125-cwritten-native", got != null && got.profile == Addr.Profile.NATIVE,
+          "C-written cell did not decode NATIVE, got " + got);
+    } finally {
+      cell.close();
+      target.close();
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- D-128 (fresh census replaces stale retention)
+
+  /**
+   * D-128: a blocked fiber retained via a {@code StablePtr} (holding its
+   * {@code ThreadId}, the H3 typed holder edge) stays parked across idle
+   * service; once the {@code StablePtr} is freed externally (without
+   * stepping any fiber), the next idle service must replace the stale
+   * retention set with the fresh census and deliver {@code
+   * BlockedIndefinitelyOnMVar} instead of parking forever.
+   */
+  private static void idleCensusReplacesStaleRetention() throws Exception {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    Weak.resetForTest();
+    Scheduler s = new Scheduler(1);
+    StableTable.StablePtr sp = null;
+    try {
+      s.attachProgram(new Linker(Map.of()));
+      s.bindCarrier(0);
+      try {
+        Fiber blocked = s.newFiber(0);
+        blocked.next = ContinueResume.frame();
+        MVar mvar = new MVar(s.trace);
+        int st = mvar.take(blocked);
+        check("d128-park", st == Abi.BLOCK && blocked.state == FiberState.BLOCKED
+            && blocked.blockedOn == mvar,
+            "status=" + st + " state=" + blocked.state);
+        sp = StableTable.RUNTIME.mkPtr(ThreadId.forFiber(blocked));
+        boolean first = s.serviceIdleAllowUserFfi(blocked);
+        check("d128-retained-stays-blocked", !first && blocked.state == FiberState.BLOCKED
+            && blocked.raised == null,
+            "first=" + first + " state=" + blocked.state + " raised=" + blocked.raised);
+        StableTable.RUNTIME.free(sp.id);
+        sp = null;
+        boolean second = s.serviceIdleAllowUserFfi(blocked);
+        boolean deadlocked = blocked.raised != null
+            && HsException.USER.equals(blocked.raised.tag())
+            && blocked.raised.payload() instanceof Con;
+        check("d128-stale-replaced-deadlock", second && deadlocked,
+            "second=" + second + " raised="
+                + (blocked.raised == null ? null : blocked.raised.payload()));
+      } finally {
+        s.unbindCarrier(0);
+      }
+    } finally {
+      if (sp != null) {
+        try {
+          StableTable.RUNTIME.free(sp.id);
+        } catch (RuntimeException ignored) {
+        }
+      }
+      Weak.resetForTest();
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- D-129 (no-finalizer deaths are not runnable work)
+
+  /**
+   * D-129: a dying key with no Haskell action ({@code mkWeakNoFinalizer#})
+   * spawns zero finalizer fibers, so idle service must continue to deadlock
+   * processing and deliver {@code BlockedIndefinitelyOnMVar} to the
+   * unretained blocked fiber instead of falsely reporting runnable work.
+   */
+  private static void idleNoFinalizerDeathStillDeadlocks() throws Exception {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    Weak.resetForTest();
+    Scheduler s = new Scheduler(1);
+    try {
+      s.attachProgram(new Linker(Map.of()));
+      s.bindCarrier(0);
+      try {
+        Fiber blocked = s.newFiber(0);
+        blocked.next = ContinueResume.frame();
+        MVar mvar = new MVar(s.trace);
+        int st = mvar.take(blocked);
+        check("d129-park", st == Abi.BLOCK && blocked.state == FiberState.BLOCKED
+            && blocked.blockedOn == mvar,
+            "status=" + st + " state=" + blocked.state);
+        Info boxInfo = Info.constructor("D129.Box", 1, new byte[] {Abi.REP_REF});
+        Con key = new Con.R1(boxInfo, "d129-key");
+        Con val = new Con.R1(boxInfo, "d129-val");
+        Fiber scratch = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+        scratch.pushInfo(Stop.frame(0, 1));
+        int mkSt = Weak.mkNoFinalizer(scratch, key, val);
+        check("d129-mk", mkSt == Abi.RETURN && scratch.r[0] instanceof Weak,
+            "status=" + mkSt + " r0=" + scratch.r[0]);
+        scratch.r[0] = null;
+        int before = s.fibersSnapshot().size();
+        boolean idle = s.serviceIdleAllowUserFfi(blocked);
+        boolean deadlocked = blocked.raised != null
+            && HsException.USER.equals(blocked.raised.tag())
+            && blocked.raised.payload() instanceof Con;
+        int after = s.fibersSnapshot().size();
+        check("d129-no-finalizer-deadlocks", idle && deadlocked && after == before,
+            "idle=" + idle + " raised="
+                + (blocked.raised == null ? null : blocked.raised.payload())
+                + " fibers=" + before + "->" + after);
+      } finally {
+        s.unbindCarrier(0);
+      }
+    } finally {
+      Weak.resetForTest();
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
+    }
   }
 }

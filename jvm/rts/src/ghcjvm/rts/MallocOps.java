@@ -703,11 +703,11 @@ public final class MallocOps {
     if (arg instanceof ByteArray ba) {
       // D-125: C may write through the pinned view's canonical owner during
       // the downcall (D-109/D-137), exactly as for an Addr argument above.
+      // The owner is created lazily by the contents path, so a fresh pinned
+      // array has none yet: the sticky mark propagates when the contents
+      // path lazily creates it.
       if (ba.isPinned()) {
-        NativeSegment owner = ba.nativeSegment();
-        if (owner != null) {
-          owner.markNativeTouched();
-        }
+        ba.markNativeTouched();
       }
       java.nio.ByteBuffer buf = ba.pin();
       java.lang.foreign.MemorySegment seg = java.lang.foreign.MemorySegment.ofBuffer(buf);

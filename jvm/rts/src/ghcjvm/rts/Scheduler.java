@@ -1844,25 +1844,34 @@ public final class Scheduler implements Waker {
       }
     }
     // D-128: a step since the last census clears lastCensusRetained (see
-    // step/stepCapability), so guard the stale-or-absent read; the fresh
-    // collect below always refreshes it from current live roots.
+    // step/stepCapability), so guard the stale-or-absent read. This union
+    // is only the unpublished fallback: a published fresh collect below
+    // REPLACES it with current live roots instead of whatever an earlier
+    // census observed.
     if (lastCensusRetained != null) {
       idleRetained.addAll(lastCensusRetained);
     }
-    // D-128: an earlier pass's retained set goes stale when a fiber drops
-    // its reference before blocking, so always re-collect: the retained
-    // set below (and lastCensusRetained) reflects current live roots
-    // instead of whatever an earlier census observed.
+    // D-128: an earlier pass's retained set goes stale when a root is
+    // freed without stepping a fiber, so always re-collect.
     try {
       ThreadCensus.CollectResult fresh = ThreadCensus.collectRuntime(this, root);
-      if (fresh != null && fresh.pass != null && !fresh.pass.aborted) {
+      if (fresh != null && fresh.published() && fresh.pass != null && !fresh.pass.aborted) {
         // D-129: deaths found idle still need their finalizer fibers:
         // spawn and schedule them (returning true) instead of dropping
-        // them or falsely raising DeadlockException below.
+        // them or falsely raising DeadlockException below. Deaths without
+        // a Haskell action (action == null, e.g. mkWeakNoFinalizer#)
+        // spawn nothing, so fall through to deadlock processing instead
+        // of falsely reporting runnable work.
         if (!fresh.pass.deathRecords.isEmpty()) {
-          spawnFinalizerFibers(caps.get(0), null, fresh.pass.deathRecords);
-          return true;
+          if (spawnFinalizerFibers(caps.get(0), null, fresh.pass.deathRecords) > 0) {
+            return true;
+          }
         }
+        // D-128: a published fresh census REPLACES the stale retention set
+        // with only the fibers retained in this pass; the prior
+        // lastCensusRetained (unioned above as the unpublished fallback)
+        // goes stale when a root is freed without stepping a fiber.
+        idleRetained.clear();
         RootSnapshot freshSnap = fresh.pass.censusSnapshot();
         boolean[] freshRetained = fresh.pass.censusRetainedCopy();
         if (freshSnap != null && freshRetained != null) {
@@ -1872,8 +1881,8 @@ public final class Scheduler implements Waker {
               idleRetained.add(freshOwners.get(i));
             }
           }
-          lastCensusRetained = java.util.Set.copyOf(idleRetained);
         }
+        lastCensusRetained = java.util.Set.copyOf(idleRetained);
       }
     } catch (RuntimeException | Error ignored) {
     }
@@ -2056,11 +2065,15 @@ public final class Scheduler implements Waker {
    * so actions delivered by this {@code performGC} run before {@code
    * performGC} returns to it ({@code null} for the BLOCK path, whose
    * parked fiber is not queued). Takes {@link RtsLock#LOCK}.
+   *
+   * @return the number of finalizer fibers actually spawned (deaths with a
+   *     {@code null} action, such as {@code mkWeakNoFinalizer#}, spawn
+   *     nothing; D-129)
    */
-  private void spawnFinalizerFibers(
+  private int spawnFinalizerFibers(
       Capability c, Fiber resumeAfter, List<WeakTrace.Death> deaths) {
     synchronized (RtsLock.LOCK) {
-      boolean spawned = false;
+      int spawned = 0;
       for (WeakTrace.Death d : deaths) {
         if (d.action == null) {
           continue;
@@ -2084,11 +2097,12 @@ public final class Scheduler implements Waker {
         registry.add(fin);
         enqueueLocked(fin);
         trace.add("spawn-weak-finalizer " + fin.id + " cap=0");
-        spawned = true;
+        spawned++;
       }
-      if (spawned && resumeAfter != null && c.runq.remove(resumeAfter)) {
+      if (spawned > 0 && resumeAfter != null && c.runq.remove(resumeAfter)) {
         c.runq.addLast(resumeAfter);
       }
+      return spawned;
     }
   }
 

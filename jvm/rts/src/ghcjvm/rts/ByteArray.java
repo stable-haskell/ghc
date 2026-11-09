@@ -133,6 +133,15 @@ public final class ByteArray {
      */
     NativeSegment nativeOwner;
     /**
+     * D-125: armed by {@link ByteArray#markNativeTouched} when C may write
+     * through the pinned view before the canonical owner exists (a fresh
+     * pinned array has no owner until the contents path runs). The validated
+     * contents path propagates it to the lazily created owner. Cleared
+     * whenever the view is replaced or dropped (fresh/dropped storage was
+     * never visible to C).
+     */
+    boolean nativeTouched;
+    /**
      * Dedicated storage-only gate for the current native allocation (Goal
      * 0024 narrow-Addr gate; fresh identity per install). Pinned guest
      * atomics take this gate under the Pin monitor (Pin {@code ->} gate,
@@ -155,6 +164,12 @@ public final class ByteArray {
 
     /** Requires this Pin's monitor. Old owners remain usable through Addr. */
     void installNativeView(ByteBuffer view, ByteBuffer envelope) {
+      // D-125: a pending downcall mark belongs to the pre-existing
+      // allocation. The first materialization (null to view) creates the
+      // very storage C will write through, so the mark survives it;
+      // replacing (view to view) or dropping (view to null) storage was
+      // never visible to C, so the mark is cleared.
+      boolean firstMaterialization = nativeView == null && view != null;
       nativeView = view;
       atomicView = view == null ? null : MemorySegment.ofBuffer(view.duplicate().clear());
       nativeEnvelope = envelope;
@@ -162,6 +177,9 @@ public final class ByteArray {
           envelope == null ? null : MemorySegment.ofBuffer(envelope.duplicate().clear());
       atomicGate = view == null ? null : new Object();
       nativeOwner = null;
+      if (!firstMaterialization) {
+        nativeTouched = false;
+      }
     }
   }
 
@@ -269,11 +287,49 @@ public final class ByteArray {
    * D-125: the canonical native owner backing pinned contents (installed by
    * the validated contents path), or {@code null} when contents were never
    * taken. A downcall through the pinned view may write through this owner,
-   * so callers mark it native-touched. Requires the shared Pin monitor.
+   * so downcall paths call {@link #markNativeTouched()} instead of marking
+   * the owner directly: a fresh pinned array has no owner yet, and the
+   * sticky mark propagates when the contents path lazily creates it.
+   * Requires the shared Pin monitor.
    */
   NativeSegment nativeSegment() {
     synchronized (pin) {
       return pin.nativeOwner;
+    }
+  }
+
+  /**
+   * D-125: record that C may write through this pinned array's canonical
+   * native owner during a downcall (D-109/D-137). When the owner already
+   * exists it is marked immediately; when the native view exists but the
+   * owner was never installed ({@code pin()} without the contents path),
+   * the canonical owner is installed and marked now, so a later contents
+   * address observes the same already-touched owner; otherwise the sticky
+   * {@code nativeTouched} flag is armed and the validated contents path
+   * propagates it to the lazily created owner, so a later {@code
+   * readAddrOff} observes the C-written cells. No-op on unpinned arrays.
+   * Requires the shared Pin monitor.
+   */
+  void markNativeTouched() {
+    synchronized (pin) {
+      if (!pin.pinned) {
+        return;
+      }
+      if (pin.nativeOwner != null) {
+        pin.nativeOwner.markNativeTouched();
+        return;
+      }
+      if (pin.nativeView != null) {
+        try {
+          pin.nativeOwner = NativeSegment.borrowPinnedBuffer(
+              pin.nativeView, new AtomicStorage(pin.atomicEnvelope, pin.atomicGate));
+          pin.nativeOwner.markNativeTouched();
+          return;
+        } catch (RuntimeException ignored) {
+          // Fall through to the sticky flag.
+        }
+      }
+      pin.nativeTouched = true;
     }
   }
 
@@ -1253,6 +1309,10 @@ public final class ByteArray {
 
   /** Validated contents path only; requires the shared Pin monitor. */
   private Addr contentsAddressLocked() {
+    // D-125: capture the sticky downcall mark BEFORE materialization: the
+    // install below clears it (fresh storage was never visible to C), and
+    // the flag belongs to the pre-existing allocation, not the new view.
+    boolean armed = pin.nativeTouched;
     materializeNativeViewLocked();
     if (pin.nativeOwner == null) {
       // Exact logical/allocation-capacity view span; the padded envelope stays
@@ -1262,6 +1322,9 @@ public final class ByteArray {
       // Pin/ByteArray backreference crosses (storage-only leaf edges).
       pin.nativeOwner = NativeSegment.borrowPinnedBuffer(
           pin.nativeView, new AtomicStorage(pin.atomicEnvelope, pin.atomicGate));
+    }
+    if (armed) {
+      pin.nativeOwner.markNativeTouched();
     }
     return pin.nativeOwner.addr(0);
   }
