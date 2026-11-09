@@ -10,7 +10,7 @@ Temurin-25 vertical slices compared byte-for-byte against native GHC 9.14.
 Deliverables (branch `feat/eco-cabal-install`):
 
 - `scripts/eco_cabal_install.py` — deterministic builder + slice runner
-- `tests/test_eco_cabal_install.py` — pytest/unittest suite (62 tests)
+- `tests/test_eco_cabal_install.py` — pytest/unittest suite (80 tests)
 - `docs/reports/ECO-CABAL-INSTALL.md` — this report
 
 Machine-readable evidence: `.build/eco-cabal-install/results.json`
@@ -70,7 +70,8 @@ present); the record above shows the validation run.
 | `cabal-solver` | solver `PackageConstraint` construction, scope match, pretty | MATCH (only `...VersionRange.Internal` absent from program, never evaluated) |
 | `cabal-version-cli` | real `Distribution.Client.Version` (`cabal --version` path) | MATCH (only `...VersionRange.Internal` absent from program, never evaluated) |
 
-JVM outputs (all byte-identical to `ghc --run` on the same sources):
+JVM outputs (all byte-identical to the sandboxed oracle binary built
+from the same sources):
 
 - `cabal-solver`: `cabal-install installed`, `foo source`, `True`
 - `cabal-version-cli`: `cabal-install version 3.17.0.0`, `git info:␣`
@@ -122,7 +123,16 @@ the program`. The native oracle leg runs and prints
   under a content key (flags, sources, hide lists).
 - Slice programs use the emit-time staging docs (single consistent
   `main` unit tag) plus globbed installed-unit docs; the native oracle
-  leg is `ghc --run` on the same sources with the same `-i` path.
+  leg compiles the slice `Main` to a standalone binary with the pinned
+  oracle `ghc` (same `-i` path the frontend batch used) and executes
+  that binary under the deny-default `sandbox-exec` profile. The
+  compile runs unsandboxed (`ghc` needs its `lib/settings`, package
+  databases, linker, and object outputs); the standalone binary needs
+  only its linked dylibs, allowlisted via
+  `jvm_sandbox.native_inputs`. The link carries the oracle's own Nix
+  store lib dirs (notably `libiconv`, derived at runtime from
+  `otool -L` on the pinned `ghc`, since this environment exports no
+  `NIX_LDFLAGS` for the Nix cc wrapper to apply).
 - The BatchDriver heap is 6 GB (single `.jstg.json` docs approach
   9 MB, e.g. the SPDX license tables, and the driver's DOM parser
   materializes them).
@@ -205,8 +215,9 @@ is only reused across runs when the stored tuple matches.
 | `frontend_sha256` | hex digest | `ghc-jvm-frontend` binary |
 | `compiler_jar_sha256` | hex digest | `jvm/compiler/ghc-jvm-compiler.jar` |
 | `rts_jar_sha256` | hex digest | `jvm/rts/ghc-jvm-rts.jar` |
-| `compiler_classes_sha256` | `""` (empty — no `build/compiler-classes` tree at this build root) | class-directory tree digest (`BatchDriver` classpath) |
-| `rts_classes_sha256` | `""` (empty — no `build/rts-classes` tree at this build root) | class-directory tree digest (`BatchDriver` classpath) |
+| `compiler_classes_sha256` | hex digest | class-directory tree digest (`BatchDriver` classpath `jvm/compiler`) |
+| `rts_classes_sha256` | hex digest | class-directory tree digest (`BatchDriver` classpath `jvm/rts`) |
+| `compiler_test_classes_sha256` | hex digest | class-directory tree digest (`BatchDriver` classpath `jvm/compiler-test`) |
 | `oracle_ghc` / `oracle_ghc_version` | path + `ghc --version` | native differential oracle |
 
 Evidence-reuse rule: when merging with an existing `results.json`,
@@ -217,7 +228,14 @@ re-stamped. When provenance differs — a different toolchain or ABI —
 stale slice verdicts are dropped rather than re-reported, so a `MATCH`
 from another build can never masquerade as current evidence. Each
 `jstg/<unit>/` directory additionally carries its own `.provenance.json`
-sidecar; a stale sidecar vetoes cache reuse and forces recompilation.
+sidecar; `_unit_provenance_matches` compares the full 12-key core
+record (`frontend`/`compiler_jar`/`rts_jar` digests, the three class-dir
+digests, `jstg_abi`, `rts_abi`, and the INV-COMP-003 tuple), and a
+missing, unreadable, malformed, or mismatched sidecar vetoes cache
+reuse and forces recompilation. The `slices` entry point rebuilds any
+stale slice unit before running, and every `run_slice` refuses to load
+`.jstg.json` documents from a stale unit directory (`SKIPPED` with a
+provenance-mismatch detail) instead of validating against them.
 
 Document-validity rule (`_existing_jstg_valid`): an emitted
 `.jstg.json` counts only when it parses, its schema field matches
@@ -232,12 +250,17 @@ so the provenance stamp below reuses them as-is.
 
 ## 5. Verification
 
-- `python3 -m unittest tests.test_eco_cabal_install` — 62 tests, 0
+- `python3 -m unittest tests.test_eco_cabal_install` — 80 tests, 0
   failures (spec shape, doc validation, per-unit counts from
   `results.json`, slice verdicts incl. stdout content, all runnable
   without the toolchain except the clearly-marked build/slice legs;
-  plus regression coverage for sandboxing, driver cleanup, failed
-  rebuilds, fresh-`all` unit hand-off, and provenance binding).
+  plus regression coverage for sandboxing, the two-step sandboxed
+  oracle (compile-then-execute incl. `-Llibiconv` derivation and both
+  timeout legs), driver cleanup, failed rebuilds, fresh-`all` unit
+  hand-off, sidecar provenance binding/mismatch vetoes in
+  `compile_unit`, `run_slice`, and the `slices` entry point, and the
+  non-empty class-directory digests in `collect_provenance()` and
+  `results.json`).
 - `results.json` totals: 438 listed, 444 emitted docs, 11 units,
   7 slices, 6 MATCH, plus the `"provenance"` record (§4).
 - Full per-batch stderr logs under `.build/eco-cabal-install/logs/`.

@@ -281,6 +281,9 @@ TEMURIN_JAVA = Path(
 FRONTEND_TIMEOUT = 1500
 DRIVER_TIMEOUT = 600
 RUNTIME_TIMEOUT = 120
+#: Native oracle compiles of slice Mains (standalone Mach-O binaries via
+#: the pinned GHC, then executed under the deny-default sandbox profile).
+ORACLE_TIMEOUT = 600
 
 
 # --------------------------------------------------------------------------
@@ -493,13 +496,21 @@ PROVENANCE_CMP_FIELDS = ("ghc_source_profile", "jstg_abi", "rts_abi",
                          "jvm_version", "machine_model", "platform_profile",
                          "frontend_sha256", "compiler_jar_sha256",
                          "rts_jar_sha256", "compiler_classes_sha256",
-                         "rts_classes_sha256")
+                         "rts_classes_sha256",
+                         "compiler_test_classes_sha256")
 
-#: Core digests that invalidate a reused ``out_dir``: when the stamped
+#: Core keys that invalidate a reused ``out_dir``: when the stamped
 #: ``.provenance.json`` sidecar disagrees on any of these, the cached
 #: documents come from a different toolchain/ABI and are recompiled.
+#: This is the full INV-COMP-003 tuple plus every content digest,
+#: including the ``BatchDriver`` classpath class directories.
 PROVENANCE_REUSE_FIELDS = ("frontend_sha256", "compiler_jar_sha256",
-                           "rts_jar_sha256", "jstg_abi", "rts_abi")
+                           "rts_jar_sha256", "compiler_classes_sha256",
+                           "rts_classes_sha256",
+                           "compiler_test_classes_sha256",
+                           "jstg_abi", "rts_abi", "ghc_source_profile",
+                           "jvm_version", "machine_model",
+                           "platform_profile")
 
 
 def _sha256_file(path: Path) -> str:
@@ -642,13 +653,24 @@ def collect_provenance(frontend: Path | str | object | None = None,
     prov["rts_jar_sha256"] = (
         _sha256_file(rts_jar)
         if rts_jar is not None and rts_jar.is_file() else "")
-    compiler_classes = (build_root.parent / "build" / "compiler-classes"
+    # BatchDriver puts build_root/jvm/{compiler,rts,compiler-test}
+    # on its classpath (see BatchDriver.start), so the provenance digests
+    # hash exactly those class directories.
+    compiler_classes = (build_root / "jvm" / "compiler"
                         if build_root is not None else None)
-    rts_classes = (build_root.parent / "build" / "rts-classes"
+    rts_classes = (build_root / "jvm" / "rts"
                    if build_root is not None else None)
+    compiler_test_classes = (build_root / "jvm" / "compiler-test"
+                             if build_root is not None else None)
     prov["compiler_classes_sha256"] = _dir_class_digest(compiler_classes)
     prov["rts_classes_sha256"] = _dir_class_digest(rts_classes)
+    prov["compiler_test_classes_sha256"] = _dir_class_digest(
+        compiler_test_classes)
     return prov
+
+
+#: Alias kept for the class-directory digest helper name used by callers.
+_dir_classes_sha256 = _dir_class_digest
 
 
 # --------------------------------------------------------------------------
@@ -1312,6 +1334,34 @@ def up_to_date(out_dir: Path, spec: UnitSpec) -> bool:
             and len(rec["ok"]) == len(spec.modules))
 
 
+def _unit_provenance_matches(out_dir: Path | str,
+                             current_provenance: object) -> bool:
+    """Whether a unit ``out_dir`` may be reused under ``current_provenance``.
+
+    Reads the stamped ``.provenance.json`` sidecar and compares every core
+    key (``PROVENANCE_REUSE_FIELDS``: the INV-COMP-003 tuple plus all
+    content digests). A missing or unreadable sidecar, a sidecar that is
+    not a ``dict``, a non-``dict`` current provenance, or any key
+    disagreement vetoes reuse (returns ``False``) so the unit recompiles.
+    """
+    if not isinstance(current_provenance, dict):
+        return False
+    try:
+        sidecar = Path(out_dir) / ".provenance.json"
+    except TypeError:
+        return False
+    if not sidecar.is_file():
+        return False
+    try:
+        prev = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(prev, dict):
+        return False
+    return all(prev.get(f) == current_provenance.get(f)
+               for f in PROVENANCE_REUSE_FIELDS)
+
+
 def static_home_imports(src_dirs: list[Path]) -> dict[str, set[str]]:
     """Map home module -> statically imported module names.
 
@@ -1786,14 +1836,16 @@ def derive_sound_targets(spec: UnitSpec, workdir: Path) -> dict[str, object]:
 
 def compile_unit(frontend: Path, spec: UnitSpec, workdir: Path,
                  rebuild: bool = False,
-                 provenance: dict[str, str] | None = None
+                 provenance: dict[str, str] | None = None,
+                 build_root: Path | None = None
                  ) -> dict[str, object]:
     """Compile one unit batch; return a JSON-serializable record.
 
     ``provenance`` is the current INV-COMP-003 record (computed from
-    the run's ``frontend`` when omitted): it is stamped to
-    ``.provenance.json`` whenever compilation finishes, and a stale
-    sidecar vetoes cache reuse so a retooled toolchain recompiles.
+    the run's ``frontend`` and ``build_root`` when omitted): it is
+    stamped to ``.provenance.json`` whenever compilation finishes, and
+    a missing, malformed, or stale sidecar vetoes cache reuse (see
+    ``_unit_provenance_matches``) so a retooled toolchain recompiles.
     """
     started = time.time()
     out_root = workdir / "jstg"
@@ -1829,24 +1881,17 @@ def compile_unit(frontend: Path, spec: UnitSpec, workdir: Path,
         "needs_home_sources": bool(spec.prune_roots),
     }
     if provenance is None:
-        provenance = collect_provenance(frontend)
-    if not rebuild and not missing_sources and up_to_date(out_dir, spec):
-        try:
-            prev = json.loads((out_dir / ".provenance.json").read_text(
-                encoding="utf-8"))
-        except (OSError, ValueError):
-            prev = None
-        stale = (isinstance(prev, dict)
-                 and any(prev.get(f) != provenance.get(f)
-                         for f in PROVENANCE_REUSE_FIELDS))
-        if not stale:
-            rec = validate_docs(out_dir, spec)
-            record.update({"skipped": True, "emitted": sorted(rec["ok"]),
-                           "failed": {}, "unemitted": sorted(rec["missing"]),
-                           "extra_docs": sorted(extra_valid_docs(out_dir, spec)),
-                           "rc": 0,
-                           "elapsed_s": round(time.time() - started, 1)})
-            return record
+        provenance = collect_provenance(frontend=frontend,
+                                        build_root=build_root)
+    if (not rebuild and not missing_sources and up_to_date(out_dir, spec)
+            and _unit_provenance_matches(out_dir, provenance)):
+        rec = validate_docs(out_dir, spec)
+        record.update({"skipped": True, "emitted": sorted(rec["ok"]),
+                       "failed": {}, "unemitted": sorted(rec["missing"]),
+                       "extra_docs": sorted(extra_valid_docs(out_dir, spec)),
+                       "rc": 0,
+                       "elapsed_s": round(time.time() - started, 1)})
+        return record
     if not targets:
         # No sources at all: emit nothing, report precisely.
         record.update({"emitted": [], "failed": {}, "unemitted": [],
@@ -1950,7 +1995,8 @@ def compile_unit(frontend: Path, spec: UnitSpec, workdir: Path,
 def build_all(frontend: Path, workdir: Path,
               only: list[str] | None = None,
               rebuild: bool = False,
-              provenance: dict[str, str] | None = None
+              provenance: dict[str, str] | None = None,
+              build_root: Path | None = None
               ) -> list[dict[str, object]]:
     """Compile every (selected) unit batch; returns per-unit records."""
     records = []
@@ -1959,7 +2005,7 @@ def build_all(frontend: Path, workdir: Path,
             continue
         print(f"[eco] unit {spec.unit_id} ...", flush=True)
         rec = compile_unit(frontend, spec, workdir, rebuild=rebuild,
-                           provenance=provenance)
+                           provenance=provenance, build_root=build_root)
         print(f"[eco]   listed={rec['listed_modules']} "
               f"emitted={len(rec['emitted'])} "  # type: ignore[index]
               f"missing_src={len(rec['missing_sources'])} "  # type: ignore[index]
@@ -2112,42 +2158,89 @@ main = do
 }
 
 
+def _oracle_link_lib_dirs() -> list[str]:
+    """Nix store lib dirs the pinned oracle ``ghc`` itself links.
+
+    Standalone ``ghc`` links (``-o``) shell out to the platform linker,
+    which finds ``-liconv`` only via an explicit ``-L`` dir: this bare
+    environment carries no ``NIX_LDFLAGS`` for the Nix cc wrapper to
+    apply. Probing the pinned oracle binary with ``otool -L`` (the same
+    technique ``jvm_sandbox.native_inputs`` uses for execution) derives
+    exactly the store lib dirs the oracle links, deterministically.
+    Degrades to ``[]`` when the probe fails (the link then fails loudly
+    instead of silently picking another libiconv).
+    """
+    try:
+        proc = subprocess.run(
+            ["otool", "-L", str(ORACLE_GHC)],
+            capture_output=True, text=True, timeout=60, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    dirs: set[str] = set()
+    for line in proc.stdout.splitlines()[1:]:
+        lib = line.strip().split(" ", 1)[0] if line.strip() else ""
+        if lib.startswith("/nix/store/") and lib.endswith(".dylib"):
+            dirs.add(str(Path(lib).parent))
+    return sorted(dirs)
+
+
 def native_oracle_output(main_src: str, staging: Path,
                          idirs: list[str] | None = None,
                          flags: list[str] | None = None
                          ) -> tuple[bool, bytes, str]:
-    """Run a slice Main with the oracle interpreter (differential oracle).
+    """Run a slice Main with the oracle compiler (differential oracle).
 
-    Native codegen linking is unavailable in this bare environment (no
-    system libiconv/SDK), so the oracle runs via ``ghc --run`` — same
-    compiler, same installed libraries, same semantics. Units that are
-    not installed in the oracle (solver, install) compile from the
-    recorded home sources (the same -i path the frontend batch used).
+    Two steps, mirroring the JVM leg's sandboxing: first compile the
+    slice Main to a standalone native binary with the pinned oracle
+    ``ghc`` (same compiler, same installed libraries, same semantics;
+    units not installed in the oracle — solver, install — compile from
+    the recorded home sources, the same -i path the frontend batch
+    used), then execute that binary under the deny-default
+    ``sandbox-exec`` profile. The compile must not run sandboxed:
+    ``ghc`` needs its ``lib/settings``, package databases, linker, and
+    object-file outputs, while the standalone binary only needs its
+    linked dylibs (allowlisted via ``jvm_sandbox.native_inputs``).
     Returns (ok, stdout, detail).
     """
     staging.mkdir(parents=True, exist_ok=True)
     main_hs = staging / "Main.hs"
     main_hs.write_text(main_src, encoding="utf-8")
+    obj_dir = staging / "oracle-obj"
+    oracle_bin = staging / "oracle-bin"
     argv = [str(ORACLE_GHC)]
     for flag in flags or []:
         if flag.startswith("-X") or flag.startswith("-D"):
             argv.append(flag)
     for idir in idirs or []:
         argv.append(f"-i{idir}")
-    argv += ["--run", str(main_hs)]
+    # The standalone link needs the oracle's own Nix store lib dirs
+    # (notably libiconv) on the search path; see _oracle_link_lib_dirs.
+    for libdir in _oracle_link_lib_dirs():
+        argv.append(f"-L{libdir}")
+    argv += ["-outputdir", str(obj_dir), "-o", str(oracle_bin),
+             str(main_hs)]
     try:
-        proc = run_sandboxed_program(
-            argv, cwd=staging,
-            extra_ro_paths=[str(d) for d in (idirs or [])],
-            extra_rw_paths=[str(staging)], timeout=RUNTIME_TIMEOUT)
+        proc = _run_compiler(argv, cwd=staging, timeout=ORACLE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return False, b"", "native oracle compile timeout"
+    if proc.returncode != 0 or not oracle_bin.is_file():
+        rc = proc.returncode or 1
+        detail = (proc.stderr or "")[-1000:]
+        return False, b"", f"native oracle compile rc={rc}: {detail}"
+    try:
+        bin_proc = run_sandboxed_program(
+            [str(oracle_bin)], cwd=staging,
+            extra_ro_paths=[str(staging)],
+            extra_rw_paths=[str(staging)], timeout=ORACLE_TIMEOUT)
     except subprocess.TimeoutExpired:
         return False, b"", "native oracle timeout"
-    if proc.returncode != 0:
-        err = proc.stderr
+    if bin_proc.returncode != 0:
+        err = bin_proc.stderr
         detail = (err.decode("utf-8", "replace") if isinstance(err, bytes)
                   else str(err or ""))[-1000:]
-        return False, b"", f"native oracle rc={proc.returncode}: {detail}"
-    return True, proc.stdout, ""
+        return False, b"", \
+            f"native oracle rc={bin_proc.returncode}: {detail}"
+    return True, bin_proc.stdout, ""
 
 
 def emit_main_doc(frontend: Path, main_src: str,
@@ -2456,14 +2549,22 @@ def run_slice(frontend: Path, workdir: Path, name: str, main_src: str,
               units: list[str] | list[dict[str, object]],
               driver: BatchDriver | None,
               driver_error: str = "",
-              unit_records: list[dict[str, object]] | None = None
+              unit_records: list[dict[str, object]] | None = None,
+              provenance: dict[str, str] | None = None
               ) -> dict[str, object]:
     """Run one vertical slice end-to-end; return a JSON-serializable record.
 
     Verdicts: ``MATCH`` (JVM stdout byte-identical to the oracle),
     ``MISMATCH`` (both ran, outputs differ), ``JVM_FAIL`` (oracle ran,
     JVM side failed), ``ORACLE_FAIL`` (oracle itself failed),
-    ``SKIPPED`` (missing toolchain or eco docs).
+    ``SKIPPED`` (missing toolchain, eco docs, or stale unit provenance).
+
+    ``provenance`` is the current INV-COMP-003 record (probed from the
+    run's ``frontend``/driver build root when omitted): every slice unit
+    directory under ``workdir/jstg`` must carry a matching
+    ``.provenance.json`` sidecar (see ``_unit_provenance_matches``)
+    before any ``.jstg.json`` document is loaded, so a retooled
+    toolchain can never validate against stale documents.
     """
     started = time.time()
     # Forgiving normalization: unit entries may be names or full build
@@ -2501,6 +2602,24 @@ def run_slice(frontend: Path, workdir: Path, name: str, main_src: str,
             if isinstance(u, dict):
                 seen.setdefault(str(u.get("out_dir") or u.get("unit")), u)
         return list(seen.values())
+
+    if isinstance(provenance, dict):
+        prov = provenance
+    elif driver is not None:
+        prov = collect_provenance(frontend, driver.build_root)
+    else:
+        prov = collect_provenance(frontend)
+    stale_units = sorted({u for u in units
+                          if not _unit_provenance_matches(
+                              workdir / "jstg" / u, prov)})
+    if stale_units:
+        # Refuse to load stale documents: a missing or mismatched
+        # sidecar means these docs came from a different toolchain/ABI.
+        return {"slice": name, "units": units,
+                "oracle_ok": False, "verdict": "SKIPPED",
+                "detail": "stale provenance for unit(s): "
+                          f"{stale_units}; recompile first",
+                "elapsed_s": round(time.time() - started, 1)}
 
     # Home sources for units the oracle does not install (recorded at
     # build time); installed units resolve via the oracle package db.
@@ -2622,12 +2741,16 @@ def run_slice(frontend: Path, workdir: Path, name: str, main_src: str,
 
 def run_slices(frontend: Path, workdir: Path, build_root: Path | None,
                only: list[str] | None = None,
-               units: list[dict[str, object]] | None = None
+               units: list[dict[str, object]] | None = None,
+               provenance: dict[str, str] | None = None
                ) -> list[dict[str, object]]:
     """Run every (selected) vertical slice; returns per-slice records.
 
     ``units`` carries the just-built unit records so a fresh ``all`` run
     finds home sources and flags even before results.json is written.
+    ``provenance`` is the current INV-COMP-003 record (probed when
+    omitted) and is enforced per slice: stale unit sidecars refuse the
+    run before any document is loaded (see ``run_slice``).
     """
     records: list[dict[str, object]] = []
     driver: BatchDriver | None = None
@@ -2642,13 +2765,16 @@ def run_slices(frontend: Path, workdir: Path, build_root: Path | None,
             driver = None
     else:
         driver_error = "no JVM build root found"
+    if not isinstance(provenance, dict):
+        provenance = collect_provenance(frontend, build_root)
     try:
         for name, (main_src, slice_units) in SLICES.items():
             if only and name not in only:
                 continue
             print(f"[eco] slice {name} ...", flush=True)
             rec = run_slice(frontend, workdir, name, main_src, slice_units,
-                            driver, driver_error, unit_records=units)
+                            driver, driver_error, unit_records=units,
+                            provenance=provenance)
             print(f"[eco]   verdict={rec['verdict']} "
                   f"detail={rec['detail']}", flush=True)
             records.append(rec)
@@ -2772,7 +2898,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in ("build", "all"):
         unit_records = build_all(frontend, workdir, only=only,
                                  rebuild=args.rebuild,
-                                 provenance=provenance)
+                                 provenance=provenance,
+                                 build_root=build_root)
         if args.command == "all" and unit_records:
             # Persist before slices: run_slice reads home sources and
             # flags from results.json, and a fresh workdir has none yet.
@@ -2785,18 +2912,28 @@ def main(argv: list[str] | None = None) -> int:
                   flush=True)
         needed = {u for _, (_, units) in SLICES.items() for u in units}
         existing = {str(u.get("unit")) for u in unit_records}
+        jstg_root = workdir / "jstg"
+        # Missing unit dirs and stale sidecars alike force a rebuild:
+        # a unit whose .provenance.json is absent or disagrees with the
+        # current run must recompile before any slice loads its docs.
         missing_units = [u for u in needed
                          if u not in existing
-                         and not (workdir / "jstg" / u).is_dir()]
+                         and not _unit_provenance_matches(jstg_root / u,
+                                                          provenance)]
+        if not jstg_root.is_dir():
+            print("[eco] no jstg tree: building slice units first",
+                  flush=True)
         if missing_units:
             keep = [u for u in missing_units
                     if only is None or u in only]
             unit_records += build_all(frontend, workdir,
                                       only=keep or None,
                                       rebuild=args.rebuild,
-                                      provenance=provenance)
+                                      provenance=provenance,
+                                      build_root=build_root)
         slice_records = run_slices(frontend, workdir, build_root,
-                                   only=only, units=unit_records)
+                                   only=only, units=unit_records,
+                                   provenance=provenance)
     results = write_results(workdir, unit_records, slice_records,
                             provenance=provenance)
     print(f"[eco] results: {results}", flush=True)

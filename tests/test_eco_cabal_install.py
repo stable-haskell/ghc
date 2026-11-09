@@ -598,37 +598,115 @@ class SandboxEnv(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
             self.assertNotIn(b"topsecret-outside", proc.stdout)
 
-    def test_native_oracle_uses_sandbox(self) -> None:
+    def test_native_oracle_compiles_then_runs_sandboxed(self) -> None:
+        # Step A compiles the slice Main to a standalone binary with
+        # the oracle ghc (unsandboxed _run_compiler); step B executes
+        # just that binary under run_sandboxed_program (native_inputs
+        # allowlist the linked dylibs). ghc itself never runs sandboxed.
         with tempfile.TemporaryDirectory() as td:
             staging = Path(td) / "staging"
-            seen: dict = {}
+            seen_compile: dict = {}
+            seen_run: dict = {}
+            oracle_bin = staging / "oracle-bin"
 
-            def fake(argv, *, cwd, extra_ro_paths, extra_rw_paths,
-                     timeout):
-                seen.update(cwd=cwd, extra_ro_paths=extra_ro_paths,
-                            extra_rw_paths=extra_rw_paths, timeout=timeout)
+            def fake_compile(argv, *, cwd, timeout):
+                seen_compile.update(argv=list(argv), cwd=cwd,
+                                    timeout=timeout)
+                oracle_bin.write_bytes(b"fake-macho")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            def fake_run(argv, *, cwd, extra_ro_paths, extra_rw_paths,
+                         timeout):
+                seen_run.update(argv=list(argv), cwd=cwd,
+                                extra_ro_paths=extra_ro_paths,
+                                extra_rw_paths=extra_rw_paths,
+                                timeout=timeout)
                 return subprocess.CompletedProcess(argv, 0, b"ok\n", b"")
 
-            with mock.patch.object(eco, "run_sandboxed_program",
-                                   side_effect=fake):
-                ok, out, detail = eco.native_oracle_output(
-                    "main = return ()\n", staging, idirs=["/fake/idir"])
+            with mock.patch.object(eco, "_run_compiler",
+                                   side_effect=fake_compile):
+                with mock.patch.object(eco, "run_sandboxed_program",
+                                       side_effect=fake_run):
+                    ok, out, detail = eco.native_oracle_output(
+                        "main = return ()\n", staging, idirs=["/fake/idir"])
             self.assertTrue(ok)
             self.assertEqual(out, b"ok\n")
             self.assertEqual(detail, "")
-            self.assertEqual(seen["cwd"], staging)
-            self.assertIn("/fake/idir", seen["extra_ro_paths"])
-            self.assertEqual(seen["timeout"], eco.RUNTIME_TIMEOUT)
+            # Compile leg: oracle ghc with -outputdir/-o, no --run,
+            # sanitized-env compiler timeout.
+            self.assertEqual(seen_compile["argv"][0], str(eco.ORACLE_GHC))
+            self.assertNotIn("--run", seen_compile["argv"])
+            self.assertIn("-outputdir", seen_compile["argv"])
+            self.assertIn("-o", seen_compile["argv"])
+            self.assertIn(str(oracle_bin), seen_compile["argv"])
+            self.assertIn("-i/fake/idir", seen_compile["argv"])
+            # The standalone link carries the oracle's own Nix store
+            # lib dirs (notably libiconv) on the search path.
+            for libdir in eco._oracle_link_lib_dirs():
+                self.assertIn(f"-L{libdir}", seen_compile["argv"])
+            self.assertEqual(seen_compile["cwd"], staging)
+            self.assertEqual(seen_compile["timeout"], eco.ORACLE_TIMEOUT)
+            # Execute leg: only the standalone binary, sandboxed.
+            self.assertEqual(seen_run["argv"], [str(oracle_bin)])
+            self.assertEqual(seen_run["cwd"], staging)
+            self.assertEqual(seen_run["extra_ro_paths"], [str(staging)])
+            self.assertEqual(seen_run["timeout"], eco.ORACLE_TIMEOUT)
+
+    def test_native_oracle_compile_failure_maps(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            staging = Path(td) / "s"
+
+            def fail(argv, *, cwd, timeout):
+                return subprocess.CompletedProcess(argv, 1, "",
+                                                   "compile boom")
+
+            def must_not_run(*args, **kwargs):
+                raise AssertionError("sandbox must not run a failed build")
+
+            with mock.patch.object(eco, "_run_compiler",
+                                   side_effect=fail):
+                with mock.patch.object(eco, "run_sandboxed_program",
+                                       side_effect=must_not_run):
+                    ok, out, detail = eco.native_oracle_output(
+                        "main = return ()\n", staging)
+            self.assertFalse(ok)
+            self.assertEqual(out, b"")
+            self.assertIn("compile rc=1", detail)
+            self.assertIn("compile boom", detail)
 
     def test_native_oracle_timeout_maps(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             def boom(*args, **kwargs):
                 raise subprocess.TimeoutExpired("ghc", 5)
 
-            with mock.patch.object(eco, "run_sandboxed_program",
+            with mock.patch.object(eco, "_run_compiler",
                                    side_effect=boom):
-                ok, out, detail = eco.native_oracle_output(
-                    "main = return ()\n", Path(td) / "s")
+                with mock.patch.object(eco, "run_sandboxed_program",
+                                       side_effect=AssertionError(
+                                           "no binary to run")):
+                    ok, out, detail = eco.native_oracle_output(
+                        "main = return ()\n", Path(td) / "s")
+            self.assertFalse(ok)
+            self.assertEqual(out, b"")
+            self.assertIn("timeout", detail)
+
+    def test_native_oracle_run_timeout_maps(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            staging = Path(td) / "s"
+
+            def fake_compile(argv, *, cwd, timeout):
+                (staging / "oracle-bin").write_bytes(b"fake-macho")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            def boom(*args, **kwargs):
+                raise subprocess.TimeoutExpired("oracle-bin", 5)
+
+            with mock.patch.object(eco, "_run_compiler",
+                                   side_effect=fake_compile):
+                with mock.patch.object(eco, "run_sandboxed_program",
+                                       side_effect=boom):
+                    ok, out, detail = eco.native_oracle_output(
+                        "main = return ()\n", staging)
             self.assertFalse(ok)
             self.assertEqual(out, b"")
             self.assertIn("timeout", detail)
@@ -876,6 +954,14 @@ class FreshAllUnits(unittest.TestCase):
     def test_run_slice_uses_in_memory_records(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             workdir = Path(td)
+            # A fresh sidecar matching the run provenance, so the new
+            # provenance gate lets the slice reach the oracle leg.
+            prov = eco.collect_provenance()
+            unit_dir = workdir / "jstg" / "cabal-install-solver-3.17.0.0"
+            unit_dir.mkdir(parents=True, exist_ok=True)
+            (unit_dir / ".provenance.json").write_text(
+                json.dumps(prov, indent=1, sort_keys=True) + "\n",
+                encoding="utf-8")
             seen: dict = {}
 
             def fake_oracle(main_src, staging, idirs=None, flags=None):
@@ -893,7 +979,8 @@ class FreshAllUnits(unittest.TestCase):
                         "main :: IO ()\n"
                         "main = return ()\n",
                         ["cabal-install-solver-3.17.0.0"], None,
-                        "no driver", unit_records=[self._rec()])
+                        "no driver", unit_records=[self._rec()],
+                        provenance=prov)
             self.assertIn("/fake/solver-src", seen["idirs"])
             self.assertIn("-XFakeFlag", seen["flags"])
             self.assertEqual(rec["verdict"], "JVM_FAIL")
@@ -902,7 +989,8 @@ class FreshAllUnits(unittest.TestCase):
         seen: dict = {}
 
         def fake_run_slice(frontend, workdir, name, main_src, units,
-                           driver, driver_error="", unit_records=None):
+                           driver, driver_error="", unit_records=None,
+                           provenance=None):
             seen[name] = unit_records
             return {"slice": name, "verdict": "SKIPPED", "detail": "x"}
 
@@ -920,11 +1008,11 @@ class FreshAllUnits(unittest.TestCase):
             builds = [[self._rec()], []]
 
             def fake_build_all(frontend, wd, only=None, rebuild=False,
-                               provenance=None):
-                return builds.pop(0)
+                               provenance=None, build_root=None):
+                return builds.pop(0) if builds else []
 
             def fake_run_slices(frontend, wd, build_root, only=None,
-                                units=None):
+                                units=None, provenance=None):
                 observed["units_arg"] = units
                 observed["results_at_entry"] = json.loads(
                     (wd / "results.json").read_text(encoding="utf-8"))
@@ -1043,8 +1131,15 @@ class ProvenanceAndDocValidity(unittest.TestCase):
         self.assertEqual(prov["platform_profile"], "native-ffm")
         for key in ("frontend_sha256", "compiler_jar_sha256",
                     "rts_jar_sha256", "compiler_classes_sha256",
-                    "rts_classes_sha256", "oracle_ghc"):
+                    "rts_classes_sha256", "compiler_test_classes_sha256",
+                    "oracle_ghc"):
             self.assertIn(key, prov, key)
+        # The BatchDriver classpath class directories must hash to real
+        # digests: build_root/jvm/{compiler,rts,compiler-test}, never the
+        # absent build/{compiler,rts}-classes trees.
+        for key in ("compiler_classes_sha256", "rts_classes_sha256",
+                    "compiler_test_classes_sha256"):
+            self.assertRegex(prov[key], r"\A[0-9a-f]{64}\Z", key)
         # The JVM legs resolve java through the same helper: the
         # probed java is _java_bin() whenever that binary exists.
         if Path(eco._java_bin()).is_file():
@@ -1054,6 +1149,16 @@ class ProvenanceAndDocValidity(unittest.TestCase):
                              shutil.which("java") or "")
         # An explicit toolchain arg is accepted (provenance is probed).
         self.assertEqual(eco.collect_provenance(object()), prov)
+
+    def test_results_provenance_class_digests(self) -> None:
+        # .build/eco-cabal-install/results.json carries the same live
+        # non-empty class-directory digests (refreshed campaign record).
+        path = eco.default_workdir() / "results.json"
+        merged = json.loads(path.read_text(encoding="utf-8"))
+        for key in ("compiler_classes_sha256", "rts_classes_sha256",
+                    "compiler_test_classes_sha256"):
+            self.assertRegex(merged["provenance"][key],
+                             r"\A[0-9a-f]{64}\Z", key)
 
     def _base_prov(self) -> dict:
         return eco.collect_provenance()
@@ -1120,6 +1225,262 @@ class ProvenanceAndDocValidity(unittest.TestCase):
             self.assertEqual(merged["slices"], [])
             for field in eco.PROVENANCE_CMP_FIELDS:
                 self.assertEqual(merged["provenance"][field], base[field])
+
+
+class UnitProvenanceMatch(unittest.TestCase):
+    """_unit_provenance_matches: missing/malformed/mismatch vetoes reuse."""
+
+    def _prov(self) -> dict:
+        prov = eco.collect_provenance()
+        self.assertRegex(prov["compiler_test_classes_sha256"],
+                         r"\A[0-9a-f]{64}\Z")
+        return prov
+
+    def _sidecar_dir(self, workdir: Path, payload: object | None,
+                     raw: str | None = None) -> Path:
+        out = workdir / "jstg" / "U"
+        out.mkdir(parents=True, exist_ok=True)
+        if raw is not None:
+            (out / ".provenance.json").write_text(raw, encoding="utf-8")
+        elif payload is not None:
+            (out / ".provenance.json").write_text(
+                json.dumps(payload), encoding="utf-8")
+        return out
+
+    def test_match(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            prov = self._prov()
+            out = self._sidecar_dir(Path(td), prov)
+            self.assertTrue(eco._unit_provenance_matches(out, prov))
+
+    def test_missing_sidecar(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "jstg" / "U"
+            out.mkdir(parents=True, exist_ok=True)
+            self.assertFalse(
+                eco._unit_provenance_matches(out, self._prov()))
+
+    def test_missing_unit_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            self.assertFalse(eco._unit_provenance_matches(
+                Path(td) / "jstg" / "U", self._prov()))
+
+    def test_malformed_sidecar(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = self._sidecar_dir(Path(td), None, raw="{not json")
+            self.assertFalse(
+                eco._unit_provenance_matches(out, self._prov()))
+
+    def test_non_dict_sidecar(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = self._sidecar_dir(Path(td), [1, 2, 3])
+            self.assertFalse(
+                eco._unit_provenance_matches(out, self._prov()))
+
+    def test_mismatched_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            prov = self._prov()
+            stale = dict(prov, frontend_sha256="0" * 64)
+            out = self._sidecar_dir(Path(td), stale)
+            self.assertFalse(eco._unit_provenance_matches(out, prov))
+
+    def test_mismatched_test_classes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            prov = self._prov()
+            stale = dict(prov, compiler_test_classes_sha256="0" * 64)
+            out = self._sidecar_dir(Path(td), stale)
+            self.assertFalse(eco._unit_provenance_matches(out, prov))
+
+    def test_non_dict_current_provenance(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            prov = self._prov()
+            out = self._sidecar_dir(Path(td), prov)
+            for bad in (None, "x", [], 42):
+                self.assertFalse(
+                    eco._unit_provenance_matches(out, bad))
+
+
+class ProvenanceCacheInvalidation(unittest.TestCase):
+    """compile_unit recompiles when the sidecar is absent/bad/stale."""
+
+    @staticmethod
+    def _spec(srcdir: Path) -> "eco.UnitSpec":
+        return eco.UnitSpec(unit_id="U", src_dirs=[srcdir], flags=[],
+                            modules=["A", "B"])
+
+    def _seed(self, workdir: Path) -> Path:
+        srcdir = workdir / "src"
+        srcdir.mkdir(parents=True, exist_ok=True)
+        (srcdir / "A.hs").write_text("module A where\n",
+                                     encoding="utf-8")
+        (srcdir / "B.hs").write_text("module B where\n",
+                                     encoding="utf-8")
+        out = workdir / "jstg" / "U"
+        out.mkdir(parents=True, exist_ok=True)
+        for mod in ("A", "B"):
+            (out / f"{mod}.jstg.json").write_text(json.dumps(
+                {"schema_version": "1.0.0", "module": mod,
+                 "unit_id": "U", "binds": []}), encoding="utf-8")
+        return srcdir
+
+    @staticmethod
+    def _fake_frontend(workdir: Path) -> Path:
+        fake = workdir / "fake-frontend.py"
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json,sys\n"
+            "from pathlib import Path\n"
+            "out = Path(sys.argv[sys.argv.index('--jstg-out') + 1])\n"
+            "for mod in ('A', 'B'):\n"
+            "    (out / f'{mod}.jstg.json').write_text(json.dumps(\n"
+            "        {'schema_version': '1.0.0', 'module': mod,\n"
+            "         'unit_id': 'U', 'binds': []}))\n",
+            encoding="utf-8")
+        fake.chmod(0o755)
+        return fake
+
+    def test_missing_sidecar_recompiles(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            srcdir = self._seed(workdir)
+            prov = eco.collect_provenance()
+            rec = eco.compile_unit(self._fake_frontend(workdir),
+                                   self._spec(srcdir), workdir,
+                                   rebuild=False, provenance=prov)
+            self.assertFalse(rec["skipped"])
+            self.assertEqual(sorted(rec["emitted"]), ["A", "B"])
+            self.assertTrue((workdir / "jstg" / "U"
+                             / ".provenance.json").is_file())
+
+    def test_malformed_sidecar_recompiles(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            srcdir = self._seed(workdir)
+            (workdir / "jstg" / "U" / ".provenance.json").write_text(
+                "{not json", encoding="utf-8")
+            prov = eco.collect_provenance()
+            rec = eco.compile_unit(self._fake_frontend(workdir),
+                                   self._spec(srcdir), workdir,
+                                   rebuild=False, provenance=prov)
+            self.assertFalse(rec["skipped"])
+            self.assertEqual(sorted(rec["emitted"]), ["A", "B"])
+
+    def test_mismatched_sidecar_recompiles(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            srcdir = self._seed(workdir)
+            prov = eco.collect_provenance()
+            stale = dict(prov, frontend_sha256="0" * 64)
+            (workdir / "jstg" / "U" / ".provenance.json").write_text(
+                json.dumps(stale), encoding="utf-8")
+            rec = eco.compile_unit(self._fake_frontend(workdir),
+                                   self._spec(srcdir), workdir,
+                                   rebuild=False, provenance=prov)
+            self.assertFalse(rec["skipped"])
+            self.assertEqual(sorted(rec["emitted"]), ["A", "B"])
+
+    def test_matching_sidecar_skips(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            srcdir = self._seed(workdir)
+            prov = eco.collect_provenance()
+            (workdir / "jstg" / "U" / ".provenance.json").write_text(
+                json.dumps(prov), encoding="utf-8")
+            # A frontend that cannot run: the skip path must never
+            # invoke it.
+            rec = eco.compile_unit(Path("/nonexistent-frontend"),
+                                   self._spec(srcdir), workdir,
+                                   rebuild=False, provenance=prov)
+            self.assertTrue(rec["skipped"])
+            self.assertEqual(rec["rc"], 0)
+            self.assertEqual(sorted(rec["emitted"]), ["A", "B"])
+
+
+class SliceProvenanceEnforcement(unittest.TestCase):
+    """run_slice/main refuse stale unit docs before recompiling."""
+
+    @staticmethod
+    def _prov() -> dict:
+        return eco.collect_provenance()
+
+    def test_run_slice_refuses_missing_sidecar(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            (workdir / "jstg" / "U").mkdir(parents=True, exist_ok=True)
+            with mock.patch.object(eco, "native_oracle_output",
+                                   side_effect=AssertionError(
+                                       "must not run on stale docs")):
+                rec = eco.run_slice(
+                    Path("unused-frontend"), workdir, "s",
+                    "module Main (main) where\nmain = return ()\n",
+                    ["U"], None, "no driver",
+                    provenance=self._prov())
+            self.assertEqual(rec["verdict"], "SKIPPED")
+            self.assertIn("stale provenance", rec["detail"])
+            self.assertIn("U", rec["detail"])
+
+    def test_run_slice_refuses_mismatched_sidecar(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            prov = self._prov()
+            unit_dir = workdir / "jstg" / "U"
+            unit_dir.mkdir(parents=True, exist_ok=True)
+            stale = dict(prov, jstg_abi="9.9.9-other")
+            (unit_dir / ".provenance.json").write_text(
+                json.dumps(stale), encoding="utf-8")
+            with mock.patch.object(eco, "native_oracle_output",
+                                   side_effect=AssertionError(
+                                       "must not run on stale docs")):
+                rec = eco.run_slice(
+                    Path("unused-frontend"), workdir, "s",
+                    "module Main (main) where\nmain = return ()\n",
+                    ["U"], None, "no driver", provenance=prov)
+            self.assertEqual(rec["verdict"], "SKIPPED")
+            self.assertIn("stale provenance", rec["detail"])
+
+    def test_main_slices_recompiles_stale_unit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            prov = self._prov()
+            stale = dict(prov, frontend_sha256="0" * 64)
+            unit_dir = workdir / "jstg" / "pretty-1.1.3.6"
+            unit_dir.mkdir(parents=True, exist_ok=True)
+            (unit_dir / "Pretty.jstg.json").write_text(json.dumps(
+                {"schema_version": "1.0.0", "module": "Pretty",
+                 "unit_id": "pretty-1.1.3.6", "binds": []}),
+                encoding="utf-8")
+            (unit_dir / ".provenance.json").write_text(
+                json.dumps(stale), encoding="utf-8")
+            built: dict = {}
+
+            def fake_build_all(frontend, wd, only=None, rebuild=False,
+                               provenance=None, build_root=None):
+                built.update(only=only, provenance=provenance)
+                return []
+
+            ran: dict = {}
+
+            def fake_run_slices(frontend, wd, build_root, only=None,
+                                units=None, provenance=None):
+                ran.update(only=only, units=units)
+                return []
+
+            with mock.patch.object(eco, "resolve_frontend",
+                                   return_value=Path("unused-frontend")):
+                with mock.patch.object(eco, "resolve_build_root",
+                                       return_value=None):
+                    with mock.patch.object(eco, "build_all",
+                                           side_effect=fake_build_all):
+                        with mock.patch.object(eco, "run_slices",
+                                               side_effect=fake_run_slices):
+                            rc = eco.main(
+                                ["slices", "--workdir", str(workdir),
+                                 "--only", "pretty-1.1.3.6"])
+            self.assertEqual(rc, 0)
+            # The stale pretty sidecar forces a rebuild of exactly that
+            # unit before slices run (a bare is_dir check would skip it).
+            self.assertEqual(built.get("only"), ["pretty-1.1.3.6"])
+            self.assertTrue(ran)
 
 
 if __name__ == "__main__":
