@@ -1,5 +1,6 @@
 {
   "started_utc": "2026-11-09T15:41:48Z",
+  "refreshed_utc": "2026-11-09T16:56:53Z",
   "speed": "fast",
   "forks": 2,
   "run_timeout": 120.0,
@@ -11,12 +12,14 @@
     "real"
   ],
   "only": null,
+  "driver_restarts": 0,
   "provenance": {
     "machine": "arm64",
     "platform": "macOS-26.5.2-arm64-arm-64bit",
     "nofib_root": "/nix/store/3d1h9cb34gh0l4cyw8mjs0yhvcs56das-ghc-9.10.3-raw-src/nofib",
     "profile": "native",
     "native_ghc": "The Glorious Glasgow Haskell Compilation System, version 9.8.4",
+    "native_ghc_version": "9.8.4",
     "jvm_version": "openjdk version \"25.0.3\" 2026-04-21 LTS",
     "ghc_jvm_frontend": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/frontend/bin/ghc-jvm-frontend",
     "frontend_version": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/frontend/bin/ghc-jvm-frontend (no --version surface; binary pinned)",
@@ -41,28 +44,49 @@
       "repo_root": "/private/tmp/jvm-ghc-wt-nofib",
       "source_repo": "/Users/angerman/Projects/zw3rk/jvm-ghc",
       "build_root": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build"
+    },
+    "source_profile": "stable-ghc-9.14",
+    "jstg_abi": "jstg-2.2-draft",
+    "rts_abi": "ghc-jvm-rts-0.4-draft",
+    "jdk_profile": "jdk-25",
+    "machine_model": "jvm64",
+    "platform_profile": "pure+ffm-darwin-aarch64",
+    "ghc_origin": "https://github.com/stable-haskell/ghc",
+    "ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "bootstrap_ghc": "9.8.4",
+    "frontend_ghc_profile": "stable-ghc-9.14",
+    "frontend_ghc_version": "ghc-9.14",
+    "jstg_abi_java": "jstg-2.2-draft",
+    "jstg_abi_source": "profiles/initial-profile.json corroborated by jvm/rts/src/ghcjvm/rts/Abi.java",
+    "rts_entry": "ghcjvm.rts.JarMain",
+    "rts_profile": "native",
+    "host_model": "darwin-arm64",
+    "artifact_sha256": {
+      "ghc_jvm_frontend": "sha256:9d97cba96461b116b07f1d03f228f36ef6e57b27452dd63731b3c2e88787ec5a",
+      "ghc_jvm_frontend_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/frontend/bin/ghc-jvm-frontend",
+      "ghc_jvm_compiler_jar": "sha256:8e5666bb73c92ba281056062c4ebe17bb01c9dba53b8a165cd3bac50ee8fc0a3",
+      "ghc_jvm_compiler_jar_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/ghc-jvm-compiler.jar",
+      "ghc_jvm_rts_jar": "sha256:173abc7e8f8b5d15565c7db4b0e410b2b8f39756f422d3a795bf10160fd301d3",
+      "ghc_jvm_rts_jar_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/ghc-jvm-rts.jar"
     }
   },
   "summary": {
     "imaginary": {
       "discovered": 15,
       "native_compiled": 15,
-      "jvm_compiled": 13,
-      "admitted": 13,
-      "passed": 13,
-      "blockers": {
-        "jvm-compile-failed": 2
-      }
+      "jvm_compiled": 15,
+      "admitted": 15,
+      "passed": 15,
+      "blockers": {}
     },
     "real": {
       "discovered": 35,
       "native_compiled": 28,
-      "jvm_compiled": 23,
-      "admitted": 23,
-      "passed": 19,
+      "jvm_compiled": 28,
+      "admitted": 28,
+      "passed": 24,
       "blockers": {
         "native-compile-failed": 7,
-        "jvm-compile-failed": 5,
         "jvm-run-failed": 4
       }
     },
@@ -73,20 +97,19 @@
       "admitted": 8,
       "passed": 5,
       "blockers": {
-        "jvm-run-failed": 2,
-        "native-run-failed": 1
+        "jvm-run-failed": 3
       }
     },
     "spectral": {
       "discovered": 60,
-      "native_compiled": 58,
-      "jvm_compiled": 46,
-      "admitted": 46,
-      "passed": 45,
+      "native_compiled": 59,
+      "jvm_compiled": 58,
+      "admitted": 58,
+      "passed": 57,
       "blockers": {
-        "jvm-compile-failed": 12,
-        "native-compile-failed": 2,
-        "jvm-run-failed": 1
+        "jvm-compile-failed": 1,
+        "jvm-run-failed": 1,
+        "native-compile-failed": 1
       }
     }
   },
@@ -187,57 +210,92 @@
       "rts_args": [],
       "golden": "digits-of-e1.faststdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Main.lhs",
         "NofibUtils.hs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [
+        "Main.hs"
+      ],
       "extra_ghc_flags": [
         "-XCPP"
       ],
+      "native_ghc_flags": [
+        "-XCPP"
+      ],
+      "jvm_frontend_flags": [
+        "-XCPP"
+      ],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": true,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 1361075000
+        "wall_ns": 714473000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 1506668000,
+        "jar_bytes": 11097279,
+        "driver_restarted": false
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 2000,
+      "jvm_stdout_bytes": 2000,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 435.297,
+          "wall_ms": 513.152,
           "stdout_bytes": 2000,
+          "stdout_sha256": "ad7a809c4d34a26d269f41839ce0d691e7e95ef8f0710ca7199122029afb5454",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 41.857,
+          "wall_ms": 42.492,
           "stdout_bytes": 2000,
+          "stdout_sha256": "ad7a809c4d34a26d269f41839ce0d691e7e95ef8f0710ca7199122029afb5454",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 238.577,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 3953.982,
+          "stdout_bytes": 2000,
+          "stdout_sha256": "ad7a809c4d34a26d269f41839ce0d691e7e95ef8f0710ca7199122029afb5454",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 3589.712,
+          "stdout_bytes": 2000,
+          "stdout_sha256": "ad7a809c4d34a26d269f41839ce0d691e7e95ef8f0710ca7199122029afb5454",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 277.822,
+      "jvm_ms_median": 3771.8469999999998,
+      "ratio_jvm_native": 13.576487823138555,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 2000
     },
     {
@@ -252,57 +310,92 @@
       "rts_args": [],
       "golden": "digits-of-e2.faststdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Main.lhs",
         "NofibUtils.hs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [
+        "Main.hs"
+      ],
       "extra_ghc_flags": [
         "-XCPP"
       ],
+      "native_ghc_flags": [
+        "-XCPP"
+      ],
+      "jvm_frontend_flags": [
+        "-XCPP"
+      ],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": true,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 863986000
+        "wall_ns": 717299000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 1164158000,
+        "jar_bytes": 11101927,
+        "driver_restarted": false
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 2000,
+      "jvm_stdout_bytes": 2000,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 547.48,
+          "wall_ms": 483.948,
           "stdout_bytes": 2000,
+          "stdout_sha256": "b7c3539c1e4a48d3126d85536d33458cad0f2508e627c05b978c93b96f4043e2",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 72.127,
+          "wall_ms": 52.654,
           "stdout_bytes": 2000,
+          "stdout_sha256": "b7c3539c1e4a48d3126d85536d33458cad0f2508e627c05b978c93b96f4043e2",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 309.8035,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 3790.545,
+          "stdout_bytes": 2000,
+          "stdout_sha256": "b7c3539c1e4a48d3126d85536d33458cad0f2508e627c05b978c93b96f4043e2",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 3723.5,
+          "stdout_bytes": 2000,
+          "stdout_sha256": "b7c3539c1e4a48d3126d85536d33458cad0f2508e627c05b978c93b96f4043e2",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 268.301,
+      "jvm_ms_median": 3757.0225,
+      "ratio_jvm_native": 14.003013406584397,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 2000
     },
     {
@@ -1506,59 +1599,122 @@
       "rts_args": [],
       "golden": "bspt.faststdout",
       "stdin": "bspt.stdin",
+      "required_stdin": null,
       "src_files": [
+        "BSPT.lhs",
+        "Euclid.lhs",
+        "EuclidGMS.lhs",
+        "GeomNum.lhs",
+        "Init.lhs",
         "Input.lhs",
+        "Interface.lhs",
+        "Interpret.lhs",
+        "Libfuns.lhs",
+        "MGRlib.lhs",
         "Main.hs",
+        "Merge.lhs",
         "NofibUtils.hs",
-        "Prog.hs"
+        "Params.lhs",
+        "Prog.hs",
+        "Rationals.lhs",
+        "Render.lhs",
+        "Stdlib.lhs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [
+        "BSPT.hs",
+        "Euclid.hs",
+        "EuclidGMS.hs",
+        "GeomNum.hs",
+        "Init.hs",
+        "Input.hs",
+        "Interface.hs",
+        "Interpret.hs",
+        "Libfuns.hs",
+        "MGRlib.hs",
+        "Merge.hs",
+        "Params.hs",
+        "Rationals.hs",
+        "Render.hs",
+        "Stdlib.hs"
+      ],
       "extra_ghc_flags": [
         "-XCPP"
       ],
+      "native_ghc_flags": [
+        "-XCPP"
+      ],
+      "jvm_frontend_flags": [
+        "-XCPP"
+      ],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": true,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 3737601000
+        "wall_ns": 2758782000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 4989859000,
+        "jar_bytes": 11317200,
+        "driver_restarted": false
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 50000,
+      "jvm_stdout_bytes": 50000,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 833.166,
+          "wall_ms": 725.762,
           "stdout_bytes": 50000,
+          "stdout_sha256": "6abcd6a8110cb7fb0b161c03115b0ada3f272cc499877ec66691f0c83eb5914d",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 149.539,
+          "wall_ms": 125.322,
           "stdout_bytes": 50000,
+          "stdout_sha256": "6abcd6a8110cb7fb0b161c03115b0ada3f272cc499877ec66691f0c83eb5914d",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 491.3525,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5491.891,
+          "stdout_bytes": 50000,
+          "stdout_sha256": "6abcd6a8110cb7fb0b161c03115b0ada3f272cc499877ec66691f0c83eb5914d",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5357.791,
+          "stdout_bytes": 50000,
+          "stdout_sha256": "6abcd6a8110cb7fb0b161c03115b0ada3f272cc499877ec66691f0c83eb5914d",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 425.542,
+      "jvm_ms_median": 5424.841,
+      "ratio_jvm_native": 12.748074220640973,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 50000
     },
     {
@@ -2929,6 +3085,7 @@
       "rts_args": [],
       "golden": "grep.faststdout",
       "stdin": "grep.faststdin",
+      "required_stdin": null,
       "src_files": [
         "Main.lhs",
         "NofibUtils.hs",
@@ -2937,51 +3094,85 @@
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [
+        "Main.hs"
+      ],
       "extra_ghc_flags": [
         "-XCPP"
       ],
+      "native_ghc_flags": [
+        "-XCPP"
+      ],
+      "jvm_frontend_flags": [
+        "-XCPP"
+      ],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": true,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 1636851000
+        "wall_ns": 1024839000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 2186604000,
+        "jar_bytes": 11230318,
+        "driver_restarted": false
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 2000,
+      "jvm_stdout_bytes": 2000,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 566.774,
+          "wall_ms": 876.197,
           "stdout_bytes": 2000,
+          "stdout_sha256": "e3de75c19821941b2e1a2cf8ff6090c9f59d5ec3d2446b8afc6b67c32c5a3bd5",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 83.545,
+          "wall_ms": 83.097,
           "stdout_bytes": 2000,
+          "stdout_sha256": "e3de75c19821941b2e1a2cf8ff6090c9f59d5ec3d2446b8afc6b67c32c5a3bd5",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 325.1595,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 4817.674,
+          "stdout_bytes": 2000,
+          "stdout_sha256": "e3de75c19821941b2e1a2cf8ff6090c9f59d5ec3d2446b8afc6b67c32c5a3bd5",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 6050.318,
+          "stdout_bytes": 2000,
+          "stdout_sha256": "e3de75c19821941b2e1a2cf8ff6090c9f59d5ec3d2446b8afc6b67c32c5a3bd5",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 479.647,
+      "jvm_ms_median": 5433.996,
+      "ratio_jvm_native": 11.329156650620144,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 2000
     },
     {
@@ -2998,6 +3189,7 @@
       ],
       "golden": null,
       "stdin": "hidden.stdin",
+      "required_stdin": null,
       "src_files": [
         "Comparing.hs",
         "Cross.hs",
@@ -3012,6 +3204,7 @@
         "Numbers.hs",
         "Postscript.hs",
         "Preds.hs",
+        "Rotate.lhs",
         "Solve.hs",
         "Vectors.hs"
       ],
@@ -3020,18 +3213,30 @@
         "MAIL",
         "hidden.stderr"
       ],
+      "lhs_unlit": [
+        "Rotate.hs"
+      ],
       "extra_ghc_flags": [
         "-XCPP"
       ],
+      "native_ghc_flags": [
+        "-XCPP"
+      ],
+      "jvm_frontend_flags": [
+        "-XCPP"
+      ],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": true,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 2955746000
+        "wall_ns": 3258152000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nWhile handling Literate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Utils/Panic.hs:184:23 in ghc-9.14:GHC.Utils.Panic\n\n"
+        "status": "ok",
+        "wall_ns": 4389278000,
+        "jar_bytes": 11485874,
+        "driver_restarted": false
       },
       "data_farm": [
         "MAIL",
@@ -3042,33 +3247,55 @@
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 0,
+      "jvm_stdout_bytes": 0,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 586.964,
+          "wall_ms": 645.464,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": "top\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\n"
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 96.739,
+          "wall_ms": 74.621,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": "top\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\n"
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 341.85150000000004,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5591.763,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_tail": "top\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\n"
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5808.116,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_tail": "top\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\nGive a view direction in the form of: x,y,z\nor 'quit' to stop\n"
+        }
+      ],
+      "native_ms_median": 360.0425,
+      "jvm_ms_median": 5699.9395,
+      "ratio_jvm_native": 15.831296305297291,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
       "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nWhile handling Literate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Utils/Panic.hs:184:23 in ghc-9.14:GHC.Utils.Panic\n\n",
+      "blocker": null,
       "stdout_bytes": 0
     },
     {
@@ -3092,9 +3319,17 @@
       "rts_args": [],
       "golden": "hpg.faststdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
+        "Config.lhs",
+        "Env.lhs",
+        "GenExp.lhs",
+        "GenType.lhs",
+        "GenVal.lhs",
         "Main.lhs",
-        "NofibUtils.hs"
+        "NofibUtils.hs",
+        "Types.lhs",
+        "Utils.lhs"
       ],
       "c_files": [],
       "data_files": [
@@ -3105,19 +3340,36 @@
         "intro.tex",
         "outro.tex"
       ],
+      "lhs_unlit": [
+        "Config.hs",
+        "Env.hs",
+        "GenExp.hs",
+        "GenType.hs",
+        "GenVal.hs",
+        "Main.hs",
+        "Types.hs",
+        "Utils.hs"
+      ],
       "extra_ghc_flags": [
         "-XCPP"
       ],
+      "native_ghc_flags": [
+        "-XCPP"
+      ],
+      "jvm_frontend_flags": [
+        "-XCPP"
+      ],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": true,
       "native_compile": {
         "status": "compile-failed",
-        "wall_ns": 1562986000,
-        "note": "\nEnv.lhs:291:14: warning: [GHC-63394] [-Wx-partial]\n    In the use of \u2018head\u2019\n    (imported from Prelude, but defined in GHC.List):\n    \"This is a partial function, it throws an error on empty lists. Use pattern matching or Data.List.uncons instead. Consider refactoring to use Data.List.NonEmpty.\"\n    |\n291 | >     =  tc (head [t | (tn',t) <- te , tn == tn']) e\n    |              ^^^^\n\nGenVal.lhs:54:62: warning: [GHC-63394] [-Wx-partial]\n    In the use of \u2018head\u2019\n    (imported from Prelude, but defined in GHC.List):\n    \"This is a partial function, it throws an error on empty lists. Use pattern matching or Data.List.uncons instead. Consider refactoring to use Data.List.NonEmpty.\"\n   |\n54 | >     | dp <= one =  get_type tn (\\t -> vc (Tagged_val (fst (head t)) []))\n   |                                                              ^^^^\n\n/tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/hpg/stage/src/Main.lhs:229:84: error: [GHC-21231]\n    lexical error in string/character literal at character '['\n    |\n229 | >        (\"Usage: hpg [-s (Int,Int,Int)] [-nt Int] [-dt Int] \\\n    |                                                                                    ^\n"
+        "wall_ns": 1611577000,
+        "note": "\nEnv.hs:291:14: warning: [GHC-63394] [-Wx-partial]\n    In the use of \u2018head\u2019\n    (imported from Prelude, but defined in GHC.List):\n    \"This is a partial function, it throws an error on empty lists. Use pattern matching or Data.List.uncons instead. Consider refactoring to use Data.List.NonEmpty.\"\n    |\n291 |       =  tc (head [t | (tn',t) <- te , tn == tn']) e\n    |              ^^^^\n\nGenVal.hs:54:62: warning: [GHC-63394] [-Wx-partial]\n    In the use of \u2018head\u2019\n    (imported from Prelude, but defined in GHC.List):\n    \"This is a partial function, it throws an error on empty lists. Use pattern matching or Data.List.uncons instead. Consider refactoring to use Data.List.NonEmpty.\"\n   |\n54 |       | dp <= one =  get_type tn (\\t -> vc (Tagged_val (fst (head t)) []))\n   |                                                              ^^^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/hpg/stage/src/Main.lhs:229:84: error: [GHC-21231]\n    lexical error in string/character literal at character '['\n    |\n229 | >        (\"Usage: hpg [-s (Int,Int,Int)] [-nt Int] [-dt Int] \\\n    |                                                                                    ^\n"
       },
       "jvm_compile": {
         "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "note": "ghc-jvm-frontend failed: /tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/hpg/stage/src/Env.hs:291:14: warning: [GHC-63394] [-Wx-partial]\n    In the use of \u2018head\u2019\n    (imported from Prelude, but defined in GHC.Internal.List):\n    \"This is a partial function, it throws an error on empty lists. Use pattern matching, 'Data.List.uncons' or 'Data.Maybe.listToMaybe' instead. Consider refactoring to use \"Data.List.NonEmpty\".\"\n    |\n291 |       =  tc (head [t | (tn',t) <- te , tn == tn']) e\n    |              ^^^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/hpg/stage/src/GenVal.hs:54:62: warning: [GHC-63394] [-Wx-partial]\n    In the use of \u2018head\u2019\n    (imported from Prelude, but defined in GHC.Internal.List):\n    \"This is a partial function, it throws an error on empty lists. Use pattern matching, 'Data.List.uncons' or 'Data.Maybe.listToMaybe' instead. Consider refactoring to use \"Data.List.NonEmpty\".\"\n   |\n54 |       | dp <= one =  get_type tn (\\t -> vc (Tagged_val (fst (head t)) []))\n   |                                                              ^^^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/hpg/stage/src/Main.hs:229:11: error: [GHC-21231]\n    lexical error at character '['\n    |\n229 |          (\"Usage: hpg [-s (Int,Int,Int)] [-nt Int] [-dt Int] \\\n    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\n"
       },
       "data_farm": [
         "MAIL",
@@ -3138,7 +3390,7 @@
       "status": "blocked: compile-failed",
       "byte_identical": false,
       "golden_match": "n/a",
-      "blocker": "native-compile-failed:\nEnv.lhs:291:14: warning: [GHC-63394] [-Wx-partial]\n    In the use of \u2018head\u2019\n    (imported from Prelude, but defined in GHC.List):\n    \"This is a partial function, it throws an error on empty lists. Use pattern matching or Data.List.uncons instead. Consider refactoring to use Data.List.NonEmpty.\"\n    |\n291 | >     =  tc (head [t | (tn',t) <- te , tn == tn']) e\n    |              ^^^^\n\nGenVal.lhs:54:62: warning: [GHC-63394] [-Wx-partial]\n    In the use of \u2018head\u2019\n    (imported from Prelude, but defined in GHC.List):\n    \"This is a partial function, it throws an error on empty lists. Use pattern matching or Data.List.uncons instead. Consider refactoring to use Data.List.NonEmpty.\"\n   |\n54 | >     | dp <= one =  get_type tn (\\t -> vc (Tagged_val (fst (head t)) []))\n   |                                                              ^^^^\n\n/tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/hpg/stage/src/Main.lhs:229:84: error: [GHC-21231]\n    lexical error in string/character literal at character '['\n    |\n229 | >        (\"Usage: hpg [-s (Int,Int,Int)] [-nt Int] [-dt Int] \\\n    |                                                                                    ^\n",
+      "blocker": "native-compile-failed:\nEnv.hs:291:14: warning: [GHC-63394] [-Wx-partial]\n    In the use of \u2018head\u2019\n    (imported from Prelude, but defined in GHC.List):\n    \"This is a partial function, it throws an error on empty lists. Use pattern matching or Data.List.uncons instead. Consider refactoring to use Data.List.NonEmpty.\"\n    |\n291 |       =  tc (head [t | (tn',t) <- te , tn == tn']) e\n    |              ^^^^\n\nGenVal.hs:54:62: warning: [GHC-63394] [-Wx-partial]\n    In the use of \u2018head\u2019\n    (imported from Prelude, but defined in GHC.List):\n    \"This is a partial function, it throws an error on empty lists. Use pattern matching or Data.List.uncons instead. Consider refactoring to use Data.List.NonEmpty.\"\n   |\n54 |       | dp <= one =  get_type tn (\\t -> vc (Tagged_val (fst (head t)) []))\n   |                                                              ^^^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/hpg/stage/src/Main.lhs:229:84: error: [GHC-21231]\n    lexical error in string/character literal at character '['\n    |\n229 | >        (\"Usage: hpg [-s (Int,Int,Int)] [-nt Int] [-dt Int] \\\n    |                                                                                    ^\n",
       "stdout_bytes": null
     },
     {
@@ -3248,58 +3500,99 @@
       "rts_args": [],
       "golden": "lift.faststdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
+        "LambdaLift.lhs",
         "Main.lhs",
         "NofibUtils.hs",
-        "Test.hs"
+        "Print.lhs",
+        "Test.hs",
+        "Utilities.lhs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [
+        "LambdaLift.hs",
+        "Main.hs",
+        "Print.hs",
+        "Utilities.hs"
+      ],
       "extra_ghc_flags": [
         "-XCPP"
       ],
+      "native_ghc_flags": [
+        "-XCPP"
+      ],
+      "jvm_frontend_flags": [
+        "-XCPP"
+      ],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": true,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 1446141000
+        "wall_ns": 2039081000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 2728917000,
+        "jar_bytes": 11251606,
+        "driver_restarted": false
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 8400,
+      "jvm_stdout_bytes": 8400,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 531.641,
+          "wall_ms": 1078.24,
           "stdout_bytes": 8400,
+          "stdout_sha256": "b836e4474963897f58b38b6d6781e2b89c7c5fdf2865f0a3dc01b8561734b9c2",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 76.234,
+          "wall_ms": 101.083,
           "stdout_bytes": 8400,
+          "stdout_sha256": "b836e4474963897f58b38b6d6781e2b89c7c5fdf2865f0a3dc01b8561734b9c2",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 303.9375,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 4121.842,
+          "stdout_bytes": 8400,
+          "stdout_sha256": "b836e4474963897f58b38b6d6781e2b89c7c5fdf2865f0a3dc01b8561734b9c2",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5083.711,
+          "stdout_bytes": 8400,
+          "stdout_sha256": "b836e4474963897f58b38b6d6781e2b89c7c5fdf2865f0a3dc01b8561734b9c2",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 589.6615,
+      "jvm_ms_median": 4602.7765,
+      "ratio_jvm_native": 7.805794510918552,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 8400
     },
     {
@@ -3314,6 +3607,7 @@
       "rts_args": [],
       "golden": "linear.faststdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "AbsCg.lhs",
         "AbsDensematrix.lhs",
@@ -3330,51 +3624,95 @@
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [
+        "AbsCg.hs",
+        "AbsDensematrix.hs",
+        "Absmatlib.hs",
+        "Cg.hs",
+        "Densematrix.hs",
+        "Input.hs",
+        "Main.hs",
+        "Matlib.hs",
+        "Matrix.hs",
+        "Misc.hs",
+        "Utils.hs"
+      ],
       "extra_ghc_flags": [
         "-XCPP"
       ],
+      "native_ghc_flags": [
+        "-XCPP"
+      ],
+      "jvm_frontend_flags": [
+        "-XCPP"
+      ],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": true,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 2529367000
+        "wall_ns": 2847576000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 4048847000,
+        "jar_bytes": 11457609,
+        "driver_restarted": false
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 4200,
+      "jvm_stdout_bytes": 4200,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 542.37,
+          "wall_ms": 804.733,
           "stdout_bytes": 4200,
+          "stdout_sha256": "9dc80d3265dc9b3ac37b5c1c10df9eb493e2f938ce9454572cfa1bc11e091235",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 91.792,
+          "wall_ms": 108.855,
           "stdout_bytes": 4200,
+          "stdout_sha256": "9dc80d3265dc9b3ac37b5c1c10df9eb493e2f938ce9454572cfa1bc11e091235",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 317.081,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5972.034,
+          "stdout_bytes": 4200,
+          "stdout_sha256": "9dc80d3265dc9b3ac37b5c1c10df9eb493e2f938ce9454572cfa1bc11e091235",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5827.735,
+          "stdout_bytes": 4200,
+          "stdout_sha256": "9dc80d3265dc9b3ac37b5c1c10df9eb493e2f938ce9454572cfa1bc11e091235",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 456.794,
+      "jvm_ms_median": 5899.8845,
+      "ratio_jvm_native": 12.915853754646516,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 4200
     },
     {
@@ -3437,6 +3775,7 @@
       "rts_args": [],
       "golden": null,
       "stdin": "mkhprog.stdin",
+      "required_stdin": null,
       "src_files": [
         "Main.lhs",
         "NofibUtils.hs"
@@ -3445,19 +3784,29 @@
       "data_files": [
         "mkhprog.1"
       ],
+      "lhs_unlit": [
+        "Main.hs"
+      ],
       "extra_ghc_flags": [
         "-XCPP"
       ],
+      "native_ghc_flags": [
+        "-XCPP"
+      ],
+      "jvm_frontend_flags": [
+        "-XCPP"
+      ],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": true,
       "native_compile": {
         "status": "compile-failed",
-        "wall_ns": 207159000,
-        "note": "\n/tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/mkhprog/stage/src/Main.lhs:471:56: error: [GHC-21231]\n    lexical error in string/character literal at character 'm'\n    |\n471 | >     =    writeln \"main :: IO ()\\n\\\n    |                                                        ^\n"
+        "wall_ns": 247680000,
+        "note": "\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/mkhprog/stage/src/Main.lhs:471:56: error: [GHC-21231]\n    lexical error in string/character literal at character 'm'\n    |\n471 | >     =    writeln \"main :: IO ()\\n\\\n    |                                                        ^\n"
       },
       "jvm_compile": {
         "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "note": "ghc-jvm-frontend failed: /tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/mkhprog/stage/src/Main.hs:471:20: error: [GHC-21231]\n    lexical error at character 'm'\n    |\n471 |       =    writeln \"main :: IO ()\\n\\\n    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\n"
       },
       "data_farm": [
         "mkhprog.1",
@@ -3473,7 +3822,7 @@
       "status": "blocked: compile-failed",
       "byte_identical": false,
       "golden_match": "n/a",
-      "blocker": "native-compile-failed:\n/tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/mkhprog/stage/src/Main.lhs:471:56: error: [GHC-21231]\n    lexical error in string/character literal at character 'm'\n    |\n471 | >     =    writeln \"main :: IO ()\\n\\\n    |                                                        ^\n",
+      "blocker": "native-compile-failed:\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/mkhprog/stage/src/Main.lhs:471:56: error: [GHC-21231]\n    lexical error in string/character literal at character 'm'\n    |\n471 | >     =    writeln \"main :: IO ()\\n\\\n    |                                                        ^\n",
       "stdout_bytes": null
     },
     {
@@ -4148,14 +4497,19 @@
       "rts_args": [],
       "golden": "veritas.faststdout",
       "stdin": "veritas.stdin",
+      "required_stdin": null,
       "src_files": [
+        "Attributes.lhs",
         "Auto.hs",
+        "Build_Tm.lhs",
+        "Build_itrm.lhs",
         "Core_database.hs",
         "Core_datatype.hs",
         "Dcore.hs",
         "DerivedRules.hs",
         "Display.hs",
         "Editor.hs",
+        "Edlib.lhs",
         "Getops.hs",
         "Globals.hs",
         "Goals.hs",
@@ -4163,6 +4517,7 @@
         "Lookup.hs",
         "Main.hs",
         "NofibUtils.hs",
+        "Parse.lhs",
         "Sub_Core1.hs",
         "Sub_Core2.hs",
         "Sub_Core3.hs",
@@ -4171,7 +4526,10 @@
         "Tactics.hs",
         "Tags.hs",
         "ThmTactics.hs",
+        "Token.lhs",
         "Tree.hs",
+        "Type_defs.lhs",
+        "Unparse.lhs",
         "Vtslib.hs",
         "X_interface.hs"
       ],
@@ -4180,19 +4538,36 @@
         "README",
         "grip-in"
       ],
+      "lhs_unlit": [
+        "Attributes.hs",
+        "Build_Tm.hs",
+        "Build_itrm.hs",
+        "Edlib.hs",
+        "Parse.hs",
+        "Token.hs",
+        "Type_defs.hs",
+        "Unparse.hs"
+      ],
       "extra_ghc_flags": [
         "-XCPP"
       ],
+      "native_ghc_flags": [
+        "-XCPP"
+      ],
+      "jvm_frontend_flags": [
+        "-XCPP"
+      ],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": true,
       "native_compile": {
         "status": "compile-failed",
-        "wall_ns": 5769371000,
-        "note": "ggested fix: Please use spaces instead.\n   |\n22 |         = BOOL_TAG | TRUE_TAG | FALSE_TAG | UNIV_TAG deriving (Eq)\n   | ^^^^^^^^\n\nKernel.hs:36:19: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in 551 further locations.\n    Suggested fix: Please use spaces instead.\n   |\n36 | data Sgn = SG ISgn      |\n   |                   ^^^^^^\n\nType_defs.lhs:13:12: warning: [GHC-06201] [-Wmissing-methods]\n    \u2022 No explicit implementation for\n        either \u2018showsPrec\u2019 or \u2018show\u2019\n    \u2022 In the instance declaration for \u2018Show Token\u2019\n   |\n13 | > instance Show Token\n   |            ^^^^^^^^^^\n\nUnparse.lhs:203:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018unparse_dc\u2019: unparse_dc sg _ = ...\n    |\n203 | > unparse_dc sg _\n    |   ^^^^^^^^^^^^^^^...\n\nEdlib.lhs:11:22: error: [GHC-44432]\n    The fixity signature for \u2018\\\\\u2019 lacks an accompanying binding\n    Suggested fix: Perhaps use \u2018\\\\\\\u2019 (Defined at Edlib.lhs:45:18)\n   |\n11 | > infixl 8 ..., ./., \\\\\\\n   |                      ^^\n\nToken.lhs:65:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018denull\u2019: denull x = ...\n   |\n65 | > denull x = error ( show x )\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nBuild_itrm.lhs:104:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018let'\u2019: let' _ _ (Opnd _) = ...\n    |\n104 | > let' _ _ ( Opnd _ ) = error \"6\"\n    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nTags.hs:26:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in five further locations.\n    Suggested fix: Please use spaces instead.\n   |\n26 |           (\"\\226\"   , [ Deriv_Arg , Int_Arg ] , [ Thm_Fn beta_fn ] ) ,\n   | ^^^^^^^^\n\nGlobals.hs:15:16: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in four further locations.\n    Suggested fix: Please use spaces instead.\n   |\n15 | set_print_depth pd   ( _  , attL , tags ) = ( pd , attL , tags )\n   |                ^\n"
+        "wall_ns": 5376385000,
+        "note": "    Suggested fix: Please use spaces instead.\n   |\n22 |         = BOOL_TAG | TRUE_TAG | FALSE_TAG | UNIV_TAG deriving (Eq)\n   | ^^^^^^^^\n\nKernel.hs:36:19: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in 551 further locations.\n    Suggested fix: Please use spaces instead.\n   |\n36 | data Sgn = SG ISgn      |\n   |                   ^^^^^^\n\nType_defs.hs:13:12: warning: [GHC-06201] [-Wmissing-methods]\n    \u2022 No explicit implementation for\n        either \u2018showsPrec\u2019 or \u2018show\u2019\n    \u2022 In the instance declaration for \u2018Show Token\u2019\n   |\n13 |   instance Show Token\n   |            ^^^^^^^^^^\n\nUnparse.hs:203:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018unparse_dc\u2019: unparse_dc sg _ = ...\n    |\n203 |   unparse_dc sg _\n    |   ^^^^^^^^^^^^^^^...\n\nEdlib.hs:11:22: error: [GHC-44432]\n    The fixity signature for \u2018\\\\\u2019 lacks an accompanying binding\n    Suggested fix: Perhaps use \u2018\\\\\\\u2019 (Defined at Edlib.hs:45:18)\n   |\n11 |   infixl 8 ..., ./., \\\\\\\n   |                      ^^\n\nToken.hs:65:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018denull\u2019: denull x = ...\n   |\n65 |   denull x = error ( show x )\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nBuild_itrm.hs:104:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018let'\u2019: let' _ _ (Opnd _) = ...\n    |\n104 |   let' _ _ ( Opnd _ ) = error \"6\"\n    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nTags.hs:26:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in five further locations.\n    Suggested fix: Please use spaces instead.\n   |\n26 |           (\"\\226\"   , [ Deriv_Arg , Int_Arg ] , [ Thm_Fn beta_fn ] ) ,\n   | ^^^^^^^^\n\nGlobals.hs:15:16: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in four further locations.\n    Suggested fix: Please use spaces instead.\n   |\n15 | set_print_depth pd   ( _  , attL , tags ) = ( pd , attL , tags )\n   |                ^\n"
       },
       "jvm_compile": {
         "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nWhile handling Literate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Utils/Panic.hs:184:23 in ghc-9.14:GHC.Utils.Panic\n\n"
+        "note": "ghc-jvm-frontend failed: w\u2019\n    \u2022 In the instance declaration for \u2018Show Token\u2019\n   |\n13 |   instance Show Token\n   |            ^^^^^^^^^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Unparse.hs:203:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018unparse_dc\u2019: unparse_dc sg _ = ...\n    |\n203 |   unparse_dc sg _\n    |   ^^^^^^^^^^^^^^^...\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Edlib.hs:11:22: error: [GHC-44432]\n    The fixity signature for \u2018\\\\\u2019 lacks an accompanying binding\n    Suggested fix:\n      Perhaps use \u2018\\\\\\\u2019 (Defined at /tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Edlib.hs:45:18)\n   |\n11 |   infixl 8 ..., ./., \\\\\\\n   |                      ^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Token.hs:65:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018denull\u2019: denull x = ...\n   |\n65 |   denull x = error ( show x )\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Build_itrm.hs:104:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018let'\u2019: let' _ _ (Opnd _) = ...\n    |\n104 |   let' _ _ ( Opnd _ ) = error \"6\"\n    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Tags.hs:26:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in five further locations.\n    Suggested fix: Please use spaces instead.\n   |\n26 |           (\"\\226\"   , [ Deriv_Arg , Int_Arg ] , [ Thm_Fn beta_fn ] ) ,\n   | ^^^^^^^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Globals.hs:15:16: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in four further locations.\n    Suggested fix: Please use spaces instead.\n   |\n15 | set_print_depth pd   ( _  , attL , tags ) = ( pd , attL , tags )\n   |                ^\n\n"
       },
       "data_farm": [
         "README",
@@ -4209,7 +4584,7 @@
       "status": "blocked: compile-failed",
       "byte_identical": false,
       "golden_match": "n/a",
-      "blocker": "native-compile-failed:ggested fix: Please use spaces instead.\n   |\n22 |         = BOOL_TAG | TRUE_TAG | FALSE_TAG | UNIV_TAG deriving (Eq)\n   | ^^^^^^^^\n\nKernel.hs:36:19: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in 551 further locations.\n    Suggested fix: Please use spaces instead.\n   |\n36 | data Sgn = SG ISgn      |\n   |                   ^^^^^^\n\nType_defs.lhs:13:12: warning: [GHC-06201] [-Wmissing-methods]\n    \u2022 No explicit implementation for\n        either \u2018showsPrec\u2019 or \u2018show\u2019\n    \u2022 In the instance declaration for \u2018Show Token\u2019\n   |\n13 | > instance Show Token\n   |            ^^^^^^^^^^\n\nUnparse.lhs:203:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018unparse_dc\u2019: unparse_dc sg _ = ...\n    |\n203 | > unparse_dc sg _\n    |   ^^^^^^^^^^^^^^^...\n\nEdlib.lhs:11:22: error: [GHC-44432]\n    The fixity signature for \u2018\\\\\u2019 lacks an accompanying binding\n    Suggested fix: Perhaps use \u2018\\\\\\\u2019 (Defined at Edlib.lhs:45:18)\n   |\n11 | > infixl 8 ..., ./., \\\\\\\n   |                      ^^\n\nToken.lhs:65:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018denull\u2019: denull x = ...\n   |\n65 | > denull x = error ( show x )\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nBuild_itrm.lhs:104:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018let'\u2019: let' _ _ (Opnd _) = ...\n    |\n104 | > let' _ _ ( Opnd _ ) = error \"6\"\n    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nTags.hs:26:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in five further locations.\n    Suggested fix: Please use spaces instead.\n   |\n26 |           (\"\\226\"   , [ Deriv_Arg , Int_Arg ] , [ Thm_Fn beta_fn ] ) ,\n   | ^^^^^^^^\n\nGlobals.hs:15:16: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in four further locations.\n    Suggested fix: Please use spaces instead.\n   |\n15 | set_print_depth pd   ( _  , attL , tags ) = ( pd , attL , tags )\n   |                ^\n",
+      "blocker": "native-compile-failed:    Suggested fix: Please use spaces instead.\n   |\n22 |         = BOOL_TAG | TRUE_TAG | FALSE_TAG | UNIV_TAG deriving (Eq)\n   | ^^^^^^^^\n\nKernel.hs:36:19: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in 551 further locations.\n    Suggested fix: Please use spaces instead.\n   |\n36 | data Sgn = SG ISgn      |\n   |                   ^^^^^^\n\nType_defs.hs:13:12: warning: [GHC-06201] [-Wmissing-methods]\n    \u2022 No explicit implementation for\n        either \u2018showsPrec\u2019 or \u2018show\u2019\n    \u2022 In the instance declaration for \u2018Show Token\u2019\n   |\n13 |   instance Show Token\n   |            ^^^^^^^^^^\n\nUnparse.hs:203:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018unparse_dc\u2019: unparse_dc sg _ = ...\n    |\n203 |   unparse_dc sg _\n    |   ^^^^^^^^^^^^^^^...\n\nEdlib.hs:11:22: error: [GHC-44432]\n    The fixity signature for \u2018\\\\\u2019 lacks an accompanying binding\n    Suggested fix: Perhaps use \u2018\\\\\\\u2019 (Defined at Edlib.hs:45:18)\n   |\n11 |   infixl 8 ..., ./., \\\\\\\n   |                      ^^\n\nToken.hs:65:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018denull\u2019: denull x = ...\n   |\n65 |   denull x = error ( show x )\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nBuild_itrm.hs:104:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018let'\u2019: let' _ _ (Opnd _) = ...\n    |\n104 |   let' _ _ ( Opnd _ ) = error \"6\"\n    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nTags.hs:26:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in five further locations.\n    Suggested fix: Please use spaces instead.\n   |\n26 |           (\"\\226\"   , [ Deriv_Arg , Int_Arg ] , [ Thm_Fn beta_fn ] ) ,\n   | ^^^^^^^^\n\nGlobals.hs:15:16: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in four further locations.\n    Suggested fix: Please use spaces instead.\n   |\n15 | set_print_depth pd   ( _  , attL , tags ) = ( pd , attL , tags )\n   |                ^\n",
       "stdout_bytes": null
     },
     {
@@ -4471,7 +4846,8 @@
       "prog_args": [],
       "rts_args": [],
       "golden": "k-nucleotide.faststdout",
-      "stdin": null,
+      "stdin": "k-nucleotide.faststdin",
+      "required_stdin": "k-nucleotide.faststdin",
       "src_files": [
         "Main.hs"
       ],
@@ -4479,70 +4855,79 @@
       "data_files": [
         "boot.sh"
       ],
+      "lhs_unlit": [],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 1293176000
+        "wall_ns": 1304145000
       },
       "jvm_compile": {
         "status": "ok",
-        "wall_ns": 1976833000,
-        "jar_bytes": 11431266
+        "wall_ns": 1813414000,
+        "jar_bytes": 11431268,
+        "driver_restarted": false
       },
       "data_farm": [
         "boot.sh",
         "src"
       ],
       "run_cwd": "staged",
-      "native_stdout_bytes": 0,
-      "jvm_stdout_bytes": 0,
+      "native_stdout_bytes": 248,
+      "jvm_stdout_bytes": 248,
       "native_runs": [
         {
           "fork": 0,
-          "status": -9,
-          "ended": "timeout",
-          "wall_ms": 120127.331,
-          "stdout_bytes": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 943.182,
+          "stdout_bytes": 248,
+          "stdout_sha256": "1a99531a28d404f095dbb08fefc57a80797adbb89c29a5ab93a6779a374c805d",
           "stderr_tail": ""
         },
         {
           "fork": 1,
-          "status": -9,
-          "ended": "timeout",
-          "wall_ms": 120084.049,
-          "stdout_bytes": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 158.341,
+          "stdout_bytes": 248,
+          "stdout_sha256": "1a99531a28d404f095dbb08fefc57a80797adbb89c29a5ab93a6779a374c805d",
           "stderr_tail": ""
         }
       ],
       "jvm_runs": [
         {
           "fork": 0,
-          "status": 4,
+          "status": 0,
           "ended": null,
-          "wall_ms": 2458.908,
-          "stdout_bytes": 0,
-          "stderr_tail": "ghc-jvm: fault: java.lang.IllegalStateException: REFUSED: copyAddrToAddrNonOverlapping# on a pure Addr# token\nghc-jvm: fault: java.lang.IllegalStateException: REFUSED: copyAddrToAddrNonOverlapping# on a pure Addr# token\n"
+          "wall_ms": 19417.148,
+          "stdout_bytes": 248,
+          "stdout_sha256": "1a99531a28d404f095dbb08fefc57a80797adbb89c29a5ab93a6779a374c805d",
+          "stderr_tail": ""
         },
         {
           "fork": 1,
-          "status": 4,
+          "status": 0,
           "ended": null,
-          "wall_ms": 2409.121,
-          "stdout_bytes": 0,
-          "stderr_tail": "ghc-jvm: fault: java.lang.IllegalStateException: REFUSED: copyAddrToAddrNonOverlapping# on a pure Addr# token\nghc-jvm: fault: java.lang.IllegalStateException: REFUSED: copyAddrToAddrNonOverlapping# on a pure Addr# token\n"
+          "wall_ms": 19454.245,
+          "stdout_bytes": 248,
+          "stdout_sha256": "1a99531a28d404f095dbb08fefc57a80797adbb89c29a5ab93a6779a374c805d",
+          "stderr_tail": ""
         }
       ],
-      "native_ms_median": 120105.69,
-      "jvm_ms_median": 2434.0145,
-      "ratio_jvm_native": 0.020265605234856068,
-      "ok": false,
-      "status": "blocked: native-run-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "native-run-failed:status=-9:ended=timeout",
-      "stdout_bytes": 0
+      "native_ms_median": 550.7615000000001,
+      "jvm_ms_median": 19435.6965,
+      "ratio_jvm_native": 35.288771092387535,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
+      "stdout_bytes": 248
     },
     {
       "benchmark": "n-body",
@@ -4717,7 +5102,9 @@
       "prog_args": [],
       "rts_args": [],
       "golden": null,
-      "stdin": null,
+      "stdin": "reverse-complement.faststdin",
+      "required_stdin": "reverse-complement.faststdin",
+      "generated_stdin_size": 250000,
       "src_files": [
         "Main.hs"
       ],
@@ -4726,70 +5113,79 @@
         "boot.sh",
         "revcomp-c.c"
       ],
+      "lhs_unlit": [],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 563431000
+        "wall_ns": 591521000
       },
       "jvm_compile": {
         "status": "ok",
-        "wall_ns": 878830000,
-        "jar_bytes": 10842947
+        "wall_ns": 1171076000,
+        "jar_bytes": 10842946,
+        "driver_restarted": false
       },
       "data_farm": [
         "boot.sh",
         "src"
       ],
       "run_cwd": "staged",
-      "native_stdout_bytes": 0,
+      "native_stdout_bytes": 2541745,
       "jvm_stdout_bytes": 0,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 478.174,
-          "stdout_bytes": 0,
+          "wall_ms": 730.16,
+          "stdout_bytes": 2541745,
+          "stdout_sha256": "8722f28c80fa027f2ca82557e4cb56d854f3d7e908be8d6aaa303423de2efc15",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 29.993,
-          "stdout_bytes": 0,
+          "wall_ms": 25.361,
+          "stdout_bytes": 2541745,
+          "stdout_sha256": "8722f28c80fa027f2ca82557e4cb56d854f3d7e908be8d6aaa303423de2efc15",
           "stderr_tail": ""
         }
       ],
       "jvm_runs": [
         {
           "fork": 0,
-          "status": 0,
+          "status": 4,
           "ended": null,
-          "wall_ms": 1621.514,
+          "wall_ms": 1628.485,
           "stdout_bytes": 0,
-          "stderr_tail": ""
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_tail": "ghc-jvm: fault: java.lang.IllegalStateException: REFUSED: minusAddr# across distinct NativeSegment owners\nghc-jvm: fault: java.lang.IllegalStateException: REFUSED: minusAddr# across distinct NativeSegment owners\n"
         },
         {
           "fork": 1,
-          "status": 0,
+          "status": 4,
           "ended": null,
-          "wall_ms": 1607.375,
+          "wall_ms": 2066.579,
           "stdout_bytes": 0,
-          "stderr_tail": ""
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_tail": "ghc-jvm: fault: java.lang.IllegalStateException: REFUSED: minusAddr# across distinct NativeSegment owners\nghc-jvm: fault: java.lang.IllegalStateException: REFUSED: minusAddr# across distinct NativeSegment owners\n"
         }
       ],
-      "native_ms_median": 254.0835,
-      "jvm_ms_median": 1614.4445,
-      "ratio_jvm_native": 6.353991896364779,
-      "ok": true,
-      "status": "ok (byte-identical)",
-      "byte_identical": true,
+      "native_ms_median": 377.7605,
+      "jvm_ms_median": null,
+      "ratio_jvm_native": null,
+      "ok": false,
+      "status": "blocked: jvm-run-failed",
+      "byte_identical": false,
       "golden_match": "n/a",
-      "blocker": null,
-      "stdout_bytes": 0
+      "blocker": "jvm-run-failed:fork=0:status=4:ended=None",
+      "stdout_bytes": 2541745
     },
     {
       "benchmark": "spectral-norm",
@@ -5135,8 +5531,9 @@
       "args": [],
       "prog_args": [],
       "rts_args": [],
-      "golden": null,
-      "stdin": null,
+      "golden": "banner.stdout (generated from template)",
+      "stdin": "banner.stdin",
+      "required_stdin": "banner.stdin",
       "src_files": [
         "Main.hs"
       ],
@@ -5146,17 +5543,21 @@
         "banner.stdout.template",
         "boot.sh"
       ],
+      "lhs_unlit": [],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 1310596000
+        "wall_ns": 968108000
       },
       "jvm_compile": {
         "status": "ok",
-        "wall_ns": 2425291000,
-        "jar_bytes": 10982601,
+        "wall_ns": 2047625000,
+        "jar_bytes": 10982600,
         "driver_restarted": false
       },
       "data_farm": [
@@ -5166,23 +5567,25 @@
         "src"
       ],
       "run_cwd": "staged",
-      "native_stdout_bytes": 0,
-      "jvm_stdout_bytes": 0,
+      "native_stdout_bytes": 4014500,
+      "jvm_stdout_bytes": 4014500,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 884.407,
-          "stdout_bytes": 0,
+          "wall_ms": 546.276,
+          "stdout_bytes": 4014500,
+          "stdout_sha256": "b127cebf5f6400e488da6fa61680cda84027a24a8e1113a5a0634190e25acc1e",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 32.79,
-          "stdout_bytes": 0,
+          "wall_ms": 100.278,
+          "stdout_bytes": 4014500,
+          "stdout_sha256": "b127cebf5f6400e488da6fa61680cda84027a24a8e1113a5a0634190e25acc1e",
           "stderr_tail": ""
         }
       ],
@@ -5191,28 +5594,30 @@
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 3115.598,
-          "stdout_bytes": 0,
+          "wall_ms": 6888.775,
+          "stdout_bytes": 4014500,
+          "stdout_sha256": "b127cebf5f6400e488da6fa61680cda84027a24a8e1113a5a0634190e25acc1e",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 3241.084,
-          "stdout_bytes": 0,
+          "wall_ms": 7202.719,
+          "stdout_bytes": 4014500,
+          "stdout_sha256": "b127cebf5f6400e488da6fa61680cda84027a24a8e1113a5a0634190e25acc1e",
           "stderr_tail": ""
         }
       ],
-      "native_ms_median": 458.5985,
-      "jvm_ms_median": 3178.341,
-      "ratio_jvm_native": 6.930552542147434,
+      "native_ms_median": 323.277,
+      "jvm_ms_median": 7045.746999999999,
+      "ratio_jvm_native": 21.79476733575231,
       "ok": true,
       "status": "ok (byte-identical)",
       "byte_identical": true,
-      "golden_match": "n/a",
+      "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 4014500
     },
     {
       "benchmark": "boyer",
@@ -5226,56 +5631,85 @@
       "rts_args": [],
       "golden": "boyer.faststdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Main.lhs"
       ],
       "c_files": [],
       "data_files": [],
-      "extra_ghc_flags": [
-        "-XCPP"
+      "lhs_unlit": [
+        "Main.hs"
       ],
+      "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
-      "needs_xcpp": true,
+      "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 1051655000
+        "wall_ns": 930513000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 1853830000,
+        "jar_bytes": 11116993,
+        "driver_restarted": false
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 500,
+      "jvm_stdout_bytes": 500,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 894.983,
+          "wall_ms": 842.74,
           "stdout_bytes": 500,
+          "stdout_sha256": "6d5c1b27765a44237482905408d04f7935511b4e3db65f32c425d48aebc5843c",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 126.833,
+          "wall_ms": 116.377,
           "stdout_bytes": 500,
+          "stdout_sha256": "6d5c1b27765a44237482905408d04f7935511b4e3db65f32c425d48aebc5843c",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 510.90799999999996,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5600.518,
+          "stdout_bytes": 500,
+          "stdout_sha256": "6d5c1b27765a44237482905408d04f7935511b4e3db65f32c425d48aebc5843c",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5581.876,
+          "stdout_bytes": 500,
+          "stdout_sha256": "6d5c1b27765a44237482905408d04f7935511b4e3db65f32c425d48aebc5843c",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 479.5585,
+      "jvm_ms_median": 5591.197,
+      "ratio_jvm_native": 11.659050981267145,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 500
     },
     {
@@ -5464,57 +5898,89 @@
       "rts_args": [],
       "golden": "cichelli.faststdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Auxil.hs",
         "Interval.hs",
+        "Key.lhs",
         "Main.hs",
         "Prog.hs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [
+        "Key.hs"
+      ],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 1609963000
+        "wall_ns": 1014624000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nWhile handling Literate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Utils/Panic.hs:184:23 in ghc-9.14:GHC.Utils.Panic\n\n"
+        "status": "ok",
+        "wall_ns": 1615875000,
+        "jar_bytes": 11125940,
+        "driver_restarted": false
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 507,
+      "jvm_stdout_bytes": 507,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 1470.939,
+          "wall_ms": 835.076,
           "stdout_bytes": 507,
+          "stdout_sha256": "f6a62a8b54f362c5f46d17b21b790d47fcb7d4e44d2d81935dc05622af9019f0",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 116.871,
+          "wall_ms": 125.006,
           "stdout_bytes": 507,
+          "stdout_sha256": "f6a62a8b54f362c5f46d17b21b790d47fcb7d4e44d2d81935dc05622af9019f0",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 793.9050000000001,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nWhile handling Literate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Utils/Panic.hs:184:23 in ghc-9.14:GHC.Utils.Panic\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 7093.664,
+          "stdout_bytes": 507,
+          "stdout_sha256": "f6a62a8b54f362c5f46d17b21b790d47fcb7d4e44d2d81935dc05622af9019f0",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 7050.639,
+          "stdout_bytes": 507,
+          "stdout_sha256": "f6a62a8b54f362c5f46d17b21b790d47fcb7d4e44d2d81935dc05622af9019f0",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 480.041,
+      "jvm_ms_median": 7072.1515,
+      "ratio_jvm_native": 14.732390566639099,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 507
     },
     {
@@ -5532,54 +5998,85 @@
       ],
       "golden": "circsim.faststdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Main.lhs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [
+        "Main.hs"
+      ],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 1135576000
+        "wall_ns": 1208464000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 2021869000,
+        "jar_bytes": 11221145,
+        "driver_restarted": false
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 7178,
+      "jvm_stdout_bytes": 7178,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 1250.132,
+          "wall_ms": 847.45,
           "stdout_bytes": 7178,
+          "stdout_sha256": "e1cb6dd957d10af6da9680e1b1d687790e4c67853c2b8eb68726f637615b1fdd",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 98.758,
+          "wall_ms": 116.396,
           "stdout_bytes": 7178,
+          "stdout_sha256": "e1cb6dd957d10af6da9680e1b1d687790e4c67853c2b8eb68726f637615b1fdd",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 674.445,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5164.72,
+          "stdout_bytes": 7178,
+          "stdout_sha256": "e1cb6dd957d10af6da9680e1b1d687790e4c67853c2b8eb68726f637615b1fdd",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 6143.242,
+          "stdout_bytes": 7178,
+          "stdout_sha256": "e1cb6dd957d10af6da9680e1b1d687790e4c67853c2b8eb68726f637615b1fdd",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 481.923,
+      "jvm_ms_median": 5653.981,
+      "ratio_jvm_native": 11.732125256524382,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 7178
     },
     {
@@ -5758,40 +6255,84 @@
       "rts_args": [],
       "golden": "cryptarithm1.faststdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Main.hs"
       ],
       "c_files": [],
       "data_files": [],
-      "extra_ghc_flags": [
-        "-XCPP"
-      ],
+      "lhs_unlit": [],
+      "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
-      "needs_xcpp": true,
+      "needs_xcpp": false,
       "native_compile": {
-        "status": "compile-failed",
-        "wall_ns": 116551000,
-        "note": "\n/tmp/nix-shell.53GPSx/nofib-campaign-axmy6kgd/spectral/cryptarithm1/stage/src/Main.hs:138:10: error:\n     fatal error: 'vector' file not found\n      138 | #include <vector>\n          |          ^~~~~~~~\n    |\n138 | #include <vector>\n    |          ^\n1 error generated.\n\n/tmp/nix-shell.53GPSx/nofib-campaign-axmy6kgd/spectral/cryptarithm1/stage/src/Main.hs:1:1: error:\n    `cc' failed in phase `C pre-processor'. (Exit code: 1)\n  |\n1 | {- From Sergey Mechveliani, Oct 99\n  | ^\n"
+        "status": "ok",
+        "wall_ns": 779402000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: /tmp/nix-shell.53GPSx/nofib-campaign-axmy6kgd/spectral/cryptarithm1/stage/src/Main.hs:138:10: error:\n     fatal error: 'vector' file not found\n      138 | #include <vector>\n          |          ^~~~~~~~\n    |\n138 | #include <vector>\n    |          ^\n\n1 error generated.\nghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Types.SourceError.SourceError:\n\n/tmp/nix-shell.53GPSx/nofib-campaign-axmy6kgd/spectral/cryptarithm1/stage/src/Main.hs:1:1: error:\n    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Types/SourceError.hs:32:24 in ghc-9.14:GHC.Types.SourceError\n\n"
+        "status": "ok",
+        "wall_ns": 1424948000,
+        "jar_bytes": 11092818,
+        "driver_restarted": false
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
-      "native_runs": [],
-      "jvm_runs": [],
-      "native_ms_median": null,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "native-compile-failed:\n/tmp/nix-shell.53GPSx/nofib-campaign-axmy6kgd/spectral/cryptarithm1/stage/src/Main.hs:138:10: error:\n     fatal error: 'vector' file not found\n      138 | #include <vector>\n          |          ^~~~~~~~\n    |\n138 | #include <vector>\n    |          ^\n1 error generated.\n\n/tmp/nix-shell.53GPSx/nofib-campaign-axmy6kgd/spectral/cryptarithm1/stage/src/Main.hs:1:1: error:\n    `cc' failed in phase `C pre-processor'. (Exit code: 1)\n  |\n1 | {- From Sergey Mechveliani, Oct 99\n  | ^\n",
-      "stdout_bytes": null
+      "native_stdout_bytes": 24,
+      "jvm_stdout_bytes": 24,
+      "native_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 770.619,
+          "stdout_bytes": 24,
+          "stdout_sha256": "ba1d4792a9283dcaa1750e1fb84df222efe9dd7b28007d84646ad5462b1ee1c6",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 288.061,
+          "stdout_bytes": 24,
+          "stdout_sha256": "ba1d4792a9283dcaa1750e1fb84df222efe9dd7b28007d84646ad5462b1ee1c6",
+          "stderr_tail": ""
+        }
+      ],
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 17076.658,
+          "stdout_bytes": 24,
+          "stdout_sha256": "ba1d4792a9283dcaa1750e1fb84df222efe9dd7b28007d84646ad5462b1ee1c6",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 17187.305,
+          "stdout_bytes": 24,
+          "stdout_sha256": "ba1d4792a9283dcaa1750e1fb84df222efe9dd7b28007d84646ad5462b1ee1c6",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 529.34,
+      "jvm_ms_median": 17131.9815,
+      "ratio_jvm_native": 32.36479672800091,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
+      "stdout_bytes": 24
     },
     {
       "benchmark": "cryptarithm2",
@@ -6293,7 +6834,10 @@
       "rts_args": [],
       "golden": "fft2.stdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
+        "Complex_Vectors.lhs",
+        "Fourier.lhs",
         "Main.lhs"
       ],
       "c_files": [],
@@ -6304,16 +6848,26 @@
         "fourier.f",
         "fourier.m"
       ],
+      "lhs_unlit": [
+        "Complex_Vectors.hs",
+        "Fourier.hs",
+        "Main.hs"
+      ],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 964064000
+        "wall_ns": 1018403000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 1700590000,
+        "jar_bytes": 11359627,
+        "driver_restarted": false
       },
       "data_farm": [
         "MAIL",
@@ -6325,33 +6879,55 @@
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 0,
+      "jvm_stdout_bytes": 0,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 590.664,
+          "wall_ms": 888.549,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 101.855,
+          "wall_ms": 109.843,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 346.2595,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5651.677,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5528.319,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 499.19599999999997,
+      "jvm_ms_median": 5589.998,
+      "ratio_jvm_native": 11.198002387839646,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 0
     },
     {
@@ -6366,6 +6942,7 @@
       "rts_args": [],
       "golden": null,
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Main.lhs"
       ],
@@ -6373,16 +6950,24 @@
       "data_files": [
         "orig"
       ],
+      "lhs_unlit": [
+        "Main.hs"
+      ],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 836048000
+        "wall_ns": 1006663000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 1418049000,
+        "jar_bytes": 11062536,
+        "driver_restarted": false
       },
       "data_farm": [
         "orig",
@@ -6390,33 +6975,55 @@
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 0,
+      "jvm_stdout_bytes": 0,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 648.738,
+          "wall_ms": 849.65,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 157.966,
+          "wall_ms": 133.026,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 403.35200000000003,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 6252.413,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 6607.598,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 491.33799999999997,
+      "jvm_ms_median": 6430.005499999999,
+      "ratio_jvm_native": 13.086725431373107,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
       "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "blocker": null,
       "stdout_bytes": 0
     },
     {
@@ -7280,25 +7887,37 @@
       "rts_args": [],
       "golden": "parstof.faststdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Main.hs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [],
       "extra_ghc_flags": [
         "-XCPP",
+        "-H80M"
+      ],
+      "native_ghc_flags": [
+        "-XCPP",
+        "-H80M"
+      ],
+      "jvm_frontend_flags": [
+        "-XCPP"
+      ],
+      "withheld_rts_hc_opts": [
         "-H80M"
       ],
       "needs_nplusk": false,
       "needs_xcpp": true,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 2390898000
+        "wall_ns": 1912832000
       },
       "jvm_compile": {
         "status": "ok",
-        "wall_ns": 3099481000,
-        "jar_bytes": 11194472,
+        "wall_ns": 2698099000,
+        "jar_bytes": 11194470,
         "driver_restarted": false
       },
       "data_farm": [
@@ -7312,16 +7931,18 @@
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 582.891,
+          "wall_ms": 777.604,
           "stdout_bytes": 900,
+          "stdout_sha256": "0b8a2687d39df926d11d84417080d64037b331e51e2c97256cc718200ad7a365",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 87.735,
+          "wall_ms": 94.316,
           "stdout_bytes": 900,
+          "stdout_sha256": "0b8a2687d39df926d11d84417080d64037b331e51e2c97256cc718200ad7a365",
           "stderr_tail": ""
         }
       ],
@@ -7330,22 +7951,24 @@
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 6858.235,
+          "wall_ms": 6309.059,
           "stdout_bytes": 900,
+          "stdout_sha256": "0b8a2687d39df926d11d84417080d64037b331e51e2c97256cc718200ad7a365",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 5994.955,
+          "wall_ms": 6136.496,
           "stdout_bytes": 900,
+          "stdout_sha256": "0b8a2687d39df926d11d84417080d64037b331e51e2c97256cc718200ad7a365",
           "stderr_tail": ""
         }
       ],
-      "native_ms_median": 335.313,
-      "jvm_ms_median": 6426.594999999999,
-      "ratio_jvm_native": 19.165958373221436,
+      "native_ms_median": 435.96000000000004,
+      "jvm_ms_median": 6222.7775,
+      "ratio_jvm_native": 14.273734975685842,
       "ok": true,
       "status": "ok (byte-identical)",
       "byte_identical": true,
@@ -7955,6 +8578,7 @@
       "rts_args": [],
       "golden": "knights.faststdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "ChessSetArray.lhs",
         "ChessSetList.lhs",
@@ -7969,18 +8593,35 @@
         "functional.bib",
         "root.lit"
       ],
+      "lhs_unlit": [
+        "ChessSetArray.hs",
+        "ChessSetList.hs",
+        "KnightHeuristic.hs",
+        "Main.hs",
+        "Queue.hs",
+        "Sort.hs"
+      ],
       "extra_ghc_flags": [
         "-XCPP"
       ],
+      "native_ghc_flags": [
+        "-XCPP"
+      ],
+      "jvm_frontend_flags": [
+        "-XCPP"
+      ],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": true,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 1291266000
+        "wall_ns": 1263107000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 2285336000,
+        "jar_bytes": 10926034,
+        "driver_restarted": false
       },
       "data_farm": [
         "README",
@@ -7990,33 +8631,55 @@
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 400,
+      "jvm_stdout_bytes": 400,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 579.247,
+          "wall_ms": 828.387,
           "stdout_bytes": 400,
+          "stdout_sha256": "2c0d4b3f360f0efdd085406e7c95f5c9ea206aebfdc3756be90c2b26bd2f09eb",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 110.498,
+          "wall_ms": 137.009,
           "stdout_bytes": 400,
+          "stdout_sha256": "2c0d4b3f360f0efdd085406e7c95f5c9ea206aebfdc3756be90c2b26bd2f09eb",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 344.8725,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 13016.243,
+          "stdout_bytes": 400,
+          "stdout_sha256": "2c0d4b3f360f0efdd085406e7c95f5c9ea206aebfdc3756be90c2b26bd2f09eb",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 12878.7,
+          "stdout_bytes": 400,
+          "stdout_sha256": "2c0d4b3f360f0efdd085406e7c95f5c9ea206aebfdc3756be90c2b26bd2f09eb",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 482.698,
+      "jvm_ms_median": 12947.4715,
+      "ratio_jvm_native": 26.82313061168681,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 400
     },
     {
@@ -8371,6 +9034,7 @@
       "rts_args": [],
       "golden": null,
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Main.hs",
         "Mandel.lhs",
@@ -8381,18 +9045,25 @@
         "MAIL",
         "root.lit"
       ],
-      "extra_ghc_flags": [
-        "-XCPP"
+      "lhs_unlit": [
+        "Mandel.hs",
+        "PortablePixmap.hs"
       ],
+      "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
-      "needs_xcpp": true,
+      "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 1083897000
+        "wall_ns": 1471555000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 1246268000,
+        "jar_bytes": 11300853,
+        "driver_restarted": false
       },
       "data_farm": [
         "MAIL",
@@ -8401,33 +9072,55 @@
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 0,
+      "jvm_stdout_bytes": 0,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 580.569,
+          "wall_ms": 1089.693,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 67.109,
+          "wall_ms": 47.385,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 323.839,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 3631.319,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 3872.546,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 568.539,
+      "jvm_ms_median": 3751.9325,
+      "ratio_jvm_native": 6.599252645816733,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
       "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "blocker": null,
       "stdout_bytes": 0
     },
     {
@@ -8787,21 +9480,30 @@
       "rts_args": [],
       "golden": null,
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Main.lhs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [
+        "Main.hs"
+      ],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 870052000
+        "wall_ns": 778950000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 1567742000,
+        "jar_bytes": 11159663,
+        "driver_restarted": false
       },
       "data_farm": [
         "c++",
@@ -8810,33 +9512,55 @@
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 0,
+      "jvm_stdout_bytes": 0,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 523.811,
+          "wall_ms": 1258.992,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 83.134,
+          "wall_ms": 65.18,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 303.4725,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 3959.161,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 3947.851,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 662.086,
+      "jvm_ms_median": 3953.5060000000003,
+      "ratio_jvm_native": 5.9712877179097585,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
       "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "blocker": null,
       "stdout_bytes": 0
     },
     {
@@ -9013,24 +9737,39 @@
       "rts_args": [],
       "golden": "primetest.faststdout",
       "stdin": "primetest.faststdin",
+      "required_stdin": null,
       "src_files": [
-        "Main.lhs"
+        "IntLib.lhs",
+        "Main.lhs",
+        "MyRandom.lhs",
+        "Prime.lhs"
       ],
       "c_files": [],
       "data_files": [
         "Readme",
         "mersenne607"
       ],
+      "lhs_unlit": [
+        "IntLib.hs",
+        "Main.hs",
+        "MyRandom.hs",
+        "Prime.hs"
+      ],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 728981000
+        "wall_ns": 596883000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 1236083000,
+        "jar_bytes": 11105684,
+        "driver_restarted": false
       },
       "data_farm": [
         "Readme",
@@ -9039,33 +9778,55 @@
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 65,
+      "jvm_stdout_bytes": 65,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 490.204,
+          "wall_ms": 1374.353,
           "stdout_bytes": 65,
+          "stdout_sha256": "068f7ac5be1b2ed2374b1d83d9f2fdd6c0d06a5fd782e6ec676806c1f19294c1",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 57.881,
+          "wall_ms": 51.255,
           "stdout_bytes": 65,
+          "stdout_sha256": "068f7ac5be1b2ed2374b1d83d9f2fdd6c0d06a5fd782e6ec676806c1f19294c1",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 274.0425,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 8381.075,
+          "stdout_bytes": 65,
+          "stdout_sha256": "068f7ac5be1b2ed2374b1d83d9f2fdd6c0d06a5fd782e6ec676806c1f19294c1",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 8794.593,
+          "stdout_bytes": 65,
+          "stdout_sha256": "068f7ac5be1b2ed2374b1d83d9f2fdd6c0d06a5fd782e6ec676806c1f19294c1",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 712.8040000000001,
+      "jvm_ms_median": 8587.834,
+      "ratio_jvm_native": 12.047959887991649,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 65
     },
     {
@@ -9162,54 +9923,85 @@
       "rts_args": [],
       "golden": "rewrite.stdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Main.lhs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [
+        "Main.hs"
+      ],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 1238234000
+        "wall_ns": 828516000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 1197499000,
+        "jar_bytes": 11141458,
+        "driver_restarted": false
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 5,
+      "jvm_stdout_bytes": 5,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 543.17,
+          "wall_ms": 708.755,
           "stdout_bytes": 5,
+          "stdout_sha256": "a9ac0c3ac83c40e1b4c3416066d63d324ee9f8c144641dfeed72d140b6557245",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 55.501,
+          "wall_ms": 52.196,
           "stdout_bytes": 5,
+          "stdout_sha256": "a9ac0c3ac83c40e1b4c3416066d63d324ee9f8c144641dfeed72d140b6557245",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 299.33549999999997,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5091.721,
+          "stdout_bytes": 5,
+          "stdout_sha256": "a9ac0c3ac83c40e1b4c3416066d63d324ee9f8c144641dfeed72d140b6557245",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5004.732,
+          "stdout_bytes": 5,
+          "stdout_sha256": "a9ac0c3ac83c40e1b4c3416066d63d324ee9f8c144641dfeed72d140b6557245",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 380.4755,
+      "jvm_ms_median": 5048.2265,
+      "ratio_jvm_native": 13.268203865951946,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 5
     },
     {
@@ -9306,22 +10098,29 @@
       "rts_args": [],
       "golden": "secretary.stdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Main.lhs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [
+        "Main.hs"
+      ],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "compile-failed",
-        "wall_ns": 102502000,
-        "note": "\n/tmp/nix-shell.53GPSx/nofib-campaign-axmy6kgd/spectral/secretary/stage/src/Main.lhs:15:1: error: [GHC-87110]\n    Could not find module \u2018System.Random\u2019.\n    Use -v to see a list of the files searched for.\n   |\n15 | import System.Random\n   | ^^^^^^^^^^^^^^^^^^^^\n"
+        "wall_ns": 82631000,
+        "note": "\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/spectral/secretary/stage/src/Main.lhs:15:1: error: [GHC-87110]\n    Could not find module \u2018System.Random\u2019.\n    Use -v to see a list of the files searched for.\n   |\n15 | import System.Random\n   | ^^^^^^^^^^^^^^^^^^^^\n"
       },
       "jvm_compile": {
         "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "note": "ghc-jvm-frontend failed: /tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/spectral/secretary/stage/src/Main.hs:15:1: error: [GHC-87110]\n    Could not find module \u2018System.Random\u2019.\n    Use -v to see a list of the files searched for.\n   |\n15 | import System.Random\n   | ^^^^^^^^^^^^^^^^^^^^\n\n"
       },
       "data_farm": [
         "src"
@@ -9336,7 +10135,7 @@
       "status": "blocked: compile-failed",
       "byte_identical": false,
       "golden_match": "n/a",
-      "blocker": "native-compile-failed:\n/tmp/nix-shell.53GPSx/nofib-campaign-axmy6kgd/spectral/secretary/stage/src/Main.lhs:15:1: error: [GHC-87110]\n    Could not find module \u2018System.Random\u2019.\n    Use -v to see a list of the files searched for.\n   |\n15 | import System.Random\n   | ^^^^^^^^^^^^^^^^^^^^\n",
+      "blocker": "native-compile-failed:\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/spectral/secretary/stage/src/Main.lhs:15:1: error: [GHC-87110]\n    Could not find module \u2018System.Random\u2019.\n    Use -v to see a list of the files searched for.\n   |\n15 | import System.Random\n   | ^^^^^^^^^^^^^^^^^^^^\n",
       "stdout_bytes": null
     },
     {
@@ -9351,6 +10150,7 @@
       "rts_args": [],
       "golden": null,
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Main.hs"
       ],
@@ -9360,18 +10160,26 @@
         "simple.c",
         "simple.f"
       ],
+      "lhs_unlit": [],
       "extra_ghc_flags": [
+        "-H110m"
+      ],
+      "native_ghc_flags": [
+        "-H110m"
+      ],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [
         "-H110m"
       ],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 2362649000
+        "wall_ns": 3475532000
       },
       "jvm_compile": {
         "status": "ok",
-        "wall_ns": 3052271000,
+        "wall_ns": 4859050000,
         "jar_bytes": 11416481,
         "driver_restarted": false
       },
@@ -9388,16 +10196,18 @@
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 497.888,
+          "wall_ms": 585.553,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 69.109,
+          "wall_ms": 128.442,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": ""
         }
       ],
@@ -9406,22 +10216,24 @@
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 4932.548,
+          "wall_ms": 7387.879,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 4914.03,
+          "wall_ms": 7536.011,
           "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "stderr_tail": ""
         }
       ],
-      "native_ms_median": 283.4985,
-      "jvm_ms_median": 4923.289,
-      "ratio_jvm_native": 17.366190650038714,
+      "native_ms_median": 356.9975,
+      "jvm_ms_median": 7461.945,
+      "ratio_jvm_native": 20.901953094909626,
       "ok": true,
       "status": "ok (byte-identical)",
       "byte_identical": true,
@@ -9528,54 +10340,85 @@
       "rts_args": [],
       "golden": "sphere.faststdout",
       "stdin": null,
+      "required_stdin": null,
       "src_files": [
         "Main.lhs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [
+        "Main.hs"
+      ],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 763346000
+        "wall_ns": 772840000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n"
+        "status": "ok",
+        "wall_ns": 1673453000,
+        "jar_bytes": 11278266,
+        "driver_restarted": false
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 2000,
+      "jvm_stdout_bytes": 2000,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 515.881,
+          "wall_ms": 726.373,
           "stdout_bytes": 2000,
+          "stdout_sha256": "2e34df9831a4ed65d16632feaa0b3f0c090cf02289bc26dcfaca56396906bebe",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 65.219,
+          "wall_ms": 58.976,
           "stdout_bytes": 2000,
+          "stdout_sha256": "2e34df9831a4ed65d16632feaa0b3f0c090cf02289bc26dcfaca56396906bebe",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 290.54999999999995,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:ghc-jvm-frontend failed: ghc-jvm-frontend: Uncaught exception ghc-9.14:GHC.Utils.Panic.GhcException:\n\nLiterate pre-processor: could not execute: `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib/../bin/unlit'\n\nHasCallStack backtrace:\n  throwIO, called at ./GHC/Driver/Downsweep.hs:775:17 in ghc-9.14:GHC.Driver.Downsweep\n\n",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 4247.123,
+          "stdout_bytes": 2000,
+          "stdout_sha256": "2e34df9831a4ed65d16632feaa0b3f0c090cf02289bc26dcfaca56396906bebe",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 4122.494,
+          "stdout_bytes": 2000,
+          "stdout_sha256": "2e34df9831a4ed65d16632feaa0b3f0c090cf02289bc26dcfaca56396906bebe",
+          "stderr_tail": ""
+        }
+      ],
+      "native_ms_median": 392.6745,
+      "jvm_ms_median": 4184.808499999999,
+      "ratio_jvm_native": 10.657194444762771,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 2000
     },
     {
@@ -9666,6 +10509,35 @@
       "stdout_bytes": 300
     }
   ],
-  "driver_restarts": 0,
-  "notes": "spectral re-run merged: first full pass hit a transient warm-driver death mid-spectral (39x broken pipe, nondeterministic \u2014 neighbors pass in isolation); --categories spectral re-ran clean (0 restarts)."
+  "notes": "spectral re-run merged: first full pass hit a transient warm-driver death mid-spectral (39x broken pipe, nondeterministic \u2014 neighbors pass in isolation); --categories spectral re-ran clean (0 restarts). Refreshed 28 records at 2026-11-09T16:56:53Z after resolving gpt-6-astra findings 1-6 plus .lhs unlitting (missing-input blocking, all-fork verdicts, sanitized driver env, comment-aware -XCPP, hc_opts split, full INV-COMP-003 provenance).",
+  "refreshed_benchmarks": [
+    "imaginary/digits-of-e1",
+    "imaginary/digits-of-e2",
+    "real/bspt",
+    "real/grep",
+    "real/hidden",
+    "real/hpg",
+    "real/lift",
+    "real/linear",
+    "real/mkhprog",
+    "real/veritas",
+    "shootout/k-nucleotide",
+    "shootout/reverse-complement",
+    "spectral/banner",
+    "spectral/boyer",
+    "spectral/cichelli",
+    "spectral/circsim",
+    "spectral/cryptarithm1",
+    "spectral/fft2",
+    "spectral/fibheaps",
+    "spectral/hartel/parstof",
+    "spectral/knights",
+    "spectral/mandel",
+    "spectral/para",
+    "spectral/primetest",
+    "spectral/rewrite",
+    "spectral/secretary",
+    "spectral/simple",
+    "spectral/sphere"
+  ]
 }

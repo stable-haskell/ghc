@@ -9,6 +9,7 @@ end-to-end native+GHC-JVM byte-identical smoke run.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -627,9 +628,30 @@ class ReportIntegrityTests(unittest.TestCase):
             self.assertIn(key, provenance)
             self.assertTrue(provenance[key],
                             f"provenance {key} is empty")
+        for key in ("native_ghc_version", "frontend_ghc_profile",
+                    "frontend_ghc_version", "jstg_abi", "rts_abi",
+                    "machine_model", "host_model", "rts_entry",
+                    "artifact_sha256"):
+            self.assertIn(key, provenance, f"INV-COMP-003 pin {key} missing")
+            self.assertTrue(provenance[key],
+                            f"provenance {key} is empty")
+        self.assertEqual(provenance["native_ghc_version"], "9.8.4")
+        self.assertEqual(provenance["frontend_ghc_profile"], "stable-ghc-9.14")
+        self.assertEqual(provenance["frontend_ghc_version"], "ghc-9.14")
+        self.assertEqual(provenance["jstg_abi"], "jstg-2.2-draft")
+        self.assertEqual(
+            provenance.get("jstg_abi_java"), provenance["jstg_abi"])
+        digests = provenance["artifact_sha256"]
+        for label in ("ghc_jvm_frontend", "ghc_jvm_compiler_jar",
+                      "ghc_jvm_rts_jar"):
+            self.assertIn(label, digests)
+            self.assertTrue(str(digests[label]).startswith("sha256:"),
+                            f"{label} digest missing")
         text = REPORT.read_text(encoding="utf-8")
         self.assertIn("INV-COMP-003", text)
         self.assertIn("INV-TEST-002", text)
+        self.assertIn("jstg-2.2-draft", text)
+        self.assertIn("ghc-9.14", text)
 
 
 class EndToEndTests(unittest.TestCase):
@@ -671,6 +693,651 @@ class EndToEndTests(unittest.TestCase):
                         f"e2e stdout diverged: {record.get('blocker')}")
         self.assertEqual(record.get("status"), nofib.OK_STATUS)
         self.assertEqual(record.get("golden_match"), "pass")
+
+
+def _fork_run(fork: int, body: bytes = b"ok\n", status: int = 0,
+             ended: str | None = None, wall_ms: float = 10.0) -> dict:
+    """Synthetic per-fork run record shaped like ``run_benchmark`` rows."""
+    return {
+        "fork": fork, "status": status, "ended": ended,
+        "wall_ms": wall_ms, "stdout_bytes": len(body),
+        "stdout_sha256": hashlib.sha256(body).hexdigest(),
+        "stderr_tail": "",
+    }
+
+
+class ForkVerdictTests(unittest.TestCase):
+    def test_all_forks_ok(self) -> None:
+        verdict = nofib.evaluate_verdict(
+            native_runs=[_fork_run(0), _fork_run(1)],
+            jvm_runs=[_fork_run(0), _fork_run(1)],
+            forks=2, native_stdout=b"ok\n", jvm_stdout=b"ok\n",
+            golden=None,
+        )
+        self.assertTrue(verdict["ok"])
+        self.assertEqual(verdict["status"], nofib.OK_STATUS)
+
+    def test_second_fork_native_failure_rejected(self) -> None:
+        verdict = nofib.evaluate_verdict(
+            native_runs=[_fork_run(0), _fork_run(1, status=3)],
+            jvm_runs=[_fork_run(0), _fork_run(1)],
+            forks=2, native_stdout=b"ok\n", jvm_stdout=b"ok\n",
+            golden=None,
+        )
+        self.assertFalse(verdict["ok"])
+        self.assertNotEqual(verdict["status"], nofib.OK_STATUS)
+        self.assertIn("native-run-failed", verdict["status"])
+        self.assertIn("fork=1", verdict["blocker"])
+
+    def test_second_fork_jvm_timeout_rejected(self) -> None:
+        verdict = nofib.evaluate_verdict(
+            native_runs=[_fork_run(0), _fork_run(1)],
+            jvm_runs=[_fork_run(0), _fork_run(1, ended="timeout")],
+            forks=2, native_stdout=b"ok\n", jvm_stdout=b"ok\n",
+            golden=None,
+        )
+        self.assertFalse(verdict["ok"])
+        self.assertIn("jvm-run-failed", verdict["status"])
+        self.assertIn("fork=1", verdict["blocker"])
+
+    def test_second_fork_stdout_mismatch_rejected(self) -> None:
+        verdict = nofib.evaluate_verdict(
+            native_runs=[_fork_run(0), _fork_run(1, body=b"ok\n")],
+            jvm_runs=[_fork_run(0), _fork_run(1, body=b"EVIL\n")],
+            forks=2, native_stdout=b"ok\n", jvm_stdout=b"ok\n",
+            golden=None,
+        )
+        self.assertFalse(verdict["ok"])
+        self.assertIn("stdout-mismatch", verdict["status"])
+        self.assertIn("fork=1", verdict["blocker"])
+
+    def test_incomplete_forks_rejected(self) -> None:
+        verdict = nofib.evaluate_verdict(
+            native_runs=[_fork_run(0)],
+            jvm_runs=[_fork_run(0), _fork_run(1)],
+            forks=2, native_stdout=b"ok\n", jvm_stdout=b"ok\n",
+            golden=None,
+        )
+        self.assertFalse(verdict["ok"])
+        self.assertIn("incomplete-forks", verdict["status"])
+
+    def test_error_entry_rejected(self) -> None:
+        bad = {"fork": 1, "error": "boom"}
+        verdict = nofib.evaluate_verdict(
+            native_runs=[_fork_run(0), bad],
+            jvm_runs=[_fork_run(0), _fork_run(1)],
+            forks=2, native_stdout=b"ok\n", jvm_stdout=b"ok\n",
+            golden=None,
+        )
+        self.assertFalse(verdict["ok"])
+        self.assertIn("native-run-failed", verdict["status"])
+
+    def test_failed_runs_excluded_from_medians(self) -> None:
+        runs = [_fork_run(0, wall_ms=10.0),
+                _fork_run(1, status=1, wall_ms=999.0),
+                {"fork": 2, "error": "boom"}]
+        self.assertEqual(nofib._successful_ms(runs), [10.0])
+        self.assertEqual(nofib._median(nofib._successful_ms(runs)), 10.0)
+        self.assertIsNone(nofib._median(nofib._successful_ms(
+            [_fork_run(0, status=2)])))
+
+
+class SanitizedEnvTests(unittest.TestCase):
+    SECRET_VARS = ("AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN")
+
+    def _install_secrets(self) -> dict[str, str | None]:
+        saved = {key: os.environ.get(key) for key in self.SECRET_VARS}
+        os.environ["AWS_SECRET_ACCESS_KEY"] = "s3cr3t-value"
+        os.environ["GITHUB_TOKEN"] = "tok-value"
+        return saved
+
+    def _restore(self, saved: dict[str, str | None]) -> None:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def test_scope_strips_and_restores(self) -> None:
+        saved = self._install_secrets()
+        try:
+            with nofib._sanitized_process_env():
+                for key in self.SECRET_VARS:
+                    self.assertNotIn(key, os.environ)
+                self.assertIn("PATH", os.environ)
+            for key in self.SECRET_VARS:
+                self.assertIn(key, os.environ)
+        finally:
+            self._restore(saved)
+
+    def _expect_restored(self, saved: dict[str, str | None]) -> None:
+        for key, value in saved.items():
+            if value is None:
+                self.assertNotIn(key, os.environ)
+            else:
+                self.assertEqual(os.environ.get(key), value)
+
+    def test_start_fresh_driver_strips_secrets(self) -> None:
+        seen: dict[str, str | None] = {}
+        watched = (*self.SECRET_VARS, "PATH")
+
+        class FakeDriver:
+            def __init__(self, java: str | None = None) -> None:
+                self.java = java
+
+            def start(self) -> None:
+                seen.update(
+                    {key: os.environ.get(key) for key in watched})
+
+        saved = self._install_secrets()
+        try:
+            with mock.patch.object(nofib, "FullBackendDriver", FakeDriver):
+                nofib._start_fresh_driver("java")
+        finally:
+            self._restore(saved)
+        for key in self.SECRET_VARS:
+            self.assertIsNone(seen[key])
+        self.assertTrue(seen["PATH"])
+        self._expect_restored(saved)
+
+    def test_compile_and_restart_strip_secrets(self) -> None:
+        from compile_adapters import CompileFailed  # noqa: PLC0415
+
+        seen_compile: list[dict[str, str | None]] = []
+        seen_start: dict[str, str | None] = {}
+        watched = (*self.SECRET_VARS, "PATH")
+
+        def snapshot() -> dict[str, str | None]:
+            return {key: os.environ.get(key) for key in watched}
+
+        class DeadDriver:
+            def compile(self, *_args: object) -> dict:
+                seen_compile.append(snapshot())
+                raise CompileFailed("batch driver write failed: [Errno 32]")
+
+        class FreshDriver:
+            def __init__(self, java: str | None = None) -> None:
+                self.java = java
+
+            def start(self) -> None:
+                seen_start.update(snapshot())
+
+            def compile(self, *_args: object) -> dict:
+                seen_compile.append(snapshot())
+                return {"status": "ok"}
+
+        saved = self._install_secrets()
+        try:
+            holder: dict = {"java": "java", "driver": DeadDriver(),
+                            "restarts": 0, "max_restarts": 3}
+            with mock.patch.object(nofib, "FullBackendDriver", FreshDriver):
+                response, note, restarted = nofib._driver_compile(
+                    holder, holder["driver"], "t", [], Path("/tmp/x.jar"))
+        finally:
+            self._restore(saved)
+        self.assertTrue(restarted)
+        self.assertEqual(response, {"status": "ok"})
+        self.assertIsNone(note)
+        self.assertEqual(len(seen_compile), 2)
+        for snap in seen_compile:
+            for key in self.SECRET_VARS:
+                self.assertIsNone(snap[key])
+        for key in self.SECRET_VARS:
+            self.assertIsNone(seen_start[key])
+        self.assertTrue(seen_start["PATH"])
+        self._expect_restored(saved)
+
+
+class CommentAwareCppTests(unittest.TestCase):
+    def _detect(self, text: str, suffix: str = ".hs") -> tuple[bool, bool]:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / f"Main{suffix}"
+            path.write_text(text, encoding="utf-8")
+            return nofib.detect_source_flags([path])
+
+    def test_block_comment_include_ignored(self) -> None:
+        text = ("{- From Sergey Mechveliani\n\n"
+                "#include <vector>\n"
+                "#include <algorithm>\n\n"
+                "-}\n"
+                "main = print 1\n")
+        self.assertEqual(self._detect(text), (False, False))
+
+    def test_nested_block_comment_ignored(self) -> None:
+        text = ("{- outer {- inner #ifdef FOO -} still comment -}\n"
+                "main = print 1\n")
+        self.assertEqual(self._detect(text), (False, False))
+
+    def test_pragma_preserved_without_cpp(self) -> None:
+        text = "{-# LANGUAGE CPP #-}\nmain = print 1\n"
+        self.assertEqual(self._detect(text), (False, False))
+
+    def test_real_ifdef_triggers(self) -> None:
+        text = ("{-# LANGUAGE CPP #-}\n"
+                "#ifdef FOO\n"
+                "x = 1\n"
+                "#endif\n"
+                "main = print x\n")
+        self.assertEqual(self._detect(text), (False, True))
+
+    def test_directive_after_comment_still_triggers(self) -> None:
+        text = ("{- a comment -}\n"
+                "#define FOO 1\n"
+                "main = print 1\n")
+        self.assertEqual(self._detect(text), (False, True))
+
+    def test_string_literal_with_comment_opener_safe(self) -> None:
+        text = ('x = "{- not a comment -}"\n'
+                "main = print x\n")
+        self.assertEqual(self._detect(text), (False, False))
+
+    def test_bird_track_prose_hash_ignored(self) -> None:
+        text = ("Literate docs about #t values.\n"
+                "> main = print 1\n")
+        self.assertEqual(self._detect(text, ".lhs"), (False, False))
+
+    def test_bird_track_directive_triggers(self) -> None:
+        text = ("Docs.\n"
+                "> #define FOO 1\n"
+                "> main = print 1\n")
+        self.assertEqual(self._detect(text, ".lhs"), (False, True))
+
+    @unittest.skipUnless(nofib_available(), "nofib tree not in Nix store")
+    def test_cryptarithm1_needs_no_cpp(self) -> None:
+        root = nofib.discover_nofib_root(None)
+        by_name = {b.name: b for b in nofib.discover_benchmarks(root)}
+        main = by_name["cryptarithm1"].directory / "Main.hs"
+        self.assertEqual(nofib.detect_source_flags([main]), (False, False))
+
+
+class HcOptsForwardingTests(unittest.TestCase):
+    def test_split_rts_vs_compiler_flags(self) -> None:
+        compiler, rts = nofib.split_hc_opts(
+            ["-H110m", "-K1m", "-M500m", "-A1m", "-fno-warn-tabs",
+             "-XBangPatterns", "-package", "containers"])
+        self.assertEqual(rts, ["-H110m", "-K1m", "-M500m", "-A1m"])
+        self.assertEqual(compiler, ["-fno-warn-tabs", "-XBangPatterns",
+                                    "-package", "containers"])
+
+    def test_jvm_frontend_gets_compiler_flags_not_rts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            main = tmpdir / "Main.hs"
+            main.write_text("module Main where\nmain = print 1\n",
+                            encoding="utf-8")
+            plan = {"main": main, "base": tmpdir, "roots": [tmpdir],
+                    "hs_files": [main], "c_files": [], "data": [],
+                    "lhs_unlit": {}}
+            build = tmpdir / "build"
+            (build / "jstg").mkdir(parents=True)
+            out_jar = build / "program.jar"
+            captured: dict[str, list[str]] = {}
+
+            def fake_tracked(argv: list[str], **kwargs: object) -> object:
+                captured["argv"] = argv
+                (build / "jstg" / "Main.jstg.json").write_text(
+                    "{}", encoding="utf-8")
+                return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+            def fake_driver_compile(*args: object) -> tuple[object, object, bool]:
+                (build / "raw_program.jar").write_bytes(b"jar")
+                return {"status": "ok"}, None, False
+
+            with (
+                mock.patch.object(nofib, "resolve_frontend",
+                                  return_value="/tmp/fake-frontend"),
+                mock.patch.object(nofib, "run_tracked",
+                                  side_effect=fake_tracked),
+                mock.patch.object(nofib, "_driver_compile",
+                                  side_effect=fake_driver_compile),
+                mock.patch.object(
+                    nofib, "package_self_contained_jar",
+                    side_effect=lambda raw, out, **kw: out.write_bytes(b"jar")),
+            ):
+                result = nofib.compile_jvm(
+                    mock.Mock(), "cat/bench", plan, ["-XCPP"], build,
+                    out_jar, 60.0, ["-XBangPatterns", "-H110m"])
+            self.assertEqual(result["status"], "ok")
+            argv = captured["argv"]
+            self.assertIn("-XCPP", argv)
+            self.assertIn("-XBangPatterns", argv)
+            self.assertNotIn("-H110m", argv)
+
+    def test_run_benchmark_records_split_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            src = tmpdir / "src"
+            src.mkdir()
+            (src / "Main.hs").write_text(
+                "module Main where\nmain = print 1\n", encoding="utf-8")
+            make = {"fast_opts": ["1"], "norm_opts": None,
+                    "slow_opts": None, "prog_args": [],
+                    "srcs": None, "excluded_srcs": [],
+                    "hc_opts": ["-H110m", "-XBangPatterns"],
+                    "stdin_file": None, "text": ""}
+            bench = nofib.NofibBenchmark(
+                category="imaginary", name="mini", directory=src, make=make)
+
+            class FakeRec:
+                status = 0
+                ended = None
+                stdout = b"42\n"
+                stderr = b""
+
+            def fake_native(ghc: str, plan: dict, extra: list[str],
+                            hc_opts: list[str], out_bin: Path,
+                            obj_dir: Path, timeout: float) -> dict:
+                assert hc_opts == ["-H110m", "-XBangPatterns"]
+                out_bin.write_bytes(b"bin")
+                return {"status": "ok"}
+
+            seen_jvm: dict[str, list[str]] = {}
+
+            def fake_jvm(driver: object, bench_id: str, plan: dict,
+                         extra: list[str], build_dir: Path, out_jar: Path,
+                         timeout: float,
+                         hc_opts: list[str] | None = None) -> dict:
+                seen_jvm["hc_opts"] = list(hc_opts or [])
+                seen_jvm["extra"] = list(extra)
+                seen_jvm["jvm_files"] = [str(path) for path in
+                                         nofib.jvm_sources(plan)]
+                out_jar.write_bytes(b"jar")
+                return {"status": "ok"}
+
+            with (
+                mock.patch.object(nofib, "compile_native",
+                                  side_effect=fake_native),
+                mock.patch.object(nofib, "compile_jvm",
+                                  side_effect=fake_jvm),
+                mock.patch.object(nofib, "native_readable",
+                                  return_value=[]),
+                mock.patch.object(nofib, "launch_program",
+                                  return_value=(FakeRec(), 1.0)),
+            ):
+                record = nofib.run_benchmark(
+                    bench, speed="fast", forks=2, ghc="ghc", java="java",
+                    jdk=None, driver=mock.Mock(), work_root=tmpdir / "work",
+                    home=tmpdir / "home", run_timeout=30.0,
+                    compile_timeout=60.0)
+            self.assertEqual(record["status"], nofib.OK_STATUS)
+            self.assertEqual(record["native_ghc_flags"],
+                             ["-H110m", "-XBangPatterns"])
+            self.assertEqual(record["jvm_frontend_flags"], ["-XBangPatterns"])
+            self.assertEqual(record["withheld_rts_hc_opts"], ["-H110m"])
+            self.assertEqual(seen_jvm["hc_opts"],
+                             ["-H110m", "-XBangPatterns"])
+
+
+class MissingInputTests(unittest.TestCase):
+    REVCOMP_MAKE = (
+        "TOP = ../..\n"
+        "FAST_OPTS =  5000000\n"
+        "ifeq \"$(mode)\" \"slow\"\n"
+        " INPUT_FILE = reverse-complement.slowstdin\n"
+        "else\n"
+        " ifeq \"$(mode)\" \"fast\"\n"
+        "  INPUT_FILE = reverse-complement.faststdin\n"
+        " else\n"
+        "  INPUT_FILE = reverse-complement.stdin\n"
+        " endif\n"
+        "endif\n"
+        "boot :: $(INPUT_FILE) $(OUTPUT_FILE)\n"
+    )
+    BANNER_MAKE = (
+        "TOP = ../..\n"
+        "CLEAN_FILES += banner.stdin banner.stdout\n"
+        "banner.stdin banner.stdout: boot.sh banner.stdin.template\n"
+        "\tbash boot.sh . . $(HC) $(mode)\n"
+        "boot :: banner.stdout banner.stdin\n"
+    )
+
+    def _make(self, text: str) -> dict:
+        return {"fast_opts": None, "norm_opts": None, "slow_opts": None,
+                "prog_args": [], "srcs": None, "excluded_srcs": [],
+                "hc_opts": [], "stdin_file": None, "text": text}
+
+    def test_input_file_branches_by_speed(self) -> None:
+        make = self._make(self.REVCOMP_MAKE)
+        self.assertEqual(
+            nofib.required_stdin_name("reverse-complement", make, "fast"),
+            "reverse-complement.faststdin")
+        self.assertEqual(
+            nofib.required_stdin_name("reverse-complement", make, "norm"),
+            "reverse-complement.stdin")
+
+    def test_boot_target_stdin_required(self) -> None:
+        make = self._make(self.BANNER_MAKE)
+        self.assertEqual(
+            nofib.required_stdin_name("banner", make, "fast"),
+            "banner.stdin")
+
+    def test_no_reference_means_no_requirement(self) -> None:
+        make = self._make("FAST_OPTS = 31 16 8\n")
+        self.assertIsNone(nofib.required_stdin_name("tak", make, "fast"))
+
+    def test_stdin_file_honored(self) -> None:
+        make = self._make("")
+        make["stdin_file"] = "custom.stdin"
+        self.assertEqual(
+            nofib.required_stdin_name("rsa", make, "fast"), "custom.stdin")
+
+    def test_template_generation_replicates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bench_dir = Path(tmp) / "banner"
+            bench_dir.mkdir()
+            (bench_dir / "Main.hs").write_text(
+                "main = putStr =<< getContents\n", encoding="utf-8")
+            (bench_dir / "boot.sh").write_text(
+                "FAST_OPTS=3\nNORM_OPTS=30\n", encoding="utf-8")
+            (bench_dir / "banner.stdin.template").write_bytes(b"AB\n")
+            (bench_dir / "banner.stdout.template").write_bytes(b"CD\n")
+            bench = nofib.NofibBenchmark(
+                category="spectral", name="banner", directory=bench_dir,
+                make=self._make(self.BANNER_MAKE))
+            stage = Path(tmp) / "stage"
+            stage.mkdir()
+            staged, reference, size = nofib.generate_required_stdin(
+                bench, "banner.stdin", "fast", stage, Path(tmp) / "work",
+                "ghc", 60.0)
+            assert staged is not None
+            self.assertEqual(staged.read_bytes(), b"AB\n" * 3)
+            self.assertEqual(reference, b"CD\n" * 3)
+            self.assertIsNone(size)
+
+    def test_fasta_generation_clamped_to_cap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            shootout = Path(tmp) / "shootout"
+            src = shootout / "reverse-complement"
+            src.mkdir(parents=True)
+            (shootout / "fasta").mkdir()
+            (shootout / "fasta" / "Main.hs").write_text(
+                "main = print 1\n", encoding="utf-8")
+            make = self._make(
+                "FAST_OPTS =  5000000\n"
+                "INPUT_FILE = reverse-complement.faststdin\n")
+            make["fast_opts"] = ["5000000"]
+            bench = nofib.NofibBenchmark(
+                category="shootout", name="reverse-complement",
+                directory=src, make=make)
+            stage = Path(tmp) / "stage"
+            stage.mkdir()
+            with mock.patch.object(
+                    nofib, "_ensure_fasta_generator",
+                    return_value="/bin/echo"):
+                generated = nofib._generate_fasta_stdin(
+                    bench, "reverse-complement.faststdin", "fast", stage,
+                    Path(tmp) / "work", "ghc", 60.0)
+            assert generated is not None
+            staged, size = generated
+            self.assertEqual(size, nofib.FASTA_GEN_SIZE_CAP)
+            self.assertTrue(staged.is_file())
+
+    def test_missing_input_blocks_without_running(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            src = tmpdir / "needsinput"
+            src.mkdir()
+            (src / "Main.hs").write_text(
+                "module Main where\nmain = print 1\n", encoding="utf-8")
+            make = self._make(
+                "INPUT_FILE = needsinput.faststdin\n"
+                "boot :: $(INPUT_FILE)\n")
+            bench = nofib.NofibBenchmark(
+                category="spectral", name="needsinput", directory=src,
+                make=make)
+
+            launched: list[list[str]] = []
+
+            def fake_native(ghc: str, plan: dict, extra: list[str],
+                            hc_opts: list[str], out_bin: Path,
+                            obj_dir: Path, timeout: float) -> dict:
+                out_bin.write_bytes(b"bin")
+                return {"status": "ok"}
+
+            def fake_jvm(*args: object, **kwargs: object) -> dict:
+                (tmpdir / "work" / "spectral"
+                 / "needsinput").mkdir(parents=True, exist_ok=True)
+                return {"status": "ok"}
+
+            def fake_launch(*args: object, **kwargs: object) -> object:
+                raise AssertionError("must not launch without stdin")
+
+            with (
+                mock.patch.object(nofib, "compile_native",
+                                  side_effect=fake_native),
+                mock.patch.object(nofib, "compile_jvm",
+                                  side_effect=fake_jvm),
+                mock.patch.object(nofib, "launch_program",
+                                  side_effect=fake_launch),
+            ):
+                record = nofib.run_benchmark(
+                    bench, speed="fast", forks=2, ghc="ghc", java="java",
+                    jdk=None, driver=mock.Mock(), work_root=tmpdir / "work",
+                    home=tmpdir / "home", run_timeout=30.0,
+                    compile_timeout=60.0)
+            self.assertFalse(record.get("ok"))
+            self.assertEqual(record["status"], "blocked: missing-input")
+            self.assertIn("needsinput.faststdin", record["blocker"])
+            self.assertEqual(record["native_runs"], [])
+            self.assertEqual(record["jvm_runs"], [])
+
+    @unittest.skipUnless(nofib_available(), "nofib tree not in Nix store")
+    def test_real_makefiles_require_stdin(self) -> None:
+        root = nofib.discover_nofib_root(None)
+        by_name = {b.name: b for b in nofib.discover_benchmarks(root)}
+        self.assertEqual(
+            nofib.required_stdin_name(
+                "reverse-complement",
+                by_name["reverse-complement"].make, "fast"),
+            "reverse-complement.faststdin")
+        self.assertEqual(
+            nofib.required_stdin_name(
+                "k-nucleotide", by_name["k-nucleotide"].make, "fast"),
+            "k-nucleotide.faststdin")
+        self.assertEqual(
+            nofib.required_stdin_name(
+                "banner", by_name["banner"].make, "fast"),
+            "banner.stdin")
+
+
+class UnlitStagingTests(unittest.TestCase):
+    def test_bird_tracks_unlit_with_line_numbers(self) -> None:
+        # GHC's unlit replaces `>` with a space (column-preserving), so
+        # `> code` becomes two leading spaces, never a column shift.
+        text = ("Docs line one.\n"
+                "> module Main where\n"
+                "More docs.\n"
+                "\n"
+                "> main = print 1\n")
+        out = nofib.unlit_lhs(text)
+        self.assertEqual(len(out.splitlines()), len(text.splitlines()))
+        lines = out.splitlines()
+        self.assertEqual(lines[1], "  module Main where")
+        self.assertEqual(lines[4], "  main = print 1")
+        self.assertEqual(lines[0], "")
+        self.assertEqual(lines[2], "")
+
+    def test_bird_track_column_preservation(self) -> None:
+        # A tab after `>` must expand from column 1 (the `>` already
+        # occupies column 0), exactly like GHC's unlit `egetc`, so the
+        # two equations below stay layout-aligned at column 8.
+        out = nofib.unlit_lhs("> \tratio x 0 = 1\n>       ratio x y = 2\n")
+        lines = out.splitlines()
+        cols = [len(line) - len(line.lstrip()) for line in lines]
+        self.assertEqual(cols, [8, 8])
+        self.assertTrue(all("\t" not in line for line in lines))
+
+    def test_latex_code_blocks_unlit(self) -> None:
+        text = ("Intro docs.\n"
+                "\\begin{code}\n"
+                "module Main where\n"
+                "main = print 1\n"
+                "\\end{code}\n"
+                "Outro docs.\n")
+        out = nofib.unlit_lhs(text)
+        lines = out.splitlines()
+        self.assertEqual(len(lines), 6)
+        self.assertEqual(lines[2], "module Main where")
+        self.assertEqual(lines[3], "main = print 1")
+        self.assertEqual(lines[0], "")
+        self.assertEqual(lines[5], "")
+
+    def test_module_and_imports_detected_in_bird_tracks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Main.lhs"
+            path.write_text(
+                "Docs.\n"
+                "> module Main where\n"
+                "> import Helper\n"
+                "> main = print 1\n",
+                encoding="utf-8")
+            self.assertEqual(nofib.main_module_of(path), "Main")
+
+    def test_stage_writes_unlit_twins(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            src = tmpdir / "mini"
+            src.mkdir()
+            (src / "Main.lhs").write_text(
+                "Docs.\n"
+                "> module Main where\n"
+                "> main = print 42\n",
+                encoding="utf-8")
+            make = {"fast_opts": ["1"], "norm_opts": None,
+                    "slow_opts": None, "prog_args": [],
+                    "srcs": None, "excluded_srcs": [],
+                    "hc_opts": [], "stdin_file": None, "text": ""}
+            bench = nofib.NofibBenchmark(
+                category="imaginary", name="mini", directory=src, make=make)
+            plan = nofib.stage_benchmark(bench, tmpdir / "stage")
+            assert plan["main"] is not None
+            self.assertEqual(plan["main"].name, "Main.lhs")
+            # Native still compiles the .lhs original ...
+            self.assertEqual([p.name for p in plan["hs_files"]],
+                             ["Main.lhs"])
+            # ... while the JVM uses the unliterated twin.
+            twins = plan["lhs_unlit"]
+            self.assertEqual(len(twins), 1)
+            twin = twins[plan["main"]]
+            self.assertEqual(twin.name, "Main.hs")
+            self.assertTrue(twin.is_file())
+            original_lines = (src / "Main.lhs").read_text(
+                encoding="utf-8").splitlines()
+            twin_lines = twin.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(twin_lines), len(original_lines))
+            self.assertIn("main = print 42",
+                          [line.strip() for line in twin_lines])
+            self.assertEqual(nofib.jvm_sources(plan), [twin])
+
+    @unittest.skipUnless(nofib_available(), "nofib tree not in Nix store")
+    def test_real_lhs_line_counts_preserved(self) -> None:
+        root = nofib.discover_nofib_root(None)
+        by_name = {b.name: b for b in nofib.discover_benchmarks(root)}
+        main = by_name["digits-of-e1"].directory / "Main.lhs"
+        text = main.read_text(encoding="utf-8")
+        out = nofib.unlit_lhs(text)
+        self.assertEqual(len(out.splitlines()), len(text.splitlines()))
+        self.assertIn("module Main where", out)
 
 
 if __name__ == "__main__":

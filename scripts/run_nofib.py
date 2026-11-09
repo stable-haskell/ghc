@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import glob
+import hashlib
 import json
 import os
 import platform
@@ -137,6 +138,28 @@ def _child_env_process_scope() -> Iterator[None]:
     sanitized = child_env()
     os.environ.clear()
     os.environ.update(sanitized)
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+@contextlib.contextmanager
+def _sanitized_process_env() -> Iterator[None]:
+    """Run a driver interaction with secrets stripped from ``os.environ``.
+
+    ``FullBackendDriver.start()`` copies ``os.environ`` when spawning the
+    persistent Java compiler process, and a batch compile may internally
+    restart that driver. This scope swaps the live process environment for
+    :py:func:`agent_env.sanitize_env` for exactly the wrapped call (saving
+    and restoring the original mapping in ``finally``), so no secret env
+    var can ever leak into the warm Java driver on start or restart.
+    """
+    saved = dict(os.environ)
+    clean = sanitize_env()
+    os.environ.clear()
+    os.environ.update(clean)
     try:
         yield
     finally:
@@ -525,6 +548,391 @@ def stdin_for(directory: Path, stem: str, speed: str, make: dict) -> Path | None
     return slow if slow.is_file() else None
 
 
+_STDIN_TOKEN_RE = re.compile(r"[\w][\w.\-]*\.(?:faststdin|slowstdin|stdin)")
+
+
+def _input_file_options(make_text: str) -> list[str]:
+    """Every ``INPUT_FILE = <name>`` value in mode-conditional Makefile text."""
+    return re.findall(r"(?m)^\s*INPUT_FILE\s*=\s*(\S+)\s*$", make_text or "")
+
+
+def _pick_speed_stdin(candidates: list[str], speed: str) -> str | None:
+    """Speed-appropriate stdin name from Makefile references.
+
+    ``fast`` prefers ``*.faststdin``, ``slow`` prefers ``*.slowstdin``,
+    otherwise plain ``*.stdin``; falls back to the first candidate.
+    """
+    if not candidates:
+        return None
+    ordered = sorted(set(candidates))
+    if speed == "fast":
+        suffixes = (".faststdin", ".stdin", ".slowstdin")
+    elif speed == "slow":
+        suffixes = (".slowstdin", ".stdin", ".faststdin")
+    else:
+        suffixes = (".stdin", ".faststdin", ".slowstdin")
+    for suffix in suffixes:
+        for name in ordered:
+            if name.endswith(suffix):
+                return name
+    return ordered[0]
+
+
+def required_stdin_name(stem: str, make: dict, speed: str) -> str | None:
+    """Stdin file a benchmark's Makefile declares, or None when stdin is free.
+
+    A benchmark *requires* stdin when its Makefile names an input file via
+    ``INPUT_FILE`` (mode-conditional branches included), ``STDIN_FILE``, a
+    ``boot`` target (``boot :: banner.stdout banner.stdin``), or a ``<``
+    redirection / ``*.stdin`` reference. Such benchmarks must never run
+    with ``stdin_bytes = None``: when the file is absent from the tree it
+    has to be generated in staging, else the benchmark is
+    ``blocked: missing-input``.
+    """
+    make_text = make.get("text", "") or ""
+    options = _input_file_options(make_text)
+    if options:
+        return _pick_speed_stdin(options, speed)
+    if make.get("stdin_file"):
+        return Path(make["stdin_file"]).name
+    refs: list[str] = []
+    for line in make_text.splitlines():
+        code = line.split("#", 1)[0]
+        refs.extend(_STDIN_TOKEN_RE.findall(code))
+    return _pick_speed_stdin(refs, speed)
+
+
+#: Sandbox bound for fasta-derived stdin generation (fasta units).
+#: ``shootout/reverse-complement`` documents ``FAST_OPTS = 5000000``,
+#: whose ~50 MB program output exceeds the sandbox's 16 MiB stdout cap
+#: (every run would end ``output cap``). Generated stdin there is capped
+#: at this many fasta units (~2.5 MB) and the capped size is recorded
+#: per benchmark; programs with small outputs (``shootout/k-nucleotide``
+#: prints 248 B at ``FAST_OPTS = 60000``) are unaffected.
+FASTA_GEN_SIZE_CAP = 250000
+
+
+def _boot_mode_count(bench_dir: Path, speed: str) -> int | None:
+    """Replication count from ``boot.sh`` (``FAST_OPTS=...``) for templates."""
+    try:
+        text = (bench_dir / "boot.sh").read_text(encoding="utf-8",
+                                                 errors="replace")
+    except OSError:
+        return None
+    key = {"fast": "FAST_OPTS", "slow": "SLOW_OPTS"}.get(speed, "NORM_OPTS")
+    match = re.search(rf"(?m)^\s*{key}\s*=\s*(\d+)\s*$", text)
+    return int(match.group(1)) if match else None
+
+
+def _ensure_fasta_generator(nofib_root: Path, ghc: str, work_root: Path,
+                            timeout: float) -> Path:
+    """Native ``shootout/fasta`` stdin generator, compiled once per campaign.
+
+    ``shootout/reverse-complement`` and ``shootout/k-nucleotide`` document
+    their input as ``fasta <FAST_OPTS>`` (see their ``boot.sh``); the
+    Haskell ``fasta`` program is compiled with native GHC ``-O2`` into the
+    campaign work root and reused for every benchmark needing it.
+    """
+    gen_dir = work_root / "fasta-gen"
+    gen_dir.mkdir(parents=True, exist_ok=True)
+    binary = gen_dir / "fasta"
+    if binary.is_file():
+        return binary
+    fasta_main = nofib_root / "shootout" / "fasta" / "Main.hs"
+    if not fasta_main.is_file():
+        raise FileNotFoundError(f"fasta generator source missing: {fasta_main}")
+    # Object files must land in the writable campaign directory: the
+    # upstream source lives in a read-only Nix store.
+    obj_dir = gen_dir / "obj"
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    argv = [ghc, "-O2", "-outputdir", str(obj_dir),
+            str(fasta_main), "-o", str(binary)]
+    try:
+        proc = run_tracked(
+            argv, cwd=fasta_main.parent, env=child_env(), timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise CompileFailed(f"fasta generator compile timed out: {exc}") from None
+    if proc.returncode != 0 or not binary.is_file():
+        tail = proc.stderr.decode("utf-8", "replace")[-1000:]
+        raise CompileFailed(f"fasta generator compile failed: {tail}")
+    return binary
+
+
+def _generate_fasta_stdin(bench: NofibBenchmark, required_name: str,
+                          speed: str, stage_base: Path, work_root: Path,
+                          ghc: str, timeout: float) -> tuple[Path, int] | None:
+    """Generate ``shootout`` fasta-derived stdin at the Makefile size.
+
+    Runs the cached native ``fasta`` generator with the benchmark's own
+    mode size (``FAST_OPTS``/``NORM_OPTS``/``SLOW_OPTS`` from its Makefile,
+    e.g. ``5000000`` for ``reverse-complement`` fast) into the staged file.
+    The size is clamped to :py:data:`FASTA_GEN_SIZE_CAP` so outputs fit
+    the sandbox stdout cap. Returns ``(staged path, units used)``,
+    or None when generation is unavailable.
+    """
+    _mode, args = resolve_speed_args(bench.make, speed)
+    if not args:
+        return None
+    try:
+        size = int(args[0])
+    except ValueError:
+        return None
+    size = min(size, FASTA_GEN_SIZE_CAP)
+    nofib_root = next(
+        (parent for parent in [bench.directory, *bench.directory.parents]
+         if (parent / "shootout" / "fasta" / "Main.hs").is_file()),
+        None,
+    )
+    if nofib_root is None:
+        return None
+    try:
+        binary = _ensure_fasta_generator(nofib_root, ghc, work_root, timeout)
+    except (CompileFailed, CompileRefused, FileNotFoundError, OSError):
+        return None
+    staged = stage_base / required_name
+    try:
+        with staged.open("wb") as fh:
+            proc = subprocess.Popen(
+                [str(binary), str(size)], cwd=str(stage_base),
+                env=child_env(), stdout=fh, stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+            _ACTIVE_CHILD_PGIDS.add(proc.pid)
+            try:
+                _, _ = proc.communicate(timeout=timeout)
+            finally:
+                _ACTIVE_CHILD_PGIDS.discard(proc.pid)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        except NameError:
+            pass
+        return None
+    if proc.returncode != 0 or not staged.is_file() or staged.stat().st_size == 0:
+        return None
+    return staged, size
+
+
+def _generate_template_stdin(bench: NofibBenchmark, required_name: str,
+                             speed: str,
+                             stage_base: Path) -> tuple[Path | None, bytes | None]:
+    """Generate stdin (and the reference stdout) from ``*.stdin.template``.
+
+    ``spectral/banner`` ships ``banner.stdin.template`` /
+    ``banner.stdout.template`` plus a ``boot.sh`` replication count
+    (``FAST_OPTS=3500``): the staged stdin is the template replicated that
+    many times, and the replicated stdout template is the reference output
+    the campaign compares against (no ``banner.stdout`` golden ships).
+    Returns ``(staged_stdin, reference_stdout)``; either may be None.
+    """
+    stem = bench.directory.name
+    in_tpl = bench.directory / f"{stem}.stdin.template"
+    if not in_tpl.is_file():
+        return None, None
+    count = _boot_mode_count(bench.directory, speed)
+    if count is None or count <= 0:
+        return None, None
+    try:
+        chunk = in_tpl.read_bytes()
+    except OSError:
+        return None, None
+    if not chunk:
+        return None, None
+    if len(chunk) * count > 256 * 1024 * 1024:
+        return None, None
+    staged = stage_base / required_name
+    try:
+        with staged.open("wb") as fh:
+            for _ in range(count):
+                fh.write(chunk)
+    except OSError:
+        return None, None
+    reference: bytes | None = None
+    out_tpl = bench.directory / f"{stem}.stdout.template"
+    try:
+        out_chunk = out_tpl.read_bytes() if out_tpl.is_file() else b""
+    except OSError:
+        out_chunk = b""
+    if out_chunk and len(out_chunk) * count <= 16 * 1024 * 1024:
+        reference = out_chunk * count
+    return staged, reference
+
+
+def generate_required_stdin(bench: NofibBenchmark, required_name: str,
+                            speed: str, stage_base: Path, work_root: Path,
+                            ghc: str, timeout: float
+                            ) -> tuple[Path | None, bytes | None, int | None]:
+    """Stage a Makefile-required stdin file.
+
+    Dispatches on the benchmark's own generation recipe: fasta-derived
+    inputs (``shootout`` Fibonacci-word programs whose ``boot.sh`` runs the
+    ``fasta`` generator) are produced with the cached native ``fasta``
+    binary at the Makefile mode size (clamped to ``FASTA_GEN_SIZE_CAP``);
+    template inputs (``banner.stdin.template``) are replicated per
+    ``boot.sh`` counts, which also yields the reference stdout. Returns
+    ``(staged path, reference stdout, fasta units used or None)``;
+    ``(None, None, None)`` means the input is required but cannot be
+    generated in staging.
+    """
+    if (bench.directory / "boot.sh").is_file():
+        try:
+            boot_text = (bench.directory / "boot.sh").read_text(
+                encoding="utf-8", errors="replace")
+        except OSError:
+            boot_text = ""
+        if "fasta" in boot_text:
+            generated = _generate_fasta_stdin(
+                bench, required_name, speed, stage_base, work_root, ghc,
+                timeout)
+            if generated is not None:
+                staged, size = generated
+                return staged, None, size
+    staged, reference = _generate_template_stdin(
+        bench, required_name, speed, stage_base)
+    return staged, reference, None
+
+
+_HASKELL_SYMBOL_CHARS = frozenset("!#$%&*+./<=>?@\\^|-~:")
+
+
+def _strip_haskell_block_comments(text: str) -> str:
+    """Remove ``{- ... -}`` block comments, preserving ``{-# ... #-}`` pragmas.
+
+    Haskell block comments nest, so a depth counter is used. ``{-#``
+    opens a pragma instead (copied through to its ``#-}`` close), string
+    and character literals are honored so a ``{-`` inside ``"..."`` does
+    not start a comment, and ``--`` line comments (``--`` not followed by
+    a symbol character, per the Haskell report) are skipped so a ``{-``
+    inside one is not treated as a comment opener either.
+    """
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        two = text[i:i + 2]
+        if two == "{-":
+            if text[i:i + 3] == "{-#":
+                end = text.find("#-}", i + 3)
+                end = n if end < 0 else end + 3
+                out.append(text[i:end])
+                i = end
+            else:
+                depth = 1
+                i += 2
+                while i < n and depth > 0:
+                    if text.startswith("{-", i):
+                        depth += 1
+                        i += 2
+                    elif text.startswith("-}", i):
+                        depth -= 1
+                        i += 2
+                    else:
+                        i += 1
+        elif text[i] in ("\"", "'"):
+            quote = text[i]
+            start = i
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    i += 1
+                    break
+                if quote == "\"" and text[i] == "\n":
+                    break
+                i += 1
+            out.append(text[start:i])
+        elif two == "--" and (i + 2 >= n or text[i + 2] not in _HASKELL_SYMBOL_CHARS):
+            end = text.find("\n", i)
+            if end < 0:
+                break
+            out.append(text[i:end])
+            i = end
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def _expand_tabs(text: str, start_col: int = 0) -> str:
+    """Expand tabs like GHC's unlit ``egetc`` (tab stops every 8 columns).
+
+    ``start_col`` is the column the first character sits at (the bird
+    ``>`` it replaces already advanced past column 0).
+    """
+    out: list[str] = []
+    col = start_col
+    for char in text:
+        if char == "\t":
+            spaces = 8 - (col % 8)
+            out.append(" " * spaces)
+            col += spaces
+        else:
+            out.append(char)
+            col += 1
+    return "".join(out)
+
+
+def unlit_lhs(text: str) -> str:
+    """Unliterate ``.lhs`` source, mirroring GHC's ``unlit`` output text.
+
+    Every input line maps to exactly one output line (code or blank) so
+    reported line numbers still match the original file. Semantics follow
+    ``utils/unlit/unlit.c`` in the pinned GHC tree:
+
+    - bird-track lines (``>``-prefixed) become code with the ``>``
+      replaced by a single space (column-preserving, not stripped) and
+      tabs expanded;
+    - column-0 ``#`` lines pass through verbatim (``leavecpp`` default),
+      except ``#!`` shebang lines, which become blank to preserve the
+      line count;
+    - ``\\begin{code}`` (after leading whitespace) opens a code region
+      whose lines copy verbatim; a column-0 ``\\end{code}`` prefix
+      closes it; anything else outside code is blank.
+    """
+    out: list[str] = []
+    in_code = False
+    for line in text.splitlines():
+        if in_code:
+            if line.startswith("\\end{code}"):
+                in_code = False
+                out.append("")
+            else:
+                out.append(line)
+        elif line.startswith("#"):
+            if line.startswith("#!"):
+                out.append("")
+            else:
+                out.append("#" + _expand_tabs(line[1:], start_col=1))
+        elif line.startswith(">"):
+            out.append(" " + _expand_tabs(line[1:], start_col=1))
+        elif line.lstrip().startswith("\\begin{code}"):
+            in_code = True
+            out.append("")
+        else:
+            out.append("")
+    # Every input line yields exactly one output line plus a terminator, so
+    # ``splitlines`` counts agree and line numbers match the original file
+    # (a missing final newline in the input gains a harmless terminator).
+    return "".join(line + "\n" for line in out)
+
+
+def _scan_text_for_scan(path: Path) -> str:
+    """File text as the compiler sees it: ``.lhs`` unliterated first."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    if path.suffix == ".lhs":
+        text = unlit_lhs(text)
+    return text
+
+
 def detect_source_flags(sources: list[Path]) -> tuple[bool, bool]:
     """Detect legacy ``NPlusKPatterns`` use and ``-XCPP`` need in sources.
 
@@ -532,15 +940,18 @@ def detect_source_flags(sources: list[Path]) -> tuple[bool, bool]:
     ``(n+k)`` shapes in function-binding pattern position (not arithmetic in
     expression position); CPP detection looks for ``#``-directive lines (the
     shape old nofib programs use for ``#define``/``#ifdef`` shims),
-    excluding ``{-# ... #-}`` pragmas, which need no flag.
+    excluding ``{-# ... #-}`` pragmas, which need no flag. Haskell block
+    comments ``{- ... -}`` are stripped first (illustrative C++ inside a
+    comment, e.g. ``spectral/cryptarithm1``, must never trigger ``-XCPP``),
+    and ``.lhs`` sources are unliterated before scanning.
     """
     needs_xcpp = False
     needs_nplusk = False
     for source in sources:
-        try:
-            text = source.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        text = _scan_text_for_scan(source)
+        if not text:
             continue
+        text = _strip_haskell_block_comments(text)
         for line in text.splitlines():
             stripped = line.lstrip()
             if stripped.startswith("#") and not stripped.startswith("{-#"):
@@ -567,13 +978,53 @@ _MODULE_RE = re.compile(r"^\s*module\s+([A-Za-z_][\w.']*)", re.M)
 
 
 def main_module_of(path: Path) -> str:
-    """Declared module name of a Haskell source (``Main`` when absent)."""
+    """Declared module name of a Haskell source (``Main`` when absent).
+
+    ``.lhs`` sources are unliterated first: bird-tracked ``> module ...``
+    lines are code, and LaTeX-style headers only appear inside code blocks.
+    """
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return "Main"
+    if path.suffix == ".lhs":
+        text = unlit_lhs(text)
     match = _MODULE_RE.search(text)
     return match.group(1).split()[0] if match else "Main"
+
+
+def write_unlit_twins(hs_files: list[Path]) -> dict[Path, Path]:
+    """Write line-count-preserving ``.hs`` twins next to staged ``.lhs`` files.
+
+    The JVM frontend tree has no ``unlit`` binary, so every staged
+    ``.lhs`` compile target gets an unliterated ``.hs`` twin (same
+    directory, same stem; ``<stem>.unlit.hs`` when that name is taken).
+    Native GHC keeps compiling the ``.lhs`` originals. Returns
+    ``{original: twin}``.
+    """
+    twins: dict[Path, Path] = {}
+    for path in hs_files:
+        if path.suffix != ".lhs":
+            continue
+        twin = path.with_suffix(".hs")
+        if twin.exists():
+            twin = path.with_name(path.stem + ".unlit.hs")
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        try:
+            twin.write_text(unlit_lhs(text), encoding="utf-8")
+        except OSError:
+            continue
+        twins[path] = twin
+    return twins
+
+
+def jvm_sources(plan: dict) -> list[Path]:
+    """Explicit JVM compile targets: ``.lhs`` entries replaced by unlit twins."""
+    twins = plan.get("lhs_unlit", {})
+    return [twins.get(path, path) for path in plan["hs_files"]]
 
 
 def stage_benchmark(
@@ -648,6 +1099,8 @@ def stage_benchmark(
             text = hs_file.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        if hs_file.suffix == ".lhs":
+            text = unlit_lhs(text)
         wanted_modules.update(_IMPORT_RE.findall(text))
     have = {path.stem for path in staged_hs}
     parent = bench.directory.parent
@@ -699,8 +1152,9 @@ def stage_benchmark(
                                 ".faststdout", ".slowstdout")
         and not path.name.endswith((".stdin", ".faststdin", ".slowstdin"))
     )
+    lhs_unlit = write_unlit_twins(hs_files)
     return {"main": main, "base": base, "roots": roots, "hs_files": hs_files,
-            "c_files": c_files, "data": data}
+            "c_files": c_files, "data": data, "lhs_unlit": lhs_unlit}
 
 
 def farm_entries(plan: dict) -> list[Path]:
@@ -735,6 +1189,25 @@ def farm_entries(plan: dict) -> list[Path]:
             seen.add(child.name)
             entries.append(child)
     return entries
+
+
+_RTS_HC_OPT_RE = re.compile(r"^-[HKMA]")
+
+
+def split_hc_opts(hc_opts: list[str]) -> tuple[list[str], list[str]]:
+    """Split ``*_HC_OPTS`` into compiler flags and withheld RTS/heap flags.
+
+    ``-H``/``-K``/``-M``/``-A`` tokens address the GHC RTS heap/stack
+    surface, which does not exist on the JVM: they ride the native compile
+    and are withheld from ``ghc-jvm-frontend``. Everything else
+    (``-f...``, ``-X...``, ``-package``, ``-i...``, ...) is a language or
+    compiler flag forwarded to both compilers.
+    """
+    compiler: list[str] = []
+    rts: list[str] = []
+    for flag in hc_opts:
+        (rts if _RTS_HC_OPT_RE.match(flag) else compiler).append(flag)
+    return compiler, rts
 
 
 def language_flags(plan: dict, make_text: str) -> tuple[list[str], bool, bool]:
@@ -852,7 +1325,8 @@ def _is_driver_dead_note(note: str) -> bool:
 def _start_fresh_driver(java: str) -> FullBackendDriver:
     """Start a new warm batch driver (raises on refusal or startup failure)."""
     driver = FullBackendDriver(java=java)
-    driver.start()
+    with _sanitized_process_env():
+        driver.start()
     return driver
 
 
@@ -869,8 +1343,11 @@ def _driver_compile(
     campaign resilient to a transient warm-driver death: on a no-response
     failure a fresh driver is started once and the request retried. Restarts
     are capped per campaign so a deterministically fatal input fails fast
-    instead of burning a JVM start per benchmark. Returns
-    ``(response, note, restarted)``; ``response`` is None on failure.
+    instead of burning a JVM start per benchmark. Both the initial compile
+    and the retried compile (which may restart the driver internally) run
+    under :py:func:`_sanitized_process_env` so secrets never reach the
+    warm driver. Returns ``(response, note, restarted)``; ``response`` is
+    None on failure.
     """
     if instance is None:
         if holder is not None:
@@ -878,7 +1355,8 @@ def _driver_compile(
             return None, note, False
         return None, "full-backend driver unavailable", False
     try:
-        return instance.compile(test_id, emitted, raw_jar), None, False
+        with _sanitized_process_env():
+            return instance.compile(test_id, emitted, raw_jar), None, False
     except subprocess.TimeoutExpired:
         note = "batch driver compile timed out"
     except (CompileRefused, CompileFailed) as exc:
@@ -903,7 +1381,8 @@ def _driver_compile(
         holder["driver_note"] = f"driver restart failed: {exc}"
         return None, f"{note}; driver restart failed: {exc}", True
     try:
-        return fresh.compile(test_id, emitted, raw_jar), None, True
+        with _sanitized_process_env():
+            return fresh.compile(test_id, emitted, raw_jar), None, True
     except subprocess.TimeoutExpired:
         retry_note = "batch driver compile timed out"
     except (CompileRefused, CompileFailed) as exc:
@@ -928,6 +1407,7 @@ def compile_jvm(
     build_dir: Path,
     out_jar: Path,
     timeout: float,
+    hc_opts: list[str] | None = None,
 ) -> dict:
     """Compile through the shared warm driver; package a self-contained JAR.
 
@@ -937,6 +1417,10 @@ def compile_jvm(
     Companion C sources ride along as a user FFI dylib when present.
     ``driver`` is a ``FullBackendDriver``, a restartable holder dict
     (``{"java", "driver", "restarts", "max_restarts"}``), or None.
+    ``hc_opts`` carries the full ``*_HC_OPTS`` list; the RTS/heap subset
+    (``-H``/``-K``/``-M``/``-A``, which has no JVM surface) is withheld
+    from the frontend while the compiler subset is forwarded.
+    ``.lhs`` targets are replaced by their unliterated ``.hs`` twins.
     """
     holder = driver if isinstance(driver, dict) else None
     instance = holder.get("driver") if holder is not None else driver
@@ -973,12 +1457,14 @@ def compile_jvm(
             env["PATH"] = tools_dir + os.pathsep + env.get("PATH", "")
     except (OSError, IndexError):
         pass
+    compiler_opts, _withheld = split_hc_opts(hc_opts or [])
     argv = [
         frontend, "--jstg-out", str(jstg_dir), "-no-link",
         "-outputdir", str(ghc_dir),
         *[f"-i{root}" for root in plan["roots"]], "-O1",
         *extra_flags,
-        *[str(path) for path in plan["hs_files"]],
+        *compiler_opts,
+        *[str(path) for path in jvm_sources(plan)],
     ]
     start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
     try:
@@ -1265,6 +1751,95 @@ def _median(values: list[float]) -> float | None:
     return (ordered[mid - 1] + ordered[mid]) / 2
 
 
+def _successful_ms(runs: list[dict]) -> list[float]:
+    """Wall times of runs that actually succeeded (INV-TEST-002).
+
+    Only ``status == 0 and ended is None`` runs contribute to runtime
+    medians; failed or timed-out forks are never averaged in.
+    """
+    return [
+        run["wall_ms"]
+        for run in runs
+        if "wall_ms" in run
+        and run.get("status") == 0
+        and run.get("ended") is None
+    ]
+
+
+def evaluate_verdict(
+    *,
+    native_runs: list[dict],
+    jvm_runs: list[dict],
+    forks: int,
+    native_stdout: bytes,
+    jvm_stdout: bytes,
+    golden: bytes | None,
+) -> dict:
+    """Fork-complete verdict over every sandboxed run pair.
+
+    Requires ``len(native_runs) == forks`` and ``len(jvm_runs) == forks``
+    with ``status == 0 and ended is None`` on EVERY fork, every fork's
+    ``(stdout_bytes, stdout_sha256)`` equal to the native fork-0 pair
+    (deterministic across forks and byte-identical between native and JVM
+    on every fork), and golden agreement on the fork-0 bytes via
+    :py:func:`decide`. A failed, missing, or divergent fork is never
+    ``ok (byte-identical)``.
+    """
+    if len(native_runs) != forks or len(jvm_runs) != forks:
+        return {
+            "ok": False,
+            "status": "blocked: incomplete-forks",
+            "byte_identical": False,
+            "golden_match": "n/a",
+            "blocker": (f"incomplete-forks:expected={forks}:"
+                        f"native={len(native_runs)}:jvm={len(jvm_runs)}"),
+        }
+    for side, runs in (("native", native_runs), ("jvm", jvm_runs)):
+        for run in runs:
+            if run.get("error") is not None or "wall_ms" not in run:
+                return {
+                    "ok": False,
+                    "status": f"blocked: {side}-run-failed",
+                    "byte_identical": False,
+                    "golden_match": "n/a",
+                    "blocker": (f"{side}-run-failed:"
+                                f"fork={run.get('fork')}:"
+                                f"{run.get('error', 'no result')}"),
+                }
+            if run.get("status") != 0 or run.get("ended") is not None:
+                return {
+                    "ok": False,
+                    "status": f"blocked: {side}-run-failed",
+                    "byte_identical": False,
+                    "golden_match": "n/a",
+                    "blocker": (f"{side}-run-failed:"
+                                f"fork={run.get('fork')}:"
+                                f"status={run.get('status')}:"
+                                f"ended={run.get('ended')}"),
+                }
+    expected = (native_runs[0]["stdout_bytes"],
+                native_runs[0].get("stdout_sha256"))
+    for side, runs in (("native", native_runs), ("jvm", jvm_runs)):
+        for run in runs:
+            actual = (run["stdout_bytes"], run.get("stdout_sha256"))
+            if actual != expected:
+                return {
+                    "ok": False,
+                    "status": "blocked: stdout-mismatch",
+                    "byte_identical": False,
+                    "golden_match": "n/a",
+                    "blocker": (f"stdout-mismatch:{side}:"
+                                f"fork={run.get('fork')}:"
+                                f"expected={expected[0]}B:"
+                                f"actual={actual[0]}B"),
+                }
+    return decide(
+        native_runs[0]["status"], native_runs[0]["ended"], native_stdout,
+        jvm_runs[0]["status"], jvm_runs[0]["ended"], jvm_stdout,
+        golden,
+    )
+
+
 def run_benchmark(
     bench: NofibBenchmark,
     *,
@@ -1301,9 +1876,33 @@ def run_benchmark(
     plan = stage_benchmark(bench, stage_dir, group=is_group_child)
     lang_flags, needs_nplusk, needs_xcpp = language_flags(plan, bench.make.get("text", ""))
     hc_opts = list(bench.make.get("hc_opts", []))
+    hc_compiler_opts, hc_rts_opts = split_hc_opts(hc_opts)
     staged_stdin = None
     if stdin_path is not None:
         staged_stdin = plan["base"] / stdin_path.name
+    # Makefile-required stdin (INPUT_FILE / boot targets / redirections):
+    # generate it in staging, else the benchmark is missing-input and must
+    # never run with empty stdin (a 0-byte false pass).
+    stdin_blocker: str | None = None
+    required_name = required_stdin_name(stem, bench.make, speed)
+    generated_golden_name: str | None = None
+    generated_stdin_size: int | None = None
+    if stdin_path is None and required_name is not None:
+        staged_gen, reference, gen_size = generate_required_stdin(
+            bench, required_name, speed, plan["base"], work_root, ghc,
+            compile_timeout,
+        )
+        if staged_gen is not None:
+            staged_stdin = staged_gen
+            generated_stdin_size = gen_size
+            if golden_bytes is None and reference is not None:
+                golden_bytes = reference
+                generated_golden_name = f"{stem}.stdout (generated from template)"
+        else:
+            stdin_blocker = (
+                f"missing-input:{required_name}:declared by Makefile "
+                f"(INPUT_FILE/boot/stdin) but absent and not generatable"
+            )
 
     record: dict = {
         "benchmark": bench.name,
@@ -1313,12 +1912,19 @@ def run_benchmark(
         "args": args,
         "prog_args": prog_args,
         "rts_args": rts_args,
-        "golden": golden_path.name if golden_path else None,
-        "stdin": stdin_path.name if stdin_path else None,
+        "golden": golden_path.name if golden_path else generated_golden_name,
+        "stdin": stdin_path.name if stdin_path is not None else (
+            required_name if staged_stdin is not None else None),
+        "required_stdin": required_name,
+        "generated_stdin_size": generated_stdin_size,
         "src_files": sorted(path.name for path in plan["hs_files"]),
         "c_files": sorted(path.name for path in plan["c_files"]),
         "data_files": plan["data"],
+        "lhs_unlit": sorted(path.name for path in plan["lhs_unlit"].values()),
         "extra_ghc_flags": lang_flags + hc_opts,
+        "native_ghc_flags": lang_flags + hc_opts,
+        "jvm_frontend_flags": lang_flags + hc_compiler_opts,
+        "withheld_rts_hc_opts": hc_rts_opts,
         "needs_nplusk": needs_nplusk,
         "needs_xcpp": needs_xcpp,
     }
@@ -1333,7 +1939,7 @@ def run_benchmark(
     out_jar = build_dir / "program.jar"
     jvm_compile = compile_jvm(
         driver, f"{bench.category}/{bench.name}", plan, lang_flags,
-        build_dir, out_jar, compile_timeout,
+        build_dir, out_jar, compile_timeout, hc_opts,
     )
     record["jvm_compile"] = jvm_compile
 
@@ -1348,7 +1954,7 @@ def run_benchmark(
         native_compile.get("status") == "ok" and out_bin.is_file()
     )
     jvm_ok = jvm_compile.get("status") == "ok" and out_jar.is_file()
-    if native_ok:
+    if native_ok and stdin_blocker is None:
         try:
             readable = native_readable(out_bin)
         except Exception as exc:  # noqa: BLE001
@@ -1370,6 +1976,7 @@ def run_benchmark(
                 native_runs.append({
                     "fork": fork, "status": rec.status, "ended": rec.ended,
                     "wall_ms": wall_ms, "stdout_bytes": len(rec.stdout),
+                    "stdout_sha256": hashlib.sha256(rec.stdout).hexdigest(),
                     "stderr_tail": rec.stderr.decode("utf-8", "replace")[-500:],
                 })
                 if fork == 0:
@@ -1378,7 +1985,7 @@ def run_benchmark(
             except Exception as exc:  # noqa: BLE001
                 native_runs.append({"fork": fork, "error": str(exc)})
                 break
-    if jvm_ok:
+    if jvm_ok and stdin_blocker is None:
         readable = [out_jar, *plan["roots"]]
         if staged_stdin is not None:
             readable.append(staged_stdin)
@@ -1393,6 +2000,7 @@ def run_benchmark(
                 jvm_runs.append({
                     "fork": fork, "status": rec.status, "ended": rec.ended,
                     "wall_ms": wall_ms, "stdout_bytes": len(rec.stdout),
+                    "stdout_sha256": hashlib.sha256(rec.stdout).hexdigest(),
                     "stderr_tail": rec.stderr.decode("utf-8", "replace")[-500:],
                 })
                 if fork == 0:
@@ -1403,10 +2011,8 @@ def run_benchmark(
                 break
     record["native_runs"] = native_runs
     record["jvm_runs"] = jvm_runs
-    native_ms = [run["wall_ms"] for run in native_runs if "wall_ms" in run]
-    jvm_ms = [run["wall_ms"] for run in jvm_runs if "wall_ms" in run]
-    record["native_ms_median"] = _median(native_ms)
-    record["jvm_ms_median"] = _median(jvm_ms)
+    record["native_ms_median"] = _median(_successful_ms(native_runs))
+    record["jvm_ms_median"] = _median(_successful_ms(jvm_runs))
     if record["native_ms_median"] and record["jvm_ms_median"]:
         record["ratio_jvm_native"] = (
             record["jvm_ms_median"] / record["native_ms_median"]
@@ -1414,7 +2020,16 @@ def run_benchmark(
     else:
         record["ratio_jvm_native"] = None
 
-    if not native_ok:
+    if stdin_blocker is not None:
+        record.update({
+            "ok": False,
+            "status": "blocked: missing-input",
+            "byte_identical": False,
+            "golden_match": "n/a",
+            "blocker": stdin_blocker,
+            "stdout_bytes": None,
+        })
+    elif not native_ok:
         detail = native_compile.get("note", native_compile.get("status"))
         record.update({
             "ok": False,
@@ -1451,10 +2066,11 @@ def run_benchmark(
             "stdout_bytes": record.get("native_stdout_bytes"),
         })
     else:
-        verdict = decide(
-            native_runs[0]["status"], native_runs[0]["ended"], record.pop("_native_stdout", b""),
-            jvm_runs[0]["status"], jvm_runs[0]["ended"], record.pop("_jvm_stdout", b""),
-            golden_bytes,
+        verdict = evaluate_verdict(
+            native_runs=native_runs, jvm_runs=jvm_runs, forks=forks,
+            native_stdout=record.pop("_native_stdout", b""),
+            jvm_stdout=record.pop("_jvm_stdout", b""),
+            golden=golden_bytes,
         )
         record.update(verdict)
         record["stdout_bytes"] = record.get("native_stdout_bytes")
@@ -1474,6 +2090,58 @@ def rts_args_for_native(run_argv: list[str], rts_args: list[str]) -> list[str]:
 # Provenance, campaign loop, and report
 # ---------------------------------------------------------------------------
 
+def _read_initial_profile() -> dict:
+    """Pinned toolchain profile (``profiles/initial-profile.json``).
+
+    The live INV-COMP-003 claim lives here: ``source_profile`` (the
+    frontend GHC profile), ``jstg_abi``, ``rts_abi``, ``jdk_profile``,
+    and ``machine_model``.
+    """
+    try:
+        with (ROOT / "profiles" / "initial-profile.json").open(
+            encoding="utf-8"
+        ) as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _sha256_file(path: str | Path) -> str | None:
+    """``sha256:<hex>`` digest of a file, or None when unreadable."""
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return "sha256:" + digest.hexdigest()
+
+
+def _abi_java_jstg() -> str | None:
+    """``JSTG_ABI`` declared by ``jvm/rts/src/ghcjvm/rts/Abi.java``."""
+    try:
+        text = (ROOT / "jvm" / "rts" / "src" / "ghcjvm" / "rts"
+                / "Abi.java").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    match = re.search(r'JSTG_ABI\s*=\s*"([^"]+)"', text)
+    return match.group(1) if match else None
+
+
+def _host_model() -> str:
+    """Host machine model (``darwin-arm64`` style) for provenance."""
+    system_map = {"darwin": "darwin", "linux": "linux", "windows": "windows"}
+    machine_map = {"arm64": "arm64", "aarch64": "arm64",
+                   "x86_64": "x64", "amd64": "x64"}
+    system = system_map.get(platform.system().lower(),
+                            platform.system().lower())
+    machine = machine_map.get(platform.machine().lower(),
+                              platform.machine().lower())
+    return f"{system}-{machine}"
+
+
 def collect_provenance(
     ghc: str, java: str, driver: FullBackendDriver | None, nofib_root: Path
 ) -> dict:
@@ -1492,6 +2160,10 @@ def collect_provenance(
         provenance["native_ghc"] = proc.stdout.decode("utf-8", "replace").strip()
     except Exception as exc:  # noqa: BLE001
         provenance["native_ghc"] = f"unavailable: {exc}"
+    version_match = re.search(
+        r"version\s+([0-9][0-9A-Za-z.\-]*)", provenance["native_ghc"])
+    provenance["native_ghc_version"] = (
+        version_match.group(1) if version_match else "unknown")
     try:
         proc = subprocess.run(
             [java, "-version"], capture_output=True, timeout=60.0,
@@ -1526,6 +2198,44 @@ def collect_provenance(
             provenance["frontend_version"] = f"unavailable: {exc}"
     provenance["driver_info"] = dict(driver.info) if driver is not None else None
     provenance["backend_provenance"] = full_backend_provenance()
+    pins = _read_initial_profile()
+    for key in ("source_profile", "jstg_abi", "rts_abi", "jdk_profile",
+                "machine_model", "platform_profile", "ghc_origin",
+                "ghc_rev", "bootstrap_ghc"):
+        if pins.get(key) is not None:
+            provenance[key] = pins[key]
+    source_profile = str(provenance.get("source_profile", "unknown"))
+    provenance["frontend_ghc_profile"] = source_profile
+    if source_profile.startswith("stable-ghc-"):
+        # ``stable-ghc-9.14`` names the ``ghc-9.14`` frontend toolchain.
+        provenance["frontend_ghc_version"] = source_profile[len("stable-"):]
+    else:
+        provenance["frontend_ghc_version"] = source_profile
+    java_abi = _abi_java_jstg()
+    provenance["jstg_abi_java"] = java_abi if java_abi is not None else "unavailable"
+    if (java_abi is not None and provenance.get("jstg_abi") is not None
+            and java_abi != provenance.get("jstg_abi")):
+        provenance["jstg_abi_note"] = (
+            f"profile pins {provenance.get('jstg_abi')} but Abi.java "
+            f"declares {java_abi}")
+    provenance["jstg_abi_source"] = (
+        "profiles/initial-profile.json corroborated by "
+        "jvm/rts/src/ghcjvm/rts/Abi.java")
+    provenance["rts_entry"] = "ghcjvm.rts.JarMain"
+    provenance["rts_profile"] = "native"
+    provenance["host_model"] = _host_model()
+    artifacts: dict[str, str] = {}
+    if frontend:
+        artifacts["ghc_jvm_frontend"] = (
+            _sha256_file(frontend) or f"missing: {frontend}")
+        artifacts["ghc_jvm_frontend_path"] = frontend
+    for label, rel in (("ghc_jvm_compiler_jar", Path("jvm") / "ghc-jvm-compiler.jar"),
+                       ("ghc_jvm_rts_jar", Path("jvm") / "ghc-jvm-rts.jar")):
+        artifact = BUILD_ROOT / rel
+        artifacts[label] = (
+            _sha256_file(artifact) or f"missing: {artifact}")
+        artifacts[f"{label}_path"] = str(artifact)
+    provenance["artifact_sha256"] = artifacts
     return provenance
 
 
@@ -1598,15 +2308,29 @@ def write_report(
     lines.append("")
     lines.append("| Property | Value |")
     lines.append("| --- | --- |")
-    lines.append(f"| GHC source profile | {provenance.get('native_ghc', '?')} |")
+    lines.append(f"| GHC source profile | {provenance.get('native_ghc', '?')} "
+                 f"(native_ghc_version={provenance.get('native_ghc_version', '?')}) |")
     lines.append(f"| nofib source | {provenance.get('nofib_root', '?')} |")
     lines.append(f"| ghc-jvm frontend | {provenance.get('frontend_version', provenance.get('ghc_jvm_frontend', '?'))} |")
-    lines.append(f"| JSTG ABI | driver-reported (see JSON `driver_info`) |")
-    lines.append(f"| RTS ABI | self-contained JAR, `ghcjvm.rts.JarMain`, native profile |")
+    lines.append(f"| Frontend GHC profile | {provenance.get('frontend_ghc_profile', '?')} "
+                 f"({provenance.get('frontend_ghc_version', '?')}) |")
+    lines.append(f"| JSTG ABI | {provenance.get('jstg_abi', '?')} "
+                 f"(Abi.java: {provenance.get('jstg_abi_java', '?')}) |")
+    lines.append(f"| RTS ABI | {provenance.get('rts_abi', '?')}, entry "
+                 f"`{provenance.get('rts_entry', 'ghcjvm.rts.JarMain')}`, "
+                 f"{provenance.get('rts_profile', 'native')} profile |")
     jvm_version = str(provenance.get("jvm_version", "?")).splitlines()
     lines.append(f"| JVM version | {(jvm_version[0] if jvm_version else '?')} |")
-    lines.append(f"| 64-bit machine model | {provenance.get('machine', '?')} ({provenance.get('platform', '?')}) |")
-    lines.append(f"| Pure/native platform profile | {provenance.get('profile', 'native')} |")
+    lines.append(f"| 64-bit machine model | {provenance.get('machine_model', provenance.get('machine', '?'))} "
+                 f"(host {provenance.get('host_model', '?')}; {provenance.get('platform', '?')}) |")
+    lines.append(f"| Pure/native platform profile | {provenance.get('profile', 'native')} "
+                 f"({provenance.get('platform_profile', '?')}; {provenance.get('jdk_profile', '?')}) |")
+    digests = provenance.get("artifact_sha256", {})
+    if isinstance(digests, dict) and digests:
+        for label in ("ghc_jvm_frontend", "ghc_jvm_compiler_jar",
+                      "ghc_jvm_rts_jar"):
+            if digests.get(label):
+                lines.append(f"| SHA-256 `{label}` | `{digests[label]}` |")
     lines.append("")
     lines.append("Method: each benchmark compiles with native GHC `-O1` and with "
                  "the warm `FullBackendDriver` pipeline (`ghc-jvm-frontend` "
@@ -1731,7 +2455,8 @@ def run_campaign(args: argparse.Namespace) -> int:
     try:
         candidate = FullBackendDriver(java=java)
         try:
-            candidate.start()
+            with _sanitized_process_env():
+                candidate.start()
         except (CompileRefused, CompileFailed, subprocess.TimeoutExpired) as exc:
             driver_error = str(exc)
             candidate = None
