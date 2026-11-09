@@ -16,15 +16,21 @@ than as a second compiler wrapped around GHC.
 `jvm-unknown-java25-ghc` is GHC configured with `--target=jvm-unknown-java25`.
 It is not a separate product that happens to invoke GHC.
 
-GHC selects the target when the compiler is built. `configure` / Hadrian
-`--target=` writes the target into the installed `settings` file (`target
-arch`, `target os`, word size, and the backend that belongs to that
-platform). The installed program is named `<target>-ghc`. A native `ghc`, a
-`wasm32-wasi-ghc`, and a `javascript-unknown-ghcjs-ghc` are different
-compilers. None of them retargets itself because of a flag on one
-invocation. There is no runtime `ghc --target=` that switches NCG, LLVM, the
-JavaScript backend, and the JVM backend inside one binary, and this design
-does not add one.
+GHC selects the target when that compiler is built. The installed
+`settings` file records `target arch`, `target os`, and the word size, and
+the backend follows from that platform. The installed program is named
+`<target>-ghc`. A native `ghc`, a `wasm32-wasi-ghc`, and a
+`javascript-unknown-ghcjs-ghc` are different compilers. None of them
+retargets itself because of a flag on one invocation. There is no runtime
+`ghc --target=` that switches NCG, LLVM, the JavaScript backend, and the
+JVM backend inside one binary, and this design does not add one.
+
+This repository builds that GHC with cabal-install. The pinned tool is
+cabal-install 3.17 (`nix/native-ghc.nix`, `nix/cabal-install-317.nix`).
+Hadrian is at best a legacy build system. It is not how this compiler is
+built, and a Hadrian flag or a Hadrian target is not a constraint on this
+design. Upstream documents that still say `hadrian/build` describe that
+legacy path, not this one.
 
 So the user-facing statement is:
 
