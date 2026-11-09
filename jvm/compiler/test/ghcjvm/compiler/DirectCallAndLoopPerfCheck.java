@@ -87,6 +87,7 @@ public final class DirectCallAndLoopPerfCheck {
     intraBlockDirectControl();
     mixIdentityPermutationFuel();
     localLetRecLoopWithCaptures();
+    localLetRecCyclicSwap();
     mutualLetRecNoSpuriousLoop();
     ffiPlanPreResolved();
     sharedEmptyLanes();
@@ -732,6 +733,178 @@ public final class DirectCallAndLoopPerfCheck {
       check("localrec: result is 210011", f.w[0] == 210_011L, "w0=" + f.w[0]);
     } catch (Throwable t) {
       check("localrec: loop module compiles and runs", false, t.toString());
+    }
+  }
+
+  /**
+   * A genuine cyclic parameter swap in a local {@code LetRec} function value:
+   * the self-tail-call passes {@code (b, a)} directly as {@code StgVarArg}s
+   * with no precomputed temporary. A buggy sequential store without
+   * temporaries ({@code a = b; b = a}) would clobber to {@code (b, b)} and
+   * answer the wrong sum, so the execution result below discriminates the
+   * shuffle: with {@code (a0, b0) = (1, 2)} and {@code outerW = 3}, an even
+   * 70,000-iteration run answers {@code 1 + 2 + 3 = 6} while the clobbered
+   * run would answer {@code 2 + 2 + 3 = 7}.
+   */
+  private static Doc cyclicSwapDoc() {
+    Ident go = lid("go");
+    Ident outerW = lid("outerW");
+    Ident outerR = lid("outerR");
+    Ident count = lid("count");
+    Ident swapA = lid("swapA");
+    Ident swapB = lid("swapB");
+    Ident boxId = conIdent("BoxC");
+    Constructor box =
+        new Constructor(boxId, null, 1, 1, List.of(Rep.LIFTED), null);
+    Ident kr = lid("kr");
+    Ident t1 = lid("t1");
+    OpE last = new OpE(primop("+#"),
+        List.of(new VarArg(t1), new VarArg(outerW)), List.of(Rep.INT), null);
+    CaseE addOuter = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(swapA), new VarArg(swapB)),
+            List.of(Rep.INT), null),
+        localBinder(t1, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), last)));
+    CaseE base = new CaseE(new App(outerR, List.of()),
+        localBinder(kr, List.of(Rep.LIFTED)),
+        new AltType("poly", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), addOuter)));
+    Ident m = lid("m");
+    Ident s = lid("s");
+    // Direct (b, a) swap as StgVarArgs: no precomputed temporary.
+    App rec = new App(go, List.of(new VarArg(m), new VarArg(swapB), new VarArg(swapA)));
+    CaseE dec = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(count), new LitArg(intLit("1"))),
+            List.of(Rep.INT), null),
+        localBinder(m, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), rec)));
+    CaseE goBody = new CaseE(new App(count, List.of()),
+        localBinder(s, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(
+            new Alt("lit", null, intLit("0"), List.of(), base),
+            new Alt("default", null, null, List.of(), dec)));
+    Bind goBind = localFun(go, List.of(outerW, outerR),
+        List.of(localBinder(count, List.of(Rep.INT)),
+            localBinder(swapA, List.of(Rep.INT)),
+            localBinder(swapB, List.of(Rep.INT))),
+        List.of(Rep.INT), goBody);
+    Ident n = lid("n");
+    Ident tmp = lid("box");
+    LetE driver = new LetE(false, false,
+        List.of(new Bind(localBinder(tmp, List.of(Rep.LIFTED)),
+            new ConRhs("none", boxId, List.of(new VarArg(go)), List.of()))),
+        new App(go, List.of(new VarArg(n), new LitArg(intLit("1")),
+            new LitArg(intLit("2")))));
+    LetE top = new LetE(false, true, List.of(goBind), driver);
+    Bind run = fun(gid("runCyclic"),
+        List.of(localBinder(outerW, List.of(Rep.INT)),
+            localBinder(outerR, List.of(Rep.LIFTED)),
+            localBinder(n, List.of(Rep.INT))),
+        List.of(Rep.INT), top);
+    return doc(false, List.of(run), Map.of(boxId.key(), box));
+  }
+
+  private static void localLetRecCyclicSwap() {
+    try {
+      Compiled c = compileDoc(cyclicSwapDoc());
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      List<MethodModel> blocks = blockMethods(cm);
+      check("cyclic: top plus go plus enter-return is three blocks", blocks.size() == 3,
+          "blocks=" + blocks.size());
+      MethodModel loop = null;
+      for (MethodModel b : blocks) {
+        if (b.code().isEmpty()) {
+          continue;
+        }
+        boolean hasFuel = false;
+        boolean hasGoto = false;
+        for (CodeElement el : b.code().get()) {
+          if (el instanceof FieldInstruction fi && fi.opcode() == Opcode.GETFIELD
+              && fi.field().name().stringValue().equals("fuel")) {
+            hasFuel = true;
+          }
+          if (el instanceof Instruction ins && ins.opcode() == Opcode.GOTO) {
+            hasGoto = true;
+          }
+        }
+        if (hasFuel && hasGoto) {
+          loop = b;
+        }
+      }
+      check("cyclic: go block carries goto and fuel poll", loop != null,
+          "no loop block");
+      if (loop != null && loop.code().isPresent()) {
+        List<CodeElement> els = new ArrayList<>(loop.code().get().elementList());
+        int lastFuel = -1;
+        for (int i = 0; i < els.size(); i++) {
+          CodeElement el = els.get(i);
+          if (el instanceof FieldInstruction fi && fi.opcode() == Opcode.GETFIELD
+              && fi.field().name().stringValue().equals("fuel")) {
+            lastFuel = i;
+          }
+        }
+        check("cyclic: backedge keeps the fuel safe-point poll", lastFuel >= 0,
+            "no fuel GETFIELD");
+        long writebacks = 0;
+        long astoresAfter = 0;
+        if (lastFuel >= 0) {
+          for (int i = lastFuel + 1; i < els.size(); i++) {
+            if (els.get(i) instanceof Instruction ins) {
+              if (isLocalStore(ins.opcode())) {
+                writebacks++;
+              }
+              if (isAstore(ins.opcode())) {
+                astoresAfter++;
+              }
+            }
+          }
+        }
+        check("cyclic: three changing words written back", writebacks == 3,
+            "writebacks=" + writebacks);
+        check("cyclic: no ref writeback (outerR skipped)", astoresAfter == 0,
+            "astores=" + astoresAfter);
+      }
+      // Execution: 70,000 even swaps return to (1, 2); the base answers
+      // 1 + 2 + 3 = 6. Sequential stores without temporaries would clobber
+      // the first step to (2, 2) and stick there, answering 2 + 2 + 3 = 7.
+      Info entry = linkEntry(c, "runCyclic", 3,
+          List.of("int", "lifted", "int"), List.of("int"));
+      Object sentinel = ghcjvm.rts.Con.make(
+          ghcjvm.rts.Info.constructor("M:Keep", 1, new byte[0]),
+          new long[0], new Object[0]);
+      Scheduler sched = new Scheduler(1);
+      Fiber f = sched.newFiber(0);
+      if (!f.reserve(8, 2)) {
+        check("cyclic: reserve", false, f.faultMessage());
+        return;
+      }
+      f.pushInfo(Stop.frame(1, 0));
+      f.w[0] = 3L;
+      f.w[1] = 70_000L;
+      f.r[0] = sentinel;
+      f.next = entry;
+      int status = Abi.YIELD;
+      int yields = 0;
+      while (status == Abi.YIELD) {
+        status = Dispatcher.run(f);
+        if (status == Abi.YIELD) {
+          yields++;
+        }
+      }
+      check("cyclic: loop runs to DONE", status == Abi.DONE,
+          "status=" + status + " fault=" + f.faultMessage());
+      check("cyclic: loop yields on fuel exhaustion", yields >= 1, "yields=" + yields);
+      check("cyclic: cyclic (b,a) swap answers 6", f.w[0] == 6L, "w0=" + f.w[0]);
+      // Negative control: the sequential-clobber answer (b, b) = (2, 2)
+      // would be 7, so 6 proves the shuffle used temporaries.
+      long clobbered = 2L + 2L + 3L;
+      check("cyclic: sequential clobber would answer 7, not 6", clobbered == 7L && f.w[0] != clobbered,
+          "w0=" + f.w[0] + " clobbered=" + clobbered);
+    } catch (Throwable t) {
+      check("cyclic: swap module compiles and runs", false, t.toString());
     }
   }
 

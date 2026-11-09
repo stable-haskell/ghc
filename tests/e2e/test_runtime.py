@@ -72,7 +72,11 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # 16 plan checks for abs/1L/null-fallback/dynamic/intercept/adjustor/hscore-open
 # sharing/malloc-borrow-lease/dup2-errno/correctness + 1 ok ffimh-plan-perf line).
 # 643 + 17 = 660, measured.
-EXPECTED_CHECKS = 660
+# WT-PERF-LOCAL-LOOPS true zero-allocation mh1L/mh2L + boundaries: + 16
+# (1 plans-nonnull + 6 word8/word16/word32 1L boundaries + 3 signed 1L
+# negatives + 3 unsigned 2L boundaries + 3 signed 2L negatives).
+# 660 + 16 = 676, measured.
+EXPECTED_CHECKS = 676
 
 
 def java() -> str:

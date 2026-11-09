@@ -351,7 +351,10 @@ public final class MallocOps {
       boolean isCapiPrintf,
       boolean hasPointerArgs,
       int varargStart,
-      int[] gpIndices) {}
+      int[] gpIndices,
+      java.lang.invoke.MethodHandle mh1L,
+      java.lang.invoke.MethodHandle mh2L,
+      long wordResMask) {}
 
   /**
    * WT-1B: exact-spreader for a downcall handle of the given arity. The
@@ -361,6 +364,82 @@ public final class MallocOps {
   private static java.lang.invoke.MethodHandle spreaderFor(
       java.lang.invoke.MethodHandle mh, int arity) {
     return mh.asType(mh.type().generic()).asSpreader(Object[].class, arity + 1);
+  }
+
+  /**
+   * Whether a rep is a pure integer/word lane eligible for the unboxed
+   * {@code mh1L}/{@code mh2L} fast path: all fixed-width and machine-word
+   * integer reps, signed and unsigned. Pointer ({@code addr}, {@code
+   * unlifted}) and floating ({@code float}, {@code double}) reps are never
+   * eligible.
+   */
+  private static boolean isPureIntWordRep(String rep) {
+    return switch (rep) {
+      case "int8", "word8", "int16", "word16", "int32", "word32", "int64", "word64",
+          "int", "word", "long", "ulong", "size", "ssize" ->
+        true;
+      default -> false;
+    };
+  }
+
+  /**
+   * Mask applied to the {@code long} return of the {@code 1L}/{@code 2L}
+   * fast path: unsigned narrow results zero-extend ({@code word8} {@code &
+   * 0xffL}, {@code word16} {@code & 0xffffL}, {@code word32} {@code &
+   * 0xffffffffL}); all other reps (signed, 64-bit, {@code void} as {@code
+   * 0L}) keep every bit ({@code -1L}).
+   */
+  private static long wordResMaskFor(String resRep) {
+    return switch (resRep) {
+      case "word8" -> 0xffL;
+      case "word16" -> 0xffffL;
+      case "word32" -> 0xffffffffL;
+      default -> -1L;
+    };
+  }
+
+  /**
+   * Pre-adapted unboxed handle for the {@code 1L}/{@code 2L} fast paths, or
+   * {@code null} when the plan is not eligible. Eligibility mirrors the
+   * task contract: no variadic prefix, no pointer args, a static plan
+   * ({@code startIdx == 0}), pure integer/word params, and a {@code void}
+   * or pure integer/word result on a non-heap-allocator symbol. {@link
+   * java.lang.invoke.MethodHandles#explicitCastArguments} narrows {@code
+   * long} params by low-bit truncation (matching {@link #convertArgForRep}
+   * for in-range integer/word params) and sign-extends narrow signed
+   * returns (matching {@code int8}/{@code int16}/{@code int32}); the
+   * caller masks unsigned narrow returns with {@link #wordResMaskFor}.
+   */
+  private static java.lang.invoke.MethodHandle unboxedMhFor(
+      java.lang.invoke.MethodHandle mh, String resRep, int arity) {
+    try {
+      java.lang.invoke.MethodHandle h = mh;
+      if ("void".equals(resRep)) {
+        h =
+            java.lang.invoke.MethodHandles.filterReturnValue(
+                h, java.lang.invoke.MethodHandles.constant(long.class, 0L));
+      }
+      return switch (arity) {
+        case 1 ->
+            java.lang.invoke.MethodHandles.explicitCastArguments(
+                h,
+                java.lang.invoke.MethodType.methodType(
+                    long.class,
+                    java.lang.foreign.MemorySegment.class,
+                    long.class));
+        case 2 ->
+            java.lang.invoke.MethodHandles.explicitCastArguments(
+                h,
+                java.lang.invoke.MethodType.methodType(
+                    long.class,
+                    java.lang.foreign.MemorySegment.class,
+                    long.class,
+                    long.class));
+        default -> null;
+      };
+    } catch (Throwable ignored) {
+      return null;
+    }
   }
 
   private static final java.util.concurrent.ConcurrentHashMap<DowncallKey, DowncallPlan> DOWNCALL_PLANS =
@@ -1188,6 +1267,27 @@ public final class MallocOps {
                 CAPTURE_ERRNO)
             : linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
     java.lang.invoke.MethodHandle freshSpreader = spreaderFor(fresh, arity);
+    long freshMask = wordResMaskFor(resRep);
+    boolean unboxedEligible =
+        !isCapiPrintf
+            && !ptrArgs
+            && !isLibcHeapAllocator(cleanSym)
+            && ("void".equals(resRep) || isPureIntWordRep(resRep));
+    if (unboxedEligible) {
+      for (int i = 0; i < arity; i++) {
+        if (!isPureIntWordRep(rawArgReps[i])) {
+          unboxedEligible = false;
+          break;
+        }
+      }
+    }
+    java.lang.invoke.MethodHandle fresh1L = null;
+    java.lang.invoke.MethodHandle fresh2L = null;
+    if (unboxedEligible && arity == 1) {
+      fresh1L = unboxedMhFor(fresh, resRep, 1);
+    } else if (unboxedEligible && arity == 2) {
+      fresh2L = unboxedMhFor(fresh, resRep, 2);
+    }
     DowncallKey planKey = new DowncallKey(cleanSym, sig);
     DowncallPlan freshPlan =
         new DowncallPlan(
@@ -1200,7 +1300,10 @@ public final class MallocOps {
             isCapiPrintf,
             ptrArgs,
             varargStart,
-            gp);
+            gp,
+            fresh1L,
+            fresh2L,
+            freshMask);
     DowncallPlan raced = DOWNCALL_PLANS.putIfAbsent(planKey, freshPlan);
     return new StaticPlan(raced != null ? raced : freshPlan, resRep, rawArgReps);
   }
@@ -1298,21 +1401,53 @@ public final class MallocOps {
   }
 
   /**
-   * Unboxed one-argument plan call for word-lane {@code int64}/{@code word64}/
-   * {@code int32}/{@code word32} (and narrower word) arguments: no caller-side
-   * {@code Object[]} or boxing. The result is a word rep ({@code void} answers
-   * {@code 0L}); {@code addr} results keep the boxed {@link #invokeForeignPlan}
-   * path since an {@code Addr} is a reference. Falls back to {@link
-   * #invokeForeign} when {@code planObj} is not a plan.
+   * True zero-allocation one-argument plan call for pure integer/word lanes:
+   * no caller-side {@code Object[]}, no boxing, no per-call spreader arrays.
+   * The pre-adapted {@code mh1L} handle ({@code (MemorySegment,long)long})
+   * is invoked directly with the F4 errno-capture segment, under the exact
+   * same publish/capture/flush protocol as {@link #executePlan}. The result
+   * is masked with {@code wordResMask} (zero-extension for {@code word8}/
+   * {@code word16}/{@code word32}); {@code void} answers {@code 0L}.
+   * Ineligible plans (or a non-plan) fall back to the boxed path.
    */
   public static long invokeForeignPlan1L(Object planObj, String symbol, String sig, long a0) {
+    if (planObj instanceof DowncallPlan plan && plan.mh1L() != null) {
+      int preErrno = DeviceErrno.get();
+      java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
+      setNativeErrno(preErrno);
+      try {
+        long raw = (long) plan.mh1L().invokeExact(errnoState, a0);
+        int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+        DeviceErrno.set(postErrno);
+        flushCStdio();
+        setNativeErrno(postErrno);
+        return raw & plan.wordResMask();
+      } catch (Throwable t) {
+        throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+      }
+    }
     Object res = invokeForeignPlan(planObj, symbol, sig, new Object[] {a0});
     return unboxPlanWordResult(res, symbol);
   }
 
-  /** Unboxed two-argument plan call; see {@link #invokeForeignPlan1L}. */
+  /** True zero-allocation two-argument plan call; see {@link #invokeForeignPlan1L}. */
   public static long invokeForeignPlan2L(
       Object planObj, String symbol, String sig, long a0, long a1) {
+    if (planObj instanceof DowncallPlan plan && plan.mh2L() != null) {
+      int preErrno = DeviceErrno.get();
+      java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
+      setNativeErrno(preErrno);
+      try {
+        long raw = (long) plan.mh2L().invokeExact(errnoState, a0, a1);
+        int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+        DeviceErrno.set(postErrno);
+        flushCStdio();
+        setNativeErrno(postErrno);
+        return raw & plan.wordResMask();
+      } catch (Throwable t) {
+        throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+      }
+    }
     Object res = invokeForeignPlan(planObj, symbol, sig, new Object[] {a0, a1});
     return unboxPlanWordResult(res, symbol);
   }
@@ -1697,7 +1832,10 @@ public final class MallocOps {
               isCapiPrintf,
               ptrArgs,
               varargStart,
-              gp);
+              gp,
+              null,
+              null,
+              wordResMaskFor(resRep));
     }
     return executePlan(selectedPlan, symbol, cleanSym, args);
   }

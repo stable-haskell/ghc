@@ -134,6 +134,11 @@ public final class FfiMethodHandlePerfCheck {
       check("ffimh-plan-ran", false, t.toString());
     }
     try {
+      unboxedBoundaries();
+    } catch (Throwable t) {
+      check("ffimh-unboxed-ran", false, t.toString());
+    }
+    try {
       benchmark();
     } catch (Throwable t) {
       check("ffimh-perf-ran", false, t.toString());
@@ -570,6 +575,111 @@ public final class FfiMethodHandlePerfCheck {
     }
   }
 
+  // ---------------------------------------------------------- unboxed 1L/2L boundaries
+
+  private static void unboxedBoundaries() {
+    // gpt-6-astra: unsigned boundaries and signed negatives through the new
+    // mh1L/mh2L unboxed invokeExact path (zero-extension for word8/word16/
+    // word32, sign-extension for int8/int16/int32). Every call below goes
+    // through invokeForeignPlan1L/2L on a pre-resolved pure-integer plan, so
+    // a wrong mask or a signed/unsigned mixup fails here.
+    Object absW8 = MallocOps.resolveDowncallPlan("abs", "int32->word8");
+    Object htonsP = MallocOps.resolveDowncallPlan("htons", "word16->word16");
+    Object htonlP = MallocOps.resolveDowncallPlan("htonl", "word32->word32");
+    Object closeI8 = MallocOps.resolveDowncallPlan("close", "int32->int8");
+    Object closeI16 = MallocOps.resolveDowncallPlan("close", "int32->int16");
+    Object closeI32 = MallocOps.resolveDowncallPlan("close", "int32->int32");
+    Object dupW8 = MallocOps.resolveDowncallPlan("dup2", "int32,int32->word8");
+    Object dupW16 = MallocOps.resolveDowncallPlan("dup2", "int32,int32->word16");
+    Object dupW32 = MallocOps.resolveDowncallPlan("dup2", "int32,int32->word32");
+    Object dupI8 = MallocOps.resolveDowncallPlan("dup2", "int32,int32->int8");
+    Object dupI16 = MallocOps.resolveDowncallPlan("dup2", "int32,int32->int16");
+    Object dupI32 = MallocOps.resolveDowncallPlan("dup2", "int32,int32->int32");
+    check("ffimh-unboxed-plans-nonnull",
+        absW8 != null && htonsP != null && htonlP != null
+            && closeI8 != null && closeI16 != null && closeI32 != null
+            && dupW8 != null && dupW16 != null && dupW32 != null
+            && dupI8 != null && dupI16 != null && dupI32 != null,
+        "a pure-int plan did not resolve");
+    // word8: abs(-128) = 128 (0x80), abs(-255) = 255 (0xff). A signed
+    // 8-bit read would report -128/-1 instead.
+    check("ffimh-1l-word8-80",
+        MallocOps.invokeForeignPlan1L(absW8, "abs", "int32->word8", -128L) == 0x80L,
+        "word8 0x80 mismatch");
+    check("ffimh-1l-word8-ff",
+        MallocOps.invokeForeignPlan1L(absW8, "abs", "int32->word8", -255L) == 0xffL,
+        "word8 0xff mismatch");
+    // word16: htons(0x0080) = 0x8000, htons(0xffff) = 0xffff. A signed
+    // 16-bit read would report -32768/-1 instead of 32768/65535.
+    check("ffimh-1l-word16-8000",
+        MallocOps.invokeForeignPlan1L(htonsP, "htons", "word16->word16", 0x0080L)
+            == 0x8000L,
+        "word16 0x8000 mismatch");
+    check("ffimh-1l-word16-ffff",
+        MallocOps.invokeForeignPlan1L(htonsP, "htons", "word16->word16", 0xffffL)
+            == 0xffffL,
+        "word16 0xffff mismatch");
+    // word32: htonl(128) = 0x80000000, htonl(0xffffffff) = 0xffffffff. A
+    // signed 32-bit read would report -2147483648/-1 instead.
+    check("ffimh-1l-word32-80000000",
+        MallocOps.invokeForeignPlan1L(htonlP, "htonl", "word32->word32", 128L)
+            == 0x80000000L,
+        "word32 0x80000000 mismatch");
+    check("ffimh-1l-word32-ffffffff",
+        MallocOps.invokeForeignPlan1L(htonlP, "htonl", "word32->word32", 0xffffffffL)
+            == 0xffffffffL,
+        "word32 0xffffffff mismatch");
+    // Signed narrow negatives via close(-1) = -1 (EBADF): int8/int16/int32
+    // must sign-extend to -1, not widen to 255/65535.
+    DeviceErrno.set(0);
+    check("ffimh-1l-int8-neg",
+        MallocOps.invokeForeignPlan1L(closeI8, "close", "int32->int8", -1L) == -1L,
+        "int8 -1 mismatch");
+    DeviceErrno.set(0);
+    check("ffimh-1l-int16-neg",
+        MallocOps.invokeForeignPlan1L(closeI16, "close", "int32->int16", -1L) == -1L,
+        "int16 -1 mismatch");
+    DeviceErrno.set(0);
+    check("ffimh-1l-int32-neg",
+        MallocOps.invokeForeignPlan1L(closeI32, "close", "int32->int32", -1L) == -1L,
+        "int32 -1 mismatch");
+    DeviceErrno.set(0);
+    // Two-argument unboxed path: dup2 on bad fds returns -1, which as an
+    // unsigned narrow result must zero-extend (255/65535/4294967295) and as
+    // a signed result must stay -1.
+    DeviceErrno.set(0);
+    check("ffimh-2l-word8-ff",
+        MallocOps.invokeForeignPlan2L(dupW8, "dup2", "int32,int32->word8", 999991L, 999992L)
+            == 0xffL,
+        "2L word8 0xff mismatch");
+    DeviceErrno.set(0);
+    check("ffimh-2l-word16-ffff",
+        MallocOps.invokeForeignPlan2L(dupW16, "dup2", "int32,int32->word16", 999991L, 999992L)
+            == 0xffffL,
+        "2L word16 0xffff mismatch");
+    DeviceErrno.set(0);
+    check("ffimh-2l-word32-ffffffff",
+        MallocOps.invokeForeignPlan2L(dupW32, "dup2", "int32,int32->word32", 999991L, 999992L)
+            == 0xffffffffL,
+        "2L word32 0xffffffff mismatch");
+    DeviceErrno.set(0);
+    check("ffimh-2l-int8-neg",
+        MallocOps.invokeForeignPlan2L(dupI8, "dup2", "int32,int32->int8", 999991L, 999992L)
+            == -1L,
+        "2L int8 -1 mismatch");
+    DeviceErrno.set(0);
+    check("ffimh-2l-int16-neg",
+        MallocOps.invokeForeignPlan2L(dupI16, "dup2", "int32,int32->int16", 999991L, 999992L)
+            == -1L,
+        "2L int16 -1 mismatch");
+    DeviceErrno.set(0);
+    check("ffimh-2l-int32-neg",
+        MallocOps.invokeForeignPlan2L(dupI32, "dup2", "int32,int32->int32", 999991L, 999992L)
+            == -1L,
+        "2L int32 -1 mismatch");
+    DeviceErrno.set(0);
+  }
+
   // ---------------------------------------------------------- pre-resolved plans
 
   private static void preResolvedPlans() {
@@ -658,8 +768,20 @@ public final class FfiMethodHandlePerfCheck {
       restoreUserFfi(prev);
     }
     // Throughput of the plan paths (ok-prefixed like ffimh-perf).
+    // Warm the boxed, 1L, and 2L variants equally before measuring.
+    Object dupTiming = MallocOps.resolveDowncallPlan("dup2", "int32,int32->int32");
     for (int i = 0; i < 20_000; i++) {
       MallocOps.invokeForeignPlan(absPlan, "abs", "int32->int32", new Object[] {-12345L});
+    }
+    for (int i = 0; i < 20_000; i++) {
+      MallocOps.invokeForeignPlan1L(absPlan, "abs", "int32->int32", -12345L);
+    }
+    if (dupTiming != null) {
+      for (int i = 0; i < 20_000; i++) {
+        MallocOps.invokeForeignPlan2L(
+            dupTiming, "dup2", "int32,int32->int32", 999991L, 999992L);
+      }
+      DeviceErrno.set(0);
     }
     long sink = 0L;
     long start = System.nanoTime();
@@ -675,11 +797,25 @@ public final class FfiMethodHandlePerfCheck {
       sink2 += MallocOps.invokeForeignPlan1L(absPlan, "abs", "int32->int32", -12345L);
     }
     long oneNs = System.nanoTime() - start;
+    long sink3 = 0L;
+    long twoNs = 0L;
+    if (dupTiming != null) {
+      start = System.nanoTime();
+      for (int i = 0; i < 100_000; i++) {
+        sink3 += MallocOps.invokeForeignPlan2L(
+            dupTiming, "dup2", "int32,int32->int32", 999991L, 999992L);
+      }
+      twoNs = System.nanoTime() - start;
+      DeviceErrno.set(0);
+    }
     check("ffimh-plan-correct",
-        sink == 100_000L * 12345L && sink2 == 100_000L * 12345L,
-        "sink=" + sink + " sink2=" + sink2);
+        sink == 100_000L * 12345L
+            && sink2 == 100_000L * 12345L
+            && (dupTiming == null || sink3 == -100_000L),
+        "sink=" + sink + " sink2=" + sink2 + " sink3=" + sink3);
     System.out.println("ok ffimh-plan-perf plan-ns/op=" + planNs / 100_000L
-        + " 1l-ns/op=" + oneNs / 100_000L + " calls=100000");
+        + " 1l-ns/op=" + oneNs / 100_000L
+        + " 2l-ns/op=" + twoNs / 100_000L + " calls=100000");
   }
 
   // ---------------------------------------------------------- 100k downcalls
