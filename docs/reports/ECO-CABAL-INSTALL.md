@@ -10,7 +10,7 @@ Temurin-25 vertical slices compared byte-for-byte against native GHC 9.14.
 Deliverables (branch `feat/eco-cabal-install`):
 
 - `scripts/eco_cabal_install.py` — deterministic builder + slice runner
-- `tests/test_eco_cabal_install.py` — pytest/unittest suite (57 tests)
+- `tests/test_eco_cabal_install.py` — pytest/unittest suite (62 tests)
 - `docs/reports/ECO-CABAL-INSTALL.md` — this report
 
 Machine-readable evidence: `.build/eco-cabal-install/results.json`
@@ -205,15 +205,19 @@ is only reused across runs when the stored tuple matches.
 | `frontend_sha256` | hex digest | `ghc-jvm-frontend` binary |
 | `compiler_jar_sha256` | hex digest | `jvm/compiler/ghc-jvm-compiler.jar` |
 | `rts_jar_sha256` | hex digest | `jvm/rts/ghc-jvm-rts.jar` |
+| `compiler_classes_sha256` | `""` (empty — no `build/compiler-classes` tree at this build root) | class-directory tree digest (`BatchDriver` classpath) |
+| `rts_classes_sha256` | `""` (empty — no `build/rts-classes` tree at this build root) | class-directory tree digest (`BatchDriver` classpath) |
 | `oracle_ghc` / `oracle_ghc_version` | path + `ghc --version` | native differential oracle |
 
 Evidence-reuse rule: when merging with an existing `results.json`,
 previous `units` and terminal slice verdicts are preserved only when
-the stored `"provenance"` tuple matches the current run (a legacy file
-without one is preserved once and stamped). When provenance differs —
-a different toolchain or ABI — stale slice verdicts are dropped rather
-than re-reported, so a `MATCH` from another build can never masquerade
-as current evidence.
+the stored `"provenance"` record is identical to the current run. A
+legacy file without a provenance record is dropped, never silently
+re-stamped. When provenance differs — a different toolchain or ABI —
+stale slice verdicts are dropped rather than re-reported, so a `MATCH`
+from another build can never masquerade as current evidence. Each
+`jstg/<unit>/` directory additionally carries its own `.provenance.json`
+sidecar; a stale sidecar vetoes cache reuse and forces recompilation.
 
 Document-validity rule (`_existing_jstg_valid`): an emitted
 `.jstg.json` counts only when it parses, its schema field matches
@@ -228,7 +232,7 @@ so the provenance stamp below reuses them as-is.
 
 ## 5. Verification
 
-- `python3 -m unittest tests.test_eco_cabal_install` — 57 tests, 0
+- `python3 -m unittest tests.test_eco_cabal_install` — 62 tests, 0
   failures (spec shape, doc validation, per-unit counts from
   `results.json`, slice verdicts incl. stdout content, all runnable
   without the toolchain except the clearly-marked build/slice legs;

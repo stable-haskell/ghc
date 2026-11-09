@@ -291,17 +291,17 @@ RUNTIME_TIMEOUT = 120
 # a credential-stripped environment (``_sanitized_process_env``), in its
 # own process session (``start_new_session=True``), and with whole-group
 # SIGKILL + reap on timeout. Generated programs additionally go through
-# ``run_sandboxed_program`` (shared harness when available, local
-# fallback otherwise).
+# ``run_sandboxed_program``, which delegates to ``scripts/jvm_sandbox.py``
+# (deny-default ``sandbox-exec`` profile, ``readable`` limited to the
+# named inputs).
 
 try:  # Preferred shared harness (absent in this checkout).
     from run_test_matrix import (  # type: ignore
         _sanitized_process_env as _rtm_sanitized_env,
-        run_sandboxed_program as _rtm_sandboxed_program,
     )
 except ImportError:  # Fallback below; identical contract.
     _rtm_sanitized_env = None
-    _rtm_sandboxed_program = None
+_rtm_sandboxed_program = None  # Retired: sandboxing goes via jvm_sandbox.
 
 
 #: Substrings (upper-cased) that disqualify an env var from reaching a
@@ -333,51 +333,70 @@ def _sanitized_process_env(
     return _fallback_sanitized_env(extra)
 
 
-def _fallback_sandboxed_program(
+def _java_bin() -> str:
+    """Java launcher for JVM slices, honoring ``JAVA_HOME``/Temurin 25.
+
+    Single helper shared by ``BatchDriver.start``, ``run_slice``, and
+    ``collect_provenance`` so every leg resolves the same binary.
+    """
+    java_home = os.environ.get("JAVA_HOME", "")
+    if java_home:
+        return f"{java_home}/bin/java"
+    return str(TEMURIN_JAVA)
+
+
+def run_sandboxed_program(
         argv: list[str] | tuple[str, ...], *,
         cwd: Path | str,
         extra_ro_paths: object = (),
         extra_rw_paths: object = (),
         timeout: float,
-        extra_env: dict[str, str] | None = None,
+        env: dict[str, str] | None = None,
         ) -> subprocess.CompletedProcess[bytes]:
-    """Run a generated program with a sanitized env and group cleanup.
+    """Run a generated program inside the ``jvm_sandbox`` profile.
 
-    ``extra_ro_paths``/``extra_rw_paths`` are accepted for harness-API
-    compatibility; without a kernel sandbox the confinement is the
-    sanitized environment, the dedicated session, the bounded wall
-    timeout, and whole-group SIGKILL + reap on expiry.
+    Java launchers run with ``jdk`` derived from ``argv[0]`` and
+    ``extra_ro_paths`` (rts, jar, posi, cwd, build root, ...) as the
+    readable set. Compiled native oracle binaries run with ``readable``
+    limited to ``jvm_sandbox.native_inputs(argv[0])`` (probed under the
+    sanitized child environment) plus ``extra_ro_paths`` and ``cwd``.
+    ``env`` is accepted for harness-API compatibility; only ``HOME``
+    reaches the fixed sandbox environment (``jvm_sandbox`` allowlist).
+    A reader-ended run with ``ended == "timeout"`` raises
+    ``subprocess.TimeoutExpired``, like the pre-sandbox contract.
     """
-    del extra_ro_paths, extra_rw_paths  # No kernel sandbox in fallback.
-    env = _sanitized_process_env(extra_env)
-    proc = subprocess.Popen(
-        [str(a) for a in argv],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        cwd=str(cwd), env=env, start_new_session=True)
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
+    del extra_rw_paths  # Writes are confined to launch's private run dir.
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import jvm_sandbox  # noqa: E402  -- generated programs run sandboxed
+    ro = [Path(p) for p in (extra_ro_paths or ())]  # type: ignore[arg-type]
+    if cwd is not None:
+        ro.append(Path(cwd))
+    args = [str(a) for a in argv]
+    if Path(args[0]).name == "java":
+        jdk = Path(args[0]).resolve().parent.parent
+        env_extra = {"HOME": env["HOME"]} if env and "HOME" in env else None
+        rec = jvm_sandbox.launch(
+            args, readable=ro, timeout=timeout,
+            cpu_seconds=int(timeout), jdk=jdk, env_extra=env_extra)
+    else:
+        sanitized = _sanitized_process_env()
+        old_environ = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(sanitized)
         try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError):
-            pass
-        proc.wait()
-        for stream in (proc.stdout, proc.stderr):
-            try:
-                if stream is not None:
-                    stream.close()
-            except OSError:
-                pass
+            inputs = jvm_sandbox.native_inputs(Path(args[0]))
+        finally:
+            os.environ.clear()
+            os.environ.update(old_environ)
+        env_extra = {"HOME": env["HOME"]} if env and "HOME" in env else None
+        rec = jvm_sandbox.launch(
+            args, readable=[*inputs, *ro], timeout=timeout,
+            cpu_seconds=int(timeout), jdk=None, env_extra=env_extra)
+    if rec.ended == "timeout":
         raise subprocess.TimeoutExpired(
-            argv, timeout, output=exc.output,
-            stderr=exc.stderr) from None
-    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
-
-
-if _rtm_sandboxed_program is not None:
-    run_sandboxed_program = _rtm_sandboxed_program
-else:
-    run_sandboxed_program = _fallback_sandboxed_program
+            args, timeout, output=rec.stdout, stderr=rec.stderr)
+    return subprocess.CompletedProcess(args, rec.status,
+                                       rec.stdout, rec.stderr)
 
 
 def _run_compiler(argv: list[str], *, timeout: float,
@@ -473,7 +492,14 @@ PLATFORM_PROFILE = "native-ffm"
 PROVENANCE_CMP_FIELDS = ("ghc_source_profile", "jstg_abi", "rts_abi",
                          "jvm_version", "machine_model", "platform_profile",
                          "frontend_sha256", "compiler_jar_sha256",
-                         "rts_jar_sha256")
+                         "rts_jar_sha256", "compiler_classes_sha256",
+                         "rts_classes_sha256")
+
+#: Core digests that invalidate a reused ``out_dir``: when the stamped
+#: ``.provenance.json`` sidecar disagrees on any of these, the cached
+#: documents come from a different toolchain/ABI and are recompiled.
+PROVENANCE_REUSE_FIELDS = ("frontend_sha256", "compiler_jar_sha256",
+                           "rts_jar_sha256", "jstg_abi", "rts_abi")
 
 
 def _sha256_file(path: Path) -> str:
@@ -501,14 +527,69 @@ def _probe_first_line(argv: list[str], timeout: float = 30) -> str:
     return ""
 
 
-def collect_provenance(tc: object | None = None) -> dict[str, str]:
+def _dir_class_digest(path: Path | None) -> str:
+    """Hex digest over every ``.class`` file under a directory.
+
+    Names and contents both feed the digest in sorted order, so any
+    added, removed, or rebuilt class changes the value. ``""`` when the
+    directory is absent or unreadable (probe degrades, never raises).
+    """
+    if path is None:
+        return ""
+    try:
+        files = sorted(path.rglob("*.class"))
+    except OSError:
+        return ""
+    if not files:
+        return ""
+    digest = hashlib.sha256()
+    for raw in files:
+        try:
+            rel = raw.relative_to(path).as_posix()
+        except (OSError, ValueError):
+            continue
+        digest.update(rel.encode("utf-8") + b"\0")
+        try:
+            with open(raw, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(chunk)
+        except OSError:
+            return ""
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def collect_provenance(frontend: Path | str | object | None = None,
+                       build_root: Path | str | object | None = None
+                       ) -> dict[str, str]:
     """Probe the live toolchain for the INV-COMP-003 provenance record.
 
-    ``tc`` is accepted for API compatibility and ignored: provenance is
-    always probed from the pinned toolchain, never passed in. Never
-    raises: every probe degrades to ``""`` when its input is absent.
+    ``frontend``/``build_root`` are the actual paths used by the run
+    (passed from ``main``); anything that is not a usable path falls
+    back to default resolution, so provenance is always probed, never
+    passed in. Never raises: every probe degrades to ``""`` when its
+    input is absent.
     """
-    _ = tc  # Probed, not passed in.
+    if not isinstance(frontend, Path):
+        try:
+            frontend = Path(frontend) if frontend is not None else None
+        except TypeError:
+            frontend = None
+    if frontend is None:
+        try:
+            frontend = resolve_frontend(None)
+        except SystemExit:
+            frontend = None
+    if not isinstance(build_root, Path):
+        try:
+            build_root = Path(build_root) if build_root is not None else None
+        except TypeError:
+            build_root = None
+    if build_root is None:
+        try:
+            build_root = resolve_build_root(None)
+        except Exception:  # noqa: BLE001 -- probe degrades to ""
+            build_root = None
     prov: dict[str, str] = {
         "ghc_source_profile": GHC_SOURCE_PROFILE,
         "jstg_abi": JSTG_ABI,
@@ -517,9 +598,9 @@ def collect_provenance(tc: object | None = None) -> dict[str, str]:
         "machine_model": MACHINE_MODEL,
         "platform_profile": PLATFORM_PROFILE,
     }
-    java_cands = [TEMURIN_JAVA]
+    java_cands = [Path(_java_bin())]
     which_java = shutil.which("java")
-    if which_java:
+    if which_java and Path(which_java) not in java_cands:
         java_cands.append(Path(which_java))
     for cand in java_cands:
         try:
@@ -542,17 +623,9 @@ def collect_provenance(tc: object | None = None) -> dict[str, str]:
             prov["oracle_ghc_version"] = ""
     except OSError:
         prov["oracle_ghc_version"] = ""
-    try:
-        frontend = resolve_frontend(None)
-    except SystemExit:
-        frontend = None
     prov["frontend_path"] = str(frontend) if frontend is not None else ""
     prov["frontend_sha256"] = (
         _sha256_file(frontend) if frontend is not None else "")
-    try:
-        build_root = resolve_build_root(None)
-    except Exception:  # noqa: BLE001 -- probe degrades to ""
-        build_root = None
     compiler_jar = (build_root / "jvm/ghc-jvm-compiler.jar"
                     if build_root is not None else None)
     rts_jar = (build_root / "jvm/ghc-jvm-rts.jar"
@@ -569,6 +642,12 @@ def collect_provenance(tc: object | None = None) -> dict[str, str]:
     prov["rts_jar_sha256"] = (
         _sha256_file(rts_jar)
         if rts_jar is not None and rts_jar.is_file() else "")
+    compiler_classes = (build_root.parent / "build" / "compiler-classes"
+                        if build_root is not None else None)
+    rts_classes = (build_root.parent / "build" / "rts-classes"
+                   if build_root is not None else None)
+    prov["compiler_classes_sha256"] = _dir_class_digest(compiler_classes)
+    prov["rts_classes_sha256"] = _dir_class_digest(rts_classes)
     return prov
 
 
@@ -1706,8 +1785,16 @@ def derive_sound_targets(spec: UnitSpec, workdir: Path) -> dict[str, object]:
 
 
 def compile_unit(frontend: Path, spec: UnitSpec, workdir: Path,
-                 rebuild: bool = False) -> dict[str, object]:
-    """Compile one unit batch; return a JSON-serializable record."""
+                 rebuild: bool = False,
+                 provenance: dict[str, str] | None = None
+                 ) -> dict[str, object]:
+    """Compile one unit batch; return a JSON-serializable record.
+
+    ``provenance`` is the current INV-COMP-003 record (computed from
+    the run's ``frontend`` when omitted): it is stamped to
+    ``.provenance.json`` whenever compilation finishes, and a stale
+    sidecar vetoes cache reuse so a retooled toolchain recompiles.
+    """
     started = time.time()
     out_root = workdir / "jstg"
     out_root.mkdir(parents=True, exist_ok=True)
@@ -1741,14 +1828,25 @@ def compile_unit(frontend: Path, spec: UnitSpec, workdir: Path,
         "src_dirs": [str(d) for d in spec.src_dirs],
         "needs_home_sources": bool(spec.prune_roots),
     }
+    if provenance is None:
+        provenance = collect_provenance(frontend)
     if not rebuild and not missing_sources and up_to_date(out_dir, spec):
-        rec = validate_docs(out_dir, spec)
-        record.update({"skipped": True, "emitted": sorted(rec["ok"]),
-                       "failed": {}, "unemitted": sorted(rec["missing"]),
-                       "extra_docs": sorted(extra_valid_docs(out_dir, spec)),
-                       "rc": 0,
-                       "elapsed_s": round(time.time() - started, 1)})
-        return record
+        try:
+            prev = json.loads((out_dir / ".provenance.json").read_text(
+                encoding="utf-8"))
+        except (OSError, ValueError):
+            prev = None
+        stale = (isinstance(prev, dict)
+                 and any(prev.get(f) != provenance.get(f)
+                         for f in PROVENANCE_REUSE_FIELDS))
+        if not stale:
+            rec = validate_docs(out_dir, spec)
+            record.update({"skipped": True, "emitted": sorted(rec["ok"]),
+                           "failed": {}, "unemitted": sorted(rec["missing"]),
+                           "extra_docs": sorted(extra_valid_docs(out_dir, spec)),
+                           "rc": 0,
+                           "elapsed_s": round(time.time() - started, 1)})
+            return record
     if not targets:
         # No sources at all: emit nothing, report precisely.
         record.update({"emitted": [], "failed": {}, "unemitted": [],
@@ -1800,21 +1898,21 @@ def compile_unit(frontend: Path, spec: UnitSpec, workdir: Path,
         record["stage_emitted"] = sorted(
             doc_module(p) for p in stage_docs
             if _existing_jstg_valid(p, doc_module(p), spec.unit_id))
-        if rebuild:
-            # --rebuild starts from a clean out_dir so stale docs are
-            # never counted as emitted when the rebuild fails to
-            # produce them. Prior docs are retained aside for
-            # diagnosis, never silently deleted.
-            retained = workdir / "retained-prev" / spec.out_name
-            retained.mkdir(parents=True, exist_ok=True)
-            for old in sorted(out_dir.glob("*.jstg.json")):
-                dest = retained / old.name
-                try:
-                    if dest.is_file():
-                        dest.unlink()
-                    shutil.move(str(old), str(dest))
-                except OSError:
-                    pass
+        # Compilation actually ran, so out_dir must reflect only what
+        # THIS run produced: any prior docs move aside for diagnosis
+        # before staged docs land, whether or not --rebuild was passed.
+        # Otherwise a failed run keeps stale docs that validate_docs
+        # would then misreport as emitted.
+        retained = workdir / "retained-prev" / spec.out_name
+        retained.mkdir(parents=True, exist_ok=True)
+        for old in sorted(out_dir.glob("*.jstg.json")):
+            dest = retained / old.name
+            try:
+                if dest.is_file():
+                    dest.unlink()
+                shutil.move(str(old), str(dest))
+            except OSError:
+                pass
         if rc == 0 or stage_docs:
             # rc 3 (per-module serialization refusal) still emits the
             # healthy documents; move whatever was produced.
@@ -1840,19 +1938,28 @@ def compile_unit(frontend: Path, spec: UnitSpec, workdir: Path,
                        "unemitted": sorted(rec["missing"]),
                        "extra_docs": sorted(extra_valid_docs(out_dir, spec)),
                        "elapsed_s": round(time.time() - started, 1)})
+        try:
+            (out_dir / ".provenance.json").write_text(
+                json.dumps(provenance, indent=1, sort_keys=True) + "\n",
+                encoding="utf-8")
+        except OSError:
+            pass
     return record
 
 
 def build_all(frontend: Path, workdir: Path,
               only: list[str] | None = None,
-              rebuild: bool = False) -> list[dict[str, object]]:
+              rebuild: bool = False,
+              provenance: dict[str, str] | None = None
+              ) -> list[dict[str, object]]:
     """Compile every (selected) unit batch; returns per-unit records."""
     records = []
     for spec in all_specs():
         if only and spec.unit_id not in only:
             continue
         print(f"[eco] unit {spec.unit_id} ...", flush=True)
-        rec = compile_unit(frontend, spec, workdir, rebuild=rebuild)
+        rec = compile_unit(frontend, spec, workdir, rebuild=rebuild,
+                           provenance=provenance)
         print(f"[eco]   listed={rec['listed_modules']} "
               f"emitted={len(rec['emitted'])} "  # type: ignore[index]
               f"missing_src={len(rec['missing_sources'])} "  # type: ignore[index]
@@ -2091,8 +2198,7 @@ class BatchDriver:
     def start(self) -> dict[str, object]:
         cp = (f"{self.build_root}/jvm/rts:{self.build_root}/jvm/compiler:"
               f"{self.build_root}/jvm/compiler-test")
-        java = os.environ.get("JAVA_HOME", "")
-        java_bin = f"{java}/bin/java" if java else str(TEMURIN_JAVA)
+        java_bin = _java_bin()
         try:
             self.proc = subprocess.Popen(
                 # 6g: single Cabal-syntax docs (e.g. the license tables)
@@ -2154,10 +2260,18 @@ class BatchDriver:
         return res
 
     def stop(self) -> None:
-        """Terminate the owned driver process group (cleanup only)."""
+        """Terminate the owned driver process group (cleanup only).
+
+        ``start_new_session=True`` makes the group id equal the leader
+        pid, so the group is reaped unconditionally: even when the
+        leader already exited (failed ``READY`` banner, startup crash),
+        a surviving descendant in the same group is signalled and
+        reaped instead of leaking past ``stop()``.
+        """
         proc, self.proc = self.proc, None
         if proc is None:
             return
+        pgid = proc.pid
         try:
             if proc.stdin is not None:
                 try:
@@ -2168,35 +2282,41 @@ class BatchDriver:
         except Exception:  # noqa: BLE001 -- best-effort cleanup
             pass
         try:
-            proc.wait(timeout=5)
+            proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
-            try:
-                proc.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                except (ProcessLookupError, PermissionError, OSError):
-                    pass
-            except Exception:  # noqa: BLE001 -- best-effort cleanup
-                pass
+            pass
         except Exception:  # noqa: BLE001 -- best-effort cleanup
             pass
-        finally:
-            # Always reap: no zombie or child survives stop().
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+        deadline = time.time() + 0.5
+        alive = True
+        while time.time() < deadline:
             try:
-                proc.wait(timeout=5)
-            except Exception:  # noqa: BLE001 -- never raise from cleanup
+                os.killpg(pgid, 0)
+            except (ProcessLookupError, PermissionError, OSError):
+                alive = False
+                break
+            time.sleep(0.05)
+        if alive:
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
                 pass
-            for stream in (proc.stdin, proc.stdout, proc.stderr):
-                try:
-                    if stream is not None:
-                        stream.close()
-                except Exception:  # noqa: BLE001 -- best-effort cleanup
-                    pass
+        try:
+            # Always reap: no zombie or child survives stop().
+            if proc.poll() is None:
+                proc.wait(timeout=5)
+        except Exception:  # noqa: BLE001 -- never raise from cleanup
+            pass
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except Exception:  # noqa: BLE001 -- best-effort cleanup
+                pass
 
 
 def run_rts(java_bin: str, rts_jar: str, bc_jar: str, posi_lib: str,
@@ -2211,7 +2331,8 @@ def run_rts(java_bin: str, rts_jar: str, bc_jar: str, posi_lib: str,
     try:
         proc = run_sandboxed_program(
             argv, cwd=rundir,
-            extra_ro_paths=[str(program_jar), str(rts_jar), str(bc_jar)],
+            extra_ro_paths=[str(program_jar), str(rts_jar), str(bc_jar),
+                            str(posi_lib)],
             extra_rw_paths=[str(rundir)], timeout=RUNTIME_TIMEOUT)
     except subprocess.TimeoutExpired:
         return 124, b"", f"runtime timeout after {RUNTIME_TIMEOUT}s"
@@ -2477,8 +2598,7 @@ def run_slice(frontend: Path, workdir: Path, name: str, main_src: str,
                     "elapsed_s": round(time.time() - started, 1)})
         return rec
     info = driver.info
-    java_home = os.environ.get("JAVA_HOME", "")
-    java_bin = (f"{java_home}/bin/java" if java_home else str(TEMURIN_JAVA))
+    java_bin = _java_bin()
     (staging / "run").mkdir(parents=True, exist_ok=True)
     rc, actual, err = run_rts(java_bin, str(info["rts_jar"]),
                               str(info["bc_jar"]), str(info["posi_lib"]),
@@ -2563,8 +2683,8 @@ def write_results(workdir: Path,
 
     The INV-COMP-003 ``provenance`` tuple is stamped into the summary.
     Previous records are only preserved when the existing results.json
-    carries a matching provenance tuple (a legacy file without one is
-    preserved once and stamped); records from a different
+    carries an identical provenance record; legacy files without one
+    are never silently re-stamped, and records from a different
     toolchain/ABI are never reused -- stale slice verdicts in
     particular are dropped rather than re-reported.
     """
@@ -2573,11 +2693,7 @@ def write_results(workdir: Path,
         provenance = collect_provenance()
 
     def _matches(old_prov: object) -> bool:
-        if not isinstance(old_prov, dict):
-            # Legacy file without provenance: preserve once and stamp.
-            return True
-        return all(old_prov.get(f) == provenance.get(f)  # type: ignore[union-attr]
-                   for f in PROVENANCE_CMP_FIELDS)
+        return isinstance(old_prov, dict) and old_prov == provenance
     merged_units = {str(u.get("out_dir")): u for u in units}
     merged_slices = {str(s.get("slice")): s for s in slices}
     skipped_slices = {k for k, s in merged_slices.items()
@@ -2648,19 +2764,22 @@ def main(argv: list[str] | None = None) -> int:
     workdir = Path(args.workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     only = args.only.split(",") if args.only else None
+    build_root = resolve_build_root(args.build_root)
+    provenance = collect_provenance(frontend, build_root)
 
     unit_records: list[dict[str, object]] = []
     slice_records: list[dict[str, object]] = []
     if args.command in ("build", "all"):
         unit_records = build_all(frontend, workdir, only=only,
-                                 rebuild=args.rebuild)
+                                 rebuild=args.rebuild,
+                                 provenance=provenance)
         if args.command == "all" and unit_records:
             # Persist before slices: run_slice reads home sources and
             # flags from results.json, and a fresh workdir has none yet.
             # (Records are also passed in memory; see below.)
-            write_results(workdir, unit_records, [])
+            write_results(workdir, unit_records, [],
+                          provenance=provenance)
     if args.command in ("slices", "all"):
-        build_root = resolve_build_root(args.build_root)
         if build_root is None:
             print("[eco] no JVM toolchain dir: JVM slices skipped",
                   flush=True)
@@ -2674,15 +2793,15 @@ def main(argv: list[str] | None = None) -> int:
                     if only is None or u in only]
             unit_records += build_all(frontend, workdir,
                                       only=keep or None,
-                                      rebuild=args.rebuild)
+                                      rebuild=args.rebuild,
+                                      provenance=provenance)
         slice_records = run_slices(frontend, workdir, build_root,
                                    only=only, units=unit_records)
-    results = write_results(workdir, unit_records, slice_records)
+    results = write_results(workdir, unit_records, slice_records,
+                            provenance=provenance)
     print(f"[eco] results: {results}", flush=True)
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-

@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -458,6 +460,10 @@ class ResultsMerge(unittest.TestCase):
             self.assertEqual(rec["verdict"], "JVM_FAIL")
 
 
+needs_sandbox_exec = unittest.skipUnless(
+    shutil.which("sandbox-exec"), "sandbox-exec absent")
+
+
 class SandboxEnv(unittest.TestCase):
     """Finding 1: sanitized child environments + sandboxed programs."""
 
@@ -486,16 +492,20 @@ class SandboxEnv(unittest.TestCase):
         if "PATH" in old:
             self.assertEqual(env.get("PATH"), old["PATH"])
 
+    @needs_sandbox_exec
     def test_sandboxed_program_hides_env_from_child(self) -> None:
+        # The sandbox runs with jvm_sandbox's fixed environment, so a
+        # secret in the parent process never reaches the child. Uses
+        # /usr/bin/env (a single static binary — no exec of helpers
+        # outside the readable set, unlike /bin/sh or a framework
+        # python).
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)
             old = os.environ.get("ECO_TEST_TOKEN")
             os.environ["ECO_TEST_TOKEN"] = "leak-me-not"
             try:
                 proc = eco.run_sandboxed_program(
-                    [sys.executable, "-c",
-                     "import os;print('tok' if 'ECO_TEST_TOKEN' "
-                     "in os.environ else 'clean')"],
+                    ["/usr/bin/env"],
                     cwd=work, extra_ro_paths=[str(work)],
                     extra_rw_paths=[str(work)], timeout=60)
             finally:
@@ -504,15 +514,89 @@ class SandboxEnv(unittest.TestCase):
                 else:
                     os.environ["ECO_TEST_TOKEN"] = old
             self.assertEqual(proc.returncode, 0)
-            self.assertIn(b"clean", proc.stdout)
+            self.assertNotIn(b"ECO_TEST_TOKEN", proc.stdout)
+            self.assertNotIn(b"leak-me-not", proc.stdout)
 
+    @needs_sandbox_exec
     def test_sandboxed_program_timeout_raises(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaises(subprocess.TimeoutExpired):
                 eco.run_sandboxed_program(
-                    [sys.executable, "-c", "import time;time.sleep(30)"],
+                    ["/bin/sleep", "30"],
                     cwd=Path(td), extra_ro_paths=(), extra_rw_paths=(),
                     timeout=2)
+
+    def test_sandboxed_program_delegates_to_jvm_sandbox(self) -> None:
+        # run_sandboxed_program must go through jvm_sandbox.launch with
+        # reads confined to the readable set (never unsandboxed Popen).
+        import jvm_sandbox
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            rec = jvm_sandbox.Record(status=0, stdout=b"ok\n", stderr=b"",
+                                     fatal_error_report=None, ended=None)
+            with mock.patch.object(jvm_sandbox, "launch",
+                                   return_value=rec) as launch:
+                with mock.patch.object(
+                        jvm_sandbox, "native_inputs",
+                        return_value=[Path("/bin/cat")]):
+                    proc = eco.run_sandboxed_program(
+                        ["/bin/cat", str(work / "f")],
+                        cwd=work, extra_ro_paths=[str(work / "extra")],
+                        extra_rw_paths=[str(work)], timeout=60)
+            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(proc.stdout, b"ok\n")
+            launch.assert_called_once()
+            _args, kwargs = launch.call_args
+            self.assertEqual(kwargs["timeout"], 60)
+            self.assertEqual(kwargs["cpu_seconds"], 60)
+            self.assertIsNone(kwargs["jdk"])
+            readable = [str(p) for p in kwargs["readable"]]
+            self.assertIn("/bin/cat", readable)
+            self.assertIn(str(work / "extra"), readable)
+            self.assertIn(str(work), readable)
+
+    def test_sandboxed_program_java_branch_uses_jdk(self) -> None:
+        # A java launcher resolves its JDK from argv[0] and reads the
+        # named inputs (rts, jar, posi, cwd, ...) — no native probing.
+        import jvm_sandbox
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            java = work / "jdk" / "bin" / "java"
+            rec = jvm_sandbox.Record(status=0, stdout=b"", stderr=b"",
+                                     fatal_error_report=None, ended=None)
+            with mock.patch.object(jvm_sandbox, "launch",
+                                   return_value=rec) as launch:
+                with mock.patch.object(
+                        jvm_sandbox, "native_inputs",
+                        side_effect=AssertionError("no native probe")):
+                    eco.run_sandboxed_program(
+                        [str(java), "-version"],
+                        cwd=work, extra_ro_paths=[str(work / "rts.jar")],
+                        extra_rw_paths=[str(work)], timeout=60)
+            launch.assert_called_once()
+            _args, kwargs = launch.call_args
+            self.assertEqual(kwargs["jdk"], java.resolve().parent.parent)
+            readable = [str(p) for p in kwargs["readable"]]
+            self.assertIn(str(work / "rts.jar"), readable)
+            self.assertIn(str(work), readable)
+
+    @needs_sandbox_exec
+    def test_sandboxed_program_confines_reads(self) -> None:
+        # A file outside the readable set is unreadable under
+        # sandbox-exec, even though the parent process could read it.
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            outside = Path("/tmp/eco-cabal-install-probe-secret.txt")
+            outside.write_text("topsecret-outside\n", encoding="utf-8")
+            try:
+                proc = eco.run_sandboxed_program(
+                    ["/bin/cat", str(outside)],
+                    cwd=work, extra_ro_paths=[str(work)],
+                    extra_rw_paths=[str(work)], timeout=60)
+            finally:
+                outside.unlink(missing_ok=True)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertNotIn(b"topsecret-outside", proc.stdout)
 
     def test_native_oracle_uses_sandbox(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -626,6 +710,44 @@ class DriverSessionCleanup(unittest.TestCase):
         self._start_failure_reaps(
             return_value='{"event": "oops", "message": "boom"}')
 
+    def test_stop_kills_descendant_after_leader_exit(self) -> None:
+        # A leader that spawns a background sleeper in the same session
+        # and exits at once (bad READY banner) must not leak the
+        # descendant: stop() reaps the whole group unconditionally.
+        real_popen = subprocess.Popen
+        procs: list = []
+
+        def fake_popen(*args, **kwargs):
+            proc = real_popen(
+                ["bash", "-c", "sleep 300 & exit 0"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, start_new_session=True)
+            procs.append(proc)
+            return proc
+
+        with tempfile.TemporaryDirectory() as td:
+            driver = eco.BatchDriver(Path(td))
+            with mock.patch.object(eco.subprocess, "Popen",
+                                   side_effect=fake_popen):
+                with mock.patch.object(
+                        eco.BatchDriver, "_readline",
+                        return_value='{"event": "oops"}'):
+                    with self.assertRaises(RuntimeError):
+                        driver.start()
+            self.assertIsNone(driver.proc)
+        self.assertEqual(len(procs), 1)
+        pgid = procs[0].pid
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                os.killpg(pgid, 0)
+            except (ProcessLookupError, PermissionError):
+                break
+            if time.monotonic() > deadline:
+                self.fail("background descendant survived stop()")
+            time.sleep(0.05)
+        self.assertIsNotNone(procs[0].poll())
+
 
 def _legacy_doc(name: str, unit: str) -> str:
     return json.dumps({"module": {"name": name, "unit": unit},
@@ -678,6 +800,39 @@ class FailedRebuild(unittest.TestCase):
             self.assertTrue((retained / "B.jstg.json").is_file())
             # A subsequent build must not treat the unit as skipped.
             self.assertFalse(eco.up_to_date(out, self._spec(srcdir)))
+
+    def test_failed_run_archives_stale_docs_without_rebuild(self) -> None:
+        # An incomplete unit (rebuild=False) whose stale A.jstg.json
+        # survives a failed frontend run must not report A as emitted:
+        # compilation ran, so prior docs move to retained-prev first.
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            srcdir = workdir / "src"
+            srcdir.mkdir(parents=True, exist_ok=True)
+            (srcdir / "A.hs").write_text("module A where\n",
+                                         encoding="utf-8")
+            (srcdir / "B.hs").write_text("module B where\n",
+                                         encoding="utf-8")
+            out = workdir / "jstg" / "U"
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "A.jstg.json").write_text(_legacy_doc("A", "U"),
+                                             encoding="utf-8")
+            fail = workdir / "fail-frontend.py"
+            fail.write_text("#!/usr/bin/env python3\n"
+                            "raise SystemExit(1)\n",
+                            encoding="utf-8")
+            fail.chmod(0o755)
+            rec = eco.compile_unit(fail,
+                                   self._spec(srcdir),
+                                   workdir, rebuild=False)
+            self.assertNotEqual(rec["rc"], 0)
+            self.assertEqual(sorted(rec["emitted"]), [])  # type: ignore[arg-type]
+            self.assertEqual(sorted(rec["unemitted"]),  # type: ignore[arg-type]
+                             ["A", "B"])
+            self.assertFalse(rec["skipped"])
+            self.assertEqual(list(out.glob("*.jstg.json")), [])
+            retained = workdir / "retained-prev" / "U"
+            self.assertTrue((retained / "A.jstg.json").is_file())
 
     def test_successful_rebuild_publishes_fresh_docs(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -764,7 +919,8 @@ class FreshAllUnits(unittest.TestCase):
             observed: dict = {}
             builds = [[self._rec()], []]
 
-            def fake_build_all(frontend, wd, only=None, rebuild=False):
+            def fake_build_all(frontend, wd, only=None, rebuild=False,
+                               provenance=None):
                 return builds.pop(0)
 
             def fake_run_slices(frontend, wd, build_root, only=None,
@@ -886,8 +1042,16 @@ class ProvenanceAndDocValidity(unittest.TestCase):
         self.assertEqual(prov["machine_model"], "64-bit")
         self.assertEqual(prov["platform_profile"], "native-ffm")
         for key in ("frontend_sha256", "compiler_jar_sha256",
-                    "rts_jar_sha256", "oracle_ghc"):
+                    "rts_jar_sha256", "compiler_classes_sha256",
+                    "rts_classes_sha256", "oracle_ghc"):
             self.assertIn(key, prov, key)
+        # The JVM legs resolve java through the same helper: the
+        # probed java is _java_bin() whenever that binary exists.
+        if Path(eco._java_bin()).is_file():
+            self.assertEqual(prov["java_path"], eco._java_bin())
+        else:
+            self.assertEqual(prov["java_path"],
+                             shutil.which("java") or "")
         # An explicit toolchain arg is accepted (provenance is probed).
         self.assertEqual(eco.collect_provenance(object()), prov)
 
@@ -934,7 +1098,10 @@ class ProvenanceAndDocValidity(unittest.TestCase):
             self.assertEqual(by_name["pretty"]["verdict"], "MATCH")
             self.assertEqual(merged["units"], [unit])
 
-    def test_write_results_legacy_file_preserved_and_stamped(self) -> None:
+    def test_write_results_legacy_file_dropped_not_restamped(self) -> None:
+        # A legacy results.json without a provenance record is never
+        # silently re-stamped: its units and slices are dropped and only
+        # the current run's records are reported.
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             unit = {"unit": "u", "out_dir": "u"}
@@ -949,9 +1116,8 @@ class ProvenanceAndDocValidity(unittest.TestCase):
                 eco.write_results(tmp, [], [],
                                   provenance=base).read_text(
                                       encoding="utf-8"))
-            self.assertEqual(merged["units"], [unit])
-            self.assertEqual(
-                [s["verdict"] for s in merged["slices"]], ["MATCH"])
+            self.assertEqual(merged["units"], [])
+            self.assertEqual(merged["slices"], [])
             for field in eco.PROVENANCE_CMP_FIELDS:
                 self.assertEqual(merged["provenance"][field], base[field])
 
