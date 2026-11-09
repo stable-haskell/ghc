@@ -16,10 +16,13 @@ Run: ``python3 -m pytest tests/test_eco_cabal_install.py`` (or
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -453,6 +456,504 @@ class ResultsMerge(unittest.TestCase):
             rec = [s for s in merged["slices"]
                    if s["slice"] == "pretty"][0]
             self.assertEqual(rec["verdict"], "JVM_FAIL")
+
+
+class SandboxEnv(unittest.TestCase):
+    """Finding 1: sanitized child environments + sandboxed programs."""
+
+    def test_sanitized_env_strips_credentials(self) -> None:
+        secrets = {
+            "ECO_TEST_TOKEN": "t",
+            "ECO_TEST_SECRET": "s",
+            "ECO_TEST_API_KEY": "k",
+            "AWS_SECRET_ACCESS_KEY": "s",
+            "GITHUB_TOKEN": "g",
+            "MY_PASSWORD": "p",
+        }
+        old = dict(os.environ)
+        os.environ.update(secrets)
+        os.environ["ECO_TEST_PLAIN"] = "keep"
+        try:
+            env = eco._sanitized_process_env()
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        for key in secrets:
+            self.assertNotIn(key, env, key)
+        self.assertEqual(env.get("GHC_DAEMON"), "0")
+        self.assertEqual(env.get("LC_ALL"), "C")
+        self.assertEqual(env.get("ECO_TEST_PLAIN"), "keep")
+        if "PATH" in old:
+            self.assertEqual(env.get("PATH"), old["PATH"])
+
+    def test_sandboxed_program_hides_env_from_child(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            old = os.environ.get("ECO_TEST_TOKEN")
+            os.environ["ECO_TEST_TOKEN"] = "leak-me-not"
+            try:
+                proc = eco.run_sandboxed_program(
+                    [sys.executable, "-c",
+                     "import os;print('tok' if 'ECO_TEST_TOKEN' "
+                     "in os.environ else 'clean')"],
+                    cwd=work, extra_ro_paths=[str(work)],
+                    extra_rw_paths=[str(work)], timeout=60)
+            finally:
+                if old is None:
+                    del os.environ["ECO_TEST_TOKEN"]
+                else:
+                    os.environ["ECO_TEST_TOKEN"] = old
+            self.assertEqual(proc.returncode, 0)
+            self.assertIn(b"clean", proc.stdout)
+
+    def test_sandboxed_program_timeout_raises(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                eco.run_sandboxed_program(
+                    [sys.executable, "-c", "import time;time.sleep(30)"],
+                    cwd=Path(td), extra_ro_paths=(), extra_rw_paths=(),
+                    timeout=2)
+
+    def test_native_oracle_uses_sandbox(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            staging = Path(td) / "staging"
+            seen: dict = {}
+
+            def fake(argv, *, cwd, extra_ro_paths, extra_rw_paths,
+                     timeout):
+                seen.update(cwd=cwd, extra_ro_paths=extra_ro_paths,
+                            extra_rw_paths=extra_rw_paths, timeout=timeout)
+                return subprocess.CompletedProcess(argv, 0, b"ok\n", b"")
+
+            with mock.patch.object(eco, "run_sandboxed_program",
+                                   side_effect=fake):
+                ok, out, detail = eco.native_oracle_output(
+                    "main = return ()\n", staging, idirs=["/fake/idir"])
+            self.assertTrue(ok)
+            self.assertEqual(out, b"ok\n")
+            self.assertEqual(detail, "")
+            self.assertEqual(seen["cwd"], staging)
+            self.assertIn("/fake/idir", seen["extra_ro_paths"])
+            self.assertEqual(seen["timeout"], eco.RUNTIME_TIMEOUT)
+
+    def test_native_oracle_timeout_maps(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            def boom(*args, **kwargs):
+                raise subprocess.TimeoutExpired("ghc", 5)
+
+            with mock.patch.object(eco, "run_sandboxed_program",
+                                   side_effect=boom):
+                ok, out, detail = eco.native_oracle_output(
+                    "main = return ()\n", Path(td) / "s")
+            self.assertFalse(ok)
+            self.assertEqual(out, b"")
+            self.assertIn("timeout", detail)
+
+    def test_run_rts_uses_sandbox(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            rundir = Path(td)
+            jar = rundir / "p.jar"
+            jar.write_bytes(b"jar")
+            seen: dict = {}
+
+            def fake(argv, *, cwd, extra_ro_paths, extra_rw_paths,
+                     timeout):
+                seen.update(argv=argv, cwd=cwd, timeout=timeout)
+                return subprocess.CompletedProcess(argv, 0, b"out\n", b"")
+
+            with mock.patch.object(eco, "run_sandboxed_program",
+                                   side_effect=fake):
+                rc, out, err = eco.run_rts("java", "rts.jar", "bc.jar",
+                                           "posi", jar, "Main.main",
+                                           rundir)
+            self.assertEqual((rc, out, err), (0, b"out\n", ""))
+            self.assertEqual(seen["cwd"], rundir)
+            self.assertIn("ghcjvm.rts.Main", seen["argv"])
+
+
+class DriverSessionCleanup(unittest.TestCase):
+    """Finding 2: failed startup never leaks the JVM; stop reaps the group."""
+
+    @staticmethod
+    def _sleep_proc() -> "subprocess.Popen[bytes]":
+        return subprocess.Popen(
+            ["sleep", "30"], stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+
+    def test_stop_reaps_live_group(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            driver = eco.BatchDriver(Path(td))
+            proc = self._sleep_proc()
+            driver.proc = proc
+            driver.stop()
+            self.assertIsNone(driver.proc)
+            self.assertIsNotNone(proc.poll())
+
+    def test_stop_without_proc_is_noop(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            eco.BatchDriver(Path(td)).stop()  # must not raise
+
+    def _start_failure_reaps(self, **readline_mock) -> None:
+        real_popen = subprocess.Popen
+        procs: list = []
+
+        def fake_popen(*args, **kwargs):
+            proc = real_popen(
+                ["sleep", "30"], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True)
+            procs.append(proc)
+            return proc
+
+        with tempfile.TemporaryDirectory() as td:
+            driver = eco.BatchDriver(Path(td))
+            with mock.patch.object(eco.subprocess, "Popen",
+                                   side_effect=fake_popen):
+                with mock.patch.object(eco.BatchDriver, "_readline",
+                                       **readline_mock):
+                    with self.assertRaises(RuntimeError):
+                        driver.start()
+            self.assertIsNone(driver.proc)
+        self.assertEqual(len(procs), 1)
+        self.assertIsNotNone(procs[0].poll())
+
+    def test_failed_start_calls_stop(self) -> None:
+        self._start_failure_reaps(
+            side_effect=RuntimeError("driver read timed out"))
+
+    def test_non_ready_line_calls_stop(self) -> None:
+        self._start_failure_reaps(
+            return_value='{"event": "oops", "message": "boom"}')
+
+
+def _legacy_doc(name: str, unit: str) -> str:
+    return json.dumps({"module": {"name": name, "unit": unit},
+                       "bindings": []})
+
+
+class FailedRebuild(unittest.TestCase):
+    """Finding 3: a failed --rebuild never retains stale docs as emitted."""
+
+    @staticmethod
+    def _spec(srcdir: Path) -> "eco.UnitSpec":
+        return eco.UnitSpec(unit_id="U", src_dirs=[srcdir], flags=[],
+                            modules=["A", "B"])
+
+    def _seed(self, workdir: Path, srcdir: Path) -> None:
+        srcdir.mkdir(parents=True, exist_ok=True)
+        (srcdir / "A.hs").write_text("module A where\n",
+                                     encoding="utf-8")
+        (srcdir / "B.hs").write_text("module B where\n",
+                                     encoding="utf-8")
+        out = workdir / "jstg" / "U"
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "A.jstg.json").write_text(_legacy_doc("A", "U"),
+                                         encoding="utf-8")
+        (out / "B.jstg.json").write_text(_legacy_doc("B", "U"),
+                                         encoding="utf-8")
+
+    def test_failed_rebuild_drops_stale_docs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            srcdir = workdir / "src"
+            self._seed(workdir, srcdir)
+            fail = workdir / "fail-frontend.py"
+            fail.write_text("#!/usr/bin/env python3\n"
+                            "raise SystemExit(1)\n",
+                            encoding="utf-8")
+            fail.chmod(0o755)
+            rec = eco.compile_unit(fail,
+                                   self._spec(srcdir),
+                                   workdir, rebuild=True)
+            self.assertNotEqual(rec["rc"], 0)
+            self.assertEqual(sorted(rec["emitted"]), [])  # type: ignore[arg-type]
+            self.assertEqual(sorted(rec["unemitted"]),  # type: ignore[arg-type]
+                             ["A", "B"])
+            self.assertFalse(rec["skipped"])
+            out = workdir / "jstg" / "U"
+            self.assertEqual(list(out.glob("*.jstg.json")), [])
+            retained = workdir / "retained-prev" / "U"
+            self.assertTrue((retained / "A.jstg.json").is_file())
+            self.assertTrue((retained / "B.jstg.json").is_file())
+            # A subsequent build must not treat the unit as skipped.
+            self.assertFalse(eco.up_to_date(out, self._spec(srcdir)))
+
+    def test_successful_rebuild_publishes_fresh_docs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            srcdir = workdir / "src"
+            self._seed(workdir, srcdir)
+            fake = workdir / "fake-frontend.py"
+            fake.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json,sys\n"
+                "from pathlib import Path\n"
+                "out = Path(sys.argv[sys.argv.index('--jstg-out') + 1])\n"
+                "for mod in ('A', 'B'):\n"
+                "    (out / f'{mod}.jstg.json').write_text(json.dumps(\n"
+                "        {'schema_version': '1.0.0', 'module': mod,\n"
+                "         'unit_id': 'U', 'binds': []}))\n",
+                encoding="utf-8")
+            fake.chmod(0o755)
+            rec = eco.compile_unit(fake, self._spec(srcdir),
+                                   workdir, rebuild=True)
+            self.assertEqual(rec["rc"], 0)
+            self.assertEqual(sorted(rec["emitted"]),  # type: ignore[arg-type]
+                             ["A", "B"])
+            self.assertEqual(sorted(rec["unemitted"]),  # type: ignore[arg-type]
+                             [])
+            out = workdir / "jstg" / "U"
+            self.assertTrue(eco.up_to_date(out, self._spec(srcdir)))
+
+
+class FreshAllUnits(unittest.TestCase):
+    """Finding 4: fresh `all` runs make unit records available to slices."""
+
+    @staticmethod
+    def _rec() -> dict:
+        return {"unit": "cabal-install-solver-3.17.0.0",
+                "out_dir": "cabal-install-solver-3.17.0.0",
+                "needs_home_sources": True,
+                "src_dirs": ["/fake/solver-src"],
+                "flags": ["-XFakeFlag"]}
+
+    def test_run_slice_uses_in_memory_records(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            seen: dict = {}
+
+            def fake_oracle(main_src, staging, idirs=None, flags=None):
+                seen.update(idirs=list(idirs or []),
+                            flags=list(flags or []))
+                return True, b"hi\n", ""
+
+            with mock.patch.object(eco, "native_oracle_output",
+                                   side_effect=fake_oracle):
+                with mock.patch.object(eco, "emit_main_doc",
+                                       return_value=(None, "no frontend")):
+                    rec = eco.run_slice(
+                        Path("unused-frontend"), workdir, "s",
+                        "module Main (main) where\n"
+                        "main :: IO ()\n"
+                        "main = return ()\n",
+                        ["cabal-install-solver-3.17.0.0"], None,
+                        "no driver", unit_records=[self._rec()])
+            self.assertIn("/fake/solver-src", seen["idirs"])
+            self.assertIn("-XFakeFlag", seen["flags"])
+            self.assertEqual(rec["verdict"], "JVM_FAIL")
+
+    def test_run_slices_passes_units_through(self) -> None:
+        seen: dict = {}
+
+        def fake_run_slice(frontend, workdir, name, main_src, units,
+                           driver, driver_error="", unit_records=None):
+            seen[name] = unit_records
+            return {"slice": name, "verdict": "SKIPPED", "detail": "x"}
+
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(eco, "run_slice",
+                                   side_effect=fake_run_slice):
+                eco.run_slices(Path("unused-frontend"), Path(td), None,
+                               only=["pretty"], units=[self._rec()])
+        self.assertEqual(seen.get("pretty"), [self._rec()])
+
+    def test_main_all_persists_units_before_slices(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            observed: dict = {}
+            builds = [[self._rec()], []]
+
+            def fake_build_all(frontend, wd, only=None, rebuild=False):
+                return builds.pop(0)
+
+            def fake_run_slices(frontend, wd, build_root, only=None,
+                                units=None):
+                observed["units_arg"] = units
+                observed["results_at_entry"] = json.loads(
+                    (wd / "results.json").read_text(encoding="utf-8"))
+                return []
+
+            with mock.patch.object(eco, "build_all",
+                                   side_effect=fake_build_all):
+                with mock.patch.object(eco, "run_slices",
+                                       side_effect=fake_run_slices):
+                    with mock.patch.object(eco, "resolve_frontend",
+                                           return_value=Path("unused-frontend")):
+                        with mock.patch.object(eco, "resolve_build_root",
+                                               return_value=None):
+                            rc = eco.main(["all", "--workdir",
+                                           str(workdir), "--frontend",
+                                           "unused-frontend"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(observed["units_arg"], [self._rec()])
+            disk_units = observed["results_at_entry"]["units"]
+            self.assertEqual(len(disk_units), 1)
+            self.assertEqual(disk_units[0]["unit"],
+                             "cabal-install-solver-3.17.0.0")
+
+
+class ProvenanceAndDocValidity(unittest.TestCase):
+    """Finding 5: provenance binding + strict .jstg.json validity."""
+
+    def _doc(self, path: Path, payload: object) -> Path:
+        if isinstance(payload, str):
+            path.write_text(payload, encoding="utf-8")
+        else:
+            path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def test_valid_schema_shape(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = self._doc(
+                Path(td) / "A.jstg.json",
+                {"schema_version": "1.0.0", "module": "A",
+                 "unit_id": "U", "binds": []})
+            self.assertTrue(eco._existing_jstg_valid(path, "A", "U"))
+            self.assertTrue(eco._existing_jstg_valid(path, "A"))
+            path2 = self._doc(
+                Path(td) / "B.jstg.json",
+                {"schema_version": "1.4.2", "module": "B",
+                 "unit_id": "U", "binds": []})
+            self.assertTrue(eco._existing_jstg_valid(path2, "B", "U"))
+
+    def test_valid_legacy_frontend_shape(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = self._doc(
+                Path(td) / "A.jstg.json",
+                {"module": {"name": "A", "unit": "U"}, "bindings": []})
+            self.assertTrue(eco._existing_jstg_valid(path, "A", "U"))
+
+    def test_rejects_wrong_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            for schema in ("2.0", "0.9", "x", "", 1, None):
+                path = self._doc(
+                    Path(td) / "A.jstg.json",
+                    {"schema_version": schema, "module": "A",
+                     "unit_id": "U", "binds": []})
+                self.assertFalse(eco._existing_jstg_valid(path, "A", "U"),
+                                 schema)
+
+    def test_rejects_wrong_unit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = self._doc(
+                Path(td) / "A.jstg.json",
+                {"schema_version": "1.0.0", "module": "A",
+                 "unit_id": "OTHER", "binds": []})
+            self.assertFalse(eco._existing_jstg_valid(path, "A", "U"))
+            legacy = self._doc(
+                Path(td) / "B.jstg.json",
+                {"module": {"name": "B", "unit": "OTHER"},
+                 "bindings": []})
+            self.assertFalse(eco._existing_jstg_valid(legacy, "B", "U"))
+
+    def test_rejects_missing_or_bad_binds(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            no_binds = self._doc(
+                Path(td) / "A.jstg.json",
+                {"schema_version": "1.0.0", "module": "A",
+                 "unit_id": "U"})
+            self.assertFalse(eco._existing_jstg_valid(no_binds, "A", "U"))
+            bad_binds = self._doc(
+                Path(td) / "B.jstg.json",
+                {"schema_version": "1.0.0", "module": "B",
+                 "unit_id": "U", "binds": "nope"})
+            self.assertFalse(eco._existing_jstg_valid(bad_binds, "B", "U"))
+            bad_legacy = self._doc(
+                Path(td) / "C.jstg.json",
+                {"module": {"name": "C", "unit": "U"},
+                 "bindings": {"x": 1}})
+            self.assertFalse(eco._existing_jstg_valid(bad_legacy, "C", "U"))
+
+    def test_rejects_name_mismatch_and_garbage(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            wrong = self._doc(
+                Path(td) / "A.jstg.json",
+                {"schema_version": "1.0.0", "module": "Z",
+                 "unit_id": "U", "binds": []})
+            self.assertFalse(eco._existing_jstg_valid(wrong, "A", "U"))
+            corrupt = self._doc(Path(td) / "B.jstg.json", "{not json")
+            self.assertFalse(eco._existing_jstg_valid(corrupt, "B", "U"))
+            listed = self._doc(Path(td) / "C.jstg.json", [1, 2, 3])
+            self.assertFalse(eco._existing_jstg_valid(listed, "C", "U"))
+
+    def test_collect_provenance_tuple(self) -> None:
+        prov = eco.collect_provenance()
+        self.assertEqual(prov["ghc_source_profile"], "ghc-9.14.1")
+        self.assertEqual(prov["jstg_abi"], "1.0.0")
+        self.assertEqual(prov["rts_abi"], "ghcjvm-rts-1")
+        self.assertEqual(prov["jvm_version"], "25")
+        self.assertEqual(prov["machine_model"], "64-bit")
+        self.assertEqual(prov["platform_profile"], "native-ffm")
+        for key in ("frontend_sha256", "compiler_jar_sha256",
+                    "rts_jar_sha256", "oracle_ghc"):
+            self.assertIn(key, prov, key)
+        # An explicit toolchain arg is accepted (provenance is probed).
+        self.assertEqual(eco.collect_provenance(object()), prov)
+
+    def _base_prov(self) -> dict:
+        return eco.collect_provenance()
+
+    def test_write_results_invalidates_stale_verdicts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            base = self._base_prov()
+            other = dict(base)
+            other["jstg_abi"] = "9.9.9-other"
+            match = {"slice": "pretty", "verdict": "MATCH",
+                     "detail": "byte-identical"}
+            eco.write_results(tmp, [{"unit": "u", "out_dir": "u"}],
+                              [match], provenance=base)
+            skipped = {"slice": "pretty", "verdict": "SKIPPED",
+                       "detail": "no toolchain"}
+            merged = json.loads(
+                eco.write_results(tmp, [], [skipped],
+                                  provenance=other).read_text(
+                                      encoding="utf-8"))
+            by_name = {s["slice"]: s for s in merged["slices"]}
+            self.assertEqual(by_name["pretty"]["verdict"], "SKIPPED")
+            self.assertEqual(merged["units"], [])
+            self.assertEqual(merged["provenance"]["jstg_abi"],
+                             "9.9.9-other")
+
+    def test_write_results_matching_provenance_preserves(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            base = self._base_prov()
+            unit = {"unit": "u", "out_dir": "u"}
+            match = {"slice": "pretty", "verdict": "MATCH",
+                     "detail": "byte-identical"}
+            eco.write_results(tmp, [unit], [match], provenance=base)
+            skipped = {"slice": "pretty", "verdict": "SKIPPED",
+                       "detail": "no toolchain"}
+            merged = json.loads(
+                eco.write_results(tmp, [], [skipped],
+                                  provenance=dict(base)).read_text(
+                                      encoding="utf-8"))
+            by_name = {s["slice"]: s for s in merged["slices"]}
+            self.assertEqual(by_name["pretty"]["verdict"], "MATCH")
+            self.assertEqual(merged["units"], [unit])
+
+    def test_write_results_legacy_file_preserved_and_stamped(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            unit = {"unit": "u", "out_dir": "u"}
+            match = {"slice": "pretty", "verdict": "MATCH",
+                     "detail": "byte-identical"}
+            (tmp / "results.json").write_text(
+                json.dumps({"tool": eco.TOOL, "units": [unit],
+                            "slices": [match]}),
+                encoding="utf-8")
+            base = self._base_prov()
+            merged = json.loads(
+                eco.write_results(tmp, [], [],
+                                  provenance=base).read_text(
+                                      encoding="utf-8"))
+            self.assertEqual(merged["units"], [unit])
+            self.assertEqual(
+                [s["verdict"] for s in merged["slices"]], ["MATCH"])
+            for field in eco.PROVENANCE_CMP_FIELDS:
+                self.assertEqual(merged["provenance"][field], base[field])
 
 
 if __name__ == "__main__":

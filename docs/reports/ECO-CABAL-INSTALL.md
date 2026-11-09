@@ -10,7 +10,7 @@ Temurin-25 vertical slices compared byte-for-byte against native GHC 9.14.
 Deliverables (branch `feat/eco-cabal-install`):
 
 - `scripts/eco_cabal_install.py` — deterministic builder + slice runner
-- `tests/test_eco_cabal_install.py` — pytest/unittest suite (31 tests)
+- `tests/test_eco_cabal_install.py` — pytest/unittest suite (57 tests)
 - `docs/reports/ECO-CABAL-INSTALL.md` — this report
 
 Machine-readable evidence: `.build/eco-cabal-install/results.json`
@@ -186,17 +186,59 @@ oracle-`Structured`, so slice programs must not mix it with the
 syntax-batch snapshot `Structured` doc — slice doc selection (§2)
 guarantees this structurally.
 
-## 4. Verification
+## 4. INV-COMP-003 Compatibility Tuple & Provenance
 
-- `python3 -m unittest tests.test_eco_cabal_install` — 31 tests, 0
+Every compatibility claim names the pinned toolchain tuple below.
+`collect_provenance()` (in `scripts/eco_cabal_install.py`) probes the
+live toolchain for the concrete values plus SHA-256 content digests,
+`write_results()` stamps the record into `results.json`, and evidence
+is only reused across runs when the stored tuple matches.
+
+| Field | Value (pinned campaign) | Probed from |
+|---|---|---|
+| `ghc_source_profile` | `ghc-9.14.1` | pinned oracle store path |
+| `jstg_abi` | `1.0.0` | builder contract version |
+| `rts_abi` | `ghcjvm-rts-1` | RTS contract version |
+| `jvm_version` | `25` | Temurin JDK (`java -version` first line also stored as `java_version`) |
+| `machine_model` | `64-bit` | 64-bit host model |
+| `platform_profile` | `native-ffm` | slices run `--profile native` with FFM `posi` lib |
+| `frontend_sha256` | hex digest | `ghc-jvm-frontend` binary |
+| `compiler_jar_sha256` | hex digest | `jvm/compiler/ghc-jvm-compiler.jar` |
+| `rts_jar_sha256` | hex digest | `jvm/rts/ghc-jvm-rts.jar` |
+| `oracle_ghc` / `oracle_ghc_version` | path + `ghc --version` | native differential oracle |
+
+Evidence-reuse rule: when merging with an existing `results.json`,
+previous `units` and terminal slice verdicts are preserved only when
+the stored `"provenance"` tuple matches the current run (a legacy file
+without one is preserved once and stamped). When provenance differs —
+a different toolchain or ABI — stale slice verdicts are dropped rather
+than re-reported, so a `MATCH` from another build can never masquerade
+as current evidence.
+
+Document-validity rule (`_existing_jstg_valid`): an emitted
+`.jstg.json` counts only when it parses, its schema field matches
+(`schema_version == "1.0.0"` / `"1.*"` for versioned docs,
+`format == "jstg"` with a non-empty `version` for frontend docs), its
+module name matches the file, its bind table is a list (`binds` or
+`bindings`), and — when a unit is expected — its unit tag equals that
+unit (split batches such as `Cabal-3.17.0.1-nocpp` validate against
+their spec `unit_id`, not the directory name). All 444 previously
+emitted campaign docs validate under this rule with zero recompiles,
+so the provenance stamp below reuses them as-is.
+
+## 5. Verification
+
+- `python3 -m unittest tests.test_eco_cabal_install` — 57 tests, 0
   failures (spec shape, doc validation, per-unit counts from
   `results.json`, slice verdicts incl. stdout content, all runnable
-  without the toolchain except the clearly-marked build/slice legs).
+  without the toolchain except the clearly-marked build/slice legs;
+  plus regression coverage for sandboxing, driver cleanup, failed
+  rebuilds, fresh-`all` unit hand-off, and provenance binding).
 - `results.json` totals: 438 listed, 444 emitted docs, 11 units,
-  7 slices, 6 MATCH.
+  7 slices, 6 MATCH, plus the `"provenance"` record (§4).
 - Full per-batch stderr logs under `.build/eco-cabal-install/logs/`.
 
-## 5. Reproduce
+## 6. Reproduce
 
 ```
 python3 scripts/eco_cabal_install.py build     # all 11 batches

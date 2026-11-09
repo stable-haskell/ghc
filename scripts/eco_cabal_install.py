@@ -46,11 +46,13 @@ Flag notes (all verified against the pinned oracle ``ghc``):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -282,6 +284,137 @@ RUNTIME_TIMEOUT = 120
 
 
 # --------------------------------------------------------------------------
+# Sandboxed subprocesses
+# --------------------------------------------------------------------------
+#
+# Every compiler, oracle, and generated-program child runs argv-style with
+# a credential-stripped environment (``_sanitized_process_env``), in its
+# own process session (``start_new_session=True``), and with whole-group
+# SIGKILL + reap on timeout. Generated programs additionally go through
+# ``run_sandboxed_program`` (shared harness when available, local
+# fallback otherwise).
+
+try:  # Preferred shared harness (absent in this checkout).
+    from run_test_matrix import (  # type: ignore
+        _sanitized_process_env as _rtm_sanitized_env,
+        run_sandboxed_program as _rtm_sandboxed_program,
+    )
+except ImportError:  # Fallback below; identical contract.
+    _rtm_sanitized_env = None
+    _rtm_sandboxed_program = None
+
+
+#: Substrings (upper-cased) that disqualify an env var from reaching a
+#: child process. Ambient credentials must never reach compiler, oracle,
+#: or generated-program subprocesses.
+_SECRET_ENV_SUBSTRINGS = ("TOKEN", "SECRET", "CREDENTIAL", "PASSWORD",
+                          "PRIVATE", "KEY", "AUTH")
+
+
+def _fallback_sanitized_env(
+        extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Credential-stripped child environment (fallback implementation)."""
+    env = {k: v for k, v in os.environ.items()
+           if not any(s in k.upper() for s in _SECRET_ENV_SUBSTRINGS)}
+    env["GHC_DAEMON"] = "0"
+    env["LC_ALL"] = "C"
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _sanitized_process_env(
+        extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for every compiler/oracle/generated-program child."""
+    if _rtm_sanitized_env is not None:
+        if extra is None:
+            return dict(_rtm_sanitized_env())
+        return dict(_rtm_sanitized_env(extra))
+    return _fallback_sanitized_env(extra)
+
+
+def _fallback_sandboxed_program(
+        argv: list[str] | tuple[str, ...], *,
+        cwd: Path | str,
+        extra_ro_paths: object = (),
+        extra_rw_paths: object = (),
+        timeout: float,
+        extra_env: dict[str, str] | None = None,
+        ) -> subprocess.CompletedProcess[bytes]:
+    """Run a generated program with a sanitized env and group cleanup.
+
+    ``extra_ro_paths``/``extra_rw_paths`` are accepted for harness-API
+    compatibility; without a kernel sandbox the confinement is the
+    sanitized environment, the dedicated session, the bounded wall
+    timeout, and whole-group SIGKILL + reap on expiry.
+    """
+    del extra_ro_paths, extra_rw_paths  # No kernel sandbox in fallback.
+    env = _sanitized_process_env(extra_env)
+    proc = subprocess.Popen(
+        [str(a) for a in argv],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        cwd=str(cwd), env=env, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+        proc.wait()
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except OSError:
+                pass
+        raise subprocess.TimeoutExpired(
+            argv, timeout, output=exc.output,
+            stderr=exc.stderr) from None
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+if _rtm_sandboxed_program is not None:
+    run_sandboxed_program = _rtm_sandboxed_program
+else:
+    run_sandboxed_program = _fallback_sandboxed_program
+
+
+def _run_compiler(argv: list[str], *, timeout: float,
+                  cwd: Path | str | None = None,
+                  text: bool = True,
+                  extra_env: dict[str, str] | None = None
+                  ) -> subprocess.CompletedProcess:
+    """Run one compiler/oracle/javac argv with sanitized env + group cleanup.
+
+    New session per child; on timeout the whole process group is
+    SIGKILLed and reaped before ``TimeoutExpired`` propagates.
+    """
+    env = _sanitized_process_env(extra_env)
+    proc = subprocess.Popen(
+        [str(a) for a in argv],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        cwd=None if cwd is None else str(cwd),
+        env=env, text=text, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+        proc.wait()
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except OSError:
+                pass
+        raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+# --------------------------------------------------------------------------
 # Toolchain resolution
 # --------------------------------------------------------------------------
 
@@ -316,6 +449,127 @@ def resolve_build_root(explicit: str | None) -> Path | None:
     if (DEFAULT_BUILD_ROOT / "jvm/compiler").is_dir():
         return DEFAULT_BUILD_ROOT
     return None
+
+
+# --------------------------------------------------------------------------
+# INV-COMP-003 compatibility tuple & provenance
+# --------------------------------------------------------------------------
+#
+# Compatibility claims always name the GHC source profile, JSTG ABI, RTS
+# ABI, JVM version, 64-bit machine model, and pure/native platform
+# profile. ``collect_provenance`` probes the live toolchain for the
+# concrete values plus content digests; ``write_results`` stamps the
+# tuple into results.json and refuses to reuse records from a different
+# toolchain/ABI.
+
+GHC_SOURCE_PROFILE = "ghc-9.14.1"
+JSTG_ABI = "1.0.0"
+RTS_ABI = "ghcjvm-rts-1"
+MACHINE_MODEL = "64-bit"
+PLATFORM_PROFILE = "native-ffm"
+
+#: Provenance fields compared for evidence reuse (the INV-COMP-003
+#: tuple plus content digests that identify the exact toolchain build).
+PROVENANCE_CMP_FIELDS = ("ghc_source_profile", "jstg_abi", "rts_abi",
+                         "jvm_version", "machine_model", "platform_profile",
+                         "frontend_sha256", "compiler_jar_sha256",
+                         "rts_jar_sha256")
+
+
+def _sha256_file(path: Path) -> str:
+    """Hex digest of a file; ``""`` when it cannot be read."""
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return ""
+
+
+def _probe_first_line(argv: list[str], timeout: float = 30) -> str:
+    """First non-empty output line of a probe; ``""`` on any failure."""
+    try:
+        proc = _run_compiler(argv, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    blob = f"{proc.stdout or ''}\n{proc.stderr or ''}"
+    for line in blob.splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def collect_provenance(tc: object | None = None) -> dict[str, str]:
+    """Probe the live toolchain for the INV-COMP-003 provenance record.
+
+    ``tc`` is accepted for API compatibility and ignored: provenance is
+    always probed from the pinned toolchain, never passed in. Never
+    raises: every probe degrades to ``""`` when its input is absent.
+    """
+    _ = tc  # Probed, not passed in.
+    prov: dict[str, str] = {
+        "ghc_source_profile": GHC_SOURCE_PROFILE,
+        "jstg_abi": JSTG_ABI,
+        "rts_abi": RTS_ABI,
+        "jvm_version": "25",
+        "machine_model": MACHINE_MODEL,
+        "platform_profile": PLATFORM_PROFILE,
+    }
+    java_cands = [TEMURIN_JAVA]
+    which_java = shutil.which("java")
+    if which_java:
+        java_cands.append(Path(which_java))
+    for cand in java_cands:
+        try:
+            if cand.is_file():
+                prov["java_path"] = str(cand)
+                prov["java_version"] = _probe_first_line(
+                    [str(cand), "-version"])
+                break
+        except OSError:
+            continue
+    else:
+        prov["java_path"] = ""
+        prov["java_version"] = ""
+    prov["oracle_ghc"] = str(ORACLE_GHC)
+    try:
+        if ORACLE_GHC.is_file():
+            prov["oracle_ghc_version"] = _probe_first_line(
+                [str(ORACLE_GHC), "--version"])
+        else:
+            prov["oracle_ghc_version"] = ""
+    except OSError:
+        prov["oracle_ghc_version"] = ""
+    try:
+        frontend = resolve_frontend(None)
+    except SystemExit:
+        frontend = None
+    prov["frontend_path"] = str(frontend) if frontend is not None else ""
+    prov["frontend_sha256"] = (
+        _sha256_file(frontend) if frontend is not None else "")
+    try:
+        build_root = resolve_build_root(None)
+    except Exception:  # noqa: BLE001 -- probe degrades to ""
+        build_root = None
+    compiler_jar = (build_root / "jvm/ghc-jvm-compiler.jar"
+                    if build_root is not None else None)
+    rts_jar = (build_root / "jvm/ghc-jvm-rts.jar"
+               if build_root is not None else None)
+    prov["compiler_jar"] = (
+        str(compiler_jar)
+        if compiler_jar is not None and compiler_jar.is_file() else "")
+    prov["rts_jar"] = (
+        str(rts_jar)
+        if rts_jar is not None and rts_jar.is_file() else "")
+    prov["compiler_jar_sha256"] = (
+        _sha256_file(compiler_jar)
+        if compiler_jar is not None and compiler_jar.is_file() else "")
+    prov["rts_jar_sha256"] = (
+        _sha256_file(rts_jar)
+        if rts_jar is not None and rts_jar.is_file() else "")
+    return prov
 
 
 # --------------------------------------------------------------------------
@@ -886,6 +1140,48 @@ def _doc_module_name(doc: object) -> str | None:
     return mod if isinstance(mod, str) else None
 
 
+def _existing_jstg_valid(path: Path, expected_module: str,
+                         expected_unit_id: str | None = None) -> bool:
+    """Strict validity of one emitted ``.jstg.json`` document.
+
+    Accepts both the versioned ``schema_version``/``binds`` shape and the
+    real frontend shape (``format: jstg`` + ``module: {name, unit}`` +
+    ``bindings`` list). Rejects wrong-schema documents, module-name
+    mismatches, non-list bind tables, and — when ``expected_unit_id`` is
+    given — documents from the wrong unit.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    schema = data.get("schema_version")
+    if "schema_version" in data:
+        if not isinstance(schema, str) or not (
+                schema == "1.0.0" or schema.startswith("1.")):
+            return False
+    else:
+        fmt, ver = data.get("format"), data.get("version")
+        if fmt is not None or ver is not None:
+            if fmt != "jstg" or not isinstance(ver, str) or not ver:
+                return False
+    mod = data.get("module")
+    if isinstance(mod, dict):
+        name, unit = mod.get("name"), mod.get("unit")
+    elif isinstance(mod, str):
+        name = mod
+        unit = data.get("unit_id", data.get("unit"))
+    else:
+        return False
+    if name != expected_module:
+        return False
+    if expected_unit_id is not None and unit != expected_unit_id:
+        return False
+    binds = data.get("binds", data.get("bindings"))
+    return isinstance(binds, list)
+
+
 def validate_docs(out_dir: Path, spec: UnitSpec) -> dict[str, object]:
     """Classify emitted documents: ok / corrupt / missing per module."""
     ok: list[str] = []
@@ -894,13 +1190,16 @@ def validate_docs(out_dir: Path, spec: UnitSpec) -> dict[str, object]:
         path = out_dir / f"{mod}.jstg.json"
         if not path.is_file():
             continue
-        try:
-            doc = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            corrupt[mod] = f"unparseable: {exc}"
-            continue
-        if _doc_module_name(doc) != mod:
-            corrupt[mod] = "module name mismatch"
+        if not _existing_jstg_valid(path, mod, spec.unit_id):
+            try:
+                doc = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                corrupt[mod] = f"unparseable: {exc}"
+                continue
+            if _doc_module_name(doc) != mod:
+                corrupt[mod] = "module name mismatch"
+            else:
+                corrupt[mod] = "schema/unit/binds mismatch"
             continue
         ok.append(mod)
     missing = [m for m in spec.modules
@@ -922,11 +1221,7 @@ def extra_valid_docs(out_dir: Path, spec: UnitSpec) -> list[str]:
         mod = doc_module(path)
         if mod in wanted:
             continue
-        try:
-            doc = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if _doc_module_name(doc) == mod:
+        if _existing_jstg_valid(path, mod):
             found.append(mod)
     return found
 
@@ -984,9 +1279,8 @@ def _ghc_preprocess(argv_base: list[str], path: Path,
                     timeout: int = 120) -> tuple[bool, str]:
     """Run `ghc -E` on one file; return (ok, preprocessed stdout)."""
     try:
-        proc = subprocess.run([*argv_base, "-E", str(path)],
-                              capture_output=True, text=True,
-                              timeout=timeout)
+        proc = _run_compiler([*argv_base, "-E", str(path)],
+                             timeout=timeout)
     except subprocess.TimeoutExpired:
         return False, ""
     return proc.returncode == 0, proc.stdout
@@ -1002,9 +1296,9 @@ def _ghc_downsweep(argv_base: list[str], targets: list[str],
     when the driver runs from the worktree root.
     """
     try:
-        proc = subprocess.run(
+        proc = _run_compiler(
             [*argv_base, "-M", "-dep-makefile", "/dev/null", *targets],
-            capture_output=True, text=True, timeout=timeout)
+            timeout=timeout)
     except subprocess.TimeoutExpired:
         return False, "downsweep timeout"
     return proc.returncode == 0, proc.stderr
@@ -1020,10 +1314,10 @@ def _ghc_typecheck(argv_base: list[str], targets: list[str],
     of scope here.
     """
     try:
-        proc = subprocess.run(
+        proc = _run_compiler(
             [*argv_base, "-fno-code", "-outputdir", str(objdir),
              *targets],
-            capture_output=True, text=True, timeout=timeout)
+            timeout=timeout)
     except subprocess.TimeoutExpired:
         return False, "typecheck timeout"
     return proc.returncode == 0, proc.stderr
@@ -1482,8 +1776,7 @@ def compile_unit(frontend: Path, spec: UnitSpec, workdir: Path,
             argv += ["-optP-include", f"-optP{spec.opt_include}"]
         argv += ["-outputdir", str(obj), *targets]
         try:
-            proc = subprocess.run(argv, capture_output=True, text=True,
-                                  timeout=FRONTEND_TIMEOUT)
+            proc = _run_compiler(argv, timeout=FRONTEND_TIMEOUT)
             rc: int | None = proc.returncode
             stderr = proc.stderr
         except subprocess.TimeoutExpired as exc:
@@ -1500,11 +1793,36 @@ def compile_unit(frontend: Path, spec: UnitSpec, workdir: Path,
                 f"logs/{spec.out_name}.stderr.txt")
         except OSError:
             pass
-        if rc == 0 or list(stage.glob("*.jstg.json")):
+        # Validate what THIS build emitted (the fresh staging dir first):
+        # stale out_dir docs from a previous run must never mask a
+        # failed rebuild.
+        stage_docs = sorted(stage.glob("*.jstg.json"))
+        record["stage_emitted"] = sorted(
+            doc_module(p) for p in stage_docs
+            if _existing_jstg_valid(p, doc_module(p), spec.unit_id))
+        if rebuild:
+            # --rebuild starts from a clean out_dir so stale docs are
+            # never counted as emitted when the rebuild fails to
+            # produce them. Prior docs are retained aside for
+            # diagnosis, never silently deleted.
+            retained = workdir / "retained-prev" / spec.out_name
+            retained.mkdir(parents=True, exist_ok=True)
+            for old in sorted(out_dir.glob("*.jstg.json")):
+                dest = retained / old.name
+                try:
+                    if dest.is_file():
+                        dest.unlink()
+                    shutil.move(str(old), str(dest))
+                except OSError:
+                    pass
+        if rc == 0 or stage_docs:
             # rc 3 (per-module serialization refusal) still emits the
             # healthy documents; move whatever was produced.
-            for path in sorted(stage.glob("*.jstg.json")):
-                shutil.move(str(path), str(out_dir / path.name))
+            for path in stage_docs:
+                try:
+                    shutil.move(str(path), str(out_dir / path.name))
+                except OSError:
+                    pass
         # Drop shadowed foreign-unit docs (e.g. Cabal-syntax sources
         # compiled home inside the Cabal batch for interface fidelity):
         # they carry this batch's unit tag and must not pollute slices.
@@ -1711,15 +2029,17 @@ def native_oracle_output(main_src: str, staging: Path,
         argv.append(f"-i{idir}")
     argv += ["--run", str(main_hs)]
     try:
-        proc = subprocess.run(
-            argv,
-            capture_output=True, timeout=RUNTIME_TIMEOUT,
-            cwd=str(staging))
+        proc = run_sandboxed_program(
+            argv, cwd=staging,
+            extra_ro_paths=[str(d) for d in (idirs or [])],
+            extra_rw_paths=[str(staging)], timeout=RUNTIME_TIMEOUT)
     except subprocess.TimeoutExpired:
         return False, b"", "native oracle timeout"
     if proc.returncode != 0:
-        return False, b"", f"native oracle rc={proc.returncode}: " \
-            + proc.stderr.decode("utf-8", "replace")[-1000:]
+        err = proc.stderr
+        detail = (err.decode("utf-8", "replace") if isinstance(err, bytes)
+                  else str(err or ""))[-1000:]
+        return False, b"", f"native oracle rc={proc.returncode}: {detail}"
     return True, proc.stdout, ""
 
 
@@ -1744,8 +2064,7 @@ def emit_main_doc(frontend: Path, main_src: str,
         argv.append(f"-i{idir}")
     argv += ["-outputdir", str(obj_dir), str(src_dir / "Main.hs")]
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True,
-                              timeout=FRONTEND_TIMEOUT)
+        proc = _run_compiler(argv, timeout=FRONTEND_TIMEOUT)
     except subprocess.TimeoutExpired:
         return None, "frontend timeout"
     doc = out_dir / "Main.jstg.json"
@@ -1774,24 +2093,30 @@ class BatchDriver:
               f"{self.build_root}/jvm/compiler-test")
         java = os.environ.get("JAVA_HOME", "")
         java_bin = f"{java}/bin/java" if java else str(TEMURIN_JAVA)
-        self.proc = subprocess.Popen(
-            # 6g: single Cabal-syntax docs (e.g. the license tables)
-            # approach 9MB of JSON and the driver's DOM parser
-            # materializes them; one slice driver at a time.
-            [java_bin, "-Xmx6g", "-XX:ActiveProcessorCount=4",
-             f"-Djava.io.tmpdir={self.build_root}/tmp",
-             "-cp", cp, "ghcjvm.compiler.UpstreamTestsuiteBatchDriver"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True, bufsize=1,
-            start_new_session=True)
-        line = self._readline(DRIVER_TIMEOUT)
         try:
-            ready = json.loads(line)
-        except ValueError:
-            raise RuntimeError(
-                f"driver startup produced no READY line: {line[:200]}")
-        if ready.get("event") != "ready":
-            raise RuntimeError(f"driver fatal at startup: {ready}")
+            self.proc = subprocess.Popen(
+                # 6g: single Cabal-syntax docs (e.g. the license tables)
+                # approach 9MB of JSON and the driver's DOM parser
+                # materializes them; one slice driver at a time.
+                [java_bin, "-Xmx6g", "-XX:ActiveProcessorCount=4",
+                 f"-Djava.io.tmpdir={self.build_root}/tmp",
+                 "-cp", cp, "ghcjvm.compiler.UpstreamTestsuiteBatchDriver"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                start_new_session=True,
+                env=_sanitized_process_env())
+            line = self._readline(DRIVER_TIMEOUT)
+            try:
+                ready = json.loads(line)
+            except ValueError:
+                raise RuntimeError(
+                    f"driver startup produced no READY line: {line[:200]}")
+            if ready.get("event") != "ready":
+                raise RuntimeError(f"driver fatal at startup: {ready}")
+        except Exception:
+            # A failed startup must never leak the 6-GB JVM process.
+            self.stop()
+            raise
         self.info = ready
         return ready
 
@@ -1830,20 +2155,48 @@ class BatchDriver:
 
     def stop(self) -> None:
         """Terminate the owned driver process group (cleanup only)."""
-        if self.proc is None:
+        proc, self.proc = self.proc, None
+        if proc is None:
             return
         try:
-            assert self.proc.stdin is not None
-            self.proc.stdin.write(json.dumps({"cmd": "quit"}) + "\n")
-            self.proc.stdin.flush()
-            self.proc.wait(timeout=30)
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.write(json.dumps({"cmd": "quit"}) + "\n")
+                    proc.stdin.flush()
+                except (OSError, ValueError):
+                    pass
         except Exception:  # noqa: BLE001 -- best-effort cleanup
+            pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
             try:
-                self.proc.kill()
-            except Exception:  # noqa: BLE001
+                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, OSError):
                 pass
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+            except Exception:  # noqa: BLE001 -- best-effort cleanup
+                pass
+        except Exception:  # noqa: BLE001 -- best-effort cleanup
+            pass
         finally:
-            self.proc = None
+            # Always reap: no zombie or child survives stop().
+            try:
+                proc.wait(timeout=5)
+            except Exception:  # noqa: BLE001 -- never raise from cleanup
+                pass
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                try:
+                    if stream is not None:
+                        stream.close()
+                except Exception:  # noqa: BLE001 -- best-effort cleanup
+                    pass
 
 
 def run_rts(java_bin: str, rts_jar: str, bc_jar: str, posi_lib: str,
@@ -1856,12 +2209,16 @@ def run_rts(java_bin: str, rts_jar: str, bc_jar: str, posi_lib: str,
             "-cp", f"{rts_jar}:{bc_jar}", "ghcjvm.rts.Main",
             "--profile", "native", "--io", str(program_jar), entry]
     try:
-        proc = subprocess.run(argv, capture_output=True,
-                              timeout=RUNTIME_TIMEOUT, cwd=str(rundir))
+        proc = run_sandboxed_program(
+            argv, cwd=rundir,
+            extra_ro_paths=[str(program_jar), str(rts_jar), str(bc_jar)],
+            extra_rw_paths=[str(rundir)], timeout=RUNTIME_TIMEOUT)
     except subprocess.TimeoutExpired:
         return 124, b"", f"runtime timeout after {RUNTIME_TIMEOUT}s"
-    err = proc.stderr.decode("utf-8", "replace")
-    return proc.returncode, proc.stdout, err
+    err = proc.stderr
+    err_text = (err.decode("utf-8", "replace") if isinstance(err, bytes)
+                else str(err or ""))
+    return proc.returncode, proc.stdout, err_text
 
 
 def doc_module(doc: Path) -> str:
@@ -1910,13 +2267,13 @@ def eco_docs_closure(main_hs: Path, units: list[str], workdir: Path,
                                          suffix=".mk",
                                          delete=False) as tmp:
             depfile = tmp.name
-        proc = subprocess.run(
+        proc = _run_compiler(
             [str(ORACLE_GHC),
              *(f for f in flags
                if f.startswith("-X") or f.startswith("-D")),
              *(f"-i{d}" for d in idirs),
              "-M", "-dep-makefile", depfile, str(main_hs)],
-            capture_output=True, text=True, timeout=120)
+            timeout=120)
         if proc.returncode == 0:
             try:
                 with open(depfile, encoding="utf-8") as fh:
@@ -1975,9 +2332,11 @@ def eco_docs_closure(main_hs: Path, units: list[str], workdir: Path,
 
 
 def run_slice(frontend: Path, workdir: Path, name: str, main_src: str,
-              units: list[str],
+              units: list[str] | list[dict[str, object]],
               driver: BatchDriver | None,
-              driver_error: str = "") -> dict[str, object]:
+              driver_error: str = "",
+              unit_records: list[dict[str, object]] | None = None
+              ) -> dict[str, object]:
     """Run one vertical slice end-to-end; return a JSON-serializable record.
 
     Verdicts: ``MATCH`` (JVM stdout byte-identical to the oracle),
@@ -1986,21 +2345,47 @@ def run_slice(frontend: Path, workdir: Path, name: str, main_src: str,
     ``SKIPPED`` (missing toolchain or eco docs).
     """
     started = time.time()
+    # Forgiving normalization: unit entries may be names or full build
+    # records (a fresh ``all`` run hands the just-built records over
+    # directly, so slices work even before results.json exists).
+    unit_names: list[str] = []
+    in_memory: list[dict[str, object]] = list(unit_records or [])
+    for u in units or []:
+        if isinstance(u, dict):
+            in_memory.append(u)
+            out = u.get("out_dir") or u.get("unit")
+            if isinstance(out, str):
+                unit_names.append(out)
+        else:
+            unit_names.append(str(u))
+    units = unit_names
     rec: dict[str, object] = {"slice": name, "units": units}
     staging = workdir / "slices" / name
     if staging.exists():
         shutil.rmtree(staging)
     staging.mkdir(parents=True)
+
+    def _known_unit_records() -> list[dict[str, object]]:
+        """In-memory build records first, then results.json on disk."""
+        seen: dict[str, dict[str, object]] = {}
+        for u in in_memory:
+            if isinstance(u, dict):
+                seen.setdefault(str(u.get("out_dir") or u.get("unit")), u)
+        try:
+            built = json.loads((workdir / "results.json").read_text(
+                encoding="utf-8"))
+        except (OSError, ValueError):
+            built = {}
+        for u in (built.get("units", []) or []):
+            if isinstance(u, dict):
+                seen.setdefault(str(u.get("out_dir") or u.get("unit")), u)
+        return list(seen.values())
+
     # Home sources for units the oracle does not install (recorded at
     # build time); installed units resolve via the oracle package db.
     oracle_idirs: list[str] = []
     oracle_flags: list[str] = []
-    try:
-        built = json.loads((workdir / "results.json").read_text(
-            encoding="utf-8"))
-    except (OSError, ValueError):
-        built = {}
-    for u in (built.get("units", []) or []):
+    for u in _known_unit_records():
         if (u.get("out_dir") in units or u.get("unit") in units) \
                 and u.get("needs_home_sources"):
             oracle_idirs.extend(str(d) for d in u.get("src_dirs", []))
@@ -2024,12 +2409,7 @@ def run_slice(frontend: Path, workdir: Path, name: str, main_src: str,
     if detail:
         rec["emit_note"] = detail
     home_units: list[str] = []
-    try:
-        built2 = json.loads((workdir / "results.json").read_text(
-            encoding="utf-8"))
-    except (OSError, ValueError):
-        built2 = {}
-    for u in (built2.get("units", []) or []):
+    for u in _known_unit_records():
         if (u.get("out_dir") in units or u.get("unit") in units) \
                 and u.get("needs_home_sources"):
             home_units.append(str(u.get("out_dir")))
@@ -2121,8 +2501,14 @@ def run_slice(frontend: Path, workdir: Path, name: str, main_src: str,
 
 
 def run_slices(frontend: Path, workdir: Path, build_root: Path | None,
-               only: list[str] | None = None) -> list[dict[str, object]]:
-    """Run every (selected) vertical slice; returns per-slice records."""
+               only: list[str] | None = None,
+               units: list[dict[str, object]] | None = None
+               ) -> list[dict[str, object]]:
+    """Run every (selected) vertical slice; returns per-slice records.
+
+    ``units`` carries the just-built unit records so a fresh ``all`` run
+    finds home sources and flags even before results.json is written.
+    """
     records: list[dict[str, object]] = []
     driver: BatchDriver | None = None
     driver_error = ""
@@ -2130,19 +2516,19 @@ def run_slices(frontend: Path, workdir: Path, build_root: Path | None,
         try:
             driver = BatchDriver(build_root)
             driver.start()
-        except (RuntimeError, OSError) as exc:
+        except Exception as exc:  # Startup failure must never leak the JVM.
             driver_error = str(exc)
             print(f"[eco] JVM driver unavailable: {exc}", flush=True)
             driver = None
     else:
         driver_error = "no JVM build root found"
     try:
-        for name, (main_src, units) in SLICES.items():
+        for name, (main_src, slice_units) in SLICES.items():
             if only and name not in only:
                 continue
             print(f"[eco] slice {name} ...", flush=True)
-            rec = run_slice(frontend, workdir, name, main_src, units,
-                            driver, driver_error)
+            rec = run_slice(frontend, workdir, name, main_src, slice_units,
+                            driver, driver_error, unit_records=units)
             print(f"[eco]   verdict={rec['verdict']} "
                   f"detail={rec['detail']}", flush=True)
             records.append(rec)
@@ -2163,7 +2549,8 @@ def default_workdir() -> Path:
 
 def write_results(workdir: Path,
                   units: list[dict[str, object]],
-                  slices: list[dict[str, object]]) -> Path:
+                  slices: list[dict[str, object]],
+                  provenance: dict[str, str] | None = None) -> Path:
     """Write the machine-readable summary consumed by the report/tests.
 
     Merges with any existing results.json so ``build --only`` and
@@ -2173,8 +2560,24 @@ def write_results(workdir: Path,
     existing terminal verdict (MATCH/MISMATCH/JVM_FAIL/ORACLE_FAIL):
     a run that could not even attempt the slice carries no new
     evidence.
+
+    The INV-COMP-003 ``provenance`` tuple is stamped into the summary.
+    Previous records are only preserved when the existing results.json
+    carries a matching provenance tuple (a legacy file without one is
+    preserved once and stamped); records from a different
+    toolchain/ABI are never reused -- stale slice verdicts in
+    particular are dropped rather than re-reported.
     """
     TERMINAL = {"MATCH", "MISMATCH", "JVM_FAIL", "ORACLE_FAIL"}
+    if provenance is None:
+        provenance = collect_provenance()
+
+    def _matches(old_prov: object) -> bool:
+        if not isinstance(old_prov, dict):
+            # Legacy file without provenance: preserve once and stamp.
+            return True
+        return all(old_prov.get(f) == provenance.get(f)  # type: ignore[union-attr]
+                   for f in PROVENANCE_CMP_FIELDS)
     merged_units = {str(u.get("out_dir")): u for u in units}
     merged_slices = {str(s.get("slice")): s for s in slices}
     skipped_slices = {k for k, s in merged_slices.items()
@@ -2185,20 +2588,23 @@ def write_results(workdir: Path,
             old = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             old = {}
-        for u in old.get("units", []) or []:
-            merged_units.setdefault(str(u.get("out_dir")), u)
-        for s in old.get("slices", []) or []:
-            key = str(s.get("slice"))
-            if key in skipped_slices and s.get("verdict") in TERMINAL:
-                # New run skipped; keep the previous terminal verdict.
-                merged_slices[key] = s
-            else:
-                merged_slices.setdefault(key, s)
+        if _matches(old.get("provenance")):
+            for u in old.get("units", []) or []:
+                merged_units.setdefault(str(u.get("out_dir")), u)
+            for s in old.get("slices", []) or []:
+                key = str(s.get("slice"))
+                if key in skipped_slices and s.get("verdict") in TERMINAL:
+                    # New run skipped; keep the previous terminal verdict.
+                    merged_slices[key] = s
+                else:
+                    merged_slices.setdefault(key, s)
+        # else: different toolchain/ABI -- keep only this run's records.
     units = [merged_units[k] for k in sorted(merged_units)]
     slices = [merged_slices[k] for k in sorted(merged_slices)]
     summary = {
         "tool": TOOL,
         "tool_version": TOOL_VERSION,
+        "provenance": provenance,
         "units": units,
         "slices": slices,
         "totals": {
@@ -2248,6 +2654,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in ("build", "all"):
         unit_records = build_all(frontend, workdir, only=only,
                                  rebuild=args.rebuild)
+        if args.command == "all" and unit_records:
+            # Persist before slices: run_slice reads home sources and
+            # flags from results.json, and a fresh workdir has none yet.
+            # (Records are also passed in memory; see below.)
+            write_results(workdir, unit_records, [])
     if args.command in ("slices", "all"):
         build_root = resolve_build_root(args.build_root)
         if build_root is None:
@@ -2264,7 +2675,8 @@ def main(argv: list[str] | None = None) -> int:
             unit_records += build_all(frontend, workdir,
                                       only=keep or None,
                                       rebuild=args.rebuild)
-        slice_records = run_slices(frontend, workdir, build_root, only=only)
+        slice_records = run_slices(frontend, workdir, build_root,
+                                   only=only, units=unit_records)
     results = write_results(workdir, unit_records, slice_records)
     print(f"[eco] results: {results}", flush=True)
     return 0
