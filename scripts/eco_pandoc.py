@@ -21,19 +21,24 @@ One heavy job at a time: frontend/compiler/JVM steps run sequentially with
 bounded timeouts; children run argv-style with process-group cleanup.
 
 Exit status: 0 success; 1 build/run/admission mismatch failure; 2 usage or
-missing-input environment failure.
+missing-input environment failure; 143 on SIGTERM (130 on SIGINT) after
+ending every tracked nested child session.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 TOOL = "eco_pandoc.py"
@@ -427,17 +432,198 @@ def child_env() -> dict[str, str]:
     return env
 
 
+#: Process-group ids of live nested child sessions (every child runs
+#: with ``start_new_session=True``, so an outer supervisor's process-group
+#: kill cannot reach them). ``_child_session_scope`` registers each child
+#: session on spawn and unregisters it on completion; ``_handle_termination``
+#: ends every registered group when the coordinator is told to stop, so a
+#: nested child can never survive its parent's timeout supervisor.
+_ACTIVE_CHILD_PGIDS: set[int] = set()
+
+#: Seconds a terminating coordinator gives each nested child session to
+#: exit on SIGTERM before escalating to SIGKILL (bounded: the handler must
+#: not hang shutdown).
+_TERMINATION_GRACE = 2.0
+
+
+def _handle_termination(signum: int, _frame: object) -> None:
+    """End every tracked nested child session, then exit 128+signum.
+
+    Installed for SIGTERM/SIGINT in ``main``: each tracked process group
+    gets SIGTERM, a bounded grace poll, then SIGKILL for survivors. Never
+    raises anything but ``SystemExit`` (a handler failure must not leave a
+    half-killed child behind an unrelated traceback).
+    """
+    for pgid in sorted(_ACTIVE_CHILD_PGIDS):
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except OSError:
+            continue
+    deadline = time.monotonic() + _TERMINATION_GRACE
+    for pgid in sorted(_ACTIVE_CHILD_PGIDS):
+        try:
+            while time.monotonic() < deadline:
+                try:
+                    os.killpg(pgid, 0)
+                except OSError:
+                    break
+                time.sleep(0.05)
+            else:
+                try:
+                    os.killpg(pgid, 0)
+                except OSError:
+                    continue
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+    raise SystemExit(128 + signum)
+
+
+@contextlib.contextmanager
+def _child_session_scope() -> Iterator[Callable[..., None]]:
+    """Register nested child sessions for ``_handle_termination``.
+
+    Yields a ``started`` callback (called with the ``Popen``, plus any
+    extra positional arguments the spawner passes, as
+    ``jvm_sandbox.launch`` does with ``(proc, work)``); every registered
+    pgid is unregistered on exit, including timeouts and failures.
+    """
+    box: list[int] = []
+
+    def _started(proc: object, *_args: object) -> None:
+        pid = getattr(proc, "pid", None)
+        if isinstance(pid, int):
+            box.append(pid)
+            _ACTIVE_CHILD_PGIDS.add(pid)
+
+    try:
+        yield _started
+    finally:
+        for pid in box:
+            _ACTIVE_CHILD_PGIDS.discard(pid)
+
+
+@contextlib.contextmanager
+def _child_env_process_scope() -> Iterator[None]:
+    """Run a non-``env``-aware spawn under ``child_env()``.
+
+    Some helper spawns (notably the ``otool`` probe inside
+    ``jvm_sandbox.native_inputs``) inherit the process environment. This
+    scope swaps ``os.environ`` for ``child_env()`` for exactly the wrapped
+    call, so the child observes the credential-stripped environment, then
+    restores the original mapping. The driver spawns children
+    sequentially from one thread, so no other thread can observe the
+    swapped mapping.
+    """
+    saved = dict(os.environ)
+    os.environ.clear()
+    os.environ.update(child_env())
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def _cap_output(data: bytes | None, stream: str,
+                timed_out: bool = False) -> bytes | None:
+    """Enforce the shared capture-integrity cap (never silently clip)."""
+    import procgroup  # noqa: E402  -- capture-cap constants live there
+
+    if data is not None and len(data) > procgroup.MAX_CAPTURE_BYTES:
+        raise procgroup.CaptureTruncatedError(
+            stream, len(data), timed_out=timed_out)
+    return data
+
+
+def _spawn_tracked(argv: list[str], *, cwd: str, timeout: float,
+                   env: dict[str, str]) -> subprocess.CompletedProcess:
+    """Run one child in a new session, tracked while it is alive.
+
+    ``Popen(..., start_new_session=True)`` puts the child (and any
+    grandchildren it spawns) in its own process group; the pgid (== the
+    child pid) is registered in ``_ACTIVE_CHILD_PGIDS`` from spawn until
+    reap, so ``_handle_termination`` can end it when the coordinator is
+    told to stop. On timeout the whole group is SIGKILLed, the pipes are
+    drained with a bounded wait, and ``subprocess.TimeoutExpired`` (with
+    the drained output attached) is raised, mirroring ``procgroup.run``;
+    captured streams obey the same capture-integrity cap.
+    """
+    import procgroup  # noqa: E402  -- timeout/cap constants live there
+
+    proc = subprocess.Popen(
+        argv, cwd=cwd, env=env, text=False,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        start_new_session=True)
+    _ACTIVE_CHILD_PGIDS.add(proc.pid)
+    try:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            out, err = exc.output, exc.stderr
+            try:
+                drained = proc.communicate(
+                    timeout=procgroup.CLEANUP_TIMEOUT)
+                if drained[0] is not None:
+                    out = drained[0]
+                if drained[1] is not None:
+                    err = drained[1]
+            except subprocess.TimeoutExpired as cleanup:
+                for stream in (proc.stdout, proc.stderr):
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except OSError:
+                            pass
+                try:
+                    proc.wait(timeout=procgroup.CLEANUP_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    pass
+                if cleanup.stdout is not None:
+                    out = cleanup.stdout
+                if cleanup.stderr is not None:
+                    err = cleanup.stderr
+            out = _cap_output(out, "stdout", timed_out=True)
+            err = _cap_output(err, "stderr", timed_out=True)
+            raise subprocess.TimeoutExpired(
+                exc.cmd, exc.timeout, output=out, stderr=err) from None
+        return subprocess.CompletedProcess(
+            argv, proc.returncode,
+            _cap_output(out, "stdout"), _cap_output(err, "stderr"))
+    finally:
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        _ACTIVE_CHILD_PGIDS.discard(proc.pid)
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=procgroup.CLEANUP_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                pass
+
+
 def run_child(argv: list[str], cwd: Path, timeout: float,
               extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
-    """Run one child argv-style with process-group cleanup and a hard cap."""
-    import procgroup  # noqa: E402  -- sibling-script process-group runner
+    """Run one child argv-style with process-group cleanup and a hard cap.
 
+    The child session is tracked in ``_ACTIVE_CHILD_PGIDS`` while it runs,
+    so an outer SIGTERM/SIGINT of this coordinator also ends the child.
+    """
     env = child_env()
     if extra_env:
         env.update(extra_env)
     try:
-        return procgroup.run(argv, cwd=str(cwd), timeout=timeout, env=env,
-                             text=False)
+        return _spawn_tracked(argv, cwd=str(cwd), timeout=timeout, env=env)
     except subprocess.TimeoutExpired as exc:
         raise StepError(f"timeout after {timeout:g}s: {argv[0]}") from exc
 
@@ -897,10 +1083,14 @@ def run_native(binary: Path, work: Path) -> bytes:
     import jvm_sandbox  # noqa: E402  -- generated programs run sandboxed
 
     _ = work  # launch owns its private run dir; kept for driver symmetry
-    readable = jvm_sandbox.native_inputs(Path(binary))
-    rec = jvm_sandbox.launch([str(binary)], readable=readable,
-                             timeout=RUN_TIMEOUT, cpu_seconds=RUN_TIMEOUT,
-                             jdk=None)
+    # native_inputs' otool probe inherits the process environment: run it
+    # under the credential-stripped child environment.
+    with _child_env_process_scope():
+        readable = jvm_sandbox.native_inputs(Path(binary))
+    with _child_session_scope() as started:
+        rec = jvm_sandbox.launch([str(binary)], readable=readable,
+                                 timeout=RUN_TIMEOUT, cpu_seconds=RUN_TIMEOUT,
+                                 jdk=None, started=started)
     if rec.status != 0 or rec.ended is not None:
         err = (rec.stderr or b"").decode("utf-8", "replace")
         raise StepError(
@@ -921,9 +1111,10 @@ def run_jvm(inv: dict, jar: Path, entry: str, work: Path) -> tuple[bytes, str]:
             f"-Dghcjvm.posi.lib={posi}", "-Xmx1g",
             "-cp", str(rts), "ghcjvm.rts.Main",
             "--profile", "native", "--io", str(jar), entry]
-    rec = jvm_sandbox.launch(argv, readable=[rts, jar, posi],
-                             timeout=RUN_TIMEOUT, cpu_seconds=RUN_TIMEOUT,
-                             jdk=java.parent.parent)
+    with _child_session_scope() as started:
+        rec = jvm_sandbox.launch(argv, readable=[rts, jar, posi],
+                                 timeout=RUN_TIMEOUT, cpu_seconds=RUN_TIMEOUT,
+                                 jdk=java.parent.parent, started=started)
     if rec.status != 0 or rec.ended is not None:
         err = rec.stderr.decode("utf-8", "replace") if rec.stderr else ""
         raise StepError(
@@ -988,13 +1179,13 @@ BLOCKER_HINTS: dict[str, str] = {
     "utf8-string": "source absent offline; transitive-only (needs vendored sources + admission triage)",
     "citeproc": "source absent offline; large pure codebase, untested against admission",
     "citeproc-bin": "executable output of citeproc (same sources; not a library)",
-    "skylighting": "source absent offline; needs regex-pcre C library (INV-FFI-001 ADR required)",
-    "skylighting-core": "source absent offline; needs regex-pcre C library (INV-FFI-001 ADR required)",
-    "skylighting-format-ansi": "transitive via skylighting; needs regex-pcre C library (INV-FFI-001 ADR required)",
-    "skylighting-format-blaze-html": "transitive via skylighting; needs regex-pcre C library (INV-FFI-001 ADR required)",
-    "skylighting-format-context": "transitive via skylighting; needs regex-pcre C library (INV-FFI-001 ADR required)",
-    "skylighting-format-latex": "transitive via skylighting; needs regex-pcre C library (INV-FFI-001 ADR required)",
-    "skylighting-format-typst": "transitive via skylighting; needs regex-pcre C library (INV-FFI-001 ADR required)",
+    "skylighting": "source absent offline; needs skylighting-core / xml-conduit / aeson / attoparsec (Template Haskell + text/bytestring stack)",
+    "skylighting-core": "source absent offline; needs skylighting-core / xml-conduit / aeson / attoparsec (Template Haskell + text/bytestring stack)",
+    "skylighting-format-ansi": "source absent offline; needs skylighting-core / xml-conduit / aeson / attoparsec (Template Haskell + text/bytestring stack)",
+    "skylighting-format-blaze-html": "source absent offline; needs skylighting-core / xml-conduit / aeson / attoparsec (Template Haskell + text/bytestring stack)",
+    "skylighting-format-context": "source absent offline; needs skylighting-core / xml-conduit / aeson / attoparsec (Template Haskell + text/bytestring stack)",
+    "skylighting-format-latex": "source absent offline; needs skylighting-core / xml-conduit / aeson / attoparsec (Template Haskell + text/bytestring stack)",
+    "skylighting-format-typst": "source absent offline; needs skylighting-core / xml-conduit / aeson / attoparsec (Template Haskell + text/bytestring stack)",
     "regex-base": "source absent offline; pure Haskell regex (candidate next slice)",
     "regex-tdfa": "source absent offline; pure Haskell regex (candidate next slice)",
     "texmath": "source absent offline; needs xml + parsec (parsec now available)",
@@ -1117,7 +1308,7 @@ BLOCKER_HINTS: dict[str, str] = {
     "th-lift": "source absent offline; TH lifting (needs TH execution review on JVM)",
     "th-lift-instances": "source absent offline; TH lifting (needs TH execution review on JVM)",
     "file-embed": "source absent offline; needs TH file embedding (TH execution on JVM untested)",
-    "pretty-show": "source absent offline; needs ghc-lib-parser",
+    "pretty-show": "source absent offline; needs haskell-lexer",
     "prettyprinter": "transitive CLI/terminal stack (out of slice scope)",
     "prettyprinter-ansi-terminal": "transitive CLI/terminal stack (out of slice scope)",
     "ansi-terminal": "transitive CLI/terminal stack (out of slice scope)",
@@ -1484,6 +1675,11 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         print(f"{TOOL}: unknown steps: {','.join(unknown)}", file=sys.stderr)
         return 2
+    # Nested children run in their own sessions (invisible to an outer
+    # supervisor's process-group kill), so a SIGTERM/SIGINT of this
+    # coordinator must also end every tracked child session (exit 143/130).
+    signal.signal(signal.SIGTERM, _handle_termination)
+    signal.signal(signal.SIGINT, _handle_termination)
     if args.work_dir:
         work = Path(args.work_dir)
         work.mkdir(parents=True, exist_ok=True)

@@ -203,7 +203,7 @@ Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit
 
 - unicode-transforms-0.4.0.1
 
-### blocked: source absent offline; needs ghc-lib-parser
+### blocked: source absent offline; needs haskell-lexer
 
 - pretty-show-1.10
 
@@ -232,10 +232,15 @@ Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit
 
 - doclayout-0.5.0.1
 
-### blocked: source absent offline; needs regex-pcre C library (INV-FFI-001 ADR required)
+### blocked: source absent offline; needs skylighting-core / xml-conduit / aeson / attoparsec (Template Haskell + text/bytestring stack)
 
 - skylighting-0.14.7
 - skylighting-core-0.14.7
+- skylighting-format-ansi-0.1
+- skylighting-format-blaze-html-0.1.1.3
+- skylighting-format-context-0.1.0.2
+- skylighting-format-latex-0.1
+- skylighting-format-typst-0.1
 
 ### blocked: source absent offline; needs splitmix C or pure fallback
 
@@ -387,14 +392,6 @@ Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit
 ### blocked: transitive via scientific; needs integer closure
 
 - integer-logarithms-1.0.4
-
-### blocked: transitive via skylighting; needs regex-pcre C library (INV-FFI-001 ADR required)
-
-- skylighting-format-ansi-0.1
-- skylighting-format-blaze-html-0.1.1.3
-- skylighting-format-context-0.1.0.2
-- skylighting-format-latex-0.1
-- skylighting-format-typst-0.1
 
 ### blocked: transitive via typst (generated symbol tables)
 

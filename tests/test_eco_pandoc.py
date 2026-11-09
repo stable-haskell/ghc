@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -185,21 +187,70 @@ class TestRunHealth(unittest.TestCase):
         binary = Path("/tmp/fakebin-native-xhtml")
         readable = [binary, Path("/nix/store/fakelib")]
         rec = self._record(stdout=b"<p>ok</p>")
+        seen_env: dict[str, dict[str, str]] = {}
+
+        def fake_native_inputs(executable: Path) -> list[Path]:
+            # The otool probe inherits the process environment: snoop what
+            # it observes while the credential is present ambiently.
+            seen_env["probe"] = dict(os.environ)
+            self.assertEqual(executable, binary)
+            return readable
+
         with unittest.mock.patch.object(
                 jvm_sandbox, "native_inputs",
-                return_value=readable) as native_inputs, \
+                side_effect=fake_native_inputs) as native_inputs, \
              unittest.mock.patch.object(jvm_sandbox, "launch",
-                                        return_value=rec) as launch:
+                                        return_value=rec) as launch, \
+             unittest.mock.patch.dict(os.environ,
+                                      {"OPENAI_API_KEY": "sk-x"}):
             out = eco_pandoc.run_native(binary, Path("/tmp"))
+            # The scope must restore the ambient mapping afterwards.
+            self.assertEqual(os.environ.get("OPENAI_API_KEY"), "sk-x")
         self.assertEqual(out, b"<p>ok</p>")
         native_inputs.assert_called_once_with(binary)
-        launch.assert_called_once_with(
-            [str(binary)], readable=readable,
-            timeout=eco_pandoc.RUN_TIMEOUT,
-            cpu_seconds=eco_pandoc.RUN_TIMEOUT, jdk=None)
+        self.assertEqual(seen_env["probe"]["LC_ALL"], "C")
+        self.assertNotIn("OPENAI_API_KEY", seen_env["probe"])
+        launch.assert_called_once()
+        (got_argv,), launch_kw = launch.call_args
+        self.assertEqual(got_argv, [str(binary)])
+        self.assertEqual(launch_kw["readable"], readable)
+        self.assertEqual(launch_kw["timeout"], eco_pandoc.RUN_TIMEOUT)
+        self.assertEqual(launch_kw["cpu_seconds"], eco_pandoc.RUN_TIMEOUT)
+        self.assertIsNone(launch_kw["jdk"])
+        self.assertTrue(callable(launch_kw["started"]))
 
 
 class TestChildEnv(unittest.TestCase):
+    def test_run_child_passes_sanitized_env(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="eco-env-") as td, \
+             unittest.mock.patch.dict(
+                 os.environ,
+                 {"OPENAI_API_KEY": "sk-x",
+                  "NIX_LDFLAGS": "-L/nix/store/x"}):
+            proc = eco_pandoc.run_child(
+                ["sh", "-c", "echo key=$OPENAI_API_KEY; echo ld=$NIX_LDFLAGS"],
+                Path(td), timeout=60)
+        out = (proc.stdout or b"").decode("utf-8", "replace")
+        self.assertEqual(proc.returncode, 0)
+        self.assertNotIn("sk-x", out)
+        self.assertIn("-L/nix/store/x", out)
+        self.assertEqual(eco_pandoc._ACTIVE_CHILD_PGIDS, set())
+
+    def test_run_child_timeout_kills_group(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="eco-tmo-") as td:
+            before = set(eco_pandoc._ACTIVE_CHILD_PGIDS)
+            with self.assertRaises(eco_pandoc.StepError):
+                eco_pandoc.run_child(["sleep", "30"], Path(td), timeout=1)
+            self.assertEqual(eco_pandoc._ACTIVE_CHILD_PGIDS, before)
+
+    def test_run_child_capture_cap_refuses_clip(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="eco-cap-") as td:
+            with self.assertRaises(procgroup.CaptureTruncatedError):
+                eco_pandoc.run_child(
+                    ["sh", "-c", "head -c 20000000 /dev/zero"],
+                    Path(td), timeout=60)
+            self.assertEqual(eco_pandoc._ACTIVE_CHILD_PGIDS, set())
+
     def test_child_env_strips_credentials(self) -> None:
         seed = {
             "OPENAI_API_KEY": "sk-x",
@@ -217,6 +268,91 @@ class TestChildEnv(unittest.TestCase):
         self.assertEqual(env["NIX_LDFLAGS"], "-L/nix/store/x")
         self.assertEqual(env["LC_ALL"], "C")
         self.assertEqual(env["TZ"], "UTC")
+
+
+class TestChildSessionCleanup(unittest.TestCase):
+    """An outer SIGTERM/SIGINT must end nested child sessions (P1).
+
+    Every driver child runs with ``start_new_session=True``, so an outer
+    supervisor's process-group kill cannot reach them; the coordinator
+    tracks active child pgids and ends them in its termination handler.
+    """
+
+    def test_outer_sigterm_cleans_up_active_child_pgids(self) -> None:
+        procs = [
+            subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                start_new_session=True, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL),
+            # A child that ignores SIGTERM must still not survive: the
+            # handler escalates to SIGKILL after its bounded grace. The
+            # readiness byte proves the child installed SIG_IGN before the
+            # handler fires (no startup race: an unstarted child dies of
+            # SIGTERM with the default disposition and proves nothing).
+            subprocess.Popen(
+                [sys.executable, "-c",
+                 "import signal, sys, time; "
+                 "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                 "sys.stdout.write('R'); sys.stdout.flush(); "
+                 "time.sleep(30)"],
+                start_new_session=True, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL),
+        ]
+        try:
+            assert procs[1].stdout is not None
+            self.assertEqual(procs[1].stdout.read(1), b"R")
+            for proc in procs:
+                self.assertIsNone(proc.poll())
+                eco_pandoc._ACTIVE_CHILD_PGIDS.add(proc.pid)
+            with self.assertRaises(SystemExit) as ctx:
+                eco_pandoc._handle_termination(signal.SIGTERM, None)
+            self.assertEqual(ctx.exception.code, 143)
+            for proc in procs:
+                proc.wait(timeout=15)
+                self.assertIsNotNone(proc.poll())
+                with self.assertRaises(ProcessLookupError, msg=str(proc.pid)):
+                    os.killpg(proc.pid, 0)
+        finally:
+            for proc in procs:
+                eco_pandoc._ACTIVE_CHILD_PGIDS.discard(proc.pid)
+                if proc.stdout is not None:
+                    try:
+                        proc.stdout.close()
+                    except OSError:
+                        pass
+                if proc.poll() is None:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    proc.wait(timeout=15)
+
+    def test_handler_exits_without_children(self) -> None:
+        saved = set(eco_pandoc._ACTIVE_CHILD_PGIDS)
+        eco_pandoc._ACTIVE_CHILD_PGIDS.clear()
+        try:
+            with self.assertRaises(SystemExit) as ctx:
+                eco_pandoc._handle_termination(signal.SIGTERM, None)
+            self.assertEqual(ctx.exception.code, 143)
+        finally:
+            eco_pandoc._ACTIVE_CHILD_PGIDS.update(saved)
+
+    def test_scope_registers_and_releases(self) -> None:
+        with eco_pandoc._child_session_scope() as started:
+            proc = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                start_new_session=True, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL)
+            try:
+                started(proc)
+                self.assertIn(proc.pid, eco_pandoc._ACTIVE_CHILD_PGIDS)
+            finally:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                proc.wait(timeout=15)
+        self.assertNotIn(proc.pid, eco_pandoc._ACTIVE_CHILD_PGIDS)
 
 
 class TestNegativeProbe(unittest.TestCase):
@@ -257,7 +393,12 @@ class TestExactNameClassification(unittest.TestCase):
         net = eco_pandoc.classify_dep("network-3.2.8.0")
         self.assertIn("sockets", net)
         show = eco_pandoc.classify_dep("pretty-show-1.10")
-        self.assertIn("ghc-lib-parser", show)
+        self.assertIn("haskell-lexer", show)
+        self.assertNotIn("ghc-lib-parser", show)
+        sky = eco_pandoc.classify_dep("skylighting-0.14.7")
+        for token in ("skylighting-core", "attoparsec", "xml-conduit"):
+            self.assertIn(token, sky)
+        self.assertNotIn("regex-pcre", sky)
         tls = eco_pandoc.classify_dep("http-client-tls-0.3.6.4")
         self.assertIn("tls", tls)
         ext = eco_pandoc.classify_dep("commonmark-extensions-0.2.6")
@@ -365,7 +506,8 @@ class TestEndToEnd(unittest.TestCase):
     def test_full_pipeline(self) -> None:
         proc = procgroup.run(
             [sys.executable, str(ROOT / "scripts" / "eco_pandoc.py")],
-            cwd=str(ROOT), timeout=2700, text=True)
+            cwd=str(ROOT), timeout=2700, text=True,
+            env=eco_pandoc.child_env())
         self.assertEqual(
             proc.returncode, 0,
             f"driver failed (rc={proc.returncode}):\n{proc.stderr[-4000:]}")
