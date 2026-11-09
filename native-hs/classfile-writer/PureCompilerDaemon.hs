@@ -17,7 +17,12 @@ module PureCompilerDaemon
   , CompilerJobRunner
   , parseDaemonFlags
   , normalizeDaemonArgv
+  , stripDaemonFlags
   , resolveClientPath
+  , resolveSocketPath
+  , resolveDaemonSocketPath
+  , defaultDaemonSocketPath
+  , defaultTargetDaemonSocketPath
   , shouldUseDaemonByEnv
   , runDaemonServe
   , runDaemonStatus
@@ -37,7 +42,7 @@ import Control.Exception (IOException, SomeException, bracket_, finally, try)
 import Control.Monad (when)
 import Data.Bits (shiftL, shiftR, (.&.))
 import qualified Data.ByteString as BS
-import Data.Char (isDigit, isSpace)
+import Data.Char (isDigit, isSpace, toLower)
 import Data.List (isPrefixOf)
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.String (CString, withCString)
@@ -155,13 +160,17 @@ data DaemonState = DaemonState
 normalizeDaemonArgv :: [String] -> [String]
 normalizeDaemonArgv [] = []
 normalizeDaemonArgv ("--daemon" : rest) = normalizeDaemonArgv rest
+normalizeDaemonArgv ("-daemon" : rest) = normalizeDaemonArgv rest
 normalizeDaemonArgv ("--no-daemon" : rest) = normalizeDaemonArgv rest
 normalizeDaemonArgv ("--daemon-serve" : rest) = normalizeDaemonArgv rest
 normalizeDaemonArgv ("--daemon-status" : rest) = normalizeDaemonArgv rest
 normalizeDaemonArgv ("--daemon-stop" : rest) = normalizeDaemonArgv rest
 normalizeDaemonArgv ("--socket" : _ : rest) = normalizeDaemonArgv rest
+normalizeDaemonArgv ["--socket"] = []
 normalizeDaemonArgv ("--daemon-cores" : _ : rest) = normalizeDaemonArgv rest
+normalizeDaemonArgv ["--daemon-cores"] = []
 normalizeDaemonArgv ("--idle-timeout-ms" : _ : rest) = normalizeDaemonArgv rest
+normalizeDaemonArgv ["--idle-timeout-ms"] = []
 normalizeDaemonArgv ("-jsem" : _ : rest) = normalizeDaemonArgv rest
 normalizeDaemonArgv ("-j" : next : rest)
   | not (null next) && all isDigit next = normalizeDaemonArgv rest
@@ -180,6 +189,11 @@ normalizeDaemonArgv (arg : rest)
   | "-j" `isPrefixOf` arg && length arg > 2 && all isDigit (drop 2 arg) =
       normalizeDaemonArgv rest
   | otherwise = arg : normalizeDaemonArgv rest
+
+-- | Alias of 'normalizeDaemonArgv' for callers that strip daemon
+-- routing flags before forwarding @argv@ to a compile worker.
+stripDaemonFlags :: [String] -> [String]
+stripDaemonFlags = normalizeDaemonArgv
 
 -- | Extract daemon flags and normalize @-j@/@--jobs@/@-jsem@ flags,
 -- returning the 'DaemonConfig' and the remaining compiler arguments.
@@ -203,6 +217,8 @@ parseDaemonFlags = go initCfg
     go cfg [] = Right cfg
     go cfg ("--daemon" : rest) =
       go (cfg { dcMode = ModeDaemonClient, dcExplicitMode = True }) rest
+    go cfg ("-daemon" : rest) =
+      go (cfg { dcMode = ModeDaemonServe, dcExplicitMode = True }) rest
     go cfg ("--no-daemon" : rest) =
       go (cfg { dcMode = ModeDirectCompile, dcExplicitMode = True }) rest
     go cfg ("--daemon-serve" : rest) =
@@ -260,8 +276,13 @@ parseDaemonFlags = go initCfg
       | otherwise = go (cfg { dcRemainingArgs = dcRemainingArgs cfg ++ [arg] }) rest
 
 -- | Check environment variables (@GHC_NO_DAEMON@, @GHC_JVM_NO_DAEMON@,
--- @GHC_JVM_USE_DAEMON@) when neither @--daemon@ nor @--no-daemon@ was
--- explicitly passed on the command line.
+-- @GHC_USE_DAEMON@, @GHC_JVM_USE_DAEMON@) when no explicit daemon mode
+-- flag (@--daemon@, @--no-daemon@, @-daemon@, @--daemon-serve@,
+-- @--daemon-status@, @--daemon-stop@) was passed on the command line.
+-- Explicit mode flags always win over the environment. Otherwise either
+-- @GHC_NO_DAEMON@ or @GHC_JVM_NO_DAEMON@ set to a non-empty value other
+-- than @"0"@ forces single-process compilation, even when
+-- @GHC_USE_DAEMON@\/@GHC_JVM_USE_DAEMON@ opts into the daemon client.
 shouldUseDaemonByEnv :: DaemonConfig -> IO Bool
 shouldUseDaemonByEnv cfg
   | dcExplicitMode cfg = return (dcMode cfg == ModeDaemonClient)
@@ -269,16 +290,21 @@ shouldUseDaemonByEnv cfg
   | otherwise = do
       noDaemon1 <- lookupEnv "GHC_NO_DAEMON"
       noDaemon2 <- lookupEnv "GHC_JVM_NO_DAEMON"
-      useDaemon <- lookupEnv "GHC_JVM_USE_DAEMON"
-      let disabled = isTruthy noDaemon1 || isTruthy noDaemon2
-          enabled = isTruthy useDaemon
+      useDaemon1 <- lookupEnv "GHC_USE_DAEMON"
+      useDaemon2 <- lookupEnv "GHC_JVM_USE_DAEMON"
+      let disabled = isNoDaemon noDaemon1 || isNoDaemon noDaemon2
+          enabled = isUseDaemon useDaemon1 || isUseDaemon useDaemon2
       return (enabled && not disabled)
   where
-    isTruthy :: Maybe String -> Bool
-    isTruthy Nothing = False
-    isTruthy (Just s) =
+    isNoDaemon :: Maybe String -> Bool
+    isNoDaemon Nothing = False
+    isNoDaemon (Just s) =
       let t = trim s
-      in t `elem` ["1", "true", "TRUE", "yes", "YES"]
+      in not (null t) && t /= "0"
+    isUseDaemon :: Maybe String -> Bool
+    isUseDaemon Nothing = False
+    isUseDaemon (Just s) =
+      map toLower (trim s) `elem` ["1", "true", "yes", "on"]
 
 trim :: String -> String
 trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
@@ -290,18 +316,67 @@ resolveClientPath clientCwd path
   | isRelative path = clientCwd </> path
   | otherwise = path
 
--- | Resolve the Unix socket path: @--socket@ wins, followed by
--- @GHC_JVM_DAEMON_SOCKET@, defaulting to
--- @/tmp/ghc-jvm-ghcd-\<uid\>/ghcd.sock@.
-resolveSocketPath :: Maybe FilePath -> IO FilePath
-resolveSocketPath (Just path) = return path
-resolveSocketPath Nothing = do
-  envSock <- lookupEnv "GHC_JVM_DAEMON_SOCKET"
-  case envSock of
+-- | Legacy default daemon socket path, kept so existing callers and
+-- tests that expect @/tmp/ghc-jvm-ghcd-\<uid\>/ghcd.sock@ keep working.
+defaultDaemonSocketPath :: Int -> FilePath
+defaultDaemonSocketPath uid = "/tmp/ghc-jvm-ghcd-" ++ show uid </> "ghcd.sock"
+
+-- | Target- and bindist-scoped default daemon socket path, so two
+-- ordinary daemons for different targets stay apart:
+-- @/tmp/ghc-daemon-\<uid\>/\<target\>/\<compiler-id\>/ghcd.sock@.
+defaultTargetDaemonSocketPath :: String -> String -> Int -> FilePath
+defaultTargetDaemonSocketPath target compilerId uid =
+  "/tmp/ghc-daemon-" ++ show uid </> target </> compilerId </> "ghcd.sock"
+
+-- | Default target used when only @GHC_DAEMON_COMPILER_ID@ selects the
+-- target-scoped socket layout.
+defaultDaemonTarget :: String
+defaultDaemonTarget = "jvm-unknown-java25"
+
+-- | Default compiler id used when only @GHC_DAEMON_TARGET@ selects the
+-- target-scoped socket layout.
+defaultDaemonCompilerId :: String
+defaultDaemonCompilerId = "default"
+
+-- | Resolve the Unix socket path (@UNIFIED-DESIGN.md@ §4): explicit
+-- @--socket@ wins, followed by @GHC_DAEMON_SOCKET@ (non-empty), then
+-- @GHC_JVM_DAEMON_SOCKET@ (non-empty, backward-compatible alias), then
+-- the default path. When @GHC_DAEMON_TARGET@ or
+-- @GHC_DAEMON_COMPILER_ID@ is set (non-empty), the default is the
+-- target-scoped 'defaultTargetDaemonSocketPath'; otherwise the legacy
+-- 'defaultDaemonSocketPath' is kept.
+resolveDaemonSocketPath :: Maybe FilePath -> IO FilePath
+resolveDaemonSocketPath (Just path) = return path
+resolveDaemonSocketPath Nothing = do
+  daemonSock <- lookupEnv "GHC_DAEMON_SOCKET"
+  case daemonSock of
     Just p | not (null (trim p)) -> return (trim p)
     _ -> do
-      uid <- c_ghcd_geteuid
-      return ("/tmp/ghc-jvm-ghcd-" ++ show uid </> "ghcd.sock")
+      jvmSock <- lookupEnv "GHC_JVM_DAEMON_SOCKET"
+      case jvmSock of
+        Just p | not (null (trim p)) -> return (trim p)
+        _ -> do
+          target <- lookupEnv "GHC_DAEMON_TARGET"
+          compilerId <- lookupEnv "GHC_DAEMON_COMPILER_ID"
+          uid <- c_ghcd_geteuid
+          let t = maybe "" trim target
+              c = maybe "" trim compilerId
+              uidInt = fromIntegral uid :: Int
+          if not (null t) || not (null c)
+            then return
+              ( defaultTargetDaemonSocketPath
+                  (if null t then defaultDaemonTarget else t)
+                  (if null c then defaultDaemonCompilerId else c)
+                  uidInt
+              )
+            else return (defaultDaemonSocketPath uidInt)
+
+-- | Resolve the Unix socket path: @--socket@ wins, followed by
+-- @GHC_DAEMON_SOCKET@, then @GHC_JVM_DAEMON_SOCKET@, defaulting to
+-- @/tmp/ghc-jvm-ghcd-\<uid\>/ghcd.sock@ (or the target-scoped default
+-- when @GHC_DAEMON_TARGET@\/@GHC_DAEMON_COMPILER_ID@ is set).
+resolveSocketPath :: Maybe FilePath -> IO FilePath
+resolveSocketPath = resolveDaemonSocketPath
 
 resolveCores :: Maybe Int -> IO Int
 resolveCores (Just n) = return (max 1 n)
