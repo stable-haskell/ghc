@@ -16,6 +16,12 @@ final class LexicalFinishedChecks {
   private static final String WORD_CAPTURE = "([JI)[J";
   private static final String REF_CAPTURE = "([Ljava/lang/Object;I)[Ljava/lang/Object;";
   private static final String BYTE_ARRAY = "[Ljava/lang/Object;";
+  private static final String ARRAY_THUNK_CTOR = "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V";
+  private static final String STRICT_THUNK_CTOR = "(Lghcjvm/rts/Info;)V";
+  private static final String OF_REF1_DESC = "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;";
+  private static final String OF_WORD1_DESC = "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Thunk;";
+  private static final String OF_WORD1_REF1_DESC =
+      "(Lghcjvm/rts/Info;JLjava/lang/Object;)Lghcjvm/rts/Thunk;";
 
   private LexicalFinishedChecks() {}
 
@@ -546,6 +552,12 @@ final class LexicalFinishedChecks {
         default -> false;
       };
     }
+    if (call.owner().equals("ghcjvm.rts.Thunk") && call.op().equals("invokestatic")) {
+      return (call.name().equals("ofRef1") && call.descriptor().equals(OF_REF1_DESC))
+          || (call.name().equals("ofWord1") && call.descriptor().equals(OF_WORD1_DESC))
+          || (call.name().equals("ofWord1Ref1")
+              && call.descriptor().equals(OF_WORD1_REF1_DESC));
+    }
     return allowedConstructor(call, constructorLayouts);
   }
 
@@ -605,6 +617,9 @@ final class LexicalFinishedChecks {
     Set<CopyKey> consumedCopies = new HashSet<>();
     Set<OpPosition> copiedArrayLoads = new HashSet<>();
     Set<OpPosition> constructedArrayClosures = new HashSet<>();
+    Set<OpPosition> strictThunkInits = new HashSet<>();
+    Set<OpPosition> strictThunkNews = new HashSet<>();
+    Set<StagePos> factoryStages = new HashSet<>();
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       List<FinishedModuleReplay.Op> code = method.code();
       for (int i = 0; i < code.size(); i++) {
@@ -630,6 +645,12 @@ final class LexicalFinishedChecks {
       }
     }
     Set<Integer> thunkTargets = new HashSet<>();
+    Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel = new HashMap<>();
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      if (method.infos().size() == 1) {
+        methodByLabel.putIfAbsent(method.infos().get(0).index(), method);
+      }
+    }
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       List<FinishedModuleReplay.Op> code = method.code();
       for (int i = 0; i < code.size(); i++) {
@@ -641,6 +662,11 @@ final class LexicalFinishedChecks {
         boolean thunk = call.owner().equals("ghcjvm.rts.Thunk");
         boolean conN = call.owner().equals("ghcjvm.rts.Con$ConN");
         if (!thunk && !conN) continue;
+        if (thunk && call.descriptor().equals(STRICT_THUNK_CTOR)) {
+          checkStrictThunkWindow(method, code, i, contextByLabel, methodByLabel,
+              strictThunkInits, strictThunkNews, thunkTargets);
+          continue;
+        }
         String descriptor = "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V";
         if (!call.descriptor().equals(descriptor) || i < 15 || i + 1 >= code.size()
             || !(code.get(i - 15) instanceof FinishedModuleReplay.InvokeOp wordCopy)
@@ -702,6 +728,30 @@ final class LexicalFinishedChecks {
         }
       }
     }
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      List<FinishedModuleReplay.Op> code = method.code();
+      for (int i = 0; i < code.size(); i++) {
+        if (!(code.get(i) instanceof FinishedModuleReplay.InvokeOp call)
+            || !call.op().equals("invokestatic")
+            || !call.owner().equals("ghcjvm.rts.Thunk")) {
+          continue;
+        }
+        if (call.name().equals("ofRef1") && call.descriptor().equals(OF_REF1_DESC)) {
+          checkOfRef1Window(method, code, i, contextByLabel, methodByLabel, factoryStages,
+              thunkTargets);
+        } else if (call.name().equals("ofWord1") && call.descriptor().equals(OF_WORD1_DESC)) {
+          checkOfWord1Window(method, code, i, contextByLabel, methodByLabel, thunkTargets);
+        } else if (call.name().equals("ofWord1Ref1")
+            && call.descriptor().equals(OF_WORD1_REF1_DESC)) {
+          checkOfWord1Ref1Window(method, code, i, contextByLabel, methodByLabel, factoryStages,
+              thunkTargets);
+        } else if (call.name().equals("touch")) {
+          continue;
+        } else {
+          throw refused("lexical module uses an unadmitted Thunk factory call");
+        }
+      }
+    }
     for (CopyKey index : copies.keySet()) {
       if (!consumedCopies.contains(index)) {
         throw refused("captured Fiber bank prefix escapes its one approved closure constructor");
@@ -717,7 +767,8 @@ final class LexicalFinishedChecks {
         FinishedModuleReplay.Op op = code.get(i);
         if (op instanceof FinishedModuleReplay.LoadOp load && load.op().equals("aload")
             && copiedArrayLocals.contains(new CopyLocal(method, load.slot()))
-            && !copiedArrayLoads.contains(new OpPosition(method, i))) {
+            && !copiedArrayLoads.contains(new OpPosition(method, i))
+            && !factoryStages.contains(new StagePos(method, load.slot(), i))) {
           throw refused("captured Fiber bank array is read outside its one closure constructor");
         }
         if (op instanceof FinishedModuleReplay.StoreOp store && store.op().equals("astore")
@@ -725,7 +776,10 @@ final class LexicalFinishedChecks {
           boolean copyResult = i > 0 && code.get(i - 1) instanceof FinishedModuleReplay.InvokeOp call
               && call.owner().equals("ghcjvm.rts.HeapClosureOps")
                   && (call.name().equals("captureWords") || call.name().equals("captureRefs"));
-          if (!copyResult) throw refused("captured Fiber bank local is overwritten outside its capture helper");
+          boolean factoryStage = factoryStages.contains(new StagePos(method, store.slot(), i));
+          if (!copyResult && !factoryStage) {
+            throw refused("captured Fiber bank local is overwritten outside its capture helper");
+          }
         }
         if (op instanceof FinishedModuleReplay.NewOp fresh
             && !admittedAllocationClasses(constructorLayouts).contains(fresh.cls())) {
@@ -739,7 +793,8 @@ final class LexicalFinishedChecks {
         }
         if (op instanceof FinishedModuleReplay.NewOp fresh
             && (fresh.cls().equals("ghcjvm.rts.Thunk") || fresh.cls().equals("ghcjvm.rts.Con$ConN"))
-            && !constructedArrayClosures.contains(new OpPosition(method, i))) {
+            && !constructedArrayClosures.contains(new OpPosition(method, i))
+            && !strictThunkNews.contains(new OpPosition(method, i))) {
           throw refused("captured closure allocation has no matching typed constructor call");
         }
       }
@@ -749,6 +804,184 @@ final class LexicalFinishedChecks {
           && !thunkTargets.contains(context.label())) {
         throw refused("source lexical Thunk lacks one constructor allocation site");
       }
+    }
+  }
+
+  /**
+   * Zero-capture {@code Thunk(Info)} window, mirroring native
+   * {@code checkStrictThunk}: {@code new}/{@code dup}, the owned
+   * {@code infos} load of a declared private zero-capture {@code Thunk}
+   * scope row after the current method's own row, then the strict
+   * initializer and a bounded result store. Anything else (a non-private,
+   * forward-missing, wrong-geometry, or windowless target) refuses.
+   */
+  private static void checkStrictThunkWindow(FinishedModuleReplay.FinishedMethod method,
+      List<FinishedModuleReplay.Op> code, int at,
+      Map<Integer, LexicalInfoContext> contextByLabel,
+      Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel,
+      Set<OpPosition> strictInits, Set<OpPosition> strictNews,
+      Set<Integer> thunkTargets) {
+    if (at < 6 || at + 1 >= code.size()
+        || !(code.get(at - 6) instanceof FinishedModuleReplay.NewOp fresh)
+        || !fresh.cls().equals("ghcjvm.rts.Thunk")
+        || !(code.get(at - 5) instanceof FinishedModuleReplay.DupOp)
+        || !code.get(at - 4).equals(new FinishedModuleReplay.LoadOp("aload", 0))
+        || !(code.get(at - 3) instanceof FinishedModuleReplay.FieldOp table)
+        || !table.op().equals("getfield") || !table.owner().equals(method.owner())
+        || !table.name().equals("infos") || !table.descriptor().equals("[Lghcjvm/rts/Info;")
+        || !(code.get(at - 2) instanceof FinishedModuleReplay.LdcIntOp target)
+        || !code.get(at - 1).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+        || !(code.get(at + 1) instanceof FinishedModuleReplay.StoreOp stored)
+        || !stored.op().equals("astore") || stored.slot() < 2
+        || stored.slot() >= method.maxLocals()) {
+      throw refused("strict Thunk allocation is not the exact infos constructor window");
+    }
+    if (!strictInits.add(new OpPosition(method, at))) {
+      throw refused("strict Thunk allocation window is duplicated");
+    }
+    strictNews.add(new OpPosition(method, at - 6));
+    checkFactoryTarget(method, contextByLabel, methodByLabel, target.value(), 0, 0,
+        "strict thunk target geometry");
+    thunkTargets.add(target.value());
+  }
+
+  /**
+   * {@code (0,1)} capture window, mirroring native {@code checkFactoryThunk}
+   * for {@code ofRef1}: the reference value staged through one ref scratch
+   * slot, the owned {@code infos} load, then the admitted factory triple
+   * and a bounded result store.
+   */
+  private static void checkOfRef1Window(FinishedModuleReplay.FinishedMethod method,
+      List<FinishedModuleReplay.Op> code, int at,
+      Map<Integer, LexicalInfoContext> contextByLabel,
+      Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel,
+      Set<StagePos> factoryStages, Set<Integer> thunkTargets) {
+    if (at < 6 || at + 1 >= code.size()
+        || !(code.get(at - 6) instanceof FinishedModuleReplay.StoreOp staged)
+        || !staged.op().equals("astore") || staged.slot() < 2
+        || staged.slot() >= method.maxLocals()
+        || !code.get(at - 5).equals(new FinishedModuleReplay.LoadOp("aload", 0))
+        || !(code.get(at - 4) instanceof FinishedModuleReplay.FieldOp table)
+        || !table.op().equals("getfield") || !table.owner().equals(method.owner())
+        || !table.name().equals("infos") || !table.descriptor().equals("[Lghcjvm/rts/Info;")
+        || !(code.get(at - 3) instanceof FinishedModuleReplay.LdcIntOp target)
+        || !code.get(at - 2).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+        || !(code.get(at - 1) instanceof FinishedModuleReplay.LoadOp reloaded)
+        || !reloaded.op().equals("aload") || reloaded.slot() != staged.slot()
+        || !(code.get(at + 1) instanceof FinishedModuleReplay.StoreOp stored)
+        || !stored.op().equals("astore") || stored.slot() < 2
+        || stored.slot() >= method.maxLocals()) {
+      throw refused("thunk factory window");
+    }
+    checkFactoryTarget(method, contextByLabel, methodByLabel, target.value(), 0, 1,
+        "factory thunk target geometry");
+    factoryStages.add(new StagePos(method, staged.slot(), at - 6));
+    factoryStages.add(new StagePos(method, staged.slot(), at - 1));
+    thunkTargets.add(target.value());
+  }
+
+  /**
+   * {@code (1,0)} capture window, mirroring native {@code checkFactoryThunk}
+   * for {@code ofWord1}: the owned {@code infos} load, one single local
+   * word load, then the admitted factory triple and a bounded result store.
+   */
+  private static void checkOfWord1Window(FinishedModuleReplay.FinishedMethod method,
+      List<FinishedModuleReplay.Op> code, int at,
+      Map<Integer, LexicalInfoContext> contextByLabel,
+      Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel,
+      Set<Integer> thunkTargets) {
+    if (at < 5 || at + 1 >= code.size()
+        || !code.get(at - 5).equals(new FinishedModuleReplay.LoadOp("aload", 0))
+        || !(code.get(at - 4) instanceof FinishedModuleReplay.FieldOp table)
+        || !table.op().equals("getfield") || !table.owner().equals(method.owner())
+        || !table.name().equals("infos") || !table.descriptor().equals("[Lghcjvm/rts/Info;")
+        || !(code.get(at - 3) instanceof FinishedModuleReplay.LdcIntOp target)
+        || !code.get(at - 2).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+        || !(code.get(at - 1) instanceof FinishedModuleReplay.LoadOp word)
+        || !word.op().equals("lload") || word.slot() < 2
+        || word.slot() + 1 >= method.maxLocals()
+        || !(code.get(at + 1) instanceof FinishedModuleReplay.StoreOp stored)
+        || !stored.op().equals("astore") || stored.slot() < 2
+        || stored.slot() >= method.maxLocals()) {
+      throw refused("thunk factory window");
+    }
+    checkFactoryTarget(method, contextByLabel, methodByLabel, target.value(), 1, 0,
+        "factory thunk target geometry");
+    thunkTargets.add(target.value());
+  }
+
+  /**
+   * {@code (1,1)} capture window, mirroring native {@code checkFactoryThunk}
+   * for {@code ofWord1Ref1}: the reference staged through one ref scratch
+   * slot, the owned {@code infos} load, one word load plus the staged ref,
+   * then the admitted factory triple and a bounded result store.
+   */
+  private static void checkOfWord1Ref1Window(FinishedModuleReplay.FinishedMethod method,
+      List<FinishedModuleReplay.Op> code, int at,
+      Map<Integer, LexicalInfoContext> contextByLabel,
+      Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel,
+      Set<StagePos> factoryStages, Set<Integer> thunkTargets) {
+    if (at < 7 || at + 1 >= code.size()
+        || !(code.get(at - 7) instanceof FinishedModuleReplay.StoreOp staged)
+        || !staged.op().equals("astore") || staged.slot() < 2
+        || staged.slot() >= method.maxLocals()
+        || !code.get(at - 6).equals(new FinishedModuleReplay.LoadOp("aload", 0))
+        || !(code.get(at - 5) instanceof FinishedModuleReplay.FieldOp table)
+        || !table.op().equals("getfield") || !table.owner().equals(method.owner())
+        || !table.name().equals("infos") || !table.descriptor().equals("[Lghcjvm/rts/Info;")
+        || !(code.get(at - 4) instanceof FinishedModuleReplay.LdcIntOp target)
+        || !code.get(at - 3).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+        || !(code.get(at - 2) instanceof FinishedModuleReplay.LoadOp word)
+        || !word.op().equals("lload") || word.slot() < 2
+        || word.slot() + 1 >= method.maxLocals()
+        || !(code.get(at - 1) instanceof FinishedModuleReplay.LoadOp reloaded)
+        || !reloaded.op().equals("aload") || reloaded.slot() != staged.slot()
+        || !(code.get(at + 1) instanceof FinishedModuleReplay.StoreOp stored)
+        || !stored.op().equals("astore") || stored.slot() < 2
+        || stored.slot() >= method.maxLocals()) {
+      throw refused("thunk factory window");
+    }
+    checkFactoryTarget(method, contextByLabel, methodByLabel, target.value(), 1, 1,
+        "factory thunk target geometry");
+    factoryStages.add(new StagePos(method, staged.slot(), at - 7));
+    factoryStages.add(new StagePos(method, staged.slot(), at - 1));
+    thunkTargets.add(target.value());
+  }
+
+  /** Private Thunk provenance plus incoming lane geometry, mirroring native. */
+  private static void checkFactoryTarget(FinishedModuleReplay.FinishedMethod method,
+      Map<Integer, LexicalInfoContext> contextByLabel,
+      Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel,
+      int target, int wantW, int wantR, String refusal) {
+    if (target < 0) {
+      throw refused("lexical carrier " + refusal + " at " + method.name());
+    }
+    if (method.infos().size() != 1) {
+      throw refused("lexical carrier " + refusal + " at " + method.name());
+    }
+    int current = method.infos().get(0).index();
+    if (target <= current) {
+      throw refused("lexical carrier " + refusal + " at " + method.name());
+    }
+    LexicalInfoContext context = contextByLabel.get(target);
+    if (context == null || !context.owner().equals(method.binding())
+        || !(context.role() instanceof LexicalInfoContext.Thunk shape)
+        || shape.captureWords() != wantW || shape.captureRefs() != wantR) {
+      throw refused("lexical carrier " + refusal + " at " + method.name());
+    }
+    FinishedModuleReplay.FinishedMethod targetMethod = methodByLabel.get(target);
+    if (targetMethod == null || targetMethod.infos().size() != 1) {
+      throw refused("lexical carrier " + refusal + " at " + method.name());
+    }
+    FinishedModuleReplay.MethodInfo info = targetMethod.infos().get(0);
+    boolean zero = wantW == 0 && wantR == 0;
+    if (info.kind() != FinishedModuleReplay.InfoKind.THUNK
+        || info.incomingW() != wantW || info.incomingR() != wantR
+        || (zero
+            ? (info.formalArity() != 0 || info.savedW() != 0 || info.savedR() != 0
+                || info.captureWordsFullWidth())
+            : (info.formalArity() != wantW + wantR))) {
+      throw refused("lexical carrier " + refusal + " at " + method.name());
     }
   }
 
@@ -893,8 +1126,11 @@ final class LexicalFinishedChecks {
   private static boolean allowedConstructor(FinishedModuleReplay.InvokeOp call,
       List<ConstructorLayoutContext> constructorLayouts) {
     if (!call.name().equals("<init>") || !call.op().equals("invokespecial")) return false;
-    if (call.owner().equals("ghcjvm.rts.Thunk")
-        || call.owner().equals("ghcjvm.rts.Con$ConN")) {
+    if (call.owner().equals("ghcjvm.rts.Thunk")) {
+      return call.descriptor().equals(ARRAY_THUNK_CTOR)
+          || call.descriptor().equals(STRICT_THUNK_CTOR);
+    }
+    if (call.owner().equals("ghcjvm.rts.Con$ConN")) {
       return call.descriptor().equals("(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V");
     }
     String expected = directConstructorShapes(constructorLayouts).get(call.owner());
@@ -923,6 +1159,8 @@ final class LexicalFinishedChecks {
   private record CopyLocal(FinishedModuleReplay.FinishedMethod method, int slot) {}
 
   private record OpPosition(FinishedModuleReplay.FinishedMethod method, int index) {}
+
+  private record StagePos(FinishedModuleReplay.FinishedMethod method, int slot, int index) {}
 
   private record ReadKey(FinishedModuleReplay.Binding owner, int entryLabel, int literalIndex) {}
 }

@@ -1033,6 +1033,100 @@ checkSameFrame = do
     ["Object:hs/main/Probe", "Object:ghcjvm/rts/Fiber"]
     []
 
+-- | @same_frame@ boundary: the writer compresses an identical-locals,
+-- empty-stack frame only when @0 <= offset_delta <= 63@. At exactly
+-- @offset_delta == 63@ the second entry travels as one @same_frame@
+-- byte (tag @63@, 16-byte table with the leading @full_frame@); at
+-- @offset_delta == 64@ it falls back to a second @full_frame@ (tag
+-- @255@, 28-byte table). Both probes pad the @j@-to-@end@ gap with
+-- balanced @ldc/pop@ pairs (2 bytes each, plus one 3-byte
+-- @bipush/pop@ for the odd case) so the stacks stay empty and only
+-- the delta decides the encoding. Decoded offsets pin the exact
+-- deltas.
+checkSameFrameBoundary :: IO ()
+checkSameFrameBoundary = do
+  let pad31 = concat (replicate 31 [FLdcInt 1, FPop])
+      padOdd = concat (replicate 30 [FLdcInt 1, FPop]) ++ [FLdcInt 100, FPop]
+      mk pad = probeMethod "b0" 2
+        ([FLabel "e", FLdcInt 0, FIfEq "j"
+         , FLdcInt 1, FPop, FGoto "end"
+         , FLabel "j"] ++ pad ++ [FLdcInt 2, FPop
+         , FLabel "end", FLdcInt 2, FIReturn])
+  cls63 <- emitProbe (mk pad31)
+  worker63 <- findMethod cls63 "b0"
+  smt63 <- case codeSMT (methodCode worker63) of
+    Just bytes -> pure bytes
+    Nothing -> ioError (userError "boundary-63 probe lost its StackMapTable")
+  assert "delta-63 table is full plus one same_frame byte" (length smt63 == 16)
+  assert "delta-63 second entry is same_frame tag 63" (smt63 !! 15 == 63)
+  frames63 <- checkFramesDecode (clsCP cls63) smt63
+  assert "boundary-63 keeps both frames" (length frames63 == 2)
+  case frames63 of
+    [(off1, _, _), (off2, _, _)] ->
+      assert "boundary-63 delta is exactly 63" (off2 - off1 - 1 == 63)
+    _ -> ioError (userError "boundary-63 frame shape changed")
+  cls64 <- emitProbe (mk padOdd)
+  worker64 <- findMethod cls64 "b0"
+  smt64 <- case codeSMT (methodCode worker64) of
+    Just bytes -> pure bytes
+    Nothing -> ioError (userError "boundary-64 probe lost its StackMapTable")
+  assert "delta-64 table is two full_frames" (length smt64 == 28)
+  assert "delta-64 second entry is full_frame tag 255" (smt64 !! 15 == 255)
+  assert "delta-64 second entry delta is 64" (take 2 (drop 16 smt64) == [0, 64])
+  frames64 <- checkFramesDecode (clsCP cls64) smt64
+  assert "boundary-64 keeps both frames" (length frames64 == 2)
+  case frames64 of
+    [(off1, _, _), (off2, _, _)] ->
+      assert "boundary-64 delta is exactly 64" (off2 - off1 - 1 == 64)
+    _ -> ioError (userError "boundary-64 frame shape changed")
+
+-- | Fallthrough-@goto@ elision with an uninitialized object: the writer
+-- drops a @goto@ whose target is the immediately following label even
+-- when an @ITEM_Uninitialized@ value is live. One probe carries the
+-- uninitialized object on the stack (@new@ then fallthrough @goto@,
+-- joined by a @pop@); the other carries it in a local (@new@,
+-- @astore@, fallthrough @goto@). Both must emit with no @0xa7@ byte,
+-- stay byte-identical across runs, and keep a frame mentioning
+-- @Uninit:@ (stack for the first, locals for the second).
+checkUninitGotoElision :: IO ()
+checkUninitGotoElision = do
+  let stackMethod = probeMethod "b0" 2
+        [ FLabel "e", FNew "java/lang/Object", FGoto "mid"
+        , FLabel "mid", FPop, FLdcInt 2, FIReturn ]
+  firstStack <- case writeCodeClass probeClass [stackMethod] of
+    Left why -> ioError (userError ("uninit-stack elision probe refused: " ++ why))
+    Right bytes -> pure bytes
+  secondStack <- case writeCodeClass probeClass [stackMethod] of
+    Left why -> ioError (userError ("uninit-stack elision probe refused: " ++ why))
+    Right bytes -> pure bytes
+  assert "uninit-stack elision is byte-identical" (firstStack == secondStack)
+  clsStack <- parseOrDie firstStack
+  workerStack <- findMethod clsStack "b0"
+  assert "fallthrough goto with uninit on stack vanishes"
+    (0xa7 `notElem` codeBytes (methodCode workerStack))
+  framesStack <- framesOf clsStack "b0"
+  let hasUninitStack (_, _, stack) = any (\s -> take 7 s == "Uninit:") stack
+  assert "uninit stack frame survives elision"
+    (any hasUninitStack framesStack)
+  let localMethod = probeMethod "b0" 3
+        [ FLabel "e", FNew "java/lang/Object", FStoreRef 2, FGoto "mid"
+        , FLabel "mid", FLdcInt 2, FIReturn ]
+  firstLocal <- case writeCodeClass probeClass [localMethod] of
+    Left why -> ioError (userError ("uninit-local elision probe refused: " ++ why))
+    Right bytes -> pure bytes
+  secondLocal <- case writeCodeClass probeClass [localMethod] of
+    Left why -> ioError (userError ("uninit-local elision probe refused: " ++ why))
+    Right bytes -> pure bytes
+  assert "uninit-local elision is byte-identical" (firstLocal == secondLocal)
+  clsLocal <- parseOrDie firstLocal
+  workerLocal <- findMethod clsLocal "b0"
+  assert "fallthrough goto with uninit in locals vanishes"
+    (0xa7 `notElem` codeBytes (methodCode workerLocal))
+  framesLocal <- framesOf clsLocal "b0"
+  let hasUninitLocal (locs, _) = any (\s -> take 7 s == "Uninit:") locs
+  assert "uninit local frame survives elision"
+    (any (\( _, locs, stack) -> hasUninitLocal (locs, stack)) framesLocal)
+
 -- | Scaling probe: a 2,000-op straight-line method (1,000
 -- @[ldc_int 1, pop]@ pairs closed by @ldc_int 2, ireturn@) must emit
 -- swiftly. The reachability and dataflow passes run on @IntMap@ /
@@ -3149,6 +3243,8 @@ runChecks = do
   checkControlFlow
   checkGotoElision
   checkSameFrame
+  checkSameFrameBoundary
+  checkUninitGotoElision
   checkScaling
   checkRich
   checkModule
