@@ -58,15 +58,17 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # this branch before the wiring below), plus 49 wires of
 # SpecializedConPerfCheck into SelfCheck (8 singletons + 4 delegation +
 # 10 factory + 3 empties + 6 accessors + 18 trace).
-# 499 + 49 = 548, measured.
+# Master's 548 counted 499 + 49 but missed the 48 HeapByteArrayPerfCheck
+# lines (47 ok + 1 bare heapba-throughput line, unconditional since
+# 46f7a4195): the true master total is 499 + 48 + 49 = 596, and the bare
+# line also broke the all-ok assertion. Fixed by ok-prefixing the
+# throughput line (ffimh-perf precedent).
 # WT-1B ffimh on top: + 41 (invokeForeign spreader/alloc-free fast path on
 # real C plus htonl/static/dynamic/open/calloc/borrow/lease regressions),
-# plus polish (errno-after-conversion ordering, pointer-free variadic fast
-# path, live adjustor-stub call, O_CREAT mode bits, word8/word16
-# no-sign-extension): + 8 (adjustor-called, word16, word8, open-mode fd +
-# close + perms, ffimh-816-ran, ffimh-open-mode-ran).
-# 548 + 49 = 597, measured (placeholder: updated to the exact run count).
-EXPECTED_CHECKS = 597
+# plus polish: + 6 (adjustor-zero-called, word16-nosign, word8-nosign,
+# open-mode-fd, open-mode-close, open-mode-perms).
+# 596 + 41 + 6 = 643, measured.
+EXPECTED_CHECKS = 643
 
 
 def java() -> str:

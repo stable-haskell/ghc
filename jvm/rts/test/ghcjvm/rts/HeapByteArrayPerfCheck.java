@@ -522,7 +522,9 @@ public final class HeapByteArrayPerfCheck {
       expect += k + ~k + k * 0x9E3779B97F4A7C15L + Long.reverseBytes(k);
     }
     double secs = elapsedNs / 1_000_000_000.0;
-    System.out.println("heapba-throughput: " + iters + " allocs in "
+    // ok-prefixed like ffimh-perf: SelfCheck output stays machine-checkable
+    // (tests/e2e/test_runtime.py requires every line to start with "ok ").
+    System.out.println("ok heapba-throughput: " + iters + " allocs in "
         + String.format("%.3f", secs) + "s ("
         + String.format("%.0f", iters / secs) + " allocs/s)");
     check("heapba-throughput-checksum", acc == expect, "checksum mismatch");
