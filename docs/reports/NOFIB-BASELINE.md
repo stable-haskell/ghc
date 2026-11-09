@@ -59,13 +59,13 @@ Total: 101/118 benchmarks `ok (byte-identical)`.
 | cacheprof | real | none:  <cacheprof.faststdin | 1.78 | 2.87 | 249.2 | 5001.2 | 20.07x | 0 | ok (byte-identical) |
 | compress | real | none:  <compress.faststdin | 0.80 | 1.18 | 280.7 | 4682.9 | 16.68x | 4038 | ok (byte-identical) |
 | compress2 | real | none:  <compress2.faststdin | 1.09 | 1.64 | 272.4 | 3326.0 | 12.21x | 10126 | ok (byte-identical) |
-| eff/CS | real | none: | 0.64 | 1.04 | 631.0 | 23458.9 | 37.18x | 3 | blocked: jvm-run-failed |
-| eff/CSD | real | none: | 0.67 | 1.59 | 567.2 | 27230.9 | 48.01x | 4 | blocked: jvm-run-failed |
-| eff/FS | real | none: | 0.70 | 1.37 | 480.3 | 23114.9 | 48.13x | 3 | blocked: jvm-run-failed |
+| eff/CS | real | none: | 0.64 | 1.04 | 631.0 | — | — | 3 | blocked: jvm-run-failed |
+| eff/CSD | real | none: | 0.67 | 1.59 | 567.2 | — | — | 4 | blocked: jvm-run-failed |
+| eff/FS | real | none: | 0.70 | 1.37 | 480.3 | — | — | 3 | blocked: jvm-run-failed |
 | eff/S | real | none: | 0.47 | 0.75 | 561.0 | 2384.2 | 4.25x | 2 | ok (byte-identical) |
 | eff/VS | real | none: | 0.59 | 0.89 | 641.3 | 27126.3 | 42.30x | 3 | ok (byte-identical) |
 | eff/VSD | real | none: | 3.53 | 2.14 | 272.6 | 4055.2 | 14.88x | 4 | ok (byte-identical) |
-| eff/VSM | real | none: | 1.11 | 2.13 | 1082.3 | 864.5 | 0.80x | 4 | blocked: jvm-run-failed |
+| eff/VSM | real | none: | 1.11 | 2.13 | 1082.3 | — | — | 4 | blocked: jvm-run-failed |
 | fem | real | fast_opts: 20 <fem.stdin | 8.84 | 8.77 | 571.7 | 6293.4 | 11.01x | 0 | ok (byte-identical) |
 | fluid | real | fast_opts: 35 <fluid.stdin | 3.68 | 4.95 | 258.1 | 5213.8 | 20.20x | 0 | ok (byte-identical) |
 | fulsom | real | fast_opts: 4 | 2.14 | 3.13 | 268.3 | 3796.6 | 14.15x | 20000 | ok (byte-identical) |
@@ -89,8 +89,8 @@ Total: 101/118 benchmarks `ok (byte-identical)`.
 | symalg | real | none:  <symalg.faststdin | 0.87 | — | — | — | — | None | blocked: compile-failed |
 | veritas | real | fast_opts: 400 <veritas.stdin | 5.38 | — | — | — | — | None | blocked: compile-failed |
 | binary-trees | shootout | fast_opts: 15 11 | 0.50 | 0.76 | 743.7 | 3840.9 | 5.16x | 3270 | ok (byte-identical) |
-| fannkuch-redux | shootout | fast_opts: 10 | 0.71 | 1.27 | 489.1 | 8616.3 | 17.62x | 27 | blocked: jvm-run-failed |
-| fasta | shootout | fast_opts: 750000 | 0.90 | 1.46 | 377.9 | 861.3 | 2.28x | 7625077 | blocked: jvm-run-failed |
+| fannkuch-redux | shootout | fast_opts: 10 | 0.71 | 1.27 | 489.1 | — | — | 27 | blocked: jvm-run-failed |
+| fasta | shootout | fast_opts: 750000 | 0.90 | 1.46 | 377.9 | — | — | 7625077 | blocked: jvm-run-failed |
 | k-nucleotide | shootout | fast_opts: 60000 <k-nucleotide.faststdin | 1.30 | 1.81 | 550.8 | 19435.7 | 35.29x | 248 | ok (byte-identical) |
 | n-body | shootout | fast_opts: 500000 | 0.48 | 1.20 | 383.0 | 3125.2 | 8.16x | 26 | ok (byte-identical) |
 | pidigits | shootout | fast_opts: 3500 | 0.56 | 0.93 | 394.3 | 7604.1 | 19.28x | 5842 | ok (byte-identical) |
@@ -136,7 +136,7 @@ Total: 101/118 benchmarks `ok (byte-identical)`.
 | integer | spectral | fast_opts: -2100000000 14000001 2100000000 | 0.65 | 1.03 | 304.6 | 4835.6 | 15.88x | 0 | ok (byte-identical) |
 | knights | spectral | fast_opts: 8 1 | 1.26 | 2.29 | 482.7 | 12947.5 | 26.82x | 400 | ok (byte-identical) |
 | lambda | spectral | fast_opts: 80 | 0.85 | 1.26 | 319.8 | 5425.7 | 16.96x | 1800 | ok (byte-identical) |
-| last-piece | spectral | none: | 0.96 | 0.88 | 433.7 | 595.6 | 1.37x | 300 | blocked: jvm-run-failed |
+| last-piece | spectral | none: | 0.96 | 0.88 | 433.7 | — | — | 300 | blocked: jvm-run-failed |
 | lcss | spectral | fast_opts: 1 2 60 30 31 90 | 0.52 | 0.90 | 286.5 | 4369.0 | 15.25x | 47500 | ok (byte-identical) |
 | life | spectral | fast_opts: 15 | 0.62 | 1.04 | 274.1 | 3244.0 | 11.84x | 1000 | ok (byte-identical) |
 | mandel | spectral | fast_opts: -2.0 -2.0 2.0 2.0 25 25 75 | 1.47 | 1.25 | 568.5 | 3751.9 | 6.60x | 0 | ok (byte-identical) |

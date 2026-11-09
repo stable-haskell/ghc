@@ -718,6 +718,40 @@ class ReportIntegrityTests(unittest.TestCase):
                 f"{record['benchmark']}: fork stdout_sha256 values diverge")
 
 
+    def test_medians_only_from_successful_forks(self) -> None:
+        # Medians and ratios derive only from ``status == 0 and
+        # ended is None`` forks (INV-TEST-002): a row with no
+        # successful JVM forks carries ``jvm_ms_median is None`` and
+        # ``ratio_jvm_native is None`` (likewise native), and a
+        # non-null ratio appears only on ``ok`` rows.
+        campaign = self._load()
+        for record in campaign["results"]:
+            name = record["benchmark"]
+            for side in ("native", "jvm"):
+                successful = [
+                    run for run in record.get(f"{side}_runs", [])
+                    if run.get("status") == 0
+                    and run.get("ended") is None
+                ]
+                if not successful:
+                    self.assertIsNone(
+                        record.get(f"{side}_ms_median"),
+                        f"{name}: no successful {side} forks but "
+                        "median present")
+            jvm_successful = [
+                run for run in record.get("jvm_runs", [])
+                if run.get("status") == 0 and run.get("ended") is None
+            ]
+            if not jvm_successful:
+                self.assertIsNone(
+                    record.get("ratio_jvm_native"),
+                    f"{name}: no successful JVM forks but ratio present")
+            if record.get("ratio_jvm_native") is not None:
+                self.assertTrue(
+                    record.get("ok"),
+                    f"{name}: ratio present without ok")
+
+
 class ClassDirHashTests(unittest.TestCase):
     def test_dir_classes_sha256_pins_sorted_class_entries(self) -> None:
         import hashlib as _hashlib
