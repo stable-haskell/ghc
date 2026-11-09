@@ -499,6 +499,9 @@ public final class Weak {
         return Abi.RETURN;
       }
       due = new ArrayList<>(w.cFinalizers);
+      // D-099: validate before the winning claim so a refusal leaves the
+      // weak LIVE with its action intact instead of dropping it post-claim.
+      validateCFinalizers(due);
       int witness = (int) STATE.compareAndExchange(w, LIVE, DEAD);
       if (witness != LIVE) {
         f.w[0] = 0;
@@ -553,6 +556,30 @@ public final class Weak {
         throw new IllegalStateException(
             "REFUSED: Weak C finalizer through an unknown function address");
       }
+    }
+  }
+
+  /**
+   * D-099: validate due C finalizer flags/symbols WITHOUT running them.
+   * Mirrors {@link #runCFinalizers}' refusal conditions exactly, so callers
+   * validate before the winning claim: a refusal then leaves the weak LIVE
+   * (nothing claimed, swept, or nulled) instead of dropping the claimed
+   * Haskell action after the claim already won.
+   */
+  static void validateCFinalizers(List<CFinalizer> due) {
+    for (CFinalizer c : due) {
+      if (Boolean.getBoolean("ghcjvm.allowUserFfi") && c.fp.profile == Addr.Profile.NATIVE) {
+        continue;
+      }
+      if (c.flag != 0) {
+        throw new IllegalStateException("REFUSED: Weak C finalizer with nonzero flag"
+            + " (no two-pointer call)");
+      }
+      if (isPoolRelease(c.fp) || isBacktraceFree(c.fp)) {
+        continue;
+      }
+      throw new IllegalStateException(
+          "REFUSED: Weak C finalizer through an unknown function address");
     }
   }
 
@@ -630,6 +657,10 @@ public final class Weak {
       }
       Object[] triple = new Object[] {w.key, w.value, w.action};
       ArrayList<CFinalizer> due = new ArrayList<>(w.cFinalizers);
+      // D-099: validate before the winning claim so a refusal leaves the
+      // weak LIVE (retryable next pass) instead of dropping the Death
+      // record's Haskell action after the claim already won.
+      validateCFinalizers(due);
       WeakTrace.Death death =
           new WeakTrace.Death(w, triple[0], triple[1], triple[2], due);
       int witness = (int) STATE.compareAndExchange(w, LIVE, DEAD);

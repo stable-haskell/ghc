@@ -343,6 +343,72 @@ public final class PosixSignalOps {
   }
 
   /**
+   * D-077: OS-pinned open flags (Darwin FACT / Linux RECORDED), same gate
+   * shape as {@link #oNonblock}. Package-visible for the {@code
+   * __hscore_o_append/creat/trunc/excl/noctty} rows in {@link
+   * MallocOps#invokeForeign}.
+   */
+  static int oAppend() {
+    String os = System.getProperty("os.name", "");
+    if (os.startsWith("Mac")) {
+      return 8;
+    }
+    if (os.equals("Linux")) {
+      return 02000;
+    }
+    throw new IllegalStateException(
+        "REFUSED: PosixSignalOps unknown os.name '" + os + "': no O_APPEND pinned");
+  }
+
+  static int oCreat() {
+    String os = System.getProperty("os.name", "");
+    if (os.startsWith("Mac")) {
+      return 0x200;
+    }
+    if (os.equals("Linux")) {
+      return 0100;
+    }
+    throw new IllegalStateException(
+        "REFUSED: PosixSignalOps unknown os.name '" + os + "': no O_CREAT pinned");
+  }
+
+  static int oTrunc() {
+    String os = System.getProperty("os.name", "");
+    if (os.startsWith("Mac")) {
+      return 0x400;
+    }
+    if (os.equals("Linux")) {
+      return 01000;
+    }
+    throw new IllegalStateException(
+        "REFUSED: PosixSignalOps unknown os.name '" + os + "': no O_TRUNC pinned");
+  }
+
+  static int oExcl() {
+    String os = System.getProperty("os.name", "");
+    if (os.startsWith("Mac")) {
+      return 0x800;
+    }
+    if (os.equals("Linux")) {
+      return 0200;
+    }
+    throw new IllegalStateException(
+        "REFUSED: PosixSignalOps unknown os.name '" + os + "': no O_EXCL pinned");
+  }
+
+  static int oNoctty() {
+    String os = System.getProperty("os.name", "");
+    if (os.startsWith("Mac")) {
+      return 0x20000;
+    }
+    if (os.equals("Linux")) {
+      return 0400;
+    }
+    throw new IllegalStateException(
+        "REFUSED: PosixSignalOps unknown os.name '" + os + "': no O_NOCTTY pinned");
+  }
+
+  /**
    * One-way, idempotent native-profile selection. Passes the gate and the
    * OS gate, then binds libc (pipe/fcntl/close) and libposixsignal
    * (all-or-nothing, plus the ABI version gate), or throws leaving the pure

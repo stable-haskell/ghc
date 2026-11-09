@@ -207,12 +207,38 @@ public final class Dispatcher {
           return Abi.BLOCK;
         }
         case Abi.DONE -> {
+          // D-102: drain before publishing DONE: a throwTo posted after the
+          // last throttled in-loop drain must raise instead of meeting an
+          // already-DONE fiber. A committed delivery re-enters the loop.
+          if (ALLOW_USER_FFI) {
+            drainAtSafePoint(f);
+            if (f.deliveringAsync) {
+              status = Abi.RAISE;
+              continue;
+            }
+          }
           return Abi.DONE;
         }
         case Abi.FAULT -> {
+          // D-102: same terminal drain as DONE.
+          if (ALLOW_USER_FFI) {
+            drainAtSafePoint(f);
+            if (f.deliveringAsync) {
+              status = Abi.RAISE;
+              continue;
+            }
+          }
           return Abi.FAULT;
         }
         case Abi.EXIT_REQUEST -> {
+          // D-102: same terminal drain as DONE.
+          if (ALLOW_USER_FFI) {
+            drainAtSafePoint(f);
+            if (f.deliveringAsync) {
+              status = Abi.RAISE;
+              continue;
+            }
+          }
           return Abi.EXIT_REQUEST;
         }
         case Abi.RAISE -> {

@@ -49,30 +49,10 @@ public final class MallocOps {
     if (!(ptr.owner instanceof NativeSegment seg)) {
       throw new IllegalStateException("REFUSED: free of non-native Addr");
     }
-    if (seg.isExternalBorrow() && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-      if (seg.isClosed()) {
-        return;
-      }
-      java.lang.foreign.MemorySegment rawSeg = seg.segment();
-      if (seg.markClosedExternal() && LIBC_FREE_ADDR != 0L) {
-        try {
-          java.lang.invoke.MethodHandle mh =
-              java.lang.foreign.Linker.nativeLinker()
-                  .downcallHandle(
-                      java.lang.foreign.MemorySegment.ofAddress(LIBC_FREE_ADDR),
-                      java.lang.foreign.FunctionDescriptor.ofVoid(
-                          java.lang.foreign.ValueLayout.ADDRESS));
-          java.lang.foreign.MemorySegment toFree =
-              ptr.token == 0L
-                  ? rawSeg
-                  : java.lang.foreign.MemorySegment.ofAddress(rawSeg.address() + ptr.token);
-          mh.invokeExact(toFree);
-        } catch (Throwable t) {
-          throw new IllegalStateException("FFI free failed: " + t, t);
-        }
-      }
-      return;
-    }
+    // D-069: freeing a borrowed or non-malloc Addr keeps the owner's loud
+    // refusal (fail closed on non-malloc pointers): no libc-free fast path
+    // for external borrows. D-083 falls away with the arm (no per-entry
+    // downcall rebuild; LIBC_FREE_ADDR stays for invokeCFinalizer only).
     seg.close();
   }
 
@@ -211,7 +191,9 @@ public final class MallocOps {
     if (clean.startsWith("ghczuwrapperZC")) {
       int lastZc = clean.lastIndexOf("ZC");
       if (lastZc >= 0 && lastZc + 2 < clean.length()) {
-        String unwrapped = clean.substring(lastZc + 2).replace("zu", "_");
+        // D-071: full z-decode (zz -> z, zu -> _) so C identifiers with a
+        // literal z resolve instead of missing on the partial replace.
+        String unwrapped = zDecode(clean.substring(lastZc + 2));
         for (java.lang.foreign.SymbolLookup lookup : userLookups()) {
           java.util.Optional<java.lang.foreign.MemorySegment> found = lookup.find(unwrapped);
           if (found.isPresent()) {
@@ -495,9 +477,8 @@ public final class MallocOps {
                     + clean
                     + " names a Haskell foreign export without a compiled C stub ABI");
           }
-          if (clean.startsWith("zd")) {
-            return Addr.nullAddr();
-          }
+          // D-131: no null shortcut for unresolved "zd" labels: a missing
+          // label refuses like every other missing label.
           java.lang.foreign.MemorySegment seg = findSymbol(s).reinterpret(Long.MAX_VALUE);
           return NativeSegment.borrowExternal(seg).addr(0);
         });
@@ -1007,7 +988,12 @@ public final class MallocOps {
         return null;
       }
       case "lockFile" -> {
-        return 0L;
+        // D-129: delegate to the lock table owner instead of reporting
+        // locked success with no recorded lock (consistent with the
+        // absent-branch unlockFile). Refuses loudly before any state change.
+        long id =
+            args.length >= 1 && args[0] instanceof Number n ? n.longValue() : 0L;
+        return (long) PosixFdTable.lockFile(id);
       }
       case "unlockFile" -> {
         return 0L;
@@ -1049,9 +1035,13 @@ public final class MallocOps {
             .get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 8);
       }
       case "__hscore_st_mtime" -> {
-        return toNativeAddress(args[0])
-            .reinterpret(PosixTermOps.statStructSize())
-            .get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, PosixTermOps.stMtimeOff());
+        // D-130: same owner/span refusals as statSize/statMode: a pure
+        // token, static string, or short buffer refuses instead of reading
+        // past the owner.
+        if (!(args.length >= 1 && args[0] instanceof Addr statAddr)) {
+          throw new IllegalStateException("REFUSED: __hscore_st_mtime needs a native Addr");
+        }
+        return PosixTermOps.statMtime(statAddr);
       }
       case "__hscore_st_size" -> {
         return toNativeAddress(args[0])
@@ -1089,19 +1079,19 @@ public final class MallocOps {
         return 2L;
       }
       case "__hscore_o_append" -> {
-        return 8L;
+        return (long) PosixSignalOps.oAppend();
       }
       case "__hscore_o_creat" -> {
-        return 0x200L;
+        return (long) PosixSignalOps.oCreat();
       }
       case "__hscore_o_trunc" -> {
-        return 0x400L;
+        return (long) PosixSignalOps.oTrunc();
       }
       case "__hscore_o_excl" -> {
-        return 0x800L;
+        return (long) PosixSignalOps.oExcl();
       }
       case "__hscore_o_noctty" -> {
-        return 0x20000L;
+        return (long) PosixSignalOps.oNoctty();
       }
       case "__hscore_o_binary" -> {
         return 0L;
@@ -2015,7 +2005,10 @@ public final class MallocOps {
     }
     Fiber f = null;
     try {
-      f = subSched.newRoot(0, Abi.DEFAULT_FUEL, 2_097_152, false, flush, false);
+      // D-076: run at the scheduler's configured limit instead of a second
+      // literal, so newRoot does not overwrite it and the flush keeps the
+      // run's stack shape.
+      f = subSched.newRoot(0, Abi.DEFAULT_FUEL, subSched.configuredStackLimit(), false, flush, false);
       driveSubFiber(f, subSched);
     } catch (RuntimeException | Error e) {
       // Best effort only.

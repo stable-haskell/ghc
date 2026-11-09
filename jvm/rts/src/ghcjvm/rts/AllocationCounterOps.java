@@ -171,17 +171,13 @@ public final class AllocationCounterOps {
    *
    * @throws NullPointerException when {@code f} is null
    */
-  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
-
   public static void chargeCurrent(Fiber f, long bytes) {
     if (f == null) {
       throw new NullPointerException("AllocationCounterOps.chargeCurrent fiber");
     }
-    if (ALLOW_USER_FFI) {
-      f.allocCounter.setOpaque(f.allocCounter.getOpaque() - bytes);
-    } else {
-      f.allocCounter.getAndAdd(-bytes);
-    }
+    // D-112: concurrent charges linearize through getAndAdd on every
+    // profile; the split read/write lost a subtraction under races.
+    f.allocCounter.getAndAdd(-bytes);
   }
 
   /**

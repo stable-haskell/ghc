@@ -248,14 +248,8 @@ public final class Addr {
    */
   public long minus(Addr other) {
     refuseIfStatic("minusAddr#");
-    if (Boolean.getBoolean("ghcjvm.allowUserFfi")
-        && other != null
-        && (profile == Profile.NATIVE || other.profile == Profile.NATIVE)
-        && profile != Profile.MANAGED
-        && other.profile != Profile.MANAGED
-        && other.profile != Profile.STATIC) {
-      return wordBits() - other.wordBits();
-    }
+    // D-135: same profile and (for native) same owner on every profile;
+    // no cross-profile or cross-owner word subtraction under allowUserFfi.
     requireCompatible(other, "minusAddr#");
     return token - other.token;
   }
@@ -265,15 +259,27 @@ public final class Addr {
       return a.minus(b);
     }
     if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-      long lv = left instanceof StableTable.StablePtr sp1
-          ? sp1.id
-          : (left instanceof Addr a1 ? a1.wordBits() : 0L);
-      long rv = right instanceof StableTable.StablePtr sp2
-          ? sp2.id
-          : (right instanceof Addr a2 ? a2.wordBits() : 0L);
+      // D-113: known carriers subtract by machine word; unknown carriers
+      // refuse instead of contributing address zero.
+      Long lv = carrierBits(left);
+      Long rv = carrierBits(right);
+      if (lv == null || rv == null) {
+        throw new IllegalStateException("REFUSED: minusAddr# on a non-address carrier");
+      }
       return lv - rv;
     }
     return ((Addr) left).minus((Addr) right);
+  }
+
+  /** Machine-word bits for a known minusAddr# carrier, or null when unknown. */
+  private static Long carrierBits(Object carrier) {
+    if (carrier instanceof StableTable.StablePtr sp) {
+      return sp.id;
+    }
+    if (carrier instanceof Addr a) {
+      return a.wordBits();
+    }
+    return null;
   }
 
   /**
@@ -800,8 +806,10 @@ public final class Addr {
     // instead of returning null or consulting the F-A2 table. Separate
     // tables alone do not refuse; this explicit range check does. The
     // null-table fast path is one volatile read.
+    // D-109: the lifted-cell scan runs on every profile: an Addr-typed
+    // load intersecting a lifted cell refuses instead of consulting F-A2.
     NativeSegment.StablePtrCellTable lifted = src.liftedCells();
-    if (lifted != null && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+    if (lifted != null) {
       for (long other : lifted.cells().keySet()) {
         if (at < other + 8 && other < at + 8) {
           throw new IllegalStateException(
@@ -820,9 +828,8 @@ public final class Addr {
     }
     NativeSegment.PointerCell cell = table == null ? null : table.cells().get(at);
     if (cell == null) {
-      if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-        return pure(bits);
-      }
+      // D-109: an unregistered nonzero word refuses on every profile:
+      // no arbitrary long-to-Addr conversion.
       throw new IllegalStateException(
           "REFUSED: readAddrOffAddr# unregistered pointer cell at " + at);
     }
@@ -1087,10 +1094,12 @@ public final class Addr {
    * simply skip the guard.
    */
   void refuseIfLiftedIntersect(String op, long at, long width) {
+    // D-136: the lifted-cell write refusal runs on every profile, including
+    // allowUserFfi: a store over a registered StablePtr cell leaves a ghost
+    // carrier where GHC observes the new bytes.
     if (width <= 0
         || profile != Profile.NATIVE
-        || !(owner instanceof NativeSegment seg)
-        || Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+        || !(owner instanceof NativeSegment seg)) {
       return;
     }
     NativeSegment.StablePtrCellTable t = seg.liftedCells();

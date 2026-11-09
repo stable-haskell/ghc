@@ -118,9 +118,9 @@ public final class CatchFrame extends Code {
     }
     f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
     f.r[0] = argument;
-    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-      f.clearStackOverflowFault();
-    }
+    // D-103: a caught stack overflow must not kill the next schedule: clear
+    // the fault on every handler install, not only under allowUserFfi.
+    f.clearStackOverflowFault();
     f.raised = null;
     f.deliveringAsync = false;
     f.skipAsyncPoll = true;
@@ -181,6 +181,9 @@ public final class CatchFrame extends Code {
       // stack pop), so the restore goes atop the freed slots (popped 1W+3R,
       // push 1W+1R). The install cannot fail.
       Object argument = handlerArgument(f.raised);
+      // D-103: clear the stack-overflow fault on every compiled unwind, not
+      // only under allowUserFfi (installHandler below repeats the clear).
+      f.clearStackOverflowFault();
       if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
         if (f.raised != null && HsException.STACK_OVERFLOW.equals(f.raised.tag())) {
           f.clearFault();

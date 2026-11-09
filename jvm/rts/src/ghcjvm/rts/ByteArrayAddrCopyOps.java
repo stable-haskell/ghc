@@ -55,10 +55,10 @@ public final class ByteArrayAddrCopyOps {
   public static void toAddr(Object src, long srcOff, Object dst, long len) {
     ByteArray s = asBA(src);
     Addr d = asAddr(dst);
+    // D-141: no zero-length early return: the destination profile/span
+    // refusal below still runs on empty ranges (end-exact OK, past-end
+    // refused), matching AddrCopyOps.copyImpl.
     if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      if (len == 0) {
-        return;
-      }
       if (len > 0 && s.sharesNativeOwner(d)
           && Math.max(srcOff, d.token) < Math.min(srcOff + len, d.token + len)) {
         throw new IndexOutOfBoundsException("memcpy range overlap");
@@ -70,6 +70,9 @@ public final class ByteArrayAddrCopyOps {
     }
     int n = checkedLen(len);
     NativeSegment seg = checkedNativeDst(d, n);
+    // D-108: refuse a destination span intersecting a registered lifted
+    // cell before writing, like AddrCopyOps.copyImpl.
+    d.refuseIfLiftedIntersect("copyByteArrayToAddr#", d.token, n);
     // Capacity pre-refusal (no Pin needed: capacity is final and always
     // covers the logical length, so off+n past capacity is definitely out
     // of span). This only ever refuses; the authoritative logical-length
@@ -93,10 +96,10 @@ public final class ByteArrayAddrCopyOps {
   public static void fromAddr(Object src, Object dst, long dstOff, long len) {
     Addr s = asAddr(src);
     ByteArray d = asBA(dst);
+    // D-141: no zero-length early return: source profile/span validation
+    // below still runs on empty ranges (end-exact OK, past-end refused),
+    // matching AddrCopyOps.copyImpl.
     if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      if (len == 0) {
-        return;
-      }
       if (len > 0 && d.sharesNativeOwner(s)
           && Math.max(s.token, dstOff) < Math.min(s.token + len, dstOff + len)) {
         throw new IndexOutOfBoundsException("memcpy range overlap");

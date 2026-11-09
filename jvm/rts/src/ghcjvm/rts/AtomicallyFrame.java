@@ -73,6 +73,9 @@ public final class AtomicallyFrame extends Code {
         // exception observed under an inconsistent read set may be spurious.
         // Discard it and re-run the transaction under a fresh log instead of
         // propagating.
+        // D-128: an inconsistent-read restart is not death: clear a stale
+        // stack-overflow fault so the re-entered transaction is scheduled.
+        f.clearStackOverflowFault();
         f.raised = null;
         return reenter(f, parent, action);
       }

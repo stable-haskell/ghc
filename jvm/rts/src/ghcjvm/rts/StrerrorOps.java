@@ -841,4 +841,33 @@ public final class StrerrorOps {
       return task.settled();
     }
   }
+
+  /**
+   * Detach one scheduler's linked waiters (shutdown path, D-126): their
+   * fibers are dying via scheduler shutdown, so no completion is posted.
+   * Mirrors {@link FdWaitOps#detach} / {@link SafeIoOps#detach}.
+   */
+  static void detachScheduler(Scheduler s) {
+    synchronized (RtsLock.LOCK) {
+      LANE.waiters.removeIf(w -> w.fiber.scheduler == s);
+    }
+  }
+
+  /**
+   * True while {@code s} owns a linked strerror waiter, settled or not
+   * (RtsLock, D-127). Settled waiters deliberately remain linked until
+   * owner {@link StrerrorLane#afterWake}, so linkage (not settled-ness)
+   * marks pending-or-in-flight, closing the settle-then-post window for
+   * idle roots — the same rule as the fd-wait and safe-io lanes.
+   */
+  static boolean hasPendingFor(Scheduler s) {
+    synchronized (RtsLock.LOCK) {
+      for (Waiter w : LANE.waiters) {
+        if (w.fiber.scheduler == s) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
 }

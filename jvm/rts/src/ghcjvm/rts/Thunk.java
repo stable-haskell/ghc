@@ -173,6 +173,42 @@ public final class Thunk implements Blocker {
   }
 
   /**
+   * Dynamic-thunk factory mirroring the {@code (Info, long[], Object[])}
+   * constructor. Null or empty lanes canonicalize to the shared
+   * {@code EMPTY_WORDS} / {@code EMPTY_REFS} instances via the
+   * constructor, so zero-capture thunks never retain distinct empty
+   * array instances.
+   */
+  public static Thunk of(Info info, long[] words, Object[] refs) {
+    return new Thunk(info, words, refs, false);
+  }
+
+  /** Zero-capture dynamic thunk (shares the canonical empty lanes). */
+  public static Thunk of0(Info info) {
+    return new Thunk(info, EMPTY_WORDS, EMPTY_REFS, false);
+  }
+
+  /** Single-reference-capture dynamic thunk. */
+  public static Thunk ofRef1(Info info, Object r0) {
+    return new Thunk(info, EMPTY_WORDS, new Object[] {r0}, false);
+  }
+
+  /** Two-reference-capture dynamic thunk. */
+  public static Thunk ofRef2(Info info, Object r0, Object r1) {
+    return new Thunk(info, EMPTY_WORDS, new Object[] {r0, r1}, false);
+  }
+
+  /** Single-word-capture dynamic thunk. */
+  public static Thunk ofWord1(Info info, long w0) {
+    return new Thunk(info, new long[] {w0}, EMPTY_REFS, false);
+  }
+
+  /** One-word plus one-reference capture dynamic thunk. */
+  public static Thunk ofWord1Ref1(Info info, long w0, Object r0) {
+    return new Thunk(info, new long[] {w0}, new Object[] {r0}, false);
+  }
+
+  /**
    * Allocate a link-time indirection holder for an intra-module constructor
    * cycle member (X-statics XS-OD-2; ADR 0012 §7 amendment). The holder is
    * unpublished: the linker publishes it to the member's built {@link Con}

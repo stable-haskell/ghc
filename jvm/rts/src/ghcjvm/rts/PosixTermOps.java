@@ -464,6 +464,21 @@ public final class PosixTermOps {
   }
 
   /**
+   * {@code __hscore_st_mtime}: D-130. The {@code st_mtime} field of the
+   * struct stat at {@code stat} as a long. Same owner/span refusals as
+   * {@link #statSize}/{@link #statMode}: pure tokens, static strings, and
+   * buffers shorter than {@link #statStructSize()} refuse here instead of
+   * reading past the owner.
+   */
+  public static long statMtime(Addr stat) {
+    Layout layout = layout();
+    NativeSegment seg = segOf(stat, "statMtime");
+    long base = stat.token;
+    requireSpan(seg, base, layout.statSize, "statMtime stat");
+    return seg.getLong(add(base, layout.stMtimeOff));
+  }
+
+  /**
    * {@code __hscore_fstat}: {@code int fstat(int fd, struct stat *buf)}.
    * True passthrough for any fd number (C decides EBADF); fills the full
    * pinned 144-byte struct at {@code stat}. The logical row resolves to

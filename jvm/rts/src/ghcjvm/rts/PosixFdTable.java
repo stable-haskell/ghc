@@ -232,4 +232,21 @@ public final class PosixFdTable {
     // takes the absent branch. No errno touch: the C body never sets it.
     return 1;
   }
+
+  /**
+   * The GHC RTS {@code lockFile} row ({@code rts/FileLock.c}): D-129.
+   * {@code lockFile} has no admission row in this profile, so no executed
+   * path can insert into the (absent) lock table: a reachable call
+   * refuses loudly before any state change instead of reporting locked
+   * success. Consistent with {@link #unlockFile}, which always takes the
+   * absent branch (returns 1) because no lock was ever recorded.
+   *
+   * @param id the lock key (the fd number in every Haskell call site)
+   * @return never returns normally
+   * @throws IllegalStateException always: the loud refusal
+   */
+  public static int lockFile(long id) {
+    throw new IllegalStateException(
+        "REFUSED: lockFile has no admission row in this profile (id " + id + ")");
+  }
 }

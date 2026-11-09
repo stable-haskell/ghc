@@ -60,9 +60,14 @@ package ghcjvm.rts;
 public final class ByteArrayPointerOps {
   private ByteArrayPointerOps() {}
 
+  /**
+   * D-110: raw-word ByteArray pointer traffic is an allowUserFfi
+   * native-pointer lane only. checkPrimBounds alone (pure bounds testing)
+   * must not switch loads to raw words: it would observe a registered
+   * cell as a pure token and skip the alignment refusal in readAddrOff.
+   */
   private static boolean useRawWords() {
-    return Boolean.getBoolean("ghcjvm.checkPrimBounds")
-        || Boolean.getBoolean("ghcjvm.allowUserFfi");
+    return Boolean.getBoolean("ghcjvm.allowUserFfi");
   }
 
   /**
@@ -95,15 +100,17 @@ public final class ByteArrayPointerOps {
    * stale-refuses unless the trusted producer registered the cell.
    */
   public static void writeAddrArray(Object carrier, long index, Addr value) {
-    if (useRawWords()) {
-      ByteArrayOps.writeInt64(carrier, index, value == null ? 0L : value.wordBits());
-      return;
-    }
-    Addr base = mutableBase(carrier, "writeAddrArray#");
+    // D-142: a null value refuses before the raw-word lane (which would
+    // otherwise store a zero word) on every profile.
     if (value == null) {
       throw new IllegalStateException(
           "REFUSED: writeAddrArray# with null value Addr");
     }
+    if (useRawWords()) {
+      ByteArrayOps.writeInt64(carrier, index, value.wordBits());
+      return;
+    }
+    Addr base = mutableBase(carrier, "writeAddrArray#");
     base.writeInt64Off(index, value.wordBits());
   }
 
@@ -136,15 +143,17 @@ public final class ByteArrayPointerOps {
    * store of the value's machine word at {@code base + byteOffset}.
    */
   public static void writeWord8ArrayAsAddr(Object carrier, long byteOffset, Addr value) {
-    if (useRawWords()) {
-      ByteArrayOps.writeAsInt64(carrier, byteOffset, value == null ? 0L : value.wordBits());
-      return;
-    }
-    Addr base = mutableBase(carrier, "writeWord8ArrayAsAddr#");
+    // D-142: a null value refuses before the raw-word lane (which would
+    // otherwise store a zero word) on every profile.
     if (value == null) {
       throw new IllegalStateException(
           "REFUSED: writeWord8ArrayAsAddr# with null value Addr");
     }
+    if (useRawWords()) {
+      ByteArrayOps.writeAsInt64(carrier, byteOffset, value.wordBits());
+      return;
+    }
+    Addr base = mutableBase(carrier, "writeWord8ArrayAsAddr#");
     base.writeInt64OffAt(byteOffset, value.wordBits());
   }
 

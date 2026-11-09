@@ -85,6 +85,9 @@ public final class SelfCheck {
     if (RtsTier1PerfCheck.run() != 0) {
       FAILURES.add("RtsTier1PerfCheck");
     }
+    if (RtsTier2AndDefectsCheck.run() != 0) {
+      FAILURES.add("RtsTier2AndDefectsCheck");
+    }
     if (RtsIfaceCheck.run() != 0) {
       FAILURES.add("RtsIfaceCheck");
     }

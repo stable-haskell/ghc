@@ -1190,14 +1190,9 @@ public final class WeakTrace {
         if (payload == null) {
           throw new UnsupportedRootException("INDIRECTION thunk with a null payload");
         }
-        if (ctx.allowRuntimeClosures
-            && t.caf
-            && t.info != null
-            && t.info.code != null
-            && t.info.code.getClass().getName().startsWith("hs.main.")
-            && payload instanceof Pap) {
-          return;
-        }
+        // D-100: no CAF/Pap carve-out: a settled CAF whose value is a Pap
+        // must be traced strongly like any other INDIRECTION payload, or a
+        // weak keyed only through that Pap is wrongly selected as dead.
         offer(work, payload, marked, ledger);
         return;
       }

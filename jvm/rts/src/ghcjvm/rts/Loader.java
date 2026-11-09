@@ -248,9 +248,9 @@ public final class Loader extends ClassLoader {
 
   /** The checks, separated so tests can run them on planted bytes. */
   public static void check(String internalName, String modulePrefix, byte[] bytes) throws Rejected {
-    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-      return;
-    }
+    // D-107: only the strict bytecode verifier is gated on allowUserFfi
+    // (below). The structure parse, Code superclass rule, <clinit> ban,
+    // and namespace allowlist run on every profile.
     ClassModel model;
     try {
       model = ClassFile.of().parse(bytes);

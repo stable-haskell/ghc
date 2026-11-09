@@ -89,6 +89,17 @@ public final class Apply {
     if (target instanceof Thunk thunk) {
       return enterThenApplyVoid(f, thunk);
     }
+    // D-089: an ApStack action (e.g. a suspended mkWeak# finalizer) enters
+    // like a thunk instead of faulting: push the void frame, then ENTER,
+    // which runs the suspended computation via the Dispatcher ApStack arm.
+    if (target instanceof ApStack ap) {
+      if (!f.reserve(0, 1)) {
+        return f.reserveFailed();
+      }
+      f.pushInfo(ApplyFrame.voidFrame());
+      f.r[0] = ap;
+      return Abi.ENTER;
+    }
     if (target instanceof Pap pap) {
       if (pap.arityLeft == 1) {
         return Pap.enterWithVoid(f, pap);

@@ -609,7 +609,10 @@ public final class FdWaitOps {
       DeviceErrno.set(EBADF);
       return Abi.CONTINUE;
     }
-    if (msecs == 0L && binding != null && observed == Probe.WAIT) {
+    // D-125: a zero-timeout probe that was interrupted (EINTR) reports
+    // not-ready like a WAIT: EINTR is not an observation, and a
+    // non-blocking call must not park for another poll.
+    if (msecs == 0L && binding != null && (observed == Probe.WAIT || observed == Probe.INTR)) {
       f.w[0] = 0L;
       return Abi.CONTINUE;
     }
@@ -896,6 +899,10 @@ public final class FdWaitOps {
           }
         }
         if (live == 0) {
+          // D-124: every waiter in the snapshot is settled (the owner
+          // unlinks them in afterWake): park like the empty-deque branch
+          // instead of busy-spinning on the revalidate/snapshot locks.
+          LockSupport.park(PARK_BLOCKER);
           continue;
         }
         int n = Math.min(live, CAPACITY);
