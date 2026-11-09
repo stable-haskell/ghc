@@ -1,0 +1,226 @@
+# SPDX-License-Identifier: Apache-2.0
+"""WT-4 ecosystem target 2: pandoc document & markup pipeline verification.
+
+Fast legs (no JVM, no frontend) pin the driver's pure contracts: input
+discovery, compiler-log parsing, dependency classification, slice-source
+shape, and the committed ``docs/reports/ECO-PANDOC.md`` cross-checked
+against live /nix/store metadata.
+
+``TestEndToEnd`` runs the full ``scripts/eco_pandoc.py`` pipeline once in
+a fresh scratch dir (frontend batches, jstg2, one compiler job, native +
+Temurin-25 sandboxed runs, byte comparison) and asserts the acceptance
+contract: every runnable slice byte-identical, exact admission counts.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import eco_pandoc  # noqa: E402  -- driver under test
+
+
+class TestDiscovery(unittest.TestCase):
+    def test_inventory_keys(self) -> None:
+        inv = eco_pandoc.discover()
+        for key in ("frontend", "frontend_sha256", "oracle_ghc_version",
+                    "java", "java_version", "rts_jar_sha256",
+                    "compiler_jar_sha256", "parsec_tarball_sha256",
+                    "pretty_tarball_sha256", "boot_doc_count",
+                    "closure_doc_count"):
+            self.assertIn(key, inv)
+        self.assertEqual(inv["tool"], "eco_pandoc.py")
+        self.assertEqual(inv["schema"], 1)
+
+    def test_toolchain_versions(self) -> None:
+        inv = eco_pandoc.discover()
+        self.assertIn("9.14", inv["oracle_ghc_version"])
+        self.assertIn("25.0.3", inv["java_version"])
+        self.assertGreater(inv["boot_doc_count"], 100)
+        self.assertGreater(inv["closure_doc_count"], 100)
+
+    def test_tarball_shas(self) -> None:
+        inv = eco_pandoc.discover()
+        self.assertEqual(inv["parsec_tarball_sha256"],
+                         eco_pandoc.PARSEC_SHA256)
+        self.assertEqual(inv["pretty_tarball_sha256"],
+                         eco_pandoc.PRETTY_SHA256)
+
+
+class TestPureHelpers(unittest.TestCase):
+    def test_parse_compiler_log(self) -> None:
+        log = ("ghc-jvm-compiler: Foo: refused Foo.f: foreign operation _hs_x\n"
+               "some progress line: compiled 3 modules\n"
+               "ghc-jvm-compiler: Foo: refused Foo.g: use of refused Foo.f\n"
+               "ghc-jvm-compiler: Bar: admitted everything\n")
+        refused = eco_pandoc.parse_compiler_log(log)
+        self.assertEqual(sorted(refused), ["Foo"])
+        self.assertEqual(len(refused["Foo"]), 2)
+        self.assertTrue(refused["Foo"][0].startswith("Foo.f:"))
+
+    def test_parse_compiler_log_empty(self) -> None:
+        self.assertEqual(eco_pandoc.parse_compiler_log("all good\n"), {})
+
+    def test_doc_shapes(self) -> None:
+        doc = {"module": {"name": "Text.XHtml", "unit": "xhtml-3000.2.2.1"}}
+        self.assertEqual(eco_pandoc.doc_module_name(doc), "Text.XHtml")
+        self.assertEqual(eco_pandoc.doc_unit(doc), "xhtml-3000.2.2.1")
+        self.assertIsNone(eco_pandoc.doc_module_name({}))
+        self.assertIsNone(eco_pandoc.doc_unit(None))
+
+    def test_admission_table(self) -> None:
+        table = eco_pandoc.admission_table(
+            {"A", "B"}, {"A": ["A.f: foreign operation _hs_x"]})
+        self.assertFalse(table["A"]["admitted"])
+        self.assertEqual(table["A"]["refused_bindings"], 1)
+        self.assertTrue(table["B"]["admitted"])
+        self.assertEqual(table["B"]["refused"], [])
+
+    def test_classify_dep(self) -> None:
+        self.assertTrue(eco_pandoc.classify_dep(
+            "haddock-library-1.11.0").startswith("compiled here"))
+        self.assertIn("in-closure",
+                      eco_pandoc.classify_dep("text-2.1.3"))
+        self.assertIn("source absent",
+                      eco_pandoc.classify_dep("pandoc-types-1.23.1"))
+        self.assertIn("commonmark",
+                      eco_pandoc.classify_dep("commonmark-pandoc-0.2.3"))
+        self.assertIn("C library",
+                      eco_pandoc.classify_dep("zlib-0.7.1.1"))
+
+    def test_dep_graph_live(self) -> None:
+        deps = eco_pandoc.pandoc_transitive_deps()
+        self.assertEqual(len(deps), 57)
+        for want in ("pandoc-types-1.23.1", "haddock-library-1.11.0",
+                     "commonmark-pandoc-0.2.3", "aeson-2.2.3.0", "zlib-0.7.1.1"):
+            self.assertIn(want, deps)
+
+
+class TestSliceSources(unittest.TestCase):
+    def test_slice_shape(self) -> None:
+        self.assertEqual(len(eco_pandoc.SLICES), 4)
+        for name, module, entry, source, runnable in eco_pandoc.SLICES:
+            self.assertIn(f"module {module} where", source)
+            self.assertTrue(entry.startswith(module + "."))
+            self.assertTrue(entry.endswith(".main"))
+            self.assertIn("main :: IO ()", source)
+
+    def test_parse_slice_marked_admission_only(self) -> None:
+        flags = {name: runnable for name, _m, _e, _s, runnable
+                 in eco_pandoc.SLICES}
+        self.assertEqual(flags, {"xhtml": True, "haddock-doc": True,
+                                 "parsec-doc": True, "haddock-parse": False})
+
+    def test_unit_specs(self) -> None:
+        total = sum(spec["expected"] for spec in eco_pandoc.UNIT_SPECS)
+        self.assertEqual(total, 51)
+        by_unit = {spec["unit"]: spec["expected"]
+                   for spec in eco_pandoc.UNIT_SPECS}
+        self.assertEqual(by_unit, {
+            "xhtml-3000.2.2.1": 13,
+            "haddock-library-1.11.0": 7,
+            "parsec-3.1.18.0": 25,
+            "pretty-1.1.3.6": 6,
+        })
+
+
+class TestDeterminism(unittest.TestCase):
+    def test_shared_tarball_base(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="eco-a-") as a, \
+                tempfile.TemporaryDirectory(prefix="eco-b-") as b:
+            ra = eco_pandoc.extract_tarballs(Path(a))
+            rb = eco_pandoc.extract_tarballs(Path(b))
+            self.assertEqual(ra, rb)
+
+    def test_frontend_rerun_identical(self) -> None:
+        inv = eco_pandoc.discover()
+        frontend = Path(inv["frontend"])
+        spec = next(s for s in eco_pandoc.UNIT_SPECS
+                    if s["unit"] == "xhtml-3000.2.2.1")
+        src_root = eco_pandoc.GHC_SOURCE / spec["srcdir"]
+        outs = []
+        with tempfile.TemporaryDirectory(prefix="eco-x-") as a, \
+                tempfile.TemporaryDirectory(prefix="eco-y-") as b:
+            for scratch in (a, b):
+                sp = Path(scratch)
+                out_d = sp / "out"
+                obj_d = sp / "obj"
+                count, _text = eco_pandoc.frontend_batch(
+                    frontend, spec["unit"], src_root, spec["targets"],
+                    spec["flags"],
+                    [str(eco_pandoc.GHC_SOURCE / i)
+                     for i in spec["includes"]], out_d, obj_d)
+                self.assertEqual(count, spec["expected"])
+                outs.append({p.name: p.read_bytes()
+                             for p in sorted(out_d.glob("*.jstg.json"))})
+        self.assertEqual(set(outs[0]), set(outs[1]))
+        for name in outs[0]:
+            self.assertEqual(outs[0][name], outs[1][name], name)
+
+
+class TestReport(unittest.TestCase):
+    REPORT = ROOT / "docs" / "reports" / "ECO-PANDOC.md"
+
+    def test_report_exists_with_sections(self) -> None:
+        self.assertTrue(self.REPORT.is_file(), f"missing {self.REPORT}")
+        text = self.REPORT.read_text(encoding="utf-8")
+        for section in ("## 1. Toolchain pins",
+                        "## 2. Module compile / admission rates",
+                        "## 3. Runnable slices",
+                        "## 4. Full pandoc-cli dependency graph audit",
+                        "## 5. Reproduce"):
+            self.assertIn(section, text)
+        for token in ("byte-identical", "xhtml-3000.2.2.1",
+                      "haddock-library-1.11.0", "parsec-3.1.18.0",
+                      "pretty-1.1.3.6", "_hs_text_measure_off",
+                      "INV-COMP-003", "INV-TEST-001"):
+            self.assertIn(token, text)
+
+    def test_report_dep_count_matches_live_store(self) -> None:
+        text = self.REPORT.read_text(encoding="utf-8")
+        live = len(eco_pandoc.pandoc_transitive_deps())
+        self.assertIn(f"propagates {live} transitive Haskell packages", text)
+
+
+class TestEndToEnd(unittest.TestCase):
+    """Full driver run: compile, admit, execute, compare (slow, bounded)."""
+
+    def test_full_pipeline(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "eco_pandoc.py")],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=2700)
+        self.assertEqual(
+            proc.returncode, 0,
+            f"driver failed (rc={proc.returncode}):\n{proc.stderr[-4000:]}")
+        marker = "ECO_SUMMARY_BEGIN\n"
+        self.assertIn(marker, proc.stdout)
+        summary = json.loads(proc.stdout.split(marker, 1)[1])
+        self.assertEqual(summary["units"], {
+            "xhtml-3000.2.2.1": 13,
+            "haddock-library-1.11.0": 7,
+            "parsec-3.1.18.0": 25,
+            "pretty-1.1.3.6": 6,
+        })
+        for name in ("xhtml", "haddock-doc", "parsec-doc"):
+            rec = summary["slices"][name]
+            self.assertTrue(rec["expected_link"], name)
+            self.assertTrue(rec["byte_identical"], name)
+        self.assertFalse(summary["slices"]["haddock-parse"]["expected_link"])
+        self.assertIsNotNone(summary["jar_sha256"])
+        # Reproducibility anchor: this fresh run must reproduce the jar
+        # recorded in the committed report byte-for-byte.
+        import re
+        report = (ROOT / "docs" / "reports" / "ECO-PANDOC.md").read_text(
+            encoding="utf-8")
+        recorded = set(re.findall(r"sha256 `([0-9a-f]{64})`", report))
+        self.assertIn(summary["jar_sha256"], recorded)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,1292 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""WT-4 ecosystem target 2: pandoc document & markup pipeline on JVM-GHC.
+
+Deterministic builder + vertical-slice runner: compiles real modules from
+the pandoc dependency graph (``xhtml``, ``haddock-library``, ``parsec``,
+``pretty``) through ``ghc-jvm-frontend`` -> ``.jstg.json`` -> JVM
+``.class``/``.jar``, executes markup-to-HTML / AST-transformation slices on
+Temurin 25, and verifies stdout byte-for-byte against native GHC 9.14.
+
+Usage:
+  python3 scripts/eco_pandoc.py [--work-dir DIR] [--steps discover,compile,admit,slices,audit,report] [--write-report] [--keep]
+
+Steps (default: all): discover, extract, compile, validate, admit, slices,
+audit, report. ``--write-report`` writes ``docs/reports/ECO-PANDOC.md``
+(deterministic: tool versions + SHAs only, no timestamps). Without it the
+report is printed to stdout.
+
+Offline: every input lives in /nix/store or the pinned sibling .build tree.
+One heavy job at a time: frontend/compiler/JVM steps run sequentially with
+bounded timeouts; children run argv-style with process-group cleanup.
+
+Exit status: 0 success; 1 build/run/admission mismatch failure; 2 usage or
+missing-input environment failure.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+TOOL = "eco_pandoc.py"
+TOOL_VERSION = "1.0"
+SCHEMA = 1
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+# ---------------------------------------------------------------------------
+# Pinned inputs (offline, zero network).
+# ---------------------------------------------------------------------------
+
+#: Sibling checkout carrying the built toolchain + closure (override with
+#: ECO_SIBLING_BUILD for a different layout; falls back to this worktree).
+SIBLING_BUILD = Path(os.environ.get(
+    "ECO_SIBLING_BUILD", "/Users/angerman/Projects/zw3rk/jvm-ghc/.build"))
+
+ORACLE_GHC = Path(
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc")
+GHC_SOURCE = Path(
+    "/nix/store/fzfi416zncwdg5hwkp80jl69jbz6fnjk-ghc-9.14.1-source")
+FRONTEND_CANDIDATES = (
+    SIBLING_BUILD / "frontend" / "bin" / "ghc-jvm-frontend",
+    ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend",
+    Path("/Users/angerman/Projects/zw3rk/jvm-ghc/.build/frontend/bin/ghc-jvm-frontend"),
+)
+JAVA_CANDIDATES = (
+    Path("/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/bin/java"),
+    Path("/nix/store/p0fy6lv6h3f4sbax86m68fpzw34hf-temurin-bin-25.0.3/bin/java"),
+)
+LIBICONV_CANDIDATES = (
+    Path("/nix/store/0rsh55ighfv3fxidf3xz8vl3abiika0i-libiconv-99/lib"),
+)
+PARSEC_TARBALL = Path(
+    "/nix/store/lj2ipxdgx7d3fmdazfz72p1pvp754fz6-parsec-3.1.18.0.tar.gz")
+PARSEC_SHA256 = "402f9f133a71462678f9c257934f504f55e441d70c54a73ee70582182450d0af"
+PRETTY_TARBALL = Path(
+    "/nix/store/b7hw3z68xm9cjkpgvh3y2815hq4c5yrc-pretty-1.1.3.6.tar.gz")
+PRETTY_SHA256 = "eb12cc23cbaf7d3f3e2a5e804e2e0ddb2a2d98d3ad456617d1b87fd3951d66e8"
+
+PANDOC_LIB = Path("/nix/store/j2ncaf57b2zhcp30k8vzff8l7kl2nxyl-pandoc-3.7.0.2")
+PANDOC_CLI = Path("/nix/store/n47l17gzfi4x296szzsrfs1vz0x3v8px-pandoc-cli-3.6")
+PANDOC_TYPES_LIB = Path(
+    "/nix/store/s4sihkc8nk5vslg6bypsapafgfzfm7sj-pandoc-types-1.23.1")
+COMMONMARK_PANDOC_LIB = Path(
+    "/nix/store/r9v8jz1khcfvb2xhqfsmr2k40nn74vj3-commonmark-pandoc-0.2.3")
+
+#: Frontend wall-clock bounds (seconds); compiler is the single heavy job.
+FRONTEND_TIMEOUT = 600
+VALIDATOR_TIMEOUT = 300
+COMPILER_TIMEOUT = 900
+NATIVE_TIMEOUT = 300
+LINK_TIMEOUT = 120
+RUN_TIMEOUT = 180
+
+#: Unit compile specs. ``kind`` is "intree" (pinned GHC source) or "tarball".
+UNIT_SPECS: list[dict] = [
+    {
+        "unit": "xhtml-3000.2.2.1",
+        "kind": "intree",
+        "srcdir": "libraries/xhtml",
+        "targets": ["Text/XHtml.hs"],
+        "flags": ["-XHaskell2010"],
+        "includes": ["libraries/xhtml/include"],
+        "expected": 13,
+    },
+    {
+        "unit": "haddock-library-1.11.0",
+        "kind": "intree",
+        "srcdir": "utils/haddock/haddock-library/src",
+        "targets": [
+            "Documentation/Haddock/Types.hs",
+            "Documentation/Haddock/Markup.hs",
+            "Documentation/Haddock/Parser.hs",
+            "Documentation/Haddock/Doc.hs",
+            "Documentation/Haddock/Parser/Util.hs",
+            "Documentation/Haddock/Parser/Monad.hs",
+            "Documentation/Haddock/Parser/Identifier.hs",
+        ],
+        "flags": ["-XHaskell2010"],
+        "includes": [],
+        "expected": 7,
+    },
+    {
+        "unit": "parsec-3.1.18.0",
+        "kind": "tarball",
+        "tarball": "parsec",
+        "srcdir": "parsec-3.1.18.0/src",
+        "targets": [
+            "Text/Parsec.hs",
+            "Text/Parsec/ByteString.hs",
+            "Text/Parsec/ByteString/Lazy.hs",
+            "Text/Parsec/Char.hs",
+            "Text/Parsec/Combinator.hs",
+            "Text/Parsec/Error.hs",
+            "Text/Parsec/Expr.hs",
+            "Text/Parsec/Language.hs",
+            "Text/Parsec/Perm.hs",
+            "Text/Parsec/Pos.hs",
+            "Text/Parsec/Prim.hs",
+            "Text/Parsec/String.hs",
+            "Text/Parsec/Text.hs",
+            "Text/Parsec/Text/Lazy.hs",
+            "Text/Parsec/Token.hs",
+            "Text/ParserCombinators/Parsec.hs",
+            "Text/ParserCombinators/Parsec/Char.hs",
+            "Text/ParserCombinators/Parsec/Combinator.hs",
+            "Text/ParserCombinators/Parsec/Error.hs",
+            "Text/ParserCombinators/Parsec/Expr.hs",
+            "Text/ParserCombinators/Parsec/Language.hs",
+            "Text/ParserCombinators/Parsec/Perm.hs",
+            "Text/ParserCombinators/Parsec/Pos.hs",
+            "Text/ParserCombinators/Parsec/Prim.hs",
+            "Text/ParserCombinators/Parsec/Token.hs",
+        ],
+        "flags": ["-XHaskell2010"],
+        "includes": [],
+        "expected": 25,
+    },
+    {
+        "unit": "pretty-1.1.3.6",
+        "kind": "tarball",
+        "tarball": "pretty",
+        "srcdir": "pretty-1.1.3.6/src",
+        "targets": [
+            "Text/PrettyPrint.hs",
+            "Text/PrettyPrint/HughesPJ.hs",
+            "Text/PrettyPrint/HughesPJClass.hs",
+            "Text/PrettyPrint/Annotated.hs",
+            "Text/PrettyPrint/Annotated/HughesPJ.hs",
+            "Text/PrettyPrint/Annotated/HughesPJClass.hs",
+        ],
+        "flags": ["-XHaskell2010", "-XCPP", "-XBangPatterns", "-XDeriveGeneric"],
+        "includes": [],
+        "expected": 6,
+    },
+]
+
+# ---------------------------------------------------------------------------
+# Vertical-slice programs (module name == file stem; entry ``Module.main``).
+# ---------------------------------------------------------------------------
+
+SLICE_XHTML = '''module SliceXhtml where
+
+import Text.XHtml
+
+page :: Html
+page =
+  header << thetitle << "Eco slice"
+  +++ body << ( h1 << "Document title"
+              +++ p << ("A paragraph with " +++ anchor ! [href "https://example.com"] << "a link" +++ " and emphasis.")
+              +++ ulist << [li << "item one", li << ("item " +++ thecode << "two"), li << "item three"]
+              +++ pre << thecode << "main = putStrLn \\"hello\\""
+              +++ table << tr << (th << "name" +++ td << "value")
+              )
+
+main :: IO ()
+main = putStrLn (renderHtmlFragment page)
+'''
+
+SLICE_HADDOCK_DOC = '''module SliceHaddockDoc where
+
+import Data.Char (toUpper)
+import Documentation.Haddock.Doc (docAppend, docConcat, docParagraph)
+import Documentation.Haddock.Markup (markup, plainMarkup)
+import Documentation.Haddock.Types
+
+doc :: DocH String String
+doc = docConcat
+  [ DocHeader (Header 1 (DocString "Document title"))
+  , docParagraph (DocString "A paragraph with "
+      `docAppend` DocEmphasis (DocString "emphasis")
+      `docAppend` DocString " and "
+      `docAppend` DocBold (DocString "strength")
+      `docAppend` DocString ".")
+  , DocUnorderedList
+      [ DocString "item one"
+      , DocAppend (DocString "item ") (DocMonospaced (DocString "two"))
+      , DocString "item three"
+      ]
+  , DocOrderedList
+      [ (1, DocString "first")
+      , (2, DocEmphasis (DocString "second") `docAppend` DocString " here")
+      ]
+  , DocDefList [(DocString "term", DocString "definition")]
+  , DocCodeBlock (DocString "main = putStrLn \\"hello\\"")
+  , DocTable (Table
+      [TableRow [TableCell 1 1 (DocString "name"), TableCell 1 1 (DocString "value")]]
+      [TableRow [TableCell 1 1 (DocString "a"), TableCell 1 1 (DocString "b")]])
+  , docParagraph (DocHyperlink (Hyperlink "https://example.com" (Just (DocString "a link"))))
+  , docParagraph (DocIdentifier "map")
+  , DocWarning (DocString "an old-style warning")
+  , DocMathInline "E = mc^2"
+  , DocAName "anchor-one"
+  , DocExamples [Example "1 + 1" ["2"]]
+  ]
+
+countNodes :: DocH mod id -> Int
+countNodes DocEmpty = 1
+countNodes (DocAppend a b) = 1 + countNodes a + countNodes b
+countNodes (DocString _) = 1
+countNodes (DocParagraph d) = 1 + countNodes d
+countNodes (DocIdentifier _) = 1
+countNodes (DocIdentifierUnchecked _) = 1
+countNodes (DocModule (ModLink _ lbl)) = 1 + maybe 0 countNodes lbl
+countNodes (DocWarning d) = 1 + countNodes d
+countNodes (DocEmphasis d) = 1 + countNodes d
+countNodes (DocMonospaced d) = 1 + countNodes d
+countNodes (DocBold d) = 1 + countNodes d
+countNodes (DocUnorderedList ds) = 1 + sum (map countNodes ds)
+countNodes (DocOrderedList ds) = 1 + sum (map (countNodes . snd) ds)
+countNodes (DocDefList ds) = 1 + sum (map (\\(a, b) -> countNodes a + countNodes b) ds)
+countNodes (DocCodeBlock d) = 1 + countNodes d
+countNodes (DocHyperlink (Hyperlink _ lbl)) = 1 + maybe 0 countNodes lbl
+countNodes (DocPic _) = 1
+countNodes (DocMathInline _) = 1
+countNodes (DocMathDisplay _) = 1
+countNodes (DocAName _) = 1
+countNodes (DocProperty _) = 1
+countNodes (DocExamples _) = 1
+countNodes (DocHeader (Header _ t)) = 1 + countNodes t
+countNodes (DocTable (Table h b)) = 1 + sum (map rowCells (h ++ b))
+  where
+    rowCells (TableRow cs) = sum (map (countNodes . tableCellContents) cs)
+
+upperStrings :: DocH String String -> DocH String String
+upperStrings DocEmpty = DocEmpty
+upperStrings (DocAppend a b) = DocAppend (upperStrings a) (upperStrings b)
+upperStrings (DocString s) = DocString (map toUpper s)
+upperStrings (DocParagraph d) = DocParagraph (upperStrings d)
+upperStrings (DocIdentifier s) = DocIdentifier (map toUpper s)
+upperStrings (DocIdentifierUnchecked s) = DocIdentifierUnchecked (map toUpper s)
+upperStrings d@(DocModule _) = d
+upperStrings (DocWarning d) = DocWarning (upperStrings d)
+upperStrings (DocEmphasis d) = DocEmphasis (upperStrings d)
+upperStrings (DocMonospaced d) = DocMonospaced (upperStrings d)
+upperStrings (DocBold d) = DocBold (upperStrings d)
+upperStrings (DocUnorderedList ds) = DocUnorderedList (map upperStrings ds)
+upperStrings (DocOrderedList ds) = DocOrderedList (map (\\(i, d) -> (i, upperStrings d)) ds)
+upperStrings (DocDefList ds) = DocDefList (map (\\(a, b) -> (upperStrings a, upperStrings b)) ds)
+upperStrings (DocCodeBlock d) = DocCodeBlock (upperStrings d)
+upperStrings (DocHyperlink (Hyperlink u lbl)) = DocHyperlink (Hyperlink u (fmap upperStrings lbl))
+upperStrings d@(DocPic _) = d
+upperStrings (DocMathInline s) = DocMathInline (map toUpper s)
+upperStrings d@(DocMathDisplay _) = d
+upperStrings d@(DocAName _) = d
+upperStrings d@(DocProperty _) = d
+upperStrings d@(DocExamples _) = d
+upperStrings (DocHeader (Header l t)) = DocHeader (Header l (upperStrings t))
+upperStrings (DocTable (Table h b)) = DocTable (Table (map upperRow h) (map upperRow b))
+  where
+    upperRow (TableRow cs) = TableRow (map upperCell cs)
+    upperCell (TableCell c r x) = TableCell c r (upperStrings x)
+
+main :: IO ()
+main = do
+  print doc
+  putStrLn "----- plain -----"
+  putStrLn (markup (plainMarkup id id) doc)
+  putStrLn "----- stats -----"
+  print (countNodes doc)
+  putStrLn "----- upper -----"
+  print (upperStrings doc)
+'''
+
+SLICE_PARSEC_DOC = '''module SliceParsecDoc where
+
+import Text.Parsec
+import Text.Parsec.String (Parser)
+
+data Inline = Str String | Emph String | Code String | Link String String deriving (Show, Eq)
+data Block = Para [Inline] | Header Int String | List [String] | CodeBlock String deriving (Show, Eq)
+
+inline :: Parser Inline
+inline = try emph <|> try code <|> try link <|> str
+  where
+    emph = Emph <$> between (char '/') (char '/') (many1 (noneOf "/\\n"))
+    code = Code <$> between (char '`') (char '`') (many1 (noneOf "`\\n"))
+    link = do _ <- char '['; t <- many1 (noneOf "]"); _ <- string "]("; u <- many1 (noneOf ")"); _ <- char ')'; return (Link t u)
+    str = Str <$> many1 (noneOf "/`[\\n")
+
+block :: Parser Block
+block = try header <|> try codeblock <|> try list <|> para
+  where
+    header = do _ <- char '#'; n <- length <$> many (char '#'); _ <- char ' '; t <- many1 (noneOf "\\n"); _ <- newline; return (Header (n+1) t)
+    codeblock = do _ <- string "@ "; t <- many1 (noneOf "@\\n"); _ <- char '@'; return (CodeBlock t)
+    list = List <$> many1 (string "* " *> many1 (noneOf "\\n") <* newline)
+    para = Para <$> many1 inline <* optional newline
+
+blank :: Parser ()
+blank = skipMany (try (skipMany (oneOf " \\t") *> newline))
+
+doc :: Parser [Block]
+doc = blank *> many1 (block <* blank) <* eof
+
+renderInline :: Inline -> String
+renderInline (Str s) = s
+renderInline (Emph s) = "<em>" ++ s ++ "</em>"
+renderInline (Code s) = "<code>" ++ s ++ "</code>"
+renderInline (Link t u) = "<a href=\\"" ++ u ++ "\\">" ++ t ++ "</a>"
+
+renderBlock :: Block -> String
+renderBlock (Para xs) = "<p>" ++ concatMap renderInline xs ++ "</p>"
+renderBlock (Header n t) = "<h" ++ show n ++ ">" ++ t ++ "</h" ++ show n ++ ">"
+renderBlock (List xs) = "<ul>" ++ concatMap (\\x -> "<li>" ++ x ++ "</li>") xs ++ "</ul>"
+renderBlock (CodeBlock s) = "<pre>" ++ s ++ "</pre>"
+
+sample :: String
+sample = "# Title\\n\\nHello /world/ and `code` plus [link](https://example.com).\\n\\n* one\\n* two\\n\\n@ x = 1 @\\n"
+
+main :: IO ()
+main = case parse doc "sample" sample of
+  Left err -> putStrLn ("parse error: " ++ show err)
+  Right blocks -> do
+    print blocks
+    putStrLn "----- html -----"
+    mapM_ (putStrLn . renderBlock) blocks
+'''
+
+#: Admission-only probe: real Haddock parser entry points. Expected to link-
+#: refuse on ``_hs_text_measure_off`` (Data.Text.take/span family); the driver
+#: records the exact refused bindings as the known parser-runtime blocker.
+SLICE_HADDOCK_PARSE = '''module SliceHaddockParse where
+
+import Documentation.Haddock.Parser (parseString, toRegular)
+import Documentation.Haddock.Markup (markup, plainMarkup)
+import Documentation.Haddock.Types (DocH(..))
+
+sample :: String
+sample = "Hello /emphasis/ __strong__ `code`.\\n\\n* item one\\n* item two\\n"
+
+ast :: DocH String String
+ast = toRegular (parseString sample)
+
+main :: IO ()
+main = do
+  print ast
+  putStrLn (markup (plainMarkup id id) ast)
+'''
+
+#: Runnable slices: (name, module, entry, source, expect_runnable).
+SLICES: list[tuple[str, str, str, str, bool]] = [
+    ("xhtml", "SliceXhtml", "SliceXhtml.main", SLICE_XHTML, True),
+    ("haddock-doc", "SliceHaddockDoc", "SliceHaddockDoc.main", SLICE_HADDOCK_DOC, True),
+    ("parsec-doc", "SliceParsecDoc", "SliceParsecDoc.main", SLICE_PARSEC_DOC, True),
+    ("haddock-parse", "SliceHaddockParse", "SliceHaddockParse.main", SLICE_HADDOCK_PARSE, False),
+]
+
+
+class EnvError(Exception):
+    """Missing pinned input (exit 2)."""
+
+
+class StepError(Exception):
+    """A pipeline step failed (exit 1)."""
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def first_existing(candidates: tuple[Path, ...]) -> Path | None:
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def child_env() -> dict[str, str]:
+    """Credential-stripped child environment (no network use anywhere)."""
+    env = dict(os.environ)
+    for key in (
+        "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+        "GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "NPM_TOKEN",
+        "CARGO_REGISTRIES_CRATES_IO_PROTOCOL",
+    ):
+        env.pop(key, None)
+    env["LC_ALL"] = "C"
+    env["TZ"] = "UTC"
+    return env
+
+
+def run_child(argv: list[str], cwd: Path, timeout: float,
+              extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    """Run one child argv-style with process-group cleanup and a hard cap."""
+    import procgroup  # noqa: E402  -- sibling-script process-group runner
+
+    env = child_env()
+    if extra_env:
+        env.update(extra_env)
+    try:
+        return procgroup.run(argv, cwd=str(cwd), timeout=timeout, env=env,
+                             text=False)
+    except subprocess.TimeoutExpired as exc:
+        raise StepError(f"timeout after {timeout:g}s: {argv[0]}") from exc
+
+
+def doc_module_name(doc: object) -> str | None:
+    if not isinstance(doc, dict):
+        return None
+    mod = doc.get("module")
+    if isinstance(mod, dict):
+        name = mod.get("name")
+        return name if isinstance(name, str) else None
+    return mod if isinstance(mod, str) else None
+
+
+def doc_unit(doc: object) -> str | None:
+    if not isinstance(doc, dict):
+        return None
+    mod = doc.get("module")
+    if isinstance(mod, dict):
+        unit = mod.get("unit")
+        if isinstance(unit, str):
+            return unit
+    unit = doc.get("unit")
+    return unit if isinstance(unit, str) else None
+
+
+def parse_compiler_log(log: str) -> dict[str, list[str]]:
+    """Map ``Module`` -> refused binding descriptions from a compiler log.
+
+    Only ``ghc-jvm-compiler: <Mod>: refused <binding>: <reason>`` lines are
+    collected; anything else (warnings, progress) is ignored.
+    """
+    refused: dict[str, list[str]] = {}
+    for line in log.splitlines():
+        head, sep, tail = line.partition(": refused ")
+        if not sep or not head.startswith("ghc-jvm-compiler: "):
+            continue
+        mod = head[len("ghc-jvm-compiler: "):].strip()
+        refused.setdefault(mod, []).append(tail.strip())
+    return refused
+
+
+def closure_packages() -> set[str]:
+    """Unit ids covered by the retained boot + testsuite-closure docs."""
+    units: set[str] = set()
+    for base in (SIBLING_BUILD / "boot-archive" / "docs",
+                 SIBLING_BUILD / "testsuite-closure"):
+        if not base.is_dir():
+            continue
+        for path in sorted(base.glob("*.jstg.json")):
+            try:
+                units.add(doc_unit(json.loads(path.read_text(encoding="utf-8"))) or "")
+            except (OSError, ValueError):
+                continue
+    units.discard("")
+    return units
+
+
+def pandoc_transitive_deps() -> list[str]:
+    """Sorted transitive Haskell deps of pandoc-3.7.0.2 from nix metadata."""
+    raw = (PANDOC_LIB / "nix-support" / "propagated-build-inputs").read_text(
+        encoding="utf-8")
+    deps: set[str] = set()
+    for token in raw.split():
+        name = token.split("/nix/store/", 1)[-1]
+        name = name.split("-", 1)[1] if "-" in name else name
+        deps.add(name)
+    return sorted(deps)
+
+
+def discover() -> dict:
+    """Inventory every pinned input; fail closed when one is absent."""
+    missing: list[str] = []
+    frontend = first_existing(FRONTEND_CANDIDATES)
+    if frontend is None:
+        missing.append("ghc-jvm-frontend")
+    java = first_existing(JAVA_CANDIDATES)
+    if java is None:
+        missing.append("temurin-25 java")
+    paths = {
+        "oracle_ghc": ORACLE_GHC,
+        "ghc_source": GHC_SOURCE,
+        "parsec_tarball": PARSEC_TARBALL,
+        "pretty_tarball": PRETTY_TARBALL,
+        "sibling_build": SIBLING_BUILD,
+        "compiler_jar": SIBLING_BUILD / "jvm" / "ghc-jvm-compiler.jar",
+        "rts_jar": SIBLING_BUILD / "jvm" / "ghc-jvm-rts.jar",
+        "bc_jar": SIBLING_BUILD / "deps" / "bcprov-jdk18on-1.83.jar",
+        "posi_lib": SIBLING_BUILD / "boot-archive" / "native" / "native"
+        / "darwin64" / "libposixsignal.dylib",
+        "boot_docs": SIBLING_BUILD / "boot-archive" / "docs",
+        "closure_docs": SIBLING_BUILD / "testsuite-closure",
+        "pandoc_lib": PANDOC_LIB,
+        "pandoc_cli": PANDOC_CLI,
+        "pandoc_types_lib": PANDOC_TYPES_LIB,
+        "commonmark_pandoc_lib": COMMONMARK_PANDOC_LIB,
+    }
+    for key, path in paths.items():
+        if not path.exists():
+            missing.append(f"{key}={path}")
+    if missing:
+        raise EnvError("missing pinned inputs:\n" + "\n".join(missing))
+    assert frontend is not None and java is not None
+    ghc_v = subprocess.run([str(ORACLE_GHC), "--version"], capture_output=True,
+                           text=True, timeout=60)
+    java_v = subprocess.run([str(java), "-version"], capture_output=True,
+                            text=True, timeout=60)
+    boot_docs = sorted(paths["boot_docs"].glob("*.jstg.json"))
+    closure_docs = sorted(paths["closure_docs"].glob("*.jstg.json"))
+    return {
+        "tool": TOOL,
+        "tool_version": TOOL_VERSION,
+        "schema": SCHEMA,
+        "frontend": str(frontend),
+        "frontend_sha256": sha256_file(frontend),
+        "oracle_ghc": str(ORACLE_GHC),
+        "oracle_ghc_version": ghc_v.stdout.strip() or ghc_v.stderr.strip(),
+        "java": str(java),
+        "java_version": (java_v.stderr.strip() or java_v.stdout.strip()).splitlines()[0]
+        if (java_v.stderr.strip() or java_v.stdout.strip()) else "unknown",
+        "rts_jar_sha256": sha256_file(paths["rts_jar"]),
+        "compiler_jar_sha256": sha256_file(paths["compiler_jar"]),
+        "parsec_tarball_sha256": sha256_file(PARSEC_TARBALL),
+        "pretty_tarball_sha256": sha256_file(PRETTY_TARBALL),
+        "boot_doc_count": len(boot_docs),
+        "closure_doc_count": len(closure_docs),
+    }
+
+
+def tarball_base() -> Path:
+    """Fixed content-addressed extraction root shared by every run.
+
+    Fresh JSTG documents embed the absolute source directory of
+    tarball-hosted modules (a file-path literal in one binding per
+    affected module), so extracting under a per-run mkdtemp would make
+    every rerun's documents (and the program jar) differ. The fixed-output
+    tarballs always extract to identical bytes, so one shared,
+    content-addressed root keeps reruns byte-identical. Concurrent driver
+    runs are already excluded (one heavy job at a time); extraction into
+    place still goes through a temp dir + rename so a crash cannot leave
+    a half-written tree behind a valid marker.
+    """
+    digest = hashlib.sha256(
+        (PARSEC_SHA256 + PRETTY_SHA256).encode("utf-8")).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f"eco-pandoc-tarball-src-{digest}"
+
+
+def tarball_marker(base: Path) -> Path:
+    return base / "ECO_PANDOC_SHA256SUMS"
+
+
+def extract_tarballs(scratch: Path) -> dict[str, Path]:
+    """Extract pinned tarballs to the shared base; verify fixed-output SHAs."""
+    _ = scratch  # per-run scratch unused: the base must be run-independent
+    for path, want, label in ((PARSEC_TARBALL, PARSEC_SHA256, "parsec"),
+                             (PRETTY_TARBALL, PRETTY_SHA256, "pretty")):
+        got = sha256_file(path)
+        if got != want:
+            raise StepError(f"{label} tarball SHA mismatch: {got} != {want}")
+    base = tarball_base()
+    want_marker = f"{PARSEC_SHA256}  {PARSEC_TARBALL.name}\n{PRETTY_SHA256}  {PRETTY_TARBALL.name}\n"
+    marker = tarball_marker(base)
+    if base.is_dir() and marker.is_file():
+        try:
+            if marker.read_text(encoding="utf-8") == want_marker:
+                return {"parsec": base / "parsec-3.1.18.0",
+                        "pretty": base / "pretty-1.1.3.6"}
+        except OSError:
+            pass
+        shutil.rmtree(base, ignore_errors=True)
+    tmp = Path(tempfile.mkdtemp(prefix="eco-pandoc-tarball-"))
+    try:
+        for path in (PARSEC_TARBALL, PRETTY_TARBALL):
+            with tarfile.open(path, "r:gz") as tf:
+                for member in tf.getmembers():
+                    target = (tmp / member.name).resolve()
+                    if tmp.resolve() not in target.parents:
+                        raise StepError(f"tarball escape: {member.name}")
+                tf.extractall(tmp)
+        (tmp / marker.name).write_text(want_marker, encoding="utf-8")
+        try:
+            os.rename(tmp, base)
+        except OSError:
+            # Lost a same-content race: reuse the winner when valid.
+            if not (marker.is_file()
+                    and marker.read_text(encoding="utf-8") == want_marker):
+                raise
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    roots = {"parsec": base / "parsec-3.1.18.0",
+             "pretty": base / "pretty-1.1.3.6"}
+    for label, root in roots.items():
+        if not root.is_dir():
+            raise StepError(f"extracted {label} root missing: {root}")
+    return roots
+
+
+def frontend_batch(frontend: Path, unit: str, src_root: Path,
+                   targets: list[str], flags: list[str],
+                   includes: list[str], out_dir: Path,
+                   obj_dir: Path) -> tuple[int, str]:
+    """One frontend batch invocation; returns (documents, stdout+stderr).
+
+    Every target resolves under ``src_root`` with ``-i<src_root>`` first on
+    the search path, so same-unit imports see the batch's own sources.
+    """
+    return frontend_batch_paths(
+        frontend, unit, [str(src_root)], [src_root / t for t in targets],
+        flags, includes, out_dir, obj_dir, cwd=src_root.parent)
+
+
+def frontend_batch_paths(frontend: Path, unit: str, idirs: list[str],
+                         targets: list[Path], flags: list[str],
+                         includes: list[str], out_dir: Path,
+                         obj_dir: Path, cwd: Path) -> tuple[int, str]:
+    """General batch: explicit ``-i`` dirs and absolute target paths."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    argv = [str(frontend), "--jstg-out", str(out_dir), "-O1", "-no-link",
+            "-this-unit-id", unit, *flags,
+            *[f"-i{d}" for d in idirs],
+            *[f"-I{inc}" for inc in includes],
+            "-outputdir", str(obj_dir),
+            *[str(t) for t in targets]]
+    proc = run_child(argv, cwd=cwd, timeout=FRONTEND_TIMEOUT)
+    text = (proc.stdout or b"").decode("utf-8", "replace") + (
+        proc.stderr or b"").decode("utf-8", "replace")
+    if proc.returncode != 0:
+        raise StepError(f"frontend refused unit {unit} (rc={proc.returncode}):\n{text[-3000:]}")
+    count = len(list(out_dir.glob("*.jstg.json")))
+    return count, text
+
+
+def compile_units(inv: dict, work: Path) -> dict:
+    """Compile every UNIT_SPECS batch; returns per-unit compile records."""
+    frontend = Path(inv["frontend"])
+    eco_out = work / "eco-docs"
+    records: dict[str, dict] = {}
+    tarball_roots: dict[str, Path] | None = None
+    for spec in UNIT_SPECS:
+        unit = spec["unit"]
+        unit_out = eco_out / unit
+        unit_obj = work / "obj" / unit
+        if spec["kind"] == "intree":
+            src_root = GHC_SOURCE / spec["srcdir"]
+            includes = [str(GHC_SOURCE / inc) for inc in spec["includes"]]
+        else:
+            if tarball_roots is None:
+                tarball_roots = extract_tarballs(work)
+            assert tarball_roots is not None
+            base = tarball_roots[spec["tarball"]]
+            src_root = base / spec["srcdir"].split("/", 1)[1]
+            includes = []
+        count, _text = frontend_batch(
+            frontend, unit, src_root, spec["targets"], spec["flags"],
+            includes, unit_out, unit_obj)
+        got = sorted(p.name for p in unit_out.glob("*.jstg.json"))
+        if count != spec["expected"] or len(got) != spec["expected"]:
+            raise StepError(
+                f"unit {unit}: emitted {len(got)} docs, expected {spec['expected']}")
+        records[unit] = {
+            "unit": unit,
+            "documents": got,
+            "document_count": len(got),
+        }
+    return records
+
+
+def validate_docs(inv: dict, docs: list[Path], work: Path) -> None:
+    """Run the worktree jstg2 validator over fresh docs (unskippable)."""
+    argv = [sys.executable, "-m", "jstg2", *[str(d) for d in docs]]
+    proc = run_child(argv, cwd=ROOT, timeout=VALIDATOR_TIMEOUT)
+    text = ((proc.stdout or b"").decode("utf-8", "replace")
+            + (proc.stderr or b"").decode("utf-8", "replace"))
+    if proc.returncode != 0:
+        raise StepError(f"jstg2 refused eco docs:\n{text[-3000:]}")
+
+
+def compile_jar(inv: dict, docs: list[Path], jar: Path, work: Path) -> str:
+    """Compile one program jar; returns the compiler log (rc must be 0)."""
+    java = Path(inv["java"])
+    cp = os.pathsep.join([str(SIBLING_BUILD / "jvm" / "ghc-jvm-compiler.jar"),
+                          str(SIBLING_BUILD / "jvm" / "ghc-jvm-rts.jar")])
+    argv = [str(java), "-Xmx2g", "-cp", cp, "ghcjvm.compiler.Main",
+            "--jar", str(jar), *[str(d) for d in docs]]
+    proc = run_child(argv, cwd=work, timeout=COMPILER_TIMEOUT)
+    log = ((proc.stdout or b"").decode("utf-8", "replace")
+           + (proc.stderr or b"").decode("utf-8", "replace"))
+    (work / "compiler.log").write_text(log, encoding="utf-8")
+    if proc.returncode != 0 or not jar.is_file():
+        raise StepError(
+            f"compiler failed (rc={proc.returncode}):\n{log[-3000:]}")
+    return log
+
+
+def admission_table(eco_modules: set[str], refused: dict[str, list[str]]) -> dict:
+    """Per-module admission: a module is admitted when no binding refused."""
+    table: dict[str, dict] = {}
+    for mod in sorted(eco_modules):
+        reasons = refused.get(mod, [])
+        table[mod] = {
+            "refused_bindings": len(reasons),
+            "refused": reasons,
+            "admitted": not reasons,
+        }
+    return table
+
+
+def slice_base() -> Path:
+    """Fixed content-addressed slice-source root shared by every run.
+
+    Fresh slice documents embed the absolute slice source path (source
+    notes in two `SliceParsecDoc` bindings), so writing sources under a
+    per-run mkdtemp would make reruns differ. The sources are frozen
+    driver constants, so one digest-addressed root keeps them (and every
+    document compiled from them) byte-identical across runs.
+    """
+    digest = hashlib.sha256(
+        "|".join(source for _, _, _, source, _ in SLICES).encode("utf-8")
+    ).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f"eco-pandoc-slice-src-{digest}"
+
+
+def write_slice_sources(work: Path) -> dict[str, Path]:
+    _ = work  # per-run scratch unused: the base must be run-independent
+    src_dir = slice_base()
+    src_dir.mkdir(parents=True, exist_ok=True)
+    paths: dict[str, Path] = {}
+    for _name, module, _entry, source, _runnable in SLICES:
+        path = src_dir / f"{module}.hs"
+        if not path.is_file() or path.read_text(encoding="utf-8") != source:
+            path.write_text(source, encoding="utf-8")
+        paths[module] = path
+    return paths
+
+
+#: Slice compiled in-unit with its library (see below).
+IN_UNIT_SLICES: dict[str, str] = {
+    # module -> unit whose batch it joins
+    "SliceHaddockDoc": "haddock-library-1.11.0",
+}
+
+
+def compile_slice_frontend(inv: dict, slice_paths: dict[str, Path],
+                            work: Path) -> list[Path]:
+    """Compile each slice module; returns emitted docs.
+
+    Most slices compile as unit ``main`` against the installed ``.hi``
+    files. ``SliceHaddockDoc`` instead joins the ``haddock-library``
+    source batch: the oracle's installed ``.hi`` carries ``{-# UNPACK #-}``
+    pragmas (notably on ``DocHeader``/``Header``) that the pinned
+    ``ghc-9.14.1-source`` tree lacks, so a ``main``-unit slice records
+    constructor ``field_reps`` the source-built ``Types`` doc does not
+    have. Compiling the slice with its library sources keeps one
+    consistent constructor view; the co-emitted library docs must be
+    byte-identical to the standalone eco batch (asserted).
+    """
+    frontend = Path(inv["frontend"])
+    out: list[Path] = []
+    for _name, module, _entry, _source, _runnable in SLICES:
+        unit_out = work / "slice-docs" / module
+        unit_obj = work / "obj" / module
+        if module in IN_UNIT_SLICES:
+            unit = IN_UNIT_SLICES[module]
+            spec = next(s for s in UNIT_SPECS if s["unit"] == unit)
+            assert spec["kind"] == "intree"
+            src_root = GHC_SOURCE / spec["srcdir"]
+            lib_targets = [src_root / t for t in spec["targets"]]
+            count, _text = frontend_batch_paths(
+                frontend, unit, [str(src_root), str(slice_paths[module].parent)],
+                [*lib_targets, slice_paths[module]],
+                spec["flags"], [str(GHC_SOURCE / inc) for inc in spec["includes"]],
+                unit_out, unit_obj, cwd=work)
+            if count != len(lib_targets) + 1:
+                raise StepError(
+                    f"slice {module}: emitted {count} docs, "
+                    f"expected {len(lib_targets) + 1}")
+            eco_dir = work / "eco-docs" / unit
+            for lib_doc in sorted(unit_out.glob("*.jstg.json")):
+                if lib_doc.name == f"{module}.jstg.json":
+                    out.append(lib_doc)
+                    continue
+                eco_doc = eco_dir / lib_doc.name
+                if not eco_doc.is_file() or \
+                        lib_doc.read_bytes() != eco_doc.read_bytes():
+                    raise StepError(
+                        f"slice {module}: co-emitted {lib_doc.name} differs "
+                        "from the standalone eco batch; constructor views diverge")
+        else:
+            count, _text = frontend_batch(
+                frontend, "main", slice_paths[module].parent, [slice_paths[module].name],
+                ["-XHaskell2010"], [], unit_out, unit_obj)
+            if count != 1:
+                raise StepError(f"slice {module}: emitted {count} docs, expected 1")
+            out.extend(sorted(unit_out.glob("*.jstg.json")))
+    return out
+
+
+def build_native(inv: dict, module: str, src: Path, work: Path) -> Path:
+    """Compile one slice natively with oracle GHC 9.14 (``-main-is``)."""
+    bindir = work / "native-bin"
+    bindir.mkdir(parents=True, exist_ok=True)
+    out = bindir / f"native-{module}"
+    libiconv = next((c for c in LIBICONV_CANDIDATES if c.is_dir()), None)
+    extra_env: dict[str, str] = {}
+    if libiconv is not None:
+        extra_env["LIBRARY_PATH"] = str(libiconv)
+    objdir = work / "native-obj" / module
+    objdir.mkdir(parents=True, exist_ok=True)
+    argv = [inv["oracle_ghc"], "-O1", "-main-is", f"{module}.main",
+            "-outputdir", str(objdir),
+            "-o", str(out), str(src)]
+    proc = run_child(argv, cwd=work, timeout=NATIVE_TIMEOUT,
+                     extra_env=extra_env or None)
+    text = ((proc.stdout or b"").decode("utf-8", "replace")
+            + (proc.stderr or b"").decode("utf-8", "replace"))
+    if proc.returncode != 0 or not out.is_file():
+        raise StepError(f"native build failed for {module}:\n{text[-3000:]}")
+    return out
+
+
+def run_native(binary: Path, work: Path) -> bytes:
+    proc = run_child([str(binary)], cwd=work, timeout=RUN_TIMEOUT)
+    if proc.returncode != 0:
+        raise StepError(
+            f"native run failed for {binary.name} (rc={proc.returncode}):\n"
+            f"{(proc.stderr or b'').decode('utf-8', 'replace')[-2000:]}")
+    return proc.stdout or b""
+
+
+def run_jvm(inv: dict, jar: Path, entry: str, work: Path) -> tuple[bytes, str]:
+    """Run one ``--io`` entry under the native profile in the sandbox."""
+    import jvm_sandbox  # noqa: E402  -- generated programs run sandboxed
+
+    java = Path(inv["java"])
+    rts = SIBLING_BUILD / "jvm" / "ghc-jvm-rts.jar"
+    posi = (SIBLING_BUILD / "boot-archive" / "native" / "native"
+            / "darwin64" / "libposixsignal.dylib")
+    argv = [str(java), "--enable-native-access=ALL-UNNAMED",
+            f"-Dghcjvm.posi.lib={posi}", "-Xmx1g",
+            "-cp", str(rts), "ghcjvm.rts.Main",
+            "--profile", "native", "--io", str(jar), entry]
+    rec = jvm_sandbox.launch(argv, readable=[rts, jar, posi],
+                             timeout=RUN_TIMEOUT, cpu_seconds=RUN_TIMEOUT,
+                             jdk=java.parent.parent)
+    err = rec.stderr.decode("utf-8", "replace") if rec.stderr else ""
+    return (rec.stdout or b"",
+            f"ended={rec.ended} status={rec.status} stderr={err[:1000]}")
+
+
+#: Packages whose JVM closure already covers their whole module set (the
+#: testsuite-closure + boot units). ``partial`` marks units whose closures
+#: cover only the subset the testsuite campaign needs.
+CLOSURE_STATUS: dict[str, str] = {
+    "array": "in-closure (partial)",
+    "base": "in-closure (partial)",
+    "binary": "in-closure (partial)",
+    "bytestring": "in-closure (partial)",
+    "containers": "in-closure (partial)",
+    "deepseq": "in-closure (partial)",
+    "ghc-bignum": "in-closure (partial)",
+    "ghc-boot": "in-closure (partial)",
+    "ghc-internal": "in-closure (partial)",
+    "ghc-prim": "in-closure (partial)",
+    "mtl": "in-closure (partial)",
+    "parsec": "in-closure (absent: compiled in this slice)",
+    "pretty": "in-closure (absent: compiled in this slice)",
+    "text": "in-closure (partial)",
+    "transformers": "in-closure (partial)",
+}
+
+#: Packages compiled from real sources in this slice.
+SLICE_STATUS: dict[str, str] = {
+    "haddock-library-1.11.0": "compiled here (7/7 docs; parser runtime blocked, see report)",
+    "parsec-3.1.18.0": "compiled here (25/25 docs)",
+    "pretty-1.1.3.6": "compiled here (6/6 docs)",
+    "xhtml-3000.2.2.1": "compiled here (13/13 docs)",
+}
+
+#: Known blockers for the remaining transitive deps (by package prefix).
+BLOCKER_HINTS: list[tuple[str, str]] = [
+    ("pandoc-types", "source absent offline (GHC 9.10.3 .hi/.so only); needs aeson, scientific, vector, syb"),
+    ("commonmark", "source absent offline (GHC 9.10.3 .hi/.so only); needs commonmark, unicode-transforms"),
+    ("aeson", "source absent offline; needs TH-heavy generics + text/vector/containers closure"),
+    ("citeproc", "source absent offline; large pure codebase, untested against admission"),
+    ("skylighting", "source absent offline; needs regex-pcre C library (INV-FFI-001 ADR required)"),
+    ("texmath", "source absent offline; needs xml + parsec (parsec now available)"),
+    ("yaml", "source absent offline; needs libyaml C library"),
+    ("libyaml", "C library (INV-FFI-003 classification required)"),
+    ("zip-archive", "source absent offline; needs zlib C library"),
+    ("zlib", "C library (INV-FFI-003 classification required)"),
+    ("JuicyPixels", "source absent offline; large pure codec codebase, untested"),
+    ("http-client", "needs network + tls C/C++ surface; out of slice scope"),
+    ("tls", "needs crypton + network; out of slice scope"),
+    ("crypton", "needs C + asm crypto backends; out of slice scope"),
+    ("network", "needs sockets C surface; out of slice scope"),
+    ("vector", "source absent offline; needs ADPfusion + primop coverage"),
+    ("xml-conduit", "source absent offline; needs conduit + xml-types + resourcet"),
+    ("typst", "source absent offline"),
+    ("djot", "source absent offline"),
+    ("doctemplates", "source absent offline; needs aeson"),
+    ("doclayout", "source absent offline; needs prettyprint/unicode-transforms"),
+    ("gridtables", "source absent offline"),
+    ("ipynb", "source absent offline; needs aeson"),
+    ("emojis", "source absent offline (large generated tables)"),
+    ("tagsoup", "source absent offline; pure, small: candidate next slice"),
+    ("blaze-html", "source absent offline; pure combinators: candidate next slice"),
+    ("blaze-markup", "source absent offline; pure combinators: candidate next slice"),
+    ("jira-wiki-markup", "source absent offline; needs parsec (now available): candidate next slice"),
+    ("unicode-transforms", "source absent offline; needs generated tables"),
+    ("unicode-collation", "source absent offline; needs icu C surface"),
+    ("text-conversions", "source absent offline"),
+    ("mime-types", "source absent offline (data tables)"),
+    ("temporary", "needs directory + filepath closure + posix surface"),
+    ("random", "source absent offline; needs splitmix C or pure fallback"),
+    ("syb", "source absent offline; small: candidate next slice"),
+    ("safe", "source absent offline; tiny: candidate next slice"),
+    ("split", "source absent offline; tiny: candidate next slice"),
+    ("data-default", "source absent offline; tiny: candidate next slice"),
+    ("scientific", "source absent offline; needs integer + text/real-float closure"),
+    ("case-insensitive", "source absent offline; needs text + hashable"),
+    ("base64-bytestring", "source absent offline; needs bytestring (available)"),
+    ("network-uri", "source absent offline; needs parsec (now available) + th-compat"),
+    ("http-types", "source absent offline; needs case-insensitive + text"),
+    ("file-embed", "needs TH file embedding (TH execution on JVM untested)"),
+    ("Glob", "source absent offline; needs directory + filepath closure"),
+    ("pretty-show", "source absent offline; needs ghc-lib-parser"),
+    ("aeson-pretty", "source absent offline; needs aeson"),
+    ("attoparsec", "source absent offline"),
+]
+
+
+def classify_dep(dep: str) -> str:
+    """Classify one transitive dep into closure / slice / blocker buckets."""
+    base = dep.rsplit("-", 1)[0] if "-" in dep else dep
+    if dep in SLICE_STATUS:
+        return SLICE_STATUS[dep]
+    if base in CLOSURE_STATUS or dep in CLOSURE_STATUS:
+        return CLOSURE_STATUS.get(dep, CLOSURE_STATUS.get(base, ""))
+    for prefix, hint in BLOCKER_HINTS:
+        if dep.startswith(prefix) or base.startswith(prefix):
+            return f"blocked: {hint}"
+    return "blocked: source absent offline; unclassified (needs triage)"
+
+
+def run_all(work: Path, steps: list[str]) -> dict:
+    """Execute the requested steps in dependency order; returns records."""
+    data: dict = {"steps": steps}
+    inv = discover()
+    data["inventory"] = inv
+    eco_records: dict[str, dict] = {}
+    eco_docs: list[Path] = []
+    if any(s in steps for s in ("compile", "validate", "admit", "slices", "report")):
+        eco_records = compile_units(inv, work)
+        data["units"] = eco_records
+        for unit, rec in eco_records.items():
+            eco_docs.extend(sorted((work / "eco-docs" / unit).glob("*.jstg.json")))
+    if "validate" in steps or "admit" in steps or "slices" in steps:
+        slice_paths = write_slice_sources(work)
+        data["slice_sources"] = {m: str(p) for m, p in slice_paths.items()}
+    if "validate" in steps or "admit" in steps or "slices" in steps:
+        slice_docs = compile_slice_frontend(inv, write_slice_sources(work), work)
+        data["slice_doc_count"] = len(slice_docs)
+        validate_docs(inv, eco_docs + slice_docs, work)
+        data["validator"] = "pass"
+    if "admit" in steps or "slices" in steps:
+        boot_docs = sorted((SIBLING_BUILD / "boot-archive" / "docs").glob("*.jstg.json"))
+        closure_docs = sorted((SIBLING_BUILD / "testsuite-closure").glob("*.jstg.json"))
+        jar = work / "eco-pandoc.jar"
+        log = compile_jar(inv, boot_docs + closure_docs + eco_docs + slice_docs, jar, work)
+        refused = parse_compiler_log(log)
+        eco_modules = {doc_module_name(json.loads(p.read_text(encoding="utf-8")))
+                       for p in eco_docs}
+        eco_modules.discard(None)
+        data["admission"] = admission_table(eco_modules, refused)
+        data["compiler_refusal_total"] = sum(len(v) for v in refused.values())
+        data["jar"] = str(jar)
+        data["jar_sha256"] = sha256_file(jar)
+    if "slices" in steps:
+        jar = Path(data["jar"])
+        results: dict[str, dict] = {}
+        for name, module, entry, _source, runnable in SLICES:
+            native_bin = build_native(inv, module, Path(data["slice_sources"][module]), work)
+            expected = run_native(native_bin, work)
+            if runnable:
+                actual, detail = run_jvm(inv, jar, entry, work)
+                identical = actual == expected
+                results[name] = {
+                    "module": module,
+                    "entry": entry,
+                    "native_bytes": len(expected),
+                    "jvm_bytes": len(actual),
+                    "byte_identical": identical,
+                    "jvm_detail": detail,
+                    "expected_link": True,
+                }
+                if not identical:
+                    raise StepError(
+                        f"slice {name}: JVM output differs from native "
+                        f"({len(actual)} vs {len(expected)} bytes): {detail}")
+            else:
+                results[name] = {
+                    "module": module,
+                    "entry": entry,
+                    "native_bytes": len(expected),
+                    "expected_link": False,
+                    "note": ("admission-only probe: parser runtime needs "
+                             "_hs_text_measure_off (see report)"),
+                }
+        data["slices"] = results
+    if "audit" in steps or "report" in steps:
+        deps = pandoc_transitive_deps()
+        data["pandoc_transitive_deps"] = deps
+        data["dep_classification"] = {d: classify_dep(d) for d in deps}
+        data["closure_units"] = sorted(closure_packages())
+    return data
+
+
+def render_report(data: dict) -> str:
+    """Render the deterministic ECO-PANDOC.md report from driver records."""
+    inv = data["inventory"]
+    units = data.get("units", {})
+    admission = data.get("admission", {})
+    slices = data.get("slices", {})
+    deps = data.get("pandoc_transitive_deps", [])
+    classification = data.get("dep_classification", {})
+    lines: list[str] = []
+    push = lines.append
+    push("# ECO-PANDOC: pandoc document & markup pipeline on JVM-GHC")
+    push("")
+    push("WT-4 ecosystem target 2: compile real document/markup packages "
+         "(`xhtml`, `haddock-library`, `parsec`, `pretty`, plus the "
+         "`pandoc-types`/`commonmark`/`pandoc` audit) through "
+         "`ghc-jvm-frontend` -> `.jstg.json` -> JVM `.class`/`.jar`, execute "
+         "markup-to-HTML / AST-transformation slices on Temurin 25, and verify "
+         "byte-for-byte against native GHC 9.14.")
+    push("")
+    push("Compatibility claim (INV-COMP-003): GHC source profile 9.14.1 "
+         "(`ghc-9.14.1-source`) with oracle GHC 9.14; JSTG ABI v2 "
+         "(`jstg2`-validated); RTS ABI `ghcjvm.rts.Main` `--profile native`; "
+         "JVM Temurin 25.0.3; 64-bit machine model (`aarch64-apple-darwin`); "
+         "pure/native platform profile `native` (FFM posix fd lanes).")
+    push("")
+    push("## 1. Toolchain pins")
+    push("")
+    push(f"- frontend: `{inv['frontend']}`")
+    push(f"  - sha256: `{inv['frontend_sha256']}`")
+    push(f"- oracle: `{inv['oracle_ghc_version']}`")
+    push(f"- java: `{inv['java_version']}` (`{inv['java']}`)")
+    push(f"- compiler jar sha256: `{inv['compiler_jar_sha256']}`")
+    push(f"- rts jar sha256: `{inv['rts_jar_sha256']}`")
+    push(f"- parsec tarball sha256: `{inv['parsec_tarball_sha256']}`")
+    push(f"- pretty tarball sha256: `{inv['pretty_tarball_sha256']}`")
+    push(f"- retained docs: boot={inv['boot_doc_count']} "
+         f"closure={inv['closure_doc_count']} (reused, never rebuilt)")
+    push(f"- driver: `{TOOL} {TOOL_VERSION}`, schema {SCHEMA}")
+    push("")
+    push("## 2. Module compile / admission rates")
+    push("")
+    push("All four units compile at `-O1` against the installed `-O1` `.hi` "
+         "interfaces; every emitted document passes `jstg2`. Admission is "
+         "the compiler's per-binding verdict inside the full program "
+         "(boot + closure + eco + slice docs). A module is *admitted* when "
+         "zero of its bindings are refused.")
+    push("")
+    push("| unit | docs | admitted | refused bindings |")
+    push("| --- | --- | --- | --- |")
+    total_docs = 0
+    total_admitted = 0
+    for spec in UNIT_SPECS:
+        unit = spec["unit"]
+        rec = units.get(unit, {})
+        names = rec.get("documents", [])
+        admitted = sum(1 for n in names
+                       if admission.get(n[:-len(".jstg.json")], {}).get("admitted", False))
+        refused_n = sum(admission.get(n[:-len(".jstg.json")], {}).get(
+            "refused_bindings", 0) for n in names)
+        total_docs += len(names)
+        total_admitted += admitted
+        push(f"| {unit} | {len(names)} | {admitted}/{len(names)} | {refused_n} |")
+    push("")
+    push(f"Eco total: **{total_admitted}/{total_docs} modules fully admitted**.")
+    push("Refused eco bindings (exact):")
+    push("")
+    any_refused = False
+    for mod in sorted(admission):
+        for reason in admission[mod]["refused"]:
+            push(f"- `{mod}`: {reason}")
+            any_refused = True
+    if not any_refused:
+        push("- none")
+    push("")
+    push("## 3. Runnable slices (native GHC 9.14 vs Temurin 25, byte-for-byte)")
+    push("")
+    push("One program jar (`eco-pandoc.jar`, "
+         f"sha256 `{data.get('jar_sha256', 'n/a')}`) holds boot + closure + "
+         "eco + slice docs. Each `--io` entry runs under "
+         "`ghcjvm.rts.Main --profile native` inside the deny-default "
+         "`sandbox-exec` profile; stdout must be byte-identical "
+         "(INV-TEST-001: no golden files, the live oracle output is compared).")
+    push("")
+    for name, module, entry, _source, runnable in SLICES:
+        rec = slices.get(name, {})
+        if runnable:
+            mark = "PASS (byte-identical)" if rec.get("byte_identical") else "FAIL"
+            push(f"- `{name}` (`{entry}`): native={rec.get('native_bytes')}B "
+                 f"jvm={rec.get('jvm_bytes')}B -> **{mark}**")
+        else:
+            push(f"- `{name}` (`{entry}`): admission-only probe "
+                 f"(native={rec.get('native_bytes')}B; {rec.get('note', '')})")
+    push("")
+    push("Slice coverage:")
+    push("")
+    push("- `xhtml`: headers, nested lists, code block, emphasis, hyperlink, "
+         "table rendered with `Text.XHtml` to XHTML.")
+    push("- `haddock-doc`: rich `DocH` AST (header, lists, def-list, code "
+         "block, table, hyperlink, identifier, warning, math, anchor, "
+         "examples) built with `Documentation.Haddock.Doc` smart "
+         "constructors, walked (`countNodes`), transformed (`fmap`-style "
+         "`upperStrings`), rendered with `Documentation.Haddock.Markup`. "
+         "Compiled in-unit with the `haddock-library` sources: the "
+         "oracle's installed `.hi` carries `{-# UNPACK #-}` pragmas "
+         "(`DocHeader`/`Header`) absent from the pinned source tree, so a "
+         "`main`-unit client records constructor `field_reps` the "
+         "source-built `Types` doc refuses; the in-unit batch keeps one "
+         "consistent view (co-emitted library docs asserted "
+         "byte-identical to the standalone batch).")
+    push("- `parsec-doc`: a real `parsec` markup grammar (headers, lists, "
+         "code blocks, emphasis, code spans, links) parses to a `Block`/`Inline` "
+         "AST, which is walked and rendered to HTML.")
+    push("- `haddock-parse`: `parseString`/`toRegular`/`markup` over real "
+         "Haddock markup. Compiles and is compiler-admitted except the "
+         "workers below; link-refused because `Data.Text.take`/`span` lower "
+         "to the unimplemented foreign op `_hs_text_measure_off`.")
+    push("")
+    push("## 4. Full pandoc-cli dependency graph audit")
+    push("")
+    push(f"`pandoc-3.7.0.2` propagates {len(deps)} transitive Haskell "
+         "packages (`nix-support/propagated-build-inputs`). Classification:")
+    push("")
+    push("Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC "
+         "install (implicit GHC-shipped deps, hence absent from pandoc's "
+         "propagated list) and are compiled in this slice (§2); "
+         "`haddock-library` is the one overlap between the two sets.")
+    push("")
+    buckets: dict[str, list[str]] = {}
+    for dep in deps:
+        buckets.setdefault(classification.get(dep, "?"), []).append(dep)
+    for status in sorted(buckets):
+        push(f"### {status}")
+        push("")
+        for dep in buckets[status]:
+            push(f"- {dep}")
+        push("")
+    push("Source-availability notes:")
+    push("")
+    push("- `pandoc-types-1.23.1`, `commonmark-pandoc-0.2.3` exist in "
+         "/nix/store only as GHC 9.10.3 build products (`.hi`/`.so`); no "
+         "source tarball or `-source` tree is present offline, so "
+         "`ghc-jvm-frontend` (GHC 9.14 `.hi`) cannot compile them here. "
+         "Vendoring their Hackage sources is the prerequisite slice.")
+    push("- No `pandoc`/`commonmark`/`attoparsec`/`aeson` source tarballs "
+         "exist in /nix/store (only `.drv` files); same prerequisite.")
+    push("- `haddock-library-1.11.0` ships inside the pinned GHC 9.14.1 "
+         "source tree and is the only Pandoc-adjacent parser with real "
+         "sources offline; its parser runtime needs `_hs_text_measure_off` "
+         "/ `_hs_text_memchr` (also load-bearing for `Data.Text` "
+         "`take`/`drop`/`span`/`isInfixOf` families JVM-wide).")
+    push("- Full `pandoc-cli` additionally needs C/FFI surface "
+         "(`zlib`, `libyaml`, `crypton` C+asm, `network` sockets, Lua) "
+         "classified under INV-FFI-001/003: each needs an explicit ADR and "
+         "bounded proof before it can run on the JVM.")
+    push("")
+    push("## 5. Reproduce")
+    push("")
+    push("```")
+    push("python3 scripts/eco_pandoc.py --write-report")
+    push("python3 -m unittest tests.test_eco_pandoc")
+    push("```")
+    push("")
+    push("All frontend/compiler/JVM children run argv-style, sequentially "
+         "(one heavy job), with bounded timeouts and credential-stripped "
+         "environments. The retained boot/closure docs are reused read-only.")
+    push("")
+    push("Determinism: tarball-hosted sources extract to a fixed "
+         "content-addressed root and slice sources live in a fixed "
+         "digest-addressed root (fresh JSTG documents embed absolute "
+         "source directories), globs are `LC_ALL=C` sorted, flags are "
+         "fixed, and the report carries tool versions + SHAs instead of "
+         "timestamps, so reruns reproduce the documents, the program jar, "
+         "and this report byte-for-byte.")
+    push("")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog=TOOL, description=__doc__)
+    ap.add_argument("--work-dir", default=None,
+                    help="scratch dir (default: fresh mkdtemp)")
+    ap.add_argument("--steps", default="discover,extract,compile,validate,admit,slices,audit,report",
+                    help="comma-separated subset of steps")
+    ap.add_argument("--write-report", action="store_true",
+                    help="write docs/reports/ECO-PANDOC.md")
+    ap.add_argument("--keep", action="store_true",
+                    help="keep the scratch work dir")
+    args = ap.parse_args(argv)
+    steps = [s.strip() for s in args.steps.split(",") if s.strip()]
+    valid = {"discover", "extract", "compile", "validate", "admit",
+             "slices", "audit", "report"}
+    unknown = [s for s in steps if s not in valid]
+    if unknown:
+        print(f"{TOOL}: unknown steps: {','.join(unknown)}", file=sys.stderr)
+        return 2
+    if args.work_dir:
+        work = Path(args.work_dir)
+        work.mkdir(parents=True, exist_ok=True)
+        keep = True
+    else:
+        work = Path(tempfile.mkdtemp(prefix="eco-pandoc-"))
+        keep = args.keep
+    try:
+        data = run_all(work, steps)
+        if "report" in steps:
+            report = render_report(data)
+            if args.write_report:
+                out = ROOT / "docs" / "reports" / "ECO-PANDOC.md"
+                out.write_text(report + "\n", encoding="utf-8")
+                print(f"{TOOL}: wrote {out}")
+            else:
+                print(report)
+        summary = {
+            "units": {u: r["document_count"]
+                      for u, r in data.get("units", {}).items()},
+            "slices": {n: {"byte_identical": r.get("byte_identical"),
+                           "expected_link": r.get("expected_link")}
+                       for n, r in data.get("slices", {}).items()},
+            "jar_sha256": data.get("jar_sha256"),
+        }
+        print("ECO_SUMMARY_BEGIN")
+        print(json.dumps(summary, indent=1, sort_keys=True))
+        return 0
+    except EnvError as exc:
+        print(f"{TOOL}: environment: {exc}", file=sys.stderr)
+        return 2
+    except StepError as exc:
+        print(f"{TOOL}: FAILED: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+
+
