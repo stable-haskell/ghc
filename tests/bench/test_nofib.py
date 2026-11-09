@@ -1294,18 +1294,110 @@ class MissingInputTests(unittest.TestCase):
             self.assertEqual(staged.read_bytes(), b"5000000\n")
 
     def test_fasta_generator_runs_sandboxed(self) -> None:
-        # The primary generation path captures stdout through the
-        # sandbox launcher; a nonzero status or empty stdout yields None
-        # instead of staging a bogus input.
-        with tempfile.TemporaryDirectory() as tmp:
-            _ = Path(tmp)
+        # The sandboxed path captures stdout through the sandbox
+        # launcher with the native_readable allowlist; a nonzero status,
+        # a reader-ended run, or empty stdout yields None instead of
+        # staging a bogus input. run_tracked is never an execution path.
+        binary = Path("/tmp/fasta-gen/fasta")
+        readable = [binary]
+        ok = nofib.jvm_sandbox.Record(
+            status=0, stdout=b"7\n", stderr=b"",
+            ended=None, fatal_error_report=None)
+        with (
+            mock.patch.object(
+                nofib, "native_readable",
+                return_value=readable) as fake_readable,
+            mock.patch.object(
+                nofib.jvm_sandbox, "launch",
+                return_value=ok) as fake_launch,
+            mock.patch.object(
+                nofib, "run_tracked",
+                side_effect=AssertionError("must stay sandboxed")),
+        ):
             self.assertEqual(
                 nofib._run_fasta_generator_sandboxed(
-                    Path("/bin/echo"), 7, timeout=60.0),
+                    binary, 7, timeout=60.0),
                 b"7\n")
+        fake_readable.assert_called_once_with(binary)
+        launched_argv, launched_kwargs = fake_launch.call_args
+        self.assertEqual(
+            list(launched_argv[0]), [str(binary), "7"])
+        self.assertEqual(launched_kwargs["readable"], readable)
+        for bad in (
+            nofib.jvm_sandbox.Record(
+                status=1, stdout=b"7\n", stderr=b"",
+                ended=None, fatal_error_report=None),
+            nofib.jvm_sandbox.Record(
+                status=0, stdout=b"7\n", stderr=b"",
+                ended="timeout", fatal_error_report=None),
+            nofib.jvm_sandbox.Record(
+                status=0, stdout=b"", stderr=b"",
+                ended=None, fatal_error_report=None),
+        ):
+            with (
+                mock.patch.object(
+                    nofib, "native_readable", return_value=readable),
+                mock.patch.object(
+                    nofib.jvm_sandbox, "launch", return_value=bad),
+                mock.patch.object(
+                    nofib, "run_tracked",
+                    side_effect=AssertionError(
+                        "must stay sandboxed")) as fake_tracked,
+            ):
+                self.assertIsNone(
+                    nofib._run_fasta_generator_sandboxed(
+                        binary, 7, timeout=60.0))
+                fake_tracked.assert_not_called()
+
+    def test_fasta_generator_fails_closed_without_unsandboxed_fallback(
+            self) -> None:
+        # Sandbox unavailability or failure never falls back to
+        # run_tracked: a missing launcher, a raising launcher
+        # (FileNotFoundError, UnsafePath), or a raising native_readable
+        # all yield None with run_tracked uncalled.
+        binary = Path("/tmp/fasta-gen/fasta")
+        readable = [binary]
+        failures = (
+            FileNotFoundError("sandbox-exec missing"),
+            nofib.jvm_sandbox.UnsafePath("UnsafePath"),
+            ValueError("UnsafePath"),
+            OSError("sandbox denied"),
+        )
+        for failure in failures:
+            with (
+                mock.patch.object(
+                    nofib, "native_readable", return_value=readable),
+                mock.patch.object(
+                    nofib.jvm_sandbox, "launch", side_effect=failure),
+                mock.patch.object(
+                    nofib, "run_tracked") as fake_tracked,
+            ):
+                self.assertIsNone(
+                    nofib._run_fasta_generator_sandboxed(
+                        binary, 7, timeout=60.0),
+                    msg=f"launch raising {failure!r} must fail closed")
+                fake_tracked.assert_not_called()
+        with mock.patch.object(
+                nofib.jvm_sandbox, "launch", None):
+            with mock.patch.object(
+                    nofib, "run_tracked") as fake_tracked:
+                self.assertIsNone(
+                    nofib._run_fasta_generator_sandboxed(
+                        binary, 7, timeout=60.0))
+                fake_tracked.assert_not_called()
+        with (
+            mock.patch.object(
+                nofib, "native_readable",
+                side_effect=OSError("otool probe failed")),
+            mock.patch.object(
+                nofib.jvm_sandbox, "launch") as fake_launch,
+            mock.patch.object(nofib, "run_tracked") as fake_tracked,
+        ):
             self.assertIsNone(
                 nofib._run_fasta_generator_sandboxed(
-                    Path("/bin/false"), 7, timeout=60.0))
+                    binary, 7, timeout=60.0))
+            fake_launch.assert_not_called()
+            fake_tracked.assert_not_called()
 
     def test_missing_input_blocks_without_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

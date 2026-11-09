@@ -663,44 +663,38 @@ def _run_fasta_generator_sandboxed(binary: Path, size: int,
                                       *, timeout: float) -> bytes | None:
     """Run the cached native ``fasta`` generator sandboxed; return stdout.
 
-    The primary path is :py:func:`jvm_sandbox.launch` with the
-    :py:func:`native_readable` allowlist (the binary plus its linked
-    store directories), stdout captured under :py:data:`NOFIB_OUTPUT_CAP`,
-    and the child session tracked in ``_ACTIVE_CHILD_PGIDS`` — generated
-    Haskell code never runs unsandboxed. Only when the sandbox launcher
-    itself is unavailable or raises is there a fallback, to
-    :py:func:`run_tracked` with :py:func:`child_env` (credential-stripped).
-    A nonzero status, a reader-ended run (timeout or output cap), or empty
-    stdout yields None.
+    Fail closed: the only execution path is :py:func:`jvm_sandbox.launch`
+    with the :py:func:`native_readable` allowlist (the binary plus its
+    linked store directories), stdout captured under
+    :py:data:`NOFIB_OUTPUT_CAP`, and the child session tracked in
+    ``_ACTIVE_CHILD_PGIDS`` — generated Haskell code never runs
+    unsandboxed. When the sandbox launcher is unavailable (``launch`` is
+    None) or either :py:func:`native_readable` or ``launch`` raises
+    (``FileNotFoundError``, ``UnsafePath``, ``OSError``, ...), return None
+    with no fallback. A nonzero status, a reader-ended run (timeout or
+    output cap), or empty stdout likewise yields None.
     """
     argv = [str(binary), str(size)]
     launch = getattr(jvm_sandbox, "launch", None)
-    if launch is not None:
-        try:
-            readable = native_readable(binary)
-        except Exception:  # noqa: BLE001
-            readable = [binary]
-        try:
-            with _child_session_scope() as started:
-                record = launch(
-                    argv, readable=readable, timeout=timeout,
-                    cpu_seconds=max(1, int(timeout)), jdk=None,
-                    cap=NOFIB_OUTPUT_CAP, started=started,
-                )
-            if (record.status == 0 and record.ended is None
-                    and record.stdout):
-                return record.stdout
-            return None
-        except Exception:  # noqa: BLE001
-            pass
+    if launch is None:
+        return None
     try:
-        completed = run_tracked(
-            argv, cwd=binary.parent, env=child_env(), timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
+        readable = native_readable(binary)
+    except Exception:  # noqa: BLE001
         return None
-    if completed.returncode != 0 or not completed.stdout:
+    try:
+        with _child_session_scope() as started:
+            record = launch(
+                argv, readable=readable, timeout=timeout,
+                cpu_seconds=max(1, int(timeout)), jdk=None,
+                cap=NOFIB_OUTPUT_CAP, started=started,
+            )
+    except Exception:  # noqa: BLE001
         return None
-    return bytes(completed.stdout)
+    if (record.status == 0 and record.ended is None
+            and record.stdout):
+        return record.stdout
+    return None
 
 
 def _generate_fasta_stdin(bench: NofibBenchmark, required_name: str,
