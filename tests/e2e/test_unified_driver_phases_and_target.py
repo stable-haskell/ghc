@@ -118,6 +118,29 @@ LHS_SRC = (
     "> #endif\n"
 )
 
+# Regression fixture for the unlitSource .lhs guard: an ordinary .hs
+# file that merely mentions LaTeX code markers inside a comment and a
+# string literal. -E must pass it through verbatim, never as literate
+# LaTeX (which would blank every line outside a \begin{code} block).
+HS_WITH_LATEX_MARKERS_SRC = (
+    "-- SPDX-License-Identifier: Apache-2.0\n"
+    "module Main where\n"
+    "-- mentions \\begin{code} in a comment\n"
+    "main :: IO ()\n"
+    'main = putStrLn "\\\\begin{code} hi \\\\end{code}"\n'
+    "-- trailing \\\\end{code} comment\n"
+)
+
+LATEX_LHS_SRC = (
+    "This is prose that must not leak.\n"
+    "\\begin{code}\n"
+    "module Main where\n"
+    "main :: IO ()\n"
+    'main = putStrLn "latex-lhs"\n'
+    "\\end{code}\n"
+    "Trailing prose.\n"
+)
+
 
 def need_driver(test: unittest.TestCase) -> str:
     if not DRIVER.is_file():
@@ -365,6 +388,39 @@ class UnifiedDriverPhasesAndTarget(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         names = self.assert_valid_jar(jar)
         self.assertIn("META-INF/ghcjvm/entry.json", names)
+
+    def test_E_hs_with_latex_markers_passes_through_verbatim(self) -> None:
+        # Regression for the unlitSource .lhs guard: an ordinary .hs
+        # file that merely mentions \begin{code}/\end{code} in a
+        # comment and a string literal must pass through -E verbatim,
+        # never as literate LaTeX (which blanks every line outside a
+        # code block).
+        drv = need_chain(self)
+        src = self.write("Markers.hs", HS_WITH_LATEX_MARKERS_SRC)
+        proc = self.invoke(drv, ["-E", "-o", "-", str(src)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout, HS_WITH_LATEX_MARKERS_SRC)
+        for line in HS_WITH_LATEX_MARKERS_SRC.splitlines():
+            if line.strip():
+                self.assertIn(line, proc.stdout)
+
+    def test_E_lhs_latex_code_blocks_unlitted(self) -> None:
+        # A .lhs file using \begin{code}...\end{code} is unlitted:
+        # code lines pass through while prose becomes blank (line
+        # numbers stay stable).
+        drv = need_chain(self)
+        src = self.write("Latex.lhs", LATEX_LHS_SRC)
+        proc = self.invoke(drv, ["-E", "-o", "-", str(src)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("module Main where", proc.stdout)
+        self.assertIn("latex-lhs", proc.stdout)
+        self.assertNotIn("This is prose", proc.stdout)
+        self.assertNotIn("Trailing prose", proc.stdout)
+        self.assertEqual(
+            len(proc.stdout.splitlines()),
+            len(LATEX_LHS_SRC.splitlines()),
+            "unlit .lhs output must keep line numbers stable",
+        )
 
     def test_E_defaults_to_hspp_beside_input(self) -> None:
         drv = need_chain(self)
@@ -997,19 +1053,25 @@ class UnifiedDriverPhasesAndTarget(unittest.TestCase):
             time.sleep(1)
         daemon = ["--daemon", "--socket", str(sock)]
 
-        out = self.base / "ops.hspp"
-        proc = self.invoke(
-            drv,
-            daemon + ["-E", "-cpp", "-optP-DFOO=42", "-I", "incdir",
-                      "-o", str(out), "sub/Ops.hs"],
-        )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertTrue(out.is_file())
-        text = out.read_text(encoding="utf-8")
-        self.assertIn("//", text)
-        self.assertIn("picked", text)
-        self.assertNotIn("unpicked", text)
-        self.assertIn("7 + 9", text)
+        rel_inc = "incdir"
+        for inc_args, tag in (
+            (["-I", rel_inc], "separate"),
+            ([f"-I{rel_inc}"], "attached"),
+        ):
+            with self.subTest(include=tag):
+                out = self.base / f"ops-{tag}.hspp"
+                proc = self.invoke(
+                    drv,
+                    daemon + ["-E", "-cpp", "-optP-DFOO=42", *inc_args,
+                              "-o", str(out), "sub/Ops.hs"],
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertTrue(out.is_file())
+                text = out.read_text(encoding="utf-8")
+                self.assertIn("//", text)
+                self.assertIn("picked", text)
+                self.assertNotIn("unpicked", text)
+                self.assertIn("7 + 9", text)
         self.assertEqual(
             sorted(
                 p.name

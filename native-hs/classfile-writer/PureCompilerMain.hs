@@ -670,7 +670,7 @@ runPreprocessJob spec clientCwd opts = do
           Left why -> return (Left ("source file is not valid UTF-8: " ++ path ++ ": " ++ why))
           Right content -> do
             let unlit = unlitSource path content
-            processed <- if optCpp cppOpts || hasCppPragma content
+            processed <- if optCpp cppOpts || hasCppPragma path content
               then runCPreprocessor cppSpec cppOpts path clientCwd unlit
               else return (Right unlit)
             case processed of

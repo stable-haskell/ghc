@@ -317,8 +317,8 @@ isClassInput p = ".class" `isSuffixOf` p
 -- | Whether a Haskell source enables CPP itself through a
 -- @{-# LANGUAGE CPP #-}@ pragma (single-line form; multi-line
 -- pragmas need an explicit @-cpp@).
-hasCppPragma :: String -> Bool
-hasCppPragma content = any isCppLine (lines content)
+hasCppPragma :: FilePath -> String -> Bool
+hasCppPragma path content = any isCppLine (lines content)
   where
     isCppLine line =
       let stripped = dropWhile isSpace (stripBirdLine line)
@@ -326,9 +326,12 @@ hasCppPragma content = any isCppLine (lines content)
         && "LANGUAGE" `isInfixOf` stripped
         && "CPP" `isInfixOf` stripped
         && "#-}" `isInfixOf` stripped
-    stripBirdLine ('>' : ' ' : cs) = cs
-    stripBirdLine ('>' : cs) = cs
-    stripBirdLine cs = cs
+    stripBirdLine line
+      | ".lhs" `isSuffixOf` path = case line of
+          ('>' : ' ' : cs) -> cs
+          ('>' : cs) -> cs
+          cs -> cs
+      | otherwise = line
 
 -- | Strip literate markup, keeping line numbers stable: bird tracks
 -- lose their @>@ marker, @\\begin{code}@ blocks pass through
@@ -336,9 +339,9 @@ hasCppPragma content = any isCppLine (lines content)
 -- passes through unchanged.
 unlitSource :: FilePath -> String -> String
 unlitSource path content
+  | not (".lhs" `isSuffixOf` path) = content
   | "\\begin{code}" `isInfixOf` content = unlines (goLatex False (lines content))
-  | ".lhs" `isSuffixOf` path = unlines (map unlitBird (lines content))
-  | otherwise = content
+  | otherwise = unlines (map unlitBird (lines content))
   where
     unlitBird ('>' : ' ' : cs) = cs
     unlitBird ('>' : cs) = cs
