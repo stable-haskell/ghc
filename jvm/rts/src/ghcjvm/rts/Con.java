@@ -54,7 +54,7 @@ public abstract class Con {
    * {@code thunk-sieve}/{@code json-parse-render}). The table is filled
    * once at class initialization and never mutated afterwards.
    */
-  public static final Con[] OF0_CACHE;
+  private static final Con[] OF0_CACHE;
 
   static {
     Con[] cache = new Con[64];
@@ -150,10 +150,23 @@ public abstract class Con {
     }
   }
 
-  /** Build a constructor of the shape its field counts select. */
+  /**
+   * Build a constructor of the shape its field counts select. An anonymous
+   * nullary request (no name, no heap descriptor, no payload) aliases the
+   * {@link #of0} singleton instead of minting a fresh {@link C0}, so
+   * production {@code make} callers on tag-only paths allocate nothing;
+   * named or heap-described nullaries keep their own carrier.
+   */
   public static Con make(Info info, long[] w, Object[] r) {
     long[] words = (w == null || w.length == 0) ? EMPTY_WORDS : w;
     Object[] refs = (r == null || r.length == 0) ? EMPTY_REFS : r;
+    if (words.length == 0
+        && refs.length == 0
+        && info != null
+        && info.name == null
+        && info.heapInfo() == null) {
+      return of0(info.tag);
+    }
     return switch (shape(words.length, refs.length)) {
       case C0 -> new C0(info);
       case W1 -> new W1(info, words[0]);

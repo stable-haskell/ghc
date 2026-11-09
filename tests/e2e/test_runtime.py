@@ -53,7 +53,13 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # 99309a9f + 2 (Delay allowlist positive AND TimerService-rejected negative).
 # 33e43700 SelfCheck repair is count-neutral; c716df51 clock slice adds none.
 # 317 + 5 = 322, measured.
-EXPECTED_CHECKS = 322
+# perf/specialized-con: pre-existing drift 322 -> 499 absorbed with
+# attribution (all passing, none renamed, no duplicate lines; measured on
+# this branch before the wiring below), plus 49 wires of
+# SpecializedConPerfCheck into SelfCheck (8 singletons + 4 delegation +
+# 10 factory + 3 empties + 6 accessors + 18 trace).
+# 499 + 49 = 548, measured.
+EXPECTED_CHECKS = 548
 
 
 def java() -> str:

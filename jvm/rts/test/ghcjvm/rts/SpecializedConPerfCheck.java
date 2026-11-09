@@ -88,15 +88,20 @@ public final class SpecializedConPerfCheck {
   }
 
   private static void nullarySingletons() {
-    check("singletons-table-64", Con.OF0_CACHE.length == 64,
-        "length=" + Con.OF0_CACHE.length);
+    boolean cached = true;
+    for (int tag = 0; tag < 64; tag++) {
+      cached &= Con.of0(tag) == Con.of0(tag);
+    }
+    check("singletons-table-64",
+        cached && Con.of0(64) != Con.of0(63) && Con.of0(64).tag() == 64,
+        "cache range is not exactly tags 0..63");
     boolean identical = true;
     boolean tagged = true;
     boolean anonymous = true;
     for (int tag = 0; tag < 64; tag++) {
       Con a = Con.of0(tag);
       Con b = Con.of0(tag);
-      identical &= a == b && a == Con.OF0_CACHE[tag];
+      identical &= a == b;
       tagged &= a.tag() == tag && a instanceof Con.C0;
       anonymous &= a.info.name == null && a.info.heapInfo() == null;
       identical &= a.refCount() == 0 && a.wordCount() == 0;
@@ -126,6 +131,19 @@ public final class SpecializedConPerfCheck {
       delegated &= Con.of(tag, new Object[0], new long[0]) == Con.of0(tag);
     }
     check("delegation-empty-routes-to-of0", delegated, "of(tag, empty, empty) != of0(tag)");
+    boolean makeAnon = true;
+    for (int tag = 0; tag < 64; tag++) {
+      Info anon = Info.constructor(null, tag, new byte[0]);
+      makeAnon &= Con.make(anon, null, null) == Con.of0(tag);
+      makeAnon &= Con.make(anon, new long[0], new Object[0]) == Con.of0(tag);
+    }
+    check("delegation-make-anon-nullary", makeAnon,
+        "make(anonymous, empty, empty) != of0(tag)");
+    Info named = Info.constructor("SC.K", 1, new byte[0]);
+    Con namedNullary = Con.make(named, null, null);
+    check("delegation-make-named-keeps-carrier",
+        namedNullary instanceof Con.C0 && namedNullary != Con.of0(1),
+        "named nullary aliased the anonymous singleton");
     Con shaped = Con.of(9, new Object[] {"x"}, new long[] {5L});
     check("delegation-shaped",
         shaped instanceof Con.W1R1 && shaped.tag() == 9
@@ -230,11 +248,46 @@ public final class SpecializedConPerfCheck {
         "ConN mismatch");
   }
 
-  /** One factory-built graph covering every shape, rooted for tracing. */
-  private static Con graphRoot() {
-    Con inner = Con.ofRef2(5, Con.ofWord1(1, 11L), Con.of0(2));
-    Con wide = Con.ofRef3(9, Con.ofWord2(4, 1L, 2L), Con.ofRef1(7, "leaf"), inner);
-    return Con.ofRef2Word1(6, wide, inner, 99L);
+  /** Distinct nullary leaf: a heap object for one constructor reference lane. */
+  private static Con leaf(String name) {
+    return new Con.C0(Info.constructor(name, 1, new byte[0]));
+  }
+
+  /**
+   * One factory-built graph covering every reference-carrying shape, rooted
+   * for tracing. Each live leaf is reachable exclusively through its named
+   * reference lane ({@code R1.r0}, {@code R2.r0}/{@code R2.r1}, {@code
+   * W1R1.r0}, {@code ConN.r[0..2]}); {@link #leafControl} is reachable
+   * through no lane.
+   */
+  private static final class LaneGraph {
+    final Con leafR1 = leaf("SC.LeafR1");
+    final Con leafR2a = leaf("SC.LeafR2a");
+    final Con leafR2b = leaf("SC.LeafR2b");
+    final Con leafW1R1 = leaf("SC.LeafW1R1");
+    final Con leafN0 = leaf("SC.LeafN0");
+    final Con leafN1 = leaf("SC.LeafN1");
+    final Con leafN2 = leaf("SC.LeafN2");
+    final Con leafControl = leaf("SC.LeafControl");
+    final Con r1 = Con.ofRef1(21, leafR1);
+    final Con r2 = Con.ofRef2(22, leafR2a, leafR2b);
+    final Con w1r1 = Con.ofRef1Word1(23, leafW1R1, 77L);
+    final Con n3 = Con.ofRef3(24, leafN0, leafN1, leafN2);
+    final Con root = Con.of(30, new Object[] {r1, r2, w1r1, n3}, new long[] {1L, 2L});
+
+    List<Con> liveLeaves() {
+      return List.of(leafR1, leafR2a, leafR2b, leafW1R1, leafN0, leafN1, leafN2);
+    }
+
+    boolean wired() {
+      return r1.ref(0) == leafR1
+          && r2.ref(0) == leafR2a
+          && r2.ref(1) == leafR2b
+          && w1r1.ref(0) == leafW1R1
+          && n3.ref(0) == leafN0
+          && n3.ref(1) == leafN1
+          && n3.ref(2) == leafN2;
+    }
   }
 
   /** A BLOCKED fiber with a resume descriptor, parked through the real path. */
@@ -250,20 +303,99 @@ public final class SpecializedConPerfCheck {
     return f;
   }
 
+  /** A mutator fiber for Weak registration (never part of a snapshot). */
+  private static Fiber mutFiber() {
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    f.pushInfo(Stop.frame(0, 1));
+    return f;
+  }
+
+  /**
+   * Register one key==value weak per live leaf plus the unreachable control.
+   * Returns the wrappers parallel to {@code leaves} with the control wrapper
+   * last.
+   */
+  private static List<Weak> registerLeafWeaks(Fiber mut, List<Con> leaves, Con control) {
+    List<Weak> weaks = new ArrayList<>();
+    List<Con> keys = new ArrayList<>(leaves);
+    keys.add(control);
+    for (Con leafCon : keys) {
+      int st = Weak.mkNoFinalizer(mut, leafCon, leafCon);
+      if (st != Abi.RETURN || !(mut.r[0] instanceof Weak)) {
+        throw new AssertionError("weak registration status=" + st);
+      }
+      weaks.add((Weak) mut.r[0]);
+    }
+    return weaks;
+  }
+
+  /**
+   * Discriminating per-lane assertions for one pass over a {@link LaneGraph}:
+   * every constructor-child leaf must be marked (its weak alive, absent from
+   * the death records) while the unreachable control must be collected. A
+   * pass that skips any constructor child edge ({@code R1}/{@code R2}/
+   * {@code W1R1}/{@code ConN} lanes) leaves that lane's leaf unmarked, so
+   * its weak dies alongside the control and the single-death, lanes-retained
+   * and deref checks fail.
+   */
+  private static void checkLaneDeaths(
+      String prefix, WeakTrace.PassResult pass, LaneGraph g, List<Weak> weaks) {
+    check(prefix + "-not-aborted", !pass.aborted, String.valueOf(pass.abortReason));
+    if (pass.aborted) {
+      return;
+    }
+    check(prefix + "-marked", pass.markedCount > 0, "marked=" + pass.markedCount);
+    check(prefix + "-single-death",
+        pass.deaths == 1 && pass.deathRecords.size() == 1,
+        "deaths=" + pass.deaths + " records=" + pass.deathRecords.size());
+    List<Con> live = g.liveLeaves();
+    boolean controlDead = false;
+    String unexpected = "";
+    for (WeakTrace.Death d : pass.deathRecords) {
+      if (d.key == g.leafControl) {
+        controlDead = true;
+      } else {
+        unexpected += (unexpected.isEmpty() ? "" : ",") + "lane" + live.indexOf(d.key);
+      }
+    }
+    check(prefix + "-control-collected", controlDead, "control leaf survived the pass");
+    check(prefix + "-lanes-retained", unexpected.isEmpty(),
+        "dead constructor child " + unexpected);
+    Fiber probe = mutFiber();
+    boolean liveOk = true;
+    String liveMiss = "";
+    for (int i = 0; i < live.size(); i++) {
+      int st = Weak.deRef(probe, weaks.get(i));
+      if (st != Abi.RETURN || probe.w[0] != 1 || probe.r[0] != live.get(i)) {
+        liveOk = false;
+        liveMiss = "lane" + i + " w0=" + probe.w[0];
+      }
+    }
+    check(prefix + "-lanes-deref-live", liveOk, liveMiss);
+    int cst = Weak.deRef(probe, weaks.get(live.size()));
+    check(prefix + "-control-deref-dead",
+        cst == Abi.RETURN && probe.w[0] == 0 && probe.r[0] == Weak.DUMMY,
+        "w0=" + probe.w[0]);
+  }
+
   private static void traceFactoryGraph() {
-    Con root = graphRoot();
+    Weak.resetForTest();
+    LaneGraph g = new LaneGraph();
+    check("trace-lanes-wired", g.wired(), "a leaf is not behind its reference lane");
+    Fiber mut = mutFiber();
+    List<Weak> weaks = registerLeafWeaks(mut, g.liveLeaves(), g.leafControl);
     Fiber parked = parkedFiber();
     RootSnapshot snap;
     try {
-      snap = new RootSnapshot.Builder().addFiber(parked).statics(List.of(root)).build();
+      snap = new RootSnapshot.Builder().addFiber(parked).statics(List.of(g.root)).build();
     } catch (RootSnapshot.SnapshotFailedException e) {
       check("trace-weak-snapshot", false, e.toString());
       return;
     }
-    WeakTrace.PassResult pass = WeakTrace.runPass(parked, snap);
-    check("trace-weak-not-aborted", !pass.aborted, String.valueOf(pass.abortReason));
-    check("trace-weak-marked", pass.markedCount > 0, "marked=" + pass.markedCount);
+    checkLaneDeaths("trace-weak", WeakTrace.runPass(parked, snap), g, weaks);
 
+    LaneGraph g2 = new LaneGraph();
+    check("trace-census-lanes-wired", g2.wired(), "a leaf is not behind its reference lane");
     Scheduler s;
     try {
       s = collectingScheduler();
@@ -272,20 +404,31 @@ public final class SpecializedConPerfCheck {
     }
     Fiber main = s.newFiber(0);
     main.next = ReEnter.frame();
-    main.r[0] = root;
+    main.r[0] = g2.root;
     MVar gate = new MVar();
     Fiber child = s.newFiber(0);
     child.next = ReEnter.frame();
     int st = gate.take(child);
     check("trace-census-parked", st == Abi.BLOCK && child.state == FiberState.BLOCKED,
         "status=" + st);
+    Fiber mut2 = mutFiber();
+    List<Weak> weaks2 = registerLeafWeaks(mut2, g2.liveLeaves(), g2.leafControl);
     Fiber gateFiber = new Fiber(Abi.DEFAULT_FUEL, 64, false);
     gateFiber.pushInfo(Stop.frame(0, 1));
     gateFiber.state = FiberState.BLOCKED;
     gateFiber.next = ReEnter.frame();
-    ThreadCensus.CollectResult r = ThreadCensus.collect(s, gateFiber);
+    // The production performGC route: earlier SelfCheck sections leave ambient
+    // unevaluated CAF thunks behind, which abort the non-runtime pass
+    // (U-THUNK-ENV); the runtime pass traces those closures instead, so only
+    // the constructor-lane reachability decides the per-leaf verdicts below.
+    ThreadCensus.CollectResult r = ThreadCensus.collectRuntime(s, gateFiber);
     check("trace-census-published", r.outcome == ThreadCensus.Outcome.PUBLISHED,
         String.valueOf(r.outcome) + (r.reason == null ? "" : ": " + r.reason));
+    if (r.pass != null) {
+      checkLaneDeaths("trace-census", r.pass, g2, weaks2);
+    } else {
+      check("trace-census-not-aborted", false, "no pass ran");
+    }
   }
 
   /** A scheduler ready for real collections: program attached, weak registry reset. */
