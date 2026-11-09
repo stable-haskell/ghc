@@ -129,6 +129,11 @@ public final class FfiMethodHandlePerfCheck {
       check("ffimh-errno-ran", false, t.toString());
     }
     try {
+      preResolvedPlans();
+    } catch (Throwable t) {
+      check("ffimh-plan-ran", false, t.toString());
+    }
+    try {
       benchmark();
     } catch (Throwable t) {
       check("ffimh-perf-ran", false, t.toString());
@@ -563,6 +568,118 @@ public final class FfiMethodHandlePerfCheck {
     } finally {
       ownerOf(missing).close();
     }
+  }
+
+  // ---------------------------------------------------------- pre-resolved plans
+
+  private static void preResolvedPlans() {
+    // A static C symbol pre-resolves to a reusable plan; the plan path answers
+    // identically to the boxed path.
+    Object absPlan = MallocOps.resolveDowncallPlan("abs", "int32->int32");
+    check("ffimh-plan-abs-nonnull", absPlan != null, "got null");
+    Object viaInvoke =
+        MallocOps.invokeForeign("abs", "int32->int32", new Object[] {-12345L});
+    Object viaPlan = MallocOps.invokeForeignPlan(
+        absPlan, "abs", "int32->int32", new Object[] {-12345L});
+    check("ffimh-plan-abs-matches",
+        viaPlan instanceof Number n
+            && viaInvoke instanceof Number m
+            && n.longValue() == 12345L
+            && m.longValue() == 12345L,
+        "invoke=" + viaInvoke + " plan=" + viaPlan);
+    long one = MallocOps.invokeForeignPlan1L(absPlan, "abs", "int32->int32", -12345L);
+    check("ffimh-plan-1l", one == 12345L, "got " + one);
+    // A null plan falls back to the boxed path with identical semantics.
+    Object fb = MallocOps.invokeForeignPlan(
+        null, "abs", "int32->int32", new Object[] {-7L});
+    check("ffimh-plan-null-fallback",
+        fb instanceof Number n && n.longValue() == 7L, "got " + fb);
+    // Special symbols have no plan and fall back cleanly.
+    check("ffimh-plan-dynamic-null",
+        MallocOps.resolveDowncallPlan("<dynamic>", "addr->int32") == null, "got a plan");
+    check("ffimh-plan-intercept-null",
+        MallocOps.resolveDowncallPlan("rts_getThreadId", "->int64") == null, "got a plan");
+    check("ffimh-plan-adjustor-null",
+        MallocOps.resolveDowncallPlan("createAdjustor", "addr,addr,addr->addr") == null,
+        "got a plan");
+    // The __hscore_open rename resolves to the same cached plan as open.
+    Object hscorePlan =
+        MallocOps.resolveDowncallPlan("__hscore_open", "addr,int32,int32->int32");
+    Object openPlan = MallocOps.resolveDowncallPlan("open", "addr,int32,int32->int32");
+    check("ffimh-plan-hscore-open-shared",
+        hscorePlan != null && hscorePlan == openPlan, "plans differ");
+    String prev = allowUserFfi("true");
+    try {
+      // malloc through the plan path keeps the libc-heap borrow, lease, and
+      // free semantics of the boxed path.
+      Object mallocPlan = MallocOps.resolveDowncallPlan("malloc", "word64->addr");
+      check("ffimh-plan-malloc-nonnull", mallocPlan != null, "got null");
+      Object out = MallocOps.invokeForeignPlan(
+          mallocPlan, "malloc", "word64->addr", new Object[] {32L});
+      if (out instanceof Addr a && a.owner instanceof NativeSegment seg) {
+        check("ffimh-plan-malloc-libc", seg.isLibcHeapBorrow(), "not a libc borrow");
+        NativeOpLease lease = NativeOpLease.acquireSpan(a, 32L);
+        boolean leaseThrew = false;
+        try {
+          MallocOps.free(a);
+        } catch (IllegalStateException e) {
+          leaseThrew =
+              e.getMessage() != null && e.getMessage().contains("NativeOpLease");
+        } finally {
+          lease.release();
+        }
+        check("ffimh-plan-lease-refused", leaseThrew, "free under a lease did not refuse");
+        check("ffimh-plan-lease-still-open", !seg.isClosed(), "refused free closed it");
+        MallocOps.free(a);
+        check("ffimh-plan-free-after-release", seg.isClosed(), "free after release failed");
+      } else {
+        check("ffimh-plan-malloc-addr", false, "malloc did not return native Addr: " + out);
+      }
+      // Two-argument unboxed path with identical errno capture.
+      Object dupPlan = MallocOps.resolveDowncallPlan("dup2", "int32,int32->int32");
+      check("ffimh-plan-dup2-nonnull", dupPlan != null, "got null");
+      DeviceErrno.set(0);
+      Object rcBoxed = MallocOps.invokeForeign(
+          "dup2", "int32,int32->int32", new Object[] {999991L, 999992L});
+      int errBoxed = DeviceErrno.get();
+      DeviceErrno.set(0);
+      long rcPlan =
+          MallocOps.invokeForeignPlan2L(dupPlan, "dup2", "int32,int32->int32", 999991L, 999992L);
+      int errPlan = DeviceErrno.get();
+      check("ffimh-plan-dup2-errno-identical",
+          rcBoxed instanceof Number b
+              && b.longValue() == -1L
+              && rcPlan == -1L
+              && errBoxed == errPlan
+              && errPlan != 0,
+          "boxed=" + rcBoxed + "/" + errBoxed + " plan=" + rcPlan + "/" + errPlan);
+      DeviceErrno.set(0);
+    } finally {
+      restoreUserFfi(prev);
+    }
+    // Throughput of the plan paths (ok-prefixed like ffimh-perf).
+    for (int i = 0; i < 20_000; i++) {
+      MallocOps.invokeForeignPlan(absPlan, "abs", "int32->int32", new Object[] {-12345L});
+    }
+    long sink = 0L;
+    long start = System.nanoTime();
+    for (int i = 0; i < 100_000; i++) {
+      Object v = MallocOps.invokeForeignPlan(
+          absPlan, "abs", "int32->int32", new Object[] {-12345L});
+      sink += ((Number) v).longValue();
+    }
+    long planNs = System.nanoTime() - start;
+    long sink2 = 0L;
+    start = System.nanoTime();
+    for (int i = 0; i < 100_000; i++) {
+      sink2 += MallocOps.invokeForeignPlan1L(absPlan, "abs", "int32->int32", -12345L);
+    }
+    long oneNs = System.nanoTime() - start;
+    check("ffimh-plan-correct",
+        sink == 100_000L * 12345L && sink2 == 100_000L * 12345L,
+        "sink=" + sink + " sink2=" + sink2);
+    System.out.println("ok ffimh-plan-perf plan-ns/op=" + planNs / 100_000L
+        + " 1l-ns/op=" + oneNs / 100_000L + " calls=100000");
   }
 
   // ---------------------------------------------------------- 100k downcalls

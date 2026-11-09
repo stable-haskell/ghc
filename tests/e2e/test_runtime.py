@@ -68,7 +68,11 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # plus polish: + 6 (adjustor-zero-called, word16-nosign, word8-nosign,
 # open-mode-fd, open-mode-close, open-mode-perms).
 # 596 + 41 + 6 = 643, measured.
-EXPECTED_CHECKS = 643
+# perf/local-letrec-loops-and-ffi: + 17 (pre-resolved DowncallPlan checks:
+# 16 plan checks for abs/1L/null-fallback/dynamic/intercept/adjustor/hscore-open
+# sharing/malloc-borrow-lease/dup2-errno/correctness + 1 ok ffimh-plan-perf line).
+# 643 + 17 = 660, measured.
+EXPECTED_CHECKS = 660
 
 
 def java() -> str:

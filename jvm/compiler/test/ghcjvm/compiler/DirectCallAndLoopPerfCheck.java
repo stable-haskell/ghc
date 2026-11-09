@@ -11,12 +11,15 @@ import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.External;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Interface;
 import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
@@ -41,6 +44,7 @@ import java.lang.classfile.Instruction;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.FieldInstruction;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -82,6 +86,9 @@ public final class DirectCallAndLoopPerfCheck {
     FAILURES.clear();
     intraBlockDirectControl();
     mixIdentityPermutationFuel();
+    localLetRecLoopWithCaptures();
+    mutualLetRecNoSpuriousLoop();
+    ffiPlanPreResolved();
     sharedEmptyLanes();
     papFillCaching();
     return FAILURES.size();
@@ -524,6 +531,457 @@ public final class DirectCallAndLoopPerfCheck {
       check("mix: permuted sum is 210003", f.w[0] == 210_003L, "w0=" + f.w[0]);
     } catch (Throwable t) {
       check("mix: loop module compiles and runs", false, t.toString());
+    }
+  }
+
+  private static Bind localFun(Ident id, List<Ident> free, List<Binder> formals,
+      List<Rep> typeReps, Expr body) {
+    return new Bind(localBinder(id, List.of(Rep.LIFTED)),
+        new Closure("reentrant", "none", free, formals, body, typeReps, false));
+  }
+
+  /**
+   * A local {@code LetRec} function value (a Pap, never a known function: the
+   * driver captures it in a constructor, an OTHER use) looping 70,000 times
+   * with two captured outer lexicals ({@code outerW}, {@code outerR}),
+   * permuted accumulators ({@code swapA}, {@code swapB}), and one identity
+   * parameter ({@code keepParam}). Each step maps {@code (a, b) -> (b, a +
+   * outerW)}, so the pair sum grows by {@code outerW} per step; the base case
+   * enters the captured reference (proving it survived) and answers the sum
+   * plus the identity parameter plus the captured word.
+   */
+  private static Doc localLoopDoc() {
+    Ident go = lid("go");
+    Ident outerW = lid("outerW");
+    Ident outerR = lid("outerR");
+    Ident count = lid("count");
+    Ident swapA = lid("swapA");
+    Ident swapB = lid("swapB");
+    Ident keepParam = lid("keepParam");
+    Ident boxId = conIdent("Box1");
+    Constructor box =
+        new Constructor(boxId, null, 1, 1, List.of(Rep.LIFTED), null);
+    Ident kr = lid("kr");
+    Ident t1 = lid("t1");
+    Ident t2 = lid("t2");
+    OpE last = new OpE(primop("+#"),
+        List.of(new VarArg(t2), new VarArg(outerW)), List.of(Rep.INT), null);
+    CaseE addKeep = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(t1), new VarArg(keepParam)),
+            List.of(Rep.INT), null),
+        localBinder(t2, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), last)));
+    CaseE addPair = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(swapA), new VarArg(swapB)),
+            List.of(Rep.INT), null),
+        localBinder(t1, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), addKeep)));
+    CaseE base = new CaseE(new App(outerR, List.of()),
+        localBinder(kr, List.of(Rep.LIFTED)),
+        new AltType("poly", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), addPair)));
+    Ident m = lid("m");
+    Ident t = lid("t");
+    App rec = new App(go, List.of(new VarArg(m), new VarArg(swapB), new VarArg(t),
+        new VarArg(keepParam)));
+    CaseE bump = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(swapA), new VarArg(outerW)),
+            List.of(Rep.INT), null),
+        localBinder(t, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), rec)));
+    CaseE dec = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(count), new LitArg(intLit("1"))),
+            List.of(Rep.INT), null),
+        localBinder(m, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), bump)));
+    Ident s = lid("s");
+    CaseE goBody = new CaseE(new App(count, List.of()),
+        localBinder(s, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(
+            new Alt("lit", null, intLit("0"), List.of(), base),
+            new Alt("default", null, null, List.of(), dec)));
+    Bind goBind = localFun(go, List.of(outerW, outerR),
+        List.of(localBinder(count, List.of(Rep.INT)),
+            localBinder(swapA, List.of(Rep.INT)),
+            localBinder(swapB, List.of(Rep.INT)),
+            localBinder(keepParam, List.of(Rep.INT))),
+        List.of(Rep.INT), goBody);
+    Ident n = lid("n");
+    Ident keep = lid("keep");
+    Ident tmp = lid("box");
+    LetE driver = new LetE(false, false,
+        List.of(new Bind(localBinder(tmp, List.of(Rep.LIFTED)),
+            new ConRhs("none", boxId, List.of(new VarArg(go)), List.of()))),
+        new App(go, List.of(new VarArg(n), new LitArg(intLit("1")),
+            new LitArg(intLit("2")), new VarArg(keep))));
+    LetE top = new LetE(false, true, List.of(goBind), driver);
+    Bind run = fun(gid("runLocal"),
+        List.of(localBinder(outerW, List.of(Rep.INT)),
+            localBinder(outerR, List.of(Rep.LIFTED)),
+            localBinder(n, List.of(Rep.INT)),
+            localBinder(keep, List.of(Rep.INT))),
+        List.of(Rep.INT), top);
+    return doc(false, List.of(run), Map.of(boxId.key(), box));
+  }
+
+  private static void localLetRecLoopWithCaptures() {
+    try {
+      Compiled c = compileDoc(localLoopDoc());
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      List<MethodModel> blocks = blockMethods(cm);
+      // The top entry, the go Pap block, and the poly enter-return block.
+      check("localrec: top plus go plus enter-return is three blocks", blocks.size() == 3,
+          "blocks=" + blocks.size());
+      int fuelBlocks = 0;
+      MethodModel loop = null;
+      for (MethodModel b : blocks) {
+        if (b.code().isEmpty()) {
+          continue;
+        }
+        boolean hasFuel = false;
+        boolean hasGoto = false;
+        for (CodeElement el : b.code().get()) {
+          if (el instanceof FieldInstruction fi && fi.opcode() == Opcode.GETFIELD
+              && fi.field().name().stringValue().equals("fuel")) {
+            hasFuel = true;
+          }
+          if (el instanceof Instruction ins && ins.opcode() == Opcode.GOTO) {
+            hasGoto = true;
+          }
+        }
+        if (hasFuel) {
+          fuelBlocks++;
+        }
+        if (hasFuel && hasGoto) {
+          loop = b;
+        }
+      }
+      check("localrec: exactly one block polls fuel (go's loop)", fuelBlocks == 1,
+          "fuelBlocks=" + fuelBlocks);
+      check("localrec: go block carries goto and fuel poll", loop != null,
+          "no loop block");
+      if (loop != null && loop.code().isPresent()) {
+        List<CodeElement> els = new ArrayList<>(loop.code().get().elementList());
+        int lastFuel = -1;
+        for (int i = 0; i < els.size(); i++) {
+          CodeElement el = els.get(i);
+          if (el instanceof FieldInstruction fi && fi.opcode() == Opcode.GETFIELD
+              && fi.field().name().stringValue().equals("fuel")) {
+            lastFuel = i;
+          }
+        }
+        check("localrec: backedge keeps the fuel safe-point poll", lastFuel >= 0,
+            "no fuel GETFIELD");
+        long writebacks = 0;
+        long astoresAfter = 0;
+        if (lastFuel >= 0) {
+          for (int i = lastFuel + 1; i < els.size(); i++) {
+            if (els.get(i) instanceof Instruction ins) {
+              if (isLocalStore(ins.opcode())) {
+                writebacks++;
+              }
+              if (isAstore(ins.opcode())) {
+                astoresAfter++;
+              }
+            }
+          }
+        }
+        check("localrec: three changing words written back", writebacks == 3,
+            "writebacks=" + writebacks);
+        check("localrec: identity param needs no writeback", writebacks < 4,
+            "writebacks=" + writebacks);
+        check("localrec: no ref writeback (outerR skipped)", astoresAfter == 0,
+            "astores=" + astoresAfter);
+      }
+      // Execution: 70,000 iterations cross one 65536 fuel reset, so the run
+      // yields once and resumes with the captures restored from registers.
+      // Pair sum: 3 + 70000 * 3 = 210003; base answers sum + keep + outerW.
+      Info entry = linkEntry(c, "runLocal", 4,
+          List.of("int", "lifted", "int", "int"), List.of("int"));
+      Object sentinel = ghcjvm.rts.Con.make(
+          ghcjvm.rts.Info.constructor("M:Keep", 1, new byte[0]),
+          new long[0], new Object[0]);
+      Scheduler sched = new Scheduler(1);
+      Fiber f = sched.newFiber(0);
+      if (!f.reserve(8, 2)) {
+        check("localrec: reserve", false, f.faultMessage());
+        return;
+      }
+      f.pushInfo(Stop.frame(1, 0));
+      f.w[0] = 3L;
+      f.w[1] = 70_000L;
+      f.w[2] = 5L;
+      f.r[0] = sentinel;
+      f.next = entry;
+      int status = Abi.YIELD;
+      int yields = 0;
+      while (status == Abi.YIELD) {
+        status = Dispatcher.run(f);
+        if (status == Abi.YIELD) {
+          yields++;
+        }
+      }
+      check("localrec: loop runs to DONE", status == Abi.DONE,
+          "status=" + status + " fault=" + f.faultMessage());
+      check("localrec: loop yields on fuel exhaustion", yields >= 1, "yields=" + yields);
+      check("localrec: result is 210011", f.w[0] == 210_011L, "w0=" + f.w[0]);
+    } catch (Throwable t) {
+      check("localrec: loop module compiles and runs", false, t.toString());
+    }
+  }
+
+  /**
+   * Two mutually recursive local function values. Neither calls itself, so no
+   * block may lower a self loop: the absence of fuel polls proves non-self
+   * calls never jump to a self loop header, while the run proves the
+   * trampoline still computes the exact parity.
+   */
+  private static Doc mutualLoopDoc() {
+    Ident even = lid("even");
+    Ident odd = lid("odd");
+    Ident x = lid("x");
+    Ident y = lid("y");
+    Ident m = lid("m");
+    Ident s = lid("s");
+    Ident boxId = conIdent("Box2");
+    Constructor box =
+        new Constructor(boxId, null, 1, 2, List.of(Rep.LIFTED, Rep.LIFTED), null);
+    App callOdd = new App(odd, List.of(new VarArg(m)));
+    CaseE evenDec = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(x), new LitArg(intLit("1"))),
+            List.of(Rep.INT), null),
+        localBinder(m, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), callOdd)));
+    CaseE evenBody = new CaseE(new App(x, List.of()),
+        localBinder(s, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(
+            new Alt("lit", null, intLit("0"), List.of(), new LitE(intLit("1"))),
+            new Alt("default", null, null, List.of(), evenDec)));
+    Bind evenBind = localFun(even, List.of(odd),
+        List.of(localBinder(x, List.of(Rep.INT))), List.of(Rep.INT), evenBody);
+    App callEven = new App(even, List.of(new VarArg(m)));
+    CaseE oddDec = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(y), new LitArg(intLit("1"))),
+            List.of(Rep.INT), null),
+        localBinder(m, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), callEven)));
+    CaseE oddBody = new CaseE(new App(y, List.of()),
+        localBinder(s, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(
+            new Alt("lit", null, intLit("0"), List.of(), new LitE(intLit("0"))),
+            new Alt("default", null, null, List.of(), oddDec)));
+    Bind oddBind = localFun(odd, List.of(even),
+        List.of(localBinder(y, List.of(Rep.INT))), List.of(Rep.INT), oddBody);
+    Ident n = lid("n");
+    Ident tmp = lid("pair");
+    LetE driver = new LetE(false, false,
+        List.of(new Bind(localBinder(tmp, List.of(Rep.LIFTED)),
+            new ConRhs("none", boxId, List.of(new VarArg(even), new VarArg(odd)),
+                List.of()))),
+        new App(even, List.of(new VarArg(n))));
+    LetE top = new LetE(false, true, List.of(evenBind, oddBind), driver);
+    Bind run = fun(gid("runParity"),
+        List.of(localBinder(n, List.of(Rep.INT))), List.of(Rep.INT), top);
+    return doc(false, List.of(run), Map.of(boxId.key(), box));
+  }
+
+  private static void mutualLetRecNoSpuriousLoop() {
+    try {
+      Compiled c = compileDoc(mutualLoopDoc());
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      List<MethodModel> blocks = blockMethods(cm);
+      // The top entry plus the even and odd Pap blocks; no enter-return block
+      // (every call is a tail Pap apply, nothing is entered).
+      check("mutual: top plus even plus odd is three blocks", blocks.size() == 3,
+          "blocks=" + blocks.size());
+      long fuelPolls = 0;
+      for (MethodModel b : blocks) {
+        if (b.code().isEmpty()) {
+          continue;
+        }
+        for (CodeElement el : b.code().get()) {
+          if (el instanceof FieldInstruction fi && fi.opcode() == Opcode.GETFIELD
+              && fi.field().name().stringValue().equals("fuel")) {
+            fuelPolls++;
+          }
+        }
+      }
+      check("mutual: no block polls fuel (no self loops)", fuelPolls == 0,
+          "fuelPolls=" + fuelPolls);
+      Info entry = linkEntry(c, "runParity", 1, List.of("int"), List.of("int"));
+      for (long arg : new long[] {20_000L, 19_999L}) {
+        Scheduler sched = new Scheduler(1);
+        Fiber f = sched.newFiber(0);
+        if (!f.reserve(1, 1)) {
+          check("mutual: reserve", false, f.faultMessage());
+          return;
+        }
+        f.pushInfo(Stop.frame(1, 0));
+        f.w[0] = arg;
+        f.next = entry;
+        int status = Dispatcher.run(f);
+        check("mutual: parity runs to DONE for " + arg, status == Abi.DONE,
+            "status=" + status + " fault=" + f.faultMessage());
+        long want = arg % 2 == 0 ? 1L : 0L;
+        check("mutual: parity of " + arg + " is " + want, f.w[0] == want,
+            "w0=" + f.w[0]);
+      }
+    } catch (Throwable t) {
+      check("mutual: module compiles and runs", false, t.toString());
+    }
+  }
+
+  private static Ident extToken(String module, String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", module);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", "u");
+    return new Ident(Json.render(m), "binding", "u", module, "v", name, null, -1);
+  }
+
+  /**
+   * Three static user-FFI calls, one per plan lane: {@code abs} (a single word
+   * argument with a word result, unboxed 1L overload), {@code srand} (a void
+   * result, boxed plan call), and {@code difftime} (two word arguments with a
+   * word result, unboxed 2L overload). Each resolves through its own
+   * module-level {@code FFI_PLAN_<N>} field.
+   */
+  private static Doc ffiPlanDoc() {
+    Ident tok = extToken("GHC", "voidTok");
+    Ident x = lid("x");
+    Op absOp = new Op("foreign", "abs", null, "ccall", "unsafe", "static", Boolean.TRUE);
+    OpE absCall = new OpE(absOp, List.of(new VarArg(x), new VarArg(tok)),
+        List.of(Rep.INT32), null);
+    Bind absBind = fun(gid("callAbs"), List.of(localBinder(x, List.of(Rep.INT32))),
+        List.of(Rep.INT32), absCall);
+    Ident seed = lid("seed");
+    Op srandOp = new Op("foreign", "srand", null, "ccall", "unsafe", "static", Boolean.TRUE);
+    OpE srandCall = new OpE(srandOp, List.of(new VarArg(seed), new VarArg(tok)),
+        List.of(), null);
+    Bind srandBind = fun(gid("callSeed"), List.of(localBinder(seed, List.of(Rep.WORD32))),
+        List.of(), srandCall);
+    Ident end = lid("end");
+    Ident start = lid("start");
+    Op diffOp = new Op("foreign", "difftime", null, "ccall", "unsafe", "static", Boolean.TRUE);
+    OpE diffCall = new OpE(diffOp,
+        List.of(new VarArg(end), new VarArg(start), new VarArg(tok)),
+        List.of(Rep.DOUBLE), null);
+    Bind diffBind = fun(gid("callDiff"),
+        List.of(localBinder(end, List.of(Rep.INT64)),
+            localBinder(start, List.of(Rep.INT64))),
+        List.of(Rep.DOUBLE), diffCall);
+    Map<String, External> externals = Map.of(tok.key(),
+        new External(tok, 0, "", "", List.of(), false));
+    return new Doc("u", "M", List.of(),
+        List.of(new BindGroup(false, List.of(absBind, srandBind, diffBind))), Map.of(),
+        Map.of(), externals, new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+  }
+
+  private static long runWordFun(Compiled c, String name, List<String> argReps,
+      List<String> resultReps, long[] words) throws Exception {
+    Info entry = linkEntry(c, name, words.length, argReps, resultReps);
+    Scheduler sched = new Scheduler(1);
+    Fiber f = sched.newFiber(0);
+    if (!f.reserve(words.length, 1)) {
+      throw new IllegalStateException("reserve: " + f.faultMessage());
+    }
+    f.pushInfo(Stop.frame(1, 0));
+    System.arraycopy(words, 0, f.w, 0, words.length);
+    f.next = entry;
+    int status = Dispatcher.run(f);
+    if (status != Abi.DONE) {
+      throw new IllegalStateException(
+          name + " status=" + status + " fault=" + f.faultMessage());
+    }
+    return f.w[0];
+  }
+
+  private static void ffiPlanPreResolved() {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      Compiled c = compileDoc(ffiPlanDoc());
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      for (String field : List.of("FFI_PLAN_0", "FFI_PLAN_1", "FFI_PLAN_2")) {
+        check("ffiplan: module declares " + field, declaresField(cm, field),
+            "no " + field + " field");
+      }
+      long planLoads = 0;
+      boolean sawBoxed = false;
+      boolean saw1L = false;
+      boolean saw2L = false;
+      boolean sawLegacy = false;
+      for (MethodModel m : blockMethods(cm)) {
+        if (m.code().isEmpty()) {
+          continue;
+        }
+        for (CodeElement el : m.code().get()) {
+          if (el instanceof FieldInstruction fi
+              && (fi.opcode() == Opcode.GETSTATIC || fi.opcode() == Opcode.PUTSTATIC)
+              && fi.field().name().stringValue().startsWith("FFI_PLAN_")) {
+            planLoads++;
+          }
+          if (el instanceof InvokeInstruction ii
+              && ii.method().owner().asInternalName().equals("ghcjvm/rts/MallocOps")) {
+            String name = ii.method().name().stringValue();
+            if (name.equals("invokeForeignPlan")) {
+              sawBoxed = true;
+            }
+            if (name.equals("invokeForeignPlan1L")) {
+              saw1L = true;
+            }
+            if (name.equals("invokeForeignPlan2L")) {
+              saw2L = true;
+            }
+            if (name.equals("invokeForeign")) {
+              sawLegacy = true;
+            }
+          }
+        }
+      }
+      check("ffiplan: calls load the cached plan fields", planLoads >= 3,
+          "planLoads=" + planLoads);
+      check("ffiplan: void call uses the boxed plan call", sawBoxed,
+          "no invokeForeignPlan");
+      check("ffiplan: single-word call uses the unboxed plan overload", saw1L,
+          "no invokeForeignPlan1L");
+      check("ffiplan: two-word call uses the unboxed two-arg overload", saw2L,
+          "no invokeForeignPlan2L");
+      check("ffiplan: no legacy per-call lookup on the plan paths", !sawLegacy,
+          "legacy invokeForeign emitted");
+      // Execution through the production linker (which also proves the
+      // <clinit>-free class passes Loader.check) and dispatcher.
+      check("ffiplan: abs of -12345 is 12345",
+          runWordFun(c, "callAbs", List.of("int32"), List.of("int32"),
+              new long[] {-12345L}) == 12345L,
+          "abs mismatch");
+      // A throw here fails the whole check via the catch below, so reaching
+      // the next line proves the void call ran clean to DONE.
+      runWordFun(c, "callSeed", List.of("word32"), List.of(), new long[] {42L});
+      check("ffiplan: srand void call runs to DONE", true, "srand threw");
+      check("ffiplan: difftime of 100 and 30 is 70",
+          runWordFun(c, "callDiff", List.of("int64", "int64"), List.of("double"),
+              new long[] {100L, 30L}) == Double.doubleToLongBits(70.0),
+          "difftime mismatch");
+    } catch (Throwable t) {
+      check("ffiplan: plan module compiles and runs", false, t.toString());
+    } finally {
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
     }
   }
 
