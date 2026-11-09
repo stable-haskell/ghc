@@ -931,6 +931,97 @@ class ForkVerdictTests(unittest.TestCase):
             [_fork_run(0, status=2)])))
 
 
+class RunBenchmarkRatioTests(unittest.TestCase):
+    """``run_benchmark`` only reports medians/ratio after an ``ok`` verdict."""
+
+    def _bench(self, tmpdir: Path) -> nofib.NofibBenchmark:
+        src = tmpdir / "src"
+        src.mkdir(exist_ok=True)
+        (src / "Main.hs").write_text(
+            "module Main where\nmain = print 1\n", encoding="utf-8")
+        make = {"fast_opts": ["1"], "norm_opts": None,
+                "slow_opts": None, "prog_args": [],
+                "srcs": None, "excluded_srcs": [],
+                "hc_opts": [], "stdin_file": None, "text": ""}
+        return nofib.NofibBenchmark(
+            category="imaginary", name="mini", directory=src, make=make)
+
+    def _compiles(self) -> tuple[object, object]:
+        def fake_native(ghc: str, plan: dict, extra: list[str],
+                        hc_opts: list[str], out_bin: Path,
+                        obj_dir: Path, timeout: float) -> dict:
+            out_bin.write_bytes(b"bin")
+            return {"status": "ok"}
+
+        def fake_jvm(driver: object, bench_id: str, plan: dict,
+                     extra: list[str], build_dir: Path, out_jar: Path,
+                     timeout: float,
+                     hc_opts: list[str] | None = None) -> dict:
+            out_jar.write_bytes(b"jar")
+            return {"status": "ok"}
+
+        return fake_native, fake_jvm
+
+    def _record(self, tmpdir: Path,
+                launches: list[tuple[object, float]]) -> dict:
+        bench = self._bench(tmpdir)
+        fake_native, fake_jvm = self._compiles()
+        queue = list(launches)
+
+        def fake_launch(*args: object, **kwargs: object) -> object:
+            return queue.pop(0)
+
+        with (
+            mock.patch.object(nofib, "compile_native",
+                              side_effect=fake_native),
+            mock.patch.object(nofib, "compile_jvm",
+                              side_effect=fake_jvm),
+            mock.patch.object(nofib, "native_readable",
+                              return_value=[]),
+            mock.patch.object(nofib, "launch_program",
+                              side_effect=fake_launch),
+        ):
+            return nofib.run_benchmark(
+                bench, speed="fast", forks=2, ghc="ghc", java="java",
+                jdk=None, driver=mock.Mock(), work_root=tmpdir / "work",
+                home=tmpdir / "home", run_timeout=30.0,
+                compile_timeout=60.0)
+
+    @staticmethod
+    def _rec(body: bytes, status: int = 0) -> object:
+        class FakeRec:
+            pass
+        rec = FakeRec()
+        rec.status = status
+        rec.ended = None
+        rec.stdout = body
+        rec.stderr = b""
+        return rec
+
+    def test_second_jvm_fork_failure_clears_median_and_ratio(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            record = self._record(Path(tmp), [
+                (self._rec(b"ok\n"), 10.0),
+                (self._rec(b"ok\n"), 20.0),
+                (self._rec(b"ok\n"), 30.0),
+                (self._rec(b"ok\n", status=1), 999.0),
+            ])
+        self.assertIs(record["ok"], False)
+        self.assertIsNone(record["jvm_ms_median"])
+        self.assertIsNone(record["ratio_jvm_native"])
+
+    def test_stdout_mismatch_clears_ratio(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            record = self._record(Path(tmp), [
+                (self._rec(b"same\n"), 10.0),
+                (self._rec(b"same\n"), 20.0),
+                (self._rec(b"different\n"), 30.0),
+                (self._rec(b"different\n"), 40.0),
+            ])
+        self.assertIs(record["ok"], False)
+        self.assertIsNone(record["ratio_jvm_native"])
+
+
 class SanitizedEnvTests(unittest.TestCase):
     SECRET_VARS = ("AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN")
 

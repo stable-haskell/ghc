@@ -2055,14 +2055,6 @@ def run_benchmark(
                 break
     record["native_runs"] = native_runs
     record["jvm_runs"] = jvm_runs
-    record["native_ms_median"] = _median(_successful_ms(native_runs))
-    record["jvm_ms_median"] = _median(_successful_ms(jvm_runs))
-    if record["native_ms_median"] and record["jvm_ms_median"]:
-        record["ratio_jvm_native"] = (
-            record["jvm_ms_median"] / record["native_ms_median"]
-        )
-    else:
-        record["ratio_jvm_native"] = None
 
     if stdin_blocker is not None:
         record.update({
@@ -2118,6 +2110,26 @@ def run_benchmark(
         )
         record.update(verdict)
         record["stdout_bytes"] = record.get("native_stdout_bytes")
+    native_successful = _successful_ms(native_runs)
+    jvm_successful = _successful_ms(jvm_runs)
+    record["native_ms_median"] = (
+        _median(native_successful)
+        if len(native_successful) == forks
+        else None
+    )
+    record["jvm_ms_median"] = (
+        _median(jvm_successful) if len(jvm_successful) == forks else None
+    )
+    if (
+        record.get("ok") is True
+        and record["native_ms_median"]
+        and record["jvm_ms_median"]
+    ):
+        record["ratio_jvm_native"] = (
+            record["jvm_ms_median"] / record["native_ms_median"]
+        )
+    else:
+        record["ratio_jvm_native"] = None
     record.pop("_native_stdout", None)
     record.pop("_jvm_stdout", None)
     return record
