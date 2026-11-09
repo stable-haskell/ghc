@@ -1573,8 +1573,66 @@ class SliceProvenanceEnforcement(unittest.TestCase):
             self.assertEqual(rc, 0)
             # The stale pretty sidecar forces a rebuild of exactly that
             # unit before slices run (a bare is_dir check would skip it).
-            self.assertEqual(built.get("only"), ["pretty-1.1.3.6"])
+            self.assertEqual(built.get("only"), {"pretty-1.1.3.6"})
             self.assertTrue(ran)
+
+    def test_main_slices_only_slice_name_builds_slice_units(self) -> None:
+        # `--only pretty` (a slice name, not a unit id) must rebuild
+        # just pretty-1.1.3.6 -- never all 11 slice units, and never
+        # nothing via a slice/unit namespace mismatch.
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            built: dict = {}
+
+            def fake_build_all(frontend, wd, only=None, rebuild=False,
+                               provenance=None, build_root=None):
+                built.update(only=only)
+                return []
+
+            def fake_run_slices(frontend, wd, build_root, only=None,
+                                units=None, provenance=None):
+                return []
+
+            with mock.patch.object(eco, "resolve_frontend",
+                                   return_value=Path("unused-frontend")):
+                with mock.patch.object(eco, "resolve_build_root",
+                                       return_value=None):
+                    with mock.patch.object(eco, "build_all",
+                                           side_effect=fake_build_all):
+                        with mock.patch.object(eco, "run_slices",
+                                               side_effect=fake_run_slices):
+                            rc = eco.main(
+                                ["slices", "--workdir", str(workdir),
+                                 "--only", "pretty"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(built.get("only"), {"pretty-1.1.3.6"})
+
+    def test_ghc_preprocess_reads_hspp_output_file(self) -> None:
+        # Pinned GHC `-E` writes a `.hspp` file instead of stdout, so
+        # `_ghc_preprocess` must pass `-o <tmp>/out.hspp` and return the
+        # file contents even when stdout is empty.
+        seen: dict = {}
+
+        def fake_run_compiler(argv, *, cwd=None, timeout):
+            seen.update(argv=list(argv), cwd=cwd, timeout=timeout)
+            args = list(argv)
+            out = Path(args[args.index("-o") + 1])
+            self.assertEqual(out.name, "out.hspp")
+            out.write_text("-- preprocessed\n", encoding="utf-8")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with mock.patch.object(eco, "_run_compiler",
+                               side_effect=fake_run_compiler):
+            ok, text = eco._ghc_preprocess(
+                ["ghc", "-cpp"], Path("/nix/store/fake.hs"))
+        self.assertTrue(ok)
+        self.assertEqual(text, "-- preprocessed\n")
+        argv = seen["argv"]
+        self.assertIn("-E", argv)
+        self.assertLess(argv.index("-E"), argv.index("-o"))
+        self.assertEqual(argv[-1], "/nix/store/fake.hs")
+        # The driver must run inside the temp dir holding out.hspp.
+        self.assertIsNotNone(seen["cwd"])
 
 
 if __name__ == "__main__":

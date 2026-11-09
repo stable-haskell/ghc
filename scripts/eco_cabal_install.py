@@ -1406,13 +1406,24 @@ def _batch_cpp_argv(spec: UnitSpec, extra_idirs: list[Path]) -> list[str]:
 
 def _ghc_preprocess(argv_base: list[str], path: Path,
                     timeout: int = 120) -> tuple[bool, str]:
-    """Run `ghc -E` on one file; return (ok, preprocessed stdout)."""
-    try:
-        proc = _run_compiler([*argv_base, "-E", str(path)],
-                             timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return False, ""
-    return proc.returncode == 0, proc.stdout
+    """Run `ghc -E` on one file; return (ok, preprocessed source).
+
+    Pinned GHC's ``-E`` writes a ``.hspp`` file next to the input
+    (which fails for read-only store inputs) unless ``-o`` names the
+    output, so always request an explicit temp output and read it back.
+    """
+    with tempfile.TemporaryDirectory() as td:
+        out_hspp = Path(td) / "out.hspp"
+        try:
+            proc = _run_compiler(
+                [*argv_base, "-E", "-o", str(out_hspp), str(path)],
+                cwd=Path(td), timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return False, ""
+        if proc.returncode == 0 and out_hspp.is_file():
+            return True, out_hspp.read_text(encoding="utf-8",
+                                            errors="replace")
+        return proc.returncode == 0, proc.stdout
 
 
 def _ghc_downsweep(argv_base: list[str], targets: list[str],
@@ -2931,24 +2942,32 @@ def main(argv: list[str] | None = None) -> int:
         if build_root is None:
             print("[eco] no JVM toolchain dir: JVM slices skipped",
                   flush=True)
-        needed = {u for _, (_, units) in SLICES.items() for u in units}
+        # `--only` names slices and/or units: restrict the needed set
+        # to the selected slices first, so an unselected slice never
+        # forces a rebuild of all 11 units.
+        selected_slices = {name: val for name, val in SLICES.items()
+                           if only is None or name in only}
+        needed = {u for _, (_, units) in selected_slices.items()
+                  for u in units}
+        # `--only` also accepts unit ids (see --help): a directly
+        # named unit stays needed even when no slice bears its name.
+        needed |= set(only or ()) & {
+            u for _, (_, units) in SLICES.items() for u in units}
         existing = {str(u.get("unit")) for u in unit_records}
         jstg_root = workdir / "jstg"
         # Missing unit dirs and stale sidecars alike force a rebuild:
         # a unit whose .provenance.json is absent or disagrees with the
         # current run must recompile before any slice loads its docs.
-        missing_units = [u for u in needed
-                         if u not in existing
-                         and not _unit_provenance_matches(jstg_root / u,
-                                                          provenance)]
+        missing_units = sorted(
+            u for u in needed
+            if u not in existing
+            and not _unit_provenance_matches(jstg_root / u, provenance))
         if not jstg_root.is_dir():
             print("[eco] no jstg tree: building slice units first",
                   flush=True)
         if missing_units:
-            keep = [u for u in missing_units
-                    if only is None or u in only]
             unit_records += build_all(frontend, workdir,
-                                      only=keep or None,
+                                      only=set(missing_units),
                                       rebuild=args.rebuild,
                                       provenance=provenance,
                                       build_root=build_root)
