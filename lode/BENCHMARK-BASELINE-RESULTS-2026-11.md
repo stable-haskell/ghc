@@ -164,11 +164,15 @@ Columns as above; each sample is one fresh process launch (no warmup).
 ## Compile mode: build time and artifact size (O1)
 
 Two passes ran (`--compile --compiler all --compile-scope both --artifact
-both`). The per-cell table below is the second pass (**pure-haskell**
-prune, warm driver/cache): per-cell compile times with medians 0.35 s
-native and 3.49 s JVM computed from the shown rows. The first pass
-(**host-assisted** prune, cold build) had overall medians of 2.421 s native
-(`2,421 ms`) and 3.928 s JVM (`3,928 ms`).
+both`): two passes per cell, `unpruned` and `pruned`, in the campaign
+matrix. `jvm-full-backend` always packages via the
+UpstreamTestsuiteBatchDriver's in-process reachability pruner, so the
+pass-to-pass difference is warm-up, not pruner mode. The first pass pays
+cold frontend/driver startup with overall medians of 2.421 s native
+(`2,421 ms`) and 3.928 s JVM (`3,928 ms`), while the second pass benefits
+from the already-warm FullBackendDriver JVM and OS cache: the per-cell
+table below is the second pass with medians 0.35 s native and 3.49 s JVM
+computed from the shown rows.
 
 Per-cell build dir; native = GHC ELF, JVM = self-contained jar
 (≈6491 entries: program classes + RTS + Bouncy Castle + native assets).

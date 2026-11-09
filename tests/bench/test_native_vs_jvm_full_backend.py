@@ -320,6 +320,73 @@ class CompileStatusTests(unittest.TestCase):
                 )
         self.assertEqual(rec["status"], "compile-timeout")
 
+    def test_full_backend_driver_timeout_is_compile_timeout(self) -> None:
+        # A silent batch driver (readline timeout) is a compile-timeout,
+        # never a missing-prerequisite.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with (
+                mock.patch.object(
+                    runner, "get_full_backend_driver",
+                    return_value=mock.MagicMock(),
+                ),
+                mock.patch.object(
+                    runner, "build_full_backend_program",
+                    side_effect=subprocess.TimeoutExpired(
+                        "FullBackendDriver", 180.0
+                    ),
+                ),
+            ):
+                rec = self._compile(
+                    self._cell(), out, compiler="jvm-full-backend",
+                    native_ghc=sys.executable,
+                )
+        self.assertEqual(rec["status"], "compile-timeout")
+
+    def test_full_backend_driver_eof_is_compile_failed(self) -> None:
+        # An unexpected EOF from a started driver is compile-failed.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with (
+                mock.patch.object(
+                    runner, "get_full_backend_driver",
+                    return_value=mock.MagicMock(),
+                ),
+                mock.patch.object(
+                    runner, "build_full_backend_program",
+                    side_effect=CompileFailed(
+                        "batch driver exited (EOF on stdout)"
+                    ),
+                ),
+            ):
+                rec = self._compile(
+                    self._cell(), out, compiler="jvm-full-backend",
+                    native_ghc=sys.executable,
+                )
+        self.assertEqual(rec["status"], "compile-failed")
+
+    def test_full_backend_driver_bad_json_is_compile_failed(self) -> None:
+        # Malformed JSON from a started driver is compile-failed.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with (
+                mock.patch.object(
+                    runner, "get_full_backend_driver",
+                    return_value=mock.MagicMock(),
+                ),
+                mock.patch.object(
+                    runner, "build_full_backend_program",
+                    side_effect=CompileFailed(
+                        "batch driver startup produced no READY line: ???"
+                    ),
+                ),
+            ):
+                rec = self._compile(
+                    self._cell(), out, compiler="jvm-full-backend",
+                    native_ghc=sys.executable,
+                )
+        self.assertEqual(rec["status"], "compile-failed")
+
     def test_timed_subprocess_timeout_is_compile_timeout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -332,6 +399,92 @@ class CompileStatusTests(unittest.TestCase):
                 )
         self.assertEqual(rec["status"], "compile-timeout")
         self.assertTrue(rec.get("censored", False))
+
+
+class DriverReadlineTests(unittest.TestCase):
+    def _driver_with_stdout(self, tmp: str, stdout) -> FullBackendDriver:
+        build_root = Path(tmp) / "build"
+        (build_root / "jvm" / "compiler").mkdir(parents=True)
+        driver = FullBackendDriver(
+            java=sys.executable, build_root=build_root
+        )
+        proc = mock.MagicMock()
+        proc.stdout = stdout
+        driver._proc = proc
+        return driver
+
+    def test_readline_eof_is_compile_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout = mock.MagicMock()
+            stdout.readline.return_value = ""
+            driver = self._driver_with_stdout(tmp, stdout)
+            with self.assertRaises(CompileFailed):
+                driver._readline(5.0)
+
+    def test_readline_timeout_is_timeout_expired(self) -> None:
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout = mock.MagicMock()
+            # A reader that stays blocked past the deadline.
+            stdout.readline.side_effect = (
+                lambda: threading.Event().wait(5.0) or ""
+            )
+            driver = self._driver_with_stdout(tmp, stdout)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                driver._readline(0.05)
+
+    def test_readline_error_is_compile_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout = mock.MagicMock()
+            stdout.readline.side_effect = ValueError("closed")
+            driver = self._driver_with_stdout(tmp, stdout)
+            with self.assertRaises(CompileFailed):
+                driver._readline(5.0)
+
+
+class EnsureRuntimeProgramTests(unittest.TestCase):
+    def _cell(self) -> dict:
+        return {"id": "tail-sum", "variant": "int64",
+                "path": "tier1/tail-sum"}
+
+    def _ensure(self, cell: dict, out: Path, status: str):
+        with mock.patch.object(
+            runner, "compile_cell",
+            return_value={"status": status, "note": f"boom: {status}"},
+        ):
+            return runner.ensure_runtime_program(
+                cell, runtime="temurin", out_dir=out, repo_root=ROOT,
+                native_ghc=sys.executable, stage1=None, stage2_jar=None,
+                java="java", opt="O1", profile="native", prune="pruned",
+                compile_timeout_s=60.0,
+            )
+
+    def test_compile_failed_status_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            program, builder, status, note = self._ensure(
+                self._cell(), Path(tmp), "compile-failed"
+            )
+        self.assertIsNone(program)
+        self.assertEqual(builder, "jvm-full-backend")
+        self.assertEqual(status, "compile-failed")
+        self.assertIn("boom", note)
+
+    def test_compile_timeout_status_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            program, builder, status, _ = self._ensure(
+                self._cell(), Path(tmp), "compile-timeout"
+            )
+        self.assertIsNone(program)
+        self.assertEqual(status, "compile-timeout")
+
+    def test_missing_prerequisite_status_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            program, builder, status, _ = self._ensure(
+                self._cell(), Path(tmp), "missing-prerequisite"
+            )
+        self.assertIsNone(program)
+        self.assertEqual(status, "missing-prerequisite")
 
 
 class CompileWallNsTests(unittest.TestCase):
@@ -353,36 +506,84 @@ class CompileWallNsTests(unittest.TestCase):
 
 
 class DriverStartupCleanupTests(unittest.TestCase):
+    def _driver(self, tmp: str) -> FullBackendDriver:
+        build_root = Path(tmp) / "build"
+        (build_root / "jvm" / "compiler").mkdir(parents=True)
+        return FullBackendDriver(
+            java=sys.executable, build_root=build_root
+        )
+
     def test_driver_start_cleans_up_popen_on_ready_eof(self) -> None:
-        with mock.patch("subprocess.Popen") as popen_cls:
-            proc = popen_cls.return_value
-            proc.stdout.readline.return_value = ""
-            proc.pid = 1 << 30
-            driver = FullBackendDriver(java="java")
-            with self.assertRaises(CompileRefused):
-                driver.start()
-            self.assertIsNone(driver._proc)
-            proc.wait.assert_called()
+        # EOF after launch is a run failure, never a refusal.
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("subprocess.Popen") as popen_cls:
+                proc = popen_cls.return_value
+                proc.stdout.readline.return_value = ""
+                proc.pid = 1 << 30
+                driver = self._driver(tmp)
+                with self.assertRaises(CompileFailed):
+                    driver.start()
+                self.assertIsNone(driver._proc)
+                proc.wait.assert_called()
 
     def test_driver_start_cleans_up_popen_on_ready_timeout(self) -> None:
-        with (
-            mock.patch("subprocess.Popen") as popen_cls,
-            mock.patch.object(
-                FullBackendDriver, "_readline",
-                side_effect=CompileRefused(
-                    "batch driver read timed out"
+        # A silent driver surfaces TimeoutExpired (compile-timeout).
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                mock.patch("subprocess.Popen") as popen_cls,
+                mock.patch.object(
+                    FullBackendDriver, "_readline",
+                    side_effect=subprocess.TimeoutExpired(
+                        "FullBackendDriver", 300.0
+                    ),
                 ),
-            ),
-        ):
-            proc = popen_cls.return_value
-            proc.pid = 1 << 30
-            proc.wait.side_effect = subprocess.TimeoutExpired("jvm", 30)
-            driver = FullBackendDriver(java="java")
-            with self.assertRaises(CompileRefused):
-                driver.start()
-            self.assertIsNone(driver._proc)
-            proc.wait.assert_called()
-            self.assertTrue(proc.kill.called or proc.terminate.called)
+            ):
+                proc = popen_cls.return_value
+                proc.pid = 1 << 30
+                proc.wait.side_effect = subprocess.TimeoutExpired("jvm", 30)
+                driver = self._driver(tmp)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    driver.start()
+                self.assertIsNone(driver._proc)
+                proc.wait.assert_called()
+                self.assertTrue(proc.kill.called or proc.terminate.called)
+
+    def test_driver_start_real_pipe_timeout_does_not_hang(self) -> None:
+        # A daemon reader blocked in a real pipe's readline() must not
+        # deadlock stop(): the child is terminated and reaped before any
+        # pipe is closed, so startup timeout raises promptly.
+        import time
+
+        real_popen = subprocess.Popen
+        spawned: list = []
+
+        def _spawn(*args, **kwargs):
+            proc = real_popen(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                start_new_session=True,
+            )
+            spawned.append(proc)
+            return proc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            driver = self._driver(tmp)
+            with mock.patch("subprocess.Popen", side_effect=_spawn):
+                start = time.monotonic()
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    driver.start(timeout=0.15)
+                elapsed = time.monotonic() - start
+            self.assertLess(
+                elapsed, 2.0,
+                f"startup timeout must not hang on stdout.close "
+                f"({elapsed:.2f}s)",
+            )
+        self.assertIsNone(driver._proc)
+        self.assertEqual(len(spawned), 1)
+        self.assertIsNotNone(
+            spawned[0].poll(), "timed-out child must be dead after stop()"
+        )
 
 
 class DeterministicJarTests(unittest.TestCase):
@@ -445,6 +646,32 @@ class ProvenanceTests(unittest.TestCase):
             self.assertTrue(Path(value).is_absolute(), value)
         self.assertTrue(Path(prov["repo_root"]).is_dir())
         self.assertEqual(Path(prov["repo_root"]), compile_adapters.REPO_ROOT)
+
+    def test_source_repo_worktree_git_file_fallback(self) -> None:
+        # A worktree checkout without its own .build falls back to the
+        # main checkout recorded in its .git file when that main
+        # checkout has a .build directory.
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_main = Path(tmp) / "main"
+            (fake_main / ".build").mkdir(parents=True)
+            (fake_main / ".git" / "worktrees" / "wt").mkdir(parents=True)
+            wt = Path(tmp) / "wt"
+            wt.mkdir()
+            (wt / ".git").write_text(
+                f"gitdir: {fake_main}/.git/worktrees/wt\n",
+                encoding="utf-8",
+            )
+            env = dict(os.environ)
+            env.pop("GHCJVM_SOURCE_REPO", None)
+            with (
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch.object(
+                    compile_adapters, "REPO_ROOT", wt
+                ),
+            ):
+                self.assertEqual(
+                    compile_adapters._resolve_source_repo(), fake_main
+                )
 
 
 if __name__ == "__main__":

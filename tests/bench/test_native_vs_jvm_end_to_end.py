@@ -100,17 +100,12 @@ class CampaignExecutionTests(unittest.TestCase):
             oracle = sample.get("oracle", {})
             self.assertIn("stdout_equal", oracle)
             self.assertIn("exit_equal", oracle)
-            if sample.get("measurement_eligible"):
-                self.assertTrue(oracle.get("stdout_equal"), sample)
-                self.assertTrue(oracle.get("exit_equal"), sample)
-            else:
-                # A non-eligible exit must be an explicitly recorded
-                # oracle mismatch, never an unchecked wrong-answer crash.
-                self.assertFalse(
-                    oracle.get("stdout_equal")
-                    and oracle.get("exit_equal"),
-                    f"non-eligible JVM exit without oracle verdict: {sample}",
-                )
+            # An exit sample must be measurement-eligible with a clean
+            # oracle (exit code and stdout both equal): an ineligible
+            # exit never silently passes the e2e.
+            self.assertIs(sample.get("measurement_eligible"), True, sample)
+            self.assertTrue(oracle.get("exit_equal"), sample)
+            self.assertTrue(oracle.get("stdout_equal"), sample)
         self.assertFalse(
             [
                 s for s in samples

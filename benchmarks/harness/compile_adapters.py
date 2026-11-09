@@ -714,12 +714,24 @@ class FullBackendDriver:
     def proc(self):  # read-only backward-compatible alias for self._proc
         return self._proc
 
-    def start(self) -> dict:
+    def start(self, timeout: float = 300.0) -> dict:
         import os
         import queue
         import subprocess
         import threading
 
+        # Missing prerequisites are refused before any process launch.
+        # Everything after a successful launch is a run failure, never a
+        # refusal: timeouts surface as subprocess.TimeoutExpired and any
+        # other startup malfunction as CompileFailed.
+        if shutil.which(self.java) is None and not Path(self.java).is_file():
+            raise CompileRefused(f"batch driver java not found: {self.java}")
+        compiler_classes = self.build_root / "jvm" / "compiler"
+        if not compiler_classes.is_dir():
+            raise CompileRefused(
+                "batch driver classes missing: "
+                f"{compiler_classes} (no .build/jvm/compiler)"
+            )
         classpath = (
             f"{self.build_root}/jvm/rts:{self.build_root}/jvm/compiler:"
             f"{self.build_root}/jvm/compiler-test"
@@ -731,30 +743,33 @@ class FullBackendDriver:
             tmpdir.mkdir(parents=True, exist_ok=True)
         except OSError:
             pass
-        self._proc = subprocess.Popen(
-            [
-                self.java, "-Xmx2g", "-XX:ActiveProcessorCount=4",
-                f"-Djava.io.tmpdir={tmpdir}",
-                "-cp", classpath,
-                "ghcjvm.compiler.UpstreamTestsuiteBatchDriver",
-            ],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True, bufsize=1,
-            cwd=str(self.source_repo), env=env, start_new_session=True,
-        )
+        try:
+            self._proc = subprocess.Popen(
+                [
+                    self.java, "-Xmx2g", "-XX:ActiveProcessorCount=4",
+                    f"-Djava.io.tmpdir={tmpdir}",
+                    "-cp", classpath,
+                    "ghcjvm.compiler.UpstreamTestsuiteBatchDriver",
+                ],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                cwd=str(self.source_repo), env=env, start_new_session=True,
+            )
+        except OSError as exc:
+            raise CompileRefused(f"batch driver launch failed: {exc}")
         try:
             assert self._proc.stdout is not None
-            line = self._readline(300.0)
+            line = self._readline(timeout)
             import json
 
             try:
                 ready = json.loads(line)
             except ValueError:
-                raise CompileRefused(
+                raise CompileFailed(
                     f"batch driver startup produced no READY line: {line[:200]}"
                 )
             if ready.get("event") != "ready":
-                raise CompileRefused(f"batch driver fatal at startup: {ready}")
+                raise CompileFailed(f"batch driver fatal at startup: {ready}")
         except BaseException:
             # A failed or timed-out startup must never leak the 2 GiB JVM.
             try:
@@ -767,6 +782,7 @@ class FullBackendDriver:
 
     def _readline(self, timeout: float) -> str:
         import queue
+        import subprocess
         import threading
 
         assert self._proc is not None and self._proc.stdout is not None
@@ -783,18 +799,22 @@ class FullBackendDriver:
         try:
             line = holder.get(timeout=timeout)
         except queue.Empty:
-            raise CompileRefused("batch driver read timed out")
+            # A live but silent driver: a real timeout, never a refusal.
+            raise subprocess.TimeoutExpired(
+                cmd="FullBackendDriver", timeout=timeout
+            )
         if line.startswith("__ERROR__"):
-            raise CompileRefused(line)
+            raise CompileFailed(f"batch driver read failed: {line}")
         if line == "":
-            raise CompileRefused("batch driver exited (EOF on stdout)")
+            raise CompileFailed("batch driver exited (EOF on stdout)")
         return line
 
     def compile(self, test_id: str, jstg: list[Path], out_jar: Path) -> dict:
         import json
+        import subprocess
 
         if self._proc is None or self._proc.stdin is None:
-            raise CompileRefused("batch driver is not running")
+            raise CompileFailed("batch driver is not running")
         request = json.dumps(
             {"id": test_id, "jstg": [str(p) for p in jstg],
              "out": str(out_jar)}
@@ -807,13 +827,14 @@ class FullBackendDriver:
                 self._proc.stdin.write(request + "\n")
                 self._proc.stdin.flush()
             except BrokenPipeError as exc:
-                raise CompileRefused(f"batch driver write failed: {exc}")
+                raise CompileFailed(f"batch driver write failed: {exc}")
             try:
                 line = self._readline(180.0)
-            except CompileRefused:
+            except subprocess.TimeoutExpired:
                 # A timed-out request leaves a stale reader and a
                 # desynchronized stream: restart the driver and retry the
-                # same request once before failing the cell.
+                # same request once before failing the cell. A second
+                # timeout propagates as compile-timeout.
                 try:
                     self.stop()
                 finally:
@@ -824,7 +845,7 @@ class FullBackendDriver:
                     self._proc.stdin.write(request + "\n")
                     self._proc.stdin.flush()
                 except BrokenPipeError as exc:
-                    raise CompileRefused(
+                    raise CompileFailed(
                         f"batch driver write failed: {exc}"
                     )
                 line = self._readline(180.0)
@@ -834,61 +855,68 @@ class FullBackendDriver:
         try:
             response = json.loads(line)
         except ValueError:
-            raise CompileRefused(f"batch driver bad response: {line[:200]}")
+            raise CompileFailed(f"batch driver bad response: {line[:200]}")
         if response.get("id") != test_id:
-            raise CompileRefused(
+            raise CompileFailed(
                 "batch driver id mismatch: want "
                 f"{test_id} got {response.get('id')}"
             )
         return response
 
     def stop(self) -> None:
+        import os
+        import signal
+
         proc, self._proc = self._proc, None
         if proc is None:
             return
+        # 1. Politely ask a live child to quit. The pipes are never
+        # touched here: a daemon reader thread may still be blocked
+        # inside proc.stdout.readline(), holding the BufferedReader
+        # lock, and closing stdout from this thread would deadlock
+        # until the child exits.
         try:
-            if proc.stdin is not None:
+            if proc.poll() is None and proc.stdin is not None:
                 try:
                     proc.stdin.write('{"cmd":"quit"}\n')
                     proc.stdin.flush()
                 except Exception:  # noqa: BLE001
                     pass
-            proc.wait(timeout=30)
-            return
         except Exception:  # noqa: BLE001
             pass
-        finally:
-            for pipe in (getattr(proc, "stdin", None),
-                         getattr(proc, "stdout", None)):
-                try:
-                    if pipe is not None:
-                        pipe.close()
-                except Exception:  # noqa: BLE001
-                    pass
+        # 2. Terminate the child (and its process group) and reap it.
+        # The exiting child closes the write end of stdout/stderr, which
+        # unblocks any reader thread before any pipe is closed below.
         try:
-            import os
-            import signal
-
             try:
                 os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
             except (ProcessLookupError, PermissionError, OSError):
-                pass
+                try:
+                    proc.terminate()
+                except Exception:  # noqa: BLE001
+                    pass
             proc.wait(timeout=5)
-            return
         except Exception:  # noqa: BLE001
-            pass
-        try:
-            import os
-            import signal
-
             try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
-            try:
-                proc.kill()
+                try:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+                try:
+                    proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+                proc.wait(timeout=5)
             except Exception:  # noqa: BLE001
                 pass
-            proc.wait(timeout=5)
-        except Exception:  # noqa: BLE001
-            pass
+        # 3. Only after the child has exited, close our pipe ends.
+        for pipe in (
+            getattr(proc, "stdin", None),
+            getattr(proc, "stdout", None),
+            getattr(proc, "stderr", None),
+        ):
+            try:
+                if pipe is not None:
+                    pipe.close()
+            except Exception:  # noqa: BLE001
+                pass

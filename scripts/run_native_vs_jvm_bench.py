@@ -1357,10 +1357,14 @@ def ensure_runtime_program(
     profile: str,
     prune: str,
     compile_timeout_s: float,
-) -> tuple[Path | None, str, str | None]:
+) -> tuple[Path | None, str, str | None, str | None]:
     """Build (or reuse) the executable program for one runtime.
 
-    Returns (program_path or None, builder_label, missing_reason or None).
+    Returns (program_path or None, builder_label, compile_status or None,
+    note or None). compile_status preserves the compile_cell status
+    ("ok", "missing-prerequisite", "compile-failed", "compile-timeout")
+    so callers can propagate the real failure kind instead of collapsing
+    every failed build into "missing-prerequisite".
     Only the runtime/compiler whose binary or jar is actually missing yields
     a missing-prerequisite; available toolchains are executed.
     """
@@ -1376,10 +1380,10 @@ def ensure_runtime_program(
             / "native-ghc" / opt / "program"
         )
         if rec.get("status") == "ok" and program.is_file():
-            return program, "native-ghc", None
+            return program, "native-ghc", "ok", None
         return None, "native-ghc", str(
-            rec.get("note", rec.get("status", "unknown"))
-        )
+            rec.get("status", "unknown")
+        ), str(rec.get("note", rec.get("status", "unknown")))
     if cell["id"] == "self-compile-hello":
         frozen = SUITE_DIR / cell["path"] / "Hello.jstg.json"
         if cell["variant"] != "source_composite" and frozen.is_file():
@@ -1399,7 +1403,7 @@ def ensure_runtime_program(
                     / "jvm-stage2" / opt / "program.jar"
                 )
                 if rec.get("status") == "ok" and program.is_file():
-                    return program, "jvm-stage2", None
+                    return program, "jvm-stage2", "ok", None
             else:
                 try:
                     resolve_toolchain(
@@ -1421,7 +1425,7 @@ def ensure_runtime_program(
                         / "jvm-stage1-cli" / opt / "program.jar"
                     )
                     if rec.get("status") == "ok" and program.is_file():
-                        return program, "jvm-stage1-cli", None
+                        return program, "jvm-stage1-cli", "ok", None
     # Every multi-module .hs benchmark (and any declined Stage 1/2 build)
     # goes through the full Java backend: warm batch driver + packaging.
     rec = compile_cell(
@@ -1435,10 +1439,10 @@ def ensure_runtime_program(
         / "jvm-full-backend" / opt / "program.jar"
     )
     if rec.get("status") == "ok" and program.is_file():
-        return program, "jvm-full-backend", None
+        return program, "jvm-full-backend", "ok", None
     return None, "jvm-full-backend", str(
-        rec.get("note", rec.get("status", "unknown"))
-    )
+        rec.get("status", "unknown")
+    ), str(rec.get("note", rec.get("status", "unknown")))
 
 
 def maybe_jfr_rerun(
@@ -1576,22 +1580,33 @@ def main(argv: list[str] | None = None) -> int:
                 key = cell_key(cell, runtime, mode, args.opt)
                 if key in done:
                     continue
-                program, builder, missing = ensure_runtime_program(
-                    cell, runtime=runtime, out_dir=out, repo_root=ROOT,
-                    native_ghc=args.native_ghc, stage1=args.stage1,
-                    stage2_jar=args.stage2_jar, java=args.java, opt=args.opt,
-                    profile=args.profile, prune=prune_default,
-                    compile_timeout_s=DEFAULT_COMPILE_TIMEOUT_S,
+                program, builder, compile_status, missing = (
+                    ensure_runtime_program(
+                        cell, runtime=runtime, out_dir=out, repo_root=ROOT,
+                        native_ghc=args.native_ghc, stage1=args.stage1,
+                        stage2_jar=args.stage2_jar, java=args.java,
+                        opt=args.opt,
+                        profile=args.profile, prune=prune_default,
+                        compile_timeout_s=DEFAULT_COMPILE_TIMEOUT_S,
+                    )
                 )
                 if runtime == "native" and cell_meta[ck]["compiler"] is None:
                     cell_meta[ck]["compiler"] = builder
                 if program is None:
+                    outcome_kind = (
+                        compile_status
+                        if compile_status in (
+                            "missing-prerequisite", "compile-failed",
+                            "compile-timeout",
+                        )
+                        else "missing-prerequisite"
+                    )
                     record = new_sample(
                         benchmark=cell["id"], variant=cell["variant"],
                         mode=mode, runtime=runtime, block=0, fork=0,
                         input_manifest_sha256=input_sha,
                         artifact_sha256="missing-prerequisite",
-                        wall_ns=None, outcome_kind="missing-prerequisite",
+                        wall_ns=None, outcome_kind=outcome_kind,
                         oracle=check_oracle(b"", 0, b"", 1),
                         campaign=args.tier, cell_key=key,
                         opt_level=args.opt,
@@ -1600,7 +1615,7 @@ def main(argv: list[str] | None = None) -> int:
                         argv=[builder], host=host, clock="CLOCK_MONOTONIC",
                     )
                     record["note"] = (
-                        f"missing prerequisite for {runtime}: {missing}"
+                        f"{outcome_kind} for {runtime}: {missing}"
                     )
                     raw.write(json.dumps(record) + "\n")
                     continue
