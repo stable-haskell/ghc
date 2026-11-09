@@ -148,6 +148,9 @@ public final class CompilerAbiCheck {
     if (SrcLocFileSharingCheck.run() != 0) {
       FAILURES.add("SrcLocFileSharingCheck");
     }
+    if (DirectCallAndLoopPerfCheck.run() != 0) {
+      FAILURES.add("DirectCallAndLoopPerfCheck");
+    }
     cloneStackSeam();
     decodeStackSeam();
     failClosedZeroWidth();

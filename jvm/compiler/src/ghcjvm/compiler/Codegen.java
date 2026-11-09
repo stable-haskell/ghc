@@ -777,6 +777,17 @@ final class Codegen {
     clb.withField("imports", CD_INFO_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
     clb.withField("statics", CD_OBJECT_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
     clb.withField("cons", CD_INFO_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+    // WT-2 Slice 3: module-owned shared empty lane arrays. The RTS-owned
+    // EMPTY_* constants (Pap/Thunk) are not visible to generated code, and
+    // zero-length lanes are common (N-shape constructors with one empty
+    // lane, capture-free Pap envs). One immutable array per lane per module
+    // instance, assigned once in <init>; every empty-lane site loads these
+    // instead of allocating a fresh empty array per execution.
+    clb.withField("emptyWords", CD_long.arrayType(), ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+    clb.withField("emptyRefs", CD_OBJECT_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+    clb.withField("emptyReps",
+        java.lang.constant.ConstantDescs.CD_byte.arrayType(),
+        ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
     // Emitting a block's body can create further blocks, which append to the
     // list; the index loop reaches them too.
     for (int i = 0; i < blocks.size(); i++) {
@@ -874,6 +885,7 @@ final class Codegen {
       cb.aload(0);
       cb.aload(3);
       cb.putfield(thisClass, "cons", CD_INFO_ARR);
+      initEmptyLanes(cb);
       cb.aload(0);
       cb.ldc(blocks.size());
       cb.anewarray(CD_INFO);
@@ -927,6 +939,7 @@ final class Codegen {
       cb.aload(0);
       cb.aload(3);
       cb.putfield(thisClass, "cons", CD_INFO_ARR);
+      initEmptyLanes(cb);
       cb.ldc(blocks.size());
       cb.anewarray(CD_INFO);
       cb.astore(4);
@@ -949,6 +962,47 @@ final class Codegen {
       }
       cb.return_();
     });
+  }
+
+  /**
+   * Assign the three shared empty lane arrays (WT-2 Slice 3). Called once
+   * from each {@code <init>} shape while {@code this} is under
+   * construction; the fields are final, so every empty-lane load below
+   * observes the same immutable zero-length arrays.
+   */
+  private void initEmptyLanes(CodeBuilder cb) {
+    cb.aload(0);
+    cb.ldc(0);
+    cb.newarray(java.lang.classfile.TypeKind.LONG);
+    cb.putfield(thisClass, "emptyWords", CD_long.arrayType());
+    cb.aload(0);
+    cb.ldc(0);
+    cb.anewarray(CD_Object);
+    cb.putfield(thisClass, "emptyRefs", CD_OBJECT_ARR);
+    cb.aload(0);
+    cb.ldc(0);
+    cb.newarray(java.lang.classfile.TypeKind.BYTE);
+    cb.putfield(thisClass, "emptyReps",
+        java.lang.constant.ConstantDescs.CD_byte.arrayType());
+  }
+
+  /** Load the shared empty words array instead of allocating one. */
+  private void loadEmptyWords(CodeBuilder cb) {
+    cb.aload(0);
+    cb.getfield(thisClass, "emptyWords", CD_long.arrayType());
+  }
+
+  /** Load the shared empty refs array instead of allocating one. */
+  private void loadEmptyRefs(CodeBuilder cb) {
+    cb.aload(0);
+    cb.getfield(thisClass, "emptyRefs", CD_OBJECT_ARR);
+  }
+
+  /** Load the shared empty argReps array instead of allocating one. */
+  private void loadEmptyReps(CodeBuilder cb) {
+    cb.aload(0);
+    cb.getfield(thisClass, "emptyReps",
+        java.lang.constant.ConstantDescs.CD_byte.arrayType());
   }
 
   /**
@@ -2513,21 +2567,32 @@ final class Codegen {
       for (Ident v : p.free()) {
         (envLocals.get(v.key()).ref() ? refs : words).add(v);
       }
-      cb.ldc(words.size());
-      cb.newarray(java.lang.classfile.TypeKind.LONG);
-      for (int i = 0; i < words.size(); i++) {
-        cb.dup();
-        cb.ldc(i);
-        cb.lload(envLocals.get(words.get(i).key()).slot());
-        cb.lastore();
+      // WT-2 Slice 3: capture-free thunks share the module empty arrays;
+      // setEnv substitutes its own EMPTY for zero-length lanes, so the
+      // shared arrays are never retained.
+      if (words.isEmpty()) {
+        loadEmptyWords(cb);
+      } else {
+        cb.ldc(words.size());
+        cb.newarray(java.lang.classfile.TypeKind.LONG);
+        for (int i = 0; i < words.size(); i++) {
+          cb.dup();
+          cb.ldc(i);
+          cb.lload(envLocals.get(words.get(i).key()).slot());
+          cb.lastore();
+        }
       }
-      cb.ldc(refs.size());
-      cb.anewarray(CD_Object);
-      for (int i = 0; i < refs.size(); i++) {
-        cb.dup();
-        cb.ldc(i);
-        cb.aload(envLocals.get(refs.get(i).key()).slot());
-        cb.aastore();
+      if (refs.isEmpty()) {
+        loadEmptyRefs(cb);
+      } else {
+        cb.ldc(refs.size());
+        cb.anewarray(CD_Object);
+        for (int i = 0; i < refs.size(); i++) {
+          cb.dup();
+          cb.ldc(i);
+          cb.aload(envLocals.get(refs.get(i).key()).slot());
+          cb.aastore();
+        }
       }
       cb.invokevirtual(CD_THUNK, "setEnv", MT_THUNK_ENV);
     }
@@ -2598,12 +2663,27 @@ final class Codegen {
       cb.ldc(p.bind().binder().id().pretty() + "/pap");
       cb.invokestatic(CD_PAP, "descriptor", MT_PAP_DESCRIPTOR);
       infoLoad(p.spec().label).accept(cb);
-      cb.ldc(nw);
-      cb.newarray(java.lang.classfile.TypeKind.LONG);
-      cb.ldc(nr);
-      cb.anewarray(CD_Object);
-      cb.ldc(nw + nr);
-      cb.newarray(java.lang.classfile.TypeKind.BYTE);
+      // WT-2 Slice 3: capture-free lanes share the module empty arrays.
+      // unsafeSharingEnv retains the references, which is safe: the fill
+      // loops below store no elements into an empty lane.
+      if (nw == 0) {
+        loadEmptyWords(cb);
+      } else {
+        cb.ldc(nw);
+        cb.newarray(java.lang.classfile.TypeKind.LONG);
+      }
+      if (nr == 0) {
+        loadEmptyRefs(cb);
+      } else {
+        cb.ldc(nr);
+        cb.anewarray(CD_Object);
+      }
+      if (nw + nr == 0) {
+        loadEmptyReps(cb);
+      } else {
+        cb.ldc(nw + nr);
+        cb.newarray(java.lang.classfile.TypeKind.BYTE);
+      }
       cb.ldc(arityLeft);
       cb.invokestatic(CD_PAP, "unsafeSharingEnv", MT_PAP_UNSAFE_SHARING_ENV);
       cb.astore(p.slot().slot());
@@ -2673,23 +2753,43 @@ final class Codegen {
           reps.add(Abi.REP_INT);
         }
       }
-      for (int i = 0; i < words.size(); i++) {
+      // WT-2 Slice 2: cache the env array references in JVM locals once per
+      // Pap instead of reloading the Pap fields per element. Safe: the
+      // arrays are freshly built in phase 1, the Pap is not shared yet,
+      // and no call occurs between the cached loads and their uses, so no
+      // reassignment of the final fields is observable here. Capture-free
+      // Paps skip the prologue (no fill runs, so no cache is read).
+      Local wordsArr = null;
+      Local refsArr = null;
+      Local repsArr = null;
+      if (!freeList.isEmpty()) {
+        wordsArr = m.alloc(true);
         cb.aload(p.slot().slot());
         cb.getfield(CD_PAP, "words", CD_long.arrayType());
+        cb.astore(wordsArr.slot());
+        refsArr = m.alloc(true);
+        cb.aload(p.slot().slot());
+        cb.getfield(CD_PAP, "refs", CD_OBJECT_ARR);
+        cb.astore(refsArr.slot());
+        repsArr = m.alloc(true);
+        cb.aload(p.slot().slot());
+        cb.getfield(CD_PAP, "argReps", java.lang.constant.ConstantDescs.CD_byte.arrayType());
+        cb.astore(repsArr.slot());
+      }
+      for (int i = 0; i < words.size(); i++) {
+        cb.aload(wordsArr.slot());
         cb.ldc(i);
         cb.lload(envLocals.get(words.get(i).key()).slot());
         cb.lastore();
       }
       for (int i = 0; i < refs.size(); i++) {
-        cb.aload(p.slot().slot());
-        cb.getfield(CD_PAP, "refs", CD_OBJECT_ARR);
+        cb.aload(refsArr.slot());
         cb.ldc(i);
         cb.aload(envLocals.get(refs.get(i).key()).slot());
         cb.aastore();
       }
       for (int i = 0; i < reps.size(); i++) {
-        cb.aload(p.slot().slot());
-        cb.getfield(CD_PAP, "argReps", java.lang.constant.ConstantDescs.CD_byte.arrayType());
+        cb.aload(repsArr.slot());
         cb.ldc(i);
         cb.ldc((int) reps.get(i));
         cb.bastore();
@@ -2981,39 +3081,72 @@ final class Codegen {
     } else {
       importLoad(id, callee).accept(cb);
     }
-    cb.ldc(nw);
-    cb.newarray(java.lang.classfile.TypeKind.LONG);
-    cb.ldc(nr);
-    cb.anewarray(CD_Object);
-    cb.ldc(nw + nr);
-    cb.newarray(java.lang.classfile.TypeKind.BYTE);
+    // WT-2 Slice 3: uncaptured lanes share the module empty arrays (same
+    // safety argument as allocateLocalFunValues above).
+    if (nw == 0) {
+      loadEmptyWords(cb);
+    } else {
+      cb.ldc(nw);
+      cb.newarray(java.lang.classfile.TypeKind.LONG);
+    }
+    if (nr == 0) {
+      loadEmptyRefs(cb);
+    } else {
+      cb.ldc(nr);
+      cb.anewarray(CD_Object);
+    }
+    if (nw + nr == 0) {
+      loadEmptyReps(cb);
+    } else {
+      cb.ldc(nw + nr);
+      cb.newarray(java.lang.classfile.TypeKind.BYTE);
+    }
     cb.ldc(arityLeft);
     cb.invokestatic(CD_PAP, "unsafeSharingEnv", MT_PAP_UNSAFE_SHARING_ENV);
     Local pap = m.alloc(true);
     cb.astore(pap.slot());
+    // WT-2 Slice 2: cache the env array references in JVM locals once per
+    // Pap instead of reloading the Pap fields per captured argument. Safe:
+    // the arrays are freshly built above, the Pap is not shared yet (seal
+    // runs after the fill), and only local loads occur between the cached
+    // loads and their uses. A Pap capturing nothing (all-void actuals)
+    // skips the prologue: no fill runs, so no cache is read.
+    Local papWords = null;
+    Local papRefs = null;
+    Local papReps = null;
+    if (!vals.isEmpty()) {
+      papWords = m.alloc(true);
+      cb.aload(pap.slot());
+      cb.getfield(CD_PAP, "words", CD_long.arrayType());
+      cb.astore(papWords.slot());
+      papRefs = m.alloc(true);
+      cb.aload(pap.slot());
+      cb.getfield(CD_PAP, "refs", CD_OBJECT_ARR);
+      cb.astore(papRefs.slot());
+      papReps = m.alloc(true);
+      cb.aload(pap.slot());
+      cb.getfield(CD_PAP, "argReps", java.lang.constant.ConstantDescs.CD_byte.arrayType());
+      cb.astore(papReps.slot());
+    }
     int wi = 0;
     int ri = 0;
     int ai = 0;
     for (Val v : vals) {
       if (v.ref()) {
-        cb.aload(pap.slot());
-        cb.getfield(CD_PAP, "refs", CD_OBJECT_ARR);
+        cb.aload(papRefs.slot());
         cb.ldc(ri++);
         load(v, cb);
         cb.aastore();
-        cb.aload(pap.slot());
-        cb.getfield(CD_PAP, "argReps", java.lang.constant.ConstantDescs.CD_byte.arrayType());
+        cb.aload(papReps.slot());
         cb.ldc(ai++);
         cb.ldc((int) Abi.REP_REF);
         cb.bastore();
       } else {
-        cb.aload(pap.slot());
-        cb.getfield(CD_PAP, "words", CD_long.arrayType());
+        cb.aload(papWords.slot());
         cb.ldc(wi++);
         load(v, cb);
         cb.lastore();
-        cb.aload(pap.slot());
-        cb.getfield(CD_PAP, "argReps", java.lang.constant.ConstantDescs.CD_byte.arrayType());
+        cb.aload(papReps.slot());
         cb.ldc(ai++);
         cb.ldc((int) Abi.REP_INT);
         cb.bastore();
@@ -3490,9 +3623,23 @@ final class Codegen {
 
   private void selfTailCall(List<Val> vals, Method m) throws Failure {
     CodeBuilder cb = m.cb;
-    // Compute the new arguments first: a parallel assignment.
+    // Compute the new arguments first: a parallel assignment. A parameter
+    // whose new value already lives in its own slot (same slot and lane)
+    // needs no temp and no writeback (WT-2 Slice 2: state-machine loops
+    // that thread state through unchanged skip the shuffle entirely).
+    // Every non-identity source is still snapshotted before any store, so
+    // permutations keep parallel-assignment semantics.
     List<Local> temps = new ArrayList<>();
-    for (Val v : vals) {
+    int vi = 0;
+    for (Local p : m.loopParams) {
+      if (p == null) {
+        continue;
+      }
+      Val v = vals.get(vi++);
+      if (v.local() != null && v.local().slot() == p.slot() && v.local().ref() == p.ref()) {
+        temps.add(null);
+        continue;
+      }
       Local t = m.alloc(v.ref());
       load(v, cb);
       store(t, cb);
@@ -3503,8 +3650,13 @@ final class Codegen {
     Label go = cb.newLabel();
     cb.ifgt(go);
     List<Val> tempVals = new ArrayList<>();
-    for (Local t : temps) {
-      tempVals.add(new Val(t, null));
+    int ti = 0;
+    for (Local p : m.loopParams) {
+      if (p == null) {
+        continue;
+      }
+      Local t = temps.get(ti++);
+      tempVals.add(new Val(t == null ? p : t, null));
     }
     for (Local x : m.loopExtra) {
       tempVals.add(new Val(x, null));
@@ -3514,12 +3666,15 @@ final class Codegen {
     cb.ldc(Abi.YIELD);
     cb.ireturn();
     cb.labelBinding(go);
-    int ti = 0;
+    int tj = 0;
     for (Local p : m.loopParams) {
       if (p == null) {
         continue;
       }
-      Local t = temps.get(ti++);
+      Local t = temps.get(tj++);
+      if (t == null) {
+        continue;
+      }
       load(new Val(t, null), cb);
       store(p, cb);
     }
@@ -9352,21 +9507,32 @@ final class Codegen {
     cb.ldc(ci);
     cb.aaload();
     if (shape == Con.Shape.N) {
-      cb.ldc(words.size());
-      cb.newarray(java.lang.classfile.TypeKind.LONG);
-      for (int i = 0; i < words.size(); i++) {
-        cb.dup();
-        cb.ldc(i);
-        load(words.get(i), cb);
-        cb.lastore();
+      // WT-2 Slice 3: an empty lane loads the shared module array instead
+      // of allocating (and ConN-cloning) a fresh empty array per
+      // construction. Either lane may be empty (the other still fills).
+      if (words.isEmpty()) {
+        loadEmptyWords(cb);
+      } else {
+        cb.ldc(words.size());
+        cb.newarray(java.lang.classfile.TypeKind.LONG);
+        for (int i = 0; i < words.size(); i++) {
+          cb.dup();
+          cb.ldc(i);
+          load(words.get(i), cb);
+          cb.lastore();
+        }
       }
-      cb.ldc(refs.size());
-      cb.anewarray(CD_Object);
-      for (int i = 0; i < refs.size(); i++) {
-        cb.dup();
-        cb.ldc(i);
-        load(refs.get(i), cb);
-        cb.aastore();
+      if (refs.isEmpty()) {
+        loadEmptyRefs(cb);
+      } else {
+        cb.ldc(refs.size());
+        cb.anewarray(CD_Object);
+        for (int i = 0; i < refs.size(); i++) {
+          cb.dup();
+          cb.ldc(i);
+          load(refs.get(i), cb);
+          cb.aastore();
+        }
       }
       cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR));
       emitConstructorCharge(ci, m);
