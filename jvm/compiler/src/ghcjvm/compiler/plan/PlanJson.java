@@ -188,8 +188,11 @@ final class PlanJson {
 
   private Object number() {
     int start = pos;
-    if (pos < text.length()
-        && (text.charAt(pos) == '-' || text.charAt(pos) == '+')) {
+    // D-105: reject leading '+' (canonicalInt64 / Haskell parseIntPart precedent).
+    if (pos < text.length() && text.charAt(pos) == '+') {
+      throw new PlanRefused("plan JSON bad number near offset " + start);
+    }
+    if (pos < text.length() && text.charAt(pos) == '-') {
       pos++;
     }
     while (pos < text.length() && Character.isDigit(text.charAt(pos))) {
@@ -217,6 +220,24 @@ final class PlanJson {
     }
     String raw = text.substring(start, pos);
     if (raw.isEmpty() || raw.equals("-") || raw.equals("+")) {
+      throw new PlanRefused("plan JSON bad number near offset " + start);
+    }
+    // D-105: reject leading zeros (01, -01) while allowing 0, -0, 0.x.
+    String unsigned = raw.startsWith("-") ? raw.substring(1) : raw;
+    int dot = unsigned.indexOf('.');
+    int exp = unsigned.indexOf('e');
+    if (exp < 0) {
+      exp = unsigned.indexOf('E');
+    }
+    int intEnd = unsigned.length();
+    if (dot >= 0) {
+      intEnd = Math.min(intEnd, dot);
+    }
+    if (exp >= 0) {
+      intEnd = Math.min(intEnd, exp);
+    }
+    String intPart = unsigned.substring(0, intEnd);
+    if (intPart.length() > 1 && intPart.charAt(0) == '0') {
       throw new PlanRefused("plan JSON bad number near offset " + start);
     }
     if (integral) {

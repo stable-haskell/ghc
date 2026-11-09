@@ -217,15 +217,25 @@ public final class WorkerBridge {
     for (Object group : bindings) {
       if (group instanceof Map<?, ?> gm) {
         Map<String, Object> g = castMap(gm, at);
-        if (g.get("binder") instanceof Map<?, ?> && g.containsKey("rhs")) {
-          cands.add(g);
-        } else if (g.get("binds") instanceof List<?> binds) {
-          for (Object e : binds) {
-            if (e instanceof Map<?, ?> em) {
-              Map<String, Object> entry = castMap(em, at);
-              if (entry.get("binder") instanceof Map<?, ?> && entry.containsKey("rhs")) {
-                cands.add(entry);
-              }
+        // D-106: match Reader.item: only kind "bind" carries binds; a
+        // group-level binds mixed with binder/rhs is malformed and refused.
+        if (!"bind".equals(strOrNull(g.get("kind")))) {
+          continue;
+        }
+        boolean hasBinds = g.containsKey("binds");
+        boolean hasBinderRhs =
+            g.get("binder") instanceof Map<?, ?> || g.containsKey("rhs");
+        if (hasBinds && hasBinderRhs) {
+          throw new Codegen.Failure(at);
+        }
+        if (!(g.get("binds") instanceof List<?> binds)) {
+          throw new Codegen.Failure(at);
+        }
+        for (Object e : binds) {
+          if (e instanceof Map<?, ?> em) {
+            Map<String, Object> entry = castMap(em, at);
+            if (entry.get("binder") instanceof Map<?, ?> && entry.containsKey("rhs")) {
+              cands.add(entry);
             }
           }
         }

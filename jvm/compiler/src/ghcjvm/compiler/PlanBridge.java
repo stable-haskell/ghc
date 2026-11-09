@@ -6,6 +6,9 @@ import ghcjvm.compiler.plan.PlanDecode;
 import ghcjvm.compiler.plan.PlanRefused;
 import ghcjvm.compiler.plan.PlanVerify;
 import ghcjvm.rts.Json;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -111,8 +114,22 @@ public final class PlanBridge {
   /** The same single-member validation, also used by the collection boundary. */
   static Selected validateBytes(Path side, byte[] raw, byte[] docBytes) throws Codegen.Failure {
     Plan.PlanData plan;
+    // D-132: strict UTF-8 (FrameBridge.decodeStrict precedent); malformed
+    // bytes refuse instead of replacing with U+FFFD.
+    String text;
     try {
-      plan = PlanDecode.decode(new String(raw, StandardCharsets.UTF_8));
+      text =
+          StandardCharsets.UTF_8
+              .newDecoder()
+              .onMalformedInput(CodingErrorAction.REPORT)
+              .onUnmappableCharacter(CodingErrorAction.REPORT)
+              .decode(ByteBuffer.wrap(raw))
+              .toString();
+    } catch (CharacterCodingException e) {
+      throw new Codegen.Failure("method plan sidecar " + side + " refused: malformed UTF-8");
+    }
+    try {
+      plan = PlanDecode.decode(text);
     } catch (PlanRefused e) {
       throw new Codegen.Failure("method plan sidecar " + side + " refused: " + e.getMessage());
     }

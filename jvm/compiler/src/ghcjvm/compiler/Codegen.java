@@ -813,8 +813,47 @@ final class Codegen {
     });
   }
 
-  private void constructor(ClassBuilder clb) {
+  /**
+   * D-074: route to the sharded {@code <init>} whenever the combined
+   * {@code <init>} estimate (blocks plus inlined CAF registrations) exceeds
+   * the method cap, even at or under {@link ClassLimits#SHARD_BLOCKS} blocks.
+   * The block estimate is kind-aware (THUNK fills are 30 B worst case,
+   * every other kind 33 B): a uniform 33 B per block would shard the
+   * 1401-block/700-CAF module that {@code CompilerAbiCheck} pins to the
+   * single shape, while the kind-aware worst case (64494 B) still fits.
+   */
+  private boolean needsShardedInit() {
     if (blocks.size() > ClassLimits.SHARD_BLOCKS) {
+      return true;
+    }
+    if (cafLabels.isEmpty()) {
+      return false;
+    }
+    long emitting = 0;
+    for (String key : cafLabels.keySet()) {
+      if (statics.get(key) != null) {
+        emitting++;
+      }
+    }
+    if (emitting == 0) {
+      return false;
+    }
+    long thunks = 0;
+    for (BlockSpec b : blocks) {
+      if (b.kind == Abi.THUNK) {
+        thunks++;
+      }
+    }
+    long estimate =
+        thunks * ClassLimits.INIT_BYTES_PER_THUNK_BLOCK_MAX
+            + (blocks.size() - thunks) * ClassLimits.INIT_BYTES_PER_BLOCK_MAX
+            + emitting * ClassLimits.CAF_BYTES_PER_ENTRY_MAX
+            + 64;
+    return estimate > ClassLimits.METHOD_CODE_MAX;
+  }
+
+  private void constructor(ClassBuilder clb) {
+    if (needsShardedInit()) {
       constructorSharded(clb);
     } else {
       constructorSingle(clb);
@@ -1098,6 +1137,39 @@ final class Codegen {
       // Single-dispatch shape (OPT-02 reverted): each shard helper returns
       // its status to Dispatcher.runInner, which owns the block-boundary
       // async/delivery checks (INV-RTS-002). No in-method re-dispatch loop.
+      // OPT-09: at 4+ shards dispatch on the quotient (label / RUN_SHARD_BLOCKS)
+      // via tableswitch; negative labels fault (Java -1 / 250 == 0 would
+      // otherwise hit shard 0).
+      if (shards >= 4) {
+        Label bad = cb.newLabel();
+        cb.iload(1);
+        cb.iflt(bad);
+        cb.iload(1);
+        cb.ldc(ClassLimits.RUN_SHARD_BLOCKS);
+        cb.idiv();
+        List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
+        List<Label> targets = new ArrayList<>();
+        for (int k = 0; k < shards; k++) {
+          Label t = cb.newLabel();
+          targets.add(t);
+          cases.add(java.lang.classfile.instruction.SwitchCase.of(k, t));
+        }
+        cb.tableswitch(0, shards - 1, bad, cases);
+        for (int k = 0; k < shards; k++) {
+          cb.labelBinding(targets.get(k));
+          cb.aload(0);
+          cb.iload(1);
+          cb.aload(2);
+          cb.invokevirtual(thisClass, "runRange$" + k, MT_RUN_RANGE);
+          cb.ireturn();
+        }
+        cb.labelBinding(bad);
+        cb.aload(2);
+        cb.ldc("no block with this label");
+        cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+        cb.ireturn();
+        return;
+      }
       for (int k = 0; k < shards - 1; k++) {
         Label next = cb.newLabel();
         cb.iload(1);
@@ -1151,7 +1223,7 @@ final class Codegen {
   /** Emits the shard helpers for the final block list (no-shard fast path: none). */
   private void emitShardHelpers(ClassBuilder clb) {
     int n = blocks.size();
-    if (n > ClassLimits.SHARD_BLOCKS) {
+    if (needsShardedInit()) {
       int shards = ClassLimits.shardCount(n, ClassLimits.SHARD_BLOCKS);
       for (int k = 0; k < shards; k++) {
         int lo = k * ClassLimits.SHARD_BLOCKS;
@@ -1182,7 +1254,7 @@ final class Codegen {
   private void checkShardPlan() throws Failure {
     int n = blocks.size();
     int helpers = 0;
-    if (n > ClassLimits.SHARD_BLOCKS) {
+    if (needsShardedInit()) {
       int shards = ClassLimits.shardCount(n, ClassLimits.SHARD_BLOCKS);
       for (int k = 0; k < shards; k++) {
         int lo = k * ClassLimits.SHARD_BLOCKS;
@@ -2881,37 +2953,73 @@ final class Codegen {
     if (own && !entryLabel.containsKey(id.key())) {
       throw owned(new Failure("use of refused binding " + id + " as a value"));
     }
-    Local pap = m.alloc(true);
-    if (own) {
-      infoLoad(entryLabel.get(id.key())).accept(m.cb);
-    } else {
-      importLoad(id, callee).accept(m.cb);
-    }
-    m.cb.invokestatic(CD_PAP, "ofFunction", MT_PAP_OF_FUNCTION);
-    m.cb.astore(pap.slot());
+    // D-082 / OPT-04: evaluate non-void actuals left-to-right first (argVal
+    // may emit code), then build the PAP in one allocation. Void formals
+    // (ADR 0018 §1) consume arity with no payload, like Pap.applyVoid.
+    List<Val> vals = new ArrayList<>();
     for (int i = 0; i < args.size(); i++) {
       if (isVoidFormal(callee.args().get(i))) {
-        // Void formal (ADR 0018 §1): consume one void step with no payload.
-        // The void actual carries no value, so it is not loaded.
-        m.cb.aload(pap.slot());
-        m.cb.invokevirtual(CD_PAP, "applyVoid", MethodTypeDesc.of(CD_Object));
-        // Under-saturation must yield another Pap, not Saturated.
-        m.cb.checkcast(CD_PAP);
-        m.cb.astore(pap.slot());
         continue;
       }
-      Val v = argVal(args.get(i), m);
-      m.cb.aload(pap.slot());
-      load(v, m.cb);
-      if (v.ref()) {
-        m.cb.invokevirtual(CD_PAP, "applyRef", MethodTypeDesc.of(CD_Object, CD_Object));
-      } else {
-        m.cb.invokevirtual(CD_PAP, "applyWord", MethodTypeDesc.of(CD_Object, CD_long));
-      }
-      // Under-saturation must yield another Pap, not Saturated.
-      m.cb.checkcast(CD_PAP);
-      m.cb.astore(pap.slot());
+      vals.add(argVal(args.get(i), m));
     }
+    int nw = 0;
+    int nr = 0;
+    for (Val v : vals) {
+      if (v.ref()) {
+        nr++;
+      } else {
+        nw++;
+      }
+    }
+    int arityLeft = callee.args().size() - args.size();
+    CodeBuilder cb = m.cb;
+    cb.ldc(id.pretty() + "/pap");
+    cb.invokestatic(CD_PAP, "descriptor", MT_PAP_DESCRIPTOR);
+    if (own) {
+      infoLoad(entryLabel.get(id.key())).accept(cb);
+    } else {
+      importLoad(id, callee).accept(cb);
+    }
+    cb.ldc(nw);
+    cb.newarray(java.lang.classfile.TypeKind.LONG);
+    cb.ldc(nr);
+    cb.anewarray(CD_Object);
+    cb.ldc(nw + nr);
+    cb.newarray(java.lang.classfile.TypeKind.BYTE);
+    cb.ldc(arityLeft);
+    cb.invokestatic(CD_PAP, "unsafeSharingEnv", MT_PAP_UNSAFE_SHARING_ENV);
+    Local pap = m.alloc(true);
+    cb.astore(pap.slot());
+    int wi = 0;
+    int ri = 0;
+    int ai = 0;
+    for (Val v : vals) {
+      if (v.ref()) {
+        cb.aload(pap.slot());
+        cb.getfield(CD_PAP, "refs", CD_OBJECT_ARR);
+        cb.ldc(ri++);
+        load(v, cb);
+        cb.aastore();
+        cb.aload(pap.slot());
+        cb.getfield(CD_PAP, "argReps", java.lang.constant.ConstantDescs.CD_byte.arrayType());
+        cb.ldc(ai++);
+        cb.ldc((int) Abi.REP_REF);
+        cb.bastore();
+      } else {
+        cb.aload(pap.slot());
+        cb.getfield(CD_PAP, "words", CD_long.arrayType());
+        cb.ldc(wi++);
+        load(v, cb);
+        cb.lastore();
+        cb.aload(pap.slot());
+        cb.getfield(CD_PAP, "argReps", java.lang.constant.ConstantDescs.CD_byte.arrayType());
+        cb.ldc(ai++);
+        cb.ldc((int) Abi.REP_INT);
+        cb.bastore();
+      }
+    }
+    cb.invokestatic(CD_PAP, "seal", MT_PAP_SEAL);
     return new Val(pap, null);
   }
 
@@ -4605,98 +4713,6 @@ final class Codegen {
     return FreeExpr.collect(e, innerJoins, m.joins, m.fns);
   }
 
-  private void freeInto(Expr e, Method m, Set<String> innerJoins, Set<String> bound, Set<Ident> out) throws Failure {
-    switch (e) {
-      case App app -> {
-        Ident f = app.fun();
-        if (f.isLocal()) {
-          Join j = m.joins.get(f.key());
-          LocalFn fn = m.fns.get(f.key());
-          if (innerJoins.contains(f.key())) {
-            // defined inside: accounted for by its let
-          } else if (j != null) {
-            for (Ident v : j.free()) {
-              use(v, bound, out);
-            }
-          } else if (fn != null) {
-            for (Ident v : fn.lifted()) {
-              use(v, bound, out);
-            }
-          } else {
-            use(f, bound, out);
-          }
-        }
-        for (Arg a : app.args()) {
-          argInto(a, bound, out);
-        }
-      }
-      case LitE l -> {}
-      case ConE c -> {
-        for (Arg a : c.args()) {
-          argInto(a, bound, out);
-        }
-      }
-      case OpE op -> {
-        for (Arg a : op.args()) {
-          argInto(a, bound, out);
-        }
-      }
-      case CaseE c -> {
-        freeInto(c.scrut(), m, innerJoins, bound, out);
-        Set<String> b2 = new LinkedHashSet<>(bound);
-        b2.add(c.binder().id().key());
-        for (Alt a : c.alts()) {
-          Set<String> b3 = new LinkedHashSet<>(b2);
-          for (Binder b : a.binders()) {
-            b3.add(b.id().key());
-          }
-          freeInto(a.rhs(), m, innerJoins, b3, out);
-        }
-      }
-      case LetE let -> {
-        Set<String> b2 = new LinkedHashSet<>(bound);
-        Set<String> joins2 = new LinkedHashSet<>(innerJoins);
-        for (Bind b : let.binds()) {
-          b2.add(b.binder().id().key());
-          if (let.noEscape() || b.rhs() instanceof Closure) {
-            joins2.add(b.binder().id().key());
-          }
-        }
-        for (Bind b : let.binds()) {
-          Set<String> rhsBound = let.rec() || let.noEscape() ? b2 : bound;
-          switch (b.rhs()) {
-            case Closure cl -> {
-              Set<String> b3 = new LinkedHashSet<>(rhsBound);
-              for (Binder a : cl.args()) {
-                b3.add(a.id().key());
-              }
-              freeInto(cl.body(), m, joins2, b3, out);
-            }
-            case ConRhs con -> {
-              for (Arg a : con.args()) {
-                argInto(a, rhsBound, out);
-              }
-            }
-          }
-        }
-        freeInto(let.body(), m, joins2, b2, out);
-      }
-      case TickE t -> freeInto(t.body(), m, innerJoins, bound, out);
-    }
-  }
-
-  private static void argInto(Arg a, Set<String> bound, Set<Ident> out) {
-    if (a instanceof VarArg va && va.id().isLocal()) {
-      use(va.id(), bound, out);
-    }
-  }
-
-  private static void use(Ident v, Set<String> bound, Set<Ident> out) {
-    if (!bound.contains(v.key())) {
-      out.add(v);
-    }
-  }
-
   // ============================================================= helpers
 
   private interface Body {
@@ -6379,8 +6395,12 @@ final class Codegen {
     } else if (Admission.SAVED_TERMIOS_GET_LABEL.equals(label)
         || Admission.SAVED_TERMIOS_SET_LABEL.equals(label)) {
       emitSavedTermios(op, k, m);
-    } else if (Admission.MALLOC_LABEL.equals(label)
-        || Admission.FREE_LABEL.equals(label)) {
+    } else if ((Admission.MALLOC_LABEL.equals(label)
+            || Admission.FREE_LABEL.equals(label))
+        && "unsafe".equals(op.op().safety())) {
+      // D-079: only unsafe malloc/free take the pinned emitter; safe /
+      // interruptible malloc/free admitted via userForeign fall through
+      // to emitUserForeign below.
       emitMallocFree(op, k, m);
     } else if (Admission.MEMMOVE_LABEL.equals(label)) {
       emitMemmoveCopy(op, k, m);
@@ -6468,6 +6488,15 @@ final class Codegen {
         External e = doc.externals().get(va.id().key());
         if (e != null && e.reps() != null && e.reps().size() == 1) {
           yield e.reps().get(0);
+        }
+        // D-070: agree with Admission.argReps: a non-ADDR top whose binder
+        // reps are exactly [UNLIFTED] classifies as UNLIFTED.
+        if (t != null
+            && t.bind() != null
+            && t.bind().binder() != null
+            && t.bind().binder().reps() != null
+            && t.bind().binder().reps().equals(List.of(Rep.UNLIFTED))) {
+          yield Rep.UNLIFTED;
         }
         yield Rep.LIFTED;
       }

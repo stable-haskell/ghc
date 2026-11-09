@@ -393,14 +393,24 @@ public final class PlanVerify {
         if (r.start() < cursor) {
           refuse("slots intervals overlap at start " + r.start());
         }
-        cursor = r.start() + r.cat();
+        // D-095: long arithmetic so Integer.MAX_VALUE - 1 + 2 cannot wrap.
+        long end = (long) r.start() + (long) r.cat();
+        if (end > Integer.MAX_VALUE) {
+          refuse("slots interval ends past Integer.MAX_VALUE");
+        }
+        cursor = (int) end;
       }
     }
 
     int occupancy() {
       int max = 2;
       for (Plan.SlotRange r : plan.slots()) {
-        max = Math.max(max, r.start() + r.cat());
+        // D-095: long arithmetic so Integer.MAX_VALUE - 1 + 2 cannot wrap.
+        long end = (long) r.start() + (long) r.cat();
+        if (end > Integer.MAX_VALUE) {
+          refuse("slots interval ends past Integer.MAX_VALUE");
+        }
+        max = Math.max(max, (int) end);
       }
       return max;
     }

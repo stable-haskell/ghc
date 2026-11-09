@@ -861,6 +861,10 @@ public final class Admission {
   private final Map<String, Doc> program;
   /** Null for the public mutable-list API; otherwise first occurrences only. */
   private final Map<String, Map<String, Object>> topIndex;
+  /** OPT-12: small overlay program shadowing {@link #program}; empty when none. */
+  private final Map<String, Doc> overlayProgram;
+  /** OPT-12: overlay top index shadowing {@link #topIndex}; null when base is null. */
+  private final Map<String, Map<String, Object>> overlayTopIndex;
 
   public Admission(Map<String, Doc> program) {
     this(program, false);
@@ -874,15 +878,17 @@ public final class Admission {
   /**
    * Build an Admission view extending this frozen Admission with {@code overlay}
    * documents in O(|overlay|) time without re-indexing the frozen base program.
+   * Only the overlay documents are indexed; lookups check the small overlay
+   * first and fall back to the immutable base program/topIndex.
    */
   Admission withOverlay(Map<String, Doc> overlay) {
-    Map<String, Doc> merged = new HashMap<>((this.program.size() + overlay.size()) * 2);
-    merged.putAll(this.program);
-    merged.putAll(overlay);
-    Map<String, Map<String, Object>> index =
-        this.topIndex == null ? null : new HashMap<>((this.topIndex.size() + overlay.size()) * 2);
-    if (index != null) {
-      index.putAll(this.topIndex);
+    Map<String, Doc> extraDocs = new HashMap<>(overlay.size() * 2 + 1);
+    extraDocs.putAll(this.overlayProgram);
+    extraDocs.putAll(overlay);
+    Map<String, Map<String, Object>> extraIndex = null;
+    if (this.topIndex != null) {
+      extraIndex = new HashMap<>(this.overlayTopIndex.size() + overlay.size() * 2 + 1);
+      extraIndex.putAll(this.overlayTopIndex);
       for (Map.Entry<String, Doc> entry : overlay.entrySet()) {
         Map<String, Object> bindings = new HashMap<>();
         for (Item item : entry.getValue().bindings()) {
@@ -894,21 +900,54 @@ public final class Admission {
             bindings.putIfAbsent(string.binder().id().key(), string);
           }
         }
-        index.put(entry.getKey(), bindings);
+        extraIndex.put(entry.getKey(), bindings);
       }
     }
-    return new Admission(java.util.Collections.unmodifiableMap(merged), index);
+    return new Admission(
+        this.program,
+        this.topIndex,
+        java.util.Collections.unmodifiableMap(extraDocs),
+        extraIndex == null ? null : java.util.Collections.unmodifiableMap(extraIndex));
   }
 
   private Admission(Map<String, Doc> program, Map<String, Map<String, Object>> topIndex) {
     this.program = program;
     this.topIndex = topIndex;
+    this.overlayProgram = Map.of();
+    this.overlayTopIndex = topIndex == null ? null : Map.of();
+  }
+
+  private Admission(
+      Map<String, Doc> program,
+      Map<String, Map<String, Object>> topIndex,
+      Map<String, Doc> overlayProgram,
+      Map<String, Map<String, Object>> overlayTopIndex) {
+    this.program = program;
+    this.topIndex = topIndex;
+    this.overlayProgram = overlayProgram;
+    this.overlayTopIndex = overlayTopIndex;
+  }
+
+  /** OPT-12: overlay-first program lookup (overlay shadows base on same key). */
+  private Doc programDoc(String module) {
+    Doc d = overlayProgram.get(module);
+    if (d != null) {
+      return d;
+    }
+    // When the overlay defines the module key its doc shadows the base;
+    // a null overlay miss falls back to the base program.
+    if (overlayProgram.containsKey(module)) {
+      return null;
+    }
+    return program.get(module);
   }
 
   private Admission(Map<String, Doc> program, boolean frozen) {
     this.program = Map.copyOf(program);
     if (!frozen) {
       topIndex = null;
+      overlayProgram = Map.of();
+      overlayTopIndex = null;
       return;
     }
     Map<String, Map<String, Object>> index = new HashMap<>();
@@ -927,6 +966,8 @@ public final class Admission {
       index.put(entry.getKey(), bindings);
     }
     topIndex = index;
+    overlayProgram = Map.of();
+    overlayTopIndex = Map.of();
   }
 
   /** A binding's verdict. {@code refusal} is null when admitted. */
@@ -976,12 +1017,40 @@ public final class Admission {
     if (id.module() == null) {
       return null;
     }
-    Doc d = program.get(id.module());
+    // OPT-12: overlay shadows base on the same module key.
+    if (!overlayProgram.isEmpty() && overlayProgram.containsKey(id.module())) {
+      Doc od = overlayProgram.get(id.module());
+      if (od == null || !od.unit().equals(id.unit())) {
+        return null;
+      }
+      if (topIndex != null) {
+        Map<String, Object> om = overlayTopIndex.get(id.module());
+        Object first = om == null ? null : om.get(id.key());
+        if (first instanceof Bind bind) {
+          return classify(od, bind);
+        }
+        return first instanceof StringItem ? new Top(TopKind.ADDR, 0, od, null) : null;
+      }
+      for (Item item : od.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            if (b.binder().id().key().equals(id.key())) {
+              return classify(od, b);
+            }
+          }
+        } else if (item instanceof StringItem s && s.binder().id().key().equals(id.key())) {
+          return new Top(TopKind.ADDR, 0, od, null);
+        }
+      }
+      return null;
+    }
+    Doc d = programDoc(id.module());
     if (d == null || !d.unit().equals(id.unit())) {
       return null;
     }
     if (topIndex != null) {
-      Object first = topIndex.get(id.module()).get(id.key());
+      Map<String, Object> baseMap = topIndex.get(id.module());
+      Object first = baseMap == null ? null : baseMap.get(id.key());
       if (first instanceof Bind bind) {
         return classify(d, bind);
       }
@@ -1349,7 +1418,7 @@ public final class Admission {
      */
     void agree(Constructor c) {
       Ident id = c.id();
-      Doc owner = id.module() == null ? null : program.get(id.module());
+      Doc owner = id.module() == null ? null : programDoc(id.module());
       if (owner == null || id.module().equals(doc.module()) || !owner.unit().equals(id.unit())) {
         return;
       }
@@ -1549,7 +1618,7 @@ public final class Admission {
         // VALUE, CON_VALUE, THUNK, FUN_VALUE: OK
         return;
       }
-      Doc owner = program.get(id.module());
+      Doc owner = programDoc(id.module());
       if (owner == null || !owner.unit().equals(id.unit())) {
         if (externalValue(id)) {
           return;
@@ -1705,27 +1774,38 @@ public final class Admission {
               addrToAnyShape(op);
               // Frontend elides VOID State# from result_reps; Spec still counts them.
               // Compare non-void lanes only (PR-3 resultSlots ↔ document size).
-              if (op.resultReps().size() != spec.resultSlots()) {
-                refuse("primop " + op.op().name() + " with " + op.resultReps().size()
-                    + " results, expected " + spec.resultSlots() + " non-void");
-              }
-              reps(op.resultReps(), "result");
-              int docIx = 0;
-              for (int i = 0; i < spec.results(); i++) {
-                Rep want = spec.resultReps().get(i);
-                if (want.isVoid()) {
-                  continue;
+              // D-119: control0# is bundle-aware (ContinuationFamily.emitControl):
+              // [], [LIFTED], [INT, DOUBLE, LIFTED], etc. bypass the fixed-size gate.
+              if ("control0#".equals(op.op().name())) {
+                reps(op.resultReps(), "result");
+                for (Rep have : op.resultReps()) {
+                  if (have.isVoid() || have.equals(Rep.BOXED)) {
+                    refuse("primop control0# result expects concrete lanes, got " + have.name());
+                  }
                 }
-                Rep have = op.resultReps().get(docIx++);
-                if (Primops.resultRepPoly(op.op().name(), i)) {
-                  if (want.isVoid() != have.isVoid()) {
-                    refuse("primop " + op.op().name() + " result " + i + " expects "
-                        + (want.isVoid() ? "void (State#)" : "non-void")
+              } else {
+                if (op.resultReps().size() != spec.resultSlots()) {
+                  refuse("primop " + op.op().name() + " with " + op.resultReps().size()
+                      + " results, expected " + spec.resultSlots() + " non-void");
+                }
+                reps(op.resultReps(), "result");
+                int docIx = 0;
+                for (int i = 0; i < spec.results(); i++) {
+                  Rep want = spec.resultReps().get(i);
+                  if (want.isVoid()) {
+                    continue;
+                  }
+                  Rep have = op.resultReps().get(docIx++);
+                  if (Primops.resultRepPoly(op.op().name(), i)) {
+                    if (want.isVoid() != have.isVoid()) {
+                      refuse("primop " + op.op().name() + " result " + i + " expects "
+                          + (want.isVoid() ? "void (State#)" : "non-void")
+                          + ", got " + have.name());
+                    }
+                  } else if (!Objects.equals(have, want)) {
+                    refuse("primop " + op.op().name() + " result " + i + " expects " + want.name()
                         + ", got " + have.name());
                   }
-                } else if (!Objects.equals(have, want)) {
-                  refuse("primop " + op.op().name() + " result " + i + " expects " + want.name()
-                      + ", got " + have.name());
                 }
               }
               for (int i = 0; i < op.args().size(); i++) {
@@ -3880,6 +3960,9 @@ public final class Admission {
           case "null-addr" -> List.of(Rep.ADDR);
           // ADR 0015 v5: admitted labels are ADDR-valued (lit() gates which).
           case "label" -> List.of(Rep.ADDR);
+          // D-080: rubbish carries its reps so the call check refuses a
+          // word-lane rubbish actual against a reference formal.
+          case "rubbish" -> la.lit().rubbishReps();
           default -> null;
         };
         case VarArg va -> {
@@ -4431,7 +4514,7 @@ public final class Admission {
         valueVar(f, env);
         return;
       }
-      Doc owner = program.get(f.module());
+      Doc owner = programDoc(f.module());
       if (owner == null || !owner.unit().equals(f.unit())) {
         refuse("call of " + f + " from unit " + f.unit() + ", which is not in the program");
       }

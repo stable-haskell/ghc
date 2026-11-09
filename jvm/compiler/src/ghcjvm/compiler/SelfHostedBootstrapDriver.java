@@ -286,6 +286,34 @@ public final class SelfHostedBootstrapDriver {
         }
         Map<String, byte[]> modEntries =
             Main.compileModule(admission, d, null, docPaths.get(modName), docBytes.get(modName), null);
+        // D-091: codegen refusals are recorded as refused verdicts in the
+        // emitted .link.json; count them so they are never silently
+        // packaged as REFUSED 0.
+        for (Map.Entry<String, byte[]> me : modEntries.entrySet()) {
+          if (!me.getKey().endsWith(".link.json")) {
+            continue;
+          }
+          Map<String, Object> manifest;
+          try {
+            Object parsed = CanonicalJson.parseCanonical(me.getValue(), me.getKey());
+            if (!(parsed instanceof Map<?, ?> mm)) {
+              continue;
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> cast = (Map<String, Object>) mm;
+            manifest = cast;
+          } catch (PruneError e) {
+            continue;
+          }
+          Object bindingsRaw = manifest.get("bindings");
+          if (bindingsRaw instanceof List<?> rows) {
+            for (Object row : rows) {
+              if (row instanceof Map<?, ?> rm && "refused".equals(rm.get("kind"))) {
+                refusedCount++;
+              }
+            }
+          }
+        }
         userEntries.putAll(modEntries);
       }
 
@@ -491,7 +519,9 @@ public final class SelfHostedBootstrapDriver {
     ProcessBuilder pb = new ProcessBuilder(cmd);
     pb.directory(repoRoot.toFile());
     pb.environment().clear();
-    pb.environment().put("PATH", toolsDir + java.io.File.pathSeparator + pyShimDir);
+    // D-096: failing Python shims precede toolsDir, matching
+    // runProcessWithFailingPython.
+    pb.environment().put("PATH", pyShimDir + java.io.File.pathSeparator + toolsDir);
     Path log = objDir.resolve("frontend.log");
     pb.redirectErrorStream(true);
     pb.redirectOutput(log.toFile());
@@ -979,42 +1009,53 @@ public final class SelfHostedBootstrapDriver {
       roots.add(rootKey);
       List<String> flushMatches = new ArrayList<>();
 
+      Map<String, String> bindingKind = new HashMap<>();
+      Map<String, Object> bindingRefsRaw = new HashMap<>();
+      Map<String, Object> staticArgsRaw = new HashMap<>();
       for (RawZipEntry le : linkEntries) {
         String path = le.name();
         Map<String, Object> doc =
             (Map<String, Object>) CanonicalJson.parseCanonical(le.payload(), path);
-        String mod = (String) doc.get("module");
+        // D-097: same preamble as prune.Pruner.readArchive.
+        Object modRaw = doc.get("module");
+        if (!(modRaw instanceof String mod) || mod.isEmpty()) {
+          throw new PruneError(path + ": missing module name");
+        }
         if (!seenModules.add(mod)) {
           throw new PruneError("duplicate manifest for module " + mod);
         }
-        List<Object> cons = (List<Object>) doc.get("constructors");
+        if (!"ghc-jvm-link".equals(doc.get("format"))
+            || !BigInteger.valueOf(2).equals(doc.get("version"))) {
+          throw new PruneError(path + ": expected ghc-jvm-link version 2");
+        }
+        Object abiRaw = doc.get("rts_abi");
+        if (!(abiRaw instanceof String abi) || abi.isEmpty()) {
+          throw new PruneError(path + ": missing RTS ABI");
+        }
+        if (!Abi.RTS_ABI.equals(abi)) {
+          throw new PruneError(path + ": RTS ABI mismatch");
+        }
+        Object consRaw = doc.get("constructors");
+        if (!(consRaw instanceof List<?> consList)) {
+          throw new PruneError(path + ": constructors must be an array");
+        }
+        List<Object> cons = (List<Object>) consRaw;
         for (Object c : cons) {
-          Map<String, Object> cm = (Map<String, Object>) c;
-          constructors.add(CanonicalJson.identityKey(cm.get("id"), path));
+          if (!(c instanceof Map<?, ?> cm)) {
+            throw new PruneError(path + ": constructor must be an object");
+          }
+          Map<String, Object> cmm = (Map<String, Object>) c;
+          constructors.add(CanonicalJson.identityKey(cmm.get("id"), path));
         }
 
-        Map<String, List<String>> staticDepsInMod = new HashMap<>();
         Object rawDefs = doc.get("static_defs");
         if (rawDefs instanceof List<?> rows) {
           for (Object r : rows) {
             if (r instanceof Map<?, ?> rm) {
               try {
                 String k = CanonicalJson.identityKey(rm.get("id"), mod);
-                List<String> sdeps = new ArrayList<>();
-                List<Object> args = (List<Object>) rm.get("args");
-                if (args != null) {
-                  for (Object argObj : args) {
-                    if (argObj instanceof Map<?, ?> am) {
-                      Object st = am.get("static");
-                      if (st instanceof Map<?, ?> stm
-                          && "binding".equals(stm.get("entity"))
-                          && !"constructor".equals(am.get("kind"))) {
-                        sdeps.add(CanonicalJson.identityKey(stm, k));
-                      }
-                    }
-                  }
-                }
-                staticDepsInMod.put(k, sdeps);
+                // D-093: record raw args; shape refused only when reached.
+                staticArgsRaw.put(k, rm.get("args"));
               } catch (PruneError ignored) {
                 // Opaque unkeyable static row.
               }
@@ -1022,10 +1063,21 @@ public final class SelfHostedBootstrapDriver {
           }
         }
 
-        List<Object> binds = (List<Object>) doc.get("bindings");
+        Object bindsRaw = doc.get("bindings");
+        if (!(bindsRaw instanceof List<?> bindsList)) {
+          throw new PruneError(path + ": bindings must be an array");
+        }
+        List<Object> binds = (List<Object>) bindsRaw;
         for (Object b : binds) {
+          if (!(b instanceof Map<?, ?> bmm)) {
+            throw new PruneError(path + ": binding must be an object");
+          }
           Map<String, Object> bm = (Map<String, Object>) b;
-          Map<String, Object> id = (Map<String, Object>) bm.get("id");
+          Object idRaw = bm.get("id");
+          if (!(idRaw instanceof Map<?, ?> idm)) {
+            throw new PruneError(path + ": binding must have an object id");
+          }
+          Map<String, Object> id = (Map<String, Object>) idm;
           String key = CanonicalJson.identityKey(id, path);
           if (ownerByBinding.put(key, mod) != null) {
             throw new PruneError(mod + ": duplicate binding identity " + key);
@@ -1036,40 +1088,11 @@ public final class SelfHostedBootstrapDriver {
               && !id.containsKey("ord")) {
             flushMatches.add(key);
           }
-          List<String> bdeps = new ArrayList<>();
-          List<String> cdeps = new ArrayList<>();
-          Object refsRaw = bm.get("refs");
-          // Same refusals as prune.Pruner.reachable: refs must be a
-          // list of binding/constructor maps (a static addr argument
-          // may omit refs). Anything else is refused, never skipped.
-          if (refsRaw instanceof List<?> refs) {
-            for (Object refObj : refs) {
-              if (!(refObj instanceof Map<?, ?> ref)) {
-                throw new PruneError("binding " + key + " has a non-object reference");
-              }
-              Object entity = ref.get("entity");
-              if ("binding".equals(entity)) {
-                bdeps.add(CanonicalJson.identityKey(ref, key));
-              } else if ("constructor".equals(entity)) {
-                cdeps.add(CanonicalJson.identityKey(ref, key));
-              } else {
-                throw new PruneError("binding " + key + " has an unsupported reference identity");
-              }
-            }
-          } else if (!"addr".equals(bm.get("kind"))) {
-            throw new PruneError("reachable binding " + key + " has no refs array");
-          }
-          if ("static".equals(bm.get("kind"))) {
-            List<String> sdeps = staticDepsInMod.get(key);
-            if (sdeps == null) {
-              throw new PruneError("missing static definition for " + key);
-            }
-            bdeps.addAll(sdeps);
-          }
-          bindingEdges.put(key, bdeps.toArray(String[]::new));
-          if (!cdeps.isEmpty()) {
-            ctorChecks.put(key, cdeps.toArray(String[]::new));
-          }
+          Object kindRaw = bm.get("kind");
+          bindingKind.put(key, kindRaw instanceof String s ? s : null);
+          // D-092: record refs raw; missing/non-list refs refused only when
+          // the binding is reached during the worklist walk below.
+          bindingRefsRaw.put(key, bm.get("refs"));
         }
       }
 
@@ -1090,19 +1113,79 @@ public final class SelfHostedBootstrapDriver {
         if (!reached.add(key)) {
           continue;
         }
-        String[] edges = bindingEdges.get(key);
-        if (edges == null) {
+        if (!bindingKind.containsKey(key)) {
           throw new PruneError("reachable binding is missing: " + key);
         }
-        String[] ctors = ctorChecks.get(key);
-        if (ctors != null) {
-          for (String ck : ctors) {
-            if (!constructors.contains(ck)) {
-              throw new PruneError("missing constructor " + ck);
+        String kind = bindingKind.get(key);
+        boolean isAddr = "addr".equals(kind);
+        Object refsRaw = bindingRefsRaw.get(key);
+        List<String> bdeps = new ArrayList<>();
+        List<String> cdeps = new ArrayList<>();
+        if (isAddr) {
+          if (refsRaw instanceof List<?> refs) {
+            for (Object refObj : refs) {
+              if (!(refObj instanceof Map<?, ?> ref)) {
+                throw new PruneError("binding " + key + " has a non-object reference");
+              }
+              Object entity = ref.get("entity");
+              if ("binding".equals(entity)) {
+                bdeps.add(CanonicalJson.identityKey(ref, key));
+              } else if ("constructor".equals(entity)) {
+                cdeps.add(CanonicalJson.identityKey(ref, key));
+              } else {
+                throw new PruneError("binding " + key + " has an unsupported reference identity");
+              }
+            }
+          }
+        } else {
+          // D-092: missing refs refused only when reached.
+          if (!(refsRaw instanceof List<?> refs)) {
+            throw new PruneError("reachable binding " + key + " has no refs array");
+          }
+          for (Object refObj : refs) {
+            if (!(refObj instanceof Map<?, ?> ref)) {
+              throw new PruneError("binding " + key + " has a non-object reference");
+            }
+            Object entity = ref.get("entity");
+            if ("binding".equals(entity)) {
+              bdeps.add(CanonicalJson.identityKey(ref, key));
+            } else if ("constructor".equals(entity)) {
+              cdeps.add(CanonicalJson.identityKey(ref, key));
+            } else {
+              throw new PruneError("binding " + key + " has an unsupported reference identity");
             }
           }
         }
-        Collections.addAll(work, edges);
+        if ("static".equals(kind)) {
+          if (!staticArgsRaw.containsKey(key)) {
+            throw new PruneError("missing static definition for " + key);
+          }
+          Object argsRaw = staticArgsRaw.get(key);
+          // D-093: missing/non-list args refused only when reached.
+          if (!(argsRaw instanceof List<?> argList)) {
+            throw new PruneError("static definition " + key + " has no args array");
+          }
+          for (Object argObj : argList) {
+            if (argObj instanceof Map<?, ?> am) {
+              Object st = am.get("static");
+              if (st instanceof Map<?, ?> stm
+                  && "binding".equals(stm.get("entity"))
+                  && !"constructor".equals(am.get("kind"))) {
+                bdeps.add(CanonicalJson.identityKey(stm, key));
+              }
+            }
+          }
+        }
+        for (String ck : cdeps) {
+          if (!constructors.contains(ck)) {
+            throw new PruneError("missing constructor " + ck);
+          }
+        }
+        bindingEdges.put(key, bdeps.toArray(String[]::new));
+        if (!cdeps.isEmpty()) {
+          ctorChecks.put(key, cdeps.toArray(String[]::new));
+        }
+        work.addAll(bdeps);
       }
 
       // Free temporary graph structures before Pass 2.

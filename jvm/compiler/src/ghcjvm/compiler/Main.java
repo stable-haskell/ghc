@@ -107,7 +107,7 @@ public final class Main {
       return usage("--jar and at least one document are required");
     }
     if (recordTargets != null) {
-      String collision = findRecordCollision(jar, docs, recordTargets);
+      String collision = findRecordCollision(jar, docs, bootDirs, recordTargets);
       if (collision != null) {
         return usage(collision);
       }
@@ -197,19 +197,25 @@ public final class Main {
       throws IOException, Json.Refused, Codegen.Failure {
     Map<String, Doc> program = new LinkedHashMap<>();
     for (Path bootDir : bootDirs) {
-      if (Files.isDirectory(bootDir)) {
-        List<Path> bootFiles;
-        try (var stream = Files.list(bootDir)) {
-          bootFiles =
-              stream
-                  .filter(p -> p.getFileName().toString().endsWith(".jstg.json"))
-                  .sorted()
-                  .toList();
+      // D-121: a --boot-docs path that is not an existing directory refuses.
+      if (!Files.isDirectory(bootDir)) {
+        throw new Json.Refused("--boot-docs path is not a directory: " + bootDir);
+      }
+      List<Path> bootFiles;
+      try (var stream = Files.list(bootDir)) {
+        bootFiles =
+            stream
+                .filter(p -> p.getFileName().toString().endsWith(".jstg.json"))
+                .sorted()
+                .toList();
+      }
+      for (Path bp : bootFiles) {
+        Doc bd = Reader.read(Files.readAllBytes(bp));
+        // D-121: duplicate boot modules refuse; boot modules occupy the program.
+        if (program.containsKey(bd.module())) {
+          throw new Json.Refused(bp.getFileName() + ": module " + bd.module() + " given twice");
         }
-        for (Path bp : bootFiles) {
-          Doc bd = Reader.read(Files.readAllBytes(bp));
-          program.put(bd.module(), bd);
-        }
+        program.put(bd.module(), bd);
       }
     }
     Map<String, Doc> userProgram = new LinkedHashMap<>();
@@ -238,7 +244,8 @@ public final class Main {
         // The reader recurses on expression depth (review AC13, F5): name the input.
         throw new Json.Refused(p.getFileName() + ": " + TOO_DEEP);
       }
-      if (userProgram.put(d.module(), d) != null || (bootDirs.isEmpty() && program.containsKey(d.module()))) {
+      // D-121: a user document collides with any existing boot/user module.
+      if (userProgram.put(d.module(), d) != null || program.containsKey(d.module())) {
         throw new Json.Refused(p.getFileName() + ": module " + d.module() + " given twice");
       }
       program.put(d.module(), d);
@@ -487,13 +494,33 @@ public final class Main {
    * Concurrently moving parents are out of scope: callers own a static
    * tree for the run. The native consumer always passes distinct owned
    * paths regardless. */
-  private static String findRecordCollision(Path jar, List<Path> docs, Path record) {
+  private static String findRecordCollision(
+      Path jar, List<Path> docs, List<Path> bootDirs, Path record) {
     try {
+      // D-123: boot .jstg.json inputs are inputs too; the record must not
+      // overwrite them.
+      List<Path> bootFiles = new ArrayList<>();
+      for (Path bootDir : bootDirs) {
+        if (Files.isDirectory(bootDir)) {
+          try (var stream = Files.list(bootDir)) {
+            bootFiles.addAll(
+                stream
+                    .filter(p -> p.getFileName().toString().endsWith(".jstg.json"))
+                    .sorted()
+                    .toList());
+          }
+        } else if (Files.exists(bootDir, LinkOption.NOFOLLOW_LINKS)) {
+          bootFiles.add(bootDir);
+        }
+      }
+      List<Path> inputs = new ArrayList<>(docs.size() + bootFiles.size());
+      inputs.addAll(docs);
+      inputs.addAll(bootFiles);
       Path owned = canonicalNamespace(record);
       if (owned.equals(canonicalNamespace(jar))) {
         return "--record-targets aliases --jar; refusing before mutation";
       }
-      for (Path doc : docs) {
+      for (Path doc : inputs) {
         if (owned.equals(canonicalNamespace(doc))) {
           return "--record-targets aliases an input document; refusing before mutation";
         }
@@ -502,7 +529,7 @@ public final class Main {
         if (Files.exists(jar) && Files.isSameFile(record, jar)) {
           return "--record-targets aliases --jar; refusing before mutation";
         }
-        for (Path doc : docs) {
+        for (Path doc : inputs) {
           if (Files.exists(doc) && Files.isSameFile(record, doc)) {
             return "--record-targets aliases an input document; refusing before mutation";
           }
@@ -891,17 +918,24 @@ public final class Main {
     if (parent != null) {
       Files.createDirectories(parent);
     }
-    Path tmp = jar.resolveSibling(jar.getFileName() + ".tmp");
-    try (OutputStream os = Files.newOutputStream(tmp);
-        ZipOutputStream zip = new ZipOutputStream(os)) {
-      for (Map.Entry<String, byte[]> e : new TreeMap<>(entries).entrySet()) {
-        ZipEntry z = new ZipEntry(e.getKey());
-        z.setTimeLocal(ENTRY_TIME);
-        zip.putNextEntry(z);
-        zip.write(e.getValue());
-        zip.closeEntry();
+    // D-120: unique sibling temp (JarAsm precedent); no fixed name is ever
+    // truncated and a failed move always cleans up.
+    Path tmp = Files.createTempFile(parent, jar.getFileName().toString(), ".tmp");
+    try {
+      try (OutputStream os = Files.newOutputStream(tmp);
+          ZipOutputStream zip = new ZipOutputStream(os)) {
+        for (Map.Entry<String, byte[]> e : new TreeMap<>(entries).entrySet()) {
+          ZipEntry z = new ZipEntry(e.getKey());
+          z.setTimeLocal(ENTRY_TIME);
+          zip.putNextEntry(z);
+          zip.write(e.getValue());
+          zip.closeEntry();
+        }
       }
+      Files.move(tmp, jar, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+          java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+    } finally {
+      Files.deleteIfExists(tmp);
     }
-    Files.move(tmp, jar, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
   }
 }

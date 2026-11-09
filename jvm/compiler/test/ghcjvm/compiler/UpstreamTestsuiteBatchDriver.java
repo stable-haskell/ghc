@@ -1129,8 +1129,9 @@ public final class UpstreamTestsuiteBatchDriver {
         bb.key = renderKey(entry.get("id"));
         bb.alwaysKeep = bb.key == null;
         bm.bindings.add(bb);
-        if (!bb.alwaysKeep && !idx.byKey.containsKey(bb.key)) {
-          idx.byKey.put(bb.key, bb);
+        // D-138: match prune.Pruner.readArchive: duplicate identities refuse.
+        if (!bb.alwaysKeep && idx.byKey.put(bb.key, bb) != null) {
+          throw new Json.Refused("duplicate binding identity " + bb.key);
         }
       }
       Object defsRaw = manifest.get("static_defs");
@@ -1162,23 +1163,10 @@ public final class UpstreamTestsuiteBatchDriver {
         bb.refKeys = bindingRefKeys(bb.entry, staticByKey);
       }
     }
-    // flushStdHandles + RTS exception CAF roots (no ord), mirroring prune_executable_metadata _roots.
-    Map<String, Set<String>> rootPairs =
-        Map.of(
-            "GHC.Internal.TopHandler", Set.of("flushStdHandles"),
-            "GHC.Internal.Exception.Type",
-                Set.of("underflowException", "overflowException", "divZeroException"),
-            "GHC.Internal.Control.Exception.Base", Set.of("nonTermination"),
-            "GHC.Internal.IO.Exception",
-                Set.of(
-                    "stackOverflow",
-                    "heapOverflow",
-                    "allocationLimitExceeded",
-                    "blockedIndefinitelyOnMVar",
-                    "blockedIndefinitelyOnSTM"));
+    // D-094: match prune.Pruner.roots: at most one unnumbered
+    // GHC.Internal.TopHandler.flushStdHandles root; no exception CAF roots.
     for (BootBinding bb : idx.byKey.values()) {
-      Set<String> wanted = rootPairs.get(bb.module);
-      if (wanted == null) {
+      if (!"GHC.Internal.TopHandler".equals(bb.module)) {
         continue;
       }
       Object idRaw = bb.entry.get("id");
@@ -1187,11 +1175,13 @@ public final class UpstreamTestsuiteBatchDriver {
       }
       Map<String, Object> id = (Map<String, Object>) idRaw;
       if (bb.module.equals(id.get("module"))
-          && id.get("name") instanceof String nm
-          && wanted.contains(nm)
+          && "flushStdHandles".equals(id.get("name"))
           && !id.containsKey("ord")) {
         idx.flushKeys.add(bb.key);
       }
+    }
+    if (idx.flushKeys.size() > 1) {
+      throw new Json.Refused("ambiguous GHC.Internal.TopHandler.flushStdHandles root");
     }
     for (BootManifest bm : idx.manifests.values()) {
       for (BootBinding bb : bm.bindings) {
@@ -1212,8 +1202,9 @@ public final class UpstreamTestsuiteBatchDriver {
         continue;
       }
       BootBinding bb = idx.byKey.get(k);
+      // D-139: match prune.Pruner.reachable: missing references refuse.
       if (bb == null) {
-        continue;
+        throw new Json.Refused("reachable binding is missing: " + k);
       }
       for (String rk : bb.refKeys) {
         if (!idx.flushReached.contains(rk)) {
@@ -1439,6 +1430,8 @@ public final class UpstreamTestsuiteBatchDriver {
       throws IOException {
     Set<String> reached = new HashSet<>(prune.flushReached);
     Deque<String> work = new ArrayDeque<>();
+    // D-139: test-owned binding keys excuse a missing boot entry.
+    Set<String> testKeys = new HashSet<>();
     for (Map.Entry<String, byte[]> e : emitted.entrySet()) {
       if (!e.getKey().endsWith(".link.json")) {
         continue;
@@ -1468,9 +1461,11 @@ public final class UpstreamTestsuiteBatchDriver {
         String k = renderKey(entry.get("id"));
         if (k != null) {
           work.push(k);
+          testKeys.add(k);
         }
         for (String rk : bindingRefKeys(entry, staticByKey)) {
           work.push(rk);
+          testKeys.add(rk);
         }
       }
       // Test static defs may name boot bindings not otherwise referenced;
@@ -1504,6 +1499,7 @@ public final class UpstreamTestsuiteBatchDriver {
             String sk = renderKey(st);
             if (sk != null) {
               work.push(sk);
+              testKeys.add(sk);
             }
           }
         }
@@ -1520,8 +1516,13 @@ public final class UpstreamTestsuiteBatchDriver {
         continue;
       }
       BootBinding bb = prune.byKey.get(k);
+      // D-139: missing boot references refuse unless the key is a test-owned
+      // binding (which the live pruner resolves in the test module).
       if (bb == null) {
-        continue;
+        if (testKeys.contains(k)) {
+          continue;
+        }
+        throw new IOException("reachable binding is missing: " + k);
       }
       for (String rk : bb.refKeys) {
         if (!reached.contains(rk)) {

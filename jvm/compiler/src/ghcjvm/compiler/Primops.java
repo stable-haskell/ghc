@@ -208,6 +208,9 @@ public final class Primops {
    */
   public static boolean resultRepPoly(String name, int i) {
     return switch (name) {
+      // D-119: control0# is bundle-aware (ContinuationFamily.emitControl):
+      // [], [LIFTED], [INT, DOUBLE, LIFTED], etc. are all polymorphic.
+      case "control0#" -> true;
       case "raise#" -> i == 0;
       case "raiseUnderflow#", "raiseOverflow#", "raiseDivZero#" -> i == 0;
       case "raiseIO#" -> i == 1;

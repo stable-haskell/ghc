@@ -31,6 +31,17 @@ public final class ClassLimits {
   public static final int INIT_BYTES_PER_BLOCK_MAX = 33;
 
   /**
+   * Worst-case {@code <init>} bytes per THUNK block: {@code dup}/{@code aload}
+   * (1) + 8x{@code ldc} (3 each worst case {@code ldc_w}; the THUNK path
+   * carries the proof bit instead of the kind constant) + {@code aload_0}
+   * (1) + {@code invokestatic} (3) + {@code aastore} (1) = 30. Any change to
+   * the per-block sequence must update this bound (derived from the shared
+   * emitter by {@code CompilerAbiCheck}, CS1-2, which measures the THUNK
+   * delta at exactly 30 B).
+   */
+  public static final int INIT_BYTES_PER_THUNK_BLOCK_MAX = 30;
+
+  /**
    * Worst-case per-CAF bytes: {@code aload} (1) + {@code ldc} index (3) +
    * {@code getstatic} (3) + {@code ldc} key (3) + {@code new} (3) + {@code dup}
    * (1) + {@code aload_0} (1) + {@code getfield} (3) + {@code ldc} label (3) +

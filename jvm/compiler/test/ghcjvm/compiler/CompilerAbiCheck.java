@@ -139,6 +139,9 @@ public final class CompilerAbiCheck {
     if (PerfCompilerTier1Check.run() != 0) {
       FAILURES.add("PerfCompilerTier1Check");
     }
+    if (PerfAndDefectsTier2Check.run() != 0) {
+      FAILURES.add("PerfAndDefectsTier2Check");
+    }
     if (FFIAdmissionCheck.run() != 0) {
       FAILURES.add("FFIAdmissionCheck");
     }

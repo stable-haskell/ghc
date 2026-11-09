@@ -103,6 +103,10 @@ public final class PlanDecode {
   private static Plan.PlanData decodeRoot(Map<String, Object> root) {
     exactKeys(root, TOP_KEYS, "plan");
     int schema = intVal(root.get("plan_schema"), "plan.plan_schema");
+    // D-098: plan_schema is non-negative (PlanFrame111.schemaInt precedent).
+    if (schema < 0) {
+      throw new PlanRefused("plan.plan_schema out of int range");
+    }
     Plan.Worker worker = worker(obj(root.get("worker"), "plan.worker"), "plan.worker");
     Plan.MethodBind method =
         method(obj(root.get("method"), "plan.method"));
@@ -711,7 +715,12 @@ public final class PlanDecode {
   }
 
   private static int intVal(Object v, String what) {
-    return (int) longVal(v, what);
+    // D-098: range-check before narrowing so 4294967297L cannot truncate to 1.
+    long n = longVal(v, what);
+    if (n < Integer.MIN_VALUE || n > Integer.MAX_VALUE) {
+      throw new PlanRefused(what + " out of int range");
+    }
+    return (int) n;
   }
 
   private static int slotInt(Object v, String what) {
