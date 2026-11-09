@@ -1814,17 +1814,19 @@ checkSavedRefPopWindows ctx owner maxLocals infos code =
       -- Force resumes carry the saved TVar in its Java local across the
       -- atom unbox and the empty-env worker capture into the guarded
       -- ref+word Apply chain: pop, store, the exact W1 unbox to a word
-      -- local (no calls), the exact empty-env Pap capture (empty word,
-      -- ref and tag arrays, the Pap descriptor static on the worker Info
-      -- name, the Pap <init> with arityLeft 3, stored to the action
-      -- slot), the result-resume pushInfo, then Apply.applyRef fed by
-      -- the fiber, the captured action slot and the SAME tv local. The
-      -- first call that can suspend is the applyRef with the tv as an
-      -- explicit operand, so the tv stays host-GC-rooted in its local
-      -- throughout. Every call between the store and the reload is
-      -- pinned by triple; anything else falls through to the refusal
-      -- below. The guarded ref+word chain past the applyRef stays
-      -- owned by the Apply status windows.
+      -- local (no calls), the exact empty-env Pap capture in either
+      -- admitted form (empty word, ref and tag arrays, the Pap
+      -- descriptor static on the worker Info name, the Pap <init> with
+      -- arityLeft 3, stored to the action slot; or the worker Info
+      -- through the admitted Pap.ofFunction triple, stored to an
+      -- action slot holding no live tv), the result-resume pushInfo,
+      -- then Apply.applyRef fed by the fiber, the captured action slot
+      -- and the SAME tv local. The first call that can suspend is the
+      -- applyRef with the tv as an explicit operand, so the tv stays
+      -- host-GC-rooted in its local throughout. Every call between the
+      -- store and the reload is pinned by triple; anything else falls
+      -- through to the refusal below. The guarded ref+word chain past
+      -- the applyRef stays owned by the Apply status windows.
       (FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
         : rest)
         | isForceTvCarryTail owner maxLocals local rest -> do
@@ -1852,21 +1854,48 @@ checkSavedRefPopWindows ctx owner maxLocals infos code =
 -- private handler force method emits between the saved-payload store
 -- and the @Apply.applyRef@ reload. The stored local is the tv; the
 -- tail must hold the atom unbox of @Fiber.r[0]@ to a bounded word
--- local (no calls), the exact empty-env @Pap@ capture (empty word,
--- ref and tag arrays into pairwise-distinct bounded scratch slots,
--- the worker @Info@ name through @Pap.descriptor@, the worker @Info@
--- through @Pap.\<init\>@ with arityLeft 3, stored to a bounded action
--- slot disjoint from the scratch), the result-resume @pushInfo@, and
--- finally @Apply.applyRef@ fed by the fiber, the captured action slot
--- and the same tv local. Only the three pinned calls may appear
--- between the store and the reload (descriptor static, Pap @\<init\>@,
--- result @pushInfo@, each matched by triple); the tv bound itself is
--- checked by the caller so the refusal names the tv local. Local-flow
--- pins (a JVM long occupies two locals) are checked separately in
--- 'checkForceTvCarryPins' so each aliasing shape refuses with its own
--- message.
+-- local (no calls), the exact empty-env @Pap@ capture in either
+-- admitted form (the cloning capture: empty word, ref and tag arrays
+-- into pairwise-distinct bounded scratch slots, the worker @Info@
+-- name through @Pap.descriptor@, the worker @Info@ through
+-- @Pap.\<init\>@ with arityLeft 3, stored to a bounded action slot
+-- disjoint from the scratch; or the shared-empty capture: the worker
+-- @Info@ through the admitted @Pap.ofFunction@ triple, stored to a
+-- bounded action slot holding no live tv), the result-resume
+-- @pushInfo@, and finally @Apply.applyRef@ fed by the fiber, the
+-- captured action slot and the same tv local. Only the pinned calls
+-- may appear between the store and the reload (descriptor static,
+-- Pap @\<init\>@ or @ofFunction@, result @pushInfo@, each matched by
+-- triple); the tv bound itself is checked by the caller so the
+-- refusal names the tv local. Local-flow pins (a JVM long occupies
+-- two locals) are checked separately in 'checkForceTvCarryPins' so
+-- each aliasing shape refuses with its own message.
 isForceTvCarryTail :: String -> Int -> Int -> [FinishedOp] -> Bool
 isForceTvCarryTail owner maxLocals tv rest = case rest of
+  (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    : FLdcInt 0 : FArrayLoad
+    : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
+    : FStoreWord word
+    : FLoadRef 0 : FGetField o1 n1 d1 : FLdcInt _ : FArrayLoad
+    : FInvokeStatic po pn pd
+    : FStoreRef action
+    : FLoadRef 1 : FLoadRef 0 : FGetField o3 n3 d3 : FLdcInt resultIdx : FArrayLoad
+    : FInvokeVirtual vo vn vd
+    : FLoadRef 1 : FLoadRef action2 : FLoadRef tv2
+    : FInvokeStatic fo fn fd : _)
+    | (o1, n1, d1) == (owner, "infos", "[Lghcjvm/rts/Info;")
+    , (o3, n3, d3) == (owner, "infos", "[Lghcjvm/rts/Info;")
+    , (po, pn, pd) == ( "ghcjvm.rts.Pap", "ofFunction"
+                      , "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
+    , (vo, vn, vd) == ("ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V")
+    , (fo, fn, fd) == ( "ghcjvm.rts.Apply", "applyRef"
+                      , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
+    , action2 == action
+    , tv2 == tv
+    , tv /= action
+    , resultIdx >= 0
+    , 2 <= word && word < maxLocals - 1
+    , 2 <= action && action < maxLocals -> True
   (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
     : FLdcInt 0 : FArrayLoad
     : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
@@ -1912,12 +1941,38 @@ isForceTvCarryTail owner maxLocals tv rest = case rest of
 -- pins close that window against the emitter slot plan (word long in
 -- 2\/3, capture scratch\/action in 4\/5\/6\/7, tv in 8): the stored tv
 -- must avoid BOTH word locals (a long occupies two slots), every
--- capture slot (words, refs, tags, action) must avoid BOTH live long
--- slots (the generic constructed-Pap pairwise scratch check is not
--- enough), and the later @Apply.applyWord@ must reload the SAME
--- earlier unboxed word local. Each shape refuses with its own message.
+-- capture slot of the cloning form (words, refs, tags, action) must
+-- avoid BOTH live long slots (the generic constructed-Pap pairwise
+-- scratch check is not enough; the shared-empty form has no scratch
+-- slots, only the tv-disjoint action slot), and the later
+-- @Apply.applyWord@ must reload the SAME earlier unboxed word local.
+-- Each shape refuses with its own message.
 checkForceTvCarryPins :: String -> Int -> [FinishedOp] -> Either String ()
 checkForceTvCarryPins ctx tv rest = case rest of
+  (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    : FLdcInt 0 : FArrayLoad
+    : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
+    : FStoreWord word
+    : FLoadRef 0 : FGetField _ _ _ : FLdcInt _ : FArrayLoad
+    : FInvokeStatic _ _ _
+    : FStoreRef action
+    : FLoadRef 1 : FLoadRef 0 : FGetField _ _ _ : FLdcInt _ : FArrayLoad
+    : FInvokeVirtual _ _ _
+    : FLoadRef 1 : FLoadRef _ : FLoadRef tvLocal
+    : FInvokeStatic _ _ _
+    : FDup : FLdcInt negTwo : FIAdd : FIfEq g1 : FIReturn : FLabel g1' : FPop
+    : FLoadRef 1 : FLoadRef 1 : FGetField bo bn bd : FLdcInt 0 : FArrayLoad
+    : FLoadWord wordReload
+    : FInvokeStatic wo wn wd : _)
+    | negTwo == -2 && g1 == g1'
+    , (bo, bn, bd) == ("ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;")
+    , (wo, wn, wd) == ("ghcjvm.rts.Apply", "applyWord", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")
+    , tvLocal == tv
+    , tv /= action -> do
+        unless (tv /= word && tv /= word + 1)
+          (Left ("saved REF force carry tv aliases the unboxed word locals at " ++ ctx))
+        unless (wordReload == word)
+          (Left ("saved REF force carry applyWord does not reload the unboxed word local at " ++ ctx))
   (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
     : FLdcInt 0 : FArrayLoad
     : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
@@ -2011,6 +2066,29 @@ checkApplyStatusWindows ctx owner moduleMethods code = mapM_ checkAt [0 .. lengt
       [(i + 23, action, arity, funIdx)
       | i <- [0 .. length code - 1]
       , Just (action, arity, funIdx) <- [constructedAt i]]
+    -- | Shared-empty-env Pap staging sites: the 6-op ofFunction window
+    -- the empty-sat lowering emits (action infos load prefix feeding
+    -- the admitted ofFunction triple, stored to the action slot). No
+    -- env arrays, no FNew, no clone: the canonical empty environment
+    -- is shared. The recorded arityLeft immediate of the cloning
+    -- window does not exist here; the worker row declaration supplies
+    -- the formal instead, and the identical contiguous Apply tail
+    -- below proves the chain. An unrelated ofFunction call elsewhere
+    -- never proves a chain on its own: the tail match ties the store
+    -- to the actual first-apply action slot, and the whole-method
+    -- absence of any cloning construction mirrors the cloning path's
+    -- uniqueness guard.
+    sharedEmptyPaps =
+      [(i + 5, action, funIdx)
+      | i <- [0 .. length code - 1]
+      , Just (action, funIdx) <- [sharedEmptyAt i]]
+    sharedEmptyAt i = case drop i code of
+      (FLoadRef 0 : FGetField o n d : FLdcInt funIdx : FArrayLoad
+        : FInvokeStatic po pn pd : FStoreRef action : _)
+        | (o, n, d) == (owner, "infos", "[Lghcjvm/rts/Info;")
+        , (po, pn, pd) == papTriple
+        , action >= 2 -> Just (action, funIdx)
+      _ -> Nothing
     constructedAt i = case drop i code of
       (FNewWordArray 0 : FStoreRef ws
         : FNewRefArray 0 : FStoreRef rs
@@ -2093,6 +2171,15 @@ checkApplyStatusWindows ctx owner moduleMethods code = mapM_ checkAt [0 .. lengt
       , length [() | FInvokeSpecial o n d <- code, (o,n,d) == papInitTriple] == 1
       , Just formal <- [workerFormal funIdx]
       , formal == arity
+      , arity == 2 || arity == 3
+      , Just cover <- [chainCover s action arity]
+      ]
+      ++ concat
+      [ cover
+      | (s, action, funIdx) <- sharedEmptyPaps
+      , length [() | FNew cls <- code, cls == "ghcjvm.rts.Pap"] == 0
+      , length [() | FInvokeSpecial o n d <- code, (o,n,d) == papInitTriple] == 0
+      , Just arity <- [workerFormal funIdx]
       , arity == 2 || arity == 3
       , Just cover <- [chainCover s action arity]
       ]

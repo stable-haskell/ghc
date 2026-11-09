@@ -39,6 +39,7 @@ main = do
   atomicEntryAdmission
   stagedApplyGuard
   constructedPapStaging
+  sharedEmptyPapStaging
   tvarObserveWindow
   forceTvCarryWindow
   byteStoreRow
@@ -1804,6 +1805,117 @@ constructedPapStaging = do
   assert "guarded applies without any Pap construction refuse"
     (isLeft (run [entryInfo, worker2] noPapTail 8))
 
+-- | Shared-empty-env Pap staging: the empty-sat lowering shares the
+-- runtime's canonical empty environment through the admitted
+-- @Pap.ofFunction@ triple over the action row (no env arrays, no
+-- @FNew@, no clone), then stages it through the same [word]
+-- (arityLeft 2) or [ref,word] (arityLeft 3) Apply chain the cloning
+-- path proves: exact guards, Fiber.r[0] stage targets and an
+-- immediately returned final applyVoid. The standalone positives
+-- below mirror the force streams with the 6-op ofFunction
+-- construction in place of the 24-op cloning window; the worker
+-- FUNCTION row rides in-method because the standalone run supplies
+-- no sibling module methods, while the real join resolves it across
+-- the module. Each refusal flips exactly one shared-empty rule
+-- (first-apply target, word operand, guard edge/constant, final
+-- void, resume install, store-to-target overwrite, subsequent
+-- target, worker kind/formal/declaration, ofFunction triple,
+-- action slot floor, cloning intrusion, second-stage feed, gap).
+-- No JVM execution: structural facts about validation only.
+sharedEmptyPapStaging :: IO ()
+sharedEmptyPapStaging = do
+  let (provided, labelMap) = pools
+      reserveSegment = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
+      failed = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+      pushInfo = FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+      popR = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+      applyRef = FInvokeStatic "ghcjvm.rts.Apply" "applyRef"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+      applyWord = FInvokeStatic "ghcjvm.rts.Apply" "applyWord"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"
+      applyVoid = FInvokeStatic "ghcjvm.rts.Apply" "applyVoid"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
+      rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+      w1 = "ghcjvm.rts.Con$W1"
+      ofFunction = FInvokeStatic "ghcjvm.rts.Pap" "ofFunction"
+        "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
+      papDesc = FInvokeStatic "ghcjvm.rts.Pap" "descriptor"
+        "(Ljava/lang/String;)Lghcjvm/rts/Info;"
+      guard ok = [FDup, FLdcInt (-2), FIAdd, FIfEq ok, FIReturn, FLabel ok, FPop]
+      ldInfo idx =
+        [ FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt idx, FArrayLoad ]
+      ofConstruct worker action = ldInfo worker ++ [ofFunction, FStoreRef action]
+      bankRef0 = [FLoadRef 1, rBank, FLdcInt 0, FArrayLoad]
+      forceInfo = MethodInfo 0 ReturnPoint "b0" 1 0 1 0 0 False
+      entryInfo = MethodInfo 0 Function "b0" 1 0 0 0 0 False
+      worker2 = MethodInfo 7 Function "w" 2 0 0 0 0 False
+      worker3 = MethodInfo 7 Function "w" 3 0 0 0 0 False
+      sharedForce =
+        [ FLabel "b0"
+        , FLoadRef 1, FLdcInt 0, FLdcInt 1, reserveSegment, FIfNe "b0ok"
+        , FLoadRef 1, failed, FIReturn, FLabel "b0ok"
+        , FLoadRef 1, popR, FPop
+        ] ++ bankRef0 ++
+        [ FCheckCast w1, FGetField w1 "w0" "J", FStoreWord 2
+        ] ++ ofConstruct 7 7 ++
+        [ FLoadRef 1 ] ++ ldInfo 3 ++ [ pushInfo
+        , FLoadRef 1, FLoadRef 7, FLoadWord 2, applyWord
+        ] ++ guard "b0g1" ++
+        [ FLoadRef 1 ] ++ bankRef0 ++
+        [ applyVoid, FIReturn ]
+      sharedNested =
+        [ FLabel "b0" ] ++ ofConstruct 7 7 ++
+        [ FLoadRef 1 ] ++ ldInfo 3 ++ [ pushInfo
+        , FLoadRef 1, FLoadRef 7, FLoadRef 8, applyRef
+        ] ++ guard "b0g1" ++
+        [ FLoadRef 1 ] ++ bankRef0 ++ [ FLoadWord 2, applyWord
+        ] ++ guard "b0g2" ++
+        [ FLoadRef 1 ] ++ bankRef0 ++
+        [ applyVoid, FIReturn ]
+      method infos code locals = FinishedMethod
+        vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" docHash srcHash locals infos code
+      run infos code locals =
+        let m = method infos code locals
+        in validateFinishedMethod provided labelMap [m] m
+      runH = run [forceInfo, worker2]
+      runN = run [entryInfo, worker3]
+  assert "shared-empty Pap admits the force word chain over ofFunction"
+    (runH sharedForce 8 == Right ())
+  assert "shared-empty Pap admits the ref+word Apply tail over ofFunction"
+    (runN sharedNested 9 == Right ())
+  assert "shared-empty chain with an altered first-apply target refuses"
+    (isLeft (runH (replaceAt 33 (FLoadRef 5) sharedForce) 8))
+  assert "shared-empty chain with an altered word operand refuses"
+    (isLeft (runH (replaceAt 34 (FLoadRef 2) sharedForce) 8))
+  assert "shared-empty chain with a retargeted guard edge refuses"
+    (isLeft (runH (replaceAt 39 (FIfEq "b0ok") sharedForce) 8))
+  assert "shared-empty chain with an altered guard constant refuses"
+    (isLeft (runH (replaceOp (FLdcInt (-2)) (FLdcInt (-3)) sharedForce) 8))
+  assert "shared-empty chain with a non-immediate final void refuses"
+    (isLeft (runH (replaceAt 49 FPop sharedForce) 8))
+  assert "shared-empty chain without its resume install refuses"
+    (isLeft (runH (take 26 sharedForce ++ drop 32 sharedForce) 8))
+  assert "shared-empty chain with its action slot overwritten before the stage refuses"
+    (isLeft (runH (take 26 sharedForce ++ [FStoreRef 7] ++ drop 26 sharedForce) 8))
+  assert "shared-empty chain with a non-r0 subsequent target refuses"
+    (isLeft (runH (replaceAt 46 (FLdcInt 1) sharedForce) 8))
+  assert "shared-empty chain with a non-FUNCTION worker refuses"
+    (isLeft (run [forceInfo, worker2 { miKind = ReturnPoint }] sharedForce 8))
+  assert "shared-empty chain with a mismatched worker formal refuses"
+    (isLeft (run [forceInfo, worker2 { miFormalArity = 3 }] sharedForce 8))
+  assert "shared-empty chain with an undeclared worker row refuses"
+    (isLeft (runH (replaceOp (FLdcInt 7) (FLdcInt 9) sharedForce) 8))
+  assert "shared-empty chain with a swapped construction triple refuses"
+    (isLeft (runH (replaceAt 24 papDesc sharedForce) 8))
+  assert "shared-empty chain with a receiver action slot refuses"
+    (isLeft (runH (replaceAt 25 (FStoreRef 1) sharedForce) 8))
+  assert "shared-empty chain with a cloning intrusion refuses"
+    (isLeft (runH (take 20 sharedForce ++ [FNew "ghcjvm.rts.Pap"] ++ drop 20 sharedForce) 8))
+  assert "shared-empty ref chain with an altered second-stage feed refuses"
+    (isLeft (runN (replaceAt 29 (FLoadRef 2) sharedNested) 9))
+  assert "shared-empty chain with a gap between stages refuses"
+    (isLeft (runN (take 24 sharedNested ++ [FLoadRef 2] ++ drop 24 sharedNested) 9))
+
 -- | Saved-ref TVar observe window: force-read resumes observe the saved
 -- TVar through checkcast TVar into exactly one Stm.readTVarIO call
 -- whose result is stored, straight-line or after the stable reserve.
@@ -1964,4 +2076,55 @@ forceTvCarryWindow = do
       == Left ("saved REF force carry capture slot aliases the live word locals at method(hs/u/M.b0)"))
   assert "saved REF force carry with applyWord loading a different word local refuses"
     (run (replaceOp (FLoadWord 2) (FLoadWord 3) force) 9
+      == Left ("saved REF force carry applyWord does not reload the unboxed word local at method(hs/u/M.b0)"))
+  let ofFunction = FInvokeStatic "ghcjvm.rts.Pap" "ofFunction"
+        "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
+      ofConstruct funIdx action = ldInfo funIdx ++ [ofFunction, FStoreRef action]
+      forceShared =
+        [ FLabel "b0"
+        , FLoadRef 1, FLdcInt 0, FLdcInt 1, reserveSegment, FIfNe "b0ok"
+        , FLoadRef 1, failed, FIReturn, FLabel "b0ok"
+        , FLoadRef 1, popR, FPop
+        , FLoadRef 1, popR, FStoreRef 8
+        ] ++ bankRef0 ++
+        [ FCheckCast w1, FGetField w1 "w0" "J", FStoreWord 2
+        ] ++ ofConstruct 7 7 ++
+        [ FLoadRef 1 ] ++ ldInfo 3 ++ [ pushInfo
+        , FLoadRef 1, FLoadRef 7, FLoadRef 8, applyRef
+        ] ++ guard "b0g1" ++
+        [ FLoadRef 1 ] ++ bankRef0 ++
+        [ FLoadWord 2, applyWord
+        ] ++ guard "b0g2" ++
+        [ FLoadRef 1 ] ++ bankRef0 ++
+        [ applyVoid, FIReturn ]
+      straightShared =
+        [FLabel "b0", FLoadRef 1, popR, FPop] ++ drop 13 forceShared
+      workerFormal2 = FinishedMethod
+        vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 2
+        [worker3 { miFormalArity = 2 }]
+        [FLabel "w", FLdcInt 1, FIReturn]
+  assert "saved REF force carry validates the shared-empty force shape"
+    (run forceShared 9 == Right ())
+  assert "saved REF force carry validates the shared-empty straight-line shape"
+    (run straightShared 9 == Right ())
+  assert "saved REF force carry shared-empty reloaded from another local refuses"
+    (isLeft (run (replaceAt 37 (FLoadRef 6) forceShared) 9))
+  assert "saved REF force carry shared-empty with a forged intervening call refuses"
+    (isLeft (run (take 27 forceShared ++ [papDesc] ++ drop 27 forceShared) 9))
+  assert "saved REF force carry shared-empty without the atom unbox refuses"
+    (isLeft (run (take 20 forceShared ++ drop 22 forceShared) 9))
+  assert "saved REF force carry shared-empty feeding a different action refuses"
+    (isLeft (run (replaceAt 36 (FLoadRef 4) forceShared) 9))
+  assert "saved REF force carry shared-empty with a non-tv ref operand refuses"
+    (isLeft (run (replaceAt 37 (FLoadWord 2) forceShared) 9))
+  assert "saved REF force carry shared-empty with a mismatched worker formal refuses"
+    (isLeft (let m = method forceShared 9
+             in validateFinishedMethod provided labelMap [workerFormal2, m] m))
+  assert "saved REF force carry shared-empty with tv aliased onto the word second half refuses"
+    (run (replaceOp (FStoreRef 8) (FStoreRef 3) (replaceOp (FLoadRef 8) (FLoadRef 3) forceShared)) 9
+      == Left ("saved REF force carry tv aliases the unboxed word locals at method(hs/u/M.b0)"))
+  assert "saved REF force carry shared-empty with tv aliased onto the action slot refuses"
+    (isLeft (run (replaceOp (FStoreRef 8) (FStoreRef 7) (replaceOp (FLoadRef 8) (FLoadRef 7) forceShared)) 9))
+  assert "saved REF force carry shared-empty with applyWord loading a different word local refuses"
+    (run (replaceOp (FLoadWord 2) (FLoadWord 3) forceShared) 9
       == Left ("saved REF force carry applyWord does not reload the unboxed word local at method(hs/u/M.b0)"))
