@@ -68,16 +68,35 @@ class CampaignExecutionTests(unittest.TestCase):
             self.assertTrue(sample.get("measurement_eligible"))
             self.assertIn("cell_key", sample)
             self.assertIsNotNone(sample.get("cell_key"))
-        # The JVM toolchains are genuinely absent here: only the missing
-        # runtime/compiler records a missing-prerequisite, never native.
-        jvm_missing = [
+        # JVM runtimes either execute via the full Java backend (when the
+        # prebuilt toolchain is present) or report missing-prerequisite
+        # for exactly the missing toolchain -- never a crash, and native
+        # availability never depends on JVM toolchain presence.
+        jvm_samples = [
             s for s in samples
             if s.get("runtime") in ("temurin", "graalvm")
-            and s.get("outcome", {}).get("kind") == "missing-prerequisite"
         ]
-        self.assertGreater(
-            len(jvm_missing), 0, "absent JVM toolchain is reported"
+        self.assertGreater(len(jvm_samples), 0, "JVM runtimes are covered")
+        for sample in jvm_samples:
+            self.assertIn(
+                sample.get("outcome", {}).get("kind"),
+                ("exit", "missing-prerequisite"),
+            )
+        jvm_exits = [
+            s for s in jvm_samples
+            if s.get("outcome", {}).get("kind") == "exit"
+        ]
+        jvm_missing = [
+            s for s in jvm_samples
+            if s.get("outcome", {}).get("kind") == "missing-prerequisite"
+        ]
+        self.assertTrue(
+            jvm_exits or jvm_missing,
+            "JVM runtimes either execute or report missing-prerequisite",
         )
+        for sample in jvm_exits:
+            self.assertIsInstance(sample.get("wall_ns"), int)
+            self.assertGreater(sample["wall_ns"], 0)
         self.assertFalse(
             [
                 s for s in samples

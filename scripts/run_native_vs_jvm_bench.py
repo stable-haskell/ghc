@@ -43,12 +43,17 @@ from collectors import (  # noqa: E402
     split_daemon_accounting,
 )
 from compile_adapters import (  # noqa: E402
+    BUILD_ROOT as FULL_BACKEND_BUILD_ROOT,
     COMPILERS,
+    SOURCE_REPO as FULL_BACKEND_SOURCE_REPO,
     CompileRefused,
+    FullBackendDriver,
     artifact_footprint,
     build_command,
     build_composite_steps,
+    generate_exports_stub_text,
     jvm_profile_defines,
+    package_self_contained_jar,
     resolve_toolchain,
 )
 from protocol import (  # noqa: E402
@@ -222,6 +227,214 @@ def harness_include_dirs(cell: dict) -> list[Path]:
     return dirs
 
 
+_FULL_BACKEND_DRIVER: FullBackendDriver | None = None
+_FULL_BACKEND_DRIVER_JAVA: str | None = None
+
+
+def get_full_backend_driver(java: str) -> FullBackendDriver:
+    """Return the shared warm batch driver, starting it once per campaign."""
+    global _FULL_BACKEND_DRIVER, _FULL_BACKEND_DRIVER_JAVA
+    if _FULL_BACKEND_DRIVER is not None:
+        if _FULL_BACKEND_DRIVER_JAVA == java:
+            return _FULL_BACKEND_DRIVER
+        try:
+            _FULL_BACKEND_DRIVER.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        _FULL_BACKEND_DRIVER = None
+    driver = FullBackendDriver(java=java)
+    driver.start()
+    _FULL_BACKEND_DRIVER = driver
+    _FULL_BACKEND_DRIVER_JAVA = java
+    return driver
+
+
+def stop_full_backend_driver() -> None:
+    global _FULL_BACKEND_DRIVER, _FULL_BACKEND_DRIVER_JAVA
+    driver, _FULL_BACKEND_DRIVER = _FULL_BACKEND_DRIVER, None
+    _FULL_BACKEND_DRIVER_JAVA = None
+    if driver is not None:
+        try:
+            driver.stop()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _stage_full_backend_sources(
+    cell: dict, build_dir: Path
+) -> tuple[Path, list[Path], list[Path]]:
+    """Copy benchmark Haskell (and FFI C) sources into isolated scratch."""
+    import shutil as _shutil
+
+    staging = build_dir / "full-backend-staging"
+    if staging.exists():
+        _shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True, exist_ok=True)
+    harness_hs = HARNESS_DIR / "BenchmarkHarness.hs"
+    if harness_hs.is_file():
+        _shutil.copy2(harness_hs, staging / "BenchmarkHarness.hs")
+    if cell["id"] == "compile-module-graph":
+        main_hs = materialize_module_graph(cell, build_dir)
+        srcgen = main_hs.parent
+        for hs in sorted(srcgen.glob("*.hs")):
+            if hs.name != "generate_modules.py":
+                _shutil.copy2(hs, staging / hs.name)
+    else:
+        src_dir = SUITE_DIR / cell["path"]
+        for hs in sorted(src_dir.glob("*.hs")):
+            _shutil.copy2(hs, staging / hs.name)
+        for extra in sorted(src_dir.glob("*.h")):
+            _shutil.copy2(extra, staging / extra.name)
+        for extra in sorted(src_dir.glob("*.c")):
+            _shutil.copy2(extra, staging / extra.name)
+    if cell["id"] == "json-parse-render":
+        json_hs = ROOT / "native-hs" / "jstg-reader" / "Jstg" / "Json.hs"
+        if json_hs.is_file():
+            dest = staging / "Jstg" / "Json.hs"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            _shutil.copy2(json_hs, dest)
+    hs_files = sorted(staging.glob("*.hs"))
+    hs_files += sorted((staging / "Jstg").glob("*.hs")) if (
+        staging / "Jstg"
+    ).exists() else []
+    c_files = sorted(staging.glob("*.c"))
+    return staging, hs_files, c_files
+
+
+def _run_full_backend_frontend(
+    staging: Path,
+    hs_files: list[Path],
+    opt: str,
+    build_dir: Path,
+    driver: FullBackendDriver,
+) -> tuple[Path, Path, list[Path]]:
+    """Run the pinned frontend; return (jstg_dir, ghc_dir, emitted)."""
+    import os as _os
+    import subprocess as _subprocess
+
+    jstg_dir = build_dir / "full-backend-jstg"
+    ghc_dir = build_dir / "full-backend-ghc"
+    jstg_dir.mkdir(parents=True, exist_ok=True)
+    ghc_dir.mkdir(parents=True, exist_ok=True)
+    for old in jstg_dir.glob("*.jstg.json"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    frontend = driver.info.get("frontend") if driver.info else None
+    if not frontend or not Path(frontend).is_file():
+        frontend = str(FULL_BACKEND_BUILD_ROOT / "frontend" / "bin"
+                       / "ghc-jvm-frontend")
+    env = dict(_os.environ)
+    try:
+        tools_dir = (
+            FULL_BACKEND_BUILD_ROOT / "boot-archive"
+            / "frontend-tools-path.txt"
+        ).read_text(encoding="utf-8").strip().splitlines()[0].strip()
+        if tools_dir:
+            env["PATH"] = tools_dir + _os.pathsep + env.get("PATH", "")
+    except (OSError, IndexError):
+        pass
+    level = opt if opt in ("O0", "O1", "O2") else "O1"
+    argv = [
+        str(frontend), "--jstg-out", str(jstg_dir), "-no-link",
+        "-outputdir", str(ghc_dir), f"-i{staging}", f"-{level}",
+        *[str(p) for p in hs_files],
+    ]
+    try:
+        proc = _subprocess.run(
+            argv, capture_output=True, timeout=120.0, cwd=str(staging),
+            env=env,
+        )
+    except (_subprocess.TimeoutExpired, OSError) as exc:
+        raise CompileRefused(f"full-backend frontend failed: {exc}")
+    if proc.returncode != 0:
+        tail = proc.stderr.decode("utf-8", "replace")[-500:]
+        raise CompileRefused(f"full-backend frontend failed: {tail}")
+    emitted = sorted(jstg_dir.glob("*.jstg.json"))
+    if not emitted:
+        raise CompileRefused("full-backend frontend produced no JSTG")
+    return jstg_dir, ghc_dir, emitted
+
+
+def _compile_full_backend_c(
+    staging: Path,
+    ghc_dir: Path,
+    jstg_dir: Path,
+    c_files: list[Path],
+    build_dir: Path,
+) -> Path | None:
+    """Compile companion C sources + exports stub into libffi_helper.dylib."""
+    import subprocess as _subprocess
+
+    if not c_files:
+        return None
+    headers: list[str] = []
+    for search in (ghc_dir, jstg_dir):
+        try:
+            names = sorted(search.glob("*_stub.h"))
+        except OSError:
+            names = []
+        for header in names:
+            try:
+                headers.append(header.read_text(encoding="utf-8"))
+            except OSError:
+                pass
+    stub_text = generate_exports_stub_text(headers)
+    stub_c = staging / "ghc_jvm_exports_stub.c"
+    stub_c.write_text(stub_text, encoding="utf-8")
+    dylib = build_dir / "libffi_helper.dylib"
+    argv = [
+        "/usr/bin/cc", "-dynamiclib", "-O1", "-Wno-everything",
+        f"-I{FULL_BACKEND_SOURCE_REPO / 'include'}",
+        f"-I{staging}", f"-I{ghc_dir}",
+        *[str(p) for p in c_files], str(stub_c), "-o", str(dylib),
+    ]
+    try:
+        proc = _subprocess.run(argv, capture_output=True, timeout=120.0)
+    except (_subprocess.TimeoutExpired, OSError) as exc:
+        raise CompileRefused(f"full-backend C compile failed: {exc}")
+    if proc.returncode != 0 or not dylib.is_file():
+        tail = proc.stderr.decode("utf-8", "replace")[-500:]
+        raise CompileRefused(f"full-backend C compile failed: {tail}")
+    return dylib
+
+
+def build_full_backend_program(
+    cell: dict,
+    *,
+    opt: str,
+    build_dir: Path,
+    out_jar: Path,
+    driver: FullBackendDriver,
+) -> dict:
+    """Stage, frontend, batch-compile, and package one benchmark program."""
+    staging, hs_files, c_files = _stage_full_backend_sources(cell, build_dir)
+    if not hs_files:
+        raise CompileRefused("full-backend found no Haskell sources")
+    _jstg_dir, ghc_dir, emitted = _run_full_backend_frontend(
+        staging, hs_files, opt, build_dir, driver
+    )
+    raw_jar = build_dir / "raw_program.jar"
+    test_id = f"{cell['id']}:{cell['variant']}:{opt}"
+    try:
+        response = driver.compile(test_id, emitted, raw_jar)
+    except CompileRefused:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise CompileRefused(f"full-backend batch compile failed: {exc}")
+    if response.get("status") != "ok" or not raw_jar.is_file():
+        raise CompileRefused(
+            "full-backend batch compile refused: "
+            f"{response.get('status')}: {response.get('message')}"
+        )
+    user_dylib = _compile_full_backend_c(
+        staging, ghc_dir, _jstg_dir, c_files, build_dir
+    )
+    package_self_contained_jar(raw_jar, out_jar, user_dylib=user_dylib)
+    return response
+
+
 def compile_cell(
     cell: dict,
     *,
@@ -311,6 +524,12 @@ def compile_cell(
                 output=build_dir / "program", opt=opt,
                 include_dirs=includes, profile=profile,
             )
+            # Companion C helpers (e.g. ffi_helper.c) link into the
+            # native program exactly as into the JVM dylib; without them
+            # the native link fails on undefined C symbols.
+            if cell["id"] != "compile-module-graph":
+                for c_src in sorted((SUITE_DIR / cell["path"]).glob("*.c")):
+                    argv.append(str(c_src))
             outcome = _timed(argv)
         elif compiler in ("jvm-stage1-cli", "jvm-ghcd"):
             tool = resolve_toolchain(stage1 or "jvm-unknown-java25-ghc", name=compiler)
@@ -319,6 +538,7 @@ def compile_cell(
                 output=build_dir / "program.jar", opt=opt,
                 repo_root=repo_root,
                 socket=out_dir / "ghcd.sock", profile=profile,
+                include_dirs=harness_include_dirs(cell),
             )
             outcome = _timed(argv)
         elif compiler == "jvm-stage2" and scope == "source_composite":
@@ -361,6 +581,30 @@ def compile_cell(
                 scope="backend", prune=prune, profile=profile,
             )
             outcome = _timed(argv)
+        elif compiler == "jvm-full-backend":
+            start_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
+            try:
+                driver = get_full_backend_driver(java)
+                out_jar = build_dir / "program.jar"
+                response = build_full_backend_program(
+                    cell, opt=opt, build_dir=build_dir,
+                    out_jar=out_jar, driver=driver,
+                )
+                wall_ns = (
+                    time.clock_gettime(time.CLOCK_MONOTONIC) - start_ns
+                )
+                outcome = {
+                    "wall_ns": wall_ns,
+                    "exit_code": 0,
+                    "status": "ok",
+                    "modules": response.get("modules", []),
+                }
+            except CompileRefused as exc:
+                raise exc
+            except Exception as exc:  # noqa: BLE001
+                raise CompileRefused(
+                    f"jvm-full-backend failed: {exc}"
+                )
         else:
             tool = resolve_toolchain(stage1 or "jvm-unknown-java25-ghc", name=compiler)
             argv = build_command(
@@ -396,8 +640,21 @@ def compile_cell(
 
 
 def jvm_runtime_argv(java: str, program: Path, profile: str) -> list[str]:
-    """Launch argv for a JVM program JAR under the campaign profile."""
-    return [java, *jvm_profile_defines(profile), "-jar", str(program)]
+    """Launch argv for a JVM program JAR under the campaign profile.
+
+    JarMain runs directly in-process (re-exec grants present), with FFM
+    native access on JDK 25 and the campaign profile flags. The profile
+    defines already carry the correct allowUserFfi value (native=true,
+    pure=false), so no unconditional override is appended.
+    """
+    return [
+        java, "-Xrs", "-Dghcjvm.reexec.granted=1",
+        *jvm_profile_defines(profile),
+        "--enable-native-access=ALL-UNNAMED",
+        "-Dghcjvm.allowUserFfi=true" if profile == "native"
+        else "-Dghcjvm.allowUserFfi=false",
+        "-Xmx1g", "-jar", str(program),
+    ]
 
 
 def run_cold_cell(
@@ -509,6 +766,7 @@ def summarize_cells(
     *,
     threshold: float,
     jfr_threshold: float,
+    runtimes: tuple[str, ...] | list[str] | None = None,
 ) -> list[dict]:
     """Paired-block ratios, bootstrap CIs, and materiality labels (Section 7).
 
@@ -517,13 +775,19 @@ def summarize_cells(
     runtime pairing native against that runtime; every cell carries its full
     cell_key so --compare matches accurately. Unpaired sides yield real
     per-runtime statistics with an unresolved classification and a note,
-    never invented ratios.
+    never invented ratios. When ``runtimes`` is given, only the active JVM
+    runtimes are emitted (e.g. ``--jvm temurin`` emits temurin only);
+    the default preserves JVM_RUNTIMES for existing unit tests.
     """
+    active = tuple(runtimes) if runtimes is not None else JVM_RUNTIMES
+    wanted = tuple(r for r in active if r in JVM_RUNTIMES)
+    if not wanted:
+        wanted = JVM_RUNTIMES
     cells = []
     for key, series in samples_by_cell.items():
         benchmark, variant, mode, opt = key.split(":")
         meta = cell_meta.get(key, {})
-        for jvm_runtime in JVM_RUNTIMES:
+        for jvm_runtime in wanted:
             native = series.get("native", [])
             jvm = series.get(jvm_runtime, [])
             n = min(len(native), len(jvm))
@@ -565,21 +829,34 @@ def summarize_cells(
                     jfr_triggered=False,
                 )
             else:
-                ratios = paired_ratios(
-                    [b["jvm"] for b in complete],
-                    [b["native"] for b in complete],
-                )
-                ratio = log_mean_ratio(ratios)
-                ci_lo, ci_hi = block_bootstrap_ci(ratios, seed=0xC10C)
-                cell.update(
-                    ratio=ratio, ci_lo=ci_lo, ci_hi=ci_hi,
-                    classification=classify_compare(
-                        ci_lo, ci_hi, threshold=threshold
-                    ),
-                    jfr_triggered=should_trigger_jfr(
-                        ratio, ci_lo, ci_hi, threshold=jfr_threshold
-                    ),
-                )
+                try:
+                    ratios = paired_ratios(
+                        [b["jvm"] for b in complete],
+                        [b["native"] for b in complete],
+                    )
+                    ratio = log_mean_ratio(ratios)
+                    ci_lo, ci_hi = block_bootstrap_ci(ratios, seed=0xC10C)
+                except ValueError as exc:
+                    # Degenerate fork statistics (e.g. a zero-work kernel
+                    # timing 0ns) admit no ratio; report unresolved with a
+                    # note instead of aborting the campaign or inventing
+                    # a ratio.
+                    cell.update(
+                        ratio=None, ci_lo=None, ci_hi=None,
+                        classification="unresolved",
+                        note=f"degenerate fork statistics: {exc}",
+                        jfr_triggered=False,
+                    )
+                else:
+                    cell.update(
+                        ratio=ratio, ci_lo=ci_lo, ci_hi=ci_hi,
+                        classification=classify_compare(
+                            ci_lo, ci_hi, threshold=threshold
+                        ),
+                        jfr_triggered=should_trigger_jfr(
+                            ratio, ci_lo, ci_hi, threshold=jfr_threshold
+                        ),
+                    )
             cells.append(cell)
     return cells
 
@@ -1040,48 +1317,63 @@ def ensure_runtime_program(
         return None, "native-ghc", str(
             rec.get("note", rec.get("status", "unknown"))
         )
-    if stage2_jar is not None and stage2_jar.is_file():
+    if cell["id"] == "self-compile-hello":
         frozen = SUITE_DIR / cell["path"] / "Hello.jstg.json"
-        if cell["id"] == "self-compile-hello" and frozen.is_file():
-            scope = (
-                "source_composite" if cell["variant"] == "source_composite"
-                else "backend"
-            )
-        else:
-            scope = "source_composite"
-        rec = compile_cell(
-            cell, compiler="jvm-stage2", opt=opt, out_dir=out_dir,
-            repo_root=repo_root, native_ghc=native_ghc, stage1=stage1,
-            stage2_jar=stage2_jar, java=java, artifact="pruned",
-            profile=profile, timeout_s=compile_timeout_s, scope=scope,
-            prune=prune,
-        )
-        program = (
-            out_dir / "build" / cell["id"] / cell["variant"]
-            / "jvm-stage2" / opt / "program.jar"
-        )
-        if rec.get("status") == "ok" and program.is_file():
-            return program, "jvm-stage2", None
-        return None, "jvm-stage2", str(
-            rec.get("note", rec.get("status", "unknown"))
-        )
-    try:
-        resolve_toolchain(stage1 or "jvm-unknown-java25-ghc", name="jvm-stage1-cli")
-    except CompileRefused as exc:
-        return None, "jvm-stage1-cli", str(exc)
+        if cell["variant"] != "source_composite" and frozen.is_file():
+            # Frozen JSTG fixture: the Stage 2 backend-only path stays
+            # available for jvm-stage2 coverage.
+            if stage2_jar is not None and stage2_jar.is_file():
+                rec = compile_cell(
+                    cell, compiler="jvm-stage2", opt=opt, out_dir=out_dir,
+                    repo_root=repo_root, native_ghc=native_ghc,
+                    stage1=stage1, stage2_jar=stage2_jar, java=java,
+                    artifact="pruned", profile=profile,
+                    timeout_s=compile_timeout_s, scope="backend",
+                    prune=prune,
+                )
+                program = (
+                    out_dir / "build" / cell["id"] / cell["variant"]
+                    / "jvm-stage2" / opt / "program.jar"
+                )
+                if rec.get("status") == "ok" and program.is_file():
+                    return program, "jvm-stage2", None
+            else:
+                try:
+                    resolve_toolchain(
+                        stage1 or "jvm-unknown-java25-ghc",
+                        name="jvm-stage1-cli",
+                    )
+                except CompileRefused:
+                    pass
+                else:
+                    rec = compile_cell(
+                        cell, compiler="jvm-stage1-cli", opt=opt,
+                        out_dir=out_dir, repo_root=repo_root,
+                        native_ghc=native_ghc, stage1=stage1,
+                        stage2_jar=stage2_jar, java=java, artifact="pruned",
+                        profile=profile, timeout_s=compile_timeout_s,
+                    )
+                    program = (
+                        out_dir / "build" / cell["id"] / cell["variant"]
+                        / "jvm-stage1-cli" / opt / "program.jar"
+                    )
+                    if rec.get("status") == "ok" and program.is_file():
+                        return program, "jvm-stage1-cli", None
+    # Every multi-module .hs benchmark (and any declined Stage 1/2 build)
+    # goes through the full Java backend: warm batch driver + packaging.
     rec = compile_cell(
-        cell, compiler="jvm-stage1-cli", opt=opt, out_dir=out_dir,
+        cell, compiler="jvm-full-backend", opt=opt, out_dir=out_dir,
         repo_root=repo_root, native_ghc=native_ghc, stage1=stage1,
         stage2_jar=stage2_jar, java=java, artifact="pruned",
         profile=profile, timeout_s=compile_timeout_s,
     )
     program = (
         out_dir / "build" / cell["id"] / cell["variant"]
-        / "jvm-stage1-cli" / opt / "program.jar"
+        / "jvm-full-backend" / opt / "program.jar"
     )
     if rec.get("status") == "ok" and program.is_file():
-        return program, "jvm-stage1-cli", None
-    return None, "jvm-stage1-cli", str(
+        return program, "jvm-full-backend", None
+    return None, "jvm-full-backend", str(
         rec.get("note", rec.get("status", "unknown"))
     )
 
@@ -1269,73 +1561,93 @@ def main(argv: list[str] | None = None) -> int:
                 label = f"{cell['id']}-{cell['variant']}-{runtime}-{mode}"
                 fork_samples: list[dict] = []
                 if mode == "warm-jit":
-                    records, diagnostics = run_warm_cell(
-                        cell, runtime=runtime, program=program, java=args.java,
-                        warmup=args.warmup, iterations=args.iterations,
-                        seed_base=seed_base,
-                        timeout_s=DEFAULT_FORK_TIMEOUT_S, out_dir=out,
-                        cell_label=label, extra_args=extra,
-                        profile=args.profile,
-                    )
-                    if not diagnostics.get("metrics_ok"):
-                        record = new_sample(
-                            benchmark=cell["id"], variant=cell["variant"],
-                            mode=mode, runtime=runtime, block=0, fork=0,
-                            input_manifest_sha256=input_sha,
-                            artifact_sha256=sha256_file(program)
-                            if program.is_file() else "unknown",
-                            wall_ns=None, outcome_kind="missing-diagnostic",
-                            oracle=check_oracle(b"", 0, b"", 1),
-                            campaign=args.tier, cell_key=key,
-                            opt_level=args.opt,
-                            artifact_packaging=args.artifact,
-                            compiler=builder, jdk_version=jdk_version,
-                            platform=plat, host=host, clock="CLOCK_MONOTONIC",
+                    for fork in range(args.forks):
+                        fork_seed = 1 + (
+                            (seed_base + 104729 * fork) % 2147483646
                         )
-                        record["note"] = (
-                            "warm metrics invalid: "
-                            + str(diagnostics.get("metrics_reason"))
+                        fork_label = f"{label}-fork{fork}"
+                        records, diagnostics = run_warm_cell(
+                            cell, runtime=runtime, program=program,
+                            java=args.java, warmup=args.warmup,
+                            iterations=args.iterations,
+                            seed_base=fork_seed,
+                            timeout_s=DEFAULT_FORK_TIMEOUT_S, out_dir=out,
+                            cell_label=fork_label, extra_args=extra,
+                            profile=args.profile,
                         )
-                        raw.write(json.dumps(record) + "\n")
-                        continue
-                    result_blob = "\n".join(
-                        f"{r['seed']}={r['result']}" for r in records
-                    ).encode()
-                    if runtime == "native":
-                        reference[-1] = (result_blob, 0)
-                        oracle = check_oracle(result_blob, 0, result_blob, 0)
-                    else:
-                        native_blob = reference.get(-1, (b"", 1))[0]
-                        oracle = check_oracle(
-                            native_blob, 0, result_blob,
-                            0 if native_blob == result_blob else 1,
+                        if not diagnostics.get("metrics_ok"):
+                            record = new_sample(
+                                benchmark=cell["id"],
+                                variant=cell["variant"],
+                                mode=mode, runtime=runtime,
+                                block=fork, fork=fork,
+                                input_manifest_sha256=input_sha,
+                                artifact_sha256=sha256_file(program)
+                                if program.is_file() else "unknown",
+                                wall_ns=None,
+                                outcome_kind="missing-diagnostic",
+                                oracle=check_oracle(b"", 0, b"", 1),
+                                campaign=args.tier, cell_key=key,
+                                opt_level=args.opt,
+                                artifact_packaging=args.artifact,
+                                compiler=builder, jdk_version=jdk_version,
+                                platform=plat, host=host,
+                                clock="CLOCK_MONOTONIC",
+                            )
+                            record["note"] = (
+                                "warm metrics invalid: "
+                                + str(diagnostics.get("metrics_reason"))
+                            )
+                            raw.write(json.dumps(record) + "\n")
+                            continue
+                        result_blob = "\n".join(
+                            f"{r['seed']}={r['result']}" for r in records
+                        ).encode()
+                        if runtime == "native":
+                            reference[fork] = (result_blob, 0)
+                            oracle = check_oracle(
+                                result_blob, 0, result_blob, 0
+                            )
+                        else:
+                            native_blob = reference.get(fork, (b"", 1))[0]
+                            oracle = check_oracle(
+                                native_blob, 0, result_blob,
+                                0 if native_blob == result_blob else 1,
+                            )
+                        eligible = oracle.measurement_eligible
+                        for i, rec in enumerate(records):
+                            sample = new_sample(
+                                benchmark=cell["id"],
+                                variant=cell["variant"],
+                                mode=mode, runtime=runtime,
+                                block=fork, fork=fork,
+                                input_manifest_sha256=input_sha,
+                                artifact_sha256=sha256_file(program),
+                                wall_ns=rec["wall_ns"],
+                                outcome_kind="exit", oracle=oracle,
+                                campaign=args.tier, cell_key=key,
+                                opt_level=args.opt,
+                                artifact_packaging=args.artifact,
+                                compiler=builder, jdk_version=jdk_version,
+                                platform=plat, host=host,
+                                clock="CLOCK_MONOTONIC",
+                            )
+                            sample["iteration"] = i
+                            sample["seed"] = rec["seed"]
+                            raw.write(json.dumps(sample) + "\n")
+                        try:
+                            fork_stat = (
+                                fork_statistic(
+                                    [r["wall_ns"] for r in records]
+                                )
+                                if records and eligible else None
+                            )
+                        except ValueError:
+                            fork_stat = None
+                        fork_samples.append(
+                            {"value": fork_stat, "censored": False,
+                             "eligible": eligible and fork_stat is not None}
                         )
-                    eligible = oracle.measurement_eligible
-                    for i, rec in enumerate(records):
-                        sample = new_sample(
-                            benchmark=cell["id"], variant=cell["variant"],
-                            mode=mode, runtime=runtime, block=0, fork=0,
-                            input_manifest_sha256=input_sha,
-                            artifact_sha256=sha256_file(program),
-                            wall_ns=rec["wall_ns"],
-                            outcome_kind="exit", oracle=oracle,
-                            campaign=args.tier, cell_key=key,
-                            opt_level=args.opt,
-                            artifact_packaging=args.artifact,
-                            compiler=builder, jdk_version=jdk_version,
-                            platform=plat, host=host, clock="CLOCK_MONOTONIC",
-                        )
-                        sample["iteration"] = i
-                        sample["seed"] = rec["seed"]
-                        raw.write(json.dumps(sample) + "\n")
-                    fork_stat = (
-                        sum(r["wall_ns"] for r in records) / len(records)
-                        if records and eligible else None
-                    )
-                    fork_samples.append(
-                        {"value": fork_stat, "censored": False,
-                         "eligible": eligible and fork_stat is not None}
-                    )
                 else:
                     cold = run_cold_cell(
                         cell, runtime=runtime, program=program, java=args.java,
@@ -1418,6 +1730,12 @@ def main(argv: list[str] | None = None) -> int:
             runtime: [s["value"] for s in samples if s.get("eligible")]
             for runtime, samples in series.items()
         }
+    if args.jvm == "temurin":
+        active_jvm: tuple[str, ...] = ("temurin",)
+    elif args.jvm == "graal":
+        active_jvm = ("graalvm",)
+    else:
+        active_jvm = ("temurin", "graalvm")
     summary = {
         "schema": "ghcjvm-native-jvm-summary-v1",
         "materiality_threshold": 0.05,
@@ -1430,8 +1748,14 @@ def main(argv: list[str] | None = None) -> int:
             "host": host,
         },
         "cells": summarize_cells(flat, cell_meta, threshold=0.05,
-                                 jfr_threshold=args.jfr_threshold),
+                                 jfr_threshold=args.jfr_threshold,
+                                 runtimes=active_jvm),
     }
+
+    try:
+        stop_full_backend_driver()
+    except Exception:  # noqa: BLE001
+        pass
 
     if args.compare:
         try:
@@ -1488,6 +1812,11 @@ def main(argv: list[str] | None = None) -> int:
                 jfr_threshold=args.jfr_threshold,
                 profile=args.profile,
             )
+
+    try:
+        stop_full_backend_driver()
+    except Exception:  # noqa: BLE001
+        pass
 
     if args.perf:
         run_perf_diagnostics(

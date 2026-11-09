@@ -19,6 +19,7 @@ COMPILERS = (
     "jvm-ghcd",
     "jvm-stage2",
     "jvm-java-batch",
+    "jvm-full-backend",
 )
 
 # Disjoint JAR entry categories for footprint dissection (Section 11).
@@ -106,6 +107,8 @@ def build_command(
                 "--profile", profile]
         if repo_root is not None:
             argv += ["--repo-root", str(repo_root)]
+        for inc in include_dirs:
+            argv += [f"-i{inc}"]
         return argv + ["-o", str(output), str(source)]
     if compiler == "jvm-ghcd":
         if socket is None:
@@ -114,6 +117,8 @@ def build_command(
                 "--prune", "--profile", profile]
         if repo_root is not None:
             argv += ["--repo-root", str(repo_root)]
+        for inc in include_dirs:
+            argv += [f"-i{inc}"]
         return argv + ["-o", str(output), str(source)]
     if compiler == "jvm-stage2":
         if stage2_jar is None:
@@ -145,6 +150,12 @@ def build_command(
         if repo_root is not None:
             argv += ["--repo-root", str(repo_root)]
         return argv + ["-o", str(output), str(source)]
+    if compiler == "jvm-full-backend":
+        raise CompileRefused(
+            "jvm-full-backend is a multi-step pipeline "
+            "(frontend + warm batch driver + self-contained packaging); "
+            "use build_full_backend_program, never a single argv"
+        )
     raise CompileRefused(f"unknown compiler category: {compiler}")
 
 
@@ -265,3 +276,528 @@ def resolve_toolchain(tool: str | None, *, name: str) -> str:
         f"missing prerequisite for {name}: {tool!r} not found; "
         f"prepare it before launching a timed campaign"
     )
+
+
+# ---------------------------------------------------------------------------
+# Full Java backend (warm UpstreamTestsuiteBatchDriver + self-contained jar)
+# ---------------------------------------------------------------------------
+#
+# The pure-Haskell ModuleEnvelope producer subset (jvm-stage2 backend-only
+# and jvm-stage1-cli) declines the general ``base`` imports used by
+# benchmarks/harness/BenchmarkHarness.hs for every multi-module benchmark.
+# The full Java backend compiles all 18 multi-module benchmarks in ~1s each:
+# pinned ghc-jvm-frontend emits JSTG, the warm UpstreamTestsuiteBatchDriver
+# compiles JSTG to a raw program jar, and this module merges the raw jar
+# with the RTS + Bouncy Castle + native assets into a self-contained
+# ``java -jar`` executable (Main-Class ghcjvm.rts.JarMain).
+
+SOURCE_REPO = Path("/Users/angerman/Projects/zw3rk/jvm-ghc")
+BUILD_ROOT = SOURCE_REPO / ".build"
+FULL_BACKEND_FRONTEND = BUILD_ROOT / "frontend" / "bin" / "ghc-jvm-frontend"
+FULL_BACKEND_RTS_JAR = BUILD_ROOT / "jvm" / "ghc-jvm-rts.jar"
+FULL_BACKEND_BC_JAR = BUILD_ROOT / "deps" / "bcprov-jdk18on-1.83.jar"
+FULL_BACKEND_NATIVE_JSON = (
+    BUILD_ROOT / "boot-archive" / "native" / "native.json"
+)
+FULL_BACKEND_POSI_DYLIB = (
+    BUILD_ROOT / "boot-archive" / "native" / "native" / "darwin64"
+    / "libposixsignal.dylib"
+)
+FULL_BACKEND_REPO_INCLUDE = SOURCE_REPO / "include"
+FULL_BACKEND_TOOLS_PATH_FILE = (
+    BUILD_ROOT / "boot-archive" / "frontend-tools-path.txt"
+)
+
+FULL_BACKEND_MANIFEST = (
+    b"Manifest-Version: 1.0\r\n"
+    b"Main-Class: ghcjvm.rts.JarMain\r\n"
+    b"Enable-Native-Access: ALL-UNNAMED\r\n"
+    b"Multi-Release: true\r\n"
+    b"\r\n"
+)
+FULL_BACKEND_ENTRY_JSON = (
+    b'{"declaring_module":"Main","entry":{"entity":"binding",'
+    b'"module":":Main","name":"main","ns":"v","unit":"main"},'
+    b'"io":true,"schema":1}\n'
+)
+
+_JAR_CACHE: dict[str, dict[str, bytes]] = {}
+
+
+def _read_jar_cached(path: Path) -> dict[str, bytes]:
+    """Read a dependency jar once per process; merge then takes <20ms."""
+    key = str(path)
+    cached = _JAR_CACHE.get(key)
+    if cached is not None:
+        return cached
+    entries: dict[str, bytes] = {}
+    with zipfile.ZipFile(path) as jar:
+        for info in jar.infolist():
+            if info.is_dir():
+                continue
+            entries[info.filename] = jar.read(info.filename)
+    _JAR_CACHE[key] = entries
+    return entries
+
+
+def _filtered_dep_entries(path: Path) -> dict[str, bytes]:
+    """Dependency jar entries minus manifest, signatures, module-info."""
+    out: dict[str, bytes] = {}
+    for name, data in _read_jar_cached(path).items():
+        if name == "META-INF/MANIFEST.MF":
+            continue
+        lower = name.lower()
+        if name.startswith("META-INF/") and (
+            name.endswith(".SF") or lower.endswith((".dsa", ".rsa", ".ec"))
+        ):
+            continue
+        if name == "module-info.class" or name.endswith("/module-info.class"):
+            continue
+        out[name] = data
+    return out
+
+
+@dataclass
+class ExportProto:
+    """A ``foreign export ccall`` prototype scraped from a ``_stub.h``."""
+
+    ret: str
+    name: str
+    params: list[tuple[str, str]]
+
+
+def valid_c_ident(name: str) -> bool:
+    if not name:
+        return False
+    first = name[0]
+    if first != "_" and not first.isalpha():
+        return False
+    return all(c == "_" or c.isalnum() for c in name[1:])
+
+
+def parse_stub_prototypes(text: str) -> list[ExportProto]:
+    """Parse ``extern <ret> <name>(<params>);`` lines from a ``_stub.h``.
+
+    Ports StockTestsuiteHc.parseStubPrototypes: drops varargs (``...``)
+    and non-identifier names.
+    """
+    protos: list[ExportProto] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not (line.startswith("extern ") and line.endswith(";")):
+            continue
+        decl, sep, rest = (line[7:]).partition("(")
+        if not sep:
+            continue
+        params = rest.split(")", 1)[0]
+        words = decl.split()
+        if not words:
+            continue
+        name = words[-1]
+        ret = " ".join(words[:-1])
+        if not valid_c_ident(name):
+            continue
+        param_words = [w for w in params.replace(",", " ").split()]
+        if "..." in param_words:
+            continue
+        protos.append(
+            ExportProto(ret=ret, name=name, params=_parse_stub_params(params))
+        )
+    return protos
+
+
+def _split_comma(text: str) -> list[str]:
+    parts: list[str] = []
+    current: list[str] = []
+    for char in text:
+        if char == ",":
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    parts.append("".join(current))
+    return parts
+
+
+def _parse_stub_params(params: str) -> list[tuple[str, str]]:
+    if params.strip() == "void" or not params.strip():
+        return []
+    out: list[tuple[str, str]] = []
+    for index, part in enumerate(_split_comma(params), start=1):
+        out.append(_named_stub_param(index, part))
+    return out
+
+
+def _named_stub_param(index: int, part: str) -> tuple[str, str]:
+    words = [w for w in part.split() if w != "STG_UNUSED"]
+    if not words:
+        return ("int", f"p{index}")
+    raw_name = words[-1]
+    stars = raw_name[: len(raw_name) - len(raw_name.lstrip("*"))]
+    name = raw_name.lstrip("*")
+    type_words = words[:-1]
+    if valid_c_ident(name) and type_words:
+        type_text = " ".join(type_words)
+        if stars:
+            type_text += " " + stars
+        return (type_text, name)
+    return (" ".join(words), f"p{index}")
+
+
+def _c_type_code(raw: str) -> str | None:
+    words = [
+        w for w in raw.split()
+        if w not in ("const", "volatile", "signed", "struct", "union", "enum")
+    ]
+    text = " ".join(words)
+    if "*" in text:
+        return "p"
+    if text in ("void",):
+        return "v"
+    if text in (
+        "HsInt", "HsWord", "HsLong", "long", "unsigned long", "long long",
+        "unsigned long long", "HsInt64", "HsWord64", "int64_t", "uint64_t",
+        "size_t", "ssize_t", "HsBool", "intptr_t", "uintptr_t",
+    ):
+        return "l"
+    if text in ("int", "HsInt32", "short", "HsInt16"):
+        return "W"
+    if text in (
+        "unsigned int", "unsigned short", "HsWord32", "HsWord16", "HsChar",
+        "unsigned", "unsigned long int",
+    ):
+        return "w"
+    if text in ("char", "HsInt8", "int8_t", "signed char"):
+        return "B"
+    if text in ("unsigned char", "HsWord8", "uint8_t"):
+        return "b"
+    if text in ("float", "HsFloat"):
+        return "f"
+    if text in ("double", "HsDouble"):
+        return "d"
+    if text in ("HsPtr", "HsStablePtr", "HsFunPtr", "HsAddr"):
+        return "p"
+    return None
+
+
+def _export_sig(proto: ExportProto) -> str | None:
+    ret = _c_type_code(proto.ret)
+    if ret is None:
+        return None
+    codes = []
+    for type_text, _ in proto.params:
+        code = _c_type_code(type_text)
+        if code is None:
+            return None
+        codes.append(code)
+    return ret + "".join(codes)
+
+
+def render_exports_stub(protos: list[ExportProto]) -> str:
+    """Render ghc_jvm_exports_stub.c forwarders plus RTS shims."""
+    seen: set[str] = set()
+    live: list[tuple[ExportProto, str]] = []
+    for proto in protos:
+        if proto.name in seen:
+            continue
+        seen.add(proto.name)
+        sig = _export_sig(proto)
+        if sig is not None:
+            live.append((proto, sig))
+    lines = [
+        "/* Generated by ghc-jvm-hc: foreign-export forwarders + RTS shims. */",
+        "#include <stddef.h>",
+        '#include "HsFFI.h"',
+        "",
+    ]
+    for proto, sig in live:
+        type_name = f"__ghc_jvm_ty_{proto.name}"
+        func_name = f"__ghc_jvm_export_{proto.name}"
+        sig_name = f"__ghc_jvm_export_sig_{proto.name}"
+        if proto.params:
+            param_types = ", ".join(t for t, _ in proto.params)
+            param_decls = ", ".join(f"{t} {n}" for t, n in proto.params)
+            param_args = ", ".join(n for _, n in proto.params)
+        else:
+            param_types = "void"
+            param_decls = "void"
+            param_args = ""
+        call = f"(({type_name}){func_name})({param_args})"
+        lines.append(f"void* {func_name} = 0;")
+        lines.append(f'const char {sig_name}[] = "{sig}";')
+        lines.append(
+            f"typedef {proto.ret} (*{type_name})({param_types});"
+        )
+        lines.append(f"{proto.ret} {proto.name}({param_decls})")
+        lines.append("{")
+        if proto.ret == "void":
+            lines.append(f"  if (!{func_name}) {{ return; }}")
+            lines.append(f"  {call};")
+        else:
+            lines.append(f"  if (!{func_name}) {{ return 0; }}")
+            lines.append(f"  return {call};")
+        lines.append("}")
+        lines.append("")
+    lines.extend(
+        [
+            "void* __ghc_jvm_hs_try_putmvar_fp = 0;",
+            "void hs_try_putmvar(int cap, void* sp)",
+            "{",
+            "  if (__ghc_jvm_hs_try_putmvar_fp)",
+            "  {",
+            "    typedef void (*__ghc_jvm_try_t)(int, void*);",
+            "    ((__ghc_jvm_try_t)__ghc_jvm_hs_try_putmvar_fp)(cap, sp);",
+            "  }",
+            "}",
+            "void hs_init(int* argc, char*** argv) { (void)argc; (void)argv; }",
+            "void hs_exit(void) {}",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def generate_exports_stub_text(stub_headers: list[str]) -> str:
+    """Combine every ``_stub.h`` into one forwarder translation unit."""
+    protos: list[ExportProto] = []
+    for header in stub_headers:
+        protos.extend(parse_stub_prototypes(header))
+    return render_exports_stub(protos)
+
+
+def package_self_contained_jar(
+    raw_jar: Path,
+    out_jar: Path,
+    *,
+    user_dylib: Path | None = None,
+    rts_jar: Path = FULL_BACKEND_RTS_JAR,
+    bc_jar: Path = FULL_BACKEND_BC_JAR,
+    native_json: Path = FULL_BACKEND_NATIVE_JSON,
+    posi_dylib: Path = FULL_BACKEND_POSI_DYLIB,
+) -> None:
+    """Merge a driver raw jar into a self-contained ``java -jar`` program.
+
+    Layout mirrors JarAsm: generated entries first, then RTS classes, then
+    dependency classes (signing/module metadata stripped), then
+    META-INF/ghcjvm/entry.json, META-INF/ghcjvm/native.json, native assets
+    under NATIVE/, an optional user FFI dylib under
+    META-INF/native/libffi_helper.dylib, and the fixed JarMain manifest.
+    """
+    entries: dict[str, bytes] = {}
+    with zipfile.ZipFile(raw_jar) as jar:
+        for info in jar.infolist():
+            if info.is_dir():
+                continue
+            entries[info.filename] = jar.read(info.filename)
+    for name, data in _filtered_dep_entries(rts_jar).items():
+        entries.setdefault(name, data)
+    for name, data in _filtered_dep_entries(bc_jar).items():
+        entries.setdefault(name, data)
+    entries["META-INF/ghcjvm/entry.json"] = FULL_BACKEND_ENTRY_JSON
+    entries["META-INF/ghcjvm/native.json"] = Path(native_json).read_bytes()
+    entries["NATIVE/native/darwin64/libposixsignal.dylib"] = Path(
+        posi_dylib
+    ).read_bytes()
+    if user_dylib is not None:
+        entries["META-INF/native/libffi_helper.dylib"] = Path(
+            user_dylib
+        ).read_bytes()
+    entries["META-INF/MANIFEST.MF"] = FULL_BACKEND_MANIFEST
+    out_jar.parent.mkdir(parents=True, exist_ok=True)
+    tmp_jar = out_jar.with_name(out_jar.name + ".tmp")
+    with zipfile.ZipFile(
+        tmp_jar, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6
+    ) as jar:
+        jar.writestr(
+            "META-INF/MANIFEST.MF",
+            entries.pop("META-INF/MANIFEST.MF"),
+            compress_type=zipfile.ZIP_STORED,
+        )
+        for name in sorted(entries):
+            jar.writestr(name, entries[name])
+    tmp_jar.replace(out_jar)
+
+
+class FullBackendDriver:
+    """Persistent warm-JVM batch compiler; one process per campaign."""
+
+    def __init__(
+        self,
+        *,
+        java: str = "java",
+        source_repo: Path = SOURCE_REPO,
+        build_root: Path = BUILD_ROOT,
+    ) -> None:
+        self.java = java
+        self.source_repo = source_repo
+        self.build_root = build_root
+        self.proc = None
+        self.info: dict = {}
+        try:
+            import threading as _threading
+
+            self._lock = _threading.Lock()
+        except Exception:  # pragma: no cover - no threads available
+            self._lock = None
+
+    def start(self) -> dict:
+        import os
+        import queue
+        import subprocess
+        import threading
+
+        classpath = (
+            f"{self.build_root}/jvm/rts:{self.build_root}/jvm/compiler:"
+            f"{self.build_root}/jvm/compiler-test"
+        )
+        env = dict(os.environ)
+        env["GHC_JVM_HOME"] = str(self.build_root / "boot-archive")
+        tmpdir = self.build_root / "tmp"
+        try:
+            tmpdir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        self.proc = subprocess.Popen(
+            [
+                self.java, "-Xmx2g", "-XX:ActiveProcessorCount=4",
+                f"-Djava.io.tmpdir={tmpdir}",
+                "-cp", classpath,
+                "ghcjvm.compiler.UpstreamTestsuiteBatchDriver",
+            ],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, bufsize=1,
+            cwd=str(self.source_repo), env=env, start_new_session=True,
+        )
+        assert self.proc.stdout is not None
+        line = self._readline(300.0)
+        import json
+
+        try:
+            ready = json.loads(line)
+        except ValueError:
+            raise CompileRefused(
+                f"batch driver startup produced no READY line: {line[:200]}"
+            )
+        if ready.get("event") != "ready":
+            raise CompileRefused(f"batch driver fatal at startup: {ready}")
+        self.info = ready
+        return ready
+
+    def _readline(self, timeout: float) -> str:
+        import queue
+        import threading
+
+        assert self.proc is not None and self.proc.stdout is not None
+        holder: queue.Queue[str] = queue.Queue()
+
+        def _read() -> None:
+            try:
+                holder.put(self.proc.stdout.readline())
+            except Exception as exc:  # noqa: BLE001
+                holder.put(f"__ERROR__ {exc}")
+
+        thread = threading.Thread(target=_read, daemon=True)
+        thread.start()
+        try:
+            line = holder.get(timeout=timeout)
+        except queue.Empty:
+            raise CompileRefused("batch driver read timed out")
+        if line.startswith("__ERROR__"):
+            raise CompileRefused(line)
+        if line == "":
+            raise CompileRefused("batch driver exited (EOF on stdout)")
+        return line
+
+    def compile(self, test_id: str, jstg: list[Path], out_jar: Path) -> dict:
+        import json
+
+        if self.proc is None or self.proc.stdin is None:
+            raise CompileRefused("batch driver is not running")
+        request = json.dumps(
+            {"id": test_id, "jstg": [str(p) for p in jstg],
+             "out": str(out_jar)}
+        )
+        lock = self._lock
+        if lock is not None:
+            lock.acquire()
+        try:
+            try:
+                self.proc.stdin.write(request + "\n")
+                self.proc.stdin.flush()
+            except BrokenPipeError as exc:
+                raise CompileRefused(f"batch driver write failed: {exc}")
+            try:
+                line = self._readline(180.0)
+            except CompileRefused:
+                # A timed-out request leaves a stale reader and a
+                # desynchronized stream: restart the driver and retry the
+                # same request once before failing the cell.
+                try:
+                    self.stop()
+                finally:
+                    self.start()
+                try:
+                    assert self.proc is not None
+                    assert self.proc.stdin is not None
+                    self.proc.stdin.write(request + "\n")
+                    self.proc.stdin.flush()
+                except BrokenPipeError as exc:
+                    raise CompileRefused(
+                        f"batch driver write failed: {exc}"
+                    )
+                line = self._readline(180.0)
+        finally:
+            if lock is not None:
+                lock.release()
+        try:
+            response = json.loads(line)
+        except ValueError:
+            raise CompileRefused(f"batch driver bad response: {line[:200]}")
+        if response.get("id") != test_id:
+            raise CompileRefused(
+                "batch driver id mismatch: want "
+                f"{test_id} got {response.get('id')}"
+            )
+        return response
+
+    def stop(self) -> None:
+        proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        try:
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.write('{"cmd":"quit"}\n')
+                    proc.stdin.flush()
+                except Exception:  # noqa: BLE001
+                    pass
+            proc.wait(timeout=30)
+            return
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            import os
+            import signal
+
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+            proc.wait(timeout=5)
+            return
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            import os
+            import signal
+
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+            proc.wait(timeout=5)
+        except Exception:  # noqa: BLE001
+            pass
