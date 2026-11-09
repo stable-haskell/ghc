@@ -44,8 +44,9 @@ D2. Pin-monitor JMM row (INV-RTS-004): Pin encloses the frozen
 guard, logical bounds, representation selection, and one VarHandle
 op. Plain guest R/W, set, freezeCopy, length/pin observations, and
 copies are guarded too (atomics-only locking leaves migration
-attacks). Distinct-array copies snapshot source under its Pin, then
-release before locking destination; same-Pin copies preserve
+attacks). Distinct-array copies and comparisons acquire both Pins in canonical
+`System.identityHashCode` order (with a shared tie-breaker monitor on hash
+collision) for direct zero-staging transfer; same-Pin copies preserve
 memmove. Explicit monitor-HB strengthening of plain paths is
 recorded. Row: any-cap → any-cap aligned guest word/32/64 atomics
 incl. overlap; volatile aligned FFM + Pin; SC total order / full
