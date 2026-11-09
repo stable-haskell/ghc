@@ -1847,6 +1847,10 @@ def compile_unit(frontend: Path, spec: UnitSpec, workdir: Path,
     a missing, malformed, or stale sidecar vetoes cache reuse (see
     ``_unit_provenance_matches``) so a retooled toolchain recompiles.
     """
+    frontend = Path(frontend).resolve()
+    workdir = Path(workdir).resolve()
+    if build_root is not None:
+        build_root = Path(build_root).resolve()
     started = time.time()
     out_root = workdir / "jstg"
     out_root.mkdir(parents=True, exist_ok=True)
@@ -1999,6 +2003,10 @@ def build_all(frontend: Path, workdir: Path,
               build_root: Path | None = None
               ) -> list[dict[str, object]]:
     """Compile every (selected) unit batch; returns per-unit records."""
+    frontend = Path(frontend).resolve()
+    workdir = Path(workdir).resolve()
+    if build_root is not None:
+        build_root = Path(build_root).resolve()
     records = []
     for spec in all_specs():
         if only and spec.unit_id not in only:
@@ -2202,6 +2210,8 @@ def native_oracle_output(main_src: str, staging: Path,
     linked dylibs (allowlisted via ``jvm_sandbox.native_inputs``).
     Returns (ok, stdout, detail).
     """
+    staging = Path(staging).resolve()
+    resolved_idirs = [str(Path(idir).resolve()) for idir in idirs or []]
     staging.mkdir(parents=True, exist_ok=True)
     main_hs = staging / "Main.hs"
     main_hs.write_text(main_src, encoding="utf-8")
@@ -2211,7 +2221,7 @@ def native_oracle_output(main_src: str, staging: Path,
     for flag in flags or []:
         if flag.startswith("-X") or flag.startswith("-D"):
             argv.append(flag)
-    for idir in idirs or []:
+    for idir in resolved_idirs:
         argv.append(f"-i{idir}")
     # The standalone link needs the oracle's own Nix store lib dirs
     # (notably libiconv) on the search path; see _oracle_link_lib_dirs.
@@ -2248,6 +2258,8 @@ def emit_main_doc(frontend: Path, main_src: str,
                   idirs: list[str] | None = None,
                   flags: list[str] | None = None) -> tuple[Path | None, str]:
     """Emit a slice Main's ``.jstg.json`` via the frontend at -O1."""
+    staging = Path(staging).resolve()
+    resolved_idirs = [str(Path(idir).resolve()) for idir in idirs or []]
     src_dir = staging / "src"
     src_dir.mkdir(parents=True, exist_ok=True)
     (src_dir / "Main.hs").write_text(main_src, encoding="utf-8")
@@ -2260,7 +2272,7 @@ def emit_main_doc(frontend: Path, main_src: str,
     for flag in flags or []:
         if flag.startswith("-X") or flag.startswith("-D"):
             argv.append(flag)
-    for idir in idirs or []:
+    for idir in resolved_idirs:
         argv.append(f"-i{idir}")
     argv += ["-outputdir", str(obj_dir), str(src_dir / "Main.hs")]
     try:
@@ -2566,6 +2578,8 @@ def run_slice(frontend: Path, workdir: Path, name: str, main_src: str,
     before any ``.jstg.json`` document is loaded, so a retooled
     toolchain can never validate against stale documents.
     """
+    frontend = Path(frontend).resolve()
+    workdir = Path(workdir).resolve()
     started = time.time()
     # Forgiving normalization: unit entries may be names or full build
     # records (a fresh ``all`` run hands the just-built records over
@@ -2752,6 +2766,10 @@ def run_slices(frontend: Path, workdir: Path, build_root: Path | None,
     omitted) and is enforced per slice: stale unit sidecars refuse the
     run before any document is loaded (see ``run_slice``).
     """
+    frontend = Path(frontend).resolve()
+    workdir = Path(workdir).resolve()
+    if build_root is not None:
+        build_root = Path(build_root).resolve()
     records: list[dict[str, object]] = []
     driver: BatchDriver | None = None
     driver_error = ""
@@ -2814,6 +2832,7 @@ def write_results(workdir: Path,
     toolchain/ABI are never reused -- stale slice verdicts in
     particular are dropped rather than re-reported.
     """
+    workdir = Path(workdir).resolve()
     TERMINAL = {"MATCH", "MISMATCH", "JVM_FAIL", "ORACLE_FAIL"}
     if provenance is None:
         provenance = collect_provenance()
@@ -2886,11 +2905,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="force recompilation of up-to-date batches")
     args = parser.parse_args(argv)
 
-    frontend = resolve_frontend(args.frontend)
-    workdir = Path(args.workdir)
+    frontend = Path(resolve_frontend(args.frontend)).resolve()
+    workdir = Path(args.workdir).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     only = args.only.split(",") if args.only else None
     build_root = resolve_build_root(args.build_root)
+    if build_root is not None:
+        build_root = Path(build_root).resolve()
     provenance = collect_provenance(frontend, build_root)
 
     unit_records: list[dict[str, object]] = []

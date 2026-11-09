@@ -638,18 +638,21 @@ class SandboxEnv(unittest.TestCase):
             self.assertNotIn("--run", seen_compile["argv"])
             self.assertIn("-outputdir", seen_compile["argv"])
             self.assertIn("-o", seen_compile["argv"])
-            self.assertIn(str(oracle_bin), seen_compile["argv"])
+            self.assertIn(str(oracle_bin.resolve()),
+                            seen_compile["argv"])
             self.assertIn("-i/fake/idir", seen_compile["argv"])
             # The standalone link carries the oracle's own Nix store
             # lib dirs (notably libiconv) on the search path.
             for libdir in eco._oracle_link_lib_dirs():
                 self.assertIn(f"-L{libdir}", seen_compile["argv"])
-            self.assertEqual(seen_compile["cwd"], staging)
+            self.assertEqual(Path(seen_compile["cwd"]), staging.resolve())
             self.assertEqual(seen_compile["timeout"], eco.ORACLE_TIMEOUT)
             # Execute leg: only the standalone binary, sandboxed.
-            self.assertEqual(seen_run["argv"], [str(oracle_bin)])
-            self.assertEqual(seen_run["cwd"], staging)
-            self.assertEqual(seen_run["extra_ro_paths"], [str(staging)])
+            self.assertEqual(seen_run["argv"],
+                             [str(oracle_bin.resolve())])
+            self.assertEqual(Path(seen_run["cwd"]), staging.resolve())
+            self.assertEqual(seen_run["extra_ro_paths"],
+                             [str(staging.resolve())])
             self.assertEqual(seen_run["timeout"], eco.ORACLE_TIMEOUT)
 
     def test_native_oracle_compile_failure_maps(self) -> None:
@@ -710,6 +713,97 @@ class SandboxEnv(unittest.TestCase):
             self.assertFalse(ok)
             self.assertEqual(out, b"")
             self.assertIn("timeout", detail)
+
+    def test_native_oracle_resolves_relative_staging(self) -> None:
+        # A relative staging path (``--workdir .build/...``) must not
+        # double-prefix: ``staging / \"Main.hs\"`` is relative while
+        # ``_run_compiler(cwd=staging)`` runs inside staging.
+        with tempfile.TemporaryDirectory() as td:
+            prev = os.getcwd()
+            os.chdir(td)
+            try:
+                rel = Path(
+                    ".build/eco-cabal-install/slices/pretty/native")
+                seen_compile: dict = {}
+                seen_run: dict = {}
+
+                def fake_compile(argv, *, cwd, timeout):
+                    seen_compile.update(argv=list(argv), cwd=cwd,
+                                        timeout=timeout)
+                    args = list(argv)
+                    out = Path(args[args.index("-o") + 1])
+                    out.write_bytes(b"fake-macho")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+
+                def fake_run(argv, *, cwd, extra_ro_paths,
+                             extra_rw_paths, timeout):
+                    seen_run.update(argv=list(argv), cwd=cwd,
+                                    timeout=timeout)
+                    return subprocess.CompletedProcess(
+                        argv, 0, b"ok\n", b"")
+
+                with mock.patch.object(eco, "_run_compiler",
+                                       side_effect=fake_compile):
+                    with mock.patch.object(eco, "run_sandboxed_program",
+                                           side_effect=fake_run):
+                        ok, out, detail = eco.native_oracle_output(
+                            "main = return ()\n", rel)
+                self.assertTrue(ok, detail)
+                self.assertEqual(out, b"ok\n")
+                src = Path(seen_compile["argv"][-1])
+                self.assertTrue(src.is_absolute(), seen_compile["argv"])
+                self.assertTrue(src.is_file(), src)
+                self.assertEqual(Path(seen_compile["cwd"]) / src, src)
+                self.assertEqual(Path(seen_compile["cwd"]),
+                                 rel.resolve())
+            finally:
+                os.chdir(prev)
+
+    def test_emit_main_doc_resolves_relative_staging(self) -> None:
+        # Same relative-staging contract for the frontend leg: every
+        # path the frontend consumes must already be absolute.
+        with tempfile.TemporaryDirectory() as td:
+            prev = os.getcwd()
+            os.chdir(td)
+            try:
+                rel = Path(".build/eco-cabal-install/slices/pretty/jvm")
+                rel_idir = Path(".build/eco-cabal-install/idr")
+                (rel_idir).mkdir(parents=True, exist_ok=True)
+                seen: dict = {}
+
+                def fake(argv, *, timeout):
+                    seen["argv"] = list(argv)
+                    args = list(argv)
+                    out = Path(args[args.index("--jstg-out") + 1])
+                    out.mkdir(parents=True, exist_ok=True)
+                    (out / "Main.jstg.json").write_text(
+                        json.dumps({"schema_version": "1.0.0",
+                                    "module": "Main",
+                                    "unit_id": "main",
+                                    "binds": []}),
+                        encoding="utf-8")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+
+                with mock.patch.object(eco, "_run_compiler",
+                                       side_effect=fake):
+                    doc, detail = eco.emit_main_doc(
+                        Path("fake-frontend"), "main = return ()\n",
+                        rel, idirs=[str(rel_idir)])
+                self.assertIsNotNone(doc, detail)
+                argv = seen["argv"]
+                jstg_out = Path(argv[argv.index("--jstg-out") + 1])
+                self.assertTrue(jstg_out.is_absolute(), argv)
+                obj_dir = Path(argv[argv.index("-outputdir") + 1])
+                self.assertTrue(obj_dir.is_absolute(), argv)
+                main_hs = Path(argv[-1])
+                self.assertTrue(main_hs.is_absolute(), argv)
+                self.assertTrue(main_hs.is_file(), main_hs)
+                i_args = [a[2:] for a in argv if a.startswith("-i")]
+                self.assertTrue(i_args, argv)
+                for idir in i_args:
+                    self.assertTrue(Path(idir).is_absolute(), argv)
+            finally:
+                os.chdir(prev)
 
     def test_run_rts_uses_sandbox(self) -> None:
         with tempfile.TemporaryDirectory() as td:
