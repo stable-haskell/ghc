@@ -161,6 +161,14 @@ final class Codegen {
       MethodTypeDesc.of(CD_Object, CD_String, CD_String, CD_Object.arrayType());
   static final MethodTypeDesc MT_MALLOCOPS_CHECK_POST_CALL =
       MethodTypeDesc.of(CD_int, CD_FIBER);
+  static final MethodTypeDesc MT_MALLOCOPS_RESOLVE_PLAN =
+      MethodTypeDesc.of(CD_Object, CD_String, CD_String);
+  static final MethodTypeDesc MT_MALLOCOPS_INVOKE_PLAN =
+      MethodTypeDesc.of(CD_Object, CD_Object, CD_String, CD_String, CD_Object.arrayType());
+  static final MethodTypeDesc MT_MALLOCOPS_INVOKE_PLAN_1L =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_String, CD_String, CD_long);
+  static final MethodTypeDesc MT_MALLOCOPS_INVOKE_PLAN_2L =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_String, CD_String, CD_long, CD_long);
   static final ClassDesc CD_MEMMOVEOPS = ClassDesc.of("ghcjvm.rts.MemMoveOps");
   static final MethodTypeDesc MT_MEMMOVEOPS_MOVE =
       MethodTypeDesc.of(CD_ADDR, CD_ADDR, CD_ADDR, CD_long);
@@ -424,6 +432,17 @@ final class Codegen {
   }
   /** Top-level CAF/thunk binding key → entry block label. */
   private final Map<String, Integer> cafLabels = new LinkedHashMap<>();
+  /**
+   * Pre-resolved FFI downcall plans for this emission: {@code "symbol\0sig"} to
+   * field index. Null until {@link #compile} fills it (via a collection probe
+   * when the module mentions foreign calls, else empty).
+   */
+  private Map<String, Integer> ffiPlans;
+  /**
+   * Non-null only on a plan-collection probe: every eligible static FFI key met
+   * during emission, in order. The probe emits the legacy path throughout.
+   */
+  private List<String> collectedPlanKeys;
   final LinkedHashMap<String, Import> imports = new LinkedHashMap<>();
   final LinkedHashMap<String, Integer> statics = new LinkedHashMap<>();
   final Map<String, String> staticKinds = new HashMap<>();
@@ -611,6 +630,19 @@ final class Codegen {
     /** A local function's lifted free variables: passed again when its self tail call yields. */
     List<Local> loopExtra = List.of();
     int loopLabel;
+    /**
+     * Formal count (void formals included) of the loop function, for the
+     * LocalFunValue saturation check: only a saturated self tail call takes the
+     * intra-method backedge. -1 when this method is not a loop body.
+     */
+    int loopArity = -1;
+    /**
+     * True when this method is a LocalFunValue (Pap) body whose register order
+     * is free variables first, then formals. Its self-tail backedge writes
+     * registers in that order (see selfTailCallFunValue); every other loop
+     * body writes formals first (see selfTailCall).
+     */
+    boolean loopIsFunValue;
 
     Method(CodeBuilder cb, Map<String, Join> joins, Map<String, LocalFn> fns, LocalFunctions known) {
       this.cb = cb;
@@ -662,6 +694,9 @@ final class Codegen {
 
   /** Emit the class. Returns its bytes; failures are thrown. */
   byte[] compile() throws Failure {
+    if (ffiPlans == null) {
+      ffiPlans = collectFfiPlans();
+    }
     usedSub = null;
     usedPlan = null;
     usedWorker = null;
@@ -788,6 +823,12 @@ final class Codegen {
     clb.withField("emptyReps",
         java.lang.constant.ConstantDescs.CD_byte.arrayType(),
         ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+    // Pre-resolved FFI downcall plans, one lazy static per distinct static
+    // call key (no <clinit>: the Loader bans initializers in generated
+    // modules; each call site resolves its field on first use).
+    for (int i = 0; i < ffiPlanCount(); i++) {
+      clb.withField("FFI_PLAN_" + i, CD_Object, ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC);
+    }
     // Emitting a block's body can create further blocks, which append to the
     // list; the index loop reaches them too.
     for (int i = 0; i < blocks.size(); i++) {
@@ -1435,6 +1476,7 @@ final class Codegen {
       m.loopFunction = fn;
       m.loopParams = params;
       m.loopLabel = spec.label;
+      m.loopArity = cl.args().size();
       cb.labelBinding(m.loopHead);
       if (sub == null) {
         expr(cl.body(), new Tail(), m);
@@ -2427,6 +2469,7 @@ final class Codegen {
         fm.loopParams = params;
         fm.loopExtra = extra;
         fm.loopLabel = spec.label;
+        fm.loopArity = cl.args().size();
         cb.labelBinding(fm.loopHead);
         expr(cl.body(), new Tail(), fm);
       });
@@ -2713,19 +2756,37 @@ final class Codegen {
       spec.body = cb -> guarded(() -> {
         Method fm = new Method(cb, Map.of(), fnsForBody, known);
         Counter c = new Counter();
+        List<Local> captured = new ArrayList<>();
         for (Ident v : freeList) {
           Local outer = envLocals.get(v.key());
           Local l = fm.alloc(outer.ref());
           fm.locals.put(v.key(), l);
           fm.repEnv.put(v.key(), envReps.get(v.key()));
           loadParam(cb, l, c);
+          captured.add(l);
         }
+        List<Local> params = new ArrayList<>();
         for (Binder a : formals) {
           Local l = fm.bind(a);
+          params.add(l);
           if (l != null) {
             loadParam(cb, l, c);
           }
         }
+        // Intra-method self-tail-call loop (LocalFunValue): a saturated tail
+        // call to this very binding shuffles the formals and GOTOs the header
+        // below instead of bouncing through Apply (see selfTailCallFunValue).
+        // The captured lexical environment stays in its locals across
+        // iterations and rides the registers across fuel-exhaustion yields,
+        // preserving INV-STACK-001..005.
+        fm.loopHead = cb.newLabel();
+        fm.loopFunction = p.bind().binder().id();
+        fm.loopParams = params;
+        fm.loopExtra = captured;
+        fm.loopLabel = spec.label;
+        fm.loopArity = formals.size();
+        fm.loopIsFunValue = true;
+        cb.labelBinding(fm.loopHead);
         expr(cl.body(), new Tail(), fm);
       });
     }
@@ -2883,6 +2944,27 @@ final class Codegen {
         return;
       }
       if (!args.isEmpty()) {
+        if (k instanceof Tail
+            && m.loopIsFunValue
+            && m.loopFunction != null
+            && m.loopFunction.key().equals(f.key())
+            && m.loopArity == args.size()) {
+          // Saturated self tail call of a local LetRec function value (Pap):
+          // shuffle the formals and GOTO the loop header instead of bouncing
+          // through Apply. Void formals occupy no lane (loopParams holds null
+          // there) and consume their actual positionally, exactly like the
+          // known-function paths. Anything else (undersaturated, oversaturated,
+          // non-tail, or a call of a different binding) keeps genericApply.
+          List<Val> selfVals = new ArrayList<>();
+          for (int i = 0; i < args.size(); i++) {
+            if (m.loopParams.get(i) == null) {
+              continue;
+            }
+            selfVals.add(argVal(args.get(i), m));
+          }
+          selfTailCallFunValue(selfVals, m);
+          return;
+        }
         genericApply(new Val(m.local(f), null), args, k, m);
         return;
       }
@@ -3674,6 +3756,71 @@ final class Codegen {
       tempVals.add(new Val(x, null));
     }
     writeArgs(tempVals, m);
+    setNext(infoLoad(m.loopLabel), m);
+    cb.ldc(Abi.YIELD);
+    cb.ireturn();
+    cb.labelBinding(go);
+    int tj = 0;
+    for (Local p : m.loopParams) {
+      if (p == null) {
+        continue;
+      }
+      Local t = temps.get(tj++);
+      if (t == null) {
+        continue;
+      }
+      load(new Val(t, null), cb);
+      store(p, cb);
+    }
+    cb.goto_(m.loopHead);
+  }
+
+  /**
+   * Self tail call inside a {@code LocalFunValue} (Pap) body. Same parallel
+   * assignment, identity skipping, and fuel-poll discipline as {@link
+   * #selfTailCall}, but the register order is the Pap entry order: captured
+   * free variables first, then the new formals (the Pap block loads its
+   * parameters in exactly that order, matching {@code Pap.enter}, which
+   * installs the environment lanes before the argument lanes). The captured
+   * locals are untouched by the in-block shuffle and are reinstalled into the
+   * registers on the fuel-exhaustion bounce, so the lexical environment
+   * survives both the {@code GOTO} fast path and yields (INV-STACK-001..005:
+   * registers plus {@code f.next} are fully written before the yield).
+   */
+  private void selfTailCallFunValue(List<Val> vals, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    List<Local> temps = new ArrayList<>();
+    int vi = 0;
+    for (Local p : m.loopParams) {
+      if (p == null) {
+        continue;
+      }
+      Val v = vals.get(vi++);
+      if (v.local() != null && v.local().slot() == p.slot() && v.local().ref() == p.ref()) {
+        temps.add(null);
+        continue;
+      }
+      Local t = m.alloc(v.ref());
+      load(v, cb);
+      store(t, cb);
+      temps.add(t);
+    }
+    tickFuel(cb);
+    Label go = cb.newLabel();
+    cb.ifgt(go);
+    List<Val> regVals = new ArrayList<>();
+    for (Local x : m.loopExtra) {
+      regVals.add(new Val(x, null));
+    }
+    int ti = 0;
+    for (Local p : m.loopParams) {
+      if (p == null) {
+        continue;
+      }
+      Local t = temps.get(ti++);
+      regVals.add(new Val(t == null ? p : t, null));
+    }
+    writeArgs(regVals, m);
     setNext(infoLoad(m.loopLabel), m);
     cb.ldc(Abi.YIELD);
     cb.ireturn();
@@ -6670,6 +6817,106 @@ final class Codegen {
     };
   }
 
+  /**
+   * Pre-resolved FFI plan fields for this emission. A throwaway probe compiles
+   * the module once through the legacy path to collect the exact
+   * (symbol, signature) keys the real emission will meet (the signature needs
+   * the full binder/rep environment, so only a real emission computes it); the
+   * real pass then declares one lazy {@code FFI_PLAN_<N>} static per key and
+   * emits plan calls. Modules without foreign operations skip the probe.
+   */
+  private Map<String, Integer> collectFfiPlans() throws Failure {
+    if (!mentionsForeign(doc)) {
+      return Map.of();
+    }
+    Codegen probe =
+        new Codegen(admission, doc, verdicts, workerSub, planSel, collectionSel, frameSel);
+    probe.ffiPlans = Map.of();
+    probe.collectedPlanKeys = new ArrayList<>();
+    probe.compile();
+    Map<String, Integer> out = new LinkedHashMap<>();
+    for (String key : probe.collectedPlanKeys) {
+      out.putIfAbsent(key, out.size());
+    }
+    return Map.copyOf(out);
+  }
+
+  private static boolean mentionsForeign(Doc doc) {
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.rhs() instanceof Closure cl && mentionsForeignExpr(cl.body())) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean mentionsForeignExpr(Expr e) {
+    return switch (e) {
+      case App app -> false;
+      case LitE l -> false;
+      case ConE c -> false;
+      case OpE op -> "foreign".equals(op.op().k());
+      case CaseE c -> mentionsForeignExpr(c.scrut())
+          || c.alts().stream().anyMatch(a -> mentionsForeignExpr(a.rhs()));
+      case LetE l -> l.binds().stream().anyMatch(b -> b.rhs() instanceof Closure cl
+          && mentionsForeignExpr(cl.body())) || mentionsForeignExpr(l.body());
+      case TickE t -> mentionsForeignExpr(t.body());
+    };
+  }
+
+  private int ffiPlanCount() {
+    return ffiPlans == null ? 0 : ffiPlans.size();
+  }
+
+  /**
+   * The plan field for this static call site, or null for the legacy path
+   * (dynamic, wrapper, stdcall, admitted rows that never reach user foreign, or
+   * a key the probe never met). On a collection probe, records every eligible
+   * static key and always answers null so the probe emits the legacy path.
+   */
+  private Integer planIndexFor(String label, String sigStr, Jstg.Op o) {
+    boolean eligible = ("ccall".equals(o.conv()) || "capi".equals(o.conv()))
+        && "static".equals(o.target())
+        && !"wrapper".equals(label)
+        && !"<wrapper>".equals(label);
+    if (collectedPlanKeys != null) {
+      if (eligible) {
+        collectedPlanKeys.add(label + "\0" + sigStr);
+      }
+      return null;
+    }
+    if (!eligible || ffiPlans == null) {
+      return null;
+    }
+    return ffiPlans.get(label + "\0" + sigStr);
+  }
+
+  /**
+   * Load the pre-resolved plan for field {@code idx}, resolving it on first use
+   * through {@code MallocOps.resolveDowncallPlan} and caching it in the static.
+   * There is no {@code <clinit>} (the Loader bans initializers in generated
+   * modules); the benign first-use race resolves twice and keeps one winning
+   * immutable plan. A {@code null} plan (special symbol) is stored as-is and
+   * re-resolved per call, exactly like the legacy path.
+   */
+  private void emitLazyPlanLoad(CodeBuilder cb, int idx, String symbol, String sigStr) {
+    cb.getstatic(thisClass, "FFI_PLAN_" + idx, CD_Object);
+    cb.dup();
+    Label ready = cb.newLabel();
+    cb.ifnonnull(ready);
+    cb.pop();
+    cb.ldc(symbol);
+    cb.ldc(sigStr);
+    cb.invokestatic(CD_MALLOCOPS, "resolveDowncallPlan", MT_MALLOCOPS_RESOLVE_PLAN);
+    cb.dup();
+    cb.putstatic(thisClass, "FFI_PLAN_" + idx, CD_Object);
+    cb.labelBinding(ready);
+  }
+
   private void emitUserForeign(OpE op, Cont k, Method m) throws Failure {
     Jstg.Op o = op.op();
     String label = o.name();
@@ -6721,34 +6968,80 @@ final class Codegen {
     sig.append("->").append(resRepName);
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64 + 16 * n);
     CodeBuilder cb = m.cb;
-    cb.ldc(dynamic ? "<dynamic>" : label);
-    cb.ldc(sig.toString());
-    cb.ldc(n);
-    cb.anewarray(CD_Object);
-    for (int i = 0; i < n; i++) {
-      cb.dup();
-      cb.ldc(i);
-      Val v = vals.get(i);
-      load(v, cb);
-      if (!v.ref()) {
-        cb.invokestatic(
-            java.lang.constant.ConstantDescs.CD_Long,
-            "valueOf",
-            MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_Long, CD_long));
-      }
-      cb.aastore();
+    String sigStr = sig.toString();
+    Integer planIdx = planIndexFor(label, sigStr, o);
+    // One- and two-word-argument calls with a word result take the unboxed
+    // plan overloads (no caller-side array or boxing); every other static
+    // shape takes the boxed plan call. Pointer arguments and reference/void
+    // results always take the boxed path.
+    boolean unboxed = planIdx != null
+        && hasResult
+        && !refResult
+        && (n == 1 || n == 2)
+        && vals.stream().allMatch(v -> !v.ref());
+    if (planIdx != null) {
+      emitLazyPlanLoad(cb, planIdx, label, sigStr);
+      cb.ldc(label);
+      cb.ldc(sigStr);
+    } else {
+      cb.ldc(dynamic ? "<dynamic>" : label);
+      cb.ldc(sigStr);
     }
-    cb.invokestatic(CD_MALLOCOPS, "invokeForeign", MT_MALLOCOPS_INVOKE_FOREIGN);
+    Local unboxedTmp = null;
+    if (!unboxed) {
+      cb.ldc(n);
+      cb.anewarray(CD_Object);
+      for (int i = 0; i < n; i++) {
+        cb.dup();
+        cb.ldc(i);
+        Val v = vals.get(i);
+        load(v, cb);
+        if (!v.ref()) {
+          cb.invokestatic(
+              java.lang.constant.ConstantDescs.CD_Long,
+              "valueOf",
+              MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_Long, CD_long));
+        }
+        cb.aastore();
+      }
+      cb.invokestatic(CD_MALLOCOPS,
+          planIdx != null ? "invokeForeignPlan" : "invokeForeign",
+          planIdx != null ? MT_MALLOCOPS_INVOKE_PLAN : MT_MALLOCOPS_INVOKE_FOREIGN);
+    } else {
+      for (Val v : vals) {
+        load(v, cb);
+      }
+      cb.invokestatic(CD_MALLOCOPS,
+          n == 1 ? "invokeForeignPlan1L" : "invokeForeignPlan2L",
+          n == 1 ? MT_MALLOCOPS_INVOKE_PLAN_1L : MT_MALLOCOPS_INVOKE_PLAN_2L);
+      // Two-slot values cannot ride the swap dance below (it would not
+      // verify): stash the long first so the status check runs on an empty
+      // stack. The early return forgets the stashed long; the success path
+      // reloads and delivers it.
+      unboxedTmp = m.alloc(false);
+      cb.lstore(unboxedTmp.slot());
+    }
     Label postCallOk = cb.newLabel();
     cb.aload(1);
     cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_MALLOCOPS_CHECK_POST_CALL);
     cb.dup();
     cb.ifeq(postCallOk);
-    cb.swap();
-    cb.pop();
-    cb.ireturn();
-    cb.labelBinding(postCallOk);
-    cb.pop();
+    if (!unboxed) {
+      cb.swap();
+      cb.pop();
+      cb.ireturn();
+      cb.labelBinding(postCallOk);
+      cb.pop();
+    } else {
+      cb.ireturn();
+      cb.labelBinding(postCallOk);
+      cb.pop();
+      cb.lload(unboxedTmp.slot());
+      Local out = m.alloc(false);
+      cb.lstore(out.slot());
+      deliver(List.of(new Val(out, null)), k, m);
+      return;
+    }
     if (!hasResult) {
       cb.pop();
       deliver(List.of(), k, m);

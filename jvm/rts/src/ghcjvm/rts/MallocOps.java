@@ -351,7 +351,10 @@ public final class MallocOps {
       boolean isCapiPrintf,
       boolean hasPointerArgs,
       int varargStart,
-      int[] gpIndices) {}
+      int[] gpIndices,
+      java.lang.invoke.MethodHandle mh1L,
+      java.lang.invoke.MethodHandle mh2L,
+      long wordResMask) {}
 
   /**
    * WT-1B: exact-spreader for a downcall handle of the given arity. The
@@ -361,6 +364,90 @@ public final class MallocOps {
   private static java.lang.invoke.MethodHandle spreaderFor(
       java.lang.invoke.MethodHandle mh, int arity) {
     return mh.asType(mh.type().generic()).asSpreader(Object[].class, arity + 1);
+  }
+
+  /**
+   * Whether a rep is a pure integer/word lane eligible for the unboxed
+   * {@code mh1L}/{@code mh2L} fast path: all fixed-width and machine-word
+   * integer reps, signed and unsigned. Pointer ({@code addr}, {@code
+   * unlifted}) and floating ({@code float}, {@code double}) reps are never
+   * eligible.
+   */
+  private static boolean isPureIntWordRep(String rep) {
+    return switch (rep) {
+      case "int8", "word8", "int16", "word16", "int32", "word32", "int64", "word64",
+          "int", "word", "long", "ulong", "size", "ssize" ->
+        true;
+      default -> false;
+    };
+  }
+
+  /**
+   * Mask applied to the {@code long} return of the {@code 1L}/{@code 2L}
+   * fast path: unsigned narrow results zero-extend ({@code word8} {@code &
+   * 0xffL}, {@code word16} {@code & 0xffffL}, {@code word32} {@code &
+   * 0xffffffffL}); all other reps (signed, 64-bit, {@code void} as {@code
+   * 0L}) keep every bit ({@code -1L}).
+   */
+  private static long wordResMaskFor(String resRep) {
+    return switch (resRep) {
+      case "word8" -> 0xffL;
+      case "word16" -> 0xffffL;
+      case "word32" -> 0xffffffffL;
+      default -> -1L;
+    };
+  }
+
+  /**
+   * Pre-adapted unboxed handle for the {@code 1L}/{@code 2L} fast paths, or
+   * {@code null} when the plan is not eligible. Eligibility mirrors the
+   * task contract: no variadic prefix, no pointer args, a static plan
+   * ({@code startIdx == 0}), pure integer/word params, and a {@code void}
+   * or pure integer/word result on a non-heap-allocator symbol. {@link
+   * java.lang.invoke.MethodHandles#explicitCastArguments} narrows {@code
+   * long} params by low-bit truncation (matching {@link #convertArgForRep}
+   * for in-range integer/word params) and sign-extends narrow signed
+   * returns (matching {@code int8}/{@code int16}/{@code int32}); the
+   * caller masks unsigned narrow returns with {@link #wordResMaskFor}.
+   */
+  private static java.lang.invoke.MethodHandle unboxedMhFor(
+      java.lang.invoke.MethodHandle mh, String resRep, int arity) {
+    try {
+      java.lang.invoke.MethodHandle h = mh;
+      if ("void".equals(resRep)) {
+        h =
+            java.lang.invoke.MethodHandles.filterReturnValue(
+                h, java.lang.invoke.MethodHandles.constant(long.class, 0L));
+      }
+      return switch (arity) {
+        case 1 ->
+            java.lang.invoke.MethodHandles.explicitCastArguments(
+                h,
+                java.lang.invoke.MethodType.methodType(
+                    long.class,
+                    java.lang.foreign.MemorySegment.class,
+                    long.class));
+        case 2 ->
+            java.lang.invoke.MethodHandles.explicitCastArguments(
+                h,
+                java.lang.invoke.MethodType.methodType(
+                    long.class,
+                    java.lang.foreign.MemorySegment.class,
+                    long.class,
+                    long.class));
+        default -> null;
+      };
+    } catch (Throwable ignored) {
+      return null;
+    }
+  }
+
+  static boolean hasUnboxed1L(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.mh1L() != null;
+  }
+
+  static boolean hasUnboxed2L(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.mh2L() != null;
   }
 
   private static final java.util.concurrent.ConcurrentHashMap<DowncallKey, DowncallPlan> DOWNCALL_PLANS =
@@ -1001,7 +1088,8 @@ public final class MallocOps {
             .downcallHandle(
                 fn.get(),
                 java.lang.foreign.FunctionDescriptor.of(
-                    java.lang.foreign.ValueLayout.ADDRESS));
+                    java.lang.foreign.ValueLayout.ADDRESS.withTargetLayout(
+                        java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED)));
       } catch (Throwable ignored) {
         // Try the next spelling; absence is reported by the null handle.
       }
@@ -1009,38 +1097,20 @@ public final class MallocOps {
     return null;
   }
 
-  /**
-   * D-052: the native {@code errno} lvalue behind {@code __error} (Darwin)
-   * or {@code __errno_location} (Linux/glibc), reinterpreted to 4 bytes.
-   * Empty when neither symbol resolves: {@link DeviceErrno} stays the only
-   * cell. Resolved directly (never via {@code invokeForeign}) so errno
-   * capture never recurses into the generic downcall below.
-   */
-  private static java.util.Optional<java.lang.foreign.MemorySegment> nativeErrnoCell() {
+  /** D-052: read the native {@code errno} cell, or 0 when it is unavailable. */
+  private static int getNativeErrno() {
     java.lang.invoke.MethodHandle mh = ERRNO_LOCATION_HANDLE;
     if (mh == null) {
-      return java.util.Optional.empty();
+      return 0;
     }
     try {
       java.lang.foreign.MemorySegment cell =
-          (java.lang.foreign.MemorySegment) mh.invokeWithArguments();
-      if (cell != null && !cell.equals(java.lang.foreign.MemorySegment.NULL)) {
-        return java.util.Optional.of(cell.reinterpret(4));
+          (java.lang.foreign.MemorySegment) mh.invokeExact();
+      if (cell == null || cell.address() == 0L) {
+        return 0;
       }
+      return cell.get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L);
     } catch (Throwable ignored) {
-    }
-    return java.util.Optional.empty();
-  }
-
-  /** D-052: read the native {@code errno} cell, or 0 when it is unavailable. */
-  private static int getNativeErrno() {
-    try {
-      return nativeErrnoCell()
-          .map(
-              cell ->
-                  cell.get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0))
-          .orElse(0);
-    } catch (RuntimeException ignored) {
       return 0;
     }
   }
@@ -1051,15 +1121,340 @@ public final class MallocOps {
    * Haskell cell after a set.
    */
   private static void setNativeErrno(int val) {
-    try {
-      nativeErrnoCell()
-          .ifPresent(
-              cell ->
-                  cell.set(
-                      java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0, val));
-    } catch (RuntimeException ignored) {
-      // No libc errno cell on this profile: DeviceErrno stays the cell.
+    java.lang.invoke.MethodHandle mh = ERRNO_LOCATION_HANDLE;
+    if (mh == null) {
+      return;
     }
+    try {
+      java.lang.foreign.MemorySegment cell =
+          (java.lang.foreign.MemorySegment) mh.invokeExact();
+      if (cell != null && cell.address() != 0L) {
+        cell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, val);
+      }
+    } catch (Throwable ignored) {
+    }
+  }
+
+  /**
+   * Whether {@code cleanSym} is answered by {@link #invokeForeign}'s pre-plan
+   * switch (rts/device constants, errno cells, adjustor management, static-pointer
+   * table, ...) instead of a native downcall plan. Mirrors the returning cases of
+   * that switch exactly: the fallthrough renames ({@code __hscore_open} and
+   * friends) proceed to a plan and are NOT intercepted. Keep the two in sync.
+   */
+  private static boolean isPrePlanIntercepted(String cleanSym) {
+    return switch (cleanSym) {
+      case "rts_getThreadId", "cmp_thread", "eq_thread",
+          "rts_enableThreadAllocationLimit", "rts_disableThreadAllocationLimit",
+          "getNumberOfProcessors", "setNumCapabilities",
+          "lockFile", "unlockFile",
+          "__hscore_bufsiz", "__hscore_f_getfl", "__hscore_f_setfl",
+          "__hscore_f_setfd", "__hscore_fd_cloexec", "__hscore_sizeof_stat",
+          "__hscore_st_dev", "__hscore_st_mode", "__hscore_st_ino",
+          "__hscore_st_mtime", "__hscore_st_size",
+          "__hscore_get_errno", "__hscore_set_errno",
+          "__hscore_o_nonblock", "__hscore_o_rdonly", "__hscore_o_wronly",
+          "__hscore_o_rdwr", "__hscore_o_append", "__hscore_o_creat",
+          "__hscore_o_trunc", "__hscore_o_excl", "__hscore_o_noctty",
+          "__hscore_o_binary",
+          "rts_isThreaded", "rintDouble", "rintFloat", "debugBelch2",
+          "createAdjustor", "freeHaskellFunctionPtr",
+          "hs_spt_lookup", "hs_spt_key_count", "hs_spt_keys",
+          "hs_try_putmvar" ->
+        true;
+      default -> false;
+    };
+  }
+
+  /**
+   * Parsed static resolution: the cached {@link DowncallPlan} when the symbol names
+   * an ordinary static C function, or a {@code null} plan carrying the parsed
+   * signature parts when the symbol needs the foreign-export path or is unresolved
+   * (the caller exports or refuses exactly like {@link #invokeForeign}).
+   */
+  private record StaticPlan(DowncallPlan plan, String resRep, String[] rawArgReps) {}
+
+  /**
+   * Resolve, build, and cache the downcall plan for a static C symbol, shared by
+   * {@link #invokeForeign} (miss path) and {@link #resolveDowncallPlan}. The
+   * inputs are post-rename (see the renames below): the cache key, the variadic
+   * classification, and the handle are byte-identical whichever entry point
+   * resolves first. A {@code null} plan means foreign-export or unresolved; the
+   * caller falls back to {@link #invokeForeign}, which exports or refuses loudly.
+   */
+  private static StaticPlan staticPlanFor(String symbol, String cleanSym, String sig) {
+    int arrow = sig.indexOf("->");
+    if (arrow < 0) {
+      throw new IllegalStateException("REFUSED: malformed FFI signature " + sig);
+    }
+    String argPart = sig.substring(0, arrow).trim();
+    String resRep = sig.substring(arrow + 2).trim();
+    String[] rawArgReps = argPart.isEmpty() ? new String[0] : argPart.split(",");
+    int arity = rawArgReps.length;
+    boolean isCapiPrintf =
+        (symbol.startsWith("ghczuwrapperZC")
+                && !hasDirectSymbol(symbol)
+                && (symbol.endsWith("ZCprintf")
+                    || symbol.endsWith("ZCwprintf")
+                    || symbol.endsWith("ZCfprintf")
+                    || symbol.endsWith("ZCsprintf")
+                    || symbol.endsWith("ZCsnprintf")
+                    || symbol.endsWith("ZCfcntl"))
+                && arity >= 1)
+            || (("open".equals(symbol) || "fcntl".equals(symbol)) && arity >= 3);
+    int varargStart =
+        (symbol.endsWith("ZCfprintf")
+                    || symbol.endsWith("ZCsprintf")
+                    || symbol.endsWith("ZCfcntl")
+                    || "open".equals(symbol)
+                    || "fcntl".equals(symbol))
+                && arity >= 2
+            ? 2
+            : (symbol.endsWith("ZCsnprintf") && arity >= 3 ? 3 : 1);
+    String[] effReps = new String[arity];
+    int[] gp = new int[arity];
+    {
+      int gpCount = 0;
+      for (int i = 0; i < arity; i++) {
+        String rep = rawArgReps[i];
+        if (isCapiPrintf && i >= varargStart) {
+          rep =
+              switch (rep) {
+                case "int8", "word8", "int16", "word16" -> "int32";
+                case "float" -> "double";
+                default -> rep;
+              };
+        }
+        effReps[i] = rep;
+        boolean isFp = "float".equals(rep) || "double".equals(rep);
+        gp[i] = isFp ? -1 : gpCount++;
+      }
+    }
+    boolean ptrArgs = false;
+    for (int i = 0; i < arity; i++) {
+      String rep = rawArgReps[i];
+      if ("addr".equals(rep) || "unlifted".equals(rep)) {
+        ptrArgs = true;
+        break;
+      }
+    }
+    java.util.Optional<java.lang.foreign.MemorySegment> opt = findSymbolOpt(cleanSym);
+    if (opt.isEmpty()) {
+      return new StaticPlan(null, resRep, rawArgReps);
+    }
+    java.lang.foreign.MemorySegment targetSeg = opt.get();
+    java.lang.foreign.MemoryLayout[] paramLayouts = new java.lang.foreign.MemoryLayout[arity];
+    for (int i = 0; i < arity; i++) {
+      paramLayouts[i] = layoutForRep(effReps[i], gp[i]);
+    }
+    java.lang.foreign.FunctionDescriptor desc =
+        "void".equals(resRep)
+            ? java.lang.foreign.FunctionDescriptor.ofVoid(paramLayouts)
+            : java.lang.foreign.FunctionDescriptor.of(layoutForRep(resRep, -1), paramLayouts);
+    java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
+    java.lang.invoke.MethodHandle fresh =
+        isCapiPrintf
+            ? linker.downcallHandle(
+                targetSeg,
+                desc,
+                java.lang.foreign.Linker.Option.firstVariadicArg(varargStart),
+                CAPTURE_ERRNO)
+            : linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
+    java.lang.invoke.MethodHandle freshSpreader = spreaderFor(fresh, arity);
+    long freshMask = wordResMaskFor(resRep);
+    boolean unboxedEligible =
+        !isCapiPrintf
+            && !ptrArgs
+            && !isLibcHeapAllocator(cleanSym)
+            && ("void".equals(resRep) || isPureIntWordRep(resRep));
+    if (unboxedEligible) {
+      for (int i = 0; i < arity; i++) {
+        if (!isPureIntWordRep(rawArgReps[i])) {
+          unboxedEligible = false;
+          break;
+        }
+      }
+    }
+    java.lang.invoke.MethodHandle fresh1L = null;
+    java.lang.invoke.MethodHandle fresh2L = null;
+    if (unboxedEligible && arity == 1) {
+      fresh1L = unboxedMhFor(fresh, resRep, 1);
+    } else if (unboxedEligible && arity == 2) {
+      fresh2L = unboxedMhFor(fresh, resRep, 2);
+    }
+    DowncallKey planKey = new DowncallKey(cleanSym, sig);
+    DowncallPlan freshPlan =
+        new DowncallPlan(
+            fresh,
+            freshSpreader,
+            resRep,
+            rawArgReps,
+            0,
+            arity,
+            isCapiPrintf,
+            ptrArgs,
+            varargStart,
+            gp,
+            fresh1L,
+            fresh2L,
+            freshMask);
+    DowncallPlan raced = DOWNCALL_PLANS.putIfAbsent(planKey, freshPlan);
+    return new StaticPlan(raced != null ? raced : freshPlan, resRep, rawArgReps);
+  }
+
+  /**
+   * Pre-resolve the cached downcall plan for an ordinary static C symbol, so hot
+   * call sites can hold it (e.g. in a module field) and call {@link
+   * #invokeForeignPlan} without per-call {@code symbol + ":" + sig} key building
+   * or {@code DOWNCALL_PLANS} lookup. Returns the plan as an {@code Object} (the
+   * {@link DowncallPlan} record stays private; callers store and pass it back
+   * opaquely), or {@code null} when no plan applies: {@code <dynamic>}, {@code
+   * <wrapper>}/{@code wrapper}, pre-plan intercepted symbols (see {@link
+   * #isPrePlanIntercepted}), foreign-export closures, and unresolved symbols. A
+   * {@code null} plan must be passed to {@link #invokeForeignPlan}, which falls
+   * back to {@link #invokeForeign} with identical semantics. Never throws for an
+   * unplannable symbol (malformed signatures refuse loudly at call time through
+   * the fallback, exactly as today); a resolvable symbol returns the same cached
+   * plan {@link #invokeForeign} would use.
+   */
+  public static Object resolveDowncallPlan(String symbol, String sig) {
+    if (symbol == null || sig == null) {
+      return null;
+    }
+    if ("<dynamic>".equals(symbol) || "<wrapper>".equals(symbol) || "wrapper".equals(symbol)) {
+      return null;
+    }
+    ensureUserStubsPublished();
+    String cleanSym = cleanSymbolName(symbol);
+    if (cleanSym.isEmpty()
+        || "<dynamic>".equals(cleanSym)
+        || "<wrapper>".equals(cleanSym)
+        || "wrapper".equals(cleanSym)) {
+      return null;
+    }
+    if (isPrePlanIntercepted(cleanSym)) {
+      return null;
+    }
+    // Mirror invokeForeign's fallthrough renames so the key, the variadic
+    // classification, and the handle match the per-call path exactly.
+    String effSymbol = symbol;
+    switch (cleanSym) {
+      case "__hscore_open" -> {
+        effSymbol = "open";
+        cleanSym = "open";
+      }
+      case "__hscore_fstat" -> {
+        effSymbol = "fstat";
+        cleanSym = "fstat";
+      }
+      case "__hscore_stat" -> {
+        effSymbol = "stat";
+        cleanSym = "stat";
+      }
+      case "__hscore_lstat" -> {
+        effSymbol = "lstat";
+        cleanSym = "lstat";
+      }
+      case "__hscore_ftruncate" -> {
+        effSymbol = "ftruncate";
+        cleanSym = "ftruncate";
+      }
+      default -> {}
+    }
+    StaticPlan sp;
+    try {
+      sp = staticPlanFor(effSymbol, cleanSym, sig);
+    } catch (RuntimeException e) {
+      // Malformed signatures and unsupported reps refuse loudly at call time
+      // through the invokeForeign fallback, exactly as today.
+      return null;
+    }
+    return sp.plan();
+  }
+
+  /**
+   * Invoke through a pre-resolved plan from {@link #resolveDowncallPlan}, skipping
+   * the per-call key building and {@code DOWNCALL_PLANS} lookup. When {@code
+   * planObj} is not a plan (e.g. {@code null} for a special symbol), falls back
+   * to {@link #invokeForeign} with identical borrow/lease/errno semantics.
+   */
+  public static Object invokeForeignPlan(Object planObj, String symbol, String sig, Object[] args) {
+    if (planObj instanceof DowncallPlan plan) {
+      String cleanSym = cleanSymbolName(symbol);
+      switch (cleanSym) {
+        case "__hscore_open" -> cleanSym = "open";
+        case "__hscore_fstat" -> cleanSym = "fstat";
+        case "__hscore_stat" -> cleanSym = "stat";
+        case "__hscore_lstat" -> cleanSym = "lstat";
+        case "__hscore_ftruncate" -> cleanSym = "ftruncate";
+        default -> {}
+      }
+      return executePlan(plan, symbol, cleanSym, args);
+    }
+    return invokeForeign(symbol, sig, args);
+  }
+
+  /**
+   * True zero-allocation one-argument plan call for pure integer/word lanes:
+   * no caller-side {@code Object[]}, no boxing, no per-call spreader arrays.
+   * The pre-adapted {@code mh1L} handle ({@code (MemorySegment,long)long})
+   * is invoked directly with the F4 errno-capture segment, under the exact
+   * same publish/capture/flush protocol as {@link #executePlan}. The result
+   * is masked with {@code wordResMask} (zero-extension for {@code word8}/
+   * {@code word16}/{@code word32}); {@code void} answers {@code 0L}.
+   * Ineligible plans (or a non-plan) fall back to the boxed path.
+   */
+  public static long invokeForeignPlan1L(Object planObj, String symbol, String sig, long a0) {
+    if (planObj instanceof DowncallPlan plan && plan.mh1L() != null) {
+      int preErrno = DeviceErrno.get();
+      java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
+      setNativeErrno(preErrno);
+      try {
+        long raw = (long) plan.mh1L().invokeExact(errnoState, a0);
+        int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+        DeviceErrno.set(postErrno);
+        flushCStdio();
+        setNativeErrno(postErrno);
+        return raw & plan.wordResMask();
+      } catch (Throwable t) {
+        throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+      }
+    }
+    Object res = invokeForeignPlan(planObj, symbol, sig, new Object[] {a0});
+    return unboxPlanWordResult(res, symbol);
+  }
+
+  /** True zero-allocation two-argument plan call; see {@link #invokeForeignPlan1L}. */
+  public static long invokeForeignPlan2L(
+      Object planObj, String symbol, String sig, long a0, long a1) {
+    if (planObj instanceof DowncallPlan plan && plan.mh2L() != null) {
+      int preErrno = DeviceErrno.get();
+      java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
+      setNativeErrno(preErrno);
+      try {
+        long raw = (long) plan.mh2L().invokeExact(errnoState, a0, a1);
+        int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
+        DeviceErrno.set(postErrno);
+        flushCStdio();
+        setNativeErrno(postErrno);
+        return raw & plan.wordResMask();
+      } catch (Throwable t) {
+        throw new IllegalStateException("FFI call to " + symbol + " failed: " + t, t);
+      }
+    }
+    Object res = invokeForeignPlan(planObj, symbol, sig, new Object[] {a0, a1});
+    return unboxPlanWordResult(res, symbol);
+  }
+
+  private static long unboxPlanWordResult(Object res, String symbol) {
+    if (res == null) {
+      return 0L;
+    }
+    if (res instanceof Number n) {
+      return n.longValue();
+    }
+    throw new IllegalStateException(
+        "REFUSED: invokeForeignPlan1L/2L needs a word result for " + symbol);
   }
 
   /**
@@ -1355,85 +1750,46 @@ public final class MallocOps {
     boolean isDynamic = "<dynamic>".equals(symbol);
     DowncallKey planKey = isDynamic ? null : new DowncallKey(cleanSym, sig);
     DowncallPlan cachedPlan = planKey == null ? null : DOWNCALL_PLANS.get(planKey);
-    final java.lang.invoke.MethodHandle mh;
-    final java.lang.invoke.MethodHandle spreaderMh;
-    final String resRep;
-    final String[] rawArgReps;
-    final int startIdx;
-    final int arity;
-    final boolean isCapiPrintf;
-    final boolean hasPointerArgs;
-    final int varargStart;
-    final int[] gpIndices;
+    final DowncallPlan selectedPlan;
     if (cachedPlan != null) {
-      mh = cachedPlan.mh();
-      spreaderMh = cachedPlan.spreaderMh();
-      resRep = cachedPlan.resRep();
-      rawArgReps = cachedPlan.rawArgReps();
-      startIdx = cachedPlan.startIdx();
-      arity = cachedPlan.arity();
-      isCapiPrintf = cachedPlan.isCapiPrintf();
-      hasPointerArgs = cachedPlan.hasPointerArgs();
-      varargStart = cachedPlan.varargStart();
-      gpIndices = cachedPlan.gpIndices();
+      selectedPlan = cachedPlan;
+    } else if (!isDynamic) {
+      StaticPlan sp = staticPlanFor(symbol, cleanSym, sig);
+      if (sp.plan() == null) {
+        Object exportClosure = lookupForeignExport(cleanSym);
+        if (exportClosure != null) {
+          return invokeForeignExport(exportClosure, sp.rawArgReps(), 0, sp.resRep(), args);
+        }
+        throw new IllegalStateException("REFUSED: unresolved C symbol " + cleanSym);
+      }
+      selectedPlan = sp.plan();
     } else {
+      // This branch serves <dynamic> only (static misses resolve through
+      // staticPlanFor above): the target address comes from args[0], the handle
+      // is never cached, and the constants below equal the old dynamic values
+      // (isCapiPrintf is false and varargStart is 1 for "<dynamic>").
       int arrow = sig.indexOf("->");
       if (arrow < 0) {
         throw new IllegalStateException("REFUSED: malformed FFI signature " + sig);
       }
       String argPart = sig.substring(0, arrow).trim();
-      resRep = sig.substring(arrow + 2).trim();
-      rawArgReps = argPart.isEmpty() ? new String[0] : argPart.split(",");
-      startIdx = isDynamic ? 1 : 0;
-      arity = rawArgReps.length - startIdx;
-      isCapiPrintf =
-          !isDynamic
-              && ((symbol.startsWith("ghczuwrapperZC")
-                      && !hasDirectSymbol(symbol)
-                      && (symbol.endsWith("ZCprintf")
-                          || symbol.endsWith("ZCwprintf")
-                          || symbol.endsWith("ZCfprintf")
-                          || symbol.endsWith("ZCsprintf")
-                          || symbol.endsWith("ZCsnprintf")
-                          || symbol.endsWith("ZCfcntl"))
-                      && arity >= 1)
-                  || (("open".equals(symbol) || "fcntl".equals(symbol)) && arity >= 3));
-      varargStart =
-          (symbol.endsWith("ZCfprintf")
-                      || symbol.endsWith("ZCsprintf")
-                      || symbol.endsWith("ZCfcntl")
-                      || "open".equals(symbol)
-                      || "fcntl".equals(symbol))
-                  && arity >= 2
-              ? 2
-              : (symbol.endsWith("ZCsnprintf") && arity >= 3 ? 3 : 1);
-      // D-072: effective per-arg reps and GP indices are cheap to derive;
-      // the symbol resolution and descriptor build below are not, so they
-      // run only on a cache miss.
+      String resRep = sig.substring(arrow + 2).trim();
+      String[] rawArgReps = argPart.isEmpty() ? new String[0] : argPart.split(",");
+      int startIdx = 1;
+      int arity = rawArgReps.length - startIdx;
+      boolean isCapiPrintf = false;
+      int varargStart = 1;
       String[] effReps = new String[arity];
       int[] gp = new int[arity];
       {
         int gpCount = 0;
         for (int i = 0; i < arity; i++) {
           String rep = rawArgReps[startIdx + i];
-          if (isCapiPrintf && i >= varargStart) {
-            rep =
-                switch (rep) {
-                  case "int8", "word8", "int16", "word16" -> "int32";
-                  case "float" -> "double";
-                  default -> rep;
-                };
-          }
           effReps[i] = rep;
           boolean isFp = "float".equals(rep) || "double".equals(rep);
           gp[i] = isFp ? -1 : gpCount++;
         }
       }
-      gpIndices = gp;
-      // WT-1B: pointer-argument detection is a pure function of the key, so
-      // it is computed once on a miss and stored in the plan. Only "addr"
-      // and "unlifted" need the per-call conversion roots (capiPrintf
-      // widening never produces or consumes a pointer rep).
       boolean ptrArgs = false;
       for (int i = 0; i < arity; i++) {
         String rep = rawArgReps[startIdx + i];
@@ -1442,27 +1798,12 @@ public final class MallocOps {
           break;
         }
       }
-      hasPointerArgs = ptrArgs;
       java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
-      java.lang.foreign.MemorySegment targetSeg;
-      if (isDynamic) {
-        targetSeg = toNativeAddress(args[0]);
-        AdjustorEntry adj = ADJUSTOR_MAP.get(targetSeg.address());
-        if (adj != null) {
-          return invokeForeignExport(
-              StablePtrOps.deRef(adj.hptr()), rawArgReps, startIdx, resRep, args);
-        }
-      } else {
-        java.util.Optional<java.lang.foreign.MemorySegment> opt = findSymbolOpt(cleanSym);
-        if (opt.isPresent()) {
-          targetSeg = opt.get();
-        } else {
-          Object exportClosure = lookupForeignExport(cleanSym);
-          if (exportClosure != null) {
-            return invokeForeignExport(exportClosure, rawArgReps, startIdx, resRep, args);
-          }
-          throw new IllegalStateException("REFUSED: unresolved C symbol " + cleanSym);
-        }
+      java.lang.foreign.MemorySegment targetSeg = toNativeAddress(args[0]);
+      AdjustorEntry adj = ADJUSTOR_MAP.get(targetSeg.address());
+      if (adj != null) {
+        return invokeForeignExport(
+            StablePtrOps.deRef(adj.hptr()), rawArgReps, startIdx, resRep, args);
       }
       java.lang.foreign.MemoryLayout[] paramLayouts = new java.lang.foreign.MemoryLayout[arity];
       for (int i = 0; i < arity; i++) {
@@ -1472,38 +1813,46 @@ public final class MallocOps {
           "void".equals(resRep)
               ? java.lang.foreign.FunctionDescriptor.ofVoid(paramLayouts)
               : java.lang.foreign.FunctionDescriptor.of(layoutForRep(resRep, -1), paramLayouts);
-      java.lang.invoke.MethodHandle fresh;
-      if (isDynamic) {
-        fresh = linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
-        mh = fresh;
-        spreaderMh = spreaderFor(fresh, arity);
-      } else {
-        fresh =
-            isCapiPrintf
-                ? linker.downcallHandle(
-                    targetSeg,
-                    desc,
-                    java.lang.foreign.Linker.Option.firstVariadicArg(varargStart),
-                    CAPTURE_ERRNO)
-                : linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
-        java.lang.invoke.MethodHandle freshSpreader = spreaderFor(fresh, arity);
-        DowncallPlan freshPlan =
-            new DowncallPlan(
-                fresh,
-                freshSpreader,
-                resRep,
-                rawArgReps,
-                startIdx,
-                arity,
-                isCapiPrintf,
-                hasPointerArgs,
-                varargStart,
-                gp);
-        DowncallPlan raced = DOWNCALL_PLANS.putIfAbsent(planKey, freshPlan);
-        mh = raced != null ? raced.mh() : fresh;
-        spreaderMh = raced != null ? raced.spreaderMh() : freshSpreader;
-      }
+      java.lang.invoke.MethodHandle fresh =
+          linker.downcallHandle(targetSeg, desc, CAPTURE_ERRNO);
+      selectedPlan =
+          new DowncallPlan(
+              fresh,
+              spreaderFor(fresh, arity),
+              resRep,
+              rawArgReps,
+              startIdx,
+              arity,
+              isCapiPrintf,
+              ptrArgs,
+              varargStart,
+              gp,
+              null,
+              null,
+              wordResMaskFor(resRep));
     }
+    return executePlan(selectedPlan, symbol, cleanSym, args);
+  }
+
+  /**
+   * Execute a resolved downcall plan: argument conversion (with INV-FFI-002
+   * lifetime roots for pointer arguments), errno publish/capture (D-052/F4),
+   * the pre-computed exact-spreader call (WT-1B), libc-heap result wrapping,
+   * and result conversion. Shared by {@link #invokeForeign} and {@link
+   * #invokeForeignPlan}, so both entry points have identical borrow/lease/errno
+   * semantics.
+   */
+  private static Object executePlan(
+      DowncallPlan plan, String symbol, String cleanSym, Object[] args) {
+    java.lang.invoke.MethodHandle spreaderMh = plan.spreaderMh();
+    String resRep = plan.resRep();
+    String[] rawArgReps = plan.rawArgReps();
+    int startIdx = plan.startIdx();
+    int arity = plan.arity();
+    boolean isCapiPrintf = plan.isCapiPrintf();
+    boolean hasPointerArgs = plan.hasPointerArgs();
+    int varargStart = plan.varargStart();
+    int[] gpIndices = plan.gpIndices();
     // WT-1B: the per-call conversion roots start null (the allocation-free
     // path assigns nothing) so the finally below keeps the exact master
     // behavior for the pointer path and skips it otherwise.

@@ -68,7 +68,18 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # plus polish: + 6 (adjustor-zero-called, word16-nosign, word8-nosign,
 # open-mode-fd, open-mode-close, open-mode-perms).
 # 596 + 41 + 6 = 643, measured.
-EXPECTED_CHECKS = 643
+# perf/local-letrec-loops-and-ffi: + 17 (pre-resolved DowncallPlan checks:
+# 16 plan checks for abs/1L/null-fallback/dynamic/intercept/adjustor/hscore-open
+# sharing/malloc-borrow-lease/dup2-errno/correctness + 1 ok ffimh-plan-perf line).
+# 643 + 17 = 660, measured.
+# WT-PERF-LOCAL-LOOPS true zero-allocation mh1L/mh2L + boundaries: + 16
+# (1 plans-nonnull + 6 word8/word16/word32 1L boundaries + 3 signed 1L
+# negatives + 3 unsigned 2L boundaries + 3 signed 2L negatives).
+# 660 + 16 = 676, measured.
+# WT-PERF-LOCAL-LOOPS setNativeErrno zero-alloc + fast-path asserts: + 15
+# (6 1L fast + 6 2L fast + 1 addr negative + 2 alloc-bytes).
+# 676 + 15 = 691, measured.
+EXPECTED_CHECKS = 691
 
 
 def java() -> str:
