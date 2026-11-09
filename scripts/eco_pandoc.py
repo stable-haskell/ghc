@@ -388,8 +388,12 @@ class EnvError(Exception):
     """Missing pinned input (exit 2)."""
 
 
-class StepError(Exception):
-    """A pipeline step failed (exit 1)."""
+class StepError(RuntimeError):
+    """A pipeline step failed (exit 1).
+
+    Subclasses ``RuntimeError`` so run/slice health checks ("status == 0
+    and ended is None") can be asserted with ``RuntimeError`` guards.
+    """
 
 
 def sha256_file(path: Path) -> str:
@@ -408,14 +412,16 @@ def first_existing(candidates: tuple[Path, ...]) -> Path | None:
 
 
 def child_env() -> dict[str, str]:
-    """Credential-stripped child environment (no network use anywhere)."""
-    env = dict(os.environ)
-    for key in (
-        "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
-        "GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "NPM_TOKEN",
-        "CARGO_REGISTRIES_CRATES_IO_PROTOCOL",
-    ):
-        env.pop(key, None)
+    """Credential-stripped child environment (no network use anywhere).
+
+    Uses the shared ``agent_env.sanitize_env`` allowlist so credential
+    names (``OPENAI_*``, ``ANTHROPIC_*``, ``SSH_AUTH_SOCK``,
+    ``NIX_CONFIG``, ``*_TOKEN``, ...) never reach a child; the pinned
+    Nix toolchain identity (``NIX_LDFLAGS`` et al.) is preserved.
+    """
+    import agent_env  # noqa: E402  -- shared child-env sanitizer
+
+    env = agent_env.sanitize_env()
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC"
     return env
@@ -491,15 +497,40 @@ def closure_packages() -> set[str]:
 
 
 def pandoc_transitive_deps() -> list[str]:
-    """Sorted transitive Haskell deps of pandoc-3.7.0.2 from nix metadata."""
-    raw = (PANDOC_LIB / "nix-support" / "propagated-build-inputs").read_text(
-        encoding="utf-8")
-    deps: set[str] = set()
-    for token in raw.split():
-        name = token.split("/nix/store/", 1)[-1]
-        name = name.split("-", 1)[1] if "-" in name else name
-        deps.add(name)
-    return sorted(deps)
+    """Sorted transitive Haskell deps of pandoc-3.7.0.2 from nix metadata.
+
+    Breadth-first walk of every ``nix-support/propagated-build-inputs``
+    file in the Nix store closure starting at the pandoc library output.
+    ``visited`` (by store path) keeps the walk terminating; ``seen`` (by
+    package-version string) is the returned set. Entries whose file is
+    unreadable are recorded but not traversed.
+    """
+    from collections import deque
+
+    seen: set[str] = set()
+    visited: set[Path] = set()
+    queue: deque[Path] = deque([PANDOC_LIB])
+    while queue:
+        current = queue.popleft()
+        if current in visited:
+            continue
+        visited.add(current)
+        try:
+            raw = (current / "nix-support"
+                   / "propagated-build-inputs").read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for token in raw.split():
+            store_path = Path(token)
+            name = store_path.name
+            if "-" in name:
+                name = name.split("-", 1)[1]
+            if name:
+                seen.add(name)
+            if (store_path not in visited and store_path.is_absolute()
+                    and store_path.is_dir()):
+                queue.append(store_path)
+    return sorted(seen)
 
 
 def discover() -> dict:
@@ -536,9 +567,9 @@ def discover() -> dict:
         raise EnvError("missing pinned inputs:\n" + "\n".join(missing))
     assert frontend is not None and java is not None
     ghc_v = subprocess.run([str(ORACLE_GHC), "--version"], capture_output=True,
-                           text=True, timeout=60)
+                           text=True, timeout=60, env=child_env())
     java_v = subprocess.run([str(java), "-version"], capture_output=True,
-                            text=True, timeout=60)
+                            text=True, timeout=60, env=child_env())
     boot_docs = sorted(paths["boot_docs"].glob("*.jstg.json"))
     closure_docs = sorted(paths["closure_docs"].glob("*.jstg.json"))
     return {
@@ -854,12 +885,28 @@ def build_native(inv: dict, module: str, src: Path, work: Path) -> Path:
 
 
 def run_native(binary: Path, work: Path) -> bytes:
-    proc = run_child([str(binary)], cwd=work, timeout=RUN_TIMEOUT)
-    if proc.returncode != 0:
+    """Run one oracle-built native slice binary inside the sandbox profile.
+
+    Goes through ``jvm_sandbox.launch`` like ``run_jvm`` (deny-default
+    ``sandbox-exec`` profile, ``readable`` limited to the executable plus
+    the Nix store library directories it links, from
+    ``jvm_sandbox.native_inputs``). A nonzero status or a reader-ended
+    run (``ended`` is not ``None``: timeout or output cap) fails the
+    slice even when stdout happens to match.
+    """
+    import jvm_sandbox  # noqa: E402  -- generated programs run sandboxed
+
+    _ = work  # launch owns its private run dir; kept for driver symmetry
+    readable = jvm_sandbox.native_inputs(Path(binary))
+    rec = jvm_sandbox.launch([str(binary)], readable=readable,
+                             timeout=RUN_TIMEOUT, cpu_seconds=RUN_TIMEOUT,
+                             jdk=None)
+    if rec.status != 0 or rec.ended is not None:
+        err = (rec.stderr or b"").decode("utf-8", "replace")
         raise StepError(
-            f"native run failed for {binary.name} (rc={proc.returncode}):\n"
-            f"{(proc.stderr or b'').decode('utf-8', 'replace')[-2000:]}")
-    return proc.stdout or b""
+            f"native run failed for {binary.name} "
+            f"(status={rec.status} ended={rec.ended}):\n{err[-2000:]}")
+    return rec.stdout or b""
 
 
 def run_jvm(inv: dict, jar: Path, entry: str, work: Path) -> tuple[bytes, str]:
@@ -877,6 +924,11 @@ def run_jvm(inv: dict, jar: Path, entry: str, work: Path) -> tuple[bytes, str]:
     rec = jvm_sandbox.launch(argv, readable=[rts, jar, posi],
                              timeout=RUN_TIMEOUT, cpu_seconds=RUN_TIMEOUT,
                              jdk=java.parent.parent)
+    if rec.status != 0 or rec.ended is not None:
+        err = rec.stderr.decode("utf-8", "replace") if rec.stderr else ""
+        raise StepError(
+            f"JVM run failed for {entry} "
+            f"(status={rec.status} ended={rec.ended}):\n{err[-2000:]}")
     err = rec.stderr.decode("utf-8", "replace") if rec.stderr else ""
     return (rec.stdout or b"",
             f"ended={rec.ended} status={rec.status} stderr={err[:1000]}")
@@ -911,70 +963,242 @@ SLICE_STATUS: dict[str, str] = {
     "xhtml-3000.2.2.1": "compiled here (13/13 docs)",
 }
 
-#: Known blockers for the remaining transitive deps (by package prefix).
-BLOCKER_HINTS: list[tuple[str, str]] = [
-    ("pandoc-types", "source absent offline (GHC 9.10.3 .hi/.so only); needs aeson, scientific, vector, syb"),
-    ("commonmark", "source absent offline (GHC 9.10.3 .hi/.so only); needs commonmark, unicode-transforms"),
-    ("aeson", "source absent offline; needs TH-heavy generics + text/vector/containers closure"),
-    ("citeproc", "source absent offline; large pure codebase, untested against admission"),
-    ("skylighting", "source absent offline; needs regex-pcre C library (INV-FFI-001 ADR required)"),
-    ("texmath", "source absent offline; needs xml + parsec (parsec now available)"),
-    ("yaml", "source absent offline; needs libyaml C library"),
-    ("libyaml", "C library (INV-FFI-003 classification required)"),
-    ("zip-archive", "source absent offline; needs zlib C library"),
-    ("zlib", "C library (INV-FFI-003 classification required)"),
-    ("JuicyPixels", "source absent offline; large pure codec codebase, untested"),
-    ("http-client", "needs network + tls C/C++ surface; out of slice scope"),
-    ("tls", "needs crypton + network; out of slice scope"),
-    ("crypton", "needs C + asm crypto backends; out of slice scope"),
-    ("network", "needs sockets C surface; out of slice scope"),
-    ("vector", "source absent offline; needs ADPfusion + primop coverage"),
-    ("xml-conduit", "source absent offline; needs conduit + xml-types + resourcet"),
-    ("typst", "source absent offline"),
-    ("djot", "source absent offline"),
-    ("doctemplates", "source absent offline; needs aeson"),
-    ("doclayout", "source absent offline; needs prettyprint/unicode-transforms"),
-    ("gridtables", "source absent offline"),
-    ("ipynb", "source absent offline; needs aeson"),
-    ("emojis", "source absent offline (large generated tables)"),
-    ("tagsoup", "source absent offline; pure, small: candidate next slice"),
-    ("blaze-html", "source absent offline; pure combinators: candidate next slice"),
-    ("blaze-markup", "source absent offline; pure combinators: candidate next slice"),
-    ("jira-wiki-markup", "source absent offline; needs parsec (now available): candidate next slice"),
-    ("unicode-transforms", "source absent offline; needs generated tables"),
-    ("unicode-collation", "source absent offline; needs icu C surface"),
-    ("text-conversions", "source absent offline"),
-    ("mime-types", "source absent offline (data tables)"),
-    ("temporary", "needs directory + filepath closure + posix surface"),
-    ("random", "source absent offline; needs splitmix C or pure fallback"),
-    ("syb", "source absent offline; small: candidate next slice"),
-    ("safe", "source absent offline; tiny: candidate next slice"),
-    ("split", "source absent offline; tiny: candidate next slice"),
-    ("data-default", "source absent offline; tiny: candidate next slice"),
-    ("scientific", "source absent offline; needs integer + text/real-float closure"),
-    ("case-insensitive", "source absent offline; needs text + hashable"),
-    ("base64-bytestring", "source absent offline; needs bytestring (available)"),
-    ("network-uri", "source absent offline; needs parsec (now available) + th-compat"),
-    ("http-types", "source absent offline; needs case-insensitive + text"),
-    ("file-embed", "needs TH file embedding (TH execution on JVM untested)"),
-    ("Glob", "source absent offline; needs directory + filepath closure"),
-    ("pretty-show", "source absent offline; needs ghc-lib-parser"),
-    ("aeson-pretty", "source absent offline; needs aeson"),
-    ("attoparsec", "source absent offline"),
-]
+#: Known blockers for the remaining transitive deps, keyed by exact
+#: package name (no prefix matching: ``network`` must never shadow
+#: ``network-uri``, ``pretty`` must never shadow ``pretty-show``).
+BLOCKER_HINTS: dict[str, str] = {
+    "pandoc-types": "source absent offline (GHC 9.10.3 .hi/.so only); needs aeson, scientific, vector, syb",
+    "commonmark-pandoc": "source absent offline (GHC 9.10.3 .hi/.so only); needs commonmark, unicode-transforms",
+    "commonmark": "source absent offline; commonmark parser (needs unicode-transforms tables)",
+    "commonmark-extensions": "source absent offline; needs commonmark",
+    "aeson": "source absent offline; needs TH-heavy generics + text/vector/containers closure",
+    "aeson-pretty": "source absent offline; needs aeson",
+    "attoparsec": "source absent offline",
+    "attoparsec-aeson": "source absent offline; needs attoparsec + aeson",
+    "Only": "source absent offline; transitive-only (needs vendored sources + admission triage)",
+    "QuickCheck": "source absent offline; transitive-only (needs vendored sources + admission triage)",
+    "StateVar": "source absent offline; transitive-only (needs vendored sources + admission triage)",
+    "byteorder": "source absent offline; transitive-only (needs vendored sources + admission triage)",
+    "cassava": "source absent offline; transitive-only (needs vendored sources + admission triage)",
+    "cereal": "source absent offline; transitive-only (needs vendored sources + admission triage)",
+    "digest": "source absent offline; transitive-only (needs vendored sources + admission triage)",
+    "haskell-lexer": "source absent offline; transitive-only (needs vendored sources + admission triage)",
+    "tasty": "source absent offline; transitive-only (needs vendored sources + admission triage)",
+    "toml-parser": "source absent offline; transitive-only (needs vendored sources + admission triage)",
+    "utf8-string": "source absent offline; transitive-only (needs vendored sources + admission triage)",
+    "citeproc": "source absent offline; large pure codebase, untested against admission",
+    "citeproc-bin": "executable output of citeproc (same sources; not a library)",
+    "skylighting": "source absent offline; needs regex-pcre C library (INV-FFI-001 ADR required)",
+    "skylighting-core": "source absent offline; needs regex-pcre C library (INV-FFI-001 ADR required)",
+    "skylighting-format-ansi": "transitive via skylighting; needs regex-pcre C library (INV-FFI-001 ADR required)",
+    "skylighting-format-blaze-html": "transitive via skylighting; needs regex-pcre C library (INV-FFI-001 ADR required)",
+    "skylighting-format-context": "transitive via skylighting; needs regex-pcre C library (INV-FFI-001 ADR required)",
+    "skylighting-format-latex": "transitive via skylighting; needs regex-pcre C library (INV-FFI-001 ADR required)",
+    "skylighting-format-typst": "transitive via skylighting; needs regex-pcre C library (INV-FFI-001 ADR required)",
+    "regex-base": "source absent offline; pure Haskell regex (candidate next slice)",
+    "regex-tdfa": "source absent offline; pure Haskell regex (candidate next slice)",
+    "texmath": "source absent offline; needs xml + parsec (parsec now available)",
+    "yaml": "source absent offline; needs libyaml C library",
+    "yaml-bin": "executable output of yaml (same sources; not a library)",
+    "libyaml": "C library (INV-FFI-003 classification required)",
+    "libyaml-clib": "C library sources for libyaml (INV-FFI-003 classification required)",
+    "zip-archive": "source absent offline; needs zlib C library",
+    "zlib": "C library (INV-FFI-003 classification required)",
+    "JuicyPixels": "source absent offline; large pure codec codebase, untested",
+    "http-client": "needs network + tls C/C++ surface; out of slice scope",
+    "http-client-tls": "needs network + tls C/C++ surface; out of slice scope",
+    "http-types": "source absent offline; needs case-insensitive + text",
+    "tls": "needs crypton + network; out of slice scope",
+    "crypton": "needs C + asm crypto backends; out of slice scope",
+    "crypton-connection": "needs crypton + network; out of slice scope",
+    "crypton-socks": "needs crypton + network; out of slice scope",
+    "crypton-x509": "needs crypton + network; out of slice scope",
+    "crypton-x509-store": "needs crypton + network; out of slice scope",
+    "crypton-x509-system": "needs crypton + network; out of slice scope",
+    "crypton-x509-validation": "needs crypton + network; out of slice scope",
+    "asn1-encoding": "transitive via crypton/tls x509 stack; out of slice scope",
+    "asn1-parse": "transitive via crypton/tls x509 stack; out of slice scope",
+    "asn1-types": "transitive via crypton/tls x509 stack; out of slice scope",
+    "pem": "transitive via crypton/tls x509 stack; out of slice scope",
+    "basement": "transitive via crypton/tls x509 stack; out of slice scope",
+    "memory": "transitive via crypton/tls x509 stack; out of slice scope",
+    "hourglass": "transitive via crypton/tls x509 stack; out of slice scope",
+    "serialise": "transitive via crypton/tls x509 stack; out of slice scope",
+    "cborg": "transitive via crypton/tls x509 stack; out of slice scope",
+    "half": "transitive via crypton/tls x509 stack; out of slice scope",
+    "network": "needs sockets C surface; out of slice scope",
+    "network-uri": "source absent offline; needs parsec (now available) + th-compat",
+    "iproute": "transitive via http-client/network IO stack; out of slice scope",
+    "streaming-commons": "transitive via http-client/network IO stack; out of slice scope",
+    "cookie": "transitive via http-client/network IO stack; out of slice scope",
+    "old-locale": "transitive via http-client/network IO stack; out of slice scope",
+    "old-time": "transitive via http-client/network IO stack; out of slice scope",
+    "unix-time": "transitive via http-client/network IO stack; out of slice scope",
+    "async": "transitive via http-client/network IO stack; out of slice scope",
+    "typed-process": "transitive via http-client/network IO stack; out of slice scope",
+    "vector": "source absent offline; needs ADPfusion + primop coverage",
+    "vector-algorithms": "source absent offline; needs ADPfusion + primop coverage",
+    "vector-stream": "source absent offline; needs ADPfusion + primop coverage",
+    "bitvec": "source absent offline; needs ADPfusion + primop coverage",
+    "primitive": "source absent offline; core primop array library (needs primop coverage review)",
+    "xml-conduit": "source absent offline; needs conduit + xml-types + resourcet",
+    "xml": "source absent offline; pure Haskell XML (candidate slice with xml-conduit)",
+    "xml-types": "source absent offline; pure Haskell XML (candidate slice with xml-conduit)",
+    "conduit": "transitive via xml-conduit; needs conduit + resourcet closure",
+    "conduit-extra": "transitive via xml-conduit; needs conduit + resourcet closure",
+    "mono-traversable": "transitive via xml-conduit; needs conduit + resourcet closure",
+    "resourcet": "transitive via xml-conduit; needs conduit + resourcet closure",
+    "unliftio-core": "transitive via xml-conduit; needs conduit + resourcet closure",
+    "typst": "source absent offline",
+    "typst-symbols": "transitive via typst (generated symbol tables)",
+    "djot": "source absent offline",
+    "doctemplates": "source absent offline; needs aeson",
+    "doclayout": "source absent offline; needs prettyprint/unicode-transforms",
+    "gridtables": "source absent offline",
+    "ipynb": "source absent offline; needs aeson",
+    "emojis": "source absent offline (large generated tables)",
+    "unicode-data": "transitive via unicode-transforms (generated tables)",
+    "tagsoup": "source absent offline; pure, small: candidate next slice",
+    "blaze-html": "source absent offline; pure combinators: candidate next slice",
+    "blaze-markup": "source absent offline; pure combinators: candidate next slice",
+    "blaze-builder": "transitive via blaze; pure combinators (candidate next slice)",
+    "appar": "transitive via blaze; pure combinators (candidate next slice)",
+    "jira-wiki-markup": "source absent offline; needs parsec (now available): candidate next slice",
+    "unicode-transforms": "source absent offline; needs generated tables",
+    "unicode-collation": "source absent offline; needs icu C surface",
+    "text-conversions": "source absent offline",
+    "mime-types": "source absent offline (data tables)",
+    "temporary": "source absent offline; needs directory + filepath closure + posix surface",
+    "Glob": "source absent offline; needs directory + filepath closure",
+    "random": "source absent offline; needs splitmix C or pure fallback",
+    "splitmix": "transitive via random (C or pure fallback; out of slice scope)",
+    "syb": "source absent offline; small: candidate next slice",
+    "uniplate": "source absent offline; pure generic programming (candidate next slice)",
+    "safe": "source absent offline; tiny: candidate next slice",
+    "split": "source absent offline; tiny: candidate next slice",
+    "data-default": "source absent offline; tiny: candidate next slice",
+    "data-default-class": "source absent offline; tiny: candidate next slice",
+    "scientific": "source absent offline; needs integer + text/real-float closure",
+    "integer-logarithms": "transitive via scientific; needs integer closure",
+    "integer-conversion": "transitive via aeson; needs integer closure",
+    "case-insensitive": "source absent offline; needs text + hashable",
+    "hashable": "transitive via aeson (needs vendored sources + admission triage)",
+    "unordered-containers": "transitive via aeson (needs vendored sources + admission triage)",
+    "ordered-containers": "transitive via aeson (needs vendored sources + admission triage)",
+    "assoc": "transitive via aeson (needs vendored sources + admission triage)",
+    "bifunctors": "transitive via aeson (needs vendored sources + admission triage)",
+    "comonad": "transitive via aeson (needs vendored sources + admission triage)",
+    "contravariant": "transitive via aeson (needs vendored sources + admission triage)",
+    "distributive": "transitive via aeson (needs vendored sources + admission triage)",
+    "indexed-traversable": "transitive via aeson (needs vendored sources + admission triage)",
+    "indexed-traversable-instances": "transitive via aeson (needs vendored sources + admission triage)",
+    "semigroupoids": "transitive via aeson (needs vendored sources + admission triage)",
+    "semialign": "transitive via aeson (needs vendored sources + admission triage)",
+    "these": "transitive via aeson (needs vendored sources + admission triage)",
+    "witherable": "transitive via aeson (needs vendored sources + admission triage)",
+    "OneTuple": "transitive via aeson (needs vendored sources + admission triage)",
+    "data-fix": "transitive via aeson (needs vendored sources + admission triage)",
+    "generically": "transitive via aeson (needs vendored sources + admission triage)",
+    "tagged": "transitive via aeson (needs vendored sources + admission triage)",
+    "transformers-compat": "transitive via aeson (needs vendored sources + admission triage)",
+    "base-compat": "transitive via aeson (needs vendored sources + admission triage)",
+    "base-orphans": "transitive via aeson (needs vendored sources + admission triage)",
+    "base16-bytestring": "transitive via aeson (needs vendored sources + admission triage)",
+    "dlist": "transitive via aeson (needs vendored sources + admission triage)",
+    "character-ps": "transitive via aeson (needs vendored sources + admission triage)",
+    "strict": "transitive via aeson (needs vendored sources + admission triage)",
+    "text-short": "transitive via aeson (needs vendored sources + admission triage)",
+    "text-iso8601": "transitive via aeson (needs vendored sources + admission triage)",
+    "time-compat": "transitive via aeson (needs vendored sources + admission triage)",
+    "uuid-types": "transitive via aeson (needs vendored sources + admission triage)",
+    "base64-bytestring": "source absent offline; needs bytestring (available)",
+    "th-compat": "source absent offline; tiny TH compat shim (candidate next slice)",
+    "th-abstraction": "source absent offline; TH abstraction (needs TH execution review on JVM)",
+    "th-lift": "source absent offline; TH lifting (needs TH execution review on JVM)",
+    "th-lift-instances": "source absent offline; TH lifting (needs TH execution review on JVM)",
+    "file-embed": "source absent offline; needs TH file embedding (TH execution on JVM untested)",
+    "pretty-show": "source absent offline; needs ghc-lib-parser",
+    "prettyprinter": "transitive CLI/terminal stack (out of slice scope)",
+    "prettyprinter-ansi-terminal": "transitive CLI/terminal stack (out of slice scope)",
+    "ansi-terminal": "transitive CLI/terminal stack (out of slice scope)",
+    "ansi-terminal-types": "transitive CLI/terminal stack (out of slice scope)",
+    "colour": "transitive CLI/terminal stack (out of slice scope)",
+    "optparse-applicative": "transitive CLI/terminal stack (out of slice scope)",
+    "cmdargs": "transitive CLI/terminal stack (out of slice scope)",
+}
+
+
+def dep_name(dep: str) -> str:
+    """Parse the exact package name from a store dep string.
+
+    Strips a ``/nix/store/`` prefix, a 32-char store hash prefix, a
+    trailing ``-bin`` output suffix, and every trailing ``-<version>``
+    segment (each trailing ``-``-separated segment starting with a
+    digit), so ``network-uri-2.6.4.2`` -> ``network-uri`` and
+    ``pretty-show-1.10`` -> ``pretty-show`` (never ``pretty``).
+    """
+    base = dep.rsplit("/", 1)[-1]
+    head, sep, rest = base.partition("-")
+    if sep and len(head) == 32 and all(
+            c in "0123456789abcdefghijklmnopqrstuvwxyz" for c in head):
+        base = rest
+    if base.endswith("-bin"):
+        base = base[: -len("-bin")]
+    parts = base.split("-")
+    while len(parts) > 1 and parts[-1] and parts[-1][0].isdigit():
+        parts.pop()
+    return "-".join(parts)
 
 
 def classify_dep(dep: str) -> str:
-    """Classify one transitive dep into closure / slice / blocker buckets."""
-    base = dep.rsplit("-", 1)[0] if "-" in dep else dep
+    """Classify one transitive dep into closure / slice / blocker buckets.
+
+    Matching is on the exact parsed package name (``==``): prefix
+    matching is prohibited so ``network`` never shadows ``network-uri``.
+    """
     if dep in SLICE_STATUS:
         return SLICE_STATUS[dep]
-    if base in CLOSURE_STATUS or dep in CLOSURE_STATUS:
-        return CLOSURE_STATUS.get(dep, CLOSURE_STATUS.get(base, ""))
-    for prefix, hint in BLOCKER_HINTS:
-        if dep.startswith(prefix) or base.startswith(prefix):
-            return f"blocked: {hint}"
+    name = dep_name(dep)
+    if name in CLOSURE_STATUS:
+        return CLOSURE_STATUS[name]
+    if name in BLOCKER_HINTS:
+        return f"blocked: {BLOCKER_HINTS[name]}"
     return "blocked: source absent offline; unclassified (needs triage)"
+
+
+#: Negative-probe contract for the Haddock parser slice: the parser family
+#: lowers ``Data.Text.take``/``span`` to this unimplemented foreign op, so
+#: the compiler must refuse at least the ``Parser`` module itself with it.
+#: The probe fails closed when no such refusal is recorded.
+NEGATIVE_PROBE_PREFIX = "Documentation.Haddock.Parser"
+NEGATIVE_PROBE_REASON = "_hs_text_measure_off"
+
+
+def check_negative_probe(admission: dict[str, dict]) -> str:
+    """Verify the parser-runtime refusal actually occurred; fail closed.
+
+    Returns a note naming the recorded refusal diagnostics. Raises
+    ``StepError`` when no ``Documentation.Haddock.Parser*`` module
+    carries the expected ``_hs_text_measure_off`` refusal, so a missing
+    refusal can never be reported as a known-blocker pass.
+    """
+    hits = sorted(
+        f"`{mod}`: {reason}"
+        for mod, rec in admission.items()
+        if mod == NEGATIVE_PROBE_PREFIX
+        or mod.startswith(NEGATIVE_PROBE_PREFIX + ".")
+        for reason in rec.get("refused", [])
+        if NEGATIVE_PROBE_REASON in reason
+    )
+    if not hits:
+        raise StepError(
+            f"negative probe failed: no {NEGATIVE_PROBE_PREFIX}* refusal "
+            f"carrying {NEGATIVE_PROBE_REASON!r} recorded in admission "
+            f"({sum(len(rec.get('refused', [])) for rec in admission.values())} "
+            "refused bindings total)")
+    head = hits[0] if len(hits) == 1 else f"{len(hits)} bindings, e.g. {hits[0]}"
+    return (f"admission-only probe: parser runtime refused by compiler "
+            f"({head}; see report)")
 
 
 def run_all(work: Path, steps: list[str]) -> dict:
@@ -1012,9 +1236,12 @@ def run_all(work: Path, steps: list[str]) -> dict:
         data["jar_sha256"] = sha256_file(jar)
     if "slices" in steps:
         jar = Path(data["jar"])
+        admission = data["admission"]
         results: dict[str, dict] = {}
         for name, module, entry, _source, runnable in SLICES:
             native_bin = build_native(inv, module, Path(data["slice_sources"][module]), work)
+            # Both runners raise on nonzero status or a reader-ended run,
+            # so reaching the comparison means native_ok and jvm_ok.
             expected = run_native(native_bin, work)
             if runnable:
                 actual, detail = run_jvm(inv, jar, entry, work)
@@ -1038,8 +1265,7 @@ def run_all(work: Path, steps: list[str]) -> dict:
                     "entry": entry,
                     "native_bytes": len(expected),
                     "expected_link": False,
-                    "note": ("admission-only probe: parser runtime needs "
-                             "_hs_text_measure_off (see report)"),
+                    "note": check_negative_probe(admission),
                 }
         data["slices"] = results
     if "audit" in steps or "report" in steps:
@@ -1145,8 +1371,11 @@ def render_report(data: dict) -> str:
     push("")
     push("Slice coverage:")
     push("")
-    push("- `xhtml`: headers, nested lists, code block, emphasis, hyperlink, "
-         "table rendered with `Text.XHtml` to XHTML.")
+    push("- `xhtml`: `head`/`title`/`body`/`h1`/`p` page with an `a` "
+         "hyperlink (`href` attribute), `ul`/`li` nested list, `code` span "
+         "inside a list item, `pre`/`code` code block, `table`/`tr`/`th`/`td` "
+         "table, and `&quot;` entity escaping, rendered with `Text.XHtml` "
+         "to XHTML (no `em`/`div`/`html` wrapper in this slice).")
     push("- `haddock-doc`: rich `DocH` AST (header, lists, def-list, code "
          "block, table, hyperlink, identifier, warning, math, anchor, "
          "examples) built with `Documentation.Haddock.Doc` smart "
@@ -1170,12 +1399,23 @@ def render_report(data: dict) -> str:
     push("## 4. Full pandoc-cli dependency graph audit")
     push("")
     push(f"`pandoc-3.7.0.2` propagates {len(deps)} transitive Haskell "
-         "packages (`nix-support/propagated-build-inputs`). Classification:")
+         "packages (breadth-first walk of every "
+         "`nix-support/propagated-build-inputs` file in the Nix store "
+         "closure). Classification:")
+    push("")
+    push("INV-TEST-002: this audit is a static package-graph classification, "
+         "not a compilation claim. The 4 packages / 51 modules compiled and "
+         "admitted through the actual pipeline are §2 (`xhtml`, "
+         "`haddock-library`, `parsec`, `pretty`); the runnable slices "
+         "executing real module code are §3. Everything below that is not "
+         "in §2/§3 is uncompiled here until its blocker is resolved.")
     push("")
     push("Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC "
          "install (implicit GHC-shipped deps, hence absent from pandoc's "
-         "propagated list) and are compiled in this slice (§2); "
-         "`haddock-library` is the one overlap between the two sets.")
+         "propagated list, direct and transitive) and are compiled in this "
+         "slice (§2); `haddock-library` is the one overlap between the two "
+         "sets. (`pretty-show`/`prettyprinter` below are different packages "
+         "from GHC-shipped `pretty`; matched by exact package name.)")
     push("")
     buckets: dict[str, list[str]] = {}
     for dep in deps:
@@ -1223,7 +1463,6 @@ def render_report(data: dict) -> str:
          "fixed, and the report carries tool versions + SHAs instead of "
          "timestamps, so reruns reproduce the documents, the program jar, "
          "and this report byte-for-byte.")
-    push("")
     return "\n".join(lines)
 
 
@@ -1262,11 +1501,24 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{TOOL}: wrote {out}")
             else:
                 print(report)
+        admission = data.get("admission", {})
+        admitted = sum(1 for rec in admission.values()
+                       if rec.get("admitted"))
         summary = {
             "units": {u: r["document_count"]
                       for u, r in data.get("units", {}).items()},
+            "admission": {
+                "compiled": len(admission),
+                "admitted": admitted,
+                "refused": len(admission) - admitted,
+                "refused_modules": sorted(
+                    mod for mod, rec in admission.items()
+                    if not rec.get("admitted")
+                    and rec.get("refused")),
+            },
             "slices": {n: {"byte_identical": r.get("byte_identical"),
-                           "expected_link": r.get("expected_link")}
+                           "expected_link": r.get("expected_link"),
+                           "note": r.get("note")}
                        for n, r in data.get("slices", {}).items()},
             "jar_sha256": data.get("jar_sha256"),
         }
@@ -1286,7 +1538,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
-
-

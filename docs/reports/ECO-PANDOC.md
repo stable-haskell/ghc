@@ -51,43 +51,45 @@ One program jar (`eco-pandoc.jar`, sha256 `69e5fe1946f171e73402cffec45dfa5af93ff
 - `xhtml` (`SliceXhtml.main`): native=477B jvm=477B -> **PASS (byte-identical)**
 - `haddock-doc` (`SliceHaddockDoc.main`): native=3377B jvm=3377B -> **PASS (byte-identical)**
 - `parsec-doc` (`SliceParsecDoc.main`): native=348B jvm=348B -> **PASS (byte-identical)**
-- `haddock-parse` (`SliceHaddockParse.main`): admission-only probe (native=310B; admission-only probe: parser runtime needs _hs_text_measure_off (see report))
+- `haddock-parse` (`SliceHaddockParse.main`): admission-only probe (native=310B; admission-only probe: parser runtime refused by compiler (7 bindings, e.g. `Documentation.Haddock.Parser.Identifier`: Documentation.Haddock.Parser.Identifier.$wgeneral#0: foreign operation _hs_text_measure_off; see report))
 
 Slice coverage:
 
-- `xhtml`: headers, nested lists, code block, emphasis, hyperlink, table rendered with `Text.XHtml` to XHTML.
+- `xhtml`: `head`/`title`/`body`/`h1`/`p` page with an `a` hyperlink (`href` attribute), `ul`/`li` nested list, `code` span inside a list item, `pre`/`code` code block, `table`/`tr`/`th`/`td` table, and `&quot;` entity escaping, rendered with `Text.XHtml` to XHTML (no `em`/`div`/`html` wrapper in this slice).
 - `haddock-doc`: rich `DocH` AST (header, lists, def-list, code block, table, hyperlink, identifier, warning, math, anchor, examples) built with `Documentation.Haddock.Doc` smart constructors, walked (`countNodes`), transformed (`fmap`-style `upperStrings`), rendered with `Documentation.Haddock.Markup`. Compiled in-unit with the `haddock-library` sources: the oracle's installed `.hi` carries `{-# UNPACK #-}` pragmas (`DocHeader`/`Header`) absent from the pinned source tree, so a `main`-unit client records constructor `field_reps` the source-built `Types` doc refuses; the in-unit batch keeps one consistent view (co-emitted library docs asserted byte-identical to the standalone batch).
 - `parsec-doc`: a real `parsec` markup grammar (headers, lists, code blocks, emphasis, code spans, links) parses to a `Block`/`Inline` AST, which is walked and rendered to HTML.
 - `haddock-parse`: `parseString`/`toRegular`/`markup` over real Haddock markup. Compiles and is compiler-admitted except the workers below; link-refused because `Data.Text.take`/`span` lower to the unimplemented foreign op `_hs_text_measure_off`.
 
 ## 4. Full pandoc-cli dependency graph audit
 
-`pandoc-3.7.0.2` propagates 57 transitive Haskell packages (`nix-support/propagated-build-inputs`). Classification:
+`pandoc-3.7.0.2` propagates 159 transitive Haskell packages (breadth-first walk of every `nix-support/propagated-build-inputs` file in the Nix store closure). Classification:
 
-Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit GHC-shipped deps, hence absent from pandoc's propagated list) and are compiled in this slice (§2); `haddock-library` is the one overlap between the two sets.
+INV-TEST-002: this audit is a static package-graph classification, not a compilation claim. The 4 packages / 51 modules compiled and admitted through the actual pipeline are §2 (`xhtml`, `haddock-library`, `parsec`, `pretty`); the runnable slices executing real module code are §3. Everything below that is not in §2/§3 is uncompiled here until its blocker is resolved.
+
+Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit GHC-shipped deps, hence absent from pandoc's propagated list, direct and transitive) and are compiled in this slice (§2); `haddock-library` is the one overlap between the two sets. (`pretty-show`/`prettyprinter` below are different packages from GHC-shipped `pretty`; matched by exact package name.)
 
 ### blocked: C library (INV-FFI-003 classification required)
 
 - libyaml-0.1.4
 - zlib-0.7.1.1
 
+### blocked: C library sources for libyaml (INV-FFI-003 classification required)
+
+- libyaml-clib-0.2.5
+
 ### blocked: needs C + asm crypto backends; out of slice scope
 
 - crypton-1.0.4
-- crypton-connection-0.4.5
-- crypton-x509-system-1.6.7
-
-### blocked: needs TH file embedding (TH execution on JVM untested)
-
-- file-embed-0.0.16.0
 
 ### blocked: needs crypton + network; out of slice scope
 
+- crypton-connection-0.4.5
+- crypton-socks-0.6.2
+- crypton-x509-1.7.7
+- crypton-x509-store-1.6.12
+- crypton-x509-system-1.6.7
+- crypton-x509-validation-1.6.14
 - tls-2.1.8
-
-### blocked: needs directory + filepath closure + posix surface
-
-- temporary-1.3
 
 ### blocked: needs network + tls C/C++ surface; out of slice scope
 
@@ -97,7 +99,6 @@ Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit
 ### blocked: needs sockets C surface; out of slice scope
 
 - network-3.2.8.0
-- network-uri-2.6.4.2
 
 ### blocked: source absent offline
 
@@ -113,8 +114,6 @@ Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit
 
 ### blocked: source absent offline (GHC 9.10.3 .hi/.so only); needs commonmark, unicode-transforms
 
-- commonmark-0.2.6.1
-- commonmark-extensions-0.2.6
 - commonmark-pandoc-0.2.3
 
 ### blocked: source absent offline (data tables)
@@ -125,9 +124,27 @@ Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit
 
 - emojis-0.1.4.1
 
+### blocked: source absent offline; TH abstraction (needs TH execution review on JVM)
+
+- th-abstraction-0.7.1.0
+
+### blocked: source absent offline; TH lifting (needs TH execution review on JVM)
+
+- th-lift-0.8.6
+- th-lift-instances-0.1.20
+
+### blocked: source absent offline; commonmark parser (needs unicode-transforms tables)
+
+- commonmark-0.2.6.1
+
+### blocked: source absent offline; core primop array library (needs primop coverage review)
+
+- primitive-0.9.1.0
+
 ### blocked: source absent offline; large pure codebase, untested against admission
 
 - citeproc-0.9.0.1
+- citeproc-0.9.0.1-bin
 
 ### blocked: source absent offline; large pure codec codebase, untested
 
@@ -135,17 +152,28 @@ Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit
 
 ### blocked: source absent offline; needs ADPfusion + primop coverage
 
+- bitvec-1.1.5.0
 - vector-0.13.2.0
+- vector-algorithms-0.9.1.0
+- vector-stream-0.1.0.1
+
+### blocked: source absent offline; needs TH file embedding (TH execution on JVM untested)
+
+- file-embed-0.0.16.0
 
 ### blocked: source absent offline; needs TH-heavy generics + text/vector/containers closure
 
 - aeson-2.2.3.0
-- aeson-pretty-0.8.10
 
 ### blocked: source absent offline; needs aeson
 
+- aeson-pretty-0.8.10
 - doctemplates-0.11.0.1
 - ipynb-0.2
+
+### blocked: source absent offline; needs attoparsec + aeson
+
+- attoparsec-aeson-2.2.2.0
 
 ### blocked: source absent offline; needs bytestring (available)
 
@@ -155,6 +183,10 @@ Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit
 
 - http-types-0.12.4
 
+### blocked: source absent offline; needs commonmark
+
+- commonmark-extensions-0.2.6
+
 ### blocked: source absent offline; needs conduit + xml-types + resourcet
 
 - xml-conduit-1.10.1.0
@@ -162,6 +194,10 @@ Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit
 ### blocked: source absent offline; needs directory + filepath closure
 
 - Glob-0.10.2
+
+### blocked: source absent offline; needs directory + filepath closure + posix surface
+
+- temporary-1.3
 
 ### blocked: source absent offline; needs generated tables
 
@@ -182,6 +218,11 @@ Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit
 ### blocked: source absent offline; needs libyaml C library
 
 - yaml-0.11.11.2
+- yaml-0.11.11.2-bin
+
+### blocked: source absent offline; needs parsec (now available) + th-compat
+
+- network-uri-2.6.4.2
 
 ### blocked: source absent offline; needs parsec (now available): candidate next slice
 
@@ -212,10 +253,24 @@ Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit
 
 - zip-archive-0.4.3.2
 
+### blocked: source absent offline; pure Haskell XML (candidate slice with xml-conduit)
+
+- xml-1.3.14
+- xml-types-0.3.8
+
+### blocked: source absent offline; pure Haskell regex (candidate next slice)
+
+- regex-base-0.94.0.3
+- regex-tdfa-1.3.2.5
+
 ### blocked: source absent offline; pure combinators: candidate next slice
 
 - blaze-html-0.9.2.0
 - blaze-markup-0.8.3.0
+
+### blocked: source absent offline; pure generic programming (candidate next slice)
+
+- uniplate-1.6.13
 
 ### blocked: source absent offline; pure, small: candidate next slice
 
@@ -225,16 +280,137 @@ Note: `xhtml`, `parsec`, and `pretty` ship with the oracle GHC install (implicit
 
 - syb-0.7.2.4
 
+### blocked: source absent offline; tiny TH compat shim (candidate next slice)
+
+- th-compat-0.1.6
+
 ### blocked: source absent offline; tiny: candidate next slice
 
 - data-default-0.8.0.1
+- data-default-class-0.2.0.0
 - safe-0.3.21
 - split-0.2.5
 
-### blocked: source absent offline; unclassified (needs triage)
+### blocked: source absent offline; transitive-only (needs vendored sources + admission triage)
 
-- xml-1.3.14
-- xml-types-0.3.8
+- Only-0.1
+- QuickCheck-2.15.0.1
+- StateVar-1.2.2
+- byteorder-1.0.4
+- cassava-0.5.4.1
+- cereal-0.5.8.3
+- digest-0.0.2.1
+- haskell-lexer-1.2.1
+- tasty-1.5.3
+- toml-parser-2.0.2.0
+- utf8-string-1.0.2
+
+### blocked: transitive CLI/terminal stack (out of slice scope)
+
+- ansi-terminal-1.1.5
+- ansi-terminal-types-1.1.3
+- cmdargs-0.10.22
+- colour-2.3.6
+- optparse-applicative-0.18.1.0
+- prettyprinter-1.7.1
+- prettyprinter-ansi-terminal-1.1.3
+
+### blocked: transitive via aeson (needs vendored sources + admission triage)
+
+- OneTuple-0.4.2
+- assoc-1.1.1
+- base-compat-0.14.1
+- base-orphans-0.9.3
+- base16-bytestring-1.0.2.0
+- bifunctors-5.6.2
+- character-ps-0.1
+- comonad-5.0.9
+- contravariant-1.5.5
+- data-fix-0.3.4
+- distributive-0.6.2.1
+- dlist-1.0
+- generically-0.1.1
+- hashable-1.5.0.0
+- indexed-traversable-0.1.4
+- indexed-traversable-instances-0.1.2
+- ordered-containers-0.2.4
+- semialign-1.3.1
+- semigroupoids-6.0.1
+- strict-0.5.1
+- tagged-0.8.9
+- text-iso8601-0.1.1
+- text-short-0.1.6
+- these-1.2.1
+- time-compat-1.9.8
+- transformers-compat-0.7.2
+- unordered-containers-0.2.20.1
+- uuid-types-1.0.6
+- witherable-0.5
+
+### blocked: transitive via aeson; needs integer closure
+
+- integer-conversion-0.1.1
+
+### blocked: transitive via blaze; pure combinators (candidate next slice)
+
+- appar-0.1.8
+- blaze-builder-0.4.4.1
+
+### blocked: transitive via crypton/tls x509 stack; out of slice scope
+
+- asn1-encoding-0.9.6
+- asn1-parse-0.9.5
+- asn1-types-0.3.4
+- basement-0.0.16
+- cborg-0.2.10.0
+- half-0.3.3
+- hourglass-0.2.12
+- memory-0.18.0
+- pem-0.2.4
+- serialise-0.2.6.1
+
+### blocked: transitive via http-client/network IO stack; out of slice scope
+
+- async-2.2.5
+- cookie-0.5.1
+- iproute-1.7.15
+- old-locale-1.0.0.7
+- old-time-1.1.0.4
+- streaming-commons-0.2.3.1
+- typed-process-0.2.13.0
+- unix-time-0.4.17
+
+### blocked: transitive via random (C or pure fallback; out of slice scope)
+
+- splitmix-0.1.3.1
+
+### blocked: transitive via scientific; needs integer closure
+
+- integer-logarithms-1.0.4
+
+### blocked: transitive via skylighting; needs regex-pcre C library (INV-FFI-001 ADR required)
+
+- skylighting-format-ansi-0.1
+- skylighting-format-blaze-html-0.1.1.3
+- skylighting-format-context-0.1.0.2
+- skylighting-format-latex-0.1
+- skylighting-format-typst-0.1
+
+### blocked: transitive via typst (generated symbol tables)
+
+- typst-symbols-0.1.8.1
+
+### blocked: transitive via unicode-transforms (generated tables)
+
+- unicode-data-0.6.0
+
+### blocked: transitive via xml-conduit; needs conduit + resourcet closure
+
+- conduit-1.3.6.1
+- conduit-extra-1.3.8
+- mono-traversable-1.0.21.0
+- resourcet-1.3.0
+- unliftio-core-0.2.1.0
 
 ### compiled here (7/7 docs; parser runtime blocked, see report)
 
@@ -257,4 +433,3 @@ python3 -m unittest tests.test_eco_pandoc
 All frontend/compiler/JVM children run argv-style, sequentially (one heavy job), with bounded timeouts and credential-stripped environments. The retained boot/closure docs are reused read-only.
 
 Determinism: tarball-hosted sources extract to a fixed content-addressed root and slice sources live in a fixed digest-addressed root (fresh JSTG documents embed absolute source directories), globs are `LC_ALL=C` sorted, flags are fixed, and the report carries tool versions + SHAs instead of timestamps, so reruns reproduce the documents, the program jar, and this report byte-for-byte.
-

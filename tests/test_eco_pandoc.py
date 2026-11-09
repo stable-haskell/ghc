@@ -14,16 +14,19 @@ contract: every runnable slice byte-identical, exact admission counts.
 from __future__ import annotations
 
 import json
-import subprocess
+import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import eco_pandoc  # noqa: E402  -- driver under test
+import jvm_sandbox  # noqa: E402  -- launch records/mocks for run health
+import procgroup  # noqa: E402  -- process-group runner for the e2e leg
 
 
 class TestDiscovery(unittest.TestCase):
@@ -96,9 +99,11 @@ class TestPureHelpers(unittest.TestCase):
 
     def test_dep_graph_live(self) -> None:
         deps = eco_pandoc.pandoc_transitive_deps()
-        self.assertEqual(len(deps), 57)
+        self.assertEqual(len(deps), 159)
         for want in ("pandoc-types-1.23.1", "haddock-library-1.11.0",
-                     "commonmark-pandoc-0.2.3", "aeson-2.2.3.0", "zlib-0.7.1.1"):
+                     "commonmark-pandoc-0.2.3", "aeson-2.2.3.0", "zlib-0.7.1.1",
+                     "primitive-0.9.1.0", "vector-stream-0.1.0.1",
+                     "th-compat-0.1.6"):
             self.assertIn(want, deps)
 
 
@@ -128,6 +133,155 @@ class TestSliceSources(unittest.TestCase):
             "parsec-3.1.18.0": 25,
             "pretty-1.1.3.6": 6,
         })
+
+
+class TestRunHealth(unittest.TestCase):
+    """run_jvm/run_native must fail on nonzero status or a reader-ended
+    run, even when stdout happens to match the oracle output."""
+
+    def _record(self, status: int = 0, ended: str | None = None,
+                stdout: bytes = b"same") -> jvm_sandbox.Record:
+        return jvm_sandbox.Record(status=status, stdout=stdout, stderr=b"",
+                                  ended=ended, fatal_error_report=None)
+
+    def test_run_jvm_rejects_nonzero_status(self) -> None:
+        rec = self._record(status=1)
+        with unittest.mock.patch.object(jvm_sandbox, "launch",
+                                        return_value=rec):
+            with self.assertRaises(eco_pandoc.StepError):
+                eco_pandoc.run_jvm({"java": "/tmp/fake-java"},
+                                   Path("/tmp/fake.jar"), "SliceX.main",
+                                   Path("/tmp"))
+
+    def test_run_jvm_rejects_timeout_despite_matching_stdout(self) -> None:
+        rec = self._record(status=0, ended="timeout")
+        with unittest.mock.patch.object(jvm_sandbox, "launch",
+                                        return_value=rec):
+            with self.assertRaises(RuntimeError):
+                eco_pandoc.run_jvm({"java": "/tmp/fake-java"},
+                                   Path("/tmp/fake.jar"), "SliceX.main",
+                                   Path("/tmp"))
+
+    def test_run_jvm_rejects_output_cap(self) -> None:
+        rec = self._record(status=0, ended="output cap")
+        with unittest.mock.patch.object(jvm_sandbox, "launch",
+                                        return_value=rec):
+            with self.assertRaises(eco_pandoc.StepError):
+                eco_pandoc.run_jvm({"java": "/tmp/fake-java"},
+                                   Path("/tmp/fake.jar"), "SliceX.main",
+                                   Path("/tmp"))
+
+    def test_run_native_rejects_nonzero_status_and_timeout(self) -> None:
+        for rec in (self._record(status=1), self._record(ended="timeout")):
+            with unittest.mock.patch.object(
+                    jvm_sandbox, "native_inputs",
+                    return_value=[Path("/tmp/fakebin")]), \
+                 unittest.mock.patch.object(jvm_sandbox, "launch",
+                                            return_value=rec):
+                with self.assertRaises(eco_pandoc.StepError):
+                    eco_pandoc.run_native(Path("/tmp/fakebin"), Path("/tmp"))
+
+    def test_run_native_uses_jvm_sandbox_launch(self) -> None:
+        binary = Path("/tmp/fakebin-native-xhtml")
+        readable = [binary, Path("/nix/store/fakelib")]
+        rec = self._record(stdout=b"<p>ok</p>")
+        with unittest.mock.patch.object(
+                jvm_sandbox, "native_inputs",
+                return_value=readable) as native_inputs, \
+             unittest.mock.patch.object(jvm_sandbox, "launch",
+                                        return_value=rec) as launch:
+            out = eco_pandoc.run_native(binary, Path("/tmp"))
+        self.assertEqual(out, b"<p>ok</p>")
+        native_inputs.assert_called_once_with(binary)
+        launch.assert_called_once_with(
+            [str(binary)], readable=readable,
+            timeout=eco_pandoc.RUN_TIMEOUT,
+            cpu_seconds=eco_pandoc.RUN_TIMEOUT, jdk=None)
+
+
+class TestChildEnv(unittest.TestCase):
+    def test_child_env_strips_credentials(self) -> None:
+        seed = {
+            "OPENAI_API_KEY": "sk-x",
+            "ANTHROPIC_API_KEY": "sk-ant-x",
+            "SSH_AUTH_SOCK": "/tmp/sock",
+            "NIX_CONFIG": "access-tokens = github.example=x",
+            "GITHUB_TOKEN": "ghp-x",
+            "NIX_LDFLAGS": "-L/nix/store/x",
+        }
+        with unittest.mock.patch.dict(os.environ, seed):
+            env = eco_pandoc.child_env()
+        for cred in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "SSH_AUTH_SOCK",
+                     "NIX_CONFIG", "GITHUB_TOKEN"):
+            self.assertNotIn(cred, env)
+        self.assertEqual(env["NIX_LDFLAGS"], "-L/nix/store/x")
+        self.assertEqual(env["LC_ALL"], "C")
+        self.assertEqual(env["TZ"], "UTC")
+
+
+class TestNegativeProbe(unittest.TestCase):
+    def _admission(self, refused: list[str]) -> dict:
+        return {
+            "Documentation.Haddock.Parser": {
+                "refused": refused,
+                "refused_bindings": len(refused),
+                "admitted": not refused,
+            },
+            "Text.XHtml": {"refused": [], "refused_bindings": 0,
+                           "admitted": True},
+        }
+
+    def test_requires_actual_compiler_refusal(self) -> None:
+        with self.assertRaises(eco_pandoc.StepError):
+            eco_pandoc.check_negative_probe({})
+        with self.assertRaises(eco_pandoc.StepError):
+            eco_pandoc.check_negative_probe(self._admission([]))
+        with self.assertRaises(eco_pandoc.StepError):
+            eco_pandoc.check_negative_probe(self._admission(
+                ["Documentation.Haddock.Parser.foo: some other reason"]))
+
+    def test_accepts_documented_refusal(self) -> None:
+        note = eco_pandoc.check_negative_probe(self._admission(
+            ["Documentation.Haddock.Parser.header#0: foreign operation "
+             "_hs_text_measure_off"]))
+        self.assertIn("_hs_text_measure_off", note)
+        self.assertIn("Documentation.Haddock.Parser", note)
+
+
+class TestExactNameClassification(unittest.TestCase):
+    def test_no_prefix_shadowing(self) -> None:
+        uri = eco_pandoc.classify_dep("network-uri-2.6.4.2")
+        self.assertIn("parsec", uri)
+        self.assertIn("th-compat", uri)
+        self.assertNotIn("sockets", uri)
+        net = eco_pandoc.classify_dep("network-3.2.8.0")
+        self.assertIn("sockets", net)
+        show = eco_pandoc.classify_dep("pretty-show-1.10")
+        self.assertIn("ghc-lib-parser", show)
+        tls = eco_pandoc.classify_dep("http-client-tls-0.3.6.4")
+        self.assertIn("tls", tls)
+        ext = eco_pandoc.classify_dep("commonmark-extensions-0.2.6")
+        self.assertIn("needs commonmark", ext)
+
+    def test_dep_name_parsing(self) -> None:
+        self.assertEqual(eco_pandoc.dep_name("network-uri-2.6.4.2"),
+                         "network-uri")
+        self.assertEqual(eco_pandoc.dep_name("pretty-show-1.10"),
+                         "pretty-show")
+        self.assertEqual(eco_pandoc.dep_name("Glob-0.10.2"), "Glob")
+        self.assertEqual(eco_pandoc.dep_name("citeproc-0.9.0.1-bin"),
+                         "citeproc")
+        self.assertEqual(
+            eco_pandoc.dep_name(
+                "/nix/store/dg4pg5qx9hfg28qcc52f2rg3xwk1vnds-aeson-2.2.3.0"),
+            "aeson")
+
+    def test_full_closure_has_no_unclassified(self) -> None:
+        for dep in eco_pandoc.pandoc_transitive_deps():
+            self.assertNotEqual(
+                eco_pandoc.classify_dep(dep),
+                "blocked: source absent offline; unclassified (needs triage)",
+                dep)
 
 
 class TestDeterminism(unittest.TestCase):
@@ -187,14 +341,31 @@ class TestReport(unittest.TestCase):
         live = len(eco_pandoc.pandoc_transitive_deps())
         self.assertIn(f"propagates {live} transitive Haskell packages", text)
 
+    def test_report_states_static_audit_scope(self) -> None:
+        text = self.REPORT.read_text(encoding="utf-8")
+        self.assertIn("INV-TEST-002", text)
+        self.assertIn("static package-graph classification", text)
+
+    def test_report_xhtml_lists_observed_tags(self) -> None:
+        text = self.REPORT.read_text(encoding="utf-8")
+        line = next(line for line in text.splitlines()
+                    if line.startswith("- `xhtml`:"))
+        claimed, _, _ = line.partition(", rendered with")
+        for tag in ("`head`", "`title`", "`body`", "`h1`", "`p`", "`a`",
+                    "`ul`", "`li`", "`code`", "`pre`", "`table`", "`tr`",
+                    "`th`", "`td`", "entity escaping"):
+            self.assertIn(tag, claimed)
+        for tag in ("`em`", "`div`", "`html`"):
+            self.assertNotIn(tag, claimed)
+
 
 class TestEndToEnd(unittest.TestCase):
     """Full driver run: compile, admit, execute, compare (slow, bounded)."""
 
     def test_full_pipeline(self) -> None:
-        proc = subprocess.run(
+        proc = procgroup.run(
             [sys.executable, str(ROOT / "scripts" / "eco_pandoc.py")],
-            cwd=str(ROOT), capture_output=True, text=True, timeout=2700)
+            cwd=str(ROOT), timeout=2700, text=True)
         self.assertEqual(
             proc.returncode, 0,
             f"driver failed (rc={proc.returncode}):\n{proc.stderr[-4000:]}")
@@ -207,11 +378,27 @@ class TestEndToEnd(unittest.TestCase):
             "parsec-3.1.18.0": 25,
             "pretty-1.1.3.6": 6,
         })
+        self.assertEqual(summary["admission"]["compiled"], 51)
+        self.assertEqual(summary["admission"]["admitted"], 43)
+        self.assertEqual(summary["admission"]["refused"], 8)
+        # Every refused module carries a non-empty compiler diagnostic.
+        self.assertEqual(set(summary["admission"]["refused_modules"]), {
+            "Documentation.Haddock.Parser",
+            "Documentation.Haddock.Parser.Identifier",
+            "Documentation.Haddock.Parser.Monad",
+            "Documentation.Haddock.Parser.Util",
+            "Text.Parsec.Expr",
+            "Text.Parsec.Prim",
+            "Text.Parsec.Text",
+            "Text.Parsec.Text.Lazy",
+        })
         for name in ("xhtml", "haddock-doc", "parsec-doc"):
             rec = summary["slices"][name]
             self.assertTrue(rec["expected_link"], name)
             self.assertTrue(rec["byte_identical"], name)
         self.assertFalse(summary["slices"]["haddock-parse"]["expected_link"])
+        self.assertIn("_hs_text_measure_off",
+                      summary["slices"]["haddock-parse"]["note"])
         self.assertIsNotNone(summary["jar_sha256"])
         # Reproducibility anchor: this fresh run must reproduce the jar
         # recorded in the committed report byte-for-byte.
