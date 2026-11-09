@@ -265,6 +265,18 @@ public final class ByteArray {
     }
   }
 
+  /**
+   * D-125: the canonical native owner backing pinned contents (installed by
+   * the validated contents path), or {@code null} when contents were never
+   * taken. A downcall through the pinned view may write through this owner,
+   * so callers mark it native-touched. Requires the shared Pin monitor.
+   */
+  NativeSegment nativeSegment() {
+    synchronized (pin) {
+      return pin.nativeOwner;
+    }
+  }
+
   public boolean isPinned() {
     synchronized (pin) {
       return pin.pinned;

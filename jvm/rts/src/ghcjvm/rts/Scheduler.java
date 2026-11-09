@@ -1843,25 +1843,39 @@ public final class Scheduler implements Waker {
         }
       }
     }
-    idleRetained.addAll(lastCensusRetained);
-    if (idleRetained.isEmpty()) {
-      try {
-        ThreadCensus.CollectResult fresh = ThreadCensus.collectRuntime(this, root);
-        if (fresh != null && fresh.pass != null && !fresh.pass.aborted) {
-          RootSnapshot freshSnap = fresh.pass.censusSnapshot();
-          boolean[] freshRetained = fresh.pass.censusRetainedCopy();
-          if (freshSnap != null && freshRetained != null) {
-            java.util.List<Fiber> freshOwners = freshSnap.fiberOwners();
-            for (int i = 0; i < freshOwners.size() && i < freshRetained.length; i++) {
-              if (freshRetained[i] && freshOwners.get(i) != null) {
-                idleRetained.add(freshOwners.get(i));
-              }
-            }
-            lastCensusRetained = java.util.Set.copyOf(idleRetained);
-          }
+    // D-128: a step since the last census clears lastCensusRetained (see
+    // step/stepCapability), so guard the stale-or-absent read; the fresh
+    // collect below always refreshes it from current live roots.
+    if (lastCensusRetained != null) {
+      idleRetained.addAll(lastCensusRetained);
+    }
+    // D-128: an earlier pass's retained set goes stale when a fiber drops
+    // its reference before blocking, so always re-collect: the retained
+    // set below (and lastCensusRetained) reflects current live roots
+    // instead of whatever an earlier census observed.
+    try {
+      ThreadCensus.CollectResult fresh = ThreadCensus.collectRuntime(this, root);
+      if (fresh != null && fresh.pass != null && !fresh.pass.aborted) {
+        // D-129: deaths found idle still need their finalizer fibers:
+        // spawn and schedule them (returning true) instead of dropping
+        // them or falsely raising DeadlockException below.
+        if (!fresh.pass.deathRecords.isEmpty()) {
+          spawnFinalizerFibers(caps.get(0), null, fresh.pass.deathRecords);
+          return true;
         }
-      } catch (RuntimeException | Error ignored) {
+        RootSnapshot freshSnap = fresh.pass.censusSnapshot();
+        boolean[] freshRetained = fresh.pass.censusRetainedCopy();
+        if (freshSnap != null && freshRetained != null) {
+          java.util.List<Fiber> freshOwners = freshSnap.fiberOwners();
+          for (int i = 0; i < freshOwners.size() && i < freshRetained.length; i++) {
+            if (freshRetained[i] && freshOwners.get(i) != null) {
+              idleRetained.add(freshOwners.get(i));
+            }
+          }
+          lastCensusRetained = java.util.Set.copyOf(idleRetained);
+        }
       }
+    } catch (RuntimeException | Error ignored) {
     }
     synchronized (RtsLock.LOCK) {
       if (!caps.get(0).runq.isEmpty()) {
@@ -2316,6 +2330,10 @@ public final class Scheduler implements Waker {
       drainOwnerInbox(c);
       Fiber f = takeNext(c);
       if (f != null) {
+        // D-128: stepping a fiber invalidates the retained set (a fiber
+        // may drop its reference before blocking); the idle path
+        // re-collects fresh.
+        lastCensusRetained = null;
         worked = true;
         if (recordTrace) {
           synchronized (RtsLock.LOCK) {
@@ -2392,6 +2410,10 @@ public final class Scheduler implements Waker {
         drainOwnerInbox(c);
         f = takeNext(c);
         if (f != null) {
+          // D-128: a step since the last census invalidates the retained
+          // set (a fiber may drop its reference before blocking); the
+          // idle path re-collects fresh.
+          lastCensusRetained = null;
           rr = (idx + 1) % caps.size();
           if (recordTrace) {
             synchronized (RtsLock.LOCK) {

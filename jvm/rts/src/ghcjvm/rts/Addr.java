@@ -277,13 +277,19 @@ public final class Addr {
         requireCompatible(other, "minusAddr#");
         return token - other.token;
       }
+      // D-136: a borrowExternal segment names no bounded span (its size is
+      // Long.MAX_VALUE), so it is never a container — only an interior
+      // pointer into one. (isLibcHeapBorrow implies isExternalBorrow, so
+      // the external check covers libc-heap borrows too.) Allow the
+      // subtraction only for an external pointer inside a bounded peer, in
+      // either direction; two unrelated external borrows refuse below.
       long size1 = seg1.byteSize();
       long size2 = seg2.byteSize();
-      boolean seg1Borrow = seg1.isExternalBorrow() || seg1.isLibcHeapBorrow();
-      boolean seg2Borrow = seg2.isExternalBorrow() || seg2.isLibcHeapBorrow();
-      boolean w1In2 = Long.compareUnsigned(w1 - base2, size2) <= 0;
-      boolean w2In1 = Long.compareUnsigned(w2 - base1, size1) <= 0;
-      if ((seg1Borrow && w1In2) || (seg2Borrow && w2In1)) {
+      boolean seg1Bounded = !seg1.isExternalBorrow() && size1 < Long.MAX_VALUE;
+      boolean seg2Bounded = !seg2.isExternalBorrow() && size2 < Long.MAX_VALUE;
+      boolean w1In2 = seg2Bounded && Long.compareUnsigned(w1 - base2, size2) <= 0;
+      boolean w2In1 = seg1Bounded && Long.compareUnsigned(w2 - base1, size1) <= 0;
+      if ((seg1.isExternalBorrow() && w1In2) || (seg2.isExternalBorrow() && w2In1)) {
         return w1 - w2;
       }
     }

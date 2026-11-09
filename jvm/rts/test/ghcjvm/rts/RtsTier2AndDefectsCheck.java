@@ -170,6 +170,16 @@ public final class RtsTier2AndDefectsCheck {
       check("tier2-libc-ran", false, t.toString());
     }
     try {
+      realpathCallerBuffer();
+    } catch (Throwable t) {
+      check("tier2-realpath-ran", false, t.toString());
+    }
+    try {
+      unpinnedAddrArrayFfi();
+    } catch (Throwable t) {
+      check("tier2-unpinned-ran", false, t.toString());
+    }
+    try {
       cWrittenAddrCells();
     } catch (Throwable t) {
       check("tier2-caddr-ran", false, t.toString());
@@ -989,6 +999,107 @@ public final class RtsTier2AndDefectsCheck {
       } else {
         check("f1-malloc-addr", false, "malloc did not return native Addr: " + out);
       }
+      // D-124: freeing a libc-heap borrow while a NativeOpLease is active
+      // refuses instead of freeing under the lease; the segment stays open
+      // and frees normally once the lease releases.
+      Object out2 = MallocOps.invokeForeign("malloc", "word64->addr", new Object[] {32L});
+      if (out2 instanceof Addr a2 && a2.owner instanceof NativeSegment seg2) {
+        NativeOpLease lease = NativeOpLease.acquireSpan(a2, 32L);
+        boolean leaseThrew = false;
+        try {
+          MallocOps.free(a2);
+        } catch (IllegalStateException e) {
+          leaseThrew = e.getMessage() != null && e.getMessage().contains("NativeOpLease");
+        } finally {
+          lease.release();
+        }
+        check("d124-lease-refused", leaseThrew, "free under an active lease did not refuse");
+        check("d124-lease-still-open", !seg2.isClosed(), "refused free closed the segment");
+        MallocOps.free(a2);
+        check("d124-lease-free-after-release", seg2.isClosed(), "free after release did not close");
+      } else {
+        check("d124-lease-addr", false, "malloc did not return native Addr: " + out2);
+      }
+    } finally {
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- D-127 (realpath caller buffer)
+
+  private static void realpathCallerBuffer() {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    NativeSegment pathSeg = new NativeSegment(8);
+    NativeSegment bufSeg = new NativeSegment(4096);
+    try {
+      pathSeg.setByte(0, (byte) '/');
+      pathSeg.setByte(1, (byte) 0);
+      Addr pathAddr = pathSeg.addr(0);
+      Addr bufAddr = bufSeg.addr(0);
+      // Non-null caller buffer: C returns the buffer itself, so the
+      // result must share the caller's segment — never a fresh
+      // libc-heap borrow (which a later free would route at caller
+      // storage).
+      Object out =
+          MallocOps.invokeForeign(
+              "realpath", "addr,addr->addr", new Object[] {pathAddr, bufAddr});
+      check("d127-realpath-shares-buffer",
+          out instanceof Addr a && a.owner == bufSeg, "realpath result: " + out);
+      check("d127-realpath-no-libc-borrow",
+          !(out instanceof Addr a2
+              && a2.owner instanceof NativeSegment s2
+              && s2.isLibcHeapBorrow()),
+          "realpath result: " + out);
+      // NULL buffer: fresh libc heap, owned and freeable as before.
+      Object heap =
+          MallocOps.invokeForeign(
+              "realpath", "addr,addr->addr", new Object[] {pathAddr, Addr.nullAddr()});
+      check("d127-realpath-null-is-libc",
+          heap instanceof Addr ha
+              && ha.owner instanceof NativeSegment hs
+              && hs.isLibcHeapBorrow(),
+          "realpath null-buffer result: " + heap);
+      if (heap instanceof Addr ha2 && ha2.owner instanceof NativeSegment heapSeg) {
+        MallocOps.free(ha2);
+        check("d127-realpath-null-free", heapSeg.isClosed(),
+            "libc realpath result did not free");
+      }
+    } finally {
+      pathSeg.close();
+      bufSeg.close();
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- D-134 (unpinned Addr arrays)
+
+  private static void unpinnedAddrArrayFfi() {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      // newByteArray# is unpinned: under allowUserFfi the write/read/index
+      // lane serves raw 64-bit words instead of refusing on the unpinned
+      // contents.
+      ByteArray carrier = new ByteArray(16);
+      check("d134-unpinned-fresh", !carrier.isPinned(), "fresh ByteArray reads pinned");
+      ByteArrayPointerOps.writeAddrArray(carrier, 0, Addr.pure(0x12345678L));
+      Addr back = ByteArrayPointerOps.readAddrArray(carrier, 0);
+      check("d134-unpinned-read",
+          back.profile == Addr.Profile.PURE && back.token == 0x12345678L,
+          "read back: " + back.profile + "/" + back.token);
+      Addr at = ByteArrayPointerOps.indexAddrArray(carrier, 0);
+      check("d134-unpinned-index",
+          at.profile == Addr.Profile.PURE && at.token == 0x12345678L,
+          "indexed: " + at.profile + "/" + at.token);
     } finally {
       if (prev == null) {
         System.clearProperty("ghcjvm.allowUserFfi");
@@ -1093,6 +1204,14 @@ public final class RtsTier2AndDefectsCheck {
       check("f4-unlock11", PosixFdTable.unlockFile(11) == 0, "unlock 11");
       check("f4-excl-now", PosixFdTable.lockFile(12, 7L, 9L, 1) == 0, "excl after release");
       check("f4-unlock12", PosixFdTable.unlockFile(12) == 0, "unlock 12");
+      // D-141: repeating an exclusive lock on the same (dev, ino) and fd
+      // refuses (GHC rts/FileLock.c); a shared repeat stays idempotent.
+      check("d141-excl-first", PosixFdTable.lockFile(20, 100L, 200L, 1) == 0, "first excl");
+      check("d141-excl-repeat-same-fd", PosixFdTable.lockFile(20, 100L, 200L, 1) == -1,
+          "excl repeat on the same fd passed");
+      check("d141-shared-first", PosixFdTable.lockFile(21, 101L, 201L, 0) == 0, "first shared");
+      check("d141-shared-repeat-same-fd", PosixFdTable.lockFile(21, 101L, 201L, 0) == 0,
+          "shared repeat on the same fd refused");
     } finally {
       PosixFdTable.resetLocksForTest();
     }
@@ -1180,6 +1299,19 @@ public final class RtsTier2AndDefectsCheck {
                 java.lang.foreign.MemorySegment.ofAddress(base + 8).reinterpret(16))
             .addr(0);
         check("f8-borrow-minus", q.minus(p) == 8L, "q-p=" + q.minus(p));
+        // D-136: an interior borrowExternal pointer also subtracts against
+        // its enclosing bounded segment in the other direction.
+        check("d136-bounded-minus-external", p.minus(q) == -8L, "p-q=" + p.minus(q));
+        // D-136: two distinct unrelated borrowExternal segments name no
+        // bounded span, so they refuse instead of subtracting across the
+        // artificial Long.MAX_VALUE borrow span.
+        Addr e1 = NativeSegment.borrowExternal(
+                java.lang.foreign.MemorySegment.ofAddress(0x100000L).reinterpret(16))
+            .addr(0);
+        Addr e2 = NativeSegment.borrowExternal(
+                java.lang.foreign.MemorySegment.ofAddress(0x200000L).reinterpret(16))
+            .addr(0);
+        expectRefused("d136-unrelated-external-refused", () -> e1.minus(e2));
         expectRefused("f8-cross-profile", () -> p.minus(Addr.pure(0L)));
       } finally {
         seg.close();

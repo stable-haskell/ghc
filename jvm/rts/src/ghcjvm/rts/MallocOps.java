@@ -53,13 +53,16 @@ public final class MallocOps {
     // cached libc free handle; ordinary external borrows (symbols, stubs)
     // fall through to seg.close() which refuses borrowed closes.
     if (Boolean.getBoolean("ghcjvm.allowUserFfi") && seg.isLibcHeapBorrow()) {
-      java.lang.foreign.MemorySegment toFree = seg.rawSegment();
-      if (!seg.markClosedLibcHeap()) {
+      // D-124: the lease consult and the close claim are atomic inside
+      // claimCloseForLibcFree: an active lease refuses before any free, an
+      // already-closed segment is an idempotent double-free no-op (libc
+      // free is never invoked twice).
+      if (!seg.claimCloseForLibcFree()) {
         return;
       }
       if (MH_LIBC_FREE != null) {
         try {
-          MH_LIBC_FREE.invokeExact(toFree);
+          MH_LIBC_FREE.invokeExact(seg.rawSegment());
         } catch (Throwable t) {
           throw new IllegalStateException("FFI libc free failed: " + t, t);
         }
@@ -162,6 +165,25 @@ public final class MallocOps {
     };
   }
 
+  /**
+   * D-127: whether a Haskell-level {@code addr} argument denotes C NULL:
+   * Java null, {@code nullAddr#} (the PURE zero token), or a zero word.
+   * Anything else materializes to a non-null pointer in {@link
+   * #toNativeAddress}, so it names caller-owned storage.
+   */
+  private static boolean isNullAddrArg(Object arg) {
+    if (arg == null) {
+      return true;
+    }
+    if (arg instanceof Addr a) {
+      return a.profile == Addr.Profile.PURE && a.token == 0L;
+    }
+    if (arg instanceof Number n) {
+      return n.longValue() == 0L;
+    }
+    return false;
+  }
+
   private static Object wrapLibcHeapResult(
       String cleanSym, String resRep, Object res, Object[] args, int startIdx) {
     if (!isLibcHeapAllocator(cleanSym) || !"addr".equals(resRep)) {
@@ -170,6 +192,25 @@ public final class MallocOps {
     if (!(res instanceof java.lang.foreign.MemorySegment seg)
         || seg.equals(java.lang.foreign.MemorySegment.NULL)) {
       return null;
+    }
+    // D-127: realpath(path, resolved) returns the caller-supplied buffer
+    // when resolved is non-NULL — only a NULL resolved argument yields
+    // fresh libc heap. A caller buffer must never be wrapped as libc-owned
+    // (that would route a later free at caller storage).
+    if ("realpath".equals(cleanSym)) {
+      Object resolvedArg =
+          (args != null && args.length > startIdx + 1) ? args[startIdx + 1] : null;
+      if (!isNullAddrArg(resolvedArg)) {
+        if (resolvedArg instanceof Addr callerAddr
+            && callerAddr.owner instanceof NativeSegment callerSeg
+            && !callerSeg.isClosed()) {
+          // C returns the caller buffer itself: share its existing owner.
+          return callerAddr;
+        }
+        // Any other non-null carrier (e.g. a pinned ByteArray temp): still
+        // not libc-owned — fall through to the ordinary result conversion.
+        return null;
+      }
     }
     java.lang.foreign.MemorySegment wide = seg.reinterpret(Long.MAX_VALUE);
     Addr out = NativeSegment.borrowLibcHeap(wide).addr(0);
@@ -660,6 +701,14 @@ public final class MallocOps {
       throw new IllegalStateException("REFUSED: unsupported Addr carrier for FFI");
     }
     if (arg instanceof ByteArray ba) {
+      // D-125: C may write through the pinned view's canonical owner during
+      // the downcall (D-109/D-137), exactly as for an Addr argument above.
+      if (ba.isPinned()) {
+        NativeSegment owner = ba.nativeSegment();
+        if (owner != null) {
+          owner.markNativeTouched();
+        }
+      }
       java.nio.ByteBuffer buf = ba.pin();
       java.lang.foreign.MemorySegment seg = java.lang.foreign.MemorySegment.ofBuffer(buf);
       keepAlive.add(arg);

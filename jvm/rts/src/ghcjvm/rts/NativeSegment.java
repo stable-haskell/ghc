@@ -175,6 +175,34 @@ public final class NativeSegment implements AutoCloseable {
     return closed.compareAndSet(false, true);
   }
 
+  /**
+   * D-124: libc-heap close claim for {@link MallocOps#free}. Under this
+   * segment's monitor (the frozen lifetime lock shared with {@link #close}
+   * and the {@link NativeOpLease} acquire/release paths, so the lease
+   * consult and the close claim are atomic against acquire's
+   * closed-check-then-increment): an active lease refuses loudly, an
+   * already-closed segment reports {@code false} (idempotent double-free
+   * no-op: the caller must NOT invoke libc {@code free} again).
+   *
+   * @return {@code true} when this call claimed the close (the caller must
+   *     now invoke libc {@code free} exactly once), {@code false} when
+   *     already closed
+   * @throws IllegalStateException when a {@link NativeOpLease} is active
+   */
+  boolean claimCloseForLibcFree() {
+    synchronized (this) {
+      if (closed.get()) {
+        return false;
+      }
+      int leased = NativeOpLease.leasedCount(this);
+      if (leased > 0) {
+        throw new IllegalStateException(
+            "NativeSegment.close while NativeOpLease active (" + leased + " leases)");
+      }
+      return closed.compareAndSet(false, true);
+    }
+  }
+
   /** Raw segment without the open check (libc-free path captures before marking closed). */
   MemorySegment rawSegment() {
     return segment;

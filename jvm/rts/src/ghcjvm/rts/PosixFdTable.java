@@ -215,10 +215,13 @@ public final class PosixFdTable {
     boolean wantWrite = forWriting != 0;
     synchronized (LIFECYCLE) {
       FileLock existing = FD_TO_LOCK.get(Integer.valueOf(fd));
-      if (existing != null
-          && existing.dev() == dev
-          && existing.ino() == ino
-          && existing.forWriting() == wantWrite) {
+      if (existing != null && existing.dev() == dev && existing.ino() == ino) {
+        // D-141: GHC rts/FileLock.c refuses an exclusive request whenever
+        // (dev, ino) is already present — even for the same fd — while a
+        // shared request succeeds only when nothing exclusive is held.
+        if (existing.forWriting() || wantWrite) {
+          return -1;
+        }
         return 0;
       }
       for (java.util.Map.Entry<Integer, FileLock> e : FD_TO_LOCK.entrySet()) {

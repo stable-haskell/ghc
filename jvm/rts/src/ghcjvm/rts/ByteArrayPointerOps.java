@@ -18,7 +18,9 @@ package ghcjvm.rts;
  * raw-word primitives on that same resolved base. Pointer-cell tables live
  * on the carrier's pinned segment owner via the frozen {@link
  * Addr#installPointerCells}; carriers without a pinned segment refuse
- * through the contents path, and no address is ever fabricated for a heap
+ * through the contents path (except the D-134 {@code allowUserFfi}
+ * raw-word lane, which reads the heap word directly with no cell
+ * consult), and no address is ever fabricated for a heap
  * carrier.
  *
  * <p>There is deliberately no byte-offset load implementation here beyond an
@@ -76,6 +78,13 @@ public final class ByteArrayPointerOps {
    * frozen F-A2 element load.
    */
   public static Addr indexAddrArray(Object carrier, long index) {
+    // D-134: an unpinned carrier (newByteArray#) has no validated contents
+    // path; under allowUserFfi read the raw 64-bit word directly instead of
+    // refusing on the unpinned contents. Without allowUserFfi the frozen
+    // contents path below still refuses, as before.
+    if (carrier instanceof ByteArray ba && !ba.isPinned() && useRawWords()) {
+      return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
+    }
     Addr base = immutableBase(carrier, "indexAddrArray#");
     // D-110: alignment + registered F-A2 cell first; only raw-word decode
     // when allowUserFfi and no cell is registered at the offset.
@@ -107,6 +116,12 @@ public final class ByteArrayPointerOps {
    * frozen F-A2 element load.
    */
   public static Addr readAddrArray(Object carrier, long index) {
+    // D-134: as in indexAddrArray#: an unpinned carrier under allowUserFfi
+    // reads the raw 64-bit word directly; otherwise the mutable contents
+    // path below refuses, as before.
+    if (carrier instanceof ByteArray ba && !ba.isPinned() && useRawWords()) {
+      return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
+    }
     Addr base = mutableBase(carrier, "readAddrArray#");
     long at;
     try {
