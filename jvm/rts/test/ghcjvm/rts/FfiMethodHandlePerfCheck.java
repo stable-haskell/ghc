@@ -1,24 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * WT-1B: correctness of the {@link MallocOps#invokeForeign} downcall fast
  * path on real C functions: the pre-computed {@code spreaderMh} exact
  * spreader plus the allocation-free primitive-argument path.
  *
- * <p>Every check goes through the single boxed {@link
+ * <p>Every downcall check goes through the single boxed {@link
  * MallocOps#invokeForeign} entry point, so unsigned conversions,
- * borrow/lease checks, libc-heap owner wrapping, errno capture, and the
- * {@code spreaderMh} fast path are all exercised exactly as production
- * calls exercise them. Also carries regression checks for every {@code
- * gpt-6-astra} review finding: unsigned {@code word32} results, zero-arg
- * {@code <dynamic>} calls, static {@code Addr} arguments, {@code
- * __hscore_open} variadic classification, two-argument {@code calloc},
- * and {@code free} borrow/lease refusals.
+ * libc-heap owner wrapping, errno capture, and the {@code spreaderMh}
+ * fast path are all exercised exactly as production calls exercise them.
+ * The borrow/lease checks allocate via {@code invokeForeign("malloc",
+ * ...)} but exercise {@code MallocOps.free} directly, exactly as
+ * production frees do. Also carries regression checks for every {@code
+ * gpt-6-astra} review finding: unsigned {@code word8}/{@code word16}/
+ * {@code word32} results, zero-arg {@code <dynamic>} calls (including a
+ * live adjustor-stub call), static {@code Addr} arguments, {@code
+ * __hscore_open} variadic classification (including {@code O_CREAT} mode
+ * bits), two-argument {@code calloc}, and {@code free} borrow/lease
+ * refusals.
  *
  * <p>Output contract (enforced by tests/e2e/test_runtime.py via SelfCheck):
  * every line printed by {@link #run} starts with {@code ok } on success.
@@ -69,6 +79,11 @@ public final class FfiMethodHandlePerfCheck {
       check("ffimh-word32-ran", false, t.toString());
     }
     try {
+      unsignedWord8And16();
+    } catch (Throwable t) {
+      check("ffimh-word816-ran", false, t.toString());
+    }
+    try {
       staticAddrStrlen();
     } catch (Throwable t) {
       check("ffimh-static-ran", false, t.toString());
@@ -82,6 +97,11 @@ public final class FfiMethodHandlePerfCheck {
       hscoreOpenVariadic();
     } catch (Throwable t) {
       check("ffimh-open-ran", false, t.toString());
+    }
+    try {
+      hscoreOpenMode();
+    } catch (Throwable t) {
+      check("ffimh-open-mode-ran", false, t.toString());
     }
     try {
       callocTwoArgs();
@@ -212,6 +232,20 @@ public final class FfiMethodHandlePerfCheck {
         swapped instanceof Number n && n.longValue() == 0x04030201L, "got " + swapped);
   }
 
+  private static void unsignedWord8And16() {
+    // gpt-6-astra: word8/word16 results must widen without sign extension.
+    // htons(0x00ff) is 0xff00: a signed 16-bit read would report -256.
+    Object w16 =
+        MallocOps.invokeForeign("htons", "word16->word16", new Object[] {0x00ffL});
+    check("ffimh-word16-nosign",
+        w16 instanceof Number n && n.longValue() == 65280L, "got " + w16);
+    // abs(-200) is 200: a signed 8-bit read would report -56.
+    Object w8 =
+        MallocOps.invokeForeign("abs", "int32->word8", new Object[] {-200L});
+    check("ffimh-word8-nosign",
+        w8 instanceof Number n && n.longValue() == 200L, "got " + w8);
+  }
+
   private static void staticAddrStrlen() {
     // gpt-6-astra: a static Addr argument keeps its lifetime roots through
     // the downcall instead of dropping them.
@@ -239,10 +273,16 @@ public final class FfiMethodHandlePerfCheck {
             && b.longValue() == d.longValue(),
         "boxed=" + boxedPid + " dynamic=" + dynPid);
     // A zero-argument wrapper stub allocates with an empty descriptor.
-    // The adjustor owns the stable pointer once created: freeing the stub
-    // releases it, so the explicit free below only runs when creation
-    // itself failed.
-    StableTable.StablePtr hptr = StableTable.RUNTIME.mkPtr(new Object());
+    // Invoking the stub address through <dynamic> evaluates the wrapped
+    // closure with zero arguments: the W1(42) stable referent must come
+    // back as 42 (a create-only check would pass even if the stub path
+    // never ran). The adjustor owns the stable pointer once created:
+    // freeing the stub releases it, so the explicit free below only runs
+    // when creation itself failed.
+    Info answerInfo =
+        Info.constructor(
+            "ghcjvm-rts:FfiMethodHandlePerfCheck.answer", 0, new byte[0], new String[0]);
+    StableTable.StablePtr hptr = StableTable.RUNTIME.mkPtr(new Con.W1(answerInfo, 42L));
     Addr typeAddr = cString("l");
     boolean hptrLive = true;
     try {
@@ -251,6 +291,10 @@ public final class FfiMethodHandlePerfCheck {
               "createAdjustor", "addr,addr,addr->addr", new Object[] {hptr, 0L, typeAddr});
       check("ffimh-adjustor-zero-created", stub instanceof Addr, "got " + stub);
       if (stub instanceof Addr stubAddr) {
+        Object stubRes =
+            MallocOps.invokeForeign("<dynamic>", "addr->int64", new Object[] {stubAddr});
+        check("ffimh-adjustor-zero-called",
+            stubRes instanceof Number n && n.longValue() == 42L, "got " + stubRes);
         Object freed =
             MallocOps.invokeForeign(
                 "freeHaskellFunctionPtr", "addr->void", new Object[] {stubAddr});
@@ -300,6 +344,65 @@ public final class FfiMethodHandlePerfCheck {
     }
   }
 
+  private static void hscoreOpenMode() {
+    // gpt-6-astra: the third (variadic) argument must actually reach the
+    // kernel as open's mode. Without firstVariadicArg(2) the call reads
+    // stack garbage instead of x2 for mode on arm64, so the created file
+    // would not land at exactly 0600.
+    Path dir = null;
+    Path probe = null;
+    Addr pathAddr = null;
+    try {
+      dir = Files.createTempDirectory("ghcjvm-ffimh-open");
+      probe = dir.resolve("mode-probe");
+      boolean isMac = System.getProperty("os.name", "").contains("Mac");
+      long flags = isMac ? 0x0202L : 0x0042L; // O_CREAT|O_RDWR
+      pathAddr = cString(probe.toString());
+      Object fdObj =
+          MallocOps.invokeForeign(
+              "__hscore_open", "addr,int32,int32->int32",
+              new Object[] {pathAddr, flags, 384L});
+      check("ffimh-open-mode-fd",
+          fdObj instanceof Number n && n.longValue() >= 0L, "fd=" + fdObj);
+      if (fdObj instanceof Number fd) {
+        Object rc =
+            MallocOps.invokeForeign(
+                "close", "int32->int32", new Object[] {fd.longValue()});
+        check("ffimh-open-mode-close",
+            rc instanceof Number n && n.longValue() == 0L, "rc=" + rc);
+      }
+      Set<PosixFilePermission> perms;
+      try {
+        perms = Files.getPosixFilePermissions(probe);
+      } catch (UnsupportedOperationException uoe) {
+        check("ffimh-open-mode-perms", false, "no POSIX permissions: " + uoe);
+        return;
+      }
+      check("ffimh-open-mode-perms",
+          perms.equals(EnumSet.of(
+              PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)),
+          "perms=" + perms);
+    } catch (IOException ioe) {
+      check("ffimh-open-mode-failed", false, ioe.toString());
+    } finally {
+      if (pathAddr != null) {
+        ownerOf(pathAddr).close();
+      }
+      if (probe != null) {
+        try {
+          Files.deleteIfExists(probe);
+        } catch (IOException ignored) {
+        }
+      }
+      if (dir != null) {
+        try {
+          Files.deleteIfExists(dir);
+        } catch (IOException ignored) {
+        }
+      }
+    }
+  }
+
   private static void callocTwoArgs() {
     // gpt-6-astra: libc calloc takes two arguments (count, size).
     String prev = allowUserFfi("true");
@@ -335,7 +438,8 @@ public final class FfiMethodHandlePerfCheck {
     } finally {
       restoreUserFfi(cleared);
     }
-    // malloc/free through the boxed path, plus D-124 under a lease.
+    // malloc through the boxed path, freed via MallocOps.free directly,
+    // plus D-124 under a lease.
     String prev = allowUserFfi("true");
     try {
       Object out = MallocOps.invokeForeign("malloc", "word64->addr", new Object[] {8L});

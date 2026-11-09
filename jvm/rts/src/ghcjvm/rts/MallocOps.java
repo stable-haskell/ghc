@@ -1511,29 +1511,40 @@ public final class MallocOps {
     java.util.List<Object> keepAlive = null;
     final Object[] capturedArgs;
     try {
-      // D-052/F4: publish the Haskell errno to the native cell before the
-      // downcall — unconditionally, including zero — so C code reading
-      // errno observes the last __hscore_set_errno. The capture segment
-      // leads the handle's parameter list (F4), and native code fills it
-      // with the thread's errno immediately after the target returns, so
-      // the read below observes the call's errno without crossing the JVM
-      // boundary a second time.
-      int preErrno = DeviceErrno.get();
-      java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
-      setNativeErrno(preErrno);
-      if (!hasPointerArgs && !isCapiPrintf) {
-        // WT-1B: allocation-free primitive path — every argument is a
-        // primitive number, so no temporary owner can materialize and the
-        // conversion lists stay null (primitive reps never touch them).
-        // Only the spreader argument array itself is allocated per call.
+      if (!hasPointerArgs) {
+        // WT-1B: allocation-free primitive path — no argument can
+        // materialize a temporary owner (addr/unlifted reps are absent by
+        // construction), so convertArgForRep never touches the conversion
+        // lists and they stay null. Variadic promotions still apply per
+        // argument, mirroring the pointer path below. Only the spreader
+        // argument array itself is allocated per call.
         pinnedTemp = null;
         keepAlive = null;
         capturedArgs = new Object[arity + 1];
-        capturedArgs[0] = errnoState;
         for (int i = 0; i < arity; i++) {
-          capturedArgs[i + 1] =
-              convertArgForRep(
-                  rawArgReps[startIdx + i], gpIndices[i], args[startIdx + i], null, null, null);
+          String rep = rawArgReps[startIdx + i];
+          if (isCapiPrintf && i >= varargStart) {
+            capturedArgs[i + 1] =
+                switch (rep) {
+                  case "int8" -> Integer.valueOf((byte) ((Number) args[startIdx + i]).longValue());
+                  case "word8" ->
+                      Integer.valueOf((int) (((Number) args[startIdx + i]).longValue() & 0xffL));
+                  case "int16" ->
+                      Integer.valueOf((short) ((Number) args[startIdx + i]).longValue());
+                  case "word16" ->
+                      Integer.valueOf((int) (((Number) args[startIdx + i]).longValue() & 0xffffL));
+                  case "float" ->
+                      Double.valueOf(
+                          Float.intBitsToFloat((int) ((Number) args[startIdx + i]).longValue()));
+                  default ->
+                      convertArgForRep(
+                          rep, gpIndices[i], args[startIdx + i], null, null, null);
+                };
+          } else {
+            capturedArgs[i + 1] =
+                convertArgForRep(
+                    rawArgReps[startIdx + i], gpIndices[i], args[startIdx + i], null, null, null);
+          }
         }
       } else {
         java.util.List<ByteArray> pinned = new java.util.ArrayList<>();
@@ -1572,9 +1583,20 @@ public final class MallocOps {
         pinnedTemp = pinned;
         keepAlive = alive;
         capturedArgs = new Object[callArgs.length + 1];
-        capturedArgs[0] = errnoState;
         System.arraycopy(callArgs, 0, capturedArgs, 1, callArgs.length);
       }
+      // D-052/F4: publish the Haskell errno to the native cell after
+      // argument conversion — conversion can allocate native memory or touch
+      // native errno — and immediately before the downcall, unconditionally
+      // including zero, so C code reading errno observes the last
+      // __hscore_set_errno. The capture segment leads the handle's parameter
+      // list (F4), and native code fills it with the thread's errno
+      // immediately after the target returns, so the read below observes the
+      // call's errno without crossing the JVM boundary a second time.
+      int preErrno = DeviceErrno.get();
+      java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
+      setNativeErrno(preErrno);
+      capturedArgs[0] = errnoState;
       // WT-1B: the pre-computed exact spreader replaces
       // mh.invokeWithArguments: no per-call MethodType or asSpreader build.
       Object res = spreaderMh.invokeExact(capturedArgs);
