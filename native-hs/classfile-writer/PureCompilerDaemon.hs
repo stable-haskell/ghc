@@ -23,6 +23,13 @@ module PureCompilerDaemon
   , resolveDaemonSocketPath
   , defaultDaemonSocketPath
   , defaultTargetDaemonSocketPath
+  , defaultDaemonTarget
+  , defaultDaemonCompilerId
+  , defaultCompilerIdForExe
+  , sanitizeSocketComponent
+  , maxDaemonTargetLen
+  , maxDaemonCompilerIdLen
+  , ensureSecureDir
   , shouldUseDaemonByEnv
   , runDaemonServe
   , runDaemonStatus
@@ -40,7 +47,7 @@ import Control.Concurrent.MVar
 import Control.Concurrent.QSem (QSem, newQSem, signalQSem, waitQSem)
 import Control.Exception (IOException, SomeException, bracket_, finally, try)
 import Control.Monad (when)
-import Data.Bits (shiftL, shiftR, (.&.))
+import Data.Bits (shiftL, shiftR, xor, (.&.))
 import qualified Data.ByteString as BS
 import Data.Char (isDigit, isSpace, toLower)
 import Data.List (isPrefixOf)
@@ -54,7 +61,7 @@ import GHC.Clock (getMonotonicTimeNSec)
 import System.Directory (getCurrentDirectory)
 import System.Environment (getExecutablePath, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath ((</>), isRelative)
+import System.FilePath ((</>), isRelative, takeDirectory)
 import System.IO (hFlush, hPutStr, hPutStrLn, stderr, stdout)
 import Text.Read (readMaybe)
 
@@ -107,6 +114,9 @@ foreign import ccall safe "ghcd_close_fd"
 
 foreign import ccall safe "ghcd_spawn_daemon_detached"
   c_ghcd_spawn_daemon_detached :: CString -> CString -> CString -> CInt -> CInt -> IO CInt
+
+foreign import ccall safe "ghcd_ensure_secure_dir"
+  c_ghcd_ensure_secure_dir :: CString -> IO CInt
 
 -- ------------------------------------------------------------ types & config
 
@@ -316,8 +326,9 @@ resolveClientPath clientCwd path
   | isRelative path = clientCwd </> path
   | otherwise = path
 
--- | Legacy default daemon socket path, kept so existing callers and
--- tests that expect @/tmp/ghc-jvm-ghcd-\<uid\>/ghcd.sock@ keep working.
+-- | Legacy default daemon socket path, kept only for backward
+-- compatibility with existing callers: new resolutions always prefer
+-- the target-scoped 'defaultTargetDaemonSocketPath'.
 defaultDaemonSocketPath :: Int -> FilePath
 defaultDaemonSocketPath uid = "/tmp/ghc-jvm-ghcd-" ++ show uid </> "ghcd.sock"
 
@@ -328,23 +339,95 @@ defaultTargetDaemonSocketPath :: String -> String -> Int -> FilePath
 defaultTargetDaemonSocketPath target compilerId uid =
   "/tmp/ghc-daemon-" ++ show uid </> target </> compilerId </> "ghcd.sock"
 
--- | Default target used when only @GHC_DAEMON_COMPILER_ID@ selects the
--- target-scoped socket layout.
+-- | Default target used when @GHC_DAEMON_TARGET@ is unset or empty.
 defaultDaemonTarget :: String
 defaultDaemonTarget = "jvm-unknown-java25"
 
--- | Default compiler id used when only @GHC_DAEMON_TARGET@ selects the
--- target-scoped socket layout.
+-- | Fallback compiler id used only when the executable path cannot be
+-- resolved for hashing (and @GHC_DAEMON_COMPILER_ID@ is unset).
 defaultDaemonCompilerId :: String
 defaultDaemonCompilerId = "default"
+
+-- | Maximum sanitized @\<target\>@ length. With a 10-digit uid and a
+-- 16-char compiler id, @\<socket\>.daemon.lock@ stays at or below 96
+-- bytes: 41 + 10 + 24 + 16 = 91.
+maxDaemonTargetLen :: Int
+maxDaemonTargetLen = 24
+
+-- | Maximum sanitized @\<compiler-id\>@ length (the default hash is 12
+-- chars, leaving headroom for explicit ids).
+maxDaemonCompilerIdLen :: Int
+maxDaemonCompilerIdLen = 16
+
+-- | Keep only path-safe characters in a socket directory component:
+-- ASCII alphanumerics plus @-@, @_@ and @.@. Anything else (including
+-- @/@) becomes @_@ so an environment value can never escape its
+-- directory level, then the result is bounded to @maxLen@ chars.
+sanitizeSocketComponent :: Int -> String -> String
+sanitizeSocketComponent maxLen raw
+  | maxLen <= 0 = ""
+  | otherwise = take maxLen (map clean raw)
+  where
+    clean c
+      | isSocketChar c = c
+      | otherwise = '_'
+    isSocketChar c =
+      (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c == '-'
+        || c == '_'
+        || c == '.'
+
+-- | 64-bit FNV-1a over the UTF-8 bytes, rendered as 12 lowercase hex
+-- digits (the low 48 bits): deterministic, path-safe and bounded.
+fnv1aHex12 :: BS.ByteString -> String
+fnv1aHex12 bs =
+  let h = BS.foldl' step 14695981039346656037 bs
+      step :: Word64 -> Word8 -> Word64
+      step acc b = (acc `xor` fromIntegral b) * 1099511628211
+      masked :: Word64
+      masked = h .&. 0xffffffffffff
+  in [hexDigit ((masked `shiftR` s) .&. 0xf) | s <- [44,40 .. 0]]
+  where
+    hexDigit :: Word64 -> Char
+    hexDigit n = "0123456789abcdef" !! fromIntegral n
+
+-- | Default compiler id for an executable path: the 12-char FNV-1a
+-- hash of its UTF-8 bytes, or 'defaultDaemonCompilerId' when the path
+-- is empty or unencodable.
+defaultCompilerIdForExe :: FilePath -> String
+defaultCompilerIdForExe exePath =
+  case encodeUtf8 exePath of
+    Right bs | not (BS.null bs) -> fnv1aHex12 bs
+    _ -> defaultDaemonCompilerId
+
+-- | Resolve the default compiler id: @GHC_DAEMON_COMPILER_ID@ is
+-- handled by the caller; here hash the resolved executable path.
+resolveDefaultCompilerId :: IO String
+resolveDefaultCompilerId = do
+  exeResult <- try getExecutablePath :: IO (Either IOException FilePath)
+  case exeResult of
+    Left _ -> return defaultDaemonCompilerId
+    Right exePath ->
+      let cid = defaultCompilerIdForExe exePath
+      in return (if null cid then defaultDaemonCompilerId else cid)
+
+-- | Ensure the socket's parent directory hierarchy exists with @0700@
+-- uid-owned directories, creating missing ancestors (see
+-- @ghcd_ensure_secure_dir@). Returns 'True' on success.
+ensureSecureDir :: FilePath -> IO Bool
+ensureSecureDir dir = withCString dir (\cs -> (== 0) <$> c_ghcd_ensure_secure_dir cs)
 
 -- | Resolve the Unix socket path (@UNIFIED-DESIGN.md@ §4): explicit
 -- @--socket@ wins, followed by @GHC_DAEMON_SOCKET@ (non-empty), then
 -- @GHC_JVM_DAEMON_SOCKET@ (non-empty, backward-compatible alias), then
--- the default path. When @GHC_DAEMON_TARGET@ or
--- @GHC_DAEMON_COMPILER_ID@ is set (non-empty), the default is the
--- target-scoped 'defaultTargetDaemonSocketPath'; otherwise the legacy
--- 'defaultDaemonSocketPath' is kept.
+-- the target-scoped default 'defaultTargetDaemonSocketPath' with
+-- @\<target\>@ from @GHC_DAEMON_TARGET@ (default
+-- 'defaultDaemonTarget') and @\<compiler-id\>@ from
+-- @GHC_DAEMON_COMPILER_ID@ (default: 12-char FNV-1a hash of the
+-- resolved executable path). Both components are sanitized and bounded
+-- so @\<socket\>.daemon.lock@ is always at most 96 bytes long.
 resolveDaemonSocketPath :: Maybe FilePath -> IO FilePath
 resolveDaemonSocketPath (Just path) = return path
 resolveDaemonSocketPath Nothing = do
@@ -356,25 +439,22 @@ resolveDaemonSocketPath Nothing = do
       case jvmSock of
         Just p | not (null (trim p)) -> return (trim p)
         _ -> do
-          target <- lookupEnv "GHC_DAEMON_TARGET"
-          compilerId <- lookupEnv "GHC_DAEMON_COMPILER_ID"
+          targetEnv <- lookupEnv "GHC_DAEMON_TARGET"
+          cidEnv <- lookupEnv "GHC_DAEMON_COMPILER_ID"
           uid <- c_ghcd_geteuid
-          let t = maybe "" trim target
-              c = maybe "" trim compilerId
+          exeCid <- resolveDefaultCompilerId
+          let rawT = maybe "" trim targetEnv
+              rawC = maybe "" trim cidEnv
+              t | null rawT = defaultDaemonTarget
+                | otherwise = sanitizeSocketComponent maxDaemonTargetLen rawT
+              c | null rawC = exeCid
+                | otherwise = sanitizeSocketComponent maxDaemonCompilerIdLen rawC
               uidInt = fromIntegral uid :: Int
-          if not (null t) || not (null c)
-            then return
-              ( defaultTargetDaemonSocketPath
-                  (if null t then defaultDaemonTarget else t)
-                  (if null c then defaultDaemonCompilerId else c)
-                  uidInt
-              )
-            else return (defaultDaemonSocketPath uidInt)
+          return (defaultTargetDaemonSocketPath t c uidInt)
 
 -- | Resolve the Unix socket path: @--socket@ wins, followed by
--- @GHC_DAEMON_SOCKET@, then @GHC_JVM_DAEMON_SOCKET@, defaulting to
--- @/tmp/ghc-jvm-ghcd-\<uid\>/ghcd.sock@ (or the target-scoped default
--- when @GHC_DAEMON_TARGET@\/@GHC_DAEMON_COMPILER_ID@ is set).
+-- @GHC_DAEMON_SOCKET@, then @GHC_JVM_DAEMON_SOCKET@, defaulting to the
+-- target-scoped @/tmp/ghc-daemon-\<uid\>/\<target\>/\<compiler-id\>/ghcd.sock@.
 resolveSocketPath :: Maybe FilePath -> IO FilePath
 resolveSocketPath = resolveDaemonSocketPath
 
@@ -563,6 +643,10 @@ runDaemonServe
   -> IO ()
 runDaemonServe locateRepo runner cfg = do
   sockPath <- resolveSocketPath (dcSocketPath cfg)
+  dirsOk <- ensureSecureDir (takeDirectory sockPath)
+  when (not dirsOk) $ do
+    hPutStrLn stderr ("jvm-unknown-java25-ghc: daemon cannot create socket directory: " ++ takeDirectory sockPath)
+    exitWith (ExitFailure 1)
   maxJobs <- resolveCores (dcCores cfg)
   idleMs <- resolveIdleTimeoutMs (dcIdleTimeoutMs cfg)
   repoResult <- locateRepo (dcRepoRoot cfg)
@@ -752,6 +836,9 @@ connectOrSpawnDaemon locateRepo cfg sockPath = do
   if fd0 >= 0
     then return (Right fd0)
     else do
+      -- Make sure the nested socket/lock parent hierarchy exists before
+      -- acquiring the spawn lock (the C lock/listen helpers re-check).
+      _ <- ensureSecureDir (takeDirectory sockPath)
       let spawnLockPath = sockPath ++ ".spawn.lock"
       lockFd <- withCString spawnLockPath c_ghcd_flock_acquire
       if lockFd < 0

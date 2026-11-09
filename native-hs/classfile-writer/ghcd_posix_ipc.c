@@ -81,37 +81,90 @@ static int ghcd_parent_dir(const char *path, char *out_buf, size_t out_cap) {
   return (n > 0 && (size_t)n < out_cap) ? 0 : -1;
 }
 
-int ghcd_ensure_secure_dir(const char *dir_path) {
-  if (dir_path == NULL || dir_path[0] == '\0') {
-    return -1;
-  }
-  if (mkdir(dir_path, 0700) != 0 && errno != EEXIST) {
-    return -1;
-  }
+static int ghcd_verify_dir_component(const char *prefix) {
   struct stat st;
-  if (lstat(dir_path, &st) != 0) {
+  if (lstat(prefix, &st) != 0) {
     return -1;
   }
   if (S_ISLNK(st.st_mode)) {
     struct stat target_st;
-    if (stat(dir_path, &target_st) != 0 || !S_ISDIR(target_st.st_mode)) {
+    if (stat(prefix, &target_st) != 0 || !S_ISDIR(target_st.st_mode)) {
       return -1;
     }
-    if ((target_st.st_mode & S_ISVTX) != 0) {
-      return 0;
-    }
+    st = target_st;
+  } else if (!S_ISDIR(st.st_mode)) {
     return -1;
   }
-  if (!S_ISDIR(st.st_mode)) {
-    return -1;
-  }
-  if (st.st_uid == geteuid() && (st.st_mode & 0022) == 0) {
-    return 0;
+  if (st.st_uid == geteuid()) {
+    return ((st.st_mode & 0022) == 0) ? 0 : -1;
   }
   if ((st.st_mode & S_ISVTX) != 0) {
     return 0;
   }
-  return -1;
+  return ((st.st_mode & 0022) == 0) ? 0 : -1;
+}
+
+static int ghcd_ensure_prefix(const char *prefix) {
+  struct stat st;
+  if (lstat(prefix, &st) == 0) {
+    return ghcd_verify_dir_component(prefix);
+  }
+  if (errno != ENOENT) {
+    return -1;
+  }
+  if (mkdir(prefix, 0700) != 0) {
+    if (errno == EEXIST) {
+      return ghcd_verify_dir_component(prefix);
+    }
+    return -1;
+  }
+  if (chmod(prefix, 0700) != 0) {
+    return -1;
+  }
+  if (lstat(prefix, &st) != 0) {
+    return -1;
+  }
+  if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode)) {
+    return -1;
+  }
+  if (st.st_uid != geteuid() || (st.st_mode & 0022) != 0) {
+    return -1;
+  }
+  return 0;
+}
+
+int ghcd_ensure_secure_dir(const char *dir_path) {
+  if (dir_path == NULL || dir_path[0] == '\0') {
+    return -1;
+  }
+  size_t total = strlen(dir_path);
+  if (total >= GHCD_MAX_PATH_LEN) {
+    return -1;
+  }
+  char buf[GHCD_MAX_PATH_LEN];
+  int n = snprintf(buf, sizeof(buf), "%s", dir_path);
+  if (n <= 0 || (size_t)n >= sizeof(buf)) {
+    return -1;
+  }
+  size_t len = (size_t)n;
+  while (len > 1 && buf[len - 1] == '/') {
+    buf[len - 1] = '\0';
+    len--;
+  }
+  for (size_t i = 1; i < len; i++) {
+    if (buf[i] == '/') {
+      buf[i] = '\0';
+      int rc = ghcd_ensure_prefix(buf);
+      buf[i] = '/';
+      if (rc != 0) {
+        return -1;
+      }
+      while (i + 1 < len && buf[i + 1] == '/') {
+        i++;
+      }
+    }
+  }
+  return ghcd_ensure_prefix(buf);
 }
 
 static int ghcd_open_lock_file(const char *lock_path) {
