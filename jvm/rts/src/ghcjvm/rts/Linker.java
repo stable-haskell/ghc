@@ -1367,15 +1367,19 @@ public final class Linker {
         default -> throw new Refused("static " + prettyKey(key) + " has an unknown argument flavor");
       }
     }
-    long[] w = new long[words.size()];
+    // Canonical empties: a word-free static shares Con.EMPTY_WORDS and a
+    // reference-free static shares Con.EMPTY_REFS instead of minting a
+    // fresh zero-length array per static (perf/specialized-con).
+    long[] w = words.isEmpty() ? Con.EMPTY_WORDS : new long[words.size()];
     for (int i = 0; i < w.length; i++) {
       w[i] = words.get(i);
     }
+    Object[] r = refs.isEmpty() ? Con.EMPTY_REFS : refs.toArray();
     // NULLARY-STATIC-REUSE (Goal 0024): a fieldless static aliases the
     // canonical constructor slot instead of minting a second carrier.
     // Shape-identical to the Con.make below (empty words/refs); only the
     // identity is unified, which reallyUnsafePtrEquality# observes.
-    Con value = n.args().isEmpty() ? nullaryValue(n.conKey()) : Con.make(n.info(), w, refs.toArray());
+    Con value = n.args().isEmpty() ? nullaryValue(n.conKey()) : Con.make(n.info(), w, r);
     value.guestStatic = true;
     staticValues.put(key, value);
     List<Slot> slots = staticSlots.get(key);
@@ -1784,7 +1788,7 @@ public final class Linker {
           + " fields; a nullary value requires 0");
     }
     return nullary.computeIfAbsent(k, x -> {
-      Con value = Con.make(info, new long[0], new Object[0]);
+      Con value = Con.make(info, Con.EMPTY_WORDS, Con.EMPTY_REFS);
       value.guestStatic = true;
       return value;
     });

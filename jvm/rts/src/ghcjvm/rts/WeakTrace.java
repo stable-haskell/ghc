@@ -1153,25 +1153,29 @@ public final class WeakTrace {
       return;
     }
     if (o instanceof Con.R1 c) {
-      if (c.r0 == null) {
+      Object r0 = c.ref0();
+      if (r0 == null) {
         throw new UnsupportedRootException("Con.R1 with a null reference field");
       }
-      offer(work, c.r0, marked, ledger);
+      offer(work, r0, marked, ledger);
       return;
     }
     if (o instanceof Con.R2 c) {
-      if (c.r0 == null || c.r1 == null) {
+      Object r0 = c.ref0();
+      Object r1 = c.ref1();
+      if (r0 == null || r1 == null) {
         throw new UnsupportedRootException("Con.R2 with a null reference field");
       }
-      offer(work, c.r0, marked, ledger);
-      offer(work, c.r1, marked, ledger);
+      offer(work, r0, marked, ledger);
+      offer(work, r1, marked, ledger);
       return;
     }
     if (o instanceof Con.W1R1 c) {
-      if (c.r0 == null) {
+      Object r0 = c.ref0();
+      if (r0 == null) {
         throw new UnsupportedRootException("Con.W1R1 with a null reference field");
       }
-      offer(work, c.r0, marked, ledger);
+      offer(work, r0, marked, ledger);
       return;
     }
     if (o instanceof Con.ConN c) {
@@ -1505,7 +1509,7 @@ public final class WeakTrace {
     }
     try {
       for (int i = 0; i < refs; i++) {
-        Object ref = c.r(i);
+        Object ref = c.ref(i);
         if (ref == null) {
           throw new UnsupportedRootException("ConN with a null reference field " + i);
         }
