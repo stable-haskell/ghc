@@ -8,6 +8,7 @@ jvm-java-batch (separate Java batch backend variant).
 """
 from __future__ import annotations
 
+import os
 import shutil
 import zipfile
 from dataclasses import dataclass, field
@@ -36,7 +37,22 @@ FOOTPRINT_CATEGORIES = (
 
 
 class CompileRefused(Exception):
-    """A compiler binding refused the workload; timing is not accepted."""
+    """A compiler binding refused the workload; timing is not accepted.
+
+    Reserved for genuinely missing prerequisites (a required binary, jar,
+    or source file that does not exist). Anything that actually ran and
+    failed is a CompileFailed, never a CompileRefused.
+    """
+
+
+class CompileFailed(Exception):
+    """A compiler subprocess ran and failed (nonzero exit/refusal status).
+
+    Recorded as ``status = "compile-failed"`` (with the stderr tail in the
+    note), never as ``missing-prerequisite``. A ``subprocess.TimeoutExpired``
+    that propagates out of a compile step is recorded as
+    ``status = "compile-timeout"``.
+    """
 
 
 PROFILES = ("native", "pure")
@@ -291,8 +307,51 @@ def resolve_toolchain(tool: str | None, *, name: str) -> str:
 # with the RTS + Bouncy Castle + native assets into a self-contained
 # ``java -jar`` executable (Main-Class ghcjvm.rts.JarMain).
 
-SOURCE_REPO = Path("/Users/angerman/Projects/zw3rk/jvm-ghc")
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _resolve_source_repo() -> Path:
+    """Locate the source checkout carrying the prebuilt backend.
+
+    ``GHCJVM_SOURCE_REPO`` wins when set. Otherwise a checkout whose own
+    ``.build`` exists is self-sufficient; a git worktree without one falls
+    back to the main checkout recorded in its ``.git`` file when that main
+    checkout has a ``.build`` directory. Last resort is this file's repo.
+    """
+    env = os.environ.get("GHCJVM_SOURCE_REPO")
+    if env:
+        return Path(env)
+    if (REPO_ROOT / ".build").exists():
+        return REPO_ROOT
+    git_file = REPO_ROOT / ".git"
+    if git_file.is_file():
+        try:
+            text = git_file.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        if text.startswith("gitdir:"):
+            # "<main>/.git/worktrees/<name>" -> "<main>".
+            main = Path(text.split("gitdir:", 1)[1].strip())
+            candidate = main.parent.parent.parent
+            try:
+                if (candidate / ".build").exists():
+                    return candidate
+            except OSError:
+                pass
+    return REPO_ROOT
+
+
+SOURCE_REPO = _resolve_source_repo()
 BUILD_ROOT = SOURCE_REPO / ".build"
+
+
+def full_backend_provenance() -> dict:
+    """Provenance roots for the full-backend pipeline (always recorded)."""
+    return {
+        "repo_root": str(REPO_ROOT),
+        "source_repo": str(SOURCE_REPO),
+        "build_root": str(BUILD_ROOT),
+    }
 FULL_BACKEND_FRONTEND = BUILD_ROOT / "frontend" / "bin" / "ghc-jvm-frontend"
 FULL_BACKEND_RTS_JAR = BUILD_ROOT / "jvm" / "ghc-jvm-rts.jar"
 FULL_BACKEND_BC_JAR = BUILD_ROOT / "deps" / "bcprov-jdk18on-1.83.jar"
@@ -564,6 +623,14 @@ def generate_exports_stub_text(stub_headers: list[str]) -> str:
     return render_exports_stub(protos)
 
 
+def _deterministic_info(name: str, compress_type: int) -> zipfile.ZipInfo:
+    """Fixed-metadata ZIP entry so identical inputs pack byte-identically."""
+    info = zipfile.ZipInfo(filename=name, date_time=(1980, 1, 1, 0, 0, 0))
+    info.compress_type = compress_type
+    info.external_attr = 0o644 << 16
+    return info
+
+
 def package_self_contained_jar(
     raw_jar: Path,
     out_jar: Path,
@@ -608,12 +675,16 @@ def package_self_contained_jar(
         tmp_jar, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6
     ) as jar:
         jar.writestr(
-            "META-INF/MANIFEST.MF",
+            _deterministic_info(
+                "META-INF/MANIFEST.MF", zipfile.ZIP_STORED
+            ),
             entries.pop("META-INF/MANIFEST.MF"),
-            compress_type=zipfile.ZIP_STORED,
         )
         for name in sorted(entries):
-            jar.writestr(name, entries[name])
+            jar.writestr(
+                _deterministic_info(name, zipfile.ZIP_DEFLATED),
+                entries[name],
+            )
     tmp_jar.replace(out_jar)
 
 
@@ -630,7 +701,7 @@ class FullBackendDriver:
         self.java = java
         self.source_repo = source_repo
         self.build_root = build_root
-        self.proc = None
+        self._proc = None
         self.info: dict = {}
         try:
             import threading as _threading
@@ -638,6 +709,10 @@ class FullBackendDriver:
             self._lock = _threading.Lock()
         except Exception:  # pragma: no cover - no threads available
             self._lock = None
+
+    @property
+    def proc(self):  # read-only backward-compatible alias for self._proc
+        return self._proc
 
     def start(self) -> dict:
         import os
@@ -656,7 +731,7 @@ class FullBackendDriver:
             tmpdir.mkdir(parents=True, exist_ok=True)
         except OSError:
             pass
-        self.proc = subprocess.Popen(
+        self._proc = subprocess.Popen(
             [
                 self.java, "-Xmx2g", "-XX:ActiveProcessorCount=4",
                 f"-Djava.io.tmpdir={tmpdir}",
@@ -667,31 +742,39 @@ class FullBackendDriver:
             stderr=subprocess.DEVNULL, text=True, bufsize=1,
             cwd=str(self.source_repo), env=env, start_new_session=True,
         )
-        assert self.proc.stdout is not None
-        line = self._readline(300.0)
-        import json
-
         try:
-            ready = json.loads(line)
-        except ValueError:
-            raise CompileRefused(
-                f"batch driver startup produced no READY line: {line[:200]}"
-            )
-        if ready.get("event") != "ready":
-            raise CompileRefused(f"batch driver fatal at startup: {ready}")
-        self.info = ready
+            assert self._proc.stdout is not None
+            line = self._readline(300.0)
+            import json
+
+            try:
+                ready = json.loads(line)
+            except ValueError:
+                raise CompileRefused(
+                    f"batch driver startup produced no READY line: {line[:200]}"
+                )
+            if ready.get("event") != "ready":
+                raise CompileRefused(f"batch driver fatal at startup: {ready}")
+        except BaseException:
+            # A failed or timed-out startup must never leak the 2 GiB JVM.
+            try:
+                self.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            raise
+        self.info = {**ready, "provenance": full_backend_provenance()}
         return ready
 
     def _readline(self, timeout: float) -> str:
         import queue
         import threading
 
-        assert self.proc is not None and self.proc.stdout is not None
+        assert self._proc is not None and self._proc.stdout is not None
         holder: queue.Queue[str] = queue.Queue()
 
         def _read() -> None:
             try:
-                holder.put(self.proc.stdout.readline())
+                holder.put(self._proc.stdout.readline())
             except Exception as exc:  # noqa: BLE001
                 holder.put(f"__ERROR__ {exc}")
 
@@ -710,7 +793,7 @@ class FullBackendDriver:
     def compile(self, test_id: str, jstg: list[Path], out_jar: Path) -> dict:
         import json
 
-        if self.proc is None or self.proc.stdin is None:
+        if self._proc is None or self._proc.stdin is None:
             raise CompileRefused("batch driver is not running")
         request = json.dumps(
             {"id": test_id, "jstg": [str(p) for p in jstg],
@@ -721,8 +804,8 @@ class FullBackendDriver:
             lock.acquire()
         try:
             try:
-                self.proc.stdin.write(request + "\n")
-                self.proc.stdin.flush()
+                self._proc.stdin.write(request + "\n")
+                self._proc.stdin.flush()
             except BrokenPipeError as exc:
                 raise CompileRefused(f"batch driver write failed: {exc}")
             try:
@@ -736,10 +819,10 @@ class FullBackendDriver:
                 finally:
                     self.start()
                 try:
-                    assert self.proc is not None
-                    assert self.proc.stdin is not None
-                    self.proc.stdin.write(request + "\n")
-                    self.proc.stdin.flush()
+                    assert self._proc is not None
+                    assert self._proc.stdin is not None
+                    self._proc.stdin.write(request + "\n")
+                    self._proc.stdin.flush()
                 except BrokenPipeError as exc:
                     raise CompileRefused(
                         f"batch driver write failed: {exc}"
@@ -760,7 +843,7 @@ class FullBackendDriver:
         return response
 
     def stop(self) -> None:
-        proc, self.proc = self.proc, None
+        proc, self._proc = self._proc, None
         if proc is None:
             return
         try:
@@ -774,6 +857,14 @@ class FullBackendDriver:
             return
         except Exception:  # noqa: BLE001
             pass
+        finally:
+            for pipe in (getattr(proc, "stdin", None),
+                         getattr(proc, "stdout", None)):
+                try:
+                    if pipe is not None:
+                        pipe.close()
+                except Exception:  # noqa: BLE001
+                    pass
         try:
             import os
             import signal

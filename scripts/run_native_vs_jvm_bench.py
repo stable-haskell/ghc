@@ -46,11 +46,13 @@ from compile_adapters import (  # noqa: E402
     BUILD_ROOT as FULL_BACKEND_BUILD_ROOT,
     COMPILERS,
     SOURCE_REPO as FULL_BACKEND_SOURCE_REPO,
+    CompileFailed,
     CompileRefused,
     FullBackendDriver,
     artifact_footprint,
     build_command,
     build_composite_steps,
+    full_backend_provenance,
     generate_exports_stub_text,
     jvm_profile_defines,
     package_self_contained_jar,
@@ -346,14 +348,16 @@ def _run_full_backend_frontend(
             argv, capture_output=True, timeout=120.0, cwd=str(staging),
             env=env,
         )
-    except (_subprocess.TimeoutExpired, OSError) as exc:
-        raise CompileRefused(f"full-backend frontend failed: {exc}")
+    except _subprocess.TimeoutExpired:
+        raise
+    except OSError as exc:
+        raise CompileRefused(f"full-backend frontend not found: {exc}")
     if proc.returncode != 0:
         tail = proc.stderr.decode("utf-8", "replace")[-500:]
-        raise CompileRefused(f"full-backend frontend failed: {tail}")
+        raise CompileFailed(f"full-backend frontend failed: {tail}")
     emitted = sorted(jstg_dir.glob("*.jstg.json"))
     if not emitted:
-        raise CompileRefused("full-backend frontend produced no JSTG")
+        raise CompileFailed("full-backend frontend produced no JSTG")
     return jstg_dir, ghc_dir, emitted
 
 
@@ -392,11 +396,13 @@ def _compile_full_backend_c(
     ]
     try:
         proc = _subprocess.run(argv, capture_output=True, timeout=120.0)
-    except (_subprocess.TimeoutExpired, OSError) as exc:
-        raise CompileRefused(f"full-backend C compile failed: {exc}")
+    except _subprocess.TimeoutExpired:
+        raise
+    except OSError as exc:
+        raise CompileRefused(f"full-backend C compiler not found: {exc}")
     if proc.returncode != 0 or not dylib.is_file():
         tail = proc.stderr.decode("utf-8", "replace")[-500:]
-        raise CompileRefused(f"full-backend C compile failed: {tail}")
+        raise CompileFailed(f"full-backend C compile failed: {tail}")
     return dylib
 
 
@@ -419,12 +425,12 @@ def build_full_backend_program(
     test_id = f"{cell['id']}:{cell['variant']}:{opt}"
     try:
         response = driver.compile(test_id, emitted, raw_jar)
-    except CompileRefused:
+    except (CompileRefused, CompileFailed, subprocess.TimeoutExpired):
         raise
     except Exception as exc:  # noqa: BLE001
-        raise CompileRefused(f"full-backend batch compile failed: {exc}")
+        raise CompileFailed(f"full-backend batch compile failed: {exc}")
     if response.get("status") != "ok" or not raw_jar.is_file():
-        raise CompileRefused(
+        raise CompileFailed(
             "full-backend batch compile refused: "
             f"{response.get('status')}: {response.get('message')}"
         )
@@ -494,18 +500,22 @@ def compile_cell(
             record["scope"] = scope
 
     def _timed(argv: list[str]) -> dict:
-        start_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
+        start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
         try:
             proc = subprocess.run(argv, capture_output=True, timeout=timeout_s)
-            wall_ns = time.clock_gettime(time.CLOCK_MONOTONIC) - start_ns
+            wall_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC) - start_ns
             return {
                 "wall_ns": wall_ns,
                 "exit_code": proc.returncode,
                 "status": "ok" if proc.returncode == 0 else "compile-failed",
                 "stderr_tail": proc.stderr.decode("utf-8", "replace")[-500:],
             }
-        except subprocess.TimeoutExpired:
-            return {"status": "timeout", "censored": True}
+        except subprocess.TimeoutExpired as exc:
+            return {
+                "status": "compile-timeout",
+                "censored": True,
+                "note": f"compile timed out after {timeout_s}s: {exc}",
+            }
         except FileNotFoundError as exc:
             return {
                 "status": "missing-prerequisite",
@@ -582,7 +592,7 @@ def compile_cell(
             )
             outcome = _timed(argv)
         elif compiler == "jvm-full-backend":
-            start_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
+            start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
             try:
                 driver = get_full_backend_driver(java)
                 out_jar = build_dir / "program.jar"
@@ -591,7 +601,7 @@ def compile_cell(
                     out_jar=out_jar, driver=driver,
                 )
                 wall_ns = (
-                    time.clock_gettime(time.CLOCK_MONOTONIC) - start_ns
+                    time.clock_gettime_ns(time.CLOCK_MONOTONIC) - start_ns
                 )
                 outcome = {
                     "wall_ns": wall_ns,
@@ -599,10 +609,11 @@ def compile_cell(
                     "status": "ok",
                     "modules": response.get("modules", []),
                 }
-            except CompileRefused as exc:
-                raise exc
+                outcome["provenance"] = full_backend_provenance()
+            except (CompileRefused, CompileFailed, subprocess.TimeoutExpired):
+                raise
             except Exception as exc:  # noqa: BLE001
-                raise CompileRefused(
+                raise CompileFailed(
                     f"jvm-full-backend failed: {exc}"
                 )
         else:
@@ -616,6 +627,14 @@ def compile_cell(
     except CompileRefused as exc:
         record["status"] = "missing-prerequisite"
         record["note"] = str(exc)
+        return record
+    except CompileFailed as exc:
+        record["status"] = "compile-failed"
+        record["note"] = str(exc)
+        return record
+    except subprocess.TimeoutExpired as exc:
+        record["status"] = "compile-timeout"
+        record["note"] = f"compile timed out after {timeout_s}s: {exc}"
         return record
 
     record.update({k: v for k, v in outcome.items() if k != "stderr_tail"})
@@ -760,8 +779,39 @@ def run_warm_cell(
 JVM_RUNTIMES = ("temurin", "graalvm")
 
 
+def _fork_entry_fork_value(entry, pos: int) -> tuple[int, float | None, bool]:
+    """Normalize one fork sample to (fork, value, eligible).
+
+    Dict entries (as recorded by main()) carry their own ``fork``/``block``
+    identity; plain floats are the legacy positional form (eligible by
+    construction). Only entries that are eligible, uncensored, and carry a
+    non-None value ever pair.
+    """
+    if isinstance(entry, dict):
+        fork = entry.get("fork", entry.get("block", pos))
+        try:
+            fork = int(fork)
+        except (TypeError, ValueError):
+            fork = pos
+        eligible = bool(entry.get("eligible", entry.get("value") is not None))
+        eligible = eligible and not entry.get("censored", False)
+        eligible = eligible and entry.get("value") is not None
+        return fork, entry.get("value"), eligible
+    return pos, entry, entry is not None
+
+
+def _eligible_fork_map(samples: list) -> dict[int, float]:
+    """Fork index -> value for eligible, uncensored, non-None samples."""
+    out: dict[int, float] = {}
+    for pos, entry in enumerate(samples):
+        fork, value, eligible = _fork_entry_fork_value(entry, pos)
+        if eligible and value is not None and fork not in out:
+            out[fork] = value
+    return out
+
+
 def summarize_cells(
-    samples_by_cell: dict[str, dict[str, list[float]]],
+    samples_by_cell: dict[str, dict[str, list]],
     cell_meta: dict[str, dict],
     *,
     threshold: float,
@@ -771,7 +821,12 @@ def summarize_cells(
     """Paired-block ratios, bootstrap CIs, and materiality labels (Section 7).
 
     samples_by_cell maps campaign keys ``benchmark:variant:mode:opt`` to
-    per-runtime fork-statistic lists. One summary cell is emitted per JVM
+    per-runtime fork-statistic lists. Entries may be plain floats (legacy
+    positional form, eligible by construction) or dicts carrying their own
+    ``fork``/``block`` identity; dicts pair by fork index and only pairs
+    where both sides are eligible, uncensored, and non-None are used, so a
+    failed fork on one side never shifts later forks into the wrong slot.
+    One summary cell is emitted per JVM
     runtime pairing native against that runtime; every cell carries its full
     cell_key so --compare matches accurately. Unpaired sides yield real
     per-runtime statistics with an unresolved classification and a note,
@@ -790,12 +845,17 @@ def summarize_cells(
         for jvm_runtime in wanted:
             native = series.get("native", [])
             jvm = series.get(jvm_runtime, [])
-            n = min(len(native), len(jvm))
+            native_by_fork = _eligible_fork_map(native)
+            jvm_by_fork = _eligible_fork_map(jvm)
             blocks = [
-                {"native": native[i], "jvm": jvm[i], "censored": False}
-                for i in range(n)
+                {"native": native_by_fork[fork], "jvm": jvm_by_fork[fork],
+                 "censored": False}
+                for fork in sorted(native_by_fork)
+                if fork in jvm_by_fork
             ]
             complete, censored = drop_censored_blocks(blocks)
+            native_vals = list(native_by_fork.values())
+            jvm_vals = list(jvm_by_fork.values())
             cell: dict = {
                 "benchmark": benchmark, "variant": variant, "mode": mode,
                 "runtime": jvm_runtime, "opt_level": opt,
@@ -810,16 +870,19 @@ def summarize_cells(
                 "platform": meta.get("platform"),
                 "blocks": len(complete),
                 "censored_blocks": censored,
-                "native_blocks": len(native),
-                "jvm_blocks": len(jvm),
+                "native_blocks": len(native_vals),
+                "jvm_blocks": len(jvm_vals),
                 "native_mean_ns": (
-                    sum(native) / len(native) if native else None
+                    sum(native_vals) / len(native_vals)
+                    if native_vals else None
                 ),
-                "jvm_mean_ns": sum(jvm) / len(jvm) if jvm else None,
+                "jvm_mean_ns": (
+                    sum(jvm_vals) / len(jvm_vals) if jvm_vals else None
+                ),
             }
             if len(complete) < 2:
                 missing = (
-                    "native" if len(native) < 2
+                    "native" if len(native_vals) < 2
                     else jvm_runtime
                 )
                 cell.update(
@@ -1599,6 +1662,12 @@ def main(argv: list[str] | None = None) -> int:
                                 + str(diagnostics.get("metrics_reason"))
                             )
                             raw.write(json.dumps(record) + "\n")
+                            # Keep the fork index: later forks must not
+                            # shift into this slot during pairing.
+                            fork_samples.append(
+                                {"fork": fork, "value": None,
+                                 "censored": False, "eligible": False}
+                            )
                             continue
                         result_blob = "\n".join(
                             f"{r['seed']}={r['result']}" for r in records
@@ -1645,7 +1714,8 @@ def main(argv: list[str] | None = None) -> int:
                         except ValueError:
                             fork_stat = None
                         fork_samples.append(
-                            {"value": fork_stat, "censored": False,
+                            {"fork": fork, "value": fork_stat,
+                             "censored": False,
                              "eligible": eligible and fork_stat is not None}
                         )
                 else:
@@ -1704,13 +1774,21 @@ def main(argv: list[str] | None = None) -> int:
                         raw.write(json.dumps(record) + "\n")
                         if eligible:
                             fork_samples.append(
-                                {"value": float(sample_rec["wall_ns"]),
+                                {"fork": i,
+                                 "value": float(sample_rec["wall_ns"]),
                                  "censored": False, "eligible": True}
                             )
                         elif sample_rec["censored"]:
                             fork_samples.append(
-                                {"value": None, "censored": True,
+                                {"fork": i, "value": None, "censored": True,
                                  "eligible": False}
+                            )
+                        else:
+                            # Oracle mismatch without censoring: keep the
+                            # fork index so later forks never shift slots.
+                            fork_samples.append(
+                                {"fork": i, "value": None,
+                                 "censored": False, "eligible": False}
                             )
                 series = samples_by_cell[ck].setdefault(runtime, [])
                 series.extend(fork_samples)
@@ -1724,10 +1802,12 @@ def main(argv: list[str] | None = None) -> int:
                     }
                     write_calibration(out, calibrated)
 
-    flat: dict[str, dict[str, list[float]]] = {}
+    flat: dict[str, dict[str, list]] = {}
     for ck, series in samples_by_cell.items():
+        # Keep full fork entries (with fork identity); summarize_cells
+        # pairs by fork index and filters to eligible, uncensored forks.
         flat[ck] = {
-            runtime: [s["value"] for s in samples if s.get("eligible")]
+            runtime: list(samples)
             for runtime, samples in series.items()
         }
     if args.jvm == "temurin":
@@ -1746,6 +1826,7 @@ def main(argv: list[str] | None = None) -> int:
             "jdk_version": jdk_version,
             "platform": plat,
             "host": host,
+            "provenance": full_backend_provenance(),
         },
         "cells": summarize_cells(flat, cell_meta, threshold=0.05,
                                  jfr_threshold=args.jfr_threshold,

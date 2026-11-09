@@ -17,16 +17,27 @@ Runner: `scripts/run_native_vs_jvm_bench.py` over `benchmarks/suite`
 
 ## Method
 
-- JVM programs for all 39 multi-module cells built with the **full Java
-  backend**: pinned `ghc-jvm-frontend` emits JSTG into isolated staging,
-  a warm `UpstreamTestsuiteBatchDriver` batch-compiles it, and the raw jar
-  is merged into a self-contained `java -jar` program (RTS classes,
+- JVM programs for all 39 multi-module cells (including
+  `self-compile-hello:backend`) built with the **full Java backend**:
+  pinned `ghc-jvm-frontend` emits JSTG into isolated staging, a warm
+  `UpstreamTestsuiteBatchDriver` batch-compiles it, and the raw jar is
+  merged into a self-contained `java -jar` program (RTS classes,
   Bouncy Castle classes, `META-INF/ghcjvm/entry.json`,
   `META-INF/ghcjvm/native.json`, `NATIVE/native/darwin64/libposixsignal.dylib`,
   plus `META-INF/native/libffi_helper.dylib` for the FFI cell).
-- `self-compile-hello:backend` keeps the frozen `Hello.jstg.json`
-  Stage 2 backend path (jvm-stage2); everything else goes through
-  `jvm-full-backend`.
+  `self-compile-hello:backend` additionally retains support for the frozen
+  `Hello.jstg.json` Stage 2 backend path (`jvm-stage2`) when `--stage2-jar`
+  is supplied.
+- Oracle gating per mode: **cold-cli** enforces a byte-exact `stdout` plus
+  actual process exit-code (`exit_code == 0`) oracle against the native
+  binary; **warm-jit** verifies `metrics_ok` and compares the per-iteration
+  `seed=result` digest blob returned by `BenchmarkHarness.hs` between
+  native and JVM, recording synthetic exit status `0` on digest match and
+  `1` on mismatch.
+- Toolchain: Temurin (`--jvm temurin`, OpenJDK 25.0.3 HotSpot C2) with
+  `--forks 3 --warmup 2 --iterations 5`. This campaign establishes the
+  initial 39-cell functional and order-of-magnitude baseline; GraalVM and
+  higher warmup/fork counts remain part of full qualification (Wave 2).
 - Launch flags for every JVM program: `-Xrs -Dghcjvm.reexec.granted=1`,
   profile defines, `--enable-native-access=ALL-UNNAMED`,
   `-Dghcjvm.allowUserFfi=true`, `-Xmx1g`.
@@ -150,9 +161,16 @@ Columns as above; each sample is one fresh process launch (no warmup).
 | word-bitops:direct | 643.386 | 27207.287 | 31.13 [16.18,44.09] | regression |
 | word-bitops:wrapper | 893.488 | 51167.380 | 47.37 [38.16,57.56] | regression |
 
-## Compile mode: build time and artifact size (O1, host-assisted prune)
+## Compile mode: build time and artifact size (O1)
 
-Cold build dir per cell; native = GHC ELF, JVM = self-contained jar
+Two passes ran (`--compile --compiler all --compile-scope both --artifact
+both`). The per-cell table below is the second pass (**pure-haskell**
+prune, warm driver/cache): per-cell compile times with medians 0.35 s
+native and 3.49 s JVM computed from the shown rows. The first pass
+(**host-assisted** prune, cold build) had overall medians of 2.421 s native
+(`2,421 ms`) and 3.928 s JVM (`3,928 ms`).
+
+Per-cell build dir; native = GHC ELF, JVM = self-contained jar
 (≈6491 entries: program classes + RTS + Bouncy Castle + native assets).
 
 | cell | native cc s | JVM cc s | JVM jar KB | jar entries |
@@ -197,9 +215,10 @@ Cold build dir per cell; native = GHC ELF, JVM = self-contained jar
 | word-bitops:direct | 0.33 | 3.41 | 9630 | 6491 |
 | word-bitops:wrapper | 0.47 | 3.68 | 9630 | 6491 |
 
-Medians (cold build dir, 39 cells): native-ghc 2.421 s, jvm-full-backend
-3.928 s. Native ELF median 12.5 MB; JVM jar median 10.9 MB. FFI cell jar
-carries `META-INF/native/libffi_helper.dylib` (entry 6492).
+First-pass medians (host-assisted prune, cold build dir, 39 cells):
+native-ghc 2.421 s, jvm-full-backend 3.928 s. Native ELF median 12.5 MB;
+JVM jar median 10.9 MB. FFI cell jar carries
+`META-INF/native/libffi_helper.dylib` (entry 6492).
 
 ## Honest limitations (nothing averaged in, nothing hidden)
 
@@ -264,4 +283,3 @@ Replace `--mode warm` with `--mode cold`; append `--compile --compiler all
 environment required for the e2e leg). New coverage:
 `tests/bench/test_native_vs_jvm_full_backend.py` (adapter routing, runtime
 flags, summarize filtering incl. degenerate guard, stub/packaging).
-
