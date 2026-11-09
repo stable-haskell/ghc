@@ -198,8 +198,9 @@ positiveLower = case lowerStmEntrySeqBypassMethods synthDoc synthReq entryAlt of
           (zip [force, terminal] ["b42", "b43"])
           && concatMap fmInfos [force, terminal] == bypassResumeInfos 41)
     , assert "entry emits the two proposed effects"
-        (all (`isInfixOf` concatMap show (fmCode entry))
-          ["AtomicallyFrame", "enterNullaryAction", "descriptor"])
+        (let code = concatMap show (fmCode entry)
+         in all (`isInfixOf` code) ["AtomicallyFrame", "enterNullaryAction", "ofFunction"]
+            && not ("descriptor" `isInfixOf` code))
     , assert "entry installs the kept-frame resume"
         ("pushInfo" `isInfixOf` concatMap show (fmCode entry))
     , assert "entry allocates no TVar"
@@ -593,8 +594,9 @@ branchPositiveLower = case lowerBypassBranchMethods branchDoc branchReq branchAl
     , assert "branch resume method name and infos"
         (fmName resume == "b52" && fmInfos resume == bypassBranchResumeInfos 51)
     , assert "branch entry emits the worker capture plus the generic void transfer"
-        (all (`isInfixOf` concatMap show (fmCode entry))
-          ["descriptor", "pushInfo", "applyVoid"])
+        (let code = concatMap show (fmCode entry)
+         in all (`isInfixOf` code) ["ofFunction", "pushInfo", "applyVoid"]
+            && not ("FInvokeSpecial \"ghcjvm.rts.Pap\"" `isInfixOf` code))
     , assert "branch entry carries no STM transaction frame"
         (not (any (`isInfixOf` concatMap show (fmCode entry))
           ["AtomicallyFrame", "enterNullaryAction", "newTVar"]))

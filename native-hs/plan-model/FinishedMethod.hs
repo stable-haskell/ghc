@@ -695,6 +695,17 @@ admittedStatics =
   , ("ghcjvm.rts.ByteArrayOps", "resize", "(Ljava/lang/Object;J)Lghcjvm/rts/ByteArray;")
   , ("ghcjvm.rts.ByteArrayOps", "sizeof", "(Ljava/lang/Object;)J")
   , ("ghcjvm.rts.Thunk", "touch", "(Ljava/lang/Object;)V")
+  -- Additive small-capture thunk factory slice: the exact dynamic-thunk
+  -- factories the lexical lowering emits for zero/one-capture thunks,
+  -- verified against @ghcjvm.rts.Thunk.of0@\/@ofRef1@\/@ofWord1@\/
+  -- @ofWord1Ref1@. Each shares the empty lane through the same
+  -- constructor canonicalization as the array initializers, so no
+  -- @new long[0]@\/@new Object[0]@ is retained; @of0@ is covered by
+  -- the strict @Thunk(Info)@ window instead. No other Thunk entry
+  -- admits here.
+  , ("ghcjvm.rts.Thunk", "ofRef1", "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;")
+  , ("ghcjvm.rts.Thunk", "ofWord1", "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Thunk;")
+  , ("ghcjvm.rts.Thunk", "ofWord1Ref1", "(Lghcjvm/rts/Info;JLjava/lang/Object;)Lghcjvm/rts/Thunk;")
   -- Additive MVar/fork scheduling slice: the exact runtime triple the
   -- MVar-sequencing spine emits for @fork#@, verified against
   -- @ghcjvm.rts.ForkOps.fork@. No other ForkOps entry admits.
@@ -2959,6 +2970,15 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
   -- method's own row.
   strictThunks <- mapM checkStrictThunk
     [i | (i,FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" d) <- indexed, d == strictThunkCtor]
+  -- Small-capture @Thunk.ofRef1@\/@ofWord1@\/@ofWord1Ref1@ factories
+  -- share the empty lane through the admitted triple (other @Thunk@
+  -- statics, such as @touch@, keep their own gates and never reach
+  -- the matcher below). Reference values stage through the method
+  -- scratch slot, so the array-slot discipline below exempts exactly
+  -- the verified staging positions the matcher returns.
+  factoryStages <- fmap concat $ mapM checkFactoryThunk
+    [(i,name,desc) | (i,FInvokeStatic "ghcjvm.rts.Thunk" name desc) <- indexed
+    , name `elem` ["ofRef1","ofWord1","ofWord1Ref1"]]
   let consumed = concatMap (\i->[i-15,i-10]) allocations
       copies = [i | (i,op) <- indexed, op == wordCopy || op == refCopy]
   unless (List.sort consumed == copies) (bad "copied array escapes constructor")
@@ -2966,8 +2986,8 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
         FStoreRef slot : _ <- [drop (i+1) code]]
       allowedLoads = concatMap (\i->[i-2,i-1]) allocations
   mapM_ (\(i,op) -> case op of
-    FLoadRef slot | slot `elem` map fst arraySlots -> unless (i `elem` allowedLoads) (bad "copied array escape")
-    FStoreRef slot | slot `elem` map fst arraySlots -> unless ((slot,i-1) `elem` arraySlots) (bad "copied array overwrite")
+    FLoadRef slot | slot `elem` map fst arraySlots -> unless (i `elem` allowedLoads || (slot,i) `elem` factoryStages) (bad "copied array escape")
+    FStoreRef slot | slot `elem` map fst arraySlots -> unless ((slot,i-1) `elem` arraySlots || (slot,i) `elem` factoryStages) (bad "copied array overwrite")
     FNew cls -> do
       unless (cls `elem` "ghcjvm.rts.Thunk" : "ghcjvm.rts.Con$ConN" : map fst directPairs)
         (bad "unadmitted allocation class")
@@ -3000,7 +3020,8 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
         | owner == "ghcjvm.rts.Apply" -> name `elem` ["applyRef","applyWord","applyVoid"] && i == length code - 2
         | otherwise -> (owner,name) `elem` [("ghcjvm.rts.HeapClosureOps","captureWords"),("ghcjvm.rts.HeapClosureOps","captureRefs"),
           ("ghcjvm.rts.ApplyFrame","ref"),("ghcjvm.rts.ApplyFrame","word"),("ghcjvm.rts.ApplyFrame","voidFrame"),
-          ("ghcjvm.rts.HeapClosureOps","constructorSizeWords"),("ghcjvm.rts.AllocationCharge","chargeAfterSuccess")]
+          ("ghcjvm.rts.HeapClosureOps","constructorSizeWords"),("ghcjvm.rts.AllocationCharge","chargeAfterSuccess"),
+          ("ghcjvm.rts.Thunk","ofRef1"),("ghcjvm.rts.Thunk","ofWord1"),("ghcjvm.rts.Thunk","ofWord1Ref1")]
       _ -> True
     checkStraightFlow =
       unless (length (filter (== FIReturn) code) == 2 && all straight (drop 10 code) && all allowedCall (zip [0::Int ..] code))
@@ -3092,6 +3113,49 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
     zeroCapture info = miKind info == Thunk && miFormalArity info == 0
       && miIncomingW info == 0 && miIncomingR info == 0
       && miSavedW info == 0 && miSavedR info == 0 && not (miCaptureFullWidth info)
+    -- | Small-capture @Thunk.ofRef1@\/@ofWord1@\/@ofWord1Ref1@
+    -- constructions share the empty lane through the admitted factory
+    -- triple instead of the captured-array window: the owned @infos@
+    -- load of a declared private Thunk scope row after the current
+    -- method's own row whose incoming geometry matches the factory
+    -- lanes, reference values staged through one ref scratch slot,
+    -- word values as single local loads. Anything else (a wrong lane
+    -- count, an unstaged reference, a non-load word value, or a stray
+    -- factory call outside the window) refuses.
+    checkFactoryThunk (j,name,desc)
+      | (name,desc) == ("ofRef1","(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;") =
+        case drop (j-6) code of
+          FStoreRef tr : FLoadRef 0 : FGetField owner "infos" "[Lghcjvm/rts/Info;" : FLdcInt target
+            : FArrayLoad : FLoadRef tr' : _
+              | j >= 6 && owner == fmOwner m && target >= 0 && tr == tr' && local False tr -> do
+                checkFactoryTarget 0 1 target
+                Right [(tr,j-6),(tr,j-1)]
+          _ -> bad "thunk factory window"
+      | (name,desc) == ("ofWord1","(Lghcjvm/rts/Info;J)Lghcjvm/rts/Thunk;") =
+        case drop (j-5) code of
+          FLoadRef 0 : FGetField owner "infos" "[Lghcjvm/rts/Info;" : FLdcInt target
+            : FArrayLoad : FLoadWord slot : _
+              | j >= 5 && owner == fmOwner m && target >= 0 && local True slot -> do
+                checkFactoryTarget 1 0 target
+                Right []
+          _ -> bad "thunk factory window"
+      | (name,desc) == ("ofWord1Ref1","(Lghcjvm/rts/Info;JLjava/lang/Object;)Lghcjvm/rts/Thunk;") =
+        case drop (j-7) code of
+          FStoreRef tr : FLoadRef 0 : FGetField owner "infos" "[Lghcjvm/rts/Info;" : FLdcInt target
+            : FArrayLoad : FLoadWord slot : FLoadRef tr' : _
+              | j >= 7 && owner == fmOwner m && target >= 0 && tr == tr' && local False tr && local True slot -> do
+                checkFactoryTarget 1 1 target
+                Right [(tr,j-7),(tr,j-1)]
+          _ -> bad "thunk factory window"
+      | otherwise = bad "unadmitted thunk factory"
+    checkFactoryTarget w r target = do
+      targetRow <- one "factory thunk target"
+        [row | row <- scope, lmsPrivate row, lmsOwner row == fmBinding m
+        , miIndex (lmsInfo row) == target, miKind (lmsInfo row) == Thunk]
+      unless (target > currentFactory && miIncomingW (lmsInfo targetRow) == w
+        && miIncomingR (lmsInfo targetRow) == r)
+        (bad "factory thunk target geometry")
+      where currentFactory = case fmInfos m of [info] -> miIndex info; _ -> -1
     -- | Direct constructor shapes derived from the typed constructor
     -- table, mirroring the lowering's shape map
     -- (ModuleLexicalThunkMethods.shape): only int/lifted-only rows

@@ -7,7 +7,15 @@
 - **Carrier** (`native-hs/plan-model/FinishedMethod.hs` lexical gate): admits the exact strict window (private zero-capture `Thunk` scope row after the current row); dangling/non-private/captured-geometry/undeclared targets still refuse. Captured-thunk and ordinary lanes untouched.
 - **Checks:** `ClassFileWriterCheck` gains `checkGotoElision`/`checkSameFrame` (exact bytes, table lengths, decoded shapes) plus `RichSample.b14` shipping the elided worker; JVM leg runs under `-Xverify:all`; lexical check gains `strictThunkControls` plus updated 90/90/89/47 pins.
 - **Evidence:** `native-classfile-writer-check-build` clean (`-Wall -Werror`), `runChecks` green, focused manual JVM leg green (`ClassFile.verify` + `-Xverify:all` load/execute incl. `run(14)`).
-- **Blockers (pre-existing, reported):** `native-classfile-writer-check` standalone/JVM-harness legs need setup-only `.build/boot-archive/boot-archive.jar`, absent in this worktree; `native-lexical-thunk-check` stays red on stale `recursiveFunctionControls` synthetics (lane self-declared source-only/uncompiled; import/shadowing build repairs applied, semantics left to the lane owner).
+- **Blockers (pre-existing, reported):** `native-classfile-writer-check` standalone/JVM-harness legs need setup-only `.build/boot-archive/boot-archive.jar`, absent in this worktree; lexical-lane stale synthetics repaired in the continuation below (lane still self-declared source-only/uncompiled upstream).
+
+## WT-6 continued — Thunk factories, sat ofFunction, lexical gate (2026-11-09, later)
+
+- **Thunk factories** (`thunkAllocation`): `(0,1)`→`ofRef1` (refs staged via scratch), `(1,0)`→`ofWord1` (singleton word loads), `(1,1)`→`ofWord1Ref1` (staged ref + singleton word); all share the empty lane with zero env arrays and zero clones. T7689: 4/8/36 factory + 47 strict + 41 captured-array = 136 thunks. Carrier: `admittedStatics`/`allowedCall` + exact window matchers with target provenance; array-slot discipline exempts exactly the verified staging positions.
+- **Sat** (`satCaptureOps`): fully-empty sats share the canonical empty env via admitted `Pap.ofFunction` (no arrays, no Pap alloc, no clones); capturing sats unchanged. `SchedSatCheck` + EntrySeq/Bypass/Forward pins updated; EntrySeq (non-empty site) untouched and green.
+- **Con:** parity by shape selection, no code change (exactly one mixed-lane `ConN`, all else direct shapes — pinned).
+- **Lexical gate:** `MethodsCheck` green (repaired stale capmap/mutual/branch synthetics with in-file-justified expectations; new strict/factory controls + updated pins); `RouteCheck` green (exit 0) but ~152s wall over 10 full assemblies exceeds the fixed 60s per-binary budget on this loaded host — correctness proven, timeout reported, not bumped; envelope step green.
+- **Evidence:** lexical/sat/entryseq checks green; classfile build + `runChecks` re-greened on final sources; manual JVM leg re-greened on fresh emit.
 
 ## Phase 33 — 167-module closure, DEFAULT-only alg fix, T3731 source fix, prune refinement, Stage-2 parity, 844/37 campaign (2026-11-05)
 

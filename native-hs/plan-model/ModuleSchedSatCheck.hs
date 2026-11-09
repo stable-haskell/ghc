@@ -7,7 +7,9 @@
 -- | by the lane counts, @FArrayStoreLong@ word fills, @FArrayStore@
 -- | ref fills, @FArrayStoreByte@ tag fills (word tag 1, ref tag 0,
 -- | words-first order), then the cloning @Pap@ @new@\/@\<init\>@
--- | triple. Slot bounds, prefix presence and scratch disjointness
+-- | triple; a fully-empty sat instead shares the canonical empty
+-- | environment through the admitted @Pap.ofFunction@ triple over the
+-- | action row. Slot bounds, prefix presence and scratch disjointness
 -- | refuse with named diagnostics.
 module Main (main) where
 
@@ -94,6 +96,12 @@ main = do
       , FLoadRef 4, FLoadRef 5, FLoadRef 6, FLdcInt 1
       , FInvokeSpecial "ghcjvm.rts.Pap" "<init>"
           "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V"
+      , FStoreRef 7
+      ])
+  assert "fully-empty sat shares the canonical empty Pap"
+    (satCaptureOps (SatCapture actIdent [] [] 1) [] testSite == Right
+      [ FLoadRef 0, FGetField "hs/test/Test" "infos" "[Lghcjvm/rts/Info;", FLdcInt 10, FArrayLoad
+      , FInvokeStatic "ghcjvm.rts.Pap" "ofFunction" "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
       , FStoreRef 7
       ])
   assert "missing slot refuses before construction"

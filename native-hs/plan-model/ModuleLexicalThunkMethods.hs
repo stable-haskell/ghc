@@ -347,8 +347,13 @@ tailCon ctx locals con args = do
 -- single-argument @Thunk(Info)@ initializer canonicalizes both lanes to
 -- the shared @EMPTY_WORDS@\/@EMPTY_REFS@ instances, so no
 -- @captureWords@\/@captureRefs@ call and no @new long[0]@\/
--- @new Object[0]@ allocation is emitted. Captured thunks keep the exact
--- historical captured-array window below.
+-- @new Object[0]@ allocation is emitted. Single-small-capture thunks
+-- ride the matching @Thunk.ofRef1@\/@ofWord1@\/@ofWord1Ref1@ factory,
+-- which shares the empty lane the same way while skipping the capture
+-- calls, the env arrays and the constructor clones. Reference values
+-- stage through the ref scratch slot (any value shape); word values
+-- must be single local loads (words have no spare scratch pair).
+-- Anything else keeps the exact historical captured-array window below.
 thunkAllocation :: Context -> [Local] -> [Int] -> Local -> Either String [FinishedOp]
 thunkAllocation ctx locals path target=do
  (label,captures)<-case [(label,caps) | LexicalThunkInfo _ label ident p caps _<-infos ctx,p==path,ident==identity target] of
@@ -356,14 +361,22 @@ thunkAllocation ctx locals path target=do
    _->Left "fresh thunk allocation lacks its exact source entry/captures"
  wordsCode<-mapM (\c->loadVar ctx locals (captureIdentity c)) [c | c<-captures,captureReps c==[AstRep "int"]]
  refsCode<-mapM (\c->loadVar ctx locals (captureIdentity c)) [c | c<-captures,captureReps c==[AstRep "lifted"]]
- if null wordsCode && null refsCode
-   then pure ([FNew "ghcjvm.rts.Thunk",FDup]++ownInfo ctx label
+ let (_,tr,_)=temps locals
+ case (wordsCode,refsCode) of
+   ([],[])->pure ([FNew "ghcjvm.rts.Thunk",FDup]++ownInfo ctx label
      ++[FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;)V",store target])
-   else do
+   ([],[refCode])->pure (refCode++[FStoreRef tr]++ownInfo ctx label
+     ++[FLoadRef tr,FInvokeStatic "ghcjvm.rts.Thunk" "ofRef1" "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;",store target])
+   ([[FLoadWord wordSlot]],[])->pure (ownInfo ctx label++[FLoadWord wordSlot
+     ,FInvokeStatic "ghcjvm.rts.Thunk" "ofWord1" "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Thunk;",store target])
+   ([[FLoadWord wordSlot]],[refCode])->pure (refCode++[FStoreRef tr]++ownInfo ctx label
+     ++[FLoadWord wordSlot,FLoadRef tr
+     ,FInvokeStatic "ghcjvm.rts.Thunk" "ofWord1Ref1" "(Lghcjvm/rts/Info;JLjava/lang/Object;)Lghcjvm/rts/Thunk;",store target])
+   _->do
      arrays<-packArrays locals wordsCode refsCode
-     let (tw,tr,_)=temps locals
+     let (tw,trArr,_)=temps locals
      pure (arrays++[FNew "ghcjvm.rts.Thunk",FDup]++ownInfo ctx label
-       ++[FLoadRef tw,FLoadRef tr,FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V",store target])
+       ++[FLoadRef tw,FLoadRef trArr,FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V",store target])
 
 constructorAllocation :: Context -> [Local] -> Local -> AstIdent -> [AstArg] -> Either String [FinishedOp]
 constructorAllocation ctx locals target con args=do

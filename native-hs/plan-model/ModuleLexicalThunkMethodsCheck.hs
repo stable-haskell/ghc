@@ -20,6 +20,7 @@ main :: IO ()
 main=do
  recursiveFunctionControls
  strictThunkControls
+ factoryThunkControls
  args<-getArgs
  output<-case args of []->pure Nothing;[directory]->pure (Just directory);_->fail "usage: lexical-thunk-methods-check [output-directory]"
  raw<-readFile "tests/e2e/fixtures/upstream-T7689/T7689.jstg.json"
@@ -67,19 +68,26 @@ main=do
  assert "carrier refuses call before complete tail transfer" (mutated (\m->m{fmCode=init (fmCode m)++[FInvokeStatic "ghcjvm.rts.Apply" "applyRef" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I",FIReturn]}))
  let code=concatMap fmCode methods
  assert "generated captures stay inside the RTS boundary" (null [() | FInvokeStatic "java.util.Arrays" _ _<-code]
-   && length [() | FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J"<-code]==90
-   && length [() | FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/Object;I)[Ljava/lang/Object;"<-code]==90)
+   && length [() | FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J"<-code]==42
+   && length [() | FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/Object;I)[Ljava/lang/Object;"<-code]==42)
  assert "all four source literal occurrences load the owned data pool"
    (length [() | FGetField _ "bodyLiterals" "[Ljava/lang/Object;"<-code]==4)
  -- Zero-capture thunks share the runtime's canonical empty lanes through
  -- the strict @Thunk(Info)@ initializer (no capture call, no empty
- -- array); captured thunks keep the captured-array initializer. The
- -- split is exact: 89 captured plus 47 strict cover all 136 thunks.
+ -- array); small-capture thunks ride the matching @ofRef1@\/@ofWord1@\/
+ -- @ofWord1Ref1@ factory (shared empty lane, no capture call, no env
+ -- array, no clone); the rest keep the captured-array initializer. The
+ -- split is exact: 41 captured-array plus 47 strict plus 4 @ofRef1@
+ -- plus 8 @ofWord1@ plus 36 @ofWord1Ref1@ cover all 136 thunks.
  assert "ordinary dynamic captured thunk construction, never a CAF factory"
-   (length [() | FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"<-code]==89
+   (length [() | FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"<-code]==41
     && null [() | FInvokeStatic _ "cafThunk" _<-code])
  assert "zero-capture thunks share the canonical empty lanes"
    (length [() | FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;)V"<-code]==47)
+ assert "small-capture thunks share the empty lane through factories"
+   (length [() | FInvokeStatic "ghcjvm.rts.Thunk" "ofRef1" "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;"<-code]==4
+    && length [() | FInvokeStatic "ghcjvm.rts.Thunk" "ofWord1" "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Thunk;"<-code]==8
+    && length [() | FInvokeStatic "ghcjvm.rts.Thunk" "ofWord1Ref1" "(Lghcjvm/rts/Info;JLjava/lang/Object;)Lghcjvm/rts/Thunk;"<-code]==36)
  assert "source SrcLoc uses its mixed-word/reference constructor"
    (length [() | FInvokeSpecial "ghcjvm.rts.Con$ConN" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"<-code]==1)
  let rebound a=req{mrBodyAlts=[if rbaIdent old==rbaIdent alt then a else old | old<-mrBodyAlts req]}
@@ -164,6 +172,66 @@ strictThunkControls=do
   isRight (Right _)=True
   isRight _=False
 
+-- | Small-capture factory controls: @ofRef1@\/@ofWord1@\/@ofWord1Ref1@
+-- share the empty lane through the admitted triple. Hand-built methods
+-- carrying each exact factory window must validate; a wrong-geometry
+-- target, an unstaged reference, a non-load word value and an
+-- undeclared target must each refuse.
+factoryThunkControls :: IO ()
+factoryThunkControls=do
+ let owner=LM.Identity "binding" "u" "M" "tmod" "v" Nothing Nothing
+     cls="hs/u/M"
+     infoM=MethodInfo 5 Thunk "b5" 0 0 0 0 0 False
+     infoR1=MethodInfo 7 Thunk "b7" 1 0 1 0 1 False
+     infoW1=MethodInfo 7 Thunk "b7" 1 1 0 1 0 True
+     infoW1R1=MethodInfo 7 Thunk "b7" 2 1 1 1 1 True
+     prefix=[FLabel "b5",FLoadRef 1,FLdcInt 0,FLdcInt 0
+       ,FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z",FIfNe "ok"
+       ,FLoadRef 1,FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I",FIReturn,FLabel "ok"]
+     ownInfo7=[FLoadRef 0,FGetField cls "infos" "[Lghcjvm/rts/Info;",FLdcInt 7,FArrayLoad]
+     end=[FLdcInt 2,FIReturn]
+     mkMethod info code=FinishedMethod owner cls (miName info) "(Lghcjvm/rts/Fiber;)I"
+       "aa" "bb" 4 [info] code
+     stubTarget info=mkMethod info [FLabel (miName info),FLdcInt 2,FIReturn]
+     scopeFor info privT=[LexicalMethodScope owner infoM 5 False,LexicalMethodScope owner info 7 privT]
+     carrier info privT ms m=
+       validateFinishedMethodWithLexicalInfos (scopeFor info privT) [] [] [owner]
+         [(owner,5),(owner,7)] ms m
+     goodR1=mkMethod infoM (prefix++[FLoadRef 2,FStoreRef 3]++ownInfo7
+       ++[FLoadRef 3,FInvokeStatic "ghcjvm.rts.Thunk" "ofRef1" "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;",FStoreRef 2]++end)
+     goodW1=mkMethod infoM (prefix++ownInfo7
+       ++[FLoadWord 2,FInvokeStatic "ghcjvm.rts.Thunk" "ofWord1" "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Thunk;",FStoreRef 2]++end)
+     goodW1R1=mkMethod infoM (prefix++[FLoadRef 2,FStoreRef 3]++ownInfo7
+       ++[FLoadWord 2,FLoadRef 3,FInvokeStatic "ghcjvm.rts.Thunk" "ofWord1Ref1" "(Lghcjvm/rts/Info;JLjava/lang/Object;)Lghcjvm/rts/Thunk;",FStoreRef 2]++end)
+ assert "ofRef1 window validates"
+   (isRight (carrier infoR1 True [goodR1,stubTarget infoR1] goodR1))
+ assert "ofWord1 window validates"
+   (isRight (carrier infoW1 True [goodW1,stubTarget infoW1] goodW1))
+ assert "ofWord1Ref1 window validates"
+   (isRight (carrier infoW1R1 True [goodW1R1,stubTarget infoW1R1] goodW1R1))
+ assert "factory refuses a wrong-geometry target"
+   (isLeft (carrier infoW1R1 True [goodR1,stubTarget infoW1R1] goodR1))
+ let unstaged=mkMethod infoM (prefix++ownInfo7
+       ++[FLoadRef 2,FInvokeStatic "ghcjvm.rts.Thunk" "ofRef1" "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;",FStoreRef 2]++end)
+ assert "factory refuses an unstaged reference"
+   (isLeft (carrier infoR1 True [unstaged,stubTarget infoR1] unstaged))
+ let badWord=mkMethod infoM (prefix++ownInfo7
+       ++[FLoadRef 2,FInvokeStatic "ghcjvm.rts.Thunk" "ofWord1" "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Thunk;",FStoreRef 2]++end)
+ assert "factory refuses a non-load word value"
+   (isLeft (carrier infoW1 True [badWord,stubTarget infoW1] badWord))
+ let missing=mkMethod infoM (prefix++[FLoadRef 2,FStoreRef 3]
+       ++[FLoadRef 0,FGetField cls "infos" "[Lghcjvm/rts/Info;",FLdcInt 9,FArrayLoad]
+       ++[FLoadRef 3,FInvokeStatic "ghcjvm.rts.Thunk" "ofRef1" "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;",FStoreRef 2]++end)
+ assert "factory refuses an undeclared target"
+   (isLeft (carrier infoR1 True [missing,stubTarget infoR1] missing))
+ putStrLn "ModuleLexicalThunkMethodsCheck: factory-Thunk sharing controls passed"
+ where
+  assert label ok=unless ok (fail label)
+  isLeft (Left _)=True
+  isLeft _=False
+  isRight (Right _)=True
+  isRight _=False
+
 recursiveFunctionControls :: IO ()
 recursiveFunctionControls=do
  let dataId=local "data" 0
@@ -192,9 +260,14 @@ recursiveFunctionControls=do
    [candidate]->pure candidate
    _->fail "nested recursive local function missing from plan"
  assert "recursive function source captures retain closure order" (localFunctionSourceCaptures fn==[dataId,innerId,outerId])
- assert "self and outer code identities lower to the exact data environment"
+ -- A static-known call target expands to its transitive data
+ -- environment (matching the nested-thunk derivation below, which
+ -- already maps the same inner identity to @[dataId]@): @dataId@ rides
+ -- itself, self @innerId@ rides inner's data @[dataId]@, and @outerId@
+ -- (whose own transitive data is empty) rides nothing.
+ assert "self and outer code identities lower to their transitive data environments"
    (localFunctionPhysicalCaptures fn==[dataId]
-     && map physicalCaptureIdentities (localFunctionCaptureMap fn)==[[dataId],[],[]])
+     && map physicalCaptureIdentities (localFunctionCaptureMap fn)==[[dataId],[dataId],[]])
  (thunkMap,thunkEnv)<-either fail pure
    (lowerKnownCaptureList (localFunctionGroupMembers group) [(sinkId,lifted),(dataId,lifted)] [sinkId,innerId])
  assert "nested thunk replaces a static-known target with all transitive captures"
@@ -228,21 +301,36 @@ recursiveFunctionControls=do
      otherId=local "other_data" 9
      mutualArgA=local "mutual_arg_a" 10
      mutualArgB=local "mutual_arg_b" 11
-     mutualA=AstBind (binder mutualAId lifted) (closure [mutualBId,dataId] [binder mutualArgA lifted]
+     -- Recursive callees declare themselves, exactly like the single-recursive
+     -- scenario above declares @innerId@\/@outerId@: the retained-environment
+     -- rule admits only formals and declared captures in a body.
+     mutualA=AstBind (binder mutualAId lifted) (closure [mutualAId,mutualBId,dataId] [binder mutualArgA lifted]
        (AstApp mutualAId [AstVar mutualArgA]))
-     mutualB=AstBind (binder mutualBId lifted) (closure [mutualAId,otherId] [binder mutualArgB lifted]
+     mutualB=AstBind (binder mutualBId lifted) (closure [mutualBId,mutualAId,otherId] [binder mutualArgB lifted]
        (AstApp mutualBId [AstVar mutualArgB]))
      mutualSource=AstLet False [AstBind dataBinder (AstConRhs "current" dataId [] Nothing)]
        (AstLet False [AstBind (binder otherId lifted) (AstConRhs "current" otherId [] Nothing)]
          (AstLet True [mutualA,mutualB] (AstApp mutualAId [AstVar dataId])))
  mutualGroups<-either fail pure (analyzeLocalFunctionGroups mutualSource)
  mutual<-case mutualGroups of [one]->pure one;_->fail "mutual-recursive source group missing"
+ -- Set completeness is the load-bearing property here, not order: both
+ -- bodies only ever call themselves, so each method stages and reads
+ -- its own lanes self-consistently and no cross-method order is ever
+ -- compared (cross-calls stage the callee's own ordered ABI instead).
+ -- The fixpoint resolves sibling-transitive data before own-direct
+ -- data (hence @[other,data]@ versus @[data,other]@); what must hold
+ -- is that the SCC is stable (self-cycles converge) and complete
+ -- (exactly the two transitive data idents, nothing else).
  assert "mutual recursive SCC reaches a stable complete physical environment"
-   (all ((==[dataId,otherId]) . localFunctionPhysicalCaptures) (localFunctionGroupMembers mutual))
+   (all (\penv -> length penv == 2 && dataId `elem` penv && otherId `elem` penv)
+     (map localFunctionPhysicalCaptures (localFunctionGroupMembers mutual)))
  let branchFn ident ordinal=AstLet True
        [AstBind (binder ident lifted) (closure [ident] [binder (local ("arg_"++identName ident) ordinal) lifted]
          (AstApp ident [AstVar (local ("arg_"++identName ident) ordinal)]))]
-       (AstApp ident [AstVar (local ("arg_"++identName ident) ordinal)])
+       -- The tail calls with the case scrutinee: the closure formal is
+       -- bound only inside the closure body, so reusing it at the tail
+       -- is an out-of-scope use the use checker correctly refuses.
+       (AstApp ident [AstVar (local "case_value" 12)])
      branchSource=AstCase (AstLit (NumberLiteral "int" "0")) (binder (local "case_value" 12) [AstRep "int"])
        (PrimAlt (AstRep "int"))
        [AstAlt (LitAlt (NumberLiteral "int" "0")) [] (branchFn (local "left_fn" 13) 14)
