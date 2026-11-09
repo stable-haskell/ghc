@@ -920,6 +920,43 @@ class DriverSessionCleanup(unittest.TestCase):
             time.sleep(0.05)
         self.assertIsNotNone(procs[0].poll())
 
+    def test_run_compiler_timeout_kills_descendant_after_leader_exits(
+            self) -> None:
+        # The session leader may exit at once while a descendant holds
+        # the pipe open (so the pgid cannot be resolved from the gone
+        # leader pid): the timeout cleanup must still reap the whole
+        # group via proc.pid.
+        real_popen = subprocess.Popen
+        procs: list = []
+
+        def fake_popen(*args, **kwargs):
+            proc = real_popen(*args, **kwargs)
+            procs.append(proc)
+            return proc
+
+        with mock.patch.object(eco.subprocess, "Popen",
+                               side_effect=fake_popen):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                eco._run_compiler(
+                    ["/bin/sh", "-c", "/bin/sleep 5 & exit 0"],
+                    timeout=0.2)
+        self.assertEqual(len(procs), 1)
+        pgid = procs[0].pid
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                os.killpg(pgid, 0)
+            except ProcessLookupError:
+                break
+            except PermissionError:
+                break
+            if time.monotonic() > deadline:
+                self.fail("background descendant survived _run_compiler()")
+            time.sleep(0.05)
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(pgid, 0)
+        self.assertIsNotNone(procs[0].poll())
+
 
 def _legacy_doc(name: str, unit: str) -> str:
     return json.dumps({"module": {"name": name, "unit": unit},

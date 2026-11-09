@@ -421,8 +421,24 @@ def _run_compiler(argv: list[str], *, timeout: float,
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        # start_new_session=True guarantees pgid == proc.pid even after
+        # the leader exits (never resolve the pgid from the leader pid
+        # here: it raises ProcessLookupError once the leader is gone
+        # while a descendant still holds the pipe open).
+        pgid = proc.pid
         try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            os.killpg(pgid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+        deadline = time.time() + 0.5
+        while time.time() < deadline:
+            try:
+                os.killpg(pgid, 0)
+            except (ProcessLookupError, PermissionError, OSError):
+                break
+            time.sleep(0.05)
+        try:
+            os.killpg(pgid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError, OSError):
             pass
         proc.wait()
