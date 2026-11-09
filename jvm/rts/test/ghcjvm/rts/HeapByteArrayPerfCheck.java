@@ -70,6 +70,16 @@ public final class HeapByteArrayPerfCheck {
     } catch (Throwable t) {
       check("heapba-ran-perf", false, t.toString());
     }
+    try {
+      concurrentDisjointInt8();
+    } catch (Throwable t) {
+      check("heapba-ran-disjoint-int8", false, t.toString());
+    }
+    try {
+      concurrentDisjointInt32();
+    } catch (Throwable t) {
+      check("heapba-ran-disjoint-int32", false, t.toString());
+    }
     return FAILURES.size();
   }
 
@@ -401,6 +411,90 @@ public final class HeapByteArrayPerfCheck {
         frozen.isFrozen() && ByteArrayOps.sizeof(frozen) == 64
             && !ByteArrayOps.thaw(frozen).isFrozen(),
         "freeze/thaw shape wrong");
+  }
+
+  /**
+   * Two threads write disjoint {@code Int8} lanes (byte offsets 0 and 1)
+   * within the same 64-bit word 10,000 times each. Every write is read back
+   * on the same thread: a torn 64-bit read-modify-write on {@code words[0]}
+   * (or a lost in-flight heap write) surfaces as a read-back mismatch. The
+   * final bytes must equal each lane's last value. ADR 0022 D2 requires all
+   * plain lanes to hold the shared {@code Pin} monitor, so the loss count
+   * must be 0.
+   */
+  private static void concurrentDisjointInt8() throws Exception {
+    final int iters = 10_000;
+    ByteArray ba = ByteArrayOps.newByteArray(8);
+    final java.util.concurrent.atomic.AtomicInteger lost = new java.util.concurrent.atomic.AtomicInteger();
+    Thread t0 = new Thread(() -> {
+      for (int k = 0; k < iters; k++) {
+        byte v = (byte) (k & 0xFF);
+        ByteArrayOps.writeWord8(ba, 0, v & 0xFFL);
+        if (ByteArrayOps.indexWord8(ba, 0) != (v & 0xFFL)) {
+          lost.incrementAndGet();
+        }
+      }
+    });
+    Thread t1 = new Thread(() -> {
+      for (int k = 0; k < iters; k++) {
+        byte v = (byte) ((k * 31 + 17) & 0xFF);
+        ByteArrayOps.writeWord8(ba, 1, v & 0xFFL);
+        if (ByteArrayOps.indexWord8(ba, 1) != (v & 0xFFL)) {
+          lost.incrementAndGet();
+        }
+      }
+    });
+    t0.start();
+    t1.start();
+    t0.join();
+    t1.join();
+    byte last0 = (byte) ((iters - 1) & 0xFF);
+    byte last1 = (byte) (((iters - 1) * 31 + 17) & 0xFF);
+    boolean tailOk = ByteArrayOps.indexWord8(ba, 0) == (last0 & 0xFFL)
+        && ByteArrayOps.indexWord8(ba, 1) == (last1 & 0xFFL);
+    check("heapba-disjoint-int8-no-loss", lost.get() == 0 && tailOk,
+        "lost=" + lost.get() + " tailOk=" + tailOk);
+  }
+
+  /**
+   * Two threads write disjoint aligned {@code Int32} lanes (byte offsets 0
+   * and 4) within the same 64-bit word 10,000 times each. Same read-back
+   * discipline as {@link #concurrentDisjointInt8}: any torn 32-bit lane
+   * store on {@code words[0]} surfaces as a mismatch, and the final lanes
+   * must equal each thread's last value.
+   */
+  private static void concurrentDisjointInt32() throws Exception {
+    final int iters = 10_000;
+    ByteArray ba = ByteArrayOps.newByteArray(8);
+    final java.util.concurrent.atomic.AtomicInteger lost = new java.util.concurrent.atomic.AtomicInteger();
+    Thread t0 = new Thread(() -> {
+      for (int k = 0; k < iters; k++) {
+        int v = 0x10000000 | k;
+        ByteArrayOps.writeAsInt32(ba, 0, v & 0xFFFFFFFFL);
+        if (ByteArrayOps.asWord32(ba, 0) != (v & 0xFFFFFFFFL)) {
+          lost.incrementAndGet();
+        }
+      }
+    });
+    Thread t1 = new Thread(() -> {
+      for (int k = 0; k < iters; k++) {
+        int v = 0x20000000 | (k * 0x9E3779B1);
+        ByteArrayOps.writeAsInt32(ba, 4, v & 0xFFFFFFFFL);
+        if (ByteArrayOps.asWord32(ba, 4) != (v & 0xFFFFFFFFL)) {
+          lost.incrementAndGet();
+        }
+      }
+    });
+    t0.start();
+    t1.start();
+    t0.join();
+    t1.join();
+    int last0 = 0x10000000 | (iters - 1);
+    int last1 = 0x20000000 | ((iters - 1) * 0x9E3779B1);
+    boolean tailOk = ByteArrayOps.asWord32(ba, 0) == (last0 & 0xFFFFFFFFL)
+        && ByteArrayOps.asWord32(ba, 4) == (last1 & 0xFFFFFFFFL);
+    check("heapba-disjoint-int32-no-loss", lost.get() == 0 && tailOk,
+        "lost=" + lost.get() + " tailOk=" + tailOk);
   }
 
   /**
