@@ -344,7 +344,10 @@ unlitSource path content
   where
     isDelim tag s =
       tag `isPrefixOf` s
-        && all (\c -> isSpace c || c == '%') (drop (length tag) s)
+        && case dropWhile isSpace (drop (length tag) s) of
+          "" -> True
+          ('%' : _) -> True
+          _ -> False
     isBeginCode line = isDelim "\\begin{code}" (dropWhile isSpace line)
     isEndCode line = isDelim "\\end{code}" (dropWhile isSpace line)
     go _ [] = []

@@ -166,6 +166,19 @@ LATEX_LHS_WITH_END_MARKER_SRC = (
     "Trailing prose.\n"
 )
 
+# Regression fixture: LaTeX delimiters with trailing `%` comments must
+# still delimit the code block (GHC unlit.c prefix rule), so the prose
+# around them is blanked while the code lines pass through.
+LATEX_LHS_TRAILING_COMMENT_SRC = (
+    "This is prose that must not leak.\n"
+    "\\begin{code} % start comment with trailing prose\n"
+    "module Main where\n"
+    "main :: IO ()\n"
+    'main = putStrLn "latex-comment-lhs"\n'
+    "\\end{code} % end comment with trailing prose\n"
+    "Trailing prose.\n"
+)
+
 # Regression fixtures (c): hasCppPragma must not fire on a bird-track
 # pragma buried in an .hs comment, but must fire on a genuine
 # bird-track pragma in an .lhs file. The #ifdef probe makes implicit
@@ -510,6 +523,26 @@ class UnifiedDriverPhasesAndTarget(unittest.TestCase):
         self.assertEqual(
             len(proc.stdout.splitlines()),
             len(LATEX_LHS_WITH_END_MARKER_SRC.splitlines()),
+            "unlit .lhs output must keep line numbers stable",
+        )
+
+    def test_E_lhs_latex_delimiters_with_trailing_comments(self) -> None:
+        # Regression for the isDelim prefix rule (GHC unlit.c): a
+        # trailing `% comment` after \begin{code}/\end{code} must not
+        # stop delimiter recognition, so the block still unlits.
+        drv = need_chain(self)
+        src = self.write("LatexComment.lhs", LATEX_LHS_TRAILING_COMMENT_SRC)
+        proc = self.invoke(drv, ["-E", "-o", "-", str(src)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("module Main where", proc.stdout)
+        self.assertIn("latex-comment-lhs", proc.stdout)
+        self.assertNotIn("This is prose", proc.stdout)
+        self.assertNotIn("Trailing prose", proc.stdout)
+        self.assertNotIn("start comment", proc.stdout)
+        self.assertNotIn("end comment", proc.stdout)
+        self.assertEqual(
+            len(proc.stdout.splitlines()),
+            len(LATEX_LHS_TRAILING_COMMENT_SRC.splitlines()),
             "unlit .lhs output must keep line numbers stable",
         )
 
