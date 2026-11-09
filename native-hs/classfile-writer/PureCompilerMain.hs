@@ -134,6 +134,24 @@ checkOptPDefine val
   | "-D" `isPrefixOf` val = checkHostOsDefine (drop 2 val)
   | otherwise = Right ()
 
+-- | Refuse a combined preprocessor argument list that defines
+-- @jvm_HOST_OS@: split @-optP@ forms (@-optP -D@ plus a second
+-- @-optP@ value, or @-optP-D@ plus @-optP<val>@) pass the per-value
+-- 'checkOptPDefine' individually yet combine into @-Djvm_HOST_OS...@
+-- via 'toCppArgs'.
+checkCombinedCppArgs :: [String] -> Either String ()
+checkCombinedCppArgs [] = Right ()
+checkCombinedCppArgs ("-D" : def : rest) =
+  case checkHostOsDefine def of
+    Left why -> Left why
+    Right _ -> checkCombinedCppArgs rest
+checkCombinedCppArgs (arg : rest)
+  | "-D" `isPrefixOf` arg =
+      case checkHostOsDefine (drop 2 arg) of
+        Left why -> Left why
+        Right _ -> checkCombinedCppArgs rest
+  | otherwise = checkCombinedCppArgs rest
+
 parseArgs :: [String] -> Either String Options
 parseArgs = go emptyOptions
   where
@@ -246,7 +264,12 @@ parseArgs = go emptyOptions
       | optStop opts == StopPreprocess
       , optLib opts =
           Left "cannot combine -E with --make-lib-jar"
-      | otherwise = Right opts
+      -- Split @-optP@ combinations that form @-Djvm_HOST_OS...@
+      -- only after 'toCppArgs' are refused here at 'parseArgs'
+      -- time (exit code 2).
+      | otherwise = case checkCombinedCppArgs (toCppArgs (optExtraArgs opts)) of
+          Left why -> Left why
+          Right _ -> Right opts
 
 -- | Strip leading and trailing whitespace (for example the trailing
 -- newline of @frontend-tools-path.txt@).
@@ -926,7 +949,11 @@ linkLibJstgMode
   -> Maybe (FilePath, BS.ByteString)
   -> IO (Either JobError (Maybe BS.ByteString, Bool))
 linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry = do
-  docsResult <- gatherJstgDocs spec (optSources opts) mStdin
+  -- 'linkRowsMode' already compiled companion @.c@ inputs into
+  -- @mCEntry@: only the Haskell/JSTG inputs reach 'gatherJstgDocs'
+  -- (which refuses @.c@ files).
+  let nonCInputs = [p | p <- optSources opts, not (".c" `isSuffixOf` p)]
+  docsResult <- gatherJstgDocs spec nonCInputs mStdin
   case docsResult of
     Left why -> return (Left (JobFailed why))
     Right docs -> case optJstgOut opts of
@@ -960,13 +987,21 @@ linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry = do
               Right _ -> linkDocsAndReport BS.empty docs
   where
     linkDocsAndReport :: BS.ByteString -> [(FilePath, BS.ByteString)] -> IO (Either JobError (Maybe BS.ByteString, Bool))
-    linkDocsAndReport payload docs = do
-      linkResult <- linkDocsRowsMode spec mCache opts outJar mCEntry [] docs
-      case linkResult of
-        Left err -> return (Left err)
-        Right usedCache
-          | BS.null payload -> return (Right (Nothing, usedCache))
-          | otherwise -> return (Right (Just payload, usedCache))
+    linkDocsAndReport payload docs =
+      -- 'gatherJstgDocs' keys documents by file name
+      -- (@\<Module\>.jstg.json@): parse them back to bare module names
+      -- first, exactly like 'emitClasses' does, or
+      -- 'stageJstgDocsToEnvelopesPure' would stage
+      -- @Main.jstg.json.jstg.json@ and miss the @:Main@ entry.
+      case parseJstgDocsPure "pure jstg-to-jar: " docs of
+        Left why -> return (Left (JobFailed why))
+        Right flat -> do
+          linkResult <- linkDocsRowsMode spec mCache opts outJar mCEntry [] flat
+          case linkResult of
+            Left err -> return (Left err)
+            Right usedCache
+              | BS.null payload -> return (Right (Nothing, usedCache))
+              | otherwise -> return (Right (Just payload, usedCache))
 
 -- | Link through 'JarLink' from Haskell and JSTG inputs with no
 -- @.class@ rows and no library request: the established executable

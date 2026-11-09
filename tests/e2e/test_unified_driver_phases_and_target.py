@@ -426,6 +426,10 @@ class UnifiedDriverPhasesAndTarget(unittest.TestCase):
             ["-Djvm_HOST_OS=1"],
             ["-optP", "-Djvm_HOST_OS=1"],
             ["-optP-Djvm_HOST_OS=1"],
+            # Split -optP forms that only combine into -Djvm_HOST_OS=1
+            # via toCppArgs: refused at parseArgs time with exit code 2.
+            ["-optP-D", "-optPjvm_HOST_OS=1"],
+            ["-optP", "-D", "-optP", "jvm_HOST_OS=1"],
         ):
             with self.subTest(args=args):
                 proc = self.invoke(
@@ -598,6 +602,72 @@ class UnifiedDriverPhasesAndTarget(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue((dump_jar.parent / "Helper.jstg.json").is_file())
         self.assert_library_jar(dump_jar, "Helper")
+
+    def test_make_lib_jar_main_module_jstg_modes(self) -> None:
+        # A Main module links as a library through the JSTG stops: both
+        # -ddump-jstg and --jstg-out with -o write Main.jstg.json and
+        # produce a library JAR (no entry record, no Main-Class). This
+        # pins the parseJstgDocsPure step in linkLibraryJstgMode: without
+        # it the staged Main.jstg.json.jstg.json misses the :Main entry
+        # and the real Main is routed through produceHelperEnvelope.
+        drv = need_chain(self)
+        src = self.write("Main.hs", HELLO_SRC)
+
+        dump_jar = self.base / "dump" / "lib.jar"
+        proc = self.invoke(
+            drv, ["--make-lib-jar", "-ddump-jstg", "-o", str(dump_jar), str(src)],
+            timeout=LINK_TIMEOUT,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue((dump_jar.parent / "Main.jstg.json").is_file())
+        self.assert_library_jar(dump_jar, "Main")
+
+        cont_dir = self.base / "cont"
+        cont_jar = self.base / "cont.jar"
+        proc = self.invoke(
+            drv,
+            ["--make-lib-jar", "--jstg-out", str(cont_dir),
+             "-o", str(cont_jar), str(src)],
+            timeout=LINK_TIMEOUT,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue((cont_dir / "Main.jstg.json").is_file())
+        self.assert_library_jar(cont_jar, "Main")
+
+    def test_make_lib_jar_with_companion_c_source(self) -> None:
+        # Companion .c inputs are compiled before the library JSTG link
+        # and spliced into the resulting library JAR (which still has
+        # no entry record and no Main-Class).
+        drv = need_chain(self)
+        src = self.write("Main.hs", HELLO_SRC)
+        c_src = self.write("helper.c", "int c_helper(void) { return 1; }\n")
+
+        lib_jar = self.base / "clib.jar"
+        proc = self.invoke(
+            drv, ["--make-lib-jar", "-o", str(lib_jar), str(src), str(c_src)],
+            timeout=LINK_TIMEOUT,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        names = self.assert_library_jar(lib_jar, "Main")
+        self.assertTrue(
+            [n for n in names if n.startswith("META-INF/native/")],
+            f"library JAR has no native rows: {names}",
+        )
+
+        dump_jar = self.base / "dump" / "clib.jar"
+        proc = self.invoke(
+            drv,
+            ["--make-lib-jar", "-ddump-jstg", "-o", str(dump_jar),
+             str(src), str(c_src)],
+            timeout=LINK_TIMEOUT,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue((dump_jar.parent / "Main.jstg.json").is_file())
+        names = self.assert_library_jar(dump_jar, "Main")
+        self.assertTrue(
+            [n for n in names if n.startswith("META-INF/native/")],
+            f"library JAR has no native rows: {names}",
+        )
 
     # -- section 2: library JARs ----------------------------------------
 
@@ -798,7 +868,11 @@ class UnifiedDriverPhasesAndTarget(unittest.TestCase):
 
         java = find_java(self)
         proc = run_jar(java, app_jar)
-        if proc.returncode != 0 and KNOWN_ENV_LINK_REFUSAL in proc.stderr:
+        if (
+            proc.returncode != 0
+            and "fingerprintFingerprints" in proc.stderr
+            and KNOWN_ENV_LINK_REFUSAL in proc.stderr
+        ):
             self.skipTest(
                 "SKIP (NOT ACCEPTANCE): jar runs but the prepared boot archive "
                 f"refuses it at load ({KNOWN_ENV_LINK_REFUSAL!r}); "
@@ -888,6 +962,62 @@ class UnifiedDriverPhasesAndTarget(unittest.TestCase):
         )
         self.assertEqual(
             list(self.base.rglob("*.jar")), [], "daemon -c linked a JAR"
+        )
+
+    def test_daemon_E_cpp_relative_include(self) -> None:
+        # Daemon -E -cpp resolves a relative -I against the client cwd
+        # and finds the header beside the source: the .hspp carries the
+        # picked branch (with // intact) and no phase product leaks.
+        drv = need_daemon(self)
+        srcdir = self.base / "sub"
+        srcdir.mkdir()
+        (srcdir / "local.h").write_text(LOCAL_HDR, encoding="utf-8")
+        (self.base / "incdir").mkdir()
+        (self.base / "incdir" / "other.h").write_text(OTHER_HDR, encoding="utf-8")
+        (srcdir / "Ops.hs").write_text(SLASH_OP_SRC, encoding="utf-8")
+
+        sock = self.base / "ghcd.sock"
+        serve_log = open(self.base / "serve.log", "wb")  # noqa: PTH123 - owned by the test
+        self.addCleanup(serve_log.close)
+        server = subprocess.Popen(
+            [drv, "--daemon-serve", "--socket", str(sock),
+             "--repo-root", str(ROOT)],
+            stdout=serve_log,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        self.addCleanup(stop_daemon, drv, sock, server)
+        deadline = time.time() + 240
+        while not sock.exists():
+            if server.poll() is not None:
+                self.fail(f"daemon server exited early with {server.returncode}")
+            if time.time() > deadline:
+                self.fail("daemon server never bound its socket")
+            time.sleep(1)
+        daemon = ["--daemon", "--socket", str(sock)]
+
+        out = self.base / "ops.hspp"
+        proc = self.invoke(
+            drv,
+            daemon + ["-E", "-cpp", "-optP-DFOO=42", "-I", "incdir",
+                      "-o", str(out), "sub/Ops.hs"],
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(out.is_file())
+        text = out.read_text(encoding="utf-8")
+        self.assertIn("//", text)
+        self.assertIn("picked", text)
+        self.assertNotIn("unpicked", text)
+        self.assertIn("7 + 9", text)
+        self.assertEqual(
+            sorted(
+                p.name
+                for p in self.base.rglob("*")
+                if p.suffix == ".jar" or p.name.endswith(".jstg.json")
+            ),
+            [],
+            "daemon -E leaked phase products",
         )
 
 
