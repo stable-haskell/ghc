@@ -49,26 +49,22 @@ public final class MallocOps {
     if (!(ptr.owner instanceof NativeSegment seg)) {
       throw new IllegalStateException("REFUSED: free of non-native Addr");
     }
-    if (seg.isExternalBorrow() && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-      if (seg.isClosed()) {
+    // D-069/D-083: libc-heap borrows (calloc/malloc/realloc/...) free via the
+    // cached libc free handle; ordinary external borrows (symbols, stubs)
+    // fall through to seg.close() which refuses borrowed closes.
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi") && seg.isLibcHeapBorrow()) {
+      // D-124: the lease consult and the close claim are atomic inside
+      // claimCloseForLibcFree: an active lease refuses before any free, an
+      // already-closed segment is an idempotent double-free no-op (libc
+      // free is never invoked twice).
+      if (!seg.claimCloseForLibcFree()) {
         return;
       }
-      java.lang.foreign.MemorySegment rawSeg = seg.segment();
-      if (seg.markClosedExternal() && LIBC_FREE_ADDR != 0L) {
+      if (MH_LIBC_FREE != null) {
         try {
-          java.lang.invoke.MethodHandle mh =
-              java.lang.foreign.Linker.nativeLinker()
-                  .downcallHandle(
-                      java.lang.foreign.MemorySegment.ofAddress(LIBC_FREE_ADDR),
-                      java.lang.foreign.FunctionDescriptor.ofVoid(
-                          java.lang.foreign.ValueLayout.ADDRESS));
-          java.lang.foreign.MemorySegment toFree =
-              ptr.token == 0L
-                  ? rawSeg
-                  : java.lang.foreign.MemorySegment.ofAddress(rawSeg.address() + ptr.token);
-          mh.invokeExact(toFree);
+          MH_LIBC_FREE.invokeExact(seg.rawSegment());
         } catch (Throwable t) {
-          throw new IllegalStateException("FFI free failed: " + t, t);
+          throw new IllegalStateException("FFI libc free failed: " + t, t);
         }
       }
       return;
@@ -111,6 +107,8 @@ public final class MallocOps {
   }
   private static final java.lang.invoke.MethodHandle MH_FFLUSH = initFflush();
   private static final long LIBC_FREE_ADDR = initLibcFreeAddr();
+  /** D-083: cached libc free handle, resolved once at class init. */
+  private static final java.lang.invoke.MethodHandle MH_LIBC_FREE = initLibcFree();
 
   private static java.lang.invoke.MethodHandle initFflush() {
     try {
@@ -139,6 +137,93 @@ public final class MallocOps {
     } catch (Throwable ignored) {
     }
     return 0L;
+  }
+
+  private static java.lang.invoke.MethodHandle initLibcFree() {
+    try {
+      java.util.Optional<java.lang.foreign.MemorySegment> sym =
+          java.lang.foreign.Linker.nativeLinker().defaultLookup().find("free");
+      if (sym.isPresent()) {
+        return java.lang.foreign.Linker.nativeLinker()
+            .downcallHandle(
+                sym.get(),
+                java.lang.foreign.FunctionDescriptor.ofVoid(
+                    java.lang.foreign.ValueLayout.ADDRESS));
+      }
+    } catch (Throwable ignored) {
+    }
+    return null;
+  }
+
+  /** D-069/D-083: libc heap allocators whose pointer results are libc-owned. */
+  private static boolean isLibcHeapAllocator(String cleanSym) {
+    return switch (cleanSym) {
+      case "calloc", "realloc", "malloc", "strdup", "strndup", "aligned_alloc", "valloc",
+          "realpath" ->
+        true;
+      default -> false;
+    };
+  }
+
+  /**
+   * D-127: whether a Haskell-level {@code addr} argument denotes C NULL:
+   * Java null, {@code nullAddr#} (the PURE zero token), or a zero word.
+   * Anything else materializes to a non-null pointer in {@link
+   * #toNativeAddress}, so it names caller-owned storage.
+   */
+  private static boolean isNullAddrArg(Object arg) {
+    if (arg == null) {
+      return true;
+    }
+    if (arg instanceof Addr a) {
+      return a.profile == Addr.Profile.PURE && a.token == 0L;
+    }
+    if (arg instanceof Number n) {
+      return n.longValue() == 0L;
+    }
+    return false;
+  }
+
+  private static Object wrapLibcHeapResult(
+      String cleanSym, String resRep, Object res, Object[] args, int startIdx) {
+    if (!isLibcHeapAllocator(cleanSym) || !"addr".equals(resRep)) {
+      return null;
+    }
+    if (!(res instanceof java.lang.foreign.MemorySegment seg)
+        || seg.equals(java.lang.foreign.MemorySegment.NULL)) {
+      return null;
+    }
+    // D-127: realpath(path, resolved) returns the caller-supplied buffer
+    // when resolved is non-NULL — only a NULL resolved argument yields
+    // fresh libc heap. A caller buffer must never be wrapped as libc-owned
+    // (that would route a later free at caller storage).
+    if ("realpath".equals(cleanSym)) {
+      Object resolvedArg =
+          (args != null && args.length > startIdx + 1) ? args[startIdx + 1] : null;
+      if (!isNullAddrArg(resolvedArg)) {
+        if (resolvedArg instanceof Addr callerAddr
+            && callerAddr.owner instanceof NativeSegment callerSeg
+            && !callerSeg.isClosed()) {
+          // C returns the caller buffer itself: share its existing owner.
+          return callerAddr;
+        }
+        // Any other non-null carrier (e.g. a pinned ByteArray temp): still
+        // not libc-owned — fall through to the ordinary result conversion.
+        return null;
+      }
+    }
+    java.lang.foreign.MemorySegment wide = seg.reinterpret(Long.MAX_VALUE);
+    Addr out = NativeSegment.borrowLibcHeap(wide).addr(0);
+    if ("realloc".equals(cleanSym) && args != null && startIdx < args.length) {
+      Object oldArg = args[startIdx];
+      if (oldArg instanceof Addr oldAddr && oldAddr.owner instanceof NativeSegment oldSeg) {
+        try {
+          oldSeg.markClosedForRealloc();
+        } catch (RuntimeException ignored) {
+        }
+      }
+    }
+    return out;
   }
 
   private static void flushCStdio() {
@@ -200,7 +285,7 @@ public final class MallocOps {
     return false;
   }
 
-  private static java.util.Optional<java.lang.foreign.MemorySegment> findSymbolOpt(String symbol) {
+  static java.util.Optional<java.lang.foreign.MemorySegment> findSymbolOpt(String symbol) {
     String clean = cleanSymbolName(symbol);
     for (java.lang.foreign.SymbolLookup lookup : userLookups()) {
       java.util.Optional<java.lang.foreign.MemorySegment> found = lookup.find(clean);
@@ -211,7 +296,9 @@ public final class MallocOps {
     if (clean.startsWith("ghczuwrapperZC")) {
       int lastZc = clean.lastIndexOf("ZC");
       if (lastZc >= 0 && lastZc + 2 < clean.length()) {
-        String unwrapped = clean.substring(lastZc + 2).replace("zu", "_");
+        // D-071: full z-decode (zz -> z, zu -> _) so C identifiers with a
+        // literal z resolve instead of missing on the partial replace.
+        String unwrapped = zDecode(clean.substring(lastZc + 2));
         for (java.lang.foreign.SymbolLookup lookup : userLookups()) {
           java.util.Optional<java.lang.foreign.MemorySegment> found = lookup.find(unwrapped);
           if (found.isPresent()) {
@@ -495,9 +582,8 @@ public final class MallocOps {
                     + clean
                     + " names a Haskell foreign export without a compiled C stub ABI");
           }
-          if (clean.startsWith("zd")) {
-            return Addr.nullAddr();
-          }
+          // D-131: no null shortcut for unresolved "zd" labels: a missing
+          // label refuses like every other missing label.
           java.lang.foreign.MemorySegment seg = findSymbol(s).reinterpret(Long.MAX_VALUE);
           return NativeSegment.borrowExternal(seg).addr(0);
         });
@@ -598,6 +684,11 @@ public final class MallocOps {
         return seg;
       }
       if (a.owner instanceof NativeSegment ns) {
+        // D-109/D-137: C may write through this owner during the downcall.
+        try {
+          ns.markNativeTouched();
+        } catch (RuntimeException ignored) {
+        }
         java.lang.foreign.MemorySegment base = ns.segment();
         java.lang.foreign.MemorySegment seg =
             a.token == 0L
@@ -610,6 +701,14 @@ public final class MallocOps {
       throw new IllegalStateException("REFUSED: unsupported Addr carrier for FFI");
     }
     if (arg instanceof ByteArray ba) {
+      // D-125: C may write through the pinned view's canonical owner during
+      // the downcall (D-109/D-137), exactly as for an Addr argument above.
+      // The owner is created lazily by the contents path, so a fresh pinned
+      // array has none yet: the sticky mark propagates when the contents
+      // path lazily creates it.
+      if (ba.isPinned()) {
+        ba.markNativeTouched();
+      }
       java.nio.ByteBuffer buf = ba.pin();
       java.lang.foreign.MemorySegment seg = java.lang.foreign.MemorySegment.ofBuffer(buf);
       keepAlive.add(arg);
@@ -1007,10 +1106,24 @@ public final class MallocOps {
         return null;
       }
       case "lockFile" -> {
-        return 0L;
+        // D-129: real in-process lock tracking (mkFD regular-file branch).
+        int fd = args.length >= 1 && args[0] instanceof Number n ? n.intValue() : 0;
+        long dev =
+            args.length >= 2 && args[1] instanceof Number n
+                ? n.longValue()
+                : (long) fd;
+        long ino =
+            args.length >= 3 && args[2] instanceof Number n
+                ? n.longValue()
+                : (long) fd;
+        int forWriting =
+            args.length >= 4 && args[3] instanceof Number n ? n.intValue() : 0;
+        return (long) PosixFdTable.lockFile(fd, dev, ino, forWriting);
       }
       case "unlockFile" -> {
-        return 0L;
+        long id =
+            args.length >= 1 && args[0] instanceof Number n ? n.longValue() : 0L;
+        return (long) PosixFdTable.unlockFile(id);
       }
       case "__hscore_bufsiz" -> {
         return 1024L;
@@ -1049,9 +1162,13 @@ public final class MallocOps {
             .get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 8);
       }
       case "__hscore_st_mtime" -> {
-        return toNativeAddress(args[0])
-            .reinterpret(PosixTermOps.statStructSize())
-            .get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, PosixTermOps.stMtimeOff());
+        // D-130: same owner/span refusals as statSize/statMode: a pure
+        // token, static string, or short buffer refuses instead of reading
+        // past the owner.
+        if (!(args.length >= 1 && args[0] instanceof Addr statAddr)) {
+          throw new IllegalStateException("REFUSED: __hscore_st_mtime needs a native Addr");
+        }
+        return PosixTermOps.statMtime(statAddr);
       }
       case "__hscore_st_size" -> {
         return toNativeAddress(args[0])
@@ -1089,19 +1206,19 @@ public final class MallocOps {
         return 2L;
       }
       case "__hscore_o_append" -> {
-        return 8L;
+        return (long) PosixSignalOps.oAppend();
       }
       case "__hscore_o_creat" -> {
-        return 0x200L;
+        return (long) PosixSignalOps.oCreat();
       }
       case "__hscore_o_trunc" -> {
-        return 0x400L;
+        return (long) PosixSignalOps.oTrunc();
       }
       case "__hscore_o_excl" -> {
-        return 0x800L;
+        return (long) PosixSignalOps.oExcl();
       }
       case "__hscore_o_noctty" -> {
-        return 0x20000L;
+        return (long) PosixSignalOps.oNoctty();
       }
       case "__hscore_o_binary" -> {
         return 0L;
@@ -1395,7 +1512,8 @@ public final class MallocOps {
       DeviceErrno.set(postErrno);
       flushCStdio();
       setNativeErrno(postErrno);
-      Object conv = convertResultForRep(resRep, res);
+      Object libcHeap = wrapLibcHeapResult(cleanSym, resRep, res, args, startIdx);
+      Object conv = libcHeap != null ? libcHeap : convertResultForRep(resRep, res);
       Fiber curFiber = DeviceErrno.BOUND.get();
       if (curFiber != null
           && (curFiber.raised != null
@@ -1853,8 +1971,15 @@ public final class MallocOps {
     Scheduler subSched = UPCALL_SCHEDULER.get();
     if (callingFiber != null && callingFiber.scheduler != null) {
       subSched.programName = callingFiber.scheduler.programName;
+      // D-075/D-076: propagate the calling scheduler's stack limit so upcall
+      // fibers keep the program's --stack-limit shape.
+      subSched.setConfiguredStackLimit(callingFiber.scheduler.configuredStackLimit());
     } else if (subSched.programName == null) {
       subSched.programName = Main.activeProgramName != null ? Main.activeProgramName : "ghc-jvm";
+    }
+    if (subSched.configuredStackLimit() == Abi.DEFAULT_STACK_LIMIT
+        && Scheduler.lastRootStackLimit() != Abi.DEFAULT_STACK_LIMIT) {
+      subSched.setConfiguredStackLimit(Scheduler.lastRootStackLimit());
     }
     if (Boolean.TRUE.equals(IN_C_FINALIZER.get())) {
       String prog = subSched.programName != null ? subSched.programName : "ghc-jvm";
@@ -2013,9 +2138,21 @@ public final class MallocOps {
     if (flush == null || subSched == null) {
       return;
     }
+    // D-075/D-076: propagate the calling/main scheduler's limit before the
+    // flush root inherits it.
+    Fiber callingFiber = DeviceErrno.BOUND.get();
+    if (callingFiber != null && callingFiber.scheduler != null) {
+      subSched.setConfiguredStackLimit(callingFiber.scheduler.configuredStackLimit());
+    } else if (subSched.configuredStackLimit() == Abi.DEFAULT_STACK_LIMIT
+        && Scheduler.lastRootStackLimit() != Abi.DEFAULT_STACK_LIMIT) {
+      subSched.setConfiguredStackLimit(Scheduler.lastRootStackLimit());
+    }
     Fiber f = null;
     try {
-      f = subSched.newRoot(0, Abi.DEFAULT_FUEL, 2_097_152, false, flush, false);
+      // D-076: run at the scheduler's configured limit instead of a second
+      // literal, so newRoot does not overwrite it and the flush keeps the
+      // run's stack shape.
+      f = subSched.newRoot(0, Abi.DEFAULT_FUEL, subSched.configuredStackLimit(), false, flush, false);
       driveSubFiber(f, subSched);
     } catch (RuntimeException | Error e) {
       // Best effort only.

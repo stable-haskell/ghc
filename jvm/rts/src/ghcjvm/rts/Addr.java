@@ -33,6 +33,7 @@ import java.util.Map;
  * identity plus token; only the zero-offset inverse is valid;
  * numeric/ordered/memory/FFI uses refuse (no fake native bits).
  */
+@SuppressWarnings("restricted")
 public final class Addr {
   public enum Profile {
     NATIVE,
@@ -248,15 +249,56 @@ public final class Addr {
    */
   public long minus(Addr other) {
     refuseIfStatic("minusAddr#");
-    if (Boolean.getBoolean("ghcjvm.allowUserFfi")
-        && other != null
-        && (profile == Profile.NATIVE || other.profile == Profile.NATIVE)
-        && profile != Profile.MANAGED
-        && other.profile != Profile.MANAGED
-        && other.profile != Profile.STATIC) {
+    if (other == null) {
+      throw new IllegalStateException("REFUSED: minusAddr# with null Addr");
+    }
+    if (other.profile == Profile.STATIC) {
+      throw new IllegalStateException("REFUSED: minusAddr# on a static Addr# byte region");
+    }
+    if (this.profile != other.profile) {
+      throw new IllegalStateException(
+          "REFUSED: minusAddr# cross-profile: " + this.profile + " vs " + other.profile);
+    }
+    if (profile == Profile.NATIVE
+        && owner != other.owner
+        && Boolean.getBoolean("ghcjvm.allowUserFfi")
+        && owner instanceof NativeSegment seg1
+        && other.owner instanceof NativeSegment seg2
+        && !seg1.isClosed()
+        && !seg2.isClosed()) {
+      long w1 = wordBits();
+      long w2 = other.wordBits();
+      long base1;
+      long base2;
+      try {
+        base1 = seg1.baseAddress();
+        base2 = seg2.baseAddress();
+      } catch (IllegalStateException e) {
+        requireCompatible(other, "minusAddr#");
+        return token - other.token;
+      }
+      // D-136: a borrowExternal segment names no bounded span (its size is
+      // Long.MAX_VALUE), so it is never a container — only an interior
+      // pointer into one. (isLibcHeapBorrow implies isExternalBorrow, so
+      // the external check covers libc-heap borrows too.) Allow the
+      // subtraction only for an external pointer inside a bounded peer, in
+      // either direction; two unrelated external borrows refuse below.
+      long size1 = seg1.byteSize();
+      long size2 = seg2.byteSize();
+      boolean seg1Bounded = !seg1.isExternalBorrow() && size1 < Long.MAX_VALUE;
+      boolean seg2Bounded = !seg2.isExternalBorrow() && size2 < Long.MAX_VALUE;
+      boolean w1In2 = seg2Bounded && Long.compareUnsigned(w1 - base2, size2) <= 0;
+      boolean w2In1 = seg1Bounded && Long.compareUnsigned(w2 - base1, size1) <= 0;
+      if ((seg1.isExternalBorrow() && w1In2) || (seg2.isExternalBorrow() && w2In1)) {
+        return w1 - w2;
+      }
+    }
+    // D-135: same profile and (for native) same owner on every profile;
+    // unrelated owners still refuse via requireCompatible.
+    requireCompatible(other, "minusAddr#");
+    if (profile == Profile.NATIVE) {
       return wordBits() - other.wordBits();
     }
-    requireCompatible(other, "minusAddr#");
     return token - other.token;
   }
 
@@ -265,15 +307,27 @@ public final class Addr {
       return a.minus(b);
     }
     if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-      long lv = left instanceof StableTable.StablePtr sp1
-          ? sp1.id
-          : (left instanceof Addr a1 ? a1.wordBits() : 0L);
-      long rv = right instanceof StableTable.StablePtr sp2
-          ? sp2.id
-          : (right instanceof Addr a2 ? a2.wordBits() : 0L);
+      // D-113: known carriers subtract by machine word; unknown carriers
+      // refuse instead of contributing address zero.
+      Long lv = carrierBits(left);
+      Long rv = carrierBits(right);
+      if (lv == null || rv == null) {
+        throw new IllegalStateException("REFUSED: minusAddr# on a non-address carrier");
+      }
       return lv - rv;
     }
     return ((Addr) left).minus((Addr) right);
+  }
+
+  /** Machine-word bits for a known minusAddr# carrier, or null when unknown. */
+  private static Long carrierBits(Object carrier) {
+    if (carrier instanceof StableTable.StablePtr sp) {
+      return sp.id;
+    }
+    if (carrier instanceof Addr a) {
+      return a.wordBits();
+    }
+    return null;
   }
 
   /**
@@ -800,8 +854,10 @@ public final class Addr {
     // instead of returning null or consulting the F-A2 table. Separate
     // tables alone do not refuse; this explicit range check does. The
     // null-table fast path is one volatile read.
+    // D-109: the lifted-cell scan runs on every profile: an Addr-typed
+    // load intersecting a lifted cell refuses instead of consulting F-A2.
     NativeSegment.StablePtrCellTable lifted = src.liftedCells();
-    if (lifted != null && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+    if (lifted != null) {
       for (long other : lifted.cells().keySet()) {
         if (at < other + 8 && other < at + 8) {
           throw new IllegalStateException(
@@ -820,8 +876,13 @@ public final class Addr {
     }
     NativeSegment.PointerCell cell = table == null ? null : table.cells().get(at);
     if (cell == null) {
-      if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-        return pure(bits);
+      // D-109/D-137: C-written cells in native-touched owners decode under
+      // allowUserFfi as NATIVE external borrows (never pure); pure-only
+      // owners still refuse even under allowUserFfi.
+      if (Boolean.getBoolean("ghcjvm.allowUserFfi") && src.isNativeTouched()) {
+        return NativeSegment.borrowExternal(
+                MemorySegment.ofAddress(bits).reinterpret(Long.MAX_VALUE))
+            .addr(0);
       }
       throw new IllegalStateException(
           "REFUSED: readAddrOffAddr# unregistered pointer cell at " + at);
@@ -1087,10 +1148,12 @@ public final class Addr {
    * simply skip the guard.
    */
   void refuseIfLiftedIntersect(String op, long at, long width) {
+    // D-136: the lifted-cell write refusal runs on every profile, including
+    // allowUserFfi: a store over a registered StablePtr cell leaves a ghost
+    // carrier where GHC observes the new bytes.
     if (width <= 0
         || profile != Profile.NATIVE
-        || !(owner instanceof NativeSegment seg)
-        || Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+        || !(owner instanceof NativeSegment seg)) {
       return;
     }
     NativeSegment.StablePtrCellTable t = seg.liftedCells();

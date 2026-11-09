@@ -70,10 +70,8 @@ public final class ByteArrayOps {
   }
 
   public static void set(Object ba, long off, long len, long byteVal) {
-    if (len == 0 && Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      asBA(ba);
-      return;
-    }
+    // D-122: no zero-length shortcut on the checked path: negative and
+    // past-end offsets refuse via checkSize/setRange exactly as unchecked.
     asBA(ba).setRange(checkSize(off), checkSize(len), (byte) byteVal);
   }
 
@@ -82,9 +80,8 @@ public final class ByteArrayOps {
     if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
       ByteArray s = asBA(src);
       ByteArray d = asBA(dst);
-      if (n == 0) {
-        return;
-      }
+      // D-122: no zero-length early return: the range validation below
+      // still runs on empty ranges (end-exact OK, past-end refused).
       if (n > 0 && s.isFrozen() && s.sharesStorageWith(d)
           && Math.max(srcOff, dstOff) < Math.min(srcOff + n, dstOff + n)) {
         throw new IndexOutOfBoundsException("memcpy range overlap");
@@ -95,11 +92,8 @@ public final class ByteArrayOps {
 
   public static long compare(
       Object a, long aOff, Object b, long bOff, long n) {
-    if (n == 0 && Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      asBA(a);
-      asBA(b);
-      return 0L;
-    }
+    // D-122: no zero-length shortcut on the checked path: negative and
+    // past-end offsets refuse via checkSize/compare exactly as unchecked.
     return ByteArray.compare(
         asBA(a), checkSize(aOff), asBA(b), checkSize(bOff), checkSize(n));
   }

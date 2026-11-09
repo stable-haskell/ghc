@@ -85,6 +85,9 @@ public final class SelfCheck {
     if (RtsTier1PerfCheck.run() != 0) {
       FAILURES.add("RtsTier1PerfCheck");
     }
+    if (RtsTier2AndDefectsCheck.run() != 0) {
+      FAILURES.add("RtsTier2AndDefectsCheck");
+    }
     if (RtsIfaceCheck.run() != 0) {
       FAILURES.add("RtsIfaceCheck");
     }
@@ -1831,8 +1834,13 @@ public final class SelfCheck {
    */
   private static void checkCafRegistryLinkStageIsolation() throws Exception {
     // (1) Staged registrations stay invisible off the linking thread.
+    // The committed cell is a real heap value (a W1 Con, per the registry
+    // contract that cells are thunks or evaluated values): a raw
+    // java.lang.Object would abort every later in-JVM census fail-closed
+    // as an unclassifiable root.
     String isoKey = "D047.iso";
-    Object cell = new Object();
+    Object cell = Con.make(Info.constructor("I#", 1, new byte[] {Abi.REP_INT}),
+        new long[] {42}, new Object[0]);
     CafRegistry.beginLinkStage();
     try {
       check("caf stage: registering stages the cell for the linking thread",
@@ -1897,9 +1905,13 @@ public final class SelfCheck {
     // publisher wins the race on the second key. The commit refuses on
     // that key and unpublishes the first key instead of leaking a
     // half-committed stage.
-    Object c1 = new Object();
-    Object c2 = new Object();
-    Object rival = new Object();
+    // Heap values only (see (1)): the raced rival commits into RUNTIME.
+    Object c1 = Con.make(Info.constructor("I#", 1, new byte[] {Abi.REP_INT}),
+        new long[] {1}, new Object[0]);
+    Object c2 = Con.make(Info.constructor("I#", 1, new byte[] {Abi.REP_INT}),
+        new long[] {2}, new Object[0]);
+    Object rival = Con.make(Info.constructor("I#", 1, new byte[] {Abi.REP_INT}),
+        new long[] {3}, new Object[0]);
     CafRegistry.beginLinkStage();
     CafRegistry.register("D047.c1", c1);
     CafRegistry.register("D047.c2", c2);

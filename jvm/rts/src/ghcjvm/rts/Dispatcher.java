@@ -207,6 +207,20 @@ public final class Dispatcher {
           return Abi.BLOCK;
         }
         case Abi.DONE -> {
+          // D-102: drain before publishing DONE: a throwTo posted after the
+          // last throttled in-loop drain must raise instead of meeting an
+          // already-DONE fiber. A committed delivery re-enters the loop.
+          // D-129/EXIT_REQUEST: EXIT_REQUEST is noncatchable (Abi.java:31)
+          // and must never be rewritten to RAISE — drain only on DONE with
+          // no exit request, never on FAULT or EXIT_REQUEST.
+          if (ALLOW_USER_FFI
+              && (f.scheduler == null || f.scheduler.exitRequest == null)) {
+            drainAtSafePoint(f);
+            if (f.deliveringAsync) {
+              status = Abi.RAISE;
+              continue;
+            }
+          }
           return Abi.DONE;
         }
         case Abi.FAULT -> {

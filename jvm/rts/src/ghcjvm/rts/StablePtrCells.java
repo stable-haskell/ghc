@@ -139,9 +139,14 @@ public final class StablePtrCells {
     }
   }
 
+  /**
+   * D-133: raw-word StablePtr array traffic is an allowUserFfi native-pointer
+   * lane only. checkPrimBounds alone (pure bounds testing) must not switch
+   * stores/loads to raw words: it would skip lifted-cell publication and
+   * return pure addresses of stored ids.
+   */
   private static boolean useRawWords() {
-    return Boolean.getBoolean("ghcjvm.checkPrimBounds")
-        || Boolean.getBoolean("ghcjvm.allowUserFfi");
+    return Boolean.getBoolean("ghcjvm.allowUserFfi");
   }
 
   private static Object decodeRawStablePtr(long bits) {
@@ -348,33 +353,55 @@ public final class StablePtrCells {
    * IDENTICAL stored carrier.
    */
   private static Object loadCell(NativeSegment owner, long at, String op) {
+    // D-137/D-111/D-109: the F-A2 overlap refusal runs unconditionally; the
+    // unregistered/stale paths admit C-written cells only under allowUserFfi
+    // on native-touched owners (never a pure Addr).
     NativeSegment.StablePtrCellTable table = owner.liftedCells();
-    if (!Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-      Long fa2Hit = fa2OverlapAt(owner.pointerCells(), at);
-      if (fa2Hit != null) {
-        throw new IllegalStateException(
-            "REFUSED: " + op + " lifted load at "
-                + at
-                + " overlaps an F-A2 pointer cell at "
-                + fa2Hit);
-      }
+    Long fa2Hit = fa2OverlapAt(owner.pointerCells(), at);
+    if (fa2Hit != null) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " lifted load at "
+              + at
+              + " overlaps an F-A2 pointer cell at "
+              + fa2Hit);
     }
     NativeSegment.StablePtrCell cell = table == null ? null : table.cells().get(at);
+    boolean allowUserFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
     if (cell == null) {
-      if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-        return decodeRawStablePtr(owner.getLong(at));
+      if (allowUserFfi && owner.isNativeTouched()) {
+        long bits = owner.getLong(at);
+        StableTable.StablePtr sp = StableTable.RUNTIME.getById(bits);
+        if (sp != null) {
+          return sp;
+        }
+        throw new IllegalStateException(
+            "REFUSED: " + op + " unregistered lifted cell at " + at);
       }
       throw new IllegalStateException(
           "REFUSED: " + op + " unregistered lifted cell at " + at);
     }
     StableTable.StablePtr carrier = cell.carrier();
-    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+    if (allowUserFfi) {
       long bits = owner.getLong(at);
-      if (bits != carrier.id || !StableTable.RUNTIME.contains(carrier)) {
-        return decodeRawStablePtr(bits);
+      if (bits != carrier.id) {
+        if (owner.isNativeTouched()) {
+          StableTable.StablePtr sp = StableTable.RUNTIME.getById(bits);
+          if (sp != null) {
+            return sp;
+          }
+          throw new IllegalStateException(
+              "REFUSED: " + op + " stale StablePtr " + carrier.id + " at cell " + at);
+        }
+        throw new IllegalStateException(
+            "REFUSED: " + op + " stale StablePtr " + carrier.id + " at cell " + at);
       }
-      return carrier;
+      if (!owner.isNativeTouched() && !StableTable.RUNTIME.contains(carrier)) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " stale StablePtr " + carrier.id + " at cell " + at);
+      }
     }
+    // D-111: a freed or bytes-untouched lifted cell is a stale refusal on
+    // every profile, never a decoded raw address.
     if (!StableTable.RUNTIME.contains(carrier)) {
       throw new IllegalStateException(
           "REFUSED: " + op + " stale StablePtr " + carrier.id + " at cell " + at);
@@ -399,18 +426,19 @@ public final class StablePtrCells {
                 + " (bytes-untouched stores get no FFM store protection)");
       }
       spanCell(owner, at, op);
+      // D-134: the F-A2 and lifted partial-overlap refusals run on every
+      // profile. A partially overlapping neighbor refuses instead of being
+      // dropped; no payload bytes are stored on any path.
       boolean allowUserFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
-      if (!allowUserFfi) {
-        refuseF2Overlap(op, owner.pointerCells(), at);
-      }
+      refuseF2Overlap(op, owner.pointerCells(), at);
       NativeSegment.StablePtrCellTable current = owner.liftedCells();
-      if (current != null && !allowUserFfi) {
+      if (current != null) {
         refuseLiftedPartialOverlap(op, current.cells(), at);
       }
-      if (allowUserFfi && value instanceof Addr a) {
-        owner.setLong(at, a.wordBits());
-        return;
-      }
+      // D-140: an Addr value is not a StablePtr carrier on any profile:
+      // requireCarrier rejects raw non-StablePtr Addrs instead of storing
+      // their address word, while loadCell under allowUserFfi resolves an
+      // Addr whose wordBits matches a live StablePtr id via getById.
       StableTable.StablePtr ptr = StablePtrOps.requireCarrier(value);
       if (allowUserFfi) {
         owner.setLong(at, ptr.id);
@@ -419,9 +447,6 @@ public final class StablePtrCells {
       Map<Long, NativeSegment.StablePtrCell> next = current == null
           ? new LinkedHashMap<>()
           : new LinkedHashMap<>(current.cells());
-      if (allowUserFfi && !next.isEmpty()) {
-        next.keySet().removeIf(other -> other != at && at < other + 8 && other < at + 8);
-      }
       next.put(at, merged);
       owner.setLiftedCells(new NativeSegment.StablePtrCellTable(Map.copyOf(next)));
     }

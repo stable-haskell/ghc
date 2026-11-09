@@ -55,10 +55,10 @@ public final class ByteArrayAddrCopyOps {
   public static void toAddr(Object src, long srcOff, Object dst, long len) {
     ByteArray s = asBA(src);
     Addr d = asAddr(dst);
+    // D-141: no zero-length early return: the destination profile/span
+    // refusal below still runs on empty ranges (end-exact OK, past-end
+    // refused), matching AddrCopyOps.copyImpl.
     if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      if (len == 0) {
-        return;
-      }
       if (len > 0 && s.sharesNativeOwner(d)
           && Math.max(srcOff, d.token) < Math.min(srcOff + len, d.token + len)) {
         throw new IndexOutOfBoundsException("memcpy range overlap");
@@ -70,6 +70,9 @@ public final class ByteArrayAddrCopyOps {
     }
     int n = checkedLen(len);
     NativeSegment seg = checkedNativeDst(d, n);
+    // D-108: refuse a destination span intersecting a registered lifted
+    // cell before writing, like AddrCopyOps.copyImpl.
+    d.refuseIfLiftedIntersect("copyByteArrayToAddr#", d.token, n);
     // Capacity pre-refusal (no Pin needed: capacity is final and always
     // covers the logical length, so off+n past capacity is definitely out
     // of span). This only ever refuses; the authoritative logical-length
@@ -93,10 +96,10 @@ public final class ByteArrayAddrCopyOps {
   public static void fromAddr(Object src, Object dst, long dstOff, long len) {
     Addr s = asAddr(src);
     ByteArray d = asBA(dst);
+    // D-141: no zero-length early return: source profile/span validation
+    // below still runs on empty ranges (end-exact OK, past-end refused),
+    // matching AddrCopyOps.copyImpl.
     if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      if (len == 0) {
-        return;
-      }
       if (len > 0 && d.sharesNativeOwner(s)
           && Math.max(s.token, dstOff) < Math.min(s.token + len, dstOff + len)) {
         throw new IndexOutOfBoundsException("memcpy range overlap");
@@ -127,11 +130,17 @@ public final class ByteArrayAddrCopyOps {
       if (end > (long) payload.length + 1) {
         throw new IndexOutOfBoundsException("fromAddr static src range overruns span");
       }
-      int head = (int) Math.min((long) n, (long) payload.length - start);
+      int head = (int) Math.max(0L, Math.min((long) n, (long) payload.length - start));
+      if (n == 0) {
+        // D-141: zero-length copies validate the destination but never write
+        // a NUL byte (end-exact after the terminator must not write at off-1).
+        d.copyFromSegment(off, MemorySegment.ofArray(payload), 0, 0);
+        return;
+      }
       if (head > 0) {
         d.copyFromSegment(off, MemorySegment.ofArray(payload), start, head);
       } else {
-        // Zero-length or terminator-only: still validate the destination.
+        // Terminator-only: still validate the destination.
         d.copyFromSegment(off, MemorySegment.ofArray(payload), start, 0);
       }
       if (head < n) {

@@ -836,7 +836,7 @@ public final class Main {
    * carrier; the drain is owner-legal. Package-visible test seam.
    */
   static boolean waitForeignRoot(Scheduler s, Fiber f) {
-    // Scheduler-owned fd/safeio/timer pending holds an idle NONTERMINAL root
+    // Scheduler-owned fd/safeio/strerror/timer pending holds an idle NONTERMINAL root
     // only: a DONE root with a never-ready forked child must still complete
     // (shutdown detaches the children); otherwise Main would wait
     // forever past main completion. Unrelated schedulers' requests
@@ -867,6 +867,10 @@ public final class Main {
                       || f.blockedOn instanceof SafeIoOps.SafeIoLane))
               || (f.state != FiberState.DONE && FdWaitOps.hasPendingFor(s))
               || (f.state != FiberState.DONE && SafeIoOps.hasPendingFor(s))
+              // D-127: a sibling fiber linked on the strerror lane holds the
+              // idle foreign wait too, even when the root itself is not
+              // blocked on strerror.
+              || (f.state != FiberState.DONE && StrerrorOps.hasPendingFor(s))
               || timerPending;
     }
     if (!waiting) {

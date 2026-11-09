@@ -249,6 +249,15 @@ public final class Scheduler implements Waker {
    * limit, so no fork or finalizer invents its own cap.
    */
   private volatile int configuredStackLimit = Abi.DEFAULT_STACK_LIMIT;
+  /**
+   * D-075/D-076: last main-root stack limit, shared across scheduler
+   * instances (upcall schedulers are per-carrier-thread instances that never
+   * see Main's --stack-limit otherwise). Updated in {@link #newRoot} for
+   * main roots; new schedulers initialize from it.
+   */
+  private static volatile int lastRootStackLimit = Abi.DEFAULT_STACK_LIMIT;
+  /** D-088: retained fibers from the last census pass (skip in idle deadlock scan). */
+  private volatile java.util.Set<Fiber> lastCensusRetained = java.util.Set.of();
   /** Decision 5: stale-token wakes refused (counted; test asserts). */
   int staleWakeRefused;
   /**
@@ -430,6 +439,7 @@ public final class Scheduler implements Waker {
     if (ncaps < 1) {
       throw new IllegalArgumentException("ncaps");
     }
+    this.configuredStackLimit = lastRootStackLimit;
     for (int i = 0; i < ncaps; i++) {
       Capability c = new Capability(i);
       c.scheduler = this;
@@ -506,8 +516,30 @@ public final class Scheduler implements Waker {
     return f;
   }
 
+  /**
+   * The stack limit configured for roots on this scheduler (D-075/D-076:
+   * upcall and shutdown-flush fibers inherit this instead of a private
+   * literal, so callbacks keep the program's stack shape).
+   */
+  int configuredStackLimit() {
+    return configuredStackLimit;
+  }
+
+  void setConfiguredStackLimit(int limit) {
+    if (limit > 0) {
+      configuredStackLimit = limit;
+    }
+  }
+
+  static int lastRootStackLimit() {
+    return lastRootStackLimit;
+  }
+
   Fiber newUpcallFiber() {
-    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1_048_576, false);
+    // D-075: inherit the configured limit instead of a private literal, so
+    // foreign-export callbacks keep the program's stack shape (forks inside
+    // the callback inherit it via forkConfigured).
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, configuredStackLimit, false);
     f.capId = 0;
     f.yieldToScheduler = false;
     f.mask = Abi.UNMASKED;
@@ -655,6 +687,9 @@ public final class Scheduler implements Waker {
     }
     Fiber f = new Fiber(fuel, stackLimit, checking);
     configuredStackLimit = stackLimit;
+    if (osBound) {
+      lastRootStackLimit = stackLimit;
+    }
     f.capId = cap;
     f.yieldToScheduler = true;
     f.asyncHarness = caps.get(cap).async;
@@ -1128,6 +1163,14 @@ public final class Scheduler implements Waker {
     synchronized (RtsLock.LOCK) {
       if (fiber.state == FiberState.DONE) {
         trace.add(kind + "-refuse-done " + fiber.id);
+        // D-126: a completion for an already-dead fiber still unlinks its
+        // lane waiter (exact token), so the lane keeps no waiter for a
+        // DONE fiber. Lane afterWake implementations only drop the exact
+        // (fiber, token) waiter and never touch fiber state.
+        Object doneBlocker = fiber.blockedOn;
+        if (doneBlocker instanceof Blocker b && token != null) {
+          b.afterWake(fiber, token);
+        }
         return;
       }
       if (fiber.state != FiberState.BLOCKED) {
@@ -1491,6 +1534,15 @@ public final class Scheduler implements Waker {
    * draining that message).
    */
   void releaseThrowToSender(Fiber sender, Fiber target, String ack) {
+    // D-081: a cross-scheduler ack must wake the sender on its own
+    // scheduler: posting to this scheduler's caps would publish the wakeup
+    // on the target scheduler (or throw when sender.capId is out of range
+    // here). Dispatch once; the recursive call sees scheduler == this and
+    // runs the owner path below.
+    if (sender.scheduler != null && sender.scheduler != this) {
+      sender.scheduler.releaseThrowToSender(sender, target, ack);
+      return;
+    }
     Object token = null;
     boolean throwToBlocker = false;
     synchronized (RtsLock.LOCK) {
@@ -1690,6 +1742,21 @@ public final class Scheduler implements Waker {
   }
 
   boolean wakeDeadlockedFibers(ThreadCensus.CollectResult result, Fiber exclude) {
+    if (result != null && result.pass != null && !result.pass.aborted) {
+      RootSnapshot cacheSnap = result.pass.censusSnapshot();
+      boolean[] cacheRetained = result.pass.censusRetainedCopy();
+      if (cacheSnap != null && cacheRetained != null) {
+        java.util.Set<Fiber> retainedSet =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        java.util.List<Fiber> cacheOwners = cacheSnap.fiberOwners();
+        for (int i = 0; i < cacheOwners.size() && i < cacheRetained.length; i++) {
+          if (cacheRetained[i] && cacheOwners.get(i) != null) {
+            retainedSet.add(cacheOwners.get(i));
+          }
+        }
+        lastCensusRetained = java.util.Set.copyOf(retainedSet);
+      }
+    }
     if (!Boolean.getBoolean("ghcjvm.allowUserFfi")
         || result == null
         || result.pass == null
@@ -1745,6 +1812,7 @@ public final class Scheduler implements Waker {
         || !Dispatcher.hasResumeNext(root.next)) {
       return false;
     }
+    ThreadCensus.CollectResult idlePass = null;
     if (Weak.isPendingPass()) {
       ThreadCensus.CollectResult result = serviceBlockBoundaryPass(root);
       if (result != null && result.pass != null && !result.pass.deathRecords.isEmpty()) {
@@ -1753,6 +1821,70 @@ public final class Scheduler implements Waker {
       if (wakeDeadlockedFibers(result, null)) {
         return true;
       }
+      idlePass = result;
+    }
+    // D-088: fibers the census retained (foreign/timer/NIO roots) are not
+    // deadlocked: skip them here exactly as wakeDeadlockedFibers does, so a
+    // waiter kept alive by the census is never raised on by this walk. The
+    // last census retained set covers a census that ran on the preceding
+    // BLOCK transition (which cleared pendingPass); when both are empty, run
+    // a fresh census before raising.
+    java.util.Set<Fiber> idleRetained =
+        java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    if (idlePass != null && idlePass.pass != null) {
+      RootSnapshot snap = idlePass.pass.censusSnapshot();
+      boolean[] retained = idlePass.pass.censusRetainedCopy();
+      if (snap != null && retained != null) {
+        java.util.List<Fiber> owners = snap.fiberOwners();
+        for (int i = 0; i < owners.size() && i < retained.length; i++) {
+          if (retained[i] && owners.get(i) != null) {
+            idleRetained.add(owners.get(i));
+          }
+        }
+      }
+    }
+    // D-128: a step since the last census clears lastCensusRetained (see
+    // step/stepCapability), so guard the stale-or-absent read. This union
+    // is only the unpublished fallback: a published fresh collect below
+    // REPLACES it with current live roots instead of whatever an earlier
+    // census observed.
+    if (lastCensusRetained != null) {
+      idleRetained.addAll(lastCensusRetained);
+    }
+    // D-128: an earlier pass's retained set goes stale when a root is
+    // freed without stepping a fiber, so always re-collect.
+    try {
+      ThreadCensus.CollectResult fresh = ThreadCensus.collectRuntime(this, root);
+      if (fresh != null && fresh.published() && fresh.pass != null && !fresh.pass.aborted) {
+        // D-129: deaths found idle still need their finalizer fibers:
+        // spawn and schedule them (returning true) instead of dropping
+        // them or falsely raising DeadlockException below. Deaths without
+        // a Haskell action (action == null, e.g. mkWeakNoFinalizer#)
+        // spawn nothing, so fall through to deadlock processing instead
+        // of falsely reporting runnable work.
+        if (!fresh.pass.deathRecords.isEmpty()) {
+          if (spawnFinalizerFibers(caps.get(0), null, fresh.pass.deathRecords) > 0) {
+            return true;
+          }
+        }
+        // D-128: a published fresh census REPLACES the stale retention set
+        // with only the fibers retained in this pass; the prior
+        // lastCensusRetained (unioned above as the unpublished fallback)
+        // goes stale when a root is freed without stepping a fiber.
+        idleRetained.clear();
+        RootSnapshot freshSnap = fresh.pass.censusSnapshot();
+        boolean[] freshRetained = fresh.pass.censusRetainedCopy();
+        if (freshSnap != null && freshRetained != null) {
+          java.util.List<Fiber> freshOwners = freshSnap.fiberOwners();
+          for (int i = 0; i < freshOwners.size() && i < freshRetained.length; i++) {
+            if (freshRetained[i] && freshOwners.get(i) != null) {
+              idleRetained.add(freshOwners.get(i));
+            }
+          }
+        }
+        lastCensusRetained = java.util.Set.copyOf(idleRetained);
+      }
+    } catch (RuntimeException | Error ignored) {
     }
     synchronized (RtsLock.LOCK) {
       if (!caps.get(0).runq.isEmpty()) {
@@ -1765,6 +1897,12 @@ public final class Scheduler implements Waker {
               continue;
             }
             if (bf.state != FiberState.BLOCKED) {
+              continue;
+            }
+            if (idleRetained.contains(bf)) {
+              continue;
+            }
+            if (Boolean.FALSE.equals(censusEligibility.get(bf))) {
               continue;
             }
             Object block = bf.blockedOn;
@@ -1927,11 +2065,15 @@ public final class Scheduler implements Waker {
    * so actions delivered by this {@code performGC} run before {@code
    * performGC} returns to it ({@code null} for the BLOCK path, whose
    * parked fiber is not queued). Takes {@link RtsLock#LOCK}.
+   *
+   * @return the number of finalizer fibers actually spawned (deaths with a
+   *     {@code null} action, such as {@code mkWeakNoFinalizer#}, spawn
+   *     nothing; D-129)
    */
-  private void spawnFinalizerFibers(
+  private int spawnFinalizerFibers(
       Capability c, Fiber resumeAfter, List<WeakTrace.Death> deaths) {
     synchronized (RtsLock.LOCK) {
-      boolean spawned = false;
+      int spawned = 0;
       for (WeakTrace.Death d : deaths) {
         if (d.action == null) {
           continue;
@@ -1955,11 +2097,12 @@ public final class Scheduler implements Waker {
         registry.add(fin);
         enqueueLocked(fin);
         trace.add("spawn-weak-finalizer " + fin.id + " cap=0");
-        spawned = true;
+        spawned++;
       }
-      if (spawned && resumeAfter != null && c.runq.remove(resumeAfter)) {
+      if (spawned > 0 && resumeAfter != null && c.runq.remove(resumeAfter)) {
         c.runq.addLast(resumeAfter);
       }
+      return spawned;
     }
   }
 
@@ -2064,6 +2207,13 @@ public final class Scheduler implements Waker {
     // guard). The arms below keep their idempotent DONE publication
     // and original trace/ack/revert work.
     if (st == Abi.DONE || st == Abi.FAULT || st == Abi.EXIT_REQUEST) {
+      // D-101: revert owned black holes BEFORE releasing done storage on
+      // the FAULT path: release wipes the explicit stack the revert walks,
+      // stranding waiters on BLACKHOLE thunks. The FAULT arm below keeps
+      // its own revert (a safe no-op once reverted here).
+      if (st == Abi.FAULT && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+        f.revertOwnedBlackholes();
+      }
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
         if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
@@ -2194,6 +2344,10 @@ public final class Scheduler implements Waker {
       drainOwnerInbox(c);
       Fiber f = takeNext(c);
       if (f != null) {
+        // D-128: stepping a fiber invalidates the retained set (a fiber
+        // may drop its reference before blocking); the idle path
+        // re-collects fresh.
+        lastCensusRetained = null;
         worked = true;
         if (recordTrace) {
           synchronized (RtsLock.LOCK) {
@@ -2270,6 +2424,10 @@ public final class Scheduler implements Waker {
         drainOwnerInbox(c);
         f = takeNext(c);
         if (f != null) {
+          // D-128: a step since the last census invalidates the retained
+          // set (a fiber may drop its reference before blocking); the
+          // idle path re-collects fresh.
+          lastCensusRetained = null;
           rr = (idx + 1) % caps.size();
           if (recordTrace) {
             synchronized (RtsLock.LOCK) {
@@ -2544,6 +2702,8 @@ public final class Scheduler implements Waker {
     stopped = true;
     FdWaitOps.detach(this);
     SafeIoOps.detach(this);
+    // D-126: the strerror lane keeps no waiter past shutdown either.
+    StrerrorOps.detachScheduler(this);
     if (timers != null) {
       timers.shutdown();
     }

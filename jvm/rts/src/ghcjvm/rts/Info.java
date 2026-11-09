@@ -115,9 +115,52 @@ public final class Info {
     }
   }
 
-  /** The attached heap-info descriptor, or null when unavailable. */
+  /**
+   * Deferred heap-info materialization (OPT-14): a one-shot factory for
+   * the descriptor, registered by the {@link Linker} instead of eagerly
+   * allocating the native info-table image for every manifest
+   * constructor. Cleared once the descriptor materializes (or fails, in
+   * which case the descriptor stays unavailable exactly as if the eager
+   * attach had thrown). Volatile for safe publication; materialization
+   * itself serializes on the descriptor.
+   */
+  private volatile java.util.function.Supplier<HeapInfo> heapInfoSupplier;
+
+  /**
+   * The attached heap-info descriptor, or null when unavailable.
+   * Materializes a deferred {@link #attachHeapInfoLazy} factory on first
+   * query so unreachable constructors never allocate native info-table
+   * images.
+   */
   public HeapInfo heapInfo() {
-    return heapInfo;
+    HeapInfo h = this.heapInfo;
+    if (h != null) {
+      return h;
+    }
+    if (this.heapInfoSupplier == null) {
+      return this.heapInfo;
+    }
+    synchronized (this) {
+      h = heapInfo;
+      if (h != null) {
+        return h;
+      }
+      java.util.function.Supplier<HeapInfo> s2 = heapInfoSupplier;
+      if (s2 == null) {
+        return heapInfo;
+      }
+      HeapInfo fresh = null;
+      try {
+        fresh = s2.get();
+      } catch (RuntimeException | Error materializeFailed) {
+        fresh = null;
+      }
+      if (fresh != null) {
+        this.heapInfo = fresh;
+      }
+      this.heapInfoSupplier = null;
+      return this.heapInfo;
+    }
   }
 
   /**
@@ -130,10 +173,33 @@ public final class Info {
     if (heapInfo == null) {
       throw new NullPointerException("Info.attachHeapInfo null");
     }
-    if (this.heapInfo != null) {
-      throw new IllegalStateException("Info heap descriptor already attached: " + name);
+    synchronized (this) {
+      if (this.heapInfo != null || this.heapInfoSupplier != null) {
+        throw new IllegalStateException("Info heap descriptor already attached: " + name);
+      }
+      this.heapInfo = heapInfo;
     }
-    this.heapInfo = heapInfo;
+  }
+
+  /**
+   * Register a one-shot deferred heap-info factory (OPT-14), materialized
+   * on the first {@link #heapInfo()} query. A null factory result (or a
+   * factory throw) leaves the descriptor unavailable, mirroring the eager
+   * attach's best-effort catch in the linker.
+   *
+   * @throws NullPointerException when {@code supplier} is null
+   * @throws IllegalStateException when a descriptor or factory is already attached
+   */
+  void attachHeapInfoLazy(java.util.function.Supplier<HeapInfo> supplier) {
+    if (supplier == null) {
+      throw new NullPointerException("Info.attachHeapInfoLazy null");
+    }
+    synchronized (this) {
+      if (this.heapInfo != null || this.heapInfoSupplier != null) {
+        throw new IllegalStateException("Info heap descriptor already attached: " + name);
+      }
+      this.heapInfoSupplier = supplier;
+    }
   }
 
   /**

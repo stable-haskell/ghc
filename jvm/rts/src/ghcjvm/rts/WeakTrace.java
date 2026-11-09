@@ -629,6 +629,12 @@ public final class WeakTrace {
       ArrayList<Weak> claimed = new ArrayList<>(deaths.size());
       ArrayList<Death> records = new ArrayList<>(deaths.size());
       ledger.beforeCommit(deaths.size());
+      // D-099: pre-validate every dead weak's C finalizers BEFORE the claiming
+      // loop, so an invalid finalizer in a multi-weak batch throws before ANY
+      // weak is claimed (no lost Haskell Death record).
+      for (Weak w : deaths) {
+        w.validateCFinalizers();
+      }
       for (Weak w : deaths) {
         Death d = Weak.claimPassDeath(w);
         if (d == null) {
@@ -1190,14 +1196,9 @@ public final class WeakTrace {
         if (payload == null) {
           throw new UnsupportedRootException("INDIRECTION thunk with a null payload");
         }
-        if (ctx.allowRuntimeClosures
-            && t.caf
-            && t.info != null
-            && t.info.code != null
-            && t.info.code.getClass().getName().startsWith("hs.main.")
-            && payload instanceof Pap) {
-          return;
-        }
+        // D-100: no CAF/Pap carve-out: a settled CAF whose value is a Pap
+        // must be traced strongly like any other INDIRECTION payload, or a
+        // weak keyed only through that Pap is wrongly selected as dead.
         offer(work, payload, marked, ledger);
         return;
       }

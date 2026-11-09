@@ -103,21 +103,28 @@ public final class Linker {
     final String key;
     final String owner;
     final int label;
+    /** Label-literal discriminator ({@code function}/{@code data}), LABEL only; null when unrecorded. */
+    final String what;
 
-    private StaticArg(int flavor, long word, String key, String owner, int label) {
+    private StaticArg(int flavor, long word, String key, String owner, int label, String what) {
       this.flavor = flavor;
       this.word = word;
       this.key = key;
       this.owner = owner;
       this.label = label;
+      this.what = what;
     }
 
     static StaticArg word(long word) {
-      return new StaticArg(WORD, word, null, null, -1);
+      return new StaticArg(WORD, word, null, null, -1, null);
     }
 
     static StaticArg target(int flavor, String key, String owner, int label) {
-      return new StaticArg(flavor, 0, key, owner, label);
+      return new StaticArg(flavor, 0, key, owner, label, null);
+    }
+
+    static StaticArg label(String name, String what) {
+      return new StaticArg(LABEL, 0, name, null, -1, what);
     }
   }
 
@@ -163,6 +170,25 @@ public final class Linker {
 
   private final Map<String, Map<String, Object>> manifests = new HashMap<>();
   private final Map<String, Binding> bindings = new HashMap<>();
+  /**
+   * OPT-14 binding indexes built once at construction so {@link #findEntry},
+   * {@link #findRoot}, and {@link #reachExtraExceptionRoots} do not rescan
+   * all bindings per lookup. Index misses fall back to the legacy linear
+   * scan, so behavior is identical even for unindexable shapes. Structured
+   * keys (never NUL-delimited strings) so embedded {@code \u0000} can never
+   * collide.
+   */
+  record EntryKey(String module, String name) {}
+
+  record RootKey(
+      String declaringModule, String entity, String unit, String module, String name, String ns) {}
+
+  private final Map<EntryKey, Binding> entryIndex = new HashMap<>();
+  private final Set<EntryKey> ambiguousEntries = new HashSet<>();
+  private final Map<RootKey, Binding> rootIndex = new HashMap<>();
+  private final List<Binding> fstableExports = new ArrayList<>();
+  /** OPT-14: memoized {@link #prettyKey} renders (parse once per distinct key). */
+  private final Map<String, String> prettyCache = new HashMap<>();
   private final Map<String, Info> constructors = new HashMap<>();
   private final Map<String, List<Object>> constructorReps = new HashMap<>();
   private final Loader loader;
@@ -298,10 +324,79 @@ public final class Linker {
         }
       }
     }
+    buildLookupIndexes();
+  }
+
+  /**
+   * OPT-14: index exported bindings once at construction. Structured keys
+   * (never NUL-delimited strings) so embedded {@code \u0000} can never
+   * collide. Every {@code $fstableZC} binding reaches
+   * {@link #fstableExports}, even on duplicate {@code (module, name)}.
+   */
+  private void buildLookupIndexes() throws Json.Refused {
+    for (Binding b : bindings.values()) {
+      Map<String, Object> id;
+      try {
+        id = Json.obj(b.entry().get("id"), "id");
+      } catch (Json.Refused unparseable) {
+        continue;
+      }
+      boolean hasOrd = id.containsKey("ord");
+      Object modObj = id.get("module");
+      Object nameObj = id.get("name");
+      if (!hasOrd && modObj instanceof String idMod && nameObj instanceof String idName) {
+        if (b.module().equals(idMod)) {
+          EntryKey ek = new EntryKey(idMod, idName);
+          if (!ambiguousEntries.contains(ek)) {
+            Binding prior = entryIndex.putIfAbsent(ek, b);
+            if (prior != null && prior != b) {
+              entryIndex.remove(ek);
+              ambiguousEntries.add(ek);
+            }
+          }
+        }
+      }
+      Object entObj = id.get("entity");
+      Object unitObj = id.get("unit");
+      Object nsObj = id.get("ns");
+      if (!hasOrd
+          && modObj instanceof String idMod2
+          && nameObj instanceof String idName2
+          && entObj instanceof String ent
+          && unitObj instanceof String unit
+          && nsObj instanceof String ns) {
+        RootKey rk = new RootKey(b.module(), ent, unit, idMod2, idName2, ns);
+        rootIndex.putIfAbsent(rk, b);
+      }
+      if (nameObj instanceof String nm && nm.startsWith("$fstableZC")) {
+        fstableExports.add(b);
+      }
+    }
+  }
+
+  /** OPT-14: memoized {@link #prettyKey} (parse once per distinct key per Linker). */
+  private String prettyCached(String k) {
+    String hit = prettyCache.get(k);
+    if (hit != null) {
+      return hit;
+    }
+    String rendered = prettyKey(k);
+    prettyCache.put(k, rendered);
+    return rendered;
   }
 
   /** Find the exported binding {@code module.name} (no ord), or null when absent. */
   private Binding findEntry(String module, String name) throws Refused, Json.Refused {
+    // OPT-14: O(1) index probe; misses and unindexable shapes fall back to
+    // the legacy scan so behavior is identical.
+    EntryKey ek = new EntryKey(module, name);
+    if (ambiguousEntries.contains(ek)) {
+      throw new Refused("ambiguous entry " + module + "." + name);
+    }
+    Binding indexed = entryIndex.get(ek);
+    if (indexed != null) {
+      return indexed;
+    }
     Binding entry = null;
     for (Map.Entry<String, Binding> e : bindings.entrySet()) {
       Map<String, Object> id = Json.obj(e.getValue().entry().get("id"), "id");
@@ -330,6 +425,20 @@ public final class Linker {
    */
   private Binding findRoot(Map<String, Object> rootId, String declaringModule)
       throws Json.Refused {
+    // OPT-14: O(1) index probe for fully-string identities; anything else
+    // (ords, non-strings, unindexable shapes) uses the legacy scan.
+    if (!rootId.containsKey("ord")
+        && rootId.get("entity") instanceof String rEnt
+        && rootId.get("unit") instanceof String rUnit
+        && rootId.get("module") instanceof String rMod
+        && rootId.get("name") instanceof String rName
+        && rootId.get("ns") instanceof String rNs) {
+      Binding indexed =
+          rootIndex.get(new RootKey(declaringModule, rEnt, rUnit, rMod, rName, rNs));
+      if (indexed != null) {
+        return indexed;
+      }
+    }
     for (Map.Entry<String, Binding> e : bindings.entrySet()) {
       if (!e.getValue().module().equals(declaringModule)) {
         continue;
@@ -445,14 +554,17 @@ public final class Linker {
         found.add(b);
       }
     }
-    for (Binding b : bindings.values()) {
+    // OPT-14: scan only the pre-indexed $fstableZC exports, not all bindings.
+    // D-084: only the exact "base" unit or a versioned "base-" unit is the
+    // base library; "base64"/"basement" prefixes must not be skipped.
+    for (Binding b : fstableExports) {
       Map<String, Object> id = Json.obj(b.entry().get("id"), "id");
       Object nmObj = id.get("name");
       if (!(nmObj instanceof String nm) || !nm.startsWith("$fstableZC") || id.containsKey("ord")) {
         continue;
       }
       String unit = String.valueOf(id.get("unit"));
-      if ("ghc-internal".equals(unit) || unit.startsWith("base")) {
+      if ("ghc-internal".equals(unit) || "base".equals(unit) || unit.startsWith("base-")) {
         continue;
       }
       Object kind = b.entry().get("kind");
@@ -1165,14 +1277,23 @@ public final class Linker {
         p.statics()[f.index()] = value;
       }
       for (ClosureCafFill c : p.closureCafs()) {
-        Info info = ownerInfo("closure slot " + prettyKey(c.key()), c.owner(), c.key(), c.label());
-        if (!prettyKey(c.key()).equals(info.name)) {
-          throw new Refused("closure slot " + prettyKey(c.key()) + " label resolves to " + info.name);
+        // OPT-14: parse the key text once (memoized); reuse for the
+        // happy-path comparison and every refusal below.
+        String ck = prettyCached(c.key());
+        Info info = ownerInfo("closure slot " + ck, c.owner(), c.key(), c.label());
+        if (!ck.equals(info.name)) {
+          throw new Refused("closure slot " + ck + " label resolves to " + info.name);
         }
         if (info.kind != Abi.THUNK) {
-          throw new Refused("closure slot " + prettyKey(c.key()) + " labels a " + infoKindName(info.kind) + " info, not a THUNK");
+          throw new Refused("closure slot " + ck + " labels a " + infoKindName(info.kind) + " info, not a THUNK");
         }
-        Object resident = CafRegistry.RUNTIME.putIfAbsent(cafKey(c.owner(), c.key()), Thunk.cafThunk(info));
+        // OPT-14: reuse the resident cell when the CAF key is already
+        // registered instead of allocating a fresh thunk per slot.
+        String rk = cafKey(c.owner(), c.key());
+        Object resident = CafRegistry.lookup(rk);
+        if (resident == null) {
+          resident = CafRegistry.RUNTIME.putIfAbsent(rk, Thunk.cafThunk(info));
+        }
         if (c.owner().equals(module)) {
           Object current = p.statics()[c.index()];
           if (current != resident) {
@@ -1241,7 +1362,7 @@ public final class Linker {
           }
           refs.add(v);
         }
-        case StaticArg.LABEL -> refs.add(labelValue(key, a.key));
+        case StaticArg.LABEL -> refs.add(labelValue(key, a.key, a.what));
         case StaticArg.NULL_ADDR -> refs.add(Addr.nullAddr());
         default -> throw new Refused("static " + prettyKey(key) + " has an unknown argument flavor");
       }
@@ -1277,20 +1398,34 @@ public final class Linker {
   private Object cafCell(String context, String ownerModule, String key, int label) throws Refused {
     Info info = ownerInfo(context, ownerModule, key, label);
     if (info.kind != Abi.THUNK) {
-      throw new Refused(context + " names CAF " + prettyKey(key) + ", which labels a " + infoKindName(info.kind)
+      throw new Refused(context + " names CAF " + prettyCached(key) + ", which labels a " + infoKindName(info.kind)
           + " info, not a THUNK");
     }
-    return CafRegistry.RUNTIME.putIfAbsent(cafKey(ownerModule, key), Thunk.cafThunk(info));
+    // OPT-14: reuse the resident cell when present so repeated slots for
+    // the same CAF key never allocate a distinct thunk per fill.
+    String rk = cafKey(ownerModule, key);
+    Object resident = CafRegistry.lookup(rk);
+    if (resident != null) {
+      return resident;
+    }
+    return CafRegistry.RUNTIME.putIfAbsent(rk, Thunk.cafThunk(info));
   }
 
   private Object cafCell(String contextPrefix, String contextKey, String ownerModule, String key, int label)
       throws Refused {
     Info info = ownerInfo(contextPrefix, contextKey, ownerModule, key, label);
     if (info.kind != Abi.THUNK) {
-      throw new Refused(contextPrefix + prettyKey(contextKey) + " names CAF " + prettyKey(key) + ", which labels a "
-          + infoKindName(info.kind) + " info, not a THUNK");
+      throw new Refused(contextPrefix + prettyCached(contextKey) + " names CAF " + prettyCached(key)
+          + ", which labels a " + infoKindName(info.kind) + " info, not a THUNK");
     }
-    return CafRegistry.RUNTIME.putIfAbsent(cafKey(ownerModule, key), Thunk.cafThunk(info));
+    // OPT-14: reuse the resident cell when present so repeated slots for
+    // the same CAF key never allocate a distinct thunk per fill.
+    String rk = cafKey(ownerModule, key);
+    Object resident = CafRegistry.lookup(rk);
+    if (resident != null) {
+      return resident;
+    }
+    return CafRegistry.RUNTIME.putIfAbsent(rk, Thunk.cafThunk(info));
   }
 
   /** A function value for a static-constructor field: the owner's info wrapped as a PAP (XS-2). */
@@ -1563,19 +1698,30 @@ public final class Linker {
         // ADR 0015 v5: function-label literals in static constructors
         // materialize to their token addresses. Names match strictly
         // (the two LibdwDisabled finalizer labels); anything else, or a
-        // label in a value field, is refused.
+        // label in a value field, is refused. D-090: the disabled stubs
+        // apply to function labels only (matching
+        // Codegen.loadLabelLiteral); a recorded data "what" routes to
+        // native resolution. Legacy manifests record no "what" and keep
+        // the stub behavior.
         if (!ref) {
           throw new Refused("static " + prettyKey(k) + " puts a label in a value field");
         }
         String name = Json.str(am.get("label"), "label");
-        if (!"libdwPoolRelease".equals(name)
-            && !"backtraceFree".equals(name)
+        Object whatObj = am.get("what");
+        String what = whatObj instanceof String s ? s : null;
+        boolean isFunction = what == null || "function".equals(what);
+        if ((!isFunction
+                || (!"libdwPoolRelease".equals(name) && !"backtraceFree".equals(name)))
             && !(Boolean.getBoolean("ghcjvm.allowUserFfi")
                 && !name.isEmpty()
-                && !"enabled_capabilities".equals(name))) {
+                && !"enabled_capabilities".equals(name)
+                && (isFunction || "data".equals(what)))) {
           throw new Refused("static " + prettyKey(k) + " names unknown label " + name);
         }
-        resolved.add(StaticArg.target(StaticArg.LABEL, name, null, -1));
+        if (what != null && !"function".equals(what) && !"data".equals(what)) {
+          throw new Refused("static " + prettyKey(k) + " names unknown label " + name);
+        }
+        resolved.add(StaticArg.label(name, what));
         continue;
       }
       String ak = key(am.get("static"));
@@ -1680,47 +1826,74 @@ public final class Linker {
    * ordinary nullary carries one payload word.
    */
   private static void attachHeapInfo(Info info, Map<String, Object> cm) {
+    final int ptrs;
+    final int nonptrWords;
+    final int[] offsets;
+    final int nativeType;
+    final int zeroTag;
     try {
-      int ptrs = 0;
+      int p = 0;
       int fields = info.fieldCount();
       for (int i = 0; i < fields; i++) {
         if (info.fieldIsClosure(i)) {
-          ptrs++;
+          p++;
         }
       }
       int payloadWords = HeapClosureOps.constructorSizeWords(info) - HeapClosureOps.HEADER_WORDS;
-      int nonptrWords = payloadWords - ptrs;
-      int[] offsets = HeapClosureOps.fieldOffsets(info);
-      int nativeType = Info.constrNativeType(ptrs, nonptrWords);
-      int zeroTag = info.tag - 1;
-      StackDecodeItbl.ImagePair image =
-          StackDecodeItbl.imageForConstructor(info, ptrs, nonptrWords, zeroTag, nativeType);
-      info.attachHeapInfo(new Info.HeapInfo(
-          image.structAddr, image.keyAddr, nativeType, zeroTag, ptrs, nonptrWords, offsets));
-      publishConstructorIpe(cm, image.keyAddr, nativeType);
-    } catch (IllegalStateException | StackClone.CloneFailedException e) {
+      int np = payloadWords - p;
+      int[] off = HeapClosureOps.fieldOffsets(info);
+      int nt = Info.constrNativeType(p, np);
+      int zt = info.tag - 1;
+      ptrs = p;
+      nonptrWords = np;
+      offsets = off;
+      nativeType = nt;
+      zeroTag = zt;
+    } catch (IllegalStateException e) {
       // Heap info unavailable for this descriptor; the link stands.
+      return;
     }
-  }
-
-  /**
-   * Binder-derived IPE provenance for one constructor image, from the
-   * STRUCTURED manifest id (unit/module/name) — never parsed from the
-   * pretty {@link Info#name}. Best-effort like the descriptor: any
-   * gap skips publication, and {@code whereFrom#} honestly misses.
-   * Unknown type/source details stay explicitly empty, never invented.
-   */
-  private static void publishConstructorIpe(
-      Map<String, Object> cm, Addr keyAddr, int nativeType) {
+    // OPT-14: defer the native info-table image (and its IPE publication)
+    // to the first heapInfo() query so cold start never materializes
+    // images for unreachable constructors. Only cheap Java layout facts
+    // are computed here; structured IPE identity is extracted eagerly so
+    // the deferred factory retains small strings, never the manifest map.
+    String ipeUnit = null;
+    String ipeModule = null;
+    String ipeName = null;
     try {
       Map<String, Object> id = Json.obj(cm.get("id"), "id");
-      String unit = Json.str(id.get("unit"), "unit");
-      String module = Json.str(id.get("module"), "module");
-      String name = Json.str(id.get("name"), "name");
-      IpeRegistry.publish(
-          keyAddr, module + "." + name, "", name, unit, module, "", "", nativeType);
-    } catch (IllegalStateException | Json.Refused e) {
-      // Provenance unavailable; the descriptor (if attached) stands alone.
+      ipeUnit = Json.str(id.get("unit"), "unit");
+      ipeModule = Json.str(id.get("module"), "module");
+      ipeName = Json.str(id.get("name"), "name");
+    } catch (IllegalStateException | Json.Refused ignored) {
+      // Provenance unavailable; the deferred descriptor stands alone.
+    }
+    final String fUnit = ipeUnit;
+    final String fModule = ipeModule;
+    final String fName = ipeName;
+    final int[] fOffsets = offsets;
+    try {
+      info.attachHeapInfoLazy(() -> {
+        try {
+          StackDecodeItbl.ImagePair image =
+              StackDecodeItbl.imageForConstructor(info, ptrs, nonptrWords, zeroTag, nativeType);
+          if (fUnit != null && fModule != null && fName != null) {
+            try {
+              IpeRegistry.publish(
+                  image.keyAddr, fModule + "." + fName, "", fName, fUnit, fModule, "", "", nativeType);
+            } catch (RuntimeException ignored) {
+              // Provenance best-effort; the descriptor stands alone.
+            }
+          }
+          return new Info.HeapInfo(
+              image.structAddr, image.keyAddr, nativeType, zeroTag, ptrs, nonptrWords, fOffsets);
+        } catch (StackClone.CloneFailedException | IllegalStateException materializeFailed) {
+          return null;
+        }
+      });
+    } catch (IllegalStateException | NullPointerException alreadyAttached) {
+      // Descriptor already present; the link stands.
     }
   }
 
@@ -1775,17 +1948,34 @@ public final class Linker {
    * Planning already refused every other name; the guard stays as a
    * backstop so an unknown label can never materialize.
    */
-  private static Object labelValue(String key, String name) throws Refused {
-    if ("libdwPoolRelease".equals(name)) {
-      return LibdwDisabled.poolReleaseAddress();
+  private static Object labelValue(String key, String name, String what) throws Refused {
+    // D-090: the disabled stubs apply to function labels only, matching
+    // Codegen.loadLabelLiteral. A recorded data "what" resolves natively via
+    // MallocOps.resolveLabel under allowUserFfi; legacy manifests with no
+    // "what" check the native symbol first and resolve it when present.
+    boolean isFunction = what == null || "function".equals(what);
+    boolean allowUserFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
+    if (allowUserFfi && "data".equals(what) && name != null && !name.isEmpty()) {
+      return MallocOps.resolveLabel(name);
     }
-    if ("backtraceFree".equals(name)) {
-      return LibdwDisabled.backtraceFreeAddress();
+    if (isFunction) {
+      if ("libdwPoolRelease".equals(name)) {
+        return LibdwDisabled.poolReleaseAddress();
+      }
+      if ("backtraceFree".equals(name)) {
+        return LibdwDisabled.backtraceFreeAddress();
+      }
     }
-    if (Boolean.getBoolean("ghcjvm.allowUserFfi")
+    if (allowUserFfi && what == null && name != null && !name.isEmpty()) {
+      if (MallocOps.findSymbolOpt(name).isPresent()) {
+        return MallocOps.resolveLabel(name);
+      }
+    }
+    if (allowUserFfi
         && name != null
         && !name.isEmpty()
-        && !"enabled_capabilities".equals(name)) {
+        && !"enabled_capabilities".equals(name)
+        && (isFunction || "data".equals(what))) {
       return MallocOps.resolveLabel(name);
     }
     throw new Refused("static " + prettyKey(key) + " names unknown label " + name);

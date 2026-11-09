@@ -274,6 +274,9 @@ public final class StmCatchOps {
    */
   public static int enterHandler(Fiber f, Object handler, HsException raised) {
     Object ex = CatchFrame.handlerArgument(raised);
+    // D-128: a catchSTM handler that caught a stack overflow continues on
+    // the next schedule: clear the fault like CatchFrame.installHandler.
+    f.clearStackOverflowFault();
     f.raised = null;
     f.deliveringAsync = false;
     f.skipAsyncPoll = true;

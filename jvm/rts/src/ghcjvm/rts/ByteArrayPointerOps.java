@@ -18,7 +18,9 @@ package ghcjvm.rts;
  * raw-word primitives on that same resolved base. Pointer-cell tables live
  * on the carrier's pinned segment owner via the frozen {@link
  * Addr#installPointerCells}; carriers without a pinned segment refuse
- * through the contents path, and no address is ever fabricated for a heap
+ * through the contents path (except the D-134 {@code allowUserFfi}
+ * raw-word lane, which reads the heap word directly with no cell
+ * consult), and no address is ever fabricated for a heap
  * carrier.
  *
  * <p>There is deliberately no byte-offset load implementation here beyond an
@@ -60,9 +62,14 @@ package ghcjvm.rts;
 public final class ByteArrayPointerOps {
   private ByteArrayPointerOps() {}
 
+  /**
+   * D-110: raw-word ByteArray pointer traffic is an allowUserFfi
+   * native-pointer lane only. checkPrimBounds alone (pure bounds testing)
+   * must not switch loads to raw words: it would observe a registered
+   * cell as a pure token and skip the alignment refusal in readAddrOff.
+   */
   private static boolean useRawWords() {
-    return Boolean.getBoolean("ghcjvm.checkPrimBounds")
-        || Boolean.getBoolean("ghcjvm.allowUserFfi");
+    return Boolean.getBoolean("ghcjvm.allowUserFfi");
   }
 
   /**
@@ -71,10 +78,36 @@ public final class ByteArrayPointerOps {
    * frozen F-A2 element load.
    */
   public static Addr indexAddrArray(Object carrier, long index) {
+    // D-134: an unpinned carrier (newByteArray#) has no validated contents
+    // path; under allowUserFfi read the raw 64-bit word directly instead of
+    // refusing on the unpinned contents. Without allowUserFfi the frozen
+    // contents path below still refuses, as before.
+    if (carrier instanceof ByteArray ba && !ba.isPinned() && useRawWords()) {
+      return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
+    }
+    Addr base = immutableBase(carrier, "indexAddrArray#");
+    // D-110: alignment + registered F-A2 cell first; only raw-word decode
+    // when allowUserFfi and no cell is registered at the offset.
+    long at;
+    try {
+      at = Math.addExact(base.token, Math.multiplyExact(index, 8L));
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*8");
+    }
+    if ((at & 7L) != 0L) {
+      throw new IllegalStateException(
+          "REFUSED: indexAddrArray# at unaligned cell " + at);
+    }
+    if (base.owner instanceof NativeSegment seg) {
+      NativeSegment.PointerCellTable table = seg.pointerCells();
+      if (table != null && table.cells().containsKey(at)) {
+        return base.readAddrOff(index);
+      }
+    }
     if (useRawWords()) {
       return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
     }
-    return immutableBase(carrier, "indexAddrArray#").readAddrOff(index);
+    return base.readAddrOff(index);
   }
 
   /**
@@ -83,10 +116,33 @@ public final class ByteArrayPointerOps {
    * frozen F-A2 element load.
    */
   public static Addr readAddrArray(Object carrier, long index) {
+    // D-134: as in indexAddrArray#: an unpinned carrier under allowUserFfi
+    // reads the raw 64-bit word directly; otherwise the mutable contents
+    // path below refuses, as before.
+    if (carrier instanceof ByteArray ba && !ba.isPinned() && useRawWords()) {
+      return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
+    }
+    Addr base = mutableBase(carrier, "readAddrArray#");
+    long at;
+    try {
+      at = Math.addExact(base.token, Math.multiplyExact(index, 8L));
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + index + "*8");
+    }
+    if ((at & 7L) != 0L) {
+      throw new IllegalStateException(
+          "REFUSED: readAddrArray# at unaligned cell " + at);
+    }
+    if (base.owner instanceof NativeSegment seg) {
+      NativeSegment.PointerCellTable table = seg.pointerCells();
+      if (table != null && table.cells().containsKey(at)) {
+        return base.readAddrOff(index);
+      }
+    }
     if (useRawWords()) {
       return Addr.pure(ByteArrayOps.indexInt64(carrier, index));
     }
-    return mutableBase(carrier, "readAddrArray#").readAddrOff(index);
+    return base.readAddrOff(index);
   }
 
   /**
@@ -95,15 +151,17 @@ public final class ByteArrayPointerOps {
    * stale-refuses unless the trusted producer registered the cell.
    */
   public static void writeAddrArray(Object carrier, long index, Addr value) {
-    if (useRawWords()) {
-      ByteArrayOps.writeInt64(carrier, index, value == null ? 0L : value.wordBits());
-      return;
-    }
-    Addr base = mutableBase(carrier, "writeAddrArray#");
+    // D-142: a null value refuses before the raw-word lane (which would
+    // otherwise store a zero word) on every profile.
     if (value == null) {
       throw new IllegalStateException(
           "REFUSED: writeAddrArray# with null value Addr");
     }
+    if (useRawWords()) {
+      ByteArrayOps.writeInt64(carrier, index, value.wordBits());
+      return;
+    }
+    Addr base = mutableBase(carrier, "writeAddrArray#");
     base.writeInt64Off(index, value.wordBits());
   }
 
@@ -136,15 +194,17 @@ public final class ByteArrayPointerOps {
    * store of the value's machine word at {@code base + byteOffset}.
    */
   public static void writeWord8ArrayAsAddr(Object carrier, long byteOffset, Addr value) {
-    if (useRawWords()) {
-      ByteArrayOps.writeAsInt64(carrier, byteOffset, value == null ? 0L : value.wordBits());
-      return;
-    }
-    Addr base = mutableBase(carrier, "writeWord8ArrayAsAddr#");
+    // D-142: a null value refuses before the raw-word lane (which would
+    // otherwise store a zero word) on every profile.
     if (value == null) {
       throw new IllegalStateException(
           "REFUSED: writeWord8ArrayAsAddr# with null value Addr");
     }
+    if (useRawWords()) {
+      ByteArrayOps.writeAsInt64(carrier, byteOffset, value.wordBits());
+      return;
+    }
+    Addr base = mutableBase(carrier, "writeWord8ArrayAsAddr#");
     base.writeInt64OffAt(byteOffset, value.wordBits());
   }
 
