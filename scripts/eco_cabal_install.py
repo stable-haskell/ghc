@@ -1,0 +1,2276 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""WT-3 deterministic builder & vertical-slice runner for the cabal-install ecosystem.
+
+Compiles Layer-1 boot libraries (pretty, stm, exceptions, os-string,
+filepath, parsec) and Layer-2 Cabal packages (Cabal-syntax, Cabal,
+cabal-install-solver, cabal-install lib) from the pinned GHC 9.14
+sources through ``ghc-jvm-frontend --jstg-out`` into ``.jstg.json``
+documents, then builds and executes standalone JVM vertical slices on
+Temurin 25 (via the sibling checkout's ``UpstreamTestsuiteBatchDriver``
++ ``ghcjvm.rts.Main``) and compares slice stdout byte-for-byte against
+the native GHC 9.14 oracle (``INV-TEST-001`` differential oracle).
+
+Layout of the work directory (``--workdir``, default
+``.build/eco-cabal-install``):
+
+- ``jstg/<unit-id>/``: emitted ``.jstg.json`` documents, one batch per unit.
+- ``slices/<name>/``: per-slice Main sources, native outputs, JVM jars.
+- ``results.json``: machine-readable per-unit and per-slice records.
+
+Idempotence: a unit batch is skipped when every expected document is
+already present and parses (``--rebuild`` forces recompilation).
+Determinism: one frontend invocation per unit (self-consistent
+same-unit interface hashes, exactly like
+``scripts/build_testsuite_closure.py``); fixed ``-O1``; argv-style
+subprocesses with bounded timeouts; no network.
+
+Flag notes (all verified against the pinned oracle ``ghc``):
+- Layer-1 units use their ``.cabal`` ``other-extensions`` verbatim,
+  except ``stm`` (per-module ``{-# LANGUAGE Safe #-}`` pragmas conflict
+  with a command-line ``-XTrustworthy``, so neither Safe dialect flag
+  is passed globally).
+- ``Cabal-syntax``/``Cabal`` use their ``.cabal`` extensions with two
+  justified deviations: ``-XTypeFamilies`` is *omitted* (no module uses
+  type families; its only effect is implying ``MonoLocalBinds``, which
+  breaks the rank-2 ``singletonF``/``moduleRenamingParsec`` call sites
+  the sources explicitly eta-expand for) and ``-XExtendedDefaultRules``
+  is *added* (the reference build necessarily resolves the
+  ``Foldable.elem``/``OverloadedStrings`` ambiguity sites; vanilla GHC
+  9.14 rejects them without it).
+- ``Cabal-syntax`` needs its generated ``Lexer.hs`` (alex output found
+  in the oracle build dir, ``-i`` first), the ``autogen/cabal_macros.h``
+  include, and ``-fno-ignore-asserts`` (matching its ``ghc-options``).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+TOOL = "eco_cabal_install.py"
+TOOL_VERSION = "1.0"
+
+# Cabal-syntax documents nest STG deeply (representation annotations);
+# Python's default 1000-frame limit cannot decode the deepest ones.
+sys.setrecursionlimit(100000)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+PINNED_SOURCE = Path(
+    "/nix/store/fzfi416zncwdg5hwkp80jl69jbz6fnjk-ghc-9.14.1-source/libraries")
+ORACLE = Path(
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14")
+ORACLE_GHC = ORACLE / "bin/ghc"
+
+CABAL_SYNTAX_ROOT = Path(
+    "/nix/store/2qs3fm6n3l4ja2v8qcrra0bnv0rpjfkv"
+    "-source-Cabal-syntax-lib-Cabal-syntax-root/Cabal-syntax")
+CABAL_ROOT = Path(
+    "/nix/store/zb7jbxzwjwcjwx1bv4jkz6kmwplly5ah"
+    "-source-Cabal-lib-Cabal-root/Cabal")
+SOLVER_ROOT = Path(
+    "/nix/store/29zrz2qfk4ymikabkq6a4i1zjwpzniqn"
+    "-source-cabal-install-solver-lib-cabal-install-solver-root"
+    "/cabal-install-solver")
+INSTALL_LIB_ROOT = Path(
+    "/nix/store/gwzc63f0d12517v5ycxiwa15wawmaz74"
+    "-source-cabal-install-lib-cabal-install-root/cabal-install")
+INSTALL_EXE_ROOT = Path(
+    "/nix/store/j2ihw1qkaqn84li66fqilk4drsrx17k2"
+    "-source-cabal-install-exe-cabal-root/cabal-install")
+
+# Pinned third-party sdists compiled home (same batch): the offline
+# oracle does not install these packages, and each is pure Haskell
+# (no .hsc, no FFI, no C sources) whose own imports are all satisfied
+# by the oracle or by this same map. Packages needing C, .hsc,
+# configure, or further absent sources (tar + tar-internal, zlib,
+# HTTP + network, hackage-security, cryptohash-sha256, ed25519,
+# base64-bytestring, regex-posix, async + hashable, random + splitmix,
+# resolv) are NEVER shadowed; their importers stay excluded instead
+# (see INSTALL_SEED_EXCLUDE and the report). Value: (tarball name,
+# source subdirs relative to the extracted top dir; "" means the top
+# dir itself; "<os>" selects the open-browser platform branch).
+DEP_SDIST = {
+    "edit-distance-0.2.2.1":
+        ("v29bi8zz0vjlz77xavvms2zf7hwwmhhz-edit-distance-0.2.2.1.tar.gz",
+         [""]),
+    "network-uri-2.6.4.2":
+        ("jzwm4kwkhsdkpk8w44mr6kpcq5ja62x6-network-uri-2.6.4.2.tar.gz",
+         [""]),
+    "open-browser-0.4.0.0":
+        ("shqyiws8imf6c9h8859qh2kzpbdrphq9-open-browser-0.4.0.0.tar.gz",
+         ["lib", "lib/<os>"]),
+    "safe-exceptions-0.1.7.4":
+        ("5zaq4mnyvy4jl3gk25lj9wh4436n7sr9-safe-exceptions-0.1.7.4.tar.gz",
+         ["src"]),
+}
+
+# Install-lib modules whose OWN imports reach never-shadowed packages
+# (seed for the downsweep-derived closure; each seed is re-validated
+# with the real preprocessor before it counts, so guarded imports
+# never over-exclude). Hackage.Security, HTTP/Network, tar, zlib,
+# Crypto.Hash.SHA256, Text.Regex.Posix, Control.Concurrent.Async.
+INSTALL_SEED_EXCLUDE = [
+    "Distribution.Client.BuildReports.Upload",
+    "Distribution.Client.CmdUpdate",
+    "Distribution.Client.Compat.Tar",
+    "Distribution.Client.Errors",
+    "Distribution.Client.FetchUtils",
+    "Distribution.Client.GZipUtils",
+    "Distribution.Client.GlobalFlags",
+    "Distribution.Client.HashValue",
+    "Distribution.Client.HttpUtils",
+    "Distribution.Client.IndexUtils",
+    "Distribution.Client.IndexUtils.Timestamp",
+    "Distribution.Client.List",
+    "Distribution.Client.ProjectConfig",
+    "Distribution.Client.ProjectPlanning",
+    "Distribution.Client.Security.HTTP",
+    "Distribution.Client.SrcDist",
+    "Distribution.Client.Tar",
+    "Distribution.Client.Targets",
+    "Distribution.Client.Upload",
+]
+
+# Solver seeds: none (network-uri and edit-distance are shadowed home;
+# the only known gap is the missing MessageUtils test source, which
+# surfaces as missing_sources, never as an exclusion).
+SOLVER_EXCLUDE: list[str] = []
+
+
+def _os_dep_subdir() -> str:
+    """Platform branch for the open-browser sources."""
+    if sys.platform == "darwin":
+        return "unix-like/open"
+    if sys.platform.startswith("linux"):
+        return "unix-like/xdg-open"
+    if sys.platform == "win32":
+        return "windows"
+    return "unsupported-os"
+
+
+def ensure_dep_sources(workdir: Path, spec: UnitSpec) -> None:
+    """Extract pinned third-party sdists and shadow them home.
+
+    Deterministic: fixed tarballs, fixed layout; skipped when the
+    marker for each package is present. Appends one -i dir per
+    configured source subdir (order is irrelevant: nothing installed
+    in the oracle provides these modules).
+    """
+    import tarfile
+    base = workdir / "extsrc" / "deps"
+    base.mkdir(parents=True, exist_ok=True)
+    added: list[Path] = []
+    for name, (tarball, subdirs) in sorted(DEP_SDIST.items()):
+        dest = base / name
+        marker = dest / ".eco-extracted"
+        if not marker.is_file():
+            with tarfile.open(Path("/nix/store") / tarball, "r:gz") as tf:
+                try:
+                    tf.extractall(dest, filter="data")
+                except TypeError:
+                    # Python < 3.12 predates the filter parameter; the
+                    # tarballs are pinned store content.
+                    tf.extractall(dest)
+            marker.write_text(tarball + "\n", encoding="utf-8")
+        tops = sorted(d for d in dest.iterdir() if d.is_dir())
+        if len(tops) != 1:
+            raise SystemExit(f"unexpected layout in {dest}: {tops}")
+        root = tops[0]
+        for sub in subdirs:
+            cand = (root if sub in ("", ".")
+                    else root / sub.replace("<os>", _os_dep_subdir()))
+            if not cand.is_dir():
+                raise SystemExit(f"missing dep src dir {cand}")
+            added.append(cand)
+    spec.src_dirs = [*spec.src_dirs, *added]
+
+
+#: Version stamped into the generated Paths_cabal_install module; must
+#: match the install snapshot's `Version:` field.
+INSTALL_VERSION = "3.17.0.0"
+
+
+def ensure_paths_module(workdir: Path, spec: UnitSpec) -> None:
+    """Generate the Cabal-autogen Paths_cabal_install module.
+
+    Paths_* modules are build artifacts Cabal generates at configure
+    time (like cabal_macros.h), not third-party sources; generating
+    the fixed-shape module keeps the --version slice faithful without
+    synthesizing any missing dependency.
+    """
+    dest = workdir / "extsrc" / "autogen" / "Paths_cabal_install.hs"
+    if not dest.is_file():
+        ver = ", ".join(INSTALL_VERSION.split("."))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(
+            "{-# LANGUAGE CPP #-}\n"
+            "{-# OPTIONS_GHC -fno-warn-missing-import-lists #-}\n"
+            "{-# OPTIONS_GHC -w #-}\n"
+            "module Paths_cabal_install (\n"
+            "    version,\n"
+            "    getBinDir, getLibDir, getDynLibDir, getDataDir,\n"
+            "    getLibexecDir, getDataFileName, getSysconfDir\n"
+            "  ) where\n"
+            "\n"
+            "import qualified Control.Exception as Exception\n"
+            "import Data.Version (Version(..))\n"
+            "import System.Environment (getEnv)\n"
+            "import Prelude\n"
+            "\n"
+            "version :: Version\n"
+            f"version = Version [{ver}] []\n"
+            "\n"
+            "getBinDir, getLibDir, getDynLibDir, getDataDir, getLibexecDir,"
+            " getSysconfDir :: IO FilePath\n"
+            "getBinDir = catchIO (getEnv \"cabal_install_bindir\") "
+            "(\\_ -> return \"/opt/cabal-install-3.17.0.0/bin\")\n"
+            "getLibDir = catchIO (getEnv \"cabal_install_libdir\") "
+            "(\\_ -> return \"/opt/cabal-install-3.17.0.0/lib\")\n"
+            "getDynLibDir = catchIO (getEnv \"cabal_install_dynlibdir\") "
+            "(\\_ -> return \"/opt/cabal-install-3.17.0.0/lib\")\n"
+            "getDataDir = catchIO (getEnv \"cabal_install_datadir\") "
+            "(\\_ -> return \"/opt/cabal-install-3.17.0.0/share\")\n"
+            "getLibexecDir = catchIO (getEnv \"cabal_install_libexecdir\") "
+            "(\\_ -> return \"/opt/cabal-install-3.17.0.0/libexec\")\n"
+            "getSysconfDir = catchIO (getEnv \"cabal_install_sysconfdir\") "
+            "(\\_ -> return \"/opt/cabal-install-3.17.0.0/etc\")\n"
+            "\n"
+            "getDataFileName :: FilePath -> IO FilePath\n"
+            "getDataFileName name = do\n"
+            "  dir <- getDataDir\n"
+            "  return (dir ++ \"/\" ++ name)\n"
+            "\n"
+            "catchIO :: IO a -> (Exception.IOException -> IO a) -> IO a\n"
+            "catchIO = Exception.catch\n",
+            encoding="utf-8")
+    if dest.parent not in spec.src_dirs:
+        spec.src_dirs = [*spec.src_dirs, dest.parent]
+
+
+def ensure_install_extras(workdir: Path, spec: UnitSpec) -> None:
+    """Install-batch preparation: deps + Paths + syntax/Cabal shadows."""
+    ensure_dep_sources(workdir, spec)
+    ensure_paths_module(workdir, spec)
+    ensure_syntax_shadow(workdir, spec)
+    ensure_cabal_shadow(workdir, spec)
+
+# Sibling checkout carrying the built JVM toolchain (compiler classes,
+# boot archive, RTS jar). Used ONLY for the JVM lower+run step;
+# `.jstg.json` emission needs just the frontend + oracle + sources.
+# Override with --build-root.
+DEFAULT_BUILD_ROOT = Path("/Users/angerman/Projects/zw3rk/jvm-ghc/.build")
+
+TEMURIN_JAVA = Path(
+    "/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q"
+    "-temurin-bin-25.0.3/bin/java")
+
+FRONTEND_TIMEOUT = 1500
+DRIVER_TIMEOUT = 600
+RUNTIME_TIMEOUT = 120
+
+
+# --------------------------------------------------------------------------
+# Toolchain resolution
+# --------------------------------------------------------------------------
+
+def resolve_frontend(explicit: str | None) -> Path:
+    """Locate the pinned ``ghc-jvm-frontend`` binary."""
+    cands: list[Path] = []
+    if explicit:
+        cands.append(Path(explicit))
+    cands.append(ROOT / ".build/frontend/bin/ghc-jvm-frontend")
+    cands.append(DEFAULT_BUILD_ROOT / "frontend/bin/ghc-jvm-frontend")
+    for cand in cands:
+        if cand.is_file():
+            return cand
+    raise SystemExit(
+        f"ghc-jvm-frontend not found (tried {cands}); pass --frontend")
+
+
+def resolve_build_root(explicit: str | None) -> Path | None:
+    """Locate the built JVM toolchain dir (classes, boot jar, RTS jar).
+
+    Returns ``None`` when absent; JVM slices are then skipped with a
+    recorded reason instead of failing.
+    """
+    if explicit:
+        cand = Path(explicit)
+        return cand if cand.is_dir() else None
+    env = os.environ.get("JVM_GHC_BUILD_ROOT")
+    if env and Path(env).is_dir():
+        return Path(env)
+    if (ROOT / ".build/jvm/compiler").is_dir():
+        return ROOT / ".build"
+    if (DEFAULT_BUILD_ROOT / "jvm/compiler").is_dir():
+        return DEFAULT_BUILD_ROOT
+    return None
+
+
+# --------------------------------------------------------------------------
+# Unit specifications
+# --------------------------------------------------------------------------
+
+def modules_from_cabal(cabal: Path, stanza: str | None = None
+                       ) -> tuple[list[str], list[str]]:
+    """Parse exposed/other module lists from a pinned ``.cabal`` file.
+
+    With ``stanza="library"``, only the first top-level library stanza
+    is considered (multi-stanza packages re-list modules in their
+    executables and test suites).
+    """
+    text = cabal.read_text(encoding="utf-8")
+    if stanza is not None:
+        lines = text.splitlines(keepends=True)
+        start = next(i for i, l in enumerate(lines)
+                     if re.match(rf"^{stanza}\b", l))
+        end = next((i for i in range(start + 1, len(lines))
+                    if re.match(r"^(library|executable|test-suite|"
+                                r"benchmark|common|flag)\b", lines[i])),
+                   len(lines))
+        text = "".join(lines[start:end])
+    out: dict[str, list[str]] = {"exposed-modules": [], "other-modules": []}
+    for field in out:
+        for m in re.finditer(field + r"\s*:(.*?)(?=\n  \S|\Z)", text, re.S):
+            for line in m.group(1).splitlines():
+                line = line.strip()
+                if (line and not line.startswith("--")
+                        and re.match(r"^[A-Za-z0-9_.']+$", line)
+                        and line not in ("if", "else")
+                        and line not in out[field]):
+                    # Order-preserving dedupe: some snapshots list a
+                    # module under both exposed- and other-modules.
+                    out[field].append(line)
+    return out["exposed-modules"], out["other-modules"]
+
+
+GLOB_CPP_HAZARD_CLOSURE = [
+    # -XCPP comment-eating victims: Distribution.Simple.Glob.hs carries a
+    # Haddock comment with `@**/*.txt@`; the `/*` opens a C comment that
+    # swallows lines up to the next `*/`, so the module cannot be compiled
+    # with -XCPP (clang-traditional and GCC CPP alike). The other 15
+    # modules are its transitive importers (auto-pulled home otherwise).
+    "Distribution.PackageDescription.Check",
+    "Distribution.PackageDescription.Check.Common",
+    "Distribution.PackageDescription.Check.Conditional",
+    "Distribution.PackageDescription.Check.Monad",
+    "Distribution.PackageDescription.Check.Paths",
+    "Distribution.PackageDescription.Check.Target",
+    "Distribution.Simple",
+    "Distribution.Simple.Bench",
+    "Distribution.Simple.Build",
+    "Distribution.Simple.Configure",
+    "Distribution.Simple.ConfigureScript",
+    "Distribution.Simple.Glob",
+    "Distribution.Simple.Haddock",
+    "Distribution.Simple.Install",
+    "Distribution.Simple.SrcDist",
+    "Distribution.Simple.Test",
+]
+
+# Closure members that genuinely need CPP directives (so they can join
+# neither the -XCPP batch, which eats Glob.hs, nor the no-CPP batch).
+GLOB_CPP_BLOCKED = [
+    "Distribution.Simple.Build",
+    "Distribution.Simple.ConfigureScript",
+]
+
+
+class UnitSpec:
+    """One same-unit frontend batch."""
+
+    def __init__(self, unit_id: str, src_dirs: list[Path],
+                 flags: list[str], modules: list[str],
+                 include_dirs: list[Path] | None = None,
+                 opt_include: Path | None = None,
+                 extra_flags: list[str] | None = None,
+                 exclude: list[str] | None = None,
+                 out_name: str | None = None,
+                 prune_roots: list[Path] | None = None) -> None:
+        self.unit_id = unit_id
+        self.src_dirs = src_dirs
+        # Package-owned roots eligible for downsweep pruning (shadow,
+        # generated, and oracle dirs are never pruned).
+        self.prune_roots = prune_roots or []
+        self.flags = flags
+        # Order-preserving dedupe: some snapshots list a module under
+        # both exposed- and other-modules.
+        seen: set[str] = set()
+        uniq = []
+        for m in modules:
+            if m not in seen:
+                seen.add(m)
+                uniq.append(m)
+        self.modules = [m for m in uniq
+                        if not exclude or m not in exclude]
+        self.excluded = sorted(exclude or [])
+        # Output directory name (defaults to the unit id). Split batches
+        # of one unit use distinct dirs so they cannot clobber each other.
+        self.out_name = out_name or unit_id
+        self.include_dirs = include_dirs or []
+        self.opt_include = opt_include
+        self.extra_flags = extra_flags or []
+
+    def resolve_targets(self) -> tuple[list[str], list[str]]:
+        """Map modules to source files (generated-first); split missing."""
+        targets: list[str] = []
+        missing: list[str] = []
+        for mod in self.modules:
+            rel = mod.replace(".", "/") + ".hs"
+            hit = next((d / rel for d in self.src_dirs if (d / rel).is_file()),
+                       None)
+            if hit is None:
+                missing.append(mod)
+            else:
+                targets.append(str(hit))
+        return targets, missing
+
+
+def _cabal_syntax_spec() -> UnitSpec:
+    gen = (ORACLE / "stage2/build/host/aarch64-apple-darwin"
+           / "Cabal-syntax-3.17.0.0/build")
+    macros = gen / "autogen/cabal_macros.h"
+    exposed, _ = modules_from_cabal(CABAL_SYNTAX_ROOT / "Cabal-syntax.cabal")
+    flags = ["-XHaskell2010", "-XCPP", "-XBangPatterns", "-XDefaultSignatures",
+             "-XDeriveDataTypeable", "-XDeriveFoldable", "-XDeriveFunctor",
+             "-XDeriveGeneric", "-XDeriveTraversable",
+             "-XExistentialQuantification", "-XFlexibleContexts",
+             "-XFlexibleInstances", "-XGeneralizedNewtypeDeriving",
+             "-XImplicitParams", "-XKindSignatures",
+             "-XNondecreasingIndentation", "-XOverloadedStrings",
+             "-XPatternSynonyms", "-XRankNTypes", "-XRecordWildCards",
+             "-XScopedTypeVariables", "-XStandaloneDeriving",
+             "-XTypeOperators", "-XTypeSynonymInstances",
+             "-XUndecidableInstances",
+             # See module docstring: TypeFamilies unused-but-implying-MLB
+             # is omitted; ExtendedDefaultRules resolves the
+             # Foldable.elem/OverloadedStrings ambiguity sites.
+             "-XExtendedDefaultRules"]
+    return UnitSpec(
+        unit_id="Cabal-syntax-3.17.0.0",
+        src_dirs=[gen, CABAL_SYNTAX_ROOT / "src", gen / "autogen"],
+        flags=flags,
+        modules=exposed,
+        include_dirs=[],
+        opt_include=macros if macros.is_file() else None,
+        extra_flags=["-fno-ignore-asserts"])
+
+
+def _cabal_spec() -> UnitSpec:
+    gen = (ORACLE / "stage2/build/host/aarch64-apple-darwin"
+           / "Cabal-3.17.0.1/build")
+    macros = gen / "autogen/cabal_macros.h"
+    exposed, other = modules_from_cabal(CABAL_ROOT / "Cabal.cabal")
+    syntax_gen = (ORACLE / "stage2/build/host/aarch64-apple-darwin"
+                  / "Cabal-syntax-3.17.0.0/build")
+    # Paths_Cabal is autogen-only; keep it when the oracle generated it.
+    # Interface drift: the task's Cabal sources are a pre-release snapshot
+    # (e.g. Distribution.Compiler still has the UHC flavor) while the
+    # oracle's installed Cabal-syntax .hi files are the release interface
+    # (CompilerFlavor{GHC MHS OtherCompiler}). The task's Cabal-syntax
+    # sources are therefore shadowed home (searched last) so Cabal modules
+    # typecheck against the interfaces they were written against; shadowed
+    # foreign-unit docs are dropped after emission (see compile_unit).
+    flags = ["-XHaskell2010", "-XCPP", "-XBangPatterns", "-XDefaultSignatures",
+             "-XDeriveDataTypeable", "-XDeriveFoldable", "-XDeriveFunctor",
+             "-XDeriveGeneric", "-XDeriveTraversable",
+             "-XExistentialQuantification", "-XFlexibleContexts",
+             "-XFlexibleInstances", "-XGeneralizedNewtypeDeriving",
+             "-XImplicitParams", "-XKindSignatures", "-XLambdaCase",
+             "-XNondecreasingIndentation", "-XOverloadedStrings",
+             "-XPatternSynonyms", "-XRankNTypes", "-XRecordWildCards",
+             "-XScopedTypeVariables", "-XStandaloneDeriving",
+             "-XTypeOperators", "-XTypeSynonymInstances",
+             "-XUndecidableInstances", "-XExtendedDefaultRules"]
+    spec = UnitSpec(
+        unit_id="Cabal-3.17.0.1",
+        src_dirs=[gen, CABAL_ROOT / "src", gen / "autogen",
+                  syntax_gen, CABAL_SYNTAX_ROOT / "src",
+                  syntax_gen / "autogen"],
+        flags=flags,
+        modules=exposed + other,
+        include_dirs=[],
+        opt_include=macros if macros.is_file() else None,
+        extra_flags=["-fno-ignore-asserts"])
+    syntax_exposed, _ = modules_from_cabal(
+        CABAL_SYNTAX_ROOT / "Cabal-syntax.cabal")
+    spec.shadow_drop = syntax_exposed  # type: ignore[attr-defined]
+    spec = _apply_cabal_exclude(spec)
+    return spec
+
+
+def _apply_cabal_exclude(spec: UnitSpec) -> UnitSpec:
+    """Attach the Glob-hazard exclusion to a Cabal-batch spec."""
+    spec.modules = [m for m in spec.modules
+                    if m not in GLOB_CPP_HAZARD_CLOSURE]
+    spec.excluded = sorted(set(spec.excluded) | set(GLOB_CPP_HAZARD_CLOSURE))
+    return spec
+
+
+def _cabal_nocpp_spec() -> UnitSpec:
+    """No-CPP batch for the Glob-hazard closure (minus CPP-needing pair).
+
+    These 14 modules carry no CPP directives, so omitting -XCPP is
+    semantics-preserving and dodges the comment-eating. The two members
+    that need real preprocessing (Build, ConfigureScript) stay blocked.
+    """
+    gen = (ORACLE / "stage2/build/host/aarch64-apple-darwin"
+           / "Cabal-3.17.0.1/build")
+    macros = gen / "autogen/cabal_macros.h"
+    syntax_gen = (ORACLE / "stage2/build/host/aarch64-apple-darwin"
+                  / "Cabal-syntax-3.17.0.0/build")
+    exposed, other = modules_from_cabal(CABAL_ROOT / "Cabal.cabal")
+    wanted = [m for m in exposed + other
+              if m in GLOB_CPP_HAZARD_CLOSURE
+              and m not in GLOB_CPP_BLOCKED]
+    flags = ["-XHaskell2010", "-XBangPatterns", "-XDefaultSignatures",
+             "-XDeriveDataTypeable", "-XDeriveFoldable", "-XDeriveFunctor",
+             "-XDeriveGeneric", "-XDeriveTraversable",
+             "-XExistentialQuantification", "-XFlexibleContexts",
+             "-XFlexibleInstances", "-XGeneralizedNewtypeDeriving",
+             "-XImplicitParams", "-XKindSignatures", "-XLambdaCase",
+             "-XNondecreasingIndentation", "-XOverloadedStrings",
+             "-XPatternSynonyms", "-XRankNTypes", "-XRecordWildCards",
+             "-XScopedTypeVariables", "-XStandaloneDeriving",
+             "-XTypeOperators", "-XTypeSynonymInstances",
+             "-XUndecidableInstances", "-XExtendedDefaultRules"]
+    spec = UnitSpec(
+        unit_id="Cabal-3.17.0.1",
+        out_name="Cabal-3.17.0.1-nocpp",
+        src_dirs=[gen, CABAL_ROOT / "src", gen / "autogen",
+                  syntax_gen, CABAL_SYNTAX_ROOT / "src",
+                  syntax_gen / "autogen"],
+        flags=flags,
+        modules=wanted,
+        include_dirs=[],
+        opt_include=None,
+        extra_flags=["-fno-ignore-asserts"])
+    syntax_exposed, _ = modules_from_cabal(
+        CABAL_SYNTAX_ROOT / "Cabal-syntax.cabal")
+    spec.shadow_drop = syntax_exposed  # type: ignore[attr-defined]
+    return spec
+
+
+def _syntax_shadow_dirs() -> list[Path]:
+    """Snapshot Cabal-syntax sources, searched home (before the package db).
+
+    The task snapshot is newer than the oracle's installed Cabal-syntax
+    (e.g. three-parameter ``CondTree v c a`` vs two-parameter); solver
+    and install sources were written against the snapshot interface,
+    so it shadows home exactly like in the Cabal batch.
+    """
+    gen = (ORACLE / "stage2/build/host/aarch64-apple-darwin"
+           / "Cabal-syntax-3.17.0.0/build")
+    return [gen, CABAL_SYNTAX_ROOT / "src", gen / "autogen"]
+
+
+#: Snapshot syntax modules that must NOT shadow home in the solver and
+#: install batches. Snapshot task sources still import
+#: ``Distribution.Compat.Prelude.Internal`` (removed in the snapshot's
+#: rename to ``Distribution.Compat.Prelude``), which resolves only to
+#: the oracle .hi and re-exports the oracle's
+#: ``Distribution.Utils.Structured`` entity; a home-shadowing snapshot
+#: ``Structured`` in the same scope is a name-identity clash
+#: (GHC-87543), not a semantic difference, so the oracle twin wins.
+SYNTAX_SHADOW_HIDE = [
+    "Distribution/Utils/Structured.hs",
+]
+
+#: Snapshot Cabal modules that must NOT shadow home in the solver and
+#: install batches. These die under the batch's single global -XCPP
+#: (the Haddock ``@**/`` comment in ``Distribution.Simple.Glob`` opens
+#: a C comment that eats two lines), exactly like in the split Cabal
+#: batches; hiding them forces the same blame-the-importer path as a
+#: missing module instead of killing the whole downsweep.
+CABAL_SHADOW_HIDE = [
+    *(f"Distribution/Simple/{m}.hs" for m in [
+        "Build", "ConfigureScript", "Glob"]),
+    *(f"Distribution/Simple/{m}.hs" for m in [
+        "Bench", "Configure", "Haddock", "Install", "SrcDist", "Test"]),
+    "Distribution/Simple.hs",
+    *(f"Distribution/PackageDescription/Check/{m}.hs" for m in [
+        "Common", "Conditional", "Monad", "Paths", "Target"]),
+    "Distribution/PackageDescription/Check.hs",
+]
+
+
+def _pruned_shadow_copy(workdir: Path, name: str, src_root: Path,
+                        hide: list[str]) -> Path:
+    """Copy a shadow source tree aside minus hide-listed files.
+
+    Returns the copy dir. Never synthesized: hidden modules resolve
+    to the oracle twins (or to a precise missing-module blame).
+    Deterministic: pinned sources, recorded hide list.
+    """
+    base = workdir / "shadow-pruned"
+    base.mkdir(parents=True, exist_ok=True)
+    dest = base / name
+    marker = dest / ".eco-shadow"
+    want = "\n".join(sorted(hide)) + "\n"
+    if not marker.is_file() or marker.read_text(encoding="utf-8") != want:
+        if dest.is_dir():
+            def _onerror(func: object, path: str, _exc: object) -> None:
+                try:
+                    os.chmod(path, 0o755)
+                    if callable(func):
+                        func(path)
+                except OSError:
+                    pass
+            shutil.rmtree(dest, onerror=_onerror)  # type: ignore[arg-type]
+        shutil.copytree(src_root, dest)
+        for p in [dest, *dest.rglob("*")]:
+            try:
+                p.chmod(0o755 if p.is_dir() else 0o644)
+            except OSError:
+                pass
+        for rel in hide:
+            victim = dest / rel
+            if victim.is_file():
+                victim.unlink()
+        marker.write_text(want, encoding="utf-8")
+    return dest
+
+
+def ensure_syntax_shadow(workdir: Path, spec: UnitSpec) -> None:
+    """Swap the snapshot syntax shadow for a selectively pruned copy."""
+    dest = _pruned_shadow_copy(workdir, "Cabal-syntax-src",
+                               CABAL_SYNTAX_ROOT / "src",
+                               SYNTAX_SHADOW_HIDE)
+    spec.src_dirs = [dest if d == CABAL_SYNTAX_ROOT / "src" else d
+                     for d in spec.src_dirs]
+
+
+def _cabal_shadow_dirs() -> list[Path]:
+    """Snapshot Cabal sources, searched home (before the package db).
+
+    Solver and install sources exchange Cabal values with snapshot
+    Cabal-syntax types (e.g. three-parameter ``CondTree`` flowing into
+    ``Distribution.Simple.PackageIndex``), so oracle-Cabal interfaces
+    mismatch by name identity; the snapshot Cabal shadows home.
+    """
+    gen = (ORACLE / "stage2/build/host/aarch64-apple-darwin"
+           / "Cabal-3.17.0.1/build")
+    return [gen, CABAL_ROOT / "src", gen / "autogen"]
+
+
+def ensure_cabal_shadow(workdir: Path, spec: UnitSpec) -> None:
+    """Swap the snapshot Cabal shadow for a selectively pruned copy."""
+    dest = _pruned_shadow_copy(workdir, "Cabal-src",
+                               CABAL_ROOT / "src", CABAL_SHADOW_HIDE)
+    spec.src_dirs = [dest if d == CABAL_ROOT / "src" else d
+                     for d in spec.src_dirs]
+
+
+def shadow_copy_of(workdir: Path, path: Path) -> Path | None:
+    """Return the shadow-copy root containing path, if any."""
+    try:
+        rel = path.relative_to(workdir / "shadow-pruned")
+    except ValueError:
+        return None
+    parts = rel.parts
+    return workdir / "shadow-pruned" / parts[0] if parts else None
+
+
+def _solver_spec() -> UnitSpec:
+    exposed, other = modules_from_cabal(
+        SOLVER_ROOT / "cabal-install-solver.cabal")
+    # NOTE: no -XGeneralizedNewtypeDeriving here on purpose. The solver
+    # .cabal declares no global extensions (modules carry per-file
+    # pragmas), and GND globally taints Safe-Haskell inference, which
+    # breaks the shadowed edit-distance sources (whose top module is
+    # {-# LANGUAGE Safe #-}).
+    flags = ["-XHaskell2010", "-XCPP", "-XBangPatterns", "-XDeriveDataTypeable",
+             "-XDeriveFoldable", "-XDeriveFunctor", "-XDeriveGeneric",
+             "-XDeriveTraversable", "-XFlexibleContexts", "-XFlexibleInstances",
+             "-XMultiParamTypeClasses",
+             "-XOverloadedStrings", "-XRankNTypes", "-XRecordWildCards",
+             "-XScopedTypeVariables", "-XStandaloneDeriving",
+             "-XTypeOperators", "-XTypeSynonymInstances",
+             "-XExtendedDefaultRules"]
+    spec = UnitSpec(
+        unit_id="cabal-install-solver-3.17.0.0",
+        src_dirs=[SOLVER_ROOT / "src", SOLVER_ROOT / "src-assertion",
+                  *_syntax_shadow_dirs(), *_cabal_shadow_dirs()],
+        flags=flags,
+        modules=exposed + other,
+        exclude=SOLVER_EXCLUDE,
+        prune_roots=[SOLVER_ROOT / "src", SOLVER_ROOT / "src-assertion"])
+    # Third-party packages missing from the oracle are shadowed home
+    # from pinned sdists (edit-distance, network-uri, open-browser,
+    # safe-exceptions); snapshot Cabal(-syntax) shadows home so the
+    # batch typechecks one snapshot-consistent world. Shadowed Cabal
+    # docs carry this batch's unit tag; the canonical docs live in the
+    # Cabal batch dirs. The sound module set is derived at build time
+    # via the oracle downsweep plus a native typecheck
+    # (see derive_sound_targets).
+    def _prepare(workdir: Path, spec: UnitSpec) -> None:
+        ensure_dep_sources(workdir, spec)
+        ensure_syntax_shadow(workdir, spec)
+        ensure_cabal_shadow(workdir, spec)
+    spec.prepare = _prepare  # type: ignore[attr-defined]
+    syntax_exposed, _ = modules_from_cabal(
+        CABAL_SYNTAX_ROOT / "Cabal-syntax.cabal")
+    cabal_exposed, cabal_other = modules_from_cabal(
+        CABAL_ROOT / "Cabal.cabal")
+    spec.shadow_drop = (syntax_exposed  # type: ignore[attr-defined]
+                        + cabal_exposed + cabal_other)
+    return spec
+
+
+def _install_lib_spec() -> tuple[UnitSpec, list[str]]:
+    """Best-effort spec over the module sources present in the pinned root.
+
+    The library stanza lists 145 unique modules (repeated under both
+    exposed- and other-modules). MIN_VERSION_* macros come from GHC's
+    own generated header (same mechanism as every batch: no -optP
+    header is passed because GHC redefines stock macros and aborts
+    under -traditional). Paths_cabal_install is generated as fixed
+    Cabal-autogen content. The sound module set is derived at build
+    time via the oracle downsweep (see derive_sound_targets).
+    """
+    exposed, other = modules_from_cabal(
+        INSTALL_LIB_ROOT / "cabal-install.cabal", stanza="library")
+    # NOTE: no -XGeneralizedNewtypeDeriving (see the solver note: it
+    # taints Safe-Haskell inference; per-file pragmas cover real needs).
+    flags = ["-XHaskell2010", "-XCPP", "-XTypeOperators", "-XBangPatterns",
+             "-XDeriveDataTypeable", "-XDeriveGeneric", "-XFlexibleContexts",
+             "-XFlexibleInstances", "-XMultiParamTypeClasses",
+             "-XOverloadedStrings", "-XRankNTypes", "-XRecordWildCards",
+             "-XScopedTypeVariables", "-XStandaloneDeriving",
+             "-XExtendedDefaultRules"]
+    spec = UnitSpec(
+        unit_id="cabal-install-3.17.0.0",
+        src_dirs=[INSTALL_LIB_ROOT / "src", *_syntax_shadow_dirs(),
+                  *_cabal_shadow_dirs()],
+        flags=flags,
+        modules=exposed + other,
+        exclude=INSTALL_SEED_EXCLUDE,
+        prune_roots=[INSTALL_LIB_ROOT / "src"])
+    spec.prepare = ensure_install_extras  # type: ignore[attr-defined]
+    syntax_exposed, _ = modules_from_cabal(
+        CABAL_SYNTAX_ROOT / "Cabal-syntax.cabal")
+    cabal_exposed, cabal_other = modules_from_cabal(
+        CABAL_ROOT / "Cabal.cabal")
+    # Snapshot docs shadowed home carry this batch's unit tag; the
+    # canonical docs live in the Cabal batch dirs.
+    spec.shadow_drop = (syntax_exposed  # type: ignore[attr-defined]
+                        + cabal_exposed + cabal_other)
+    return spec, exposed + other
+
+
+def layer1_specs() -> list[UnitSpec]:
+    """Layer-1 boot-library specs (all sources in the pinned GHC tree)."""
+    lib = PINNED_SOURCE
+    return [
+        UnitSpec(
+            unit_id="pretty-1.1.3.6",
+            src_dirs=[lib / "pretty/src"],
+            flags=["-XHaskell2010", "-XCPP", "-XBangPatterns",
+                   "-XDeriveGeneric"],
+            modules=["Text.PrettyPrint", "Text.PrettyPrint.HughesPJ",
+                     "Text.PrettyPrint.HughesPJClass",
+                     "Text.PrettyPrint.Annotated",
+                     "Text.PrettyPrint.Annotated.HughesPJ",
+                     "Text.PrettyPrint.Annotated.HughesPJClass"]),
+        UnitSpec(
+            unit_id="stm-2.5.3.1",
+            src_dirs=[lib / "stm"],
+            # No Safe-dialect flag: sources carry per-module
+            # {-# LANGUAGE Safe #-} pragmas; a global -XTrustworthy
+            # collides with them (GHC "Incompatible Safe Haskell flags").
+            flags=["-XHaskell2010", "-XCPP", "-XDeriveDataTypeable",
+                   "-XFlexibleInstances", "-XMagicHash",
+                   "-XMultiParamTypeClasses", "-XUnboxedTuples"],
+            modules=["Control.Concurrent.STM",
+                     "Control.Concurrent.STM.TArray",
+                     "Control.Concurrent.STM.TVar",
+                     "Control.Concurrent.STM.TChan",
+                     "Control.Concurrent.STM.TMVar",
+                     "Control.Concurrent.STM.TQueue",
+                     "Control.Concurrent.STM.TBQueue",
+                     "Control.Concurrent.STM.TSem",
+                     "Control.Monad.STM",
+                     "Control.Sequential.STM"]),
+        UnitSpec(
+            unit_id="exceptions-0.10.11",
+            src_dirs=[lib / "exceptions/src"],
+            flags=["-XHaskell2010"],
+            modules=["Control.Monad.Catch", "Control.Monad.Catch.Pure"]),
+        UnitSpec(
+            unit_id="filepath-1.5.4.0",
+            src_dirs=[lib / "filepath"],
+            flags=["-XHaskell2010", "-XCPP", "-XPatternGuards"],
+            modules=["System.FilePath", "System.FilePath.Posix",
+                     "System.FilePath.Windows", "System.OsPath",
+                     "System.OsPath.Encoding", "System.OsPath.Internal",
+                     "System.OsPath.Posix", "System.OsPath.Posix.Internal",
+                     "System.OsPath.Types", "System.OsPath.Windows",
+                     "System.OsPath.Windows.Internal"]),
+        UnitSpec(
+            unit_id="os-string-2.0.8",
+            src_dirs=[lib / "os-string"],
+            flags=["-XHaskell2010", "-XCPP", "-XPatternGuards"],
+            modules=["System.OsString.Data.ByteString.Short",
+                     "System.OsString.Data.ByteString.Short.Internal",
+                     "System.OsString.Data.ByteString.Short.Word16",
+                     "System.OsString.Encoding",
+                     "System.OsString.Encoding.Internal",
+                     "System.OsString",
+                     "System.OsString.Internal",
+                     "System.OsString.Internal.Exception",
+                     "System.OsString.Internal.Types",
+                     "System.OsString.Posix",
+                     "System.OsString.Windows"]),
+        UnitSpec(
+            unit_id="parsec-3.1.18.0",
+            src_dirs=[lib / "parsec/src"],
+            flags=["-XHaskell2010", "-XCPP", "-XDeriveDataTypeable",
+                   "-XExistentialQuantification", "-XFlexibleContexts",
+                   "-XFlexibleInstances", "-XFunctionalDependencies",
+                   "-XMultiParamTypeClasses", "-XPolymorphicComponents",
+                   "-XStandaloneDeriving"],
+            modules=["Text.Parsec", "Text.Parsec.ByteString",
+                     "Text.Parsec.ByteString.Lazy", "Text.Parsec.Char",
+                     "Text.Parsec.Combinator", "Text.Parsec.Error",
+                     "Text.Parsec.Expr", "Text.Parsec.Language",
+                     "Text.Parsec.Perm", "Text.Parsec.Pos", "Text.Parsec.Prim",
+                     "Text.Parsec.String", "Text.Parsec.Text",
+                     "Text.Parsec.Text.Lazy", "Text.Parsec.Token",
+                     "Text.ParserCombinators.Parsec",
+                     "Text.ParserCombinators.Parsec.Char",
+                     "Text.ParserCombinators.Parsec.Combinator",
+                     "Text.ParserCombinators.Parsec.Error",
+                     "Text.ParserCombinators.Parsec.Expr",
+                     "Text.ParserCombinators.Parsec.Language",
+                     "Text.ParserCombinators.Parsec.Perm",
+                     "Text.ParserCombinators.Parsec.Pos",
+                     "Text.ParserCombinators.Parsec.Prim",
+                     "Text.ParserCombinators.Parsec.Token"]),
+    ]
+
+
+def layer2_specs() -> list[UnitSpec]:
+    """Layer-2 Cabal-package specs."""
+    specs = [_cabal_syntax_spec(), _cabal_spec(), _cabal_nocpp_spec(),
+             _solver_spec()]
+    install_spec, _ = _install_lib_spec()
+    specs.append(install_spec)
+    return specs
+
+
+def all_specs() -> list[UnitSpec]:
+    """All specs in dependency order (Layer 1 before Layer 2)."""
+    return layer1_specs() + layer2_specs()
+
+
+# --------------------------------------------------------------------------
+# Unit compilation
+# --------------------------------------------------------------------------
+
+def _doc_module_name(doc: object) -> str | None:
+    mod = doc.get("module") if isinstance(doc, dict) else None
+    if isinstance(mod, dict):
+        name = mod.get("name")
+        return name if isinstance(name, str) else None
+    return mod if isinstance(mod, str) else None
+
+
+def validate_docs(out_dir: Path, spec: UnitSpec) -> dict[str, object]:
+    """Classify emitted documents: ok / corrupt / missing per module."""
+    ok: list[str] = []
+    corrupt: dict[str, str] = {}
+    for mod in spec.modules:
+        path = out_dir / f"{mod}.jstg.json"
+        if not path.is_file():
+            continue
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            corrupt[mod] = f"unparseable: {exc}"
+            continue
+        if _doc_module_name(doc) != mod:
+            corrupt[mod] = "module name mismatch"
+            continue
+        ok.append(mod)
+    missing = [m for m in spec.modules
+               if m not in ok and m not in corrupt]
+    return {"ok": ok, "corrupt": corrupt, "missing": missing}
+
+
+def extra_valid_docs(out_dir: Path, spec: UnitSpec) -> list[str]:
+    """On-disk docs outside spec.modules (shadowed dep docs, kept).
+
+    Only counts documents that parse and name their own module (same
+    validity bar as validate_docs).
+    """
+    wanted = set(spec.modules)
+    found: list[str] = []
+    if not out_dir.is_dir():
+        return found
+    for path in sorted(out_dir.glob("*.jstg.json")):
+        mod = doc_module(path)
+        if mod in wanted:
+            continue
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if _doc_module_name(doc) == mod:
+            found.append(mod)
+    return found
+
+
+def up_to_date(out_dir: Path, spec: UnitSpec) -> bool:
+    """Skip recompilation when every expected document is present+valid."""
+    rec = validate_docs(out_dir, spec)
+    return (not rec["missing"] and not rec["corrupt"]
+            and len(rec["ok"]) == len(spec.modules))
+
+
+def static_home_imports(src_dirs: list[Path]) -> dict[str, set[str]]:
+    """Map home module -> statically imported module names.
+
+    Pure regex over `^import` lines; CPP guards are NOT evaluated, so
+    every edge derived from this table must be re-validated with the
+    real preprocessor (see derive_sound_targets).
+    """
+    table: dict[str, set[str]] = {}
+    for root in src_dirs:
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*.hs")):
+            try:
+                rel = path.relative_to(root)
+            except ValueError:
+                continue
+            mod = ".".join(rel.parts)[:-3]
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            table[mod] = set(re.findall(
+                r"^import\s+(?:qualified\s+)?([A-Za-z0-9_.']+)",
+                text, re.M))
+    return table
+
+
+def _batch_cpp_argv(spec: UnitSpec, extra_idirs: list[Path]) -> list[str]:
+    """Native-ghc argv mirroring the batch's preprocessor environment."""
+    argv = [str(ORACLE_GHC), *spec.flags, *spec.extra_flags]
+    for src in [*spec.src_dirs, *extra_idirs]:
+        argv.append(f"-i{src}")
+        inc = src / "include"
+        if inc.is_dir():
+            argv.append(f"-I{inc}")
+    for inc in spec.include_dirs:
+        argv.append(f"-I{inc}")
+    if spec.opt_include is not None:
+        argv += ["-optP-include", f"-optP{spec.opt_include}"]
+    return argv
+
+
+def _ghc_preprocess(argv_base: list[str], path: Path,
+                    timeout: int = 120) -> tuple[bool, str]:
+    """Run `ghc -E` on one file; return (ok, preprocessed stdout)."""
+    try:
+        proc = subprocess.run([*argv_base, "-E", str(path)],
+                              capture_output=True, text=True,
+                              timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False, ""
+    return proc.returncode == 0, proc.stdout
+
+
+def _ghc_downsweep(argv_base: list[str], targets: list[str],
+                   timeout: int = 300) -> tuple[bool, str]:
+    """Run `ghc -M` over explicit target files; return (ok, stderr).
+
+    The dependency makefile itself is discarded (``-dep-makefile
+    /dev/null``): callers only need stderr. Never let GHC pick its
+    default ``./Makefile`` output — it would clobber the repo file
+    when the driver runs from the worktree root.
+    """
+    try:
+        proc = subprocess.run(
+            [*argv_base, "-M", "-dep-makefile", "/dev/null", *targets],
+            capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False, "downsweep timeout"
+    return proc.returncode == 0, proc.stderr
+
+
+def _ghc_typecheck(argv_base: list[str], targets: list[str],
+                   objdir: Path, timeout: int = 900) -> tuple[bool, str]:
+    """Run `ghc -fno-code` over explicit targets; return (ok, stderr).
+
+    Native typecheck pass: catches every SourceError the frontend
+    batch would die whole on (parse/CPP/import/type errors), while
+    frontend-specific lowering refusals stay per-module (rc=3) and out
+    of scope here.
+    """
+    try:
+        proc = subprocess.run(
+            [*argv_base, "-fno-code", "-outputdir", str(objdir),
+             *targets],
+            capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False, "typecheck timeout"
+    return proc.returncode == 0, proc.stderr
+
+
+_MISSING_MOD_RE = re.compile(r"Could not find module .?([A-Za-z0-9_.']+)")
+_FILE_ERROR_RE = re.compile(r"^(\S+\.hs):\d+:\d+:\s*error", re.M)
+
+
+def _oracle_modules(workdir: Path) -> set[str]:
+    """Module names provided by the oracle's installed packages.
+
+    Scanned once from the installed `.hi` files and cached in the
+    workdir (the store is immutable, so the cache never goes stale).
+    """
+    cache = workdir / "oracle_modules.json"
+    if cache.is_file():
+        try:
+            return set(json.loads(cache.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+    lib = (ORACLE / "stage2/store/host/aarch64-apple-darwin/lib")
+    mods: set[str] = set()
+    if lib.is_dir():
+        for hi in lib.rglob("*.hi"):
+            parts = hi.relative_to(lib).parts[1:]
+            mods.add(".".join(parts)[:-3])
+    workdir.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(sorted(mods)), encoding="utf-8")
+    return mods
+
+
+def derive_sound_targets(spec: UnitSpec, workdir: Path) -> dict[str, object]:
+    """Prune modules that cannot survive the batch downsweep.
+
+    A frontend batch dies whole (rc=1, zero docs) when any home module
+    in its transitive closure fails parsing, CPP, or import
+    resolution, so the batch must only SEE sound modules. This loop
+    copies the package-owned roots aside, then repeatedly runs the
+    native oracle downsweep (`ghc -M`, same flags and -i path) and
+    drops exactly the modules the real preprocessor blames:
+
+    - a file-level error names its module directly;
+    - a missing module is blamed on its importers only after `ghc -E`
+      proves the importing edge is guard-active.
+
+    Returns {extra_excluded, rounds, notes}; mutates spec (modules,
+    excluded, src_dirs) on success.
+    """
+    notes: list[str] = []
+    oracle_mods = _oracle_modules(workdir)
+    present = static_home_imports(spec.src_dirs)
+    owned = {m for m in present
+             if any((r / (m.replace(".", "/") + ".hs")).is_file()
+                    for r in spec.prune_roots)}
+    # Candidates in cabal order: live modules plus owned seeds (seeds
+    # left over from static analysis re-enter only if validated).
+    candidates = ([*spec.modules]
+                  + [s for s in spec.excluded if s in owned
+                     and s not in spec.modules])
+    missing_home = [m for m in candidates
+                    if not any((r / (m.replace(".", "/") + ".hs")).is_file()
+                               for r in spec.src_dirs)]
+    if missing_home:
+        notes.append(f"missing sources (never synthesized): "
+                     f"{sorted(missing_home)}")
+    cache_path = workdir / "pruned" / f"{spec.out_name}.json"
+    cache_key = json.dumps({
+        "modules": sorted(candidates),
+        "flags": spec.flags, "extra_flags": spec.extra_flags,
+        "src_dirs": sorted(str(d) for d in spec.src_dirs),
+        "deps": sorted(DEP_SDIST.items()),
+        "shadow_hide": sorted(SYNTAX_SHADOW_HIDE),
+        "install_version": INSTALL_VERSION,
+    }, sort_keys=True)
+    prune_dir = workdir / "pruned" / spec.out_name
+    if cache_path.is_file():
+        try:
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cached = {}
+        markers_ok = True
+        for shadow_name, recorded in (
+                cached.get("shadow_hide", {}) or {}).items():
+            marker = (workdir / "shadow-pruned" / shadow_name
+                      / ".eco-shadow")
+            try:
+                live = sorted(marker.read_text(encoding="utf-8").split())
+            except OSError:
+                live = []
+            if live != sorted(recorded):
+                markers_ok = False
+                notes.append(f"shadow hides drifted for {shadow_name}; "
+                             f"re-deriving")
+                break
+        if (cached.get("key") == cache_key and markers_ok and
+                all((prune_dir / r.name).is_dir() or not cached.get("extra")
+                    for r in spec.prune_roots)):
+            extra = set(cached.get("extra", []))
+            notes.append(f"prune cache hit "
+                         f"(rounds={cached.get('rounds', '?')})")
+            if extra:
+                spec.modules = [m for m in candidates if m not in extra]
+                spec.excluded = sorted(set(spec.excluded) | extra)
+                spec.src_dirs = [
+                    prune_dir / r.name if r in spec.prune_roots else r
+                    for r in spec.src_dirs]
+            return {"extra_excluded": sorted(extra),
+                    "rounds": cached.get("rounds", 0),
+                    "notes": notes + cached.get("notes", [])}
+    extra: set[str] = set()
+    # Seed validation: a seed counts only if the real preprocessor
+    # keeps one of its statically-dead imports (guarded seeds drop).
+    argv0 = _batch_cpp_argv(spec, [])
+    for seed in sorted(set(spec.excluded) & owned):
+        path = next((r / (seed.replace(".", "/") + ".hs"))
+                    for r in spec.prune_roots
+                    if (r / (seed.replace(".", "/") + ".hs")).is_file())
+        ok, out = _ghc_preprocess(argv0, path)
+        dead_seen = {i for i in present.get(seed, set())
+                     if i not in present and i not in oracle_mods}
+        if ok and not any(re.search(
+                rf"^import\s+(?:qualified\s+)?{re.escape(i)}\b", out, re.M)
+                          for i in dead_seen):
+            notes.append(f"seed {seed} imports only guarded-away "
+                         f"modules; un-excluded")
+        else:
+            extra.add(seed)
+    # Pruned copy of the owned roots (shadows/gens stay live).
+    if prune_dir.is_dir():
+        shutil.rmtree(prune_dir)
+    prune_dir.mkdir(parents=True, exist_ok=True)
+    root_map: dict[Path, Path] = {}
+    for root in spec.prune_roots:
+        dest = prune_dir / root.name
+        shutil.copytree(root, dest)
+        # Store sources are read-only; the copy must be deletable.
+        for p in [dest, *dest.rglob("*")]:
+            try:
+                p.chmod(0o755 if p.is_dir() else 0o644)
+            except OSError:
+                pass
+        root_map[root] = dest
+    rounds = 0
+
+    def round_inputs() -> tuple[list[str], list[str]]:
+        """Batch argv + pruned-copy targets for the current extra set."""
+        live = sorted(m for m in candidates if m not in extra)
+        argv = [a for a in _batch_cpp_argv(spec, [])
+                if not any(a == f"-i{r}" for r in spec.prune_roots)]
+        # Point the owned roots at their pruned copies.
+        argv += [f"-i{root_map[r]}" for r in spec.prune_roots
+                 if r in root_map]
+        for root in spec.prune_roots:
+            if root in root_map:
+                argv += ([f"-I{root_map[root] / 'include'}"]
+                         if (root_map[root] / "include").is_dir() else [])
+        seen_targets: set[str] = set()
+        targets: list[str] = []
+        for m in live:
+            for r in spec.prune_roots:
+                if r not in root_map:
+                    continue
+                cand = root_map[r] / (m.replace(".", "/") + ".hs")
+                if cand.is_file() and str(cand) not in seen_targets:
+                    seen_targets.add(str(cand))
+                    targets.append(str(cand))
+        return argv, targets
+
+    def owned_module_of(path: Path) -> str | None:
+        """Map a pruned-copy file to its owned module, if any."""
+        for _root, dest in root_map.items():
+            try:
+                return ".".join(path.relative_to(dest).parts)[:-3]
+            except ValueError:
+                continue
+        return None
+
+    def blame_missing(miss: str, live: list[str], argv: list[str]) -> bool:
+        """Exclude exactly the guard-active importers of miss."""
+        importers = sorted(m for m, im in present.items()
+                           if miss in im and m in live
+                           and m not in extra)
+        if not importers:
+            notes.append(f"round {rounds}: missing {miss} blamed "
+                         f"on nobody (dangling edge)")
+            return False
+        hit_any = False
+        for imp in importers:
+            rel = imp.replace(".", "/") + ".hs"
+            hits = ([root_map[r] / rel for r in spec.prune_roots
+                     if r in root_map]
+                    + [r / rel for r in spec.src_dirs
+                       if r not in spec.prune_roots])
+            hit = next((d for d in hits if d.is_file()), None)
+            if hit is None:
+                notes.append(f"round {rounds}: importer {imp} "
+                             f"has no live file")
+                continue
+            ok_e, out_e = _ghc_preprocess(argv, hit)
+            if (not ok_e or re.search(
+                    rf"^import\s+(?:qualified\s+)?"
+                    rf"{re.escape(miss)}\b", out_e, re.M)):
+                if imp in owned and imp not in extra:
+                    extra.add(imp)
+                    notes.append(f"round {rounds}: {imp} needs "
+                                 f"missing {miss}")
+                    hit_any = True
+        return hit_any
+
+    def hide_shadow_file(def_loc: str) -> bool:
+        """Hide one shadow-copy file (it loses to its oracle twin)."""
+        p = Path(def_loc)
+        copy_root = shadow_copy_of(workdir, p)
+        if copy_root is None:
+            return False
+        try:
+            rel = str(p.relative_to(copy_root))
+        except ValueError:
+            return False
+        if not rel.endswith(".hs"):
+            return False
+        marker = copy_root / ".eco-shadow"
+        try:
+            current = marker.read_text(encoding="utf-8").split()
+        except OSError:
+            current = []
+        if rel not in current:
+            current.append(rel)
+            marker.write_text("\n".join(sorted(current)) + "\n",
+                              encoding="utf-8")
+        if p.is_file():
+            p.unlink()
+        notes.append(f"round {rounds}: shadow file hidden: {rel} "
+                     f"(oracle twin wins)")
+        return True
+
+    def fix_ambiguities(err: str) -> bool:
+        """Hide shadow sides of GHC-87543 clashes; else exclude user."""
+        progressed = False
+        blocks = re.split(
+            r"(?=^\S+\.hs:\d+:\d+: error: \[GHC-87543\])", err or "", flags=re.M)
+        for block in blocks[1:]:
+            user_m = _FILE_ERROR_RE.match(block)
+            if not user_m:
+                continue
+            user_file = Path(user_m.group(1))
+            defs = re.findall(
+                r"originally defined (?:in|at) ([^\s)]+)", block)
+            shadow_defs = [d.strip("'\"") for d in defs
+                           if shadow_copy_of(workdir, Path(d.strip("'\"")))
+                           is not None]
+            if shadow_defs:
+                if hide_shadow_file(shadow_defs[0]):
+                    progressed = True
+                continue
+            user_mod = owned_module_of(user_file)
+            if user_mod is not None and user_mod not in extra:
+                extra.add(user_mod)
+                notes.append(f"round {rounds}: {user_mod} has an "
+                             f"unresolvable ambiguity (no shadow side)")
+                progressed = True
+            else:
+                notes.append(f"round {rounds}: ambiguity outside owned "
+                             f"modules: {user_file}")
+        return progressed
+
+    while True:
+        rounds += 1
+        if rounds > 60:
+            notes.append("round cap reached; keeping current set")
+            break
+        argv, targets = round_inputs()
+        live = sorted(m for m in candidates if m not in extra)
+        ok, err = _ghc_downsweep(argv, targets)
+        if ok:
+            notes.append(f"downsweep sound after {rounds} round(s)")
+            break
+        missing = set(_MISSING_MOD_RE.findall(err or ""))
+        file_errs = set(_FILE_ERROR_RE.findall(err or ""))
+        progressed = False
+        if fix_ambiguities(err or ""):
+            progressed = True
+        for f in sorted(file_errs):
+            mod = owned_module_of(Path(f))
+            if mod is not None and mod not in extra:
+                # A module whose own file fails CPP can never compile.
+                extra.add(mod)
+                notes.append(f"round {rounds}: {mod} fails own CPP")
+                progressed = True
+            elif mod is None:
+                if hide_shadow_file(f):
+                    progressed = True
+                else:
+                    notes.append(f"round {rounds}: shadow/gen file fails "
+                                 f"CPP: {f}")
+        for miss in sorted(missing):
+            if blame_missing(miss, live, argv):
+                progressed = True
+        for mod in sorted(extra):
+            for _root, dest in root_map.items():
+                victim = dest / (mod.replace(".", "/") + ".hs")
+                if victim.is_file():
+                    victim.unlink()
+        if not progressed:
+            notes.append(f"round {rounds}: no progress; stderr tail: "
+                         f"{(err or '')[-500:]}")
+            break
+    # Phase 2: native typecheck. Anything left that the real batch
+    # would die whole on (parse/CPP/import/type errors) is excluded
+    # (owned) or hidden (shadow) here; frontend lowering refusals stay
+    # per-module and out of scope.
+    import tempfile
+    while True:
+        rounds += 1
+        if rounds > 60:
+            notes.append("round cap reached; keeping current set")
+            break
+        argv, targets = round_inputs()
+        live = sorted(m for m in candidates if m not in extra)
+        with tempfile.TemporaryDirectory(prefix="eco-typecheck-") as tmp:
+            ok, err = _ghc_typecheck(argv, targets, Path(tmp))
+        if ok:
+            notes.append(f"typecheck sound after {rounds} round(s)")
+            break
+        missing = set(_MISSING_MOD_RE.findall(err or ""))
+        file_errs = set(_FILE_ERROR_RE.findall(err or ""))
+        progressed = False
+        if fix_ambiguities(err or ""):
+            progressed = True
+        for f in sorted(file_errs):
+            mod = owned_module_of(Path(f))
+            if mod is not None and mod not in extra:
+                extra.add(mod)
+                notes.append(f"round {rounds}: {mod} fails typecheck")
+                progressed = True
+            elif mod is None:
+                if hide_shadow_file(f):
+                    progressed = True
+                else:
+                    notes.append(f"round {rounds}: unowned file fails "
+                                 f"typecheck: {f}")
+        for miss in sorted(missing):
+            if blame_missing(miss, live, argv):
+                progressed = True
+        for mod in sorted(extra):
+            for _root, dest in root_map.items():
+                victim = dest / (mod.replace(".", "/") + ".hs")
+                if victim.is_file():
+                    victim.unlink()
+        if not progressed:
+            notes.append(f"round {rounds}: no progress; stderr tail: "
+                         f"{(err or '')[-500:]}")
+            break
+    # Record the live shadow-hide state (loop-extended hides change
+    # shadow content, so the prune cache must track them).
+    shadow_hide: dict[str, list[str]] = {}
+    for shadow_name in ("Cabal-syntax-src", "Cabal-src"):
+        marker = workdir / "shadow-pruned" / shadow_name / ".eco-shadow"
+        try:
+            shadow_hide[shadow_name] = sorted(
+                marker.read_text(encoding="utf-8").split())
+        except OSError:
+            pass
+    if extra:
+        spec.modules = [m for m in candidates if m not in extra]
+        spec.excluded = sorted(set(spec.excluded) | extra)
+        spec.src_dirs = [root_map.get(r, r) for r in spec.src_dirs]
+        # Drop stale docs of pruned modules so slices never load them.
+        stale_dir = workdir / "jstg" / spec.out_name
+        for mod in sorted(extra):
+            stale = stale_dir / f"{mod}.jstg.json"
+            if stale.is_file():
+                stale.unlink()
+    else:
+        spec.modules = list(candidates)
+        # No pruning needed; keep the real tree (no copy drift).
+        shutil.rmtree(prune_dir, ignore_errors=True)
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps(
+        {"key": cache_key, "extra": sorted(extra), "rounds": rounds,
+         "shadow_hide": shadow_hide,
+         "notes": notes[-10:]}, indent=2), encoding="utf-8")
+    return {"extra_excluded": sorted(extra), "rounds": rounds,
+            "notes": notes}
+
+
+def compile_unit(frontend: Path, spec: UnitSpec, workdir: Path,
+                 rebuild: bool = False) -> dict[str, object]:
+    """Compile one unit batch; return a JSON-serializable record."""
+    started = time.time()
+    out_root = workdir / "jstg"
+    out_root.mkdir(parents=True, exist_ok=True)
+    out_dir = out_root / spec.out_name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # Optional per-spec preparation (e.g. extracting a pinned sdist
+    # whose sources join the home search path, or generating a macros
+    # header). Hooks mutate the spec in place.
+    prepare = getattr(spec, "prepare", None)
+    if prepare is not None:
+        prepare(workdir, spec)
+    prune_info: dict[str, object] = {"extra_excluded": [], "rounds": 0,
+                                     "notes": []}
+    if spec.prune_roots:
+        # A frontend batch dies whole when any home module in its
+        # transitive closure fails the downsweep, so prune to the
+        # oracle-validated sound set before resolving targets.
+        prune_info = derive_sound_targets(spec, workdir)
+    targets, missing_sources = spec.resolve_targets()
+    record: dict[str, object] = {
+        "unit": spec.unit_id,
+        "out_dir": spec.out_name,
+        "listed_modules": len(spec.modules),
+        "excluded_modules": spec.excluded,
+        "missing_sources": missing_sources,
+        "flags": spec.flags + spec.extra_flags,
+        "skipped": False,
+        "prune_extra_excluded": prune_info["extra_excluded"],
+        "prune_rounds": prune_info["rounds"],
+        "prune_notes": prune_info["notes"],
+        "src_dirs": [str(d) for d in spec.src_dirs],
+        "needs_home_sources": bool(spec.prune_roots),
+    }
+    if not rebuild and not missing_sources and up_to_date(out_dir, spec):
+        rec = validate_docs(out_dir, spec)
+        record.update({"skipped": True, "emitted": sorted(rec["ok"]),
+                       "failed": {}, "unemitted": sorted(rec["missing"]),
+                       "extra_docs": sorted(extra_valid_docs(out_dir, spec)),
+                       "rc": 0,
+                       "elapsed_s": round(time.time() - started, 1)})
+        return record
+    if not targets:
+        # No sources at all: emit nothing, report precisely.
+        record.update({"emitted": [], "failed": {}, "unemitted": [],
+                       "rc": None, "note": "no present sources, skipped",
+                       "elapsed_s": round(time.time() - started, 1)})
+        return record
+    # Partial batches compile the present sources; absent modules are
+    # reported as missing_sources (never synthesized).
+    with tempfile.TemporaryDirectory(prefix="eco-cabal-") as tmp:
+        stage = Path(tmp) / "out"
+        stage.mkdir()
+        obj = Path(tmp) / "obj"
+        obj.mkdir()
+        argv = [str(frontend), "--jstg-out", str(stage), "-O1", "-no-link",
+                "-this-unit-id", spec.unit_id, *spec.flags,
+                *spec.extra_flags]
+        for src in spec.src_dirs:
+            argv.append(f"-i{src}")
+            inc = src / "include"
+            if inc.is_dir():
+                argv.append(f"-I{inc}")
+        for inc in spec.include_dirs:
+            argv.append(f"-I{inc}")
+        if spec.opt_include is not None:
+            argv += ["-optP-include", f"-optP{spec.opt_include}"]
+        argv += ["-outputdir", str(obj), *targets]
+        try:
+            proc = subprocess.run(argv, capture_output=True, text=True,
+                                  timeout=FRONTEND_TIMEOUT)
+            rc: int | None = proc.returncode
+            stderr = proc.stderr
+        except subprocess.TimeoutExpired as exc:
+            rc, stderr = None, f"frontend timeout: {exc}"
+        record["rc"] = rc
+        record["frontend_stderr_tail"] = (stderr or "")[-2000:]
+        # Full stderr for diagnosis (the record keeps only the tail).
+        try:
+            log_dir = workdir / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / f"{spec.out_name}.stderr.txt").write_text(
+                stderr or "", encoding="utf-8")
+            record["frontend_stderr_log"] = (
+                f"logs/{spec.out_name}.stderr.txt")
+        except OSError:
+            pass
+        if rc == 0 or list(stage.glob("*.jstg.json")):
+            # rc 3 (per-module serialization refusal) still emits the
+            # healthy documents; move whatever was produced.
+            for path in sorted(stage.glob("*.jstg.json")):
+                shutil.move(str(path), str(out_dir / path.name))
+        # Drop shadowed foreign-unit docs (e.g. Cabal-syntax sources
+        # compiled home inside the Cabal batch for interface fidelity):
+        # they carry this batch's unit tag and must not pollute slices.
+        shadowed = sorted(getattr(spec, "shadow_drop", []))
+        dropped = []
+        for mod in shadowed:
+            path = out_dir / f"{mod}.jstg.json"
+            if path.is_file():
+                path.unlink()
+                dropped.append(mod)
+        record["shadow_dropped"] = dropped
+        rec = validate_docs(out_dir, spec)
+        record.update({"emitted": sorted(rec["ok"]),
+                       "failed": rec["corrupt"],
+                       "unemitted": sorted(rec["missing"]),
+                       "extra_docs": sorted(extra_valid_docs(out_dir, spec)),
+                       "elapsed_s": round(time.time() - started, 1)})
+    return record
+
+
+def build_all(frontend: Path, workdir: Path,
+              only: list[str] | None = None,
+              rebuild: bool = False) -> list[dict[str, object]]:
+    """Compile every (selected) unit batch; returns per-unit records."""
+    records = []
+    for spec in all_specs():
+        if only and spec.unit_id not in only:
+            continue
+        print(f"[eco] unit {spec.unit_id} ...", flush=True)
+        rec = compile_unit(frontend, spec, workdir, rebuild=rebuild)
+        print(f"[eco]   listed={rec['listed_modules']} "
+              f"emitted={len(rec['emitted'])} "  # type: ignore[index]
+              f"missing_src={len(rec['missing_sources'])} "  # type: ignore[index]
+              f"rc={rec['rc']}", flush=True)
+        records.append(rec)
+    return records
+
+
+# --------------------------------------------------------------------------
+# Vertical slices
+# --------------------------------------------------------------------------
+
+#: Slice name -> (Haskell Main source, units whose docs must be in the
+#: program, entry module). All slice Mains are compiled at -O1 with no
+#: -this-unit-id (unit ``main``), exactly like the upstream campaign's
+#: test Mains; cross-unit imports resolve to the installed oracle ``.hi``
+#: files, and agreement is same-unit-only so fresh eco docs admit.
+SLICES: dict[str, tuple[str, list[str]]] = {
+    "pretty": (r'''module Main (main) where
+
+import Prelude hiding ((<>))
+import Text.PrettyPrint.HughesPJ (Doc, render, text, (<>), ($$), nest)
+
+greeting :: Doc
+greeting = text "hello" <> text " " <> text "cabal"
+
+main :: IO ()
+main = do
+  putStrLn (render greeting)
+  putStrLn (render (nest 2 (text "pretty" $$ text "1.1.3.6")))
+''', ["pretty-1.1.3.6"]),
+    "filepath": (r'''module Main (main) where
+
+import System.FilePath ((</>), (<.>), takeDirectory, takeFileName,
+                         takeExtension, normalise, splitPath)
+
+main :: IO ()
+main = do
+  let p = "usr" </> "local" </> "bin" </> "cabal"
+  putStrLn (normalise (p </> ".." </> "lib"))
+  putStrLn (takeDirectory p)
+  putStrLn (takeFileName (p <.> "exe"))
+  putStrLn (takeExtension (p <.> "exe"))
+  print (splitPath p)
+''', ["filepath-1.5.4.0", "os-string-2.0.8"]),
+    "parsec": (r'''module Main (main) where
+
+import Text.Parsec (parse, many1, digit, char, sepBy, spaces)
+import Text.Parsec.String (Parser)
+
+number :: Parser Integer
+number = read <$> many1 digit
+
+expr :: Parser Integer
+expr = sum <$> sepBy number (spaces >> char '+' >> spaces)
+
+main :: IO ()
+main = do
+  print (parse expr "<slice>" "1+2+30")
+  print (parse expr "<slice>" "7 + 8")
+''', ["parsec-3.1.18.0"]),
+    "cabal-version": (r'''module Main (main) where
+
+import Distribution.Parsec (simpleParsec)
+import Distribution.Pretty (prettyShow)
+import Distribution.Types.Version (Version, mkVersion, versionNumbers)
+
+main :: IO ()
+main = do
+  let v317 = mkVersion [3, 17, 0, 0]
+  print (versionNumbers v317)
+  putStrLn (prettyShow v317)
+  print ((simpleParsec "3.17.0.0" :: Maybe Version) == Just v317)
+  print ((simpleParsec "oops" :: Maybe Version) == Nothing)
+''', ["Cabal-syntax-3.17.0.0", "pretty-1.1.3.6", "parsec-3.1.18.0",
+      "filepath-1.5.4.0", "os-string-2.0.8"]),
+    # Blocker-isolation slice: withinRange needs
+    # Distribution.Types.VersionRange.Internal, whose view-pattern
+    # matcher the frontend refuses to serialize
+    # ("representation not known: binder $j"). The native oracle leg
+    # runs; the JVM leg is expected to fail linking with the missing
+    # module named. See the report for the native reference outputs.
+    "cabal-versionrange": (r'''module Main (main) where
+
+import Distribution.Types.Version (mkVersion)
+import Distribution.Version (VersionRange, orLaterVersion, thisVersion,
+                             unionVersionRanges, withinRange)
+
+cabalRange :: VersionRange
+cabalRange = unionVersionRanges (thisVersion (mkVersion [3, 17]))
+                                 (orLaterVersion (mkVersion [3, 18]))
+
+main :: IO ()
+main = do
+  let v316 = mkVersion [3, 16, 0, 0]
+      v317 = mkVersion [3, 17, 0, 0]
+      v400 = mkVersion [4, 0, 0]
+  print (withinRange v316 cabalRange)
+  print (withinRange v317 cabalRange)
+  print (withinRange v400 cabalRange)
+''', ["Cabal-syntax-3.17.0.0", "pretty-1.1.3.6", "parsec-3.1.18.0",
+      "filepath-1.5.4.0", "os-string-2.0.8"]),
+    # Solver-constraint slice: real cabal-install-solver constraint
+    # construction, scope matching, and pretty-printing. Deliberately
+    # avoids VersionRange *evaluation* (withinRange and friends live in
+    # the blocked Internal module); no range values are built.
+    "cabal-solver": (r'''module Main (main) where
+
+import Distribution.Pretty (prettyShow)
+import Distribution.Solver.Types.PackageConstraint
+  (PackageConstraint(..), PackageProperty(..), scopeToplevel,
+   scopeToPackageName)
+import Distribution.Types.PackageName (mkPackageName)
+
+installedCabal :: PackageConstraint
+installedCabal = PackageConstraint
+  (scopeToplevel (mkPackageName "cabal-install"))
+  PackagePropertyInstalled
+
+sourceFoo :: PackageConstraint
+sourceFoo = PackageConstraint
+  (scopeToplevel (mkPackageName "foo"))
+  PackagePropertySource
+
+main :: IO ()
+main = do
+  putStrLn (prettyShow installedCabal)
+  putStrLn (prettyShow sourceFoo)
+  print (scopeToPackageName (scopeToplevel (mkPackageName "bar"))
+        == mkPackageName "bar")
+''', ["cabal-install-solver-3.17.0.0", "Cabal-syntax-3.17.0.0",
+      "pretty-1.1.3.6", "parsec-3.1.18.0", "filepath-1.5.4.0",
+      "os-string-2.0.8"]),
+    # CLI --version slice: the real install-lib Version module
+    # (cabalInstallVersion from the generated Paths_cabal_install plus
+    # the empty GIT_REV git hash) pretty-printed like `cabal --version`.
+    "cabal-version-cli": (r'''module Main (main) where
+
+import Distribution.Client.Version (cabalInstallGitInfo,
+                                    cabalInstallVersion)
+import Distribution.Pretty (prettyShow)
+
+main :: IO ()
+main = do
+  putStrLn ("cabal-install version " ++ prettyShow cabalInstallVersion)
+  putStrLn ("git info: " ++ cabalInstallGitInfo)
+''', ["cabal-install-3.17.0.0", "Cabal-syntax-3.17.0.0",
+      "pretty-1.1.3.6", "parsec-3.1.18.0", "filepath-1.5.4.0",
+      "os-string-2.0.8"]),
+}
+
+
+def native_oracle_output(main_src: str, staging: Path,
+                         idirs: list[str] | None = None,
+                         flags: list[str] | None = None
+                         ) -> tuple[bool, bytes, str]:
+    """Run a slice Main with the oracle interpreter (differential oracle).
+
+    Native codegen linking is unavailable in this bare environment (no
+    system libiconv/SDK), so the oracle runs via ``ghc --run`` — same
+    compiler, same installed libraries, same semantics. Units that are
+    not installed in the oracle (solver, install) compile from the
+    recorded home sources (the same -i path the frontend batch used).
+    Returns (ok, stdout, detail).
+    """
+    staging.mkdir(parents=True, exist_ok=True)
+    main_hs = staging / "Main.hs"
+    main_hs.write_text(main_src, encoding="utf-8")
+    argv = [str(ORACLE_GHC)]
+    for flag in flags or []:
+        if flag.startswith("-X") or flag.startswith("-D"):
+            argv.append(flag)
+    for idir in idirs or []:
+        argv.append(f"-i{idir}")
+    argv += ["--run", str(main_hs)]
+    try:
+        proc = subprocess.run(
+            argv,
+            capture_output=True, timeout=RUNTIME_TIMEOUT,
+            cwd=str(staging))
+    except subprocess.TimeoutExpired:
+        return False, b"", "native oracle timeout"
+    if proc.returncode != 0:
+        return False, b"", f"native oracle rc={proc.returncode}: " \
+            + proc.stderr.decode("utf-8", "replace")[-1000:]
+    return True, proc.stdout, ""
+
+
+def emit_main_doc(frontend: Path, main_src: str,
+                  staging: Path,
+                  idirs: list[str] | None = None,
+                  flags: list[str] | None = None) -> tuple[Path | None, str]:
+    """Emit a slice Main's ``.jstg.json`` via the frontend at -O1."""
+    src_dir = staging / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "Main.hs").write_text(main_src, encoding="utf-8")
+    out_dir = staging / "jstg"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    obj_dir = staging / "obj"
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    argv = [str(frontend), "--jstg-out", str(out_dir), "-O1", "-no-link",
+            "-XHaskell2010", f"-i{src_dir}"]
+    for flag in flags or []:
+        if flag.startswith("-X") or flag.startswith("-D"):
+            argv.append(flag)
+    for idir in idirs or []:
+        argv.append(f"-i{idir}")
+    argv += ["-outputdir", str(obj_dir), str(src_dir / "Main.hs")]
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True,
+                              timeout=FRONTEND_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None, "frontend timeout"
+    doc = out_dir / "Main.jstg.json"
+    if doc.is_file():
+        # rc=3 (contained lowering refusal, e.g. VersionRange.Internal)
+        # still yields a usable Main doc; the link step names the
+        # missing module precisely.
+        if proc.returncode != 0:
+            return doc, f"frontend rc={proc.returncode} (Main emitted): " \
+                + proc.stderr[-500:]
+        return doc, ""
+    return None, f"frontend rc={proc.returncode}: " \
+        + proc.stderr[-1500:]
+
+
+class BatchDriver:
+    """Persistent warm-JVM batch compiler (stdin/stdout JSON protocol)."""
+
+    def __init__(self, build_root: Path) -> None:
+        self.build_root = build_root
+        self.proc: subprocess.Popen[str] | None = None
+        self.info: dict[str, object] = {}
+
+    def start(self) -> dict[str, object]:
+        cp = (f"{self.build_root}/jvm/rts:{self.build_root}/jvm/compiler:"
+              f"{self.build_root}/jvm/compiler-test")
+        java = os.environ.get("JAVA_HOME", "")
+        java_bin = f"{java}/bin/java" if java else str(TEMURIN_JAVA)
+        self.proc = subprocess.Popen(
+            # 6g: single Cabal-syntax docs (e.g. the license tables)
+            # approach 9MB of JSON and the driver's DOM parser
+            # materializes them; one slice driver at a time.
+            [java_bin, "-Xmx6g", "-XX:ActiveProcessorCount=4",
+             f"-Djava.io.tmpdir={self.build_root}/tmp",
+             "-cp", cp, "ghcjvm.compiler.UpstreamTestsuiteBatchDriver"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, bufsize=1,
+            start_new_session=True)
+        line = self._readline(DRIVER_TIMEOUT)
+        try:
+            ready = json.loads(line)
+        except ValueError:
+            raise RuntimeError(
+                f"driver startup produced no READY line: {line[:200]}")
+        if ready.get("event") != "ready":
+            raise RuntimeError(f"driver fatal at startup: {ready}")
+        self.info = ready
+        return ready
+
+    def _readline(self, timeout: float) -> str:
+        assert self.proc is not None and self.proc.stdout is not None
+        holder: queue.Queue[str] = queue.Queue()
+        threading.Thread(
+            target=lambda: holder.put(self.proc.stdout.readline()),
+            daemon=True).start()
+        try:
+            line = holder.get(timeout=timeout)
+        except queue.Empty:
+            raise RuntimeError("driver read timed out")
+        if line == "":
+            raise RuntimeError("driver exited (EOF on stdout)")
+        return line
+
+    def compile(self, slice_id: str, jstg: list[Path],
+                out_jar: Path) -> dict[str, object]:
+        """Compile one program; returns the driver's result object."""
+        assert self.proc is not None and self.proc.stdin is not None
+        req = json.dumps({"id": slice_id,
+                          "jstg": [str(p) for p in jstg],
+                          "out": str(out_jar)})
+        self.proc.stdin.write(req + "\n")
+        self.proc.stdin.flush()
+        line = self._readline(DRIVER_TIMEOUT)
+        try:
+            res = json.loads(line)
+        except ValueError:
+            raise RuntimeError(f"driver bad response: {line[:200]}")
+        if res.get("id") != slice_id:
+            raise RuntimeError(
+                f"driver id mismatch: want {slice_id} got {res.get('id')}")
+        return res
+
+    def stop(self) -> None:
+        """Terminate the owned driver process group (cleanup only)."""
+        if self.proc is None:
+            return
+        try:
+            assert self.proc.stdin is not None
+            self.proc.stdin.write(json.dumps({"cmd": "quit"}) + "\n")
+            self.proc.stdin.flush()
+            self.proc.wait(timeout=30)
+        except Exception:  # noqa: BLE001 -- best-effort cleanup
+            try:
+                self.proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        finally:
+            self.proc = None
+
+
+def run_rts(java_bin: str, rts_jar: str, bc_jar: str, posi_lib: str,
+            program_jar: Path, entry: str,
+            rundir: Path) -> tuple[int, bytes, str]:
+    """Run one compiled program under ``ghcjvm.rts.Main`` (argv, bounded)."""
+    argv = [java_bin, "--enable-native-access=ALL-UNNAMED",
+            f"-Dghcjvm.posi.lib={posi_lib}", "-Xmx1g",
+            "-XX:ActiveProcessorCount=4",
+            "-cp", f"{rts_jar}:{bc_jar}", "ghcjvm.rts.Main",
+            "--profile", "native", "--io", str(program_jar), entry]
+    try:
+        proc = subprocess.run(argv, capture_output=True,
+                              timeout=RUNTIME_TIMEOUT, cwd=str(rundir))
+    except subprocess.TimeoutExpired:
+        return 124, b"", f"runtime timeout after {RUNTIME_TIMEOUT}s"
+    err = proc.stderr.decode("utf-8", "replace")
+    return proc.returncode, proc.stdout, err
+
+
+def doc_module(doc: Path) -> str:
+    """Module name for an emitted ``<Module>.jstg.json`` document."""
+    name = doc.name
+    if name.endswith(".jstg.json"):
+        return name[:-len(".jstg.json")]
+    return doc.stem
+
+
+def eco_docs_for(units: list[str], workdir: Path) -> tuple[list[Path],
+                                                          list[str]]:
+    """Collect emitted eco docs for the named units; list absent units."""
+    docs: list[Path] = []
+    absent: list[str] = []
+    for unit in units:
+        unit_dir = workdir / "jstg" / unit
+        found = sorted(unit_dir.glob("*.jstg.json")) if unit_dir.is_dir() \
+            else []
+        if not found:
+            absent.append(unit)
+        docs.extend(found)
+    return docs, absent
+
+
+def eco_docs_closure(main_hs: Path, units: list[str], workdir: Path,
+                     idirs: list[str], flags: list[str]
+                     ) -> tuple[list[Path], list[str], list[str]]:
+    """Collect exactly the eco docs reachable from a slice Main.
+
+    Runs the oracle downsweep (``ghc -M``) over the Main with the same
+    -i path the batch used, then maps closure modules to emitted docs
+    in the slice units' dirs. Returns (docs, missing_modules,
+    closure_modules). A whole-unit glob would admit mutually
+    inconsistent docs (e.g. install-batch Orphans compiled against the
+    oracle Structured twin next to syntax-batch snapshot Structured)
+    and multi-megabyte tables the driver cannot parse in budget.
+    """
+    import os
+    import tempfile
+    main_hs = Path(os.path.abspath(main_hs))
+    idirs = [os.path.abspath(d) for d in idirs]
+    dep_text = ""
+    try:
+        with tempfile.NamedTemporaryFile(prefix="eco-deps-",
+                                         suffix=".mk",
+                                         delete=False) as tmp:
+            depfile = tmp.name
+        proc = subprocess.run(
+            [str(ORACLE_GHC),
+             *(f for f in flags
+               if f.startswith("-X") or f.startswith("-D")),
+             *(f"-i{d}" for d in idirs),
+             "-M", "-dep-makefile", depfile, str(main_hs)],
+            capture_output=True, text=True, timeout=120)
+        if proc.returncode == 0:
+            try:
+                with open(depfile, encoding="utf-8") as fh:
+                    dep_text = fh.read()
+            except OSError:
+                dep_text = ""
+    except subprocess.TimeoutExpired:
+        return [], [], []
+    finally:
+        try:
+            os.unlink(depfile)
+        except (OSError, NameError):
+            pass
+    if not dep_text:
+        return [], [], []
+    dep_paths: list[str] = []
+    for line in dep_text.splitlines():
+        line = line.strip()
+        if line.startswith("#") or ":" not in line:
+            continue
+        _target, _, deps = line.partition(":")
+        dep_paths.extend(d for d in deps.split() if d.endswith(".hs"))
+    # Prerequisites print cwd-relative; resolve against this process'
+    # cwd (the -M subprocess inherits it).
+    dep_paths = [d if os.path.isabs(d) else os.path.abspath(d)
+                 for d in dep_paths]
+    closure: list[str] = []
+    seen: set[str] = set()
+    for dep in dep_paths:
+        mod = None
+        for idir in idirs:
+            try:
+                rel = Path(dep).relative_to(idir)
+            except ValueError:
+                continue
+            if rel.suffix == ".hs" and rel.parts[0] != "..":
+                mod = ".".join(rel.parts)[:-3]
+                break
+        if mod is None:
+            stem = Path(dep).stem
+            mod = stem
+        if mod and mod not in seen:
+            seen.add(mod)
+            closure.append(mod)
+    by_module: dict[str, Path] = {}
+    for unit in units:
+        unit_dir = workdir / "jstg" / unit
+        if not unit_dir.is_dir():
+            continue
+        for doc in unit_dir.glob("*.jstg.json"):
+            by_module.setdefault(doc_module(doc), doc)
+    docs = [by_module[m] for m in closure if m in by_module]
+    missing = [m for m in closure if m not in by_module
+               and m != "Main"]
+    return docs, missing, closure
+
+
+def run_slice(frontend: Path, workdir: Path, name: str, main_src: str,
+              units: list[str],
+              driver: BatchDriver | None,
+              driver_error: str = "") -> dict[str, object]:
+    """Run one vertical slice end-to-end; return a JSON-serializable record.
+
+    Verdicts: ``MATCH`` (JVM stdout byte-identical to the oracle),
+    ``MISMATCH`` (both ran, outputs differ), ``JVM_FAIL`` (oracle ran,
+    JVM side failed), ``ORACLE_FAIL`` (oracle itself failed),
+    ``SKIPPED`` (missing toolchain or eco docs).
+    """
+    started = time.time()
+    rec: dict[str, object] = {"slice": name, "units": units}
+    staging = workdir / "slices" / name
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
+    # Home sources for units the oracle does not install (recorded at
+    # build time); installed units resolve via the oracle package db.
+    oracle_idirs: list[str] = []
+    oracle_flags: list[str] = []
+    try:
+        built = json.loads((workdir / "results.json").read_text(
+            encoding="utf-8"))
+    except (OSError, ValueError):
+        built = {}
+    for u in (built.get("units", []) or []):
+        if (u.get("out_dir") in units or u.get("unit") in units) \
+                and u.get("needs_home_sources"):
+            oracle_idirs.extend(str(d) for d in u.get("src_dirs", []))
+            oracle_flags.extend(str(f) for f in u.get("flags", []))
+    ok, expected, detail = native_oracle_output(
+        main_src, staging / "native",
+        idirs=sorted(set(oracle_idirs)),
+        flags=sorted(set(oracle_flags)))
+    rec["oracle_ok"] = ok
+    if not ok:
+        rec.update({"verdict": "ORACLE_FAIL", "detail": detail,
+                    "elapsed_s": round(time.time() - started, 1)})
+        return rec
+    rec["oracle_stdout"] = expected.decode("utf-8", "replace")
+    main_doc, detail = emit_main_doc(frontend, main_src, staging / "jvm",
+                                     idirs=oracle_idirs, flags=oracle_flags)
+    if main_doc is None:
+        rec.update({"verdict": "JVM_FAIL", "detail": f"emit: {detail}",
+                    "elapsed_s": round(time.time() - started, 1)})
+        return rec
+    if detail:
+        rec["emit_note"] = detail
+    home_units: list[str] = []
+    try:
+        built2 = json.loads((workdir / "results.json").read_text(
+            encoding="utf-8"))
+    except (OSError, ValueError):
+        built2 = {}
+    for u in (built2.get("units", []) or []):
+        if (u.get("out_dir") in units or u.get("unit") in units) \
+                and u.get("needs_home_sources"):
+            home_units.append(str(u.get("out_dir")))
+    glob_units = [u for u in units if u not in home_units]
+    eco_docs, glob_absent = eco_docs_for(glob_units, workdir)
+    if glob_absent:
+        rec.update({"verdict": "SKIPPED",
+                    "detail": f"missing eco docs for units: {glob_absent}",
+                    "elapsed_s": round(time.time() - started, 1)})
+        return rec
+    if home_units:
+        # Home-source units (solver, install): the emit above compiled
+        # the whole home closure under unit ``main``; the program uses
+        # those staging docs (single consistent unit tag) plus only the
+        # globbed docs no staging doc shadows.
+        try:
+            staged = {doc_module(p): p for p in
+                      (staging / "jvm" / "jstg").glob("*.jstg.json")
+                      if doc_module(p) != "Main"}
+        except OSError:
+            staged = {}
+        eco_docs = [d for d in eco_docs if doc_module(d) not in staged]
+        eco_docs = list(eco_docs) + sorted(
+            staged.values(), key=lambda p: p.name)
+        rec["staged_home_docs"] = sorted(staged)
+        # Diagnostic only: which closure modules lack any doc in the
+        # program (globbed eco-unit docs plus the staged home docs
+        # above). Anything remaining is absent from the program and
+        # merely tolerated because the executed path never needs it
+        # (e.g. the unemittable Internal module).
+        _, missing_mods, closure_mods = eco_docs_closure(
+            staging / "native" / "Main.hs", home_units, workdir,
+            oracle_idirs, oracle_flags)
+        rec["closure_modules"] = closure_mods
+        rec["missing_docs"] = [m for m in missing_mods
+                               if m not in staged]
+    unit_dirs_absent = [u for u in units
+                        if not (workdir / "jstg" / u).is_dir()]
+    if unit_dirs_absent:
+        rec.update({"verdict": "SKIPPED",
+                    "detail": f"missing eco docs for units: "
+                    f"{unit_dirs_absent}",
+                    "elapsed_s": round(time.time() - started, 1)})
+        return rec
+    if driver is None:
+        rec.update({"verdict": "SKIPPED",
+                    "detail": f"no JVM toolchain: "
+                    f"{driver_error or 'build root absent'}",
+                    "elapsed_s": round(time.time() - started, 1)})
+        return rec
+    jar = staging / "jvm" / "program.jar"
+    try:
+        res = driver.compile(f"eco-{name}", [main_doc, *eco_docs], jar)
+    except (RuntimeError, OSError) as exc:
+        rec.update({"verdict": "JVM_FAIL", "detail": f"compile: {exc}",
+                    "elapsed_s": round(time.time() - started, 1)})
+        return rec
+    rec["lower_status"] = res.get("status")
+    rec["lower_refused"] = res.get("refused", [])
+    rec["lower_modules"] = res.get("modules", [])
+    if res.get("status") != "ok":
+        rec.update({"verdict": "JVM_FAIL",
+                    "detail": f"lower: {res.get('status')}: "
+                    f"{str(res.get('message', ''))[:300]}",
+                    "elapsed_s": round(time.time() - started, 1)})
+        return rec
+    info = driver.info
+    java_home = os.environ.get("JAVA_HOME", "")
+    java_bin = (f"{java_home}/bin/java" if java_home else str(TEMURIN_JAVA))
+    (staging / "run").mkdir(parents=True, exist_ok=True)
+    rc, actual, err = run_rts(java_bin, str(info["rts_jar"]),
+                              str(info["bc_jar"]), str(info["posi_lib"]),
+                              jar, "Main.main", staging / "run")
+    rec["jvm_rc"] = rc
+    rec["jvm_stdout"] = actual.decode("utf-8", "replace")
+    if rc != 0:
+        rec.update({"verdict": "JVM_FAIL",
+                    "detail": f"rts rc={rc}: {err[-300:]}",
+                    "elapsed_s": round(time.time() - started, 1)})
+        return rec
+    if actual == expected:
+        rec.update({"verdict": "MATCH", "detail": "byte-identical",
+                    "elapsed_s": round(time.time() - started, 1)})
+    else:
+        rec.update({"verdict": "MISMATCH",
+                    "detail": f"oracle={expected!r} jvm={actual!r}",
+                    "elapsed_s": round(time.time() - started, 1)})
+    return rec
+
+
+def run_slices(frontend: Path, workdir: Path, build_root: Path | None,
+               only: list[str] | None = None) -> list[dict[str, object]]:
+    """Run every (selected) vertical slice; returns per-slice records."""
+    records: list[dict[str, object]] = []
+    driver: BatchDriver | None = None
+    driver_error = ""
+    if build_root is not None:
+        try:
+            driver = BatchDriver(build_root)
+            driver.start()
+        except (RuntimeError, OSError) as exc:
+            driver_error = str(exc)
+            print(f"[eco] JVM driver unavailable: {exc}", flush=True)
+            driver = None
+    else:
+        driver_error = "no JVM build root found"
+    try:
+        for name, (main_src, units) in SLICES.items():
+            if only and name not in only:
+                continue
+            print(f"[eco] slice {name} ...", flush=True)
+            rec = run_slice(frontend, workdir, name, main_src, units,
+                            driver, driver_error)
+            print(f"[eco]   verdict={rec['verdict']} "
+                  f"detail={rec['detail']}", flush=True)
+            records.append(rec)
+    finally:
+        if driver is not None:
+            driver.stop()
+    return records
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+def default_workdir() -> Path:
+    """Work directory for emitted docs, slices, and results."""
+    return ROOT / ".build/eco-cabal-install"
+
+
+def write_results(workdir: Path,
+                  units: list[dict[str, object]],
+                  slices: list[dict[str, object]]) -> Path:
+    """Write the machine-readable summary consumed by the report/tests.
+
+    Merges with any existing results.json so ``build --only`` and
+    ``slices`` runs never wipe records from other runs; entries are
+    replaced by out dir / slice name -- except that a ``SKIPPED``
+    record (toolchain unavailable, docs absent) never replaces an
+    existing terminal verdict (MATCH/MISMATCH/JVM_FAIL/ORACLE_FAIL):
+    a run that could not even attempt the slice carries no new
+    evidence.
+    """
+    TERMINAL = {"MATCH", "MISMATCH", "JVM_FAIL", "ORACLE_FAIL"}
+    merged_units = {str(u.get("out_dir")): u for u in units}
+    merged_slices = {str(s.get("slice")): s for s in slices}
+    skipped_slices = {k for k, s in merged_slices.items()
+                      if s.get("verdict") == "SKIPPED"}
+    path = workdir / "results.json"
+    if path.is_file():
+        try:
+            old = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            old = {}
+        for u in old.get("units", []) or []:
+            merged_units.setdefault(str(u.get("out_dir")), u)
+        for s in old.get("slices", []) or []:
+            key = str(s.get("slice"))
+            if key in skipped_slices and s.get("verdict") in TERMINAL:
+                # New run skipped; keep the previous terminal verdict.
+                merged_slices[key] = s
+            else:
+                merged_slices.setdefault(key, s)
+    units = [merged_units[k] for k in sorted(merged_units)]
+    slices = [merged_slices[k] for k in sorted(merged_slices)]
+    summary = {
+        "tool": TOOL,
+        "tool_version": TOOL_VERSION,
+        "units": units,
+        "slices": slices,
+        "totals": {
+            "units": len(units),
+            "listed_modules": sum(
+                int(u.get("listed_modules", 0)) for u in units),
+            "emitted_docs": sum(len(u.get("emitted", []))
+                                + len(u.get("extra_docs", []))
+                                for u in units),
+            "slices": len(slices),
+            "slice_match": sum(
+                1 for s in slices if s.get("verdict") == "MATCH"),
+        },
+    }
+    path = workdir / "results.json"
+    path.write_text(json.dumps(summary, indent=1, sort_keys=True) + "\n",
+                    encoding="utf-8")
+    return path
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI: ``build`` units, ``slices`` vertical runs, ``all`` both."""
+    parser = argparse.ArgumentParser(
+        description="WT-3 cabal-install ecosystem builder & slice runner")
+    parser.add_argument("command", nargs="?", default="all",
+                        choices=["build", "slices", "all"],
+                        help="what to run")
+    parser.add_argument("--workdir", default=str(default_workdir()),
+                        help="output directory")
+    parser.add_argument("--frontend", default=None,
+                        help="ghc-jvm-frontend binary path")
+    parser.add_argument("--build-root", default=None,
+                        help="built JVM toolchain dir (JVM slices only)")
+    parser.add_argument("--only", default=None,
+                        help="comma-separated unit ids or slice names")
+    parser.add_argument("--rebuild", action="store_true",
+                        help="force recompilation of up-to-date batches")
+    args = parser.parse_args(argv)
+
+    frontend = resolve_frontend(args.frontend)
+    workdir = Path(args.workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    only = args.only.split(",") if args.only else None
+
+    unit_records: list[dict[str, object]] = []
+    slice_records: list[dict[str, object]] = []
+    if args.command in ("build", "all"):
+        unit_records = build_all(frontend, workdir, only=only,
+                                 rebuild=args.rebuild)
+    if args.command in ("slices", "all"):
+        build_root = resolve_build_root(args.build_root)
+        if build_root is None:
+            print("[eco] no JVM toolchain dir: JVM slices skipped",
+                  flush=True)
+        needed = {u for _, (_, units) in SLICES.items() for u in units}
+        existing = {str(u.get("unit")) for u in unit_records}
+        missing_units = [u for u in needed
+                         if u not in existing
+                         and not (workdir / "jstg" / u).is_dir()]
+        if missing_units:
+            keep = [u for u in missing_units
+                    if only is None or u in only]
+            unit_records += build_all(frontend, workdir,
+                                      only=keep or None,
+                                      rebuild=args.rebuild)
+        slice_records = run_slices(frontend, workdir, build_root, only=only)
+    results = write_results(workdir, unit_records, slice_records)
+    print(f"[eco] results: {results}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
