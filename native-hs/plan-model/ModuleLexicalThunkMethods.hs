@@ -343,6 +343,12 @@ tailCon ctx locals con args = do
   allocated<-constructorAllocation ctx locals target con args
   pure (allocated++bankWrite R 0 [FLoadRef scratch]++[FLdcInt 1,FIReturn])
 
+-- | Zero-capture thunks share the runtime's canonical empty lanes: the
+-- single-argument @Thunk(Info)@ initializer canonicalizes both lanes to
+-- the shared @EMPTY_WORDS@\/@EMPTY_REFS@ instances, so no
+-- @captureWords@\/@captureRefs@ call and no @new long[0]@\/
+-- @new Object[0]@ allocation is emitted. Captured thunks keep the exact
+-- historical captured-array window below.
 thunkAllocation :: Context -> [Local] -> [Int] -> Local -> Either String [FinishedOp]
 thunkAllocation ctx locals path target=do
  (label,captures)<-case [(label,caps) | LexicalThunkInfo _ label ident p caps _<-infos ctx,p==path,ident==identity target] of
@@ -350,10 +356,14 @@ thunkAllocation ctx locals path target=do
    _->Left "fresh thunk allocation lacks its exact source entry/captures"
  wordsCode<-mapM (\c->loadVar ctx locals (captureIdentity c)) [c | c<-captures,captureReps c==[AstRep "int"]]
  refsCode<-mapM (\c->loadVar ctx locals (captureIdentity c)) [c | c<-captures,captureReps c==[AstRep "lifted"]]
- arrays<-packArrays locals wordsCode refsCode
- let (tw,tr,_)=temps locals
- pure (arrays++[FNew "ghcjvm.rts.Thunk",FDup]++ownInfo ctx label
-   ++[FLoadRef tw,FLoadRef tr,FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V",store target])
+ if null wordsCode && null refsCode
+   then pure ([FNew "ghcjvm.rts.Thunk",FDup]++ownInfo ctx label
+     ++[FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;)V",store target])
+   else do
+     arrays<-packArrays locals wordsCode refsCode
+     let (tw,tr,_)=temps locals
+     pure (arrays++[FNew "ghcjvm.rts.Thunk",FDup]++ownInfo ctx label
+       ++[FLoadRef tw,FLoadRef tr,FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V",store target])
 
 constructorAllocation :: Context -> [Local] -> Local -> AstIdent -> [AstArg] -> Either String [FinishedOp]
 constructorAllocation ctx locals target con args=do

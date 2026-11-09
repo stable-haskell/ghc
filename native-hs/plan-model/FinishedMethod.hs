@@ -2952,6 +2952,13 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
   mapM_ checkLiteral [(i,op) | (i,op@(FGetField _ "bodyLiterals" _)) <- indexed]
   allocations <- mapM checkArrayCtor [(i,o) | (i,FInvokeSpecial o "<init>" d) <- indexed,
     o `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.Con$ConN"], d == arrayCtor]
+  -- Zero-capture @Thunk(Info)@ constructions share the runtime's canonical
+  -- empty lanes (see the lowering's strict window): each must sit in the
+  -- exact 7-op new\/dup\/infos-load\/init shape below, targeting a
+  -- declared private zero-capture @Thunk@ scope row after the current
+  -- method's own row.
+  strictThunks <- mapM checkStrictThunk
+    [i | (i,FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" d) <- indexed, d == strictThunkCtor]
   let consumed = concatMap (\i->[i-15,i-10]) allocations
       copies = [i | (i,op) <- indexed, op == wordCopy || op == refCopy]
   unless (List.sort consumed == copies) (bad "copied array escapes constructor")
@@ -2965,7 +2972,7 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
       unless (cls `elem` "ghcjvm.rts.Thunk" : "ghcjvm.rts.Con$ConN" : map fst directPairs)
         (bad "unadmitted allocation class")
       when (cls `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.Con$ConN"])
-        (unless (i+8 `elem` allocations) (bad "unjoined allocation"))
+        (unless (i+8 `elem` allocations || i+6 `elem` strictThunks) (bad "unjoined allocation"))
       when (cls `notElem` ["ghcjvm.rts.Thunk","ghcjvm.rts.Con$ConN"])
         (checkDirectCtor i cls)
     FInvokeSpecial cls "<init>" d -> unless ((cls,d) `elem` allowedCtors) (bad "constructor descriptor")
@@ -3058,7 +3065,33 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
           && index >= 0 && local False slot -> Right ()
       _ -> bad "literal window"
     arrayCtor = "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"
-    allowedCtors = ("ghcjvm.rts.Thunk",arrayCtor) : ("ghcjvm.rts.Con$ConN",arrayCtor) : directPairs
+    -- | The zero-capture @Thunk(Info)@ initializer: both lanes
+    -- canonicalize to the runtime's shared @EMPTY_WORDS@\/@EMPTY_REFS@,
+    -- so the lowering emits no capture call and no empty array.
+    strictThunkCtor = "(Lghcjvm/rts/Info;)V"
+    allowedCtors = ("ghcjvm.rts.Thunk",arrayCtor) : ("ghcjvm.rts.Thunk",strictThunkCtor)
+      : ("ghcjvm.rts.Con$ConN",arrayCtor) : directPairs
+    -- | One zero-capture @Thunk(Info)@ construction must sit in the exact
+    -- strict window the lowering emits: @FNew@\/@FDup@, the owned @infos@
+    -- load of a declared private zero-capture @Thunk@ scope row after the
+    -- current method's own row, then the strict initializer. Anything else
+    -- (a non-private, public-primary, wrong-geometry or forward-missing
+    -- target, or a stray strict initializer outside the window) refuses.
+    checkStrictThunk j = case drop (j-6) code of
+      FNew cls : FDup : FLoadRef 0 : FGetField owner "infos" "[Lghcjvm/rts/Info;" : FLdcInt target
+        : FArrayLoad : _
+          | j >= 6 && cls == "ghcjvm.rts.Thunk" && owner == fmOwner m && target >= 0 -> do
+            targetRow <- one "strict thunk target"
+              [row | row <- scope, lmsPrivate row, lmsOwner row == fmBinding m
+              , miIndex (lmsInfo row) == target, miKind (lmsInfo row) == Thunk]
+            unless (target > current && zeroCapture (lmsInfo targetRow))
+              (bad "strict thunk target geometry")
+            Right j
+      _ -> bad "strict thunk window"
+      where current = case fmInfos m of [info] -> miIndex info; _ -> -1
+    zeroCapture info = miKind info == Thunk && miFormalArity info == 0
+      && miIncomingW info == 0 && miIncomingR info == 0
+      && miSavedW info == 0 && miSavedR info == 0 && not (miCaptureFullWidth info)
     -- | Direct constructor shapes derived from the typed constructor
     -- table, mirroring the lowering's shape map
     -- (ModuleLexicalThunkMethods.shape): only int/lifted-only rows

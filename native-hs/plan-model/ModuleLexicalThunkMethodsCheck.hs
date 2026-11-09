@@ -9,8 +9,8 @@ import FinishedMethod
 import ModuleProduce
 import ModuleRequest
 import ModuleLexicalInfo
-import ModuleLexicalThunkMethods
-import ModuleLexicalThunkPlan (LocalClosureEnvironment (..), LocalFunction (..), LocalFunctionGroup (..), analyzeLocalFunctionGroups, deriveLocalClosureEnvironments, lowerKnownCaptureList)
+import ModuleLexicalThunkMethods hiding (local)
+import ModuleLexicalThunkPlan (LocalClosureEnvironment (..), LocalFunction (..), LocalFunctionCapture (..), LocalFunctionGroup (..), analyzeLocalFunctionGroups, deriveLocalClosureEnvironments, lowerKnownCaptureList)
 import PlanModel (PJson (PArr),renderJson)
 import System.Environment (getArgs)
 import System.Directory (createDirectoryIfMissing)
@@ -19,6 +19,7 @@ import System.FilePath ((</>))
 main :: IO ()
 main=do
  recursiveFunctionControls
+ strictThunkControls
  args<-getArgs
  output<-case args of []->pure Nothing;[directory]->pure (Just directory);_->fail "usage: lexical-thunk-methods-check [output-directory]"
  raw<-readFile "tests/e2e/fixtures/upstream-T7689/T7689.jstg.json"
@@ -66,13 +67,19 @@ main=do
  assert "carrier refuses call before complete tail transfer" (mutated (\m->m{fmCode=init (fmCode m)++[FInvokeStatic "ghcjvm.rts.Apply" "applyRef" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I",FIReturn]}))
  let code=concatMap fmCode methods
  assert "generated captures stay inside the RTS boundary" (null [() | FInvokeStatic "java.util.Arrays" _ _<-code]
-   && length [() | FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J"<-code]==137
-   && length [() | FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/Object;I)[Ljava/lang/Object;"<-code]==137)
+   && length [() | FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J"<-code]==90
+   && length [() | FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/Object;I)[Ljava/lang/Object;"<-code]==90)
  assert "all four source literal occurrences load the owned data pool"
    (length [() | FGetField _ "bodyLiterals" "[Ljava/lang/Object;"<-code]==4)
+ -- Zero-capture thunks share the runtime's canonical empty lanes through
+ -- the strict @Thunk(Info)@ initializer (no capture call, no empty
+ -- array); captured thunks keep the captured-array initializer. The
+ -- split is exact: 89 captured plus 47 strict cover all 136 thunks.
  assert "ordinary dynamic captured thunk construction, never a CAF factory"
-   (length [() | FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"<-code]==136
+   (length [() | FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"<-code]==89
     && null [() | FInvokeStatic _ "cafThunk" _<-code])
+ assert "zero-capture thunks share the canonical empty lanes"
+   (length [() | FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;)V"<-code]==47)
  assert "source SrcLoc uses its mixed-word/reference constructor"
    (length [() | FInvokeSpecial "ghcjvm.rts.Con$ConN" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"<-code]==1)
  let rebound a=req{mrBodyAlts=[if rbaIdent old==rbaIdent alt then a else old | old<-mrBodyAlts req]}
@@ -97,6 +104,65 @@ main=do
  assert label ok=unless ok (fail label)
  isLeft (Left _)=True
  isLeft _=False
+
+-- | Zero-capture strict-@Thunk(Info)@ controls: the lowering shares the
+-- runtime's canonical empty lanes instead of emitting @captureWords@\/
+-- @captureRefs@ plus @new long[0]@\/@new Object[0]@. A hand-built
+-- closed-thunk method carrying the exact strict window must validate;
+-- a non-private target, a captured-geometry target, an undeclared
+-- target and a dangling @FNew@ must each refuse.
+strictThunkControls :: IO ()
+strictThunkControls=do
+ let owner=LM.Identity "binding" "u" "M" "tmod" "v" Nothing Nothing
+     cls="hs/u/M"
+     infoM=MethodInfo 5 Thunk "b5" 0 0 0 0 0 False
+     infoT=MethodInfo 7 Thunk "b7" 0 0 0 0 0 False
+     strictCode target=
+       [FLabel "b5",FLoadRef 1,FLdcInt 0,FLdcInt 0
+       ,FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z",FIfNe "ok"
+       ,FLoadRef 1,FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I",FIReturn,FLabel "ok"
+       ,FNew "ghcjvm.rts.Thunk",FDup
+       ,FLoadRef 0,FGetField cls "infos" "[Lghcjvm/rts/Info;",FLdcInt target,FArrayLoad
+       ,FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;)V"
+       ,FStoreRef 2,FLdcInt 2,FIReturn]
+     mkMethod info code=FinishedMethod owner cls (miName info) "(Lghcjvm/rts/Fiber;)I"
+       "aa" "bb" 4 [info] code
+     stubTarget info=mkMethod info [FLabel (miName info),FLdcInt 2,FIReturn]
+     scope privT=LexicalMethodScope owner infoM 5 False
+       : [LexicalMethodScope owner info 7 privT | info <- [infoT]]
+     carrier rows ms m=
+       validateFinishedMethodWithLexicalInfos (scope rows) [] [] [owner]
+         [(owner,5),(owner,7)] ms m
+     good=mkMethod infoM (strictCode 7)
+     goodTarget=stubTarget infoT
+ assert "zero-capture strict Thunk window validates"
+   (isRight (carrier True [good,goodTarget] good))
+ assert "strict Thunk refuses a non-private target"
+   (isLeft (carrier False [good,goodTarget] good))
+ let capturedT=infoT{miFormalArity=1,miIncomingW=1,miSavedW=1,miCaptureFullWidth=True}
+     capturedTarget=stubTarget capturedT
+     capturedScope=LexicalMethodScope owner infoM 5 False
+       : [LexicalMethodScope owner capturedT 7 True]
+ assert "strict Thunk refuses a captured-geometry target"
+   (isLeft (validateFinishedMethodWithLexicalInfos capturedScope [] [] [owner]
+     [(owner,5),(owner,7)] [good,capturedTarget] good))
+ let dangling=mkMethod infoM (take 16 (strictCode 7) ++ drop 17 (strictCode 7))
+ assert "strict Thunk refuses a dangling allocation"
+   (isLeft (carrier True [dangling,goodTarget] dangling))
+ let missing=mkMethod infoM (strictCode 9)
+ assert "strict Thunk refuses an undeclared target"
+   (isLeft (carrier True [missing,goodTarget] missing))
+ assert "strict Thunk emits no capture call and no empty array"
+   (null [() | FInvokeStatic "ghcjvm.rts.HeapClosureOps" _ _ <- fmCode good]
+    && null [() | FNewWordArray _ <- fmCode good]
+    && null [() | FNewRefArray _ <- fmCode good])
+ putStrLn "ModuleLexicalThunkMethodsCheck: zero-capture strict-Thunk sharing controls passed"
+ where
+  assert label ok=unless ok (fail label)
+  isLeft (Left _)=True
+  isLeft _=False
+  isRight (Right _)=True
+  isRight _=False
 
 recursiveFunctionControls :: IO ()
 recursiveFunctionControls=do

@@ -1503,21 +1503,40 @@ encodeFrame cp newOffsets delta st = do
       (c2, later) <- encodeStack c1 no ts
       Right (c2, here ++ later)
 
+-- | Frame local entries in slot order: wide values contribute one
+-- entry while the pad slot is skipped, exactly the entry sequence
+-- 'encodeLocals' serializes. Used to recognize a @same_frame@
+-- (identical locals, empty stack) without interning anything.
+frameEntries :: [FT] -> [FT]
+frameEntries [] = []
+frameEntries (typ : rest) = typ : frameEntries (drop (ftWords typ - 1) rest)
+
 -- | The @StackMapTable@ body for frames in offset order: each delta
--- is relative to the previous frame (@-1@ before the first).
+-- is relative to the previous frame (@-1@ before the first). A frame
+-- whose locals repeat the previous frame's entries with an empty stack
+-- and a @0..63@ delta travels as one @same_frame@ byte instead of a
+-- @full_frame@; anything else keeps the exact historical @full_frame@
+-- encoding. The choice is a pure function of the sorted frame list, so
+-- emission stays deterministic and byte-identical across runs.
 encodeFrames :: CP -> Map.Map Int Int -> [(Int, FlowState)] -> Either String (CP, [Word8])
-encodeFrames cp newOffsets frames = go cp (-1) sorted []
+encodeFrames cp newOffsets frames = go cp (-1) [] sorted []
   where
     -- Both callers dedupe offsets first, so the stable ascending
     -- @sortOn@ order matches the old insertion sort exactly, in
     -- @O(f log f)@ instead of @O(f^2)@.
     sorted :: [(Int, FlowState)]
     sorted = sortOn fst frames
-    go :: CP -> Int -> [(Int, FlowState)] -> [[Word8]] -> Either String (CP, [Word8])
-    go c _ [] acc = Right (c, u2 (length frames) ++ concat acc)
-    go c prev ((off, st) : rest) acc = do
-      (c1, entry) <- encodeFrame c newOffsets (off - prev - 1) st
-      go c1 off rest (acc ++ [entry])
+    go :: CP -> Int -> [FT] -> [(Int, FlowState)] -> [[Word8]] -> Either String (CP, [Word8])
+    go c _ _ [] acc = Right (c, u2 (length frames) ++ concat acc)
+    go c prev prevEntries ((off, st) : rest) acc = do
+      let delta = off - prev - 1
+          entries = frameEntries (flowLocals st)
+      (c1, entry) <-
+        if prev /= -1 && null (flowStack st) && entries == prevEntries
+          && 0 <= delta && delta <= 63
+          then Right (c, [fromIntegral delta])
+          else encodeFrame c newOffsets delta st
+      go c1 off entries rest (acc ++ [entry])
 
 -- ------------------------------------------------------------ emitters
 
@@ -1786,13 +1805,30 @@ emitRun cls cp methods vals = do
     dedupeFrames :: [(Int, FlowState)] -> [(Int, FlowState)]
     dedupeFrames = dedupeKeepLastOffset
 
+-- | Drop @goto@ jumps whose target is the immediately following
+-- label: branching to the next instruction is exactly fallthrough, so
+-- the 3-byte @goto@ is dead weight. The rewrite is semantics- and
+-- dataflow-preserving (a @goto@-to-next has the single successor @i+1@,
+-- exactly the fallthrough edge), deterministic (a pure function of the
+-- op stream), and keeps every label, frame and pool entry. Validation
+-- still runs on the unelided 'FinishedMethod' above; only byte replay
+-- observes the shorter stream, so all worker byte counts shrink by 3
+-- per elided site with no verifier-meaning change.
+elideFallthroughGotos :: [FinishedOp] -> [FinishedOp]
+elideFallthroughGotos [] = []
+elideFallthroughGotos (FGoto t : rest@(FLabel u : _))
+  | t == u = elideFallthroughGotos rest
+elideFallthroughGotos (op : rest) = op : elideFallthroughGotos rest
+
 -- | One private worker: replay the op stream, resolve branches,
 -- compute @max_stack@ by dataflow, and frame every label past the
--- entry.
+-- entry. Fallthrough @goto@s are elided before analysis and replay
+-- (see 'elideFallthroughGotos'); every offset, frame and pool map
+-- below already observes the elided stream.
 emitMethodCode :: String -> CP -> FinishedMethod -> Either String (CP, BuiltMethod)
 emitMethodCode cls cp m = do
   let maxL = fmMaxLocals m
-      code = fmCode m
+      code = elideFallthroughGotos (fmCode m)
       entry = FlowState (FObj cls : FObj fiberClass : replicate (maxL - 2) FTop) []
   (states, peak) <- analyzeFlow code entry
   -- Instruction items accumulate in reverse and flatten once, so
