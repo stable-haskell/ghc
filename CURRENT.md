@@ -1,5 +1,22 @@
 # CURRENT — agent/muse/scheduling-current-20261104 (2026-11-04)
 
+## WT-6 native Haskell codegen parity — fallthrough-goto elision, same_frame tables, zero-capture Thunk sharing (`perf/haskell-codegen-parity`, 2026-11-09)
+
+- **Writer** (`native-hs/classfile-writer/ClassFileWriter.hs`): `emitMethodCode` elides `goto`-to-next (3 bytes/site; pure op-stream function, validation still runs on unelided methods) and `encodeFrames` emits one-byte `same_frame` for repeated locals with empty stack and `0..63` delta (first frames stay `full_frame`; deterministic).
+- **Lowering** (`native-hs/plan-model/ModuleLexicalThunkMethods.hs` `thunkAllocation`): zero-capture thunks use `Thunk(Info)`, sharing the RTS canonical `EMPTY_WORDS`/`EMPTY_REFS` instead of `captureWords`/`captureRefs` plus fresh empty arrays. T7689: 47 strict + 89 captured (was 136 captured-array); Con direct-shape selection and closed-let/lazy-list-take strict inits already at parity.
+- **Carrier** (`native-hs/plan-model/FinishedMethod.hs` lexical gate): admits the exact strict window (private zero-capture `Thunk` scope row after the current row); dangling/non-private/captured-geometry/undeclared targets still refuse. Captured-thunk and ordinary lanes untouched.
+- **Checks:** `ClassFileWriterCheck` gains `checkGotoElision`/`checkSameFrame` (exact bytes, table lengths, decoded shapes) plus `RichSample.b14` shipping the elided worker; JVM leg runs under `-Xverify:all`; lexical check gains `strictThunkControls` plus updated 90/90/89/47 pins.
+- **Evidence:** `native-classfile-writer-check-build` clean (`-Wall -Werror`), `runChecks` green, focused manual JVM leg green (`ClassFile.verify` + `-Xverify:all` load/execute incl. `run(14)`).
+- **Blockers (pre-existing, reported):** `native-classfile-writer-check` standalone/JVM-harness legs need setup-only `.build/boot-archive/boot-archive.jar`, absent in this worktree; lexical-lane stale synthetics repaired in the continuation below (lane still self-declared source-only/uncompiled upstream).
+
+## WT-6 continued — Thunk factories, sat ofFunction, lexical gate (2026-11-09, later)
+
+- **Thunk factories** (`thunkAllocation`): `(0,1)`→`ofRef1` (refs staged via scratch), `(1,0)`→`ofWord1` (singleton word loads), `(1,1)`→`ofWord1Ref1` (staged ref + singleton word); all share the empty lane with zero env arrays and zero clones. T7689: 4/8/36 factory + 47 strict + 41 captured-array = 136 thunks. Carrier: `admittedStatics`/`allowedCall` + exact window matchers with target provenance; array-slot discipline exempts exactly the verified staging positions.
+- **Sat** (`satCaptureOps`): fully-empty sats share the canonical empty env via admitted `Pap.ofFunction` (no arrays, no Pap alloc, no clones); capturing sats unchanged. `SchedSatCheck` + EntrySeq/Bypass/Forward pins updated; EntrySeq (non-empty site) untouched and green.
+- **Con:** parity by shape selection, no code change (exactly one mixed-lane `ConN`, all else direct shapes — pinned).
+- **Lexical gate:** `MethodsCheck` green (repaired stale capmap/mutual/branch synthetics with in-file-justified expectations; new strict/factory controls + updated pins); `RouteCheck` green (exit 0) but ~152s wall over 10 full assemblies exceeds the fixed 60s per-binary budget on this loaded host — correctness proven, timeout reported, not bumped; envelope step green.
+- **Evidence:** lexical/sat/entryseq checks green; classfile build + `runChecks` re-greened on final sources; manual JVM leg re-greened on fresh emit.
+
 ## Phase 33 — 167-module closure, DEFAULT-only alg fix, T3731 source fix, prune refinement, Stage-2 parity, 844/37 campaign (2026-11-05)
 
 - **Testsuite closure 70 -> 167 modules** (`scripts/build_testsuite_closure.py`, `tests/test_build_testsuite_closure.py` 10/10 green): `CLOSURE_SPECS` now emits 167 `.jstg.json` documents across `ghc-internal` (16), `base` (41), `deepseq`, `array` (12), `ghc-experimental`, `ghc-boot` (2, new in-tree batch unit), `containers` (9), `bytestring` (30), `binary` (9), `text` (37), `transformers` (3), `mtl` (5) — fixed-output out-of-tree Nix-store sources, `src/` subdir layout (`containers`/`binary`/`text`), per-unit extra frontend flags (`bytestring` default extensions, `text` nondecreasing indentation); `check_closure_agrees()` reports `0` interface mismatches (new `oot_src_subdir_resolution` layout test pins the contract without touching the frontend or store).

@@ -207,8 +207,9 @@ positiveLower = and <$> mapM lowerOne quads
           , assert ("resume method name and infos for " ++ entryName)
               (fmName resume == "b42" && fmInfos resume == forwardResumeInfos 41)
           , assert ("entry emits the worker capture plus the generic void transfer for " ++ entryName)
-              (all (`isInfixOf` concatMap show (fmCode entry))
-                ["descriptor", "pushInfo", "applyVoid"])
+              (let code = concatMap show (fmCode entry)
+               in all (`isInfixOf` code) ["ofFunction", "pushInfo", "applyVoid"]
+                  && not ("FInvokeSpecial \"ghcjvm.rts.Pap\"" `isInfixOf` code))
           , assert ("entry carries no STM transaction frame for " ++ entryName)
               (not (any (`isInfixOf` concatMap show (fmCode entry))
                 ["AtomicallyFrame", "enterNullaryAction", "newTVar"]))

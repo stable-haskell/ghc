@@ -695,6 +695,17 @@ admittedStatics =
   , ("ghcjvm.rts.ByteArrayOps", "resize", "(Ljava/lang/Object;J)Lghcjvm/rts/ByteArray;")
   , ("ghcjvm.rts.ByteArrayOps", "sizeof", "(Ljava/lang/Object;)J")
   , ("ghcjvm.rts.Thunk", "touch", "(Ljava/lang/Object;)V")
+  -- Additive small-capture thunk factory slice: the exact dynamic-thunk
+  -- factories the lexical lowering emits for zero/one-capture thunks,
+  -- verified against @ghcjvm.rts.Thunk.of0@\/@ofRef1@\/@ofWord1@\/
+  -- @ofWord1Ref1@. Each shares the empty lane through the same
+  -- constructor canonicalization as the array initializers, so no
+  -- @new long[0]@\/@new Object[0]@ is retained; @of0@ is covered by
+  -- the strict @Thunk(Info)@ window instead. No other Thunk entry
+  -- admits here.
+  , ("ghcjvm.rts.Thunk", "ofRef1", "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;")
+  , ("ghcjvm.rts.Thunk", "ofWord1", "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Thunk;")
+  , ("ghcjvm.rts.Thunk", "ofWord1Ref1", "(Lghcjvm/rts/Info;JLjava/lang/Object;)Lghcjvm/rts/Thunk;")
   -- Additive MVar/fork scheduling slice: the exact runtime triple the
   -- MVar-sequencing spine emits for @fork#@, verified against
   -- @ghcjvm.rts.ForkOps.fork@. No other ForkOps entry admits.
@@ -1803,17 +1814,19 @@ checkSavedRefPopWindows ctx owner maxLocals infos code =
       -- Force resumes carry the saved TVar in its Java local across the
       -- atom unbox and the empty-env worker capture into the guarded
       -- ref+word Apply chain: pop, store, the exact W1 unbox to a word
-      -- local (no calls), the exact empty-env Pap capture (empty word,
-      -- ref and tag arrays, the Pap descriptor static on the worker Info
-      -- name, the Pap <init> with arityLeft 3, stored to the action
-      -- slot), the result-resume pushInfo, then Apply.applyRef fed by
-      -- the fiber, the captured action slot and the SAME tv local. The
-      -- first call that can suspend is the applyRef with the tv as an
-      -- explicit operand, so the tv stays host-GC-rooted in its local
-      -- throughout. Every call between the store and the reload is
-      -- pinned by triple; anything else falls through to the refusal
-      -- below. The guarded ref+word chain past the applyRef stays
-      -- owned by the Apply status windows.
+      -- local (no calls), the exact empty-env Pap capture in either
+      -- admitted form (empty word, ref and tag arrays, the Pap
+      -- descriptor static on the worker Info name, the Pap <init> with
+      -- arityLeft 3, stored to the action slot; or the worker Info
+      -- through the admitted Pap.ofFunction triple, stored to an
+      -- action slot holding no live tv), the result-resume pushInfo,
+      -- then Apply.applyRef fed by the fiber, the captured action slot
+      -- and the SAME tv local. The first call that can suspend is the
+      -- applyRef with the tv as an explicit operand, so the tv stays
+      -- host-GC-rooted in its local throughout. Every call between the
+      -- store and the reload is pinned by triple; anything else falls
+      -- through to the refusal below. The guarded ref+word chain past
+      -- the applyRef stays owned by the Apply status windows.
       (FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
         : rest)
         | isForceTvCarryTail owner maxLocals local rest -> do
@@ -1841,21 +1854,48 @@ checkSavedRefPopWindows ctx owner maxLocals infos code =
 -- private handler force method emits between the saved-payload store
 -- and the @Apply.applyRef@ reload. The stored local is the tv; the
 -- tail must hold the atom unbox of @Fiber.r[0]@ to a bounded word
--- local (no calls), the exact empty-env @Pap@ capture (empty word,
--- ref and tag arrays into pairwise-distinct bounded scratch slots,
--- the worker @Info@ name through @Pap.descriptor@, the worker @Info@
--- through @Pap.\<init\>@ with arityLeft 3, stored to a bounded action
--- slot disjoint from the scratch), the result-resume @pushInfo@, and
--- finally @Apply.applyRef@ fed by the fiber, the captured action slot
--- and the same tv local. Only the three pinned calls may appear
--- between the store and the reload (descriptor static, Pap @\<init\>@,
--- result @pushInfo@, each matched by triple); the tv bound itself is
--- checked by the caller so the refusal names the tv local. Local-flow
--- pins (a JVM long occupies two locals) are checked separately in
--- 'checkForceTvCarryPins' so each aliasing shape refuses with its own
--- message.
+-- local (no calls), the exact empty-env @Pap@ capture in either
+-- admitted form (the cloning capture: empty word, ref and tag arrays
+-- into pairwise-distinct bounded scratch slots, the worker @Info@
+-- name through @Pap.descriptor@, the worker @Info@ through
+-- @Pap.\<init\>@ with arityLeft 3, stored to a bounded action slot
+-- disjoint from the scratch; or the shared-empty capture: the worker
+-- @Info@ through the admitted @Pap.ofFunction@ triple, stored to a
+-- bounded action slot holding no live tv), the result-resume
+-- @pushInfo@, and finally @Apply.applyRef@ fed by the fiber, the
+-- captured action slot and the same tv local. Only the pinned calls
+-- may appear between the store and the reload (descriptor static,
+-- Pap @\<init\>@ or @ofFunction@, result @pushInfo@, each matched by
+-- triple); the tv bound itself is checked by the caller so the
+-- refusal names the tv local. Local-flow pins (a JVM long occupies
+-- two locals) are checked separately in 'checkForceTvCarryPins' so
+-- each aliasing shape refuses with its own message.
 isForceTvCarryTail :: String -> Int -> Int -> [FinishedOp] -> Bool
 isForceTvCarryTail owner maxLocals tv rest = case rest of
+  (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    : FLdcInt 0 : FArrayLoad
+    : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
+    : FStoreWord word
+    : FLoadRef 0 : FGetField o1 n1 d1 : FLdcInt _ : FArrayLoad
+    : FInvokeStatic po pn pd
+    : FStoreRef action
+    : FLoadRef 1 : FLoadRef 0 : FGetField o3 n3 d3 : FLdcInt resultIdx : FArrayLoad
+    : FInvokeVirtual vo vn vd
+    : FLoadRef 1 : FLoadRef action2 : FLoadRef tv2
+    : FInvokeStatic fo fn fd : _)
+    | (o1, n1, d1) == (owner, "infos", "[Lghcjvm/rts/Info;")
+    , (o3, n3, d3) == (owner, "infos", "[Lghcjvm/rts/Info;")
+    , (po, pn, pd) == ( "ghcjvm.rts.Pap", "ofFunction"
+                      , "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
+    , (vo, vn, vd) == ("ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V")
+    , (fo, fn, fd) == ( "ghcjvm.rts.Apply", "applyRef"
+                      , "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
+    , action2 == action
+    , tv2 == tv
+    , tv /= action
+    , resultIdx >= 0
+    , 2 <= word && word < maxLocals - 1
+    , 2 <= action && action < maxLocals -> True
   (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
     : FLdcInt 0 : FArrayLoad
     : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
@@ -1901,12 +1941,38 @@ isForceTvCarryTail owner maxLocals tv rest = case rest of
 -- pins close that window against the emitter slot plan (word long in
 -- 2\/3, capture scratch\/action in 4\/5\/6\/7, tv in 8): the stored tv
 -- must avoid BOTH word locals (a long occupies two slots), every
--- capture slot (words, refs, tags, action) must avoid BOTH live long
--- slots (the generic constructed-Pap pairwise scratch check is not
--- enough), and the later @Apply.applyWord@ must reload the SAME
--- earlier unboxed word local. Each shape refuses with its own message.
+-- capture slot of the cloning form (words, refs, tags, action) must
+-- avoid BOTH live long slots (the generic constructed-Pap pairwise
+-- scratch check is not enough; the shared-empty form has no scratch
+-- slots, only the tv-disjoint action slot), and the later
+-- @Apply.applyWord@ must reload the SAME earlier unboxed word local.
+-- Each shape refuses with its own message.
 checkForceTvCarryPins :: String -> Int -> [FinishedOp] -> Either String ()
 checkForceTvCarryPins ctx tv rest = case rest of
+  (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    : FLdcInt 0 : FArrayLoad
+    : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
+    : FStoreWord word
+    : FLoadRef 0 : FGetField _ _ _ : FLdcInt _ : FArrayLoad
+    : FInvokeStatic _ _ _
+    : FStoreRef action
+    : FLoadRef 1 : FLoadRef 0 : FGetField _ _ _ : FLdcInt _ : FArrayLoad
+    : FInvokeVirtual _ _ _
+    : FLoadRef 1 : FLoadRef _ : FLoadRef tvLocal
+    : FInvokeStatic _ _ _
+    : FDup : FLdcInt negTwo : FIAdd : FIfEq g1 : FIReturn : FLabel g1' : FPop
+    : FLoadRef 1 : FLoadRef 1 : FGetField bo bn bd : FLdcInt 0 : FArrayLoad
+    : FLoadWord wordReload
+    : FInvokeStatic wo wn wd : _)
+    | negTwo == -2 && g1 == g1'
+    , (bo, bn, bd) == ("ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;")
+    , (wo, wn, wd) == ("ghcjvm.rts.Apply", "applyWord", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")
+    , tvLocal == tv
+    , tv /= action -> do
+        unless (tv /= word && tv /= word + 1)
+          (Left ("saved REF force carry tv aliases the unboxed word locals at " ++ ctx))
+        unless (wordReload == word)
+          (Left ("saved REF force carry applyWord does not reload the unboxed word local at " ++ ctx))
   (FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
     : FLdcInt 0 : FArrayLoad
     : FCheckCast "ghcjvm.rts.Con$W1" : FGetField "ghcjvm.rts.Con$W1" "w0" "J"
@@ -2000,6 +2066,29 @@ checkApplyStatusWindows ctx owner moduleMethods code = mapM_ checkAt [0 .. lengt
       [(i + 23, action, arity, funIdx)
       | i <- [0 .. length code - 1]
       , Just (action, arity, funIdx) <- [constructedAt i]]
+    -- | Shared-empty-env Pap staging sites: the 6-op ofFunction window
+    -- the empty-sat lowering emits (action infos load prefix feeding
+    -- the admitted ofFunction triple, stored to the action slot). No
+    -- env arrays, no FNew, no clone: the canonical empty environment
+    -- is shared. The recorded arityLeft immediate of the cloning
+    -- window does not exist here; the worker row declaration supplies
+    -- the formal instead, and the identical contiguous Apply tail
+    -- below proves the chain. An unrelated ofFunction call elsewhere
+    -- never proves a chain on its own: the tail match ties the store
+    -- to the actual first-apply action slot, and the whole-method
+    -- absence of any cloning construction mirrors the cloning path's
+    -- uniqueness guard.
+    sharedEmptyPaps =
+      [(i + 5, action, funIdx)
+      | i <- [0 .. length code - 1]
+      , Just (action, funIdx) <- [sharedEmptyAt i]]
+    sharedEmptyAt i = case drop i code of
+      (FLoadRef 0 : FGetField o n d : FLdcInt funIdx : FArrayLoad
+        : FInvokeStatic po pn pd : FStoreRef action : _)
+        | (o, n, d) == (owner, "infos", "[Lghcjvm/rts/Info;")
+        , (po, pn, pd) == papTriple
+        , action >= 2 -> Just (action, funIdx)
+      _ -> Nothing
     constructedAt i = case drop i code of
       (FNewWordArray 0 : FStoreRef ws
         : FNewRefArray 0 : FStoreRef rs
@@ -2082,6 +2171,15 @@ checkApplyStatusWindows ctx owner moduleMethods code = mapM_ checkAt [0 .. lengt
       , length [() | FInvokeSpecial o n d <- code, (o,n,d) == papInitTriple] == 1
       , Just formal <- [workerFormal funIdx]
       , formal == arity
+      , arity == 2 || arity == 3
+      , Just cover <- [chainCover s action arity]
+      ]
+      ++ concat
+      [ cover
+      | (s, action, funIdx) <- sharedEmptyPaps
+      , length [() | FNew cls <- code, cls == "ghcjvm.rts.Pap"] == 0
+      , length [() | FInvokeSpecial o n d <- code, (o,n,d) == papInitTriple] == 0
+      , Just arity <- [workerFormal funIdx]
       , arity == 2 || arity == 3
       , Just cover <- [chainCover s action arity]
       ]
@@ -2952,6 +3050,22 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
   mapM_ checkLiteral [(i,op) | (i,op@(FGetField _ "bodyLiterals" _)) <- indexed]
   allocations <- mapM checkArrayCtor [(i,o) | (i,FInvokeSpecial o "<init>" d) <- indexed,
     o `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.Con$ConN"], d == arrayCtor]
+  -- Zero-capture @Thunk(Info)@ constructions share the runtime's canonical
+  -- empty lanes (see the lowering's strict window): each must sit in the
+  -- exact 7-op new\/dup\/infos-load\/init shape below, targeting a
+  -- declared private zero-capture @Thunk@ scope row after the current
+  -- method's own row.
+  strictThunks <- mapM checkStrictThunk
+    [i | (i,FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" d) <- indexed, d == strictThunkCtor]
+  -- Small-capture @Thunk.ofRef1@\/@ofWord1@\/@ofWord1Ref1@ factories
+  -- share the empty lane through the admitted triple (other @Thunk@
+  -- statics, such as @touch@, keep their own gates and never reach
+  -- the matcher below). Reference values stage through the method
+  -- scratch slot, so the array-slot discipline below exempts exactly
+  -- the verified staging positions the matcher returns.
+  factoryStages <- fmap concat $ mapM checkFactoryThunk
+    [(i,name,desc) | (i,FInvokeStatic "ghcjvm.rts.Thunk" name desc) <- indexed
+    , name `elem` ["ofRef1","ofWord1","ofWord1Ref1"]]
   let consumed = concatMap (\i->[i-15,i-10]) allocations
       copies = [i | (i,op) <- indexed, op == wordCopy || op == refCopy]
   unless (List.sort consumed == copies) (bad "copied array escapes constructor")
@@ -2959,13 +3073,13 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
         FStoreRef slot : _ <- [drop (i+1) code]]
       allowedLoads = concatMap (\i->[i-2,i-1]) allocations
   mapM_ (\(i,op) -> case op of
-    FLoadRef slot | slot `elem` map fst arraySlots -> unless (i `elem` allowedLoads) (bad "copied array escape")
-    FStoreRef slot | slot `elem` map fst arraySlots -> unless ((slot,i-1) `elem` arraySlots) (bad "copied array overwrite")
+    FLoadRef slot | slot `elem` map fst arraySlots -> unless (i `elem` allowedLoads || (slot,i) `elem` factoryStages) (bad "copied array escape")
+    FStoreRef slot | slot `elem` map fst arraySlots -> unless ((slot,i-1) `elem` arraySlots || (slot,i) `elem` factoryStages) (bad "copied array overwrite")
     FNew cls -> do
       unless (cls `elem` "ghcjvm.rts.Thunk" : "ghcjvm.rts.Con$ConN" : map fst directPairs)
         (bad "unadmitted allocation class")
       when (cls `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.Con$ConN"])
-        (unless (i+8 `elem` allocations) (bad "unjoined allocation"))
+        (unless (i+8 `elem` allocations || i+6 `elem` strictThunks) (bad "unjoined allocation"))
       when (cls `notElem` ["ghcjvm.rts.Thunk","ghcjvm.rts.Con$ConN"])
         (checkDirectCtor i cls)
     FInvokeSpecial cls "<init>" d -> unless ((cls,d) `elem` allowedCtors) (bad "constructor descriptor")
@@ -2993,7 +3107,8 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
         | owner == "ghcjvm.rts.Apply" -> name `elem` ["applyRef","applyWord","applyVoid"] && i == length code - 2
         | otherwise -> (owner,name) `elem` [("ghcjvm.rts.HeapClosureOps","captureWords"),("ghcjvm.rts.HeapClosureOps","captureRefs"),
           ("ghcjvm.rts.ApplyFrame","ref"),("ghcjvm.rts.ApplyFrame","word"),("ghcjvm.rts.ApplyFrame","voidFrame"),
-          ("ghcjvm.rts.HeapClosureOps","constructorSizeWords"),("ghcjvm.rts.AllocationCharge","chargeAfterSuccess")]
+          ("ghcjvm.rts.HeapClosureOps","constructorSizeWords"),("ghcjvm.rts.AllocationCharge","chargeAfterSuccess"),
+          ("ghcjvm.rts.Thunk","ofRef1"),("ghcjvm.rts.Thunk","ofWord1"),("ghcjvm.rts.Thunk","ofWord1Ref1")]
       _ -> True
     checkStraightFlow =
       unless (length (filter (== FIReturn) code) == 2 && all straight (drop 10 code) && all allowedCall (zip [0::Int ..] code))
@@ -3058,7 +3173,76 @@ checkLexicalWindowsWithParents parentKinds scope literals constructors methods m
           && index >= 0 && local False slot -> Right ()
       _ -> bad "literal window"
     arrayCtor = "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"
-    allowedCtors = ("ghcjvm.rts.Thunk",arrayCtor) : ("ghcjvm.rts.Con$ConN",arrayCtor) : directPairs
+    -- | The zero-capture @Thunk(Info)@ initializer: both lanes
+    -- canonicalize to the runtime's shared @EMPTY_WORDS@\/@EMPTY_REFS@,
+    -- so the lowering emits no capture call and no empty array.
+    strictThunkCtor = "(Lghcjvm/rts/Info;)V"
+    allowedCtors = ("ghcjvm.rts.Thunk",arrayCtor) : ("ghcjvm.rts.Thunk",strictThunkCtor)
+      : ("ghcjvm.rts.Con$ConN",arrayCtor) : directPairs
+    -- | One zero-capture @Thunk(Info)@ construction must sit in the exact
+    -- strict window the lowering emits: @FNew@\/@FDup@, the owned @infos@
+    -- load of a declared private zero-capture @Thunk@ scope row after the
+    -- current method's own row, then the strict initializer. Anything else
+    -- (a non-private, public-primary, wrong-geometry or forward-missing
+    -- target, or a stray strict initializer outside the window) refuses.
+    checkStrictThunk j = case drop (j-6) code of
+      FNew cls : FDup : FLoadRef 0 : FGetField owner "infos" "[Lghcjvm/rts/Info;" : FLdcInt target
+        : FArrayLoad : _
+          | j >= 6 && cls == "ghcjvm.rts.Thunk" && owner == fmOwner m && target >= 0 -> do
+            targetRow <- one "strict thunk target"
+              [row | row <- scope, lmsPrivate row, lmsOwner row == fmBinding m
+              , miIndex (lmsInfo row) == target, miKind (lmsInfo row) == Thunk]
+            unless (target > current && zeroCapture (lmsInfo targetRow))
+              (bad "strict thunk target geometry")
+            Right j
+      _ -> bad "strict thunk window"
+      where current = case fmInfos m of [info] -> miIndex info; _ -> -1
+    zeroCapture info = miKind info == Thunk && miFormalArity info == 0
+      && miIncomingW info == 0 && miIncomingR info == 0
+      && miSavedW info == 0 && miSavedR info == 0 && not (miCaptureFullWidth info)
+    -- | Small-capture @Thunk.ofRef1@\/@ofWord1@\/@ofWord1Ref1@
+    -- constructions share the empty lane through the admitted factory
+    -- triple instead of the captured-array window: the owned @infos@
+    -- load of a declared private Thunk scope row after the current
+    -- method's own row whose incoming geometry matches the factory
+    -- lanes, reference values staged through one ref scratch slot,
+    -- word values as single local loads. Anything else (a wrong lane
+    -- count, an unstaged reference, a non-load word value, or a stray
+    -- factory call outside the window) refuses.
+    checkFactoryThunk (j,name,desc)
+      | (name,desc) == ("ofRef1","(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;") =
+        case drop (j-6) code of
+          FStoreRef tr : FLoadRef 0 : FGetField owner "infos" "[Lghcjvm/rts/Info;" : FLdcInt target
+            : FArrayLoad : FLoadRef tr' : _
+              | j >= 6 && owner == fmOwner m && target >= 0 && tr == tr' && local False tr -> do
+                checkFactoryTarget 0 1 target
+                Right [(tr,j-6),(tr,j-1)]
+          _ -> bad "thunk factory window"
+      | (name,desc) == ("ofWord1","(Lghcjvm/rts/Info;J)Lghcjvm/rts/Thunk;") =
+        case drop (j-5) code of
+          FLoadRef 0 : FGetField owner "infos" "[Lghcjvm/rts/Info;" : FLdcInt target
+            : FArrayLoad : FLoadWord slot : _
+              | j >= 5 && owner == fmOwner m && target >= 0 && local True slot -> do
+                checkFactoryTarget 1 0 target
+                Right []
+          _ -> bad "thunk factory window"
+      | (name,desc) == ("ofWord1Ref1","(Lghcjvm/rts/Info;JLjava/lang/Object;)Lghcjvm/rts/Thunk;") =
+        case drop (j-7) code of
+          FStoreRef tr : FLoadRef 0 : FGetField owner "infos" "[Lghcjvm/rts/Info;" : FLdcInt target
+            : FArrayLoad : FLoadWord slot : FLoadRef tr' : _
+              | j >= 7 && owner == fmOwner m && target >= 0 && tr == tr' && local False tr && local True slot -> do
+                checkFactoryTarget 1 1 target
+                Right [(tr,j-7),(tr,j-1)]
+          _ -> bad "thunk factory window"
+      | otherwise = bad "unadmitted thunk factory"
+    checkFactoryTarget w r target = do
+      targetRow <- one "factory thunk target"
+        [row | row <- scope, lmsPrivate row, lmsOwner row == fmBinding m
+        , miIndex (lmsInfo row) == target, miKind (lmsInfo row) == Thunk]
+      unless (target > currentFactory && miIncomingW (lmsInfo targetRow) == w
+        && miIncomingR (lmsInfo targetRow) == r)
+        (bad "factory thunk target geometry")
+      where currentFactory = case fmInfos m of [info] -> miIndex info; _ -> -1
     -- | Direct constructor shapes derived from the typed constructor
     -- table, mirroring the lowering's shape map
     -- (ModuleLexicalThunkMethods.shape): only int/lifted-only rows

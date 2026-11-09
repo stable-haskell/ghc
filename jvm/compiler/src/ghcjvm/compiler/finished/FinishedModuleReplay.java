@@ -994,6 +994,16 @@ public final class FinishedModuleReplay {
       new String[] {"ghcjvm.rts.ByteArrayOps", "resize", "(Ljava/lang/Object;J)Lghcjvm/rts/ByteArray;"},
       new String[] {"ghcjvm.rts.ByteArrayOps", "sizeof", "(Ljava/lang/Object;)J"},
       new String[] {"ghcjvm.rts.Thunk", "touch", "(Ljava/lang/Object;)V"},
+      // Additive small-capture thunk factories: the exact dynamic-thunk
+      // factories the lexical lowering emits for zero/one-capture thunks.
+      // Each shares the empty lane through constructor canonicalization;
+      // no other Thunk entry admits here.
+      new String[] {"ghcjvm.rts.Thunk", "ofRef1",
+          "(Lghcjvm/rts/Info;Ljava/lang/Object;)Lghcjvm/rts/Thunk;"},
+      new String[] {"ghcjvm.rts.Thunk", "ofWord1",
+          "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Thunk;"},
+      new String[] {"ghcjvm.rts.Thunk", "ofWord1Ref1",
+          "(Lghcjvm/rts/Info;JLjava/lang/Object;)Lghcjvm/rts/Thunk;"},
       // MVar/fork writer admission: the exact ForkOps.fork static
       // triple the fork emitter targets. Nothing else on ForkOps
       // admits (forkOn stays refused).
@@ -2762,7 +2772,9 @@ public final class FinishedModuleReplay {
     }
     boolean nestedForce =
         isNestedForceWindow(code, owner, payloadPop, infoPop, maxLocals, local);
-    if ((!immediate && !observed && !pushedBack && !nestedForce)
+    boolean sharedEmptyForce =
+        isSharedEmptyForceWindow(code, owner, payloadPop, infoPop, maxLocals, local);
+    if ((!immediate && !observed && !pushedBack && !nestedForce && !sharedEmptyForce)
         || local < 2 || local >= maxLocals) {
       throw new FinishedRefused("saved REF payload lacks its bounded immediate local-root window at " + ctx);
     }
@@ -2885,26 +2897,31 @@ public final class FinishedModuleReplay {
    * pop, the store to the bounded payload local, the atom unbox
    * from {@code Fiber.r[0]} through {@code Con$W1}/{@code w0} into
    * a bounded two-slot word local (no calls), the exact empty-env
-   * constructed-{@code Pap} capture window (zeroed word, reference,
-   * and tag arrays, {@code new}/{@code dup}, the owned descriptor
-   * load plus the {@code Pap.descriptor} static, the owned worker
-   * load, the scratch env loads, {@code arityLeft} 3, the cloning
-   * {@code Pap.&lt;init&gt;}, and the action-slot store), the pinned
-   * result {@code pushInfo}, and the {@code Apply.applyRef} fed by
+   * {@code Pap} capture in either admitted form (the cloning capture:
+   * zeroed word, reference, and tag arrays, {@code new}/{@code dup},
+   * the owned descriptor load plus the {@code Pap.descriptor} static,
+   * the owned worker load, the scratch env loads, {@code arityLeft} 3,
+   * the cloning {@code Pap.&lt;init&gt;}, and the action-slot store;
+   * or the shared-empty capture: the worker {@code Info} through the
+   * admitted {@code Pap.ofFunction} triple, stored to a tv-disjoint
+   * bounded action slot with no scratch slots — see
+   * {@link #isSharedEmptyForceWindow}), the pinned result
+   * {@code pushInfo}, and the {@code Apply.applyRef} fed by
    * the fiber plus the built action slot plus the SAME stored TVar
    * local, opening the exact expected-{@code RETURN} guard. Every
-   * capture scratch slot (words, references, tags, action) stays off
-   * both live long locals, and the guarded {@code Apply.applyWord}
-   * continuation reloads the SAME unboxed word local. The only
-   * calls between the store and the staged {@code applyRef} are the
-   * pinned {@code Pap.descriptor} static, the pinned
-   * {@code Pap.&lt;init&gt;}, and the pinned result
-   * {@code Fiber.pushInfo}: no blanket call admission, no unpinned
+   * capture scratch slot of the cloning form (words, references, tags,
+   * action) stays off both live long locals, and the guarded
+   * {@code Apply.applyWord} continuation reloads the SAME unboxed word
+   * local. The only calls between the store and the staged
+   * {@code applyRef} are the pinned {@code Pap.descriptor} static, the
+   * pinned {@code Pap.&lt;init&gt;} (or the pinned
+   * {@code Pap.ofFunction} in the shared-empty form), and the pinned
+   * result {@code Fiber.pushInfo}: no blanket call admission, no unpinned
    * local read, and no {@code TVar} checkcast (the TVar feeds the
    * staged transfer directly as the reference argument, so forged
    * {@code Object}-to-{@code TVar} code stays refused). The staged
-   * {@code Apply} gate independently proves the constructed worker
-   * {@code Pap} (declared source {@code FUNCTION} formal arity 3),
+   * {@code Apply} gate independently proves the worker {@code Pap}
+   * (declared source {@code FUNCTION} formal arity 3),
    * the action-slot feed, and the guarded chain tail.
    */
   private static boolean isNestedForceWindow(List<Op> code, String owner,
@@ -3028,6 +3045,96 @@ public final class FinishedModuleReplay {
   }
 
   /**
+   * Shared-empty nested private-handler force window for the saved TVar
+   * payload, mirroring the native {@code isForceTvCarryTail} shared-empty
+   * variant plus its {@code checkForceTvCarryPins} cover: the stored TVar
+   * waits only for the worker {@code Info} through the admitted
+   * {@code Pap.ofFunction} triple (stored to a tv-disjoint bounded action
+   * slot holding no live tv, with no scratch slots), the pinned result
+   * {@code pushInfo}, and the {@code Apply.applyRef} fed by the fiber
+   * plus the built action slot plus the SAME stored TVar local, opening
+   * the exact expected-{@code RETURN} guard. The guarded
+   * {@code Apply.applyWord} continuation reloads the SAME unboxed word
+   * local, and the TVar stays off both word locals and the action slot.
+   */
+  private static boolean isSharedEmptyForceWindow(List<Op> code, String owner,
+      int payloadPop, int infoPop, int maxLocals, int local) {
+    if (payloadPop != infoPop + 3 || payloadPop < 1
+        || payloadPop + 52 >= code.size()) {
+      return false;
+    }
+    if (!code.get(payloadPop - 1).equals(new LoadOp("aload", 1))) {
+      return false;
+    }
+    if (!(code.get(payloadPop + 1) instanceof StoreOp stored
+        && stored.op().equals("astore") && stored.slot() == local)) {
+      return false;
+    }
+    if (!code.get(payloadPop + 2).equals(new LoadOp("aload", 1))
+        || !(code.get(payloadPop + 3) instanceof FieldOp bank
+            && isField(bank, "getfield", "ghcjvm.rts.Fiber", "r",
+                "[Ljava/lang/Object;"))
+        || !(code.get(payloadPop + 4) instanceof LdcIntOp zero
+            && zero.value() == 0)
+        || !code.get(payloadPop + 5).equals(new ArrayOp("aaload"))
+        || !code.get(payloadPop + 6)
+            .equals(new CheckCastOp("ghcjvm.rts.Con$W1"))
+        || !(code.get(payloadPop + 7) instanceof FieldOp word
+            && isField(word, "getfield", "ghcjvm.rts.Con$W1", "w0", "J"))
+        || !(code.get(payloadPop + 8) instanceof StoreOp unboxed
+            && unboxed.op().equals("lstore")
+            && unboxed.slot() >= 2 && unboxed.slot() < maxLocals - 1)) {
+      return false;
+    }
+    int wordSlot = ((StoreOp) code.get(payloadPop + 8)).slot();
+    int s = payloadPop + 9;
+    if (!code.get(s).equals(new LoadOp("aload", 0))
+        || !(code.get(s + 1) instanceof FieldOp descOwner
+            && isField(descOwner, "getfield", owner, "infos", "[Lghcjvm/rts/Info;"))
+        || !(code.get(s + 2) instanceof LdcIntOp)
+        || !code.get(s + 3).equals(new ArrayOp("aaload"))
+        || !code.get(s + 4).equals(new InvokeOp("invokestatic",
+            "ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"))
+        || !(code.get(s + 5) instanceof StoreOp actionStore
+            && actionStore.op().equals("astore") && actionStore.slot() >= 2
+            && actionStore.slot() < maxLocals)) {
+      return false;
+    }
+    int actionSlot = ((StoreOp) code.get(s + 5)).slot();
+    if (local == actionSlot || local == wordSlot || local == wordSlot + 1
+        || actionSlot == wordSlot || actionSlot == wordSlot + 1) {
+      return false;
+    }
+    if (!code.get(s + 6).equals(new LoadOp("aload", 1))
+        || !code.get(s + 7).equals(new LoadOp("aload", 0))
+        || !(code.get(s + 8) instanceof FieldOp resume
+            && isField(resume, "getfield", owner, "infos", "[Lghcjvm/rts/Info;"))
+        || !(code.get(s + 9) instanceof LdcIntOp)
+        || !code.get(s + 10).equals(new ArrayOp("aaload"))
+        || !code.get(s + 11).equals(new InvokeOp("invokevirtual",
+            "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"))
+        || !code.get(s + 12).equals(new LoadOp("aload", 1))
+        || !code.get(s + 13).equals(new LoadOp("aload", actionSlot))
+        || !code.get(s + 14).equals(new LoadOp("aload", local))
+        || !code.get(s + 15).equals(new InvokeOp("invokestatic",
+            "ghcjvm.rts.Apply", "applyRef",
+            "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"))
+        || !isReturnGuard(code, s + 16)) {
+      return false;
+    }
+    if (!code.get(s + 23).equals(new LoadOp("aload", 1))
+        || !isBankRefZero(code, s + 24)
+        || !(code.get(s + 28) instanceof LoadOp wordReload
+            && wordReload.op().equals("lload") && wordReload.slot() == wordSlot)
+        || !code.get(s + 29).equals(new InvokeOp("invokestatic",
+            "ghcjvm.rts.Apply", "applyWord",
+            "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"))) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
    * Apply status codes transfer control and therefore return untouched:
    * every {@code Apply} call is either returned immediately or, for
    * the value-producing {@code applyRef}/{@code applyWord} stages, an
@@ -3038,10 +3145,13 @@ public final class FinishedModuleReplay {
    * method with a guarded stage must stage the exact worker chain —
    * one {@code applyWord} (the word-only worker) or
    * {@code applyRef} then {@code applyWord} (the reference-plus-word
-   * worker) — prove its constructed worker {@code Pap} (empty
-   * environment, {@code arityLeft} 2 or 3 matching the declared
-   * source {@code FUNCTION} formal arity) feeding the first staged
-   * target off the built action slot with every continuation fed off
+   * worker) — prove its worker {@code Pap} in either admitted form:
+   * the constructed worker {@code Pap} (empty environment,
+   * {@code arityLeft} 2 or 3 matching the declared source
+   * {@code FUNCTION} formal arity) or the shared-empty
+   * {@code Pap.ofFunction} window (no env arrays, no {@code new Pap},
+   * worker formal 2 or 3) feeding the first staged target off the
+   * built action slot with every continuation fed off
    * {@code Fiber.r[0]}, and end the chain in a final
    * {@code applyVoid} returned immediately.
    */
@@ -3088,7 +3198,9 @@ public final class FinishedModuleReplay {
             "staged Apply chain lacks its final immediate applyVoid at " + ctx);
       }
       if (!isLegacyPapStaging(owner, moduleMethods, code, staged, last)) {
-        checkConstructedPapStaging(ctx, owner, maxLocals, moduleMethods, code, staged, last);
+        if (!isSharedEmptyPapStaging(owner, maxLocals, moduleMethods, code, staged, last)) {
+          checkConstructedPapStaging(ctx, owner, maxLocals, moduleMethods, code, staged, last);
+        }
       }
     }
   }
@@ -3136,6 +3248,135 @@ public final class FinishedModuleReplay {
   private static boolean isStageWord(Op op) {
     return op instanceof LdcLongOp
         || (op instanceof LoadOp load && load.op().equals("lload"));
+  }
+
+  /**
+   * Shared-empty-env worker-{@code Pap} staging for a guarded
+   * {@code Apply} chain, mirroring the native {@code sharedEmptyPaps}
+   * cover: the 6-op {@code ofFunction} window the empty-sat lowering
+   * emits (owned {@code infos} load, the admitted {@code Pap.ofFunction}
+   * triple, and the action-slot store), with no env arrays, no
+   * {@code new Pap}, and no clone. The worker row supplies the formal
+   * arity (2 for the word-only chain, 3 for the reference-plus-word
+   * chain) and the identical contiguous {@code Apply} tail below proves
+   * the chain. An unrelated {@code ofFunction} call never proves a chain
+   * on its own: the tail match ties the store to the actual first-apply
+   * action slot, and the whole-method absence of any cloning
+   * construction mirrors the cloning path's uniqueness guard.
+   */
+  private static boolean isSharedEmptyPapStaging(String owner, int maxLocals,
+      List<FinishedMethod> moduleMethods, List<Op> code, List<Integer> staged,
+      int lastVoid) {
+    for (Op op : code) {
+      if (op.equals(new NewOp("ghcjvm.rts.Pap"))) {
+        return false;
+      }
+      if (op instanceof InvokeOp call && call.op().equals("invokespecial")
+          && call.owner().equals("ghcjvm.rts.Pap") && call.name().equals("<init>")
+          && call.descriptor().equals(
+              "(Lghcjvm/rts/Info;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)V")) {
+        return false;
+      }
+    }
+    int need = staged.size() == 1 ? 2 : 3;
+    for (int i = 0; i + 5 < code.size(); i++) {
+      if (!code.get(i).equals(new LoadOp("aload", 0))) {
+        continue;
+      }
+      if (!(code.get(i + 1) instanceof FieldOp field)
+          || !isField(field, "getfield", owner, "infos", "[Lghcjvm/rts/Info;")) {
+        continue;
+      }
+      if (!(code.get(i + 2) instanceof LdcIntOp worker)) {
+        continue;
+      }
+      if (!code.get(i + 3).equals(new ArrayOp("aaload"))) {
+        continue;
+      }
+      if (!code.get(i + 4).equals(new InvokeOp("invokestatic",
+          "ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"))) {
+        continue;
+      }
+      if (!(code.get(i + 5) instanceof StoreOp action)
+          || !action.op().equals("astore") || action.slot() < 2
+          || action.slot() >= maxLocals) {
+        continue;
+      }
+      int s = i + 5;
+      int actionSlot = action.slot();
+      int matches = 0;
+      boolean formalFunction = false;
+      for (FinishedMethod moduleMethod : moduleMethods) {
+        for (MethodInfo info : moduleMethod.infos()) {
+          if (moduleMethod.owner().equals(owner) && info.index() == worker.value()) {
+            matches++;
+            if (info.kind() == InfoKind.FUNCTION && info.formalArity() == need) {
+              formalFunction = true;
+            }
+          }
+        }
+      }
+      if (matches != 1 || !formalFunction) {
+        continue;
+      }
+      int first = staged.get(0);
+      if (first != s + 10) {
+        continue;
+      }
+      if (staged.size() == 1) {
+        if (s + 24 >= code.size()) {
+          continue;
+        }
+      } else if (s + 38 >= code.size()) {
+        continue;
+      }
+      if (!code.get(s + 1).equals(new LoadOp("aload", 1))
+          || !code.get(s + 2).equals(new LoadOp("aload", 0))
+          || !(code.get(s + 3) instanceof FieldOp resume)
+          || !isField(resume, "getfield", owner, "infos", "[Lghcjvm/rts/Info;")
+          || !(code.get(s + 4) instanceof LdcIntOp)
+          || !code.get(s + 5).equals(new ArrayOp("aaload"))
+          || !code.get(s + 6).equals(new InvokeOp("invokevirtual",
+              "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"))) {
+        continue;
+      }
+      InvokeOp firstApply = (InvokeOp) code.get(first);
+      Op firstValue = code.get(first - 1);
+      boolean firstValueFed;
+      if (firstApply.name().equals("applyWord")) {
+        firstValueFed = firstValue instanceof LoadOp load
+            && load.op().equals("lload") && load.slot() >= 2
+            && load.slot() < maxLocals - 1;
+      } else {
+        firstValueFed = firstValue instanceof LoadOp load
+            && load.op().equals("aload") && load.slot() >= 2
+            && load.slot() < maxLocals;
+      }
+      if (!code.get(first - 3).equals(new LoadOp("aload", 1))
+          || !code.get(first - 2).equals(new LoadOp("aload", actionSlot))
+          || !firstValueFed) {
+        continue;
+      }
+      if (staged.size() == 2) {
+        int second = staged.get(1);
+        Op secondValue = second - 1 >= 0 ? code.get(second - 1) : null;
+        boolean secondWordFed = secondValue instanceof LoadOp load
+            && load.op().equals("lload") && load.slot() >= 2
+            && load.slot() < maxLocals - 1;
+        if (second != first + 14 || !code.get(second - 6).equals(new LoadOp("aload", 1))
+            || !isBankRefZero(code, second - 5) || !secondWordFed) {
+          continue;
+        }
+      }
+      if (lastVoid != staged.get(staged.size() - 1) + 13
+          || lastVoid + 1 != code.size() - 1
+          || !code.get(lastVoid - 5).equals(new LoadOp("aload", 1))
+          || !isBankRefZero(code, lastVoid - 4)) {
+        continue;
+      }
+      return true;
+    }
+    return false;
   }
 
   /**

@@ -13,10 +13,11 @@
 -- carry the free environment ahead of the source formals, with
 -- @arityLeft@ equal to the source formal count and zero-width\/VOID
 -- formals excluded from lanes. 'Pap.ofFunction' builds an EMPTY
--- environment and MUST NOT be used for capturing sats; the
--- non-recursive case uses the cloning 'Pap' constructor, never
--- @unsafeSharingEnv@ (which exists only for recursive groups that fill
--- slots after construction and then @seal@).
+-- environment, so it MUST NOT be used for capturing (non-empty) sats;
+-- only the fully-empty sat shares it. Any non-empty sat uses the
+-- cloning 'Pap' constructor, never @unsafeSharingEnv@ (which exists
+-- only for recursive groups that fill slots after construction and
+-- then @seal@).
 module ModuleSchedSat
   ( SatCapture (..)
   , SatCaptureSite (..)
@@ -119,12 +120,18 @@ repWordTag = 1
 
 -- | Slot environment (parent-assigned physical local per free ident)
 -- to Pap construction op sequence, using only the EXISTING
--- 'FinishedOp' vocabulary: bounded @FNewWordArray@/@FNewRefArray@/
--- @FNewByteArray@ allocations (explicit source-bound counts, 0..64),
--- the existing element stores (@FArrayStoreLong@ for words,
--- @FArrayStore@ for refs, @FArrayStoreByte@ for tags) and the cloning
--- @Pap@ @new@/@<init>@ triple. Emission stays straight-line with no
--- loops, no new RTS interface and no hand-written runtime.
+-- 'FinishedOp' vocabulary. Capturing sats ride bounded
+-- @FNewWordArray@/@FNewRefArray@/@FNewByteArray@ allocations
+-- (explicit source-bound counts, 0..64), the existing element stores
+-- (@FArrayStoreLong@ for words, @FArrayStore@ for refs,
+-- @FArrayStoreByte@ for tags) and the cloning @Pap@ @new@/@<init>@
+-- triple. A fully-empty sat (no word and no ref frees) instead shares
+-- the runtime's canonical empty environment through the admitted
+-- @Pap.ofFunction@ triple over the action row: no env array, no Pap
+-- allocation and no clone after the first call, exactly the shared
+-- empty-env shape the carrier already blesses. Emission stays
+-- straight-line with no loops, no new RTS interface and no
+-- hand-written runtime.
 --
 -- Env store/load order mirrors @fillLocalFunValuesEnv@: 'FLoadWord'
 -- per word free then 'FLoadRef' per ref free, each in
@@ -205,7 +212,18 @@ satCaptureOps capture slotEnv site = do
       fillRef i slot = [FDup, FLdcInt i, FLoadRef slot, FArrayStore]
       fillTag i tag = [FDup, FLdcInt i, FLdcInt tag, FArrayStoreByte]
       tags = replicate nw repWordTag ++ replicate nr repRefTag
-  pure $
+  -- A fully-empty sat closes over nothing: share the canonical empty
+  -- environment through @Pap.ofFunction@ over the action row instead
+  -- of allocating three empty arrays plus a Pap plus three clones.
+  -- The descriptor prefix stays a required (parent-owned) site input
+  -- but is unconsumed here; the action prefix feeds @ofFunction@
+  -- exactly like every other admitted call site.
+  if nw == 0 && nr == 0
+    then pure (satFunCode site
+      ++ [ FInvokeStatic "ghcjvm.rts.Pap" "ofFunction" "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
+         , FStoreRef (satActionSlot site)
+         ])
+    else pure $
     [FNewWordArray nw] ++ concat (zipWith fillWord [0..] wordSlots) ++ [FStoreRef (satWordsSlot site)]
     ++ [FNewRefArray nr] ++ concat (zipWith fillRef [0..] refSlots) ++ [FStoreRef (satRefsSlot site)]
     ++ [FNewByteArray (nw + nr)] ++ concat (zipWith fillTag [0..] tags) ++ [FStoreRef (satTagsSlot site)]

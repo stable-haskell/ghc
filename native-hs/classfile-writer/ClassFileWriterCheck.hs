@@ -664,48 +664,51 @@ frameTypeFull entries input = do
 
 -- | Decode every frame: strictly increasing offsets from the
 -- @-1$-based delta chain, with full local and stack type lists. The
--- writer emits @full_frame@ entries only, so those lists are complete
--- for writer output; compressed frame tags decode to empty lists.
+-- writer emits @full_frame@ entries plus @same_frame@ compressions
+-- (identical locals, empty stack), so the decoder threads the previous
+-- frame's locals: a @same_frame@ resolves to those locals with an empty
+-- stack. Other compressed tags keep their historical shapes (they never
+-- appear in writer output).
 decodeFrames :: [(Int, CPEnt)] -> [Word8] -> Either String [(Int, [String], [String])]
 decodeFrames entries input = do
   (count, rest) <- pU2 input
-  go (-1) count rest []
+  go (-1) [] count rest []
   where
-    go :: Int -> Int -> [Word8] -> [(Int, [String], [String])]
+    go :: Int -> [String] -> Int -> [Word8] -> [(Int, [String], [String])]
       -> Either String [(Int, [String], [String])]
-    go _ 0 rest acc = do
+    go _ _ 0 rest acc = do
       when (not (null rest)) (Left "frames: trailing StackMapTable bytes")
       Right (reverse acc)
-    go prev n rest acc = do
+    go prev prevLocals n rest acc = do
       (tag, rest1) <- pU1 rest
       if tag <= 63
-        then go (off tag 0) (n - 1) rest1 ((off tag 0, [], []) : acc)
+        then go (off tag 0) prevLocals (n - 1) rest1 ((off tag 0, prevLocals, []) : acc)
         else if tag <= 127
           then do
             (typ, rest2) <- frameTypeFull entries rest1
-            go (off tag 64) (n - 1) rest2 ((off tag 64, [], [typ]) : acc)
+            go (off tag 64) prevLocals (n - 1) rest2 ((off tag 64, prevLocals, [typ]) : acc)
           else case tag of
             247 -> do
               (delta, rest2) <- pU2 rest1
               (typ, rest3) <- frameTypeFull entries rest2
-              go (prevDelta delta) (n - 1) rest3 ((prevDelta delta, [], [typ]) : acc)
+              go (prevDelta delta) prevLocals (n - 1) rest3 ((prevDelta delta, prevLocals, [typ]) : acc)
             _ | tag >= 248 && tag <= 250 -> do
               (delta, rest2) <- pU2 rest1
-              go (prevDelta delta) (n - 1) rest2 ((prevDelta delta, [], []) : acc)
+              go (prevDelta delta) [] (n - 1) rest2 ((prevDelta delta, [], []) : acc)
             251 -> do
               (delta, rest2) <- pU2 rest1
-              go (prevDelta delta) (n - 1) rest2 ((prevDelta delta, [], []) : acc)
+              go (prevDelta delta) [] (n - 1) rest2 ((prevDelta delta, [], []) : acc)
             _ | tag >= 252 && tag <= 254 -> do
               (delta, rest2) <- pU2 rest1
               (typs, rest3) <- readTypes (tag - 251) rest2
-              go (prevDelta delta) (n - 1) rest3 ((prevDelta delta, typs, []) : acc)
+              go (prevDelta delta) [] (n - 1) rest3 ((prevDelta delta, typs, []) : acc)
             255 -> do
               (delta, rest2) <- pU2 rest1
               (nLoc, rest3) <- pU2 rest2
               (locs, rest4) <- readTypes nLoc rest3
               (nStack, rest5) <- pU2 rest4
               (stack, rest6) <- readTypes nStack rest5
-              go (prevDelta delta) (n - 1) rest6 ((prevDelta delta, locs, stack) : acc)
+              go (prevDelta delta) locs (n - 1) rest6 ((prevDelta delta, locs, stack) : acc)
             _ -> Left ("frames: bad frame tag: " ++ show tag)
       where
         prevDelta delta = prev + delta + 1
@@ -967,6 +970,163 @@ checkControlFlow = do
     ["Object:hs/main/Probe", "Object:ghcjvm/rts/Fiber", "Object:java/lang/Object"]
     []
 
+-- | Fallthrough-@goto@ elision: a @goto@ whose target is the
+-- immediately following label is exactly fallthrough, so the writer
+-- drops its 3 bytes. The probe below must emit the 4-byte
+-- @iconst_1, pop, iconst_2, ireturn@ stream with no @0xa7@ byte, stay
+-- byte-identical across runs, and keep the single @mid@ frame over
+-- @[Probe, Fiber]@ with an empty stack. A surviving @goto@ (one that
+-- jumps over code) is pinned byte-exact by 'checkSameFrame' instead.
+checkGotoElision :: IO ()
+checkGotoElision = do
+  let method = probeMethod "b0" 2
+        [ FLabel "e", FLdcInt 1, FPop, FGoto "mid"
+        , FLabel "mid", FLdcInt 2, FIReturn ]
+  first <- case writeCodeClass probeClass [method] of
+    Left why -> ioError (userError ("elision probe refused: " ++ why))
+    Right bytes -> pure bytes
+  second <- case writeCodeClass probeClass [method] of
+    Left why -> ioError (userError ("elision probe refused: " ++ why))
+    Right bytes -> pure bytes
+  assert "elided emission is byte-identical" (first == second)
+  cls <- parseOrDie first
+  worker <- findMethod cls "b0"
+  assert "fallthrough goto vanishes from the code stream"
+    (codeBytes (methodCode worker) == [0x04, 0x57, 0x05, 0xac])
+  frames <- framesOf cls "b0"
+  assert "elided join keeps its single frame" (length frames == 1)
+  assertFrame "elided join locals"
+    frames
+    ["Object:hs/main/Probe", "Object:ghcjvm/rts/Fiber"]
+    []
+
+-- | @same_frame@ compression: a frame repeating the previous frame's
+-- locals with an empty stack and a @0..63@ delta travels as one byte.
+-- The probe carries two such frames (@j@ full, @end@ compressed over
+-- the identical @[Probe, Fiber]@ locals): the 13-byte code stream is
+-- pinned exact (proving the surviving @goto "end"@ still jumps over
+-- @j@), the table is exactly 16 bytes (@u2@ count, one 13-byte
+-- @full_frame@, one @same_frame@ byte), and both frames decode to the
+-- full local shapes. An all-@full_frame@ regression would emit 28
+-- bytes; a dropped frame would decode to one entry.
+checkSameFrame :: IO ()
+checkSameFrame = do
+  let method = probeMethod "b0" 2
+        [ FLabel "e", FLdcInt 0, FIfEq "j"
+        , FLdcInt 1, FPop, FGoto "end"
+        , FLabel "j", FLdcInt 2, FPop
+        , FLabel "end", FLdcInt 2, FIReturn ]
+  cls <- emitProbe method
+  worker <- findMethod cls "b0"
+  assert "branching code stream is exact"
+    (codeBytes (methodCode worker) ==
+      [0x03, 0x99, 0x00, 0x08, 0x04, 0x57, 0xa7, 0x00, 0x05
+      , 0x05, 0x57, 0x05, 0xac])
+  smt <- case codeSMT (methodCode worker) of
+    Just bytes -> pure bytes
+    Nothing -> ioError (userError "same_frame probe lost its StackMapTable")
+  assert "repeated locals compress to one same_frame byte" (length smt == 16)
+  frames <- checkFramesDecode (clsCP cls) smt
+  assert "compressed table keeps both frames" (length frames == 2)
+  assertFrame "compressed join locals"
+    frames
+    ["Object:hs/main/Probe", "Object:ghcjvm/rts/Fiber"]
+    []
+
+-- | @same_frame@ boundary: the writer compresses an identical-locals,
+-- empty-stack frame only when @0 <= offset_delta <= 63@. At exactly
+-- @offset_delta == 63@ the second entry travels as one @same_frame@
+-- byte (tag @63@, 16-byte table with the leading @full_frame@); at
+-- @offset_delta == 64@ it falls back to a second @full_frame@ (tag
+-- @255@, 28-byte table). Both probes pad the @j@-to-@end@ gap with
+-- balanced @ldc/pop@ pairs (2 bytes each, plus one 3-byte
+-- @bipush/pop@ for the odd case) so the stacks stay empty and only
+-- the delta decides the encoding. Decoded offsets pin the exact
+-- deltas.
+checkSameFrameBoundary :: IO ()
+checkSameFrameBoundary = do
+  let pad31 = concat (replicate 31 [FLdcInt 1, FPop])
+      padOdd = concat (replicate 30 [FLdcInt 1, FPop]) ++ [FLdcInt 100, FPop]
+      mk pad = probeMethod "b0" 2
+        ([FLabel "e", FLdcInt 0, FIfEq "j"
+         , FLdcInt 1, FPop, FGoto "end"
+         , FLabel "j"] ++ pad ++ [FLdcInt 2, FPop
+         , FLabel "end", FLdcInt 2, FIReturn])
+  cls63 <- emitProbe (mk pad31)
+  worker63 <- findMethod cls63 "b0"
+  smt63 <- case codeSMT (methodCode worker63) of
+    Just bytes -> pure bytes
+    Nothing -> ioError (userError "boundary-63 probe lost its StackMapTable")
+  assert "delta-63 table is full plus one same_frame byte" (length smt63 == 16)
+  assert "delta-63 second entry is same_frame tag 63" (smt63 !! 15 == 63)
+  frames63 <- checkFramesDecode (clsCP cls63) smt63
+  assert "boundary-63 keeps both frames" (length frames63 == 2)
+  case frames63 of
+    [(off1, _, _), (off2, _, _)] ->
+      assert "boundary-63 delta is exactly 63" (off2 - off1 - 1 == 63)
+    _ -> ioError (userError "boundary-63 frame shape changed")
+  cls64 <- emitProbe (mk padOdd)
+  worker64 <- findMethod cls64 "b0"
+  smt64 <- case codeSMT (methodCode worker64) of
+    Just bytes -> pure bytes
+    Nothing -> ioError (userError "boundary-64 probe lost its StackMapTable")
+  assert "delta-64 table is two full_frames" (length smt64 == 28)
+  assert "delta-64 second entry is full_frame tag 255" (smt64 !! 15 == 255)
+  assert "delta-64 second entry delta is 64" (take 2 (drop 16 smt64) == [0, 64])
+  frames64 <- checkFramesDecode (clsCP cls64) smt64
+  assert "boundary-64 keeps both frames" (length frames64 == 2)
+  case frames64 of
+    [(off1, _, _), (off2, _, _)] ->
+      assert "boundary-64 delta is exactly 64" (off2 - off1 - 1 == 64)
+    _ -> ioError (userError "boundary-64 frame shape changed")
+
+-- | Fallthrough-@goto@ elision with an uninitialized object: the writer
+-- drops a @goto@ whose target is the immediately following label even
+-- when an @ITEM_Uninitialized@ value is live. One probe carries the
+-- uninitialized object on the stack (@new@ then fallthrough @goto@,
+-- joined by a @pop@); the other carries it in a local (@new@,
+-- @astore@, fallthrough @goto@). Both must emit with no @0xa7@ byte,
+-- stay byte-identical across runs, and keep a frame mentioning
+-- @Uninit:@ (stack for the first, locals for the second).
+checkUninitGotoElision :: IO ()
+checkUninitGotoElision = do
+  let stackMethod = probeMethod "b0" 2
+        [ FLabel "e", FNew "java/lang/Object", FGoto "mid"
+        , FLabel "mid", FPop, FLdcInt 2, FIReturn ]
+  firstStack <- case writeCodeClass probeClass [stackMethod] of
+    Left why -> ioError (userError ("uninit-stack elision probe refused: " ++ why))
+    Right bytes -> pure bytes
+  secondStack <- case writeCodeClass probeClass [stackMethod] of
+    Left why -> ioError (userError ("uninit-stack elision probe refused: " ++ why))
+    Right bytes -> pure bytes
+  assert "uninit-stack elision is byte-identical" (firstStack == secondStack)
+  clsStack <- parseOrDie firstStack
+  workerStack <- findMethod clsStack "b0"
+  assert "fallthrough goto with uninit on stack vanishes"
+    (0xa7 `notElem` codeBytes (methodCode workerStack))
+  framesStack <- framesOf clsStack "b0"
+  let hasUninitStack (_, _, stack) = any (\s -> take 7 s == "Uninit:") stack
+  assert "uninit stack frame survives elision"
+    (any hasUninitStack framesStack)
+  let localMethod = probeMethod "b0" 3
+        [ FLabel "e", FNew "java/lang/Object", FStoreRef 2, FGoto "mid"
+        , FLabel "mid", FLdcInt 2, FIReturn ]
+  firstLocal <- case writeCodeClass probeClass [localMethod] of
+    Left why -> ioError (userError ("uninit-local elision probe refused: " ++ why))
+    Right bytes -> pure bytes
+  secondLocal <- case writeCodeClass probeClass [localMethod] of
+    Left why -> ioError (userError ("uninit-local elision probe refused: " ++ why))
+    Right bytes -> pure bytes
+  assert "uninit-local elision is byte-identical" (firstLocal == secondLocal)
+  clsLocal <- parseOrDie firstLocal
+  workerLocal <- findMethod clsLocal "b0"
+  assert "fallthrough goto with uninit in locals vanishes"
+    (0xa7 `notElem` codeBytes (methodCode workerLocal))
+  framesLocal <- framesOf clsLocal "b0"
+  let hasUninitLocal (locs, _) = any (\s -> take 7 s == "Uninit:") locs
+  assert "uninit local frame survives elision"
+    (any (\( _, locs, stack) -> hasUninitLocal (locs, stack)) framesLocal)
+
 -- | Scaling probe: a 2,000-op straight-line method (1,000
 -- @[ldc_int 1, pop]@ pairs closed by @ldc_int 2, ireturn@) must emit
 -- swiftly. The reachability and dataflow passes run on @IntMap@ /
@@ -1031,8 +1191,20 @@ richJoin = (mkMethod richClass "b13" 3
   , FLabel "j", FLoadRef 2, FPop, FLdcInt 2, FIReturn ])
   { fmInfos = [MethodInfo 13 Function "join" 0 0 0 0 0 False] }
 
+-- | Fallthrough-@goto@ worker: the @goto "mid"@ targets the
+-- immediately following label, so the writer elides it and the shipped
+-- bytes are the 4-byte straight-line stream. Verify-only through the
+-- JVM harness (like the @b11@ loop): the harness verifies and loads
+-- the whole class with @-Xverify:all@, and 'checkRich' pins the exact
+-- elided bytes below.
+richGoto :: FinishedMethod
+richGoto = (mkMethod richClass "b14" 2
+  [ FLabel "e", FLdcInt 1, FPop, FGoto "mid"
+  , FLabel "mid", FLdcInt 2, FIReturn ])
+  { fmInfos = [MethodInfo 14 Function "gotoNext" 0 0 0 0 0 False] }
+
 richMethods :: [FinishedMethod]
-richMethods = [richNewObj, richLoop, richKeep, richJoin]
+richMethods = [richNewObj, richLoop, richKeep, richJoin, richGoto]
 
 richBytes :: IO BS.ByteString
 richBytes = case writeCodeClass richClass richMethods of
@@ -1046,20 +1218,31 @@ checkRich = do
   assert "rich emission is byte-identical" (first == second)
   assert "rich class is nontrivial" (BS.length first > 500)
   cls <- parseOrDie first
-  assert "seven rich methods (ctor, info, run, four workers)"
-    (length (clsMethods cls) == 7)
+  assert "eight rich methods (ctor, info, run, five workers)"
+    (length (clsMethods cls) == 8)
   newObj <- findMethod cls "b10"
   loop <- findMethod cls "b11"
   keep <- findMethod cls "b12"
   joinM <- findMethod cls "b13"
+  gotoM <- findMethod cls "b14"
   assert "b10 descriptor" (methodDesc newObj == "(Lghcjvm/rts/Fiber;)I")
   assert "b11 descriptor" (methodDesc loop == "(Lghcjvm/rts/Fiber;)I")
   assert "b12 descriptor" (methodDesc keep == "(Lghcjvm/rts/Fiber;)I")
   assert "b13 descriptor" (methodDesc joinM == "(Lghcjvm/rts/Fiber;)I")
+  assert "b14 descriptor" (methodDesc gotoM == "(Lghcjvm/rts/Fiber;)I")
   assert "b10 max_locals" (codeMaxLocals (methodCode newObj) == 7)
   assert "b11 max_locals" (codeMaxLocals (methodCode loop) == 2)
   assert "b12 max_locals" (codeMaxLocals (methodCode keep) == 6)
   assert "b13 max_locals" (codeMaxLocals (methodCode joinM) == 3)
+  assert "b14 max_locals" (codeMaxLocals (methodCode gotoM) == 2)
+  assert "shipped b14 elides its fallthrough goto"
+    (codeBytes (methodCode gotoM) == [0x04, 0x57, 0x05, 0xac])
+  fGoto <- framesOf cls "b14"
+  assert "shipped b14 keeps its single join frame" (length fGoto == 1)
+  assertFrame "shipped b14 join locals"
+    fGoto
+    ["Object:hs/main/RichSample", "Object:ghcjvm/rts/Fiber"]
+    []
   fNew <- framesOf cls "b10"
   let hasUninit (_, locs, stack) =
         any (\s -> take 7 s == "Uninit:") (locs ++ stack)
@@ -3059,6 +3242,10 @@ runChecks = do
   checkLocals
   checkNewArrays
   checkControlFlow
+  checkGotoElision
+  checkSameFrame
+  checkSameFrameBoundary
+  checkUninitGotoElision
   checkScaling
   checkRich
   checkModule
