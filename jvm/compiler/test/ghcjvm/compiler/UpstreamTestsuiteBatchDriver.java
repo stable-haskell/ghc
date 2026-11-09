@@ -1463,9 +1463,10 @@ public final class UpstreamTestsuiteBatchDriver {
           work.push(k);
           testKeys.add(k);
         }
+        // D-139: reference targets enter the walk without joining
+        // testKeys, so a referenced-but-undefined binding still refuses.
         for (String rk : bindingRefKeys(entry, staticByKey)) {
           work.push(rk);
-          testKeys.add(rk);
         }
       }
       // Test static defs may name boot bindings not otherwise referenced;
@@ -1477,6 +1478,12 @@ public final class UpstreamTestsuiteBatchDriver {
             continue;
           }
           Map<String, Object> dm = (Map<String, Object>) d;
+          // D-139: a static_defs row id is an emitted definition, so it
+          // joins testKeys; its args targets are references and do not.
+          String dk = renderKey(dm.get("id"));
+          if (dk != null) {
+            testKeys.add(dk);
+          }
           Object args = dm.get("args");
           if (!(args instanceof List)) {
             continue;
@@ -1499,7 +1506,6 @@ public final class UpstreamTestsuiteBatchDriver {
             String sk = renderKey(st);
             if (sk != null) {
               work.push(sk);
-              testKeys.add(sk);
             }
           }
         }

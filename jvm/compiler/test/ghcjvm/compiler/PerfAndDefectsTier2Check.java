@@ -3,6 +3,8 @@ package ghcjvm.compiler;
 
 import ghcjvm.compiler.Admission.Verdict;
 import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.prune.CanonicalJson;
+import ghcjvm.compiler.prune.PruneError;
 import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.Binder;
@@ -23,6 +25,7 @@ import java.lang.classfile.MethodModel;
 import java.lang.classfile.instruction.BranchInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.TableSwitchInstruction;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -66,6 +69,8 @@ public final class PerfAndDefectsTier2Check {
     d094FlushRoots();
     d138DuplicateBinding();
     d139MissingBinding();
+    d139ComputeReachedGhostRefuses();
+    d093ForeignStaticDefRefused();
     d095SlotOverflow();
     d098IntValRange();
     d105PlanJsonLeading();
@@ -757,6 +762,165 @@ public final class PerfAndDefectsTier2Check {
     }
   }
 
+  /** D-139: an emitted refs target with no definition refuses in computeReached. */
+  private static void d139ComputeReachedGhostRefuses() {
+    try {
+      Map<String, Object> mainId = new LinkedHashMap<>();
+      mainId.put("entity", "binding");
+      mainId.put("module", "Main");
+      mainId.put("name", "main");
+      mainId.put("ns", "v");
+      mainId.put("unit", "main");
+      Map<String, Object> ghostId = new LinkedHashMap<>();
+      ghostId.put("entity", "binding");
+      ghostId.put("module", "Ghost");
+      ghostId.put("name", "gone");
+      ghostId.put("ns", "v");
+      ghostId.put("unit", "main");
+      Map<String, Object> main = new LinkedHashMap<>();
+      main.put("id", mainId);
+      main.put("kind", "function");
+      main.put("refs", List.of(ghostId));
+      Map<String, Object> manifest = new LinkedHashMap<>();
+      manifest.put("bindings", List.of(main));
+      Map<String, byte[]> emitted = new LinkedHashMap<>();
+      emitted.put("t.link.json",
+          ghcjvm.rts.Json.render(manifest).getBytes(StandardCharsets.UTF_8));
+      UpstreamTestsuiteBatchDriver.PruneIndex prune =
+          UpstreamTestsuiteBatchDriver.buildPruneIndex(Map.of());
+      boolean refused = false;
+      try {
+        UpstreamTestsuiteBatchDriver.computeReached(emitted, prune);
+      } catch (java.io.IOException e) {
+        refused = e.getMessage() != null
+            && e.getMessage().contains("reachable binding is missing")
+            && e.getMessage().contains("Ghost");
+      }
+      check("tier2: D-139 emitted ghost ref refuses", refused, "admitted");
+      // Control: a referenced binding defined by the emitted manifest passes.
+      Map<String, Object> helperId = new LinkedHashMap<>(ghostId);
+      helperId.put("module", "Main");
+      helperId.put("name", "helper");
+      Map<String, Object> main2 = new LinkedHashMap<>();
+      main2.put("id", mainId);
+      main2.put("kind", "function");
+      main2.put("refs", List.of(helperId));
+      Map<String, Object> helper = new LinkedHashMap<>();
+      helper.put("id", helperId);
+      helper.put("kind", "function");
+      helper.put("refs", List.of());
+      Map<String, Object> manifest2 = new LinkedHashMap<>();
+      manifest2.put("bindings", List.of(main2, helper));
+      Map<String, byte[]> emitted2 = new LinkedHashMap<>();
+      emitted2.put("t.link.json",
+          ghcjvm.rts.Json.render(manifest2).getBytes(StandardCharsets.UTF_8));
+      boolean controlOk = false;
+      try {
+        UpstreamTestsuiteBatchDriver.computeReached(emitted2, prune);
+        controlOk = true;
+      } catch (java.io.IOException e) {
+        controlOk = false;
+      }
+      check("tier2: D-139 defined ref admitted", controlOk, "refused");
+    } catch (Throwable t) {
+      check("tier2: D-139 computeReached", false, String.valueOf(t));
+    }
+  }
+
+  /** D-093: a foreign module's static_defs row never satisfies a static binding. */
+  private static void d093ForeignStaticDefRefused() {
+    try {
+      Map<String, Object> rootId = new LinkedHashMap<>();
+      rootId.put("entity", "binding");
+      rootId.put("module", ":Main");
+      rootId.put("name", "main");
+      rootId.put("ns", "v");
+      rootId.put("unit", "main");
+      Map<String, Object> sId = new LinkedHashMap<>();
+      sId.put("entity", "binding");
+      sId.put("module", "S");
+      sId.put("name", "s");
+      sId.put("ns", "v");
+      sId.put("unit", "main");
+      Map<String, Object> root = new LinkedHashMap<>();
+      root.put("id", rootId);
+      root.put("kind", "function");
+      root.put("refs", List.of(sId));
+      Map<String, Object> mainDoc = linkDoc("Main", List.of(root), null);
+      Map<String, Object> staticBinding = new LinkedHashMap<>();
+      staticBinding.put("id", sId);
+      staticBinding.put("kind", "static");
+      staticBinding.put("refs", List.of());
+      Map<String, Object> foreignRow = new LinkedHashMap<>();
+      foreignRow.put("args", List.of());
+      foreignRow.put("id", sId);
+      Map<String, Object> entryDoc = new LinkedHashMap<>();
+      entryDoc.put("declaring_module", "Main");
+      entryDoc.put("entry", rootId);
+      entryDoc.put("io", Boolean.TRUE);
+      entryDoc.put("schema", BigInteger.ONE);
+      byte[] entryBytes =
+          CanonicalJson.render(entryDoc).getBytes(StandardCharsets.UTF_8);
+      // S declares S.s but supplies no static definition; only module Other
+      // carries a static_defs row for it.
+      Map<String, Object> sDoc = linkDoc("S", List.of(staticBinding), List.of());
+      Map<String, Object> otherDoc = linkDoc("Other", List.of(), List.of(foreignRow));
+      List<SelfHostedBootstrapDriver.RuntimeHostIo.RawZipEntry> links = List.of(
+          SelfHostedBootstrapDriver.RuntimeHostIo.RawZipEntry.stored("main.link.json",
+              CanonicalJson.render(mainDoc).getBytes(StandardCharsets.UTF_8)),
+          SelfHostedBootstrapDriver.RuntimeHostIo.RawZipEntry.stored("s.link.json",
+              CanonicalJson.render(sDoc).getBytes(StandardCharsets.UTF_8)),
+          SelfHostedBootstrapDriver.RuntimeHostIo.RawZipEntry.stored("other.link.json",
+              CanonicalJson.render(otherDoc).getBytes(StandardCharsets.UTF_8)));
+      boolean refused = false;
+      try {
+        SelfHostedBootstrapDriver.RuntimeHostIo.pruneLinkEntries(entryBytes, links);
+      } catch (PruneError e) {
+        refused = e.getMessage() != null && e.getMessage().contains("missing static definition");
+      }
+      check("tier2: D-093 foreign static def refused", refused, "admitted");
+      // Control: S supplying its own static definition prunes cleanly.
+      Map<String, Object> ownRow = new LinkedHashMap<>();
+      ownRow.put("args", List.of());
+      ownRow.put("id", sId);
+      Map<String, Object> sDocOwn = linkDoc("S", List.of(staticBinding), List.of(ownRow));
+      Map<String, Object> otherDocBare = linkDoc("Other", List.of(), List.of());
+      List<SelfHostedBootstrapDriver.RuntimeHostIo.RawZipEntry> linksOwn = List.of(
+          SelfHostedBootstrapDriver.RuntimeHostIo.RawZipEntry.stored("main.link.json",
+              CanonicalJson.render(mainDoc).getBytes(StandardCharsets.UTF_8)),
+          SelfHostedBootstrapDriver.RuntimeHostIo.RawZipEntry.stored("s.link.json",
+              CanonicalJson.render(sDocOwn).getBytes(StandardCharsets.UTF_8)),
+          SelfHostedBootstrapDriver.RuntimeHostIo.RawZipEntry.stored("other.link.json",
+              CanonicalJson.render(otherDocBare).getBytes(StandardCharsets.UTF_8)));
+      boolean controlOk = false;
+      try {
+        controlOk = SelfHostedBootstrapDriver.RuntimeHostIo
+            .pruneLinkEntries(entryBytes, linksOwn).size() == 3;
+      } catch (PruneError e) {
+        controlOk = false;
+      }
+      check("tier2: D-093 own static def admitted", controlOk, "refused");
+    } catch (Throwable t) {
+      check("tier2: D-093 foreign static", false, String.valueOf(t));
+    }
+  }
+
+  private static Map<String, Object> linkDoc(
+      String module, List<?> bindings, List<?> staticDefs) {
+    Map<String, Object> doc = new LinkedHashMap<>();
+    doc.put("bindings", bindings);
+    doc.put("constructors", List.of());
+    doc.put("format", "ghc-jvm-link");
+    doc.put("module", module);
+    doc.put("rts_abi", Abi.RTS_ABI);
+    if (staticDefs != null) {
+      doc.put("static_defs", staticDefs);
+    }
+    doc.put("unit", "main");
+    doc.put("version", BigInteger.valueOf(2));
+    return doc;
+  }
+
   /** D-095: slot end arithmetic cannot wrap. */
   private static void d095SlotOverflow() {
     try {
@@ -770,25 +934,68 @@ public final class PerfAndDefectsTier2Check {
     }
   }
 
+  /** Minimal wire-valid plan document (schema 1; D-098/D-132 control). */
+  static String minimalPlanJson() {
+    Map<String, Object> worker = new LinkedHashMap<>();
+    worker.put("unit", "u");
+    worker.put("module", "M");
+    worker.put("name", "f");
+    worker.put("ns", "v");
+    Map<String, Object> method = new LinkedHashMap<>();
+    method.put("owner", "hs/main/Main");
+    method.put("name", "b0");
+    Map<String, Object> admission = new LinkedHashMap<>();
+    admission.put("doc_sha256", "d".repeat(64));
+    admission.put("gate", "test-gate");
+    admission.put("source_sha256", "e".repeat(64));
+    admission.put("worker", worker);
+    Map<String, Object> limits = new LinkedHashMap<>();
+    limits.put("max_instructions", 64);
+    limits.put("max_labels", 16);
+    limits.put("max_slots", 16);
+    Map<String, Object> plan = new LinkedHashMap<>();
+    plan.put("admission", admission);
+    plan.put("code", List.of());
+    plan.put("descriptor", "(Lghcjvm/rts/Fiber;)I");
+    plan.put("doc_sha256", "d".repeat(64));
+    plan.put("limits", limits);
+    plan.put("method", method);
+    plan.put("plan_schema", 1);
+    plan.put("profile", "mplan-blockInt-v1");
+    plan.put("regions", List.of());
+    plan.put("reserved", List.of());
+    plan.put("slots", List.of());
+    plan.put("source_meta", new LinkedHashMap<>());
+    plan.put("source_sha256", "e".repeat(64));
+    plan.put("worker", worker);
+    return ghcjvm.rts.Json.render(plan);
+  }
+
   /** D-098: over-wide plan_schema refuses instead of truncating to 1. */
   private static void d098IntValRange() {
     try {
       java.lang.reflect.Method decode = Class.forName("ghcjvm.compiler.plan.PlanDecode")
           .getDeclaredMethod("decode", String.class);
       decode.setAccessible(true);
-      String json = "{\"plan_schema\":4294967297,\"worker\":{},\"method\":{},"
-          + "\"source_sha256\":\"" + "a".repeat(64) + "\","
-          + "\"doc_sha256\":\"" + "b".repeat(64) + "\","
-          + "\"profile\":\"p\",\"descriptor\":\"d\",\"reserved\":[],\"slots\":[],"
-          + "\"code\":[],\"admission\":{},\"regions\":[],\"source_meta\":{},"
-          + "\"limits\":{\"max_slots\":16,\"max_instructions\":64,\"max_labels\":16}}";
+      String good = minimalPlanJson();
+      boolean controlOk = false;
+      try {
+        controlOk = decode.invoke(null, good) != null;
+      } catch (java.lang.reflect.InvocationTargetException e) {
+        controlOk = false;
+      }
+      check("tier2: D-098 schema 1 decodes", controlOk, "control refused");
+      // Only plan_schema differs: 4294967297 truncated to 1 before the fix.
+      String bad = good.replace("\"plan_schema\":1", "\"plan_schema\":4294967297");
       boolean refused = false;
       try {
-        decode.invoke(null, json);
+        decode.invoke(null, bad);
       } catch (java.lang.reflect.InvocationTargetException e) {
-        refused = true;
+        Throwable cause = e.getCause();
+        String msg = cause == null ? "" : String.valueOf(cause.getMessage());
+        refused = msg.contains("plan_schema") && msg.contains("int range");
       }
-      check("tier2: D-098 schema truncation refused", refused, "admitted");
+      check("tier2: D-098 schema truncation refused", refused, "admitted or misattributed");
     } catch (Throwable t) {
       check("tier2: D-098 probe", false, String.valueOf(t));
     }
@@ -837,21 +1044,81 @@ public final class PerfAndDefectsTier2Check {
     }
   }
 
-  /** D-106: group-level binds mixed with binder/rhs refuses. */
+  /** D-106: a group-level decoy identity plus binds refuses. */
   private static void d106WorkerGate() {
     try {
       java.lang.reflect.Method gate = WorkerBridge.class.getDeclaredMethod("gateSourceShape",
           byte[].class, String.class, String.class, String.class, String.class, Path.class);
       gate.setAccessible(true);
-      String doc = "{\"bindings\":[{\"kind\":\"bind\",\"binder\":{},\"rhs\":{},\"binds\":[]}]}";
+      // The queried worker identity at the bind GROUP level (a decoy: the
+      // gate only honors entries inside binds) with a valid worker closure
+      // as the group rhs, plus a non-matching closure inside binds. Before
+      // the fix the group-level decoy was admitted as the worker.
+      Map<String, Object> matchId = new LinkedHashMap<>();
+      matchId.put("entity", "binding");
+      matchId.put("module", "M");
+      matchId.put("name", "f");
+      matchId.put("ns", "v");
+      matchId.put("unit", "u");
+      Map<String, Object> otherId = new LinkedHashMap<>(matchId);
+      otherId.put("name", "g");
+      Map<String, Object> argId = new LinkedHashMap<>();
+      argId.put("entity", "binding");
+      argId.put("name", "x");
+      argId.put("ns", "v");
+      argId.put("unit", "u");
+      Map<String, Object> arg = new LinkedHashMap<>();
+      arg.put("id", argId);
+      arg.put("reps", List.of("int"));
+      Map<String, Object> varRef = new LinkedHashMap<>(argId);
+      Map<String, Object> lit = new LinkedHashMap<>();
+      lit.put("l", "number");
+      lit.put("type", "int");
+      lit.put("value", "1");
+      Map<String, Object> varArg = new LinkedHashMap<>();
+      varArg.put("var", varRef);
+      Map<String, Object> litArg = new LinkedHashMap<>();
+      litArg.put("lit", lit);
+      Map<String, Object> op = new LinkedHashMap<>();
+      op.put("k", "primop");
+      op.put("name", "+#");
+      Map<String, Object> body = new LinkedHashMap<>();
+      body.put("args", List.of(varArg, litArg));
+      body.put("e", "op");
+      body.put("op", op);
+      body.put("result_reps", List.of("int"));
+      Map<String, Object> closure = new LinkedHashMap<>();
+      closure.put("args", List.of(arg));
+      closure.put("body", body);
+      closure.put("free", List.of());
+      closure.put("kind", "closure");
+      closure.put("type_reps", List.of("int"));
+      closure.put("update", "reentrant");
+      Map<String, Object> groupBinder = new LinkedHashMap<>();
+      groupBinder.put("id", matchId);
+      Map<String, Object> innerBinder = new LinkedHashMap<>();
+      innerBinder.put("id", otherId);
+      Map<String, Object> inner = new LinkedHashMap<>();
+      inner.put("binder", innerBinder);
+      inner.put("rhs", closure);
+      Map<String, Object> group = new LinkedHashMap<>();
+      group.put("binds", List.of(inner));
+      group.put("binder", groupBinder);
+      group.put("kind", "bind");
+      group.put("rhs", closure);
+      // Admitted documents carry top-level "bindings" (the gate reads the
+      // whole document map, not a nested "document" object).
+      Map<String, Object> top = new LinkedHashMap<>();
+      top.put("bindings", List.of(group));
+      byte[] docBytes =
+          ghcjvm.rts.Json.render(top).getBytes(StandardCharsets.UTF_8);
       boolean refused = false;
       try {
-        gate.invoke(null, doc.getBytes(StandardCharsets.UTF_8), "u", "M", "f", "v",
-            Path.of("w.sidecar"));
+        gate.invoke(null, docBytes, "u", "M", "f", "v", Path.of("w.sidecar"));
       } catch (java.lang.reflect.InvocationTargetException e) {
         refused = true;
       }
-      check("tier2: D-106 mixed binds refused", refused, "admitted");
+      check("tier2: D-106 group decoy refused", refused, "admitted");
     } catch (Throwable t) {
       check("tier2: D-106 probe", false, String.valueOf(t));
     }
@@ -929,17 +1196,39 @@ public final class PerfAndDefectsTier2Check {
       java.lang.reflect.Method validate = PlanBridge.class.getDeclaredMethod("validateBytes",
           Path.class, byte[].class, byte[].class);
       validate.setAccessible(true);
+      // An otherwise-valid plan whose profile string carries one invalid
+      // UTF-8 byte: the strict decoder must refuse with a UTF-8/malformed
+      // diagnostic, not a JSON syntax error (and not silent replacement).
+      byte[] good = minimalPlanJson().getBytes(StandardCharsets.UTF_8);
+      byte[] marker = "\"profile\":\"mplan-blockInt-v1\"".getBytes(StandardCharsets.UTF_8);
+      int at = indexOf(good, marker) + "\"profile\":\"m".length();
+      byte[] raw = good.clone();
+      raw[at] = (byte) 0xff;
       boolean refused = false;
       try {
-        validate.invoke(null, Path.of("p.sidecar"), new byte[] {(byte) 0xff, (byte) 0xfe},
-            new byte[0]);
+        validate.invoke(null, Path.of("p.sidecar"), raw, new byte[0]);
       } catch (java.lang.reflect.InvocationTargetException e) {
-        refused = true;
+        Throwable cause = e.getCause();
+        String msg = cause == null ? "" : String.valueOf(cause.getMessage());
+        refused = msg.contains("UTF-8") || msg.contains("malformed");
       }
-      check("tier2: D-132 malformed UTF-8 refused", refused, "admitted");
+      check("tier2: D-132 malformed UTF-8 refused", refused, "admitted or misattributed");
     } catch (Throwable t) {
       check("tier2: D-132 probe", false, String.valueOf(t));
     }
+  }
+
+  private static int indexOf(byte[] haystack, byte[] needle) {
+    outer:
+    for (int i = 0; i + needle.length <= haystack.length; i++) {
+      for (int j = 0; j < needle.length; j++) {
+        if (haystack[i + j] != needle[j]) {
+          continue outer;
+        }
+      }
+      return i;
+    }
+    throw new IllegalStateException("marker not found");
   }
 
   /** D-096: failing Python shims precede tools on PATH. */
@@ -958,4 +1247,3 @@ public final class PerfAndDefectsTier2Check {
     }
   }
 }
-

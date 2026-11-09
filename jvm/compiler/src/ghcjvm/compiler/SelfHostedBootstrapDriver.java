@@ -1011,7 +1011,9 @@ public final class SelfHostedBootstrapDriver {
 
       Map<String, String> bindingKind = new HashMap<>();
       Map<String, Object> bindingRefsRaw = new HashMap<>();
-      Map<String, Object> staticArgsRaw = new HashMap<>();
+      // D-093: raw static args indexed per declaring module (Pruner.reachable
+      // precedent); a foreign module's static_defs row never satisfies a binding.
+      Map<String, Map<String, Object>> staticArgsRawByMod = new HashMap<>();
       for (RawZipEntry le : linkEntries) {
         String path = le.name();
         Map<String, Object> doc =
@@ -1054,8 +1056,10 @@ public final class SelfHostedBootstrapDriver {
             if (r instanceof Map<?, ?> rm) {
               try {
                 String k = CanonicalJson.identityKey(rm.get("id"), mod);
-                // D-093: record raw args; shape refused only when reached.
-                staticArgsRaw.put(k, rm.get("args"));
+                // D-093: record raw args under the manifest's own module;
+                // shape refused only when reached.
+                staticArgsRawByMod.computeIfAbsent(mod, m -> new HashMap<>())
+                    .put(k, rm.get("args"));
               } catch (PruneError ignored) {
                 // Opaque unkeyable static row.
               }
@@ -1157,10 +1161,17 @@ public final class SelfHostedBootstrapDriver {
           }
         }
         if ("static".equals(kind)) {
-          if (!staticArgsRaw.containsKey(key)) {
+          // D-093: resolve the static definition strictly within the
+          // binding's declaring module (ownerByBinding is the bindingOwnerMod
+          // map); a static_defs row from another module neither satisfies
+          // nor overwrites it.
+          String ownerMod = ownerByBinding.get(key);
+          Map<String, Object> ownDefs =
+              ownerMod == null ? Map.of() : staticArgsRawByMod.getOrDefault(ownerMod, Map.of());
+          if (!ownDefs.containsKey(key)) {
             throw new PruneError("missing static definition for " + key);
           }
-          Object argsRaw = staticArgsRaw.get(key);
+          Object argsRaw = ownDefs.get(key);
           // D-093: missing/non-list args refused only when reached.
           if (!(argsRaw instanceof List<?> argList)) {
             throw new PruneError("static definition " + key + " has no args array");
