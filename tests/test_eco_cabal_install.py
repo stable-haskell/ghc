@@ -1576,6 +1576,42 @@ class SliceProvenanceEnforcement(unittest.TestCase):
             self.assertEqual(built.get("only"), {"pretty-1.1.3.6"})
             self.assertTrue(ran)
 
+    def test_main_slices_rebuild_recompiles_even_when_sidecar_matches(
+            self) -> None:
+        # `slices --only pretty --rebuild` must recompile pretty-1.1.3.6
+        # even when its .provenance.json sidecar already matches: --rebuild
+        # forces missing_units non-empty instead of skipping build_all.
+        with tempfile.TemporaryDirectory() as td:
+            workdir = Path(td)
+            built: dict = {}
+
+            def fake_build_all(frontend, wd, only=None, rebuild=False,
+                               provenance=None, build_root=None):
+                built.update(only=only, rebuild=rebuild)
+                return []
+
+            def fake_run_slices(frontend, wd, build_root, only=None,
+                                units=None, provenance=None):
+                return []
+
+            with mock.patch.object(eco, "resolve_frontend",
+                                   return_value=Path("unused-frontend")):
+                with mock.patch.object(eco, "resolve_build_root",
+                                       return_value=None):
+                    with mock.patch.object(eco, "build_all",
+                                           side_effect=fake_build_all):
+                        with mock.patch.object(eco, "run_slices",
+                                               side_effect=fake_run_slices):
+                            with mock.patch.object(
+                                    eco, "_unit_provenance_matches",
+                                    return_value=True):
+                                rc = eco.main(
+                                    ["slices", "--only", "pretty",
+                                     "--rebuild", "--workdir", str(workdir)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(built.get("only"), {"pretty-1.1.3.6"})
+            self.assertTrue(built.get("rebuild"))
+
     def test_main_slices_only_slice_name_builds_slice_units(self) -> None:
         # `--only pretty` (a slice name, not a unit id) must rebuild
         # just pretty-1.1.3.6 -- never all 11 slice units, and never

@@ -2961,7 +2961,8 @@ def main(argv: list[str] | None = None) -> int:
         missing_units = sorted(
             u for u in needed
             if u not in existing
-            and not _unit_provenance_matches(jstg_root / u, provenance))
+            and (args.rebuild
+                 or not _unit_provenance_matches(jstg_root / u, provenance)))
         if not jstg_root.is_dir():
             print("[eco] no jstg tree: building slice units first",
                   flush=True)
