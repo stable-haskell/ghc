@@ -27,10 +27,11 @@ contradictory older role prompts and workflow rules.
   per-patch approval packets, new goals, or repeated historical qualification.
   Escalate genuine architecture decisions, ownership collisions, and hard resource
   breaches; keep consequential review and existing technical contracts intact.
-- Keep at most six concurrent writers in total, including Codex, Muse, and every
-  descendant, fewer when actual session or host capacity requires. Keep exactly
-  one shared heavy build/test job at a time. Preserve hard host/product limits,
-  sandboxing, cleanup, independent oracles, failures, and no-push rules.
+- Spawn as many concurrent `muse` workers and subagents as useful across isolated
+  worktrees and disjoint paths, scaled only by actual host capacity. Keep one
+  shared heavy build/test job at a time via the build lock. Preserve hard
+  host/product limits, sandboxing, cleanup, independent oracles, failures, and
+  no-push rules.
 - Keep concise ownership, interfaces, next runnable outcome, and actual blockers
   in the existing CURRENT/status/handoff. Report working code and discriminating
   checks at meaningful milestones; reuse unchanged passed evidence.
@@ -166,9 +167,10 @@ create a new goal, approval packet or orchestration layer for a routine slice.
   environment or capacity is in doubt, not as a ritual on every task.
 - Preserve hard CPU, memory, disk, process and class-emission limits in
   `docs/operations/RESOURCE-BUDGETS.md`. Do not inherit obsolete review/agent
-  ceremony from that file. Use at most six writers, fewer under contention;
-  count all descendants and keep one heavy build/test job at a time. Stop and
-  diagnose hard-cap breaches; never signal unrelated user processes.
+  ceremony or artificial writer-count caps from that file. Spawn concurrent
+  writers freely across isolated worktrees and disjoint paths while keeping one
+  heavy build/test job at a time. Stop and diagnose hard-cap breaches; never
+  signal unrelated user processes.
 - Bound heavyweight jobs and generated programs by wall time, resource limits
   and owned process-group cleanup. Supervise stalls and authentication errors.
   Keep incomplete evidence and reusable caches; never prune them to pass a gate.
