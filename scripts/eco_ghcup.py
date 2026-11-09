@@ -1318,9 +1318,10 @@ def _run(argv: list[str], cwd: Path, timeout: int,
             pass
         proc.wait()
         raise subprocess.TimeoutExpired(argv, timeout)
-    return subprocess.CompletedProcess(argv, proc.returncode,
-                                       out[-cap:] if len(out) > cap else out,
-                                       err[-cap:] if len(err) > cap else err)
+    if len(out) > cap or len(err) > cap:
+        raise RuntimeError(
+            f"subprocess output exceeded cap ({len(out)}/{len(err)} > {cap} bytes)")
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
 
 def build_native(ghc: str, src: Path, exe: Path, cwd: Path,
@@ -1980,7 +1981,7 @@ def main(argv: list[str] | None = None) -> int:
     # requested mode is a non-zero exit.
     failed = False
     if args.mode in ("compile", "classes", "slices", "full"):
-        if args.mode in ("compile", "classes", "full") and batches \
+        if args.mode in ("compile", "classes", "slices", "full") and batches \
                 and any(not b["ok"] for b in batches):
             print("eco-ghcup: some batches failed (see summary)",
                   file=sys.stderr)

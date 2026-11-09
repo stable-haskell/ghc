@@ -273,6 +273,12 @@ class TestRawStdout(unittest.TestCase):
             r = E._run([printf, "a\r\nb\n"], Path(tmp), 60)
         self.assertEqual(bytes(r.stdout), b"a\r\nb\n")
 
+    def test_run_raises_on_output_cap_overflow(self):
+        with tempfile.TemporaryDirectory(prefix="eco-test-") as tmp:
+            with self.assertRaises(RuntimeError):
+                E._run([sys.executable, "-c", "import sys; sys.stdout.write('x' * 200)"],
+                       Path(tmp), 60, cap=64)
+
 
 class TestExitPropagation(unittest.TestCase):
     """- non-zero exit whenever the requested mode fails."""
@@ -317,6 +323,18 @@ class TestExitPropagation(unittest.TestCase):
                  mock.patch.object(E, "do_slices", return_value=[
                      {"name": "s", "ok": False, "identical": False,
                       "log": "diff"}]):
+                self.assertEqual(
+                    E.main(["--mode", "slices", "--work", tmp]), 1)
+
+    def test_slices_mode_batch_failure_propagates(self):
+        bad = [dict(self._ok_batches()[0], ok=False, log="batch failed")]
+        with tempfile.TemporaryDirectory(prefix="eco-test-") as tmp:
+            with mock.patch.object(E, "do_compile", return_value=bad), \
+                 mock.patch.object(E, "build_eco_pkgdb",
+                                   return_value={"dir": "", "packages": [],
+                                                 "log": "x"}), \
+                 mock.patch.object(E, "do_slices", return_value=[
+                     {"name": "s", "ok": True, "identical": True, "log": ""}]):
                 self.assertEqual(
                     E.main(["--mode", "slices", "--work", tmp]), 1)
 
