@@ -1088,19 +1088,19 @@ Read-only pass over `jvm/rts/`, `jvm/compiler/`, `native-hs/classfile-writer/`, 
 
 Reviewed working tree at `5faee9ee1e8ef34d8d94e81f72b19c89e484c90b`. `Codegen.java` also has a local algebraic-case hunk around the DEFAULT-only `checkcast`; citations are the lines in the tree that was read. Each open row below was re-read by a fresh-context subagent that was not the finder. D-001..D-068 are unchanged.
 
-- [ ] **D-069** — **high** — **[CLEAN]** `free` of an external borrow calls libc `free`
+- [x] **D-069** — **high** — **[CLEAN]** `free` of an external borrow calls libc `free`
   - Location: `jvm/rts/src/ghcjvm/rts/MallocOps.java:19-21` (class contract), `jvm/rts/src/ghcjvm/rts/MallocOps.java:52-69` (`free`), `jvm/compiler/src/ghcjvm/compiler/Codegen.java:8050` (`emitMallocFree`)
   - Context: The class contract says freeing a borrowed or non-native `Addr` keeps the owner's loud refusal and fails closed on non-malloc pointers. With `ghcjvm.allowUserFfi`, `free` on an external borrow calls `markClosedExternal` and then `mh.invokeExact(toFree)` on `LIBC_FREE_ADDR`. `seg.close()`, which throws `REFUSED: borrowed pinned storage cannot be closed`, is the arm below that flag test. The admitted `free` row is `emitMallocFree`'s `invokestatic MallocOps.free`.
   - Effect: A function symbol, an upcall stub, or any other `borrowExternal` address passed to Haskell `free` is handed to libc `free`. The refusal the contract names does not run.
   - Verification: fresh-context subagent `01a1a951-e7f0-7f43-bbf1-dd4df6a6d3be` re-read `free` and the class comment and confirmed. Not D-056, which is the finalizer errno path. Finder was a different subagent (`3fd2086f6102`).
 
-- [ ] **D-070** — **medium** — **[DRY]** user-FFI argument reps are classified twice and the copies disagree
+- [x] **D-070** — **medium** — **[DRY]** user-FFI argument reps are classified twice and the copies disagree
   - Location: `jvm/compiler/src/ghcjvm/compiler/Codegen.java:6430-6438` (`userFfiArgRep`), `jvm/compiler/src/ghcjvm/compiler/Codegen.java:6480` (`emitUserForeign`), `jvm/compiler/src/ghcjvm/compiler/Admission.java:3831-3835` (`argReps`)
   - Context: `argReps` yields `UNLIFTED` when a non-ADDR top's binder reps are exactly `[UNLIFTED]`. `userFfiArgRep` never reads binder reps. After the ADDR top and the single-rep external exits it yields `Rep.LIFTED`. `userForeign` admits with `argReps`. `emitUserForeign` reclassifies with `userFfiArgRep`.
   - Effect: An argument admission accepted as unlifted is emitted as lifted, so codegen throws `arg i rep LIFTED` or passes a reference into a primitive `convertArgForRep` lane.
   - Verification: fresh-context subagent `01a1a95c-b63c-7083-bdf1-c06b1eff7409` re-read both classifiers and the `emitUserForeign` call and confirmed, tag DRY. Not D-053, which is the closed `HsArray` synthetic-address refusal. Finder was `3fbf09d2324a`.
 
-- [ ] **D-071** — **medium** — **[DRY]** the capi wrapper fallback is a second z-decoder
+- [x] **D-071** — **medium** — **[DRY]** the capi wrapper fallback is a second z-decoder
   - Location: `jvm/rts/src/ghcjvm/rts/MallocOps.java:209-212` (`findSymbolOpt`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:371-398` (`zDecode`)
   - Context: `zDecode` maps `zz` to `z` and `zu` to `_`. The `ghczuwrapperZC` fallback looks the suffix up with `replace("zu", "_")` only. `invokeForeign` calls `findSymbolOpt`.
   - Effect: A suffix whose C identifier contains a literal `z` (`sizze` under `zDecode`, which is `size`) is sought as `sizze`. The lookup misses the symbol or binds a different one.
@@ -1120,25 +1120,25 @@ Reviewed working tree at `5faee9ee1e8ef34d8d94e81f72b19c89e484c90b`. `Codegen.ja
   - Verification: fresh-context subagent `01a1a95c-b63c-7083-bdf1-c090ee0226a3` re-read `importLoad`, the `staticVal` ordinal, and the `app` call and confirmed, tag PERF. Not D-058 or D-062. Finder was `3fad358c3ab4`.
   - Resolution (2026-11-05): Tracked import insertion ordinals directly in `importOrdinals` (`importOrdinals.computeIfAbsent(f.key(), k -> importOrdinals.size())`) in `Codegen.java`.
 
-- [ ] **D-074** — **medium** — **[CLEAN]** unsharded `<init>` inlines CAF registration outside the shard budget
+- [x] **D-074** — **medium** — **[CLEAN]** unsharded `<init>` inlines CAF registration outside the shard budget
   - Location: `jvm/compiler/src/ghcjvm/compiler/Codegen.java:796-800` (`constructor`), `jvm/compiler/src/ghcjvm/compiler/Codegen.java:827-843` (`constructorSingle`), `jvm/compiler/src/ghcjvm/compiler/Codegen.java:1147-1161` (`checkShardPlan`), `jvm/compiler/src/ghcjvm/compiler/ClassLimits.java:16-40` (`SHARD_BLOCKS`, `INIT_BYTES_PER_BLOCK_MAX`, `CAF_BYTES_PER_ENTRY_MAX`)
   - Context: `constructor` calls `constructorSingle` when `blocks.size()` is at most `SHARD_BLOCKS` (1818). That method emits the per-block `emitBlockInfo` loop and then one `cafThunk` / `putIfAbsent` sequence per registered CAF into the same `<init>`. `checkShardPlan` calls `requireShardEstimate` for `initInfos` and `fillCafs` only inside `if (n > ClassLimits.SHARD_BLOCKS)`. The block budget is `1818 * 33` = 59994 bytes against `METHOD_CODE_MAX` 65535. The CAF bytes are the `CAF_BYTES_PER_ENTRY_MAX` sequence the shard helper was split off to hold.
   - Effect: A module at or under 1818 blocks whose CAF registrations do not fit in the leftover bytes fails in `ClassFile.build` with a method-length error. `compile` wraps that as an ownerless `class emission failed`. The same CAF count in `fillCafs$k` is the case the estimate already knows how to refuse or split.
   - Verification: fresh-context subagent `01a1a951-e7f0-7f43-bbf1-dd156c94e831` re-read `constructorSingle` and `checkShardPlan` and confirmed the inlined CAF loop is outside the estimate. Not the closed CAF publish-order row. Finder was `3f82e5f4796b`.
 
-- [ ] **D-075** — **high** — **[CLEAN]** foreign-export upcalls use a private 1_048_576 stack cap
+- [x] **D-075** — **high** — **[CLEAN]** foreign-export upcalls use a private 1_048_576 stack cap
   - Location: `jvm/rts/src/ghcjvm/rts/Scheduler.java:478-479` (`newUpcallFiber`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:1786` (`evalUpcallClosure`), `jvm/rts/src/ghcjvm/rts/Scheduler.java:578` (`forkConfigured`), `jvm/rts/src/ghcjvm/rts/Scheduler.java:1877` (`spawnFinalizerFibers`)
   - Context: `newUpcallFiber` constructs the fiber with `1_048_576` slots. `evalUpcallClosure` runs adjustor and foreign-export callbacks on that fiber. The root uses `Abi.DEFAULT_STACK_LIMIT` (64_000_000) or `--stack-limit`. `forkConfigured` copies `parent.stackLimit()`. Finalizer fibers use `configuredStackLimit`.
   - Effect: A callback overflows the explicit Haskell stack at 1_048_576 slots while the program root still has the multi-million-slot limit. A thread forked inside that callback inherits the smaller parent cap.
   - Verification: fresh-context subagent `01a1a961-f2f8-71f3-9360-21a6b8d08e95` re-read `newUpcallFiber`, `evalUpcallClosure`, `forkConfigured`, and `spawnFinalizerFibers` and confirmed, tag CLEAN. Not D-049: that row's sites now use `parent.stackLimit()` and `configuredStackLimit`. This constructor is neither of those sites. Finder was `dd042c54218a`.
 
-- [ ] **D-076** — **medium** — **[CLEAN]** the foreign-export exit flush is not the main flush
+- [x] **D-076** — **medium** — **[CLEAN]** the foreign-export exit flush is not the main flush
   - Location: `jvm/rts/src/ghcjvm/rts/MallocOps.java:1918-1932` (`runShutdownFlush`), `jvm/rts/src/ghcjvm/rts/Scheduler.java:626` (`newRoot`)
   - Context: The comment says the callback flush mirrors the main-path flush: same entry, same fuel and stack shape, same scheduler. The body calls `subSched.newRoot` with stack limit `2_097_152`. `subSched` is the carrier's `UPCALL_SCHEDULER`, passed from `exitIfUncaughtExitCode`. `newRoot` assigns `configuredStackLimit = stackLimit`.
   - Effect: The flush runs on the upcall scheduler, not the scheduler `Main` drives, and at a second stack literal rather than that run's `stackLimit`. The assignment overwrites the upcall scheduler's configured limit. An abort is caught and ignored, so the Haskell handles can be skipped before `System.exit`.
   - Verification: fresh-context subagent `01a1a961-f2f8-71f3-9360-21bbf3bda0fc` re-read `runShutdownFlush`, its comment, `newRoot`, and the main flush call and confirmed, tag CLEAN. Not D-049. Finder was `dd042c54218a`.
 
-- [ ] **D-077** — **high** — **[CLEAN]** user-FFI open flags other than `O_NONBLOCK` are Darwin literals
+- [x] **D-077** — **high** — **[CLEAN]** user-FFI open flags other than `O_NONBLOCK` are Darwin literals
   - Location: `jvm/rts/src/ghcjvm/rts/MallocOps.java:1042-1055` (`invokeForeign`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:1030-1031` (`__hscore_o_nonblock`), `jvm/compiler/src/ghcjvm/compiler/Codegen.java:6409` (`emitUserForeign` fall-through)
   - Context: `__hscore_o_append` returns `8`, `__hscore_o_creat` returns `0x200`, `__hscore_o_trunc` returns `0x400`, `__hscore_o_excl` returns `0x800`, and `__hscore_o_noctty` returns `0x20000`, with no `os.name` test. The next arm, `__hscore_o_nonblock`, calls `PosixSignalOps.oNonblock()`. These names are not admitted rows, so `allowUserFfi` reaches them through `emitUserForeign`.
   - Effect: On Linux, `0x200` is `O_TRUNC`, not `O_CREAT`, so a Haskell `open` that asks to create passes truncate. `8` is not Linux `O_APPEND`. The nonblock arm of the same switch already uses the shared OS value.
@@ -1151,37 +1151,37 @@ Reviewed working tree at `5faee9ee1e8ef34d8d94e81f72b19c89e484c90b`. `Codegen.ja
   - Verification: fresh-context subagent `01a1a978-1de0-7310-b683-2bf3a23c699f` re-read `topIn`, the frozen index, and the `manifest` call and confirmed, tag PERF. Not D-058 or D-062. Finder was `21e502a8fcac`.
   - Resolution (2026-11-05): Replaced per-verdict `admission.topIn(doc, v.id())` and `findStaticDataDef(doc, v.id())` rescans in `Codegen.manifest()` with a single first-occurrence item index over `doc.bindings()`.
 
-- [ ] **D-079** — **medium** — **[CLEAN]** a safe `malloc` at the pinned label is admitted and then refused
+- [x] **D-079** — **medium** — **[CLEAN]** a safe `malloc` at the pinned label is admitted and then refused
   - Location: `jvm/compiler/src/ghcjvm/compiler/Admission.java:1633-1635` (`expr`), `jvm/compiler/src/ghcjvm/compiler/Admission.java:2715-2716` (`mallocFree`), `jvm/compiler/src/ghcjvm/compiler/Admission.java:3644-3645` (`userForeign`), `jvm/compiler/src/ghcjvm/compiler/Codegen.java:6348-6350` (`emitForeign`), `jvm/compiler/src/ghcjvm/compiler/Codegen.java:8031-8038` (`emitMallocFree`)
   - Context: `mallocFree` returns false unless safety is `unsafe`. With `ghcjvm.allowUserFfi`, `userForeign` accepts `safe` and `interruptible` as well. `expr` admits the op when either predicate is true. `emitForeign` matches `MALLOC_LABEL` and `FREE_LABEL` and calls `emitMallocFree` before the `allowUserFfi` fall-through at line 6409. `emitMallocFree` throws unless safety is `unsafe`. Its comment says admission has already refused every other shape.
   - Effect: A `safe` or `interruptible` `malloc` or `free` under the pinned label passes admission and then fails in code generation with `foreign operation ... reached code generation`. The generic user-FFI emitter is not reached for that label.
   - Verification: fresh-context subagent `01a1a978-1de0-7310-b683-2c0ad620c8b4` re-read `userForeign`, the `expr` disjunction, `emitForeign`, and `emitMallocFree` and confirmed, tag CLEAN. Not D-070, which is the `userFfiArgRep` versus `argReps` split on the generic path. Finder was `21f4589c47bd`.
 
-- [ ] **D-080** — **medium** — **[CLEAN]** a word-lane rubbish argument skips the representation check and is stored in the word bank
+- [x] **D-080** — **medium** — **[CLEAN]** a word-lane rubbish argument skips the representation check and is stored in the word bank
   - Location: `jvm/compiler/src/ghcjvm/compiler/Admission.java:1391-1408` (`lit`), `jvm/compiler/src/ghcjvm/compiler/Admission.java:3803-3814` (`argReps`), `jvm/compiler/src/ghcjvm/compiler/Admission.java:4381-4382` (`app`), `jvm/compiler/src/ghcjvm/compiler/Codegen.java:2782-2804` (`app`), `jvm/compiler/src/ghcjvm/compiler/Codegen.java:4722-4743` (`writeArgs`), `jvm/compiler/src/ghcjvm/compiler/Codegen.java:9184-9196` (`literal`)
   - Context: `lit` admits a one-rep int or word rubbish literal. `argReps` has no rubbish arm and returns null. `app` runs `argumentRepsAgree` only when `have != null`. `literal` lowers that rubbish to `new Val(null, 0L)`. A saturated call passes that value to `writeArgs`, which stores a non-ref value with `lastore` into `Fiber.w`.
   - Effect: A reference formal does not receive the argument, and every later argument of that call is written one lane off. The check that would refuse a word actual against a reference formal does not run.
   - Verification: fresh-context subagent `01a1a978-1de0-7310-b683-2c1e7652f1a6` re-read `argReps`, the `app` guard, `literal`, and `writeArgs` and confirmed, tag CLEAN. Not D-055. Finder was `21f4589c47bd`.
 
-- [ ] **D-081** — **high** — **[CLEAN]** a cross-scheduler `throwTo` ack wakes the sender on the target scheduler
+- [x] **D-081** — **high** — **[CLEAN]** a cross-scheduler `throwTo` ack wakes the sender on the target scheduler
   - Location: `jvm/rts/src/ghcjvm/rts/Scheduler.java:1455-1462` (`releaseThrowToSender`), `jvm/rts/src/ghcjvm/rts/Scheduler.java:992-1005` (`postToOwner`), `jvm/rts/src/ghcjvm/rts/AsyncHarness.java:247-251` (`releaseSenderAtRaise`), `jvm/rts/src/ghcjvm/rts/KillThreadOps.java:129-134` (`killThread`)
   - Context: A cross-scheduler `killThread#` is allowed when `ghcjvm.allowUserFfi` is set. It parks through `targetSched.parkCrossSchedulerThrowTo`. The raise-site release calls `target.scheduler.releaseThrowToSender`. That method does `caps.get(sender.capId)` and `postToOwner(sender, new MessageWakeup(sender, token))` on the scheduler it was invoked on. `postToOwner` appends to `this.caps`.
   - Effect: The wakeup is published on the target scheduler's capability inbox, or `postToOwner` throws when `sender.capId` is outside that scheduler. The sender's own scheduler does not receive the ack, so the sender stays blocked or becomes runnable on the target as well.
   - Verification: fresh-context subagent `01a1a978-1ddf-71c2-bdd1-48fe696dc031` re-read `releaseThrowToSender`, `releaseSenderAtRaise`, and the upcall driver and confirmed the ack runs on the target scheduler. Its BAR line said `none`; the row is filed because the re-read shows the wakeup is appended to the target scheduler's caps. Not D-014 or D-015. Finder was `c1fa28545029`.
 
-- [ ] **D-082** — **medium** — **[PERF]** an undersaturated call copies the PAP argument vectors once per argument
+- [x] **D-082** — **medium** — **[PERF]** an undersaturated call copies the PAP argument vectors once per argument
   - Location: `jvm/compiler/src/ghcjvm/compiler/Codegen.java:2854-2875` (`undersatPap`), `jvm/rts/src/ghcjvm/rts/Pap.java:151-166` (`applyWord`), `jvm/rts/src/ghcjvm/rts/Pap.java:173-188` (`applyRef`), `jvm/rts/src/ghcjvm/rts/Pap.java:59` (`unsafeSharingEnv`)
   - Context: `undersatPap` starts from `Pap.ofFunction` and then calls `applyWord`, `applyRef`, or `applyVoid` once per actual. Each of those allocates a new array and `System.arraycopy`s the words, refs, or rep bytes captured so far. `Pap.unsafeSharingEnv` already builds one PAP from finished vectors in a single allocation, and `Codegen` calls it for a local function value.
   - Effect: An undersaturated call of n captured arguments copies those vectors about n times. The same class already has a one-allocation PAP constructor.
   - Verification: fresh-context subagent `01a1a97d-d063-7731-93fc-59a0889a085d` re-read `undersatPap` and the three `Pap.apply*` methods and confirmed, tag PERF. Finder was `3f99f5a75c4f`.
 
-- [ ] **D-083** — **medium** — **[PERF]** `free` of an external borrow builds a new libc `free` downcall
+- [x] **D-083** — **medium** — **[PERF]** `free` of an external borrow builds a new libc `free` downcall
   - Location: `jvm/rts/src/ghcjvm/rts/MallocOps.java:57-64` (`free`), `jvm/rts/src/ghcjvm/rts/MallocOps.java:110-111` (`MH_FFLUSH`, `LIBC_FREE_ADDR`)
   - Context: On the external-borrow path, `free` calls `Linker.nativeLinker().downcallHandle` on `LIBC_FREE_ADDR` on every entry. `LIBC_FREE_ADDR` and `MH_FFLUSH` are static finals initialized once.
   - Effect: Every user-FFI `free` of a borrowed address rebuilds the downcall handle. The symbol address is already cached.
   - Verification: fresh-context subagent `01a1a97d-d063-7731-93fc-59b57ec025cb` re-read `free` and the two static finals and confirmed, tag PERF. Not D-069, which is that this same arm calls libc `free` on the borrow. Not D-072, which rebuilds the `__error` downcall. Finder was `3fd2086f6102`.
 
-- [ ] **D-084** — **medium** — **[CLEAN]** the foreign-export root walk treats every unit id starting with `base` as the base library
+- [x] **D-084** — **medium** — **[CLEAN]** the foreign-export root walk treats every unit id starting with `base` as the base library
   - Location: `jvm/rts/src/ghcjvm/rts/Linker.java:454-456` (`reachExtraExceptionRoots`), `jvm/rts/src/ghcjvm/rts/Linker.java:470-475` (`registerExtraExceptionRoots`)
   - Context: With `ghcjvm.allowUserFfi`, `reachExtraExceptionRoots` walks `$fstableZC` bindings and continues when `unit.startsWith("base")`. `ghc-internal` is an exact match. `linkUnion` and the other link entry points pass the returned bindings to `registerForeignExport`.
   - Effect: A foreign export whose unit id merely starts with `base`, such as `base64` or `basement`, is not reached and is not registered. A versioned `base-…` unit is the match the prefix was aimed at; the test is not that unit.
@@ -1194,7 +1194,7 @@ Reviewed working tree at `5faee9ee1e8ef34d8d94e81f72b19c89e484c90b`. `Codegen.ja
   - Verification: fresh-context subagent `01a1a981-2178-7593-a9ce-8ccf9bf77e28` re-read both `SrcLocUses.of` sites and the `manifest` call and confirmed, tag PERF. Not D-068. Finder was `3fad358c3ab4` and `3fbf09d2324a` (one defect, two slices).
   - Resolution (2026-11-05): Computed the post-rewrite `SrcLoc` file-literal set once in `Codegen` construction (`SrcLocRewrite`) and reused `srcLocFileLiterals` directly in `manifest()`.
 
-- [ ] **D-086** — **low** — **[YAGNI]** `freeInto`, `argInto`, and `use` have no caller
+- [x] **D-086** — **low** — **[YAGNI]** `freeInto`, `argInto`, and `use` have no caller
   - Location: `jvm/compiler/src/ghcjvm/compiler/Codegen.java:4566-4568` (`freeExpr`), `jvm/compiler/src/ghcjvm/compiler/Codegen.java:4570` (`freeInto`)
   - Context: `freeExpr` returns `FreeExpr.collect`. `freeInto` walks an expression by calling itself, `argInto`, and `use`. Nothing else in the repo, including tests, calls `freeInto`.
   - Effect: The three methods duplicate the live free-variable walk and never run.
@@ -1207,97 +1207,97 @@ Reviewed working tree at `5faee9ee1e8ef34d8d94e81f72b19c89e484c90b`. `Codegen.ja
   - Verification: fresh-context subagent `01a1a981-2178-7593-a9ce-8ceb50dff642` re-read the three call sites and `cafShards` and confirmed, tag PERF. Not D-074, which is the unsharded `<init>` CAF budget. Finder was `3f82e5f4796b`.
   - Resolution (2026-11-05): Computed the CAF shard plan once in `buildClass` after block finalization and passed it to `checkShardPlan`, `emitShardHelpers`, and `constructor`.
 
-- [ ] **D-088** — **high** — **[CLEAN]** the idle deadlock scan raises on fibers the census retained
+- [x] **D-088** — **high** — **[CLEAN]** the idle deadlock scan raises on fibers the census retained
   - Location: `jvm/rts/src/ghcjvm/rts/Scheduler.java:1630-1674` (`wakeDeadlockedFibers`), `jvm/rts/src/ghcjvm/rts/Scheduler.java:1691-1734` (`serviceIdleAllowUserFfi`), `jvm/rts/src/ghcjvm/rts/Main.java:795` (`awaitForeignRoot`)
   - Context: `wakeDeadlockedFibers` skips fibers the pass marked retained. When that call returns false, `serviceIdleAllowUserFfi` walks `registry` and raises `NonTermination`, `BlockedIndefinitelyOnSTM`, or `BlockedIndefinitelyOnMVar` on every blocked thunk, STM, or MVar waiter. That walk does not read `censusRetainedCopy`. `Main` calls `serviceIdleAllowUserFfi` when a capability step made no progress.
   - Effect: A fiber kept alive by the census, including a waiter reachable from a foreign, timer, or NIO root, is still raised on as deadlocked once the run queue is empty.
   - Verification: fresh-context subagent `01a1a985-30e2-7252-9b7c-a085b12b5231` re-read both scans and the `Main` call and confirmed, tag CLEAN. Not D-049. Finder was `c20d146bd5e2`.
 
-- [ ] **D-089** — **high** — **[CLEAN]** an `ApStack` finalizer faults instead of entering
+- [x] **D-089** — **high** — **[CLEAN]** an `ApStack` finalizer faults instead of entering
   - Location: `jvm/rts/src/ghcjvm/rts/Weak.java:263-266` (`isCallableAction`), `jvm/rts/src/ghcjvm/rts/Weak.java:626-643` (`claimPassDeath`), `jvm/rts/src/ghcjvm/rts/Scheduler.java:1835-1837` (`FinalizerBoot.run`), `jvm/rts/src/ghcjvm/rts/Apply.java:127-129` (`applyVoid`)
   - Context: `isCallableAction` accepts an `ApStack`, and the comment says an `ApStack` finalizer is callable. `claimPassDeath` copies `w.action` into the death record. `spawnFinalizerFibers` stores that action in `r[0]` and enters `FinalizerBoot`, which calls `Apply.applyVoid`. `applyVoid` handles `Thunk`, `Pap`, and a function `Info`, then faults on anything else.
   - Effect: A `mkWeak#` finalizer that is a suspended `ApStack` computation returns `FAULT` and never runs. A `Thunk` or `Pap` action on the same entry still goes through `applyVoid`.
   - Verification: fresh-context subagent `01a1a985-30e2-7252-9b7c-a090d6be764c` re-read `FinalizerBoot`, `applyVoid`, and the `mkWeak#` action gate and confirmed, tag CLEAN. Not D-049 or D-030. Finder was `c20d146bd5e2`.
 
-- [ ] **D-090** — **medium** — **[CLEAN]** a static data label named `libdwPoolRelease` or `backtraceFree` is the disabled stub
+- [x] **D-090** — **medium** — **[CLEAN]** a static data label named `libdwPoolRelease` or `backtraceFree` is the disabled stub
   - Location: `jvm/rts/src/ghcjvm/rts/Linker.java:1778-1789` (`labelValue`), `jvm/compiler/src/ghcjvm/compiler/Codegen.java:4937-4950` (`loadLabelLiteral`)
   - Context: `labelValue` returns `LibdwDisabled.poolReleaseAddress` or `backtraceFreeAddress` for those names before the `allowUserFfi` call to `MallocOps.resolveLabel`. The comment says planning already refused every other name. `loadLabelLiteral` uses those stubs only when the label's `what` is `function`. A `data` label of either name, under `allowUserFfi`, is emitted as `MallocOps.resolveLabel`.
   - Effect: A static constructor field holding one of those names is the disabled stub address. The same name in an expression resolves the native symbol.
   - Verification: fresh-context subagent `01a1a990-7e6e-7751-a127-c632fc1e6a71` re-read `labelValue` and `loadLabelLiteral` and confirmed, tag CLEAN. Not D-062. Finder was `d989a86fec66`.
 
-- [ ] **D-091** — **medium** — **[CLEAN]** the self-hosted bootstrap prints `REFUSED 0` after packaging a codegen refusal
+- [x] **D-091** — **medium** — **[CLEAN]** the self-hosted bootstrap prints `REFUSED 0` after packaging a codegen refusal
   - Location: `jvm/compiler/src/ghcjvm/compiler/SelfHostedBootstrapDriver.java:256-288` (`buildSelfHostedJar`), `jvm/compiler/src/ghcjvm/compiler/SelfHostedBootstrapDriver.java:157-169` (`run`), `jvm/compiler/src/ghcjvm/compiler/Main.java:667-676` (`compileModule`)
   - Context: Admission refusals increment `refusedCount` and throw before `compileModule`. An owned `Codegen.Failure` is caught in `compileModule`, stored as a refusal verdict, printed, and the module is emitted with that binding. `buildSelfHostedJar` packages the returned entries and returns `refusedCount`, which those codegen refusals never increment. `run` prints `REFUSED` and returns 0.
   - Effect: A stage-2 jar can contain bindings the manifest marks refused, and the bootstrap still reports `REFUSED 0` and exits 0.
   - Verification: fresh-context subagent `01a1a990-7e6e-7751-a127-c6417f0b4b8b` re-read `buildSelfHostedJar`, `compileModule`'s catch, and the `run` print and confirmed, tag CLEAN. Not D-061. Finder was `a0ac8bc48815`.
 
-- [ ] **D-092** — **medium** — **[DRY]** the self-hosted pruner refuses unreachable bindings the live walk does not check
+- [x] **D-092** — **medium** — **[DRY]** the self-hosted pruner refuses unreachable bindings the live walk does not check
   - Location: `jvm/compiler/src/ghcjvm/compiler/SelfHostedBootstrapDriver.java:1040-1059` (`pruneLinkEntries`), `jvm/compiler/src/ghcjvm/compiler/prune/Pruner.java:682-704` (`reachable`)
   - Context: `pruneLinkEntries` throws `reachable binding ... has no refs array` for every non-addr binding while it scans the manifest, before any worklist exists. `Pruner.reachable` throws that only after the binding is popped from the root worklist and is not already reached. The comment above the host test says the refusals are the same as `Pruner.reachable`.
   - Effect: Stage 2 `--prune` rejects an unreachable non-addr binding whose `refs` value is missing. Stage 1 leaves that binding opaque and prunes it.
   - Verification: fresh-context subagent `01a1a994-426c-7e61-be75-35fedf54f16c` re-read both walks and confirmed, tag DRY. Not D-061: that row added the refs-shape refusal, and this row is that the host applies it before reachability. Finders were `a0b2de7bfc04` and `0f43caf4cf13` (one defect).
 
-- [ ] **D-093** — **medium** — **[DRY]** a static definition with no `args` array is an empty edge list in the self-hosted pruner
+- [x] **D-093** — **medium** — **[DRY]** a static definition with no `args` array is an empty edge list in the self-hosted pruner
   - Location: `jvm/compiler/src/ghcjvm/compiler/SelfHostedBootstrapDriver.java:1003-1016` (`pruneLinkEntries`), `jvm/compiler/src/ghcjvm/compiler/prune/Pruner.java:734-736` (`reachable`)
   - Context: The host stores `sdeps` when `args` is null by skipping the loop, then `staticDepsInMod.put(k, sdeps)`. `Pruner.reachable` throws `static definition ... has no args array` when `args` is not a list, for a static binding it has already reached.
   - Effect: Stage 2 `--prune` returns success and drops the dependencies of a reached static whose definition has no `args` array. Stage 1 refuses that definition.
   - Verification: fresh-context subagent `01a1a994-426c-7e61-be75-36041ee8f55a` re-read both arms and confirmed, tag DRY. Not D-061. Finder was `a0b2de7bfc04`.
 
-- [ ] **D-094** — **medium** — **[DRY]** the testsuite batch prune roots RTS exception CAFs and every flush match
+- [x] **D-094** — **medium** — **[DRY]** the testsuite batch prune roots RTS exception CAFs and every flush match
   - Location: `jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java:1165-1194` (`buildPruneIndex`), `jvm/compiler/src/ghcjvm/compiler/prune/Pruner.java:621-648` (`roots`)
   - Context: `buildPruneIndex` adds every unnumbered `flushStdHandles` plus nine RTS exception CAF names to `flushKeys`, with no count check. `Pruner.roots` returns the entry plus at most one unnumbered `flushStdHandles`, and throws `ambiguous GHC.Internal.TopHandler.flushStdHandles root` when two match.
   - Effect: A batch jar keeps the exception-CAF closure, and a duplicate flush does not refuse. The production pruner does not root those CAFs and does refuse the second flush.
   - Verification: fresh-context subagent `01a1a994-426c-7e61-be75-3617c36a76c1` re-read both root tables and confirmed, tag DRY. Not D-061, which is the self-hosted hook. Finder was `0f43caf4cf13`.
 
-- [ ] **D-095** — **low** — **[CLEAN]** plan slot spans add `start` and `cat` as Java `int`s
+- [x] **D-095** — **low** — **[CLEAN]** plan slot spans add `start` and `cat` as Java `int`s
   - Location: `jvm/compiler/src/ghcjvm/compiler/plan/PlanDecode.java:717-721` (`slotInt`), `jvm/compiler/src/ghcjvm/compiler/plan/PlanVerify.java:392-396` (`slots`), `jvm/compiler/src/ghcjvm/compiler/plan/PlanVerify.java:400-404` (`occupancy`), `jvm/compiler/src/ghcjvm/compiler/plan/PlanVerify.java:427` (`max_slots`)
   - Context: `slotInt` accepts a start through `Integer.MAX_VALUE`. The overlap cursor and `occupancy` both compute `r.start() + r.cat()` with Java `int` addition. `limits` refuses when `occupancy()` exceeds `max_slots`.
   - Effect: A long slot at `Integer.MAX_VALUE - 1` and an int slot at `Integer.MAX_VALUE` wrap the cursor, skip the overlap test, and keep occupancy at 2, so `max_slots` 16 still passes.
   - Verification: fresh-context subagent `01a1a9a8-c532-7582-97f1-f620c972a5fe` re-read `slotInt`, the overlap cursor, and `occupancy` and confirmed, tag CLEAN. Not D-055. Finder was `0f3a38da3821`.
 
-- [ ] **D-096** — **medium** — **[CLEAN]** the self-hosted frontend PATH searches tools before the failing Python shims
+- [x] **D-096** — **medium** — **[CLEAN]** the self-hosted frontend PATH searches tools before the failing Python shims
   - Location: `jvm/compiler/src/ghcjvm/compiler/SelfHostedBootstrapDriver.java:461-493` (`emitSelfHostedJstg`), `jvm/compiler/src/ghcjvm/compiler/SelfHostedBootstrapDriver.java:506-516` (`runProcessWithFailingPython`), `jvm/compiler/src/ghcjvm/compiler/SelfHostedBootstrapDriver.java:451-457` (`createFailingPythonShims`)
   - Context: `createFailingPythonShims` writes `python` and `python3` scripts that exit 99. `emitSelfHostedJstg` puts `toolsDir` ahead of that shim directory on `PATH`. `runProcessWithFailingPython` puts the shim directory ahead of `toolsDir`.
   - Effect: The frontend child finds a `python` or `python3` in the recorded tools directory before the shim. The shim's exit 99 does not run. The parity helper in the same file orders the directories the other way.
   - Verification: fresh-context subagent `01a1a9a8-c532-7582-97f1-f63efd6e13c2` re-read both `PATH` assignments and confirmed, tag CLEAN. Not D-063 or D-066. Finder was `a0ac8bc48815`.
 
-- [ ] **D-097** — **medium** — **[DRY]** the self-hosted link index skips the manifest preamble the live pruner refuses
+- [x] **D-097** — **medium** — **[DRY]** the self-hosted link index skips the manifest preamble the live pruner refuses
   - Location: `jvm/compiler/src/ghcjvm/compiler/SelfHostedBootstrapDriver.java:981-986` (`pruneLinkEntries`), `jvm/compiler/src/ghcjvm/compiler/prune/Pruner.java:469-482` (`readArchive`)
   - Context: After `parseCanonical`, `pruneLinkEntries` casts `module` and indexes it. It does not require `format` `ghc-jvm-link`, version 2, a non-empty `rts_abi`, or a non-empty module string. `Pruner.readArchive` refuses each of those.
   - Effect: Stage 2 `--prune` can return a zip for a link set stage 1 rejects as the wrong format, version, ABI, or module.
   - Verification: fresh-context subagent `01a1a9a8-c532-7582-97f1-f6455bdbd283` re-read both indexers and confirmed, tag DRY. Not D-061, D-092, or D-093. Finder was `a0b2de7bfc04`.
 
-- [ ] **D-098** — **medium** — **[CLEAN]** single-plan `plan_schema` is narrowed before the `== 1` check
+- [x] **D-098** — **medium** — **[CLEAN]** single-plan `plan_schema` is narrowed before the `== 1` check
   - Location: `jvm/compiler/src/ghcjvm/compiler/plan/PlanDecode.java:105` (`decodeRoot`), `jvm/compiler/src/ghcjvm/compiler/plan/PlanDecode.java:713-714` (`intVal`), `jvm/compiler/src/ghcjvm/compiler/plan/PlanVerify.java:315-316` (`scalars`), `jvm/compiler/src/ghcjvm/compiler/plan/PlanFrame111.java:1751-1756` (`schemaInt`)
   - Context: `decodeRoot` stores `plan_schema` through `intVal`, which casts the parsed `Long` to `int` with no range check. `PlanVerify.scalars` then accepts `plan.planSchema() == 1`. `PlanFrame111.schemaInt` refuses a value outside `0..Integer.MAX_VALUE` before that cast, and its comment names `4294967297` as a value that truncates to 1.
   - Effect: Wire values `4294967297` and `-4294967295` become schema 1 on the single-plan lane and are replayed. The collection decoder refuses those integers.
   - Verification: fresh-context subagent `01a1a9ae-f40c-7d20-87fe-9efd53d8cf96` re-read `intVal`, `decodeRoot`, and the `== 1` check and confirmed, tag CLEAN. Not D-095. Finder was `0f235aae1c8c`.
 
-- [ ] **D-099** — **high** — **[CLEAN]** a C-finalizer throw after the winning claim drops the Haskell actions
+- [x] **D-099** — **high** — **[CLEAN]** a C-finalizer throw after the winning claim drops the Haskell actions
   - Location: `jvm/rts/src/ghcjvm/rts/WeakTrace.java:621-623` (`drive`), `jvm/rts/src/ghcjvm/rts/Weak.java:635-642` (`claimPassDeath`), `jvm/rts/src/ghcjvm/rts/Weak.java:514` (`finalizeExplicit`), `jvm/rts/src/ghcjvm/rts/Weak.java:544-555` (`runCFinalizers`), `jvm/rts/src/ghcjvm/rts/Scheduler.java:1618-1626` (`serviceYieldBoundaryPass`)
   - Context: `claimPassDeath` moves the weak to `DEAD` and nulls `action` before `drive` calls `runCFinalizers`. `sweepDead` has already removed the weak. `runCFinalizers` throws `IllegalStateException` for a nonzero flag or an unknown function address. That exception is not `UnsupportedRootException`, so `drive` does not return the `Death` records. `finalizeExplicit` uses the same order: the winning CAS and the null of `action` happen before `runCFinalizers`, and `f.r[0]` is set only after that call returns.
   - Effect: `serviceYieldBoundaryPass` calls `spawnFinalizerFibers` only after `servicePassIfOwed` returns. The throw leaves the scheduler first. The weak is already `DEAD` and off the registry, so a later pass does not claim it and the frozen Haskell action is never scheduled.
   - Verification: fresh-context subagent `01a1a9b8-f9ec-7463-87d9-6eaa1fddcd7f` re-read `drive`, `claimPassDeath`, and `serviceYieldBoundaryPass` and confirmed, tag CLEAN. Not D-056, which is the native call running before the flag refusal. Finder was `6fa3ee94d0b5`.
 
-- [ ] **D-100** — **high** — **[CLEAN]** a settled `hs.main` CAF whose value is a `Pap` is not traced
+- [x] **D-100** — **high** — **[CLEAN]** a settled `hs.main` CAF whose value is a `Pap` is not traced
   - Location: `jvm/rts/src/ghcjvm/rts/WeakTrace.java:1171-1177` (`pushEdges`)
   - Context: The class comment says an `INDIRECTION` payload is traced strongly. `pushEdges` returns without offering the payload when the thunk is a CAF, `allowRuntimeClosures` is set, the code class name starts with `hs.main.`, and the payload is a `Pap`. The production pass `ThreadCensus.collectRuntime` enters through `runRuntimePass` with that flag set. CAF roots are the thunk cells.
   - Effect: The published `Pap` and `Pap.refs` are not marked. A weak whose key is reachable only through that payload is selected as dead, and its finalizers run while the CAF still holds the value.
   - Verification: fresh-context subagent `01a1a9b8-f9ec-7463-87d9-6e99493103dd` re-read the early return and the production call path and confirmed, tag CLEAN. Not D-088 or D-089. Finder was `6fa3ee94d0b5`.
 
-- [ ] **D-101** — **high** — **[CLEAN]** a user-FFI `FAULT` return drops the stack before black-hole revert
+- [x] **D-101** — **high** — **[CLEAN]** a user-FFI `FAULT` return drops the stack before black-hole revert
   - Location: `jvm/rts/src/ghcjvm/rts/Scheduler.java:2004-2010` and `:2045-2050` (`runOne`), `jvm/rts/src/ghcjvm/rts/Fiber.java:103-114` (`releaseDoneStorage`), `jvm/rts/src/ghcjvm/rts/Fiber.java:797-814` (`revertOwnedBlackholes`)
   - Context: When `ghcjvm.allowUserFfi` is true, a `FAULT` status from `Dispatcher.run` calls `releaseDoneStorage` before the `FAULT` arm. That method sets `rsp` to 0 and replaces `rs` with an empty array. The arm then calls `revertOwnedBlackholes`, which walks `rs`. The `Exception` catch arm calls `revertOwnedBlackholes` and returns before that release.
   - Effect: Update frames that were on the explicit stack are gone. Their thunks stay `BLACKHOLE`, and waiters are not woken. The catch path still reverts.
   - Verification: fresh-context subagent `01a1a9bc-249a-7453-bca8-8dd3b96f2522` re-read both arms and `releaseDoneStorage` and confirmed, tag CLEAN. Not D-013, which is the stuck claim when an update-frame reserve fails. Finder was `6f7b6deb2c32`.
 
-- [ ] **D-102** — **high** — **[CLEAN]** a user-FFI fast dispatch publishes `DONE` before a queued `throwTo` is raised
+- [x] **D-102** — **high** — **[CLEAN]** a user-FFI fast dispatch publishes `DONE` before a queued `throwTo` is raised
   - Location: `jvm/rts/src/ghcjvm/rts/Dispatcher.java:51-52` and `:209-217` (`runInner`), `jvm/rts/src/ghcjvm/rts/Scheduler.java:2004-2015` (`runOne`), `jvm/rts/src/ghcjvm/rts/Scheduler.java:1115-1117` (`applyThrowToMessage`)
   - Context: With `ghcjvm.allowUserFfi`, the `CONTINUE` loop calls `drainAtSafePoint` only when `(tick++ & 1023) == 0`. The `DONE`, `FAULT`, and `EXIT_REQUEST` arms return with no drain. `runOne` then sets `FiberState.DONE` before `drainOwnerInbox`. `applyThrowToMessage` releases the sender as dead when `target.state` is already `DONE`.
   - Effect: A `throwTo` posted after the last in-loop drain is applied only after that publication. The exception is not raised, and the thread keeps the terminal status. `BLOCK` and `YIELD` still drain before any terminal publication.
   - Verification: fresh-context subagent `01a1a9bf-5901-7720-8211-e58990b76ed8` re-read `runInner`, the `DONE` publication, and `applyThrowToMessage` and confirmed, tag CLEAN. Not D-014, which raises and then refuses to requeue a fiber still inside `Dispatcher.run`. Not D-015 or D-081. Finder was `6f8ecdd95784`.
 
-- [ ] **D-103** — **high** — **[CLEAN]** a caught stack overflow leaves the fault string that the next `runOne` treats as death
+- [x] **D-103** — **high** — **[CLEAN]** a caught stack overflow leaves the fault string that the next `runOne` treats as death
   - Location: `jvm/rts/src/ghcjvm/rts/Fiber.java:408-418` (`reserve`), `jvm/rts/src/ghcjvm/rts/CatchFrame.java:121-124` (`installHandler`), `jvm/rts/src/ghcjvm/rts/CatchFrame.java:184-187` (`Compiled.unwind`), `jvm/rts/src/ghcjvm/rts/Scheduler.java:1939-1958` (`runOne`)
   - Context: `reserve` sets `fault` to `"stack limit exceeded: ..."` and `raised` to `STACK_OVERFLOW`. `installHandler` and `Compiled.unwind` clear that fault only when `ghcjvm.allowUserFfi` is true. They clear `raised` on every path. The next `runOne` returns as soon as `faultMessage()` is non-null, marks the fiber `DONE`, and sets exit status `EXIT_FAULT`.
   - Effect: A handler that caught the overflow still dies on the next schedule when the user-FFI flag is off. `throwTo` uses the same non-null fault as dead.
@@ -1310,55 +1310,55 @@ Reviewed working tree at `5faee9ee1e8ef34d8d94e81f72b19c89e484c90b`. `Codegen.ja
   - Verification: fresh-context subagent `01a1a9c2-6472-7ff2-bb5c-b18bd908a6ad` re-read `pushMVar`, `tryRead`, and `peekTrace` and confirmed, tag PERF. Not D-049 or D-088. Finder was `6fa3ee94d0b5`.
   - Resolution (2026-11-05): Replaced the temporary `Fiber` allocation and `mvar.tryRead` call in `WeakTrace.pushMVar` with `mvar.peekTrace()`.
 
-- [ ] **D-105** — **medium** — **[DRY]** plan JSON accepts `+1` and leading zeros that `canonicalInt64` and the Haskell reader reject
+- [x] **D-105** — **medium** — **[DRY]** plan JSON accepts `+1` and leading zeros that `canonicalInt64` and the Haskell reader reject
   - Location: `jvm/compiler/src/ghcjvm/compiler/plan/PlanJson.java:189-224` (`number`), `jvm/compiler/src/ghcjvm/compiler/plan/PlanDecode.java:79-88` (`decode`), `jvm/compiler/src/ghcjvm/compiler/plan/PlanDecode.java:550-561` (`ldc_long`, `ldc_int`), `jvm/compiler/src/ghcjvm/compiler/plan/PlanDecode.java:746-762` (`canonicalInt64`), `jvm/compiler/src/ghcjvm/compiler/plan/PlanFrame111.java:322-332` (`decode`), `native-hs/jstg-reader/Jstg/Json.hs:151-154` (`parseIntPart`)
   - Context: `PlanDecode.decode` and `PlanFrame111.decode` both parse with `PlanJson.parse`. `number` accepts a leading `+` and folds `01` with `Long.valueOf`. `longVal` on both decoders accepts that `Long`, so `plan_schema`, limits, and `ldc_int` pass. `canonicalInt64` is only the `ldc_long` arm in `PlanDecode`, and it rejects `+` and a leading zero. `parseIntPart` stops after a single `0` and does not accept `+`.
   - Effect: A plan document or a frame sidecar whose `plan_schema`, limits, or `ldc_int` use `+1` or `01` verifies. Those spellings in `ldc_long` fail `canonicalInt64`. The Haskell reader fails them in `parseIntPart`.
   - Verification: fresh-context subagent `01a1a9c5-5248-73b2-818e-e803c340b55a` re-read `number`, `longVal`, `canonicalInt64`, and `parseIntPart` and confirmed the spelling split, tag DRY. A later source re-read narrowed the single-plan refusal to `ldc_long`: both decoders share `PlanJson.number`. Not D-057, D-095, or D-098. Finder was `a093289af374`.
 
-- [ ] **D-106** — **medium** — **[CLEAN]** the worker shape gate checks a group-level decoy and skips the binds `Reader` compiles
+- [x] **D-106** — **medium** — **[CLEAN]** the worker shape gate checks a group-level decoy and skips the binds `Reader` compiles
   - Location: `jvm/compiler/src/ghcjvm/compiler/WorkerBridge.java:220-231` (`gateSourceShape`), `jvm/compiler/src/ghcjvm/compiler/Reader.java:340-356` (`item`, `binds`), `jvm/compiler/src/ghcjvm/compiler/Main.java:639` (`compile`)
   - Context: `gateSourceShape` adds a bindings element that has both `binder`/`rhs` and `binds` as that outer object and does not walk `binds`. `Reader.item` compiles `kind: bind` only from `binds` and does not reject the extra keys. `Main.compile` calls `WorkerBridge.select` on the document bytes with no schema pass between them.
   - Effect: A decoy with the sidecar identity and the x+1 shape, plus a real closure of the same identity inside `binds`, makes `select` succeed. `entryBlock` emits the sidecar body instead of that closure.
   - Verification: fresh-context subagent `01a1a9c5-5248-73b2-818e-e81ea7dcdd82` re-read the gate, `Reader.item`, and the `Main.compile` call and confirmed, tag CLEAN. Not D-051, D-058, or D-061. Finder was `a093289af374`.
 
-- [ ] **D-107** — **high** — **[CLEAN]** `allowUserFfi` skips every loader check, not only verification
+- [x] **D-107** — **high** — **[CLEAN]** `allowUserFfi` skips every loader check, not only verification
   - Location: `jvm/rts/src/ghcjvm/rts/Loader.java:251-253` (`check`), `jvm/rts/src/ghcjvm/rts/Main.java:1096-1098` (`readJar`)
   - Context: `check` returns immediately when `ghcjvm.allowUserFfi` is true. The parse, the `Code` superclass rule, the `<clinit>` ban, and the allowlist sit after that return. A later `if (!allowUserFfi)` around the verifier is unreachable once the flag is set. `readJar` sets the property when a jar entry name starts with `META-INF/native/lib`.
   - Effect: A program jar that contains a native library entry turns the flag on for the process. Later `defineClass` of generated bytes does not run those refusals.
   - Verification: fresh-context subagent `01a1a9d5-9c74-7623-bd52-fe7f7388e742` re-read `check`, `readJar`, and `Linker.instance` and confirmed, tag CLEAN. Not D-033, which is the backend harness loader. Finder was `ffc25f53f02b`.
 
-- [ ] **D-108** — **high** — **[CLEAN]** `copyByteArrayToAddr#` writes a native span without the lifted-cell refusal
+- [x] **D-108** — **high** — **[CLEAN]** `copyByteArrayToAddr#` writes a native span without the lifted-cell refusal
   - Location: `jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:86-91` (`toAddr`), `jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:116` (`fromAddr`), `jvm/rts/src/ghcjvm/rts/AddrCopyOps.java:75-76` (`copyImpl`)
   - Context: `toAddr` copies the stage bytes onto `seg.segment()` at `d.token` and does not call `refuseIfLiftedIntersect`. `fromAddr` snapshots the native span the same way. `AddrCopyOps.copyImpl` refuses both sides before that kind of write.
   - Effect: A span that covers a registered StablePtr cell replaces its bytes and leaves the lifted table in place. The sibling address copy refuses that intersection.
   - Verification: fresh-context subagent `01a1a9d5-9c74-7623-bd52-fe812bb4bf06` re-read `toAddr`, `fromAddr`, and `copyImpl` and confirmed, tag CLEAN. Not D-069. Finder was `e7fc5727792a`.
 
-- [ ] **D-109** — **medium** — **[CLEAN]** `allowUserFfi` turns an unregistered pointer word into a pure `Addr`
+- [x] **D-109** — **medium** — **[CLEAN]** `allowUserFfi` turns an unregistered pointer word into a pure `Addr`
   - Location: `jvm/rts/src/ghcjvm/rts/Addr.java:804-827` (`readAddrOffAt`)
   - Context: The lifted-cell scan is skipped when `ghcjvm.allowUserFfi` is true. A missing pointer cell then returns `pure(bits)` instead of throwing `REFUSED: readAddrOffAddr# unregistered pointer cell`. The flag-off path throws. `OffAddrPointerOps.readAddrOffAt` reaches this method.
   - Effect: An unregistered nonzero word becomes a pure address token. A zero word still becomes `nullAddr()` because that test is above the cell lookup.
   - Verification: fresh-context subagent `01a1a9d5-9c74-7623-bd52-fe9df8f903f8` re-read `readAddrOffAt` and the off-addr caller and confirmed, tag CLEAN. Finder was `e7fc5727792a`.
 
-- [ ] **D-110** — **medium** — **[CLEAN]** a byte-array pointer load returns the raw word as a pure `Addr`
+- [x] **D-110** — **medium** — **[CLEAN]** a byte-array pointer load returns the raw word as a pure `Addr`
   - Location: `jvm/rts/src/ghcjvm/rts/ByteArrayPointerOps.java:40-43` (class comment), `jvm/rts/src/ghcjvm/rts/ByteArrayPointerOps.java:63-77` (`useRawWords`, `indexAddrArray`)
   - Context: The class comment says there is no arbitrary `long` to `Addr` conversion on any path, and that a later load goes through the F-A2 cell. `useRawWords` is true when `ghcjvm.checkPrimBounds` or `ghcjvm.allowUserFfi` is set. `indexAddrArray` then returns `Addr.pure` of `indexInt64` and does not call `readAddrOff`. `readAddrArray` does the same. `Addr.readAddrOffAt` still returns the registered native target when the bits match.
   - Effect: A registered pointer cell is observed as a pure token of its raw word. The alignment refusal inside `readAddrOff` does not run.
   - Verification: fresh-context subagent `01a1a9d9-940c-7850-b510-51d510bdd3f2` re-read `indexAddrArray`, `useRawWords`, and the class comment and confirmed, tag CLEAN. Not D-109, which is the unregistered-word branch inside `readAddrOffAt`. Finder was `e7fc5727792a`.
 
-- [ ] **D-111** — **medium** — **[CLEAN]** a lifted StablePtr load under `allowUserFfi` returns a raw address for a stale cell
+- [x] **D-111** — **medium** — **[CLEAN]** a lifted StablePtr load under `allowUserFfi` returns a raw address for a stale cell
   - Location: `jvm/rts/src/ghcjvm/rts/StablePtrCells.java:341-348` (`loadCell` comment), `jvm/rts/src/ghcjvm/rts/StablePtrCells.java:371-381` (`loadCell`)
   - Context: The comment says a load refuses a carrier that fails `StableTable.contains` and otherwise returns the stored carrier. With `ghcjvm.allowUserFfi`, a cell whose bytes differ from `carrier.id`, or whose carrier is no longer in the table, returns `decodeRawStablePtr(bits)`. The flag-off path throws `REFUSED: ... stale StablePtr`.
   - Effect: A freed or bytes-untouched lifted cell becomes a raw address instead of the stale refusal. `readStablePtrOffAddr` calls `loadCell` and does not check `contains` again.
   - Verification: fresh-context subagent `01a1a9d9-940c-7850-b510-51e1d98d59c9` re-read `loadCell` and the off-addr caller and confirmed, tag CLEAN. Not D-009 or D-109. Finder was `ffc25f53f02b`.
 
-- [ ] **D-112** — **medium** — **[CLEAN]** the user-FFI allocation charge is a split read and write
+- [x] **D-112** — **medium** — **[CLEAN]** the user-FFI allocation charge is a split read and write
   - Location: `jvm/rts/src/ghcjvm/rts/AllocationCounterOps.java:39-42` (class comment), `jvm/rts/src/ghcjvm/rts/AllocationCounterOps.java:174-184` (`ALLOW_USER_FFI`, `chargeCurrent`)
   - Context: The class comment says concurrent charges linearize through `getAndAdd`. `ALLOW_USER_FFI` is captured once at class init. When it is true, `chargeCurrent` does `setOpaque(getOpaque() - bytes)` instead of `getAndAdd(-bytes)`. `Fiber.allocCounter` is one shared counter. `AllocationCharge.chargeAfterSuccess` calls this method.
   - Effect: Two overlapping charges can both subtract from the same observed value, so one subtraction is lost. A `set` that lands between the read and the write is overwritten. The flag-off arm still uses `getAndAdd`.
   - Verification: fresh-context subagent `01a1a9dd-0c6b-70c2-b403-9817f3ae44e0` re-read `chargeCurrent` and the ordering comment and confirmed, tag CLEAN. Not D-006 or D-102. Finder was `598ccde2681f`.
 
-- [ ] **D-113** — **medium** — **[CLEAN]** `minusAddr#` treats an unknown carrier as address zero
+- [x] **D-113** — **medium** — **[CLEAN]** `minusAddr#` treats an unknown carrier as address zero
   - Location: `jvm/rts/src/ghcjvm/rts/Addr.java:263-276` (`minusCarrier`)
   - Context: When `ghcjvm.allowUserFfi` is true, an operand that is neither `StablePtr` nor `Addr` contributes `0L` and the method returns the difference. The flag-off path casts both operands to `Addr` and throws if that cast fails.
   - Effect: A non-address operand becomes address zero and the subtraction succeeds. The flag-off path refuses that operand.
@@ -1399,145 +1399,145 @@ Reviewed working tree at `5faee9ee1e8ef34d8d94e81f72b19c89e484c90b`. `Codegen.ja
   - Verification: fresh-context subagent `01a1a9f1-bc4f-7272-8474-baad8f5fedee` re-read `opResultTycon`, `Value.items`, `constructorEntry`, and `validate.py:847` and confirmed the split. It marked BAR none. The BECAUSE states that a schema-valid unboxed constructor passes in Java and fails V6.6 in Python, so this row is filed as DRY on that proof, the same exception as D-074 and D-081. Not D-038. Finder was `7526d38f8f05`.
   - Resolution (2026-11-05): Updated `Semantics.opResultTycon` V6.6 check to require `found.map().get("field_reps") instanceof List<?> fr && fr.isEmpty()`, matching the Python oracle when an unboxed constructor omits `field_reps`.
 
-- [ ] **D-119** — **high** — **[CLEAN]** `control0#` is admitted as one `LIFTED` result
+- [x] **D-119** — **high** — **[CLEAN]** `control0#` is admitted as one `LIFTED` result
   - Location: `jvm/compiler/src/ghcjvm/compiler/Primops.java:2845-2861` (`registerContinuationFamily`), `jvm/compiler/src/ghcjvm/compiler/Primops.java:269-309` (`resultRepPoly`), `jvm/compiler/src/ghcjvm/compiler/Admission.java:1687-1708` (primop result check)
   - Context: The comment says observed `control0#` bundles are `[]`, `[lifted]`, and `[int,double,lifted]`, and that admission intercepts `control0#` before the fixed-size gate. The registered result is `[VOID, LIFTED]`. `resultRepPoly` has no `control0#` arm. The primop case refuses a result list whose size is not `resultSlots()` (1) and refuses a non-`LIFTED` lane.
   - Effect: `ContinuationEntry.zeroResult` returns `(# #)` and `mixedResult` returns `(# Int#, Double#, Int #)`. Those bundles never reach `ContinuationFamily.emitControl`. A single `LIFTED` result still passes the generic check.
   - Verification: fresh-context subagent `01a1aa03-ed54-78a3-b1f3-3704e70a730f` re-read the comment, `resultRepPoly`, and the admission primop case and confirmed the refusal. It marked BAR none. The BECAUSE shows the named bundles are refused, and `tests/primops/fixtures/continuations/ContinuationEntry.hs:191-209` is that corpus on the `Main.compile` path, so this row is filed as CLEAN on that proof, the same exception as D-074 and D-081. Not D-066 or D-079. Finder was `bae9d65886ca`.
 
-- [ ] **D-120** — **medium** — **[CLEAN]** `writeJar` truncates a fixed sibling temporary
+- [x] **D-120** — **medium** — **[CLEAN]** `writeJar` truncates a fixed sibling temporary
   - Location: `jvm/compiler/src/ghcjvm/compiler/Main.java:889-905` (`writeJar`), `jvm/compiler/src/ghcjvm/compiler/Main.java:119` (`run`)
   - Context: `writeJar` opens `jar.resolveSibling(jar.getFileName() + ".tmp")` with `Files.newOutputStream`, then moves that path onto the destination. There is no `deleteIfExists` if the move fails. `JarAsm` publishes through `Files.createTempFile` and deletes that file on failure. `run` calls `writeJar` after a successful compile.
   - Effect: A pre-existing `OUT.jar.tmp`, including a symlink of that name, is truncated before the publish. A failed move leaves that temporary in place.
   - Verification: fresh-context subagent `01a1aa06-2bdd-7071-9178-34943bd468dd` re-read `writeJar`, its caller, and the `JarAsm` temp and confirmed, tag CLEAN. Not D-050. Finder was `c89f23de0c3f`.
 
-- [ ] **D-121** — **medium** — **[CLEAN]** `--boot-docs` replaces a boot module and skips a path that is not a directory
+- [x] **D-121** — **medium** — **[CLEAN]** `--boot-docs` replaces a boot module and skips a path that is not a directory
   - Location: `jvm/compiler/src/ghcjvm/compiler/Main.java:199-213` (boot walk), `jvm/compiler/src/ghcjvm/compiler/Main.java:241-244` (`compileProgram`)
   - Context: Each boot file is stored with `program.put` and no duplicate check. The user-module refusal at line 241 calls `program.containsKey` only when `bootDirs` is empty. A `--boot-docs` path that fails `Files.isDirectory` is not read, and the method continues.
   - Effect: A user document with the same module name replaces the boot document before `Admission.forFrozenProgram`. Two boot files with the same module name keep the later one. A missing or non-directory boot path compiles as if that directory had been empty.
   - Verification: fresh-context subagent `01a1aa09-bbc8-76a2-9e06-01ba7dabdb85` re-read the boot walk, the `containsKey` guard, and the following `program.put` and confirmed, tag CLEAN. Not D-091 or D-106. Finder was `c89f23de0c3f`.
 
-- [ ] **D-122** — **medium** — **[CLEAN]** the bounds flag accepts a zero-length byte-array range the unchecked path rejects
+- [x] **D-122** — **medium** — **[CLEAN]** the bounds flag accepts a zero-length byte-array range the unchecked path rejects
   - Location: `jvm/rts/src/ghcjvm/rts/ByteArrayOps.java:72-78` (`set`), `jvm/rts/src/ghcjvm/rts/ByteArrayOps.java:80-93` (`copy`), `jvm/rts/src/ghcjvm/rts/ByteArrayOps.java:96-104` (`compare`)
   - Context: When `ghcjvm.checkPrimBounds` is true, `set`, `copy`, and `compare` return on a zero length before `checkSize` and the range test. With the flag off, `checkSize` throws on a negative offset, and the zero-length bounds test still throws when the offset is past the array.
   - Effect: A negative or past-end zero-length `setByteArray#`, `copyByteArray#`, or `compareByteArrays#` succeeds while the flag is on. The same call with the flag off throws. A positive length is still checked.
   - Verification: fresh-context subagent `01a1aa10-ab74-7e30-9fbb-3bc93fa4572c` re-read the three early returns and the flag-off bounds checks and confirmed, tag CLEAN. Not D-108. Finder was `371fdfd5ac30`.
 
-- [ ] **D-123** — **medium** — **[CLEAN]** the record-target preflight does not treat a boot file as an input
+- [x] **D-123** — **medium** — **[CLEAN]** the record-target preflight does not treat a boot file as an input
   - Location: `jvm/compiler/src/ghcjvm/compiler/Main.java:477-479` (preflight comment), `jvm/compiler/src/ghcjvm/compiler/Main.java:490-509` (`findRecordCollision`), `jvm/compiler/src/ghcjvm/compiler/Main.java:465-467` (`writeTargetRecord`)
   - Context: The comment says an alias of any input document is refused before mutation. `findRecordCollision` compares the destination with `--jar` and the positional documents only. `compileProgram` reads `--boot-docs` separately. `writeTargetRecord` then moves the record onto the destination with `REPLACE_EXISTING`.
   - Effect: `--record-targets` set to a boot `*.jstg.json` that was just read replaces that file with the JSON record, and `run` still returns 0. A positional document on the same path is refused.
   - Verification: fresh-context subagent `01a1aa14-178d-7903-b498-60dcb798d575` re-read `findRecordCollision` and `writeTargetRecord` and confirmed, tag CLEAN. Not D-121 or D-120. Finder was `c89f23de0c3f`.
 
-- [ ] **D-124** — **high** — **[PERF]** settled fd waiters make the poll worker skip its park
+- [x] **D-124** — **high** — **[PERF]** settled fd waiters make the poll worker skip its park
   - Location: `jvm/rts/src/ghcjvm/rts/FdWaitOps.java:873-899` (`run`), `jvm/rts/src/ghcjvm/rts/FdWaitOps.java:1177-1196` (`complete`), `jvm/rts/src/ghcjvm/rts/FdWaitOps.java:763-764` (`afterWake`)
   - Context: `run` parks only when the waiter snapshot is empty. A settled waiter stays in the deque until the owner runs `afterWake`. `complete` sets `settled` and does not remove the waiter. When every snapshot entry is settled, `live` stays 0 and the loop continues.
   - Effect: Each of those iterations allocates a new snapshot and takes `RtsLock` again, with no park. That is the lock the owner needs to unlink the waiter. The empty-deque park is the idle path already in this method.
   - Verification: fresh-context subagent `01a1aa18-2e63-7a13-8fd9-ce036cee241f` re-read the `live == 0` continue, `complete`, and `afterWake` and confirmed, tag PERF. Not D-117. Finder was `3725177b8c86`.
 
-- [ ] **D-125** — **low** — **[CLEAN]** a zero-timeout `EINTR` parks instead of returning not-ready
+- [x] **D-125** — **low** — **[CLEAN]** a zero-timeout `EINTR` parks instead of returning not-ready
   - Location: `jvm/rts/src/ghcjvm/rts/FdWaitOps.java:269-274` (`pollSingle` comment), `jvm/rts/src/ghcjvm/rts/FdWaitOps.java:316-317` (`pollSingle`), `jvm/rts/src/ghcjvm/rts/FdWaitOps.java:612-618` (`fdReadySafe`)
   - Context: The comment says an `EINTR` result reports `WAIT`. The `EINTR` branch returns `Probe.INTR`. `fdReadySafe` returns timeout 0 only when the probe is `WAIT` and `msecs` is 0. An `INTR` result with `msecs == 0` sets `ZERO_TIMEOUT_DEADLINE` and parks.
   - Effect: A non-blocking fd-ready call that is interrupted does not return not-ready. It waits for another poll. A `WAIT` result on that same call returns 0.
   - Verification: fresh-context subagent `01a1aa18-2e64-7921-b91e-e70819cb1ad9` re-read the comment, the `EINTR` return, and the zero-timeout arms and confirmed, tag CLEAN. Not D-066. Finder was `3725177b8c86`.
 
-- [ ] **D-126** — **medium** — **[CLEAN]** shutdown leaves an in-flight strerror waiter linked
+- [x] **D-126** — **medium** — **[CLEAN]** shutdown leaves an in-flight strerror waiter linked
   - Location: `jvm/rts/src/ghcjvm/rts/Scheduler.java:2457-2480` (`shutdown`), `jvm/rts/src/ghcjvm/rts/StrerrorOps.java:623-655` (`complete`), `jvm/rts/src/ghcjvm/rts/Scheduler.java:1069-1073` (`applyWake`)
   - Context: `shutdown` detaches fd-wait and safe-io, drains the inbox, then marks every remaining fiber `DONE` and clears `blockedOn` without `afterWake`. `StrerrorLane.complete` still posts `MessageHandOffComplete` when `fiber.scheduler` is non-null and does not remove the waiter. `applyWake` returns immediately when the fiber is already `DONE`, before `afterWake`.
   - Effect: The static strerror lane keeps that waiter. The task it holds keeps its `NativeSegment`. Safe-io has a detach on this path. The strerror lane does not.
   - Verification: fresh-context subagent `01a1aa1e-b4a6-7621-8ef7-ec8414e84d37` re-read `shutdown`, `complete`, and `applyWake` and confirmed the retain. It marked BAR none. The BECAUSE shows the lane keeps the task and its `NativeSegment` after shutdown, so this row is filed as CLEAN on that proof, the same exception as D-074 and D-081. Not D-088 or D-114. Finder was `4f453ebd3009`.
 
-- [ ] **D-127** — **high** — **[CLEAN]** a sibling strerror does not hold the idle foreign wait
+- [x] **D-127** — **high** — **[CLEAN]** a sibling strerror does not hold the idle foreign wait
   - Location: `jvm/rts/src/ghcjvm/rts/Main.java:864-871` (`waitForeignRoot`)
   - Context: The waiting expression holds a non-`DONE` root for any scheduler `FdWaitOps.hasPendingFor` or `SafeIoOps.hasPendingFor` request. Strerror counts only when that same root is `BLOCKED` on `StrerrorLane`. `StrerrorOps` has no `hasPendingFor`. `StrerrorOps.link` (`StrerrorOps.java:463`) keeps other fibers on the lane waiters. The comment at `Main.java:829-834` names fd-wait, safe-io, and timer pending as the holds.
   - Effect: A beat where the idle root is not itself blocked on strerror, while another fiber of that scheduler is linked on the strerror lane, makes `waitForeignRoot` return false. `awaitForeignRoot` returns, and `runIo` shuts the scheduler down with that strerror still in flight.
   - Verification: fresh-context subagent `01a1aa1e-b4a6-7621-8ef7-ec793915227f` re-read the waiting expression and confirmed, tag CLEAN. Not D-088, D-114, or D-126. D-126 is the shutdown unlink. This row is the wait predicate. Finder was `4f453ebd3009`.
 
-- [ ] **D-128** — **high** — **[CLEAN]** `catchSTM` and an inconsistent `atomically` restart keep the stack-limit fault
+- [x] **D-128** — **high** — **[CLEAN]** `catchSTM` and an inconsistent `atomically` restart keep the stack-limit fault
   - Location: `jvm/rts/src/ghcjvm/rts/StmCatchOps.java:275-284` (`enterHandler`), `jvm/rts/src/ghcjvm/rts/AtomicallyFrame.java:71-77` (`unwind`), `jvm/rts/src/ghcjvm/rts/Scheduler.java:1939-1948` (`runOne`)
   - Context: `Fiber.reserve` stores `stack limit exceeded:` and sets `raised` to `STACK_OVERFLOW`. `CatchStmFrame.unwind` does not treat that tag as a bypass and calls `enterHandler`. `enterHandler` sets `raised` to null and does not call `clearStackOverflowFault`. `AtomicallyFrame.unwind` clears `raised` and re-enters when the read set does not validate. `CatchFrame.installHandler` and `Compiled.unwind` clear this fault only when `ghcjvm.allowUserFfi` is true.
   - Effect: The next `runOne` sees a non-null `faultMessage`, marks the fiber `DONE`, and returns `EXIT_FAULT` before dispatch. A `catchSTM` handler that caught a stack overflow does not continue on the next schedule. A transaction restarted only because its read set was inconsistent is killed the same way. `mapIoOutcome` maps that root fault to `EXIT_FAULT`.
   - Verification: fresh-context subagent `01a1aa2b-70d9-78f2-bb01-66d91de8de8f` re-read `enterHandler`, the atomically restart, `runOne`, and the `CatchFrame` clears and confirmed, tag CLEAN. Not D-103. Finder was `998a7a121f`.
 
-- [ ] **D-129** — **high** — **[CLEAN]** user-FFI `lockFile` returns success and takes no lock
+- [x] **D-129** — **high** — **[CLEAN]** user-FFI `lockFile` returns success and takes no lock
   - Location: `jvm/rts/src/ghcjvm/rts/MallocOps.java:960-962` (`invokeForeign`), `jvm/rts/src/ghcjvm/rts/PosixFdTable.java:211-214` (lock comment)
   - Context: The `lockFile` arm returns `0L` and does not insert a lock. With `ghcjvm.allowUserFfi`, `userForeign` admits the pinned `ccall unsafe` shape. `emitForeign` has no `lockFile` arm and falls through to `emitUserForeign`. `PosixFdTable.unlockFile` says `lockFile` has no admission row, and that a reachable `lockFile` refuses before any state change. The admitted `unlockFile` path returns 1.
   - Effect: The `mkFD` site gets the locked result and continues. No lock is recorded. A later `unlockFile` still takes the absent branch.
   - Verification: fresh-context subagent `01a1aa2f-f6d5-7501-81d7-7ff6291df245` re-read the arm, `userForeign`, and `emitForeign` and confirmed, tag CLEAN. Not D-079. Finder was `ecb77208a2fa`.
 
-- [ ] **D-130** — **high** — **[CLEAN]** user-FFI `__hscore_st_mtime` reads a carrier the admitted stat fields refuse
+- [x] **D-130** — **high** — **[CLEAN]** user-FFI `__hscore_st_mtime` reads a carrier the admitted stat fields refuse
   - Location: `jvm/rts/src/ghcjvm/rts/MallocOps.java:1002-1006` (`invokeForeign`), `jvm/compiler/src/ghcjvm/compiler/Codegen.java:8274-8284` (`emitStatField`)
   - Context: The arm calls `toNativeAddress`, then `reinterpret(statStructSize())`, then `get` at `stMtimeOff`. `emitStatField` lowers only `__hscore_st_dev`, `st_ino`, `st_mode`, and `st_size`, and those legs go through the owner and span refusals. `__hscore_st_mtime` is not one of those labels, so `userForeign` admits it and `emitForeign` falls through to this arm.
   - Effect: A pure token, a static string, or a short native buffer is read at the mtime offset, including bytes past the owner after `reinterpret`. The same carrier is refused by `statSize` and `statMode`.
   - Verification: fresh-context subagent `01a1aa2f-f6d5-7501-81d7-80019c74fe6e` re-read the arm, `emitStatField`, and the `userForeign` fall-through and confirmed, tag CLEAN. Not D-054 or D-077. Finder was `ecb77208a2fa`.
 
-- [ ] **D-131** — **medium** — **[CLEAN]** an unresolved label starting with `zd` is null
+- [x] **D-131** — **medium** — **[CLEAN]** an unresolved label starting with `zd` is null
   - Location: `jvm/rts/src/ghcjvm/rts/MallocOps.java:470-473` (`resolveLabel`)
   - Context: After `findSymbolOpt` misses, a cleaned name that starts with `zd` returns `Addr.nullAddr()`. Any other missing name reaches `findSymbol`, which throws. `loadLabelLiteral` emits `resolveLabel` for an admitted `allowUserFfi` function or data label. The two libdw stubs are chosen before this call.
   - Effect: A missing label `zdfoo` is a null address and the program continues. A missing label `foo` fails the literal load.
   - Verification: fresh-context subagent `01a1aa2f-f6d5-7501-81d7-801562333fc0` re-read `resolveLabel` and `loadLabelLiteral` and confirmed, tag CLEAN. Not D-090. Finder was `ecb77208a2fa`.
 
-- [ ] **D-132** — **medium** — **[DRY]** the plan sidecar replaces malformed UTF-8 and the worker sidecar refuses it
+- [x] **D-132** — **medium** — **[DRY]** the plan sidecar replaces malformed UTF-8 and the worker sidecar refuses it
   - Location: `jvm/compiler/src/ghcjvm/compiler/PlanBridge.java:115` (`validateBytes`), `jvm/compiler/src/ghcjvm/compiler/WorkerBridge.java:114` (`select`), `jvm/rts/src/ghcjvm/rts/Json.java:65-73` (`parse`)
   - Context: `validateBytes` decodes the sidecar with `new String(raw, UTF_8)`, which replaces a malformed sequence, then `PlanDecode` and `PlanVerify` see that text. `WorkerBridge.select` parses with `Json.parse`, which reports malformed UTF-8 as `V1.1`. `FrameBridge.decodeStrict` reports it too.
   - Effect: A plan sidecar whose only illegal byte sits in a string that is still a valid plan after replacement verifies and is stored. The same byte in a worker sidecar or a frame sidecar fails the module.
   - Verification: fresh-context subagent `01a1aa2f-f6d5-7501-81d7-8025aba6ae90` re-read `validateBytes`, `Json.parse`, and `FrameBridge.decodeStrict` and confirmed, tag DRY. Not D-058 or D-105. Finder was `eca0f274eb39`.
 
-- [ ] **D-133** — **high** — **[CLEAN]** `checkPrimBounds` stores a StablePtr array element as a raw word
+- [x] **D-133** — **high** — **[CLEAN]** `checkPrimBounds` stores a StablePtr array element as a raw word
   - Location: `jvm/rts/src/ghcjvm/rts/StablePtrCells.java:203-211` (`writeStablePtrArray`), `jvm/rts/src/ghcjvm/rts/StablePtrCells.java:172-175` (`indexStablePtrArray`)
   - Context: The store comment says a later load returns the identical carrier. `useRawWords` is true when `ghcjvm.checkPrimBounds` or `ghcjvm.allowUserFfi` is set. The store then writes `encodeRawStablePtr` and returns before `storeCell`. The index returns `decodeRawStablePtr` of that word. `decodeRawStablePtr` returns `Addr.pure` unless `allowUserFfi` finds the id in the table. A null or other non-carrier encodes as `0L`.
   - Effect: With only `checkPrimBounds` set, `writeStablePtrArray#` does not publish a lifted cell, and `indexStablePtrArray#` returns a pure address of the stored id. The flag-off path registers the carrier and returns that same object.
   - Verification: fresh-context subagent `01a1aa34-0628-7921-9650-d8fb9cde957c` re-read the raw store, `decodeRawStablePtr`, and the method comment and confirmed, tag CLEAN. Not D-110 or D-111. Finder was `c808da505d0a`.
 
-- [ ] **D-134** — **high** — **[CLEAN]** `allowUserFfi` deletes a StablePtr cell that partially overlaps a store
+- [x] **D-134** — **high** — **[CLEAN]** `allowUserFfi` deletes a StablePtr cell that partially overlaps a store
   - Location: `jvm/rts/src/ghcjvm/rts/StablePtrCells.java:407-426` (`storeCell`)
   - Context: The comment says a partial overlap with another cell refuses, and that no payload bytes are stored. With `ghcjvm.allowUserFfi`, a non-`Addr` store skips `refuseLiftedPartialOverlap`. `removeIf` then drops every other lifted cell whose 8-byte range overlaps the new offset, and `setLiftedCells` publishes that table. The flag-off path throws in `refuseLiftedPartialOverlap`. `writeStablePtrOffAddr` and `writeWord8OffAddrAsStablePtr` reach this method.
   - Effect: A neighbor cell that only partly overlaps the new offset loses its registration. A later load of that neighbor is an unregistered miss. The flag-off path leaves the neighbor registered and refuses the store.
   - Verification: fresh-context subagent `01a1aa34-0628-7921-9650-d90ca94ffe09` re-read `storeCell` and the off-addr callers and confirmed, tag CLEAN. Not D-111. Finder was `c808da505d0a`.
 
-- [ ] **D-135** — **medium** — **[CLEAN]** `allowUserFfi` `minusAddr#` subtracts across profiles and native owners
+- [x] **D-135** — **medium** — **[CLEAN]** `allowUserFfi` `minusAddr#` subtracts across profiles and native owners
   - Location: `jvm/rts/src/ghcjvm/rts/Addr.java:243-258` (`minus`)
   - Context: The comment says the same profile, and for native the same owner, otherwise `REFUSED`. With `ghcjvm.allowUserFfi`, when either side is `NATIVE` and neither side is `MANAGED` and the other side is not `STATIC`, `minus` returns `wordBits() - other.wordBits()` before `requireCompatible`. Two `Addr` operands return from `minusCarrier`'s first arm.
   - Effect: A native address minus a pure token, or minus a different native owner, returns a machine-word difference. The flag-off path throws in `requireCompatible`.
   - Verification: fresh-context subagent `01a1aa37-ff8f-7781-8b9f-32690acb975d` re-read `minus` and `minusCarrier` and confirmed, tag CLEAN. Not D-113. Finder was `c808da505d0a`.
 
-- [ ] **D-136** — **medium** — **[CLEAN]** `allowUserFfi` skips the lifted-cell write refusal
+- [x] **D-136** — **medium** — **[CLEAN]** `allowUserFfi` skips the lifted-cell write refusal
   - Location: `jvm/rts/src/ghcjvm/rts/Addr.java:1089-1094` (`refuseIfLiftedIntersect`)
   - Context: The comment says an intersecting write leaves a ghost carrier where the new bytes are observed. The method returns immediately when `ghcjvm.allowUserFfi` is true, before the cell scan. `writeInt8Off`, `writeInt64Off`, and `setRange` call this guard and then store. The flag-off path throws inside the guard.
   - Effect: A store over a registered StablePtr cell succeeds and replaces its bytes. The flag-off path refuses that intersection before the store.
   - Verification: fresh-context subagent `01a1aa37-ff8f-7781-8b9f-327f94646909` re-read the guard and the three stores and confirmed, tag CLEAN. Not D-108 or D-109. Finder was `c808da505d0a`.
 
-- [ ] **D-137** — **medium** — **[CLEAN]** `allowUserFfi` turns a missing StablePtr cell into a decoded word
+- [x] **D-137** — **medium** — **[CLEAN]** `allowUserFfi` turns a missing StablePtr cell into a decoded word
   - Location: `jvm/rts/src/ghcjvm/rts/StablePtrCells.java:352-366` (`loadCell`)
   - Context: When no lifted cell is registered, `ghcjvm.allowUserFfi` returns `decodeRawStablePtr` of the word instead of throwing the unregistered refusal. The same flag skips the F-A2 overlap throw just above. `indexStablePtrOffAddr` calls `loadCell`. The flag-off path throws on both the overlap and the missing cell.
   - Effect: An offset with no lifted cell becomes `Addr.pure` of the word, or a StablePtr whose id collides with those bits. A live F-A2 pointer word at that offset is decoded instead of refused.
   - Verification: fresh-context subagent `01a1aa37-ff90-7041-8be4-558eaabf8869` re-read `loadCell` and `indexStablePtrOffAddr` and confirmed, tag CLEAN. Not D-111 or D-109. D-111 is the later branch where a cell is present and stale. Finder was `c808da505d0a`.
 
-- [ ] **D-138** — **medium** — **[DRY]** the batch prune follows the first duplicate binding and still emits the later rows
+- [x] **D-138** — **medium** — **[DRY]** the batch prune follows the first duplicate binding and still emits the later rows
   - Location: `jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java:1129-1134` (`buildPruneIndex`), `jvm/compiler/src/ghcjvm/compiler/prune/Pruner.java:514-517` (`readArchive`)
   - Context: `buildPruneIndex` stores only the first `BootBinding` for a key. The flush walk follows that row. Both emit loops still write every `bm.bindings` row whose key was reached. `Pruner.readArchive` and `pruneLinkEntries` throw on the second identity.
   - Effect: Two boot bindings with one identity and different `refs` produce a batch jar whose closure is the first binding's, including both binding rows. The live pruner and the self-hosted pruner refuse that archive before any filtered zip exists.
   - Verification: fresh-context subagent `01a1aa37-ff8f-7781-8b9f-3247653d58f5` re-read `buildPruneIndex`, the emit loops, `readArchive`, and `pruneLinkEntries` and confirmed, tag DRY. Not D-094 or D-097. Finder was `eccd8aa046d4`.
 
-- [ ] **D-139** — **medium** — **[DRY]** the batch reachability walk skips a binding the live walk says is missing
+- [x] **D-139** — **medium** — **[DRY]** the batch reachability walk skips a binding the live walk says is missing
   - Location: `jvm/compiler/test/ghcjvm/compiler/UpstreamTestsuiteBatchDriver.java:1214-1217` (`buildPruneIndex`), `jvm/compiler/src/ghcjvm/compiler/prune/Pruner.java:689-692` (`reachable`)
   - Context: The flush walk records the key and continues when `byKey` has no binding. `computeReached` does the same. `Pruner.reachable` and `pruneLinkEntries` throw `reachable binding is missing` for that key.
   - Effect: A flush root whose `refs` name an identity that no manifest binds still returns a `PruneIndex` and a pruned jar. The live pruner throws and does not write the staged jar.
   - Verification: fresh-context subagent `01a1aa37-ff8f-7781-8b9f-325316b6447f` re-read the flush continue, `computeReached`, `Pruner.reachable`, and `pruneLinkEntries` and confirmed, tag DRY. Not D-092 or D-094. Finder was `eccd8aa046d4`.
 
-- [ ] **D-140** — **medium** — **[CLEAN]** `allowUserFfi` stores an `Addr` through a StablePtr store
+- [x] **D-140** — **medium** — **[CLEAN]** `allowUserFfi` stores an `Addr` through a StablePtr store
   - Location: `jvm/rts/src/ghcjvm/rts/StablePtrCells.java:410-412` (`storeCell`)
   - Context: The comment says no payload bytes are stored. With `ghcjvm.allowUserFfi`, an `Addr` value is written with `setLong` of its `wordBits` and the method returns before `setLiftedCells`. The flag-off path calls `StablePtrOps.requireCarrier`, which refuses a non-`StablePtr`. `writeStablePtrOffAddr` calls `storeCell` with no earlier return.
   - Effect: `writeStablePtrOffAddr#` of an `Addr` stores that address word and leaves the lifted table unchanged. The flag-off path refuses the value.
   - Verification: fresh-context subagent `01a1aa3b-f2b9-7011-a1ee-d53c6bde5d17` re-read `storeCell` and `writeStablePtrOffAddr` and confirmed, tag CLEAN. Not D-111 or D-133. Finder was `c808da505d0a`.
 
-- [ ] **D-141** — **medium** — **[CLEAN]** a zero-length byte-array/address copy skips the profile refusal
+- [x] **D-141** — **medium** — **[CLEAN]** a zero-length byte-array/address copy skips the profile refusal
   - Location: `jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:59-62` (`toAddr`), `jvm/rts/src/ghcjvm/rts/ByteArrayAddrCopyOps.java:103-106` (`fromAddr`)
   - Context: With `ghcjvm.checkPrimBounds`, both methods return when `len` is 0, before `checkedNativeDst` and `snapshotAddr`. Those helpers refuse a pure address, a static destination, a closed native owner, and a past-end base. The class comment says a zero-length range accepts an end-exact base and refuses a past-end one. `AddrCopyOps.copyImpl` still checks a zero-length span.
   - Effect: `copyByteArrayToAddr#` and `copyAddrToByteArray#` of length 0 succeed for a pure address, a static destination, a closed owner, or a past-end base while the flag is on. The same call with the flag off throws. `copyAddrToAddr#` still refuses that span.
   - Verification: fresh-context subagent `01a1aa3b-f2b9-7011-a1ee-d54051a2a23b` re-read both early returns, the helpers, and `AddrCopyOps.copyImpl` and confirmed, tag CLEAN. Not D-122. Finder was `c808da505d0a`.
 
-- [ ] **D-142** — **low** — **[CLEAN]** `useRawWords` stores a null `Addr` as a zero word
+- [x] **D-142** — **low** — **[CLEAN]** `useRawWords` stores a null `Addr` as a zero word
   - Location: `jvm/rts/src/ghcjvm/rts/ByteArrayPointerOps.java:97-100` (`writeAddrArray`), `jvm/rts/src/ghcjvm/rts/ByteArrayPointerOps.java:138-141` (`writeWord8ArrayAsAddr`)
   - Context: When `useRawWords` is true (`ghcjvm.checkPrimBounds` or `ghcjvm.allowUserFfi`), both stores write `0L` for a null value and return. The flag-off arms throw `REFUSED: writeAddrArray# with null value Addr` before `writeInt64Off` or `writeInt64OffAt`. The emitter's `checkcast` to `Addr` does not reject null.
   - Effect: A null pointer store succeeds and leaves a zero word. The same call with both flags off throws before any store.
