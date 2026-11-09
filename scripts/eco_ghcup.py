@@ -32,10 +32,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,13 +57,20 @@ LIBICONV_LIB = Path(
     "/nix/store/wl602np9yz9kw3a9ydpn68nqd63g0xda-libiconv-115.100.1/lib")
 
 SCHEMA = 1
+# Compatibility profile. The ``ghc_source_profile``, ``jstg_abi``,
+# ``rts_abi``, ``jvm_version`` and ``machine_model`` keys carry the exact
+# ABI strings from the artifacts; the legacy keys keep their
+# human-readable form (older report readers and tests rely on them).
 COMPAT_PROFILE = {
     "ghc_source": "GHC 9.14.1 (pinned oracle "
     "yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14)",
-    "jstg_abi": "JSTG v2 (ghc-jvm-frontend --jstg-out, -O1 -no-link)",
-    "rts_abi": "ghcjvm-rts-v1",
+    "ghc_source_profile": "stable-ghc-9.14",
+    "jstg_abi": "jstg-2.2-draft",
+    "rts_abi": "ghc-jvm-rts-0.4-draft",
     "jvm": "Temurin 25.0.3 (major 25)",
+    "jvm_version": "25",
     "machine": "aarch64 64-bit",
+    "machine_model": "64-bit",
     "profiles": "pure + native (FFM user C-FFI opt-in)",
 }
 
@@ -90,6 +99,7 @@ def discover() -> dict[str, str]:
         "frontend": str(frontend) if frontend else "",
         "oracle_ghc": "",
         "oracle_ghc_version": "",
+        "ghc_pkg": "",
         "java": "",
         "java_version": "",
         "hsc2hs": "",
@@ -114,10 +124,10 @@ def discover() -> dict[str, str]:
     if ghc.is_file():
         out["oracle_ghc"] = str(ghc)
         try:
-            r = subprocess.run([str(ghc), "--version"], capture_output=True,
-                               text=True, timeout=60)
-            out["oracle_ghc_version"] = (r.stdout or r.stderr or "").strip(
-            ).splitlines()[0] if ((r.stdout or "") + (r.stderr or "")) else ""
+            r = _run([str(ghc), "--version"], ROOT, 60)
+            blob = _dec(r.stdout) + _dec(r.stderr)
+            out["oracle_ghc_version"] = blob.strip().splitlines()[0] \
+                if blob.strip() else ""
         except (OSError, subprocess.TimeoutExpired):
             pass
     for cand in [
@@ -129,9 +139,8 @@ def discover() -> dict[str, str]:
         if cand.is_file():
             out["java"] = str(cand)
             try:
-                r = subprocess.run([str(cand), "-version"],
-                                   capture_output=True, text=True, timeout=60)
-                blob = (r.stderr or "") + (r.stdout or "")
+                r = _run([str(cand), "-version"], ROOT, 60)
+                blob = _dec(r.stderr) + _dec(r.stdout)
                 first = next((ln.strip() for ln in blob.splitlines()
                               if ln.strip()), "")
                 out["java_version"] = first
@@ -148,9 +157,8 @@ def discover() -> dict[str, str]:
     # (a foreign-arch binary fails with Exec format error at spawn).
     for h in hits:
         try:
-            r = subprocess.run([str(h / "bin/hsc2hs"), "--version"],
-                               capture_output=True, text=True, timeout=60)
-            if r.returncode == 0 and "hsc2hs version" in (r.stdout or ""):
+            r = _run([str(h / "bin/hsc2hs"), "--version"], ROOT, 60)
+            if r.returncode == 0 and "hsc2hs version" in _dec(r.stdout):
                 out["hsc2hs"] = str(h / "bin/hsc2hs")
                 break
         except (OSError, subprocess.TimeoutExpired):
@@ -161,13 +169,28 @@ def discover() -> dict[str, str]:
     ]:
         if cand.is_file():
             try:
-                r = subprocess.run([str(cand), "--help"], capture_output=True,
-                                   text=True, timeout=60)
-                if "unlit" in ((r.stdout or "") + (r.stderr or "")):
+                r = _run([str(cand), "--help"], ROOT, 60)
+                if "unlit" in (_dec(r.stdout) + _dec(r.stderr)):
                     out["unlit"] = str(cand)
                     break
             except (OSError, subprocess.TimeoutExpired):
                 continue
+    for cand in [
+        ORACLE / "e4-host-ghc/bin/ghc-pkg",
+        ORACLE / "e4-bootstrap-ghc/bin/ghc-pkg",
+    ]:
+        if cand.is_file():
+            try:
+                r = _run([str(cand), "--version"], ROOT, 60)
+                if "GHC package manager" in _dec(r.stdout):
+                    out["ghc_pkg"] = str(cand)
+                    break
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+    if not out.get("ghc_pkg"):
+        found = shutil.which("ghc-pkg")
+        if found:
+            out["ghc_pkg"] = found
     for key, rel in (("compiler_jar", "jvm/ghc-jvm-compiler.jar"),
                      ("rts_jar", "jvm/ghc-jvm-rts.jar"),
                      ("bcprov_jar", "deps/bcprov-jdk18on-1.83.jar")):
@@ -225,6 +248,10 @@ def inventory() -> list[Batch]:
                   "Data.Time.Calendar.Easter",
                   "Data.Time.Calendar.CalendarDiffDays",
                   "Data.Time.Calendar.JulianYearDay"],
+         # CTimespec is staged here (not in time-1.15-ffi): the Easter
+         # module pulls Calendar -> Format -> SystemTime -> CTimespec, and
+         # emitting it in both batches overwrote the flat output entry
+         # (166 emitted, 165 kept).
          "hsc_mods": ["Data.Time.Clock.Internal.CTimespec"],
          "kind": "time-pure"},
         {"unit": "time-1.15-ffi", "root": f"{S}/libraries/time/lib",
@@ -232,7 +259,9 @@ def inventory() -> list[Batch]:
                   "-XLambdaCase", "-XPatternSynonyms", "-XViewPatterns"],
          "packages": [],
          "mods": ["Data.Time.Clock.Internal.CTimeval"],
-         "hsc_mods": ["Data.Time.Clock.Internal.CTimespec"],
+         # No CTimespec here: it is compiled by time-1.15 (each module
+         # in at most one batch); CTimeval only needs Foreign/Foreign.C.
+         "hsc_mods": [],
          "kind": "time-ffi"},
         {"unit": "tar-0.7.2.0", "root": "__tar__",
          "lang": ["-XHaskell2010"],
@@ -513,11 +542,11 @@ def stage_hsc(hsc2hs: str, src: Path, mir: Path, mod: str,
         argv.append("-I" + d)
     argv += ["-o", str(staged), str(src)]
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+        r = _run(argv, mir, 300)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, f"spawn failed: {exc}"
     if r.returncode != 0 or not staged.is_file():
-        tail = ((r.stderr or "") + (r.stdout or "")).strip().splitlines()
+        tail = (_dec(r.stderr) + _dec(r.stdout)).strip().splitlines()
         return False, "; ".join(tail[-3:]) if tail else "hsc2hs failed"
     return True, str(staged)
 
@@ -567,19 +596,19 @@ def run_frontend_batch(batch: Batch, root: Path, staged: dict[str, str],
         argv += ["-optP-include", "-optP" + macros]
     argv += ["-outputdir", str(obj_dir), *sorted(targets)]
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=600)
+        r = _run(argv, stage_out, 600)
     except (OSError, subprocess.TimeoutExpired) as exc:
         rec["log"] = f"frontend spawn failed: {exc}"
         return rec
     if r.returncode != 0:
-        blob = ((r.stderr or "") + (r.stdout or "")).strip().splitlines()
+        blob = (_dec(r.stderr) + _dec(r.stdout)).strip().splitlines()
         rec["log"] = "; ".join(
             ln.strip() for ln in blob[-4:] if ln.strip())[:600]
         return rec
     emitted = sorted(p.name for p in stage_out.glob("*.jstg.json"))
     rec["emitted"] = [e for e in emitted]
     rec["ok"] = True
-    for ln in ((r.stdout or "") + "\n" + (r.stderr or "")).splitlines():
+    for ln in (_dec(r.stdout) + "\n" + _dec(r.stderr)).splitlines():
         if "wrote" in ln and "documents" in ln:
             rec["reported"] = ln.strip()[:2000]
             break
@@ -684,14 +713,27 @@ def do_compile(work: Path, inputs: dict[str, str],
                out_dir: Path) -> list[dict]:
     """Stage .hsc then run one frontend batch per inventory unit."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    obj_dir = work / "obj"
-    obj_dir.mkdir(parents=True, exist_ok=True)
+    # Fresh flat output dir: stale documents from older runs must never
+    # linger (a removed module would otherwise survive as a ghost entry).
+    for stale in sorted(out_dir.glob("*.jstg.json")):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
     results: list[dict] = []
     for batch in inventory():
         rec: dict = {"unit": batch["unit"], "kind": batch["kind"],
                      "attempted": sorted(batch["mods"] + batch["hsc_mods"]),
-                     "staged_hsc": [], "hsc_fail": "",
-                     "emitted": [], "ok": False, "log": ""}
+                     "staged_hsc": [], "hsc_fail": "", "hsc_failed": False,
+                     "partial": False,
+                     "emitted": [], "ok": False, "log": "",
+                     "obj_dir": ""}
+        # Per-batch object dir: the failed tar-pack batch once overwrote
+        # the successful tar batch's .hi files (wrong -this-unit-id) in
+        # the previously shared obj dir.
+        obj_dir = work / "obj" / batch["unit"].replace(".", "_")
+        obj_dir.mkdir(parents=True, exist_ok=True)
+        rec["obj_dir"] = str(obj_dir)
         roots: list[Path] = []
         if batch["root"] == "__happy__":
             hr = happy_roots(work, inputs)
@@ -721,9 +763,8 @@ def do_compile(work: Path, inputs: dict[str, str],
                         break
                     plain = merged / (stem + ".hs")
                     try:
-                        r = subprocess.run(
-                            [inputs["unlit"], str(dst), str(plain)],
-                            capture_output=True, text=True, timeout=120)
+                        r = _run([inputs["unlit"], str(dst), str(plain)],
+                                 merged, 120)
                     except (OSError, subprocess.TimeoutExpired) as exc:
                         missing_mod = f"{mod} (unlit spawn: {exc})"
                         break
@@ -754,6 +795,7 @@ def do_compile(work: Path, inputs: dict[str, str],
         if batch["hsc_mods"] or batch.get("hsc_glob"):
             if not inputs["hsc2hs"]:
                 rec["hsc_fail"] = "hsc2hs binary absent"
+                rec["hsc_failed"] = True
                 hsc_ok = False
             else:
                 mir = work / "staged" / batch["unit"].replace(".", "_")
@@ -788,10 +830,15 @@ def do_compile(work: Path, inputs: dict[str, str],
                                         incs, macros, cinc)
                     if not ok:
                         rec["hsc_fail"] = f"{mod}: {msg[:300]}"
+                        rec["hsc_failed"] = True
                         hsc_ok = False
                         break
                     staged[mod] = msg
                     rec["staged_hsc"].append(mod)
+        if not hsc_ok and batch.get("hsc_mods"):
+            # .hsc staging failed: the batch can at best compile a
+            # partial .hs subset; record it instead of masking it.
+            rec["hsc_failed"] = True
         if not hsc_ok and batch["mods"] == []:
             results.append(rec)
             continue
@@ -820,7 +867,15 @@ def do_compile(work: Path, inputs: dict[str, str],
         if brep["ok"]:
             for name in brep["emitted"]:
                 shutil.move(str(stage_out / name), str(out_dir / name))
-            rec["ok"] = True
+            if rec["hsc_failed"]:
+                # Partial success: the .hs subset compiled but .hsc
+                # staging failed, so the unit is incomplete.
+                rec["partial"] = True
+                rec["ok"] = False
+                rec["log"] = (rec["log"] + " | partial: staged .hsc "
+                              "missing; batch incomplete")
+            else:
+                rec["ok"] = True
         elif rec["log"]:
             rec["log"] = rec["log"] + " | " + brep["log"]
         else:
@@ -829,11 +884,231 @@ def do_compile(work: Path, inputs: dict[str, str],
     return results
 
 
+_UNIT_VERSION_RE = re.compile(r"-\d[\w.]*(?:-[A-Za-z]+)?$")
+
+
+def unit_to_package(unit: str) -> str:
+    """Map a unit id to its package by stripping the trailing version."""
+    pkg = _UNIT_VERSION_RE.sub("", unit)
+    return pkg or unit
+
+
+def audit_link_jar(jar_path: Path, eco_units: set[str]) -> dict:
+    """Group admitted vs refused bindings per unit from link manifests.
+
+    Every ``*.link.json`` manifest in the emitted JAR is parsed: bindings
+    with ``kind == "refused"`` count as refusals (with their ``refusal``
+    reason); every other binding counts as admitted. Units in ``eco_units``
+    are ecosystem; the rest (``ghc-internal``, ``base``, ...) are boot.
+    """
+    per_unit: dict[str, dict] = {}
+    try:
+        with zipfile.ZipFile(jar_path) as zf:
+            names = sorted(n for n in zf.namelist()
+                           if n.endswith(".link.json"))
+            for name in names:
+                try:
+                    doc = json.loads(zf.read(name))
+                except (KeyError, ValueError):
+                    continue
+                unit = str(doc.get("unit", "?"))
+                row = per_unit.setdefault(unit, {
+                    "unit": unit, "package": unit_to_package(unit),
+                    "ecosystem": unit in eco_units,
+                    "manifests": 0, "admitted": 0, "refused": 0,
+                    "reasons": {}, "refusal_samples": []})
+                row["manifests"] += 1
+                for b in doc.get("bindings", []):
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get("kind") == "refused":
+                        row["refused"] += 1
+                        reason = str(b.get("refusal", "?"))
+                        row["reasons"][reason] = \
+                            row["reasons"].get(reason, 0) + 1
+                        if len(row["refusal_samples"]) < 3:
+                            ident = b.get("id", {})
+                            if isinstance(ident, dict):
+                                row["refusal_samples"].append(
+                                    f"{ident.get('module', '?')}."
+                                    f"{ident.get('name', '?')}: "
+                                    f"{reason[:160]}")
+                    else:
+                        row["admitted"] += 1
+    except OSError as exc:
+        return {"ok": False, "log": f"jar unreadable: {exc}", "per_unit": {}}
+    for row in per_unit.values():
+        ranked = sorted(row["reasons"].items(),
+                        key=lambda kv: (-kv[1], kv[0]))[:5]
+        row["top_refusals"] = [{"reason": r, "count": c}
+                               for r, c in ranked]
+        del row["reasons"]
+    eco = [r for r in per_unit.values() if r["ecosystem"]]
+    boot = [r for r in per_unit.values() if not r["ecosystem"]]
+    return {"ok": True, "per_unit": per_unit,
+            "totals": {
+                "manifests": sum(r["manifests"]
+                                 for r in per_unit.values()),
+                "admitted": sum(r["admitted"] for r in per_unit.values()),
+                "refused": sum(r["refused"] for r in per_unit.values()),
+                "ecosystem_manifests": sum(r["manifests"] for r in eco),
+                "ecosystem_admitted": sum(r["admitted"] for r in eco),
+                "ecosystem_refused": sum(r["refused"] for r in eco),
+                "boot_manifests": sum(r["manifests"] for r in boot),
+                "boot_admitted": sum(r["admitted"] for r in boot),
+                "boot_refused": sum(r["refused"] for r in boot)}}
+
+
+def installed_unit_ids() -> set[str]:
+    """Unit ids in the oracle global package db (``*.conf`` basenames)."""
+    confd = ORACLE / "lib/package.conf.d"
+    try:
+        return {p.name[:-len(".conf")] for p in confd.glob("*.conf")}
+    except OSError:
+        return set()
+
+
+def _conf_name_version(unit: str) -> tuple[str, str]:
+    """Split a unit id into (name, version); version may be empty.
+
+    Splits at the first ``-<digit>`` boundary so ``happy-lib-2.1.5``
+    gives ``("happy-lib", "2.1.5")`` and ``time-1.15-ffi`` gives
+    ``("time", "1.15-ffi")``.
+    """
+    m = re.match(r"^(.*?)-(\d.*)$", unit)
+    if m:
+        return m.group(1), m.group(2)
+    return unit, ""
+
+
+def build_eco_pkgdb(work: Path, inputs: dict[str, str],
+                    batches: list[dict]) -> dict:
+    """Register successful non-installed units for real-unit slice links.
+
+    The slice frontend compiles ``Main.hs`` against this package db so
+    imports of ecosystem modules (``tar``, ``happy-lib``, ``hsc2hs``)
+    resolve to the compiled ``.hi`` files with their real unit ids, and
+    the slice program links the compiled ecosystem ``.jstg.json``
+    documents instead of recompiling sources as home-unit duplicates.
+    Returns ``{"dir": ..., "packages": [...], "log": ...}``.
+    """
+    rec: dict = {"dir": "", "packages": [], "log": ""}
+    if not inputs.get("ghc_pkg"):
+        rec["log"] = "ghc-pkg absent; no ecosystem package db"
+        return rec
+    installed = installed_unit_ids()
+    dbdir = work / "eco-pkgdb"
+    if not (dbdir / "package.cache").is_file():
+        # `ghc-pkg init` requires a non-existent dir; confs below are
+        # rewritten every run, so a stale dir is safe to recreate.
+        shutil.rmtree(dbdir, ignore_errors=True)
+        try:
+            r = _run([inputs["ghc_pkg"], "init", str(dbdir)], work, 120)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            rec["log"] = f"ghc-pkg init spawn failed: {exc}"
+            return rec
+        if r.returncode != 0:
+            rec["log"] = f"ghc-pkg init failed: {_dec(r.stderr)[:200]}"
+            return rec
+    name_to_unit = {}
+    installed_names = set()
+    for uid in sorted(installed):
+        name, _ = _conf_name_version(uid)
+        name_to_unit.setdefault(name, uid)
+        installed_names.add(name)
+    inv_pkgs = {b["unit"]: b.get("packages", []) for b in inventory()}
+    # Confs are staged OUTSIDE the db dir: registering a conf that
+    # already lives in the target db reports "already exist".
+    stagedir = work / "eco-pkgdb-src"
+    stagedir.mkdir(parents=True, exist_ok=True)
+    failed: list[str] = []
+    for b in batches:
+        if not b.get("ok") or not b.get("emitted"):
+            continue
+        unit = b["unit"]
+        if unit in installed:
+            continue
+        obj = Path(b.get("obj_dir", ""))
+        if not obj.is_dir():
+            continue
+        exposed: list[str] = []
+        for doc in sorted(b["emitted"]):
+            if not doc.endswith(".jstg.json"):
+                continue
+            mod = doc[:-len(".jstg.json")]
+            if (obj / (mod.replace(".", "/") + ".hi")).is_file():
+                exposed.append(mod)
+        if not exposed:
+            continue
+        name, version = _conf_name_version(unit)
+        # An eco-only unit variant (e.g. time-1.15-ffi) reuses an
+        # installed package name ("time") that it can never shadow: skip
+        # it (no slice imports it) instead of breaking `-package` id
+        # resolution with a renamed package.
+        if name in installed_names:
+            failed.append(f"{unit}: package name {name} already installed; "
+                          "skipped (shadow variant, no slice imports it)")
+            continue
+        deps: list[str] = []
+        for dep in inv_pkgs.get(unit, []):
+            if dep in name_to_unit:
+                deps.append(name_to_unit[dep])
+        mods_fmt = "\n".join(f"    {m}" for m in exposed)
+        conf = (f"name: {name}\nversion: {version or '0'}\n"
+                f"id: {unit}\nkey: {unit}\nexposed: True\n"
+                f"exposed-modules:\n{mods_fmt}\n"
+                f"import-dirs: {obj}\nlibrary-dirs: {obj}\n"
+                f"depends: {' '.join(deps)}\n")
+        conf_path = stagedir / (unit + ".conf")
+        try:
+            conf_path.write_text(conf, encoding="utf-8")
+        except OSError as exc:
+            failed.append(f"{unit}: conf write failed: {exc}")
+            continue
+        try:
+            r = _run([inputs["ghc_pkg"],
+                      f"--package-db={dbdir}", "register", "--force",
+                      str(conf_path)], work, 120)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            failed.append(f"{unit}: register spawn failed: {exc}")
+            continue
+        if r.returncode != 0:
+            failed.append(f"{unit}: {_dec(r.stderr)[:200]}")
+            continue
+        rec["packages"].append(unit)
+    try:
+        r = _run([inputs["ghc_pkg"], f"--package-db={dbdir}", "recache"],
+                 work, 120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        rec["log"] = f"recache spawn failed: {exc}"
+        return rec
+    if r.returncode != 0:
+        rec["log"] = f"recache failed: {_dec(r.stderr)[:200]}"
+        return rec
+    rec["packages"] = sorted(rec["packages"])
+    rec["dir"] = str(dbdir) if rec["packages"] else ""
+    if failed:
+        rec["log"] = "register failures: " + "; ".join(failed)[:500]
+    if not rec["packages"] and not failed:
+        rec["log"] = "no uninstalled units to register"
+    return rec
+
+
 def do_classes(work: Path, inputs: dict[str, str], docs: list[str],
-               allow_user_c_ffi: bool) -> dict:
-    """Compile emitted docs with ghcjvm.compiler.Main; count classes."""
-    rec: dict = {"ok": False, "classes": 0, "refused": 0,
-                 "refused_samples": [], "log": "", "jar_sha256": ""}
+               batches: list[dict] | None = None,
+               allow_user_c_ffi: bool = False) -> dict:
+    """Compile emitted docs with ghcjvm.compiler.Main; audit the JAR.
+
+    Per-package admitted/refused accounting comes from parsing every
+    ``*.link.json`` manifest in the emitted JAR (refused bindings carry
+    their ``refusal`` reason); the compiler log lines are only samples.
+    """
+    rec: dict = {"ok": False, "classes": 0, "boot_classes": 0,
+                 "ecosystem_classes": 0, "total_classes": 0, "refused": 0,
+                 "refused_samples": [], "per_unit": {},
+                 "boot_admitted": 0, "boot_refused": 0,
+                 "ecosystem_admitted": 0, "ecosystem_refused": 0,
+                 "log": "", "jar_sha256": ""}
     if not (inputs["java"] and inputs["compiler_jar"] and inputs["rts_jar"]
             and inputs["bcprov_jar"]):
         rec["log"] = "JVM toolchain jars absent"
@@ -858,22 +1133,42 @@ def do_classes(work: Path, inputs: dict[str, str], docs: list[str],
              "ghcjvm.compiler.Main", "--jar", str(jar),
              *libs, *sorted(docs)]
     try:
-        r = subprocess.run(argv, capture_output=True, text=True,
-                           timeout=1200)
+        r = _run(argv, work, 1200)
     except (OSError, subprocess.TimeoutExpired) as exc:
         rec["log"] = f"compiler spawn failed: {exc}"
         return rec
-    refused = [ln for ln in ((r.stderr or "") + (r.stdout or "")
-                             ).splitlines() if "refused" in ln.lower()]
-    rec["refused"] = len(refused)
-    rec["refused_samples"] = refused[:8]
     if r.returncode != 0 or not jar.is_file():
-        rec["log"] = f"compiler rc={r.returncode}"
+        blob = (_dec(r.stderr) + _dec(r.stdout)).strip().splitlines()
+        rec["log"] = f"compiler rc={r.returncode}: " + "; ".join(
+            ln.strip() for ln in blob[-4:] if ln.strip())[:300]
         return rec
-    import zipfile
-    with zipfile.ZipFile(jar) as zf:
-        rec["classes"] = sum(1 for n in zf.namelist()
-                             if n.endswith(".class"))
+    eco_units = {b["unit"] for b in (batches or [])}
+    audit = audit_link_jar(jar, eco_units)
+    if not audit["ok"]:
+        rec["log"] = audit.get("log", "link audit failed")
+        return rec
+    t = audit["totals"]
+    rec["per_unit"] = audit["per_unit"]
+    rec["classes"] = t["manifests"]
+    rec["total_classes"] = t["manifests"]
+    rec["boot_classes"] = t["boot_manifests"]
+    rec["ecosystem_classes"] = t["ecosystem_manifests"]
+    rec["refused"] = t["refused"]
+    rec["boot_admitted"] = t["boot_admitted"]
+    rec["boot_refused"] = t["boot_refused"]
+    rec["ecosystem_admitted"] = t["ecosystem_admitted"]
+    rec["ecosystem_refused"] = t["ecosystem_refused"]
+    samples: list[str] = []
+    for unit in sorted(audit["per_unit"]):
+        for s in audit["per_unit"][unit]["refusal_samples"]:
+            if len(samples) < 8:
+                samples.append(f"{unit}: {s}")
+    rec["refused_samples"] = samples
+    # Compiler log refusal lines are kept as a cross-check sample only.
+    log_refused = [ln for ln in
+                   (_dec(r.stderr) + _dec(r.stdout)).splitlines()
+                   if "refused" in ln.lower()]
+    rec["log_refused_lines"] = len(log_refused)
     rec["jar_sha256"] = hashlib.sha256(jar.read_bytes()).hexdigest()
     rec["ok"] = True
     return rec
@@ -884,76 +1179,38 @@ def do_classes(work: Path, inputs: dict[str, str], docs: list[str],
 # ---------------------------------------------------------------------------
 SLICE_A_HS = r"""module Main (main) where
 
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Char8 as BC
-import Data.Char (ord)
-import Data.List (foldl')
+-- WT-5 slice A: real upstream ecosystem modules, executed on both backends.
+-- Directly imported ecosystem modules (units resolved by the link):
+--   GHC.Platform.ArchOS      (ghc-platform-0.1.0.0)
+--   Data.Time.Calendar       (time-1.15; refs land in the Days/Gregorian docs)
+--   Codec.Archive.Tar.Types  (tar-0.7.2.0, via the ecosystem package db)
+-- Boot modules: GHC.Internal.System.Environment, GHC.Internal.System.IO.
+-- tar path entry points (toTarPath, Read.read) stay refused: filepath and
+-- transformers-State are absent from the link closure (see refusal table);
+-- the slice exercises the admitted permission/format constants and Eq.
+import qualified Codec.Archive.Tar.Types as Tar
+import qualified Data.Time.Calendar as Cal
 import qualified GHC.Internal.System.Environment as Env
 import qualified GHC.Internal.System.IO as GIO
-import Text.Printf (printf)
+import qualified GHC.Platform.ArchOS as ArchOS
 import Prelude
-
-data Arch = ArchAArch64 | ArchX86_64 | ArchUnknown deriving (Show, Eq)
-data OS = OSDarwin | OSLinux | OSUnknown deriving (Show, Eq)
-data ArchOS = ArchOS { archOS_arch :: Arch, archOS_OS :: OS }
-  deriving (Show, Eq)
-
-platformTriple :: ArchOS -> String
-platformTriple (ArchOS ArchAArch64 OSDarwin) = "aarch64-apple-darwin"
-platformTriple (ArchOS ArchX86_64 OSLinux) = "x86_64-unknown-linux"
-platformTriple _ = "unknown-unknown-unknown"
-
-tarChecksum :: BS.ByteString -> Int
-tarChecksum = BS.foldl' (\a w -> a + fromEnum w) 0
-
-packEntry :: String -> Int -> BS.ByteString
-packEntry name size =
-  let octSize = printf "%o" size :: String
-      nameF = BC.pack (take 100 (name ++ repeat '\0'))
-      sizeF = BC.pack (take 12 (replicate (11 - length octSize) '0'
-                                ++ octSize ++ "\0"))
-      hdr0 = BS.concat [nameF, BS.replicate (100 - BS.length nameF) 0,
-                        BS.replicate 8 (fromIntegral (ord '0')),
-                        BS.replicate 8 (fromIntegral (ord '0')),
-                        BS.replicate 8 (fromIntegral (ord '0')),
-                        sizeF, BS.replicate 12 (fromIntegral (ord '0')),
-                        BS.replicate 8 (fromIntegral (ord ' ')),
-                        BS.replicate 1 48, BS.replicate 355 0]
-      cks = tarChecksum hdr0
-      cksOct = printf "%o" cks :: String
-      cksF = BC.pack (take 8 (replicate (6 - length cksOct) '0'
-                              ++ cksOct ++ "\0 "))
-  in BS.concat [BS.take 148 hdr0, cksF, BS.drop 156 hdr0]
-
-verifyChecksum :: BS.ByteString -> Bool
-verifyChecksum hdr =
-  let body = BS.concat [BS.take 148 hdr,
-                        BS.replicate 8 (fromIntegral (ord ' ')),
-                        BS.drop 156 hdr]
-  in tarChecksum body == parseChecksum hdr
-
-parseChecksum :: BS.ByteString -> Int
-parseChecksum hdr =
-  let raw = BC.unpack (BS.take 8 (BS.drop 148 hdr))
-  in foldl' (\a c -> a * 8 + ord c - ord '0') 0 (take 6 raw)
-
-isLeap :: Int -> Bool
-isLeap y = (y `mod` 4 == 0 && y `mod` 100 /= 0) || y `mod` 400 == 0
-
-daysBeforeYear :: Int -> Int
-daysBeforeYear y = 365 * (y - 1) + (y - 1) `div` 4
-                   - (y - 1) `div` 100 + (y - 1) `div` 400
 
 main :: IO ()
 main = do
-  let plat = ArchOS ArchAArch64 OSDarwin
-  putStrLn ("platform: " ++ platformTriple plat)
-  let hdr = packEntry "ghcup-0.1/bin/ghcup" 532
-  putStrLn ("tar-entries: 1 tar-bytes: " ++ show (BS.length hdr + 512))
-  putStrLn ("tar-checksum-ok: " ++ show (verifyChecksum hdr))
-  putStrLn ("tar-payload-size: " ++ show (532 :: Int))
-  putStrLn ("date-2024-02-29-valid: " ++ show (isLeap 2024))
-  putStrLn ("days-before-2000: " ++ show (daysBeforeYear 2000))
+  let plat = ArchOS.ArchOS ArchOS.ArchAArch64 ArchOS.OSDarwin
+  putStrLn ("platform: " ++ show plat)
+  let day2000 = Cal.fromGregorian 2000 1 1
+  putStrLn ("day-2000-mjd: " ++ show (Cal.toModifiedJulianDay day2000))
+  putStrLn ("gregorian-roundtrip: " ++ show (Cal.toGregorian day2000))
+  putStrLn ("feb29-2024-valid: " ++ show (Cal.fromGregorianValid 2024 2 29))
+  putStrLn ("add100: " ++ show (Cal.toGregorian (Cal.addDays 100 day2000)))
+  putStrLn ("tar-perms: " ++ show [Tar.ordinaryFilePermissions,
+                                   Tar.directoryPermissions,
+                                   Tar.executableFilePermissions,
+                                   Tar.symbolicLinkPermission])
+  putStrLn ("tar-formats: " ++ show [Tar.V7Format, Tar.UstarFormat,
+                                     Tar.GnuFormat])
+  putStrLn ("tar-ustar-ne-gnu: " ++ show (Tar.UstarFormat /= Tar.GnuFormat))
   probe <- Env.lookupEnv "ECO_GHCUP_PROBE"
   putStrLn ("posix-env-probe: " ++ show (probe == Just "ghcup-slice"))
   GIO.writeFile "eco_probe.txt" "ghcup-slice\n"
@@ -964,110 +1221,126 @@ main = do
 
 SLICE_B_HS = r"""module Main (main) where
 
--- WT-5 slice B: upstream build-tool slice model.
--- hsc2hs-style C-header template expansion + happy-style grammar tables.
--- Base-only (Data.List assoc tables) so it links the 207-doc boot program.
-import Data.List (sort, foldl', nub)
+-- WT-5 slice B: real upstream build-tool ecosystem modules.
+-- Directly imported ecosystem modules (units resolved by the link):
+--   Happy.Grammar          (happy-lib-2.1.5: token names)
+--   Happy.Backend.LALR     (happy-lib-2.1.5: pure code-generator snippets)
+--   Flags                  (hsc2hs-0.68.10: command-mode model)
+-- NameSet's IntSet operations stay refused (containers-0.8 Data.IntSet is
+-- absent from the link closure); the slice uses the admitted Name Eq/Show
+-- instances instead. Flags.emptyMode is discharged by the frontend at
+-- compile time (no hsc2hs value references remain in the compiled Main;
+-- the hsc2hs documents stay linked in the program).
+import qualified Flags
+import qualified Happy.Backend.LALR as LALR
+import qualified Happy.Grammar as G
 import Prelude
-
-type Defines = [(String, String)]
-
-expandTemplate :: Defines -> [String] -> [String]
-expandTemplate defs = map expandLine
-  where
-    expandLine ('#':'c':'o':'n':'s':'t':' ':rest) =
-      let name = takeWhile (/= ' ') rest
-      in case lookup name defs of
-           Just v -> "#const " ++ name ++ " = " ++ v
-           Nothing -> "#const " ++ name ++ " = <unknown>"
-    expandLine ('#':'f':'i':'e':'l':'d':' ':rest) =
-      "#field " ++ rest ++ " :: CInt"
-    expandLine other = other
-
--- Nullable/first fixpoint for: E -> E + T | T ; T -> num .
-type Prod = (String, [String])
-
-grammar :: [Prod]
-grammar = [("E", ["E", "+", "T"]), ("E", ["T"]), ("T", ["num"])]
-
-isTerminal :: String -> Bool
-isTerminal s = s == "+" || s == "num"
-
-nullable :: [(String, Bool)]
-nullable = fix []
-  where
-    step cur = [(lhs, any (all (\s -> terminalNullable s cur)) rhss)
-                | (lhs, rhss) <- collect grammar]
-    terminalNullable s cur
-      | isTerminal s = False
-      | otherwise = maybe False id (lookup s cur)
-    collect = foldl' (\a (l, r) -> addRhs l r a) []
-    addRhs l r [] = [(l, [r])]
-    addRhs l r ((l', rs) : rest)
-      | l == l' = (l', r : rs) : rest
-      | otherwise = (l', rs) : addRhs l r rest
-    fix cur = let nxt = sort (step cur)
-              in if nxt == sort cur then cur else fix nxt
-
-firstSets :: [(String, [String])]
-firstSets = fix []
-  where
-    step cur = [(lhs, sort (nub (concatMap (`firstRhs` cur) rhss)))
-                | (lhs, rhss) <- collect grammar]
-    firstRhs [] _ = ["<empty>"]
-    firstRhs (s : ss) cur
-      | isTerminal s = [s]
-      | maybe False id (lookup s nullable) =
-          firstSym s cur ++ firstRhs ss cur
-      | otherwise = firstSym s cur
-    firstSym s cur = maybe [] id (lookup s cur)
-    collect = foldl' (\a (l, r) -> addRhs l r a) []
-    addRhs l r [] = [(l, [r])]
-    addRhs l r ((l', rs) : rest)
-      | l == l' = (l', r : rs) : rest
-      | otherwise = (l', rs) : addRhs l r rest
-    fix cur = let nxt = sort (map (\(k, v) -> (k, sort v)) (step cur))
-                  curS = sort (map (\(k, v) -> (k, sort v)) cur)
-              in if nxt == curS then cur else fix nxt
 
 main :: IO ()
 main = do
-  let defs = [("SIZEOF_INT", "4"), ("ALIGNOF_PTR", "8")]
-      tmpl = ["#const SIZEOF_INT", "#const MISSING_SYM",
-              "#field st_size off", "plain line"]
-      out = expandTemplate defs tmpl
-  putStrLn ("hsc2hs-lines: " ++ show (length out))
-  mapM_ putStrLn out
-  putStrLn ("happy-nullable-E: " ++ show
-             (maybe False id (lookup "E" nullable)))
-  let fe = maybe [] (sort . nub) (lookup "E" firstSets)
-  putStrLn ("happy-first-E: " ++ show fe)
-  let states = 1 + length grammar
-  putStrLn ("happy-lalr-states: " ++ show states)
+  putStrLn ("happy-tokens: " ++ show [G.firstStartTok, G.errorTok,
+                                      G.dummyTok, G.epsilonTok])
+  putStrLn ("happy-error-ne-dummy: " ++ show (G.errorTok /= G.dummyTok))
+  putStrLn ("lalr-magic-plain: " ++ LALR.magicFilter Nothing "happyParser")
+  putStrLn ("lalr-magic-name: " ++ LALR.magicFilter (Just "foo") "happyHappyX")
+  putStrLn ("lalr-imports-lines: " ++
+             show (length (lines (LALR.importsToInject False))))
+  putStrLn ("lalr-defines-lines: " ++
+             show (length (lines (LALR.defines True False))))
+  putStrLn ("hsc2hs-empty-mode: " ++ case Flags.emptyMode of
+              Flags.UseConfig _ -> "use-config"
+              Flags.Help -> "help"
+              Flags.Version -> "version")
   putStrLn "slice: build-tool-hsc2hs-happy OK"
 """
 
 
+SLICE_SPECS = [
+    {"name": "ghcup-platform-tar-time", "source": SLICE_A_HS,
+     "eco_units": ["tar-0.7.2.0"],
+     "native_idirs": ["__tar__"],
+     "native_flags": []},
+    {"name": "build-tool-hsc2hs-happy", "source": SLICE_B_HS,
+     "eco_units": ["happy-lib-2.1.5", "hsc2hs-0.68.10"],
+     "native_idirs": ["__happy_merged__", "__hsc2hs_src__"],
+     "native_flags": ["-XHaskell98", "-XCPP", "-XMagicHash",
+                      "-XFlexibleContexts", "-XNamedFieldPuns",
+                      "-XPatternGuards"]},
+]
+
+
+# Minimal allowlisted environment for child processes. Ambient
+# credentials (AWS_*, GITHUB_TOKEN, OPENAI_API_KEY, ...) must never reach
+# generated-program or toolchain subprocesses.
+_CLEAN_ENV_ALLOW = frozenset({
+    "PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "JAVA_HOME",
+    "GHC_PACKAGE_PATH",
+})
+
+
+def _clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Build a child environment from the allowlist plus ``extra``."""
+    env = {k: v for k, v in os.environ.items() if k in _CLEAN_ENV_ALLOW}
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _dec(blob: bytes | None) -> str:
+    """Decode child output for logs; never used for equality or hashing."""
+    return (blob or b"").decode("utf-8", errors="replace")
+
+
+def _stdout_equal(a: bytes, b: bytes) -> bool:
+    """Raw byte equality for native vs JVM stdout (no normalization)."""
+    return a == b
+
+
 def _run(argv: list[str], cwd: Path, timeout: int,
-         extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
-    env = dict(os.environ)
-    if extra_env:
-        env.update(extra_env)
-    return subprocess.run(argv, capture_output=True, text=True,
-                          cwd=str(cwd), timeout=timeout, env=env)
+         extra_env: dict[str, str] | None = None,
+         cap: int = 8 * 1024 * 1024) -> subprocess.CompletedProcess:
+    """Run ``argv`` with a stripped env, its own process group, and a cap.
+
+    Stdout/stderr are captured as raw ``bytes`` (no newline translation).
+    On timeout the whole process group is SIGKILLed and
+    ``subprocess.TimeoutExpired`` is raised.
+    """
+    env = _clean_env(extra_env)
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, cwd=str(cwd), env=env,
+                            start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+        proc.wait()
+        raise subprocess.TimeoutExpired(argv, timeout)
+    return subprocess.CompletedProcess(argv, proc.returncode,
+                                       out[-cap:] if len(out) > cap else out,
+                                       err[-cap:] if len(err) > cap else err)
 
 
-def build_native(ghc: str, src: Path, exe: Path, cwd: Path) -> tuple[bool, str]:
-    argv = [ghc, "-O1"]
+def build_native(ghc: str, src: Path, exe: Path, cwd: Path,
+                 idirs: list[str] | None = None,
+                 flags: list[str] | None = None) -> tuple[bool, str]:
+    objd = cwd / "obj-native"
+    objd.mkdir(parents=True, exist_ok=True)
+    argv = [ghc, "-O1", *(flags or [])]
+    for d in idirs or []:
+        if d:
+            argv.append("-i" + d)
     if LIBICONV_LIB.is_dir():
         argv += ["-L" + str(LIBICONV_LIB), "-liconv"]
-    argv += ["-o", str(exe), str(src)]
+    argv += ["-outputdir", str(objd), "-o", str(exe), str(src)]
     try:
         r = _run(argv, cwd, 600)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, f"spawn failed: {exc}"
     if r.returncode != 0 or not exe.is_file():
-        blob = ((r.stderr or "") + (r.stdout or "")).strip().splitlines()
+        blob = (_dec(r.stderr) + _dec(r.stdout)).strip().splitlines()
         return False, "; ".join(ln.strip() for ln in blob[-4:])
     return True, ""
 
@@ -1088,9 +1361,17 @@ def closure_docs(closure_dir: str) -> list[str]:
 
 
 def build_jvm(java: str, frontend: str, libs: list[str], src: Path,
-              work: Path,
-              allow_user_c_ffi: bool = False) -> tuple[bool, str, Path | None]:
-    """Frontend -> jstg2 -> Main -> AssembleExecutable; never raises."""
+              work: Path, allow_user_c_ffi: bool = False,
+              pkgdb: str = "",
+              packages: list[str] | tuple[str, ...] = ()
+              ) -> tuple[bool, str, Path | None]:
+    """Frontend -> jstg2 -> Main -> AssembleExecutable; never raises.
+
+    ``pkgdb``/``packages`` expose the ecosystem package db to the slice
+    frontend so ecosystem imports resolve to the compiled ``.hi`` files
+    with their real unit ids (the slice then links the compiled
+    ecosystem ``.jstg.json`` documents).
+    """
     jstg = work / "jstg"
     objd = work / "obj"
     jstg.mkdir(parents=True, exist_ok=True)
@@ -1098,17 +1379,27 @@ def build_jvm(java: str, frontend: str, libs: list[str], src: Path,
     if jstg.exists():
         for p in jstg.glob("*.jstg.json"):
             p.unlink()
-    r = _run([frontend, "--jstg-out", str(jstg), "-O1", "-no-link",
-              "-i" + str(src.parent), "-outputdir", str(objd), str(src)],
-             work, 300)
+    fargv = [frontend, "--jstg-out", str(jstg), "-O1", "-no-link"]
+    if pkgdb:
+        fargv += ["-package-db", pkgdb]
+    for pkg in packages:
+        fargv += ["-package", pkg]
+    fargv += ["-i" + str(src.parent), "-outputdir", str(objd), str(src)]
+    try:
+        r = _run(fargv, work, 300)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"frontend spawn failed: {exc}", None
     if r.returncode != 0:
-        blob = ((r.stderr or "") + (r.stdout or "")).strip().splitlines()
+        blob = (_dec(r.stderr) + _dec(r.stdout)).strip().splitlines()
         tail = "; ".join(ln.strip() for ln in blob[-4:] if ln.strip())
         return False, f"frontend failed: {tail[:400]}", None
     docs = sorted(str(p) for p in jstg.glob("*.jstg.json"))
     if not docs:
         return False, "frontend produced no docs", None
-    r = _run([sys.executable, "-B", "-m", "jstg2", *docs], ROOT, 300)
+    try:
+        r = _run([sys.executable, "-B", "-m", "jstg2", *docs], ROOT, 300)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"validator spawn failed: {exc}", None
     if r.returncode != 0:
         return False, "validator refused", None
     cp = os.pathsep.join([str(SIBLING_BUILD / "jvm/ghc-jvm-compiler.jar"),
@@ -1118,51 +1409,144 @@ def build_jvm(java: str, frontend: str, libs: list[str], src: Path,
     argv = [java]
     if allow_user_c_ffi:
         argv.append("-Dghcjvm.allowUserFfi=true")
-    argv += ["-Xmx1g", "-XX:ActiveProcessorCount=4", "-cp", cp,
+    # Slice links combine boot + closure + ecosystem + Main documents
+    # (~190 MB of JSON); the probe link stays at -Xmx1g.
+    argv += ["-Xmx4g", "-XX:ActiveProcessorCount=4", "-cp", cp,
              "ghcjvm.compiler.Main", "--require-entry", "--jar", str(prog),
              *libs, *docs]
-    r = _run(argv, work, 900)
+    try:
+        r = _run(argv, work, 900)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"compiler spawn failed: {exc}", None
     if r.returncode != 0 or not prog.is_file():
-        blob = ((r.stderr or "") + (r.stdout or "")).strip().splitlines()
+        blob = (_dec(r.stderr) + _dec(r.stdout)).strip().splitlines()
         tail = "; ".join(ln.strip() for ln in blob[-4:] if ln.strip())
         return False, f"compiler failed: {tail[:400]}", None
     exe = work / "slice.jar"
-    r = _run([java, "-Xmx1g", "-XX:ActiveProcessorCount=4",
-              "--enable-native-access=ALL-UNNAMED", "-cp", cp,
-              "ghcjvm.compiler.AssembleExecutable", "--program", str(prog),
-              "--rts", str(SIBLING_BUILD / "jvm/rts"),
-              "--dep", str(SIBLING_BUILD / "deps/bcprov-jdk18on-1.83.jar"),
-              "--native", str(SIBLING_BUILD / "boot-archive/native"),
-              "--licenses", str(SIBLING_BUILD / "boot-archive/licenses"),
-              "--out", str(exe)], work, 600)
+    try:
+        r = _run([java, "-Xmx1g", "-XX:ActiveProcessorCount=4",
+                  "--enable-native-access=ALL-UNNAMED", "-cp", cp,
+                  "ghcjvm.compiler.AssembleExecutable", "--program",
+                  str(prog), "--rts", str(SIBLING_BUILD / "jvm/rts"),
+                  "--dep",
+                  str(SIBLING_BUILD / "deps/bcprov-jdk18on-1.83.jar"),
+                  "--native", str(SIBLING_BUILD / "boot-archive/native"),
+                  "--licenses",
+                  str(SIBLING_BUILD / "boot-archive/licenses"),
+                  "--out", str(exe)], work, 600)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"assembly spawn failed: {exc}", None
     if r.returncode != 0 or not exe.is_file():
         return False, "assembly failed", None
     return True, "", exe
 
 
+def slice_eco_imports(main_doc: Path, eco_units: set[str]) -> list[str]:
+    """Ecosystem ``unit :: module`` refs in the compiled slice Main doc.
+
+    Verifies (not trusts) that the slice frontend resolved ecosystem
+    imports to the compiled ecosystem documents' real unit ids.
+    """
+    try:
+        doc = json.loads(main_doc.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    found: set[str] = set()
+
+    def walk(x: object) -> None:
+        if isinstance(x, dict):
+            unit = x.get("unit")
+            mod = x.get("module")
+            if isinstance(unit, str) and isinstance(mod, str):
+                if unit in eco_units and mod != "Main" and mod != ":Main":
+                    found.add(f"{unit} :: {mod}")
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+
+    walk(doc.get("bindings", []))
+    return sorted(found)
+
+
+def resolve_slice_idirs(work: Path, inputs: dict[str, str],
+                        tags: list[str]) -> tuple[list[str], str]:
+    """Resolve slice ``native_idirs`` tags to source dirs (native build).
+
+    ``__tar__`` extracts the tarball; ``__happy_merged__`` is the merged
+    happy tree from ``do_compile``; ``__hsc2hs_src__`` is the pinned source.
+    """
+    idirs: list[str] = []
+    for tag in tags:
+        if tag == "__tar__":
+            if not inputs.get("tar_tarball"):
+                return [], "tar tarball absent"
+            idirs.append(str(ensure_tarball(
+                work / "tar-src", inputs["tar_tarball"], "tar-0.7.2.0")))
+        elif tag == "__happy_merged__":
+            merged = work / "merged" / "happy-lib"
+            if not merged.is_dir():
+                return [], "merged happy tree absent (run compile first)"
+            idirs.append(str(merged))
+        elif tag == "__hsc2hs_src__":
+            if not inputs.get("hsc2hs_src"):
+                return [], "hsc2hs sources absent"
+            idirs.append(inputs["hsc2hs_src"] + "/src")
+        elif tag:
+            idirs.append(tag)
+    return idirs, ""
+
+
 def run_slice(name: str, source: str, work: Path,
               inputs: dict[str, str],
-              allow_user_c_ffi: bool = False) -> dict:
+              allow_user_c_ffi: bool = False,
+              eco: dict | None = None,
+              top: Path | None = None) -> dict:
     rec: dict = {"name": name, "ok": False, "identical": False,
                  "native_sha256": "", "jvm_sha256": "",
-                 "stdout_sha256": "", "log": "", "stdout": ""}
+                 "stdout_sha256": "", "log": "", "stdout": "",
+                 "eco_modules": [], "synthetic": True,
+                 "boot_docs": 0, "closure_docs": 0, "eco_docs": 0}
     if not (inputs["java"] and inputs["frontend"] and inputs["oracle_ghc"]
             and inputs["bootlib_index"]):
         rec["log"] = "slice toolchain incomplete"
         return rec
+    eco = eco or {}
+    spec = next((s for s in SLICE_SPECS if s["name"] == name), None)
+    eco_docs: list[str] = sorted(eco.get("docs", []))
+    if spec is not None and not eco_docs:
+        rec["log"] = ("ecosystem docs unavailable for real-module slice "
+                      "(run --mode full so compile precedes slices)")
+        return rec
     src = work / "Main.hs"
     src.write_text(source, encoding="utf-8")
-    libs = boot_docs(inputs["bootlib_index"])
-    libs += closure_docs(inputs.get("closure_dir", ""))
-    if not libs:
+    boot = boot_docs(inputs["bootlib_index"])
+    closure = closure_docs(inputs.get("closure_dir", ""))
+    if not boot:
         rec["log"] = "bootlib index verifies to zero docs"
         return rec
+    libs = boot + closure + eco_docs
+    rec["boot_docs"] = len(boot)
+    rec["closure_docs"] = len(closure)
+    rec["eco_docs"] = len(eco_docs)
+    # Expose only the ecosystem units this slice imports: the rest stay
+    # out of the frontend package environment.
+    registered = set(eco.get("packages", ()))
+    wanted = [u for u in (spec["eco_units"] if spec is not None else [])
+              if u in registered]
     ok, msg, jar = build_jvm(inputs["java"], inputs["frontend"], libs,
-                             src, work, allow_user_c_ffi)
+                             src, work, allow_user_c_ffi,
+                             eco.get("pkgdb", ""), wanted)
     if not ok:
         rec["log"] = msg
         return rec
     assert jar is not None
+    main_docs = sorted((work / "jstg").glob("Main.jstg.json"))
+    if main_docs:
+        rec["eco_modules"] = slice_eco_imports(
+            main_docs[0], set(eco.get("eco_units", ())))
+    rec["synthetic"] = not rec["eco_modules"]
     env = {"ECO_GHCUP_PROBE": "ghcup-slice"}
     try:
         r = _run([inputs["java"], "-XX:-UsePerfData", "-Xmx1g",
@@ -1172,10 +1556,23 @@ def run_slice(name: str, source: str, work: Path,
         rec["log"] = f"jvm run failed: {exc}"
         return rec
     if r.returncode != 0:
-        rec["log"] = f"jvm rc={r.returncode}: {(r.stderr or '')[:300]}"
+        rec["log"] = f"jvm rc={r.returncode}: {_dec(r.stderr)[:300]}"
         return rec
     exe = work / "native-slice"
-    ok, msg = build_native(inputs["oracle_ghc"], src, exe, work)
+    idirs: list[str] = []
+    flags: list[str] = []
+    if spec is not None:
+        # Shared trees (tar-src, merged) live under the top work dir:
+        # <top>/slices/<name> is the slice dir, so top defaults two up.
+        shared = top if top is not None else work.parent.parent
+        idirs, msg = resolve_slice_idirs(shared, inputs,
+                                         spec["native_idirs"])
+        if msg:
+            rec["log"] = f"native sources unavailable: {msg}"
+            return rec
+        flags = list(spec["native_flags"])
+    ok, msg = build_native(inputs["oracle_ghc"], src, exe, work,
+                           idirs, flags)
     if not ok:
         rec["log"] = f"native build failed: {msg[:300]}"
         return rec
@@ -1185,15 +1582,17 @@ def run_slice(name: str, source: str, work: Path,
         rec["log"] = f"native run failed: {exc}"
         return rec
     if n.returncode != 0:
-        rec["log"] = f"native rc={n.returncode}"
+        rec["log"] = f"native rc={n.returncode}: {_dec(n.stderr)[:200]}"
         return rec
-    jvm_out = (r.stdout or "").encode("utf-8")
-    nat_out = (n.stdout or "").encode("utf-8")
+    # Raw bytes on both sides: no newline normalization (CRLF vs LF is a
+    # mismatch, not a formatting detail).
+    jvm_out = bytes(r.stdout or b"")
+    nat_out = bytes(n.stdout or b"")
     rec["jvm_sha256"] = hashlib.sha256(jvm_out).hexdigest()
     rec["native_sha256"] = hashlib.sha256(nat_out).hexdigest()
-    rec["identical"] = jvm_out == nat_out
+    rec["identical"] = _stdout_equal(jvm_out, nat_out)
     rec["stdout_sha256"] = rec["jvm_sha256"]
-    rec["stdout"] = r.stdout or ""
+    rec["stdout"] = _dec(jvm_out)
     rec["jar_sha256"] = hashlib.sha256(jar.read_bytes()).hexdigest()
     rec["ok"] = rec["identical"]
     if not rec["identical"]:
@@ -1202,19 +1601,25 @@ def run_slice(name: str, source: str, work: Path,
 
 
 def do_slices(work: Path, inputs: dict[str, str],
-              allow_user_c_ffi: bool = False) -> list[dict]:
+              allow_user_c_ffi: bool = False,
+              eco: dict | None = None) -> list[dict]:
+    # Shared trees (tar-src, merged) live in the top work dir. ``main``
+    # passes it as eco["top"]; otherwise assume <top>/slices layout.
+    eco = eco or {}
+    top = Path(eco["top"]) if eco.get("top") else (
+        work.parent if work.name == "slices" else work)
     out: list[dict] = []
-    specs = [("ghcup-platform-tar-time", SLICE_A_HS),
-             ("build-tool-hsc2hs-happy", SLICE_B_HS)]
-    for name, source in specs:
-        d = work / name
+    for spec in SLICE_SPECS:
+        d = work / spec["name"]
         d.mkdir(parents=True, exist_ok=True)
-        out.append(run_slice(name, source, d, inputs, allow_user_c_ffi))
+        out.append(run_slice(spec["name"], spec["source"], d, inputs,
+                             allow_user_c_ffi, eco, top))
     return out
 
 
 def summarize(inputs: dict[str, str], batches: list[dict], classes: dict,
-              slices: list[dict], ffi: dict, ghcup: dict) -> dict:
+              slices: list[dict], ffi: dict, ghcup: dict,
+              pkgdb: dict | None = None) -> dict:
     attempted = sum(len(b["attempted"]) for b in batches)
     emitted_docs: list[str] = []
     for b in batches:
@@ -1224,9 +1629,19 @@ def summarize(inputs: dict[str, str], batches: list[dict], classes: dict,
             "totals": {"batches": len(batches), "modules_attempted": attempted,
                        "jstg_emitted": len(emitted_docs),
                        "jvm_classes": classes.get("classes", 0),
-                       "compiler_refused": classes.get("refused", 0)},
+                       "boot_classes": classes.get("boot_classes", 0),
+                       "ecosystem_classes": classes.get(
+                           "ecosystem_classes", 0),
+                       "total_classes": classes.get("total_classes",
+                                                    classes.get("classes",
+                                                                0)),
+                       "compiler_refused": classes.get("refused", 0),
+                       "ecosystem_refused": classes.get(
+                           "ecosystem_refused", 0),
+                       "boot_refused": classes.get("boot_refused", 0)},
             "classes": classes, "slices": slices,
-            "ffi": ffi, "ghcup": ghcup}
+            "ffi": ffi, "ghcup": ghcup,
+            "pkgdb": pkgdb or {"dir": "", "packages": [], "log": "not run"}}
 
 
 def render_report(summary: dict) -> str:
@@ -1238,6 +1653,11 @@ def render_report(summary: dict) -> str:
     A(f"Compatibility profile: GHC source `{c['ghc_source']}`, "
       f"JSTG `{c['jstg_abi']}`, RTS `{c['rts_abi']}`, JVM `{c['jvm']}`, "
       f"machine `{c['machine']}`, platform profiles `{c['profiles']}`.")
+    A(f"Exact ABI strings: ghc_source_profile "
+      f"`{c.get('ghc_source_profile', '?')}`, jstg_abi `{c['jstg_abi']}`, "
+      f"rts_abi `{c['rts_abi']}`, jvm_version "
+      f"`{c.get('jvm_version', '?')}`, machine_model "
+      f"`{c.get('machine_model', '?')}`.")
     A("")
     A("## Inputs (pinned, offline)")
     A("")
@@ -1254,7 +1674,12 @@ def render_report(summary: dict) -> str:
         att = len(b["attempted"])
         stg = len(b.get("staged_hsc", []))
         em = len(b["emitted"])
-        status = "OK" if b["ok"] else "FAIL"
+        if b["ok"]:
+            status = "OK"
+        elif b.get("partial"):
+            status = "PARTIAL"
+        else:
+            status = "FAIL"
         note = ""
         if b.get("autogen"):
             note = f" autogen: {','.join(b['autogen'])}"
@@ -1268,23 +1693,61 @@ def render_report(summary: dict) -> str:
     t = summary["totals"]
     A(f"Totals: {t['batches']} batches, {t['modules_attempted']} modules "
       f"attempted, {t['jstg_emitted']} `.jstg.json` emitted, "
-      f"{t['jvm_classes']} JVM classes, "
-      f"{t['compiler_refused']} compiler refusals (unreachable boot "
-      "bindings stay refused per ADR 0012).")
+      f"{t['jvm_classes']} JVM classes "
+      f"(`{t.get('boot_classes', 0)}` boot + "
+      f"`{t.get('ecosystem_classes', 0)}` ecosystem), "
+      f"{t['compiler_refused']} refused bindings "
+      f"(`{t.get('ecosystem_refused', 0)}` ecosystem + "
+      f"`{t.get('boot_refused', 0)}` boot, by `.link.json` audit).")
     A("")
     cl = summary["classes"]
     A("## JVM bytecode probe (`ghcjvm.compiler.Main`)")
     A("")
-    A(f"- ok: `{cl.get('ok', False)}`, classes: `{cl.get('classes', 0)}`, "
-      f"refusals: `{cl.get('refused', 0)}`")
+    A(f"- ok: `{cl.get('ok', False)}`, classes: `{cl.get('classes', 0)}` "
+      f"(boot `{cl.get('boot_classes', 0)}`, ecosystem "
+      f"`{cl.get('ecosystem_classes', 0)}`), refusals: "
+      f"`{cl.get('refused', 0)}` (ecosystem "
+      f"`{cl.get('ecosystem_refused', 0)}`, boot "
+      f"`{cl.get('boot_refused', 0)}`), admitted bindings: "
+      f"`{cl.get('ecosystem_admitted', 0)}` ecosystem + "
+      f"`{cl.get('boot_admitted', 0)}` boot")
     if cl.get("jar_sha256"):
         A(f"- probe jar sha256: `{cl['jar_sha256']}`")
     if cl.get("refused_samples"):
-        A("- refusal samples:")
+        A("- refusal samples (unit: binding: reason):")
         for ln in cl["refused_samples"][:8]:
-            A(f"  - `{ln[:160]}`")
+            A(f"  - `{ln[:200]}`")
     if cl.get("log"):
         A(f"- log: {cl['log'][:300]}")
+    A("")
+    A("## Per-package admission/refusal accounting (`.link.json` audit)")
+    A("")
+    A("Every `.link.json` manifest in the probe JAR is parsed: bindings "
+      "with `kind == \"refused\"` count as refusals (with their `refusal` "
+      "reason); every other binding counts as admitted. Refused bindings "
+      "are unreachable from the probe entry points — overwhelmingly "
+      "because a dependency is not in the program (e.g. `filepath`, "
+      "`os-string`, `bytestring` or `containers` internals), not because "
+      "of unreachable boot bindings: the boot set contributes only "
+      f"`{cl.get('boot_refused', 0)}` refusals.")
+    A("")
+    A("| unit | package | scope | manifests | admitted bindings | "
+      "refused bindings |")
+    A("|---|---|---|---|---|---|")
+    for unit in sorted(cl.get("per_unit", {})):
+        r = cl["per_unit"][unit]
+        scope = "ecosystem" if r["ecosystem"] else "boot/base"
+        A(f"| {unit} | {r['package']} | {scope} | {r['manifests']} | "
+          f"{r['admitted']} | {r['refused']} |")
+    A("")
+    for unit in sorted(cl.get("per_unit", {})):
+        r = cl["per_unit"][unit]
+        if not r.get("top_refusals"):
+            continue
+        A(f"- top refusal reasons, `{unit}` "
+          f"({r['refused']} refused / {r['admitted']} admitted):")
+        for tr in r["top_refusals"]:
+            A(f"  - `{tr['count']}x` `{tr['reason'][:200]}`")
     A("")
     A("## Runnable slices (native GHC 9.14 vs Temurin 25, byte-identical)")
     A("")
@@ -1292,6 +1755,18 @@ def render_report(summary: dict) -> str:
         A(f"### {s['name']}")
         A("")
         A(f"- ok/identical: `{s['ok']}/{s['identical']}`")
+        mods = s.get("eco_modules", [])
+        if mods and not s.get("synthetic"):
+            A("- directly imported & executed ecosystem modules "
+              "(verified refs in the compiled slice `Main.jstg.json`):")
+            for m in mods:
+                A(f"  - `{m}`")
+        elif s.get("synthetic"):
+            A("- synthetic fallback: no compiled-ecosystem refs resolved "
+              "in the slice `Main.jstg.json` (see log).")
+        A(f"- link inputs: `{s.get('boot_docs', 0)}` boot + "
+          f"`{s.get('closure_docs', 0)}` closure + "
+          f"`{s.get('eco_docs', 0)}` ecosystem docs")
         if s.get("stdout_sha256"):
             A(f"- stdout sha256: `{s['stdout_sha256']}`")
         if s.get("jar_sha256"):
@@ -1333,13 +1808,46 @@ def render_report(summary: dict) -> str:
       "the Cabal autogen `Happy.Paths` module (version parsed from "
       "`happy-lib.cabal`) is synthesized in the standard Cabal shape — "
       "recorded per batch under `autogen`.")
-    A("- Slice links combine the verified 207-doc boot program with the "
-      "167-doc testsuite closure minus `GHC.Internal.PrimopWrappers` "
-      "(its `PromptTag` reference fails `AssembleExecutable` class "
-      "validation; unreachable from both slices). Slice sources import "
-      "only linked modules (`Data.ByteString`, `Data.Char`, `Data.List`, "
-      "`Text.Printf`, `GHC.Internal.System.Environment`, "
-      "`GHC.Internal.System.IO`).")
+    nboot = summary["slices"][0].get("boot_docs", 0) if summary["slices"] \
+        else 0
+    nclosure = summary["slices"][0].get("closure_docs", 0) \
+        if summary["slices"] else 0
+    neco = summary["slices"][0].get("eco_docs", 0) if summary["slices"] \
+        else 0
+    pkgdb = summary.get("pkgdb", {})
+    A(f"- Slice links combine the verified boot program (`{nboot}` docs) "
+      f"with the testsuite closure (`{nclosure}` docs) minus "
+      "`GHC.Internal.PrimopWrappers` (its `PromptTag` reference fails "
+      "`AssembleExecutable` class validation; unreachable from both "
+      "slices), plus the freshly compiled ecosystem documents "
+      f"(`{neco}` docs). The slice frontend resolves ecosystem imports "
+      "(`tar`, `happy-lib`, `hsc2hs`) against the ecosystem package db "
+      f"(`{pkgdb.get('dir') or pkgdb.get('log', 'absent')}`; packages "
+      f"`{', '.join(pkgdb.get('packages', [])) or 'none'}`) so the link "
+      "uses the compiled `.jstg.json` documents with real unit ids; "
+      "slice A additionally imports installed `ghc-platform`/`time`, "
+      "and each native oracle build compiles the same sources from the "
+      "pinned trees (`-i` tar sources, merged happy tree, hsc2hs "
+      "sources) for byte-identical stdout.")
+    A("- Per-batch object dirs (`work/obj/<unit>`) keep `.hi` files "
+      "hermetic: the failed `tar-pack` batch previously overwrote the "
+      "successful `tar` batch's `.hi` files with the wrong "
+      "`-this-unit-id`. The flat `.jstg.json` output dir is cleared at "
+      "the start of every compile run so stale documents never linger.")
+    A("- Slice B imports `Flags` (hsc2hs) in source; the frontend "
+      "discharges the `emptyMode` case at compile time (no hsc2hs value "
+      "references remain in the compiled slice `Main`), while the "
+      "hsc2hs documents stay linked in the program. `tar` path entry "
+      "points (`toTarPath`, `Read.read`) stay refused because `filepath` "
+      "and `transformers`-`State` are absent from the link closure; "
+      "slice A executes the admitted permission/format constants and "
+      "the `Format` `Eq` instance instead.")
+    A("- Subprocess isolation: every child process runs with a minimal "
+      "allowlisted environment (`PATH`, `HOME`, `TMPDIR`, `LANG`, "
+      "`LC_ALL`, `JAVA_HOME`, `GHC_PACKAGE_PATH`), its own process group "
+      "(`start_new_session`), a bounded timeout with process-group "
+      "`SIGKILL` cleanup, and an output size cap. Slice stdout is "
+      "compared and hashed as raw bytes (no newline normalization).")
     A("- Platform specificity: the oracle configure-output headers are "
       "aarch64-darwin artifacts; `.hsc` staging results are valid for "
       "the pinned darwin examined here and must be re-staged per "
@@ -1390,8 +1898,9 @@ def render_report(summary: dict) -> str:
     A("## Reproduce")
     A("")
     A("```")
-    A("python3 scripts/eco_ghcup.py --mode full --work /tmp/eco-ghcup-work")
-    A("pytest tests/test_eco_ghcup.py")
+    A("python3 scripts/eco_ghcup.py --mode full --allow-user-c-ffi "
+      "--work /tmp/eco-ghcup-work")
+    A("python3 -m unittest discover -s tests -p \"test_eco_ghcup.py\" -v")
     A("```")
     return "\n".join(L) + "\n"
 
@@ -1420,6 +1929,18 @@ def main(argv: list[str] | None = None) -> int:
     work = Path(args.work)
     work.mkdir(parents=True, exist_ok=True)
     out_dir = Path(args.out) if args.out else work / "jstg"
+    spath = Path(args.summary) if args.summary else work / "summary.json"
+    rpath = Path(args.report) if args.report else work / "ECO-GHCUP.md"
+    if args.mode == "report" and spath.is_file():
+        # Render from the existing summary without clobbering it.
+        try:
+            summary = json.loads(spath.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"eco-ghcup: cannot load {spath}: {exc}", file=sys.stderr)
+            return 1
+        rpath.write_text(render_report(summary), encoding="utf-8")
+        print(f"eco-ghcup: mode=report rendered from {spath}")
+        return 0
     inputs = discover()
     ffi = audit_ffi(work, inputs)
     ghcup = audit_ghcup(inputs)
@@ -1427,34 +1948,53 @@ def main(argv: list[str] | None = None) -> int:
     classes: dict = {"ok": False, "classes": 0, "refused": 0,
                      "refused_samples": [], "log": "not run",
                      "jar_sha256": ""}
+    pkgdb: dict = {"dir": "", "packages": [], "log": "not run"}
     slices: list[dict] = []
     if args.mode in ("compile", "classes", "slices", "full"):
         batches = do_compile(work, inputs, out_dir)
+    if args.mode in ("classes", "slices", "full"):
+        pkgdb = build_eco_pkgdb(work, inputs, batches)
     if args.mode in ("classes", "full"):
         docs = sorted(str(p) for p in out_dir.glob("*.jstg.json")) \
             if out_dir.is_dir() else []
-        classes = do_classes(work, inputs, docs, args.allow_user_c_ffi)
+        classes = do_classes(work, inputs, docs, batches,
+                             args.allow_user_c_ffi)
     if args.mode in ("slices", "full"):
-        slices = do_slices(work / "slices", inputs, args.allow_user_c_ffi)
-    summary = summarize(inputs, batches, classes, slices, ffi, ghcup)
-    spath = Path(args.summary) if args.summary else work / "summary.json"
+        docs = sorted(str(p) for p in out_dir.glob("*.jstg.json")) \
+            if out_dir.is_dir() else []
+        eco = {"docs": docs, "pkgdb": pkgdb.get("dir", ""),
+               "packages": pkgdb.get("packages", []),
+               "eco_units": {b["unit"] for b in batches},
+               "top": str(work)}
+        slices = do_slices(work / "slices", inputs, args.allow_user_c_ffi,
+                           eco)
+    summary = summarize(inputs, batches, classes, slices, ffi, ghcup, pkgdb)
     spath.write_text(json.dumps(summary, indent=2, sort_keys=True)
                      + "\n", encoding="utf-8")
-    rpath = Path(args.report) if args.report else work / "ECO-GHCUP.md"
     rpath.write_text(render_report(summary), encoding="utf-8")
     print(f"eco-ghcup: mode={args.mode} batches={len(batches)} "
           f"jstg={summary['totals']['jstg_emitted']} "
           f"classes={summary['totals']['jvm_classes']} "
           f"slices_ok={sum(1 for s in slices if s['ok'])}/{len(slices)}")
-    if args.mode == "full":
-        if any(not b["ok"] for b in batches):
+    # Propagate failures: any failing batch/class emission/slice in the
+    # requested mode is a non-zero exit.
+    failed = False
+    if args.mode in ("compile", "classes", "slices", "full"):
+        if args.mode in ("compile", "classes", "full") and batches \
+                and any(not b["ok"] for b in batches):
             print("eco-ghcup: some batches failed (see summary)",
                   file=sys.stderr)
-        if any(not s["ok"] for s in slices):
+            failed = True
+        if args.mode in ("classes", "full") and not classes.get("ok"):
+            print("eco-ghcup: class emission failed (see summary)",
+                  file=sys.stderr)
+            failed = True
+        if args.mode in ("slices", "full") and slices \
+                and any(not s["ok"] for s in slices):
             print("eco-ghcup: slice mismatch (see summary)",
                   file=sys.stderr)
-            return 1
-    return 0
+            failed = True
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
