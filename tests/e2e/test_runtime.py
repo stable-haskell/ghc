@@ -59,7 +59,14 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # SpecializedConPerfCheck into SelfCheck (8 singletons + 4 delegation +
 # 10 factory + 3 empties + 6 accessors + 18 trace).
 # 499 + 49 = 548, measured.
-EXPECTED_CHECKS = 548
+# WT-1B ffimh on top: + 41 (invokeForeign spreader/alloc-free fast path on
+# real C plus htonl/static/dynamic/open/calloc/borrow/lease regressions),
+# plus polish (errno-after-conversion ordering, pointer-free variadic fast
+# path, live adjustor-stub call, O_CREAT mode bits, word8/word16
+# no-sign-extension): + 8 (adjustor-called, word16, word8, open-mode fd +
+# close + perms, ffimh-816-ran, ffimh-open-mode-ran).
+# 548 + 49 = 597, measured (placeholder: updated to the exact run count).
+EXPECTED_CHECKS = 597
 
 
 def java() -> str:

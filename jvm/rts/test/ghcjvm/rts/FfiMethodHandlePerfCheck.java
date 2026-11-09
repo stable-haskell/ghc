@@ -6,15 +6,25 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * WT-1B: {@link FfiCallSite} collateral — caching, correctness on real C
- * functions, and the 100k-downcall benchmark.
+ * WT-1B: correctness of the {@link MallocOps#invokeForeign} downcall fast
+ * path on real C functions: the pre-computed {@code spreaderMh} exact
+ * spreader plus the allocation-free primitive-argument path.
  *
- * <p>Correctness covers {@code strlen}, {@code abs}, {@code memcmp},
- * {@code malloc}/{@code free}, and {@code realpath} through the boxed
- * {@code invokeForeign} path and the primitive {@code invokeForeignLong*} /
- * {@code invokeForeignVoid*} fast paths, plus a rerun of every
- * {@link RtsTier2AndDefectsCheck} assertion (D-069, D-071, D-077, D-083,
- * D-124, D-125, D-127, D-129, D-130, D-141 and neighbors).
+ * <p>Every check goes through the single boxed {@link
+ * MallocOps#invokeForeign} entry point, so unsigned conversions,
+ * borrow/lease checks, libc-heap owner wrapping, errno capture, and the
+ * {@code spreaderMh} fast path are all exercised exactly as production
+ * calls exercise them. Also carries regression checks for every {@code
+ * gpt-6-astra} review finding: unsigned {@code word32} results, zero-arg
+ * {@code <dynamic>} calls, static {@code Addr} arguments, {@code
+ * __hscore_open} variadic classification, two-argument {@code calloc},
+ * and {@code free} borrow/lease refusals.
+ *
+ * <p>Output contract (enforced by tests/e2e/test_runtime.py via SelfCheck):
+ * every line printed by {@link #run} starts with {@code ok } on success.
+ * A failure prints {@code FAIL ...} and {@link #run} returns nonzero, so
+ * SelfCheck exits 1; the benchmark timing is likewise an {@code ok
+ * ffimh-perf ...} line, never a bare timing line.
  */
 public final class FfiMethodHandlePerfCheck {
   private FfiMethodHandlePerfCheck() {}
@@ -22,42 +32,74 @@ public final class FfiMethodHandlePerfCheck {
   private static final List<String> FAILURES = new ArrayList<>();
 
   private static void check(String name, boolean ok, String detail) {
-    System.out.println((ok ? "ok " + name : "FAIL " + name + (detail == null ? "" : ": " + detail)));
+    System.out.println(
+        (ok ? "ok " + name : "FAIL " + name + (detail == null ? "" : ": " + detail)));
     if (!ok) {
       FAILURES.add(name);
     }
+  }
+
+  private static void expectRefused(String name, Runnable action) {
+    try {
+      action.run();
+    } catch (IllegalStateException e) {
+      check(
+          name,
+          e.getMessage() != null && e.getMessage().contains("REFUSED"),
+          "wrong refusal: " + e);
+      return;
+    } catch (Throwable t) {
+      check(name, false, "wrong exception: " + t);
+      return;
+    }
+    check(name, false, "did not refuse");
   }
 
   /** Runs every section; returns the failure count. Callable from {@link SelfCheck}. */
   public static int run() {
     FAILURES.clear();
     try {
-      siteCacheIdentity();
-    } catch (Throwable t) {
-      check("ffimh-cache-ran", false, t.toString());
-    }
-    try {
-      specialKinds();
-    } catch (Throwable t) {
-      check("ffimh-kinds-ran", false, t.toString());
-    }
-    try {
       boxedRealFunctions();
     } catch (Throwable t) {
       check("ffimh-boxed-ran", false, t.toString());
     }
     try {
-      longRealFunctions();
+      unsignedWord32();
     } catch (Throwable t) {
-      check("ffimh-long-ran", false, t.toString());
+      check("ffimh-word32-ran", false, t.toString());
     }
     try {
-      mallocFreePaths();
+      staticAddrStrlen();
+    } catch (Throwable t) {
+      check("ffimh-static-ran", false, t.toString());
+    }
+    try {
+      zeroArgDynamic();
+    } catch (Throwable t) {
+      check("ffimh-dynamic-ran", false, t.toString());
+    }
+    try {
+      hscoreOpenVariadic();
+    } catch (Throwable t) {
+      check("ffimh-open-ran", false, t.toString());
+    }
+    try {
+      callocTwoArgs();
+    } catch (Throwable t) {
+      check("ffimh-calloc-ran", false, t.toString());
+    }
+    try {
+      mallocFreeBorrowLease();
     } catch (Throwable t) {
       check("ffimh-malloc-ran", false, t.toString());
     }
     try {
-      realpathPaths();
+      reallocAndBzero();
+    } catch (Throwable t) {
+      check("ffimh-realloc-ran", false, t.toString());
+    }
+    try {
+      realpathBoxed();
     } catch (Throwable t) {
       check("ffimh-realpath-ran", false, t.toString());
     }
@@ -71,11 +113,6 @@ public final class FfiMethodHandlePerfCheck {
     } catch (Throwable t) {
       check("ffimh-perf-ran", false, t.toString());
     }
-    try {
-      check("ffimh-tier2-rerun", RtsTier2AndDefectsCheck.run() == 0, "tier2 regressions");
-    } catch (Throwable t) {
-      check("ffimh-tier2-ran", false, t.toString());
-    }
     return FAILURES.size();
   }
 
@@ -85,82 +122,6 @@ public final class FfiMethodHandlePerfCheck {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
     }
-  }
-
-  // ---------------------------------------------------------- site cache
-
-  private static void siteCacheIdentity() {
-    FfiCallSite a = MallocOps.lookupCallSite("abs", FfiCallSite.REP_INT32, new int[] {FfiCallSite.REP_INT32});
-    FfiCallSite b = MallocOps.lookupCallSite("  abs  ", FfiCallSite.REP_INT32, new int[] {FfiCallSite.REP_INT32});
-    check("ffimh-cache-same", a == b, "same key must hit");
-    FfiCallSite c =
-        MallocOps.lookupCallSite("abs", FfiCallSite.REP_INT64, new int[] {FfiCallSite.REP_INT64});
-    check("ffimh-cache-res", c != a, "result rep must miss");
-    FfiCallSite d =
-        MallocOps.lookupCallSite(
-            "abs", FfiCallSite.REP_INT32, new int[] {FfiCallSite.REP_INT64});
-    check("ffimh-cache-arg", d != a, "arg rep must miss");
-    FfiCallSite e =
-        MallocOps.lookupCallSite("labs", FfiCallSite.REP_INT64, new int[] {FfiCallSite.REP_INT64});
-    check("ffimh-cache-sym", e != a && e != c, "symbol must miss");
-    check("ffimh-cache-kind", a.kind() == FfiCallSite.SpecialKind.NONE, "abs is general");
-    check("ffimh-cache-prebound", a.mh != null && a.desc != null && a.symbolAddr != null,
-        "general site must pre-bind");
-    check("ffimh-cache-no-fp", !a.hasAnyDoubleOrFloat, "abs has no float/double");
-  }
-
-  // ---------------------------------------------------------- special kinds
-
-  private static void expectKind(String symbol, FfiCallSite.SpecialKind kind) {
-    int res = kind == FfiCallSite.SpecialKind.STAT_MTIME ? FfiCallSite.REP_INT64 : FfiCallSite.REP_INT32;
-    int[] args;
-    if (kind == FfiCallSite.SpecialKind.CREATE_ADJUSTOR) {
-      args = new int[] {FfiCallSite.REP_ADDR, FfiCallSite.REP_ADDR};
-    } else if (kind == FfiCallSite.SpecialKind.FREE_ADJUSTOR) {
-      args = new int[] {FfiCallSite.REP_ADDR};
-    } else if (kind == FfiCallSite.SpecialKind.STAT_MTIME) {
-      args = new int[] {FfiCallSite.REP_ADDR};
-    } else if (kind == FfiCallSite.SpecialKind.LOCK_FILE
-        || kind == FfiCallSite.SpecialKind.UNLOCK_FILE) {
-      args = new int[] {FfiCallSite.REP_INT64};
-    } else {
-      args = new int[0];
-    }
-    FfiCallSite site = MallocOps.lookupCallSite(symbol, res, args);
-    check("ffimh-kind-" + symbol, site.kind() == kind,
-        "got " + site.kind() + " want " + kind);
-  }
-
-  private static void specialKinds() {
-    expectKind("malloc", FfiCallSite.SpecialKind.MALLOC);
-    expectKind("calloc", FfiCallSite.SpecialKind.CALLOC);
-    expectKind("realloc", FfiCallSite.SpecialKind.REALLOC);
-    expectKind("free", FfiCallSite.SpecialKind.FREE);
-    expectKind("strerror", FfiCallSite.SpecialKind.STRERROR);
-    expectKind("realpath", FfiCallSite.SpecialKind.REALPATH);
-    expectKind("open", FfiCallSite.SpecialKind.OPEN);
-    expectKind("close", FfiCallSite.SpecialKind.CLOSE);
-    expectKind("read", FfiCallSite.SpecialKind.READ);
-    expectKind("write", FfiCallSite.SpecialKind.WRITE);
-    expectKind("lseek", FfiCallSite.SpecialKind.LSEEK);
-    expectKind("dup", FfiCallSite.SpecialKind.DUP);
-    expectKind("dup2", FfiCallSite.SpecialKind.DUP2);
-    expectKind("isatty", FfiCallSite.SpecialKind.ISATTY);
-    expectKind("unlink", FfiCallSite.SpecialKind.UNLINK);
-    expectKind("access", FfiCallSite.SpecialKind.ACCESS);
-    expectKind("chmod", FfiCallSite.SpecialKind.CHMOD);
-    expectKind("getpid", FfiCallSite.SpecialKind.GETPID);
-    expectKind("umask", FfiCallSite.SpecialKind.UMASK);
-    expectKind("__hscore_st_mtime", FfiCallSite.SpecialKind.STAT_MTIME);
-    expectKind("lockFile", FfiCallSite.SpecialKind.LOCK_FILE);
-    expectKind("unlockFile", FfiCallSite.SpecialKind.UNLOCK_FILE);
-    expectKind("createAdjustor", FfiCallSite.SpecialKind.CREATE_ADJUSTOR);
-    expectKind("freeHaskellFunctionPtr", FfiCallSite.SpecialKind.FREE_ADJUSTOR);
-    expectKind("rts_getThreadId", FfiCallSite.SpecialKind.RTS_SHIM);
-    expectKind("__hscore_get_errno", FfiCallSite.SpecialKind.RTS_SHIM);
-    expectKind("hs_try_putmvar", FfiCallSite.SpecialKind.RTS_SHIM);
-    expectKind("strlen", FfiCallSite.SpecialKind.NONE);
-    expectKind("memcmp", FfiCallSite.SpecialKind.NONE);
   }
 
   // ---------------------------------------------------------- helpers
@@ -181,6 +142,24 @@ public final class FfiMethodHandlePerfCheck {
     throw new IllegalStateException("expected NativeSegment owner, got " + a.owner);
   }
 
+  private static String allowUserFfi(String value) {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    if (value == null) {
+      System.clearProperty("ghcjvm.allowUserFfi");
+    } else {
+      System.setProperty("ghcjvm.allowUserFfi", value);
+    }
+    return prev;
+  }
+
+  private static void restoreUserFfi(String prev) {
+    if (prev == null) {
+      System.clearProperty("ghcjvm.allowUserFfi");
+    } else {
+      System.setProperty("ghcjvm.allowUserFfi", prev);
+    }
+  }
+
   // ---------------------------------------------------------- boxed path on real C
 
   private static void boxedRealFunctions() {
@@ -194,6 +173,9 @@ public final class FfiMethodHandlePerfCheck {
           MallocOps.invokeForeign("abs", "int32->int32", new Object[] {-12345L});
       check("ffimh-boxed-abs",
           neg instanceof Number n && n.longValue() == 12345L, "got " + neg);
+      Object pid = MallocOps.invokeForeign("getpid", "->int32", new Object[0]);
+      check("ffimh-boxed-getpid",
+          pid instanceof Number n && n.longValue() > 0L, "got " + pid);
       Addr ab = cString("abc");
       Addr abd = cString("abd");
       try {
@@ -216,67 +198,145 @@ public final class FfiMethodHandlePerfCheck {
     }
   }
 
-  // ---------------------------------------------------------- long fast path on real C
+  // ---------------------------------------------------------- review regressions
 
-  private static void longRealFunctions() {
-    Addr hello = cString("hello");
+  private static void unsignedWord32() {
+    // gpt-6-astra: an unsigned word32 result must widen, never sign-extend.
+    Object max =
+        MallocOps.invokeForeign("htonl", "word32->word32", new Object[] {0xffffffffL});
+    check("ffimh-word32-max",
+        max instanceof Number n && n.longValue() == 4294967295L, "got " + max);
+    Object swapped =
+        MallocOps.invokeForeign("htonl", "word32->word32", new Object[] {0x01020304L});
+    check("ffimh-word32-swap",
+        swapped instanceof Number n && n.longValue() == 0x04030201L, "got " + swapped);
+  }
+
+  private static void staticAddrStrlen() {
+    // gpt-6-astra: a static Addr argument keeps its lifetime roots through
+    // the downcall instead of dropping them.
+    Addr hello = Addr.staticBytes("hello\0".getBytes(StandardCharsets.UTF_8));
+    Object len =
+        MallocOps.invokeForeign("strlen", "addr->word64", new Object[] {hello});
+    check("ffimh-static-strlen",
+        len instanceof Number n && n.longValue() == 5L, "got " + len);
+  }
+
+  private static void zeroArgDynamic() {
+    // gpt-6-astra: a <dynamic> call with zero fixed args (startIdx=1,
+    // arity=0) must size no array by arity-1.
+    Object boxedPid = MallocOps.invokeForeign("getpid", "->int32", new Object[0]);
+    Addr fn = MallocOps.resolveLabel("getpid");
+    check("ffimh-dynamic-resolved", fn != null, "null");
+    Object dynPid =
+        MallocOps.invokeForeign("<dynamic>", "addr->int32", new Object[] {fn});
+    check("ffimh-dynamic-getpid",
+        dynPid instanceof Number n && n.longValue() > 0L, "got " + dynPid);
+    check(
+        "ffimh-dynamic-matches-boxed",
+        boxedPid instanceof Number b
+            && dynPid instanceof Number d
+            && b.longValue() == d.longValue(),
+        "boxed=" + boxedPid + " dynamic=" + dynPid);
+    // A zero-argument wrapper stub allocates with an empty descriptor.
+    // The adjustor owns the stable pointer once created: freeing the stub
+    // releases it, so the explicit free below only runs when creation
+    // itself failed.
+    StableTable.StablePtr hptr = StableTable.RUNTIME.mkPtr(new Object());
+    Addr typeAddr = cString("l");
+    boolean hptrLive = true;
     try {
-      long helloBits = FfiCallSite.addressBits(hello);
-      long len =
-          MallocOps.invokeForeignLong1(
-              "strlen", FfiCallSite.REP_WORD64, FfiCallSite.REP_ADDR, helloBits);
-      check("ffimh-long-strlen", len == 5L, "got " + len);
-      long neg =
-          MallocOps.invokeForeignLong1(
-              "abs", FfiCallSite.REP_INT32, FfiCallSite.REP_INT32, -12345L);
-      check("ffimh-long-abs", neg == 12345L, "got " + neg);
-      long pid = MallocOps.invokeForeignLong0("getpid", FfiCallSite.REP_INT32);
-      check("ffimh-long-getpid", pid > 0L, "got " + pid);
-      Object boxedPid = MallocOps.invokeForeign("getpid", "->int32", new Object[0]);
-      check("ffimh-long-getpid-match",
-          boxedPid instanceof Number n && n.longValue() == pid,
-          "boxed=" + boxedPid + " fast=" + pid);
-      Addr ab = cString("abc");
-      Addr abd = cString("abd");
-      try {
-        long abBits = FfiCallSite.addressBits(ab);
-        long abdBits = FfiCallSite.addressBits(abd);
-        long eq =
-            MallocOps.invokeForeignLong3(
-                "memcmp",
-                FfiCallSite.REP_INT32,
-                FfiCallSite.REP_ADDR,
-                FfiCallSite.REP_ADDR,
-                FfiCallSite.REP_WORD64,
-                abBits,
-                abBits,
-                3L);
-        check("ffimh-long-memcmp", eq == 0L, "got " + eq);
-        long lt =
-            MallocOps.invokeForeignLong3(
-                "memcmp",
-                FfiCallSite.REP_INT32,
-                FfiCallSite.REP_ADDR,
-                FfiCallSite.REP_ADDR,
-                FfiCallSite.REP_WORD64,
-                abBits,
-                abdBits,
-                3L);
-        check("ffimh-long-memcmp-lt", lt < 0L, "got " + lt);
-      } finally {
-        ownerOf(ab).close();
-        ownerOf(abd).close();
+      Object stub =
+          MallocOps.invokeForeign(
+              "createAdjustor", "addr,addr,addr->addr", new Object[] {hptr, 0L, typeAddr});
+      check("ffimh-adjustor-zero-created", stub instanceof Addr, "got " + stub);
+      if (stub instanceof Addr stubAddr) {
+        Object freed =
+            MallocOps.invokeForeign(
+                "freeHaskellFunctionPtr", "addr->void", new Object[] {stubAddr});
+        check("ffimh-adjustor-zero-freed", freed == null, "got " + freed);
+        hptrLive = false;
       }
     } finally {
-      ownerOf(hello).close();
+      ownerOf(typeAddr).close();
+      if (hptrLive) {
+        try {
+          StableTable.RUNTIME.free(hptr.id);
+        } catch (RuntimeException ignored) {
+        }
+      }
     }
   }
 
-  // ---------------------------------------------------------- malloc/free both paths
+  /** ENOENT on Linux and Darwin. */
+  private static final int ENOENT = 2;
 
-  private static void mallocFreePaths() {
-    String prev = System.getProperty("ghcjvm.allowUserFfi");
-    System.setProperty("ghcjvm.allowUserFfi", "true");
+  private static final String MISSING = "/ghcjvm-ffi-mh-missing/x";
+
+  private static void hscoreOpenVariadic() {
+    // gpt-6-astra: __hscore_open must rename to open before variadic
+    // classification, so its 3-arg shape matches open exactly.
+    Addr missing = cString(MISSING);
+    try {
+      Object rc =
+          MallocOps.invokeForeign(
+              "__hscore_open", "addr,int32,int32->int32",
+              new Object[] {missing, 0L, 0L});
+      check("ffimh-hscore-open-rc",
+          rc instanceof Number n && n.longValue() == -1L, "rc=" + rc);
+      check("ffimh-hscore-open-errno",
+          DeviceErrno.get() == ENOENT, "errno=" + DeviceErrno.get());
+      DeviceErrno.set(0);
+      Object rc2 =
+          MallocOps.invokeForeign(
+              "open", "addr,int32,int32->int32", new Object[] {missing, 0L, 0L});
+      check("ffimh-open-rc",
+          rc2 instanceof Number n && n.longValue() == -1L, "rc=" + rc2);
+      check("ffimh-open-errno",
+          DeviceErrno.get() == ENOENT, "errno=" + DeviceErrno.get());
+      DeviceErrno.set(0);
+    } finally {
+      ownerOf(missing).close();
+    }
+  }
+
+  private static void callocTwoArgs() {
+    // gpt-6-astra: libc calloc takes two arguments (count, size).
+    String prev = allowUserFfi("true");
+    try {
+      Object out =
+          MallocOps.invokeForeign("calloc", "word64,word64->addr", new Object[] {4L, 16L});
+      check("ffimh-calloc-nonnull", out instanceof Addr, "got " + out);
+      if (out instanceof Addr a && a.owner instanceof NativeSegment seg) {
+        check("ffimh-calloc-libc", seg.isLibcHeapBorrow(), "not a libc borrow");
+        boolean zeroed = true;
+        for (int i = 0; i < 64; i++) {
+          zeroed &= seg.getByte(i) == 0;
+        }
+        check("ffimh-calloc-zeroed", zeroed, "calloc memory not zeroed");
+        MallocOps.free(a);
+        check("ffimh-calloc-free", seg.isClosed(), "free did not close");
+      }
+    } finally {
+      restoreUserFfi(prev);
+    }
+  }
+
+  // ---------------------------------------------------------- malloc/free/lease/realpath
+
+  private static void mallocFreeBorrowLease() {
+    // gpt-6-astra (D-069): freeing an external borrow keeps the owner's
+    // loud refusal instead of handing the address to libc free.
+    String cleared = allowUserFfi(null);
+    try {
+      NativeSegment ext =
+          NativeSegment.borrowExternal(java.lang.foreign.MemorySegment.ofAddress(0x10000L));
+      expectRefused("ffimh-free-borrow-refused", () -> MallocOps.free(ext.addr(0)));
+    } finally {
+      restoreUserFfi(cleared);
+    }
+    // malloc/free through the boxed path, plus D-124 under a lease.
+    String prev = allowUserFfi("true");
     try {
       Object out = MallocOps.invokeForeign("malloc", "word64->addr", new Object[] {8L});
       check("ffimh-malloc-boxed-addr", out instanceof Addr, "got " + out);
@@ -287,59 +347,68 @@ public final class FfiMethodHandlePerfCheck {
         MallocOps.free(a);
         check("ffimh-malloc-boxed-double-noop", true, null);
       }
-      long bits =
-          MallocOps.invokeForeignLong1(
-              "malloc", FfiCallSite.REP_ADDR, FfiCallSite.REP_WORD64, 16L);
-      check("ffimh-malloc-long-nonnull", bits != 0L, "got 0");
-      MallocOps.invokeForeignVoid1("free", FfiCallSite.REP_ADDR, bits);
-      check("ffimh-free-void1", true, null);
-      long zero =
-          MallocOps.invokeForeignLong1(
-              "calloc", FfiCallSite.REP_ADDR, FfiCallSite.REP_WORD64, 8L);
-      check("ffimh-calloc-long-nonnull", zero != 0L, "got 0");
-      MallocOps.invokeForeignVoid1("free", FfiCallSite.REP_ADDR, zero);
-      check("ffimh-calloc-free", true, null);
-      long grown =
-          MallocOps.invokeForeignLong2(
-              "realloc",
-              FfiCallSite.REP_ADDR,
-              FfiCallSite.REP_ADDR,
-              FfiCallSite.REP_WORD64,
-              0L,
-              24L);
-      check("ffimh-realloc-long-nonnull", grown != 0L, "got 0");
-      MallocOps.invokeForeignVoid1("free", FfiCallSite.REP_ADDR, grown);
-      check("ffimh-realloc-free", true, null);
+      Object out2 = MallocOps.invokeForeign("malloc", "word64->addr", new Object[] {32L});
+      if (out2 instanceof Addr a2 && a2.owner instanceof NativeSegment seg2) {
+        // D-124: freeing a libc-heap borrow while a NativeOpLease is
+        // active refuses instead of freeing under the lease.
+        NativeOpLease lease = NativeOpLease.acquireSpan(a2, 32L);
+        boolean leaseThrew = false;
+        try {
+          MallocOps.free(a2);
+        } catch (IllegalStateException e) {
+          leaseThrew =
+              e.getMessage() != null && e.getMessage().contains("NativeOpLease");
+        } finally {
+          lease.release();
+        }
+        check("ffimh-lease-refused", leaseThrew, "free under an active lease did not refuse");
+        check("ffimh-lease-still-open", !seg2.isClosed(), "refused free closed the segment");
+        MallocOps.free(a2);
+        check("ffimh-lease-free-after-release", seg2.isClosed(), "free after release failed");
+      } else {
+        check("ffimh-lease-addr", false, "malloc did not return native Addr: " + out2);
+      }
+    } finally {
+      restoreUserFfi(prev);
+    }
+  }
+
+  private static void reallocAndBzero() {
+    String prev = allowUserFfi("true");
+    try {
+      Object grown =
+          MallocOps.invokeForeign(
+              "realloc", "addr,word64->addr", new Object[] {Addr.nullAddr(), 24L});
+      check("ffimh-realloc-nonnull", grown instanceof Addr, "got " + grown);
+      if (grown instanceof Addr g && g.owner instanceof NativeSegment gseg) {
+        check("ffimh-realloc-libc", gseg.isLibcHeapBorrow(), "not a libc borrow");
+        MallocOps.free(g);
+        check("ffimh-realloc-free", gseg.isClosed(), "free did not close");
+      }
       NativeSegment zseg = new NativeSegment(16);
       try {
         for (int i = 0; i < 16; i++) {
           zseg.setByte(i, (byte) (i + 1));
         }
-        long zbits = FfiCallSite.addressBits(zseg.addr(0));
-        MallocOps.invokeForeignVoid2(
-            "bzero", FfiCallSite.REP_ADDR, FfiCallSite.REP_WORD64, zbits, 16L);
+        Object rc =
+            MallocOps.invokeForeign(
+                "bzero", "addr,word64->void", new Object[] {zseg.addr(0), 16L});
+        check("ffimh-bzero-void", rc == null, "got " + rc);
         boolean zeroed = true;
         for (int i = 0; i < 16; i++) {
           zeroed &= zseg.getByte(i) == 0;
         }
-        check("ffimh-bzero-void2", zeroed, "bzero did not clear");
+        check("ffimh-bzero-cleared", zeroed, "bzero did not clear");
       } finally {
         zseg.close();
       }
     } finally {
-      if (prev == null) {
-        System.clearProperty("ghcjvm.allowUserFfi");
-      } else {
-        System.setProperty("ghcjvm.allowUserFfi", prev);
-      }
+      restoreUserFfi(prev);
     }
   }
 
-  // ---------------------------------------------------------- realpath both paths
-
-  private static void realpathPaths() {
-    String prev = System.getProperty("ghcjvm.allowUserFfi");
-    System.setProperty("ghcjvm.allowUserFfi", "true");
+  private static void realpathBoxed() {
+    String prev = allowUserFfi("true");
     NativeSegment pathSeg = new NativeSegment(8);
     NativeSegment bufSeg = new NativeSegment(4096);
     try {
@@ -367,80 +436,46 @@ public final class FfiMethodHandlePerfCheck {
         MallocOps.free(ha2);
         check("ffimh-realpath-boxed-free", heapSeg.isClosed(), "not freed");
       }
-      long pathBits = FfiCallSite.addressBits(pathAddr);
-      long resolved =
-          MallocOps.invokeForeignLong2(
-              "realpath",
-              FfiCallSite.REP_ADDR,
-              FfiCallSite.REP_ADDR,
-              FfiCallSite.REP_ADDR,
-              pathBits,
-              0L);
-      check("ffimh-realpath-long-nonnull", resolved != 0L, "got 0");
-      MallocOps.invokeForeignVoid1("free", FfiCallSite.REP_ADDR, resolved);
-      check("ffimh-realpath-long-free", true, null);
     } finally {
       pathSeg.close();
       bufSeg.close();
-      if (prev == null) {
-        System.clearProperty("ghcjvm.allowUserFfi");
-      } else {
-        System.setProperty("ghcjvm.allowUserFfi", prev);
-      }
+      restoreUserFfi(prev);
     }
   }
 
   // ---------------------------------------------------------- errno still captured
 
   private static void errnoStillCaptured() {
-    DeviceErrno.set(DeviceErrno.EIO);
-    Object rc =
-        MallocOps.invokeForeignLong2(
-            "open",
-            FfiCallSite.REP_INT32,
-            FfiCallSite.REP_ADDR,
-            FfiCallSite.REP_INT32,
-            FfiCallSite.addressBits(cString("/ghcjvm-ffi-mh-missing/x")),
-            0L);
-    check("ffimh-errno-rc", ((Number) rc).longValue() == -1L, "got " + rc);
-    check("ffimh-errno-captured", DeviceErrno.get() == 2, "errno=" + DeviceErrno.get());
-    DeviceErrno.set(0);
+    Addr missing = cString(MISSING);
+    try {
+      DeviceErrno.set(DeviceErrno.EIO);
+      Object rc =
+          MallocOps.invokeForeign(
+              "open", "addr,int32->int32", new Object[] {missing, 0});
+      check("ffimh-errno-rc",
+          rc instanceof Number n && n.longValue() == -1L, "got " + rc);
+      check("ffimh-errno-captured", DeviceErrno.get() == 2, "errno=" + DeviceErrno.get());
+      DeviceErrno.set(0);
+    } finally {
+      ownerOf(missing).close();
+    }
   }
 
-  // ---------------------------------------------------------- 100k benchmark
+  // ---------------------------------------------------------- 100k downcalls
 
   private static void benchmark() {
-    int[] abs1 = new int[] {FfiCallSite.REP_INT32};
-    FfiCallSite site = MallocOps.lookupCallSite("abs", FfiCallSite.REP_INT32, abs1);
     for (int i = 0; i < 20_000; i++) {
-      site.invokeLong1(-12345L);
+      MallocOps.invokeForeign("abs", "int32->int32", new Object[] {-12345L});
     }
     long sink = 0L;
-    long startCached = System.nanoTime();
+    long start = System.nanoTime();
     for (int i = 0; i < 100_000; i++) {
-      sink += site.invokeLong1(-12345L);
+      Object v = MallocOps.invokeForeign("abs", "int32->int32", new Object[] {-12345L});
+      sink += ((Number) v).longValue();
     }
-    long cachedNs = System.nanoTime() - startCached;
+    long ns = System.nanoTime() - start;
     check("ffimh-perf-correct", sink == 100_000L * 12345L, "sink=" + sink);
-    final int uncachedIters = 1_000;
-    long startUncached = System.nanoTime();
-    long sink2 = 0L;
-    for (int i = 0; i < uncachedIters; i++) {
-      sink2 += FfiCallSite.fresh("abs", FfiCallSite.REP_INT32, abs1).invokeLong1(-12345L);
-    }
-    long uncachedNs = System.nanoTime() - startUncached;
-    check("ffimh-perf-uncached-correct", sink2 == (long) uncachedIters * 12345L, "sink=" + sink2);
-    double cachedPer = (double) cachedNs / 100_000.0;
-    double uncachedPer = (double) uncachedNs / (double) uncachedIters;
-    double speedup = uncachedPer / Math.max(1.0, cachedPer);
-    System.out.println(
-        "ffimh-perf cached-ns/op="
-            + (long) cachedPer
-            + " uncached-ns/op="
-            + (long) uncachedPer
-            + " speedup="
-            + String.format(java.util.Locale.ROOT, "%.1f", speedup)
-            + "x");
-    check("ffimh-perf-faster", speedup > 1.5, "speedup=" + speedup + "x");
+    // gpt-6-astra P2: the timing rides an "ok "-prefixed line, never a bare one.
+    System.out.println("ok ffimh-perf ns/op=" + ns / 100_000L + " calls=100000");
   }
 }
