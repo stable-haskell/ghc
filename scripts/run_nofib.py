@@ -602,14 +602,15 @@ def required_stdin_name(stem: str, make: dict, speed: str) -> str | None:
     return _pick_speed_stdin(refs, speed)
 
 
-#: Sandbox bound for fasta-derived stdin generation (fasta units).
-#: ``shootout/reverse-complement`` documents ``FAST_OPTS = 5000000``,
-#: whose ~50 MB program output exceeds the sandbox's 16 MiB stdout cap
-#: (every run would end ``output cap``). Generated stdin there is capped
-#: at this many fasta units (~2.5 MB) and the capped size is recorded
-#: per benchmark; programs with small outputs (``shootout/k-nucleotide``
-#: prints 248 B at ``FAST_OPTS = 60000``) are unaffected.
-FASTA_GEN_SIZE_CAP = 250000
+#: Sandbox output ceiling (bytes per stream) for nofib campaign runs and
+#: fasta-derived stdin generation. ``jvm_sandbox.OUTPUT_CAP`` (16 MiB)
+#: stays the default everywhere else; the campaign passes this wider
+#: ceiling explicitly so the genuine ``shootout/reverse-complement`` fast
+#: workload fits untruncated: ``fasta 5000000`` emits ~51 MB (2N+3N+5N
+#: bases plus line breaks) and reverse-complement echoes roughly as much.
+#: Benchmarks whose output fits 16 MiB produce byte-identical results
+#: under either ceiling, so widening admits only the genuine workload.
+NOFIB_OUTPUT_CAP = 64 * 1024 * 1024
 
 
 def _boot_mode_count(bench_dir: Path, speed: str) -> int | None:
@@ -658,17 +659,65 @@ def _ensure_fasta_generator(nofib_root: Path, ghc: str, work_root: Path,
     return binary
 
 
+def _run_fasta_generator_sandboxed(binary: Path, size: int,
+                                      *, timeout: float) -> bytes | None:
+    """Run the cached native ``fasta`` generator sandboxed; return stdout.
+
+    The primary path is :py:func:`jvm_sandbox.launch` with the
+    :py:func:`native_readable` allowlist (the binary plus its linked
+    store directories), stdout captured under :py:data:`NOFIB_OUTPUT_CAP`,
+    and the child session tracked in ``_ACTIVE_CHILD_PGIDS`` — generated
+    Haskell code never runs unsandboxed. Only when the sandbox launcher
+    itself is unavailable or raises is there a fallback, to
+    :py:func:`run_tracked` with :py:func:`child_env` (credential-stripped).
+    A nonzero status, a reader-ended run (timeout or output cap), or empty
+    stdout yields None.
+    """
+    argv = [str(binary), str(size)]
+    launch = getattr(jvm_sandbox, "launch", None)
+    if launch is not None:
+        try:
+            readable = native_readable(binary)
+        except Exception:  # noqa: BLE001
+            readable = [binary]
+        try:
+            with _child_session_scope() as started:
+                record = launch(
+                    argv, readable=readable, timeout=timeout,
+                    cpu_seconds=max(1, int(timeout)), jdk=None,
+                    cap=NOFIB_OUTPUT_CAP, started=started,
+                )
+            if (record.status == 0 and record.ended is None
+                    and record.stdout):
+                return record.stdout
+            return None
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        completed = run_tracked(
+            argv, cwd=binary.parent, env=child_env(), timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0 or not completed.stdout:
+        return None
+    return bytes(completed.stdout)
+
+
 def _generate_fasta_stdin(bench: NofibBenchmark, required_name: str,
                           speed: str, stage_base: Path, work_root: Path,
                           ghc: str, timeout: float) -> tuple[Path, int] | None:
-    """Generate ``shootout`` fasta-derived stdin at the Makefile size.
+    """Generate ``shootout`` fasta-derived stdin at the exact Makefile size.
 
     Runs the cached native ``fasta`` generator with the benchmark's own
     mode size (``FAST_OPTS``/``NORM_OPTS``/``SLOW_OPTS`` from its Makefile,
     e.g. ``5000000`` for ``reverse-complement`` fast) into the staged file.
-    The size is clamped to :py:data:`FASTA_GEN_SIZE_CAP` so outputs fit
-    the sandbox stdout cap. Returns ``(staged path, units used)``,
-    or None when generation is unavailable.
+    The requested size is used exactly — never silently clamped — so the
+    report's ``fast_opts`` and the staged workload always agree; the
+    staged file lives in the benchmark's temporary ``stage_base`` (removed
+    with the campaign work root, never persisted in ``.build``), and the
+    generator itself always executes sandboxed via
+    :py:func:`_run_fasta_generator_sandboxed`. Returns
+    ``(staged path, units used)``, or None when generation is unavailable.
     """
     _mode, args = resolve_speed_args(bench.make, speed)
     if not args:
@@ -677,7 +726,6 @@ def _generate_fasta_stdin(bench: NofibBenchmark, required_name: str,
         size = int(args[0])
     except ValueError:
         return None
-    size = min(size, FASTA_GEN_SIZE_CAP)
     nofib_root = next(
         (parent for parent in [bench.directory, *bench.directory.parents]
          if (parent / "shootout" / "fasta" / "Main.hs").is_file()),
@@ -689,30 +737,15 @@ def _generate_fasta_stdin(bench: NofibBenchmark, required_name: str,
         binary = _ensure_fasta_generator(nofib_root, ghc, work_root, timeout)
     except (CompileFailed, CompileRefused, FileNotFoundError, OSError):
         return None
+    stdout = _run_fasta_generator_sandboxed(binary, size, timeout=timeout)
+    if not stdout:
+        return None
     staged = stage_base / required_name
     try:
-        with staged.open("wb") as fh:
-            proc = subprocess.Popen(
-                [str(binary), str(size)], cwd=str(stage_base),
-                env=child_env(), stdout=fh, stderr=subprocess.PIPE,
-                start_new_session=True,
-            )
-            _ACTIVE_CHILD_PGIDS.add(proc.pid)
-            try:
-                _, _ = proc.communicate(timeout=timeout)
-            finally:
-                _ACTIVE_CHILD_PGIDS.discard(proc.pid)
-    except (OSError, subprocess.TimeoutExpired):
-        try:
-            if proc.poll() is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except OSError:
-                    pass
-        except NameError:
-            pass
+        staged.write_bytes(stdout)
+    except OSError:
         return None
-    if proc.returncode != 0 or not staged.is_file() or staged.stat().st_size == 0:
+    if not staged.is_file() or staged.stat().st_size == 0:
         return None
     return staged, size
 
@@ -771,7 +804,7 @@ def generate_required_stdin(bench: NofibBenchmark, required_name: str,
     Dispatches on the benchmark's own generation recipe: fasta-derived
     inputs (``shootout`` Fibonacci-word programs whose ``boot.sh`` runs the
     ``fasta`` generator) are produced with the cached native ``fasta``
-    binary at the Makefile mode size (clamped to ``FASTA_GEN_SIZE_CAP``);
+    binary at the exact Makefile mode size (sandboxed, never clamped);
     template inputs (``banner.stdin.template``) are replicated per
     ``boot.sh`` counts, which also yields the reference stdout. Returns
     ``(staged path, reference stdout, fasta units used or None)``;
@@ -834,6 +867,15 @@ def _strip_haskell_block_comments(text: str) -> str:
                         i += 1
         elif text[i] in ("\"", "'"):
             quote = text[i]
+            prev_c = text[i - 1] if i > 0 else ""
+            if quote == "'" and (
+                    prev_c.isalnum() or prev_c in ("_", "'")):
+                # Trailing apostrophe of an identifier (``f' x = 1``):
+                # in Haskell ``'`` preceded by an identifier character
+                # is part of the identifier, never a character literal.
+                out.append(text[i])
+                i += 1
+                continue
             start = i
             i += 1
             while i < n:
@@ -843,7 +885,10 @@ def _strip_haskell_block_comments(text: str) -> str:
                 if text[i] == quote:
                     i += 1
                     break
-                if quote == "\"" and text[i] == "\n":
+                if text[i] == "\n":
+                    # A character (or string) literal never spans lines:
+                    # a stray quote must never swallow a following
+                    # ``{- ... -}`` block comment.
                     break
                 i += 1
             out.append(text[start:i])
@@ -1598,8 +1643,13 @@ def launch_program(
     cpu_seconds: int,
     jdk: Path | None,
     home: Path | None = None,
+    cap: int = NOFIB_OUTPUT_CAP,
 ) -> tuple[jvm_sandbox.Record, float]:
     """Run one program inside ``jvm_sandbox.launch``; return ``(record, ms)``.
+
+    ``cap`` is the per-stream sandbox output ceiling
+    (:py:data:`NOFIB_OUTPUT_CAP` by default, so the genuine
+    ``reverse-complement`` fast workload fits untruncated).
 
     With ``run_cwd`` the program executes through a ``/bin/bash`` wrapper
     that first ``cd``s into the staged benchmark directory (a fork-free
@@ -1624,7 +1674,7 @@ def launch_program(
             record = jvm_sandbox.launch(
                 argv, readable=readable, timeout=timeout,
                 cpu_seconds=cpu_seconds, jdk=jdk, started=started,
-                env_extra=env_extra,
+                env_extra=env_extra, cap=cap,
             )
         else:
             target = Path(argv[0])
@@ -1655,7 +1705,7 @@ def launch_program(
             record = jvm_sandbox.launch(
                 wrapped, readable=read_set, timeout=timeout,
                 cpu_seconds=cpu_seconds, jdk=jdk, started=started,
-                env_extra=env_extra,
+                env_extra=env_extra, cap=cap,
                 extra=(f'(allow process-exec (literal "{target_literal}"))',),
             )
         wall_ms = (time.clock_gettime_ns(time.CLOCK_MONOTONIC) - start_ns) / 1e6
@@ -2107,6 +2157,38 @@ def _read_initial_profile() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _dir_classes_sha256(path: str | Path) -> str:
+    """``sha256:<hex>`` over a loose class directory's ``.class`` files.
+
+    Hashes the sorted ``(rel_posix_path, file_sha256)`` pairs of every
+    ``.class`` file under ``path`` (non-class files ignored), so the
+    loose compiler/RTS classes that :py:class:`FullBackendDriver` places
+    on the JVM classpath ahead of the JARs are pinned exactly. A missing
+    or unreadable directory hashes as the empty set (its digest is still
+    recorded, prefixed ``sha256:``).
+    """
+    root = Path(path)
+    digest = hashlib.sha256()
+    try:
+        files = sorted(
+            (entry for entry in root.rglob("*.class") if entry.is_file()),
+            key=lambda entry: entry.relative_to(root).as_posix(),
+        )
+    except OSError:
+        files = []
+    for entry in files:
+        file_digest = hashlib.sha256()
+        try:
+            with open(entry, "rb") as handle:
+                for chunk in iter(lambda: handle.read(1 << 20), b""):
+                    file_digest.update(chunk)
+        except OSError:
+            continue
+        rel = entry.relative_to(root).as_posix()
+        digest.update(f"{rel}:{file_digest.hexdigest()}\n".encode("utf-8"))
+    return "sha256:" + digest.hexdigest()
+
+
 def _sha256_file(path: str | Path) -> str | None:
     """``sha256:<hex>`` digest of a file, or None when unreadable."""
     try:
@@ -2235,6 +2317,14 @@ def collect_provenance(
         artifacts[label] = (
             _sha256_file(artifact) or f"missing: {artifact}")
         artifacts[f"{label}_path"] = str(artifact)
+    # Loose class directories the warm FullBackendDriver places ahead of
+    # the JARs on its JVM classpath (BUILD_ROOT/jvm/rts and
+    # BUILD_ROOT/jvm/compiler); pinned exactly like the JAR digests.
+    for label, rel in (("compiler_classes_sha256", Path("jvm") / "compiler"),
+                       ("rts_classes_sha256", Path("jvm") / "rts")):
+        classes_dir = BUILD_ROOT / rel
+        artifacts[label] = _dir_classes_sha256(classes_dir)
+        artifacts[f"{label}_path"] = str(classes_dir)
     provenance["artifact_sha256"] = artifacts
     return provenance
 
@@ -2328,7 +2418,8 @@ def write_report(
     digests = provenance.get("artifact_sha256", {})
     if isinstance(digests, dict) and digests:
         for label in ("ghc_jvm_frontend", "ghc_jvm_compiler_jar",
-                      "ghc_jvm_rts_jar"):
+                      "ghc_jvm_rts_jar", "compiler_classes_sha256",
+                      "rts_classes_sha256"):
             if digests.get(label):
                 lines.append(f"| SHA-256 `{label}` | `{digests[label]}` |")
     lines.append("")

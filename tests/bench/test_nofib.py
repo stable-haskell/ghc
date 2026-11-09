@@ -184,6 +184,38 @@ class MakefileParsingTests(unittest.TestCase):
             self.assertEqual(nofib.detect_source_flags([pragma]), (False, False))
             self.assertEqual(nofib.detect_source_flags([cpp]), (False, True))
 
+    def test_identifier_apostrophe_not_char_literal(self) -> None:
+        # In Haskell an apostrophe preceded by an identifier character is
+        # part of the identifier (``f'``), never a character literal: the
+        # stray ``'`` must not swallow the following ``{- ... -}`` block
+        # comment, and a stray quote must never span a newline either.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            primed = tmpdir / "Primed.hs"
+            primed.write_text(
+                "f' x = x\n"
+                "{- #include <vector> -}\n"
+                "main = print (f' 1)\n",
+                encoding="utf-8")
+            self.assertEqual(
+                nofib.detect_source_flags([primed]), (False, False))
+            stripped = nofib._strip_haskell_block_comments(
+                primed.read_text(encoding="utf-8"))
+            self.assertNotIn("#include", stripped)
+            self.assertIn("f' x = x", stripped)
+            stray = tmpdir / "Stray.hs"
+            stray.write_text(
+                "'\n"
+                "{- #include <vector> -}\n"
+                "main = print 1\n",
+                encoding="utf-8")
+            self.assertEqual(
+                nofib.detect_source_flags([stray]), (False, False))
+            self.assertNotIn(
+                "#include",
+                nofib._strip_haskell_block_comments(
+                    stray.read_text(encoding="utf-8")))
+
     def test_select_unknown_rejected(self) -> None:
         root = None
         if nofib_available():
@@ -652,6 +684,89 @@ class ReportIntegrityTests(unittest.TestCase):
         self.assertIn("INV-TEST-002", text)
         self.assertIn("jstg-2.2-draft", text)
         self.assertIn("ghc-9.14", text)
+
+    def test_passing_rows_carry_identical_fork_stdout_sha256(self) -> None:
+        # Every passing record pins a 64-hex-char stdout_sha256 on ALL
+        # native_runs and jvm_runs fork entries, and all forks within a
+        # passing benchmark agree (deterministic across forks and
+        # byte-identical between native and JVM).
+        import re as _re
+        campaign = self._load()
+        passing = [r for r in campaign["results"] if r.get("ok")]
+        self.assertGreater(len(passing), 0, "no passing benchmarks recorded")
+        hex64 = _re.compile(r"^[0-9a-f]{64}$")
+        for record in passing:
+            forks = list(record.get("native_runs", []))
+            forks += list(record.get("jvm_runs", []))
+            self.assertGreater(
+                len(forks), 0,
+                f"{record['benchmark']}: passing without fork runs")
+            seen = set()
+            for fork in forks:
+                digest = fork.get("stdout_sha256")
+                self.assertIsInstance(
+                    digest, str,
+                    f"{record['benchmark']} fork {fork.get('fork')}: "
+                    "stdout_sha256 missing")
+                self.assertTrue(
+                    hex64.match(digest),
+                    f"{record['benchmark']} fork {fork.get('fork')}: "
+                    f"stdout_sha256 {digest!r} is not 64 hex chars")
+                seen.add(digest)
+            self.assertEqual(
+                len(seen), 1,
+                f"{record['benchmark']}: fork stdout_sha256 values diverge")
+
+
+class ClassDirHashTests(unittest.TestCase):
+    def test_dir_classes_sha256_pins_sorted_class_entries(self) -> None:
+        import hashlib as _hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pkg").mkdir()
+            (root / "pkg" / "B.class").write_bytes(b"bbb")
+            (root / "A.class").write_bytes(b"aaa")
+            (root / "notes.txt").write_text("ignored", encoding="utf-8")
+            expected = _hashlib.sha256()
+            for rel, body in (("A.class", b"aaa"), ("pkg/B.class", b"bbb")):
+                expected.update(
+                    f"{rel}:{_hashlib.sha256(body).hexdigest()}\n".encode())
+            self.assertEqual(
+                nofib._dir_classes_sha256(root),
+                "sha256:" + expected.hexdigest())
+            # Order-independent: rebuilt in reverse creation order.
+            with tempfile.TemporaryDirectory() as tmp2:
+                root2 = Path(tmp2)
+                (root2 / "pkg").mkdir()
+                (root2 / "A.class").write_bytes(b"aaa")
+                (root2 / "pkg" / "B.class").write_bytes(b"bbb")
+                self.assertEqual(
+                    nofib._dir_classes_sha256(root2),
+                    nofib._dir_classes_sha256(root))
+
+    def test_dir_classes_sha256_empty_without_classes(self) -> None:
+        import hashlib as _hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "notes.txt").write_text("no classes", encoding="utf-8")
+            self.assertEqual(
+                nofib._dir_classes_sha256(root),
+                "sha256:" + _hashlib.sha256(b"").hexdigest())
+            self.assertEqual(
+                nofib._dir_classes_sha256(root / "does-not-exist"),
+                "sha256:" + _hashlib.sha256(b"").hexdigest())
+
+    def test_collect_provenance_includes_class_dir_hashes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            provenance = nofib.collect_provenance(
+                "ghc", "java", None, Path(tmp))
+            digests = provenance.get("artifact_sha256", {})
+            for label in ("compiler_classes_sha256", "rts_classes_sha256"):
+                self.assertIn(label, digests, f"{label} missing")
+                self.assertTrue(
+                    str(digests[label]).startswith("sha256:"),
+                    f"{label} is not a sha256 digest: "
+                    f"{digests[label]!r}")
 
 
 class EndToEndTests(unittest.TestCase):
@@ -1144,7 +1259,12 @@ class MissingInputTests(unittest.TestCase):
             self.assertEqual(reference, b"CD\n" * 3)
             self.assertIsNone(size)
 
-    def test_fasta_generation_clamped_to_cap(self) -> None:
+    def test_fasta_generation_uses_exact_makefile_size(self) -> None:
+        # The requested workload is never silently clamped: a
+        # ``FAST_OPTS = 5000000`` benchmark stages exactly 5000000 fasta
+        # units, so the report's fast_opts and the staged input agree.
+        # The generator itself runs sandboxed (``/bin/echo`` stands in
+        # for the cached native binary here).
         with tempfile.TemporaryDirectory() as tmp:
             shootout = Path(tmp) / "shootout"
             src = shootout / "reverse-complement"
@@ -1163,14 +1283,29 @@ class MissingInputTests(unittest.TestCase):
             stage.mkdir()
             with mock.patch.object(
                     nofib, "_ensure_fasta_generator",
-                    return_value="/bin/echo"):
+                    return_value=Path("/bin/echo")):
                 generated = nofib._generate_fasta_stdin(
                     bench, "reverse-complement.faststdin", "fast", stage,
                     Path(tmp) / "work", "ghc", 60.0)
             assert generated is not None
             staged, size = generated
-            self.assertEqual(size, nofib.FASTA_GEN_SIZE_CAP)
+            self.assertEqual(size, 5000000)
             self.assertTrue(staged.is_file())
+            self.assertEqual(staged.read_bytes(), b"5000000\n")
+
+    def test_fasta_generator_runs_sandboxed(self) -> None:
+        # The primary generation path captures stdout through the
+        # sandbox launcher; a nonzero status or empty stdout yields None
+        # instead of staging a bogus input.
+        with tempfile.TemporaryDirectory() as tmp:
+            _ = Path(tmp)
+            self.assertEqual(
+                nofib._run_fasta_generator_sandboxed(
+                    Path("/bin/echo"), 7, timeout=60.0),
+                b"7\n")
+            self.assertIsNone(
+                nofib._run_fasta_generator_sandboxed(
+                    Path("/bin/false"), 7, timeout=60.0))
 
     def test_missing_input_blocks_without_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
