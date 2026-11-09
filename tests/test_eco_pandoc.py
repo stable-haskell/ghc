@@ -354,6 +354,37 @@ class TestChildSessionCleanup(unittest.TestCase):
                 proc.wait(timeout=15)
         self.assertNotIn(proc.pid, eco_pandoc._ACTIVE_CHILD_PGIDS)
 
+    def test_outer_timeout_reaps_nested_child_session(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="eco-nest-") as td:
+            pid_file = Path(td) / "grandchild.pid"
+            code = (
+                "import pathlib, signal, subprocess, sys, time\n"
+                f"sys.path.insert(0, {str(ROOT / 'scripts')!r})\n"
+                "import eco_pandoc\n"
+                "signal.signal(signal.SIGTERM, eco_pandoc._handle_termination)\n"
+                "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], "
+                "start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                "eco_pandoc._ACTIVE_CHILD_PGIDS.add(p.pid)\n"
+                f"pathlib.Path({str(pid_file)!r}).write_text(str(p.pid))\n"
+                "time.sleep(30)\n"
+            )
+            grandchild_pid: int | None = None
+            try:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    eco_pandoc._spawn_tracked(
+                        [sys.executable, "-c", code],
+                        cwd=td, timeout=0.5, env=eco_pandoc.child_env())
+                self.assertTrue(pid_file.is_file())
+                grandchild_pid = int(pid_file.read_text().strip())
+                with self.assertRaises(ProcessLookupError):
+                    os.killpg(grandchild_pid, 0)
+            finally:
+                if grandchild_pid is not None:
+                    try:
+                        os.killpg(grandchild_pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+
 
 class TestNegativeProbe(unittest.TestCase):
     def _admission(self, refused: list[str]) -> dict:
@@ -504,7 +535,7 @@ class TestEndToEnd(unittest.TestCase):
     """Full driver run: compile, admit, execute, compare (slow, bounded)."""
 
     def test_full_pipeline(self) -> None:
-        proc = procgroup.run(
+        proc = eco_pandoc._spawn_tracked(
             [sys.executable, str(ROOT / "scripts" / "eco_pandoc.py")],
             cwd=str(ROOT), timeout=2700, text=True,
             env=eco_pandoc.child_env())

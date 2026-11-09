@@ -519,8 +519,9 @@ def _child_env_process_scope() -> Iterator[None]:
     swapped mapping.
     """
     saved = dict(os.environ)
+    sanitized = child_env()
     os.environ.clear()
-    os.environ.update(child_env())
+    os.environ.update(sanitized)
     try:
         yield
     finally:
@@ -540,17 +541,20 @@ def _cap_output(data: bytes | None, stream: str,
 
 
 def _spawn_tracked(argv: list[str], *, cwd: str, timeout: float,
-                   env: dict[str, str]) -> subprocess.CompletedProcess:
+                   env: dict[str, str],
+                   text: bool = False) -> subprocess.CompletedProcess:
     """Run one child in a new session, tracked while it is alive.
 
     ``Popen(..., start_new_session=True)`` puts the child (and any
     grandchildren it spawns) in its own process group; the pgid (== the
     child pid) is registered in ``_ACTIVE_CHILD_PGIDS`` from spawn until
     reap, so ``_handle_termination`` can end it when the coordinator is
-    told to stop. On timeout the whole group is SIGKILLed, the pipes are
-    drained with a bounded wait, and ``subprocess.TimeoutExpired`` (with
-    the drained output attached) is raised, mirroring ``procgroup.run``;
-    captured streams obey the same capture-integrity cap.
+    told to stop. On timeout the group first gets SIGTERM and up to
+    ``_TERMINATION_GRACE`` seconds to clean up nested sessions before
+    escalating to SIGKILL, the pipes are drained with a bounded wait, and
+    ``subprocess.TimeoutExpired`` (with the drained output attached) is
+    raised, mirroring ``procgroup.run``; captured streams obey the same
+    capture-integrity cap.
     """
     import procgroup  # noqa: E402  -- timeout/cap constants live there
 
@@ -563,6 +567,15 @@ def _spawn_tracked(argv: list[str], *, cwd: str, timeout: float,
         try:
             out, err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as exc:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            grace_deadline = time.monotonic() + _TERMINATION_GRACE
+            while time.monotonic() < grace_deadline:
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.05)
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -592,11 +605,22 @@ def _spawn_tracked(argv: list[str], *, cwd: str, timeout: float,
                     err = cleanup.stderr
             out = _cap_output(out, "stdout", timed_out=True)
             err = _cap_output(err, "stderr", timed_out=True)
+            if text:
+                out_s = out.decode("utf-8", "replace") if out is not None else None
+                err_s = err.decode("utf-8", "replace") if err is not None else None
+                raise subprocess.TimeoutExpired(
+                    exc.cmd, exc.timeout, output=out_s, stderr=err_s) from None
             raise subprocess.TimeoutExpired(
                 exc.cmd, exc.timeout, output=out, stderr=err) from None
+        out = _cap_output(out, "stdout")
+        err = _cap_output(err, "stderr")
+        if text:
+            return subprocess.CompletedProcess(
+                argv, proc.returncode,
+                (out or b"").decode("utf-8", "replace"),
+                (err or b"").decode("utf-8", "replace"))
         return subprocess.CompletedProcess(
-            argv, proc.returncode,
-            _cap_output(out, "stdout"), _cap_output(err, "stderr"))
+            argv, proc.returncode, out, err)
     finally:
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
