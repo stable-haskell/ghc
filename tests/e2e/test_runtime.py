@@ -76,7 +76,10 @@ TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 # (1 plans-nonnull + 6 word8/word16/word32 1L boundaries + 3 signed 1L
 # negatives + 3 unsigned 2L boundaries + 3 signed 2L negatives).
 # 660 + 16 = 676, measured.
-EXPECTED_CHECKS = 676
+# WT-PERF-LOCAL-LOOPS setNativeErrno zero-alloc + fast-path asserts: + 15
+# (6 1L fast + 6 2L fast + 1 addr negative + 2 alloc-bytes).
+# 676 + 15 = 691, measured.
+EXPECTED_CHECKS = 691
 
 
 def java() -> str:

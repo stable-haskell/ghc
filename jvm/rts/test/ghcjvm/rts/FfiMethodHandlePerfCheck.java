@@ -139,6 +139,11 @@ public final class FfiMethodHandlePerfCheck {
       check("ffimh-unboxed-ran", false, t.toString());
     }
     try {
+      unboxedAllocation();
+    } catch (Throwable t) {
+      check("ffimh-alloc-ran", false, t.toString());
+    }
+    try {
       benchmark();
     } catch (Throwable t) {
       check("ffimh-perf-ran", false, t.toString());
@@ -601,6 +606,25 @@ public final class FfiMethodHandlePerfCheck {
             && dupW8 != null && dupW16 != null && dupW32 != null
             && dupI8 != null && dupI16 != null && dupI32 != null,
         "a pure-int plan did not resolve");
+    // WT-PERF-LOCAL-LOOPS: every boundary plan must take the mh1L/mh2L
+    // fast path (a missing unboxed handle would silently fall back to the
+    // boxed path and reintroduce per-call allocation).
+    check("ffimh-1l-fast-absW8", MallocOps.hasUnboxed1L(absW8), "no mh1L");
+    check("ffimh-1l-fast-htonsP", MallocOps.hasUnboxed1L(htonsP), "no mh1L");
+    check("ffimh-1l-fast-htonlP", MallocOps.hasUnboxed1L(htonlP), "no mh1L");
+    check("ffimh-1l-fast-closeI8", MallocOps.hasUnboxed1L(closeI8), "no mh1L");
+    check("ffimh-1l-fast-closeI16", MallocOps.hasUnboxed1L(closeI16), "no mh1L");
+    check("ffimh-1l-fast-closeI32", MallocOps.hasUnboxed1L(closeI32), "no mh1L");
+    check("ffimh-2l-fast-dupW8", MallocOps.hasUnboxed2L(dupW8), "no mh2L");
+    check("ffimh-2l-fast-dupW16", MallocOps.hasUnboxed2L(dupW16), "no mh2L");
+    check("ffimh-2l-fast-dupW32", MallocOps.hasUnboxed2L(dupW32), "no mh2L");
+    check("ffimh-2l-fast-dupI8", MallocOps.hasUnboxed2L(dupI8), "no mh2L");
+    check("ffimh-2l-fast-dupI16", MallocOps.hasUnboxed2L(dupI16), "no mh2L");
+    check("ffimh-2l-fast-dupI32", MallocOps.hasUnboxed2L(dupI32), "no mh2L");
+    Object negAddr = MallocOps.resolveDowncallPlan("strlen", "addr->int32");
+    check("ffimh-fast-negative-addr",
+        negAddr != null && !MallocOps.hasUnboxed1L(negAddr),
+        "addr plan must not use mh1L");
     // word8: abs(-128) = 128 (0x80), abs(-255) = 255 (0xff). A signed
     // 8-bit read would report -128/-1 instead.
     check("ffimh-1l-word8-80",
@@ -677,6 +701,59 @@ public final class FfiMethodHandlePerfCheck {
         MallocOps.invokeForeignPlan2L(dupI32, "dup2", "int32,int32->int32", 999991L, 999992L)
             == -1L,
         "2L int32 -1 mismatch");
+    DeviceErrno.set(0);
+  }
+
+  private static void unboxedAllocation() {
+    // WT-PERF-LOCAL-LOOPS: the mh1L/mh2L fast path must not allocate per
+    // call (the old setNativeErrno/invokeWithArguments path cost 400-480
+    // bytes/call). Warm up both paths, then measure thread allocated bytes
+    // across 50k calls each; the budget is 64 bytes/call.
+    Object absPlan = MallocOps.resolveDowncallPlan("abs", "int32->int32");
+    Object dupPlan = MallocOps.resolveDowncallPlan("dup2", "int32,int32->int32");
+    if (absPlan == null || dupPlan == null) {
+      check("ffimh-1l-alloc-bytes", false, "plan did not resolve");
+      check("ffimh-2l-alloc-bytes", false, "plan did not resolve");
+      return;
+    }
+    for (int i = 0; i < 50_000; i++) {
+      MallocOps.invokeForeignPlan1L(absPlan, "abs", "int32->int32", -12345L);
+    }
+    for (int i = 0; i < 50_000; i++) {
+      MallocOps.invokeForeignPlan2L(
+          dupPlan, "dup2", "int32,int32->int32", 999991L, 999992L);
+    }
+    DeviceErrno.set(0);
+    java.lang.management.ThreadMXBean mx =
+        java.lang.management.ManagementFactory.getThreadMXBean();
+    if (!(mx instanceof com.sun.management.ThreadMXBean bean)
+        || !bean.isThreadAllocatedMemorySupported()) {
+      check("ffimh-1l-alloc-bytes", false, "allocated bytes not supported");
+      check("ffimh-2l-alloc-bytes", false, "allocated bytes not supported");
+      return;
+    }
+    try {
+      if (!bean.isThreadAllocatedMemoryEnabled()) {
+        bean.setThreadAllocatedMemoryEnabled(true);
+      }
+    } catch (Throwable ignored) {
+    }
+    long start1 = bean.getCurrentThreadAllocatedBytes();
+    for (int i = 0; i < 50_000; i++) {
+      MallocOps.invokeForeignPlan1L(absPlan, "abs", "int32->int32", -12345L);
+    }
+    long end1 = bean.getCurrentThreadAllocatedBytes();
+    double per1 = (double) (end1 - start1) / 50_000.0;
+    check("ffimh-1l-alloc-bytes", per1 <= 64.0, "bytes/call=" + per1);
+    DeviceErrno.set(0);
+    long start2 = bean.getCurrentThreadAllocatedBytes();
+    for (int i = 0; i < 50_000; i++) {
+      MallocOps.invokeForeignPlan2L(
+          dupPlan, "dup2", "int32,int32->int32", 999991L, 999992L);
+    }
+    long end2 = bean.getCurrentThreadAllocatedBytes();
+    double per2 = (double) (end2 - start2) / 50_000.0;
+    check("ffimh-2l-alloc-bytes", per2 <= 64.0, "bytes/call=" + per2);
     DeviceErrno.set(0);
   }
 

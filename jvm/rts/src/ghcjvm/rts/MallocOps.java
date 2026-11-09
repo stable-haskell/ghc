@@ -442,6 +442,14 @@ public final class MallocOps {
     }
   }
 
+  static boolean hasUnboxed1L(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.mh1L() != null;
+  }
+
+  static boolean hasUnboxed2L(Object planObj) {
+    return planObj instanceof DowncallPlan p && p.mh2L() != null;
+  }
+
   private static final java.util.concurrent.ConcurrentHashMap<DowncallKey, DowncallPlan> DOWNCALL_PLANS =
       new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -1080,7 +1088,8 @@ public final class MallocOps {
             .downcallHandle(
                 fn.get(),
                 java.lang.foreign.FunctionDescriptor.of(
-                    java.lang.foreign.ValueLayout.ADDRESS));
+                    java.lang.foreign.ValueLayout.ADDRESS.withTargetLayout(
+                        java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED)));
       } catch (Throwable ignored) {
         // Try the next spelling; absence is reported by the null handle.
       }
@@ -1088,38 +1097,20 @@ public final class MallocOps {
     return null;
   }
 
-  /**
-   * D-052: the native {@code errno} lvalue behind {@code __error} (Darwin)
-   * or {@code __errno_location} (Linux/glibc), reinterpreted to 4 bytes.
-   * Empty when neither symbol resolves: {@link DeviceErrno} stays the only
-   * cell. Resolved directly (never via {@code invokeForeign}) so errno
-   * capture never recurses into the generic downcall below.
-   */
-  private static java.util.Optional<java.lang.foreign.MemorySegment> nativeErrnoCell() {
+  /** D-052: read the native {@code errno} cell, or 0 when it is unavailable. */
+  private static int getNativeErrno() {
     java.lang.invoke.MethodHandle mh = ERRNO_LOCATION_HANDLE;
     if (mh == null) {
-      return java.util.Optional.empty();
+      return 0;
     }
     try {
       java.lang.foreign.MemorySegment cell =
-          (java.lang.foreign.MemorySegment) mh.invokeWithArguments();
-      if (cell != null && !cell.equals(java.lang.foreign.MemorySegment.NULL)) {
-        return java.util.Optional.of(cell.reinterpret(4));
+          (java.lang.foreign.MemorySegment) mh.invokeExact();
+      if (cell == null || cell.address() == 0L) {
+        return 0;
       }
+      return cell.get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L);
     } catch (Throwable ignored) {
-    }
-    return java.util.Optional.empty();
-  }
-
-  /** D-052: read the native {@code errno} cell, or 0 when it is unavailable. */
-  private static int getNativeErrno() {
-    try {
-      return nativeErrnoCell()
-          .map(
-              cell ->
-                  cell.get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0))
-          .orElse(0);
-    } catch (RuntimeException ignored) {
       return 0;
     }
   }
@@ -1130,14 +1121,17 @@ public final class MallocOps {
    * Haskell cell after a set.
    */
   private static void setNativeErrno(int val) {
+    java.lang.invoke.MethodHandle mh = ERRNO_LOCATION_HANDLE;
+    if (mh == null) {
+      return;
+    }
     try {
-      nativeErrnoCell()
-          .ifPresent(
-              cell ->
-                  cell.set(
-                      java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0, val));
-    } catch (RuntimeException ignored) {
-      // No libc errno cell on this profile: DeviceErrno stays the cell.
+      java.lang.foreign.MemorySegment cell =
+          (java.lang.foreign.MemorySegment) mh.invokeExact();
+      if (cell != null && cell.address() != 0L) {
+        cell.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0L, val);
+      }
+    } catch (Throwable ignored) {
     }
   }
 
