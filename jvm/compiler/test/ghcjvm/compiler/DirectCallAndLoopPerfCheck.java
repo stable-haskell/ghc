@@ -81,6 +81,7 @@ public final class DirectCallAndLoopPerfCheck {
   public static int run() {
     FAILURES.clear();
     intraBlockDirectControl();
+    mixIdentityPermutationFuel();
     sharedEmptyLanes();
     papFillCaching();
     return FAILURES.size();
@@ -348,6 +349,185 @@ public final class DirectCallAndLoopPerfCheck {
   }
 
   /**
+   * A five-parameter self-tail loop mixing every WT-2 Slice 2 path: {@code
+   * keepWord} (word) and {@code keepRef} (lifted) stay in their own slots
+   * across the backedge, while {@code swapA}/{@code swapB} permute as
+   * {@code (swapB, swapA + keepWord)}. With {@code keepWord = 3},
+   * {@code swapA = 1}, {@code swapB = 2}, each pair of steps adds 3 to both
+   * accumulators, so 70,000 iterations yield {@code (105001, 105002)} and
+   * the base case returns their sum 210003. The run crosses the 65536 fuel
+   * reset, proving identity-skipped arguments survive the yield/resume
+   * register spill as well as the in-block goto backedge.
+   */
+  private static Doc mixLoopDoc() {
+    Ident mix = gid("mixLoop");
+    Ident n = lid("n");
+    Ident keepWord = lid("keepWord");
+    Ident swapA = lid("swapA");
+    Ident swapB = lid("swapB");
+    Ident keepRef = lid("keepRef");
+    Ident m = lid("m");
+    Ident t = lid("t");
+    Ident s = lid("s");
+    Ident kr = lid("kr");
+    OpE sum = new OpE(primop("+#"),
+        List.of(new VarArg(swapA), new VarArg(swapB)),
+        List.of(Rep.INT), null);
+    // The base case re-enters keepRef (a Con) through a poly default: the
+    // sum is only reachable when the identity-skipped reference survived
+    // all 70,000 iterations and the final fuel resume intact.
+    CaseE base = new CaseE(new App(keepRef, List.of()),
+        localBinder(kr, List.of(Rep.LIFTED)),
+        new AltType("poly", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), sum)));
+    App rec = new App(mix, List.of(new VarArg(m), new VarArg(keepWord),
+        new VarArg(swapB), new VarArg(t), new VarArg(keepRef)));
+    CaseE sumCase = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(swapA), new VarArg(keepWord)),
+            List.of(Rep.INT), null),
+        localBinder(t, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), rec)));
+    CaseE decCase = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))),
+            List.of(Rep.INT), null),
+        localBinder(m, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), sumCase)));
+    CaseE outer = new CaseE(new App(n, List.of()),
+        localBinder(s, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(
+            new Alt("lit", null, intLit("0"), List.of(), base),
+            new Alt("default", null, null, List.of(), decCase)));
+    Bind b = fun(mix,
+        List.of(localBinder(n, List.of(Rep.INT)),
+            localBinder(keepWord, List.of(Rep.INT)),
+            localBinder(swapA, List.of(Rep.INT)),
+            localBinder(swapB, List.of(Rep.INT)),
+            localBinder(keepRef, List.of(Rep.LIFTED))),
+        List.of(Rep.INT), outer);
+    return doc(true, List.of(b), Map.of());
+  }
+
+  private static boolean isLocalStore(Opcode op) {
+    String name = op.name();
+    return name.equals("ASTORE") || name.startsWith("ASTORE_")
+        || name.equals("LSTORE") || name.startsWith("LSTORE_");
+  }
+
+  private static boolean isAstore(Opcode op) {
+    String name = op.name();
+    return name.equals("ASTORE") || name.startsWith("ASTORE_");
+  }
+
+  private static void mixIdentityPermutationFuel() {
+    try {
+      Compiled c = compileDoc(mixLoopDoc());
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      List<MethodModel> blocks = blockMethods(cm);
+      // The poly base case enters keepRef, so the module has two blocks: the
+      // self-recursive loop block (goto + fuel poll + shuffle) and the poly
+      // enter-return block that computes the sum. The loop itself stays in
+      // one method with a direct backedge.
+      check("mix: loop plus poly base is two blocks", blocks.size() == 2,
+          "blocks=" + blocks.size());
+      MethodModel loop = null;
+      for (MethodModel b : blocks) {
+        if (b.code().isEmpty()) {
+          continue;
+        }
+        boolean hasFuel = false;
+        boolean hasGoto = false;
+        for (CodeElement el : b.code().get()) {
+          if (el instanceof FieldInstruction fi && fi.opcode() == Opcode.GETFIELD
+              && fi.field().name().stringValue().equals("fuel")) {
+            hasFuel = true;
+          }
+          if (el instanceof Instruction ins && ins.opcode() == Opcode.GOTO) {
+            hasGoto = true;
+          }
+        }
+        if (hasFuel && hasGoto) {
+          loop = b;
+        }
+      }
+      check("mix: one loop block carries goto and fuel poll", loop != null,
+          "no loop block");
+      if (loop != null && loop.code().isPresent()) {
+        List<CodeElement> els = new ArrayList<>(loop.code().get().elementList());
+        int lastFuel = -1;
+        for (int i = 0; i < els.size(); i++) {
+          CodeElement el = els.get(i);
+          if (el instanceof FieldInstruction fi && fi.opcode() == Opcode.GETFIELD
+              && fi.field().name().stringValue().equals("fuel")) {
+            lastFuel = i;
+          }
+        }
+        check("mix: backedge keeps the fuel safe-point poll", lastFuel >= 0,
+            "no fuel GETFIELD");
+        long writebacks = 0;
+        long astoresAfter = 0;
+        if (lastFuel >= 0) {
+          for (int i = lastFuel + 1; i < els.size(); i++) {
+            if (els.get(i) instanceof Instruction ins) {
+              if (isLocalStore(ins.opcode())) {
+                writebacks++;
+              }
+              if (isAstore(ins.opcode())) {
+                astoresAfter++;
+              }
+            }
+          }
+        }
+        check("mix: identity-skipped params need fewer writebacks than params",
+            writebacks < 5, "writebacks=" + writebacks);
+        check("mix: three changing words written back", writebacks == 3,
+            "writebacks=" + writebacks);
+        check("mix: no ref writeback (keepRef skipped)", astoresAfter == 0,
+            "astores=" + astoresAfter);
+      }
+      // Execution: 70,000 iterations cross one 65536 fuel reset, so the run
+      // yields once and resumes with keepWord/keepRef restored from registers.
+      Info entry = linkEntry(c, "mixLoop", 5,
+          List.of("int", "int", "int", "int", "lifted"), List.of("int"));
+      Object sentinel = ghcjvm.rts.Con.make(
+          ghcjvm.rts.Info.constructor("M:Keep", 1, new byte[0]),
+          new long[0], new Object[0]);
+      Scheduler sched = new Scheduler(1);
+      Fiber f = sched.newFiber(0);
+      if (!f.reserve(8, 2)) {
+        check("mix: reserve", false, f.faultMessage());
+        return;
+      }
+      f.pushInfo(Stop.frame(1, 0));
+      f.w[0] = 70_000L;
+      f.w[1] = 3L;
+      f.w[2] = 1L;
+      f.w[3] = 2L;
+      f.r[0] = sentinel;
+      f.next = entry;
+      int status = Abi.YIELD;
+      int yields = 0;
+      while (status == Abi.YIELD) {
+        status = Dispatcher.run(f);
+        if (status == Abi.YIELD) {
+          yields++;
+        }
+      }
+      check("mix: loop runs to DONE", status == Abi.DONE,
+          "status=" + status + " fault=" + f.faultMessage());
+      check("mix: loop yields on fuel exhaustion", yields >= 1, "yields=" + yields);
+      // The base case sums only after entering keepRef, so this value proves
+      // the permuted words, keepWord, and the identity-skipped reference all
+      // survived the fuel yield and resume intact.
+      check("mix: permuted sum is 210003", f.w[0] == 210_003L, "w0=" + f.w[0]);
+    } catch (Throwable t) {
+      check("mix: loop module compiles and runs", false, t.toString());
+    }
+  }
+
+  /**
    * An N-shape constructor with an empty words lane. The empty lane loads
    * the shared module array; no empty array is allocated per construction.
    */
@@ -437,11 +617,14 @@ public final class DirectCallAndLoopPerfCheck {
       int label = c.cg().targetLabels().get(gid("g").key());
       String block = "b" + label;
       long wordsLoads = countGetfield(cm, block, "words");
+      long refsLoads = countGetfield(cm, block, "refs");
       long argRepsLoads = countGetfield(cm, block, "argReps");
       check("pap: Pap words array read once per construction", wordsLoads == 1,
           "loads=" + wordsLoads);
       check("pap: Pap argReps array read once per construction", argRepsLoads == 1,
           "loads=" + argRepsLoads);
+      check("pap: empty refs lane emits no cache load", refsLoads == 0,
+          "loads=" + refsLoads);
       // Execution: the undersaturated application still builds the Pap with
       // the captured words.
       Info entry = linkEntry(c, "g", 1, List.of("int"), List.of("lifted"));

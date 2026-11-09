@@ -2759,18 +2759,24 @@ final class Codegen {
       // and no call occurs between the cached loads and their uses, so no
       // reassignment of the final fields is observable here. Capture-free
       // Paps skip the prologue (no fill runs, so no cache is read).
+      // WT-2 polish: each lane is cached only when it has an element to
+      // fill, so a words-only env emits no refs cache and vice versa.
       Local wordsArr = null;
       Local refsArr = null;
       Local repsArr = null;
-      if (!freeList.isEmpty()) {
+      if (!words.isEmpty()) {
         wordsArr = m.alloc(true);
         cb.aload(p.slot().slot());
         cb.getfield(CD_PAP, "words", CD_long.arrayType());
         cb.astore(wordsArr.slot());
+      }
+      if (!refs.isEmpty()) {
         refsArr = m.alloc(true);
         cb.aload(p.slot().slot());
         cb.getfield(CD_PAP, "refs", CD_OBJECT_ARR);
         cb.astore(refsArr.slot());
+      }
+      if (!reps.isEmpty()) {
         repsArr = m.alloc(true);
         cb.aload(p.slot().slot());
         cb.getfield(CD_PAP, "argReps", java.lang.constant.ConstantDescs.CD_byte.arrayType());
@@ -3110,19 +3116,25 @@ final class Codegen {
     // the arrays are freshly built above, the Pap is not shared yet (seal
     // runs after the fill), and only local loads occur between the cached
     // loads and their uses. A Pap capturing nothing (all-void actuals)
-    // skips the prologue: no fill runs, so no cache is read.
+    // skips the prologue: no fill runs, so no cache is read. WT-2 polish:
+    // each lane is cached only when it has at least one element to fill,
+    // so a words-only Pap emits no refs cache and vice versa.
     Local papWords = null;
     Local papRefs = null;
     Local papReps = null;
-    if (!vals.isEmpty()) {
+    if (nw > 0) {
       papWords = m.alloc(true);
       cb.aload(pap.slot());
       cb.getfield(CD_PAP, "words", CD_long.arrayType());
       cb.astore(papWords.slot());
+    }
+    if (nr > 0) {
       papRefs = m.alloc(true);
       cb.aload(pap.slot());
       cb.getfield(CD_PAP, "refs", CD_OBJECT_ARR);
       cb.astore(papRefs.slot());
+    }
+    if (!vals.isEmpty()) {
       papReps = m.alloc(true);
       cb.aload(pap.slot());
       cb.getfield(CD_PAP, "argReps", java.lang.constant.ConstantDescs.CD_byte.arrayType());
