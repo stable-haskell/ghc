@@ -363,11 +363,16 @@ maxDaemonCompilerIdLen = 16
 -- ASCII alphanumerics plus @-@, @_@ and @.@. Anything else (including
 -- @/@) becomes @_@ so an environment value can never escape its
 -- directory level, then the result is bounded to @maxLen@ chars.
+-- A cleaned result that is empty or consists solely of dots (@.@,
+-- @..@, @...@, ...) would traverse or collapse the socket hierarchy,
+-- so it is replaced with @"default"@.
 sanitizeSocketComponent :: Int -> String -> String
 sanitizeSocketComponent maxLen raw
   | maxLen <= 0 = ""
-  | otherwise = take maxLen (map clean raw)
+  | null cleaned || all (== '.') cleaned = "default"
+  | otherwise = cleaned
   where
+    cleaned = take maxLen (map clean raw)
     clean c
       | isSocketChar c = c
       | otherwise = '_'

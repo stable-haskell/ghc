@@ -81,53 +81,107 @@ static int ghcd_parent_dir(const char *path, char *out_buf, size_t out_cap) {
   return (n > 0 && (size_t)n < out_cap) ? 0 : -1;
 }
 
-static int ghcd_verify_dir_component(const char *prefix) {
+static int ghcd_is_daemon_component(const char *name, size_t len) {
+  static const char kPrefix[] = "ghc-daemon-";
+  const size_t kLen = sizeof(kPrefix) - 1U;
+  if (name == NULL || len < kLen) {
+    return 0;
+  }
+  return memcmp(name, kPrefix, kLen) == 0;
+}
+
+// Strict verification for the private daemon hierarchy: the path must be a
+// real directory (symlinks rejected via lstat), owned by the effective uid,
+// with exactly 0700 permissions. Anything else refuses with EACCES.
+static int ghcd_strict_verify_dir(const char *prefix) {
   struct stat st;
   if (lstat(prefix, &st) != 0) {
     return -1;
   }
-  if (S_ISLNK(st.st_mode)) {
-    struct stat target_st;
-    if (stat(prefix, &target_st) != 0 || !S_ISDIR(target_st.st_mode)) {
-      return -1;
-    }
-    st = target_st;
-  } else if (!S_ISDIR(st.st_mode)) {
+  if (!S_ISDIR(st.st_mode)) {
+    errno = EACCES;
     return -1;
   }
-  if (st.st_uid == geteuid()) {
-    return ((st.st_mode & 0022) == 0) ? 0 : -1;
+  if (st.st_uid != geteuid()) {
+    errno = EACCES;
+    return -1;
   }
-  if ((st.st_mode & S_ISVTX) != 0) {
-    return 0;
+  if ((st.st_mode & 0777) != 0700) {
+    errno = EACCES;
+    return -1;
   }
-  return ((st.st_mode & 0022) == 0) ? 0 : -1;
+  return 0;
 }
 
-static int ghcd_ensure_prefix(const char *prefix) {
+// Lenient verification for ancestors above ghc-daemon-*: system roots like
+// /tmp (a symlink to private/tmp on macOS) or /var/folders/... only need to
+// exist as directories. Symlinks are followed via stat(); uid/mode are not
+// enforced here because the OS owns those roots.
+static int ghcd_lenient_verify_dir(const char *prefix) {
+  struct stat st;
+  if (stat(prefix, &st) != 0) {
+    return -1;
+  }
+  if (!S_ISDIR(st.st_mode)) {
+    errno = ENOTDIR;
+    return -1;
+  }
+  return 0;
+}
+
+static int ghcd_ensure_prefix_strict(const char *prefix) {
   struct stat st;
   if (lstat(prefix, &st) == 0) {
-    return ghcd_verify_dir_component(prefix);
+    return ghcd_strict_verify_dir(prefix);
   }
   if (errno != ENOENT) {
     return -1;
   }
   if (mkdir(prefix, 0700) != 0) {
     if (errno == EEXIST) {
-      return ghcd_verify_dir_component(prefix);
+      return ghcd_strict_verify_dir(prefix);
     }
     return -1;
   }
   if (chmod(prefix, 0700) != 0) {
     return -1;
   }
-  if (lstat(prefix, &st) != 0) {
+  return ghcd_strict_verify_dir(prefix);
+}
+
+static int ghcd_ensure_prefix_lenient(const char *prefix) {
+  struct stat st;
+  if (stat(prefix, &st) == 0) {
+    if (!S_ISDIR(st.st_mode)) {
+      errno = ENOTDIR;
+      return -1;
+    }
+    return 0;
+  }
+  if (errno != ENOENT) {
     return -1;
   }
-  if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode)) {
+  if (mkdir(prefix, 0700) != 0) {
+    if (errno == EEXIST) {
+      if (stat(prefix, &st) != 0) {
+        return -1;
+      }
+      if (!S_ISDIR(st.st_mode)) {
+        errno = ENOTDIR;
+        return -1;
+      }
+      return 0;
+    }
     return -1;
   }
-  if (st.st_uid != geteuid() || (st.st_mode & 0022) != 0) {
+  if (chmod(prefix, 0700) != 0) {
+    return -1;
+  }
+  if (stat(prefix, &st) != 0) {
+    return -1;
+  }
+  if (!S_ISDIR(st.st_mode)) {
+    errno = ENOTDIR;
     return -1;
   }
   return 0;
@@ -151,10 +205,20 @@ int ghcd_ensure_secure_dir(const char *dir_path) {
     buf[len - 1] = '\0';
     len--;
   }
+  int seen_daemon = 0;
   for (size_t i = 1; i < len; i++) {
     if (buf[i] == '/') {
+      size_t cs = i;
+      while (cs > 0 && buf[cs - 1] != '/') {
+        cs--;
+      }
+      size_t clen = i - cs;
+      if (clen > 0 && ghcd_is_daemon_component(buf + cs, clen)) {
+        seen_daemon = 1;
+      }
       buf[i] = '\0';
-      int rc = ghcd_ensure_prefix(buf);
+      int rc = seen_daemon ? ghcd_ensure_prefix_strict(buf)
+                           : ghcd_ensure_prefix_lenient(buf);
       buf[i] = '/';
       if (rc != 0) {
         return -1;
@@ -164,7 +228,9 @@ int ghcd_ensure_secure_dir(const char *dir_path) {
       }
     }
   }
-  return ghcd_ensure_prefix(buf);
+  // The final immediate parent directory of the socket/lock file is always
+  // checked strictly: real directory, euid-owned, exactly 0700.
+  return ghcd_ensure_prefix_strict(buf);
 }
 
 static int ghcd_open_lock_file(const char *lock_path) {

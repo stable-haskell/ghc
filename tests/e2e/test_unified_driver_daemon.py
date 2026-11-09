@@ -80,13 +80,18 @@ def _fnv1a64(data: bytes) -> int:
 
 def sanitize_socket_component(max_len: int, raw: str) -> str:
     """Mirror of ``sanitizeSocketComponent``: path-safe chars stay,
-    everything else becomes ``_``, then truncate to ``max_len``."""
+    everything else becomes ``_``, then truncate to ``max_len``; an
+    empty or all-dots result becomes ``default`` so ``.``/``..`` can
+    never traverse out of the daemon directory."""
     if max_len <= 0:
         return ""
-    return "".join(
+    cleaned = "".join(
         c if (c.isascii() and (c.isalnum() or c in "-_.")) else "_"
         for c in raw
     )[:max_len]
+    if not cleaned or all(c == "." for c in cleaned):
+        return "default"
+    return cleaned
 
 
 def default_compiler_id_for_exe(exe_path: str) -> str:
@@ -362,8 +367,17 @@ class TestSanitizeMirror(unittest.TestCase):
         self.assertEqual(len(sanitize_socket_component(24, "t" * 100)), 24)
 
     def test_empty_and_nonpositive(self) -> None:
-        self.assertEqual(sanitize_socket_component(24, ""), "")
+        self.assertEqual(sanitize_socket_component(24, ""), "default")
         self.assertEqual(sanitize_socket_component(0, "abc"), "")
+
+    def test_dot_components_become_default(self) -> None:
+        for raw in (".", "..", "...", "...."):
+            with self.subTest(raw=raw):
+                self.assertEqual(sanitize_socket_component(24, raw), "default")
+                self.assertEqual(sanitize_socket_component(16, raw), "default")
+        # Non-dot content is preserved.
+        self.assertEqual(sanitize_socket_component(24, ".._.."), ".._..")
+        self.assertEqual(sanitize_socket_component(24, "a_b"), "a_b")
 
 
 class TestEnvPrecedence(unittest.TestCase):
@@ -540,6 +554,12 @@ class TestDaemonSourceContract(unittest.TestCase):
         self.assertIn("maxDaemonTargetLen = 24", src)
         self.assertIn("maxDaemonCompilerIdLen = 16", src)
 
+    def test_sanitize_dot_traversal_in_source(self) -> None:
+        src = self.source
+        # Dotted components collapse the hierarchy, so they map to default.
+        self.assertIn('all (== \'.\') cleaned', src)
+        self.assertIn('"default"', src)
+
     def test_server_flag_spellings_in_source(self) -> None:
         src = self.source
         # -daemon starts the server; --daemon stays the auto-spawning client.
@@ -620,7 +640,15 @@ class TestDaemonSourceContract(unittest.TestCase):
         # Missing ancestors are created (not just the leaf), then verified.
         self.assertIn("mkdir(prefix, 0700)", src)
         self.assertIn("chmod(prefix, 0700)", src)
-        self.assertIn("S_ISVTX", src)
+        # Private hierarchy is strict: lstat (no symlink following),
+        # euid ownership, exactly 0700, refusing with EACCES; ancestors
+        # above ghc-daemon-* only need stat()==0 && S_ISDIR.
+        self.assertIn("lstat(prefix", src)
+        self.assertIn("st.st_uid != geteuid()", src)
+        self.assertIn("(st.st_mode & 0777) != 0700", src)
+        self.assertIn("EACCES", src)
+        self.assertIn("ghc-daemon-", src)
+        self.assertIn("S_ISDIR", src)
         self.assertIn("ghcd_ensure_secure_dir", src)
         self.assertIn("snprintf", src)
 
@@ -773,6 +801,12 @@ doStop rest = do
     , dcRemainingArgs = []
     }
 
+doEnsureDir :: [String] -> IO ()
+doEnsureDir [p] = do
+  ok <- ensureSecureDir p
+  putStrLn ("ok=" ++ show ok)
+doEnsureDir _ = die "ensure-dir takes exactly one path"
+
 main :: IO ()
 main = do
   args <- getArgs
@@ -799,6 +833,7 @@ main = do
     ("client-compile" : rest) -> doClient rest
     ("status" : rest) -> doStatus rest
     ("stop" : rest) -> doStop rest
+    ("ensure-dir" : rest) -> doEnsureDir rest
     _ -> die "unknown driver command"
 """
 
@@ -1300,23 +1335,40 @@ class TestRealHaskellDriver(unittest.TestCase):
 
         Exercises nested ``0700`` directory creation, ``0600`` socket
         creation, status (tag 102), compile (tag 101), and stop (tag 103).
+
+        Uses a test-unique ``GHC_DAEMON_COMPILER_ID`` so only the scoped
+        ``.../jvm-unknown-java25/<unique-cid>`` directory is ever removed;
+        the shared ``/tmp/ghc-daemon-<uid>/jvm-unknown-java25`` parent
+        belonging to other processes on this host is never deleted.
         """
         uid = self.uid
-        sock = self._driver_value(["resolve-socket"])["socket"]
-        self.assertTrue(
-            sock.startswith(f"/tmp/ghc-daemon-{uid}/jvm-unknown-java25/"), sock
+        unique_cid = f"test-cid-{os.getpid()}"
+        expected_cid = sanitize_socket_component(MAX_COMPILER_ID_LEN, unique_cid)
+        env_cid = {"GHC_DAEMON_COMPILER_ID": unique_cid}
+        sock = self._driver_value(["resolve-socket"], **env_cid)["socket"]
+        self.assertEqual(
+            sock,
+            f"/tmp/ghc-daemon-{uid}/jvm-unknown-java25/{expected_cid}/ghcd.sock",
+            sock,
         )
-        self.assertRegex(sock.split("/")[-2], r"^[0-9a-f]{12}$")
         self.assertLessEqual(len(sock + ".daemon.lock"), 96)
-        target_dir = os.path.dirname(os.path.dirname(sock))
-        shutil.rmtree(target_dir, ignore_errors=True)
-        self.assertFalse(os.path.exists(target_dir))
-        self.addCleanup(shutil.rmtree, target_dir, True)
+        scoped_dir = os.path.dirname(sock)
+        target_dir = os.path.dirname(scoped_dir)
+        # Only the test-scoped leaf may be removed; never the shared parent.
+        self.assertTrue(
+            scoped_dir.startswith(f"/tmp/ghc-daemon-{uid}/jvm-unknown-java25/"),
+            scoped_dir,
+        )
+        shutil.rmtree(scoped_dir, ignore_errors=True)
+        self.assertFalse(os.path.exists(scoped_dir))
+        self.addCleanup(shutil.rmtree, scoped_dir, True)
         self.addCleanup(self._best_effort_stop, sock)
 
         marker = "COLD-START-MARKER-1"
         proc = self._run_driver(
-            ["client-compile", "--daemon", "-j4", marker], timeout=180
+            ["client-compile", "--daemon", "-j4", marker],
+            env=env_cid,
+            timeout=180,
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr[-2000:])
         # The server normalized away the routing/par flags before the runner.
@@ -1344,13 +1396,17 @@ class TestRealHaskellDriver(unittest.TestCase):
         self.assertIsInstance(payload.get("pid"), int)
 
         # A warm second compile reuses the server, and stdin ("-") flows.
+        # Both reuse the same unique compiler-id so they hit the same daemon.
         proc2 = self._run_driver(
-            ["client-compile", "MARKER-2"], timeout=120
+            ["client-compile", "MARKER-2"], env=env_cid, timeout=120
         )
         self.assertEqual(proc2.returncode, 0, msg=proc2.stderr[-2000:])
         self.assertIn("MARKER-2", proc2.stdout)
         proc3 = self._run_driver(
-            ["client-compile", "-"], input=b"STDIN-PAYLOAD", timeout=120
+            ["client-compile", "-"],
+            env=env_cid,
+            input=b"STDIN-PAYLOAD",
+            timeout=120,
         )
         self.assertEqual(proc3.returncode, 0, msg=proc3.stderr[-2000:])
         self.assertIn("STDIN-PAYLOAD", proc3.stdout)
@@ -1361,6 +1417,86 @@ class TestRealHaskellDriver(unittest.TestCase):
         while os.path.exists(sock) and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertFalse(os.path.exists(sock))
+
+    def test_real_dot_components_sanitized_to_default(self) -> None:
+        """Traversal components ``..``/``.`` collapse to ``default``."""
+        uid = self.uid
+        kv = self._driver_value(
+            ["resolve-socket"],
+            GHC_DAEMON_TARGET="..",
+            GHC_DAEMON_COMPILER_ID=".",
+        )
+        self.assertEqual(
+            kv["socket"], f"/tmp/ghc-daemon-{uid}/default/default/ghcd.sock"
+        )
+        for max_len, raw in ((24, ".."), (16, "."), (24, "..."), (16, "....")):
+            with self.subTest(max_len=max_len, raw=raw):
+                kv = self._driver_value(["sanitize", str(max_len), raw])
+                self.assertEqual(kv["sanitized"], "default")
+                self.assertEqual(
+                    kv["sanitized"], sanitize_socket_component(max_len, raw)
+                )
+        # The resolved path never escapes the daemon base.
+        resolved = self._driver_value(
+            ["resolve-socket"],
+            GHC_DAEMON_TARGET="..",
+            GHC_DAEMON_COMPILER_ID=".",
+        )["socket"]
+        self.assertTrue(resolved.startswith(f"/tmp/ghc-daemon-{uid}/"))
+        self.assertNotIn("/../", resolved)
+        self.assertLessEqual(len(resolved + ".daemon.lock"), 96)
+
+    def test_real_insecure_parent_and_symlink_refused(self) -> None:
+        """Insecure (0755) or symlinked parents are refused via the real C path."""
+        uid = self.uid
+        # Custom socket parent with insecure permissions is refused.
+        insecure_dir = self.workdir / f"insecure-0755-{os.getpid()}"
+        insecure_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(insecure_dir, 0o755)
+        self.addCleanup(shutil.rmtree, str(insecure_dir), True)
+        kv = self._driver_value(["ensure-dir", str(insecure_dir)])
+        self.assertEqual(kv["ok"], "False")
+
+        # Symlinked parent is refused (lstat reports S_ISLNK, not S_ISDIR).
+        real_dir = self.workdir / f"real-{os.getpid()}"
+        real_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(real_dir, 0o700)
+        link_dir = self.workdir / f"link-{os.getpid()}"
+        if link_dir.exists() or os.path.islink(link_dir):
+            if os.path.islink(link_dir):
+                os.unlink(link_dir)
+            else:
+                shutil.rmtree(str(link_dir), ignore_errors=True)
+        os.symlink(str(real_dir), str(link_dir))
+        self.addCleanup(os.unlink, str(link_dir))
+        self.addCleanup(shutil.rmtree, str(real_dir), True)
+        kv = self._driver_value(["ensure-dir", str(link_dir)])
+        self.assertEqual(kv["ok"], "False")
+
+        # A fresh secure directory is accepted and created 0700.
+        secure_root = self.workdir / f"secure-{os.getpid()}"
+        secure_dir = secure_root / "aaa" / "bbb"
+        self.addCleanup(shutil.rmtree, str(secure_root), True)
+        kv = self._driver_value(["ensure-dir", str(secure_dir)])
+        self.assertEqual(kv["ok"], "True")
+        self.assertEqual(stat.S_IMODE(os.stat(str(secure_dir)).st_mode), 0o700)
+
+        # /tmp/ghc-daemon-<uid>/<target> with insecure permissions is refused.
+        unique_target = sanitize_socket_component(
+            MAX_TARGET_LEN, f"test-target-{os.getpid()}"
+        )
+        target_path = f"/tmp/ghc-daemon-{uid}/{unique_target}"
+        os.makedirs(target_path, mode=0o700, exist_ok=True)
+        os.chmod(target_path, 0o755)
+        try:
+            kv = self._driver_value(["ensure-dir", target_path])
+            self.assertEqual(kv["ok"], "False")
+            leaf = os.path.join(target_path, "probe-cid")
+            kv = self._driver_value(["ensure-dir", leaf])
+            self.assertEqual(kv["ok"], "False")
+        finally:
+            os.chmod(target_path, 0o700)
+            shutil.rmtree(target_path, ignore_errors=True)
 
     def test_nested_explicit_socket_lifecycle(self) -> None:
         """Serve/status/compile/stop on a fresh nested directory tree."""
