@@ -141,6 +141,63 @@ LATEX_LHS_SRC = (
     "Trailing prose.\n"
 )
 
+# Regression fixture (a): a bird-style .lhs file whose code line merely
+# mentions \begin{code} inside a string literal. The delimiter must only
+# fire at line start, so the bird-track code is preserved instead of
+# flipping the whole file into LaTeX mode (which would blank every
+# bird-track line).
+BIRD_LHS_WITH_BEGIN_MARKER_SRC = (
+    "> module Main where\n"
+    "> main :: IO ()\n"
+    '> main = putStrLn "\\begin{code}"\n'
+)
+
+# Regression fixture (b): a LaTeX-style .lhs file whose code block
+# contains \end{code} inside a string literal. Only a line-start
+# \end{code} ends the block, so the code line is preserved and the
+# block does not end early.
+LATEX_LHS_WITH_END_MARKER_SRC = (
+    "This is prose that must not leak.\n"
+    "\\begin{code}\n"
+    "module Main where\n"
+    "main :: IO ()\n"
+    'main = putStrLn "\\end{code}"\n'
+    "\\end{code}\n"
+    "Trailing prose.\n"
+)
+
+# Regression fixtures (c): hasCppPragma must not fire on a bird-track
+# pragma buried in an .hs comment, but must fire on a genuine
+# bird-track pragma in an .lhs file. The #ifdef probe makes implicit
+# CPP observable: without -cpp the .hs output stays verbatim while
+# the .lhs output is preprocessed.
+HS_WITH_BIRD_PRAGMA_COMMENT_SRC = (
+    "-- SPDX-License-Identifier: Apache-2.0\n"
+    "module Main where\n"
+    "--\n"
+    "-- > {-# LANGUAGE CPP #-}\n"
+    "main :: IO ()\n"
+    "main =\n"
+    "#ifdef jvm_HOST_ARCH\n"
+    '  putStrLn "cpp-on"\n'
+    "#else\n"
+    '  putStrLn "cpp-off"\n'
+    "#endif\n"
+)
+
+LHS_WITH_BIRD_PRAGMA_SRC = (
+    "-- SPDX-License-Identifier: Apache-2.0\n"
+    "> {-# LANGUAGE CPP #-}\n"
+    "> module Main where\n"
+    "> main :: IO ()\n"
+    "> main =\n"
+    "> #ifdef jvm_HOST_ARCH\n"
+    '>   putStrLn "cpp-on"\n'
+    "> #else\n"
+    '>   putStrLn "cpp-off"\n'
+    "> #endif\n"
+)
+
 
 def need_driver(test: unittest.TestCase) -> str:
     if not DRIVER.is_file():
@@ -421,6 +478,62 @@ class UnifiedDriverPhasesAndTarget(unittest.TestCase):
             len(LATEX_LHS_SRC.splitlines()),
             "unlit .lhs output must keep line numbers stable",
         )
+
+    def test_E_lhs_bird_code_with_begin_marker_preserved(self) -> None:
+        # Regression for the unlitSource delimiter recognizer: a
+        # bird-style .lhs code line that merely mentions \begin{code}
+        # inside a string literal must not flip the file into LaTeX
+        # mode (which would blank every bird-track line).
+        drv = need_chain(self)
+        src = self.write("BirdBegin.lhs", BIRD_LHS_WITH_BEGIN_MARKER_SRC)
+        proc = self.invoke(drv, ["-E", "-o", "-", str(src)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('main = putStrLn "\\begin{code}"', proc.stdout)
+        self.assertIn("module Main where", proc.stdout)
+        self.assertEqual(
+            len(proc.stdout.splitlines()),
+            len(BIRD_LHS_WITH_BEGIN_MARKER_SRC.splitlines()),
+            "unlit .lhs output must keep line numbers stable",
+        )
+
+    def test_E_lhs_latex_block_with_end_marker_preserved(self) -> None:
+        # Regression for the unlitSource delimiter recognizer: a
+        # \end{code} inside a string literal within a LaTeX code block
+        # must neither erase the code line nor end the block early.
+        drv = need_chain(self)
+        src = self.write("LatexEnd.lhs", LATEX_LHS_WITH_END_MARKER_SRC)
+        proc = self.invoke(drv, ["-E", "-o", "-", str(src)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('main = putStrLn "\\end{code}"', proc.stdout)
+        self.assertNotIn("This is prose", proc.stdout)
+        self.assertNotIn("Trailing prose", proc.stdout)
+        self.assertEqual(
+            len(proc.stdout.splitlines()),
+            len(LATEX_LHS_WITH_END_MARKER_SRC.splitlines()),
+            "unlit .lhs output must keep line numbers stable",
+        )
+
+    def test_E_cpp_pragma_only_fires_on_real_pragma(self) -> None:
+        # hasCppPragma must ignore a bird-track pragma buried in an .hs
+        # comment (no implicit CPP: -E passes the file through verbatim
+        # with the #ifdef probe intact), while a genuine bird-track
+        # pragma in an .lhs file triggers implicit CPP (the probe
+        # resolves to the jvm branch only).
+        drv = need_chain(self)
+        hs = self.write("BirdComment.hs", HS_WITH_BIRD_PRAGMA_COMMENT_SRC)
+        proc = self.invoke(drv, ["-E", "-o", "-", str(hs)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout, HS_WITH_BIRD_PRAGMA_COMMENT_SRC)
+        self.assertIn("#ifdef jvm_HOST_ARCH", proc.stdout)
+        self.assertIn("cpp-on", proc.stdout)
+        self.assertIn("cpp-off", proc.stdout)
+
+        lhs = self.write("BirdPragma.lhs", LHS_WITH_BIRD_PRAGMA_SRC)
+        proc = self.invoke(drv, ["-E", "-o", "-", str(lhs)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("cpp-on", proc.stdout)
+        self.assertNotIn("cpp-off", proc.stdout)
+        self.assertNotIn("#ifdef", proc.stdout)
 
     def test_E_defaults_to_hspp_beside_input(self) -> None:
         drv = need_chain(self)

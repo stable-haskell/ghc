@@ -340,18 +340,22 @@ hasCppPragma path content = any isCppLine (lines content)
 unlitSource :: FilePath -> String -> String
 unlitSource path content
   | not (".lhs" `isSuffixOf` path) = content
-  | "\\begin{code}" `isInfixOf` content = unlines (goLatex False (lines content))
-  | otherwise = unlines (map unlitBird (lines content))
+  | otherwise = unlines (go False (lines content))
   where
-    unlitBird ('>' : ' ' : cs) = cs
-    unlitBird ('>' : cs) = cs
-    unlitBird _ = ""
-    goLatex _ [] = []
-    goLatex inside (line : rest)
-      | "\\begin{code}" `isInfixOf` line = "" : goLatex True rest
-      | "\\end{code}" `isInfixOf` line = "" : goLatex False rest
-      | inside = line : goLatex True rest
-      | otherwise = "" : goLatex False rest
+    isDelim tag s =
+      tag `isPrefixOf` s
+        && all (\c -> isSpace c || c == '%') (drop (length tag) s)
+    isBeginCode line = isDelim "\\begin{code}" (dropWhile isSpace line)
+    isEndCode line = isDelim "\\end{code}" (dropWhile isSpace line)
+    go _ [] = []
+    go inside (line : rest)
+      | not inside && isBeginCode line = "" : go True rest
+      | inside && isEndCode line = "" : go False rest
+      | inside = line : go True rest
+      | otherwise = case line of
+          ('>' : ' ' : cs) -> cs : go False rest
+          ('>' : cs) -> cs : go False rest
+          _ -> "" : go False rest
 
 -- | Verify every caller-controlled input before any staging is
 -- created: all source files exist, every tool path exists, and the
