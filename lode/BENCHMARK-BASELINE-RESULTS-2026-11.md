@@ -164,15 +164,15 @@ Columns as above; each sample is one fresh process launch (no warmup).
 ## Compile mode: build time and artifact size (O1)
 
 Two passes ran (`--compile --compiler all --compile-scope both --artifact
-both`): two passes per cell, `unpruned` and `pruned`, in the campaign
-matrix. `jvm-full-backend` always packages via the
-UpstreamTestsuiteBatchDriver's in-process reachability pruner, so the
-pass-to-pass difference is warm-up, not pruner mode. The first pass pays
-cold frontend/driver startup with overall medians of 2.421 s native
-(`2,421 ms`) and 3.928 s JVM (`3,928 ms`), while the second pass benefits
-from the already-warm FullBackendDriver JVM and OS cache: the per-cell
-table below is the second pass with medians 0.35 s native and 3.49 s JVM
-computed from the shown rows.
+both`): two invocations per cell, labeled `unpruned` and `pruned` in the
+campaign matrix. `jvm-full-backend` always packages via the
+UpstreamTestsuiteBatchDriver's in-process reachability pruner on both
+invocations, so both passes run identical pruning logic (with the second
+invocation running after the first invocation has populated OS caches and
+warmed the `FullBackendDriver` JVM). The first invocation per cell had
+overall medians of 2.421 s native (`2,421 ms`) and 3.928 s JVM (`3,928 ms`),
+while the per-cell table below shows the second invocation per cell with
+medians 0.35 s native and 3.49 s JVM computed from the shown rows.
 
 Per-cell build dir; native = GHC ELF, JVM = self-contained jar
 (≈6491 entries: program classes + RTS + Bouncy Castle + native assets).
@@ -219,7 +219,8 @@ Per-cell build dir; native = GHC ELF, JVM = self-contained jar
 | word-bitops:direct | 0.33 | 3.41 | 9630 | 6491 |
 | word-bitops:wrapper | 0.47 | 3.68 | 9630 | 6491 |
 
-First-pass medians (host-assisted prune, cold build dir, 39 cells):
+First-pass medians (first invocation per cell, using the same in-process
+pruner, cold build dir, 39 cells):
 native-ghc 2.421 s, jvm-full-backend 3.928 s. Native ELF median 12.5 MB;
 JVM jar median 10.9 MB. FFI cell jar carries
 `META-INF/native/libffi_helper.dylib` (entry 6492).
