@@ -2713,6 +2713,7 @@ testPureBoundCorpusAndCli dir = do
             , petjPrune = False
             , petjIncludeDirs = []
             , petjOptLevel = "-O1"
+            , petjExtraFrontendArgs = []
             }
           badEnvelopeSpec = goodEnvelopeSpec { petjOptLevel = "-O3" }
       badFirst <- compileSourcesViaModuleEnvelopePureBytes badEnvelopeSpec [cgrunSrc]

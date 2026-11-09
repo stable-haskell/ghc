@@ -31,6 +31,8 @@ module ExecutableJarAssembler
   , assembleExecutableJarPrunedBytes
   , assembleExecutableJarPrunedCachedBytes
   , assemblePrebuiltUserJarBytes
+  , assembleUserRowsJarBytes
+  , assembleUserRowsJarCachedBytes
   , spliceExtraJarEntries
   , checkClassPlacement
   , depRaws
@@ -668,7 +670,13 @@ spliceExtraJarEntries extraRows jarBytes = do
   entries <- case readZipEntriesRaw jarBytes of
     Left why -> refuse ("cannot read assembled jar: " ++ why)
     Right parsed -> Right parsed
-  let kept = [e | e <- entries, zerPath e /= "META-INF/MANIFEST.MF"]
+  let hasEntry = any (\e -> zerPath e == entryRecordPath) entries
+      -- A library JAR keeps its existing manifest and gains no
+      -- @Main-Class@: only an entry-carrying JAR is re-manifested
+      -- with the launcher class.
+      kept = if hasEntry
+        then [e | e <- entries, zerPath e /= "META-INF/MANIFEST.MF"]
+        else entries
       extras = storedRaws extraRows
       combined = kept ++ extras
       paths = map zerPath combined
@@ -676,7 +684,10 @@ spliceExtraJarEntries extraRows jarBytes = do
     0 -> Right ()
     _ -> refuse "duplicate zip entry across extra assembly sources"
   mapM_ (checkClassPlacement . zerPath) combined
-  case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
+  case writeJarWithManifestRaw
+         (if hasEntry then Just jarMainClass else Nothing)
+         (if hasEntry then manifestExtras else [])
+         combined of
     Left why -> refuse why
     Right bytes -> Right bytes
 
@@ -717,3 +728,142 @@ assemblePrebuiltUserJarBytes spec userJarBytes extraRows = do
     case writeJarWithManifestRaw (Just jarMainClass) manifestExtras combined of
       Left why -> refuse why
       Right bytes -> Right bytes
+
+-- ------------------------------------------------------------ user rows (Class phase products)
+
+-- | The whole-program entry record path: its presence among the user
+-- rows selects an executable JAR, its absence a library JAR.
+entryRecordPath :: FilePath
+entryRecordPath = "META-INF/ghcjvm/entry.json"
+
+-- | A library JAR carries no @Main-Class@, but it still carries a
+-- minimal manifest so the archive stays a conventional JAR. The
+-- writer refuses manifest extras without a main class, so the row is
+-- injected with the user rows (a user-supplied manifest row keeps
+-- precedence and trips the duplicate check instead).
+libraryManifestRow :: (FilePath, BS.ByteString)
+libraryManifestRow = case encodeUtf8 "Manifest-Version: 1.0\r\n" of
+  Right bytes -> ("META-INF/MANIFEST.MF", bytes)
+  Left _ -> ("META-INF/MANIFEST.MF", BS.empty)
+
+-- | Drop the whole-program entry record for a library link: a @-c@
+-- directory of an executable program still carries
+-- @META-INF/ghcjvm/entry.json@, which must never reach a library
+-- JAR (it would re-add @Main-Class@).
+stripEntryForLibrary :: Bool -> [(FilePath, BS.ByteString)] -> [(FilePath, BS.ByteString)]
+stripEntryForLibrary requireEntry rows
+  | requireEntry = rows
+  | otherwise = [(path, bytes) | (path, bytes) <- rows, path /= entryRecordPath]
+
+-- | Inject the library manifest row when the rows carry no entry
+-- record; executable rows pass through unchanged.
+withLibraryManifest :: [(FilePath, BS.ByteString)] -> [(FilePath, BS.ByteString)]
+withLibraryManifest rows
+  | entryRecordPath `elem` map fst rows = rows
+  | "META-INF/MANIFEST.MF" `elem` map fst rows = rows
+  | otherwise = libraryManifestRow : rows
+
+-- | Validate Class-phase product rows (@.class@ / @.link.json@ /
+-- @META-INF/ghcjvm/entry.json@ bytes, as written by @-c@) as stored
+-- entries. When @requireEntry@ holds (executable link), at least one
+-- entry record row must be present; otherwise the rows assemble a
+-- library JAR with no entry point. Every @.class@ row must carry the
+-- @CAFEBABE@ magic; empty paths, duplicate paths and misplaced
+-- classes refuse exactly as in the envelope paths.
+userRowsEntries :: Bool -> [(FilePath, BS.ByteString)] -> Either String [ZipEntryRaw]
+userRowsEntries requireEntry rows = do
+  let effective = stripEntryForLibrary requireEntry rows
+  case effective of
+    [] -> refuse "no user rows given"
+    _ -> Right ()
+  case [path | (path, _) <- effective, null path] of
+    [] -> Right ()
+    _ -> refuse "user row with an empty path"
+  let paths = map fst effective
+  case length paths - Set.size (Set.fromList paths) of
+    0 -> Right ()
+    _ -> refuse "duplicate zip entry across user rows"
+  mapM_ checkUserRow effective
+  case (requireEntry, entryRecordPath `elem` paths) of
+    (True, False) ->
+      refuse "no entry point: user rows carry no META-INF/ghcjvm/entry.json (use --make-lib-jar for a library JAR)"
+    _ -> Right ()
+  mapM_ (checkClassPlacement . fst) effective
+  Right (storedRaws effective)
+  where
+    checkUserRow (path, bytes)
+      | ".class" `isSuffixOf` path = checkClassMagic path bytes
+      | otherwise = Right ()
+    checkClassMagic path bytes
+      | BS.length bytes < 4 = refuse ("not a Java class file (truncated): " ++ path)
+      | BS.index bytes 0 == 0xCA
+        && BS.index bytes 1 == 0xFE
+        && BS.index bytes 2 == 0xBA
+        && BS.index bytes 3 == 0xBE = Right ()
+      | otherwise = refuse ("not a Java class file (bad magic): " ++ path)
+
+-- | Assemble a JAR from Class-phase product rows plus the boot
+-- archive, RTS classes, @bcprov@, native assets and licenses, with
+-- no @java@, @jar@, @javac@, Python or JVM call. Executable when the
+-- rows carry the entry record (@Main-Class@ set), otherwise a
+-- library JAR with no entry point.
+assembleUserRowsJarBytes
+  :: ExecutableJarSpec -> Bool -> [(FilePath, BS.ByteString)] -> IO (Either String BS.ByteString)
+assembleUserRowsJarBytes spec requireEntry rows = do
+  bootBytes <- readInputFile (ejsBootArchiveJar spec)
+  depBytes <- readInputFile (ejsBcprovJar spec)
+  rts <- rtsRaws (ejsRtsClassesDir spec)
+  native <- nativeRaws (ejsNativeDir spec)
+  licenses <- licenseRaws (ejsLicensesDir spec)
+  return $ do
+    boot <- bootBytes >>= bootRaws
+    dep <- depBytes >>= depRaws
+    user <- userRowsEntries requireEntry (withLibraryManifest (stripEntryForLibrary requireEntry rows))
+    rtsEntries <- rts
+    nativeEntries <- native
+    licenseEntries <- licenses
+    let mainClass =
+          if requireEntry && entryRecordPath `elem` map zerPath user then Just jarMainClass else Nothing
+        -- The writer refuses manifest extras without a main class, so
+        -- a library JAR (no entry record) carries no extras.
+        extras = case mainClass of
+          Nothing -> []
+          Just _ -> manifestExtras
+        combined = user ++ boot ++ rtsEntries ++ dep ++ nativeEntries ++ licenseEntries
+        paths = map zerPath combined
+    case length paths - Set.size (Set.fromList paths) of
+      0 -> Right ()
+      _ -> refuse "duplicate zip entry across user-rows assembly sources"
+    mapM_ (checkClassPlacement . zerPath) combined
+    case writeJarWithManifestRaw mainClass extras combined of
+      Left why -> refuse why
+      Right bytes -> Right bytes
+
+-- | Warm-cache variant of 'assembleUserRowsJarBytes', producing
+-- bytes identical to it.
+assembleUserRowsJarCachedBytes
+  :: PreloadedBootCache
+  -> Bool
+  -> [(FilePath, BS.ByteString)]
+  -> Either String BS.ByteString
+assembleUserRowsJarCachedBytes cache requireEntry rows = do
+  user <- userRowsEntries requireEntry (withLibraryManifest (stripEntryForLibrary requireEntry rows))
+  let boot = pbcBootEntries cache
+      rtsEntries = pbcRtsEntries cache
+      dep = pbcDepEntries cache
+      nativeEntries = pbcNativeEntries cache
+      licenseEntries = pbcLicenseEntries cache
+      mainClass =
+        if requireEntry && entryRecordPath `elem` map zerPath user then Just jarMainClass else Nothing
+      extras = case mainClass of
+        Nothing -> []
+        Just _ -> manifestExtras
+      combined = user ++ boot ++ rtsEntries ++ dep ++ nativeEntries ++ licenseEntries
+      paths = map zerPath combined
+  case length paths - Set.size (Set.fromList paths) of
+    0 -> Right ()
+    _ -> refuse "duplicate zip entry across user-rows assembly sources"
+  mapM_ (checkClassPlacement . zerPath) combined
+  case writeJarWithManifestRaw mainClass extras combined of
+    Left why -> refuse why
+    Right bytes -> Right bytes
