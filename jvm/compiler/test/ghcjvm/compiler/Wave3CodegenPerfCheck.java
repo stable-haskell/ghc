@@ -44,6 +44,7 @@ import java.lang.classfile.CodeElement;
 import java.lang.classfile.CodeModel;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
+import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.TypeCheckInstruction;
@@ -86,6 +87,7 @@ public final class Wave3CodegenPerfCheck {
     thunkSpine();
     papDefault();
     deepNest();
+    branchingNest();
     return FAILURES.size();
   }
 
@@ -887,6 +889,157 @@ public final class Wave3CodegenPerfCheck {
       check("w3n: deep nest sums exactly", f.w[0] == 210L, "w0=" + f.w[0]);
     } catch (Throwable t) {
       check("w3n: deep nest compiles and runs", false, t.toString());
+    }
+  }
+
+  // -------------------------------------------- - branching sibling budget
+
+  /** Ten {@code +#} operations over the three level fields: {@code a1+a2+a3+36}. */
+  private static Expr branchLeaf(Ident a1, Ident a2, Ident a3) {
+    List<Ident> ss = new ArrayList<>();
+    for (int i = 0; i < 10; i++) {
+      ss.add(lid("n" + i));
+    }
+    Expr tail = new App(ss.get(9), List.of());
+    List<Arg> lefts = new ArrayList<>();
+    List<Arg> rights = new ArrayList<>();
+    lefts.add(new VarArg(a1));
+    rights.add(new VarArg(a2));
+    lefts.add(new VarArg(ss.get(0)));
+    rights.add(new VarArg(a3));
+    for (int k = 1; k <= 8; k++) {
+      lefts.add(new VarArg(ss.get(k)));
+      rights.add(new LitArg(intLit(Integer.toString(k))));
+    }
+    for (int i = 9; i >= 0; i--) {
+      tail = new CaseE(
+          new OpE(primop("+#"), List.of(lefts.get(i), rights.get(i)),
+              List.of(Rep.INT), null),
+          localBinder(ss.get(i), List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("default", null, null, List.of(), tail)));
+    }
+    return tail;
+  }
+
+  /** One 6-way {@code alg} level over {@code scrut} binding {@code field}, sharing {@code body}. */
+  private static CaseE branchLevel(Ident scrut, Ident binder, Ident field, Expr body) {
+    List<Alt> alts = new ArrayList<>();
+    for (int i = 1; i <= 6; i++) {
+      alts.add(new Alt("data", conIdent("C" + i), null,
+          List.of(localBinder(field, List.of(Rep.INT))), body));
+    }
+    return new CaseE(new App(scrut, List.of()),
+        localBinder(binder, List.of(Rep.LIFTED)),
+        new AltType("alg", 0, null, null), alts);
+  }
+
+  private static int inlineSplits(MethodModel m) {
+    int n = 0;
+    for (CodeElement el : codeOf(m)) {
+      if (el instanceof TypeCheckInstruction t && t.opcode() == Opcode.INSTANCEOF
+          && t.type().asInternalName().equals("ghcjvm/rts/Con")) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  private static int codeLengthBytes(MethodModel m) {
+    if (m.code().isEmpty()) {
+      return 0;
+    }
+    CodeModel code = m.code().get();
+    if (code instanceof CodeAttribute attr) {
+      return attr.codeLength();
+    }
+    return (int) codeSize(m);
+  }
+
+  private static long runBranch(Compiled c, int t1, int t2, int t3) throws Exception {
+    Info entry = linkEntry(c, "branchingNest", 3,
+        List.of("lifted", "lifted", "lifted"), List.of("int"));
+    Fiber f = freshFiber();
+    if (!f.reserve(0, 3)) {
+      throw new IllegalStateException("reserve: " + f.faultMessage());
+    }
+    f.pushInfo(Stop.frame(1, 0));
+    int[] tags = new int[] {t1, t2, t3};
+    for (int i = 0; i < 3; i++) {
+      Info info = Info.constructor("M:C" + tags[i], tags[i], new byte[0]);
+      f.r[i] = Con.make(info, new long[] {(long) tags[i] * 10L}, new Object[0]);
+    }
+    f.next = entry;
+    runToDone(f);
+    return f.w[0];
+  }
+
+  /**
+   * Branching regression ([P1]): a 3-level tree of 6-way {@code alg} cases
+   * ({@code C1}..{@code C6} at each level, 10 {@code +#} operations per
+   * leaf). Without a cumulative per-method inline budget the siblings
+   * re-arm the counter and emit {@code 1 + 6 + 36 = 43} inline splits into
+   * a single method, overflowing the 64 KiB limit; with the cumulative
+   * budget the entry method caps at 3 inline splits and every block method
+   * stays small while all branches evaluate exactly.
+   */
+  private static void branchingNest() {
+    try {
+      Ident branch = gid("branchingNest");
+      Ident x1 = lid("x1");
+      Ident x2 = lid("x2");
+      Ident x3 = lid("x3");
+      Ident a1 = lid("a1");
+      Ident a2 = lid("a2");
+      Ident a3 = lid("a3");
+      Map<String, Constructor> ctors = new LinkedHashMap<>();
+      for (int i = 1; i <= 6; i++) {
+        Ident ci = conIdent("C" + i);
+        ctors.put(ci.key(), new Constructor(ci, null, i, 1, List.of(Rep.INT), null));
+      }
+      Expr leaf = branchLeaf(a1, a2, a3);
+      Expr l3 = branchLevel(x3, lid("bb3"), a3, leaf);
+      Expr l2 = branchLevel(x2, lid("bb2"), a2, l3);
+      Expr l1 = branchLevel(x1, lid("bb1"), a1, l2);
+      Bind b = fun(branch,
+          List.of(localBinder(x1, List.of(Rep.LIFTED)),
+              localBinder(x2, List.of(Rep.LIFTED)),
+              localBinder(x3, List.of(Rep.LIFTED))),
+          List.of(Rep.INT), l1);
+      Compiled c = compileDoc(doc(false, List.of(b), ctors));
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      List<MethodModel> blocks = blockMethods(cm);
+      int maxSplits = 0;
+      for (MethodModel m : blocks) {
+        int n = inlineSplits(m);
+        if (n > maxSplits) {
+          maxSplits = n;
+        }
+      }
+      check("w3b: every block method inlines at most 3 splits", maxSplits <= 3,
+          "maxInlineSplitsPerMethod=" + maxSplits);
+      boolean small = true;
+      int maxLen = 0;
+      for (MethodModel m : blocks) {
+        int len = codeLengthBytes(m);
+        if (len > maxLen) {
+          maxLen = len;
+        }
+        if (len >= 8000) {
+          small = false;
+        }
+      }
+      check("w3b: every block method stays under 8000 bytes", small,
+          "maxCodeLength=" + maxLen);
+      // Leaf answers a1+a2+a3+36 with payload i*10 per Ci.
+      long first = runBranch(c, 1, 2, 3);
+      check("w3b: first branches sum exactly", first == 96L, "got " + first);
+      long last = runBranch(c, 6, 5, 4);
+      check("w3b: last branches sum exactly", last == 186L, "got " + last);
+      long repeat = runBranch(c, 6, 6, 6);
+      check("w3b: repeated branch sums exactly", repeat == 216L, "got " + repeat);
+    } catch (Throwable t) {
+      check("w3b: branching nest compiles and runs", false, t.toString());
     }
   }
 }

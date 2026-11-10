@@ -4667,13 +4667,16 @@ final class Codegen {
 
   /**
    * W3-1: restore the sibling scope snapshot taken before one {@code alg}
-   * alternative. Pattern binders, nested lets/joins, and the inline-case
-   * budget of the just-lowered alternative stay in their (now dead, but
-   * correctly referenced) slots; the next sibling and the default lower
-   * against the pre-alternative scope. Emits no bytecode.
+   * alternative. Pattern binders and nested lets/joins of the just-lowered
+   * alternative stay in their (now dead, but correctly referenced) slots;
+   * the next sibling and the default lower against the pre-alternative
+   * scope. Restores only lexical scope ({@code locals}, {@code repEnv},
+   * {@code joins}, {@code fns}, {@code zeroWidth}) and leaves the
+   * per-method inline-case budget ({@code m.inlinedCases}) cumulative
+   * across the entire method. Emits no bytecode.
    */
   private static void restoreSiblingScope(Method m, Map<String, Local> locals, Map<String, Rep> reps,
-      Map<String, Join> joins, Map<String, LocalFn> fns, Set<String> zeroWidth, int inlinedCases) {
+      Map<String, Join> joins, Map<String, LocalFn> fns, Set<String> zeroWidth) {
     m.locals.clear();
     m.locals.putAll(locals);
     m.repEnv.clear();
@@ -4684,7 +4687,6 @@ final class Codegen {
     m.fns.putAll(fns);
     m.zeroWidth.clear();
     m.zeroWidth.addAll(zeroWidth);
-    m.inlinedCases = inlinedCases;
   }
 
   /**
@@ -4967,13 +4969,13 @@ final class Codegen {
         // W3-1 sibling scoping: pattern binders and nested lowering of one
         // alternative live in fresh slots but must not leak into the next
         // sibling's scope (a shadowed outer name would otherwise resolve to
-        // a dead slot) nor consume its inline-case budget.
+        // a dead slot). The inline-case budget stays cumulative across
+        // siblings: it is a per-method emission counter, not lexical scope.
         Map<String, Local> sibLocals = new HashMap<>(m.locals);
         Map<String, Rep> sibReps = new HashMap<>(m.repEnv);
         Map<String, Join> sibJoins = new HashMap<>(m.joins);
         Map<String, LocalFn> sibFns = new HashMap<>(m.fns);
         Set<String> sibZero = new HashSet<>(m.zeroWidth);
-        int sibInlined = m.inlinedCases;
         for (Alt a : alts) {
           Constructor con = doc.constructors().get(a.con().key());
           if (con == null) {
@@ -4989,10 +4991,10 @@ final class Codegen {
           cb.ifne(next);
           readFields(scrut, con, a.binders(), m);
           expr(a.rhs(), outer, m, null);
-          restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero, sibInlined);
+          restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero);
           cb.labelBinding(next);
         }
-        restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero, sibInlined);
+        restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero);
         if (slot != null) {
           slot.next = deflt;
           slot.outer = outer;
