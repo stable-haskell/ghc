@@ -30,8 +30,87 @@ public final class Capability {
   /**
    * Owner inbox (W1.2 / WE-3). Append under {@link RtsLock#LOCK}; {@link #drainInbox}
    * polls under that lock then applies without holding it across apply (WD-4).
+   *
+   * <p>W3-5b: the deque is a {@link PendingInbox} so every insertion
+   * (owner post, cross-capability forward, migration splice) raises {@link
+   * #inboxPending} at the post site with no change to the posting code. The
+   * dispatcher fast loop reads the volatile instead of polling an empty
+   * queue.
    */
-  final ArrayDeque<Message> inbox = new ArrayDeque<>();
+  final ArrayDeque<Message> inbox = new PendingInbox();
+
+  /**
+   * W3-5b: set whenever a message is offered to {@link #inbox}, cleared when
+   * {@link #drainInbox} starts. Volatile: the post (under {@link RtsLock#LOCK})
+   * release-pairs with the dispatcher's acquire read, so a cross-capability
+   * post is drained at the next block boundary instead of up to 1024 blocks
+   * later. A stale true only costs one extra empty drain, which re-clears it.
+   */
+  volatile boolean inboxPending;
+
+  /** Inbox deque that raises {@link Capability#inboxPending} on insertion. */
+  private final class PendingInbox extends ArrayDeque<Message> {
+    private static final long serialVersionUID = 1L;
+
+    private void raised() {
+      inboxPending = true;
+    }
+
+    @Override
+    public void addFirst(Message m) {
+      super.addFirst(m);
+      raised();
+    }
+
+    @Override
+    public void addLast(Message m) {
+      super.addLast(m);
+      raised();
+    }
+
+    @Override
+    public boolean add(Message m) {
+      boolean r = super.add(m);
+      raised();
+      return r;
+    }
+
+    @Override
+    public boolean offer(Message m) {
+      boolean r = super.offer(m);
+      raised();
+      return r;
+    }
+
+    @Override
+    public boolean offerFirst(Message m) {
+      boolean r = super.offerFirst(m);
+      raised();
+      return r;
+    }
+
+    @Override
+    public boolean offerLast(Message m) {
+      boolean r = super.offerLast(m);
+      raised();
+      return r;
+    }
+
+    @Override
+    public void push(Message m) {
+      super.push(m);
+      raised();
+    }
+
+    @Override
+    public boolean addAll(java.util.Collection<? extends Message> c) {
+      boolean r = super.addAll(c);
+      if (r) {
+        raised();
+      }
+      return r;
+    }
+  }
 
   /**
    * Owning carrier thread for this capability (Addition A / O2T-D1/D2). Bound for
@@ -111,6 +190,9 @@ public final class Capability {
   private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
 
   public void drainInbox() {
+    // W3-5b: clear first so a post that lands mid-drain re-raises the flag;
+    // anything still queued afterwards re-raises it below.
+    inboxPending = false;
     Scheduler s = scheduler;
     if (s == null) {
       return;
@@ -133,6 +215,9 @@ public final class Capability {
           break;
         }
         s.applyInboxMessage(this, msg);
+      }
+      if (!inbox.isEmpty()) {
+        inboxPending = true;
       }
       normal = true;
     } finally {
