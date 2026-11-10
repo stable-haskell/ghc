@@ -109,6 +109,14 @@ public final class Reexec {
    */
   static final String DEFAULT_HEAP_FLAG = "-Xmx1g";
   static final String DEFAULT_CPU_FLAG = "-XX:ActiveProcessorCount=4";
+  /**
+   * W3-6: HotSpot C2 refuses to compile methods above 8000 bytecodes with the
+   * default {@code DontCompileHugeMethods=true}, leaving large generated
+   * Haskell module methods in the interpreter. The exec'd child always
+   * carries the opt-out (a user-supplied {@code DontCompileHugeMethods} of
+   * either polarity wins and suppresses the default).
+   */
+  static final String HUGE_METHODS_FLAG = "-XX:-DontCompileHugeMethods";
   private static final Pattern SIZE_FLAG =
       Pattern.compile("-X(?:mx|ms)[0-9]+[kKmMgGtT]?");
   private static final Pattern CPU_FLAG =
@@ -301,7 +309,24 @@ public final class Reexec {
         }
       }
     }
-    return withDefaultCaps(selected);
+    return withJitDefaults(withDefaultCaps(selected));
+  }
+
+  /**
+   * W3-6: append the huge-methods C2 opt-out to the exec'd child's flags
+   * unless the user already picked a {@code DontCompileHugeMethods} polarity.
+   * Applied here (not in {@link #withDefaultCaps} or {@link #execArgv}, whose
+   * shapes are pinned) so only the real exec argv gains the flag.
+   */
+  static List<String> withJitDefaults(List<String> flags) {
+    for (String flag : flags) {
+      if (flag != null && flag.contains("DontCompileHugeMethods")) {
+        return flags;
+      }
+    }
+    List<String> out = new ArrayList<>(flags);
+    out.add(HUGE_METHODS_FLAG);
+    return List.copyOf(out);
   }
 
   /**

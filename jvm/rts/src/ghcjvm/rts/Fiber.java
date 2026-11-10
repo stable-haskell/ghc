@@ -553,33 +553,45 @@ public final class Fiber implements Stack {
   }
 
   /**
-   * True when the top {@code needed} frames on the current segment are
-   * {@link ApplyFrame}s, allowing multi-argument curried calls to saturate in
-   * place without intermediate PAP allocations or dispatcher bounces.
+   * Number of contiguous {@link ApplyFrame}s on top of the current segment,
+   * capped at {@code max}. Each frame accounts one formal (the marker-only
+   * void frame included); a ref frame with its argument slot missing, a
+   * non-apply frame, a segment link, or the stack bottom stops the walk.
+   * Lets multi-argument curried calls drain whatever the stack already holds:
+   * exact saturation enters in place, a shorter run folds into one combined
+   * PAP instead of one intermediate PAP per frame.
    */
-  boolean canSaturateFromStack(int needed) {
+  int contiguousApplyFrameCount(int max) {
     int p = rsp;
     Object[] stackR = rs;
     Info refFrame = ApplyFrame.ref();
     Info wordFrame = ApplyFrame.word();
     Info voidFrame = ApplyFrame.voidFrame();
-    for (int i = 0; i < needed; i++) {
-      if (p <= 0) {
-        return false;
-      }
+    int n = 0;
+    while (n < max && p > 0) {
       Object top = stackR[p - 1];
       if (top == refFrame) {
         if (p < 2) {
-          return false;
+          break;
         }
         p -= 2;
       } else if (top == wordFrame || top == voidFrame) {
         p -= 1;
       } else {
-        return false;
+        break;
       }
+      n++;
     }
-    return true;
+    return n;
+  }
+
+  /**
+   * True when the top {@code needed} frames on the current segment are
+   * {@link ApplyFrame}s, allowing multi-argument curried calls to saturate in
+   * place without intermediate PAP allocations or dispatcher bounces.
+   */
+  boolean canSaturateFromStack(int needed) {
+    return contiguousApplyFrameCount(needed) >= needed;
   }
 
   /** True if the current segment top is a MaskFrame with the given saved mask. */
@@ -591,11 +603,16 @@ public final class Fiber implements Stack {
   ApStack.FrameSnap resumeSnap() {
     // Async unwind removes segment links; resume at their actual receiver.
     Info receiver = effectiveReceiverInfo(next);
-    long[] words = w.clone();
+    // W3-5a: the snapshot shape stays the full register file (the ApStack
+    // replay, ApStackVal, and bound checks pin the 256/257 geometry), but one
+    // transient ~2 KiB copy is gone: the live word bank is handed to the
+    // FrameSnap, whose constructor clones it defensively before this returns
+    // (single carrier, no interleaving, so no caller-visible aliasing). Only
+    // the +1-receiver ref array is still built fresh here.
     Object[] refs = new Object[r.length + 1];
     System.arraycopy(r, 0, refs, 0, r.length);
     refs[r.length] = receiver;
-    return new ApStack.FrameSnap(AsyncResume.frame(), words, refs);
+    return new ApStack.FrameSnap(AsyncResume.frame(), w, refs);
   }
 
   public int stackDepthWords() {

@@ -672,6 +672,9 @@ def jvm_runtime_argv(java: str, program: Path, profile: str) -> list[str]:
         "--enable-native-access=ALL-UNNAMED",
         "-Dghcjvm.allowUserFfi=true" if profile == "native"
         else "-Dghcjvm.allowUserFfi=false",
+        # W3-6: HotSpot skips C2 for methods above 8000 bytecodes by default;
+        # generated Haskell module methods would run interpreted forever.
+        "-XX:-DontCompileHugeMethods",
         "-Xmx1g", "-jar", str(program),
     ]
 

@@ -48,7 +48,9 @@ public final class Dispatcher {
         case Abi.CONTINUE -> {
           // O2-3: drain before READY→RUNNING so an applyWake cannot leave READY
           // across the rest of this dispatch iteration (park would throw).
-          if (!ALLOW_USER_FFI || ((tick++ & 1023) == 0)) {
+          // W3-5b: a raised inboxPending drains on the next block boundary
+          // instead of waiting for the 1024-tick throttle.
+          if (!ALLOW_USER_FFI || ((tick++ & 1023) == 0) || inboxPending(f)) {
             drainAtSafePoint(f);
           }
           // Inbox drain may commit deliveringAsync on the running fiber; re-check
@@ -68,7 +70,9 @@ public final class Dispatcher {
                 && !f.skipAsyncPoll
                 && f.deferredAsync == null
                 && !f.hasPendingAsync()) {
-              if ((tick++ & 1023) == 0) {
+              // W3-5b: same pending-inbox fast drain as the outer arm; the
+              // volatile read replaces a queue poll on the empty fast path.
+              if ((tick++ & 1023) == 0 || inboxPending(f)) {
                 drainAtSafePoint(f);
                 if (f.deliveringAsync) {
                   status = Abi.RAISE;
@@ -270,6 +274,23 @@ public final class Dispatcher {
       f.r[0] = result;
     }
     return top;
+  }
+
+  /**
+   * Whether the fiber's capability has an undrained inbox (W3-5b fast path:
+   * a volatile read instead of a queue poll; false when the fiber has no
+   * scheduler or names no live capability).
+   */
+  private static boolean inboxPending(Fiber f) {
+    Scheduler s = f.scheduler;
+    if (s == null) {
+      return false;
+    }
+    int id = f.capId;
+    if (id < 0 || id >= s.caps.size()) {
+      return false;
+    }
+    return s.caps.get(id).inboxPending;
   }
 
   /**

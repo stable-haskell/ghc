@@ -20,14 +20,16 @@ public final class AsyncResume extends Code {
   public int run(int label, Fiber f) {
     f.popR();
     Object next = f.popR();
-    Object[] regs = new Object[Abi.REGISTER_CAPACITY];
+    // W3-5a: pop the saved image straight into the banks instead of
+    // round-tripping it through a transient Object[256] (~2 KiB per resume).
+    // Pop order is unchanged (top of the image block first), so the restored
+    // banks are byte-identical to the copying path.
     for (int i = Abi.REGISTER_CAPACITY - 1; i >= 0; i--) {
-      regs[i] = f.popR();
+      f.r[i] = f.popR();
     }
     for (int i = Abi.REGISTER_CAPACITY - 1; i >= 0; i--) {
       f.w[i] = f.popW();
     }
-    System.arraycopy(regs, 0, f.r, 0, regs.length);
     if (next instanceof Info info) {
       f.next = info;
       return Abi.CONTINUE;

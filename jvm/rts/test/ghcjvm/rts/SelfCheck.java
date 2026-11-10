@@ -94,6 +94,9 @@ public final class SelfCheck {
     if (RtsIfaceCheck.run() != 0) {
       FAILURES.add("RtsIfaceCheck");
     }
+    if (Wave3RtsPerfCheck.run() != 0) {
+      FAILURES.add("Wave3RtsPerfCheck");
+    }
     SpecializedConPerfCheck.main(new String[0]);
     // WT-1B: run the FFI MethodHandle check when present. Reflection (never
     // a direct call) keeps this file conflict-free for parallel workers;
