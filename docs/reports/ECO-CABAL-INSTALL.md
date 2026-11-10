@@ -35,7 +35,7 @@ Machine-readable evidence: `.build/eco-cabal-install/results.json`
 | `Cabal-3.17.0.1` (no-CPP batch) | 14 | 14 | — | 0 | 0 | 0 |
 | `cabal-install-solver-3.17.0.0` | 53 | 52 | 7 | 1 | 1 | 0 |
 | `cabal-install-3.17.0.0` (lib) | 33 live of 144 | 33 | 1 | 0 | 0 | 0 |
-| **Total** | **438 listed** | **436 unit + 8 dep = 444 docs** | | | | |
+| **Total** | **438 listed** | **437 unit + 8 dep = 445 docs** | | | | |
 
 - Layer 1 (boot libs): **65/65** compile clean, `rc=0`.
 - `Cabal-syntax`: **139/139**; the representation-polymorphic
@@ -268,7 +268,7 @@ so the provenance stamp below reuses them as-is.
   `compile_unit`, `run_slice`, and the `slices` entry point, and the
   non-empty class-directory digests in `collect_provenance()` and
   `results.json`).
-- `results.json` totals: 438 listed, 444 emitted docs, 11 units,
+- `results.json` totals: 438 listed, 437 emitted unit docs (445 with unique extra dep docs; 575 total across split batches), 11 units,
   7 slices, 7 MATCH, plus the `"provenance"` record (§4).
 - Full per-batch stderr logs under `.build/eco-cabal-install/logs/`.
 
