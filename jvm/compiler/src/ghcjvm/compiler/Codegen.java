@@ -599,6 +599,82 @@ final class Codegen {
    */
   record LocalFn(int label, List<Binder> args, List<Ident> lifted, boolean rec) {}
 
+  private static final Set<String> BLOCK_PRIMOPS =
+      Set.of(
+          "dataToTag#",
+          "dataToTagSmall#",
+          "dataToTagLarge#",
+          "catch#",
+          "maskAsyncExceptions#",
+          "maskUninterruptible#",
+          "unmaskAsyncExceptions#",
+          "atomically#",
+          "seq#",
+          "keepAlive#",
+          "prompt#",
+          "control0#",
+          "finalizeWeak#",
+          "cloneStack#");
+
+  private static boolean isInlineOp(OpE op) {
+    String kind = op.op().k();
+    if ("constructor".equals(kind)) {
+      return true;
+    }
+    return "primop".equals(kind) && !BLOCK_PRIMOPS.contains(op.op().name());
+  }
+
+  /**
+   * True when inlining {@code c}'s alternatives will not duplicate closure or
+   * continuation blocks ({@code LetE} closures, non-tail calls, or
+   * {@code materialize} joins) across the inline fast path and {@code enterThenCase}.
+   */
+  private static boolean allocatesNoBlocks(CaseE c, int depth) {
+    if (depth <= 0 || c.alts().size() > 6) {
+      return false;
+    }
+    for (Alt a : c.alts()) {
+      if (!allocatesNoBlocksExpr(a.rhs(), depth - 1)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean allocatesNoBlocksExpr(Expr e, int depth) {
+    if (depth <= 0) {
+      return false;
+    }
+    return switch (e) {
+      case App ignored -> true;
+      case LitE ignored -> true;
+      case ConE ignored -> true;
+      case OpE op -> isInlineOp(op);
+      case TickE t -> allocatesNoBlocksExpr(t.body(), depth - 1);
+      case LetE l -> {
+        if (l.noEscape()) {
+          yield false;
+        }
+        for (Bind b : l.binds()) {
+          if (!(b.rhs() instanceof ConRhs)) {
+            yield false;
+          }
+        }
+        yield allocatesNoBlocksExpr(l.body(), depth - 1);
+      }
+      case CaseE inner -> {
+        boolean scrutInline = switch (inner.scrut()) {
+          case App a -> a.args().isEmpty();
+          case OpE op -> isInlineOp(op);
+          case LitE ignored -> true;
+          case ConE ignored -> true;
+          default -> false;
+        };
+        yield scrutInline && allocatesNoBlocks(inner, depth);
+      }
+    };
+  }
+
   /** Per-method state. */
   final class Method {
     final CodeBuilder cb;
@@ -636,23 +712,30 @@ final class Codegen {
      */
     String loopJoinKey = null;
     /**
-     * Evaluated-scrutinee fast-path budget (W3-1): true while this method
-     * may inline the WHNF-{@code Con} tag dispatch for an algebraic or
-     * polymorphic case. The slow-path return block always clears it so the
-     * slow subtree is emitted once (linear size, never exponential).
+     * Evaluated-scrutinee fast-path budget (W3-1): true only on top-level
+     * entry methods (and local join/function methods created before any
+     * inline case split). Return blocks, continuation blocks, and blocks
+     * emitted inside an inline split keep {@code false} so slow-path and
+     * continuation subtrees never re-arm inline splitting.
      */
-    boolean allowInlineCase = true;
+    boolean allowInlineCase = false;
     /** Number of inline case splits already emitted into this method. */
     int inlinedCases = 0;
 
     /**
      * Whether an algebraic or polymorphic case may dispatch inline in this
-     * method: allowed while the slow-path flag is set, fewer than three
-     * splits have been emitted here, and the case has at most six
-     * alternatives.
+     * method: allowed while {@link #allowInlineCase} is set, fewer than
+     * three splits have been emitted here, the case is in tail position
+     * with at most six alternatives, and its alternatives do not allocate
+     * child closure/continuation blocks (which would otherwise be duplicated
+     * across the inline fast path and the {@code enterThenCase} slow path).
      */
-    boolean canInlineCase(CaseE c) {
-      return allowInlineCase && inlinedCases < 3 && c.alts().size() <= 6;
+    boolean canInlineCase(CaseE c, Cont outer) {
+      return allowInlineCase
+          && inlinedCases < 3
+          && c.alts().size() <= 6
+          && outer instanceof Tail
+          && allocatesNoBlocks(c, 16);
     }
     /** A local function's lifted free variables: passed again when its self tail call yields. */
     List<Local> loopExtra = List.of();
@@ -1482,6 +1565,7 @@ final class Codegen {
     spec.formalArity = cl.args().size();
     spec.body = cb -> guarded(() -> {
       Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+      m.allowInlineCase = true;
       List<Local> params = new ArrayList<>();
       int wi = 0;
       int ri = 0;
@@ -2371,8 +2455,10 @@ final class Codegen {
       Map<String, Join> joinsForBody = new HashMap<>(scope);
       Map<String, LocalFn> fnsForBody = new HashMap<>(m.fns);
       LocalFunctions known = m.known;
+      boolean allowInline = m.allowInlineCase && m.inlinedCases == 0;
       spec.body = cb -> guarded(() -> {
         Method jm = new Method(cb, joinsForBody, fnsForBody, known);
+        jm.allowInlineCase = allowInline;
         Counter c = new Counter();
         // W3-2: formal parameter slots in jump order (non-void formals only,
         // exactly the order the jump site collects vals in). Free variables
@@ -2486,8 +2572,10 @@ final class Codegen {
       spec.refArgs = lanes[1];
       spec.formalArity = cl.args().size();
       Map<String, LocalFn> fnsForBody = new HashMap<>(scope);
+      boolean allowInline = m.allowInlineCase && m.inlinedCases == 0;
       spec.body = cb -> guarded(() -> {
         Method fm = new Method(cb, Map.of(), fnsForBody, known);
+        fm.allowInlineCase = allowInline;
         Counter c = new Counter();
         List<Local> params = new ArrayList<>();
         for (Binder a : cl.args()) {
@@ -4862,7 +4950,7 @@ final class Codegen {
     }
     if (!entered && (t.equals("alg") || t.equals("poly")) && !vals.isEmpty() && vals.get(0).ref()
         && !noEnter) {
-      if (m.canInlineCase(c)) {
+      if (m.canInlineCase(c, outer)) {
         // W3-1: evaluated-scrutinee fast path. A scrutinee that is already
         // a WHNF Con skips the spill/ENTER/return-block round trip and
         // dispatches inline with every local intact, so a recursive call in

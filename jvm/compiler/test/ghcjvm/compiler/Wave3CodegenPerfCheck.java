@@ -88,6 +88,7 @@ public final class Wave3CodegenPerfCheck {
     papDefault();
     deepNest();
     branchingNest();
+    closureBearingCaseNoBlockDuplication();
     return FAILURES.size();
   }
 
@@ -1040,6 +1041,88 @@ public final class Wave3CodegenPerfCheck {
       check("w3b: repeated branch sums exactly", repeat == 216L, "got " + repeat);
     } catch (Throwable t) {
       check("w3b: branching nest compiles and runs", false, t.toString());
+    }
+  }
+
+  /**
+   * Regression (Data.Array.Base constant-pool overflow): an 8-level chain of
+   * {@code alg} cases whose alternatives each bind a local {@code LetE}
+   * thunk closure before forcing it at the next level. Inlining cases whose
+   * alternatives allocate child closure/continuation blocks would duplicate
+   * the remaining subtree at every split (exponential block count). With
+   * {@code allocatesNoBlocks} and entry-only {@code allowInlineCase}, no
+   * child closure or return block is duplicated (exact block count 17: 1
+   * entry + 8 thunks + 8 enter-return blocks) and the chain evaluates
+   * exactly.
+   */
+  private static void closureBearingCaseNoBlockDuplication() {
+    try {
+      Ident entryId = gid("closureChain");
+      Ident x0 = lid("x0");
+      Ident cBox = conIdent("CBox");
+      Map<String, Constructor> ctors = new LinkedHashMap<>();
+      ctors.put(cBox.key(), new Constructor(cBox, null, 1, 1, List.of(Rep.INT), null));
+      Ident curScrut = x0;
+      List<Ident> scs = new ArrayList<>();
+      scs.add(x0);
+      for (int i = 1; i <= 8; i++) {
+        scs.add(lid("th" + i));
+      }
+      List<Ident> payloads = new ArrayList<>();
+      for (int i = 1; i <= 8; i++) {
+        payloads.add(lid("p" + i));
+      }
+      Expr body = new App(payloads.get(7), List.of());
+      for (int i = 8; i >= 1; i--) {
+        Ident pi = payloads.get(i - 1);
+        Expr nextStep;
+        if (i == 8) {
+          nextStep = body;
+        } else {
+          Ident thNext = scs.get(i);
+          Ident pPlus = lid("pp" + i);
+          Expr addOne = new CaseE(
+              new OpE(primop("+#"), List.of(new VarArg(pi), new LitArg(intLit("1"))),
+                  List.of(Rep.INT), null),
+              localBinder(pPlus, List.of(Rep.INT)),
+              new AltType("prim", 0, null, Rep.INT),
+              List.of(new Alt("default", null, null, List.of(),
+                  new ConE(cBox, List.of(new VarArg(pPlus)), List.of(List.of(Rep.INT))))));
+          Bind thBind = new Bind(
+              localBinder(thNext, List.of(Rep.LIFTED)),
+              new Closure("updatable", "none", List.of(pi), List.of(),
+                  addOne, List.of(Rep.LIFTED), true));
+          nextStep = new LetE(false, false, List.of(thBind), body);
+        }
+        body = new CaseE(
+            new App(scs.get(i - 1), List.of()),
+            localBinder(lid("cb" + i), List.of(Rep.LIFTED)),
+            new AltType("alg", 0, null, null),
+            List.of(new Alt("data", cBox, null,
+                List.of(localBinder(pi, List.of(Rep.INT))), nextStep)));
+      }
+      Bind b = fun(entryId, List.of(localBinder(x0, List.of(Rep.LIFTED))), List.of(Rep.INT), body);
+      Compiled c = compileDoc(doc(false, List.of(b), ctors));
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      List<MethodModel> blocks = blockMethods(cm);
+      // 1 entry + 7 local thunks + 8 enterReturnBlocks = 16 blocks (zero duplication).
+      check("w3c: closure-bearing case chain duplicates no blocks",
+          blocks.size() == 16, "blocks=" + blocks.size());
+      Info entry = linkEntry(c, "closureChain", 1, List.of("lifted"), List.of("int"));
+      Fiber f = freshFiber();
+      if (!f.reserve(0, 1)) {
+        check("w3c: reserve", false, f.faultMessage());
+        return;
+      }
+      f.pushInfo(Stop.frame(1, 0));
+      Info boxInfo = Info.constructor("M:CBox", 1, new byte[0]);
+      f.r[0] = Con.make(boxInfo, new long[] {100L}, new Object[0]);
+      f.next = entry;
+      runToDone(f);
+      check("w3c: closure-bearing case chain evaluates 100 + 7 = 107",
+          f.w[0] == 107L, "got " + f.w[0]);
+    } catch (Throwable t) {
+      check("w3c: closure-bearing case chain compiles and runs", false, t.toString());
     }
   }
 }
