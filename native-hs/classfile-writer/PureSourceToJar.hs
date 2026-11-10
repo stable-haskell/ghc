@@ -33,6 +33,12 @@ module PureSourceToJar
   , isHsInput
   , isJstgInput
   , isClassInput
+  , isJavaInput
+  , isJarInput
+  , isCabalInput
+  , compileJavaSourcesPure
+  , collectJarRowsPure
+  , readPrebuiltClassRowsPure
   , targetCppDefines
   , hasCppPragma
   , unlitSource
@@ -48,7 +54,7 @@ module PureSourceToJar
 import qualified Data.ByteString as BS
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (forM)
-import Data.Char (isAlphaNum, isSpace)
+import Data.Char (isAlphaNum, isDigit, isSpace)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
 import System.Info (os)
 import System.Directory
@@ -65,7 +71,7 @@ import System.Directory
   )
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
-import System.FilePath ((</>), replaceExtension, takeDirectory, takeFileName, (<.>))
+import System.FilePath ((</>), replaceExtension, searchPathSeparator, takeDirectory, takeFileName, (<.>))
 import System.IO (hClose, openTempFile)
 import qualified System.Process as Process
 import Jstg.Ast (AstDoc (astModule, astUnit), readAstDoc)
@@ -87,7 +93,12 @@ import ExecutableJarAssembler
   , assembleUserRowsJarCachedBytes
   , spliceExtraJarEntries
   )
-import JarWriter (decodeNameBytes, encodeUtf8)
+import JarWriter
+  ( ZipEntryRaw (..)
+  , decodeNameBytes
+  , encodeUtf8
+  , readZipEntriesRaw
+  )
 
 -- | Inputs for one fresh source-to-JAR compilation. Paths are host
 -- paths; hashes are carried into the envelope, never computed.
@@ -313,6 +324,22 @@ isJstgInput p = ".jstg.json" `isSuffixOf` p || ".jstg" `isSuffixOf` p
 -- | Whether a path is a Class phase product input.
 isClassInput :: FilePath -> Bool
 isClassInput p = ".class" `isSuffixOf` p
+
+-- | Whether a path is a Java source input, compiled for the target
+-- VM with @javac --release <jvm-target>@ before the JAR link.
+isJavaInput :: FilePath -> Bool
+isJavaInput p = ".java" `isSuffixOf` p
+
+-- | Whether a path is a prebuilt Java archive input: its entries
+-- (except the manifest the assembler regenerates) merge into the
+-- linked JAR, and its path joins the @javac@ classpath.
+isJarInput :: FilePath -> Bool
+isJarInput p = ".jar" `isSuffixOf` p
+
+-- | Whether a path is a Cabal package description carrying
+-- @jvm-sources:@ entries (resolved by 'CabalJvmSources').
+isCabalInput :: FilePath -> Bool
+isCabalInput p = ".cabal" `isSuffixOf` p
 
 -- | Whether a Haskell source enables CPP itself through a
 -- @{-# LANGUAGE CPP #-}@ pragma (single-line form; multi-line
@@ -1596,3 +1623,187 @@ assembleRowsWithBootCachePureBytes spec mCache requireEntry rows = do
       , ejsNativeDir = petjNativeDir spec
       , ejsLicensesDir = petjLicensesDir spec
       }
+
+-- ------------------------------------------------------------ Java sources and prebuilt rows
+
+-- | Validate a @-fjvm-target=<N>@ release: digits only and @N >= 25@
+-- (the Java 25 baseline; lexicographic comparison is numeric on
+-- equal-length digit strings).
+parseJvmRelease :: String -> Either String String
+parseJvmRelease raw
+  | null raw =
+      Left "bad -fjvm-target=<N>: empty (want a Java release >= 25, for example -fjvm-target=25)"
+  | not (all isDigit raw) =
+      Left ("bad -fjvm-target=<N>: not a release number: " ++ raw)
+  | length raw == 1 || (length raw == 2 && raw < "25") =
+      Left ("bad -fjvm-target=<N>: releases below 25 are refused: " ++ raw)
+  | otherwise = Right raw
+
+-- | Compile @.java@ sources for the target VM with @javac
+-- @--release <release>@: the classpath carries the RTS jar (or RTS
+-- classes directory when the jar is absent), the @-fjvm-cp@ entries
+-- and the staged @.jar@\/@.class-dir@ inputs, and the compiled
+-- @.class@ files (including @Foo$Bar.class@ inner classes and
+-- @pkg/Foo.class@ package rows) are collected under their
+-- package-relative paths from an owned @-d@ stage directory.
+compileJavaSourcesPure
+  :: PureEnvelopeToJarSpec
+  -> String
+  -> [FilePath]
+  -> [FilePath]
+  -> [FilePath]
+  -> IO (Either String [(FilePath, BS.ByteString)])
+compileJavaSourcesPure spec release extraCp stagedInputs javaFiles =
+  case parseJvmRelease release of
+    Left why -> return (Left ("pure java-to-class: " ++ why))
+    Right rel -> case javaFiles of
+      [] -> return (Left "pure java-to-class: no .java files given")
+      _ -> do
+        missingSrc <- findMissingFiles javaFiles
+        case missingSrc of
+          Just bad -> return (Left ("pure java-to-class: Java source file is missing: " ++ bad))
+          Nothing -> do
+            mJavac <- findExecutable "javac"
+            case mJavac of
+              Nothing -> return (Left "pure java-to-class: cannot locate javac on PATH (needed to compile .java inputs)")
+              Just javac -> do
+                rtsExists <- doesDirectoryExist (petjRtsClassesDir spec)
+                if not rtsExists
+                  then return (Left ("pure java-to-class: rts dir is missing: " ++ petjRtsClassesDir spec))
+                  else do
+                    let rtsJar = takeDirectory (petjRtsClassesDir spec) </> "ghc-jvm-rts.jar"
+                    rtsJarExists <- doesFileExist rtsJar
+                    missingCp <- findMissingPaths extraCp
+                    case missingCp of
+                      Just bad -> return (Left ("pure java-to-class: -fjvm-cp entry is missing: " ++ bad))
+                      Nothing -> do
+                        absResult <- forM (javaFiles ++ extraCp ++ stagedInputs) absolutizePath
+                        case sequence absResult of
+                          Left why -> return (Left ("pure java-to-class: " ++ why))
+                          Right absPaths -> do
+                            let count = length javaFiles
+                                absJava = take count absPaths
+                                absRest = drop count absPaths
+                                cpEntries = nub
+                                  ([rtsJar | rtsJarExists]
+                                    ++ [petjRtsClassesDir spec]
+                                    ++ absRest)
+                                cpArgs = case [p | p <- cpEntries, not (null p)] of
+                                  [] -> []
+                                  entries -> ["-cp", joinCp entries]
+                            bracket mintStage cleanupStage $ \stageDir ->
+                              runJavac javac rel cpArgs stageDir absJava
+  where
+    findMissingFiles :: [FilePath] -> IO (Maybe FilePath)
+    findMissingFiles [] = return Nothing
+    findMissingFiles (p : rest) = do
+      exists <- doesFileExist p
+      if exists then findMissingFiles rest else return (Just p)
+    findMissingPaths :: [FilePath] -> IO (Maybe FilePath)
+    findMissingPaths [] = return Nothing
+    findMissingPaths (p : rest) = do
+      isFile <- doesFileExist p
+      isDir <- doesDirectoryExist p
+      if isFile || isDir then findMissingPaths rest else return (Just p)
+    absolutizePath :: FilePath -> IO (Either String FilePath)
+    absolutizePath p = do
+      result <- try (makeAbsolute p) :: IO (Either IOException FilePath)
+      case result of
+        Left err -> return (Left ("cannot resolve path " ++ p ++ ": " ++ show err))
+        Right absPath -> return (Right absPath)
+    joinCp :: [FilePath] -> String
+    joinCp [] = ""
+    joinCp [single] = single
+    joinCp (entry : rest) = entry ++ [searchPathSeparator] ++ joinCp rest
+    runJavac :: FilePath -> String -> [String] -> FilePath -> [FilePath] -> IO (Either String [(FilePath, BS.ByteString)])
+    runJavac javac rel cpArgs stageDir absJava = do
+      let args = ["--release", rel] ++ cpArgs ++ ["-d", stageDir] ++ absJava
+          cp = (Process.proc javac args)
+            { Process.cwd = Just stageDir
+            , Process.close_fds = True
+            }
+      result <- try (Process.readCreateProcessWithExitCode cp "") ::
+        IO (Either IOException (ExitCode, String, String))
+      case result of
+        Left err -> return (Left ("pure java-to-class: javac spawn failed: " ++ show err))
+        Right (exitCode, stdoutText, stderrText) -> case exitCode of
+          ExitSuccess -> collectJavaClasses stageDir ""
+          _ -> return (Left ("pure java-to-class: javac failed: " ++ take 8000
+            (stderrText ++ (if null stdoutText then "" else "\n" ++ stdoutText))))
+    collectJavaClasses :: FilePath -> FilePath -> IO (Either String [(FilePath, BS.ByteString)])
+    collectJavaClasses root rel = do
+      let dir = if null rel then root else root </> rel
+      namesResult <- try (listDirectory dir) :: IO (Either IOException [FilePath])
+      case namesResult of
+        Left err -> return (Left ("pure java-to-class: cannot list javac output " ++ dir ++ ": " ++ show err))
+        Right names -> do
+          results <- forM (sort names) $ \name -> do
+            let relPath = if null rel then name else rel ++ "/" ++ name
+                full = root </> relPath
+            isDir <- doesDirectoryExist full
+            isFile <- doesFileExist full
+            case (isDir, isFile) of
+              (True, _) -> collectJavaClasses root relPath
+              (False, True)
+                | ".class" `isSuffixOf` name -> do
+                    bytesResult <- try (BS.readFile full) :: IO (Either IOException BS.ByteString)
+                    case bytesResult of
+                      Left err -> return (Left ("pure java-to-class: cannot read " ++ full ++ ": " ++ show err) :: Either String [(FilePath, BS.ByteString)])
+                      Right bytes -> return (Right [(toUnix relPath, bytes)])
+                | otherwise -> return (Left ("pure java-to-class: unexpected javac output (want only .class): " ++ full) :: Either String [(FilePath, BS.ByteString)])
+              _ -> return (Left ("pure java-to-class: not a regular file: " ++ full) :: Either String [(FilePath, BS.ByteString)])
+          case sequence results of
+            Left why -> return (Left why)
+            Right nested ->
+              let rows = concat nested
+              in case [path | (path, _) <- rows, ".class" `isSuffixOf` path] of
+                [] -> return (Left "pure java-to-class: javac produced no classes")
+                _ -> return (Right rows)
+    toUnix = map (\c -> if c == '\\' then '/' else c)
+
+-- | Collect rows from prebuilt @.jar@ inputs: every entry except the
+-- manifest the assembler regenerates merges into the linked JAR.
+collectJarRowsPure :: [FilePath] -> IO (Either String [(FilePath, BS.ByteString)])
+collectJarRowsPure [] = return (Right [])
+collectJarRowsPure jars = do
+  results <- forM jars $ \jar -> do
+    bytesResult <- try (BS.readFile jar) :: IO (Either IOException BS.ByteString)
+    case bytesResult of
+      Left err -> return (Left ("pure jar-to-rows: cannot read " ++ jar ++ ": " ++ show err) :: Either String [(FilePath, BS.ByteString)])
+      Right bytes -> case readZipEntriesRaw bytes of
+        Left why -> return (Left ("pure jar-to-rows: unreadable jar " ++ jar ++ ": " ++ why) :: Either String [(FilePath, BS.ByteString)])
+        Right entries -> return (Right
+          [(zerPath entry, zerPayload entry)
+          | entry <- entries, zerPath entry /= "META-INF/MANIFEST.MF"])
+  case sequence results of
+    Left why -> return (Left why)
+    Right nested ->
+      let rows = concat nested
+      in case rows of
+        [] -> return (Left "pure jar-to-rows: no entries among the .jar inputs")
+        _ -> return (Right rows)
+
+-- | Read prebuilt @.class@ rows (@(rowPath, diskPath)@ pairs, for
+-- example @jvm-sources@ entries resolved relative to their @.cabal@
+-- file): every entry must carry the @CAFEBABE@ magic.
+readPrebuiltClassRowsPure :: [(FilePath, FilePath)] -> IO (Either String [(FilePath, BS.ByteString)])
+readPrebuiltClassRowsPure [] = return (Right [])
+readPrebuiltClassRowsPure pairs = do
+  results <- forM pairs $ \(rowPath, diskPath) -> do
+    bytesResult <- try (BS.readFile diskPath) :: IO (Either IOException BS.ByteString)
+    case bytesResult of
+      Left err -> return (Left ("pure class-rows: cannot read " ++ diskPath ++ ": " ++ show err) :: Either String (FilePath, BS.ByteString))
+      Right bytes -> return (checkMagic rowPath bytes)
+  return (sequence results)
+  where
+    checkMagic rowPath bytes
+      | BS.length bytes < 4 =
+          Left ("pure class-rows: not a Java class file (truncated): " ++ rowPath)
+      | BS.index bytes 0 == 0xCA
+        && BS.index bytes 1 == 0xFE
+        && BS.index bytes 2 == 0xBA
+        && BS.index bytes 3 == 0xBE =
+          Right (toUnix rowPath, bytes)
+      | otherwise =
+          Left ("pure class-rows: not a Java class file (bad magic): " ++ rowPath)
+    toUnix = map (\c -> if c == '\\' then '/' else c)
