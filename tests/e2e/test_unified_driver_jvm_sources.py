@@ -48,6 +48,13 @@ HELLO_MAIN_SRC = (
     'main = putStrLn "Hello JVM!"\n'
 )
 
+HELLO_LHS_SRC = (
+    "> -- SPDX-License-Identifier: Apache-2.0\n"
+    "> module Main where\n"
+    "> main :: IO ()\n"
+    '> main = putStrLn "Hello JVM!"\n'
+)
+
 CABAL_MAIN_SRC = (
     "-- SPDX-License-Identifier: Apache-2.0\n"
     "module Main where\n"
@@ -293,6 +300,14 @@ class UnifiedDriverJvmSources(unittest.TestCase):
             self.write(entry, "placeholder")
         return self.base / "pkg"
 
+    def symlink_drv(self, drv: str, name: str) -> str:
+        """A bindist symlink (e.g. jvm-unknown-java25-graal-ghc -> drv)."""
+        link = self.base / name
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        link.symlink_to(drv)
+        return str(link)
+
     def assert_run_ok(
         self, java: str, jar: Path, expected: str
     ) -> None:
@@ -328,10 +343,10 @@ class UnifiedDriverJvmSources(unittest.TestCase):
     def test_print_spelling1_graal(self) -> None:
         drv = need_driver(self)
         pkg = self.write_cabal_tree(SPELLING1_CABAL)
+        graal_drv = self.symlink_drv(drv, "jvm-unknown-java25-graal-ghc")
         proc = self.invoke(
-            drv,
-            ["--print-cabal-jvm-sources", "pkg.cabal",
-             "--target=jvm-unknown-java25-graal"],
+            graal_drv,
+            ["--print-cabal-jvm-sources", "pkg.cabal"],
             cwd=pkg,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -340,22 +355,25 @@ class UnifiedDriverJvmSources(unittest.TestCase):
             ["common/Support.class", "graal/Vm.class"],
         )
 
-    def test_print_spelling1_graal_via_cabal_os(self) -> None:
-        # The explicit --cabal-os spell selects the graal file even
-        # when the target triple is vanilla.
+    def test_print_runtime_abi_flags_refused(self) -> None:
+        # UNIFIED-DESIGN.md line 127: neither lets the vanilla compiler
+        # swap the file in with a flag.
         drv = need_driver(self)
         pkg = self.write_cabal_tree(SPELLING1_CABAL)
-        proc = self.invoke(
-            drv,
-            ["--print-cabal-jvm-sources", "pkg.cabal",
-             "--cabal-os=java25-graal", "--cabal-abi=graal"],
-            cwd=pkg,
-        )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(
-            proc.stdout.split(),
-            ["common/Support.class", "graal/Vm.class"],
-        )
+        for args in (
+            ["--target=jvm-unknown-java25-graal"],
+            ["--target", "jvm-unknown-java25-graal"],
+            ["--cabal-abi=graal"],
+            ["--cabal-os=java25-graal"],
+        ):
+            with self.subTest(args=args):
+                proc = self.invoke(
+                    drv,
+                    ["--print-cabal-jvm-sources", "pkg.cabal", *args],
+                    cwd=pkg,
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("refuses", proc.stderr)
 
     def test_print_spelling2_vanilla(self) -> None:
         drv = need_driver(self)
@@ -372,9 +390,10 @@ class UnifiedDriverJvmSources(unittest.TestCase):
     def test_print_spelling2_graal(self) -> None:
         drv = need_driver(self)
         pkg = self.write_cabal_tree(SPELLING2_CABAL)
+        graal_drv = self.symlink_drv(drv, "jvm-unknown-java25-graal-ghc")
         proc = self.invoke(
-            drv,
-            ["--print-cabal-jvm-sources", "pkg.cabal", "--cabal-abi=graal"],
+            graal_drv,
+            ["--print-cabal-jvm-sources", "pkg.cabal"],
             cwd=pkg,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -388,9 +407,10 @@ class UnifiedDriverJvmSources(unittest.TestCase):
         # only the shared entry survives.
         drv = need_driver(self)
         pkg = self.write_cabal_tree(SPELLING2_CABAL)
+        prof_drv = self.symlink_drv(drv, "jvm-unknown-java25-prof-ghc")
         proc = self.invoke(
-            drv,
-            ["--print-cabal-jvm-sources", "pkg.cabal", "--cabal-abi=prof"],
+            prof_drv,
+            ["--print-cabal-jvm-sources", "pkg.cabal"],
             cwd=pkg,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -402,23 +422,30 @@ class UnifiedDriverJvmSources(unittest.TestCase):
         drv = need_driver(self)
         cab = self.write(
             "pkg.cabal",
-            "if arch(jvm) && !abi(graal)\n"
+            "cabal-version: 2.4\n"
+            "name: demo\n"
+            "version: 0.1\n"
+            "if arch(jvm) && os(java25) && !abi(graal)\n"
             "  jvm-sources: common/Support.class\n"
-            "if arch(jvm) && abi(vanilla)\n"
+            "if arch(jvm) && os(java25) && abi(vanilla)\n"
             "  jvm-sources: stock/Vm.class\n",
         )
         self.write("common/Support.class", "placeholder")
         self.write("stock/Vm.class", "placeholder")
-        for abi, want in (
-            ("vanilla", ["common/Support.class", "stock/Vm.class"]),
-            ("graal", []),
-            ("prof", ["common/Support.class"]),
-        ):
-            with self.subTest(abi=abi):
+        cases = (
+            ("jvm-unknown-java25-ghc", ["common/Support.class", "stock/Vm.class"]),
+            ("jvm-unknown-java25-graal-ghc", []),
+            ("jvm-unknown-java25-prof-ghc", ["common/Support.class"]),
+        )
+        for bindist, want in cases:
+            with self.subTest(bindist=bindist):
+                if bindist == "jvm-unknown-java25-ghc":
+                    use_drv = drv
+                else:
+                    use_drv = self.symlink_drv(drv, bindist)
                 proc = self.invoke(
-                    drv,
-                    ["--print-cabal-jvm-sources", "pkg.cabal",
-                     f"--cabal-abi={abi}"],
+                    use_drv,
+                    ["--print-cabal-jvm-sources", "pkg.cabal"],
                 )
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertEqual(proc.stdout.split(), want)
@@ -511,10 +538,10 @@ class UnifiedDriverJvmSources(unittest.TestCase):
             proc.stdout.split(),
             ["common/Support.class", "stock/Vm.class"],
         )
+        graal_drv = self.symlink_drv(drv, "jvm-unknown-java25-graal-ghc")
         proc = self.invoke(
-            drv,
-            ["--print-cabal-jvm-sources", "pkg.cabal",
-             "--target=jvm-unknown-java25-graal"],
+            graal_drv,
+            ["--print-cabal-jvm-sources", "pkg.cabal"],
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(
@@ -616,7 +643,10 @@ class UnifiedDriverJvmSources(unittest.TestCase):
         src = self.write("Main.hs", HELLO_MAIN_SRC)
         for args, marker in (
             (["--cabal-abi=bogus"], "--cabal-abi"),
+            (["--cabal-abi=graal"], "--cabal-abi"),
             (["--cabal-os=linux"], "--cabal-os"),
+            (["--cabal-os=java25-graal"], "--cabal-os"),
+            (["--target=jvm-unknown-java25-graal"], "--target"),
             (["--cabal-flag==oops"], "--cabal-flag"),
         ):
             with self.subTest(args=args):
@@ -783,6 +813,7 @@ class UnifiedDriverJvmSources(unittest.TestCase):
     def write_prebuilt_tree(self) -> Path:
         """pkg/ with Main.hs, a .java entry and a prebuilt .class entry."""
         pkg = self.base / "pkg"
+        pkg.mkdir(parents=True, exist_ok=True)
         (pkg / "Main.hs").write_text(CABAL_MAIN_SRC, encoding="utf-8")
         (pkg / "pkg.cabal").write_text(
             "cabal-version: 2.4\n"
@@ -795,6 +826,7 @@ class UnifiedDriverJvmSources(unittest.TestCase):
             "    jvm-sources: common/Support.class\n",
             encoding="utf-8",
         )
+        (pkg / "java" / "demo").mkdir(parents=True, exist_ok=True)
         (pkg / "java" / "demo" / "Demo.java").write_text(
             DEMO_JAVA_SRC, encoding="utf-8"
         )
@@ -896,40 +928,89 @@ class UnifiedDriverJvmSources(unittest.TestCase):
                 self.assertIn("common/Support.class", names)
 
     def test_cabal_graal_selects_graal_entry(self) -> None:
-        # --target=jvm-unknown-java25-graal swaps the stock entry for
-        # the graal entry at link time too.
+        # A jvm-unknown-java25-graal-ghc symlink swaps the stock entry
+        # for the graal entry. Both stock/Vm.class and graal/Vm.class
+        # carry the SAME binary name vm/Vm, so they install at
+        # vm/Vm.class (never stock/Vm.class); a jvm-sources .java
+        # caller references both prebuilt classes.
         drv = need_chain(self)
         javac = find_javac(self)
         env = jdk_env(self, javac)
         pkg = self.base / "pkg"
+        pkg.mkdir(parents=True, exist_ok=True)
         (pkg / "Main.hs").write_text(CABAL_MAIN_SRC, encoding="utf-8")
-        (pkg / "pkg.cabal").write_text(SPELLING1_CABAL, encoding="utf-8")
-        sources = {
-            "common": SUPPORT_JAVA_SRC,
-            "stock": (
-                "package stock;\n"
-                "public class Vm {\n"
-                "  public static String vm() { return \"stock\"; }\n"
-                "}\n"
-            ),
-            "graal": (
-                "package graal;\n"
-                "public class Vm {\n"
-                "  public static String vm() { return \"graal\"; }\n"
-                "}\n"
-            ),
-        }
-        for sub, src in sources.items():
-            cls = "Support" if sub == "common" else "Vm"
+        (pkg / "pkg.cabal").write_text(
+            "cabal-version: 2.4\n"
+            "name: demo\n"
+            "version: 0.1\n"
+            "if arch(jvm)\n"
+            "  jvm-sources: common/Support.class\n"
+            "  jvm-sources: caller/Caller.java\n"
+            "if arch(jvm) && os(java25)\n"
+            "  jvm-sources: stock/Vm.class\n"
+            "if arch(jvm) && os(java25-graal)\n"
+            "  jvm-sources: graal/Vm.class\n",
+            encoding="utf-8",
+        )
+        stock_src = (
+            "package vm;\n"
+            "public final class Vm {\n"
+            "  public static String tag() { return \"stock\"; }\n"
+            "}\n"
+        )
+        graal_src = (
+            "package vm;\n"
+            "public final class Vm {\n"
+            "  public static String tag() { return \"graal\"; }\n"
+            "}\n"
+        )
+        # Compile each Vm (binary vm/Vm) once, then place the same
+        # binary at stock/Vm.class and graal/Vm.class in the tree.
+        for sub, src in (("stock", stock_src), ("graal", graal_src)):
             srcdir = pkg / "src" / sub
-            srcdir.mkdir(parents=True)
-            (srcdir / f"{cls}.java").write_text(src, encoding="utf-8")
+            srcdir.mkdir(parents=True, exist_ok=True)
+            (srcdir / "Vm.java").write_text(src, encoding="utf-8")
+            outdir = self.base / f"vm-out-{sub}"
+            outdir.mkdir(parents=True, exist_ok=True)
             cp = subprocess.run(
-                [javac, "--release", "25", "-d", str(pkg),
-                 str(srcdir / f"{cls}.java")],
+                [javac, "--release", "25", "-d", str(outdir),
+                 str(srcdir / "Vm.java")],
                 capture_output=True, text=True, timeout=QUICK_TIMEOUT, env=env,
             )
             self.assertEqual(cp.returncode, 0, cp.stderr)
+            built = outdir / "vm" / "Vm.class"
+            self.assertTrue(built.is_file())
+            dest = pkg / sub / "Vm.class"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(built.read_bytes())
+        # common/Support.class prebuilt.
+        sup_src = self.base / "sup-src"
+        (sup_src / "common").mkdir(parents=True, exist_ok=True)
+        (sup_src / "common" / "Support.java").write_text(
+            SUPPORT_JAVA_SRC, encoding="utf-8"
+        )
+        sup_out = self.base / "sup-out"
+        sup_out.mkdir(parents=True, exist_ok=True)
+        cp = subprocess.run(
+            [javac, "--release", "25", "-d", str(sup_out),
+             str(sup_src / "common" / "Support.java")],
+            capture_output=True, text=True, timeout=QUICK_TIMEOUT, env=env,
+        )
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+        dest_sup = pkg / "common" / "Support.class"
+        dest_sup.parent.mkdir(parents=True, exist_ok=True)
+        dest_sup.write_bytes((sup_out / "common" / "Support.class").read_bytes())
+        # Caller.java references both prebuilt classes.
+        caller_dir = pkg / "caller"
+        caller_dir.mkdir(parents=True, exist_ok=True)
+        (caller_dir / "Caller.java").write_text(
+            "package caller;\n"
+            "public class Caller {\n"
+            "  public static String call() { return vm.Vm.tag() + common.Support.tag(); }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        # Vanilla link: vm/Vm.class is the stock implementation.
         vanilla_jar = self.base / "vanilla.jar"
         proc = self.invoke(
             drv,
@@ -940,24 +1021,46 @@ class UnifiedDriverJvmSources(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         names = self.assert_valid_jar(vanilla_jar)
         self.assertIn("common/Support.class", names)
-        self.assertIn("stock/Vm.class", names)
+        self.assertIn("vm/Vm.class", names)
+        self.assertIn("caller/Caller.class", names)
+        self.assertNotIn("stock/Vm.class", names)
         self.assertNotIn("graal/Vm.class", names)
+        # Graal link via symlink: vm/Vm.class is the graal implementation.
+        graal_drv = self.symlink_drv(drv, "jvm-unknown-java25-graal-ghc")
         graal_jar = self.base / "graal.jar"
         proc = self.invoke(
-            drv,
+            graal_drv,
             ["-o", str(graal_jar), str(pkg / "Main.hs"),
-             "--cabal-jvm-sources", str(pkg / "pkg.cabal"),
-             "--target=jvm-unknown-java25-graal"],
+             "--cabal-jvm-sources", str(pkg / "pkg.cabal")],
             cwd=pkg, timeout=LINK_TIMEOUT, env=env,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         names = self.assert_valid_jar(graal_jar)
         self.assertIn("common/Support.class", names)
-        self.assertIn("graal/Vm.class", names)
+        self.assertIn("vm/Vm.class", names)
+        self.assertIn("caller/Caller.class", names)
         self.assertNotIn("stock/Vm.class", names)
+        self.assertNotIn("graal/Vm.class", names)
+        with zipfile.ZipFile(vanilla_jar) as zf:
+            vanilla_vm = zf.read("vm/Vm.class")
+        with zipfile.ZipFile(graal_jar) as zf:
+            graal_vm = zf.read("vm/Vm.class")
+        self.assertNotEqual(vanilla_vm, graal_vm)
+        # -c staging installs at the binary path too.
+        vanilla_classes = self.base / "vanilla-classes"
+        proc = self.invoke(
+            drv,
+            ["-c", "--cabal-jvm-sources", str(pkg / "pkg.cabal"),
+             "-odir", str(vanilla_classes)],
+            cwd=pkg, timeout=EMIT_TIMEOUT, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue((vanilla_classes / "vm" / "Vm.class").is_file())
+        self.assertFalse((vanilla_classes / "stock" / "Vm.class").exists())
 
     def test_jar_input_links(self) -> None:
-        # A prebuilt .jar input merges its entries into the linked JAR.
+        # A prebuilt .jar input merges its entries into the linked JAR,
+        # for both STORED and DEFLATED (compressed) entries.
         drv = need_chain(self)
         javac = find_javac(self)
         env = jdk_env(self, javac)
@@ -975,21 +1078,26 @@ class UnifiedDriverJvmSources(unittest.TestCase):
             capture_output=True, text=True, timeout=QUICK_TIMEOUT, env=env,
         )
         self.assertEqual(cp.returncode, 0, cp.stderr)
-        helper_jar = self.base / "helper.jar"
-        with zipfile.ZipFile(helper_jar, "w", zipfile.ZIP_STORED) as zf:
-            for path in sorted(helpclasses.rglob("*.class")):
-                zf.write(path, path.relative_to(helpclasses).as_posix())
         self.write("Main.hs", HELLO_MAIN_SRC)
-        app = self.base / "app.jar"
-        proc = self.invoke(
-            drv, ["-o", str(app), "Main.hs", str(helper_jar)],
-            timeout=LINK_TIMEOUT, env=env,
-        )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        names = self.assert_valid_jar(app)
-        self.assertIn("demo/Demo.class", names)
-        self.assertIn("demo/Demo$Inner.class", names)
-        self.assert_run_ok(java, app, "Hello JVM!\n")
+        for method, suffix in (
+            (zipfile.ZIP_STORED, "stored"),
+            (zipfile.ZIP_DEFLATED, "deflated"),
+        ):
+            with self.subTest(method=suffix):
+                helper_jar = self.base / f"helper-{suffix}.jar"
+                with zipfile.ZipFile(helper_jar, "w", method) as zf:
+                    for path in sorted(helpclasses.rglob("*.class")):
+                        zf.write(path, path.relative_to(helpclasses).as_posix())
+                app = self.base / f"app-{suffix}.jar"
+                proc = self.invoke(
+                    drv, ["-o", str(app), "Main.hs", str(helper_jar)],
+                    timeout=LINK_TIMEOUT, env=env,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                names = self.assert_valid_jar(app)
+                self.assertIn("demo/Demo.class", names)
+                self.assertIn("demo/Demo$Inner.class", names)
+                self.assert_run_ok(java, app, "Hello JVM!\n")
 
     # -- compile-level negative and regression legs ------------------
 
@@ -1053,6 +1161,212 @@ class UnifiedDriverJvmSources(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue((classes / "demo" / "Demo.class").is_file())
+
+    def test_jvm_sources_dotdot_traversal_refused(self) -> None:
+        drv = need_driver(self)
+        self.write("common/Support.class", "placeholder")
+        self.write(
+            "pkg.cabal",
+            "if arch(jvm)\n  jvm-sources: ../Support.class\n",
+        )
+        proc = self.invoke(
+            drv, ["--print-cabal-jvm-sources", "pkg.cabal"]
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("..", proc.stderr)
+
+    def test_nested_os_abi_on_graal_symlink(self) -> None:
+        # Nested if os(java25) containing if abi(graal) evaluates
+        # identically to if os(java25) && abi(graal) on the graal
+        # bindist (fixed per-file platform, not per-expression syntax).
+        drv = need_driver(self)
+        nested = (
+            "cabal-version: 2.4\n"
+            "name: demo\n"
+            "version: 0.1\n"
+            "if arch(jvm) && os(java25)\n"
+            "  jvm-sources: common/Support.class\n"
+            "  if abi(graal)\n"
+            "    jvm-sources: graal/Vm.class\n"
+        )
+        flat = (
+            "cabal-version: 2.4\n"
+            "name: demo\n"
+            "version: 0.1\n"
+            "if arch(jvm) && os(java25)\n"
+            "  jvm-sources: common/Support.class\n"
+            "if arch(jvm) && os(java25) && abi(graal)\n"
+            "  jvm-sources: graal/Vm.class\n"
+        )
+        for cabal_text in (nested, flat):
+            with self.subTest(cabal=cabal_text[:20]):
+                self.write("pkg2.cabal", cabal_text)
+                self.write("common/Support.class", "placeholder")
+                self.write("graal/Vm.class", "placeholder")
+                graal_drv = self.symlink_drv(
+                    drv, "jvm-unknown-java25-graal-ghc"
+                )
+                proc = self.invoke(
+                    graal_drv,
+                    ["--print-cabal-jvm-sources", "pkg2.cabal"],
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(
+                    proc.stdout.split(),
+                    ["common/Support.class", "graal/Vm.class"],
+                )
+        # Adding || (False && abi(vanilla)) must not alter os(java25).
+        extra = (
+            "cabal-version: 2.4\n"
+            "name: demo\n"
+            "version: 0.1\n"
+            "if arch(jvm) && (os(java25) || (False && abi(vanilla)))\n"
+            "  jvm-sources: common/Support.class\n"
+        )
+        self.write("pkg3.cabal", extra)
+        self.write("common/Support.class", "placeholder")
+        graal_drv = self.symlink_drv(drv, "jvm-unknown-java25-graal-ghc")
+        proc = self.invoke(
+            graal_drv, ["--print-cabal-jvm-sources", "pkg3.cabal"]
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.split(), ["common/Support.class"])
+
+    def test_flag_default_true_without_override(self) -> None:
+        drv = need_driver(self)
+        self.write(
+            "pkg.cabal",
+            "cabal-version: 2.4\n"
+            "name: demo\n"
+            "version: 0.1\n"
+            "flag debug\n"
+            "  description: debug build\n"
+            "  default: True\n"
+            "if arch(jvm) && flag(debug)\n"
+            "  jvm-sources: debug/D.class\n"
+            "else\n"
+            "  jvm-sources: common/Support.class\n",
+        )
+        self.write("debug/D.class", "placeholder")
+        self.write("common/Support.class", "placeholder")
+        proc = self.invoke(drv, ["--print-cabal-jvm-sources", "pkg.cabal"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.split(), ["debug/D.class"])
+        proc = self.invoke(
+            drv,
+            ["--print-cabal-jvm-sources", "pkg.cabal",
+             "--cabal-flag=debug=false"],
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.split(), ["common/Support.class"])
+
+    def test_package_relative_missing_no_cwd_fallback(self) -> None:
+        drv = need_chain(self)
+        javac = find_javac(self)
+        env = jdk_env(self, javac)
+        pkg = self.base / "pkg"
+        pkg.mkdir(parents=True, exist_ok=True)
+        (pkg / "pkg.cabal").write_text(
+            "if arch(jvm)\n  jvm-sources: common/Support.class\n",
+            encoding="utf-8",
+        )
+        # The file exists in CWD but not package-relative: strict
+        # package-relative resolution must still refuse.
+        self.write("common/Support.class", "placeholder")
+        proc = self.invoke(
+            drv,
+            ["--print-cabal-jvm-sources", str(pkg / "pkg.cabal")],
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("missing", proc.stderr)
+
+    def test_quoted_path_in_jvm_sources(self) -> None:
+        drv = need_driver(self)
+        self.write(
+            "pkg.cabal",
+            'if arch(jvm)\n  jvm-sources: "common/Support.class"\n',
+        )
+        self.write("common/Support.class", "placeholder")
+        proc = self.invoke(drv, ["--print-cabal-jvm-sources", "pkg.cabal"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.split(), ["common/Support.class"])
+
+    def test_x_lhs_and_jstg_txt(self) -> None:
+        drv = need_chain(self)
+        javac = find_javac(self)
+        env = jdk_env(self, javac)
+        # -x lhs with -E.
+        src = self.write("Main.lhs", HELLO_LHS_SRC)
+        proc = self.invoke(
+            drv, ["-E", "-x", "lhs", str(src), "-o", "-"],
+            timeout=EMIT_TIMEOUT, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        # -x lhs with -c.
+        classes = self.base / "lhs-classes"
+        proc = self.invoke(
+            drv, ["-c", "-x", "lhs", str(src), "-odir", str(classes)],
+            timeout=EMIT_TIMEOUT, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        # -x jstg on a .txt filename in -c and full link.
+        self.write("Main.hs", HELLO_MAIN_SRC)
+        main_jar = self.base / "main.jar"
+        proc = self.invoke(
+            drv, ["-o", str(main_jar), "Main.hs"],
+            timeout=LINK_TIMEOUT, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        # Emit JSTG, rename to .txt, feed back with -x jstg.
+        jstg_dir = self.base / "jstg"
+        proc = self.invoke(
+            drv, ["--jstg-out", str(jstg_dir), "Main.hs"],
+            timeout=EMIT_TIMEOUT, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        docs = list(jstg_dir.glob("*.jstg.json"))
+        self.assertTrue(docs, "no JSTG emitted")
+        txt = self.base / "input.txt"
+        txt.write_bytes(docs[0].read_bytes())
+        classes2 = self.base / "jstg-classes"
+        proc = self.invoke(
+            drv, ["-c", "-x", "jstg", str(txt), "-odir", str(classes2)],
+            timeout=EMIT_TIMEOUT, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        app = self.base / "jstg-txt.jar"
+        proc = self.invoke(
+            drv, ["-o", str(app), "-x", "jstg", str(txt)],
+            timeout=LINK_TIMEOUT, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assert_valid_jar(app)
+
+    def test_prune_with_jvm_inputs_refused(self) -> None:
+        drv = need_chain(self)
+        javac = find_javac(self)
+        env = jdk_env(self, javac)
+        self.write("Main.hs", HELLO_MAIN_SRC)
+        self.write("java/demo/Demo.java", DEMO_JAVA_SRC)
+        proc = self.invoke(
+            drv,
+            ["--prune", "-o", str(self.base / "app.jar"),
+             "Main.hs", "java/demo/Demo.java"],
+            timeout=LINK_TIMEOUT, env=env,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("--prune", proc.stderr)
+        pkg = self.write_prebuilt_tree()
+        self.stage_prebuilt_support(pkg, env)
+        proc = self.invoke(
+            drv,
+            ["--prune", "-o", str(self.base / "prune-cabal.jar"),
+             str(pkg / "Main.hs"),
+             "--cabal-jvm-sources", str(pkg / "pkg.cabal")],
+            cwd=pkg, timeout=LINK_TIMEOUT, env=env,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("--prune", proc.stderr)
 
 
 if __name__ == "__main__":

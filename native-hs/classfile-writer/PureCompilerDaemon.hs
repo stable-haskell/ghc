@@ -59,7 +59,7 @@ import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Foreign.Storable (peek)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.Directory (getCurrentDirectory)
-import System.Environment (getExecutablePath, lookupEnv)
+import System.Environment (getExecutablePath, getProgName, lookupEnv, setEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), isRelative, takeDirectory)
 import System.IO (hFlush, hPutStr, hPutStrLn, stderr, stdout)
@@ -418,6 +418,26 @@ resolveDefaultCompilerId = do
       let cid = defaultCompilerIdForExe exePath
       in return (if null cid then defaultDaemonCompilerId else cid)
 
+-- | The default daemon target for the current bindist: vanilla keeps
+-- 'defaultDaemonTarget', while a @jvm-unknown-java25-graal-ghc@ or
+-- @jvm-unknown-java25-prof-ghc@ program name selects a distinct
+-- target so bindists use distinct daemon sockets.
+resolveDefaultTarget :: IO String
+resolveDefaultTarget = do
+  progResult <- try getProgName :: IO (Either IOException String)
+  case progResult of
+    Right prog
+      | "java25-graal" `isInfixOf` map toLower prog -> return "jvm-unknown-java25-graal"
+      | "java25-prof" `isInfixOf` map toLower prog -> return "jvm-unknown-java25-prof"
+      | otherwise -> return defaultDaemonTarget
+    _ -> return defaultDaemonTarget
+  where
+    isInfixOf :: String -> String -> Bool
+    isInfixOf needle haystack = any (needle `isPrefixOf`) (tails haystack)
+    tails :: [a] -> [[a]]
+    tails [] = [[]]
+    tails s@(_ : rest) = s : tails rest
+
 -- | Ensure the socket's parent directory hierarchy exists with @0700@
 -- uid-owned directories, creating missing ancestors (see
 -- @ghcd_ensure_secure_dir@). Returns 'True' on success.
@@ -448,9 +468,10 @@ resolveDaemonSocketPath Nothing = do
           cidEnv <- lookupEnv "GHC_DAEMON_COMPILER_ID"
           uid <- c_ghcd_geteuid
           exeCid <- resolveDefaultCompilerId
+          defTarget <- resolveDefaultTarget
           let rawT = maybe "" trim targetEnv
               rawC = maybe "" trim cidEnv
-              t | null rawT = defaultDaemonTarget
+              t | null rawT = sanitizeSocketComponent maxDaemonTargetLen defTarget
                 | otherwise = sanitizeSocketComponent maxDaemonTargetLen rawT
               c | null rawC = exeCid
                 | otherwise = sanitizeSocketComponent maxDaemonCompilerIdLen rawC
@@ -966,6 +987,16 @@ runDaemonClientCompile
 runDaemonClientCompile locateRepo cfg = do
   sockPath <- resolveSocketPath (dcSocketPath cfg)
   cwd <- getCurrentDirectory
+  -- Forward the client program identity so a daemon spawned from a
+  -- @jvm-unknown-java25-graal-ghc@ symlink inherits the graal
+  -- bindist via @GHC_JVM_ARGV0@ (the spawned server's own
+  -- @getProgName@ would otherwise report the canonical binary).
+  progForward <- try getProgName :: IO (Either IOException String)
+  case progForward of
+    Right prog | not (null prog) -> do
+      _ <- try (setEnv "GHC_JVM_ARGV0" prog) :: IO (Either IOException ())
+      return ()
+    _ -> return ()
   let normArgs = normalizeDaemonArgv (dcRemainingArgs cfg)
   stdinResult <- if hasStdinSource normArgs
     then do

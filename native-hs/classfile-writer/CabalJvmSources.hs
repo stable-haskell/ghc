@@ -7,16 +7,22 @@
 -- @True@\/@False@, @arch(...)@, @os(...)@, @abi(...)@, @flag(...)@)
 -- for the @jvm-unknown-java25@ family of targets.
 --
--- Conditional spellings: Cabal-today @os()@ spelling and the @abi()@
--- extension spelling share one evaluator. @os(java25)@ is true on the
--- vanilla compiler; on the graal compiler it is true only inside a
--- condition that also mentions @abi(...)@ (so both design snippets
--- select @stock/Vm.class@ on vanilla and @graal/Vm.class@ on graal),
--- while @os(java25-graal)@ is true only on graal and @abi(vanilla)@,
--- @abi(graal)@, @abi(prof)@ select the matching ABI tag.
+-- Bindist identity comes strictly from the invoked program name
+-- (@argv0@, or @GHC_JVM_ARGV0@ when forwarded by the daemon): a
+-- basename containing @java25-graal@ selects graal, @java25-prof@
+-- selects prof, otherwise vanilla. No @--target@, @--cabal-abi@,
+-- @--cabal-os@ or @GHC_JVM_TARGET_TRIPLE@ runtime switching exists.
 --
--- Only pinned boot packages (@base@, @directory@, @filepath@) are
--- used, plus the sibling 'JarWriter' UTF-8 decoder.
+-- The platform is fixed per @.cabal@ file (not per expression): when
+-- the file uses @abi(...)@ anywhere, the fixed platform keeps
+-- @os(java25)@ true for every bindist (@arch(jvm)@, @os(java25)@,
+-- @abi(vanilla|graal|prof)@); otherwise the Cabal-3.16 @os()@
+-- spelling carries the ABI (@os(java25)@ vanilla, @os(java25-graal)@
+-- graal, @os(java25-prof)@ prof). Evaluation is then a pure,
+-- syntax-insensitive boolean over @(arch, os, abi, flags)@.
+--
+-- Only pinned boot packages (@base@, @bytestring@, @directory@,
+-- @filepath@) are used, plus the sibling 'JarWriter' UTF-8 decoder.
 module CabalJvmSources
   ( CabalTarget (..)
   , CabalTargetSel (..)
@@ -25,15 +31,17 @@ module CabalJvmSources
   , resolveCabalJvmSources
   , parseCabalJvmSources
   , evalCabalCondition
+  , cabalFileUsesAbi
+  , parseCabalFlagDefaults
   ) where
 
 import Control.Exception (IOException, try)
 import Data.Char (isAlpha, isAlphaNum, isSpace, toLower)
-import Data.List (isPrefixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.ByteString as BS
 import System.Directory (doesFileExist)
 import System.Environment (lookupEnv)
-import System.FilePath ((</>), takeDirectory)
+import System.FilePath ((</>), isAbsolute, normalise, takeDirectory, takeFileName)
 import JarWriter (decodeNameBytes)
 
 -- ------------------------------------------------------------ target
@@ -47,8 +55,10 @@ data CabalTarget = CabalTarget
   , ctFlags :: ![(String, Bool)]
   } deriving (Show, Eq)
 
--- | Caller-selected target inputs: explicit flags and environment,
--- before argv0 fallback is applied.
+-- | Caller-selected target inputs. The triple\/abi\/os selections are
+-- retained for API compatibility but ignored: bindist identity comes
+-- strictly from the program name (see 'resolveCabalTarget'). Only
+-- 'selFlags' participates.
 data CabalTargetSel = CabalTargetSel
   { selTriple :: !(Maybe String)
   , selAbi :: !(Maybe String)
@@ -60,30 +70,28 @@ data CabalTargetSel = CabalTargetSel
 defaultCabalTarget :: CabalTarget
 defaultCabalTarget = CabalTarget "jvm" "java25" "vanilla" []
 
--- | Resolve the effective target: explicit selections win, then the
--- @GHC_JVM_TARGET_TRIPLE@ environment variable, then the driver
--- program name (a @graal@ component selects the graal compiler),
--- defaulting to the stock @jvm-unknown-java25@ compiler.
+-- | Resolve the effective target strictly from bindist identity: the
+-- @GHC_JVM_ARGV0@ environment variable when the daemon forwards the
+-- client program name, otherwise @argv0@. A basename containing
+-- @java25-graal@ selects graal (@os(java25-graal)@, @abi(graal)@); a
+-- basename containing @java25-prof@ selects prof
+-- (@os(java25-prof)@, @abi(prof)@); otherwise vanilla
+-- (@os(java25)@, @abi(vanilla)@). Explicit triple\/abi\/os selections
+-- and @GHC_JVM_TARGET_TRIPLE@ are ignored (the driver refuses those
+-- flags before this point).
 resolveCabalTarget :: CabalTargetSel -> String -> IO CabalTarget
 resolveCabalTarget sel argv0 = do
-  mEnvTriple <- lookupEnv "GHC_JVM_TARGET_TRIPLE"
-  let triple = case selTriple sel of
-        Just t | not (null t) -> t
-        _ -> case mEnvTriple of
-          Just t | not (null t) -> t
-          _ -> argv0
-      lowered = map toLower triple
-      isGraal = "graal" `isInfixOf'` lowered
-      isProf = not isGraal && "prof" `isInfixOf'` lowered
-      abi = case fmap (map toLower) (selAbi sel) of
-        Just a | not (null a) -> a
-        _ | isGraal -> "graal"
-          | isProf -> "prof"
-          | otherwise -> "vanilla"
-      os = case fmap (map toLower) (selOs sel) of
-        Just o | not (null o) -> o
-        _ | isGraal -> "java25-graal"
-          | otherwise -> "java25"
+  mForwarded <- lookupEnv "GHC_JVM_ARGV0"
+  let effective = case mForwarded of
+        Just s | not (null s) -> s
+        _ -> argv0
+      base = map toLower (takeFileName effective)
+      isGraal = "java25-graal" `isInfixOf'` base
+      isProf = not isGraal && "java25-prof" `isInfixOf` base
+      (os, abi)
+        | isGraal = ("java25-graal", "graal")
+        | isProf = ("java25-prof", "prof")
+        | otherwise = ("java25", "vanilla")
   return CabalTarget
     { ctArch = "jvm"
     , ctOs = os
@@ -97,6 +105,27 @@ resolveCabalTarget sel argv0 = do
     tails' :: String -> [String]
     tails' [] = [[]]
     tails' s@(_ : rest) = s : tails' rest
+
+-- | Whether a @.cabal@ file uses the @abi(...)@ extension anywhere
+-- (case-insensitive @abi@ with a word boundary followed by optional
+-- whitespace and @(@). When true the fixed platform keeps
+-- @os(java25)@ for every bindist; otherwise the @os()@ spelling
+-- carries the ABI.
+cabalFileUsesAbi :: String -> Bool
+cabalFileUsesAbi text = go (map toLower text) Nothing
+  where
+    go [] _ = False
+    go str@(c : cs) prev = case stripAbi prev str of
+      Just rest -> case dropWhile isSpace rest of
+        ('(' : _) -> True
+        _ -> go cs (Just c)
+      Nothing -> go cs (Just c)
+    stripAbi mp s
+      | "abi" `isPrefixOf` s
+      , maybe True (not . isIdentChar) mp =
+          Just (drop 3 s)
+      | otherwise = Nothing
+    isIdentChar ch = isAlphaNum ch || ch == '_' || ch == '\''
 
 -- ------------------------------------------------------------ conditions
 
@@ -113,52 +142,28 @@ data Cond
   | COr !Cond !Cond
   deriving (Show, Eq)
 
--- | Whether a raw condition text mentions @abi(...)@: only then does
--- @os(java25)@ stay true on the graal compiler (the @abi()@
--- extension spelling means "any Java 25 ABI"). Without @abi(...)@,
--- @os(java25)@ is true only on the vanilla compiler.
-mentionsAbiCond :: String -> Bool
-mentionsAbiCond text = go (map toLower text) Nothing
-  where
-    go [] _ = False
-    go str@(c : cs) prev = case stripAbi prev str of
-      Just rest -> case dropWhile isSpace rest of
-        ('(' : _) -> True
-        _ -> go cs (Just c)
-      Nothing -> go cs (Just c)
-    stripAbi mp s
-      | "abi" `isPrefixOf` s
-      , maybe True (not . isIdentChar) mp =
-          Just (drop 3 s)
-      | otherwise = Nothing
-    isIdentChar ch = isAlphaNum ch || ch == '_' || ch == '\''
-
--- | Evaluate a raw condition for a target, applying the
--- @os(java25)@\/@abi(...)@ spelling rule above.
+-- | Evaluate a raw condition for a fixed per-file target. The
+-- evaluator is pure and syntax-insensitive: @arch@, @os@ and @abi@
+-- compare directly against the fixed @(ctArch, ctOs, ctAbi)@, so a
+-- nested @if os(java25)@ containing @if abi(graal)@ evaluates
+-- identically to @if os(java25) && abi(graal)@, and @|| (False &&
+-- abi(vanilla))@ never alters @os(java25)@.
 evalCabalCondition :: CabalTarget -> String -> Either String Bool
 evalCabalCondition target raw = case parseCond raw of
   Left why -> Left why
-  Right cond -> Right (eval mentions cond)
+  Right cond -> Right (eval cond)
   where
-    mentions = mentionsAbiCond raw
-    eval _ CTrue = True
-    eval _ CFalse = False
-    eval _ (CArch a) = map toLower a == ctArch target
-    eval m (COs o) = evalOs m (map toLower o)
-    eval _ (CAbi a) = map toLower a == ctAbi target
-    eval _ (CFlag f) = case lookup f (ctFlags target) of
+    eval CTrue = True
+    eval CFalse = False
+    eval (CArch a) = map toLower a == ctArch target
+    eval (COs o) = map toLower o == ctOs target
+    eval (CAbi a) = map toLower a == ctAbi target
+    eval (CFlag f) = case lookup f (ctFlags target) of
       Just b -> b
       Nothing -> False
-    eval m (CNot c) = not (eval m c)
-    eval m (CAnd a b) = eval m a && eval m b
-    eval m (COr a b) = eval m a || eval m b
-    evalOs m o
-      | o == "java25"
-      , ctOs target == "java25" = True
-      | o == "java25"
-      , ctOs target == "java25-graal" = m
-      | o == "java25-graal" = ctOs target == "java25-graal"
-      | otherwise = False
+    eval (CNot c) = not (eval c)
+    eval (CAnd a b) = eval a && eval b
+    eval (COr a b) = eval a || eval b
 
 -- | Tokenize and parse one condition expression.
 parseCond :: String -> Either String Cond
@@ -271,9 +276,10 @@ data Frame = Frame
 
 -- | Parse the @jvm-sources:@ entries of a @.cabal@ file in
 -- declaration order, honouring @if@\/@elif@\/@else@ conditionals for
--- the given target. Paths are returned exactly as written (relative
--- to the @.cabal@ file's directory); use 'resolveCabalJvmSources'
--- for validated on-disk paths.
+-- the given fixed per-file target. Paths are returned exactly as
+-- written (relative to the @.cabal@ file's directory, quotes
+-- stripped); use 'resolveCabalJvmSources' for validated on-disk
+-- paths.
 parseCabalJvmSources :: CabalTarget -> String -> Either String [String]
 parseCabalJvmSources target content = go [] (prepLines content) []
   where
@@ -299,8 +305,9 @@ parseCabalJvmSources target content = go [] (prepLines content) []
             Just (name, val)
               | map toLower name == "jvm-sources", active ->
                   let (conts, rest') = spanContinuation (clIndent line) rest
-                      entries = splitEntries (unwords (val : conts))
-                  in go frames' rest' (reverse entries ++ acc)
+                  in case splitEntries (unwords (val : conts)) of
+                    Left why -> Left ("cabal file line " ++ show (clNum line) ++ ": " ++ why)
+                    Right entries -> go frames' rest' (reverse entries ++ acc)
             _ -> go frames' rest acc
     goElif ln ind cond frames rest acc = do
       parsed <- parseCondText ln cond
@@ -342,6 +349,43 @@ parseCabalJvmSources target content = go [] (prepLines content) []
     popInner :: Int -> [Frame] -> [Frame]
     popInner ind = dropWhile (\f -> frIndent f > ind)
 
+-- | Parse top-level @flag <name>@ stanza defaults from a @.cabal@
+-- file: each @flag@ header collects its following indented
+-- @default:@ field (case-insensitive @True@\/@False@, @1@\/@0@); when
+-- @default:@ is omitted Cabal defaults to @True@. Later stanzas with
+-- the same name replace earlier ones.
+parseCabalFlagDefaults :: String -> [(String, Bool)]
+parseCabalFlagDefaults content = go (prepLines content) []
+  where
+    go [] acc = reverse acc
+    go (line : rest) acc = case parseFlagHeader (clText line) of
+      Just name | clIndent line == 0 ->
+        let (block, after) = span (\l -> clIndent l > clIndent line) rest
+            def = findDefault block
+            acc' = (name, def) : filter (\(n, _) -> n /= name) acc
+        in go after acc'
+      _ -> go rest acc
+    parseFlagHeader text = case stripKeyword "flag" text of
+      Just raw ->
+        let name = takeWhile isFlagChar (dropWhile isSpace raw)
+        in case not (null name) && all isFlagChar name of
+          True -> Just name
+          False -> Nothing
+      Nothing -> Nothing
+    isFlagChar ch = isAlphaNum ch || ch == '_' || ch == '-'
+    findDefault block = case [ v | l <- block, Just v <- [parseDefaultLine (clText l)] ] of
+      (b : _) -> b
+      [] -> True
+    parseDefaultLine text = case parseField text of
+      Just (name, val)
+        | map toLower name == "default" -> case map toLower (takeWhile (not . isSpace) val) of
+            "true" -> Just True
+            "1" -> Just True
+            "false" -> Just False
+            "0" -> Just False
+            _ -> Nothing
+      _ -> Nothing
+
 -- | Prepare significant lines: expand tabs, drop blanks and
 -- full-line @--@ comments.
 prepLines :: String -> [CabLine]
@@ -365,7 +409,7 @@ prepLines content =
       | prev == ' ' || prev == '\t' = 0
     commentAt _ (c : rest) = 1 + commentAt c rest
 
--- | Strip a leading keyword (@if@, @elif@) followed by a space or
+-- | Strip a leading keyword (@if@, @elif@, @flag@) followed by a space or
 -- @(@, returning the remainder.
 stripKeyword :: String -> String -> Maybe String
 stripKeyword kw text = case break (\c -> isSpace c || c == '(') text of
@@ -418,17 +462,34 @@ spanContinuation fieldIndent = go []
         || maybe False (const True) (stripKeyword "elif" t)
         || maybe False (const True) (stripElseIf t)
 
--- | Split an entry list on commas and whitespace.
-splitEntries :: String -> [String]
-splitEntries = words . map (\c -> if c == ',' then ' ' else c)
+-- | Split an entry list on commas and whitespace, honouring
+-- double-quoted filenames (for example
+-- @jvm-sources: "common/My Support.class", other/A.class@). An
+-- unterminated quote refuses.
+splitEntries :: String -> Either String [String]
+splitEntries input = go (dropSep input)
+  where
+    dropSep = dropWhile (\c -> isSpace c || c == ',')
+    go [] = Right []
+    go ('"' : rest) = case break (== '"') rest of
+      (_, []) -> Left "unterminated quoted filename in jvm-sources"
+      (tok, _ : after) -> (tok :) <$> go (dropSep after)
+    go str =
+      let (tok, after) = break (\c -> isSpace c || c == ',' || c == '"') str
+      in case tok of
+        [] -> go (dropSep after)
+        _ -> (tok :) <$> go (dropSep after)
 
 -- ------------------------------------------------------------ resolution
 
 -- | Resolve the @jvm-sources@ entries of a @.cabal@ file to on-disk
 -- paths in declaration order: every entry must end with @.java@ or
--- @.class@ and exist on disk, resolved relative to the @.cabal@
--- file's directory (falling back to the working directory when the
--- relative path exists there instead).
+-- @.class@, must not be absolute, must not escape the @.cabal@
+-- package directory via @..@, and must exist strictly relative to the
+-- @.cabal@ file's directory (no working-directory fallback). Flag
+-- stanza defaults merge under explicit CLI flags, and the fixed
+-- per-file platform applies (@abi()@ files keep @os(java25)@ for
+-- every bindist).
 resolveCabalJvmSources :: FilePath -> CabalTarget -> IO (Either String [FilePath])
 resolveCabalJvmSources cabalFile target = do
   bytesResult <- try (BS.readFile cabalFile) :: IO (Either IOException BS.ByteString)
@@ -436,46 +497,66 @@ resolveCabalJvmSources cabalFile target = do
     Left err -> return (Left ("cabal file cannot be read (" ++ cabalFile ++ "): " ++ show err))
     Right bytes -> case decodeNameBytes bytes of
       Left why -> return (Left ("cabal file is not valid UTF-8 (" ++ cabalFile ++ "): " ++ why))
-      Right content -> case parseCabalJvmSources target content of
-        Left why -> return (Left ("cabal file " ++ cabalFile ++ ": " ++ why))
-        Right entries -> resolveEntries (takeDirectory cabalFile) entries
+      Right content ->
+        let usesAbi = cabalFileUsesAbi content
+            defaults = parseCabalFlagDefaults content
+            cliFlags = ctFlags target
+            merged = cliFlags ++ [ (n, b) | (n, b) <- defaults, not (any (\(cn, _) -> cn == n) cliFlags) ]
+            osFixed = case usesAbi of
+              True -> "java25"
+              False -> ctOs target
+            effective = target { ctOs = osFixed, ctFlags = merged }
+        in case parseCabalJvmSources effective content of
+          Left why -> return (Left ("cabal file " ++ cabalFile ++ ": " ++ why))
+          Right entries -> resolveEntries (takeDirectory cabalFile) entries
   where
     resolveEntries :: FilePath -> [String] -> IO (Either String [FilePath])
     resolveEntries _ [] = return (Right [])
     resolveEntries baseDir (entry : rest)
+      | null entry =
+          return (Left ("cabal file " ++ cabalFile ++ ": jvm-sources entry is empty"))
+      | '\0' `elem` entry =
+          return (Left ("cabal file " ++ cabalFile ++ ": jvm-sources entry carries NUL: " ++ entry))
+      | isAbsolute entry || "/" `isPrefixOf` entry =
+          return (Left ("cabal file " ++ cabalFile ++ ": jvm-sources entry must be package-relative (absolute path refused): " ++ entry))
       | not (hasJvmSuffix entry) =
           return (Left ("cabal file " ++ cabalFile
             ++ ": jvm-sources entry has an unsupported extension (want .java or .class): " ++ entry))
+      | escapesBase baseDir entry =
+          return (Left ("cabal file " ++ cabalFile
+            ++ ": jvm-sources entry escapes the package directory (.. refused): " ++ entry))
       | otherwise = do
-          picked <- pickPath baseDir entry
-          case picked of
-            Nothing -> return (Left ("cabal file " ++ cabalFile
+          let full = case baseDir of
+                "" -> entry
+                "." -> entry
+                _ -> baseDir </> entry
+          hit <- checkExists full
+          case hit of
+            False -> return (Left ("cabal file " ++ cabalFile
               ++ ": jvm-sources entry is missing on disk: " ++ entry))
-            Just path -> do
+            True -> do
               tailResult <- resolveEntries baseDir rest
               case tailResult of
                 Left why -> return (Left why)
-                Right paths -> return (Right (path : paths))
-    pickPath :: FilePath -> FilePath -> IO (Maybe FilePath)
-    pickPath baseDir entry
-      | null entry = return Nothing
-      | "/" `isPrefixOf` entry = checkOne entry
-      | otherwise = do
-          let underBase = if null baseDir || baseDir == "." then entry else baseDir </> entry
-          hitBase <- checkExists underBase
-          if hitBase
-            then return (Just underBase)
-            else checkOne entry
-    checkOne :: FilePath -> IO (Maybe FilePath)
-    checkOne path = do
-      hit <- checkExists path
-      return (if hit then Just path else Nothing)
+                Right paths -> return (Right (full : paths))
     checkExists :: FilePath -> IO Bool
     checkExists path = do
       result <- try (doesFileExist path) :: IO (Either IOException Bool)
       case result of
         Right True -> return True
         _ -> return False
+    escapesBase :: FilePath -> FilePath -> Bool
+    escapesBase base entry =
+      let baseNorm = case base of
+            "" -> "."
+            _ -> normalise base
+          fullNorm = normalise (case base of
+            "" -> entry
+            "." -> entry
+            _ -> base </> entry)
+      in case baseNorm of
+        "." -> fullNorm == ".." || "../" `isPrefixOf` fullNorm || fullNorm == ".."
+        _ -> not (fullNorm == baseNorm || (baseNorm ++ "/") `isPrefixOf` fullNorm)
     hasJvmSuffix entry = any (`isSuffixOf'` entry) [".java", ".class"]
     isSuffixOf' suffix str =
       length str >= length suffix

@@ -39,6 +39,8 @@ module PureSourceToJar
   , compileJavaSourcesPure
   , collectJarRowsPure
   , readPrebuiltClassRowsPure
+  , classFileBinaryName
+  , validateBinaryClassName
   , targetCppDefines
   , hasCppPragma
   , unlitSource
@@ -54,6 +56,7 @@ module PureSourceToJar
 import qualified Data.ByteString as BS
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (forM)
+import Data.Bits (shiftL, (.|.))
 import Data.Char (isAlphaNum, isDigit, isSpace)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
 import System.Info (os)
@@ -1491,10 +1494,12 @@ linkClassOf path bytes = case decodeNameBytes bytes of
 -- inputs: an explicit @entry.json@ maps to
 -- @META-INF/ghcjvm/entry.json@, while every other explicit file is
 -- placed through its manifest's @class@ row (a @.class@ file reads
--- its @.link.json@ sibling), so explicit files land exactly where
--- the @-c@ directory form carries them. A directory contributes its
--- admitted rows recursively under their relative paths. At least one
--- @.class@ row is required.
+-- its @.link.json@ sibling when present, otherwise its internal
+-- binary class name), so explicit files land exactly where the @-c@
+-- directory form carries them. A directory contributes its admitted
+-- rows recursively: compiler-emitted rows keep their relative paths,
+-- while sibling-less prebuilt @.class@ files land at their binary
+-- class paths. At least one @.class@ row is required.
 collectClassRowsPure :: [FilePath] -> IO (Either String [(FilePath, BS.ByteString)])
 collectClassRowsPure inputs = do
   results <- forM inputs collectOne
@@ -1531,7 +1536,13 @@ collectClassRowsPure inputs = do
                     let sib = replaceExtension path ".link.json"
                     sibExists <- doesFileExist sib
                     if not sibExists
-                      then return (Left ("pure class-to-jar: cannot place " ++ path ++ " without its " ++ sib ++ " sibling (pass the -c directory instead)"))
+                      then do
+                        bytesResult <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
+                        case bytesResult of
+                          Left err -> return (Left ("pure class-to-jar: cannot read " ++ path ++ ": " ++ show err))
+                          Right bytes -> case classFileBinaryName bytes of
+                            Left why -> return (Left (why ++ " (" ++ path ++ ")"))
+                            Right binary -> return (Right [(binary ++ ".class", bytes)])
                       else do
                         sibResult <- try (BS.readFile sib) :: IO (Either IOException BS.ByteString)
                         case sibResult of
@@ -1565,7 +1576,16 @@ collectClassRowsPure inputs = do
                     bytesResult <- try (BS.readFile full) :: IO (Either IOException BS.ByteString)
                     case bytesResult of
                       Left err -> return (Left ("pure class-to-jar: cannot read " ++ full ++ ": " ++ show err) :: Either String [(FilePath, BS.ByteString)])
-                      Right bytes -> return (Right [(relPath, bytes)])
+                      Right bytes
+                        | ".class" `isSuffixOf` relPath -> do
+                            let sibFull = replaceExtension full ".link.json"
+                            sibExists <- doesFileExist sibFull
+                            case sibExists of
+                              True -> return (Right [(relPath, bytes)])
+                              False -> case classFileBinaryName bytes of
+                                Left why -> return (Left (why ++ " (" ++ full ++ ")") :: Either String [(FilePath, BS.ByteString)])
+                                Right binary -> return (Right [(binary ++ ".class", bytes)])
+                        | otherwise -> return (Right [(relPath, bytes)])
                 | otherwise -> return (Left ("pure class-to-jar: not a Class-phase product: " ++ full) :: Either String [(FilePath, BS.ByteString)])
               _ -> return (Left ("pure class-to-jar: not a regular file: " ++ full) :: Either String [(FilePath, BS.ByteString)])
           case sequence results of
@@ -1761,8 +1781,136 @@ compileJavaSourcesPure spec release extraCp stagedInputs javaFiles =
                 _ -> return (Right rows)
     toUnix = map (\c -> if c == '\\' then '/' else c)
 
+-- | Validate a JVM binary class name from a @.class@ constant pool:
+-- nonempty, no leading @/@, no backslash, no NUL, and no @.@ or @..@
+-- path segments (so @stock/Vm.class@ with binary name @Vm@ never
+-- installs at @stock/Vm.class@).
+validateBinaryClassName :: String -> Either String String
+validateBinaryClassName name
+  | null name = Left "pure class-rows: empty binary class name"
+  | '\0' `elem` name = Left "pure class-rows: binary class name carries NUL"
+  | '\\' `elem` name = Left "pure class-rows: binary class name carries a backslash"
+  | "/" `isPrefixOf` name = Left "pure class-rows: binary class name has a leading slash"
+  | any null segs = Left ("pure class-rows: binary class name has an empty segment: " ++ name)
+  | any (`elem` [".", ".."]) segs =
+      Left ("pure class-rows: binary class name carries . or .. segments: " ++ name)
+  | otherwise = Right name
+  where
+    segs = splitSlash name
+    splitSlash [] = [""]
+    splitSlash ('/' : rest) = "" : splitSlash rest
+    splitSlash (c : rest) = case splitSlash rest of
+      piece : pieces -> (c : piece) : pieces
+      [] -> [[c]]
+
+-- | Big-endian @u2@ at an absolute offset, bounds-checked.
+getU16BE :: BS.ByteString -> Int -> Either String Int
+getU16BE bs off
+  | off < 0 || off + 2 > BS.length bs = Left "pure class-rows: truncated class file"
+  | otherwise =
+      let hi = fromIntegral (BS.index bs off) :: Int
+          lo = fromIntegral (BS.index bs (off + 1)) :: Int
+      in Right ((hi `shiftL` 8) .|. lo)
+
+-- | Parse the JVM binary class name from @.class@ bytes: @CAFEBABE@,
+-- minor, major, @constant_pool_count@, constant pool tags 1..20,
+-- @access_flags@, @this_class@ -> @CONSTANT_Class_info@ ->
+-- @CONSTANT_Utf8_info@. Refuses truncated files, bad magic,
+-- unsupported tags and unsafe names.
+classFileBinaryName :: BS.ByteString -> Either String String
+classFileBinaryName bs = do
+  case BS.length bs < 10 of
+    True -> Left "pure class-rows: not a Java class file (truncated)"
+    False -> Right ()
+  case (BS.index bs 0, BS.index bs 1, BS.index bs 2, BS.index bs 3) of
+    (0xCA, 0xFE, 0xBA, 0xBE) -> Right ()
+    _ -> Left "pure class-rows: not a Java class file (bad magic)"
+  cpCount <- getU16BE bs 8
+  case cpCount >= 2 of
+    True -> Right ()
+    False -> Left "pure class-rows: bad constant pool count"
+  (afterCp, utf8s, classes) <- parsePool 1 10 [] []
+  thisIdx <- getU16BE bs (afterCp + 2)
+  case thisIdx == 0 of
+    True -> Left "pure class-rows: missing this_class"
+    False -> Right ()
+  nameIdx <- case lookup thisIdx classes of
+    Just n -> Right n
+    Nothing -> Left "pure class-rows: this_class does not name a class entry"
+  rawName <- case lookup nameIdx utf8s of
+    Just s -> Right s
+    Nothing -> Left "pure class-rows: class name does not name a Utf8 entry"
+  validateBinaryClassName rawName
+  where
+    totalLen = BS.length bs
+    parsePool :: Int -> Int -> [(Int, String)] -> [(Int, Int)]
+              -> Either String (Int, [(Int, String)], [(Int, Int)])
+    parsePool idx off utf8s classes
+      | idx >= cpCountAt = Right (off, utf8s, classes)
+      | off >= totalLen = Left "pure class-rows: truncated constant pool"
+      | otherwise =
+          let tag = BS.index bs off
+          in case tag of
+            1 -> do
+              ulen <- getU16BE bs (off + 1)
+              case off + 3 + ulen <= totalLen of
+                False -> Left "pure class-rows: truncated Utf8 entry"
+                True -> do
+                  let raw = BS.take ulen (BS.drop (off + 3) bs)
+                  txt <- case decodeNameBytes raw of
+                    Left _ -> Left "pure class-rows: bad Utf8 entry"
+                    Right s -> Right s
+                  parsePool (idx + 1) (off + 3 + ulen) ((idx, txt) : utf8s) classes
+            3 -> needBytes 4 idx off utf8s classes
+            4 -> needBytes 4 idx off utf8s classes
+            5 -> needBytesLong idx off utf8s classes
+            6 -> needBytesLong idx off utf8s classes
+            7 -> do
+              checkLen 3
+              nidx <- getU16BE bs (off + 1)
+              parsePool (idx + 1) (off + 3) utf8s ((idx, nidx) : classes)
+            8 -> needBytes 2 idx off utf8s classes
+            9 -> needBytes 4 idx off utf8s classes
+            10 -> needBytes 4 idx off utf8s classes
+            11 -> needBytes 4 idx off utf8s classes
+            12 -> needBytes 4 idx off utf8s classes
+            15 -> needBytes 3 idx off utf8s classes
+            16 -> needBytes 2 idx off utf8s classes
+            17 -> needBytes 4 idx off utf8s classes
+            18 -> needBytes 4 idx off utf8s classes
+            19 -> needBytes 2 idx off utf8s classes
+            20 -> needBytes 2 idx off utf8s classes
+            _ -> Left ("pure class-rows: unsupported constant pool tag: " ++ show tag)
+      where
+        cpCountAt = case getU16BE bs 8 of
+          Right n -> n
+          Left _ -> 0
+        checkLen n = case off + 1 + n <= totalLen of
+          True -> Right ()
+          False -> Left "pure class-rows: truncated constant pool entry"
+        needBytes n idx' off' u c = case off' + 1 + n <= totalLen of
+          True -> parsePool (idx' + 1) (off' + 1 + n) u c
+          False -> Left "pure class-rows: truncated constant pool entry"
+        needBytesLong idx' off' u c = case off' + 9 <= totalLen of
+          True -> parsePool (idx' + 2) (off' + 9) u c
+          False -> Left "pure class-rows: truncated constant pool entry"
+
+-- | Whether @bs@ carries the ZIP magic (@PK\x03\x04@ for a nonempty
+-- archive or @PK\x05\x06@ for an empty one).
+hasZipMagic :: BS.ByteString -> Bool
+hasZipMagic bs =
+  BS.length bs >= 4
+    && BS.index bs 0 == 0x50
+    && BS.index bs 1 == 0x4B
+    && ((BS.index bs 2 == 0x03 && BS.index bs 3 == 0x04)
+          || (BS.index bs 2 == 0x05 && BS.index bs 3 == 0x06))
+
 -- | Collect rows from prebuilt @.jar@ inputs: every entry except the
 -- manifest the assembler regenerates merges into the linked JAR.
+-- @STORED@ entries read directly; when any entry uses @DEFLATE@
+-- (method 8) the archive is extracted with the JDK @jar@ tool (or
+-- @unzip@) into a temporary directory and the decompressed files are
+-- read back, since raw DEFLATE payloads are not class bytes.
 collectJarRowsPure :: [FilePath] -> IO (Either String [(FilePath, BS.ByteString)])
 collectJarRowsPure [] = return (Right [])
 collectJarRowsPure jars = do
@@ -1770,11 +1918,16 @@ collectJarRowsPure jars = do
     bytesResult <- try (BS.readFile jar) :: IO (Either IOException BS.ByteString)
     case bytesResult of
       Left err -> return (Left ("pure jar-to-rows: cannot read " ++ jar ++ ": " ++ show err) :: Either String [(FilePath, BS.ByteString)])
-      Right bytes -> case readZipEntriesRaw bytes of
-        Left why -> return (Left ("pure jar-to-rows: unreadable jar " ++ jar ++ ": " ++ why) :: Either String [(FilePath, BS.ByteString)])
-        Right entries -> return (Right
-          [(zerPath entry, zerPayload entry)
-          | entry <- entries, zerPath entry /= "META-INF/MANIFEST.MF"])
+      Right bytes
+        | not (hasZipMagic bytes) ->
+            return (Left ("pure jar-to-rows: unreadable jar " ++ jar ++ ": bad ZIP magic (want PK\\x03\\x04 or PK\\x05\\x06)") :: Either String [(FilePath, BS.ByteString)])
+        | otherwise -> case readZipEntriesRaw bytes of
+            Left why -> return (Left ("pure jar-to-rows: unreadable jar " ++ jar ++ ": " ++ why) :: Either String [(FilePath, BS.ByteString)])
+            Right entries
+              | any (\e -> zerMethod e == 8) entries -> extractJarRows jar
+              | otherwise -> return (Right
+                  [(zerPath entry, zerPayload entry)
+                  | entry <- entries, zerPath entry /= "META-INF/MANIFEST.MF"])
   case sequence results of
     Left why -> return (Left why)
     Right nested ->
@@ -1783,9 +1936,87 @@ collectJarRowsPure jars = do
         [] -> return (Left "pure jar-to-rows: no entries among the .jar inputs")
         _ -> return (Right rows)
 
+-- | Extract a @.jar@ with a @DEFLATE@ entry via @jar xf@ (preferred)
+-- or @unzip -q@, then read the decompressed files back.
+extractJarRows :: FilePath -> IO (Either String [(FilePath, BS.ByteString)])
+extractJarRows jar = do
+  mJar <- findExecutable "jar"
+  case mJar of
+    Just jarExe -> bracket mintStage cleanupStage (runJarXf jarExe)
+    Nothing -> do
+      mUnzip <- findExecutable "unzip"
+      case mUnzip of
+        Just unzipExe -> bracket mintStage cleanupStage (runUnzipQ unzipExe)
+        Nothing -> return (Left ("pure jar-to-rows: cannot inflate " ++ jar ++ ": neither jar nor unzip is on PATH"))
+  where
+    runJarXf :: FilePath -> FilePath -> IO (Either String [(FilePath, BS.ByteString)])
+    runJarXf jarExe stageDir = do
+      absResult <- try (makeAbsolute jar) :: IO (Either IOException FilePath)
+      case absResult of
+        Left err -> return (Left ("pure jar-to-rows: cannot resolve " ++ jar ++ ": " ++ show err))
+        Right absJar -> do
+          let cp = (Process.proc jarExe ["xf", absJar])
+                    { Process.cwd = Just stageDir
+                    , Process.close_fds = True
+                    }
+          res <- try (Process.readCreateProcessWithExitCode cp "") ::
+            IO (Either IOException (ExitCode, String, String))
+          case res of
+            Left err -> return (Left ("pure jar-to-rows: jar xf spawn failed: " ++ show err))
+            Right (ExitSuccess, _, _) -> collectStageRows stageDir ""
+            Right (_, _, errText) -> return (Left ("pure jar-to-rows: jar xf failed for " ++ jar ++ ": " ++ take 2000 errText))
+    runUnzipQ :: FilePath -> FilePath -> IO (Either String [(FilePath, BS.ByteString)])
+    runUnzipQ unzipExe stageDir = do
+      absResult <- try (makeAbsolute jar) :: IO (Either IOException FilePath)
+      case absResult of
+        Left err -> return (Left ("pure jar-to-rows: cannot resolve " ++ jar ++ ": " ++ show err))
+        Right absJar -> do
+          let cp = (Process.proc unzipExe ["-q", absJar, "-d", stageDir])
+                    { Process.close_fds = True
+                    }
+          res <- try (Process.readCreateProcessWithExitCode cp "") ::
+            IO (Either IOException (ExitCode, String, String))
+          case res of
+            Left err -> return (Left ("pure jar-to-rows: unzip spawn failed: " ++ show err))
+            Right (ExitSuccess, _, _) -> collectStageRows stageDir ""
+            Right (_, _, errText) -> return (Left ("pure jar-to-rows: unzip failed for " ++ jar ++ ": " ++ take 2000 errText))
+
+-- | Recursively collect files under a jar extraction stage as
+-- @(unixRel, bytes)@ pairs, skipping the manifest the assembler
+-- regenerates.
+collectStageRows :: FilePath -> FilePath -> IO (Either String [(FilePath, BS.ByteString)])
+collectStageRows root rel = do
+  let dir = if null rel then root else root </> rel
+  namesResult <- try (listDirectory dir) :: IO (Either IOException [FilePath])
+  case namesResult of
+    Left err -> return (Left ("pure jar-to-rows: cannot list extracted jar " ++ dir ++ ": " ++ show err))
+    Right names -> do
+      results <- forM (sort names) $ \name -> do
+        let relPath = if null rel then name else rel ++ "/" ++ name
+            full = root </> relPath
+        isDir <- doesDirectoryExist full
+        isFile <- doesFileExist full
+        case (isDir, isFile) of
+          (True, _) -> collectStageRows root relPath
+          (False, True)
+            | relPath == "META-INF/MANIFEST.MF" -> return (Right [])
+            | otherwise -> do
+                bytesResult <- try (BS.readFile full) :: IO (Either IOException BS.ByteString)
+                case bytesResult of
+                  Left err -> return (Left ("pure jar-to-rows: cannot read extracted " ++ full ++ ": " ++ show err) :: Either String [(FilePath, BS.ByteString)])
+                  Right bytes -> return (Right [(toUnix relPath, bytes)])
+          _ -> return (Left ("pure jar-to-rows: not a regular file: " ++ full) :: Either String [(FilePath, BS.ByteString)])
+      case sequence results of
+        Left why -> return (Left why)
+        Right nested -> return (Right (concat nested))
+  where
+    toUnix = map (\c -> if c == '\\' then '/' else c)
+
 -- | Read prebuilt @.class@ rows (@(rowPath, diskPath)@ pairs, for
 -- example @jvm-sources@ entries resolved relative to their @.cabal@
--- file): every entry must carry the @CAFEBABE@ magic.
+-- file): every entry must carry @CAFEBABE@ and is installed at its
+-- internal binary class path (@\<binary\>.class@), never at the
+-- source-tree relative path.
 readPrebuiltClassRowsPure :: [(FilePath, FilePath)] -> IO (Either String [(FilePath, BS.ByteString)])
 readPrebuiltClassRowsPure [] = return (Right [])
 readPrebuiltClassRowsPure pairs = do
@@ -1793,17 +2024,7 @@ readPrebuiltClassRowsPure pairs = do
     bytesResult <- try (BS.readFile diskPath) :: IO (Either IOException BS.ByteString)
     case bytesResult of
       Left err -> return (Left ("pure class-rows: cannot read " ++ diskPath ++ ": " ++ show err) :: Either String (FilePath, BS.ByteString))
-      Right bytes -> return (checkMagic rowPath bytes)
+      Right bytes -> case classFileBinaryName bytes of
+        Left why -> return (Left (why ++ " (" ++ diskPath ++ ", requested as " ++ rowPath ++ ")") :: Either String (FilePath, BS.ByteString))
+        Right binary -> return (Right (binary ++ ".class", bytes))
   return (sequence results)
-  where
-    checkMagic rowPath bytes
-      | BS.length bytes < 4 =
-          Left ("pure class-rows: not a Java class file (truncated): " ++ rowPath)
-      | BS.index bytes 0 == 0xCA
-        && BS.index bytes 1 == 0xFE
-        && BS.index bytes 2 == 0xBA
-        && BS.index bytes 3 == 0xBE =
-          Right (toUnix rowPath, bytes)
-      | otherwise =
-          Left ("pure class-rows: not a Java class file (bad magic): " ++ rowPath)
-    toUnix = map (\c -> if c == '\\' then '/' else c)
