@@ -65,7 +65,7 @@ Total: 106/118 benchmarks `ok (byte-identical)`.
 | eff/S | real | none: | 0.47 | 0.75 | 561.0 | 2384.2 | 4.25x | 2 | ok (byte-identical) |
 | eff/VS | real | none: | 0.59 | 0.89 | 641.3 | 27126.3 | 42.30x | 3 | ok (byte-identical) |
 | eff/VSD | real | none: | 3.53 | 2.14 | 272.6 | 4055.2 | 14.88x | 4 | ok (byte-identical) |
-| eff/VSM | real | none: | 2.39 | 5.56 | 2287.9 | 60291.0 | 26.35x | 4 | ok (byte-identical) |
+| eff/VSM | real | none: | 3.96 | 15.58 | 3131.6 | 86840.0 | 27.73x | 4 | ok (byte-identical) |
 | fem | real | fast_opts: 20 <fem.stdin | 8.84 | 8.77 | 571.7 | 6293.4 | 11.01x | 0 | ok (byte-identical) |
 | fluid | real | fast_opts: 35 <fluid.stdin | 3.68 | 4.95 | 258.1 | 5213.8 | 20.20x | 0 | ok (byte-identical) |
 | fulsom | real | fast_opts: 4 | 2.14 | 3.13 | 268.3 | 3796.6 | 14.15x | 20000 | ok (byte-identical) |

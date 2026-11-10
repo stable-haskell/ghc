@@ -826,6 +826,82 @@ class ReportIntegrityTests(unittest.TestCase):
                     record.get("ok"),
                     f"{name}: ratio present without ok")
 
+    def test_ok_records_have_expected_fork_counts(self) -> None:
+        # INV-TEST-003 (gpt-6-astra): an ``ok`` record with fewer forks
+        # than the campaign ``forks`` must never pass (e.g. eff/VSM
+        # stored with 1 fork under a 2-fork campaign).
+        campaign = self._load()
+        expected_forks = campaign["forks"]
+        passing = [r for r in campaign["results"] if r.get("ok")]
+        self.assertGreater(
+            len(passing), 0, "no passing benchmarks recorded")
+        for record in passing:
+            name = record["benchmark"]
+            self.assertEqual(
+                len(record.get("native_runs", [])), expected_forks,
+                f"{name}: ok with "
+                f"{len(record.get('native_runs', []))} native runs, "
+                f"expected {expected_forks}")
+            self.assertEqual(
+                len(record.get("jvm_runs", [])), expected_forks,
+                f"{name}: ok with "
+                f"{len(record.get('jvm_runs', []))} JVM runs, "
+                f"expected {expected_forks}")
+
+    def test_fork_verdicts_reproduce_stored_ok_and_status(self) -> None:
+        # INV-TEST-003 (gpt-6-astra): re-evaluating
+        # ``evaluate_verdict`` with ``forks=data["forks"]`` reproduces
+        # the stored ``ok``/``status`` on every verdict-derived record.
+        # Synthetic stdouts preserve only the stored equality relations
+        # (byte-identical flag and golden_match) so the check exercises
+        # fork completeness, per-fork success, and digest agreement
+        # without materializing multi-megabyte outputs.
+        campaign = self._load()
+        expected_forks = campaign["forks"]
+        for record in campaign["results"]:
+            name = record["benchmark"]
+            native_ok = (
+                record.get("native_compile", {}).get("status") == "ok")
+            jvm_ok = (
+                record.get("jvm_compile", {}).get("status") == "ok")
+            if not (native_ok and jvm_ok):
+                # Compilation never reached the fork verdict; it must
+                # never be stored as ok.
+                self.assertFalse(
+                    record.get("ok"),
+                    f"{name}: compile-failed stored as ok")
+                continue
+            if record.get("byte_identical"):
+                native_stdout = b"ok-sync"
+                jvm_stdout = b"ok-sync"
+            else:
+                native_stdout = b"ok-sync"
+                jvm_stdout = b"ok-DIFFERENT"
+            golden_match = record.get("golden_match")
+            if golden_match == "pass":
+                golden = native_stdout
+            elif golden_match == "fail":
+                golden = b"golden-DIFFERENT"
+            else:
+                golden = None
+            verdict = nofib.evaluate_verdict(
+                native_runs=record.get("native_runs", []),
+                jvm_runs=record.get("jvm_runs", []),
+                forks=expected_forks,
+                native_stdout=native_stdout,
+                jvm_stdout=jvm_stdout,
+                golden=golden,
+            )
+            self.assertEqual(
+                verdict["ok"], record.get("ok"),
+                f"{name}: re-evaluated ok={verdict['ok']} "
+                f"({verdict.get('status')}) != stored ok={record.get('ok')} "
+                f"({record.get('status')})")
+            self.assertEqual(
+                verdict["status"], record.get("status"),
+                f"{name}: re-evaluated status={verdict['status']} "
+                f"!= stored status={record.get('status')}")
+
 
 class ClassDirHashTests(unittest.TestCase):
     def test_dir_classes_sha256_pins_sorted_class_entries(self) -> None:
