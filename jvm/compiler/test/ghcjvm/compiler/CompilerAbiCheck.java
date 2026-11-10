@@ -154,6 +154,9 @@ public final class CompilerAbiCheck {
     if (StringLiteralPruneCheck.run() != 0) {
       FAILURES.add("StringLiteralPruneCheck");
     }
+    if (Wave3CodegenPerfCheck.run() != 0) {
+      FAILURES.add("Wave3CodegenPerfCheck");
+    }
     cloneStackSeam();
     decodeStackSeam();
     failClosedZeroWidth();

@@ -3,6 +3,7 @@ package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Long;
 import static java.lang.constant.ConstantDescs.CD_String;
+import static java.lang.constant.ConstantDescs.CD_long;
 import static java.lang.constant.ConstantDescs.CD_void;
 
 import java.lang.classfile.CodeBuilder;
@@ -78,6 +79,26 @@ public final class WordQuotRem2Family implements PrimopFamilySpi {
       cb.iflt(preOk);
       throwArithmetic(cb, "quotRemWord2#: high word >= divisor");
       cb.labelBinding(preOk);
+      // W3-3: the single-limb fast path. Integer/BigNat division almost
+      // always divides with a zero high word; a full 128-bit restoring
+      // divide is wasted work there. Both JVM intrinsics implement the
+      // exact unsigned semantics quotRemWord2# requires on this path.
+      var fullLoop = cb.newLabel();
+      var done = cb.newLabel();
+      cb.lload(a[0]);
+      cb.lconst_0();
+      cb.lcmp();
+      cb.ifne(fullLoop);
+      cb.lload(a[1]);
+      cb.lload(a[2]);
+      cb.invokestatic(CD_Long, "divideUnsigned", MethodTypeDesc.of(CD_long, CD_long, CD_long));
+      cb.lstore(r[0]);
+      cb.lload(a[1]);
+      cb.lload(a[2]);
+      cb.invokestatic(CD_Long, "remainderUnsigned", MethodTypeDesc.of(CD_long, CD_long, CD_long));
+      cb.lstore(r[1]);
+      cb.goto_(done);
+      cb.labelBinding(fullLoop);
       cb.lload(a[0]);
       cb.lstore(r[1]);
       cb.lconst_0();
@@ -115,6 +136,7 @@ public final class WordQuotRem2Family implements PrimopFamilySpi {
         cb.lstore(r[0]);
         cb.labelBinding(next);
       }
+      cb.labelBinding(done);
     });
     return Map.copyOf(out);
   }
