@@ -151,6 +151,9 @@ public final class CompilerAbiCheck {
     if (DirectCallAndLoopPerfCheck.run() != 0) {
       FAILURES.add("DirectCallAndLoopPerfCheck");
     }
+    if (Wave3CodegenPerfCheck.run() != 0) {
+      FAILURES.add("Wave3CodegenPerfCheck");
+    }
     cloneStackSeam();
     decodeStackSeam();
     failClosedZeroWidth();

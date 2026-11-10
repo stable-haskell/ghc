@@ -627,6 +627,33 @@ final class Codegen {
     Label loopHead;
     Ident loopFunction;
     List<Local> loopParams;
+    /**
+     * Intra-method self-recursive join backedge (W3-2): the key of the
+     * recursive join whose body this method emits, or null outside a join
+     * body. A recursive tail jump to the same key stays in this method
+     * (parallel copy plus {@code goto loopHead}); any other join target
+     * keeps the cross-block backedge.
+     */
+    String loopJoinKey = null;
+    /**
+     * Evaluated-scrutinee fast-path budget (W3-1): true while this method
+     * may inline the WHNF-{@code Con} tag dispatch for an algebraic or
+     * polymorphic case. The slow-path return block always clears it so the
+     * slow subtree is emitted once (linear size, never exponential).
+     */
+    boolean allowInlineCase = true;
+    /** Number of inline case splits already emitted into this method. */
+    int inlinedCases = 0;
+
+    /**
+     * Whether an algebraic or polymorphic case may dispatch inline in this
+     * method: allowed while the slow-path flag is set, fewer than three
+     * splits have been emitted here, and the case has at most six
+     * alternatives.
+     */
+    boolean canInlineCase(CaseE c) {
+      return allowInlineCase && inlinedCases < 3 && c.alts().size() <= 6;
+    }
     /** A local function's lifted free variables: passed again when its self tail call yields. */
     List<Local> loopExtra = List.of();
     int loopLabel;
@@ -2347,10 +2374,15 @@ final class Codegen {
       spec.body = cb -> guarded(() -> {
         Method jm = new Method(cb, joinsForBody, fnsForBody, known);
         Counter c = new Counter();
+        // W3-2: formal parameter slots in jump order (non-void formals only,
+        // exactly the order the jump site collects vals in). Free variables
+        // are invariant across self tail calls and are not loop parameters.
+        List<Local> joinParams = new ArrayList<>();
         for (Binder a : cl.args()) {
           Local l = jm.bind(a);
           if (l != null) {
             loadParam(cb, l, c);
+            joinParams.add(l);
           }
         }
         for (Ident v : freeList) {
@@ -2358,6 +2390,15 @@ final class Codegen {
           jm.locals.put(v.key(), l);
           jm.repEnv.put(v.key(), outerReps.get(v.key()));
           loadParam(cb, l, c);
+        }
+        if (let.rec()) {
+          // W3-2: a recursive join body loops inside this method. The
+          // backedge stays a goto to the head: W3-1 inline splits inside
+          // the alternatives leave these fields active by design.
+          jm.loopJoinKey = b.binder().id().key();
+          jm.loopParams = joinParams;
+          jm.loopHead = cb.newLabel();
+          cb.labelBinding(jm.loopHead);
         }
         expr(cl.body(), k, jm);
       });
@@ -2937,7 +2978,16 @@ final class Codegen {
           reps.add(j.args().get(i).reps().get(0));
         }
         if (j.rec()) {
-          backedge(j.label(), vals, j.free(), m);
+          // W3-2: j was resolved by f.key(), so comparing f.key() with the
+          // enclosing join body's key is the intra-method test. Inside the
+          // join's own block method the recursive tail jump shuffles into
+          // the loop parameters and gotos the head; from anywhere else it
+          // keeps the cross-block backedge.
+          if (f.key().equals(m.loopJoinKey) && m.loopHead != null) {
+            selfTailCallJoin(j.label(), vals, j.free(), m);
+          } else {
+            backedge(j.label(), vals, j.free(), m);
+          }
         } else {
           transfer(j.label(), vals, j.free(), m, Abi.CONTINUE);
         }
@@ -3840,6 +3890,96 @@ final class Codegen {
     cb.goto_(m.loopHead);
   }
 
+  /**
+   * W3-2: self tail call inside a recursive join body reached from its own
+   * block method. The new arguments are parallel-copied into the loop
+   * parameters and control gotos the loop head: no register spill, no
+   * dispatcher visit. Identity moves need no code; a destination that a
+   * later source still reads goes through a temporary; every other move is
+   * direct. On fuel exhaustion the join arguments plus the invariant free
+   * variables are spilled to the registers, {@code f.next} is set to the
+   * join block, and the method yields — the same safe-point contract as the
+   * function self tail call (INV-STACK-003 holds at the yield: registers
+   * plus {@code f.next} are fully written before it).
+   */
+  private void selfTailCallJoin(int label, List<Val> vals, List<Ident> free, Method m)
+      throws Failure {
+    CodeBuilder cb = m.cb;
+    if (m.loopParams == null || vals.size() != m.loopParams.size()) {
+      throw new Failure("join backedge arity " + vals.size() + " does not match loop parameters "
+          + (m.loopParams == null ? -1 : m.loopParams.size()));
+    }
+    List<Local> temps = new ArrayList<>();
+    List<Boolean> identity = new ArrayList<>();
+    for (int i = 0; i < vals.size(); i++) {
+      Val v = vals.get(i);
+      Local dst = m.loopParams.get(i);
+      if (v.local() != null && v.local().slot() == dst.slot() && v.local().ref() == dst.ref()) {
+        temps.add(null);
+        identity.add(true);
+        continue;
+      }
+      identity.add(false);
+      boolean threatened = false;
+      for (int j = i + 1; j < vals.size(); j++) {
+        Val w = vals.get(j);
+        if (w.local() != null && w.local().slot() == dst.slot() && w.local().ref() == dst.ref()) {
+          threatened = true;
+          break;
+        }
+      }
+      if (threatened) {
+        Local t = m.alloc(v.ref());
+        load(v, cb);
+        store(t, cb);
+        temps.add(t);
+      } else {
+        temps.add(null);
+      }
+    }
+    // The backedge poll: at zero fuel, yield with the arguments and the
+    // invariant free variables in the registers (Fiber has no yieldTo
+    // method, and Fiber.java is outside this slice, so the spill plus the
+    // established setNext/YIELD sequence stands in for it).
+    tickFuel(cb);
+    Label fuelOk = cb.newLabel();
+    cb.ifne(fuelOk);
+    writeJoinArgs(vals, free, m);
+    setNext(infoLoad(label), m);
+    cb.ldc(Abi.YIELD);
+    cb.ireturn();
+    cb.labelBinding(fuelOk);
+    for (int i = 0; i < vals.size(); i++) {
+      if (identity.get(i) || temps.get(i) != null) {
+        continue;
+      }
+      load(vals.get(i), cb);
+      store(m.loopParams.get(i), cb);
+    }
+    for (int i = 0; i < vals.size(); i++) {
+      Local t = temps.get(i);
+      if (t == null) {
+        continue;
+      }
+      load(new Val(t, null), cb);
+      store(m.loopParams.get(i), cb);
+    }
+    cb.goto_(m.loopHead);
+  }
+
+  /**
+   * W3-2: spill join arguments plus the join's invariant free variables into
+   * the register banks, in join parameter order (arguments first, then
+   * frees — the order the join block loads them back).
+   */
+  private void writeJoinArgs(List<Val> vals, List<Ident> free, Method m) throws Failure {
+    List<Val> all = new ArrayList<>(vals);
+    for (Ident v : free) {
+      all.add(new Val(m.local(v), null));
+    }
+    writeArgs(all, m);
+  }
+
   private void conApp(ConE c, Cont k, Method m) throws Failure {
     Constructor con = doc.constructors().get(c.con().key());
     if (con == null) {
@@ -4526,6 +4666,28 @@ final class Codegen {
   }
 
   /**
+   * W3-1: restore the sibling scope snapshot taken before one {@code alg}
+   * alternative. Pattern binders, nested lets/joins, and the inline-case
+   * budget of the just-lowered alternative stay in their (now dead, but
+   * correctly referenced) slots; the next sibling and the default lower
+   * against the pre-alternative scope. Emits no bytecode.
+   */
+  private static void restoreSiblingScope(Method m, Map<String, Local> locals, Map<String, Rep> reps,
+      Map<String, Join> joins, Map<String, LocalFn> fns, Set<String> zeroWidth, int inlinedCases) {
+    m.locals.clear();
+    m.locals.putAll(locals);
+    m.repEnv.clear();
+    m.repEnv.putAll(reps);
+    m.joins.clear();
+    m.joins.putAll(joins);
+    m.fns.clear();
+    m.fns.putAll(fns);
+    m.zeroWidth.clear();
+    m.zeroWidth.addAll(zeroWidth);
+    m.inlinedCases = inlinedCases;
+  }
+
+  /**
    * ENTER a possible thunk, then resume case dispatch on the evaluated value.
    * The return block calls {@link #bindAndDispatch} with {@code entered=true}
    * so a constructor is not re-entered forever.
@@ -4623,6 +4785,11 @@ final class Codegen {
         loadParam(cb, l, ctr);
         vals.add(new Val(l, null));
       }
+      // W3-1: the slow path runs only when the scrutinee was not a Con.
+      // Disabling inline splits here keeps the slow subtree linear: nested
+      // cases inside rm take the enter-then-return blocks, never a second
+      // inline copy of the dispatch.
+      rm.allowInlineCase = false;
       bindAndDispatch(c, vals, outer, rm, true);
     });
     return spec.label;
@@ -4693,8 +4860,24 @@ final class Codegen {
     }
     if (!entered && (t.equals("alg") || t.equals("poly")) && !vals.isEmpty() && vals.get(0).ref()
         && !noEnter) {
-      enterThenCase(vals.get(0), c, outer, m);
-      return;
+      if (m.canInlineCase(c)) {
+        // W3-1: evaluated-scrutinee fast path. A scrutinee that is already
+        // a WHNF Con skips the spill/ENTER/return-block round trip and
+        // dispatches inline with every local intact, so a recursive call in
+        // tail position still sees this method's loop head. The slow path
+        // (thunk, black hole, indirection, Pap) is the unchanged
+        // enterThenCase below; no safe point is crossed on the fast edge.
+        m.inlinedCases++;
+        Label alreadyCon = cb.newLabel();
+        load(vals.get(0), cb);
+        cb.instanceOf(CD_CON);
+        cb.ifne(alreadyCon);
+        enterThenCase(vals.get(0), c, outer, m);
+        cb.labelBinding(alreadyCon);
+      } else {
+        enterThenCase(vals.get(0), c, outer, m);
+        return;
+      }
     }
     if (t.equals("multi")) {
       // SHOW-A1 D5 hardening: unreachable under the F3 interception (which
@@ -4767,10 +4950,11 @@ final class Codegen {
       }
       case "alg" -> {
         // A DEFAULT-only algebraic case dispatches nothing: the scrutinee
-        // is already WHNF (enterThenCase ran above), but WHNF is not
-        // necessarily a Con — GHC leaves a single-method dictionary as a
-        // bare function Pap forced and bound as-is here (T5913/T7126
-        // superclass selection). A checkcast would fault on such values.
+        // is already WHNF — either the W3-1 inline path proved it a Con, or
+        // enterThenCase forced it — but WHNF is not necessarily a Con —
+        // GHC leaves a single-method dictionary as a bare function Pap
+        // forced and bound as-is here (T5913/T7126 superclass selection).
+        // A checkcast would fault on such values.
         Local tag = m.alloc(false);
         if (!alts.isEmpty()) {
           cb.aload(scrut.slot());
@@ -4780,6 +4964,16 @@ final class Codegen {
           cb.i2l();
           cb.lstore(tag.slot());
         }
+        // W3-1 sibling scoping: pattern binders and nested lowering of one
+        // alternative live in fresh slots but must not leak into the next
+        // sibling's scope (a shadowed outer name would otherwise resolve to
+        // a dead slot) nor consume its inline-case budget.
+        Map<String, Local> sibLocals = new HashMap<>(m.locals);
+        Map<String, Rep> sibReps = new HashMap<>(m.repEnv);
+        Map<String, Join> sibJoins = new HashMap<>(m.joins);
+        Map<String, LocalFn> sibFns = new HashMap<>(m.fns);
+        Set<String> sibZero = new HashSet<>(m.zeroWidth);
+        int sibInlined = m.inlinedCases;
         for (Alt a : alts) {
           Constructor con = doc.constructors().get(a.con().key());
           if (con == null) {
@@ -4795,8 +4989,10 @@ final class Codegen {
           cb.ifne(next);
           readFields(scrut, con, a.binders(), m);
           expr(a.rhs(), outer, m, null);
+          restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero, sibInlined);
           cb.labelBinding(next);
         }
+        restoreSiblingScope(m, sibLocals, sibReps, sibJoins, sibFns, sibZero, sibInlined);
         if (slot != null) {
           slot.next = deflt;
           slot.outer = outer;
