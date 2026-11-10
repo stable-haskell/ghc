@@ -10154,13 +10154,29 @@ final class Codegen {
         topIndex.putIfAbsent(s.binder().id().key(), s);
       }
     }
+    // Defined binding identities: every verdict plus every materialized
+    // expression literal. A refused binding emitted no code, so its
+    // admission refs may name synthetic expression literals nothing
+    // materialized (dom-lt: pruning then failed with "reachable binding is
+    // missing: $lit..." instead of the genuine refusal). A manifest must
+    // be internally consistent (refs subset of bindings): refused rows keep
+    // only refs the manifest defines, so pruning reaches the row and the
+    // Linker reports the genuine refusal. Admitted rows keep every ref, so
+    // a genuinely missing binding still refuses loudly.
+    Set<String> defined = new HashSet<>();
+    for (Verdict v : effective) {
+      defined.add(v.id().key());
+    }
+    defined.addAll(exprLiterals.keySet());
     List<Object> bindings = new ArrayList<>();
     for (Verdict v : effective) {
       Map<String, Object> b = new LinkedHashMap<>();
       b.put("id", parse(v.id().key()));
       List<Object> refs = new ArrayList<>();
       for (String r : new TreeSet<>(v.refs())) {
-        refs.add(parse(r));
+        if (v.refusal() == null || defined.contains(r)) {
+          refs.add(parse(r));
+        }
       }
       b.put("refs", refs);
       Admission.Top top;
