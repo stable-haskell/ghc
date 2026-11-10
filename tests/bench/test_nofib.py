@@ -177,12 +177,87 @@ class MakefileParsingTests(unittest.TestCase):
             pragma.write_text("{{-# LANGUAGE CPP #-}}\nmain = print 1\n",
                               encoding="utf-8")
             cpp = tmpdir / "D.hs"
-            cpp.write_text("{{-# LANGUAGE CPP #-}}\n#define fail ioError\n"
+            cpp.write_text("{-# LANGUAGE CPP #-}\n#define fail ioError\n"
                            "main = print 1\n", encoding="utf-8")
+            bare_cpp = tmpdir / "D2.hs"
+            bare_cpp.write_text("#define fail ioError\n"
+                                "main = print 1\n", encoding="utf-8")
             self.assertEqual(nofib.detect_source_flags([nplusk]), (True, False))
             self.assertEqual(nofib.detect_source_flags([arith]), (False, False))
             self.assertEqual(nofib.detect_source_flags([pragma]), (False, False))
-            self.assertEqual(nofib.detect_source_flags([cpp]), (False, True))
+            # A file that enables CPP for itself (LANGUAGE pragma) is
+            # self-sufficient: the global flag would only break sibling
+            # modules (``real/hpg`` ``Main.lhs`` string gaps), so it must
+            # not trigger ``-XCPP``. A bare directive with no pragma does.
+            self.assertEqual(nofib.detect_source_flags([cpp]), (False, False))
+            self.assertEqual(
+                nofib.detect_source_flags([bare_cpp]), (False, True))
+
+    def test_cpp_heuristic_ignores_non_directives(self) -> None:
+        # Only real preprocessor directives (``#`` + if/ifdef/ifndef/elif/
+        # else/endif/include/define/undef) enable ``-XCPP``. ``#`` inside
+        # string literals, LaTeX ``#1`` parameters, shebangs, and option
+        # pragmas never do: the flag is program-wide, and CPP's
+        # backslash-newline splicing would otherwise break the string gaps
+        # of sibling modules (``real/hpg``, ``real/mkhprog``).
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            string_hash = tmpdir / "StringHash.hs"
+            string_hash.write_text(
+                "module StringHash where\n"
+                "mac = \"#define FOO 1\"\n"
+                "tex = \"\\\\newcommand{\\\\lpage}[3]\\n  #1#2#3}\"\n"
+                "main = putStrLn (mac ++ tex)\n",
+                encoding="utf-8")
+            self.assertEqual(
+                nofib.detect_source_flags([string_hash]), (False, False))
+            latex = tmpdir / "Latex.hs"
+            latex.write_text(
+                "module Latex where\n"
+                "page = unlines\n"
+                "  [ \"\\\\newcommand{\\\\lpage}[3]\"\n"
+                "  , \"  #1#2#3}\"\n"
+                "  ]\n",
+                encoding="utf-8")
+            self.assertEqual(
+                nofib.detect_source_flags([latex]), (False, False))
+            shebang = tmpdir / "Run.hs"
+            shebang.write_text(
+                "#!/usr/bin/env runhaskell\nmain = print 1\n",
+                encoding="utf-8")
+            self.assertEqual(
+                nofib.detect_source_flags([shebang]), (False, False))
+            for keyword in ("if", "ifdef", "ifndef", "elif", "else",
+                            "endif", "include", "define", "undef"):
+                directive = tmpdir / f"Directive{keyword}.hs"
+                directive.write_text(
+                    f"#  {keyword}"
+                    f"{' <vector>' if keyword == 'include' else ''}"
+                    f"{' FOO' if keyword in ('ifdef', 'ifndef', 'define') else ''}\n"
+                    "main = print 1\n",
+                    encoding="utf-8")
+                self.assertEqual(
+                    nofib.detect_source_flags([directive]), (False, True),
+                    f"directive #{keyword} must trigger -XCPP")
+
+    def test_support_exports_table(self) -> None:
+        # Every support-export entry names a real unit, real modules, and
+        # list flags; unknown benchmarks export nothing (the driver refusal
+        # then names the gap exactly instead of a silent empty program).
+        self.assertTrue(nofib._SUPPORT_EXPORTS)
+        for bench_id, batches in nofib._SUPPORT_EXPORTS.items():
+            self.assertTrue(batches, bench_id)
+            for unit_id, store_glob, src_subdir, modules, extra_flags in batches:
+                self.assertIn("-", unit_id, bench_id)
+                self.assertTrue(modules, bench_id)
+                self.assertIsInstance(extra_flags, list, bench_id)
+        with tempfile.TemporaryDirectory() as tmp:
+            docs, names, note = nofib.export_support_jstg(
+                "imaginary/tak", "frontend",
+                Path(tmp) / "support", Path(tmp) / "obj", 5.0)
+            self.assertEqual((docs, names, note), ([], [], None))
+        self.assertIsNone(
+            nofib._support_source_root("*-no-such-unit-xyz-src"))
 
     def test_identifier_apostrophe_not_char_literal(self) -> None:
         # In Haskell an apostrophe preceded by an identifier character is
@@ -751,6 +826,82 @@ class ReportIntegrityTests(unittest.TestCase):
                     record.get("ok"),
                     f"{name}: ratio present without ok")
 
+    def test_ok_records_have_expected_fork_counts(self) -> None:
+        # INV-TEST-003 (gpt-6-astra): an ``ok`` record with fewer forks
+        # than the campaign ``forks`` must never pass (e.g. eff/VSM
+        # stored with 1 fork under a 2-fork campaign).
+        campaign = self._load()
+        expected_forks = campaign["forks"]
+        passing = [r for r in campaign["results"] if r.get("ok")]
+        self.assertGreater(
+            len(passing), 0, "no passing benchmarks recorded")
+        for record in passing:
+            name = record["benchmark"]
+            self.assertEqual(
+                len(record.get("native_runs", [])), expected_forks,
+                f"{name}: ok with "
+                f"{len(record.get('native_runs', []))} native runs, "
+                f"expected {expected_forks}")
+            self.assertEqual(
+                len(record.get("jvm_runs", [])), expected_forks,
+                f"{name}: ok with "
+                f"{len(record.get('jvm_runs', []))} JVM runs, "
+                f"expected {expected_forks}")
+
+    def test_fork_verdicts_reproduce_stored_ok_and_status(self) -> None:
+        # INV-TEST-003 (gpt-6-astra): re-evaluating
+        # ``evaluate_verdict`` with ``forks=data["forks"]`` reproduces
+        # the stored ``ok``/``status`` on every verdict-derived record.
+        # Synthetic stdouts preserve only the stored equality relations
+        # (byte-identical flag and golden_match) so the check exercises
+        # fork completeness, per-fork success, and digest agreement
+        # without materializing multi-megabyte outputs.
+        campaign = self._load()
+        expected_forks = campaign["forks"]
+        for record in campaign["results"]:
+            name = record["benchmark"]
+            native_ok = (
+                record.get("native_compile", {}).get("status") == "ok")
+            jvm_ok = (
+                record.get("jvm_compile", {}).get("status") == "ok")
+            if not (native_ok and jvm_ok):
+                # Compilation never reached the fork verdict; it must
+                # never be stored as ok.
+                self.assertFalse(
+                    record.get("ok"),
+                    f"{name}: compile-failed stored as ok")
+                continue
+            if record.get("byte_identical"):
+                native_stdout = b"ok-sync"
+                jvm_stdout = b"ok-sync"
+            else:
+                native_stdout = b"ok-sync"
+                jvm_stdout = b"ok-DIFFERENT"
+            golden_match = record.get("golden_match")
+            if golden_match == "pass":
+                golden = native_stdout
+            elif golden_match == "fail":
+                golden = b"golden-DIFFERENT"
+            else:
+                golden = None
+            verdict = nofib.evaluate_verdict(
+                native_runs=record.get("native_runs", []),
+                jvm_runs=record.get("jvm_runs", []),
+                forks=expected_forks,
+                native_stdout=native_stdout,
+                jvm_stdout=jvm_stdout,
+                golden=golden,
+            )
+            self.assertEqual(
+                verdict["ok"], record.get("ok"),
+                f"{name}: re-evaluated ok={verdict['ok']} "
+                f"({verdict.get('status')}) != stored ok={record.get('ok')} "
+                f"({record.get('status')})")
+            self.assertEqual(
+                verdict["status"], record.get("status"),
+                f"{name}: re-evaluated status={verdict['status']} "
+                f"!= stored status={record.get('status')}")
+
 
 class ClassDirHashTests(unittest.TestCase):
     def test_dir_classes_sha256_pins_sorted_class_entries(self) -> None:
@@ -1152,13 +1303,17 @@ class CommentAwareCppTests(unittest.TestCase):
         text = "{-# LANGUAGE CPP #-}\nmain = print 1\n"
         self.assertEqual(self._detect(text), (False, False))
 
-    def test_real_ifdef_triggers(self) -> None:
+    def test_self_pragma_ifdef_needs_no_global_flag(self) -> None:
+        # A file that enables CPP for itself is self-sufficient (GHC honors
+        # the per-file pragma): the program-wide flag would only break
+        # sibling modules that never used CPP (``real/hpg`` ``Main.lhs``
+        # string gaps vs ``NofibUtils.hs``), so it must not trigger it.
         text = ("{-# LANGUAGE CPP #-}\n"
                 "#ifdef FOO\n"
                 "x = 1\n"
                 "#endif\n"
                 "main = print x\n")
-        self.assertEqual(self._detect(text), (False, True))
+        self.assertEqual(self._detect(text), (False, False))
 
     def test_directive_after_comment_still_triggers(self) -> None:
         text = ("{- a comment -}\n"

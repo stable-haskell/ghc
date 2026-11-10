@@ -82,6 +82,9 @@ public final class SelfCheck {
     if (ErrnoCaptureCheck.run() != 0) {
       FAILURES.add("ErrnoCaptureCheck");
     }
+    if (MallocProvenanceCheck.run() != 0) {
+      FAILURES.add("MallocProvenanceCheck");
+    }
     if (RtsTier1PerfCheck.run() != 0) {
       FAILURES.add("RtsTier1PerfCheck");
     }

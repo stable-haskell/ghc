@@ -17,9 +17,9 @@ _Campaign: 2026-11-09T15:41:48Z UTC; speed=fast, forks=2, run-timeout=120.0s, co
 | Pure/native platform profile | native (pure+ffm-darwin-aarch64; jdk-25) |
 | SHA-256 `ghc_jvm_frontend` | `sha256:9d97cba96461b116b07f1d03f228f36ef6e57b27452dd63731b3c2e88787ec5a` |
 | SHA-256 `ghc_jvm_compiler_jar` | `sha256:8e5666bb73c92ba281056062c4ebe17bb01c9dba53b8a165cd3bac50ee8fc0a3` |
-| SHA-256 `ghc_jvm_rts_jar` | `sha256:173abc7e8f8b5d15565c7db4b0e410b2b8f39756f422d3a795bf10160fd301d3` |
+| SHA-256 `ghc_jvm_rts_jar` | `sha256:e9f4dd903b6c23429dbf5db7fbdf23e4b2f02feac9ea20fbe7d3835cb7a12772` |
 | SHA-256 `compiler_classes_sha256` | `sha256:9d6780bb60af038b1167ff6cfc881219f7c9babb23e94367a9ed4f63ed59fd61` |
-| SHA-256 `rts_classes_sha256` | `sha256:0d9f0f76b98283a7fbfc17bb76e03ff6ae5443d5304e1e23b1734970f84ef31b` |
+| SHA-256 `rts_classes_sha256` | `sha256:84c9351cfc2aae5590e74837e65e08a91ff7bbb334935f87e2ad0ed39d71e577` |
 
 Method: each benchmark compiles with native GHC `-O1` and with the warm `FullBackendDriver` pipeline (`ghc-jvm-frontend` `--jstg-out` + batch JSTG compile + `package_self_contained_jar`); both artifacts run inside `jvm_sandbox.launch` with `agent_env.sanitize_env()` (`-Xrs -Dghcjvm.reexec.granted=1 `--enable-native-access=ALL-UNNAMED -Xmx1g`), program args from `FAST_OPTS`/`NORM_OPTS` (+ non-RTS `PROG_ARGS` to both sides), `+RTS ... -RTS` segments to the native binary only (no GHC RTS flag surface exists on the JVM; the split is recorded per benchmark), and stdin fed from the speed-appropriate stdin file when the benchmark ships one. Each run executes with its cwd in the staged benchmark directory through a fork-free `cd && exec` wrapper, so benchmark-relative data paths resolve exactly as under nofib. Verdict `ok (byte-identical)` requires `status == 0 and ended is None` on both sides, `jvm_stdout == native_stdout`, and golden agreement when a speed-appropriate golden ships. Failures are recorded with exact blockers and never averaged in (INV-TEST-002).
 
@@ -28,11 +28,11 @@ Method: each benchmark compiles with native GHC `-O1` and with the warm `FullBac
 | Category | Discovered | Native compiled | JVM compiled | Admitted (both) | Passed `ok (byte-identical)` | Refused/failed (root cause) |
 | --- | --- | --- | --- | --- | --- | --- |
 | imaginary | 15 | 15 | 15 | 15 | 15 | 0: — |
-| spectral | 60 | 59 | 58 | 58 | 57 | 3: jvm-compile-failed x1, jvm-run-failed x1, native-compile-failed x1 |
-| shootout | 8 | 8 | 8 | 8 | 5 | 3: jvm-run-failed x3 |
-| real | 35 | 28 | 28 | 28 | 24 | 11: jvm-run-failed x4, native-compile-failed x7 |
+| spectral | 60 | 59 | 58 | 58 | 58 | 2: jvm-compile-failed x1, native-compile-failed x1 |
+| shootout | 8 | 8 | 8 | 8 | 6 | 2: jvm-run-failed x2 |
+| real | 35 | 31 | 31 | 31 | 27 | 8: golden-mismatch x1, jvm-run-failed x3, native-compile-failed x4 |
 
-Total: 101/118 benchmarks `ok (byte-identical)`.
+Total: 106/118 benchmarks `ok (byte-identical)`.
 
 ## Per-benchmark results
 
@@ -65,7 +65,7 @@ Total: 101/118 benchmarks `ok (byte-identical)`.
 | eff/S | real | none: | 0.47 | 0.75 | 561.0 | 2384.2 | 4.25x | 2 | ok (byte-identical) |
 | eff/VS | real | none: | 0.59 | 0.89 | 641.3 | 27126.3 | 42.30x | 3 | ok (byte-identical) |
 | eff/VSD | real | none: | 3.53 | 2.14 | 272.6 | 4055.2 | 14.88x | 4 | ok (byte-identical) |
-| eff/VSM | real | none: | 1.11 | 2.13 | 1082.3 | — | — | 4 | blocked: jvm-run-failed |
+| eff/VSM | real | none: | 3.96 | 15.58 | 3131.6 | 86840.0 | 27.73x | 4 | ok (byte-identical) |
 | fem | real | fast_opts: 20 <fem.stdin | 8.84 | 8.77 | 571.7 | 6293.4 | 11.01x | 0 | ok (byte-identical) |
 | fluid | real | fast_opts: 35 <fluid.stdin | 3.68 | 4.95 | 258.1 | 5213.8 | 20.20x | 0 | ok (byte-identical) |
 | fulsom | real | fast_opts: 4 | 2.14 | 3.13 | 268.3 | 3796.6 | 14.15x | 20000 | ok (byte-identical) |
@@ -73,12 +73,12 @@ Total: 101/118 benchmarks `ok (byte-identical)`.
 | gg | real | fast_opts: 150 <gg.faststdin | 1.94 | 2.91 | 253.0 | 4281.4 | 16.92x | 3000 | ok (byte-identical) |
 | grep | real | fast_opts: 100 .*:..* <grep.faststdin | 1.02 | 2.19 | 479.6 | 5434.0 | 11.33x | 2000 | ok (byte-identical) |
 | hidden | real | fast_opts: runtime_files/houses.plate [+RTS -K1m -RTS (native only)] <hidden.stdin | 3.26 | 4.39 | 360.0 | 5699.9 | 15.83x | 0 | ok (byte-identical) |
-| hpg | real | fast_opts: -nt 8 -dt 4 -nv 10 -dv 6 -de 6 | 1.61 | — | — | — | — | None | blocked: compile-failed |
+| hpg | real | fast_opts: -nt 8 -dt 4 -nv 10 -dv 6 -de 6 | 6.75 | 16.62 | 664.0 | 11319.3 | 17.05x | 6100 | ok (byte-identical) |
 | infer | real | none:  <infer.faststdin | 1.86 | 3.07 | 282.5 | 4114.1 | 14.56x | 4200 | ok (byte-identical) |
 | lift | real | fast_opts: 400 | 2.04 | 2.73 | 589.7 | 4602.8 | 7.81x | 8400 | ok (byte-identical) |
 | linear | real | fast_opts: 2 | 2.85 | 4.05 | 456.8 | 5899.9 | 12.92x | 4200 | ok (byte-identical) |
-| maillist | real | fast_opts: runtime_files/fast | 0.11 | — | — | — | — | None | blocked: compile-failed |
-| mkhprog | real | fast_opts: 350 <mkhprog.stdin | 0.25 | — | — | — | — | None | blocked: compile-failed |
+| maillist | real | fast_opts: runtime_files/fast | 3.56 | 22.01 | 572.4 | 5468.7 | — | 9900 | blocked: golden-mismatch |
+| mkhprog | real | fast_opts: 350 <mkhprog.stdin | 8.90 | 11.68 | 548.6 | 16788.8 | 30.60x | 0 | ok (byte-identical) |
 | parser | real | none:  <parser.faststdin | 1.28 | 1.82 | 559.7 | 3596.8 | 6.43x | 10000 | ok (byte-identical) |
 | pic | real | fast_opts: 200 18 | 1.27 | 1.94 | 394.4 | 3077.9 | 7.80x | 0 | ok (byte-identical) |
 | prolog | real | none:  <prolog.faststdin | 1.09 | 1.82 | 417.6 | 4487.5 | 10.75x | 4080 | ok (byte-identical) |
@@ -90,11 +90,11 @@ Total: 101/118 benchmarks `ok (byte-identical)`.
 | veritas | real | fast_opts: 400 <veritas.stdin | 5.38 | — | — | — | — | None | blocked: compile-failed |
 | binary-trees | shootout | fast_opts: 15 11 | 0.50 | 0.76 | 743.7 | 3840.9 | 5.16x | 3270 | ok (byte-identical) |
 | fannkuch-redux | shootout | fast_opts: 10 | 0.71 | 1.27 | 489.1 | — | — | 27 | blocked: jvm-run-failed |
-| fasta | shootout | fast_opts: 750000 | 0.90 | 1.46 | 377.9 | — | — | 7625077 | blocked: jvm-run-failed |
+| fasta | shootout | fast_opts: 750000 | 4.49 | 10.59 | 1108.4 | — | — | 7625077 | blocked: jvm-run-failed |
 | k-nucleotide | shootout | fast_opts: 60000 <k-nucleotide.faststdin | 1.30 | 1.81 | 550.8 | 19435.7 | 35.29x | 248 | ok (byte-identical) |
 | n-body | shootout | fast_opts: 500000 | 0.48 | 1.20 | 383.0 | 3125.2 | 8.16x | 26 | ok (byte-identical) |
 | pidigits | shootout | fast_opts: 3500 | 0.56 | 0.93 | 394.3 | 7604.1 | 19.28x | 5842 | ok (byte-identical) |
-| reverse-complement | shootout | fast_opts: 5000000 <reverse-complement.faststdin | 0.71 | 1.35 | 435.7 | — | — | 50833411 | blocked: jvm-run-failed |
+| reverse-complement | shootout | fast_opts: 5000000 <reverse-complement.faststdin | 1.83 | 3.04 | 545.2 | 15883.7 | 29.13x | 50833411 | ok (byte-identical) |
 | spectral-norm | shootout | fast_opts: 1500 | 0.57 | 1.01 | 427.8 | 4150.4 | 9.70x | 12 | ok (byte-identical) |
 | ansi | spectral | fast_opts: 150 | 0.82 | 1.56 | 516.5 | 4053.8 | 7.85x | 54284 | ok (byte-identical) |
 | atom | spectral | fast_opts: 1000 | 0.51 | 0.80 | 498.2 | 3923.4 | 7.87x | 11895 | ok (byte-identical) |
@@ -136,7 +136,7 @@ Total: 101/118 benchmarks `ok (byte-identical)`.
 | integer | spectral | fast_opts: -2100000000 14000001 2100000000 | 0.65 | 1.03 | 304.6 | 4835.6 | 15.88x | 0 | ok (byte-identical) |
 | knights | spectral | fast_opts: 8 1 | 1.26 | 2.29 | 482.7 | 12947.5 | 26.82x | 400 | ok (byte-identical) |
 | lambda | spectral | fast_opts: 80 | 0.85 | 1.26 | 319.8 | 5425.7 | 16.96x | 1800 | ok (byte-identical) |
-| last-piece | spectral | none: | 0.96 | 0.88 | 433.7 | — | — | 300 | blocked: jvm-run-failed |
+| last-piece | spectral | none: | 2.95 | 17.33 | 1202.3 | 25534.9 | 21.24x | 300 | ok (byte-identical) |
 | lcss | spectral | fast_opts: 1 2 60 30 31 90 | 0.52 | 0.90 | 286.5 | 4369.0 | 15.25x | 47500 | ok (byte-identical) |
 | life | spectral | fast_opts: 15 | 0.62 | 1.04 | 274.1 | 3244.0 | 11.84x | 1000 | ok (byte-identical) |
 | mandel | spectral | fast_opts: -2.0 -2.0 2.0 2.0 25 25 75 | 1.47 | 1.25 | 568.5 | 3751.9 | 6.60x | 0 | ok (byte-identical) |
@@ -165,18 +165,13 @@ Total: 101/118 benchmarks `ok (byte-identical)`.
 - `eff/CS` (`blocked: jvm-run-failed`): `jvm-run-failed:status=1:ended=None`
 - `eff/CSD` (`blocked: jvm-run-failed`): `jvm-run-failed:status=1:ended=None`
 - `eff/FS` (`blocked: jvm-run-failed`): `jvm-run-failed:status=1:ended=None`
-- `eff/VSM` (`blocked: jvm-run-failed`): `jvm-run-failed:status=3:ended=None`
-- `hpg` (`blocked: compile-failed`): `native-compile-failed:`
-- `maillist` (`blocked: compile-failed`): `native-compile-failed:`
-- `mkhprog` (`blocked: compile-failed`): `native-compile-failed:`
+- `maillist` (`blocked: golden-mismatch`): `golden-mismatch:stdout=9900B:golden=11600B`
 - `smallpt` (`blocked: compile-failed`): `native-compile-failed:`
 - `symalg` (`blocked: compile-failed`): `native-compile-failed:`
 - `veritas` (`blocked: compile-failed`): `native-compile-failed:    Suggested fix: Please use spaces instead.`
 - `fannkuch-redux` (`blocked: jvm-run-failed`): `jvm-run-failed:status=4:ended=None`
-- `fasta` (`blocked: jvm-run-failed`): `jvm-run-failed:status=3:ended=None`
-- `reverse-complement` (`blocked: jvm-run-failed`): `jvm-run-failed:fork=0:status=4:ended=None`
+- `fasta` (`blocked: jvm-run-failed`): `jvm-run-failed:fork=0:status=3:ended=None`
 - `dom-lt` (`blocked: compile-failed`): `jvm-compile-failed:batch driver refused: io-error: prune: reachable binding is missing: {"entity":"binding","module":"Main","name":"$lit6120646f2073746174656d656e74","ns":"v","unit":"main"}`
-- `last-piece` (`blocked: jvm-run-failed`): `jvm-run-failed:status=3:ended=None`
 - `secretary` (`blocked: compile-failed`): `native-compile-failed:`
 
 ## Reproduce
