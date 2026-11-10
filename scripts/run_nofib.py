@@ -264,6 +264,21 @@ _NPLUSK_BINDING_RE = re.compile(
     r"^\s*[A-Za-z_][\w']*((?:\s*\([^()]*\))+)\s*(?:\|.*)?="
 )
 _NPLUSK_PATTERN_RE = re.compile(r"[A-Za-z_][\w']*\s*\+\s*\d+")
+#: A real C-preprocessor directive line: ``#`` followed by a directive keyword.
+#: ``#`` characters anywhere else — LaTeX ``#1`` parameters, ``#!`` shebangs,
+#: ``#`` inside string literals, option pragmas — never enable ``-XCPP`` on
+#: their own. Without this gate the flag is passed to every module in the
+#: benchmark, and CPP's backslash-newline splicing breaks the ``\\\n``
+#: string gaps of sibling modules that never used CPP (``real/hpg``,
+#: ``real/mkhprog``).
+_CPP_DIRECTIVE_RE = re.compile(r"^#\s*(if|ifdef|ifndef|elif|else|endif|include|define|undef)\b")
+#: A file that enables CPP for itself needs no global flag: a
+#: ``{-# LANGUAGE CPP ... #-}`` pragma or a ``{-# OPTIONS_GHC -XCPP ... #-}``
+#: pragma makes GHC run CPP over exactly that module, mirroring what
+#: upstream nofib relies on (``NofibUtils.hs`` carries its own pragma while
+#: ``Main.lhs`` beside it must never see CPP).
+_CPP_SELF_PRAGMA_RE = re.compile(
+    r"^\s*\{-#\s*(?:LANGUAGE\b[^-]*\bCPP\b|OPTIONS_GHC\b[^-]*-XCPP\b)")
 
 
 @dataclass
@@ -977,9 +992,13 @@ def detect_source_flags(sources: list[Path]) -> tuple[bool, bool]:
 
     Returns ``(needs_nplusk, needs_xcpp)``. NPlusK detection looks for
     ``(n+k)`` shapes in function-binding pattern position (not arithmetic in
-    expression position); CPP detection looks for ``#``-directive lines (the
-    shape old nofib programs use for ``#define``/``#ifdef`` shims),
-    excluding ``{-# ... #-}`` pragmas, which need no flag. Haskell block
+    expression position); CPP detection looks for real preprocessor
+    directive lines (``#`` followed by ``if``/``ifdef``/``ifndef``/``elif``/
+    ``else``/``endif``/``include``/``define``/``undef``). A bare ``#``
+    elsewhere — LaTeX ``#1`` parameters, ``#!`` shebangs, ``#`` inside
+    string literals — never triggers the flag, and a file that enables CPP
+    for itself (``{-# LANGUAGE CPP #-}`` or ``{-# OPTIONS_GHC -XCPP #-}``)
+    does not force the global flag onto its siblings. Haskell block
     comments ``{- ... -}`` are stripped first (illustrative C++ inside a
     comment, e.g. ``spectral/cryptarithm1``, must never trigger ``-XCPP``),
     and ``.lhs`` sources are unliterated before scanning.
@@ -991,9 +1010,10 @@ def detect_source_flags(sources: list[Path]) -> tuple[bool, bool]:
         if not text:
             continue
         text = _strip_haskell_block_comments(text)
-        for line in text.splitlines():
-            stripped = line.lstrip()
-            if stripped.startswith("#") and not stripped.startswith("{-#"):
+        lines = text.splitlines()
+        self_cpp = any(_CPP_SELF_PRAGMA_RE.match(line) for line in lines)
+        for line in lines:
+            if not self_cpp and _CPP_DIRECTIVE_RE.match(line.lstrip()):
                 needs_xcpp = True
             binding = _NPLUSK_BINDING_RE.match(line)
             if binding and _NPLUSK_PATTERN_RE.search(binding.group(1)):
@@ -1252,10 +1272,11 @@ def split_hc_opts(hc_opts: list[str]) -> tuple[list[str], list[str]]:
 def language_flags(plan: dict, make_text: str) -> tuple[list[str], bool, bool]:
     """Extra GHC flags from Makefile/source inspection.
 
-    ``-XCPP`` is passed when the Makefile names a preprocessor option or any
-    source carries ``#`` directives; ``-XNPlusKPatterns`` when a source uses
-    legacy ``(n+k)`` patterns; ``*_HC_OPTS`` tokens (e.g. ``-H110m``) are
-    passed through. Returns ``(flags, needs_nplusk, needs_xcpp)``.
+    ``-XCPP`` is passed when the Makefile names a preprocessor option or a
+    source carries a real preprocessor directive without enabling CPP for
+    itself; ``-XNPlusKPatterns`` when a source uses legacy ``(n+k)``
+    patterns; ``*_HC_OPTS`` tokens (e.g. ``-H110m``) are passed through.
+    Returns ``(flags, needs_nplusk, needs_xcpp)``.
     """
     sources = [plan["main"]] if plan["main"] else []
     sources += [path for path in plan["hs_files"] if path != plan["main"]]
@@ -1438,6 +1459,129 @@ def _driver_compile(
     return None, f"{note}; retried on fresh driver: {retry_note}", True
 
 
+#: Out-of-tree boot-package support exports for benchmarks whose imports are
+#: absent from the pre-exported closure (neither ``boot-archive/docs`` nor
+#: ``testsuite-closure`` ships them): ``pretty`` was never exported at all
+#: (no ``pretty`` spec exists in the closure builder), and the
+#: ``transformers`` closure holds only ``Signatures``/``Class``/``Reader``.
+#: Keys are ``"<category>/<name>"`` with a bare-name fallback. Each entry
+#: lists ``(unit_id, store_glob, src_subdir, modules, extra_flags)``; sources
+#: resolve under the pinned ``/nix/store/*-<unit>-src`` trees (the same
+#: out-of-tree roots the closure builder uses), one frontend batch per unit
+#: with ``-this-unit-id`` so same-unit interface hashes stay self-consistent.
+#: The driver overlays request docs over the frozen program (shadowing on the
+#: same module key with interface-agreement checks), so appended support docs
+#: join the program without touching the install. Units already present in
+#: the frozen program must NOT be re-exported with a different interface:
+#: ``bytestring`` (``shootout/fasta`` needs an ``-O2``-only specialization)
+#: stays a closure-producer fix and is deliberately absent here.
+_SUPPORT_EXPORTS: dict[str, list[tuple[str, str, str, list[str], list[str]]]] = {
+    "spectral/last-piece": [
+        ("pretty-1.1.3.6", "*-pretty-1.1.3.6-src", "src",
+         ["Text.PrettyPrint",
+          "Text.PrettyPrint.HughesPJ",
+          "Text.PrettyPrint.HughesPJClass",
+          "Text.PrettyPrint.Annotated",
+          "Text.PrettyPrint.Annotated.HughesPJ",
+          "Text.PrettyPrint.Annotated.HughesPJClass"],
+         ["-XCPP"]),
+    ],
+    "real/eff/VSM": [
+        ("transformers-0.6.1.2", "*-transformers-0.6.1.2-src", "",
+         ["Control.Monad.Trans.State.Strict"],
+         []),
+    ],
+}
+
+
+def _support_source_root(store_glob: str) -> Path | None:
+    """First existing ``/nix/store/<glob>`` directory, or None."""
+    try:
+        hits = sorted(glob.glob("/nix/store/" + store_glob))
+    except OSError:
+        return None
+    for hit in hits:
+        if Path(hit).is_dir():
+            return Path(hit)
+    return None
+
+
+def export_support_jstg(
+    bench_id: str,
+    frontend: str,
+    support_dir: Path,
+    obj_dir: Path,
+    timeout: float,
+) -> tuple[list[Path], list[str], str | None]:
+    """Export missing-unit support modules for ``bench_id``.
+
+    Runs one ``ghc-jvm-frontend`` batch per support unit (mirroring the
+    closure builder's out-of-tree recipe: ``-O1``, ``-XHaskell2010``,
+    ``-this-unit-id``) into ``support_dir``. Returns ``(docs, names, note)``
+    with the emitted ``*.jstg.json`` paths, ``"<unit> <module>"`` names for
+    the record, and a note when nothing was exported (unknown benchmark, or
+    a missing source tree, or a failed export — the caller then compiles
+    without support docs and the driver refusal names the gap exactly).
+    """
+    short = bench_id.split("/")[-1]
+    entries = _SUPPORT_EXPORTS.get(bench_id, _SUPPORT_EXPORTS.get(short, []))
+    if not entries:
+        return [], [], None
+    support_dir.mkdir(parents=True, exist_ok=True)
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    docs: list[Path] = []
+    names: list[str] = []
+    notes: list[str] = []
+    for unit_id, store_glob, src_subdir, modules, extra_flags in entries:
+        root = _support_source_root(store_glob)
+        if root is None:
+            notes.append(f"support source missing: {store_glob}")
+            continue
+        mod_dir = root / src_subdir if src_subdir else root
+        targets = [
+            str(mod_dir / (module.replace(".", "/") + ".hs"))
+            for module in modules
+        ]
+        missing = [t for t in targets if not Path(t).is_file()]
+        if missing:
+            notes.append(f"support module missing under {root}: {missing[0]}")
+            continue
+        inc_dirs = [
+            str(candidate)
+            for candidate in (root / "include", mod_dir / "include")
+            if candidate.is_dir()
+        ]
+        argv = [
+            frontend, "--jstg-out", str(support_dir),
+            "-O1", "-no-link", "-this-unit-id", unit_id,
+            "-XHaskell2010",
+            *extra_flags,
+            f"-i{mod_dir}",
+            *[f"-I{inc}" for inc in inc_dirs],
+            "-outputdir", str(obj_dir),
+            *targets,
+        ]
+        try:
+            proc = run_tracked(
+                argv, cwd=mod_dir, env=child_env(), timeout=timeout)
+        except subprocess.TimeoutExpired:
+            notes.append(f"support export timed out: {unit_id}")
+            continue
+        if proc.returncode != 0:
+            tail = proc.stderr.decode("utf-8", "replace")[-500:]
+            notes.append(f"support export failed: {unit_id}: {tail}")
+            continue
+        for module in modules:
+            doc = support_dir / f"{module}.jstg.json"
+            if doc.is_file():
+                docs.append(doc)
+                names.append(f"{unit_id} {module}")
+            else:
+                notes.append(f"support export produced no JSTG: {module}")
+    note = "; ".join(notes) if notes else None
+    return docs, names, note
+
+
 def compile_jvm(
     driver: FullBackendDriver | dict | None,
     bench_id: str,
@@ -1519,6 +1663,20 @@ def compile_jvm(
     if not emitted:
         return {"status": "compile-failed",
                 "note": "ghc-jvm-frontend produced no JSTG"}
+    support_names: list[str] = []
+    support_note: str | None = None
+    if bench_id in _SUPPORT_EXPORTS or bench_id.split("/")[-1] in {
+        key.split("/")[-1] for key in _SUPPORT_EXPORTS
+    }:
+        support_dir = build_dir / "support-jstg"
+        for old in support_dir.glob("*.jstg.json"):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        support_docs, support_names, support_note = export_support_jstg(
+            bench_id, frontend, support_dir, ghc_dir, timeout)
+        emitted = [*emitted, *support_docs]
     raw_jar = build_dir / "raw_program.jar"
     response, compile_note, restarted = _driver_compile(
         holder, instance, f"nofib:{bench_id}", emitted, raw_jar
@@ -1528,12 +1686,21 @@ def compile_jvm(
                   else "compile-failed")
         outcome: dict = {"status": status, "note": compile_note,
                          "driver_restarted": restarted}
+        if support_names or support_note:
+            outcome["support_jstg"] = support_names
+            outcome["support_note"] = support_note
         return outcome
     if response.get("status") != "ok" or not raw_jar.is_file():
-        return {"status": "compile-failed",
-                "note": f"batch driver refused: {response.get('status')}: "
-                        f"{response.get('message')}",
-                "driver_restarted": restarted}
+        refused: dict = {
+            "status": "compile-failed",
+            "note": f"batch driver refused: {response.get('status')}: "
+                    f"{response.get('message')}",
+            "driver_restarted": restarted,
+        }
+        if support_names or support_note:
+            refused["support_jstg"] = support_names
+            refused["support_note"] = support_note
+        return refused
     user_dylib = None
     if plan["c_files"]:
         try:
@@ -1545,9 +1712,13 @@ def compile_jvm(
     except Exception as exc:  # noqa: BLE001
         return {"status": "compile-failed", "note": f"packaging failed: {exc}"}
     wall_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC) - start_ns
-    return {"status": "ok", "wall_ns": wall_ns,
-            "jar_bytes": out_jar.stat().st_size,
-            "driver_restarted": restarted}
+    ok: dict = {"status": "ok", "wall_ns": wall_ns,
+                "jar_bytes": out_jar.stat().st_size,
+                "driver_restarted": restarted}
+    if support_names or support_note:
+        ok["support_jstg"] = support_names
+        ok["support_note"] = support_note
+    return ok
 
 
 def _build_user_dylib(

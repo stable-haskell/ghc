@@ -177,12 +177,87 @@ class MakefileParsingTests(unittest.TestCase):
             pragma.write_text("{{-# LANGUAGE CPP #-}}\nmain = print 1\n",
                               encoding="utf-8")
             cpp = tmpdir / "D.hs"
-            cpp.write_text("{{-# LANGUAGE CPP #-}}\n#define fail ioError\n"
+            cpp.write_text("{-# LANGUAGE CPP #-}\n#define fail ioError\n"
                            "main = print 1\n", encoding="utf-8")
+            bare_cpp = tmpdir / "D2.hs"
+            bare_cpp.write_text("#define fail ioError\n"
+                                "main = print 1\n", encoding="utf-8")
             self.assertEqual(nofib.detect_source_flags([nplusk]), (True, False))
             self.assertEqual(nofib.detect_source_flags([arith]), (False, False))
             self.assertEqual(nofib.detect_source_flags([pragma]), (False, False))
-            self.assertEqual(nofib.detect_source_flags([cpp]), (False, True))
+            # A file that enables CPP for itself (LANGUAGE pragma) is
+            # self-sufficient: the global flag would only break sibling
+            # modules (``real/hpg`` ``Main.lhs`` string gaps), so it must
+            # not trigger ``-XCPP``. A bare directive with no pragma does.
+            self.assertEqual(nofib.detect_source_flags([cpp]), (False, False))
+            self.assertEqual(
+                nofib.detect_source_flags([bare_cpp]), (False, True))
+
+    def test_cpp_heuristic_ignores_non_directives(self) -> None:
+        # Only real preprocessor directives (``#`` + if/ifdef/ifndef/elif/
+        # else/endif/include/define/undef) enable ``-XCPP``. ``#`` inside
+        # string literals, LaTeX ``#1`` parameters, shebangs, and option
+        # pragmas never do: the flag is program-wide, and CPP's
+        # backslash-newline splicing would otherwise break the string gaps
+        # of sibling modules (``real/hpg``, ``real/mkhprog``).
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            string_hash = tmpdir / "StringHash.hs"
+            string_hash.write_text(
+                "module StringHash where\n"
+                "mac = \"#define FOO 1\"\n"
+                "tex = \"\\\\newcommand{\\\\lpage}[3]\\n  #1#2#3}\"\n"
+                "main = putStrLn (mac ++ tex)\n",
+                encoding="utf-8")
+            self.assertEqual(
+                nofib.detect_source_flags([string_hash]), (False, False))
+            latex = tmpdir / "Latex.hs"
+            latex.write_text(
+                "module Latex where\n"
+                "page = unlines\n"
+                "  [ \"\\\\newcommand{\\\\lpage}[3]\"\n"
+                "  , \"  #1#2#3}\"\n"
+                "  ]\n",
+                encoding="utf-8")
+            self.assertEqual(
+                nofib.detect_source_flags([latex]), (False, False))
+            shebang = tmpdir / "Run.hs"
+            shebang.write_text(
+                "#!/usr/bin/env runhaskell\nmain = print 1\n",
+                encoding="utf-8")
+            self.assertEqual(
+                nofib.detect_source_flags([shebang]), (False, False))
+            for keyword in ("if", "ifdef", "ifndef", "elif", "else",
+                            "endif", "include", "define", "undef"):
+                directive = tmpdir / f"Directive{keyword}.hs"
+                directive.write_text(
+                    f"#  {keyword}"
+                    f"{' <vector>' if keyword == 'include' else ''}"
+                    f"{' FOO' if keyword in ('ifdef', 'ifndef', 'define') else ''}\n"
+                    "main = print 1\n",
+                    encoding="utf-8")
+                self.assertEqual(
+                    nofib.detect_source_flags([directive]), (False, True),
+                    f"directive #{keyword} must trigger -XCPP")
+
+    def test_support_exports_table(self) -> None:
+        # Every support-export entry names a real unit, real modules, and
+        # list flags; unknown benchmarks export nothing (the driver refusal
+        # then names the gap exactly instead of a silent empty program).
+        self.assertTrue(nofib._SUPPORT_EXPORTS)
+        for bench_id, batches in nofib._SUPPORT_EXPORTS.items():
+            self.assertTrue(batches, bench_id)
+            for unit_id, store_glob, src_subdir, modules, extra_flags in batches:
+                self.assertIn("-", unit_id, bench_id)
+                self.assertTrue(modules, bench_id)
+                self.assertIsInstance(extra_flags, list, bench_id)
+        with tempfile.TemporaryDirectory() as tmp:
+            docs, names, note = nofib.export_support_jstg(
+                "imaginary/tak", "frontend",
+                Path(tmp) / "support", Path(tmp) / "obj", 5.0)
+            self.assertEqual((docs, names, note), ([], [], None))
+        self.assertIsNone(
+            nofib._support_source_root("*-no-such-unit-xyz-src"))
 
     def test_identifier_apostrophe_not_char_literal(self) -> None:
         # In Haskell an apostrophe preceded by an identifier character is
@@ -1152,13 +1227,17 @@ class CommentAwareCppTests(unittest.TestCase):
         text = "{-# LANGUAGE CPP #-}\nmain = print 1\n"
         self.assertEqual(self._detect(text), (False, False))
 
-    def test_real_ifdef_triggers(self) -> None:
+    def test_self_pragma_ifdef_needs_no_global_flag(self) -> None:
+        # A file that enables CPP for itself is self-sufficient (GHC honors
+        # the per-file pragma): the program-wide flag would only break
+        # sibling modules that never used CPP (``real/hpg`` ``Main.lhs``
+        # string gaps vs ``NofibUtils.hs``), so it must not trigger it.
         text = ("{-# LANGUAGE CPP #-}\n"
                 "#ifdef FOO\n"
                 "x = 1\n"
                 "#endif\n"
                 "main = print x\n")
-        self.assertEqual(self._detect(text), (False, True))
+        self.assertEqual(self._detect(text), (False, False))
 
     def test_directive_after_comment_still_triggers(self) -> None:
         text = ("{- a comment -}\n"

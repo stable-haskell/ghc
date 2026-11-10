@@ -212,7 +212,17 @@ public final class MallocOps {
         return null;
       }
     }
-    java.lang.foreign.MemorySegment wide = seg.reinterpret(Long.MAX_VALUE);
+    // Interior-pointer provenance (reverse-complement/realloc): size the
+    // borrow from the allocator's size argument whenever it is known, so a
+    // later foreign interior pointer (memchr/strchr/...) resolves back to
+    // this owner instead of a fresh borrow. An unbounded (MAX_VALUE) owner
+    // never matches an interior address, which is exactly the stale failure
+    // this sizing removes. Unknown sizes (strdup/strndup/realpath, negative
+    // or overflowing inputs) stay unbounded: only an exact-base hit shares
+    // the owner there, and genuinely unrelated owners still refuse.
+    long known = knownLibcHeapSize(cleanSym, args, startIdx);
+    java.lang.foreign.MemorySegment wide =
+        seg.reinterpret(known < 0L ? Long.MAX_VALUE : known);
     Addr out = NativeSegment.borrowLibcHeap(wide).addr(0);
     if ("realloc".equals(cleanSym) && args != null && startIdx < args.length) {
       Object oldArg = args[startIdx];
@@ -224,6 +234,57 @@ public final class MallocOps {
       }
     }
     return out;
+  }
+
+  /**
+   * Known libc-heap allocation size for {@code cleanSym}, or {@code -1} when
+   * unknown. Sourced from the allocator's own size argument (C size_t carried
+   * as a long): {@code malloc(n)} / {@code valloc(n)} take it from argument
+   * 0, {@code realloc(p, n)} and {@code aligned_alloc(a, n)} from argument
+   * 1, {@code calloc(n, s)} from the overflow-checked product. A negative
+   * long is a huge C size_t (not representable) and an overflowing product
+   * is not a size, so both stay unknown rather than wrapping. Unknown also
+   * covers argless shapes, {@code strdup}/{@code strndup}/{@code realpath}
+   * (length only known after measuring the result), and non-allocator
+   * symbols (never queried — callers gate on {@link #isLibcHeapAllocator}).
+   */
+  private static long knownLibcHeapSize(String cleanSym, Object[] args, int startIdx) {
+    try {
+      switch (cleanSym) {
+        case "malloc", "valloc" -> {
+          return wordArg(args, startIdx);
+        }
+        case "realloc", "aligned_alloc" -> {
+          return wordArg(args, startIdx + 1);
+        }
+        case "calloc" -> {
+          long count = wordArg(args, startIdx);
+          long each = wordArg(args, startIdx + 1);
+          if (count < 0L || each < 0L) {
+            return -1L;
+          }
+          try {
+            return Math.multiplyExact(count, each);
+          } catch (ArithmeticException overflow) {
+            return -1L;
+          }
+        }
+        default -> {
+          return -1L;
+        }
+      }
+    } catch (RuntimeException ignored) {
+      return -1L;
+    }
+  }
+
+  /** Non-negative size_t argument as a long, or {@code -1} when unknown. */
+  private static long wordArg(Object[] args, int idx) {
+    if (args == null || idx < 0 || idx >= args.length || !(args[idx] instanceof Number n)) {
+      return -1L;
+    }
+    long v = n.longValue();
+    return v < 0L ? -1L : v;
   }
 
   private static void flushCStdio() {
@@ -1038,7 +1099,7 @@ public final class MallocOps {
     };
   }
 
-  private static Object convertResultForRep(String rep, Object res) {
+  private static Object convertResultForRep(String rep, Object res, Object[] args, int startIdx, int arity) {
     return switch (rep) {
       case "void" -> null;
       case "int", "word", "int64", "word64" -> ((Number) res).longValue();
@@ -1061,10 +1122,96 @@ public final class MallocOps {
         if (seg == null || seg.equals(java.lang.foreign.MemorySegment.NULL)) {
           yield Addr.nullAddr();
         }
+        long retAddr = seg.address();
+        if (retAddr == 0L) {
+          yield Addr.nullAddr();
+        }
+        // Interior-pointer provenance (reverse-complement/memchr): a foreign
+        // downcall returning an interior pointer into caller storage (e.g.
+        // memchr/strchr/memmove returning base+offset) must share the
+        // originating NativeSegment owner so minusAddr# stays same-owner.
+        // A fresh borrowExternal at retAddr would orphan the offset and make
+        // every subsequent minusAddr# refuse across distinct owners.
+        Addr provenance = resolveAddrProvenance(retAddr, args, startIdx, arity);
+        if (provenance != null) {
+          yield provenance;
+        }
         yield NativeSegment.borrowExternal(seg.reinterpret(Long.MAX_VALUE)).addr(0);
       }
       default -> throw new IllegalStateException("REFUSED: unsupported FFI result rep " + rep);
     };
+  }
+
+  /**
+   * Resolve a foreign {@code ADDRESS} result back to the originating live
+   * {@code NATIVE} input owner when {@code retAddr} points into it.
+   *
+   * <p>Checks every {@code Addr} ({@code Profile.NATIVE}) argument — and every
+   * pinned {@code ByteArray} argument via its canonical native owner — for
+   * containment: {@code base <= retAddr <= base + size} on bounded segments
+   * (unsigned comparison, so interior pointers and the one-past-end address
+   * match while addresses below the base wrap around and miss). Unbounded
+   * foreign borrows ({@code size == Long.MAX_VALUE}) never bound a span, so
+   * they match only on an exact base hit; anything else falls through to a
+   * fresh external borrow (fail closed, INV-TEST-003: genuinely unrelated
+   * owners still get distinct owners and minusAddr# still refuses).
+   *
+   * <p>There is no {@code ALLOCATIONS} base-address map in this file: owner
+   * identity comes from the live call arguments, which is exactly the set of
+   * segments the callee could have derived its result from.
+   */
+  private static Addr resolveAddrProvenance(
+      long retAddr, Object[] args, int startIdx, int arity) {
+    if (retAddr == 0L || args == null || arity <= 0) {
+      return null;
+    }
+    for (int i = 0; i < arity; i++) {
+      int idx = startIdx + i;
+      if (idx < 0 || idx >= args.length) {
+        continue;
+      }
+      Object raw = args[idx];
+      NativeSegment seg = null;
+      if (raw instanceof Addr addr) {
+        if (addr.profile != Addr.Profile.NATIVE || !(addr.owner instanceof NativeSegment ns)) {
+          continue;
+        }
+        seg = ns;
+      } else if (raw instanceof ByteArray ba) {
+        try {
+          if (!ba.isPinned()) {
+            continue;
+          }
+          seg = ba.nativeSegment();
+        } catch (RuntimeException ignored) {
+          continue;
+        }
+        if (seg == null) {
+          continue;
+        }
+      } else {
+        continue;
+      }
+      try {
+        if (seg.isClosed()) {
+          continue;
+        }
+        long base = seg.baseAddress();
+        long size = seg.byteSize();
+        if (size == Long.MAX_VALUE) {
+          if (retAddr == base) {
+            return seg.addr(0);
+          }
+          continue;
+        }
+        if (Long.compareUnsigned(retAddr - base, size) <= 0) {
+          return seg.addr(retAddr - base);
+        }
+      } catch (RuntimeException ignored) {
+        // Closed/raced owner: not a provenance candidate.
+      }
+    }
+    return null;
   }
 
   /**
@@ -1958,7 +2105,8 @@ public final class MallocOps {
       flushCStdio();
       setNativeErrno(postErrno);
       Object libcHeap = wrapLibcHeapResult(cleanSym, resRep, res, args, startIdx);
-      Object conv = libcHeap != null ? libcHeap : convertResultForRep(resRep, res);
+      Object conv =
+          libcHeap != null ? libcHeap : convertResultForRep(resRep, res, args, startIdx, arity);
       Fiber curFiber = DeviceErrno.BOUND.get();
       if (curFiber != null
           && (curFiber.raised != null
