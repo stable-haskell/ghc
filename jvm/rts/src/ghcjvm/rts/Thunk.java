@@ -196,8 +196,10 @@ public final class Thunk implements Blocker {
       this.refs = EMPTY_REFS;
     } else {
       this.envShape = ENV_ARRAY;
-      this.words = ALLOW_USER_FFI ? words : words.clone();
-      this.refs = ALLOW_USER_FFI ? refs : refs.clone();
+      this.words =
+          words == null || words.length == 0 ? EMPTY_WORDS : (ALLOW_USER_FFI ? words : words.clone());
+      this.refs =
+          refs == null || refs.length == 0 ? EMPTY_REFS : (ALLOW_USER_FFI ? refs : refs.clone());
     }
     this.state = UNEVALUATED;
   }

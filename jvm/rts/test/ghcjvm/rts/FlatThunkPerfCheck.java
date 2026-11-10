@@ -87,6 +87,11 @@ public final class FlatThunkPerfCheck {
       check("flat-thunk-setenv-ran", false, t.toString());
     }
     try {
+      nullArrayLanes();
+    } catch (Throwable t) {
+      check("flat-thunk-nulllane-ran", false, t.toString());
+    }
+    try {
       boundsLeg();
     } catch (Throwable t) {
       check("flat-thunk-bounds-ran", false, t.toString());
@@ -397,6 +402,76 @@ public final class FlatThunkPerfCheck {
     } catch (IllegalStateException expected) {
       check("setenv.post-claim", true, "");
     }
+  }
+
+  /**
+   * Null-lane normalization into {@code ENV_ARRAY}: one lane {@code null}
+   * while the other lane reaches the general shape. Neither the constructor
+   * path ({@code of}, {@code new Thunk}, {@code cafThunk}) nor {@code
+   * setEnv} may throw, retain {@code null}, or alias the caller array; the
+   * empty lane canonicalizes to the shared empty instance.
+   */
+  private static void nullArrayLanes() {
+    Info info = thunkInfo();
+    Con a = box("a");
+    Con b = box("b");
+    Con c = box("c");
+
+    checkNullWordsThunk("of", Thunk.of(info, null, new Object[] {a, b, c}), a, b, c);
+    checkNullWordsThunk(
+        "ctor", new Thunk(info, null, new Object[] {a, b, c}), a, b, c);
+    checkNullWordsThunk(
+        "caf", Thunk.cafThunk(info, null, new Object[] {a, b, c}), a, b, c);
+
+    checkNullRefsThunk("of", Thunk.of(info, new long[] {1L, 2L}, null));
+    checkNullRefsThunk("ctor", new Thunk(info, new long[] {1L, 2L}, null));
+    checkNullRefsThunk("caf", Thunk.cafThunk(info, new long[] {1L, 2L}, null));
+
+    Thunk s1 = new Thunk(info);
+    s1.setEnv(null, new Object[] {a, b, c});
+    checkNullWordsThunk("setenv", s1, a, b, c);
+
+    Thunk s2 = new Thunk(info);
+    s2.setEnv(new long[] {1L, 2L}, null);
+    checkNullRefsThunk("setenv", s2);
+  }
+
+  private static void checkNullWordsThunk(String tag, Thunk t, Con a, Con b, Con c) {
+    check("nulllane." + tag + "-nullwords-counts",
+        t.wordCount() == 0 && t.refCount() == 3,
+        "words=" + t.wordCount() + " refs=" + t.refCount());
+    Object[] refs = t.refs();
+    long[] words = t.words();
+    check("nulllane." + tag + "-nullwords-lanes",
+        words != null && words.length == 0 && refs != null && refs.length == 3
+            && refs[0] == a && refs[1] == b && refs[2] == c,
+        "lanes");
+    Fiber f = fresh();
+    f.r[0] = unit();
+    f.r[1] = unit();
+    f.r[2] = unit();
+    check("nulllane." + tag + "-nullwords-enter-status", t.enter(f) == Abi.CONTINUE, "status");
+    check("nulllane." + tag + "-nullwords-enter-lanes",
+        f.r[0] == a && f.r[1] == b && f.r[2] == c, "registers");
+  }
+
+  private static void checkNullRefsThunk(String tag, Thunk t) {
+    check("nulllane." + tag + "-nullrefs-counts",
+        t.wordCount() == 2 && t.refCount() == 0,
+        "words=" + t.wordCount() + " refs=" + t.refCount());
+    Object[] refs = t.refs();
+    long[] words = t.words();
+    check("nulllane." + tag + "-nullrefs-lanes",
+        words != null && words.length == 2 && words[0] == 1L && words[1] == 2L
+            && refs != null && refs.length == 0,
+        "lanes");
+    Fiber f = fresh();
+    f.w[0] = 0xdeadL;
+    f.w[1] = 0xdeadL;
+    f.r[0] = box("sentinel");
+    check("nulllane." + tag + "-nullrefs-enter-status", t.enter(f) == Abi.CONTINUE, "status");
+    check("nulllane." + tag + "-nullrefs-enter-lanes",
+        f.w[0] == 1L && f.w[1] == 2L && f.r[0] == null, "registers");
   }
 
   /** Accessor bounds on every shape, flat and general. */
