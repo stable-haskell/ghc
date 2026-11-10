@@ -1342,6 +1342,246 @@ class UnifiedDriverJvmSources(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assert_valid_jar(app)
 
+    def craft_class(self, name_payload: bytes) -> bytes:
+        """Minimal CAFEBABE bytes whose this_class names name_payload.
+
+        name_payload is the raw CONSTANT_Utf8 payload (Modified
+        UTF-8), so b"../Evil" tests traversal and b"ok\\xc0\\x80bad"
+        tests the NUL encoding.
+        """
+        out = bytearray()
+        out += bytes([0xCA, 0xFE, 0xBA, 0xBE])
+        out += (0).to_bytes(2, "big") + (52).to_bytes(2, "big")
+        out += (3).to_bytes(2, "big")
+        out += b"\x01" + len(name_payload).to_bytes(2, "big") + name_payload
+        out += b"\x07" + (1).to_bytes(2, "big")
+        out += (0x0021).to_bytes(2, "big")
+        out += (2).to_bytes(2, "big")
+        return bytes(out)
+
+    def test_make_lib_jar_modified_utf8_class(self) -> None:
+        # A real RTS class carries Modified UTF-8 string constants in
+        # unrelated pool entries: linking it must not fail with
+        # "bad Utf8 entry".
+        drv = need_chain(self)
+        loader = ROOT / ".build" / "jvm" / "rts" / "ghcjvm" / "rts" / "Loader.class"
+        if not loader.is_file():
+            self.skipTest(
+                "SKIP (NOT ACCEPTANCE): RTS Loader.class missing "
+                f"({loader}); build the RTS first"
+            )
+        out = self.base / "loader.jar"
+        proc = self.invoke(
+            drv, ["--make-lib-jar", str(loader), "-o", str(out)],
+            timeout=LINK_TIMEOUT,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        names = self.assert_valid_jar(out)
+        self.assertIn("ghcjvm/rts/Loader.class", names)
+
+    def test_crafted_evil_class_name_refused(self) -> None:
+        # A crafted .class whose this_class binary name is ../Evil
+        # must be refused, never installed outside its directory.
+        drv = need_chain(self)
+        evil = self.base / "Evil.class"
+        evil.write_bytes(self.craft_class(b"../Evil"))
+        out = self.base / "evil.jar"
+        proc = self.invoke(
+            drv, ["--make-lib-jar", str(evil), "-o", str(out)],
+            timeout=QUICK_TIMEOUT,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("..", proc.stderr)
+        # The Modified UTF-8 NUL encoding (0xC0 0x80) in the class
+        # name decodes and is then refused as a NUL name.
+        nul = self.base / "Nul.class"
+        nul.write_bytes(self.craft_class(b"ok\xc0\x80bad"))
+        proc = self.invoke(
+            drv, ["--make-lib-jar", str(nul), "-o", str(self.base / "nul.jar")],
+            timeout=QUICK_TIMEOUT,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("NUL", proc.stderr)
+
+    def test_jvm_sources_dotdot_nested_absolute_refused(self) -> None:
+        # normalise() leaves ".." segments uncollapsed, so an absolute
+        # .cabal path in a nested package directory must still refuse
+        # a "../Outside.class" entry that exists on disk -- both for
+        # --print-cabal-jvm-sources and for compilation.
+        drv = need_driver(self)
+        (self.base / "sub" / "Outside.class").parent.mkdir(
+            parents=True, exist_ok=True
+        )
+        (self.base / "sub" / "Outside.class").write_bytes(b"placeholder")
+        pkgdir = self.base / "sub" / "pkg"
+        pkgdir.mkdir(parents=True, exist_ok=True)
+        (pkgdir / "pkg.cabal").write_text(
+            "if arch(jvm)\n  jvm-sources: ../Outside.class\n",
+            encoding="utf-8",
+        )
+        abs_cabal = str((pkgdir / "pkg.cabal").resolve())
+        proc = self.invoke(drv, ["--print-cabal-jvm-sources", abs_cabal])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("..", proc.stderr)
+        chain = need_chain(self)
+        javac = find_javac(self)
+        env = jdk_env(self, javac)
+        (pkgdir / "Main.hs").write_text(HELLO_MAIN_SRC, encoding="utf-8")
+        proc = self.invoke(
+            chain,
+            ["-o", str(self.base / "trav.jar"), str(pkgdir / "Main.hs"),
+             "--cabal-jvm-sources", abs_cabal],
+            cwd=pkgdir, timeout=LINK_TIMEOUT, env=env,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("..", proc.stderr)
+
+    def test_x_lhs_non_lhs_filename(self) -> None:
+        # Bird-track literate Haskell in a file NOT named .lhs: -E
+        # with -x lhs strips the bird tracks, and -c compiles it.
+        drv = need_driver(self)
+        src = self.write("literate_input.txt", HELLO_LHS_SRC)
+        proc = self.invoke(
+            drv, ["-E", "-x", "lhs", str(src), "-o", "-"],
+            timeout=QUICK_TIMEOUT,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("module Main where", proc.stdout)
+        self.assertNotIn(">", proc.stdout)
+        chain = need_chain(self)
+        javac = find_javac(self)
+        env = jdk_env(self, javac)
+        classes = self.base / "lhs-txt-classes"
+        proc = self.invoke(
+            chain, ["-c", "-x", "lhs", str(src), "-odir", str(classes)],
+            timeout=EMIT_TIMEOUT, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(
+            (classes / "hs" / "main" / "Main.class").is_file(),
+            "-x lhs on a .txt name emitted no Main.class",
+        )
+
+    def test_abi_prose_and_comment_ignored(self) -> None:
+        # A "-- comment mentioning abi(graal)" and a "description:
+        # abi(graal)" line must not flip a spelling-1 (os(...)) file
+        # onto the abi() platform: graal stays selected by os().
+        drv = need_driver(self)
+        self.write(
+            "pkg.cabal",
+            "cabal-version: 2.4\n"
+            "name: demo\n"
+            "version: 0.1\n"
+            "-- Old example: abi(graal)\n"
+            "description: mentions abi(graal) in prose\n"
+            "if arch(jvm)\n"
+            "  jvm-sources: common/Support.class\n"
+            "if arch(jvm) && os(java25-graal)\n"
+            "  jvm-sources: graal/Vm.class\n",
+        )
+        self.write("common/Support.class", "placeholder")
+        self.write("graal/Vm.class", "placeholder")
+        graal_drv = self.symlink_drv(drv, "jvm-unknown-java25-graal-ghc")
+        proc = self.invoke(
+            graal_drv, ["--print-cabal-jvm-sources", "pkg.cabal"]
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            proc.stdout.split(),
+            ["common/Support.class", "graal/Vm.class"],
+        )
+
+    def test_quoted_dashdash_in_jvm_sources(self) -> None:
+        # "--" inside double quotes is filename text, not a comment.
+        drv = need_driver(self)
+        self.write(
+            "pkg.cabal",
+            'if arch(jvm)\n  jvm-sources: "common/My -- Support.class"\n',
+        )
+        self.write("common/My -- Support.class", "placeholder")
+        proc = self.invoke(drv, ["--print-cabal-jvm-sources", "pkg.cabal"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.splitlines(), ["common/My -- Support.class"])
+
+    def test_prune_x_jstg_txt_link(self) -> None:
+        # --prune with -x jstg on a .txt filename routes to the
+        # envelope link and prunes: the staged link is byte-identical
+        # to pruning the same program directly.
+        drv = need_chain(self)
+        javac = find_javac(self)
+        env = jdk_env(self, javac)
+        java = find_java(self)
+        self.write("Main.hs", HELLO_MAIN_SRC)
+        direct = self.base / "direct-prune.jar"
+        proc = self.invoke(
+            drv, ["--prune", "-o", str(direct), "Main.hs"],
+            timeout=LINK_TIMEOUT, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        jstg_dir = self.base / "jstg"
+        proc = self.invoke(
+            drv, ["--jstg-out", str(jstg_dir), "Main.hs"],
+            timeout=EMIT_TIMEOUT, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        docs = list(jstg_dir.glob("*.jstg.json"))
+        self.assertTrue(docs, "no JSTG emitted")
+        txt = self.base / "input.txt"
+        txt.write_bytes(docs[0].read_bytes())
+        staged = self.base / "staged-prune.jar"
+        proc = self.invoke(
+            drv, ["--prune", "-o", str(staged), "-x", "jstg", str(txt)],
+            timeout=LINK_TIMEOUT, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assert_valid_jar(staged)
+        self.assertEqual(
+            staged.read_bytes(), direct.read_bytes(),
+            "--prune -x jstg input.txt did not prune like --prune Main.hs",
+        )
+        self.assert_run_ok(java, staged, "Hello JVM!\n")
+
+    def test_positional_class_on_javac_classpath(self) -> None:
+        # A positional .class file stages at its binary class name
+        # onto javac's classpath, so a .java file can reference it.
+        drv = need_chain(self)
+        javac = find_javac(self)
+        env = jdk_env(self, javac)
+        sup_src = self.base / "sup-src"
+        (sup_src / "common").mkdir(parents=True)
+        (sup_src / "common" / "Support.java").write_text(
+            SUPPORT_JAVA_SRC, encoding="utf-8"
+        )
+        sup_out = self.base / "sup-out"
+        sup_out.mkdir()
+        cp = subprocess.run(
+            [javac, "--release", "25", "-d", str(sup_out),
+             str(sup_src / "common" / "Support.java")],
+            capture_output=True, text=True, timeout=QUICK_TIMEOUT, env=env,
+        )
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+        positional = sup_out / "common" / "Support.class"
+        self.assertTrue(positional.is_file())
+        self.write(
+            "java/demo/NeedsPositional.java",
+            "package demo;\n"
+            "public class NeedsPositional {\n"
+            "  public static String shout() { return common.Support.tag(); }\n"
+            "}\n",
+        )
+        self.write("Main.hs", HELLO_MAIN_SRC)
+        app = self.base / "positional.jar"
+        proc = self.invoke(
+            drv,
+            ["-o", str(app), "Main.hs",
+             "java/demo/NeedsPositional.java", str(positional)],
+            timeout=LINK_TIMEOUT, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        names = self.assert_valid_jar(app)
+        self.assertIn("demo/NeedsPositional.class", names)
+        self.assertIn("common/Support.class", names)
+
     def test_prune_with_jvm_inputs_refused(self) -> None:
         drv = need_chain(self)
         javac = find_javac(self)

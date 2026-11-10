@@ -41,7 +41,7 @@ import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.ByteString as BS
 import System.Directory (doesFileExist)
 import System.Environment (lookupEnv)
-import System.FilePath ((</>), isAbsolute, normalise, takeDirectory, takeFileName)
+import System.FilePath ((</>), isAbsolute, takeDirectory, takeFileName)
 import JarWriter (decodeNameBytes)
 
 -- ------------------------------------------------------------ target
@@ -106,26 +106,30 @@ resolveCabalTarget sel argv0 = do
     tails' [] = [[]]
     tails' s@(_ : rest) = s : tails' rest
 
--- | Whether a @.cabal@ file uses the @abi(...)@ extension anywhere
--- (case-insensitive @abi@ with a word boundary followed by optional
--- whitespace and @(@). When true the fixed platform keeps
--- @os(java25)@ for every bindist; otherwise the @os()@ spelling
--- carries the ABI.
+-- | Whether a @.cabal@ file uses the @abi(...)@ extension in any
+-- parsed @if@\/@elif@ condition expression. Comments (full-line or
+-- trailing @--@, stripped by 'prepLines') and prose in other fields
+-- (for example @description: abi(graal)@) never flip the platform:
+-- only a tokenized @abi@ predicate in a condition counts. When
+-- true the fixed platform keeps @os(java25)@ for every bindist;
+-- otherwise the @os()@ spelling carries the ABI.
 cabalFileUsesAbi :: String -> Bool
-cabalFileUsesAbi text = go (map toLower text) Nothing
+cabalFileUsesAbi content = any lineUsesAbi (prepLines content)
   where
-    go [] _ = False
-    go str@(c : cs) prev = case stripAbi prev str of
-      Just rest -> case dropWhile isSpace rest of
-        ('(' : _) -> True
-        _ -> go cs (Just c)
-      Nothing -> go cs (Just c)
-    stripAbi mp s
-      | "abi" `isPrefixOf` s
-      , maybe True (not . isIdentChar) mp =
-          Just (drop 3 s)
-      | otherwise = Nothing
-    isIdentChar ch = isAlphaNum ch || ch == '_' || ch == '\''
+    lineUsesAbi line = case condOf (clText line) of
+      Nothing -> False
+      Just cond -> case tokenize cond of
+        Right toks -> any isAbiPred toks
+        -- An untokenizable condition fails 'parseCabalJvmSources'
+        -- downstream regardless of platform; it selects nothing.
+        Left _ -> False
+    condOf text = case stripKeyword "if" text of
+      Just cond -> Just cond
+      Nothing -> case stripKeyword "elif" text of
+        Just cond -> Just cond
+        Nothing -> stripElseIf text
+    isAbiPred (TFunc name _) = name == "abi"
+    isAbiPred _ = False
 
 -- ------------------------------------------------------------ conditions
 
@@ -401,13 +405,23 @@ prepLines content =
   where
     expandTab '\t' = replicate 8 ' '
     expandTab c = [c]
-    -- | Cut a @--@ comment: at line start or after whitespace.
-    stripTrailing s = take (commentAt ' ' s) s
-    commentAt :: Char -> String -> Int
-    commentAt _ [] = 0
-    commentAt prev ('-' : '-' : _)
-      | prev == ' ' || prev == '\t' = 0
-    commentAt _ (c : rest) = 1 + commentAt c rest
+    -- | Cut a @--@ comment: at line start or after whitespace, but
+    -- never inside double quotes (so
+    -- @jvm-sources: "common/My -- Support.class"@ keeps its @--@).
+    -- A backslash escapes the next character inside quotes.
+    stripTrailing s = take (commentAt False ' ' s) s
+    commentAt :: Bool -> Char -> String -> Int
+    commentAt _ _ [] = 0
+    commentAt inQuote prev (c : rest)
+      | inQuote, c == '\\' = case rest of
+          (c2 : rest2) -> 2 + commentAt inQuote c2 rest2
+          [] -> 1
+      | c == '"' = 1 + commentAt (not inQuote) c rest
+      | c == '-', not inQuote = case rest of
+          ('-' : _)
+            | prev == ' ' || prev == '\t' -> 0
+          _ -> 1 + commentAt inQuote c rest
+      | otherwise = 1 + commentAt inQuote c rest
 
 -- | Strip a leading keyword (@if@, @elif@, @flag@) followed by a space or
 -- @(@, returning the remainder.
@@ -546,17 +560,45 @@ resolveCabalJvmSources cabalFile target = do
         Right True -> return True
         _ -> return False
     escapesBase :: FilePath -> FilePath -> Bool
-    escapesBase base entry =
-      let baseNorm = case base of
-            "" -> "."
-            _ -> normalise base
-          fullNorm = normalise (case base of
-            "" -> entry
-            "." -> entry
-            _ -> base </> entry)
-      in case baseNorm of
-        "." -> fullNorm == ".." || "../" `isPrefixOf` fullNorm || fullNorm == ".."
-        _ -> not (fullNorm == baseNorm || (baseNorm ++ "/") `isPrefixOf` fullNorm)
+    escapesBase _base entry = entryEscapes entry
+    -- | Whether a raw @jvm-sources:@ entry escapes its package:
+    -- absolute paths (@/@ or a drive letter) refuse, and the entry
+    -- split on @/@ and @\\@ refuses any @..@ segment, any empty
+    -- segment (after trimming trailing slashes) or any @.@
+    -- segment that would normalize away the package root. Cabal
+    -- forbids @..@ in package source paths outright, so 'normalise'
+    -- (which leaves @..@ segments uncollapsed) is never consulted.
+    entryEscapes :: String -> Bool
+    entryEscapes entry
+      | isAbsEntry entry = True
+      | otherwise = hasBadSegment (splitEntrySegments (trimTrailingSlashes entry))
+      where
+        isAbsEntry e =
+          isAbsolute e || "/" `isPrefixOf` e || hasDriveLetter e
+        -- | A Windows drive-letter prefix (@C:...@): the first
+        -- segment carries a single-letter drive.
+        hasDriveLetter (drive : ':' : _) = isAlpha drive
+        hasDriveLetter _ = False
+        trimTrailingSlashes = reverse . dropWhile (`elem` "/\\") . reverse
+        splitEntrySegments [] = [""]
+        splitEntrySegments ('/' : rest) = "" : splitEntrySegments rest
+        splitEntrySegments ('\\' : rest) = "" : splitEntrySegments rest
+        splitEntrySegments (c : rest) = case splitEntrySegments rest of
+          piece : pieces -> (c : piece) : pieces
+          [] -> [[c]]
+        hasBadSegment [] = False
+        hasBadSegment (seg : rest)
+          -- Cabal forbids @..@ in package source paths: refuse
+          -- whenever a @..@ segment appears, without consulting
+          -- 'normalise'.
+          | seg == ".." = True
+          -- Empty segments (@a\/\/b@) refuse; trailing slashes are
+          -- trimmed above so a trailing @/@ never counts.
+          | null seg = True
+          -- @.@ segments normalize away and never escape (no @..@
+          -- can pop above the package root, since @..@ refuses).
+          | seg == "." = hasBadSegment rest
+          | otherwise = hasBadSegment rest
     hasJvmSuffix entry = any (`isSuffixOf'` entry) [".java", ".class"]
     isSuffixOf' suffix str =
       length str >= length suffix

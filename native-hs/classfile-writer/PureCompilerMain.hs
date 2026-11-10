@@ -16,7 +16,7 @@ import CabalJvmSources
   , resolveCabalJvmSources
   , resolveCabalTarget
   )
-import Control.Exception (IOException, try)
+import Control.Exception (IOException, bracket, try)
 import Control.Monad (filterM, forM)
 import Data.Char (isAlphaNum, isDigit, isSpace, toLower)
 import Data.List (isPrefixOf, isSuffixOf, nub, sortOn)
@@ -61,9 +61,9 @@ import PureSourceToJar
   , compileInputsWithBootCachePureBytes
   , compileJavaSourcesPure
   , compileJstgDocsWithBootCachePureBytes
-  , emitJstgForSourcesPure
+  , emitJstgForSourcesWithPure
   , envelopesToClassRows
-  , hasCppPragma
+  , hasCppPragmaFor
   , isCabalInput
   , isClassInput
   , isHsInput
@@ -75,7 +75,7 @@ import PureSourceToJar
   , readPrebuiltClassRowsPure
   , stageJstgDocsToEnvelopesPure
   , targetCppDefines
-  , unlitSource
+  , unlitForLhs
   )
 import StockTestsuiteHc
   ( isStandaloneGhcQuery
@@ -273,16 +273,16 @@ needPathArg flag example raw
   | otherwise = Right raw
 
 -- | The effective input kind of a positional file: an @-x@ override
--- wins over the suffix (@jstg@ covers @.jstg@ and @.jstg.json@,
--- @hs@ covers @.hs@ and @.lhs@ (including @-x lhs@), @class@ covers
--- @.class@, @.link.json@ and @entry.json@).
+-- wins over the suffix (@jstg@ covers @.jstg@ and @.jstg.json@;
+-- @lhs@ is literate Haskell, either via @-x lhs@ or a @.lhs@
+-- suffix; @hs@ is plain Haskell), @class@ covers @.class@,
+-- @.link.json@ and @entry.json@.
 inputKindOf :: Options -> FilePath -> String
 inputKindOf opts path = case lookup path (optXOverrides opts) of
-  Just lang
-    | map toLower lang == "lhs" -> "hs"
-    | otherwise -> lang
+  Just lang -> map toLower lang
   Nothing
     | isJstgInput path -> "jstg"
+    | ".lhs" `isSuffixOf` map toLower path -> "lhs"
     | isHsInput path -> "hs"
     | ".link.json" `isSuffixOf` path -> "class"
     | takeFileName path == "entry.json" -> "class"
@@ -292,6 +292,18 @@ inputKindOf opts path = case lookup path (optXOverrides opts) of
     | isCabalInput path -> "cabal"
     | ".c" `isSuffixOf` path -> "c"
     | otherwise -> "unknown"
+
+-- | Whether a kind is a Haskell source kind (plain @hs@ or
+-- literate @lhs@): every site that accepts Haskell sources accepts
+-- both.
+isHaskellKind :: String -> Bool
+isHaskellKind kind = kind == "hs" || kind == "lhs"
+
+-- | Whether a positional input is literate Haskell: @-x lhs@ or a
+-- @.lhs@ suffix. Such inputs are unliterated before preprocessing
+-- and before reaching the frontend, whatever the file name.
+inputIsLhs :: Options -> FilePath -> Bool
+inputIsLhs opts path = inputKindOf opts path == "lhs"
 
 parseArgs :: [String] -> Either String Options
 parseArgs = go emptyOptions
@@ -682,10 +694,10 @@ readStdinInput inputs
 gatherJstgDocs :: PureEnvelopeToJarSpec -> Options -> [FilePath] -> Maybe BS.ByteString -> IO (Either String [(FilePath, BS.ByteString)])
 gatherJstgDocs spec opts inputs mStdin = do
   let kindOf = inputKindOf opts
-  case [p | p <- inputs, p /= "-", kindOf p `notElem` ["hs", "jstg"]] of
+  case [p | p <- inputs, p /= "-", kindOf p `notElem` ["hs", "lhs", "jstg"]] of
     (bad : _) -> return (Left ("pure envelope-to-jar: unsupported input file extension: " ++ bad))
     [] -> do
-      let hsFiles = [p | p <- inputs, p /= "-", kindOf p == "hs"]
+      let hsFiles = [p | p <- inputs, p /= "-", isHaskellKind (kindOf p)]
           jstgFiles = [p | p <- inputs, kindOf p == "jstg"]
       stdinDocs <- case ("-" `elem` inputs, mStdin) of
         (False, _) -> return (Right [] :: Either String [(String, BS.ByteString)])
@@ -704,7 +716,7 @@ gatherJstgDocs spec opts inputs mStdin = do
             Right filePairs -> do
               hsResult <- if null hsFiles
                 then return (Right [])
-                else emitJstgForSourcesPure spec hsFiles
+                else emitJstgForSourcesWithPure spec [(p, inputIsLhs opts p) | p <- hsFiles]
               case hsResult of
                 Left why -> return (Left why)
                 Right emitted -> do
@@ -1063,7 +1075,7 @@ runPreprocessJob spec clientCwd opts = do
   case dirs of
     (bad : _) ->
       return (Left (JobUsage ("-E takes Haskell source files, not directories: " ++ bad)))
-    [] -> case [p | p <- inputs, inputKindOf opts p /= "hs"] of
+    [] -> case [p | p <- inputs, not (isHaskellKind (inputKindOf opts p))] of
       (bad : _) ->
         return (Left (JobUsage ("-E stops after preprocessing Haskell sources; unsupported input: " ++ bad)))
       [] -> case (inputs, optOut opts) of
@@ -1097,8 +1109,12 @@ runPreprocessJob spec clientCwd opts = do
         Right bytes -> case decodeNameBytes bytes of
           Left why -> return (Left ("source file is not valid UTF-8: " ++ path ++ ": " ++ why))
           Right content -> do
-            let unlit = unlitSource path content
-            processed <- if optCpp cppOpts || hasCppPragma path content
+            -- Literate Haskell is decided by the input kind (@-x
+            -- lhs@ or a @.lhs@ suffix), never by the file-name
+            -- suffix alone, so bird tracks in @input.txt@ unlit.
+            let isLhs = inputIsLhs cppOpts path
+                unlit = unlitForLhs isLhs content
+            processed <- if optCpp cppOpts || hasCppPragmaFor isLhs content
               then runCPreprocessor cppSpec cppOpts path clientCwd unlit
               else return (Right unlit)
             case processed of
@@ -1210,7 +1226,7 @@ runClassesJob spec _clientCwd opts mStdin = do
               Left why -> return (Left (JobFailed why))
               Right (cabalJava, cabalClassPairs) -> do
                 let javaFiles = [p | p <- inputs, kindOf p == "java"] ++ cabalJava
-                    hjInputs = [p | p <- inputs, p == "-" || kindOf p `elem` ["hs", "jstg"]]
+                    hjInputs = [p | p <- inputs, p == "-" || kindOf p `elem` ["hs", "lhs", "jstg"]]
                     pruneWithRows = optPrune opts && (not (null javaFiles) || not (null cabalClassPairs))
                 if pruneWithRows
                   then return (Left (JobFailed "pure envelope-to-jar: --prune is only supported on pure JSTG/Haskell envelope links (refusing --prune with .java/Cabal jvm-sources inputs)"))
@@ -1323,12 +1339,19 @@ linkRowsMode
   -> [FilePath]
   -> [FilePath]
   -> IO (Either JobError (Maybe BS.ByteString, Bool))
-linkRowsMode spec mCache clientCwd opts mStdin outJar javaFiles cabalClassPairs jarInputs classPaths = do
+linkRowsMode spec mCache clientCwd opts mStdin outJar javaFiles cabalClassPairs jarInputs classPaths
+  -- The rows link never prunes ('assembleRowsWithBootCachePureBytes'
+  -- assembles rows unpruned): a @--prune@ request that still reaches
+  -- this mode (rows, library, Cabal or override inputs) is refused
+  -- rather than silently linked unpruned.
+  | optPrune opts =
+      return (Left (JobFailed "pure envelope-to-jar: --prune is only supported on pure JSTG/Haskell envelope links (refusing --prune with rows, library, .java/.jar/Cabal or override inputs)"))
+  | otherwise = do
   let inputs = optSources opts
       kindOf = inputKindOf opts
   dirs <- filterM doesDirectoryExist inputs
   let isDirInput p = p `elem` dirs
-      hsFiles = [p | p <- inputs, not (isDirInput p), p /= "-", kindOf p == "hs"]
+      hsFiles = [p | p <- inputs, not (isDirInput p), p /= "-", isHaskellKind (kindOf p)]
       jstgFiles = [p | p <- inputs, not (isDirInput p), kindOf p == "jstg"]
       classInputs = [p | p <- inputs, isDirInput p || kindOf p == "class"]
       cFiles = [p | p <- inputs, not (isDirInput p), p /= "-", kindOf p == "c"]
@@ -1424,7 +1447,7 @@ linkHsJstgRowsMode spec mCache opts mStdin outJar mCEntry extraRowsJob jstgFiles
         Right filePairs -> do
           emitResult <- if null hsFiles
             then return (Right [])
-            else emitJstgForSourcesPure spec hsFiles
+            else emitJstgForSourcesWithPure spec [(p, inputIsLhs opts p) | p <- hsFiles]
           case emitResult of
             Left why -> return (Left (JobFailed why))
             Right emitted -> do
@@ -1456,7 +1479,7 @@ linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry extraRowsJob = 
   -- @mCEntry@: only the Haskell/JSTG inputs reach 'gatherJstgDocs'
   -- (which refuses @.c@, @.java@, @.jar@ and @.cabal@ files).
   let hjInputs =
-        [p | p <- optSources opts, p == "-" || inputKindOf opts p `elem` ["hs", "jstg"]]
+        [p | p <- optSources opts, p == "-" || inputKindOf opts p `elem` ["hs", "lhs", "jstg"]]
   docsResult <- gatherJstgDocs spec opts hjInputs mStdin
   case docsResult of
     Left why -> return (Left (JobFailed why))
@@ -1512,8 +1535,11 @@ linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry extraRowsJob = 
                   | otherwise -> return (Right (Just payload, usedCache))
 
 -- | Link through 'JarLink' from Haskell and JSTG inputs with no
--- @.class@ rows and no library request: the established executable
--- route, preserving its stops, messages and bytes.
+-- @.class@ rows and no library request: @-x jstg@ (or @-x lhs@ on
+-- a non-@.lhs@ name) inputs whose file name carries no usable
+-- suffix are staged to temporary @.jstg@ (respectively @.lhs@)
+-- files first, so the suffix-driven envelope route processes and
+-- prunes them.
 linkEnvelopesMode
   :: PureEnvelopeToJarSpec
   -> Maybe PreloadedBootCache
@@ -1523,6 +1549,59 @@ linkEnvelopesMode
   -> FilePath
   -> IO (Either JobError (Maybe BS.ByteString, Bool))
 linkEnvelopesMode spec mCache clientCwd opts mStdin outJar = do
+  let toStage = [p | p <- optSources opts, needsStage p]
+      needsStage p =
+        p /= "-"
+          && ((inputKindOf opts p == "jstg" && not (isJstgInput p))
+            || (inputKindOf opts p == "lhs" && not (".lhs" `isSuffixOf` map toLower p)))
+  case toStage of
+    [] -> linkEnvelopesStaged spec mCache clientCwd opts mStdin outJar
+    _ -> bracket mintInputStage cleanupInputStage $ \stageDir -> do
+      staged <- forM (zip toStage [(1 :: Int) ..]) $ \(p, n) -> do
+        bytesResult <- try (BS.readFile p) :: IO (Either IOException BS.ByteString)
+        case bytesResult of
+          Left err -> return (Left ("pure envelope-to-jar: cannot read input " ++ p ++ ": " ++ show err) :: Either String (FilePath, FilePath))
+          Right bs -> do
+            let ext = if inputKindOf opts p == "lhs" then ".lhs" else ".jstg"
+                stagedPath = stageDir </> (show n ++ "-" ++ replaceExtension (takeFileName p) ext)
+            writeResult <- try (BS.writeFile stagedPath bs) :: IO (Either IOException ())
+            case writeResult of
+              Left err -> return (Left ("pure envelope-to-jar: cannot stage input " ++ p ++ ": " ++ show err) :: Either String (FilePath, FilePath))
+              Right _ -> return (Right (p, stagedPath))
+      case sequence staged of
+        Left why -> return (Left (JobFailed why))
+        Right pairs -> do
+          let remap q = case lookup q pairs of
+                Just stagedPath -> stagedPath
+                Nothing -> q
+              opts' = opts { optSources = map remap (optSources opts) }
+          linkEnvelopesStaged spec mCache clientCwd opts' mStdin outJar
+  where
+    mintInputStage :: IO FilePath
+    mintInputStage = do
+      tmp <- getTemporaryDirectory
+      (path, handle) <- openTempFile tmp "ghc-jvm-input-stage"
+      hClose handle
+      removeFile path
+      createDirectory path
+      return path
+    cleanupInputStage :: FilePath -> IO ()
+    cleanupInputStage dir = do
+      _ <- try (removeDirectoryRecursive dir) :: IO (Either IOException ())
+      return ()
+
+-- | The envelope link once every @-x@-overridden input carries a
+-- usable suffix: the established executable route, preserving its
+-- stops, messages and bytes.
+linkEnvelopesStaged
+  :: PureEnvelopeToJarSpec
+  -> Maybe PreloadedBootCache
+  -> FilePath
+  -> Options
+  -> Maybe BS.ByteString
+  -> FilePath
+  -> IO (Either JobError (Maybe BS.ByteString, Bool))
+linkEnvelopesStaged spec mCache clientCwd opts mStdin outJar = do
   let inputs = optSources opts
       -- @optOutGiven@ (not @isJust optOut@): the daemon resolves a
       -- default output into @optOut@, so only the flag records
@@ -1663,18 +1742,22 @@ runLinkJob spec mCache clientCwd opts mStdin = do
                       || any (\p -> kindOfInput p == "cabal") inputs
                   hasExtra =
                     not (null javaFiles) || not (null jarInputs) || not (null cabalClassPairs)
-                  -- An @-x jstg@\/@-x lhs@ override on a nonstandard
-                  -- filename (for example @-x jstg input.txt@) still
-                  -- routes through the rows link, which respects
-                  -- overrides; the legacy envelope route only reads
-                  -- suffixes.
-                  hasOverride =
-                    any (\p -> kindOfInput p `elem` ["hs", "jstg"] && p /= "-"
-                      && not (isHsInput p) && not (isJstgInput p)) inputs
+                  -- An @-x hs@\/@-x lhs@ override on a nonstandard
+                  -- filename (for example @-x lhs input.txt@, whose
+                  -- kind is literate Haskell without a @.lhs@
+                  -- suffix) routes through the rows link, which
+                  -- unliterates overrides via their kind. A pure
+                  -- @-x jstg@ override (for example @-x jstg
+                  -- input.txt@) routes through the envelope link,
+                  -- which stages non-@.jstg@-named JSTG inputs to
+                  -- temporary @.jstg@ files so it prunes them.
+                  hasHsOverride =
+                    any (\p -> kindOfInput p `elem` ["hs", "lhs"] && p /= "-"
+                      && not (isHsInput p)) inputs
               case optPrune opts && hasExtra of
                 True -> return (Left (JobFailed "pure envelope-to-jar: --prune is only supported on pure JSTG/Haskell envelope links (refusing --prune with .java/.jar/.class/Cabal inputs)"))
                 False ->
-                  if hasRows || optLib opts || hasExtra || hasCabal || hasOverride
+                  if hasRows || optLib opts || hasExtra || hasCabal || hasHsOverride
                     then linkRowsMode spec mCache clientCwd opts mStdin outJar
                       javaFiles cabalClassPairs jarInputs classPaths
                     else linkEnvelopesMode spec mCache clientCwd opts mStdin outJar

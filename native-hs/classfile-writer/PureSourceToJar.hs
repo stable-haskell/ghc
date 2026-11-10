@@ -22,6 +22,8 @@ module PureSourceToJar
   , compileSourcesViaModuleEnvelopePure
   , compileSourcesViaModuleEnvelopePureBytes
   , emitJstgForSourcesPure
+  , emitJstgForSourcesWithPure
+  , resolveSourcesAllowNoMainWith
   , compileJstgDocsViaModuleEnvelopePureBytes
   , compileJstgDocsWithBootCachePureBytes
   , compileInputsViaModuleEnvelopePureBytes
@@ -43,7 +45,10 @@ module PureSourceToJar
   , validateBinaryClassName
   , targetCppDefines
   , hasCppPragma
+  , hasCppPragmaFor
   , unlitSource
+  , unlitForLhs
+  , unlitLiterate
   , parseJstgDocsPure
   , stageJstgDocsToEnvelopesPure
   , compileJstgDocsToEnvelopesPure
@@ -56,8 +61,8 @@ module PureSourceToJar
 import qualified Data.ByteString as BS
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (forM)
-import Data.Bits (shiftL, (.|.))
-import Data.Char (isAlphaNum, isDigit, isSpace)
+import Data.Bits (shiftL, (.&.), (.|.))
+import Data.Char (chr, isAlphaNum, isDigit, isSpace, ord)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
 import System.Info (os)
 import System.Directory
@@ -346,9 +351,15 @@ isCabalInput p = ".cabal" `isSuffixOf` p
 
 -- | Whether a Haskell source enables CPP itself through a
 -- @{-# LANGUAGE CPP #-}@ pragma (single-line form; multi-line
--- pragmas need an explicit @-cpp@).
+-- pragmas need an explicit @-cpp@). Bird tracks are stripped first
+-- when the source is literate Haskell.
 hasCppPragma :: FilePath -> String -> Bool
-hasCppPragma path content = any isCppLine (lines content)
+hasCppPragma path content = hasCppPragmaFor (".lhs" `isSuffixOf` path) content
+
+-- | 'hasCppPragma' with an explicit literate flag, for @-x lhs@
+-- inputs whose file name does not end in @.lhs@.
+hasCppPragmaFor :: Bool -> String -> Bool
+hasCppPragmaFor isLhs content = any isCppLine (lines content)
   where
     isCppLine line =
       let stripped = dropWhile isSpace (stripBirdLine line)
@@ -357,7 +368,7 @@ hasCppPragma path content = any isCppLine (lines content)
         && "CPP" `isInfixOf` stripped
         && "#-}" `isInfixOf` stripped
     stripBirdLine line
-      | ".lhs" `isSuffixOf` path = case line of
+      | isLhs = case line of
           ('>' : ' ' : cs) -> cs
           ('>' : cs) -> cs
           cs -> cs
@@ -370,7 +381,18 @@ hasCppPragma path content = any isCppLine (lines content)
 unlitSource :: FilePath -> String -> String
 unlitSource path content
   | not (".lhs" `isSuffixOf` path) = content
-  | otherwise = unlines (go False (lines content))
+  | otherwise = unlitLiterate content
+
+-- | 'unlitSource' with an explicit literate decision, for @-x lhs@
+-- inputs whose file name does not end in @.lhs@.
+unlitForLhs :: Bool -> String -> String
+unlitForLhs isLhs content
+  | not isLhs = content
+  | otherwise = unlitLiterate content
+
+-- | Strip literate markup unconditionally.
+unlitLiterate :: String -> String
+unlitLiterate content = unlines (go False (lines content))
   where
     isDelim tag s =
       tag `isPrefixOf` s
@@ -568,8 +590,17 @@ stripSourcePrefix s = case splitAt (length p1) s of
 -- strict ('BS.readFile' plus strict UTF-8 validation), so no lazy
 -- I/O or locale decoding exception can escape the 'try'.
 resolveSourcesAllowNoMain :: FilePath -> [FilePath] -> IO (Either String [(FilePath, String, FilePath)])
-resolveSourcesAllowNoMain stageDir sources = do
-  triples <- forM sources $ \src -> do
+resolveSourcesAllowNoMain stageDir sources =
+  resolveSourcesAllowNoMainWith stageDir [(src, ".lhs" `isSuffixOf` src) | src <- sources]
+
+-- | 'resolveSourcesAllowNoMain' with an explicit literate flag per
+-- source, for @-x lhs@ inputs whose file name does not end in
+-- @.lhs@: literate sources are unliterated into the owned stage
+-- directory under a @.hs@ name, so the frontend always compiles
+-- plain Haskell.
+resolveSourcesAllowNoMainWith :: FilePath -> [(FilePath, Bool)] -> IO (Either String [(FilePath, String, FilePath)])
+resolveSourcesAllowNoMainWith stageDir sources = do
+  triples <- forM sources $ \(src, isLhs) -> do
     absResult <- try (makeAbsolute src) :: IO (Either IOException FilePath)
     case absResult of
       Left err -> return (Left ("cannot resolve source path: " ++ show err) :: Either String (FilePath, String, FilePath))
@@ -583,11 +614,11 @@ resolveSourcesAllowNoMain stageDir sources = do
               let rawMod = moduleNameOfSource content
                   modName = if null rawMod then "Main" else takeWhile (/= '.') rawMod
                   docPath = stageDir </> modName <.> "jstg.json"
-              case ".lhs" `isSuffixOf` src of
+              case isLhs of
                 False -> return (Right (absSrc, modName, docPath))
                 True -> do
                   let unlitPath = stageDir </> modName <.> "unlit.hs"
-                  writeResult <- try (writeFile unlitPath (unlitSource src content)) :: IO (Either IOException ())
+                  writeResult <- try (writeFile unlitPath (unlitForLhs True content)) :: IO (Either IOException ())
                   case writeResult of
                     Left err -> return (Left ("cannot stage unliterated source: " ++ show err) :: Either String (FilePath, String, FilePath))
                     Right _ -> return (Right (unlitPath, modName, docPath))
@@ -1040,22 +1071,6 @@ validateEnvelopeSpec spec =
         then return (Left ("include dir is missing: " ++ dir))
         else checkIncludes rest
 
--- | Validate a non-empty @.hs@ source list: every entry ends with
--- @.hs@ and exists. Messages carry no prefix; each public entry
--- point adds its own.
-validateSourcePaths :: [FilePath] -> IO (Either String ())
-validateSourcePaths sources = case sources of
-  [] -> return (Left "no source files given")
-  _ -> case [src | src <- sources, not (isHsInput src)] of
-    (bad : _) -> return (Left ("source file is not a Haskell source: " ++ bad))
-    [] -> do
-      missing <- forM sources $ \src -> do
-        exists <- doesFileExist src
-        return (if exists then Nothing else Just src)
-      case [src | Just src <- missing] of
-        (bad : _) -> return (Left ("source file is missing: " ++ bad))
-        [] -> return (Right ())
-
 -- | Split a possibly multi-document JSTG stream (newline-delimited
 -- JSON objects, as emitted by @--jstg-out -@ for multi-module
 -- programs) into individual document texts. A single JSON object
@@ -1132,16 +1147,43 @@ parseJstgStreamDocs label bytes = case decodeNameBytes bytes of
 -- 'parseJson' plus 'readAstDoc', and return the raw bytes in sorted
 -- @fileName@ order.
 emitJstgForSourcesPure :: PureEnvelopeToJarSpec -> [FilePath] -> IO (Either String [(FilePath, BS.ByteString)])
-emitJstgForSourcesPure spec sources = do
+emitJstgForSourcesPure spec sources =
+  emitJstgForSourcesWithPure spec [(src, ".lhs" `isSuffixOf` src) | src <- sources]
+
+-- | Validate a literate-aware source list: only plain (non-@-x
+-- lhs@) sources face the @.hs@\/@.lhs@ suffix check; every source
+-- must exist. Messages carry no prefix; each public entry point
+-- adds its own.
+validateLhsAwareSources :: [(FilePath, Bool)] -> IO (Either String ())
+validateLhsAwareSources pairs = case pairs of
+  [] -> return (Left "no source files given")
+  _ -> case [src | (src, False) <- pairs, not (isHsInput src)] of
+    (bad : _) -> return (Left ("source file is not a Haskell source: " ++ bad))
+    [] -> do
+      missing <- forM pairs $ \(src, _) -> do
+        exists <- doesFileExist src
+        return (if exists then Nothing else Just src)
+      case [src | Just src <- missing] of
+        (bad : _) -> return (Left ("source file is missing: " ++ bad))
+        [] -> return (Right ())
+
+-- | 'emitJstgForSourcesPure' with an explicit literate flag per
+-- source, for @-x lhs@ inputs whose file name does not end in
+-- @.lhs@.
+emitJstgForSourcesWithPure :: PureEnvelopeToJarSpec -> [(FilePath, Bool)] -> IO (Either String [(FilePath, BS.ByteString)])
+emitJstgForSourcesWithPure spec sources = do
   pre <- validateEnvelopeSpec spec
   case pre of
     Left why -> return (Left ("pure jstg-emit: " ++ stripSourcePrefix why))
     Right _ -> do
-      pathCheck <- validateSourcePaths sources
+      -- Literate @-x lhs@ inputs need no @.hs@\/@.lhs@ suffix: only
+      -- plain sources face the suffix check; every source must
+      -- exist.
+      pathCheck <- validateLhsAwareSources sources
       case pathCheck of
         Left why -> return (Left ("pure jstg-emit: " ++ stripSourcePrefix why))
         Right _ -> bracket mintStage cleanupStage $ \stageDir -> do
-          resolved <- resolveSourcesAllowNoMain stageDir sources
+          resolved <- resolveSourcesAllowNoMainWith stageDir sources
           case resolved of
             Left why -> return (Left ("pure jstg-emit: " ++ stripSourcePrefix why))
             Right triples -> do
@@ -1803,6 +1845,72 @@ validateBinaryClassName name
       piece : pieces -> (c : piece) : pieces
       [] -> [[c]]
 
+-- | Decode a Modified-UTF-8 (@DataInput@\/@CONSTANT_Utf8@) byte
+-- string: standard UTF-8 except @0xC0 0x80@ decodes to NUL and
+-- 3-byte surrogate units (CESU-8 pairs for supplementary
+-- characters) decode, combining adjacent pairs. Overlongs (other
+-- than the NUL encoding), truncated sequences and out-of-range
+-- code points refuse; lone surrogates pass through (the class-name
+-- validator still rejects NUL, so a NUL class name never links).
+decodeModifiedUtf8 :: BS.ByteString -> Either String String
+decodeModifiedUtf8 bs = combine <$> go 0
+  where
+    len = BS.length bs
+    bad = Left "pure class-rows: bad Utf8 entry"
+    go i
+      | i >= len = Right []
+      | otherwise = do
+          let b0 = BS.index bs i
+          (c, width) <- decodeAt i b0
+          rest <- go (i + width)
+          Right (c : rest)
+    decodeAt i b0
+      | b0 < 0x80 = Right (chr (fromIntegral b0), 1)
+      | b0 == 0xC0 = case i + 1 < len && BS.index bs (i + 1) == 0x80 of
+          True -> Right ('\0', 2)
+          False -> bad
+      | b0 >= 0xC2 && b0 <= 0xDF = two i b0 0x1F
+      | b0 >= 0xE0 && b0 <= 0xEF = three i b0
+      | b0 >= 0xF0 && b0 <= 0xF4 = four i b0
+      | otherwise = bad
+    cont i j = case i + j < len of
+      False -> bad
+      True -> do
+        let b = BS.index bs (i + j)
+        case b >= 0x80 && b <= 0xBF of
+          True -> Right (fromIntegral (b .&. 0x3F) :: Int)
+          False -> bad
+    two i b0 mask = do
+      c1 <- cont i 1
+      Right (chr (((fromIntegral (b0 .&. mask)) `shiftL` 6) .|. c1), 2)
+    three i b0 = do
+      c1 <- cont i 1
+      c2 <- cont i 2
+      let v = ((fromIntegral (b0 .&. 0x0F)) `shiftL` 12) .|. (c1 `shiftL` 6) .|. c2
+      case v >= 0x800 || b0 /= 0xE0 of
+        True -> Right (chr v, 3)
+        False -> bad
+    four i b0 = do
+      c1 <- cont i 1
+      c2 <- cont i 2
+      c3 <- cont i 3
+      let v = ((fromIntegral (b0 .&. 0x07)) `shiftL` 18)
+            .|. (c1 `shiftL` 12) .|. (c2 `shiftL` 6) .|. c3
+      case v >= 0x10000 && v <= 0x10FFFF of
+        True -> Right (chr v, 4)
+        False -> bad
+    -- | Combine adjacent CESU-8 surrogate pairs into supplementary
+    -- characters; lone surrogates pass through unchanged.
+    combine [] = []
+    combine [c] = [c]
+    combine (hi : lo : rest)
+      | isHigh hi && isLow lo =
+          chr (0x10000 + ((ord hi - 0xD800) `shiftL` 10) + (ord lo - 0xDC00))
+            : combine rest
+      | otherwise = hi : combine (lo : rest)
+    isHigh c = ord c >= 0xD800 && ord c <= 0xDBFF
+    isLow c = ord c >= 0xDC00 && ord c <= 0xDFFF
+
 -- | Big-endian @u2@ at an absolute offset, bounds-checked.
 getU16BE :: BS.ByteString -> Int -> Either String Int
 getU16BE bs off
@@ -1837,14 +1945,18 @@ classFileBinaryName bs = do
   nameIdx <- case lookup thisIdx classes of
     Just n -> Right n
     Nothing -> Left "pure class-rows: this_class does not name a class entry"
-  rawName <- case lookup nameIdx utf8s of
-    Just s -> Right s
+  rawBytes <- case lookup nameIdx utf8s of
+    Just raw -> Right raw
     Nothing -> Left "pure class-rows: class name does not name a Utf8 entry"
+  -- Only the class-name entry is decoded (Modified UTF-8, where
+  -- @0xC0 0x80@ is NUL and surrogate pairs combine): unrelated
+  -- string constants elsewhere in the pool never fail the link.
+  rawName <- decodeModifiedUtf8 rawBytes
   validateBinaryClassName rawName
   where
     totalLen = BS.length bs
-    parsePool :: Int -> Int -> [(Int, String)] -> [(Int, Int)]
-              -> Either String (Int, [(Int, String)], [(Int, Int)])
+    parsePool :: Int -> Int -> [(Int, BS.ByteString)] -> [(Int, Int)]
+              -> Either String (Int, [(Int, BS.ByteString)], [(Int, Int)])
     parsePool idx off utf8s classes
       | idx >= cpCountAt = Right (off, utf8s, classes)
       | off >= totalLen = Left "pure class-rows: truncated constant pool"
@@ -1857,10 +1969,7 @@ classFileBinaryName bs = do
                 False -> Left "pure class-rows: truncated Utf8 entry"
                 True -> do
                   let raw = BS.take ulen (BS.drop (off + 3) bs)
-                  txt <- case decodeNameBytes raw of
-                    Left _ -> Left "pure class-rows: bad Utf8 entry"
-                    Right s -> Right s
-                  parsePool (idx + 1) (off + 3 + ulen) ((idx, txt) : utf8s) classes
+                  parsePool (idx + 1) (off + 3 + ulen) ((idx, raw) : utf8s) classes
             3 -> needBytes 4 idx off utf8s classes
             4 -> needBytes 4 idx off utf8s classes
             5 -> needBytesLong idx off utf8s classes

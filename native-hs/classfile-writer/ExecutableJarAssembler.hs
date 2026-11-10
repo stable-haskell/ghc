@@ -829,7 +829,12 @@ assembleUserRowsJarBytes spec requireEntry rows = do
         extras = case mainClass of
           Nothing -> []
           Just _ -> manifestExtras
-        combined = user ++ boot ++ rtsEntries ++ dep ++ nativeEntries ++ licenseEntries
+        -- Explicit user rows shadow same-path ambient entries (for
+        -- example a --make-lib-jar of an RTS class): duplicates
+        -- within the user rows themselves still refuse above.
+        userPaths = map zerPath user
+        ambient = [e | e <- boot ++ rtsEntries ++ dep ++ nativeEntries ++ licenseEntries, zerPath e `notElem` userPaths]
+        combined = user ++ ambient
         paths = map zerPath combined
     case length paths - Set.size (Set.fromList paths) of
       0 -> Right ()
@@ -858,7 +863,12 @@ assembleUserRowsJarCachedBytes cache requireEntry rows = do
       extras = case mainClass of
         Nothing -> []
         Just _ -> manifestExtras
-      combined = user ++ boot ++ rtsEntries ++ dep ++ nativeEntries ++ licenseEntries
+      -- Explicit user rows shadow same-path ambient entries (see the
+      -- uncached variant); duplicates within the user rows
+      -- themselves still refuse in 'userRowsEntries'.
+      userPaths = map zerPath user
+      ambient = [e | e <- boot ++ rtsEntries ++ dep ++ nativeEntries ++ licenseEntries, zerPath e `notElem` userPaths]
+      combined = user ++ ambient
       paths = map zerPath combined
   case length paths - Set.size (Set.fromList paths) of
     0 -> Right ()
