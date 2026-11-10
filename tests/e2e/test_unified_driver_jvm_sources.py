@@ -1359,25 +1359,71 @@ class UnifiedDriverJvmSources(unittest.TestCase):
         out += (2).to_bytes(2, "big")
         return bytes(out)
 
-    def test_make_lib_jar_modified_utf8_class(self) -> None:
-        # A real RTS class carries Modified UTF-8 string constants in
-        # unrelated pool entries: linking it must not fail with
-        # "bad Utf8 entry".
+    def test_modified_utf8_constant_pool_class_links(self) -> None:
+        # Positive: a user class carrying Modified UTF-8 constants
+        # (0xC0 0x80 NUL encoding plus a supplementary character)
+        # links both as a library and as an executable without a
+        # "bad Utf8 entry" failure. Negative: a user row colliding
+        # with the bundled RTS ghcjvm/rts/Loader.class is refused
+        # instead of silently overwriting the shipped runtime.
         drv = need_chain(self)
+        javac = find_javac(self)
+        env = jdk_env(self, javac)
+        self.write(
+            "java/demo/ModifiedUtf8Pool.java",
+            "package demo;\n"
+            "public final class ModifiedUtf8Pool {\n"
+            "  public static final String S = \"\\u0000\\uD83D\\uDE00\";\n"
+            "  public static int v() { return S.length(); }\n"
+            "}\n",
+        )
+        classes = self.base / "mutf8-classes"
+        classes.mkdir(parents=True, exist_ok=True)
+        cp = subprocess.run(
+            [javac, "--release", "25", "-d", str(classes),
+             str(self.base / "java" / "demo" / "ModifiedUtf8Pool.java")],
+            capture_output=True, text=True, timeout=QUICK_TIMEOUT, env=env,
+        )
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+        cls = classes / "demo" / "ModifiedUtf8Pool.class"
+        self.assertTrue(cls.is_file(), "demo/ModifiedUtf8Pool.class missing")
+        raw = cls.read_bytes()
+        self.assertEqual(raw[:4], b"\xca\xfe\xba\xbe")
+        self.assertIn(
+            b"\xc0\x80", raw,
+            "expected Modified-UTF-8 NUL encoding (0xC0 0x80) in pool",
+        )
+        lib = self.base / "mutf8-lib.jar"
+        proc = self.invoke(
+            drv, ["--make-lib-jar", str(cls), "-o", str(lib)],
+            timeout=LINK_TIMEOUT,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        names = self.assert_valid_jar(lib)
+        self.assertIn("demo/ModifiedUtf8Pool.class", names)
+        self.write("Main.hs", HELLO_MAIN_SRC)
+        app = self.base / "mutf8-app.jar"
+        proc = self.invoke(
+            drv, ["-o", str(app), "Main.hs", str(cls)],
+            timeout=LINK_TIMEOUT, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        names = self.assert_valid_jar(app)
+        self.assertIn("demo/ModifiedUtf8Pool.class", names)
+        self.assertIn("ghcjvm/rts/Loader.class", names)
         loader = ROOT / ".build" / "jvm" / "rts" / "ghcjvm" / "rts" / "Loader.class"
         if not loader.is_file():
             self.skipTest(
                 "SKIP (NOT ACCEPTANCE): RTS Loader.class missing "
                 f"({loader}); build the RTS first"
             )
-        out = self.base / "loader.jar"
+        collision = self.base / "collision.jar"
         proc = self.invoke(
-            drv, ["--make-lib-jar", str(loader), "-o", str(out)],
-            timeout=LINK_TIMEOUT,
+            drv, ["-o", str(collision), "Main.hs", str(loader)],
+            timeout=LINK_TIMEOUT, env=env,
         )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        names = self.assert_valid_jar(out)
-        self.assertIn("ghcjvm/rts/Loader.class", names)
+        self.assertNotEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("duplicate", proc.stderr.lower())
 
     def test_crafted_evil_class_name_refused(self) -> None:
         # A crafted .class whose this_class binary name is ../Evil
