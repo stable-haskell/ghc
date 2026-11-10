@@ -1122,5 +1122,27 @@ public final class Wave3RtsPerfCheck {
     check("w3-huge.user-minus-kept",
         userMinus.equals(java.util.List.of("-Xmx2g", "-XX:-DontCompileHugeMethods")),
         "user=" + userMinus);
+    check("w3-huge.allow-minus",
+        Reexec.allowlistedResourceFlag("-XX:-DontCompileHugeMethods"),
+        "allowlist dropped -XX:-DontCompileHugeMethods");
+    check("w3-huge.allow-plus",
+        Reexec.allowlistedResourceFlag("-XX:+DontCompileHugeMethods"),
+        "allowlist dropped -XX:+DontCompileHugeMethods");
+    check("w3-huge.allow-bogus",
+        !Reexec.allowlistedResourceFlag("-XX:DontCompileHugeMethods=1"),
+        "bogus flag allowlisted");
+    java.util.List<String> defaultArgv =
+        Reexec.execArgv("/bin/java", java.nio.file.Path.of("/app.jar"), List.of(),
+            Reexec.withJitDefaults(List.of()), null);
+    check("w3-huge.argv-default",
+        defaultArgv.contains("-XX:-DontCompileHugeMethods"),
+        "argv=" + defaultArgv);
+    java.util.List<String> plusArgv =
+        Reexec.execArgv("/bin/java", java.nio.file.Path.of("/app.jar"), List.of(),
+            Reexec.withJitDefaults(List.of("-XX:+DontCompileHugeMethods")), null);
+    check("w3-huge.argv-plus",
+        plusArgv.contains("-XX:+DontCompileHugeMethods")
+            && !plusArgv.contains("-XX:-DontCompileHugeMethods"),
+        "argv=" + plusArgv);
   }
 }

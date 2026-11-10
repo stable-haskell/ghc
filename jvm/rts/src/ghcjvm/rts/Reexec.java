@@ -399,6 +399,9 @@ public final class Reexec {
         || DIRECT_MEMORY_FLAG.matcher(arg).matches()
         || METASPACE_FLAG.matcher(arg).matches()) return true;
     if (CODE_CACHE_FLAG.matcher(arg).matches() || "-XX:-UsePerfData".equals(arg)) return true;
+    if ("-XX:-DontCompileHugeMethods".equals(arg) || "-XX:+DontCompileHugeMethods".equals(arg)) {
+      return true;
+    }
     if (!RAM_PERCENT_FLAG.matcher(arg).matches()) return false;
     try {
       double value = Double.parseDouble(arg.substring(arg.indexOf('=') + 1));
