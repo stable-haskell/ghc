@@ -1,0 +1,1524 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Longitudinal JVM/Native performance dashboard (log10 scale).
+
+Maintains ``docs/reports/perf-history.json`` (a time-series ledger of
+benchmark snapshots), ingests the historical Markdown baseline
+(``lode/BENCHMARK-BASELINE-RESULTS-2026-11.md``), JSON output from
+``scripts/run_native_vs_jvm_bench.py`` (``summary.json``), and JSON output
+from ``scripts/run_nofib.py`` (``nofib-baseline.json``), and renders:
+
+- ``docs/reports/PERF-DASHBOARD.md`` (log-scale ASCII charts + mermaid)
+- ``docs/reports/perf-dashboard.html`` (self-contained interactive SVG)
+
+Scale invariant: every ratio axis is ``log10(JVM/Native)`` so that 1.5x
+and 800x cells stay legible on the same chart. Parity (1x) is 0.0.
+
+Zero/negative runtimes, ``n/a`` / ``unresolved`` cells, and
+oracle-failed / ``blocked:*`` benchmarks are excluded from every
+geometric mean and log computation (INV-TEST-002, INV-TEST-003) without
+raising ``ValueError: math domain error`` or ``ZeroDivisionError``.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import math
+import re
+import sys
+from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_HISTORY = ROOT / "docs" / "reports" / "perf-history.json"
+DEFAULT_MD_OUT = ROOT / "docs" / "reports" / "PERF-DASHBOARD.md"
+DEFAULT_HTML_OUT = ROOT / "docs" / "reports" / "perf-dashboard.html"
+SUITE_MANIFEST = ROOT / "benchmarks" / "suite" / "manifest.json"
+
+SCHEMA_VERSION = 1
+SCALE = "log10"
+
+# Pre-Wave-1/2 baseline identity (lode/BENCHMARK-BASELINE-RESULTS-2026-11.md,
+# captured on feat/bench-full-jvm-campaign before the Wave 1 + Wave 2 merges).
+PRE_WAVE1_ID = "2026-11-09-pre-wave1"
+PRE_WAVE1_COMMIT = "d860ad7db"
+PRE_WAVE1_LABEL = "Pre-Wave-1/2 baseline (feat/bench-full-jvm-campaign)"
+PRE_WAVE1_TIMESTAMP = "2026-11-09T00:00:00Z"
+
+# Log ticks used across ASCII/Markdown/mermaid outputs.
+LOG_TICKS_MD = (1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 500.0, 1000.0)
+# Extra mid ticks for the HTML dumbbell chart.
+LOG_TICKS_HTML = (1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0)
+
+_OK_NOFIB_STATUS = "ok (byte-identical)"
+_UNPAIRED_TOKENS = {"n/a", "na", "none", "null", "unresolved", "missing", "—", "-", ""}
+
+
+# --------------------------------------------------------------------------
+# Small numeric helpers
+# --------------------------------------------------------------------------
+
+def parse_opt_float(text: str | None) -> float | None:
+    """Parse an optional float; ``n/a``/``unresolved``/empty -> None."""
+    if text is None:
+        return None
+    token = text.strip().lower()
+    if token in _UNPAIRED_TOKENS:
+        return None
+    try:
+        value = float(token.replace(",", ""))
+    except ValueError:
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return value
+
+
+def geomean(values: list[float]) -> float:
+    """Geometric mean of strictly positive values."""
+    if not values:
+        raise ValueError("geomean: empty value list")
+    total = 0.0
+    for value in values:
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"geomean: nonpositive value {value!r}")
+        total += math.log(value)
+    return math.exp(total / len(values))
+
+
+def safe_geomean(values: list[float]) -> float | None:
+    """Geometric mean, or None when there is nothing valid to average."""
+    positive = [v for v in values if math.isfinite(v) and v > 0]
+    if not positive:
+        return None
+    return geomean(positive)
+
+
+def quantile(sorted_values: list[float], q: float) -> float | None:
+    """Linear-interpolation quantile over an ascending-sorted list."""
+    if not sorted_values:
+        return None
+    if not 0.0 <= q <= 1.0:
+        raise ValueError(f"quantile: q out of range: {q!r}")
+    if len(sorted_values) == 1:
+        return sorted_values[0]
+    pos = q * (len(sorted_values) - 1)
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return sorted_values[lo]
+    frac = pos - lo
+    return sorted_values[lo] * (1.0 - frac) + sorted_values[hi] * frac
+
+
+def fmt_ratio(ratio: float | None) -> str:
+    if ratio is None:
+        return "n/a"
+    if ratio >= 100:
+        return f"{ratio:.0f}x"
+    if ratio >= 10:
+        return f"{ratio:.1f}x"
+    return f"{ratio:.2f}x"
+
+
+def fmt_log10(value: float | None) -> str:
+    if value is None:
+        return "n/a"
+    return f"{value:.3f}"
+
+
+def fmt_ms(ms: float | None) -> str:
+    if ms is None:
+        return "n/a"
+    if ms >= 1000:
+        return f"{ms:,.1f}"
+    if ms >= 100:
+        return f"{ms:.1f}"
+    if ms >= 1:
+        return f"{ms:.2f}"
+    return f"{ms:.3f}"
+
+
+# --------------------------------------------------------------------------
+# Historical Markdown baseline ingestion
+# --------------------------------------------------------------------------
+
+_TABLE_ROW_RE = re.compile(
+    r"^\|\s*(?P<cell>[^|]+?)\s*"
+    r"\|\s*(?P<native>[^|]+?)\s*"
+    r"\|\s*(?P<jvm>[^|]+?)\s*"
+    r"\|\s*(?P<ratio>[^|]+?)\s*"
+    r"\|\s*(?P<class>[^|]+?)\s*\|$"
+)
+_LEADING_FLOAT_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)")
+
+
+def _parse_md_ratio_token(token: str) -> float | None:
+    token = token.strip().lower()
+    if token in _UNPAIRED_TOKENS:
+        return None
+    match = _LEADING_FLOAT_RE.match(token)
+    if not match:
+        return None
+    return parse_opt_float(match.group(1))
+
+
+def parse_baseline_md(path: str | Path) -> dict[str, dict[str, dict[str, float]]]:
+    """Parse warm + cold paired cells from the historical baseline Markdown.
+
+    Returns ``{"warm": {cell_id: {...}}, "cold": {...}}`` with
+    ``native_ms``, ``jvm_ms`` and ``ratio`` floats. Unpaired rows
+    (``n/a`` cells) are skipped.
+    """
+    text = Path(path).read_text(encoding="utf-8")
+    modes: dict[str, dict[str, dict[str, float]]] = {"warm": {}, "cold": {}}
+    current: str | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("## Warm mode"):
+            current = "warm"
+            continue
+        if stripped.startswith("## Cold mode"):
+            current = "cold"
+            continue
+        if stripped.startswith("## ") and (
+            "Warm mode" not in stripped and "Cold mode" not in stripped
+        ):
+            if current is not None and (
+                stripped.startswith("## Compile")
+                or stripped.startswith("## Honest")
+            ):
+                current = None
+            continue
+        if current is None or not stripped.startswith("|"):
+            continue
+        match = _TABLE_ROW_RE.match(stripped)
+        if not match:
+            continue
+        cell = match.group("cell").strip()
+        if cell == "cell" or set(cell) <= {"-", " "}:
+            continue
+        native_ms = parse_opt_float(match.group("native"))
+        jvm_ms = parse_opt_float(match.group("jvm"))
+        ratio = _parse_md_ratio_token(match.group("ratio"))
+        if native_ms is None or jvm_ms is None or ratio is None:
+            continue
+        modes[current][cell] = {
+            "native_ms": native_ms,
+            "jvm_ms": jvm_ms,
+            "ratio": ratio,
+        }
+    return modes
+
+
+# --------------------------------------------------------------------------
+# Bench campaign JSON ingestion (scripts/run_native_vs_jvm_bench.py)
+# --------------------------------------------------------------------------
+
+def load_bench_cells(path: str | Path) -> list[dict]:
+    """Load campaign cells from a ``summary.json`` (or bare cell list)."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        if "cells" not in raw or not isinstance(raw["cells"], list):
+            raise ValueError(
+                f"perf_dashboard: {path}: missing required field 'cells' "
+                "(expected run_native_vs_jvm_bench.py summary.json)"
+            )
+        cells = raw["cells"]
+    elif isinstance(raw, list):
+        cells = raw
+    else:
+        raise ValueError(
+            f"perf_dashboard: {path}: expected a summary object or cell list"
+        )
+    for entry in cells:
+        if not isinstance(entry, dict):
+            raise ValueError(
+                f"perf_dashboard: {path}: cell entry is not an object: {entry!r}"
+            )
+    return cells
+
+
+def _bench_cell_parts(entry: dict) -> tuple[str, str] | None:
+    """Return (cell_id, mode_kind) or None when the entry is unusable."""
+    benchmark = entry.get("benchmark")
+    variant = entry.get("variant")
+    if not benchmark or not variant:
+        return None
+    mode = str(entry.get("mode", ""))
+    if mode.startswith("warm"):
+        kind = "warm"
+    elif mode.startswith("cold"):
+        kind = "cold"
+    else:
+        return None
+    return (f"{benchmark}:{variant}", kind)
+
+
+def bench_cells_to_map(
+    cells: list[dict], runtime: str = "temurin"
+) -> dict[str, dict[str, float]]:
+    """Reduce campaign cells to ``{cell_id: {native_ms, jvm_ms, ratio}}``.
+
+    Only paired cells qualify: ``blocks >= 2`` with a strictly positive
+    reported ratio and strictly positive means. ``unresolved`` /
+    oracle-failed cells are skipped silently (never averaged in).
+    """
+    out: dict[str, dict[str, float]] = {}
+    for entry in cells:
+        if entry.get("runtime") != runtime:
+            continue
+        parts = _bench_cell_parts(entry)
+        if parts is None:
+            continue
+        cell_id, kind = parts
+        try:
+            blocks = int(entry.get("blocks", 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if blocks < 2:
+            continue
+        ratio = entry.get("ratio")
+        if not isinstance(ratio, (int, float)) or not math.isfinite(ratio):
+            continue
+        if ratio <= 0:
+            continue
+        try:
+            native_ms = float(entry["native_mean_ns"]) / 1e6
+            jvm_ms = float(entry["jvm_mean_ns"]) / 1e6
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not (
+            math.isfinite(native_ms)
+            and math.isfinite(jvm_ms)
+            and native_ms > 0
+            and jvm_ms > 0
+        ):
+            continue
+        key = "native_ms" if kind == "warm" else "native_cold_ms"
+        out.setdefault(cell_id, {})[key] = native_ms
+        out[cell_id]["jvm_ms" if kind == "warm" else "jvm_cold_ms"] = (
+            jvm_ms if kind == "warm" else jvm_ms
+        )
+        out[cell_id]["ratio" if kind == "warm" else "cold_ratio"] = float(ratio)
+    return out
+
+
+# --------------------------------------------------------------------------
+# Snapshot construction
+# --------------------------------------------------------------------------
+
+def load_tier_map(manifest_path: str | Path = SUITE_MANIFEST) -> dict[str, str]:
+    """Map benchmark family id -> ``tier<N>`` from the suite manifest."""
+    try:
+        manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except OSError:
+        return {}
+    tiers: dict[str, str] = {}
+    for family in manifest.get("families", []):
+        family_id = family.get("id")
+        tier = family.get("tier")
+        if family_id is not None and tier is not None:
+            tiers[str(family_id)] = f"tier{tier}"
+    return tiers
+
+
+def build_cells(
+    warm: dict[str, dict[str, float]],
+    cold: dict[str, dict[str, float]],
+) -> dict[str, dict[str, float | None]]:
+    """Merge warm + cold maps into the snapshot ``cells`` ledger shape."""
+    cells: dict[str, dict[str, float | None]] = {}
+    for cell_id in sorted(set(warm) | set(cold)):
+        entry: dict[str, float | None] = {
+            "native_warm_ms": None,
+            "jvm_warm_ms": None,
+            "warm_ratio": None,
+            "log10_warm_ratio": None,
+            "native_cold_ms": None,
+            "jvm_cold_ms": None,
+            "cold_ratio": None,
+        }
+        w = warm.get(cell_id)
+        if w is not None:
+            entry["native_warm_ms"] = w["native_ms"]
+            entry["jvm_warm_ms"] = w["jvm_ms"]
+            entry["warm_ratio"] = w["ratio"]
+            entry["log10_warm_ratio"] = math.log10(w["ratio"])
+        c = cold.get(cell_id)
+        if c is not None:
+            cold_native = c.get("native_ms", c.get("native_cold_ms"))
+            cold_jvm = c.get("jvm_ms", c.get("jvm_cold_ms"))
+            cold_ratio = c.get("ratio", c.get("cold_ratio"))
+            entry["native_cold_ms"] = cold_native
+            entry["jvm_cold_ms"] = cold_jvm
+            entry["cold_ratio"] = cold_ratio
+        cells[cell_id] = entry
+    return cells
+
+
+def summarize_ratios(ratios: list[float]) -> dict[str, float | None]:
+    """Geomean / median / min / max summary of strictly positive ratios."""
+    valid = [r for r in ratios if math.isfinite(r) and r > 0]
+    return {
+        "count": len(valid),
+        "geomean": safe_geomean(valid),
+        "log10_geomean": (
+            math.log10(safe_geomean(valid))
+            if safe_geomean(valid) is not None
+            else None
+        ),
+        "median": quantile(sorted(valid), 0.5),
+        "min": min(valid) if valid else None,
+        "max": max(valid) if valid else None,
+    }
+
+
+def tier_geomeans(
+    cells: dict[str, dict[str, float | None]],
+    tier_map: dict[str, str],
+    ratio_key: str = "warm_ratio",
+) -> dict[str, float | None]:
+    """Geometric mean ratio per tier (families grouped via the manifest)."""
+    buckets: dict[str, list[float]] = {}
+    for cell_id, entry in cells.items():
+        ratio = entry.get(ratio_key)
+        if not isinstance(ratio, (int, float)) or not math.isfinite(ratio):
+            continue
+        if ratio <= 0:
+            continue
+        family = cell_id.split(":")[0]
+        buckets.setdefault(tier_map.get(family, "unclassified"), []).append(
+            float(ratio)
+        )
+    return {tier: safe_geomean(vals) for tier, vals in sorted(buckets.items())}
+
+
+def make_snapshot(
+    *,
+    snapshot_id: str,
+    timestamp: str,
+    commit: str,
+    label: str,
+    warm: dict[str, dict[str, float]],
+    cold: dict[str, dict[str, float]],
+    tier_map: dict[str, str] | None = None,
+    method: dict | None = None,
+) -> dict:
+    """Assemble a snapshot object for the history ledger."""
+    tiers = tier_map if tier_map is not None else load_tier_map()
+    cells = build_cells(warm, cold)
+    warm_ratios = [
+        e["warm_ratio"]
+        for e in cells.values()
+        if isinstance(e["warm_ratio"], (int, float))
+    ]
+    cold_ratios = [
+        e["cold_ratio"]
+        for e in cells.values()
+        if isinstance(e["cold_ratio"], (int, float))
+    ]
+    warm_stats = summarize_ratios([float(r) for r in warm_ratios])
+    cold_stats = summarize_ratios([float(r) for r in cold_ratios])
+    return {
+        "id": snapshot_id,
+        "timestamp": timestamp,
+        "commit": commit,
+        "label": label,
+        "method": method or {},
+        "suite_summary": {
+            "paired_cells": warm_stats["count"],
+            "geomean_warm_ratio": warm_stats["geomean"],
+            "log10_geomean_warm_ratio": warm_stats["log10_geomean"],
+            "median_warm_ratio": warm_stats["median"],
+            "min_warm_ratio": warm_stats["min"],
+            "max_warm_ratio": warm_stats["max"],
+            "geomean_cold_ratio": cold_stats["geomean"],
+            "log10_geomean_cold_ratio": cold_stats["log10_geomean"],
+            "median_cold_ratio": cold_stats["median"],
+            "min_cold_ratio": cold_stats["min"],
+            "max_cold_ratio": cold_stats["max"],
+            "paired_cold_cells": cold_stats["count"],
+        },
+        "tier_geomeans": {
+            "warm": tier_geomeans(cells, tiers, "warm_ratio"),
+            "cold": tier_geomeans(cells, tiers, "cold_ratio"),
+        },
+        "cells": cells,
+    }
+
+
+# --------------------------------------------------------------------------
+# nofib ingestion (scripts/run_nofib.py JSON)
+# --------------------------------------------------------------------------
+
+def _is_ok_nofib_result(entry: dict) -> bool:
+    if entry.get("status") != _OK_NOFIB_STATUS:
+        return False
+    if entry.get("ok") is not True:
+        return False
+    status = str(entry.get("status", ""))
+    if status.startswith("blocked:"):
+        return False
+    return True
+
+
+def attach_nofib(snapshot: dict, nofib_data: dict) -> dict:
+    """Attach a ``nofib_summary`` built only from byte-identical passes.
+
+    Oracle-failed or ``blocked:*`` benchmarks are never averaged in
+    (INV-TEST-002, INV-TEST-003).
+    """
+    if not isinstance(nofib_data, dict):
+        raise ValueError("perf_dashboard: nofib JSON must be an object")
+    results = nofib_data.get("results")
+    if not isinstance(results, list):
+        raise ValueError(
+            "perf_dashboard: nofib JSON missing required field 'results'"
+        )
+    ok_entries = []
+    for entry in results:
+        if not isinstance(entry, dict) or not _is_ok_nofib_result(entry):
+            continue
+        ratio = entry.get("ratio_jvm_native")
+        if not isinstance(ratio, (int, float)) or not math.isfinite(ratio):
+            continue
+        if ratio <= 0:
+            continue
+        ok_entries.append(entry)
+    ratios = [float(e["ratio_jvm_native"]) for e in ok_entries]
+    by_category: dict[str, list[float]] = {}
+    for entry in ok_entries:
+        by_category.setdefault(str(entry.get("category", "unknown")), []).append(
+            float(entry["ratio_jvm_native"])
+        )
+    ordered = sorted(ratios)
+    slowest = max(
+        ok_entries, key=lambda e: float(e["ratio_jvm_native"])
+    ) if ok_entries else None
+    fastest = min(
+        ok_entries, key=lambda e: float(e["ratio_jvm_native"])
+    ) if ok_entries else None
+    geomean_ratio = safe_geomean(ratios)
+    snapshot["nofib_summary"] = {
+        "benchmarks": {
+            str(e.get("benchmark")): {
+                "category": str(e.get("category", "unknown")),
+                "ratio": float(e["ratio_jvm_native"]),
+            }
+            for e in ok_entries
+        },
+        "passed": len(ok_entries),
+        "total": len(results),
+        "geomean_ratio": geomean_ratio,
+        "log10_geomean_ratio": (
+            math.log10(geomean_ratio) if geomean_ratio is not None else None
+        ),
+        "category_geomeans": {
+            cat: safe_geomean(vals) for cat, vals in sorted(by_category.items())
+        },
+        "p10_ratio": quantile(ordered, 0.10),
+        "p50_ratio": quantile(ordered, 0.50),
+        "p90_ratio": quantile(ordered, 0.90),
+        "min_ratio": ordered[0] if ordered else None,
+        "max_ratio": ordered[-1] if ordered else None,
+        "slowest": (
+            {
+                "benchmark": slowest.get("benchmark"),
+                "category": slowest.get("category"),
+                "ratio": float(slowest["ratio_jvm_native"]),
+            }
+            if slowest is not None
+            else None
+        ),
+        "fastest": (
+            {
+                "benchmark": fastest.get("benchmark"),
+                "category": fastest.get("category"),
+                "ratio": float(fastest["ratio_jvm_native"]),
+            }
+            if fastest is not None
+            else None
+        ),
+    }
+    return snapshot
+
+
+def load_nofib_json(path: str | Path) -> dict:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"perf_dashboard: {path}: nofib JSON must be an object")
+    return data
+
+
+# --------------------------------------------------------------------------
+# History ledger
+# --------------------------------------------------------------------------
+
+_REQUIRED_SNAPSHOT_FIELDS = (
+    "id",
+    "timestamp",
+    "commit",
+    "label",
+    "suite_summary",
+    "cells",
+)
+
+
+def load_history(path: str | Path) -> dict:
+    """Load and validate the history ledger (creates an empty one if absent)."""
+    path = Path(path)
+    if not path.exists():
+        return {"schema_version": SCHEMA_VERSION, "scale": SCALE, "snapshots": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"perf_dashboard: {path}: invalid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"perf_dashboard: {path}: history must be a JSON object")
+    if data.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError(
+            f"perf_dashboard: {path}: unsupported schema_version "
+            f"{data.get('schema_version')!r} (expected {SCHEMA_VERSION})"
+        )
+    if data.get("scale") != SCALE:
+        raise ValueError(
+            f"perf_dashboard: {path}: unsupported scale {data.get('scale')!r} "
+            f"(expected {SCALE!r})"
+        )
+    snapshots = data.get("snapshots")
+    if not isinstance(snapshots, list):
+        raise ValueError(
+            f"perf_dashboard: {path}: 'snapshots' must be a list"
+        )
+    for snap in snapshots:
+        if not isinstance(snap, dict):
+            raise ValueError(
+                f"perf_dashboard: {path}: snapshot entry is not an object"
+            )
+        for field in _REQUIRED_SNAPSHOT_FIELDS:
+            if field not in snap:
+                raise ValueError(
+                    f"perf_dashboard: {path}: snapshot "
+                    f"{snap.get('id', '<unknown>')!r} missing required "
+                    f"field {field!r}"
+                )
+        if not isinstance(snap["cells"], dict):
+            raise ValueError(
+                f"perf_dashboard: {path}: snapshot {snap.get('id')!r} "
+                "field 'cells' must be an object"
+            )
+    data["snapshots"] = sorted(snapshots, key=lambda s: s.get("timestamp", ""))
+    return data
+
+
+def save_history(path: str | Path, history: dict) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(history, indent=2, sort_keys=False) + "\n")
+
+
+def upsert_snapshot(history: dict, snapshot: dict) -> dict:
+    """Insert or replace a snapshot by id, keeping chronological order."""
+    for field in _REQUIRED_SNAPSHOT_FIELDS:
+        if field not in snapshot:
+            raise ValueError(
+                f"perf_dashboard: snapshot missing required field {field!r}"
+            )
+    snapshots = [s for s in history.get("snapshots", []) if s.get("id") != snapshot["id"]]
+    snapshots.append(snapshot)
+    history["snapshots"] = sorted(snapshots, key=lambda s: s.get("timestamp", ""))
+    return history
+
+
+def utc_now_iso() -> str:
+    return (
+        datetime.datetime.now(datetime.timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+
+
+# --------------------------------------------------------------------------
+# Markdown rendering (docs/reports/PERF-DASHBOARD.md)
+# --------------------------------------------------------------------------
+
+_ASCII_WIDTH = 56
+_ASCII_LO = 0.0  # log10(1x)
+_ASCII_HI = math.log10(1000.0)
+
+
+def _ascii_pos(ratio: float | None) -> int | None:
+    if ratio is None or not math.isfinite(ratio) or ratio <= 0:
+        return None
+    frac = (math.log10(ratio) - _ASCII_LO) / (_ASCII_HI - _ASCII_LO)
+    return max(0, min(_ASCII_WIDTH - 1, int(round(frac * (_ASCII_WIDTH - 1)))))
+
+
+def ascii_log_chart(
+    old: dict[str, dict[str, float | None]],
+    new: dict[str, dict[str, float | None]],
+    key: str = "warm_ratio",
+    width: int = _ASCII_WIDTH,
+) -> str:
+    """One row per cell: ``○`` pre-wave vs ``●`` post-wave on a log axis."""
+    global _ASCII_WIDTH
+    saved, _ASCII_WIDTH = _ASCII_WIDTH, width
+    try:
+        tick_cells = [""] * width
+        for tick in LOG_TICKS_MD:
+            pos = _ascii_pos(tick)
+            if pos is None:
+                continue
+            label = fmt_ratio(tick)
+            if pos + len(label) > width:
+                continue
+            if any(tick_cells[pos + i] != "" for i in range(len(label))):
+                continue
+            for i, ch in enumerate(label):
+                tick_cells[pos + i] = ch
+        lines = [
+            "parity 1x at `|`; ticks: " + " ".join(fmt_ratio(t) for t in LOG_TICKS_MD),
+            " " * 34 + "|" + "".join(tick_cells),
+        ]
+        cell_ids = sorted(
+            set(old) | set(new),
+            key=lambda c: (
+                -(
+                    new.get(c, {}).get(key)
+                    or old.get(c, {}).get(key)
+                    or 0.0
+                )
+            ),
+        )
+        for cell_id in cell_ids:
+            old_ratio = old.get(cell_id, {}).get(key)
+            new_ratio = new.get(cell_id, {}).get(key)
+            old_ratio = (
+                float(old_ratio)
+                if isinstance(old_ratio, (int, float)) and old_ratio > 0
+                else None
+            )
+            new_ratio = (
+                float(new_ratio)
+                if isinstance(new_ratio, (int, float)) and new_ratio > 0
+                else None
+            )
+            bar = ["-"] * width
+            bar[0] = "|"
+            pos_old = _ascii_pos(old_ratio)
+            pos_new = _ascii_pos(new_ratio)
+            if pos_old is not None and pos_new is not None and pos_old == pos_new:
+                bar[pos_old] = "◉"
+            else:
+                if pos_old is not None:
+                    bar[pos_old] = "○"
+                if pos_new is not None:
+                    bar[pos_new] = "●"
+            speedup = (
+                f"{old_ratio / new_ratio:.2f}x"
+                if old_ratio and new_ratio
+                else "n/a"
+            )
+            lines.append(
+                f"{cell_id:34s} |{''.join(bar)}| "
+                f"{fmt_ratio(old_ratio):>8s} → {fmt_ratio(new_ratio):>8s} "
+                f"(JVM speedup {speedup})"
+            )
+        return "\n".join(lines)
+    finally:
+        _ASCII_WIDTH = saved
+
+
+def _mermaid_short(cell_id: str) -> str:
+    family, _, variant = cell_id.partition(":")
+    return family if variant == "default" else cell_id
+
+
+def mermaid_trend_chart(snapshots: list[dict]) -> str:
+    """Longitudinal log10 geomean trend as a mermaid xychart-beta block."""
+    labels = [s["id"] for s in snapshots]
+    warm = [
+        (s.get("suite_summary") or {}).get("log10_geomean_warm_ratio") for s in snapshots
+    ]
+    cold = [
+        (s.get("suite_summary") or {}).get("log10_geomean_cold_ratio") for s in snapshots
+    ]
+    nums = [v for v in warm + cold if isinstance(v, (int, float))]
+    if not nums:
+        return "```mermaid\nxychart-beta\n    title \"no paired data\"\n```"
+    lo = math.floor(min(nums) * 2) / 2
+    hi = math.ceil(max(nums) * 2) / 2 + 0.5
+    fmt = lambda v: "null" if not isinstance(v, (int, float)) else f"{v:.3f}"
+    lines = [
+        "```mermaid",
+        "xychart-beta",
+        '    title "JVM/Native geomean ratio trend (log10; parity = 0.0)"',
+        "    x-axis [" + ", ".join(f'"{l}"' for l in labels) + "]",
+        f'    y-axis "log10(JVM/Native)" {lo:.1f} --> {hi:.1f}',
+        "    line [" + ", ".join(fmt(v) for v in warm) + "]",
+        "    line [" + ", ".join(fmt(v) for v in cold) + "]",
+        "```",
+    ]
+    return "\n".join(lines)
+
+
+def mermaid_cell_chart(
+    old: dict[str, dict[str, float | None]],
+    new: dict[str, dict[str, float | None]],
+    old_label: str,
+    new_label: str,
+    key: str = "warm_ratio",
+) -> str:
+    """Per-cell log10 comparison as a mermaid xychart-beta block."""
+    cell_ids = sorted(set(old) | set(new))
+    if not cell_ids:
+        return "```mermaid\nxychart-beta\n    title \"no paired data\"\n```"
+    old_vals: list[float | None] = []
+    new_vals: list[float | None] = []
+    for cell_id in cell_ids:
+        for store, vals in ((old, old_vals), (new, new_vals)):
+            ratio = store.get(cell_id, {}).get(key)
+            vals.append(
+                math.log10(float(ratio))
+                if isinstance(ratio, (int, float)) and ratio > 0
+                else None
+            )
+    nums = [v for v in old_vals + new_vals if v is not None]
+    lo = math.floor(min(nums)) if nums else 0
+    hi = math.ceil(max(nums)) if nums else 1
+    fmt = lambda v: "null" if v is None else f"{v:.3f}"
+    lines = [
+        "```mermaid",
+        "xychart-beta",
+        f'    title "Per-cell log10(JVM/Native) warm: {old_label} vs {new_label}"',
+        "    x-axis [" + ", ".join(f'"{_mermaid_short(c)}"' for c in cell_ids) + "]",
+        f'    y-axis "log10 ratio" {lo} --> {hi}',
+        "    bar [" + ", ".join(fmt(v) for v in old_vals) + "]",
+        "    bar [" + ", ".join(fmt(v) for v in new_vals) + "]",
+        "```",
+    ]
+    return "\n".join(lines)
+
+
+def comparison_rows(
+    old: dict[str, dict[str, float | None]],
+    new: dict[str, dict[str, float | None]],
+) -> list[dict]:
+    """Per-cell pre -> post comparison records (warm ratios)."""
+    rows = []
+    for cell_id in sorted(set(old) | set(new)):
+        old_ratio = old.get(cell_id, {}).get("warm_ratio")
+        new_ratio = new.get(cell_id, {}).get("warm_ratio")
+        old_ratio = (
+            float(old_ratio)
+            if isinstance(old_ratio, (int, float)) and old_ratio > 0
+            else None
+        )
+        new_ratio = (
+            float(new_ratio)
+            if isinstance(new_ratio, (int, float)) and new_ratio > 0
+            else None
+        )
+        old_entry = old.get(cell_id, {})
+        new_entry = new.get(cell_id, {})
+        speedup = (
+            (old_ratio / new_ratio)
+            if old_ratio and new_ratio
+            else None
+        )
+        log_delta = (
+            (math.log10(new_ratio) - math.log10(old_ratio))
+            if old_ratio and new_ratio
+            else None
+        )
+        rows.append(
+            {
+                "cell": cell_id,
+                "old_native_ms": old_entry.get("native_warm_ms"),
+                "old_jvm_ms": old_entry.get("jvm_warm_ms"),
+                "old_ratio": old_ratio,
+                "new_native_ms": new_entry.get("native_warm_ms"),
+                "new_jvm_ms": new_entry.get("jvm_warm_ms"),
+                "new_ratio": new_ratio,
+                "speedup": speedup,
+                "log10_delta": log_delta,
+            }
+        )
+    rows.sort(key=lambda r: (r["speedup"] is None, -(r["speedup"] or 0.0)))
+    return rows
+
+
+def render_markdown(history: dict) -> str:
+    """Render the full PERF-DASHBOARD.md from the history ledger."""
+    snapshots = history.get("snapshots", [])
+    out = [
+        "# JVM/Native Performance Dashboard (log10 scale)",
+        "",
+        "_All ratio axes are `log10(JVM/Native)`: parity `1x` is `0.0`, "
+        "`10x` is `1.0`, `100x` is `2.0`. Both `1.5x` and `800x` cells stay "
+        "legible on the same chart._",
+        "",
+        "## Snapshots",
+        "",
+        "| Snapshot | Timestamp (UTC) | Commit | Label | Paired warm cells | "
+        "Warm geomean | log10 | Cold geomean |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for snap in snapshots:
+        summary = snap.get("suite_summary", {})
+        out.append(
+            f"| `{snap.get('id')}` | {snap.get('timestamp')} | "
+            f"`{snap.get('commit')}` | {snap.get('label')} | "
+            f"{summary.get('paired_cells')} | "
+            f"{fmt_ratio(summary.get('geomean_warm_ratio'))} | "
+            f"{fmt_log10(summary.get('log10_geomean_warm_ratio'))} | "
+            f"{fmt_ratio(summary.get('geomean_cold_ratio'))} |"
+        )
+    out += ["", "## Longitudinal trend (log10 geomean)", "", mermaid_trend_chart(snapshots), ""]
+    if len(snapshots) >= 2:
+        old, new = snapshots[0], snapshots[-1]
+        old_summary = old.get("suite_summary", {})
+        new_summary = new.get("suite_summary", {})
+        old_geo = old_summary.get("geomean_warm_ratio")
+        new_geo = new_summary.get("geomean_warm_ratio")
+        out += ["## Executive summary", ""]
+        if old_geo and new_geo:
+            factor = old_geo / new_geo
+            direction = "faster" if factor > 1 else "slower"
+            out += [
+                f"Warm-jit JVM/Native geomean: **{fmt_ratio(old_geo)}** "
+                f"(`{old.get('id')}` @ `{old.get('commit')}`) → "
+                f"**{fmt_ratio(new_geo)}** (`{new.get('id')}` @ "
+                f"`{new.get('commit')}`): JVM is **{factor:.2f}x {direction}** "
+                f"(log10 Δ {math.log10(new_geo) - math.log10(old_geo):+.3f}).",
+                "",
+            ]
+        else:
+            out += ["Warm-jit geomean unavailable for one endpoint.", ""]
+        old_cells = old.get("cells", {})
+        new_cells = new.get("cells", {})
+        out += [
+            "## Log-scale cell chart (warm ratios; ○ pre, ● post)",
+            "",
+            "```",
+            ascii_log_chart(old_cells, new_cells),
+            "```",
+            "",
+            "## Per-cell log10 comparison (mermaid)",
+            "",
+            mermaid_cell_chart(
+                old_cells, new_cells, old.get("id", ""), new.get("id", "")
+            ),
+            "",
+            "## Per-cell comparison (pre → post)",
+            "",
+            "| Cell | Pre native ms | Pre JVM ms | Pre ratio | Post native ms | "
+            "Post JVM ms | Post ratio | JVM speedup (×) | log10 Δ |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for row in comparison_rows(old_cells, new_cells):
+            speedup_txt = (
+                "%.2fx" % row["speedup"] if row["speedup"] else "n/a"
+            )
+            delta_txt = (
+                "%+.3f" % row["log10_delta"]
+                if row["log10_delta"] is not None
+                else "n/a"
+            )
+            out.append(
+                f"| `{row['cell']}` | {fmt_ms(row['old_native_ms'])} | "
+                f"{fmt_ms(row['old_jvm_ms'])} | {fmt_ratio(row['old_ratio'])} | "
+                f"{fmt_ms(row['new_native_ms'])} | {fmt_ms(row['new_jvm_ms'])} | "
+                f"{fmt_ratio(row['new_ratio'])} | "
+                f"{speedup_txt} | "
+                f"{delta_txt} |"
+            )
+        out += [""]
+    for snap in snapshots:
+        nofib = snap.get("nofib_summary")
+        if not nofib:
+            continue
+        out += [
+            f"## nofib log-scale summary (`{snap.get('id')}`)",
+            "",
+            f"{nofib.get('passed')}/{nofib.get('total')} benchmarks "
+            "`ok (byte-identical)`; failed/oracle-mismatched benchmarks are "
+            "excluded, never averaged in.",
+            "",
+            f"Geomean JVM/Native: **{fmt_ratio(nofib.get('geomean_ratio'))}** "
+            f"(log10 "
+            f"{fmt_log10(nofib.get('log10_geomean_ratio'))}); "
+            f"p10 {fmt_ratio(nofib.get('p10_ratio'))}, p50 "
+            f"{fmt_ratio(nofib.get('p50_ratio'))}, p90 "
+            f"{fmt_ratio(nofib.get('p90_ratio'))}.",
+            "",
+            "| Category | Geomean |",
+            "| --- | --- |",
+        ]
+        for cat, geo in (nofib.get("category_geomeans") or {}).items():
+            out.append(f"| {cat} | {fmt_ratio(geo)} |")
+        slowest = nofib.get("slowest") or {}
+        fastest = nofib.get("fastest") or {}
+        out += [
+            "",
+            f"Slowest: `{slowest.get('benchmark')}` ({slowest.get('category')}) "
+            f"at {fmt_ratio(slowest.get('ratio'))}; fastest: "
+            f"`{fastest.get('benchmark')}` ({fastest.get('category')}) at "
+            f"{fmt_ratio(fastest.get('ratio'))}.",
+            "",
+        ]
+    out += [
+        "## Method",
+        "",
+        "- Warm cells: paired geometric mean `JVM ms / native ms` with "
+        "block-bootstrap CIs from `run_native_vs_jvm_bench.py`; cold cells: "
+        "fresh-process medians.",
+        "- `n/a`, `unresolved`, zero/negative runtimes and oracle-failed cells "
+        "are excluded from every mean and log computation.",
+        "- Chart scale is `log10` (`docs/reports/perf-history.json`, "
+        f"`schema_version={SCHEMA_VERSION}`).",
+        "",
+    ]
+    return "\n".join(out) + ""
+
+
+# --------------------------------------------------------------------------
+# HTML rendering (docs/reports/perf-dashboard.html)
+# --------------------------------------------------------------------------
+
+_HTML_CSS = """
+:root { color-scheme: light; }
+body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #1f2937; background: #ffffff; margin: 0; line-height: 1.5; }
+main { max-width: 1080px; margin: 0 auto; padding: 24px 20px 64px; }
+h1 { font-size: 1.6rem; margin: 0 0 4px; }
+h2 { font-size: 1.2rem; margin-top: 36px; border-bottom: 1px solid #e5e7eb;
+  padding-bottom: 6px; }
+p.sub { color: #4b5563; margin-top: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+th, td { border: 1px solid #e5e7eb; padding: 4px 8px; text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+th { background: #f3f4f6; }
+.num { font-variant-numeric: tabular-nums; }
+svg text { font-family: system-ui, sans-serif; }
+.legend { font-size: 0.85rem; color: #4b5563; }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%;
+  margin: 0 4px -1px 12px; }
+"""
+
+
+def _svg_log_x(ratio: float, x0: float, plot_w: float,
+               lo: float = 0.0, hi: float = 3.0) -> float:
+    return x0 + (math.log10(ratio) - lo) / (hi - lo) * plot_w
+
+
+def svg_trend(snapshots: list[dict], width: int = 880,
+              height: int = 340) -> str:
+    """Longitudinal geomean trend, log10 y-axis labelled 1x..1000x."""
+    margin = {"l": 64, "r": 24, "t": 20, "b": 44}
+    plot_w = width - margin["l"] - margin["r"]
+    plot_h = height - margin["t"] - margin["b"]
+    warm = [
+        (s.get("suite_summary") or {}).get("geomean_warm_ratio") for s in snapshots
+    ]
+    cold = [
+        (s.get("suite_summary") or {}).get("geomean_cold_ratio") for s in snapshots
+    ]
+    nums = [v for v in warm + cold if isinstance(v, (int, float)) and v > 0]
+    if not nums:
+        return "<svg><text>No paired data</text></svg>"
+    lo = math.floor(math.log10(min(nums)))
+    hi = math.ceil(math.log10(max(nums)))
+    if hi <= lo:
+        hi = lo + 1
+
+    def y_of(ratio: float) -> float:
+        frac = (math.log10(ratio) - lo) / (hi - lo)
+        return margin["t"] + (1.0 - frac) * plot_h
+
+    def x_of(i: int, n: int) -> float:
+        if n == 1:
+            return margin["l"] + plot_w / 2
+        return margin["l"] + i / (n - 1) * plot_w
+
+    parts = [
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        'aria-label="Longitudinal geomean trend, log10 y-axis">'
+    ]
+    for tick in LOG_TICKS_HTML:
+        if not (10 ** lo <= tick <= 10 ** hi):
+            continue
+        y = y_of(tick)
+        parts.append(
+            f'<line x1="{margin["l"]}" y1="{y:.1f}" x2="{width - margin["r"]}" '
+            f'y2="{y:.1f}" stroke="#e5e7eb"/>'
+            f'<text x="{margin["l"] - 8}" y="{y + 4:.1f}" text-anchor="end" '
+            f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
+        )
+    n = len(snapshots)
+    for series, color, name in (
+        (warm, "#0f766e", "warm-jit geomean"),
+        (cold, "#6b7280", "cold-e2e geomean"),
+    ):
+        pts = [
+            (x_of(i, n), y_of(v))
+            for i, v in enumerate(series)
+            if isinstance(v, (int, float)) and v > 0
+        ]
+        if len(pts) >= 2:
+            path = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+            parts.append(
+                f'<path d="{path}" fill="none" stroke="{color}" stroke-width="2"/>'
+            )
+        for (x, y), v in zip(
+            pts,
+            [v for v in series if isinstance(v, (int, float)) and v > 0],
+        ):
+            parts.append(
+                f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="{color}">'
+                f"<title>{xml_escape(name)}: {fmt_ratio(v)}</title></circle>"
+            )
+    for i, snap in enumerate(snapshots):
+        x = x_of(i, n)
+        parts.append(
+            f'<text x="{x:.1f}" y="{height - 12}" text-anchor="middle" '
+            f'font-size="11" fill="#1f2937">{xml_escape(str(snap.get("id")))}</text>'
+            f'<text x="{x:.1f}" y="{height - 28}" text-anchor="middle" '
+            f'font-size="10" fill="#6b7280">{xml_escape(str(snap.get("commit")))}</text>'
+        )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
+                 width: int = 880, row_h: int = 24) -> str:
+    """Per-cell ○ vs ● comparison on a horizontal log axis (1x..1000x)."""
+    cell_ids = sorted(
+        set(old) | set(new),
+        key=lambda c: -(new.get(c, {}).get("warm_ratio")
+                        or old.get(c, {}).get("warm_ratio") or 0.0),
+    )
+    if not cell_ids:
+        return "<svg><text>No paired data</text></svg>"
+    margin = {"l": 250, "r": 90, "t": 34, "b": 30}
+    plot_w = width - margin["l"] - margin["r"]
+    height = margin["t"] + margin["b"] + row_h * len(cell_ids)
+    parts = [
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        'aria-label="Per-cell warm ratio dumbbell chart, log axis">'
+    ]
+    for tick in LOG_TICKS_HTML:
+        x = _svg_log_x(tick, margin["l"], plot_w)
+        parts.append(
+            f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
+            f'y2="{height - margin["b"] + 6}" stroke="#e5e7eb"/>'
+            f'<text x="{x:.1f}" y="{margin["t"] - 12}" text-anchor="middle" '
+            f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
+        )
+    parts.append(
+        f'<text x="{margin["l"]}" y="{height - 8}" font-size="11" '
+        f'fill="#4b5563">1x native parity (left) → slower on JVM (right), log scale</text>'
+    )
+    for i, cell_id in enumerate(cell_ids):
+        y = margin["t"] + i * row_h + row_h / 2
+        old_ratio = old.get(cell_id, {}).get("warm_ratio")
+        new_ratio = new.get(cell_id, {}).get("warm_ratio")
+        old_ratio = (
+            float(old_ratio)
+            if isinstance(old_ratio, (int, float)) and old_ratio > 0
+            else None
+        )
+        new_ratio = (
+            float(new_ratio)
+            if isinstance(new_ratio, (int, float)) and new_ratio > 0
+            else None
+        )
+        label = cell_id if len(cell_id) <= 34 else cell_id[:33] + "…"
+        parts.append(
+            f'<text x="{margin["l"] - 8}" y="{y + 4:.1f}" text-anchor="end" '
+            f'font-size="11" fill="#1f2937">{xml_escape(label)}</text>'
+        )
+        color = "#6b7280"
+        if old_ratio and new_ratio:
+            speedup = old_ratio / new_ratio
+            if speedup > 1.05:
+                color = "#0f766e"
+            elif speedup < 0.95:
+                color = "#b91c1c"
+            x1 = _svg_log_x(min(old_ratio, 1000.0), margin["l"], plot_w)
+            x2 = _svg_log_x(min(new_ratio, 1000.0), margin["l"], plot_w)
+            parts.append(
+                f'<line x1="{x1:.1f}" y1="{y:.1f}" x2="{x2:.1f}" y2="{y:.1f}" '
+                f'stroke="{color}" stroke-width="2" opacity="0.6"/>'
+            )
+            tip = f"speedup {speedup:.2f}x"
+        else:
+            tip = "unpaired in one snapshot"
+        if old_ratio:
+            x = _svg_log_x(min(old_ratio, 1000.0), margin["l"], plot_w)
+            parts.append(
+                f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="#ffffff" '
+                f'stroke="#6b7280" stroke-width="2">'
+                f"<title>{xml_escape(old_label)}: {fmt_ratio(old_ratio)}</title></circle>"
+            )
+        if new_ratio:
+            x = _svg_log_x(min(new_ratio, 1000.0), margin["l"], plot_w)
+            parts.append(
+                f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="{color}" '
+                f'stroke="{color}">'
+                f"<title>{xml_escape(new_label)}: {fmt_ratio(new_ratio)} "
+                f"({xml_escape(tip)})</title></circle>"
+            )
+            parts.append(
+                f'<text x="{x + 8:.1f}" y="{y + 4:.1f}" font-size="10" '
+                f'fill="{color}">{fmt_ratio(new_ratio)}</text>'
+            )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def svg_nofib(nofib: dict, width: int = 880) -> str:
+    """Strip plot of per-benchmark ratios grouped by nofib category."""
+    benchmarks = nofib.get("benchmarks") or {}
+    if not benchmarks:
+        return "<p class='legend'>No per-benchmark nofib data.</p>"
+    by_cat: dict[str, list[tuple[str, float]]] = {}
+    for name, info in benchmarks.items():
+        ratio = info.get("ratio")
+        if isinstance(ratio, (int, float)) and math.isfinite(ratio) and ratio > 0:
+            by_cat.setdefault(str(info.get("category", "unknown")), []).append(
+                (str(name), float(ratio))
+            )
+    if not by_cat:
+        return "<p class='legend'>No per-benchmark nofib data.</p>"
+    cats = sorted(by_cat)
+    margin = {"l": 110, "r": 60, "t": 30, "b": 30}
+    plot_w = width - margin["l"] - margin["r"]
+    row_h, top_pad = 64, 10
+    height = margin["t"] + margin["b"] + row_h * len(cats)
+    all_ratios = [r for vals in by_cat.values() for _, r in vals]
+    lo = math.floor(math.log10(min(all_ratios)))
+    hi = math.ceil(math.log10(max(all_ratios)))
+    if hi <= lo:
+        hi = lo + 1
+    parts = [
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        'aria-label="nofib per-benchmark ratio distribution, log axis">'
+    ]
+    for tick in LOG_TICKS_HTML:
+        if not (10 ** lo <= tick <= 10 ** hi):
+            continue
+        x = margin["l"] + (math.log10(tick) - lo) / (hi - lo) * plot_w
+        parts.append(
+            f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
+            f'y2="{height - margin["b"] + 6}" stroke="#e5e7eb"/>'
+            f'<text x="{x:.1f}" y="{margin["t"] - 12}" text-anchor="middle" '
+            f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
+        )
+    geo_by_cat = nofib.get("category_geomeans") or {}
+    for i, cat in enumerate(cats):
+        y = margin["t"] + i * row_h + row_h / 2
+        parts.append(
+            f'<text x="{margin["l"] - 8}" y="{y + 4:.1f}" text-anchor="end" '
+            f'font-size="12" fill="#1f2937">{xml_escape(cat)}</text>'
+        )
+        for name, ratio in sorted(by_cat[cat], key=lambda t: t[1]):
+            x = margin["l"] + (math.log10(ratio) - lo) / (hi - lo) * plot_w
+            digest = int(hashlib.sha256(name.encode()).hexdigest()[:8], 16)
+            jy = y - 14 + (digest % 29)
+            parts.append(
+                f'<circle cx="{x:.1f}" cy="{jy}" r="3.5" fill="#0f766e" '
+                f'opacity="0.65">'
+                f"<title>{xml_escape(name)}: {fmt_ratio(ratio)}</title></circle>"
+            )
+        geo = geo_by_cat.get(cat)
+        if isinstance(geo, (int, float)) and geo > 0:
+            x = margin["l"] + (math.log10(geo) - lo) / (hi - lo) * plot_w
+            parts.append(
+                f'<line x1="{x:.1f}" y1="{y - 20}" x2="{x:.1f}" y2="{y + 20}" '
+                f'stroke="#111827" stroke-width="2.5">'
+                f"<title>{xml_escape(cat)} geomean: {fmt_ratio(geo)}</title></line>"
+            )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def render_html(history: dict) -> str:
+    """Render the self-contained perf-dashboard.html."""
+    snapshots = history.get("snapshots", [])
+    parts = [
+        "<!DOCTYPE html>",
+        '<html lang="en"><head><meta charset="utf-8">',
+        "<title>JVM/Native Performance Dashboard (log10)</title>",
+        f"<style>{_HTML_CSS}</style></head><body><main>",
+        "<h1>JVM/Native Performance Dashboard</h1>",
+        '<p class="sub">All ratio axes are log10(JVM/Native): '
+        "parity 1x is 0.0, 10x is 1.0, 100x is 2.0. "
+        "Hover any mark for exact values.</p>",
+        "<h2>1 · Longitudinal geomean trend (log10 y-axis)</h2>",
+        svg_trend(snapshots),
+        '<p class="legend"><span class="swatch" style="background:#0f766e"></span>'
+        "warm-jit geomean"
+        '<span class="swatch" style="background:#6b7280"></span>'
+        "cold-e2e geomean · y-axis labels: 1x, 2x, 5x, 10x, …</p>",
+    ]
+    if len(snapshots) >= 2:
+        old, new = snapshots[0], snapshots[-1]
+        old_summary = old.get("suite_summary", {})
+        new_summary = new.get("suite_summary", {})
+        old_geo = old_summary.get("geomean_warm_ratio")
+        new_geo = new_summary.get("geomean_warm_ratio")
+        if old_geo and new_geo:
+            factor = old_geo / new_geo
+            parts.append(
+                f"<p>Warm-jit geomean <strong>{fmt_ratio(old_geo)}</strong> "
+                f"({xml_escape(str(old.get('id')))} @ "
+                f"{xml_escape(str(old.get('commit')))}) → "
+                f"<strong>{fmt_ratio(new_geo)}</strong> "
+                f"({xml_escape(str(new.get('id')))} @ "
+                f"{xml_escape(str(new.get('commit')))}): JVM "
+                f"<strong>{factor:.2f}x</strong> "
+                f"({'faster' if factor > 1 else 'slower'}, log10 Δ "
+                f"{math.log10(new_geo) - math.log10(old_geo):+.3f}).</p>"
+            )
+        parts += [
+            "<h2>2 · Per-cell warm ratios: pre vs post (log x-axis)</h2>",
+            svg_dumbbell(
+                old.get("cells", {}), new.get("cells", {}),
+                str(old.get("id")), str(new.get("id")),
+            ),
+            '<p class="legend">'
+            '<span class="swatch" style="border:2px solid #6b7280; '
+            'background:#fff"></span>pre-wave ○ '
+            '<span class="swatch" style="background:#0f766e"></span>'
+            "post-wave, improved &gt;5% ● "
+            '<span class="swatch" style="background:#6b7280"></span>within ±5% ● '
+            '<span class="swatch" style="background:#b91c1c"></span>'
+            "regressed &gt;5% ●</p>",
+            "<h2>3 · Per-cell comparison table</h2>",
+            "<table><tr><th>Cell</th><th>Pre ratio</th><th>Post ratio</th>"
+            "<th>JVM speedup</th><th>log10 Δ</th></tr>",
+        ]
+        for row in comparison_rows(old.get("cells", {}), new.get("cells", {})):
+            speedup = ("%.2fx" % row["speedup"]) if row["speedup"] else "n/a"
+            delta = (
+                ("%+.3f" % row["log10_delta"])
+                if row["log10_delta"] is not None
+                else "n/a"
+            )
+            parts.append(
+                f"<tr><td>{xml_escape(row['cell'])}</td>"
+                f"<td class='num'>{fmt_ratio(row['old_ratio'])}</td>"
+                f"<td class='num'>{fmt_ratio(row['new_ratio'])}</td>"
+                f"<td class='num'>{speedup}</td>"
+                f"<td class='num'>{delta}</td></tr>"
+            )
+        parts.append("</table>")
+    for snap in snapshots:
+        nofib = snap.get("nofib_summary")
+        if not nofib:
+            continue
+        cat_rows = "".join(
+            f"<tr><td>{xml_escape(cat)}</td><td class='num'>{fmt_ratio(geo)}</td></tr>"
+            for cat, geo in (nofib.get("category_geomeans") or {}).items()
+        )
+        parts += [
+            f"<h2>4 · nofib distribution ({xml_escape(str(snap.get('id')))}: "
+            f"{nofib.get('passed')}/{nofib.get('total')} ok byte-identical)</h2>",
+            f"<p>Geomean <strong>{fmt_ratio(nofib.get('geomean_ratio'))}</strong>; "
+            f"p10 {fmt_ratio(nofib.get('p10_ratio'))}, p50 "
+            f"{fmt_ratio(nofib.get('p50_ratio'))}, p90 "
+            f"{fmt_ratio(nofib.get('p90_ratio'))}. Black ticks mark category "
+            "geomeans. Failed/oracle-mismatched benchmarks excluded.</p>",
+            svg_nofib(nofib),
+            f"<table><tr><th>Category</th><th>Geomean</th></tr>{cat_rows}</table>",
+        ]
+    parts += ["</main></body></html>"]
+    return "\n".join(parts)
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+def _split_bench_map(
+    merged: dict[str, dict[str, float]],
+) -> tuple[dict[str, dict[str, float]], dict[str, dict[str, float]]]:
+    warm: dict[str, dict[str, float]] = {}
+    cold: dict[str, dict[str, float]] = {}
+    for cell_id, entry in merged.items():
+        if "ratio" in entry:
+            warm[cell_id] = {
+                "native_ms": entry["native_ms"],
+                "jvm_ms": entry["jvm_ms"],
+                "ratio": entry["ratio"],
+            }
+        if "cold_ratio" in entry:
+            cold[cell_id] = {
+                "native_ms": entry.get("native_cold_ms", entry.get("native_ms", 0.0)),
+                "jvm_ms": entry.get("jvm_cold_ms", entry.get("jvm_ms", 0.0)),
+                "ratio": entry["cold_ratio"],
+            }
+    return warm, cold
+
+
+def _snapshot_warm_cold(snapshot: dict) -> tuple[dict, dict]:
+    warm: dict[str, dict[str, float]] = {}
+    cold: dict[str, dict[str, float]] = {}
+    for cell_id, entry in (snapshot.get("cells") or {}).items():
+        if isinstance(entry.get("warm_ratio"), (int, float)):
+            warm[cell_id] = {
+                "native_ms": entry.get("native_warm_ms") or 0.0,
+                "jvm_ms": entry.get("jvm_warm_ms") or 0.0,
+                "ratio": float(entry["warm_ratio"]),
+            }
+        if isinstance(entry.get("cold_ratio"), (int, float)):
+            cold[cell_id] = {
+                "native_ms": entry.get("native_cold_ms") or 0.0,
+                "jvm_ms": entry.get("jvm_cold_ms") or 0.0,
+                "ratio": float(entry["cold_ratio"]),
+            }
+    return warm, cold
+
+
+def _current_commit_short() -> str:
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            cwd=str(ROOT),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    sha = proc.stdout.strip()
+    return sha if sha else "unknown"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Maintain the log10 JVM/Native perf history and render the dashboard."
+    )
+    parser.add_argument("--history", type=Path, default=DEFAULT_HISTORY)
+    parser.add_argument("--md-out", type=Path, default=DEFAULT_MD_OUT)
+    parser.add_argument("--html-out", type=Path, default=DEFAULT_HTML_OUT)
+    parser.add_argument("--ingest-baseline-md", type=Path, default=None)
+    parser.add_argument("--ingest-bench-json", type=Path, action="append", default=[])
+    parser.add_argument("--ingest-nofib-json", type=Path, default=None)
+    parser.add_argument("--nofib-into", default=None)
+    parser.add_argument("--id", default=None)
+    parser.add_argument("--commit", default=None)
+    parser.add_argument("--label", default=None)
+    parser.add_argument("--timestamp", default=None)
+    parser.add_argument("--render", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    history = load_history(args.history)
+    did_ingest = False
+
+    if args.ingest_baseline_md is not None:
+        if args.id is None:
+            print("perf_dashboard: --ingest-baseline-md requires --id", file=sys.stderr)
+            return 2
+        parsed = parse_baseline_md(args.ingest_baseline_md)
+        snapshot = make_snapshot(
+            snapshot_id=args.id,
+            timestamp=args.timestamp or PRE_WAVE1_TIMESTAMP,
+            commit=args.commit or PRE_WAVE1_COMMIT,
+            label=args.label or PRE_WAVE1_LABEL,
+            warm=parsed["warm"],
+            cold=parsed["cold"],
+            method={"source": str(args.ingest_baseline_md)},
+        )
+        upsert_snapshot(history, snapshot)
+        did_ingest = True
+
+    if args.ingest_bench_json:
+        if args.id is None:
+            print("perf_dashboard: --ingest-bench-json requires --id", file=sys.stderr)
+            return 2
+        merged: dict[str, dict[str, float]] = {}
+        sources = []
+        for bench_path in args.ingest_bench_json:
+            cells = load_bench_cells(bench_path)
+            sources.append(str(bench_path))
+            for cell_id, entry in bench_cells_to_map(cells).items():
+                merged.setdefault(cell_id, {}).update(entry)
+        warm, cold = _split_bench_map(merged)
+        existing = next(
+            (s for s in history.get("snapshots", []) if s.get("id") == args.id), None
+        )
+        if existing is not None:
+            old_warm, old_cold = _snapshot_warm_cold(existing)
+            old_warm.update(warm)
+            old_cold.update(cold)
+            warm, cold = old_warm, old_cold
+        snapshot = make_snapshot(
+            snapshot_id=args.id,
+            timestamp=args.timestamp or utc_now_iso(),
+            commit=args.commit or _current_commit_short(),
+            label=args.label or args.id,
+            warm=warm,
+            cold=cold,
+            method={"sources": sources},
+        )
+        if existing is not None and "nofib_summary" in existing:
+            snapshot["nofib_summary"] = existing["nofib_summary"]
+        upsert_snapshot(history, snapshot)
+        did_ingest = True
+
+    if args.ingest_nofib_json is not None:
+        target_id = args.nofib_into or args.id
+        if target_id is None:
+            if not history.get("snapshots"):
+                print(
+                    "perf_dashboard: --ingest-nofib-json requires --id, "
+                    "--nofib-into, or a non-empty history",
+                    file=sys.stderr,
+                )
+                return 2
+            target_id = history["snapshots"][-1]["id"]
+        snapshot = next(
+            (s for s in history.get("snapshots", []) if s.get("id") == target_id), None
+        )
+        if snapshot is None:
+            print(
+                f"perf_dashboard: no snapshot {target_id!r} for nofib ingest",
+                file=sys.stderr,
+            )
+            return 2
+        attach_nofib(snapshot, load_nofib_json(args.ingest_nofib_json))
+        history["snapshots"] = sorted(
+            history["snapshots"], key=lambda s: s.get("timestamp", "")
+        )
+        did_ingest = True
+
+    if did_ingest:
+        save_history(args.history, history)
+
+    if args.render:
+        history = load_history(args.history)
+        args.md_out.parent.mkdir(parents=True, exist_ok=True)
+        args.md_out.write_text(render_markdown(history), encoding="utf-8")
+        args.html_out.parent.mkdir(parents=True, exist_ok=True)
+        args.html_out.write_text(render_html(history), encoding="utf-8")
+        print(f"wrote {args.md_out} and {args.html_out}")
+
+    if not did_ingest and not args.render:
+        build_parser().print_help()
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
