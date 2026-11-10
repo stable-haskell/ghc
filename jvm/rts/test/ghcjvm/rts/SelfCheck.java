@@ -100,6 +100,11 @@ public final class SelfCheck {
     if (Wave3RtsPerfCheck.run() != 0) {
       FAILURES.add("Wave3RtsPerfCheck");
     }
+    try {
+      FlatThunkPerfCheck.run();
+    } catch (Throwable t) {
+      FAILURES.add("FlatThunkPerfCheck: " + t.getMessage());
+    }
     SpecializedConPerfCheck.main(new String[0]);
     // WT-1B: run the FFI MethodHandle check when present. Reflection (never
     // a direct call) keeps this file conflict-free for parallel workers;
