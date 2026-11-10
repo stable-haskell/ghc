@@ -149,15 +149,29 @@ class LogScaleMappingTests(unittest.TestCase):
         self.assertAlmostEqual(math.log10(100.0), 2.0)
 
     def test_svg_x_monotonic(self) -> None:
-        xs = [dash._svg_log_x(r, 0.0, 600.0) for r in (1.0, 2.0, 5.0, 10.0, 100.0, 1000.0)]
+        ticks = (1.0, 2.0, 5.0, 10.0, 100.0, 1000.0, 2000.0)
+        xs = [dash._svg_log_x(r, 0.0, 600.0) for r in ticks]
         self.assertEqual(xs, sorted(xs))
         self.assertAlmostEqual(xs[0], 0.0)
         self.assertAlmostEqual(xs[-1], 600.0)
 
+    def test_no_clamp_above_1000x(self) -> None:
+        # 1201.46x must map strictly above 1000x on both axes (no clamping).
+        self.assertGreater(
+            dash._svg_log_x(1201.46, 0.0, 600.0),
+            dash._svg_log_x(1000.0, 0.0, 600.0),
+        )
+        pos_1000 = dash._ascii_pos(1000.0)
+        pos_1201 = dash._ascii_pos(1201.46)
+        self.assertIsNotNone(pos_1000)
+        self.assertIsNotNone(pos_1201)
+        assert pos_1000 is not None and pos_1201 is not None
+        self.assertGreater(pos_1201, pos_1000)
+
     def test_tick_sets_cover_decades(self) -> None:
-        for tick in (1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 500.0, 1000.0):
+        for tick in (1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 500.0, 1000.0, 2000.0):
             self.assertIn(tick, dash.LOG_TICKS_MD)
-        for tick in (25.0, 250.0):
+        for tick in (25.0, 250.0, 2000.0):
             self.assertIn(tick, dash.LOG_TICKS_HTML)
 
 
@@ -405,6 +419,287 @@ class RenderTests(unittest.TestCase):
             self.assertIn("xychart-beta", md_text)
             self.assertIn("<svg", html_text)
             self.assertIn("101/118", html_text)
+
+
+class UnresolvedClassificationTests(unittest.TestCase):
+    """Cells with a bad classification are rejected even with ratio > 0."""
+
+    def test_unresolved_with_positive_ratio_excluded(self) -> None:
+        cells = [
+            {
+                "benchmark": "fib", "variant": "default", "mode": "warm-jit",
+                "runtime": "temurin", "blocks": 3, "native_blocks": 3,
+                "jvm_blocks": 3, "native_mean_ns": 1_000_000.0,
+                "jvm_mean_ns": 42_000_000.0, "ratio": 42.0,
+                "classification": "unresolved",
+            },
+            {
+                "benchmark": "ok", "variant": "default", "mode": "warm-jit",
+                "runtime": "temurin", "blocks": 3, "native_blocks": 3,
+                "jvm_blocks": 3, "native_mean_ns": 1_000_000.0,
+                "jvm_mean_ns": 10_000_000.0, "ratio": 10.0,
+                "classification": "regression",
+            },
+        ]
+        merged = dash.bench_cells_to_map(cells)
+        self.assertNotIn("fib:default", merged)
+        self.assertIn("ok:default", merged)
+        snap = dash.make_snapshot(
+            snapshot_id="t", timestamp="2026-11-10T00:00:00Z", commit="c",
+            label="t",
+            warm={
+                cell_id: {
+                    "native_ms": entry["native_ms"],
+                    "jvm_ms": entry["jvm_ms"],
+                    "ratio": entry["ratio"],
+                }
+                for cell_id, entry in merged.items()
+                if "ratio" in entry
+            },
+            cold={},
+            tier_map={},
+        )
+        self.assertAlmostEqual(snap["suite_summary"]["geomean_warm_ratio"], 10.0)
+        self.assertEqual(snap["suite_summary"]["paired_cells"], 1)
+
+    def test_bad_classifications_rejected(self) -> None:
+        for bad in ("unresolved", "failed", "error", "missing", "n/a",
+                    "blocked: jvm-run-failed", "  Unresolved  "):
+            cells = [
+                {
+                    "benchmark": "b", "variant": "default", "mode": "cold-e2e",
+                    "runtime": "temurin", "blocks": 3, "native_blocks": 3,
+                    "jvm_blocks": 3, "native_mean_ns": 1_000_000.0,
+                    "jvm_mean_ns": 5_000_000.0, "ratio": 5.0,
+                    "classification": bad,
+                },
+            ]
+            merged = dash.bench_cells_to_map(cells)
+            self.assertNotIn("b:default", merged, f"classification {bad!r}")
+            failed = dash.bench_failed_cell_ids(cells)
+            self.assertIn("b:default", failed["cold"])
+
+
+class FailedReingestTests(unittest.TestCase):
+    """Re-ingesting a failed/unresolved cell clears its stale measurement."""
+
+    def _write_summary(self, tmp: Path, name: str, cells: list[dict]) -> Path:
+        target = tmp / name
+        target.write_text(json.dumps({"cells": cells}), encoding="utf-8")
+        return target
+
+    def _passing(self, benchmark: str, mode: str, ratio: float,
+                 native_ms: float = 1.0) -> dict:
+        return {
+            "benchmark": benchmark, "variant": "default", "mode": mode,
+            "runtime": "temurin", "blocks": 3, "native_blocks": 3,
+            "jvm_blocks": 3, "native_mean_ns": native_ms * 1e6,
+            "jvm_mean_ns": native_ms * ratio * 1e6, "ratio": ratio,
+            "classification": "regression",
+        }
+
+    def _unresolved(self, benchmark: str, mode: str) -> dict:
+        return {
+            "benchmark": benchmark, "variant": "default", "mode": mode,
+            "runtime": "temurin", "blocks": 1, "native_blocks": 1,
+            "jvm_blocks": 0, "native_mean_ns": 1_000_000.0,
+            "jvm_mean_ns": None, "ratio": None,
+            "classification": "unresolved",
+            "note": "unpaired: temurin side has <2 blocks",
+        }
+
+    def _history_with_cells(self, tmp: Path, warm: dict, cold: dict) -> Path:
+        history_path = tmp / "perf-history.json"
+        history: dict = {
+            "schema_version": 1, "scale": "log10", "snapshots": []}
+        snap = dash.make_snapshot(
+            snapshot_id="s", timestamp="2026-11-10T00:00:00Z", commit="a",
+            label="s", warm=warm, cold=cold, tier_map={},
+        )
+        dash.upsert_snapshot(history, snap)
+        dash.save_history(history_path, history)
+        return history_path
+
+    def test_warm_unresolved_clears_stale_passing_cell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_cells(
+                tmp_path,
+                warm={
+                    "fib:default": {
+                        "native_ms": 1.0, "jvm_ms": 10.0, "ratio": 10.0},
+                    "keep:default": {
+                        "native_ms": 1.0, "jvm_ms": 20.0, "ratio": 20.0},
+                },
+                cold={},
+            )
+            bench = self._write_summary(tmp_path, "summary.json", [
+                self._unresolved("fib", "warm-jit"),
+                self._passing("keep", "warm-jit", 20.0),
+            ])
+            rc = dash.main([
+                "--history", str(history_path),
+                "--ingest-bench-json", str(bench),
+                "--id", "s",
+            ])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            snap = next(
+                s for s in history["snapshots"] if s["id"] == "s")
+            self.assertNotIn("fib:default", snap["cells"])
+            self.assertIn("keep:default", snap["cells"])
+            summary = snap["suite_summary"]
+            self.assertEqual(summary["paired_cells"], 1)
+            self.assertAlmostEqual(summary["geomean_warm_ratio"], 20.0)
+
+    def test_cold_unresolved_clears_stale_passing_cell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = self._history_with_cells(
+                tmp_path,
+                warm={"keep:default": {
+                    "native_ms": 1.0, "jvm_ms": 20.0, "ratio": 20.0}},
+                cold={"fib:default": {
+                    "native_ms": 2.0, "jvm_ms": 30.0, "ratio": 15.0}},
+            )
+            bench = self._write_summary(tmp_path, "summary.json", [
+                self._passing("keep", "warm-jit", 20.0),
+                self._unresolved("fib", "cold-e2e"),
+            ])
+            rc = dash.main([
+                "--history", str(history_path),
+                "--ingest-bench-json", str(bench),
+                "--id", "s",
+            ])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            snap = next(
+                s for s in history["snapshots"] if s["id"] == "s")
+            fib = snap["cells"].get("fib:default")
+            self.assertTrue(
+                fib is None or fib.get("cold_ratio") is None,
+                f"stale cold measurement retained: {fib!r}",
+            )
+            summary = snap["suite_summary"]
+            self.assertIsNone(summary["geomean_cold_ratio"])
+            self.assertEqual(summary["paired_cold_cells"], 0)
+
+
+class RatioGainVsJvmTimeTests(unittest.TestCase):
+    """Ratio gain and JVM wall-time speedup are distinct, accurate metrics."""
+
+    def _word_bitops_rows(self) -> dict:
+        old = {"word-bitops:direct": {
+            "native_warm_ms": 791.4 / 39.31, "jvm_warm_ms": 791.4,
+            "warm_ratio": 39.31}}
+        new = {"word-bitops:direct": {
+            "native_warm_ms": 1346.0 / 23.62, "jvm_warm_ms": 1346.0,
+            "warm_ratio": 23.62}}
+        (row,) = dash.comparison_rows(old, new)
+        return row
+
+    def test_gain_and_jvm_speedup_distinct_and_accurate(self) -> None:
+        row = self._word_bitops_rows()
+        self.assertAlmostEqual(row["ratio_gain"], 39.31 / 23.62, places=4)
+        self.assertAlmostEqual(
+            row["jvm_time_speedup"], 791.4 / 1346.0, places=4)
+        self.assertLess(row["jvm_time_speedup"], 1.0)
+        self.assertGreater(row["ratio_gain"], 1.0)
+        self.assertAlmostEqual(row["speedup"], row["ratio_gain"])
+
+    def test_markdown_reports_both_metrics(self) -> None:
+        history = _two_snapshot_history()
+        md = dash.render_markdown(history)
+        self.assertIn("Ratio gain", md)
+        self.assertIn("JVM time speedup", md)
+        self.assertIn("ratio improvement", md)
+        self.assertNotIn("JVM speedup (", md)
+        row = next(
+            line for line in md.splitlines()
+            if line.startswith("| `collatz:default`")
+        )
+        cells = [c.strip() for c in row.strip().strip("|").split("|")]
+        # | Cell | Pre native | Pre JVM | Pre ratio | Post native | Post JVM |
+        #   Post ratio | Ratio gain | JVM time speedup | log10 Δ |
+        self.assertEqual(len(cells), 10)
+        self.assertEqual(cells[7], "%.2fx" % (9.10 / 5.00))
+        self.assertEqual(cells[8], "%.2fx" % (27.522 / 15.500))
+
+    def test_html_reports_both_metrics(self) -> None:
+        history = _two_snapshot_history()
+        html = dash.render_html(history)
+        self.assertIn("Ratio gain", html)
+        self.assertIn("JVM time speedup", html)
+        self.assertIn("ratio improvement", html)
+
+
+class MermaidNumericTests(unittest.TestCase):
+    def test_no_null_tokens_in_mermaid_blocks(self) -> None:
+        import re
+
+        history = _two_snapshot_history()
+        # Add an unpaired cell present in only one snapshot.
+        history["snapshots"][1]["cells"]["new-only:default"] = {
+            "native_warm_ms": 1.0, "jvm_warm_ms": 50.0, "warm_ratio": 50.0,
+            "log10_warm_ratio": math.log10(50.0),
+            "native_cold_ms": None, "jvm_cold_ms": None, "cold_ratio": None,
+        }
+        md = dash.render_markdown(history)
+        blocks = re.findall(r"```mermaid(.*?)```", md, re.S)
+        self.assertGreaterEqual(len(blocks), 2)
+        for block in blocks:
+            self.assertNotRegex(block, r"\bnull\b")
+            for line in block.splitlines():
+                stripped = line.strip()
+                if stripped.startswith(("bar [", "line [")):
+                    values = stripped.split("[", 1)[1].rsplit("]", 1)[0]
+                    for token in values.split(","):
+                        float(token.strip())
+
+    def test_trend_emits_only_complete_series(self) -> None:
+        import re
+
+        history = _two_snapshot_history()
+        history["snapshots"][1]["suite_summary"]["log10_geomean_cold_ratio"] = None
+        history["snapshots"][1]["suite_summary"]["geomean_cold_ratio"] = None
+        block = dash.mermaid_trend_chart(history["snapshots"])
+        self.assertNotRegex(block, r"\bnull\b")
+        line_rows = [
+            line for line in block.splitlines()
+            if line.strip().startswith("line [")
+        ]
+        self.assertEqual(len(line_rows), 1)
+
+
+class DeterminismTests(unittest.TestCase):
+    def _render_digests(self, seed: str) -> tuple[str, str]:
+        import subprocess
+
+        probe = (
+            "import sys, hashlib; sys.path.insert(0, 'scripts');"
+            "import perf_dashboard as d;"
+            "h = d.load_history('docs/reports/perf-history.json');"
+            "md = d.render_markdown(h); html = d.render_html(h);"
+            "print(hashlib.sha256(md.encode()).hexdigest());"
+            "print(hashlib.sha256(html.encode()).hexdigest())"
+        )
+        import os
+
+        full_env = dict(os.environ)
+        full_env["PYTHONHASHSEED"] = seed
+        proc = subprocess.run(
+            [sys.executable, "-c", probe], capture_output=True, text=True,
+            cwd=str(ROOT), env=full_env, timeout=300,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr[-2000:])
+        first, second = proc.stdout.strip().split()
+        return first, second
+
+    def test_render_deterministic_across_hash_seeds(self) -> None:
+        md1, html1 = self._render_digests("1")
+        md2, html2 = self._render_digests("2")
+        self.assertEqual(md1, md2)
+        self.assertEqual(html1, html2)
 
 
 class RegressionTests(unittest.TestCase):

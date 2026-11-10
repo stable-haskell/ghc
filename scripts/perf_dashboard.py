@@ -47,10 +47,35 @@ PRE_WAVE1_COMMIT = "d860ad7db"
 PRE_WAVE1_LABEL = "Pre-Wave-1/2 baseline (feat/bench-full-jvm-campaign)"
 PRE_WAVE1_TIMESTAMP = "2026-11-09T00:00:00Z"
 
+# Classifications that never qualify as paired measurements, even with a
+# positive ratio and >= 2 blocks (INV-TEST-002). ``blocked:*`` prefixes are
+# handled by startswith check in _is_bad_classification.
+_BAD_CLASSIFICATIONS = frozenset(
+    {"unresolved", "failed", "error", "missing", "n/a"}
+)
+
+
+def _is_bad_classification(value: object) -> bool:
+    """True when a cell classification marks the cell as unusable."""
+    if not isinstance(value, str):
+        return False
+    token = value.strip().lower()
+    if not token:
+        return False
+    if token in _BAD_CLASSIFICATIONS:
+        return True
+    return token.startswith("blocked")
+
+
 # Log ticks used across ASCII/Markdown/mermaid outputs.
-LOG_TICKS_MD = (1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 500.0, 1000.0)
+LOG_TICKS_MD = (1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 500.0, 1000.0, 2000.0)
 # Extra mid ticks for the HTML dumbbell chart.
-LOG_TICKS_HTML = (1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0)
+LOG_TICKS_HTML = (
+    1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0,
+)
+# Top of the log axis: log10(2000) so cells above 1000x (e.g. 1201.46x)
+# map strictly above the 1000x tick instead of clamping onto it.
+_MAX_LOG10 = math.log10(2000.0)
 
 _OK_NOFIB_STATUS = "ok (byte-identical)"
 _UNPAIRED_TOKENS = {"n/a", "na", "none", "null", "unresolved", "missing", "—", "-", ""}
@@ -200,6 +225,8 @@ def parse_baseline_md(path: str | Path) -> dict[str, dict[str, dict[str, float]]
         cell = match.group("cell").strip()
         if cell == "cell" or set(cell) <= {"-", " "}:
             continue
+        if _is_bad_classification(match.group("class")):
+            continue
         native_ms = parse_opt_float(match.group("native"))
         jvm_ms = parse_opt_float(match.group("jvm"))
         ratio = _parse_md_ratio_token(match.group("ratio"))
@@ -274,6 +301,8 @@ def bench_cells_to_map(
         if parts is None:
             continue
         cell_id, kind = parts
+        if _is_bad_classification(entry.get("classification")):
+            continue
         try:
             blocks = int(entry.get("blocks", 0) or 0)
         except (TypeError, ValueError):
@@ -304,6 +333,37 @@ def bench_cells_to_map(
         )
         out[cell_id]["ratio" if kind == "warm" else "cold_ratio"] = float(ratio)
     return out
+
+
+def bench_failed_cell_ids(
+    cells: list[dict], runtime: str = "temurin"
+) -> dict[str, set[str]]:
+    """Cell ids present in ``cells`` but rejected for each mode.
+
+    Returns ``{"warm": {...}, "cold": {...}}`` with the ``benchmark:variant``
+    ids that appeared in the incoming campaign JSON for ``warm-jit`` /
+    ``cold-e2e`` but carry no usable measurement (bad ``classification``,
+    ``<2`` blocks, missing/non-positive ratio or means). Callers use this to
+    clear stale passing measurements when re-ingesting into an existing
+    snapshot id instead of retaining them.
+    """
+    failed: dict[str, set[str]] = {"warm": set(), "cold": set()}
+    accepted = bench_cells_to_map(cells, runtime=runtime)
+    for entry in cells:
+        if entry.get("runtime") != runtime:
+            continue
+        parts = _bench_cell_parts(entry)
+        if parts is None:
+            continue
+        cell_id, kind = parts
+        present = (
+            ("ratio" in accepted.get(cell_id, {}))
+            if kind == "warm"
+            else ("cold_ratio" in accepted.get(cell_id, {}))
+        )
+        if not present:
+            failed[kind].add(cell_id)
+    return failed
 
 
 # --------------------------------------------------------------------------
@@ -610,7 +670,7 @@ def load_history(path: str | Path) -> dict:
                 f"perf_dashboard: {path}: snapshot {snap.get('id')!r} "
                 "field 'cells' must be an object"
             )
-    data["snapshots"] = sorted(snapshots, key=lambda s: s.get("timestamp", ""))
+    data["snapshots"] = sorted(snapshots, key=lambda s: (s.get("timestamp", ""), s.get("id", "")))
     return data
 
 
@@ -629,7 +689,7 @@ def upsert_snapshot(history: dict, snapshot: dict) -> dict:
             )
     snapshots = [s for s in history.get("snapshots", []) if s.get("id") != snapshot["id"]]
     snapshots.append(snapshot)
-    history["snapshots"] = sorted(snapshots, key=lambda s: s.get("timestamp", ""))
+    history["snapshots"] = sorted(snapshots, key=lambda s: (s.get("timestamp", ""), s.get("id", "")))
     return history
 
 
@@ -648,7 +708,7 @@ def utc_now_iso() -> str:
 
 _ASCII_WIDTH = 56
 _ASCII_LO = 0.0  # log10(1x)
-_ASCII_HI = math.log10(1000.0)
+_ASCII_HI = _MAX_LOG10  # log10(2000x): 1201.46x sits above the 1000x tick
 
 
 def _ascii_pos(ratio: float | None) -> int | None:
@@ -687,11 +747,12 @@ def ascii_log_chart(
         cell_ids = sorted(
             set(old) | set(new),
             key=lambda c: (
-                -(
+                -float(
                     new.get(c, {}).get(key)
                     or old.get(c, {}).get(key)
                     or 0.0
-                )
+                ),
+                c,
             ),
         )
         for cell_id in cell_ids:
@@ -707,6 +768,8 @@ def ascii_log_chart(
                 if isinstance(new_ratio, (int, float)) and new_ratio > 0
                 else None
             )
+            old_jvm = _opt_positive_ms(old.get(cell_id, {}).get("jvm_warm_ms"))
+            new_jvm = _opt_positive_ms(new.get(cell_id, {}).get("jvm_warm_ms"))
             bar = ["-"] * width
             bar[0] = "|"
             pos_old = _ascii_pos(old_ratio)
@@ -718,15 +781,20 @@ def ascii_log_chart(
                     bar[pos_old] = "○"
                 if pos_new is not None:
                     bar[pos_new] = "●"
-            speedup = (
+            ratio_gain = (
                 f"{old_ratio / new_ratio:.2f}x"
                 if old_ratio and new_ratio
+                else "n/a"
+            )
+            jvm_speedup = (
+                f"{old_jvm / new_jvm:.2f}x"
+                if old_jvm and new_jvm
                 else "n/a"
             )
             lines.append(
                 f"{cell_id:34s} |{''.join(bar)}| "
                 f"{fmt_ratio(old_ratio):>8s} → {fmt_ratio(new_ratio):>8s} "
-                f"(JVM speedup {speedup})"
+                f"(ratio gain {ratio_gain}, JVM time {jvm_speedup})"
             )
         return "\n".join(lines)
     finally:
@@ -739,7 +807,12 @@ def _mermaid_short(cell_id: str) -> str:
 
 
 def mermaid_trend_chart(snapshots: list[dict]) -> str:
-    """Longitudinal log10 geomean trend as a mermaid xychart-beta block."""
+    """Longitudinal log10 geomean trend as a mermaid xychart-beta block.
+
+    Every ``line [...]`` series holds strictly numeric floats: a series is
+    emitted only when all its snapshots have numeric values, so no ``null``
+    token ever reaches the ``xychart-beta`` grammar.
+    """
     labels = [s["id"] for s in snapshots]
     warm = [
         (s.get("suite_summary") or {}).get("log10_geomean_warm_ratio") for s in snapshots
@@ -747,22 +820,29 @@ def mermaid_trend_chart(snapshots: list[dict]) -> str:
     cold = [
         (s.get("suite_summary") or {}).get("log10_geomean_cold_ratio") for s in snapshots
     ]
-    nums = [v for v in warm + cold if isinstance(v, (int, float))]
+    series: list[tuple[str, list[float]]] = []
+    if warm and all(isinstance(v, (int, float)) for v in warm):
+        series.append(("warm-jit", [float(v) for v in warm]))
+    if cold and all(isinstance(v, (int, float)) for v in cold):
+        series.append(("cold-e2e", [float(v) for v in cold]))
+    nums = [v for _, vals in series for v in vals]
     if not nums:
         return "```mermaid\nxychart-beta\n    title \"no paired data\"\n```"
     lo = math.floor(min(nums) * 2) / 2
     hi = math.ceil(max(nums) * 2) / 2 + 0.5
-    fmt = lambda v: "null" if not isinstance(v, (int, float)) else f"{v:.3f}"
     lines = [
         "```mermaid",
         "xychart-beta",
         '    title "JVM/Native geomean ratio trend (log10; parity = 0.0)"',
         "    x-axis [" + ", ".join(f'"{l}"' for l in labels) + "]",
         f'    y-axis "log10(JVM/Native)" {lo:.1f} --> {hi:.1f}',
-        "    line [" + ", ".join(fmt(v) for v in warm) + "]",
-        "    line [" + ", ".join(fmt(v) for v in cold) + "]",
-        "```",
     ]
+    for _, vals in series:
+        lines.append("    line [" + ", ".join(f"{v:.3f}" for v in vals) + "]")
+    lines.append("```")
+    names = ", ".join(f"{i + 1}={name}" for i, (name, _) in enumerate(series))
+    if names:
+        lines.append(f"_Lines in order: {names}._")
     return "\n".join(lines)
 
 
@@ -773,42 +853,76 @@ def mermaid_cell_chart(
     new_label: str,
     key: str = "warm_ratio",
 ) -> str:
-    """Per-cell log10 comparison as a mermaid xychart-beta block."""
-    cell_ids = sorted(set(old) | set(new))
-    if not cell_ids:
+    """Per-cell log10 comparison as a mermaid xychart-beta block.
+
+    Only cells with a valid numeric ratio in BOTH snapshots are plotted, so
+    every ``bar [...]`` array holds strictly numeric floats and no ``null``
+    token ever reaches the ``xychart-beta`` grammar. Unpaired/unresolved
+    cells are listed in a note below the block.
+    """
+    paired: list[str] = []
+    unpaired: list[str] = []
+    for cell_id in sorted(set(old) | set(new)):
+        old_ratio = old.get(cell_id, {}).get(key)
+        new_ratio = new.get(cell_id, {}).get(key)
+        if (
+            isinstance(old_ratio, (int, float))
+            and old_ratio > 0
+            and isinstance(new_ratio, (int, float))
+            and new_ratio > 0
+        ):
+            paired.append(cell_id)
+        else:
+            unpaired.append(cell_id)
+    if not paired:
         return "```mermaid\nxychart-beta\n    title \"no paired data\"\n```"
-    old_vals: list[float | None] = []
-    new_vals: list[float | None] = []
-    for cell_id in cell_ids:
-        for store, vals in ((old, old_vals), (new, new_vals)):
-            ratio = store.get(cell_id, {}).get(key)
-            vals.append(
-                math.log10(float(ratio))
-                if isinstance(ratio, (int, float)) and ratio > 0
-                else None
-            )
-    nums = [v for v in old_vals + new_vals if v is not None]
-    lo = math.floor(min(nums)) if nums else 0
-    hi = math.ceil(max(nums)) if nums else 1
-    fmt = lambda v: "null" if v is None else f"{v:.3f}"
+    old_vals = [math.log10(float(old[cell_id][key])) for cell_id in paired]
+    new_vals = [math.log10(float(new[cell_id][key])) for cell_id in paired]
+    nums = old_vals + new_vals
+    lo = math.floor(min(nums))
+    hi = math.ceil(max(nums))
     lines = [
         "```mermaid",
         "xychart-beta",
         f'    title "Per-cell log10(JVM/Native) warm: {old_label} vs {new_label}"',
-        "    x-axis [" + ", ".join(f'"{_mermaid_short(c)}"' for c in cell_ids) + "]",
+        "    x-axis [" + ", ".join(f'"{_mermaid_short(c)}"' for c in paired) + "]",
         f'    y-axis "log10 ratio" {lo} --> {hi}',
-        "    bar [" + ", ".join(fmt(v) for v in old_vals) + "]",
-        "    bar [" + ", ".join(fmt(v) for v in new_vals) + "]",
+        "    bar [" + ", ".join(f"{v:.3f}" for v in old_vals) + "]",
+        "    bar [" + ", ".join(f"{v:.3f}" for v in new_vals) + "]",
         "```",
     ]
+    if unpaired:
+        lines.append("")
+        lines.append(
+            f"_Unpaired/unresolved cells excluded from the chart "
+            f"({len(unpaired)}): "
+            + ", ".join(f"`{c}`" for c in unpaired)
+            + "._"
+        )
     return "\n".join(lines)
+
+
+def _opt_positive_ms(value: object) -> float | None:
+    """Optional millisecond value; non-positive/non-numeric -> None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return float(value)
 
 
 def comparison_rows(
     old: dict[str, dict[str, float | None]],
     new: dict[str, dict[str, float | None]],
 ) -> list[dict]:
-    """Per-cell pre -> post comparison records (warm ratios)."""
+    """Per-cell pre -> post comparison records (warm ratios).
+
+    ``ratio_gain`` (``pre_ratio / post_ratio``) measures the improvement in
+    the JVM/Native ratio, while ``jvm_time_speedup``
+    (``pre_jvm_ms / post_jvm_ms``) measures the absolute JVM wall-time
+    speedup; the two differ whenever the native baseline also shifts between
+    runs (INV-TEST-002). ``speedup`` is kept as an alias of ``ratio_gain``.
+    """
     rows = []
     for cell_id in sorted(set(old) | set(new)):
         old_ratio = old.get(cell_id, {}).get("warm_ratio")
@@ -825,9 +939,16 @@ def comparison_rows(
         )
         old_entry = old.get(cell_id, {})
         new_entry = new.get(cell_id, {})
-        speedup = (
+        old_jvm_ms = _opt_positive_ms(old_entry.get("jvm_warm_ms"))
+        new_jvm_ms = _opt_positive_ms(new_entry.get("jvm_warm_ms"))
+        ratio_gain = (
             (old_ratio / new_ratio)
             if old_ratio and new_ratio
+            else None
+        )
+        jvm_time_speedup = (
+            (old_jvm_ms / new_jvm_ms)
+            if old_jvm_ms and new_jvm_ms
             else None
         )
         log_delta = (
@@ -844,11 +965,19 @@ def comparison_rows(
                 "new_native_ms": new_entry.get("native_warm_ms"),
                 "new_jvm_ms": new_entry.get("jvm_warm_ms"),
                 "new_ratio": new_ratio,
-                "speedup": speedup,
+                "ratio_gain": ratio_gain,
+                "jvm_time_speedup": jvm_time_speedup,
+                "speedup": ratio_gain,
                 "log10_delta": log_delta,
             }
         )
-    rows.sort(key=lambda r: (r["speedup"] is None, -(r["speedup"] or 0.0)))
+    rows.sort(
+        key=lambda r: (
+            r["ratio_gain"] is None,
+            -(r["ratio_gain"] or 0.0),
+            r["cell"],
+        )
+    )
     return rows
 
 
@@ -888,13 +1017,15 @@ def render_markdown(history: dict) -> str:
         out += ["## Executive summary", ""]
         if old_geo and new_geo:
             factor = old_geo / new_geo
-            direction = "faster" if factor > 1 else "slower"
             out += [
-                f"Warm-jit JVM/Native geomean: **{fmt_ratio(old_geo)}** "
-                f"(`{old.get('id')}` @ `{old.get('commit')}`) → "
-                f"**{fmt_ratio(new_geo)}** (`{new.get('id')}` @ "
-                f"`{new.get('commit')}`): JVM is **{factor:.2f}x {direction}** "
-                f"(log10 Δ {math.log10(new_geo) - math.log10(old_geo):+.3f}).",
+                f"Warm-jit JVM/Native geomean ratio: {fmt_ratio(old_geo)} → "
+                f"{fmt_ratio(new_geo)} ({factor:.2f}x ratio improvement, "
+                f"log10 Δ {math.log10(new_geo) - math.log10(old_geo):+.3f}). "
+                f"(`{old.get('id')}` @ `{old.get('commit')}` → "
+                f"`{new.get('id')}` @ `{new.get('commit')}`). "
+                f"Ratio gain (×) = `pre_ratio / post_ratio`; JVM time "
+                f"speedup (×) = `pre_jvm_ms / post_jvm_ms` (see per-cell "
+                f"table; the two differ when the native baseline shifts).",
                 "",
             ]
         else:
@@ -917,12 +1048,18 @@ def render_markdown(history: dict) -> str:
             "## Per-cell comparison (pre → post)",
             "",
             "| Cell | Pre native ms | Pre JVM ms | Pre ratio | Post native ms | "
-            "Post JVM ms | Post ratio | JVM speedup (×) | log10 Δ |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "Post JVM ms | Post ratio | Ratio gain (×) | JVM time speedup (×) "
+            "| log10 Δ |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         for row in comparison_rows(old_cells, new_cells):
-            speedup_txt = (
-                "%.2fx" % row["speedup"] if row["speedup"] else "n/a"
+            gain_txt = (
+                "%.2fx" % row["ratio_gain"] if row["ratio_gain"] else "n/a"
+            )
+            jvm_txt = (
+                "%.2fx" % row["jvm_time_speedup"]
+                if row["jvm_time_speedup"]
+                else "n/a"
             )
             delta_txt = (
                 "%+.3f" % row["log10_delta"]
@@ -934,7 +1071,8 @@ def render_markdown(history: dict) -> str:
                 f"{fmt_ms(row['old_jvm_ms'])} | {fmt_ratio(row['old_ratio'])} | "
                 f"{fmt_ms(row['new_native_ms'])} | {fmt_ms(row['new_jvm_ms'])} | "
                 f"{fmt_ratio(row['new_ratio'])} | "
-                f"{speedup_txt} | "
+                f"{gain_txt} | "
+                f"{jvm_txt} | "
                 f"{delta_txt} |"
             )
         out += [""]
@@ -977,6 +1115,9 @@ def render_markdown(history: dict) -> str:
         "- Warm cells: paired geometric mean `JVM ms / native ms` with "
         "block-bootstrap CIs from `run_native_vs_jvm_bench.py`; cold cells: "
         "fresh-process medians.",
+        "- `Ratio gain (×)` = `pre_ratio / post_ratio`; "
+        "`JVM time speedup (×)` = `pre_jvm_ms / post_jvm_ms`. They differ "
+        "when the native baseline shifts between runs.",
         "- `n/a`, `unresolved`, zero/negative runtimes and oracle-failed cells "
         "are excluded from every mean and log computation.",
         "- Chart scale is `log10` (`docs/reports/perf-history.json`, "
@@ -1012,8 +1153,19 @@ svg text { font-family: system-ui, sans-serif; }
 
 
 def _svg_log_x(ratio: float, x0: float, plot_w: float,
-               lo: float = 0.0, hi: float = 3.0) -> float:
+               lo: float = 0.0, hi: float = _MAX_LOG10) -> float:
     return x0 + (math.log10(ratio) - lo) / (hi - lo) * plot_w
+
+
+def _svg_log_hi(old: dict, new: dict) -> float:
+    """Axis top for the dumbbell chart: >= log10(2000), covering observed."""
+    hi = _MAX_LOG10
+    for store in (old, new):
+        for entry in store.values():
+            ratio = entry.get("warm_ratio")
+            if isinstance(ratio, (int, float)) and ratio > 0:
+                hi = max(hi, math.log10(float(ratio)))
+    return hi
 
 
 def svg_trend(snapshots: list[dict], width: int = 880,
@@ -1094,16 +1246,30 @@ def svg_trend(snapshots: list[dict], width: int = 880,
     return "".join(parts)
 
 
+def _dumbbell_order(old: dict, new: dict) -> list[str]:
+    """Cell ids by descending max ratio, tie-broken by id (deterministic)."""
+    def key(cell_id: str) -> tuple[float, str]:
+        ratio = (
+            new.get(cell_id, {}).get("warm_ratio")
+            or old.get(cell_id, {}).get("warm_ratio")
+            or 0.0
+        )
+        try:
+            order = -float(ratio)
+        except (TypeError, ValueError):
+            order = 0.0
+        return (order, cell_id)
+
+    return sorted(set(old) | set(new), key=key)
+
+
 def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                  width: int = 880, row_h: int = 24) -> str:
-    """Per-cell ○ vs ● comparison on a horizontal log axis (1x..1000x)."""
-    cell_ids = sorted(
-        set(old) | set(new),
-        key=lambda c: -(new.get(c, {}).get("warm_ratio")
-                        or old.get(c, {}).get("warm_ratio") or 0.0),
-    )
+    """Per-cell ○ vs ● comparison on a horizontal log axis (1x..2000x+)."""
+    cell_ids = _dumbbell_order(old, new)
     if not cell_ids:
         return "<svg><text>No paired data</text></svg>"
+    hi = _svg_log_hi(old, new)
     margin = {"l": 250, "r": 90, "t": 34, "b": 30}
     plot_w = width - margin["l"] - margin["r"]
     height = margin["t"] + margin["b"] + row_h * len(cell_ids)
@@ -1112,7 +1278,7 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         'aria-label="Per-cell warm ratio dumbbell chart, log axis">'
     ]
     for tick in LOG_TICKS_HTML:
-        x = _svg_log_x(tick, margin["l"], plot_w)
+        x = _svg_log_x(tick, margin["l"], plot_w, hi=hi)
         parts.append(
             f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
             f'y2="{height - margin["b"] + 6}" stroke="#e5e7eb"/>'
@@ -1144,29 +1310,29 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         )
         color = "#6b7280"
         if old_ratio and new_ratio:
-            speedup = old_ratio / new_ratio
-            if speedup > 1.05:
+            ratio_gain = old_ratio / new_ratio
+            if ratio_gain > 1.05:
                 color = "#0f766e"
-            elif speedup < 0.95:
+            elif ratio_gain < 0.95:
                 color = "#b91c1c"
-            x1 = _svg_log_x(min(old_ratio, 1000.0), margin["l"], plot_w)
-            x2 = _svg_log_x(min(new_ratio, 1000.0), margin["l"], plot_w)
+            x1 = _svg_log_x(old_ratio, margin["l"], plot_w, hi=hi)
+            x2 = _svg_log_x(new_ratio, margin["l"], plot_w, hi=hi)
             parts.append(
                 f'<line x1="{x1:.1f}" y1="{y:.1f}" x2="{x2:.1f}" y2="{y:.1f}" '
                 f'stroke="{color}" stroke-width="2" opacity="0.6"/>'
             )
-            tip = f"speedup {speedup:.2f}x"
+            tip = f"ratio gain {ratio_gain:.2f}x"
         else:
             tip = "unpaired in one snapshot"
         if old_ratio:
-            x = _svg_log_x(min(old_ratio, 1000.0), margin["l"], plot_w)
+            x = _svg_log_x(old_ratio, margin["l"], plot_w, hi=hi)
             parts.append(
                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="#ffffff" '
                 f'stroke="#6b7280" stroke-width="2">'
                 f"<title>{xml_escape(old_label)}: {fmt_ratio(old_ratio)}</title></circle>"
             )
         if new_ratio:
-            x = _svg_log_x(min(new_ratio, 1000.0), margin["l"], plot_w)
+            x = _svg_log_x(new_ratio, margin["l"], plot_w, hi=hi)
             parts.append(
                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4.5" fill="{color}" '
                 f'stroke="{color}">'
@@ -1226,7 +1392,7 @@ def svg_nofib(nofib: dict, width: int = 880) -> str:
             f'<text x="{margin["l"] - 8}" y="{y + 4:.1f}" text-anchor="end" '
             f'font-size="12" fill="#1f2937">{xml_escape(cat)}</text>'
         )
-        for name, ratio in sorted(by_cat[cat], key=lambda t: t[1]):
+        for name, ratio in sorted(by_cat[cat], key=lambda t: (t[1], t[0])):
             x = margin["l"] + (math.log10(ratio) - lo) / (hi - lo) * plot_w
             digest = int(hashlib.sha256(name.encode()).hexdigest()[:8], 16)
             jy = y - 14 + (digest % 29)
@@ -1275,15 +1441,16 @@ def render_html(history: dict) -> str:
         if old_geo and new_geo:
             factor = old_geo / new_geo
             parts.append(
-                f"<p>Warm-jit geomean <strong>{fmt_ratio(old_geo)}</strong> "
+                f"<p>Warm-jit JVM/Native geomean ratio: {fmt_ratio(old_geo)} → "
+                f"{fmt_ratio(new_geo)} ({factor:.2f}x ratio improvement, "
+                f"log10 Δ "
+                f"{math.log10(new_geo) - math.log10(old_geo):+.3f}). "
                 f"({xml_escape(str(old.get('id')))} @ "
-                f"{xml_escape(str(old.get('commit')))}) → "
-                f"<strong>{fmt_ratio(new_geo)}</strong> "
-                f"({xml_escape(str(new.get('id')))} @ "
-                f"{xml_escape(str(new.get('commit')))}): JVM "
-                f"<strong>{factor:.2f}x</strong> "
-                f"({'faster' if factor > 1 else 'slower'}, log10 Δ "
-                f"{math.log10(new_geo) - math.log10(old_geo):+.3f}).</p>"
+                f"{xml_escape(str(old.get('commit')))} → "
+                f"{xml_escape(str(new.get('id')))} @ "
+                f"{xml_escape(str(new.get('commit')))}). "
+                f"Ratio gain (×) = pre_ratio / post_ratio; JVM time "
+                f"speedup (×) = pre_jvm_ms / post_jvm_ms.</p>"
             )
         parts += [
             "<h2>2 · Per-cell warm ratios: pre vs post (log x-axis)</h2>",
@@ -1301,10 +1468,16 @@ def render_html(history: dict) -> str:
             "regressed &gt;5% ●</p>",
             "<h2>3 · Per-cell comparison table</h2>",
             "<table><tr><th>Cell</th><th>Pre ratio</th><th>Post ratio</th>"
-            "<th>JVM speedup</th><th>log10 Δ</th></tr>",
+            "<th>Ratio gain (×)</th><th>JVM time speedup (×)</th>"
+            "<th>log10 Δ</th></tr>",
         ]
         for row in comparison_rows(old.get("cells", {}), new.get("cells", {})):
-            speedup = ("%.2fx" % row["speedup"]) if row["speedup"] else "n/a"
+            gain = ("%.2fx" % row["ratio_gain"]) if row["ratio_gain"] else "n/a"
+            jvm = (
+                ("%.2fx" % row["jvm_time_speedup"])
+                if row["jvm_time_speedup"]
+                else "n/a"
+            )
             delta = (
                 ("%+.3f" % row["log10_delta"])
                 if row["log10_delta"] is not None
@@ -1314,7 +1487,8 @@ def render_html(history: dict) -> str:
                 f"<tr><td>{xml_escape(row['cell'])}</td>"
                 f"<td class='num'>{fmt_ratio(row['old_ratio'])}</td>"
                 f"<td class='num'>{fmt_ratio(row['new_ratio'])}</td>"
-                f"<td class='num'>{speedup}</td>"
+                f"<td class='num'>{gain}</td>"
+                f"<td class='num'>{jvm}</td>"
                 f"<td class='num'>{delta}</td></tr>"
             )
         parts.append("</table>")
@@ -1448,18 +1622,30 @@ def main(argv: list[str] | None = None) -> int:
             print("perf_dashboard: --ingest-bench-json requires --id", file=sys.stderr)
             return 2
         merged: dict[str, dict[str, float]] = {}
+        failed_warm: set[str] = set()
+        failed_cold: set[str] = set()
         sources = []
         for bench_path in args.ingest_bench_json:
             cells = load_bench_cells(bench_path)
             sources.append(str(bench_path))
             for cell_id, entry in bench_cells_to_map(cells).items():
                 merged.setdefault(cell_id, {}).update(entry)
+            failed = bench_failed_cell_ids(cells)
+            failed_warm |= failed["warm"]
+            failed_cold |= failed["cold"]
         warm, cold = _split_bench_map(merged)
         existing = next(
             (s for s in history.get("snapshots", []) if s.get("id") == args.id), None
         )
         if existing is not None:
             old_warm, old_cold = _snapshot_warm_cold(existing)
+            # A cell that re-ingests as failed/unresolved in a mode must not
+            # retain its old passing measurement for that mode (P1): drop the
+            # stale entry before merging the newly accepted cells.
+            for cell_id in failed_warm:
+                old_warm.pop(cell_id, None)
+            for cell_id in failed_cold:
+                old_cold.pop(cell_id, None)
             old_warm.update(warm)
             old_cold.update(cold)
             warm, cold = old_warm, old_cold
@@ -1499,7 +1685,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         attach_nofib(snapshot, load_nofib_json(args.ingest_nofib_json))
         history["snapshots"] = sorted(
-            history["snapshots"], key=lambda s: s.get("timestamp", "")
+            history["snapshots"],
+            key=lambda s: (s.get("timestamp", ""), s.get("id", "")),
         )
         did_ingest = True
 
