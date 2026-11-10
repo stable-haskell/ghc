@@ -236,6 +236,24 @@ class DocValidation(unittest.TestCase):
             self.assertEqual(rec["ok"], [])
             self.assertIn("A", rec["corrupt"])
 
+    def test_refused_marker_counts_as_missing(self) -> None:
+        # A per-module lowering refusal (synthetic "<mod>.refused.txt"
+        # marker, no emitted document) classifies as missing/unemitted:
+        # never ok, never corrupt, and the marker is ignored.
+        import tempfile
+        spec = eco.UnitSpec(unit_id="u", src_dirs=[], flags=[],
+                            modules=["A", "B", "C"])
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "A.jstg.json").write_text(
+                json.dumps(self._doc("A")), encoding="utf-8")
+            (out / "B.refused.txt").write_text(
+                "representation not known: binder $j", encoding="utf-8")
+            rec = eco.validate_docs(out, spec)
+            self.assertEqual(rec["ok"], ["A"])
+            self.assertEqual(rec["corrupt"], {})
+            self.assertEqual(rec["missing"], ["B", "C"])
+
 
 def _unit_record(unit_id: str, out_name: str | None = None) -> dict:
     """Load one unit record from the builder's results.json."""
@@ -295,12 +313,12 @@ class Layer2Build(unittest.TestCase):
     def test_cabal_syntax(self) -> None:
         rec = _unit_record("Cabal-syntax-3.17.0.0")
         self.assertEqual(rec["listed_modules"], 139)
-        # Exactly one module is blocked: the representation-polymorphic
-        # view-pattern matcher in VersionRange.Internal (frontend
-        # serialization refusal, "representation not known: binder $j").
-        self.assertEqual(len(rec["emitted"]), 138)
-        self.assertEqual(rec.get("unemitted"),
-                         ["Distribution.Types.VersionRange.Internal"])
+        # The representation-polymorphic view-pattern matcher in
+        # VersionRange.Internal used to refuse serialization
+        # ("representation not known: binder $j"); the 0-argument
+        # closure binder now exports lifted, so all 139 modules emit.
+        self.assertEqual(len(rec["emitted"]), 139)
+        self.assertEqual(rec.get("unemitted"), [])
 
     @needs_toolchain
     def test_cabal_split_batches(self) -> None:
@@ -327,8 +345,8 @@ class Layer2Build(unittest.TestCase):
         # 53 listed; network-uri/edit-distance shadow home and snapshot
         # Cabal-syntax/Cabal shadow home (interface drift), so the only
         # loss is the unshipped UnitTests.* test source (reported,
-        # never synthesized) plus the contained Internal lowering
-        # refusal shared with the syntax batch.
+        # never synthesized). The Internal lowering refusal formerly
+        # shared with the syntax batch is fixed; it is not listed here.
         self.assertEqual(rec["listed_modules"], 53)
         self.assertEqual(rec["missing_sources"],
                          ["UnitTests.Distribution.Solver.Modular."
@@ -398,22 +416,26 @@ class VerticalSlices(unittest.TestCase):
         self.assertIn("True", stdout)
 
     @needs_toolchain
-    def test_cabal_versionrange_isolates_blocker(self) -> None:
-        # withinRange needs Distribution.Types.VersionRange.Internal,
-        # which the frontend cannot serialize (representation-polymorphic
-        # view-pattern matcher). The oracle leg runs; the JVM leg must
-        # fail with the missing module named, not with anything else.
+    def test_cabal_versionrange_matches(self) -> None:
+        # withinRange, intersectVersionRanges, and simplifyVersionRange
+        # evaluate through Distribution.Types.VersionRange.Internal,
+        # whose diverging join point the frontend used to refuse
+        # ("representation not known: binder $j"). The $j binder now
+        # exports lifted, so the JVM leg matches the oracle byte for
+        # byte.
         rec = self._slice("cabal-versionrange")
         self.assertTrue(rec["oracle_ok"])
-        self.assertEqual(rec["verdict"], "JVM_FAIL", rec.get("detail"))
-        blob = json.dumps(rec)
-        self.assertIn("VersionRange.Internal", blob)
+        self.assertEqual(rec["verdict"], "MATCH", rec.get("detail"))
+        stdout = rec.get("jvm_stdout", "")
+        self.assertIn("False", stdout)
+        self.assertIn("True", stdout)
 
     @needs_toolchain
     def test_cabal_solver_matches(self) -> None:
         # Real solver constraint construction, scope matching, and
         # pretty-printing; range evaluation is deliberately avoided
-        # (blocked Internal module, see the versionrange test).
+        # (construction only by slice design, see the versionrange
+        # test for range evaluation).
         rec = self._slice("cabal-solver")
         self.assertEqual(rec["verdict"], "MATCH", rec.get("detail"))
         stdout = rec.get("jvm_stdout", "")

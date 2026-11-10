@@ -323,13 +323,40 @@ withSavedLocals m = do
 -- | Introduce a local binder, in pre-order, and return its binder object.
 introLocal :: Id -> Ex J
 introLocal i = do
+  j <- allocLocal i
+  reps <- idReps i
+  pure (obj [("id", j), ("reps", reps)])
+
+-- | Allocate the identity half of a local binder ('introLocal'): the
+-- pre-order ordinal entry, without any representation derivation.
+allocLocal :: Id -> Ex J
+allocLocal i = do
   let occ = nameOccName (idName i)
       nk = nsKey occ
   k <- getsSt (M.findWithDefault 0 nk . stLocalOrd)
   let j = obj ([("entity", JStr "binding"), ("name", JStr (occNameString occ)), ("ord", JNum k)] ++ nsFields occ)
   modifySt $ \s -> s {stLocal = M.insert (key i) j (stLocal s), stLocalOrd = M.insert nk (k + 1) (stLocalOrd s)}
-  reps <- idReps i
-  pure (obj [("id", j), ("reps", reps)])
+  pure j
+
+-- | Introduce a @let@/@let-no-escape@ binder, in pre-order, and return its
+-- binder object.
+--
+-- Every STG @let@ binder is a heap closure, so its binder representation is
+-- @["lifted"]@. The whole-type derivation ('idReps') fails only for a
+-- 0-argument closure whose result type is representation-polymorphic: a
+-- diverging join point such as the pattern-synonym fail continuation in
+-- 'Distribution.Types.VersionRange.Internal.$mTZUpperBound'
+-- (@$j :: forall (r :: RuntimeRep) (a :: TYPE r). a@, with its
+-- type/RuntimeRep arguments erased in CoreToStg). The binder still denotes
+-- the lifted closure; 'closureTypeReps' already omits @type_reps@ for the
+-- unknowable result type.
+introLetBinder :: Id -> CgStgRhs -> Ex J
+introLetBinder i (StgRhsClosure _ _ _ args _ _)
+  | null args
+  , Nothing <- typePrimRep_maybe (idType i) = do
+      j <- allocLocal i
+      pure (obj [("id", j), ("reps", JArr [JStr "lifted"])])
+introLetBinder i _ = introLocal i
 
 -- | Resolve a use: local, then this module's top level, then external.
 useId :: Id -> Ex J
@@ -892,7 +919,7 @@ exprExp mTail = \case
     letExpr tag rhsB b body mTailLet = do
       let (isRec, ps) = groupPairs b
       (binders, rhss, bj) <- withSavedLocals $ do
-        binders <- mapM (introLocal . fst) ps
+        binders <- mapM (uncurry introLetBinder) ps
         rhss <- mapM (rhsB . snd) ps
         bj <- exprExp mTailLet body
         pure (binders, rhss, bj)

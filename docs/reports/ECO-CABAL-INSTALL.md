@@ -10,7 +10,7 @@ Temurin-25 vertical slices compared byte-for-byte against native GHC 9.14.
 Deliverables (branch `feat/eco-cabal-install`):
 
 - `scripts/eco_cabal_install.py` — deterministic builder + slice runner
-- `tests/test_eco_cabal_install.py` — pytest/unittest suite (80 tests)
+- `tests/test_eco_cabal_install.py` — pytest/unittest suite (87 tests)
 - `docs/reports/ECO-CABAL-INSTALL.md` — this report
 
 Machine-readable evidence: `.build/eco-cabal-install/results.json`
@@ -30,30 +30,28 @@ Machine-readable evidence: `.build/eco-cabal-install/results.json`
 | `filepath-1.5.4.0` | 11 | 11 | — | 0 | 0 | 0 |
 | `os-string-2.0.8` | 11 | 11 | — | 0 | 0 | 0 |
 | `parsec-3.1.18.0` | 25 | 25 | — | 0 | 0 | 0 |
-| `Cabal-syntax-3.17.0.0` | 139 | 138 | — | 1 | 0 | 3 |
+| `Cabal-syntax-3.17.0.0` | 139 | 139 | — | 0 | 0 | 0 |
 | `Cabal-3.17.0.1` (`-XCPP` batch) | 134 | 134 | — | 0 | 0 | 0 |
 | `Cabal-3.17.0.1` (no-CPP batch) | 14 | 14 | — | 0 | 0 | 0 |
-| `cabal-install-solver-3.17.0.0` | 53 | 52 | 7 | 1 | 1 | 3 |
-| `cabal-install-3.17.0.0` (lib) | 33 live of 144 | 33 | 1 | 0 | 0 | 0* |
+| `cabal-install-solver-3.17.0.0` | 53 | 52 | 7 | 1 | 1 | 0 |
+| `cabal-install-3.17.0.0` (lib) | 33 live of 144 | 33 | 1 | 0 | 0 | 0 |
 | **Total** | **438 listed** | **436 unit + 8 dep = 444 docs** | | | | |
 
-`*` install batch rc is 3 on a full compile (one contained lowering
-refusal, see §3.1) and 0 on validation-only re-runs (docs already
-present); the record above shows the validation run.
-
 - Layer 1 (boot libs): **65/65** compile clean, `rc=0`.
-- `Cabal-syntax`: **138/139**; the single loss is
-  `Distribution.Types.VersionRange.Internal` (frontend refuses to
-  serialize its representation-polymorphic view-pattern matcher:
-  `representation not known: binder $j`), contained per-module (`rc=3`).
+- `Cabal-syntax`: **139/139**; the representation-polymorphic
+  view-pattern matcher in
+  `Distribution.Types.VersionRange.Internal` used to refuse
+  serialization (`representation not known: binder $j`). Its
+  diverging 0-argument join-point binder now exports as a lifted
+  closure, so every module emits (`rc=0`).
 - `Cabal`: **148/150** across the two split batches; the 2 losses are
   `Distribution.Simple.Build` + `Distribution.Simple.ConfigureScript`,
   which need real CPP and stay excluded from both batches (see §3.3).
 - Solver: **52/52** present modules emit; `UnitTests.…MessageUtils` has
   no present source (test module not shipped in the sdist — reported,
   never synthesized). Extra: 7 shadowed dep docs (`Network.URI` +
-  six `Text.EditDistance.*` modules). `rc=3` only via the pulled
-  `Internal` refusal above.
+  six `Text.EditDistance.*` modules). `rc=0`; the formerly pulled
+  `Internal` refusal is fixed (see §3.1).
 - Install lib: **33/33** live modules emit (incl. generated
   `Paths_cabal_install`); 111 modules are oracle-proven uncompilable
   offline (see §3.4). Extra: 1 shadowed dep doc (`Network.URI`).
@@ -66,9 +64,9 @@ present); the record above shows the validation run.
 | `filepath` | takeDirectory/takeFileName/splitDirectories/normalise | MATCH |
 | `parsec` | two `Parsec` parses | MATCH |
 | `cabal-version` | `Version`/`simpleParsec`/`prettyShow`, membership avoided | MATCH |
-| `cabal-versionrange` | `withinRange` over a union range | JVM_FAIL (blocker isolated, §3.1) |
-| `cabal-solver` | solver `PackageConstraint` construction, scope match, pretty | MATCH (only `...VersionRange.Internal` absent from program, never evaluated) |
-| `cabal-version-cli` | real `Distribution.Client.Version` (`cabal --version` path) | MATCH (only `...VersionRange.Internal` absent from program, never evaluated) |
+| `cabal-versionrange` | `withinRange`/`intersectVersionRanges`/`simplifyVersionRange` over a union range | MATCH |
+| `cabal-solver` | solver `PackageConstraint` construction, scope match, pretty | MATCH (construction only by design; range evaluation lives in the versionrange slice) |
+| `cabal-version-cli` | real `Distribution.Client.Version` (`cabal --version` path) | MATCH (construction only by design) |
 
 JVM outputs (all byte-identical to the sandboxed oracle binary built
 from the same sources):
@@ -76,12 +74,14 @@ from the same sources):
 - `cabal-solver`: `cabal-install installed`, `foo source`, `True`
 - `cabal-version-cli`: `cabal-install version 3.17.0.0`, `git info:␣`
 - `cabal-version`: `[3,17,0,0]`, `3.17.0.0`, `True`, `True`
+- `cabal-versionrange`: `False`, `False`, `True`,
+  `(==3.17 || >=3.18) && ==3.17`, `==3.17 || >=3.18`
 
-The `cabal-versionrange` JVM leg fails at link with the blocker named:
-`link refused: … call of Distribution.Types.VersionRange.Internal.
-unionVersionRanges from unit Cabal-syntax-3.17.0.0, which is not in
-the program`. The native oracle leg runs and prints
-`False True False` (reference output preserved in the record).
+The former `cabal-versionrange` blocker (JVM link refusal naming the
+missing `...VersionRange.Internal` module, §3.1) is fixed: the
+diverging join-point binder now exports lifted, the unit reaches
+139/139 emitted docs, and the JVM leg matches the oracle byte for
+byte (reference outputs preserved in the record).
 
 ## 2. How it is built
 
@@ -139,14 +139,20 @@ the program`. The native oracle leg runs and prints
 
 ## 3. Blockers and excluded modules
 
-### 3.1 `Distribution.Types.VersionRange.Internal` (frontend, isolated)
+### 3.1 `Distribution.Types.VersionRange.Internal` (frontend, fixed)
 
 View-pattern matcher over a representation-polymorphic binder:
-`representation not known: binder $j`. Contained per-module (`rc=3`);
-138/139 syntax docs, 52/52 solver docs and 33/33 install docs still
-emit. Only range *evaluation* (`withinRange`, `unionVersionRanges`,
-…) is unrunnable on the JVM; `Version`/`simpleParsec`/`prettyShow`
-all MATCH. `no jvm/compiler` change was made (out of scope).
+`representation not known: binder $j`. Root cause: the
+pattern-synonym fail join point (`$mTZUpperBound`) binds a local
+`$j :: forall (r :: RuntimeRep) (a :: TYPE r). a` to a 0-argument
+closure, so `typePrimRep_maybe` returns `Nothing`. Every STG `let`
+binder is a heap closure, so the 0-argument closure binder now
+exports `["lifted"]` (the unknowable result type already omits
+`type_reps` via `closureTypeReps`). Verified: 139/139 syntax docs
+emit (`rc=0`), and no other binder in the unit has an unknown
+representation. Range evaluation (`withinRange`,
+`intersectVersionRanges`, `simplifyVersionRange`) now MATCHes byte
+for byte; the `cabal-versionrange` slice covers all three.
 
 ### 3.2 Missing sources (reported, never synthesized)
 
@@ -250,8 +256,9 @@ so the provenance stamp below reuses them as-is.
 
 ## 5. Verification
 
-- `python3 -m unittest tests.test_eco_cabal_install` — 80 tests, 0
-  failures (spec shape, doc validation, per-unit counts from
+- `python3 -m unittest tests.test_eco_cabal_install` — 87 tests, 0
+  failures (spec shape, doc validation incl. the synthetic
+  `.refused.txt`-is-missing classification, per-unit counts from
   `results.json`, slice verdicts incl. stdout content, all runnable
   without the toolchain except the clearly-marked build/slice legs;
   plus regression coverage for sandboxing, the two-step sandboxed
@@ -262,7 +269,7 @@ so the provenance stamp below reuses them as-is.
   non-empty class-directory digests in `collect_provenance()` and
   `results.json`).
 - `results.json` totals: 438 listed, 444 emitted docs, 11 units,
-  7 slices, 6 MATCH, plus the `"provenance"` record (§4).
+  7 slices, 7 MATCH, plus the `"provenance"` record (§4).
 - Full per-batch stderr logs under `.build/eco-cabal-install/logs/`.
 
 ## 6. Reproduce

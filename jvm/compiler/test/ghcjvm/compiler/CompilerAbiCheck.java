@@ -151,6 +151,9 @@ public final class CompilerAbiCheck {
     if (DirectCallAndLoopPerfCheck.run() != 0) {
       FAILURES.add("DirectCallAndLoopPerfCheck");
     }
+    if (StringLiteralPruneCheck.run() != 0) {
+      FAILURES.add("StringLiteralPruneCheck");
+    }
     cloneStackSeam();
     decodeStackSeam();
     failClosedZeroWidth();

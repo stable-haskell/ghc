@@ -2117,17 +2117,21 @@ main = do
   print ((simpleParsec "oops" :: Maybe Version) == Nothing)
 ''', ["Cabal-syntax-3.17.0.0", "pretty-1.1.3.6", "parsec-3.1.18.0",
       "filepath-1.5.4.0", "os-string-2.0.8"]),
-    # Blocker-isolation slice: withinRange needs
-    # Distribution.Types.VersionRange.Internal, whose view-pattern
-    # matcher the frontend refuses to serialize
-    # ("representation not known: binder $j"). The native oracle leg
-    # runs; the JVM leg is expected to fail linking with the missing
-    # module named. See the report for the native reference outputs.
+    # VersionRange evaluation slice: withinRange, intersectVersionRanges,
+    # and simplifyVersionRange all evaluate through
+    # Distribution.Types.VersionRange.Internal, whose diverging
+    # pattern-synonym fail join point the frontend used to refuse to
+    # serialize ("representation not known: binder $j"). The $j binder
+    # now exports as a lifted 0-argument closure and the whole unit
+    # reaches 139/139 emitted JSTG documents. See the report for the
+    # native reference outputs.
     "cabal-versionrange": (r'''module Main (main) where
 
+import Distribution.Pretty (prettyShow)
 import Distribution.Types.Version (mkVersion)
-import Distribution.Version (VersionRange, orLaterVersion, thisVersion,
-                             unionVersionRanges, withinRange)
+import Distribution.Version (VersionRange, intersectVersionRanges,
+                             orLaterVersion, simplifyVersionRange,
+                             thisVersion, unionVersionRanges, withinRange)
 
 cabalRange :: VersionRange
 cabalRange = unionVersionRanges (thisVersion (mkVersion [3, 17]))
@@ -2141,12 +2145,16 @@ main = do
   print (withinRange v316 cabalRange)
   print (withinRange v317 cabalRange)
   print (withinRange v400 cabalRange)
+  putStrLn (prettyShow (intersectVersionRanges cabalRange
+                          (thisVersion (mkVersion [3, 17]))))
+  putStrLn (prettyShow (simplifyVersionRange cabalRange))
 ''', ["Cabal-syntax-3.17.0.0", "pretty-1.1.3.6", "parsec-3.1.18.0",
       "filepath-1.5.4.0", "os-string-2.0.8"]),
     # Solver-constraint slice: real cabal-install-solver constraint
     # construction, scope matching, and pretty-printing. Deliberately
-    # avoids VersionRange *evaluation* (withinRange and friends live in
-    # the blocked Internal module); no range values are built.
+    # avoids VersionRange *evaluation* (withinRange and friends now
+    # serialize through the fixed Internal module, but this slice
+    # exercises constraint construction only); no range values are built.
     "cabal-solver": (r'''module Main (main) where
 
 import Distribution.Pretty (prettyShow)
@@ -2308,9 +2316,9 @@ def emit_main_doc(frontend: Path, main_src: str,
         return None, "frontend timeout"
     doc = out_dir / "Main.jstg.json"
     if doc.is_file():
-        # rc=3 (contained lowering refusal, e.g. VersionRange.Internal)
-        # still yields a usable Main doc; the link step names the
-        # missing module precisely.
+        # rc=3 (a contained per-module lowering refusal) still yields a
+        # usable Main doc; the link step names the missing module
+        # precisely.
         if proc.returncode != 0:
             return doc, f"frontend rc={proc.returncode} (Main emitted): " \
                 + proc.stderr[-500:]
