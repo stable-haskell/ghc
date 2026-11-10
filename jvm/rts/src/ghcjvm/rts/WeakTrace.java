@@ -1209,8 +1209,9 @@ public final class WeakTrace {
       if (!ctx.allowRuntimeClosures) {
         throw new UnsupportedRootException("unevaluated or blackholed thunk (U-THUNK-ENV)");
       }
-      for (Object ref : t.refs()) {
+      for (int i = 0, n = t.refCount(); i < n; i++) {
         ledger.beforeScan();
+        Object ref = t.refAt(i);
         if (ref != null) {
           offer(work, ref, marked, ledger);
         }
