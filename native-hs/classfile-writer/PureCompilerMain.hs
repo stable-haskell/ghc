@@ -10,9 +10,15 @@
 -- compilation host.
 module Main (main) where
 
-import Control.Exception (IOException, try)
+import CabalJvmSources
+  ( CabalTarget (..)
+  , CabalTargetSel (..)
+  , resolveCabalJvmSources
+  , resolveCabalTarget
+  )
+import Control.Exception (IOException, bracket, try)
 import Control.Monad (filterM, forM)
-import Data.Char (isSpace)
+import Data.Char (isAlphaNum, isDigit, isSpace, toLower)
 import Data.List (isPrefixOf, isSuffixOf, nub, sortOn)
 import Data.Maybe (isJust, isNothing)
 import qualified Data.ByteString as BS
@@ -28,7 +34,7 @@ import System.Directory
   , removeDirectoryRecursive
   , removeFile
   )
-import System.Environment (getArgs, getExecutablePath, lookupEnv)
+import System.Environment (getArgs, getExecutablePath, getProgName, lookupEnv)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
 import System.FilePath ((</>), (<.>), replaceExtension, takeDirectory, takeFileName)
 import System.IO (hClose, hPutStrLn, openTempFile, stderr)
@@ -50,20 +56,26 @@ import PureSourceToJar
   ( PureEnvelopeToJarSpec (..)
   , assembleRowsWithBootCachePureBytes
   , collectClassRowsPure
+  , collectJarRowsPure
   , compileCompanionCSourcesPure
   , compileInputsWithBootCachePureBytes
+  , compileJavaSourcesPure
   , compileJstgDocsWithBootCachePureBytes
-  , emitJstgForSourcesPure
+  , emitJstgForSourcesWithPure
   , envelopesToClassRows
-  , hasCppPragma
+  , hasCppPragmaFor
+  , isCabalInput
   , isClassInput
   , isHsInput
+  , isJarInput
+  , isJavaInput
   , isJstgInput
   , parseJstgDocsPure
   , parseJstgStreamDocs
+  , readPrebuiltClassRowsPure
   , stageJstgDocsToEnvelopesPure
   , targetCppDefines
-  , unlitSource
+  , unlitForLhs
   )
 import StockTestsuiteHc
   ( isStandaloneGhcQuery
@@ -80,9 +92,13 @@ usageString =
   "usage: jvm-unknown-java25-ghc [--daemon|--no-daemon|--daemon-serve|--daemon-status|--daemon-stop]"
     ++ " [--socket PATH] [--daemon-cores K] [--idle-timeout-ms MS]"
     ++ " [--prune] [-O0|-O1|-O2] [-E | -c] [-cpp] [-DDEF ...] [-UUND ...] [-optPARG ...]"
+    ++ " [-x LANG] [-fjvm-target=N] [-fjvm-cp PATH]"
+    ++ " [--cabal-jvm-sources F.cabal | --cabal-file F.cabal]"
+    ++ " [--cabal-flag=NAME[=BOOL]] [-fFLAG | -f-FLAG] [--flags=FLAGS]"
+    ++ " [--print-cabal-jvm-sources F.cabal]"
     ++ " [-o OUT.jar] [-odir DIR] [--make-lib-jar | -shared] [-iDIR | -i DIR]"
     ++ " [--jstg-out DIR|-] [-ddump-jstg]"
-    ++ " [--repo-root DIR] [--help] [--version] <Src1.hs|Src1.lhs|Doc1.jstg.json|Cls1.class|-> [...]"
+    ++ " [--repo-root DIR] [--help] [--version] <Src1.hs|Src1.lhs|Doc1.jstg.json|Cls1.class|Src.java|Lib.jar|-> [...]"
 
 -- | Where a one-shot pipeline stops (@UNIFIED-DESIGN.md@ §3):
 -- 'StopPreprocess' (@-E@) stops after preprocessing, 'StopClasses'
@@ -107,10 +123,21 @@ data Options = Options
   , optExtraArgs :: ![String]
   , optOdir :: !(Maybe FilePath)
   , optLib :: !Bool
+  , optJvmTarget :: !String
+  , optJvmCp :: ![FilePath]
+  , optCabalFiles :: ![FilePath]
+  , optCabalAbi :: !(Maybe String)
+  , optCabalOs :: !(Maybe String)
+  , optCabalFlags :: ![(String, Bool)]
+  , optTargetTriple :: !(Maybe String)
+  , optPrintCabal :: !(Maybe FilePath)
+  , optXPending :: !(Maybe String)
+  , optXOverrides :: ![(FilePath, String)]
   } deriving (Show, Eq)
 
 emptyOptions :: Options
 emptyOptions = Options False Nothing False [] Nothing [] "-O1" Nothing False StopLink False [] Nothing False
+  "25" [] [] Nothing Nothing [] Nothing Nothing Nothing []
 
 -- | The CPP macro a @-D@/@-U@ flag names: the symbol before an
 -- optional @=@ value.
@@ -152,11 +179,141 @@ checkCombinedCppArgs (arg : rest)
         Right _ -> checkCombinedCppArgs rest
   | otherwise = checkCombinedCppArgs rest
 
+-- | Validate an @-x@ language override: one of the unified
+-- driver input languages, or @none@ to return to suffix dispatch.
+parseXLang :: String -> Either String (Maybe String)
+parseXLang raw = case map toLower raw of
+  "hs" -> Right (Just "hs")
+  "lhs" -> Right (Just "lhs")
+  "c" -> Right (Just "c")
+  "jstg" -> Right (Just "jstg")
+  "j" -> Right (Just "j")
+  "class" -> Right (Just "class")
+  "jar" -> Right (Just "jar")
+  "java" -> Right (Just "java")
+  "cabal" -> Right (Just "cabal")
+  "none" -> Right Nothing
+  _ -> Left ("unknown -x language: " ++ raw ++ " (want hs, lhs, c, jstg, j, class, jar, java, cabal or none)")
+
+-- | Validate @-fjvm-target=<N>@: digits only and @N >= 25@ (the
+-- Java 25 baseline).
+parseJvmTarget :: String -> Either String String
+parseJvmTarget raw
+  | null raw = Left "-fjvm-target needs a release (for example -fjvm-target=25)"
+  | not (all isDigit raw) =
+      Left ("bad -fjvm-target=<N> (want a Java release >= 25): " ++ raw)
+  | length raw == 1 || (length raw == 2 && raw < "25") =
+      Left ("bad -fjvm-target=<N> (releases below 25 are refused): " ++ raw)
+  | otherwise = Right raw
+
+-- | Validate @--cabal-flag=<name>[=<bool>]@: a bare name means true.
+parseCabalFlag :: String -> Either String (String, Bool)
+parseCabalFlag raw = case break (== '=') raw of
+  (name, [])
+    | validFlagName name -> Right (name, True)
+  (name, '=' : val)
+    | validFlagName name -> case map toLower val of
+        lowered
+          | lowered `elem` ["true", "1"] -> Right (name, True)
+          | lowered `elem` ["false", "0"] -> Right (name, False)
+          | otherwise -> Left ("bad --cabal-flag=<name>[=<bool>] (bool wants true or false): " ++ raw)
+  _ -> Left ("bad --cabal-flag=<name>[=<bool>]: " ++ raw)
+  where
+    validFlagName name =
+      not (null name) && all (\c -> isAlphaNum c || c == '_' || c == '-') name
+
+-- | Validate a @-f<flag>@\/@-f-<flag>@ spelling: a leading @-@
+-- disables, otherwise enables. A bare @-f@ needs a separate name.
+parseDashFFlag :: String -> Either String (String, Bool)
+parseDashFFlag raw = case raw of
+  [] -> Left "-f needs a flag (for example -fdebug or -f-debug)"
+  ('-' : name) -> case validFlagName name of
+    True -> Right (name, False)
+    False -> Left ("bad -f flag (want -f<name> or -f-<name>): -f" ++ raw)
+  ('+' : name) -> case validFlagName name of
+    True -> Right (name, True)
+    False -> Left ("bad -f flag (want -f<name> or -f-<name>): -f" ++ raw)
+  _ -> case validFlagName raw of
+    True -> Right (raw, True)
+    False -> Left ("bad -f flag (want -f<name> or -f-<name>): -f" ++ raw)
+  where
+    validFlagName name =
+      not (null name) && all (\c -> isAlphaNum c || c == '_' || c == '-') name
+
+-- | Validate a @--flags=<list>@ value: comma\/space-separated flag
+-- tokens where a leading @-@ disables and a leading @+@ (or none)
+-- enables (for example @--flags="foo -bar"@).
+parseFlagsValue :: String -> Either String [(String, Bool)]
+parseFlagsValue raw =
+  case tokens of
+    [] -> Left "--flags needs a flag list (for example --flags=\"foo -bar\")"
+    _ -> mapM toPair tokens
+  where
+    tokens = words (map (\c -> if c == ',' then ' ' else c) raw)
+    toPair tok = case tok of
+      [] -> Left "--flags carries an empty flag"
+      ('-' : name) -> case validFlagName name of
+        True -> Right (name, False)
+        False -> Left ("bad --flags entry (want [+-]<name>): " ++ tok)
+      ('+' : name) -> case validFlagName name of
+        True -> Right (name, True)
+        False -> Left ("bad --flags entry (want [+-]<name>): " ++ tok)
+      _ -> case validFlagName tok of
+        True -> Right (tok, True)
+        False -> Left ("bad --flags entry (want [+-]<name>): " ++ tok)
+    validFlagName name =
+      not (null name) && all (\c -> isAlphaNum c || c == '_' || c == '-') name
+
+-- | A path-valued flag argument: non-empty and never dash-leading
+-- (so a following flag is never swallowed as the value).
+needPathArg :: String -> String -> String -> Either String String
+needPathArg flag example raw
+  | null raw = Left (flag ++ " needs a value (for example " ++ example ++ ")")
+  | "-" `isPrefixOf` raw = Left (flag ++ " needs a value (for example " ++ example ++ ")")
+  | otherwise = Right raw
+
+-- | The effective input kind of a positional file: an @-x@ override
+-- wins over the suffix (@jstg@ covers @.jstg@ and @.jstg.json@;
+-- @lhs@ is literate Haskell, either via @-x lhs@ or a @.lhs@
+-- suffix; @hs@ is plain Haskell), @class@ covers @.class@,
+-- @.link.json@ and @entry.json@.
+inputKindOf :: Options -> FilePath -> String
+inputKindOf opts path = case lookup path (optXOverrides opts) of
+  Just lang -> map toLower lang
+  Nothing
+    | isJstgInput path -> "jstg"
+    | ".lhs" `isSuffixOf` map toLower path -> "lhs"
+    | isHsInput path -> "hs"
+    | ".link.json" `isSuffixOf` path -> "class"
+    | takeFileName path == "entry.json" -> "class"
+    | isClassInput path -> "class"
+    | isJavaInput path -> "java"
+    | isJarInput path -> "jar"
+    | isCabalInput path -> "cabal"
+    | ".c" `isSuffixOf` path -> "c"
+    | otherwise -> "unknown"
+
+-- | Whether a kind is a Haskell source kind (plain @hs@ or
+-- literate @lhs@): every site that accepts Haskell sources accepts
+-- both.
+isHaskellKind :: String -> Bool
+isHaskellKind kind = kind == "hs" || kind == "lhs"
+
+-- | Whether a positional input is literate Haskell: @-x lhs@ or a
+-- @.lhs@ suffix. Such inputs are unliterated before preprocessing
+-- and before reaching the frontend, whatever the file name.
+inputIsLhs :: Options -> FilePath -> Bool
+inputIsLhs opts path = inputKindOf opts path == "lhs"
+
 parseArgs :: [String] -> Either String Options
 parseArgs = go emptyOptions
   where
     go :: Options -> [String] -> Either String Options
     go opts [] = case optSources opts of
+      -- A Cabal query or Cabal-resolved compile needs no positional
+      -- inputs: the @.cabal@ file supplies the @jvm-sources@.
+      [] | isJust (optPrintCabal opts) -> checkStopCombo opts
+      [] | not (null (optCabalFiles opts)) -> checkStopCombo opts
       [] -> Left "no source files given"
       _ -> checkStopCombo opts
     go opts ("--prune" : rest) = go (opts { optPrune = True }) rest
@@ -218,6 +375,48 @@ parseArgs = go emptyOptions
       | "-" `isPrefixOf` dir = Left "-I needs a directory"
       | otherwise = go (opts { optIncludes = optIncludes opts ++ [dir] }) rest
     go _ ("-I" : []) = Left "-I needs a directory"
+    go opts ("-x" : lang : rest) = case parseXLang lang of
+      Left why -> Left why
+      Right mLang -> go (opts { optXPending = mLang }) rest
+    go _ ("-x" : []) = Left "-x needs a language (for example -x java)"
+    go opts ("-fjvm-target" : rel : rest) = case parseJvmTarget rel of
+      Left why -> Left why
+      Right val -> go (opts { optJvmTarget = val }) rest
+    go _ ("-fjvm-target" : []) = Left "-fjvm-target needs a release (for example -fjvm-target=25)"
+    go opts ("-fjvm-cp" : path : rest) = case needPathArg "-fjvm-cp" "libs/extra.jar" path of
+      Left why -> Left why
+      Right val -> go (opts { optJvmCp = optJvmCp opts ++ [val] }) rest
+    go _ ("-fjvm-cp" : []) = Left "-fjvm-cp needs a path"
+    go _ ("--target" : _ : _) = Left "refuses --target: bindist identity comes from the program name (jvm-unknown-java25-ghc is vanilla, jvm-unknown-java25-graal-ghc is graal, jvm-unknown-java25-prof-ghc is prof); neither lets the vanilla compiler swap the file in with a flag"
+    go _ ("--target" : []) = Left "refuses --target: bindist identity comes from the program name (jvm-unknown-java25-ghc is vanilla, jvm-unknown-java25-graal-ghc is graal, jvm-unknown-java25-prof-ghc is prof); neither lets the vanilla compiler swap the file in with a flag"
+    go opts ("--cabal-jvm-sources" : file : rest) = case needPathArg "--cabal-jvm-sources" "pkg.cabal" file of
+      Left why -> Left why
+      Right val -> go (opts { optCabalFiles = optCabalFiles opts ++ [val] }) rest
+    go _ ("--cabal-jvm-sources" : []) = Left "--cabal-jvm-sources needs a .cabal file"
+    go opts ("--cabal-file" : file : rest) = case needPathArg "--cabal-file" "pkg.cabal" file of
+      Left why -> Left why
+      Right val -> go (opts { optCabalFiles = optCabalFiles opts ++ [val] }) rest
+    go _ ("--cabal-file" : []) = Left "--cabal-file needs a .cabal file"
+    go opts ("--print-cabal-jvm-sources" : file : rest) = case needPathArg "--print-cabal-jvm-sources" "pkg.cabal" file of
+      Left why -> Left why
+      Right val -> go (opts { optPrintCabal = Just val }) rest
+    go _ ("--print-cabal-jvm-sources" : []) = Left "--print-cabal-jvm-sources needs a .cabal file"
+    go _ ("--cabal-abi" : _ : _) = Left "refuses --cabal-abi: bindist identity comes from the program name (jvm-unknown-java25-ghc is vanilla, jvm-unknown-java25-graal-ghc is graal, jvm-unknown-java25-prof-ghc is prof); neither lets the vanilla compiler swap the file in with a flag"
+    go _ ("--cabal-abi" : []) = Left "refuses --cabal-abi: bindist identity comes from the program name (jvm-unknown-java25-ghc is vanilla, jvm-unknown-java25-graal-ghc is graal, jvm-unknown-java25-prof-ghc is prof); neither lets the vanilla compiler swap the file in with a flag"
+    go _ ("--cabal-os" : _ : _) = Left "refuses --cabal-os: bindist identity comes from the program name (jvm-unknown-java25-ghc is vanilla, jvm-unknown-java25-graal-ghc is graal, jvm-unknown-java25-prof-ghc is prof); neither lets the vanilla compiler swap the file in with a flag"
+    go _ ("--cabal-os" : []) = Left "refuses --cabal-os: bindist identity comes from the program name (jvm-unknown-java25-ghc is vanilla, jvm-unknown-java25-graal-ghc is graal, jvm-unknown-java25-prof-ghc is prof); neither lets the vanilla compiler swap the file in with a flag"
+    go opts ("--cabal-flag" : flag : rest) = case parseCabalFlag flag of
+      Left why -> Left why
+      Right pair -> go (opts { optCabalFlags = pair : optCabalFlags opts }) rest
+    go _ ("--cabal-flag" : []) = Left "--cabal-flag needs a flag (for example --cabal-flag=debug)"
+    go opts ("-f" : name : rest) = case parseDashFFlag name of
+      Left why -> Left why
+      Right pair -> go (opts { optCabalFlags = pair : optCabalFlags opts }) rest
+    go _ ("-f" : []) = Left "-f needs a flag (for example -fdebug or -f-debug)"
+    go opts ("--flags" : val : rest) = case parseFlagsValue val of
+      Left why -> Left why
+      Right pairs -> go (opts { optCabalFlags = reverse pairs ++ optCabalFlags opts }) rest
+    go _ ("--flags" : []) = Left "--flags needs a flag list (for example --flags=\"foo -bar\")"
     go opts (arg : rest)
       | arg == "-o" = Left "-o needs an output file"
       | arg == "-i" = Left "-i needs a directory"
@@ -248,9 +447,69 @@ parseArgs = go emptyOptions
           go (opts { optIncludes = optIncludes opts ++ [drop 2 arg] }) rest
       | "-I" `isPrefixOf` arg && length arg > 2 =
           go (opts { optIncludes = optIncludes opts ++ [drop 2 arg] }) rest
+      -- Attached @-x@, JVM and Cabal forms precede the generic
+      -- @--@ refusal below (@--target=@ starts with @--@).
+      | "-x" `isPrefixOf` arg && length arg > 2 =
+          case parseXLang (drop 2 arg) of
+            Left why -> Left why
+            Right mLang -> go (opts { optXPending = mLang }) rest
+      | "--target=" `isPrefixOf` arg =
+          Left "refuses --target: bindist identity comes from the program name (jvm-unknown-java25-ghc is vanilla, jvm-unknown-java25-graal-ghc is graal, jvm-unknown-java25-prof-ghc is prof); neither lets the vanilla compiler swap the file in with a flag"
+      | "-fjvm-target=" `isPrefixOf` arg =
+          case parseJvmTarget (drop 13 arg) of
+            Left why -> Left why
+            Right val -> go (opts { optJvmTarget = val }) rest
+      | "-fjvm-target" `isPrefixOf` arg && length arg > 12 =
+          case parseJvmTarget (drop 12 arg) of
+            Left why -> Left why
+            Right val -> go (opts { optJvmTarget = val }) rest
+      | "-fjvm-cp=" `isPrefixOf` arg =
+          case needPathArg "-fjvm-cp" "libs/extra.jar" (drop 9 arg) of
+            Left why -> Left why
+            Right val -> go (opts { optJvmCp = optJvmCp opts ++ [val] }) rest
+      | "-fjvm-cp" `isPrefixOf` arg && length arg > 8 =
+          case needPathArg "-fjvm-cp" "libs/extra.jar" (drop 8 arg) of
+            Left why -> Left why
+            Right val -> go (opts { optJvmCp = optJvmCp opts ++ [val] }) rest
+      | "--cabal-jvm-sources=" `isPrefixOf` arg =
+          case needPathArg "--cabal-jvm-sources" "pkg.cabal" (drop 20 arg) of
+            Left why -> Left why
+            Right val -> go (opts { optCabalFiles = optCabalFiles opts ++ [val] }) rest
+      | "--cabal-file=" `isPrefixOf` arg =
+          case needPathArg "--cabal-file" "pkg.cabal" (drop 13 arg) of
+            Left why -> Left why
+            Right val -> go (opts { optCabalFiles = optCabalFiles opts ++ [val] }) rest
+      | "--print-cabal-jvm-sources=" `isPrefixOf` arg =
+          case needPathArg "--print-cabal-jvm-sources" "pkg.cabal" (drop 26 arg) of
+            Left why -> Left why
+            Right val -> go (opts { optPrintCabal = Just val }) rest
+      | "--cabal-abi=" `isPrefixOf` arg =
+          Left "refuses --cabal-abi: bindist identity comes from the program name (jvm-unknown-java25-ghc is vanilla, jvm-unknown-java25-graal-ghc is graal, jvm-unknown-java25-prof-ghc is prof); neither lets the vanilla compiler swap the file in with a flag"
+      | "--cabal-os=" `isPrefixOf` arg =
+          Left "refuses --cabal-os: bindist identity comes from the program name (jvm-unknown-java25-ghc is vanilla, jvm-unknown-java25-graal-ghc is graal, jvm-unknown-java25-prof-ghc is prof); neither lets the vanilla compiler swap the file in with a flag"
+      | "--cabal-flag=" `isPrefixOf` arg =
+          case parseCabalFlag (drop 13 arg) of
+            Left why -> Left why
+            Right pair -> go (opts { optCabalFlags = pair : optCabalFlags opts }) rest
+      | "--flags=" `isPrefixOf` arg =
+          case parseFlagsValue (drop 8 arg) of
+            Left why -> Left why
+            Right pairs -> go (opts { optCabalFlags = reverse pairs ++ optCabalFlags opts }) rest
+      | "-f" `isPrefixOf` arg && length arg > 2
+      , not ("-fjvm-" `isPrefixOf` arg) =
+          case parseDashFFlag (drop 2 arg) of
+            Left why -> Left why
+            Right pair -> go (opts { optCabalFlags = pair : optCabalFlags opts }) rest
       | "--" `isPrefixOf` arg = Left ("unknown flag: " ++ arg)
       | "-" `isPrefixOf` arg && length arg > 1 = Left ("unknown flag: " ++ arg)
-      | otherwise = go (opts { optSources = optSources opts ++ [arg] }) rest
+      | otherwise = go
+          (opts
+            { optSources = optSources opts ++ [arg]
+            , optXOverrides = case optXPending opts of
+                Nothing -> optXOverrides opts
+                Just lang -> (arg, lang) : optXOverrides opts
+            })
+          rest
     -- | A preprocessing stop composes with no later phase: JSTG
     -- emission, dumps and library-archive requests contradict it.
     checkStopCombo :: Options -> Either String Options
@@ -432,15 +691,14 @@ readStdinInput inputs
 -- @.jstg@ / @.jstg.json@ files are read and validated, and @-@
 -- contributes the stdin bytes. Returns @fileName@-sorted
 -- @(\<Module\>.jstg.json, bytes)@ pairs.
-gatherJstgDocs :: PureEnvelopeToJarSpec -> [FilePath] -> Maybe BS.ByteString -> IO (Either String [(FilePath, BS.ByteString)])
-gatherJstgDocs spec inputs mStdin = do
-  let isJstg = isJstgInput
-      isHs = isHsInput
-  case [p | p <- inputs, p /= "-", not (isJstg p), not (isHs p)] of
+gatherJstgDocs :: PureEnvelopeToJarSpec -> Options -> [FilePath] -> Maybe BS.ByteString -> IO (Either String [(FilePath, BS.ByteString)])
+gatherJstgDocs spec opts inputs mStdin = do
+  let kindOf = inputKindOf opts
+  case [p | p <- inputs, p /= "-", kindOf p `notElem` ["hs", "lhs", "jstg"]] of
     (bad : _) -> return (Left ("pure envelope-to-jar: unsupported input file extension: " ++ bad))
     [] -> do
-      let hsFiles = [p | p <- inputs, p /= "-", isHs p]
-          jstgFiles = [p | p <- inputs, isJstg p]
+      let hsFiles = [p | p <- inputs, p /= "-", isHaskellKind (kindOf p)]
+          jstgFiles = [p | p <- inputs, kindOf p == "jstg"]
       stdinDocs <- case ("-" `elem` inputs, mStdin) of
         (False, _) -> return (Right [] :: Either String [(String, BS.ByteString)])
         (True, Just bs) -> return (Right [("stdin", bs)])
@@ -458,7 +716,7 @@ gatherJstgDocs spec inputs mStdin = do
             Right filePairs -> do
               hsResult <- if null hsFiles
                 then return (Right [])
-                else emitJstgForSourcesPure spec hsFiles
+                else emitJstgForSourcesWithPure spec [(p, inputIsLhs opts p) | p <- hsFiles]
               case hsResult of
                 Left why -> return (Left why)
                 Right emitted -> do
@@ -471,6 +729,188 @@ gatherJstgDocs spec inputs mStdin = do
                       case nub mods == mods of
                         False -> return (Left "pure jstg-emit: duplicate module across JSTG documents")
                         True -> return (Right (sortOn fst [(modName <.> "jstg.json", canonical) | (modName, canonical) <- flat]))
+
+-- ------------------------------------------------------------ Cabal jvm-sources expansion
+
+-- | The Cabal target selection carried by the parsed options.
+optionsTargetSel :: Options -> CabalTargetSel
+optionsTargetSel opts = CabalTargetSel
+  { selTriple = optTargetTriple opts
+  , selAbi = optCabalAbi opts
+  , selOs = optCabalOs opts
+  , selFlags = optCabalFlags opts
+  }
+
+-- | Resolve the driver target for Cabal condition evaluation from
+-- the bindist program identity: @GHC_JVM_ARGV0@ when the daemon
+-- forwards the client program name, otherwise @getProgName@
+-- (which preserves a @jvm-unknown-java25-graal-ghc@ symlink
+-- basename), falling back to the executable path. A basename
+-- containing @java25-graal@ selects graal, @java25-prof@ selects
+-- prof, otherwise vanilla.
+resolveOptionsTarget :: Options -> IO CabalTarget
+resolveOptionsTarget opts = do
+  mForwarded <- lookupEnv "GHC_JVM_ARGV0"
+  progResult <- try getProgName :: IO (Either IOException String)
+  exeResult <- try getExecutablePath :: IO (Either IOException FilePath)
+  let argv0 = case mForwarded of
+        Just s | not (null s) -> s
+        _ -> case progResult of
+          Right prog | not (null prog) -> prog
+          _ -> case exeResult of
+            Right exe -> exe
+            Left _ -> ""
+  resolveCabalTarget (optionsTargetSel opts) argv0
+
+-- | Expand the @.cabal@ inputs (positional @.cabal@ files plus
+-- @--cabal-jvm-sources@\/@--cabal-file@ flags) into @.java@ source
+-- files and @(rowPath, diskPath)@ prebuilt @.class@ pairs, where the
+-- row path is the entry relative to its @.cabal@ file's directory
+-- (the Java package hierarchy the entry names).
+expandCabalInputs :: Options -> IO (Either String ([FilePath], [(FilePath, FilePath)]))
+expandCabalInputs opts = do
+  let positionalCabal = [p | p <- optSources opts, inputKindOf opts p == "cabal"]
+      cabalFiles = optCabalFiles opts ++ positionalCabal
+  case cabalFiles of
+    [] -> return (Right ([], []))
+    _ -> do
+      target <- resolveOptionsTarget opts
+      results <- forM cabalFiles $ \cab -> do
+        entries <- resolveCabalJvmSources cab target
+        case entries of
+          Left why -> return (Left why :: Either String ([FilePath], String))
+          Right paths -> return (Right (paths, takeDirectory cab))
+      case sequence results of
+        Left why -> return (Left why)
+        Right nested ->
+          let javaFiles =
+                [ path
+                | (paths, _) <- nested
+                , path <- paths
+                , ".java" `isSuffixOf` map toLower path
+                ]
+              classPairs =
+                [ (rowPath base path, path)
+                | (paths, base) <- nested
+                , path <- paths
+                , ".class" `isSuffixOf` map toLower path
+                ]
+          in return (Right (javaFiles, classPairs))
+  where
+    rowPath :: FilePath -> FilePath -> FilePath
+    rowPath base disk
+      | not (null base), base /= ".", (base </> "") `isPrefixOf` disk =
+          drop (length base + 1) disk
+      | "/" `isPrefixOf` disk = takeFileName disk
+      | otherwise = disk
+
+-- | Compile the JVM extra rows for a @-c@ or link job: @.jar@
+-- inputs contribute their entries, Cabal @.class@ pairs are read at
+-- their binary class paths, and @.java@ files are compiled with
+-- @javac --release < -fjvm-target>@. Before invoking @javac@, all
+-- accompanying prebuilt @.class@ files (Cabal and positional) are
+-- staged into a temporary classpath directory at their true
+-- @\<binary\>.class@ paths, and that directory (plus @.jar@ inputs,
+-- directory inputs and @-fjvm-cp@ entries) joins the @javac@
+-- classpath. Returns the combined rows in a deterministic order.
+resolveJvmExtraRows
+  :: PureEnvelopeToJarSpec
+  -> Options
+  -> [FilePath]
+  -> [(FilePath, FilePath)]
+  -> [FilePath]
+  -> [FilePath]
+  -> IO (Either JobError [(FilePath, BS.ByteString)])
+resolveJvmExtraRows spec opts javaFiles classPairs jarInputs cpDirs = do
+  jarResult <- collectJarRowsPure jarInputs
+  case jarResult of
+    Left why -> return (Left (JobFailed why))
+    Right jarRows -> do
+      classResult <- readPrebuiltClassRowsPure classPairs
+      case classResult of
+        Left why -> return (Left (JobFailed why))
+        Right cabalClassRows -> case javaFiles of
+          [] -> return (Right (jarRows ++ cabalClassRows))
+          _ -> do
+            dirInputs <- filterM doesDirectoryExist cpDirs
+            let positionalClassFiles =
+                  [ p
+                  | p <- cpDirs
+                  , ".class" `isSuffixOf` map toLower p
+                  ]
+            posResult <- readPrebuiltClassRowsPure [(p, p) | p <- positionalClassFiles]
+            case posResult of
+              Left why
+                | null positionalClassFiles -> stageAndCompile jarRows cabalClassRows [] dirInputs
+                | otherwise -> return (Left (JobFailed why))
+              Right positionalRows -> stageAndCompile jarRows cabalClassRows positionalRows dirInputs
+  where
+    stageAndCompile jarRows cabalClassRows positionalRows dirInputs = do
+      let stagingRows = cabalClassRows ++ positionalRows
+      case stagingRows of
+        [] -> do
+          javaResult <- compileJavaSourcesPure spec (optJvmTarget opts) (optJvmCp opts)
+            (jarInputs ++ dirInputs) javaFiles
+          case javaResult of
+            Left why -> return (Left (JobFailed why))
+            Right javaRows -> return (Right (jarRows ++ cabalClassRows ++ javaRows))
+        _ -> do
+          stageResult <- try mintStageDir :: IO (Either IOException FilePath)
+          case stageResult of
+            Left err -> return (Left (JobFailed ("cannot create javac classpath stage: " ++ show err)))
+            Right stageTmp -> do
+              writeResult <- writeStagingRows stageTmp stagingRows
+              case writeResult of
+                Left why -> do
+                  _ <- try (removeDirectoryRecursive stageTmp) :: IO (Either IOException ())
+                  return (Left (JobFailed why))
+                Right _ -> do
+                  javaResult <- compileJavaSourcesPure spec (optJvmTarget opts) (optJvmCp opts)
+                    (jarInputs ++ dirInputs ++ [stageTmp]) javaFiles
+                  _ <- try (removeDirectoryRecursive stageTmp) :: IO (Either IOException ())
+                  case javaResult of
+                    Left why -> return (Left (JobFailed why))
+                    Right javaRows -> return (Right (jarRows ++ cabalClassRows ++ javaRows))
+    mintStageDir :: IO FilePath
+    mintStageDir = do
+      tmp <- getTemporaryDirectory
+      (path, handle) <- openTempFile tmp "ghc-jvm-javac-cp"
+      hClose handle
+      removeFile path
+      createDirectory path
+      return path
+    writeStagingRows :: FilePath -> [(FilePath, BS.ByteString)] -> IO (Either String ())
+    writeStagingRows stage rows = do
+      results <- forM rows $ \(rel, bytes) -> do
+        case isSafeRowPath rel of
+          False -> return (Left ("refuses unsafe classpath row: " ++ rel) :: Either String ())
+          True -> do
+            let full = stage </> rel
+            mkResult <- try (createDirectoryIfMissing True (takeDirectory full)) :: IO (Either IOException ())
+            case mkResult of
+              Left err -> return (Left ("cannot create classpath stage dir: " ++ show err) :: Either String ())
+              Right _ -> do
+                wResult <- try (BS.writeFile full bytes) :: IO (Either IOException ())
+                case wResult of
+                  Left err -> return (Left ("cannot stage classpath row " ++ rel ++ ": " ++ show err) :: Either String ())
+                  Right _ -> return (Right ())
+      case [why | Left why <- results] of
+        (why : _) -> return (Left why)
+        [] -> return (Right ())
+
+-- | Print the resolved @jvm-sources@ entries of
+-- @--print-cabal-jvm-sources@ (one path per line) without compiling.
+runPrintCabalJob :: Options -> IO (Either JobError (Maybe BS.ByteString, Bool))
+runPrintCabalJob opts = case optPrintCabal opts of
+  Nothing -> return (Left (JobUsage "no --print-cabal-jvm-sources file given"))
+  Just cab -> do
+    target <- resolveOptionsTarget opts
+    result <- resolveCabalJvmSources cab target
+    case result of
+      Left why -> return (Left (JobFailed why))
+      Right paths -> case encodeUtf8 (unlines paths) of
+        Left why -> return (Left (JobFailed ("cannot encode cabal entries: " ++ why)))
+        Right bytes -> return (Right (Just bytes, False))
 
 -- | Write gathered JSTG documents into a directory.
 writeDocs :: FilePath -> [(FilePath, BS.ByteString)] -> IO (Either String ())
@@ -635,7 +1075,7 @@ runPreprocessJob spec clientCwd opts = do
   case dirs of
     (bad : _) ->
       return (Left (JobUsage ("-E takes Haskell source files, not directories: " ++ bad)))
-    [] -> case [p | p <- inputs, not (isHsInput p)] of
+    [] -> case [p | p <- inputs, not (isHaskellKind (inputKindOf opts p))] of
       (bad : _) ->
         return (Left (JobUsage ("-E stops after preprocessing Haskell sources; unsupported input: " ++ bad)))
       [] -> case (inputs, optOut opts) of
@@ -669,8 +1109,12 @@ runPreprocessJob spec clientCwd opts = do
         Right bytes -> case decodeNameBytes bytes of
           Left why -> return (Left ("source file is not valid UTF-8: " ++ path ++ ": " ++ why))
           Right content -> do
-            let unlit = unlitSource path content
-            processed <- if optCpp cppOpts || hasCppPragma path content
+            -- Literate Haskell is decided by the input kind (@-x
+            -- lhs@ or a @.lhs@ suffix), never by the file-name
+            -- suffix alone, so bird tracks in @input.txt@ unlit.
+            let isLhs = inputIsLhs cppOpts path
+                unlit = unlitForLhs isLhs content
+            processed <- if optCpp cppOpts || hasCppPragmaFor isLhs content
               then runCPreprocessor cppSpec cppOpts path clientCwd unlit
               else return (Right unlit)
             case processed of
@@ -698,8 +1142,30 @@ classOutputDir opts = case optOdir opts of
     normDir "" = "."
     normDir d = d
 
+-- | Whether a row path is safe to stage under @-odir@: nonempty,
+-- no leading @/@, no backslash, no NUL, and no empty, @.@ or @..@
+-- segments, so @output/../Support.class@ can never escape @-odir@.
+isSafeRowPath :: FilePath -> Bool
+isSafeRowPath rel =
+  not (null rel)
+    && not ("/" `isPrefixOf` rel)
+    && '\\' `notElem` rel
+    && '\0' `notElem` rel
+    && not (any null segs)
+    && not (any (`elem` [".", ".."]) segs)
+  where
+    segs = splitSlash rel
+    splitSlash [] = [""]
+    splitSlash ('/' : rest) = "" : splitSlash rest
+    splitSlash (c : rest) = case splitSlash rest of
+      piece : pieces -> (c : piece) : pieces
+      [] -> [[c]]
+
 -- | Write Class-phase product rows, creating parent directories
--- (the entry record travels under @META-INF/ghcjvm/@).
+-- (the entry record travels under @META-INF/ghcjvm/@). Every row
+-- path is confined to the output directory: absolute paths, @..@
+-- segments and other unsafe rows refuse instead of escaping
+-- @-odir@.
 writeClassRows :: FilePath -> [(FilePath, BS.ByteString)] -> IO (Either JobError ())
 writeClassRows dir rows = do
   mkResult <- try (createDirectoryIfMissing True dir) :: IO (Either IOException ())
@@ -707,15 +1173,18 @@ writeClassRows dir rows = do
     Left err -> return (Left (JobFailed ("cannot create class output dir " ++ dir ++ ": " ++ show err)))
     Right _ -> do
       results <- forM rows $ \(rel, bytes) -> do
-        let path = dir </> rel
-        mkParent <- try (createDirectoryIfMissing True (takeDirectory path)) :: IO (Either IOException ())
-        case mkParent of
-          Left err -> return (Left (JobFailed ("cannot create output dir: " ++ show err)) :: Either JobError ())
-          Right _ -> do
-            writeResult <- try (BS.writeFile path bytes) :: IO (Either IOException ())
-            case writeResult of
-              Left err -> return (Left (JobFailed ("cannot write " ++ path ++ ": " ++ show err)) :: Either JobError ())
-              Right _ -> return (Right ())
+        case isSafeRowPath rel of
+          False -> return (Left (JobFailed ("refuses unsafe row path (would escape -odir): " ++ rel)) :: Either JobError ())
+          True -> do
+            let path = dir </> rel
+            mkParent <- try (createDirectoryIfMissing True (takeDirectory path)) :: IO (Either IOException ())
+            case mkParent of
+              Left err -> return (Left (JobFailed ("cannot create output dir: " ++ show err)) :: Either JobError ())
+              Right _ -> do
+                writeResult <- try (BS.writeFile path bytes) :: IO (Either IOException ())
+                case writeResult of
+                  Left err -> return (Left (JobFailed ("cannot write " ++ path ++ ": " ++ show err)) :: Either JobError ())
+                  Right _ -> return (Right ())
       case [why | Left why <- results] of
         (why : _) -> return (Left why)
         [] -> return (Right ())
@@ -736,62 +1205,95 @@ runClassesJob
   -> IO (Either JobError (Maybe BS.ByteString, Bool))
 runClassesJob spec _clientCwd opts mStdin = do
   let inputs = optSources opts
+      kindOf = inputKindOf opts
       classOutDir = classOutputDir opts
   dirs <- filterM doesDirectoryExist inputs
   case dirs of
     (bad : _) ->
       return (Left (JobUsage ("-c takes source files, not directories: " ++ bad)))
-    [] -> case [p | p <- inputs, isClassInput p] of
+    [] -> case [p | p <- inputs, kindOf p == "class"] of
       (bad : _) ->
         return (Left (JobUsage ("-c with .class inputs is already past the Class phase; drop -c to link them: " ++ bad)))
-      [] -> do
-        docsResult <- gatherJstgDocs spec inputs mStdin
-        case docsResult of
-          Left why -> return (Left (JobFailed why))
-          Right docs -> case optJstgOut opts of
-            Just "-" -> do
-              let payload = BS.concat [ensureNewline bytes | (_, bytes) <- docs]
-              -- @optOutGiven@: without @-o@ the JSTG stop wins and
-              -- no classes are emitted. Class emission never touches
-              -- the boot cache.
-              if optOutGiven opts
-                then emitClasses payload docs
-                else return (Right (Just payload, False))
-            Just dir -> do
-              mkResult <- try (createDirectoryIfMissing True dir) :: IO (Either IOException ())
-              case mkResult of
-                Left err -> return (Left (JobFailed ("cannot create JSTG output dir " ++ dir ++ ": " ++ show err)))
-                Right _ -> do
-                  writeResult <- writeDocs dir docs
-                  case writeResult of
-                    Left why -> return (Left (JobFailed why))
-                    Right _ -> if optOutGiven opts
-                      then emitClasses BS.empty docs
-                      else return (Right (Nothing, False))
-            Nothing
-              | optDumpJstg opts -> do
-                  mkResult <- try (createDirectoryIfMissing True classOutDir) :: IO (Either IOException ())
-                  case mkResult of
-                    Left err -> return (Left (JobFailed ("cannot create JSTG dump dir " ++ classOutDir ++ ": " ++ show err)))
-                    Right _ -> do
-                      writeResult <- writeDocs classOutDir docs
-                      case writeResult of
-                        Left why -> return (Left (JobFailed why))
-                        Right _ -> emitClasses BS.empty docs
-              | otherwise -> emitClasses BS.empty docs
-  where
-    emitClasses :: BS.ByteString -> [(FilePath, BS.ByteString)] -> IO (Either JobError (Maybe BS.ByteString, Bool))
-    emitClasses payload docs = do
-      case parseJstgDocsPure "pure jstg-to-jar: " docs of
-        Left why -> return (Left (JobFailed why))
-        Right flat -> do
-          envsResult <- stageJstgDocsToEnvelopesPure spec flat
-          case envsResult of
-            Left why -> return (Left (JobFailed why))
-            Right envs -> case envelopesToClassRows False envs of
+      [] -> case [p | p <- inputs, kindOf p == "jar"] of
+        (bad : _) ->
+          return (Left (JobUsage ("-c with .jar inputs is already past the Class phase; drop -c to link them: " ++ bad)))
+        [] -> case [p | p <- inputs, p /= "-", kindOf p `elem` ["unknown", "j", "c"]] of
+          (bad : _) ->
+            return (Left (JobFailed ("pure envelope-to-jar: unsupported input file extension: " ++ bad)))
+          [] -> do
+            cabalResult <- expandCabalInputs opts
+            case cabalResult of
               Left why -> return (Left (JobFailed why))
-              Right rows -> do
-                writeResult <- writeClassRows (classOutputDir opts) rows
+              Right (cabalJava, cabalClassPairs) -> do
+                let javaFiles = [p | p <- inputs, kindOf p == "java"] ++ cabalJava
+                    hjInputs = [p | p <- inputs, p == "-" || kindOf p `elem` ["hs", "lhs", "jstg"]]
+                    pruneWithRows = optPrune opts && (not (null javaFiles) || not (null cabalClassPairs))
+                if pruneWithRows
+                  then return (Left (JobFailed "pure envelope-to-jar: --prune is only supported on pure JSTG/Haskell envelope links (refusing --prune with .java/Cabal jvm-sources inputs)"))
+                  else do
+                    docsResult <- gatherJstgDocs spec opts hjInputs mStdin
+                    case docsResult of
+                      Left why -> return (Left (JobFailed why))
+                      Right docs -> case optJstgOut opts of
+                        Just "-" -> do
+                          let payload = BS.concat [ensureNewline bytes | (_, bytes) <- docs]
+                          -- @optOutGiven@: without @-o@ the JSTG stop wins and
+                          -- no classes are emitted. Class emission never touches
+                          -- the boot cache.
+                          if optOutGiven opts
+                            then emitClasses payload docs javaFiles cabalClassPairs
+                            else return (Right (Just payload, False))
+                        Just dir -> do
+                          mkResult <- try (createDirectoryIfMissing True dir) :: IO (Either IOException ())
+                          case mkResult of
+                            Left err -> return (Left (JobFailed ("cannot create JSTG output dir " ++ dir ++ ": " ++ show err)))
+                            Right _ -> do
+                              writeResult <- writeDocs dir docs
+                              case writeResult of
+                                Left why -> return (Left (JobFailed why))
+                                Right _ -> if optOutGiven opts
+                                  then emitClasses BS.empty docs javaFiles cabalClassPairs
+                                  else return (Right (Nothing, False))
+                        Nothing
+                          | optDumpJstg opts -> do
+                              mkResult <- try (createDirectoryIfMissing True classOutDir) :: IO (Either IOException ())
+                              case mkResult of
+                                Left err -> return (Left (JobFailed ("cannot create JSTG dump dir " ++ classOutDir ++ ": " ++ show err)))
+                                Right _ -> do
+                                  writeResult <- writeDocs classOutDir docs
+                                  case writeResult of
+                                    Left why -> return (Left (JobFailed why))
+                                    Right _ -> emitClasses BS.empty docs javaFiles cabalClassPairs
+                          | otherwise -> emitClasses BS.empty docs javaFiles cabalClassPairs
+  where
+    emitClasses
+      :: BS.ByteString
+      -> [(FilePath, BS.ByteString)]
+      -> [FilePath]
+      -> [(FilePath, FilePath)]
+      -> IO (Either JobError (Maybe BS.ByteString, Bool))
+    emitClasses payload docs javaFiles cabalClassPairs = do
+      envResult <- if null docs
+        then return (Right [] :: Either String [(FilePath, BS.ByteString)])
+        else case parseJstgDocsPure "pure jstg-to-jar: " docs of
+          Left why -> return (Left why)
+          Right flat -> do
+            envsResult <- stageJstgDocsToEnvelopesPure spec flat
+            case envsResult of
+              Left why -> return (Left why)
+              Right envs -> case envelopesToClassRows False envs of
+                Left why -> return (Left why)
+                Right rows -> return (Right rows)
+      case envResult of
+        Left why -> return (Left (JobFailed why))
+        Right envRows -> do
+          extraResult <- resolveJvmExtraRows spec opts javaFiles cabalClassPairs [] []
+          case extraResult of
+            Left err -> return (Left err)
+            Right extraRows -> case envRows ++ extraRows of
+              [] -> return (Left (JobFailed "pure envelope-to-jar: no Haskell, Java or jvm-sources inputs produced any .class rows"))
+              allRows -> do
+                writeResult <- writeClassRows (classOutputDir opts) allRows
                 case writeResult of
                   Left why -> return (Left why)
                   Right _
@@ -832,16 +1334,33 @@ linkRowsMode
   -> Options
   -> Maybe BS.ByteString
   -> FilePath
+  -> [FilePath]
+  -> [(FilePath, FilePath)]
+  -> [FilePath]
+  -> [FilePath]
   -> IO (Either JobError (Maybe BS.ByteString, Bool))
-linkRowsMode spec mCache clientCwd opts mStdin outJar = do
+linkRowsMode spec mCache clientCwd opts mStdin outJar javaFiles cabalClassPairs jarInputs classPaths
+  -- The rows link never prunes ('assembleRowsWithBootCachePureBytes'
+  -- assembles rows unpruned): a @--prune@ request that still reaches
+  -- this mode (rows, library, Cabal or override inputs) is refused
+  -- rather than silently linked unpruned.
+  | optPrune opts =
+      return (Left (JobFailed "pure envelope-to-jar: --prune is only supported on pure JSTG/Haskell envelope links (refusing --prune with rows, library, .java/.jar/Cabal or override inputs)"))
+  | otherwise = do
   let inputs = optSources opts
+      kindOf = inputKindOf opts
   dirs <- filterM doesDirectoryExist inputs
   let isDirInput p = p `elem` dirs
-      hsFiles = [p | p <- inputs, not (isDirInput p), p /= "-", isHsInput p]
-      jstgFiles = [p | p <- inputs, not (isDirInput p), isJstgInput p]
-      classInputs = [p | p <- inputs, isDirInput p || isClassRowFile p]
-      cFiles = [p | p <- inputs, not (isDirInput p), p /= "-", not (isHsInput p), not (isJstgInput p), not (isClassRowFile p)]
+      hsFiles = [p | p <- inputs, not (isDirInput p), p /= "-", isHaskellKind (kindOf p)]
+      jstgFiles = [p | p <- inputs, not (isDirInput p), kindOf p == "jstg"]
+      classInputs = [p | p <- inputs, isDirInput p || kindOf p == "class"]
+      cFiles = [p | p <- inputs, not (isDirInput p), p /= "-", kindOf p == "c"]
       hasLibRows = not (null classInputs)
+      -- The JVM extra rows (@javac@ over @.java@, Cabal @.class@
+      -- pairs, @.jar@ entries) compile lazily: a JSTG stop that wins
+      -- never runs @javac@.
+      extraRowsJob = resolveJvmExtraRows spec opts javaFiles cabalClassPairs jarInputs
+        ([p | p <- inputs, isDirInput p] ++ classPaths)
   cLibRes <- if null cFiles
     then return (Right Nothing)
     else fmap Just <$> compileCompanionCSourcesPure spec [] cFiles
@@ -849,9 +1368,9 @@ linkRowsMode spec mCache clientCwd opts mStdin outJar = do
     Left why -> return (Left (JobFailed why))
     Right mCEntry
       | not hasLibRows && (isJust (optJstgOut opts) || optDumpJstg opts) ->
-          linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry
+          linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry extraRowsJob
       | otherwise ->
-          linkHsJstgRowsMode spec mCache opts mStdin outJar mCEntry jstgFiles hsFiles classInputs
+          linkHsJstgRowsMode spec mCache opts mStdin outJar mCEntry extraRowsJob jstgFiles hsFiles classInputs
 
 -- | Lower already-parsed JSTG documents to envelopes, combine with
 -- the given Class-phase rows and link the JAR. In library mode
@@ -864,10 +1383,11 @@ linkDocsRowsMode
   -> Options
   -> FilePath
   -> Maybe (FilePath, BS.ByteString)
+  -> [(FilePath, BS.ByteString)]
   -> [FilePath]
   -> [(FilePath, BS.ByteString)]
   -> IO (Either JobError Bool)
-linkDocsRowsMode spec mCache opts outJar mCEntry classInputs docs = do
+linkDocsRowsMode spec mCache opts outJar mCEntry extraRows classInputs docs = do
   envsResult <- if null docs
     then return (Right [])
     else stageJstgDocsToEnvelopesPure spec docs
@@ -884,8 +1404,8 @@ linkDocsRowsMode spec mCache opts outJar mCEntry classInputs docs = do
           Right classRows -> do
             let allRows
                   | optLib opts =
-                      [(path, bytes) | (path, bytes) <- envRows ++ classRows, path /= "META-INF/ghcjvm/entry.json"]
-                  | otherwise = envRows ++ classRows
+                      [(path, bytes) | (path, bytes) <- envRows ++ classRows ++ extraRows, path /= "META-INF/ghcjvm/entry.json"]
+                  | otherwise = envRows ++ classRows ++ extraRows
                 requireEntry = not (optLib opts)
             jarRes <- assembleRowsWithBootCachePureBytes spec mCache requireEntry allRows
             case jarRes of
@@ -911,29 +1431,34 @@ linkHsJstgRowsMode
   -> Maybe BS.ByteString
   -> FilePath
   -> Maybe (FilePath, BS.ByteString)
+  -> IO (Either JobError [(FilePath, BS.ByteString)])
   -> [FilePath]
   -> [FilePath]
   -> [FilePath]
   -> IO (Either JobError (Maybe BS.ByteString, Bool))
-linkHsJstgRowsMode spec mCache opts mStdin outJar mCEntry jstgFiles hsFiles classInputs = do
-  labeledResult <- readJstgLabeled jstgFiles ("-" `elem` optSources opts) mStdin
-  case labeledResult of
-    Left why -> return (Left (JobFailed why))
-    Right filePairs -> do
-      emitResult <- if null hsFiles
-        then return (Right [])
-        else emitJstgForSourcesPure spec hsFiles
-      case emitResult of
+linkHsJstgRowsMode spec mCache opts mStdin outJar mCEntry extraRowsJob jstgFiles hsFiles classInputs = do
+  extraResult <- extraRowsJob
+  case extraResult of
+    Left err -> return (Left err)
+    Right extraRows -> do
+      labeledResult <- readJstgLabeled jstgFiles ("-" `elem` optSources opts) mStdin
+      case labeledResult of
         Left why -> return (Left (JobFailed why))
-        Right emitted -> do
-          let labeled = filePairs ++ emitted
-          case parseJstgDocsPure "pure jstg-to-jar: " labeled of
+        Right filePairs -> do
+          emitResult <- if null hsFiles
+            then return (Right [])
+            else emitJstgForSourcesWithPure spec [(p, inputIsLhs opts p) | p <- hsFiles]
+          case emitResult of
             Left why -> return (Left (JobFailed why))
-            Right docs -> do
-              linkResult <- linkDocsRowsMode spec mCache opts outJar mCEntry classInputs docs
-              case linkResult of
-                Left err -> return (Left err)
-                Right usedCache -> return (Right (Nothing, usedCache))
+            Right emitted -> do
+              let labeled = filePairs ++ emitted
+              case parseJstgDocsPure "pure jstg-to-jar: " labeled of
+                Left why -> return (Left (JobFailed why))
+                Right docs -> do
+                  linkResult <- linkDocsRowsMode spec mCache opts outJar mCEntry extraRows classInputs docs
+                  case linkResult of
+                    Left err -> return (Left err)
+                    Right usedCache -> return (Right (Nothing, usedCache))
 
 -- | Library link from JSTG-phase inputs with @--jstg-out@ or
 -- @-ddump-jstg@: the documents are emitted first; without @-o@ the
@@ -947,13 +1472,15 @@ linkLibJstgMode
   -> Maybe BS.ByteString
   -> FilePath
   -> Maybe (FilePath, BS.ByteString)
+  -> IO (Either JobError [(FilePath, BS.ByteString)])
   -> IO (Either JobError (Maybe BS.ByteString, Bool))
-linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry = do
+linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry extraRowsJob = do
   -- 'linkRowsMode' already compiled companion @.c@ inputs into
   -- @mCEntry@: only the Haskell/JSTG inputs reach 'gatherJstgDocs'
-  -- (which refuses @.c@ files).
-  let nonCInputs = [p | p <- optSources opts, not (".c" `isSuffixOf` p)]
-  docsResult <- gatherJstgDocs spec nonCInputs mStdin
+  -- (which refuses @.c@, @.java@, @.jar@ and @.cabal@ files).
+  let hjInputs =
+        [p | p <- optSources opts, p == "-" || inputKindOf opts p `elem` ["hs", "lhs", "jstg"]]
+  docsResult <- gatherJstgDocs spec opts hjInputs mStdin
   case docsResult of
     Left why -> return (Left (JobFailed why))
     Right docs -> case optJstgOut opts of
@@ -996,16 +1523,23 @@ linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry = do
       case parseJstgDocsPure "pure jstg-to-jar: " docs of
         Left why -> return (Left (JobFailed why))
         Right flat -> do
-          linkResult <- linkDocsRowsMode spec mCache opts outJar mCEntry [] flat
-          case linkResult of
+          extraResult <- extraRowsJob
+          case extraResult of
             Left err -> return (Left err)
-            Right usedCache
-              | BS.null payload -> return (Right (Nothing, usedCache))
-              | otherwise -> return (Right (Just payload, usedCache))
+            Right extraRows -> do
+              linkResult <- linkDocsRowsMode spec mCache opts outJar mCEntry extraRows [] flat
+              case linkResult of
+                Left err -> return (Left err)
+                Right usedCache
+                  | BS.null payload -> return (Right (Nothing, usedCache))
+                  | otherwise -> return (Right (Just payload, usedCache))
 
 -- | Link through 'JarLink' from Haskell and JSTG inputs with no
--- @.class@ rows and no library request: the established executable
--- route, preserving its stops, messages and bytes.
+-- @.class@ rows and no library request: @-x jstg@ (or @-x lhs@ on
+-- a non-@.lhs@ name) inputs whose file name carries no usable
+-- suffix are staged to temporary @.jstg@ (respectively @.lhs@)
+-- files first, so the suffix-driven envelope route processes and
+-- prunes them.
 linkEnvelopesMode
   :: PureEnvelopeToJarSpec
   -> Maybe PreloadedBootCache
@@ -1015,6 +1549,59 @@ linkEnvelopesMode
   -> FilePath
   -> IO (Either JobError (Maybe BS.ByteString, Bool))
 linkEnvelopesMode spec mCache clientCwd opts mStdin outJar = do
+  let toStage = [p | p <- optSources opts, needsStage p]
+      needsStage p =
+        p /= "-"
+          && ((inputKindOf opts p == "jstg" && not (isJstgInput p))
+            || (inputKindOf opts p == "lhs" && not (".lhs" `isSuffixOf` map toLower p)))
+  case toStage of
+    [] -> linkEnvelopesStaged spec mCache clientCwd opts mStdin outJar
+    _ -> bracket mintInputStage cleanupInputStage $ \stageDir -> do
+      staged <- forM (zip toStage [(1 :: Int) ..]) $ \(p, n) -> do
+        bytesResult <- try (BS.readFile p) :: IO (Either IOException BS.ByteString)
+        case bytesResult of
+          Left err -> return (Left ("pure envelope-to-jar: cannot read input " ++ p ++ ": " ++ show err) :: Either String (FilePath, FilePath))
+          Right bs -> do
+            let ext = if inputKindOf opts p == "lhs" then ".lhs" else ".jstg"
+                stagedPath = stageDir </> (show n ++ "-" ++ replaceExtension (takeFileName p) ext)
+            writeResult <- try (BS.writeFile stagedPath bs) :: IO (Either IOException ())
+            case writeResult of
+              Left err -> return (Left ("pure envelope-to-jar: cannot stage input " ++ p ++ ": " ++ show err) :: Either String (FilePath, FilePath))
+              Right _ -> return (Right (p, stagedPath))
+      case sequence staged of
+        Left why -> return (Left (JobFailed why))
+        Right pairs -> do
+          let remap q = case lookup q pairs of
+                Just stagedPath -> stagedPath
+                Nothing -> q
+              opts' = opts { optSources = map remap (optSources opts) }
+          linkEnvelopesStaged spec mCache clientCwd opts' mStdin outJar
+  where
+    mintInputStage :: IO FilePath
+    mintInputStage = do
+      tmp <- getTemporaryDirectory
+      (path, handle) <- openTempFile tmp "ghc-jvm-input-stage"
+      hClose handle
+      removeFile path
+      createDirectory path
+      return path
+    cleanupInputStage :: FilePath -> IO ()
+    cleanupInputStage dir = do
+      _ <- try (removeDirectoryRecursive dir) :: IO (Either IOException ())
+      return ()
+
+-- | The envelope link once every @-x@-overridden input carries a
+-- usable suffix: the established executable route, preserving its
+-- stops, messages and bytes.
+linkEnvelopesStaged
+  :: PureEnvelopeToJarSpec
+  -> Maybe PreloadedBootCache
+  -> FilePath
+  -> Options
+  -> Maybe BS.ByteString
+  -> FilePath
+  -> IO (Either JobError (Maybe BS.ByteString, Bool))
+linkEnvelopesStaged spec mCache clientCwd opts mStdin outJar = do
   let inputs = optSources opts
       -- @optOutGiven@ (not @isJust optOut@): the daemon resolves a
       -- default output into @optOut@, so only the flag records
@@ -1022,7 +1609,7 @@ linkEnvelopesMode spec mCache clientCwd opts mStdin outJar = do
       shouldCompileJar = optOutGiven opts || isNothing (optJstgOut opts)
   case optJstgOut opts of
     Just "-" -> do
-      docsResult <- gatherJstgDocs spec inputs mStdin
+      docsResult <- gatherJstgDocs spec opts inputs mStdin
       case docsResult of
         Left why -> return (Left (JobFailed why))
         Right docs -> do
@@ -1039,7 +1626,7 @@ linkEnvelopesMode spec mCache clientCwd opts mStdin outJar = do
                     Left why -> return (Left (JobFailed why))
                     Right () -> return (Right (Just payload, isJust mCache))
     Just dir -> do
-      docsResult <- gatherJstgDocs spec inputs mStdin
+      docsResult <- gatherJstgDocs spec opts inputs mStdin
       case docsResult of
         Left why -> return (Left (JobFailed why))
         Right docs -> do
@@ -1063,7 +1650,7 @@ linkEnvelopesMode spec mCache clientCwd opts mStdin outJar = do
                           Right () -> return (Right (Nothing, isJust mCache))
     Nothing -> case optDumpJstg opts of
       True -> do
-        docsResult <- gatherJstgDocs spec inputs mStdin
+        docsResult <- gatherJstgDocs spec opts inputs mStdin
         case docsResult of
           Left why -> return (Left (JobFailed why))
           Right docs -> do
@@ -1109,27 +1696,20 @@ runLinkJob
   -> Options
   -> Maybe BS.ByteString
   -> IO (Either JobError (Maybe BS.ByteString, Bool))
--- | Whether an explicit file input is a Class-phase row: @.class@
--- files plus their @.link.json@ companions and the @entry.json@
--- whole-program record (directories are detected separately).
-isClassRowFile :: FilePath -> Bool
-isClassRowFile p =
-  isClassInput p || ".link.json" `isSuffixOf` p || takeFileName p == "entry.json"
-
 runLinkJob spec mCache clientCwd opts mStdin = do
   let inputs = optSources opts
+      kindOf = inputKindOf opts
   dirs <- filterM doesDirectoryExist inputs
   let isDirInput p = p `elem` dirs
-      hasRows = any (\p -> isDirInput p || isClassRowFile p) inputs
+      kindOfInput p
+        | isDirInput p = "dir"
+        | p == "-" = "stdin"
+        | otherwise = kindOf p
+      hasRows = any (\p -> kindOfInput p `elem` ["dir", "class"]) inputs
       badExts =
         [ p
         | p <- inputs
-        , p /= "-"
-        , not (isDirInput p)
-        , not (isHsInput p)
-        , not (isJstgInput p)
-        , not (isClassRowFile p)
-        , not (".c" `isSuffixOf` p)
+        , kindOfInput p `elem` ["unknown", "j"]
         ]
   case badExts of
     (bad : _) ->
@@ -1144,16 +1724,48 @@ runLinkJob spec mCache clientCwd opts mStdin = do
       | any isDirInput inputs && not (optOutGiven opts) ->
           return (Left (JobUsage "directory input requires -o <out.jar>"))
       | otherwise -> do
-          let outJar = case optOut opts of
-                Just out -> out
-                Nothing -> defaultOutputJar inputs
-          if hasRows || optLib opts
-            then linkRowsMode spec mCache clientCwd opts mStdin outJar
-            else linkEnvelopesMode spec mCache clientCwd opts mStdin outJar
+          cabalResult <- expandCabalInputs opts
+          case cabalResult of
+            Left why -> return (Left (JobFailed why))
+            Right (cabalJava, cabalClassPairs) -> do
+              let outJar = case optOut opts of
+                    Just out -> out
+                    Nothing -> defaultOutputJar inputs
+                  javaFiles = [p | p <- inputs, kindOfInput p == "java"] ++ cabalJava
+                  jarInputs = [p | p <- inputs, kindOfInput p == "jar"]
+                  classPaths = [p | p <- inputs, kindOfInput p == "class"]
+                  -- A .cabal input that resolves empty still routes
+                  -- through the rows link: the legacy envelope route
+                  -- would refuse the .cabal file itself.
+                  hasCabal =
+                    not (null (optCabalFiles opts))
+                      || any (\p -> kindOfInput p == "cabal") inputs
+                  hasExtra =
+                    not (null javaFiles) || not (null jarInputs) || not (null cabalClassPairs)
+                  -- An @-x hs@\/@-x lhs@ override on a nonstandard
+                  -- filename (for example @-x lhs input.txt@, whose
+                  -- kind is literate Haskell without a @.lhs@
+                  -- suffix) routes through the rows link, which
+                  -- unliterates overrides via their kind. A pure
+                  -- @-x jstg@ override (for example @-x jstg
+                  -- input.txt@) routes through the envelope link,
+                  -- which stages non-@.jstg@-named JSTG inputs to
+                  -- temporary @.jstg@ files so it prunes them.
+                  hasHsOverride =
+                    any (\p -> kindOfInput p `elem` ["hs", "lhs"] && p /= "-"
+                      && not (isHsInput p)) inputs
+              case optPrune opts && hasExtra of
+                True -> return (Left (JobFailed "pure envelope-to-jar: --prune is only supported on pure JSTG/Haskell envelope links (refusing --prune with .java/.jar/.class/Cabal inputs)"))
+                False ->
+                  if hasRows || optLib opts || hasExtra || hasCabal || hasHsOverride
+                    then linkRowsMode spec mCache clientCwd opts mStdin outJar
+                      javaFiles cabalClassPairs jarInputs classPaths
+                    else linkEnvelopesMode spec mCache clientCwd opts mStdin outJar
 
 -- | Run the compiler once the repository root and spec are known.
 runCompiler :: PureEnvelopeToJarSpec -> Options -> IO ()
 runCompiler spec opts
+  | isJust (optPrintCabal opts) = runJobCli (runPrintCabalJob opts)
   | optStop opts == StopPreprocess = runJobCli (runPreprocessJob spec "." opts)
   | otherwise = do
       let inputs = optSources opts
@@ -1205,30 +1817,47 @@ executeDaemonCompileJob daemonRepo mBootCache clientCwd normArgs stdinBytes =
             Nothing
               | optStop rawOpts == StopClasses && isNothing (optOut rawOpts) -> Just clientCwd
               | otherwise -> Nothing
+          resolvedJvmCp = map (resolveClientPath clientCwd) (optJvmCp rawOpts)
+          resolvedCabalFiles = map (resolveClientPath clientCwd) (optCabalFiles rawOpts)
+          resolvedPrintCabal = case optPrintCabal rawOpts of
+            Nothing -> Nothing
+            Just cab -> Just (resolveClientPath clientCwd cab)
+          -- @-x@ overrides key positional paths: remap them with the
+          -- resolved inputs so the override still matches.
+          resolvedOverrides =
+            [(resolveClientPath clientCwd path, lang) | (path, lang) <- optXOverrides rawOpts]
           opts = rawOpts
             { optOut = resolvedOutOpt
             , optIncludes = resolvedIncludes
             , optSources = resolvedInputs
             , optJstgOut = resolvedJstgOut
             , optOdir = resolvedOdir
+            , optJvmCp = resolvedJvmCp
+            , optCabalFiles = resolvedCabalFiles
+            , optPrintCabal = resolvedPrintCabal
+            , optXOverrides = resolvedOverrides
             }
           -- @optOutGiven@ still records whether the client passed
           -- @-o@: the fused default above must not count as one.
           mStdin = if "-" `elem` resolvedInputs then Just stdinBytes else Nothing
           hasCache = isJust mBootCache
-      repoResult <- case optRepoRoot rawOpts of
-        Nothing -> return (Right daemonRepo)
-        Just r -> findRepoRoot (Just (resolveClientPath clientCwd r))
-      case repoResult of
-        Left why -> return (1, BS.empty, errLine why, False)
-        Right repo -> do
-          specResult <- buildSpec repo opts
-          case specResult of
+      -- The Cabal query flag needs no repository chain.
+      case optPrintCabal opts of
+        Just _ -> runJobTuple (runPrintCabalJob opts) hasCache
+        Nothing -> do
+          repoResult <- case optRepoRoot rawOpts of
+            Nothing -> return (Right daemonRepo)
+            Just r -> findRepoRoot (Just (resolveClientPath clientCwd r))
+          case repoResult of
             Left why -> return (1, BS.empty, errLine why, False)
-            Right spec -> case optStop opts of
-              StopPreprocess -> runJobTuple (runPreprocessJob spec clientCwd opts) hasCache
-              StopClasses -> runJobTuple (runClassesJob spec clientCwd opts mStdin) hasCache
-              StopLink -> runJobTuple (runLinkJob spec mBootCache clientCwd opts mStdin) hasCache
+            Right repo -> do
+              specResult <- buildSpec repo opts
+              case specResult of
+                Left why -> return (1, BS.empty, errLine why, False)
+                Right spec -> case optStop opts of
+                  StopPreprocess -> runJobTuple (runPreprocessJob spec clientCwd opts) hasCache
+                  StopClasses -> runJobTuple (runClassesJob spec clientCwd opts mStdin) hasCache
+                  StopLink -> runJobTuple (runLinkJob spec mBootCache clientCwd opts mStdin) hasCache
   where
     encodeUtf8Bs :: String -> BS.ByteString
     encodeUtf8Bs s = case encodeUtf8 s of
@@ -1297,12 +1926,15 @@ runDirectCli args =
       hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ why)
       hPutStrLn stderr usageString
       exitWith (ExitFailure 2)
-    Right opts -> do
-      rootResult <- findRepoRoot (optRepoRoot opts)
-      case rootResult of
-        Left why -> die why
-        Right repo -> do
-          specResult <- buildSpec repo opts
-          case specResult of
+    Right opts
+      -- The Cabal query flag needs no repository chain.
+      | isJust (optPrintCabal opts) -> runJobCli (runPrintCabalJob opts)
+      | otherwise -> do
+          rootResult <- findRepoRoot (optRepoRoot opts)
+          case rootResult of
             Left why -> die why
-            Right spec -> runCompiler spec opts
+            Right repo -> do
+              specResult <- buildSpec repo opts
+              case specResult of
+                Left why -> die why
+                Right spec -> runCompiler spec opts
