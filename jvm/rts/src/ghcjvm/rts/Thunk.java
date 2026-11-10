@@ -89,6 +89,30 @@ public final class Thunk implements Blocker {
   /** Free reference-lane variables captured at allocation. */
   private Object[] refs;
 
+  /**
+   * Inline environment shapes (WT-W3-FLAT-THUNKS). The five flat shapes
+   * keep the captured environment in {@link #w0}/{@link #r0}/{@link #r1}
+   * with {@link #words}/{@link #refs} aliased to the shared empty
+   * instances, so no payload array is ever allocated or cloned.
+   * {@link #ENV_ARRAY} is the general shape backed by {@code words[]}
+   * and {@code refs[]}.
+   */
+  private static final byte ENV_EMPTY = 0;
+  private static final byte ENV_R1 = 1;
+  private static final byte ENV_R2 = 2;
+  private static final byte ENV_W1 = 3;
+  private static final byte ENV_W1R1 = 4;
+  private static final byte ENV_ARRAY = 5;
+
+  /** Which inline/array representation the captured environment uses. */
+  private byte envShape;
+  /** Captured word for {@link #ENV_W1} and {@link #ENV_W1R1}. */
+  private long w0;
+  /** Captured ref for {@link #ENV_R1}, {@link #ENV_R2}, {@link #ENV_W1R1}. */
+  private Object r0;
+  /** Second captured ref for {@link #ENV_R2}. */
+  private Object r1;
+
   private int state;
   /**
    * Published result (value, {@link RaiseClosure}, or {@link ApStack}).
@@ -142,10 +166,61 @@ public final class Thunk implements Blocker {
     }
     this.info = info;
     this.caf = caf;
-    this.words =
-        words == null || words.length == 0 ? EMPTY_WORDS : (ALLOW_USER_FFI ? words : words.clone());
-    this.refs =
-        refs == null || refs.length == 0 ? EMPTY_REFS : (ALLOW_USER_FFI ? refs : refs.clone());
+    int nw = words == null ? 0 : words.length;
+    int nr = refs == null ? 0 : refs.length;
+    if (nw == 0 && nr == 0) {
+      this.envShape = ENV_EMPTY;
+      this.words = EMPTY_WORDS;
+      this.refs = EMPTY_REFS;
+    } else if (nw == 0 && nr == 1) {
+      this.envShape = ENV_R1;
+      this.r0 = refs[0];
+      this.words = EMPTY_WORDS;
+      this.refs = EMPTY_REFS;
+    } else if (nw == 0 && nr == 2) {
+      this.envShape = ENV_R2;
+      this.r0 = refs[0];
+      this.r1 = refs[1];
+      this.words = EMPTY_WORDS;
+      this.refs = EMPTY_REFS;
+    } else if (nw == 1 && nr == 0) {
+      this.envShape = ENV_W1;
+      this.w0 = words[0];
+      this.words = EMPTY_WORDS;
+      this.refs = EMPTY_REFS;
+    } else if (nw == 1 && nr == 1) {
+      this.envShape = ENV_W1R1;
+      this.w0 = words[0];
+      this.r0 = refs[0];
+      this.words = EMPTY_WORDS;
+      this.refs = EMPTY_REFS;
+    } else {
+      this.envShape = ENV_ARRAY;
+      this.words =
+          words == null || words.length == 0 ? EMPTY_WORDS : (ALLOW_USER_FFI ? words : words.clone());
+      this.refs =
+          refs == null || refs.length == 0 ? EMPTY_REFS : (ALLOW_USER_FFI ? refs : refs.clone());
+    }
+    this.state = UNEVALUATED;
+  }
+
+  /**
+   * Flat-shape constructor: stores the captured environment inline in
+   * {@link #w0}/{@link #r0}/{@link #r1} with the array lanes aliased to
+   * the shared empty instances. Zero array allocations, zero clones.
+   */
+  private Thunk(Info info, byte shape, long w0, Object r0, Object r1) {
+    if (info == null || info.kind != Abi.THUNK || info.code == null) {
+      throw new IllegalArgumentException("thunk requires a THUNK Info with a Code");
+    }
+    this.info = info;
+    this.caf = false;
+    this.envShape = shape;
+    this.w0 = w0;
+    this.r0 = r0;
+    this.r1 = r1;
+    this.words = EMPTY_WORDS;
+    this.refs = EMPTY_REFS;
     this.state = UNEVALUATED;
   }
 
@@ -185,27 +260,27 @@ public final class Thunk implements Blocker {
 
   /** Zero-capture dynamic thunk (shares the canonical empty lanes). */
   public static Thunk of0(Info info) {
-    return new Thunk(info, EMPTY_WORDS, EMPTY_REFS, false);
+    return new Thunk(info, ENV_EMPTY, 0L, null, null);
   }
 
   /** Single-reference-capture dynamic thunk. */
   public static Thunk ofRef1(Info info, Object r0) {
-    return new Thunk(info, EMPTY_WORDS, new Object[] {r0}, false);
+    return new Thunk(info, ENV_R1, 0L, r0, null);
   }
 
   /** Two-reference-capture dynamic thunk. */
   public static Thunk ofRef2(Info info, Object r0, Object r1) {
-    return new Thunk(info, EMPTY_WORDS, new Object[] {r0, r1}, false);
+    return new Thunk(info, ENV_R2, 0L, r0, r1);
   }
 
   /** Single-word-capture dynamic thunk. */
   public static Thunk ofWord1(Info info, long w0) {
-    return new Thunk(info, new long[] {w0}, EMPTY_REFS, false);
+    return new Thunk(info, ENV_W1, w0, null, null);
   }
 
   /** One-word plus one-reference capture dynamic thunk. */
   public static Thunk ofWord1Ref1(Info info, long w0, Object r0) {
-    return new Thunk(info, new long[] {w0}, new Object[] {r0}, false);
+    return new Thunk(info, ENV_W1R1, w0, r0, null);
   }
 
   /**
@@ -291,6 +366,21 @@ public final class Thunk implements Blocker {
     if (state != UNEVALUATED) {
       throw new IllegalStateException("thunk env is fixed after claim");
     }
+    if (words == null || words.length == 0) {
+      if (refs == null || refs.length == 0) {
+        this.envShape = ENV_EMPTY;
+        this.w0 = 0L;
+        this.r0 = null;
+        this.r1 = null;
+        this.words = EMPTY_WORDS;
+        this.refs = EMPTY_REFS;
+        return;
+      }
+    }
+    this.envShape = ENV_ARRAY;
+    this.w0 = 0L;
+    this.r0 = null;
+    this.r1 = null;
     this.words =
         words == null || words.length == 0 ? EMPTY_WORDS : (ALLOW_USER_FFI ? words : words.clone());
     this.refs =
@@ -320,11 +410,121 @@ public final class Thunk implements Blocker {
    * only at a safe point (single-cap pass first).
    */
   public Object[] refs() {
-    return refs;
+    switch (envShape) {
+      case ENV_R1:
+        return new Object[] {r0};
+      case ENV_R2:
+        return new Object[] {r0, r1};
+      case ENV_W1R1:
+        return new Object[] {r0};
+      case ENV_ARRAY:
+        return refs;
+      default:
+        return EMPTY_REFS;
+    }
   }
 
   public long[] words() {
-    return words;
+    switch (envShape) {
+      case ENV_W1:
+        return new long[] {w0};
+      case ENV_W1R1:
+        return new long[] {w0};
+      case ENV_ARRAY:
+        return words;
+      default:
+        return EMPTY_WORDS;
+    }
+  }
+
+  /**
+   * Number of captured reference-lane variables (mirrors {@link Con#refCount}).
+   * Zero-allocation on every shape: the flat shapes read the inline fields.
+   */
+  public int refCount() {
+    switch (envShape) {
+      case ENV_R1:
+      case ENV_W1R1:
+        return 1;
+      case ENV_R2:
+        return 2;
+      case ENV_ARRAY:
+        return refs.length;
+      default:
+        return 0;
+    }
+  }
+
+  /**
+   * Captured reference-lane variable {@code i} (mirrors {@link Con#ref}).
+   * Throws {@link IndexOutOfBoundsException} when this shape carries no
+   * {@code i}-th reference. Zero-allocation on every shape.
+   */
+  public Object refAt(int i) {
+    switch (envShape) {
+      case ENV_R1:
+      case ENV_W1R1:
+        if (i == 0) {
+          return r0;
+        }
+        break;
+      case ENV_R2:
+        if (i == 0) {
+          return r0;
+        }
+        if (i == 1) {
+          return r1;
+        }
+        break;
+      case ENV_ARRAY:
+        if (i >= 0 && i < refs.length) {
+          return refs[i];
+        }
+        break;
+      default:
+        break;
+    }
+    throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+  }
+
+  /**
+   * Number of captured word-lane variables (mirrors {@link Con#wordCount}).
+   * Zero-allocation on every shape.
+   */
+  public int wordCount() {
+    switch (envShape) {
+      case ENV_W1:
+      case ENV_W1R1:
+        return 1;
+      case ENV_ARRAY:
+        return words.length;
+      default:
+        return 0;
+    }
+  }
+
+  /**
+   * Captured word-lane variable {@code i} (mirrors {@link Con#word}).
+   * Throws {@link IndexOutOfBoundsException} when this shape carries no
+   * {@code i}-th word. Zero-allocation on every shape.
+   */
+  public long wordAt(int i) {
+    switch (envShape) {
+      case ENV_W1:
+      case ENV_W1R1:
+        if (i == 0) {
+          return w0;
+        }
+        break;
+      case ENV_ARRAY:
+        if (i >= 0 && i < words.length) {
+          return words[i];
+        }
+        break;
+      default:
+        break;
+    }
+    throw new IndexOutOfBoundsException("thunk carries no word field " + i);
   }
 
   public Fiber blackholeOwner() {
@@ -394,7 +594,12 @@ public final class Thunk implements Blocker {
     // INV-HEAP-002: the captured environment is semantically unreachable
     // once the indirection is published (reachability follows the payload
     // for INDIRECTION; gate primops refuse non-UNEVALUATED thunks), so
-    // release the arrays for the lifetime of this indirection cell.
+    // release the arrays and the inline flat fields for the lifetime of
+    // this indirection cell.
+    envShape = ENV_EMPTY;
+    w0 = 0L;
+    r0 = null;
+    r1 = null;
     words = EMPTY_WORDS;
     refs = EMPTY_REFS;
     wakeWaiters();
@@ -432,6 +637,10 @@ public final class Thunk implements Blocker {
     owner = null;
     STATE.setRelease(this, INDIRECTION);
     // INV-HEAP-002: same captured-environment release as #publish.
+    envShape = ENV_EMPTY;
+    w0 = 0L;
+    r0 = null;
+    r1 = null;
     words = EMPTY_WORDS;
     refs = EMPTY_REFS;
     wakeWaiters();
@@ -608,14 +817,32 @@ public final class Thunk implements Blocker {
     }
     f.pushR(this);
     f.pushInfo(ThunkUpdate.frame());
-    for (int i = 0; i < words.length; i++) {
-      f.w[i] = words[i];
-    }
-    for (int i = 0; i < refs.length; i++) {
-      f.r[i] = refs[i];
-    }
-    if (refs.length == 0) {
-      f.r[0] = null;
+    switch (envShape) {
+      case ENV_EMPTY -> f.r[0] = null;
+      case ENV_R1 -> f.r[0] = r0;
+      case ENV_R2 -> {
+        f.r[0] = r0;
+        f.r[1] = r1;
+      }
+      case ENV_W1 -> {
+        f.w[0] = w0;
+        f.r[0] = null;
+      }
+      case ENV_W1R1 -> {
+        f.w[0] = w0;
+        f.r[0] = r0;
+      }
+      default -> {
+        for (int i = 0; i < words.length; i++) {
+          f.w[i] = words[i];
+        }
+        for (int i = 0; i < refs.length; i++) {
+          f.r[i] = refs[i];
+        }
+        if (refs.length == 0) {
+          f.r[0] = null;
+        }
+      }
     }
     f.next = info;
     return Abi.CONTINUE;
