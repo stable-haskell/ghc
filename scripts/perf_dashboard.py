@@ -1621,34 +1621,28 @@ def main(argv: list[str] | None = None) -> int:
         if args.id is None:
             print("perf_dashboard: --ingest-bench-json requires --id", file=sys.stderr)
             return 2
-        merged: dict[str, dict[str, float]] = {}
-        failed_warm: set[str] = set()
-        failed_cold: set[str] = set()
-        sources = []
-        for bench_path in args.ingest_bench_json:
-            cells = load_bench_cells(bench_path)
-            sources.append(str(bench_path))
-            for cell_id, entry in bench_cells_to_map(cells).items():
-                merged.setdefault(cell_id, {}).update(entry)
-            failed = bench_failed_cell_ids(cells)
-            failed_warm |= failed["warm"]
-            failed_cold |= failed["cold"]
-        warm, cold = _split_bench_map(merged)
         existing = next(
             (s for s in history.get("snapshots", []) if s.get("id") == args.id), None
         )
         if existing is not None:
-            old_warm, old_cold = _snapshot_warm_cold(existing)
-            # A cell that re-ingests as failed/unresolved in a mode must not
-            # retain its old passing measurement for that mode (P1): drop the
-            # stale entry before merging the newly accepted cells.
-            for cell_id in failed_warm:
-                old_warm.pop(cell_id, None)
-            for cell_id in failed_cold:
-                old_cold.pop(cell_id, None)
-            old_warm.update(warm)
-            old_cold.update(cold)
-            warm, cold = old_warm, old_cold
+            warm, cold = _snapshot_warm_cold(existing)
+        else:
+            warm, cold = {}, {}
+        sources = []
+        for bench_path in args.ingest_bench_json:
+            cells = load_bench_cells(bench_path)
+            sources.append(str(bench_path))
+            # Sequential invalidation: each file in order clears its
+            # failed/unresolved cells before applying its accepted cells,
+            # so batched ingests match sequential single-file runs.
+            failed = bench_failed_cell_ids(cells)
+            for cell_id in failed["warm"]:
+                warm.pop(cell_id, None)
+            for cell_id in failed["cold"]:
+                cold.pop(cell_id, None)
+            file_warm, file_cold = _split_bench_map(bench_cells_to_map(cells))
+            warm.update(file_warm)
+            cold.update(file_cold)
         snapshot = make_snapshot(
             snapshot_id=args.id,
             timestamp=args.timestamp or utc_now_iso(),

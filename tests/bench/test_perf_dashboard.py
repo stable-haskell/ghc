@@ -9,12 +9,14 @@ corrupt history raises clear errors.
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
@@ -700,6 +702,126 @@ class DeterminismTests(unittest.TestCase):
         md2, html2 = self._render_digests("2")
         self.assertEqual(md1, md2)
         self.assertEqual(html1, html2)
+
+
+class BatchedBenchIngestTests(unittest.TestCase):
+    """Batched --ingest-bench-json applies files sequentially (in-memory).
+
+    Uses unittest.mock for history/cell loading so no disk
+    tempfile.TemporaryDirectory is required; the suite passes inside a
+    read-only sandbox.
+    """
+
+    def _passing(self, benchmark: str, mode: str, ratio: float,
+                 native_ms: float = 1.0) -> dict:
+        return {
+            "benchmark": benchmark, "variant": "default", "mode": mode,
+            "runtime": "temurin", "blocks": 3, "native_blocks": 3,
+            "jvm_blocks": 3, "native_mean_ns": native_ms * 1e6,
+            "jvm_mean_ns": native_ms * ratio * 1e6, "ratio": ratio,
+            "classification": "regression",
+        }
+
+    def _unresolved(self, benchmark: str, mode: str) -> dict:
+        return {
+            "benchmark": benchmark, "variant": "default", "mode": mode,
+            "runtime": "temurin", "blocks": 1, "native_blocks": 1,
+            "jvm_blocks": 0, "native_mean_ns": 1_000_000.0,
+            "jvm_mean_ns": None, "ratio": None,
+            "classification": "unresolved",
+            "note": "unpaired: temurin side has <2 blocks",
+        }
+
+    def _run_batch(self, initial: dict | None,
+                   file_cells: list[list[dict]]) -> dict:
+        history: dict = {
+            "schema_version": 1, "scale": "log10", "snapshots": []}
+        if initial is not None:
+            history["snapshots"] = copy.deepcopy(initial["snapshots"])
+        paths = [f"batch{i}.json" for i in range(len(file_cells))]
+        mapping = dict(zip(paths, file_cells))
+
+        def fake_load_history(_path):
+            return history
+
+        def fake_load_cells(path):
+            return mapping[str(path)]
+
+        def fake_save(_path, _history):
+            return None
+
+        argv = ["--history", "mem.json"]
+        for path in paths:
+            argv += ["--ingest-bench-json", path]
+        argv += ["--id", "s", "--commit", "abc",
+                 "--timestamp", "2026-11-10T00:00:00Z"]
+        with mock.patch.object(dash, "load_history",
+                               side_effect=fake_load_history), \
+             mock.patch.object(dash, "load_bench_cells",
+                               side_effect=fake_load_cells), \
+             mock.patch.object(dash, "save_history",
+                               side_effect=fake_save):
+            rc = dash.main(argv)
+        self.assertEqual(rc, 0)
+        return next(s for s in history["snapshots"] if s["id"] == "s")
+
+    def _snapshot_with_passing_fib(self) -> dict:
+        snap = dash.make_snapshot(
+            snapshot_id="s", timestamp="2026-11-09T00:00:00Z", commit="a",
+            label="s",
+            warm={"fib:default": {
+                "native_ms": 1.0, "jvm_ms": 10.0, "ratio": 10.0}},
+            cold={"fib:default": {
+                "native_ms": 2.0, "jvm_ms": 30.0, "ratio": 15.0}},
+            tier_map={},
+        )
+        return {"schema_version": 1, "scale": "log10", "snapshots": [snap]}
+
+    def test_batch_pass_then_fail_no_existing_clears_warm_and_cold(self) -> None:
+        passing = [self._passing("fib", "warm-jit", 10.0),
+                   self._passing("fib", "cold-e2e", 15.0, native_ms=2.0)]
+        failed = [self._unresolved("fib", "warm-jit"),
+                  self._unresolved("fib", "cold-e2e")]
+        snap = self._run_batch(None, [passing, failed])
+        self.assertNotIn("fib:default", snap["cells"])
+        self.assertEqual(snap["suite_summary"]["paired_cells"], 0)
+        self.assertEqual(snap["suite_summary"]["paired_cold_cells"], 0)
+
+    def test_batch_pass_then_fail_with_existing_clears_warm_and_cold(self) -> None:
+        passing = [self._passing("fib", "warm-jit", 10.0),
+                   self._passing("fib", "cold-e2e", 15.0, native_ms=2.0)]
+        failed = [self._unresolved("fib", "warm-jit"),
+                  self._unresolved("fib", "cold-e2e")]
+        snap = self._run_batch(self._snapshot_with_passing_fib(),
+                               [passing, failed])
+        self.assertNotIn("fib:default", snap["cells"])
+        self.assertEqual(snap["suite_summary"]["paired_cells"], 0)
+        self.assertEqual(snap["suite_summary"]["paired_cold_cells"], 0)
+
+    def test_batch_fail_then_pass_no_existing_repairs_warm_and_cold(self) -> None:
+        failed = [self._unresolved("fib", "warm-jit"),
+                  self._unresolved("fib", "cold-e2e")]
+        passing = [self._passing("fib", "warm-jit", 10.0),
+                   self._passing("fib", "cold-e2e", 15.0, native_ms=2.0)]
+        snap = self._run_batch(None, [failed, passing])
+        cell = snap["cells"]["fib:default"]
+        self.assertAlmostEqual(cell["warm_ratio"], 10.0)
+        self.assertAlmostEqual(cell["cold_ratio"], 15.0)
+        self.assertEqual(snap["suite_summary"]["paired_cells"], 1)
+        self.assertEqual(snap["suite_summary"]["paired_cold_cells"], 1)
+
+    def test_batch_fail_then_pass_with_existing_repairs_warm_and_cold(self) -> None:
+        failed = [self._unresolved("fib", "warm-jit"),
+                  self._unresolved("fib", "cold-e2e")]
+        passing = [self._passing("fib", "warm-jit", 20.0),
+                   self._passing("fib", "cold-e2e", 30.0, native_ms=2.0)]
+        snap = self._run_batch(self._snapshot_with_passing_fib(),
+                               [failed, passing])
+        cell = snap["cells"]["fib:default"]
+        self.assertAlmostEqual(cell["warm_ratio"], 20.0)
+        self.assertAlmostEqual(cell["cold_ratio"], 30.0)
+        self.assertEqual(snap["suite_summary"]["paired_cells"], 1)
+        self.assertEqual(snap["suite_summary"]["paired_cold_cells"], 1)
 
 
 class RegressionTests(unittest.TestCase):
