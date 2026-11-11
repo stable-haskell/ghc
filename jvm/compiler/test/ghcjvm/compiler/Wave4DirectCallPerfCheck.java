@@ -40,6 +40,7 @@ import ghcjvm.rts.WaitEdge;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeElement;
+import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.classfile.Label;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
@@ -87,6 +88,7 @@ public final class Wave4DirectCallPerfCheck {
     oversatBounce();
     directDepthUnit();
     wideChain256StaysOffDirect();
+    lateSiblingWideFrameChainUsesBouncePath();
     parkResetsDepthBeforeLink();
     blockSkipsLeaveDirectOnBlock();
     return FAILURES.size();
@@ -804,6 +806,87 @@ public final class Wave4DirectCallPerfCheck {
     } catch (Throwable t) {
       check("w41: wide chain compiles and runs", false, String.valueOf(t));
     }
+  }
+
+  // ----------------- P1: late wide sibling forces the bounce path
+
+  private static final int LATE_WIDE_CHAIN = 64;
+  private static final int LATE_WIDE_ALTS = 1000;
+
+  /**
+   * P1 regression: a chain of 64 one-argument functions where each caller
+   * {@code vi(arg) = case arg of 0# -> let r = v(i+1)(arg) in r; _ ->
+   * <1000-alternative case with a +# primop in every leaf>}. The non-tail
+   * call in the first alternative is emitted while {@code m.next} is still
+   * small, but the late default sibling blows the method's final {@code
+   * maxLocals} past 1000. The whole-method {@code smallFrame} gate must see
+   * the late sibling and keep every call on the bounce path, while the chain
+   * still runs to the exact result with a flat Java stack.
+   */
+  private static void lateSiblingWideFrameChainUsesBouncePath() {
+    try {
+      List<Bind> binds = new ArrayList<>();
+      for (int i = LATE_WIDE_CHAIN - 1; i >= 0; i--) {
+        Ident fi = gid("u" + i);
+        Ident arg = lid("a" + i);
+        Expr first;
+        if (i == LATE_WIDE_CHAIN - 1) {
+          first = new LitE(intLit("7"));
+        } else {
+          Ident r = lid("r" + i);
+          Ident callee = gid("u" + (i + 1));
+          first = new CaseE(new App(callee, List.of(new VarArg(arg))),
+              localBinder(r, List.of(Rep.INT)),
+              new AltType("prim", 0, null, Rep.INT),
+              List.of(new Alt("default", null, null, List.of(), new App(r, List.of()))));
+        }
+        Expr body = new CaseE(new App(arg, List.of()),
+            localBinder(lid("b" + i), List.of(Rep.INT)),
+            new AltType("prim", 0, null, Rep.INT),
+            List.of(
+                new Alt("lit", null, intLit("0"), List.of(), first),
+                new Alt("default", null, null, List.of(), wideLeafCase(arg, lid("e" + i)))));
+        binds.add(fun(fi, List.of(localBinder(arg, List.of(Rep.INT))), List.of(Rep.INT), body));
+      }
+      Compiled c = compileDoc(doc(true, binds, Map.of()));
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      check("w41: late wide sibling emits no direct block invokes",
+          countDirectInvokes(cm, c.cg().className) == 0, "direct present");
+      int maxLocals = 0;
+      for (MethodModel m : blockMethods(cm)) {
+        if (m.code().isPresent() && m.code().get() instanceof CodeAttribute attr) {
+          maxLocals = Math.max(maxLocals, attr.maxLocals());
+        }
+      }
+      check("w41: late wide sibling method needs more than 1000 locals",
+          maxLocals > 1000, "max=" + maxLocals);
+      Fiber f = runEntry(c, "u0", 1, List.of("int"), List.of("int"),
+          new long[] {0L}, new Object[0]);
+      check("w41: late-wide 64-chain runs to exact 7", f.w[0] == 7L, "w0=" + f.w[0]);
+      check("w41: late-wide chain leaves no direct depth", f.directDepth == 0,
+          "depth=" + f.directDepth);
+    } catch (StackOverflowError e) {
+      check("w41: late-wide chain stays off the Java stack", false, "StackOverflowError");
+    } catch (Throwable t) {
+      check("w41: late-wide chain compiles and runs", false, String.valueOf(t));
+    }
+  }
+
+  /** A 1000-alternative prim case with a {@code +#} primop in every leaf. */
+  private static Expr wideLeafCase(Ident arg, Ident binder) {
+    List<Alt> alts = new ArrayList<>();
+    for (int j = 0; j < LATE_WIDE_ALTS - 1; j++) {
+      alts.add(new Alt("lit", null, intLit(String.valueOf(j)), List.of(),
+          new OpE(primop("+#"), List.of(new VarArg(arg), new LitArg(intLit("1"))),
+              List.of(Rep.INT), null)));
+    }
+    alts.add(new Alt("default", null, null, List.of(),
+        new OpE(primop("+#"), List.of(new VarArg(arg), new LitArg(intLit("1"))),
+            List.of(Rep.INT), null)));
+    return new CaseE(new App(arg, List.of()),
+        localBinder(binder, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        alts);
   }
 
   /** Counts {@code Fiber.tryEnterDirect} grants in every method of the class. */
