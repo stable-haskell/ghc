@@ -316,27 +316,31 @@ public final class Dispatcher {
   /**
    * Whether {@code code} uses the base {@link Code#unwind} pop-and-raise
    * (true) or overrides it (false). Probed once per class via the method's
-   * declaring class and cached, so generated frames pay one map lookup per
-   * unwind step and any future override is still classified correctly.
+   * declaring class and cached in a {@link ClassValue}, so generated frames
+   * pay one direct lookup per unwind step, any future override is still
+   * classified correctly, and guest class loaders stay fully GC-collectible
+   * once unreachable (no strong {@code Class} keys, no eviction needed).
    * Reflection failure falls closed to custom (the virtual call runs).
    */
-  private static final java.util.concurrent.ConcurrentHashMap<Class<?>, Boolean>
-      UNWIND_DEFAULT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+  private static final ClassValue<Boolean> USES_DEFAULT_UNWIND =
+      new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> clazz) {
+          try {
+            return clazz.getMethod("unwind", Fiber.class).getDeclaringClass() == Code.class;
+          } catch (NoSuchMethodException | SecurityException e) {
+            return false;
+          }
+        }
+      };
+
+  /** Package-private probe for tests: classify {@code clazz} without an instance. */
+  static boolean usesDefaultUnwind(Class<?> clazz) {
+    return USES_DEFAULT_UNWIND.get(clazz);
+  }
 
   private static boolean isDefaultUnwind(Code code) {
-    Class<?> clazz = code.getClass();
-    Boolean cached = UNWIND_DEFAULT_CACHE.get(clazz);
-    if (cached != null) {
-      return cached;
-    }
-    boolean isDefault;
-    try {
-      isDefault = clazz.getMethod("unwind", Fiber.class).getDeclaringClass() == Code.class;
-    } catch (NoSuchMethodException | SecurityException e) {
-      isDefault = false;
-    }
-    UNWIND_DEFAULT_CACHE.put(clazz, isDefault);
-    return isDefault;
+    return USES_DEFAULT_UNWIND.get(code.getClass());
   }
 
   private static Info unwindThunkUpdates(Fiber f) {

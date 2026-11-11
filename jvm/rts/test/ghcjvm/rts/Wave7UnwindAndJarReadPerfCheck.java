@@ -3,7 +3,10 @@ package ghcjvm.rts;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,6 +19,7 @@ import java.util.Random;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import javax.tools.JavaCompiler;
 
 /**
  * WT-7-5: tight synchronous {@code RAISE} unwind plus fast single-pass
@@ -639,6 +643,157 @@ public final class Wave7UnwindAndJarReadPerfCheck {
         "mask=" + f.mask);
   }
 
+  // ------------------------------------------------------- + unwind cache
+
+  /**
+   * Override classification: default-unwinding {@code Code} subclasses
+   * classify {@code true} (inline pop), custom-unwinding ones {@code false}
+   * (virtual override invoked). Goes through the same {@code ClassValue} the
+   * dispatcher consults, so a wrong entry breaks the unwind, not just this
+   * probe.
+   */
+  private static void unwindOverrideClassification() {
+    String tag = "unwind-classify";
+    check(tag + " NopFrame is default", Dispatcher.usesDefaultUnwind(NopFrame.class));
+    check(tag + " ValueBlock is default", Dispatcher.usesDefaultUnwind(ValueBlock.class));
+    check(tag + " PopRaiseOnly is default", Dispatcher.usesDefaultUnwind(PopRaiseOnly.class));
+    check(tag + " CatchFrame is custom",
+        !Dispatcher.usesDefaultUnwind(CatchFrame.frame().code.getClass()));
+    check(tag + " CatchFrame compiled is custom",
+        !Dispatcher.usesDefaultUnwind(CatchFrame.compiledFrame().code.getClass()));
+    check(tag + " ThunkUpdate is custom",
+        !Dispatcher.usesDefaultUnwind(ThunkUpdate.frame().code.getClass()));
+  }
+
+  /**
+   * Positive loader-GC regression: a custom {@code Code} subclass loaded in a
+   * dedicated ephemeral loader is unwound through {@link Dispatcher}, then
+   * every strong reference (fiber, info, code, class, loader) is dropped and
+   * bounded GC cycles must collect the loader. A strong-keyed cache would pin
+   * it (and its map entry) for the life of the JVM.
+   */
+  private static void ephemeralLoaderCollectible() throws Exception {
+    String tag = "unwind-loader-gc";
+    Path work = Files.createTempDirectory("w7-ephemeral-");
+    try {
+      WeakReference<ClassLoader> weak = loadUnwindAndDrop(work, tag);
+      if (weak == null) {
+        return; // loadUnwindAndDrop already recorded the failure.
+      }
+      boolean collected = false;
+      for (int i = 0; i < 200 && !collected; i++) {
+        // Allocation pressure plus an explicit full GC per cycle; bounded.
+        byte[] pressure = new byte[512 * 1024];
+        Arrays.fill(pressure, (byte) i);
+        System.gc();
+        collected = weak.get() == null;
+      }
+      check(tag + " loader collected", collected && weak.get() == null,
+          "ephemeral loader still reachable: cache pins guest ClassLoaders");
+    } finally {
+      deleteTree(work);
+    }
+  }
+
+  /**
+   * Compiles a custom-unwinding {@code Code} subclass into {@code work}, loads
+   * it in a dedicated child loader, classifies it (must be custom), unwinds
+   * one of its frames through {@link Dispatcher} into a catch frame, then
+   * drops every strong reference and returns only a weak handle on the
+   * loader. All strong references are locals, so they die on return and the
+   * caller holds no strong path to the loader.
+   */
+  private static WeakReference<ClassLoader> loadUnwindAndDrop(Path work, String tag)
+      throws Exception {
+    String className = "EphemeralUnwindCode";
+    String source =
+        "public final class EphemeralUnwindCode extends ghcjvm.rts.Code {\n"
+            + "  final ghcjvm.rts.Info frame = ghcjvm.rts.Info.block(\n"
+            + "      this, 0, ghcjvm.rts.Abi.RETURN_POINT, \"<w7-ephemeral>\", 0, 0, 0, 0);\n"
+            + "  public ghcjvm.rts.Info frame() {\n"
+            + "    return frame;\n"
+            + "  }\n"
+            + "  @Override\n"
+            + "  public int run(int label, ghcjvm.rts.Fiber f) {\n"
+            + "    return f.fault(\"ephemeral frame ran\");\n"
+            + "  }\n"
+            + "  @Override\n"
+            + "  public ghcjvm.rts.Info info(int label) {\n"
+            + "    return frame;\n"
+            + "  }\n"
+            + "  @Override\n"
+            + "  public int unwind(ghcjvm.rts.Fiber f) {\n"
+            + "    return super.unwind(f);\n"
+            + "  }\n"
+            + "}\n";
+    Path src = work.resolve(className + ".java");
+    Files.write(src, source.getBytes(StandardCharsets.UTF_8));
+    Path out = work.resolve("classes");
+    Files.createDirectories(out);
+    String classpath = System.getProperty("java.class.path");
+    String[] argv = {"-cp", classpath, "-d", out.toString(), src.toString()};
+    JavaCompiler javac = javax.tools.ToolProvider.getSystemJavaCompiler();
+    if (javac != null) {
+      ByteArrayOutputStream log = new ByteArrayOutputStream();
+      int rc = javac.run(null, null, log, argv);
+      if (rc != 0) {
+        check(tag + " ephemeral compiles", false, log.toString(StandardCharsets.UTF_8));
+        return null;
+      }
+    } else {
+      String javacBin = Path.of(System.getProperty("java.home"), "bin", "javac").toString();
+      Process proc =
+          new ProcessBuilder(new String[] {javacBin, "-cp", classpath, "-d",
+                  out.toString(), src.toString()})
+              .redirectErrorStream(true)
+              .start();
+      String log = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+      boolean finished =
+          proc.waitFor(5, java.util.concurrent.TimeUnit.MINUTES);
+      if (!finished) {
+        proc.destroyForcibly();
+        check(tag + " ephemeral compiles", false, "javac child timed out");
+        return null;
+      }
+      if (proc.exitValue() != 0) {
+        check(tag + " ephemeral compiles", false, log);
+        return null;
+      }
+    }
+    URLClassLoader loader =
+        new URLClassLoader(
+            new URL[] {out.toUri().toURL()},
+            Wave7UnwindAndJarReadPerfCheck.class.getClassLoader());
+    try {
+      Class<?> ephemeral = Class.forName(className, true, loader);
+      // Custom unwind (overrides unwind) must classify false.
+      check(tag + " ephemeral override is custom", !Dispatcher.usesDefaultUnwind(ephemeral));
+      Object code = ephemeral.getDeclaredConstructor().newInstance();
+      Info frame = (Info) ephemeral.getMethod("frame").invoke(code);
+      Object payload = new Object();
+      RecordingHandler handler = new RecordingHandler();
+      Fiber f = fiber();
+      f.pushInfo(Stop.frame(0, 1));
+      if (!CatchFrame.push(f, handler.self, Abi.UNMASKED)) {
+        check(tag + " catch push", false, orFault(f));
+        return null;
+      }
+      if (!f.reserve(0, 1)) {
+        check(tag + " frame reserve", false, orFault(f));
+        return null;
+      }
+      f.pushInfo(frame);
+      f.next = new RaiseBlock(new HsException(HsException.USER, payload)).entry;
+      int status = Dispatcher.run(f);
+      check(tag + " unwinds into catch", status == Abi.DONE && handler.got == payload,
+          "status=" + status + " " + orFault(f));
+      check(tag + " popped slots are null GC roots", handler.slotsNull, "leaked ref slot");
+      return new WeakReference<>(loader);
+    } finally {
+      loader.close();
+    }
+  }
+
   // ------------------------------------------------------- + readJar exact
 
   private record JarEntryData(String name, byte[] payload) {}
@@ -852,6 +1007,8 @@ public final class Wave7UnwindAndJarReadPerfCheck {
     allowUserFfiMatrix();
     uncaughtRaise();
     stmRetryPastCatch();
+    unwindOverrideClassification();
+    ephemeralLoaderCollectible();
     readJarExact();
     readJarRefusals();
     System.out.println("wave7unwindandjarreadperf-checks " + checks);
