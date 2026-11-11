@@ -3096,6 +3096,27 @@ public final class MallocOps {
       refs.add(r2.r1);
     } else if (con instanceof Con.W1R1 w1r1) {
       refs.add(w1r1.r0);
+    } else if (con instanceof Con.R3 r3) {
+      refs.add(r3.r0);
+      refs.add(r3.r1);
+      refs.add(r3.r2);
+    } else if (con instanceof Con.R4 r4) {
+      refs.add(r4.r0);
+      refs.add(r4.r1);
+      refs.add(r4.r2);
+      refs.add(r4.r3);
+    } else if (con instanceof Con.W1R2 w1r2) {
+      refs.add(w1r2.r0);
+      refs.add(w1r2.r1);
+    } else if (con instanceof Con.W2R1 w2r1) {
+      refs.add(w2r1.r0);
+    } else if (con instanceof Con.W2R2 w2r2) {
+      refs.add(w2r2.r0);
+      refs.add(w2r2.r1);
+    } else if (con instanceof Con.W2R3 w2r3) {
+      refs.add(w2r3.r0);
+      refs.add(w2r3.r1);
+      refs.add(w2r3.r2);
     } else if (con instanceof Con.ConN cn) {
       for (int i = 0; ; i++) {
         try {

@@ -178,12 +178,12 @@ public final class NullAddrLiteralCheck {
     Map<String, Object> doc = manifest(entries, "NullAddrMixed");
     check("mixed static admits", "static".equals(named(doc.get("bindings"), "value").get("kind")), doc);
     Object result = run(link(entries, "NullAddrMixed", "entry", "int", "lifted"), null, 0, 1).r[0];
-    check("mixed constructor uses separate word/reference lanes", result instanceof Con.ConN, result);
-    Con.ConN mixed = (Con.ConN) result;
-    check("mixed words keep declaration order", mixed.w(0) == 11L && mixed.w(1) == 22L, "wrong word lanes");
-    check("mixed null fields occupy reference lanes", pureZero(mixed.r(0)) && pureZero(mixed.r(1)), "wrong ref lanes");
+    check("mixed constructor uses separate word/reference lanes", result instanceof Con.W2R2, result);
+    Con.W2R2 mixed = (Con.W2R2) result;
+    check("mixed words keep declaration order", mixed.word(0) == 11L && mixed.word(1) == 22L, "wrong word lanes");
+    check("mixed null fields occupy reference lanes", pureZero(mixed.ref(0)) && pureZero(mixed.ref(1)), "wrong ref lanes");
     check("mixed null fields equal expression carrier",
-        Addr.eqCarrier(mixed.r(0), expressionNull) && Addr.eqCarrier(mixed.r(1), expressionNull), "wrong value");
+        Addr.eqCarrier(mixed.ref(0), expressionNull) && Addr.eqCarrier(mixed.ref(1), expressionNull), "wrong value");
   }
 
   private static Map<String, byte[]> replaceManifest(Map<String, byte[]> entries, String module,

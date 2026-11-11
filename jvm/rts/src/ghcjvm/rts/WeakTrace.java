@@ -1178,6 +1178,72 @@ public final class WeakTrace {
       offer(work, r0, marked, ledger);
       return;
     }
+    if (o instanceof Con.R3 c) {
+      Object r0 = c.ref(0);
+      Object r1 = c.ref(1);
+      Object r2 = c.ref(2);
+      if (r0 == null || r1 == null || r2 == null) {
+        throw new UnsupportedRootException("Con.R3 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      offer(work, r1, marked, ledger);
+      offer(work, r2, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.R4 c) {
+      Object r0 = c.ref(0);
+      Object r1 = c.ref(1);
+      Object r2 = c.ref(2);
+      Object r3 = c.ref(3);
+      if (r0 == null || r1 == null || r2 == null || r3 == null) {
+        throw new UnsupportedRootException("Con.R4 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      offer(work, r1, marked, ledger);
+      offer(work, r2, marked, ledger);
+      offer(work, r3, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.W1R2 c) {
+      Object r0 = c.ref(0);
+      Object r1 = c.ref(1);
+      if (r0 == null || r1 == null) {
+        throw new UnsupportedRootException("Con.W1R2 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      offer(work, r1, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.W2R1 c) {
+      Object r0 = c.ref(0);
+      if (r0 == null) {
+        throw new UnsupportedRootException("Con.W2R1 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.W2R2 c) {
+      Object r0 = c.ref(0);
+      Object r1 = c.ref(1);
+      if (r0 == null || r1 == null) {
+        throw new UnsupportedRootException("Con.W2R2 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      offer(work, r1, marked, ledger);
+      return;
+    }
+    if (o instanceof Con.W2R3 c) {
+      Object r0 = c.ref(0);
+      Object r1 = c.ref(1);
+      Object r2 = c.ref(2);
+      if (r0 == null || r1 == null || r2 == null) {
+        throw new UnsupportedRootException("Con.W2R3 with a null reference field");
+      }
+      offer(work, r0, marked, ledger);
+      offer(work, r1, marked, ledger);
+      offer(work, r2, marked, ledger);
+      return;
+    }
     if (o instanceof Con.ConN c) {
       pushConN(c, work, marked, ledger);
       return;

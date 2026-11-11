@@ -85,7 +85,7 @@ public final class HeapClosureSizeCheck {
         new String[] {"word8", "addr", "word8"});
     Con tripleCon = Con.make(triple, new long[] {7, 9},
         new Object[] {Addr.staticBytes(new byte[] {0x41})});
-    check("triple is ConN", tripleCon instanceof Con.ConN);
+    check("triple is W2R1", tripleCon instanceof Con.W2R1);
     expectSize("packed-triple", tripleCon, 4);
     // The misreading this discriminator guards: Addr# as a GC pointer
     // would report 1 pointer word + 1 packed word + header = 3.
@@ -167,8 +167,23 @@ public final class HeapClosureSizeCheck {
         new byte[] {Abi.REP_REF, Abi.REP_WORD8, Abi.REP_WORD8},
         new String[] {"lifted", "word8", "word8"});
     Con mixedCon = Con.make(mixed, new long[] {1, 2}, new Object[] {new Object()});
-    check("mixed is ConN", mixedCon instanceof Con.ConN);
+    check("mixed is W2R1", mixedCon instanceof Con.W2R1);
     expectSize("ptr-plus-payload", mixedCon, 3);
+    // Beyond-flat legs stay ConN with descriptor-driven sizes: five lifted
+    // pointers are header + 5 pointer words = 6; three Int# words plus one
+    // lifted pointer are header + 1 pointer + 3 payload words = 5.
+    Con fiveRefs = Con.make(tagged("HC.R5", 1,
+        new byte[] {Abi.REP_REF, Abi.REP_REF, Abi.REP_REF, Abi.REP_REF, Abi.REP_REF},
+        new String[] {"lifted", "lifted", "lifted", "lifted", "lifted"}),
+        new long[0], new Object[] {new Object(), new Object(), new Object(), new Object(), new Object()});
+    check("r5 shape", fiveRefs instanceof Con.ConN);
+    expectSize("five-refs", fiveRefs, 6);
+    Con threeWordsOneRef = Con.make(tagged("HC.W3R1", 1,
+        new byte[] {Abi.REP_REF, Abi.REP_INT, Abi.REP_INT, Abi.REP_INT},
+        new String[] {"lifted", "int", "int", "int"}),
+        new long[] {1, 2, 3}, new Object[] {new Object()});
+    check("w3r1 shape", threeWordsOneRef instanceof Con.ConN);
+    expectSize("three-words-one-ref", threeWordsOneRef, 5);
     // W1R1 shape leg: 1 pointer + 1 payload byte in 1 word = 3.
     Con w1r1 = Con.make(tagged("HC.WR", 1, new byte[] {Abi.REP_REF, Abi.REP_WORD8},
         new String[] {"boxed", "word8"}), new long[] {3}, new Object[] {new Object()});

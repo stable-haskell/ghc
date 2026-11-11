@@ -372,6 +372,14 @@ final class Codegen {
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_long);
   static final MethodTypeDesc MT_APPLY_REF =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_Object);
+  static final MethodTypeDesc MT_APPLY_RR =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_Object, CD_Object);
+  static final MethodTypeDesc MT_APPLY_RW =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_Object, CD_long);
+  static final MethodTypeDesc MT_APPLY_WR =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_long, CD_Object);
+  static final MethodTypeDesc MT_APPLY_WW =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_long, CD_long);
   static final MethodTypeDesc MT_APPLY_VOID = MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object);
   static final ClassDesc CD_QUEUE2_VOID_APPLY = ClassDesc.of("ghcjvm.rts.Queue2VoidApply");
   static final MethodTypeDesc MT_QUEUE2_VOID_APPLY =
@@ -3937,7 +3945,45 @@ final class Codegen {
     }
     Arg a = passing.get(0);
     Val arg = argVal(a, m);
+    // Exact two-argument unknown apply (no voids: the mixed block above returns
+    // or throws whenever passing.size() != args.size(), so both arguments here
+    // are non-void): route the pair through the dedicated
+    // Apply.applyRR/RW/WR/WW entry points instead of one head apply plus a
+    // pending frame. Arity/thunk/oversaturation semantics match sequential
+    // single-arg applies exactly (Apply W3-4).
+    String apply2 = null;
+    MethodTypeDesc apply2Mt = null;
+    Val arg1 = null;
+    if (passing.size() == 2) {
+      arg1 = argVal(passing.get(1), m);
+      if (arg.ref()) {
+        if (arg1.ref()) {
+          apply2 = "applyRR";
+          apply2Mt = MT_APPLY_RR;
+        } else {
+          apply2 = "applyRW";
+          apply2Mt = MT_APPLY_RW;
+        }
+      } else {
+        if (arg1.ref()) {
+          apply2 = "applyWR";
+          apply2Mt = MT_APPLY_WR;
+        } else {
+          apply2 = "applyWW";
+          apply2Mt = MT_APPLY_WW;
+        }
+      }
+    }
     if (k instanceof Tail) {
+      if (apply2 != null) {
+        m.cb.aload(1);
+        load(target, m.cb);
+        load(arg, m.cb);
+        load(arg1, m.cb);
+        m.cb.invokestatic(CD_APPLY, apply2, apply2Mt);
+        m.cb.ireturn();
+        return;
+      }
       if (passing.size() > 1) {
         pushApplyFrames(List.copyOf(passing.subList(1, passing.size())), m);
       }
@@ -3987,6 +4033,15 @@ final class Codegen {
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
     cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    if (apply2 != null) {
+      cb.aload(1);
+      load(target, cb);
+      load(arg, cb);
+      load(arg1, cb);
+      cb.invokestatic(CD_APPLY, apply2, apply2Mt);
+      cb.ireturn();
+      return;
+    }
     if (passing.size() > 1) {
       pushApplyFrames(List.copyOf(passing.subList(1, passing.size())), m);
     }
@@ -10462,27 +10517,63 @@ final class Codegen {
   }
 
   /**
-   * Guest-logical constructor charge for one {@link #allocate} site: measure
-   * {@code 8 * constructorSizeWords(cons[ci])} and debit the running fiber
-   * after the construction above has succeeded. Stack on entry and exit is
-   * {@code [con]} (the fresh value sits undisturbed below the charge
-   * operands), so all {@code allocate} callers are unchanged. Refusal is
-   * unreachable here: {@code cons} entries are Linker-canonical manifest
-   * Infos with semantic tags, and unknown lanes fail closed at link time.
-   * Thunk/Pap/fun-value, static, and synthetic (non-{@code allocate})
-   * allocations are intentionally NOT charged by this helper.
+   * Compile-time guest-logical constructor charge for one {@link #allocate}
+   * site: {@link #constructorChargeBytes} evaluated over the constructor's
+   * admitted physical fields. The value is byte-identical to {@code 8 *
+   * HeapClosureOps.constructorSizeWords(cons[ci])} for every admitted boxed
+   * constructor (same header word, same pointer/payload packing, same narrow
+   * lane widths, same unit floor), but loads as one {@code ldc2_w} constant
+   * instead of fetching {@code cons[ci]} and calling through the runtime on
+   * every allocation.
+   *
+   * <p>D-112 guardrail: the debit itself stays {@link
+   * ghcjvm.rts.AllocationCharge#chargeAfterSuccess} (one atomic
+   * {@code getAndAdd} inside {@code AllocationCounterOps.chargeCurrent}); only
+   * the byte-count computation moved to compile time. No batching, no
+   * split read/write.
+   *
+   * <p>Refusal is unreachable here: {@code allocate} already admitted the
+   * fields through {@link #boxedFields} (no void, no vectors), so the width
+   * switch below is total. Thunk/Pap/fun-value, static, and synthetic
+   * (non-{@code allocate}) allocations are intentionally NOT charged by this
+   * helper.
    */
-  private void emitConstructorCharge(int ci, Method m) {
+  static long constructorChargeBytes(List<Rep> fields) throws Failure {
+    // Exact port of the HeapClosureOps.constructorSizeWords packing over the
+    // JSTG physical fields: LIFTED/UNLIFTED/BOXED lanes are GC pointers (one
+    // word each, matching Info.fieldIsClosure); every other admitted lane is
+    // payload with min(8, width) alignment (ADDR rides the word lane at 8
+    // bytes, matching Linker.repCode mapping "addr" to REP_REF, which
+    // fieldBytes counts as one word of payload, never a pointer).
+    int pointers = 0;
+    long sectionBytes = 0;
+    for (Rep field : fields) {
+      switch (field.kind()) {
+        case LIFTED, UNLIFTED, BOXED -> pointers++;
+        case INT, INT64, WORD, WORD64, DOUBLE, ADDR ->
+            sectionBytes = alignUp(sectionBytes, 8) + 8;
+        case INT32, WORD32, FLOAT -> sectionBytes = alignUp(sectionBytes, 4) + 4;
+        case INT16, WORD16 -> sectionBytes = alignUp(sectionBytes, 2) + 2;
+        case INT8, WORD8 -> sectionBytes = alignUp(sectionBytes, 1) + 1;
+        default -> throw new Failure(
+            "constructor charge has no width for representation " + field.diagnosticName());
+      }
+    }
+    long payloadWords = (long) pointers + (sectionBytes + 8 - 1) / 8;
+    // HEADER_WORDS (1) plus the max(1, payload) floor, exactly as the runtime.
+    int sizeWords = 1 + (int) Math.max(1, payloadWords);
+    return 8L * sizeWords;
+  }
+
+  private static long alignUp(long offset, int align) {
+    return ((offset + align - 1) / align) * align;
+  }
+
+  private void emitConstructorCharge(List<Rep> fields, Method m) throws Failure {
+    long bytes = constructorChargeBytes(fields);
     CodeBuilder cb = m.cb;
     cb.aload(1); // running fiber (ByteArrayFamily charged-emitter precedent)
-    cb.aload(0);
-    cb.getfield(thisClass, "cons", CD_INFO_ARR);
-    cb.ldc(ci);
-    cb.aaload();
-    cb.invokestatic(CD_HEAP_CLOSURE_OPS, "constructorSizeWords", MT_CONSTRUCTOR_SIZE_WORDS);
-    cb.i2l();
-    cb.ldc(8L);
-    cb.lmul();
+    cb.ldc(bytes);
     cb.invokestatic(CD_CHARGE, "chargeAfterSuccess", MT_CHARGE_AFTER_SUCCESS);
   }
 
@@ -10579,7 +10670,7 @@ final class Codegen {
         }
       }
       cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR));
-      emitConstructorCharge(ci, m);
+      emitConstructorCharge(fields, m);
       return;
     }
     List<ClassDesc> params = new ArrayList<>();
@@ -10593,7 +10684,7 @@ final class Codegen {
       params.add(CD_Object);
     }
     cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, params.toArray(new ClassDesc[0])));
-    emitConstructorCharge(ci, m);
+    emitConstructorCharge(fields, m);
   }
 
   private void readFields(Local scrut, Constructor con, List<Binder> binders, Method m) throws Failure {
@@ -10668,7 +10759,13 @@ final class Codegen {
       case W2 -> "W2";
       case R1 -> "R1";
       case R2 -> "R2";
+      case R3 -> "R3";
+      case R4 -> "R4";
       case W1R1 -> "W1R1";
+      case W1R2 -> "W1R2";
+      case W2R1 -> "W2R1";
+      case W2R2 -> "W2R2";
+      case W2R3 -> "W2R3";
       case N -> "ConN";
     });
   }
