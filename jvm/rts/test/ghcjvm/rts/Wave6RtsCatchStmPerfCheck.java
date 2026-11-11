@@ -1,40 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import ghcjvm.compiler.Admission;
-import ghcjvm.compiler.Jstg.Binder;
-import ghcjvm.compiler.Jstg.Closure;
-import ghcjvm.compiler.Jstg.Doc;
-import ghcjvm.compiler.Jstg.Ident;
-import ghcjvm.compiler.Jstg.Interface;
-import ghcjvm.compiler.Jstg.Lit;
-import ghcjvm.compiler.Jstg.LitE;
-import ghcjvm.compiler.Jstg.Rep;
-import java.lang.classfile.ClassFile;
-import java.lang.classfile.ClassModel;
-import java.lang.classfile.CodeBuilder;
-import java.lang.classfile.CodeElement;
-import java.lang.classfile.MethodModel;
-import java.lang.classfile.Opcode;
-import java.lang.classfile.instruction.InvokeInstruction;
-import java.lang.constant.ClassDesc;
-import java.lang.constant.ConstantDescs;
-import java.lang.constant.MethodTypeDesc;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
- * Wave 6 worktree-3 checks: {@code ThreadId} observe/compare fast paths
- * (PERF-WAVE W6-3 {@code ConcSyncIntrinsic} + {@code ThreadObserveOps}),
- * STM/TVar/MVar commit/retry/armed-resume behavior with the production
- * no-trace guards, and pinned-behavior regression coverage.
+ * Wave 6 worktree-3 RTS checks: {@code ThreadId} observe/compare fast paths
+ * (PERF-WAVE W6-3 {@code ThreadObserveOps}), STM/TVar/MVar commit/retry/
+ * armed-resume behavior with the production no-trace guards, and
+ * pinned-behavior regression coverage.
+ *
+ * <p>RTS-only: this class must compile against {@code jvm/rts/src} plus
+ * {@code bcprov} alone (no {@code ghcjvm.compiler} references). The
+ * compiler/JSTG/{@code ConcSyncIntrinsic} emission legs live in {@code
+ * ghcjvm.compiler.Wave6ConcSyncIntrinsicCheck}.
  *
  * <p>Run: {@code java -Xmx1g -Xverify:all -cp <classes>
  * ghcjvm.rts.Wave6RtsCatchStmPerfCheck}.
@@ -84,18 +63,6 @@ public final class Wave6RtsCatchStmPerfCheck {
 
   private static Info nullaryInfo(String name, int tag) {
     return conInfo(TYPES_MODULE, name, tag, new byte[0], new String[0]);
-  }
-
-  /** Attach a linker-style heap descriptor so the charge gate observes heap info. */
-  private static void attachHeap(Info info, int ptrs) {
-    Addr a = Addr.staticBytes(new byte[8]);
-    Addr b = Addr.staticBytes(new byte[8]);
-    int[] offs = new int[ptrs];
-    for (int i = 0; i < ptrs; i++) {
-      offs[i] = 8 * i;
-    }
-    info.attachHeapInfo(
-        new Info.HeapInfo(a, b, Info.constrNativeType(ptrs, 0), info.tag - 1, ptrs, 0, offs));
   }
 
   private static final class ConstBody extends Code {
@@ -197,10 +164,12 @@ public final class Wave6RtsCatchStmPerfCheck {
   // ---------------------------------------------------- + listThreadsBoxed
 
   private static void positiveListThreadsBoxed() {
+    // Semantic (conWithSemantics-style) descriptors: charged without any
+    // linker heap info attached.
     Info infoThreadId = threadIdInfo();
     Info infoCons = consInfo();
-    attachHeap(infoThreadId, 1);
-    attachHeap(infoCons, 2);
+    check("boxed-no-heapinfo-cons", infoCons.heapInfo() == null);
+    check("boxed-no-heapinfo-tid", infoThreadId.heapInfo() == null);
     Object nilCon = new Con.C0(nullaryInfo("[]", 1));
     Scheduler s = scheduler();
     Fiber a = s.newFiber(0);
@@ -241,25 +210,23 @@ public final class Wave6RtsCatchStmPerfCheck {
             && ids.get(2) == ThreadId.forFiber(c));
   }
 
-  private static void listThreadsBoxedUncharged() {
-    // Descriptors without heap info still build the exact list, uncharged.
+  private static void listThreadsBoxedSingletonCharged() {
+    // A fresh single-fiber scheduler still lists that fiber, charged for the
+    // one element even though no heap info is attached.
     Info infoThreadId = threadIdInfo();
     Info infoCons = consInfo();
     Object nilCon = new Con.C0(nullaryInfo("[]", 1));
     Scheduler s = scheduler();
-    Fiber a = s.newFiber(0);
-    s.newFiber(0);
-    long before = a.allocCounter.get();
-    check("boxed-noheap-true", ThreadObserveOps.listThreadsBoxed(a, infoCons, infoThreadId, nilCon));
-    check("boxed-noheap-uncharge", a.allocCounter.get() == before);
-    check("boxed-noheap-tail", ((Con.R2) ((Con.R2) a.r[0]).r1).r1 == nilCon);
-    // Empty census reuses nilCon itself.
-    Scheduler empty = scheduler();
-    Fiber lone = empty.newFiber(0);
-    // A fresh single-fiber scheduler still lists that fiber; use a detached
-    // run with no census by clearing through a fresh scheduler is impossible,
-    // so empty means one fiber: assert the singleton shape instead.
+    Fiber lone = s.newFiber(0);
+    long before = lone.allocCounter.get();
     check("boxed-single", ThreadObserveOps.listThreadsBoxed(lone, infoCons, infoThreadId, nilCon));
+    long wordsPerElem =
+        (long) HeapClosureOps.constructorSizeWords(infoCons)
+            + (long) HeapClosureOps.constructorSizeWords(infoThreadId);
+    check(
+        "boxed-single-charge",
+        before - lone.allocCounter.get() == 8L * wordsPerElem,
+        "delta=" + (before - lone.allocCounter.get()));
     Object only = lone.r[0];
     check(
         "boxed-single-shape",
@@ -291,17 +258,26 @@ public final class Wave6RtsCatchStmPerfCheck {
     check(
         "boxed-null-nil", !ThreadObserveOps.listThreadsBoxed(f, infoCons, infoThreadId, null));
     check("boxed-untouched", "sentinel".equals(f.r[0]));
-    // A descriptor without semantic tags cannot be measured: fail closed.
+    // Descriptors without semantic tags cannot be measured: fail closed with
+    // no list write and no charge, even over a non-empty census.
     Info legacyCons =
         Info.constructor(TYPES_MODULE + ".(:)", 2, new byte[] {Abi.REP_REF, Abi.REP_REF});
     Info legacyTid = Info.constructor(CONC_MODULE + ".ThreadId", 1, new byte[] {Abi.REP_REF});
-    attachHeap(legacyCons, 2);
-    attachHeap(legacyTid, 1);
     f.r[0] = "sentinel";
+    long before = f.allocCounter.get();
     check(
         "boxed-legacy-false",
         !ThreadObserveOps.listThreadsBoxed(f, legacyCons, legacyTid, nilCon));
     check("boxed-legacy-untouched", "sentinel".equals(f.r[0]));
+    check("boxed-legacy-uncharge", f.allocCounter.get() == before);
+    // Mixed: one measurable descriptor does not rescue the other.
+    f.r[0] = "sentinel";
+    before = f.allocCounter.get();
+    check(
+        "boxed-mixed-false",
+        !ThreadObserveOps.listThreadsBoxed(f, infoCons, legacyTid, nilCon));
+    check("boxed-mixed-untouched", "sentinel".equals(f.r[0]));
+    check("boxed-mixed-uncharge", f.allocCounter.get() == before);
   }
 
   // ------------------------------------------------------- + comparisons
@@ -471,28 +447,46 @@ public final class Wave6RtsCatchStmPerfCheck {
     // Retry arms against the same singleton: still non-null (armed), still empty.
     Fiber g = s.newFiber(0);
     TVar gate = Stm.newTVar(0, StmTxn.NO_TRACE);
+    TVar result = Stm.newTVar("unresumed", StmTxn.NO_TRACE);
+    int[] runs = {0};
     Stm.atomically(
         g,
         StmTxn.NO_TRACE,
         txn -> {
+          runs[0]++;
           int v = (Integer) txn.read(gate);
           if (v == 0) {
             Stm.retry();
           }
+          txn.write(result, "resumed");
         });
     check(
         "stm-notrace-armed",
         g.stmResumeBody != null && g.stmResumeTrace == StmTxn.NO_TRACE);
+    check("stm-notrace-armed-empty", StmTxn.NO_TRACE.size() == 0);
+    check("stm-notrace-parked", g.blockedOn != null);
+    // While parked, resume refuses without executing the retained callback:
+    // a null no-op is not proof of execution, so the run count must hold.
+    check("stm-notrace-parked-resume-null", Stm.resumeIfPending(g) == null);
+    check("stm-notrace-parked-runs-1", runs[0] == 1, "runs=" + runs[0]);
+    check("stm-notrace-parked-armed", g.stmResumeTrace == StmTxn.NO_TRACE);
+    // Commit a write on another fiber; the deferred wake requeues g and the
+    // scheduler resume re-runs the retained callback to commit.
     Fiber w = s.newFiber(0);
     Stm.atomically(w, StmTxn.NO_TRACE, txn -> txn.write(gate, 1));
     boolean resumed = false;
     for (int i = 0; i < 8 && !resumed; i++) {
       s.caps.get(0).drainInbox();
       s.step();
-      resumed = g.blockedOn == null;
+      resumed = runs[0] == 2;
     }
-    check("stm-notrace-resumed", resumed);
+    check("stm-notrace-resumed", resumed, "runs=" + runs[0]);
+    check("stm-notrace-resumed-value", "resumed".equals(result.readRaw()), "" + result.readRaw());
     check("stm-notrace-still-empty", StmTxn.NO_TRACE.size() == 0);
+    // The second run committed, so the resume is disarmed: no body, no trace,
+    // and a subsequent resume is a null no-op.
+    check("stm-notrace-disarmed", g.stmResumeBody == null && g.stmResumeTrace == null);
+    check("stm-notrace-resume-null", Stm.resumeIfPending(g) == null);
     // Direct transaction over NO_TRACE commits reads and writes.
     Fiber h = s.newFiber(0);
     StmTxn txn = new StmTxn(StmTxn.NO_TRACE);
@@ -523,638 +517,13 @@ public final class Wave6RtsCatchStmPerfCheck {
     check("mvar-traced-put", t.contains("mvar-put"), t.toString());
   }
 
-  // --------------------------------------------- + concsync emission
-
-  private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
-  private static final ClassDesc CD_INFO = ClassDesc.of("ghcjvm.rts.Info");
-  private static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
-  private static final ClassDesc CD_OBJECT_ARR = ConstantDescs.CD_Object.arrayType();
-  private static final int FALLBACK_RET = 12345;
-
-  private static final Class<?> CODEGEN_C;
-  private static final Class<?> METHOD_C;
-  private static final Class<?> LOCALFUNCTIONS_C;
-  private static final Constructor<?> CODEGEN_CTOR;
-  private static final Constructor<?> METHOD_CTOR;
-  private static final Method BIND_M;
-  private static final Method EMIT_M;
-  private static final Object LOCALFUNCTIONS_NONE;
-  private static final Field CONS_F;
-  private static final Field STATICS_F;
-  private static final Field CLASSNAME_F;
-
-  static {
-    try {
-      CODEGEN_C = Class.forName("ghcjvm.compiler.Codegen");
-      METHOD_C = Class.forName("ghcjvm.compiler.Codegen$Method");
-      LOCALFUNCTIONS_C = Class.forName("ghcjvm.compiler.LocalFunctions");
-      CODEGEN_CTOR =
-          CODEGEN_C.getDeclaredConstructor(Admission.class, Doc.class, Map.class);
-      CODEGEN_CTOR.setAccessible(true);
-      METHOD_CTOR =
-          METHOD_C.getDeclaredConstructor(
-              CODEGEN_C, CodeBuilder.class, Map.class, Map.class, LOCALFUNCTIONS_C);
-      METHOD_CTOR.setAccessible(true);
-      BIND_M = METHOD_C.getDeclaredMethod("bind", Binder.class);
-      BIND_M.setAccessible(true);
-      Field noneF = LOCALFUNCTIONS_C.getDeclaredField("NONE");
-      noneF.setAccessible(true);
-      LOCALFUNCTIONS_NONE = noneF.get(null);
-      CONS_F = CODEGEN_C.getDeclaredField("cons");
-      CONS_F.setAccessible(true);
-      STATICS_F = CODEGEN_C.getDeclaredField("statics");
-      STATICS_F.setAccessible(true);
-      CLASSNAME_F = CODEGEN_C.getDeclaredField("className");
-      CLASSNAME_F.setAccessible(true);
-      EMIT_M =
-          Class.forName("ghcjvm.compiler.ConcSyncIntrinsic")
-              .getMethod(
-                  "emitFastPathIfApplicable",
-                  CODEGEN_C,
-                  Ident.class,
-                  Closure.class,
-                  METHOD_C);
-    } catch (ReflectiveOperationException e) {
-      throw new ExceptionInInitializerError(e);
-    }
-  }
-
-  private static String ctorKey(String module, String name) {
-    Map<String, Object> id = new LinkedHashMap<>();
-    id.put("entity", "constructor");
-    id.put("module", module);
-    id.put("name", name);
-    id.put("ns", "d");
-    id.put("unit", CONC_UNIT);
-    return Json.render(id);
-  }
-
-  private static Ident ctorIdent(String module, String name) {
-    return new Ident(ctorKey(module, name), "constructor", CONC_UNIT, module, "d", name, null, -1);
-  }
-
-  private static Ident bindKey(String name) {
-    Map<String, Object> id = new LinkedHashMap<>();
-    id.put("entity", "binding");
-    id.put("module", CONC_MODULE);
-    id.put("name", name);
-    id.put("ns", "v");
-    id.put("unit", CONC_UNIT);
-    return new Ident(
-        Json.render(id), "binding", CONC_UNIT, CONC_MODULE, "v", name, null, -1);
-  }
-
-  private static Ident localIdent(String name, int ord) {
-    return new Ident("w6-" + name, "value", null, null, "v", name, null, ord);
-  }
-
-  private static void putCtor(
-      Map<String, ghcjvm.compiler.Jstg.Constructor> ctors,
-      String module,
-      String name,
-      int tag,
-      int repArity,
-      List<Rep> fieldReps) {
-    ctors.put(
-        ctorKey(module, name),
-        new ghcjvm.compiler.Jstg.Constructor(
-            ctorIdent(module, name), ctorIdent(module, name + "#ty"), tag, repArity, fieldReps,
-            null));
-  }
-
-  /** Synthetic document with exactly the 8 pinned constructors (unit/module-parametric). */
-  private static Doc concSyncDoc(String unit, String module, boolean withoutCons) {
-    Map<String, ghcjvm.compiler.Jstg.Constructor> ctors = new LinkedHashMap<>();
-    putCtor(ctors, CONC_MODULE, "ThreadId", 1, 1, List.of(Rep.UNLIFTED));
-    if (!withoutCons) {
-      putCtor(ctors, TYPES_MODULE, ":", 2, 2, List.of(Rep.LIFTED, Rep.LIFTED));
-    }
-    putCtor(ctors, TYPES_MODULE, "[]", 1, 0, List.of());
-    putCtor(ctors, TYPES_MODULE, "LT", 1, 0, List.of());
-    putCtor(ctors, TYPES_MODULE, "EQ", 2, 0, List.of());
-    putCtor(ctors, TYPES_MODULE, "GT", 3, 0, List.of());
-    putCtor(ctors, TYPES_MODULE, "False", 1, 0, List.of());
-    putCtor(ctors, TYPES_MODULE, "True", 2, 0, List.of());
-    return new Doc(
-        unit,
-        module,
-        List.of(),
-        List.of(),
-        ctors,
-        Map.of(),
-        Map.of(),
-        new Interface("0", Map.of()));
-  }
-
-  private static Closure workerClosure(String jstgName, List<List<Rep>> argRepLists) {
-    return workerClosureFree(jstgName, argRepLists, List.of());
-  }
-
-  private static Closure workerClosureFree(String jstgName, List<List<Rep>> argRepLists,
-      List<Ident> free) {
-    List<Binder> formals = new ArrayList<>();
-    for (int i = 0; i < argRepLists.size(); i++) {
-      formals.add(new Binder(localIdent("a" + i, i), argRepLists.get(i), false));
-    }
-    Lit lit = new Lit("number", "word", "0", null, null, null, null, null);
-    return new Closure("reentrant", "none", free, formals, new LitE(lit),
-        List.of(Rep.LIFTED), false);
-  }
-
-  private static Object newCodegen(Doc doc) {
-    try {
-      return CODEGEN_CTOR.newInstance(new Admission(Map.of(doc.module(), doc)), doc, Map.of());
-    } catch (ReflectiveOperationException e) {
-      throw new AssertionError("newCodegen", e);
-    }
-  }
-
-  private static Object newMethod(Object cg, CodeBuilder cb) {
-    try {
-      return METHOD_CTOR.newInstance(cg, cb, Map.of(), Map.of(), LOCALFUNCTIONS_NONE);
-    } catch (ReflectiveOperationException e) {
-      throw new AssertionError("newMethod", e);
-    }
-  }
-
-  private static void bindFormal(Object m, Binder b) {
-    try {
-      BIND_M.invoke(m, b);
-    } catch (ReflectiveOperationException e) {
-      throw new AssertionError("bind " + b.id(), e);
-    }
-  }
-
-  private static boolean emit(Object cg, Ident fn, Closure cl, Object m) {
-    try {
-      return (Boolean) EMIT_M.invoke(null, cg, fn, cl, m);
-    } catch (ReflectiveOperationException e) {
-      throw new AssertionError("emit " + fn.name(), e);
-    }
-  }
-
-  private static final class Probe {
-    final String method;
-    final String jstg;
-    final Closure closure;
-    final boolean expect;
-
-    Probe(String method, String jstg, Closure closure, boolean expect) {
-      this.method = method;
-      this.jstg = jstg;
-      this.closure = closure;
-      this.expect = expect;
-    }
-
-    Ident fn() {
-      return bindKey(jstg);
-    }
-  }
-
-  private static List<Probe> probes() {
-    List<List<Rep>> lifted2 = List.of(List.of(Rep.LIFTED), List.of(Rep.LIFTED));
-    List<Probe> out = new ArrayList<>();
-    out.add(new Probe("probeListThreads", "listThreads1",
-        workerClosure("listThreads1", List.of(List.of())), true));
-    out.add(new Probe("probeEq", "$fEqThreadId_$c==",
-        workerClosure("$fEqThreadId_$c==", lifted2), true));
-    out.add(new Probe("probeNe", "$fEqThreadId_$c/=",
-        workerClosure("$fEqThreadId_$c/=", lifted2), true));
-    out.add(new Probe("probeCompare", "$fOrdThreadId_$ccompare",
-        workerClosure("$fOrdThreadId_$ccompare", lifted2), true));
-    out.add(new Probe("probeLt", "$fOrdThreadId_$c<",
-        workerClosure("$fOrdThreadId_$c<", lifted2), true));
-    out.add(new Probe("probeLe", "$fOrdThreadId_$c<=",
-        workerClosure("$fOrdThreadId_$c<=", lifted2), true));
-    out.add(new Probe("probeGt", "$fOrdThreadId_$c>",
-        workerClosure("$fOrdThreadId_$c>", lifted2), true));
-    out.add(new Probe("probeGe", "$fOrdThreadId_$c>=",
-        workerClosure("$fOrdThreadId_$c>=", lifted2), true));
-    // Negatives: each must refuse without emitting.
-    out.add(new Probe("negUnknown", "listThreads2",
-        workerClosure("listThreads2", List.of(List.of())), false));
-    out.add(new Probe("negFree", "$fEqThreadId_$c==",
-        workerClosureFree("$fEqThreadId_$c==", lifted2,
-            List.of(localIdent("cap", 9))), false));
-    out.add(new Probe("negArity", "$fEqThreadId_$c==",
-        workerClosure("$fEqThreadId_$c==", List.of(List.of(Rep.LIFTED))), false));
-    out.add(new Probe("negLane", "$fEqThreadId_$c==",
-        workerClosure("$fEqThreadId_$c==",
-            List.of(List.of(Rep.WORD), List.of(Rep.LIFTED))), false));
-    out.add(new Probe("negResult", "$fEqThreadId_$ccompare",
-        new Closure("reentrant", "none", List.of(),
-            List.of(new Binder(localIdent("a0", 0), List.of(Rep.LIFTED), false),
-                new Binder(localIdent("a1", 1), List.of(Rep.LIFTED), false)),
-            new LitE(new Lit("number", "word", "0", null, null, null, null, null)),
-            List.of(Rep.INT), false), false));
-    out.add(new Probe("negVoids", "$fEqThreadId_$c==",
-        workerClosure("$fEqThreadId_$c==",
-            List.of(List.of(Rep.VOID), List.of(Rep.VOID))), false));
-    out.add(new Probe("negListArg", "listThreads1",
-        workerClosure("listThreads1", List.of(List.of(Rep.LIFTED))), false));
-    return out;
-  }
-
-  private static final class Built {
-    final Object cg;
-    final String internalName;
-    final byte[] bytes;
-    final Map<String, Boolean> outcomes;
-
-    Built(Object cg, String internalName, byte[] bytes, Map<String, Boolean> outcomes) {
-      this.cg = cg;
-      this.internalName = internalName;
-      this.bytes = bytes;
-      this.outcomes = outcomes;
-    }
-  }
-
-  private static Built buildProbes(Doc doc, List<Probe> probes) {
-    Object cg = newCodegen(doc);
-    String internalName;
-    try {
-      internalName = (String) CLASSNAME_F.get(cg);
-    } catch (ReflectiveOperationException e) {
-      throw new AssertionError("className", e);
-    }
-    ClassDesc thisClass = ClassDesc.ofInternalName(internalName);
-    Map<String, Boolean> outcomes = new LinkedHashMap<>();
-    byte[] bytes =
-        ClassFile.of()
-            .build(
-                thisClass,
-                clb -> {
-                  clb.withFlags(
-                      ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
-                  clb.withField(
-                      "cons", CD_INFO_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
-                  clb.withField(
-                      "statics", CD_OBJECT_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
-                  clb.withMethodBody(
-                      "<init>",
-                      MethodTypeDesc.of(
-                          ConstantDescs.CD_void, CD_INFO_ARR, CD_OBJECT_ARR),
-                      ClassFile.ACC_PUBLIC,
-                      cb -> {
-                        cb.aload(0);
-                        cb.invokespecial(
-                            ConstantDescs.CD_Object,
-                            "<init>",
-                            MethodTypeDesc.of(ConstantDescs.CD_void));
-                        cb.aload(0);
-                        cb.aload(1);
-                        cb.putfield(thisClass, "cons", CD_INFO_ARR);
-                        cb.aload(0);
-                        cb.aload(2);
-                        cb.putfield(thisClass, "statics", CD_OBJECT_ARR);
-                        cb.return_();
-                      });
-                  for (Probe p : probes) {
-                    boolean list = p.jstg.equals("listThreads1");
-                    MethodTypeDesc desc =
-                        list
-                            ? MethodTypeDesc.of(ConstantDescs.CD_int, CD_FIBER)
-                            : MethodTypeDesc.of(
-                                ConstantDescs.CD_int,
-                                CD_FIBER,
-                                ConstantDescs.CD_Object,
-                                ConstantDescs.CD_Object);
-                    clb.withMethodBody(p.method, desc, ClassFile.ACC_PUBLIC, cb -> {
-                      Object m = newMethod(cg, cb);
-                      for (Binder formal : p.closure.args()) {
-                        bindFormal(m, formal);
-                      }
-                      boolean ok = emit(cg, p.fn(), p.closure, m);
-                      outcomes.put(p.method, ok);
-                      cb.ldc(FALLBACK_RET);
-                      cb.ireturn();
-                    });
-                  }
-                });
-    return new Built(cg, internalName, bytes, outcomes);
-  }
-
-  private static long countInvokes(ClassModel cm, String methodName, String rtsMethod) {
-    long n = 0;
-    for (MethodModel m : cm.methods()) {
-      if (!m.methodName().stringValue().equals(methodName)) {
-        continue;
-      }
-      if (m.code().isEmpty()) {
-        continue;
-      }
-      for (CodeElement el : m.code().get().elementList()) {
-        if (el instanceof InvokeInstruction inv
-            && inv.opcode() == Opcode.INVOKESTATIC
-            && inv.method().owner().asInternalName().equals("ghcjvm/rts/ThreadObserveOps")
-            && inv.method().name().stringValue().equals(rtsMethod)) {
-          n++;
-        }
-      }
-    }
-    return n;
-  }
-
-  private static String rtsMethodFor(String probe) {
-    return switch (probe) {
-      case "probeListThreads" -> "listThreadsBoxed";
-      case "probeEq" -> "threadIdEq";
-      case "probeNe" -> "threadIdNe";
-      case "probeCompare" -> "threadIdCompare";
-      case "probeLt" -> "threadIdLt";
-      case "probeLe" -> "threadIdLe";
-      case "probeGt" -> "threadIdGt";
-      case "probeGe" -> "threadIdGe";
-      default -> null;
-    };
-  }
-
-  private static void emissionOutcomes(Built full, List<Probe> probes) {
-    for (Probe p : probes) {
-      Boolean got = full.outcomes.get(p.method);
-      check(
-          "emit-" + p.method,
-          got != null && got == p.expect,
-          "got=" + got + " want=" + p.expect);
-    }
-  }
-
-  private static void emissionBytecode(Built full, List<Probe> probes) {
-    ClassModel cm = ClassFile.of().parse(full.bytes);
-    for (Probe p : probes) {
-      String rts = rtsMethodFor(p.method);
-      if (rts != null) {
-        check(
-            "bytecode-" + p.method,
-            countInvokes(cm, p.method, rts) == 1,
-            "expected one invokestatic ThreadObserveOps." + rts);
-      } else {
-        long total = 0;
-        for (MethodModel m : cm.methods()) {
-          if (!m.methodName().stringValue().equals(p.method) || m.code().isEmpty()) {
-            continue;
-          }
-          for (CodeElement el : m.code().get().elementList()) {
-            if (el instanceof InvokeInstruction inv
-                && inv.opcode() == Opcode.INVOKESTATIC
-                && inv.method().owner().asInternalName().equals("ghcjvm/rts/ThreadObserveOps")) {
-              total++;
-            }
-          }
-        }
-        check("bytecode-" + p.method + "-silent", total == 0, "emitted=" + total);
-      }
-    }
-  }
-
-  private static final class DefLoader extends ClassLoader {
-    DefLoader() {
-      super(Wave6RtsCatchStmPerfCheck.class.getClassLoader());
-    }
-
-    Class<?> define(String binaryName, byte[] bytes) {
-      return super.defineClass(binaryName, bytes, 0, bytes.length);
-    }
-  }
-
-  @SuppressWarnings("unchecked")
-  private static void executeProbes(Built full) {
-    Map<String, Integer> cons;
-    Map<String, Integer> statics;
-    try {
-      cons = (Map<String, Integer>) CONS_F.get(full.cg);
-      statics = (Map<String, Integer>) STATICS_F.get(full.cg);
-    } catch (ReflectiveOperationException e) {
-      throw new AssertionError("tables", e);
-    }
-    check("emit-cons-registered", cons.size() == 8, "cons=" + cons.keySet());
-    check("emit-statics-registered", statics.size() == 6, "statics=" + statics.keySet());
-    // Canonical runtime values for every registered slot.
-    Info infoTid = threadIdInfo();
-    attachHeap(infoTid, 1);
-    Info infoCons = consInfo();
-    attachHeap(infoCons, 2);
-    Info infoNil = nullaryInfo("[]", 1);
-    Info infoLt = nullaryInfo("LT", 1);
-    Info infoEq = nullaryInfo("EQ", 2);
-    Info infoGt = nullaryInfo("GT", 3);
-    Info infoFalse = nullaryInfo("False", 1);
-    Info infoTrue = nullaryInfo("True", 2);
-    Object nilCon = new Con.C0(infoNil);
-    Object ltCon = new Con.C0(infoLt);
-    Object eqCon = new Con.C0(infoEq);
-    Object gtCon = new Con.C0(infoGt);
-    Object falseCon = new Con.C0(infoFalse);
-    Object trueCon = new Con.C0(infoTrue);
-    Map<String, Info> consByKey = Map.of(
-        ctorKey(CONC_MODULE, "ThreadId"), infoTid,
-        ctorKey(TYPES_MODULE, ":"), infoCons,
-        ctorKey(TYPES_MODULE, "[]"), infoNil,
-        ctorKey(TYPES_MODULE, "LT"), infoLt,
-        ctorKey(TYPES_MODULE, "EQ"), infoEq,
-        ctorKey(TYPES_MODULE, "GT"), infoGt,
-        ctorKey(TYPES_MODULE, "False"), infoFalse,
-        ctorKey(TYPES_MODULE, "True"), infoTrue);
-    Map<String, Object> staticsByKey = Map.of(
-        ctorKey(TYPES_MODULE, "[]"), nilCon,
-        ctorKey(TYPES_MODULE, "LT"), ltCon,
-        ctorKey(TYPES_MODULE, "EQ"), eqCon,
-        ctorKey(TYPES_MODULE, "GT"), gtCon,
-        ctorKey(TYPES_MODULE, "False"), falseCon,
-        ctorKey(TYPES_MODULE, "True"), trueCon);
-    Info[] consArr = new Info[cons.size()];
-    for (Map.Entry<String, Integer> e : cons.entrySet()) {
-      consArr[e.getValue()] = consByKey.get(e.getKey());
-      check("emit-cons-known-" + e.getKey(), consArr[e.getValue()] != null);
-    }
-    Object[] staticsArr = new Object[statics.size()];
-    for (Map.Entry<String, Integer> e : statics.entrySet()) {
-      staticsArr[e.getValue()] = staticsByKey.get(e.getKey());
-      check("emit-statics-known-" + e.getKey(), staticsArr[e.getValue()] != null);
-    }
-    Object inst;
-    try {
-      Class<?> cls =
-          new DefLoader().define(full.internalName.replace('/', '.'), full.bytes);
-      java.lang.reflect.Constructor<?> ctor =
-          cls.getDeclaredConstructor(Info[].class, Object[].class);
-      inst = ctor.newInstance((Object) consArr, (Object) staticsArr);
-      // listThreads: spawn-ordered boxed list plus the guest charge.
-      Scheduler s = scheduler();
-      Fiber f0 = s.newFiber(0);
-      Fiber f1 = s.newFiber(0);
-      Fiber f2 = s.newFiber(0);
-      long before = f0.allocCounter.get();
-      Object ret = cls.getMethod("probeListThreads", Fiber.class).invoke(inst, f0);
-      check("exec-list-return", Integer.valueOf(Abi.RETURN).equals(ret), "" + ret);
-      long wordsPerElem =
-          (long) HeapClosureOps.constructorSizeWords(infoCons)
-              + (long) HeapClosureOps.constructorSizeWords(infoTid);
-      check(
-          "exec-list-charge",
-          before - f0.allocCounter.get() == 8L * wordsPerElem * 3,
-          "delta=" + (before - f0.allocCounter.get()));
-      Object cur = f0.r[0];
-      Fiber[] want = {f0, f1, f2};
-      int i = 0;
-      boolean shape = true;
-      while (cur instanceof Con.R2 n) {
-        shape &= n.info == infoCons;
-        if (n.r0 instanceof Con.R1 h
-            && h.info == infoTid
-            && h.r0 == ThreadId.forFiber(want[i])) {
-          i++;
-          cur = n.r1;
-        } else {
-          shape = false;
-          break;
-        }
-      }
-      check("exec-list-shape", shape && i == 3 && cur == nilCon);
-      // Comparisons through the emitted bytecode.
-      Object a = new Con.R1(infoTid, ThreadId.forFiber(f0));
-      Object b = new Con.R1(infoTid, ThreadId.forFiber(f1));
-      checkBin(cls, inst, f0, "probeEq", a, a, trueCon);
-      checkBin(cls, inst, f0, "probeEq", a, b, falseCon);
-      checkBin(cls, inst, f0, "probeNe", a, b, trueCon);
-      checkBin(cls, inst, f0, "probeCompare", a, b, ltCon);
-      checkBin(cls, inst, f0, "probeCompare", b, b, eqCon);
-      checkBin(cls, inst, f0, "probeCompare", b, a, gtCon);
-      checkBin(cls, inst, f0, "probeLt", a, b, trueCon);
-      checkBin(cls, inst, f0, "probeLe", b, b, trueCon);
-      checkBin(cls, inst, f0, "probeGt", b, a, trueCon);
-      checkBin(cls, inst, f0, "probeGe", b, b, trueCon);
-      // Fallback execution: unevaluated arguments refuse into the marker.
-      Thunk stuck = freshThunk();
-      f0.r[0] = "sentinel";
-      Object fb = cls.getMethod("probeEq", Fiber.class, Object.class, Object.class)
-          .invoke(inst, f0, stuck, b);
-      check("exec-fallback-return", Integer.valueOf(FALLBACK_RET).equals(fb), "" + fb);
-      check("exec-fallback-untouched", "sentinel".equals(f0.r[0]));
-      check("exec-fallback-unforced", stuck.stateAcquire() == Thunk.UNEVALUATED);
-      Fiber detached = new Fiber(Abi.DEFAULT_FUEL, 64, false);
-      Object fb2 = cls.getMethod("probeListThreads", Fiber.class).invoke(inst, detached);
-      check("exec-fallback-detached", Integer.valueOf(FALLBACK_RET).equals(fb2), "" + fb2);
-    } catch (ReflectiveOperationException e) {
-      throw new AssertionError("execute", e);
-    }
-  }
-
-  private static void checkBin(Class<?> cls, Object inst, Fiber f, String probe,
-      Object a, Object b, Object want) {
-    try {
-      f.r[0] = null;
-      Object ret = cls.getMethod(probe, Fiber.class, Object.class, Object.class)
-          .invoke(inst, f, a, b);
-      check("exec-" + probe, Integer.valueOf(Abi.RETURN).equals(ret) && f.r[0] == want,
-          "ret=" + ret + " r0=" + f.r[0]);
-    } catch (ReflectiveOperationException e) {
-      throw new AssertionError("checkBin " + probe, e);
-    }
-  }
-
-  private static void docVariantRefusals() {
-    // A document without the (:) entry must refuse listThreads1 cleanly.
-    List<Probe> noCons =
-        List.of(new Probe("negNoCons", "listThreads1",
-            workerClosure("listThreads1", List.of(List.of())), false));
-    Built reduced = buildProbes(concSyncDoc(CONC_UNIT, CONC_MODULE, true), noCons);
-    emissionOutcomes(reduced, noCons);
-    emissionBytecode(reduced, noCons);
-    // A wrong unit or module refuses before touching constructors.
-    List<List<Rep>> lifted2 = List.of(List.of(Rep.LIFTED), List.of(Rep.LIFTED));
-    List<Probe> baseUnit =
-        List.of(new Probe("negUnit", "$fEqThreadId_$c==",
-            workerClosure("$fEqThreadId_$c==", lifted2), false));
-    Built base = buildProbes(concSyncDoc("base", CONC_MODULE, false), baseUnit);
-    emissionOutcomes(base, baseUnit);
-    emissionBytecode(base, baseUnit);
-    List<Probe> ioModule =
-        List.of(new Probe("negModule", "$fEqThreadId_$c==",
-            workerClosure("$fEqThreadId_$c==", lifted2), false));
-    Built io = buildProbes(concSyncDoc(CONC_UNIT, "GHC.Internal.Conc.IO", false), ioModule);
-    emissionOutcomes(io, ioModule);
-    emissionBytecode(io, ioModule);
-  }
-
-  @SuppressWarnings("unchecked")
-  private static void pinnedJstgCrossCheck() {
-    Path p = Path.of(".build/boot-archive/docs/GHC.Internal.Conc.Sync.jstg.json");
-    if (!Files.isRegularFile(p)) {
-      System.out.println("note pinned-jstg-skip: no .build docs; synthetic pins stand");
-      return;
-    }
-    try {
-      Object root = Json.parse(Files.readAllBytes(p));
-      Map<String, Object> doc = (Map<String, Object>) root;
-      Map<String, Object> module = (Map<String, Object>) doc.get("module");
-      check("jstg-unit", "ghc-internal".equals(module.get("unit")), "" + module);
-      check("jstg-module", CONC_MODULE.equals(module.get("name")), "" + module);
-      java.util.Set<String> workers = java.util.Set.of("listThreads1", "$fEqThreadId_$c==",
-          "$fEqThreadId_$c/=", "$fOrdThreadId_$ccompare", "$fOrdThreadId_$c<",
-          "$fOrdThreadId_$c<=", "$fOrdThreadId_$c>", "$fOrdThreadId_$c>=");
-      java.util.Set<String> seen = new java.util.HashSet<>();
-      for (Object grp : (List<Object>) doc.get("bindings")) {
-        Map<String, Object> g = (Map<String, Object>) grp;
-        if (!"bind".equals(g.get("kind"))) {
-          continue;
-        }
-        for (Object b : (List<Object>) g.get("binds")) {
-          Map<String, Object> bind = (Map<String, Object>) b;
-          Map<String, Object> binder = (Map<String, Object>) bind.get("binder");
-          Map<String, Object> id = (Map<String, Object>) binder.get("id");
-          String name = (String) id.get("name");
-          if (!workers.contains(name)) {
-            continue;
-          }
-          Map<String, Object> rhs = (Map<String, Object>) bind.get("rhs");
-          if (rhs == null || !"closure".equals(rhs.get("kind"))) {
-            check("jstg-closure-" + name, false, "not a closure");
-            continue;
-          }
-          List<Object> args = (List<Object>) rhs.get("args");
-          List<Object> free = (List<Object>) rhs.get("free");
-          List<Object> typeReps = (List<Object>) rhs.get("type_reps");
-          List<String> argReps = new ArrayList<>();
-          for (Object a : args) {
-            List<Object> reps = (List<Object>) ((Map<String, Object>) a).get("reps");
-            argReps.add(reps.isEmpty() ? "void" : (String) reps.get(0));
-          }
-          String res = typeReps == null || typeReps.isEmpty()
-              ? "none" : (String) typeReps.get(0);
-          seen.add(name);
-          check("jstg-free-" + name, free.isEmpty(), "free=" + free);
-          if (name.equals("listThreads1")) {
-            check("jstg-args-listThreads1", argReps.equals(List.of("void")), "" + argReps);
-            check("jstg-res-listThreads1", "lifted".equals(res), "" + res);
-          } else if (name.equals("$fEqThreadId_$c==")
-              || name.equals("$fEqThreadId_$c/=")
-              || name.equals("$fOrdThreadId_$ccompare")
-              || name.equals("$fOrdThreadId_$c<")
-              || name.equals("$fOrdThreadId_$c<=")
-              || name.equals("$fOrdThreadId_$c>")
-              || name.equals("$fOrdThreadId_$c>=")) {
-            check("jstg-args-" + name,
-                argReps.equals(List.of("lifted", "lifted")), "" + argReps);
-            check("jstg-res-" + name, "lifted".equals(res), "" + res);
-          }
-        }
-      }
-      for (String w : workers) {
-        check("jstg-present-" + w, seen.contains(w));
-      }
-    } catch (Exception e) {
-      check("pinned-jstg-parse", false, String.valueOf(e));
-    }
-  }
-
   // ------------------------------------------------------------------ main
 
   public static void main(String[] args) {
     positiveUnwrap();
     negativeUnwrap();
     positiveListThreadsBoxed();
-    listThreadsBoxedUncharged();
+    listThreadsBoxedSingletonCharged();
     negativeListThreadsBoxed();
     positiveComparisons();
     negativeComparisons();
@@ -1162,13 +531,6 @@ public final class Wave6RtsCatchStmPerfCheck {
     stmRetryArmedResume();
     stmNoTraceProduction();
     mvarNoTraceProduction();
-    List<Probe> probes = probes();
-    Built full = buildProbes(concSyncDoc(CONC_UNIT, CONC_MODULE, false), probes);
-    emissionOutcomes(full, probes);
-    emissionBytecode(full, probes);
-    executeProbes(full);
-    docVariantRefusals();
-    pinnedJstgCrossCheck();
     System.out.println("wave6rtscatchstmperf-checks " + checks);
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);

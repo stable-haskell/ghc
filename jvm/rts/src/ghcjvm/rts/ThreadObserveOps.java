@@ -121,17 +121,26 @@ public final class ThreadObserveOps {
    * Boxed {@code [ThreadId]} fast path for {@code listThreads1} (PERF-WAVE
    * W6-3): snapshot the running fiber's scheduler census and build the
    * spawn-ordered list right-to-left over the canonical constructor {@link
-   * Info}s, reusing {@code nilCon} as the tail. Charges the running fiber
-   * for every allocated {@link Con.R1}/{@link Con.R2} cell exactly once, after
-   * success, and only when both descriptors carry heap info.
+   * Info}s, reusing {@code nilCon} as the tail. Measures the guest charge
+   * unconditionally before construction via {@link
+   * HeapClosureOps#constructorSizeWords} (semantic reps, never {@code
+   * heapInfo()}), then charges the running fiber for every allocated {@link
+   * Con.R1}/{@link Con.R2} cell exactly once, after success.
    *
    * @return true with the list in {@code f.r[0]}; false (STG fallback, {@code
-   *     f.r[0]} untouched) when any input is null or the guest charge cannot
-   *     be measured
+   *     f.r[0]} untouched and no charge) when any input is null or the guest
+   *     charge cannot be measured
    */
   public static boolean listThreadsBoxed(Fiber f, Info infoCons, Info infoThreadId, Object nilCon) {
     if (f == null || f.scheduler == null || infoCons == null || infoThreadId == null
         || nilCon == null) {
+      return false;
+    }
+    final long wordsPerElem;
+    try {
+      wordsPerElem = (long) HeapClosureOps.constructorSizeWords(infoCons)
+          + (long) HeapClosureOps.constructorSizeWords(infoThreadId);
+    } catch (IllegalStateException refused) {
       return false;
     }
     List<Fiber> fibers = f.scheduler.censusEligibleSnapshot();
@@ -141,14 +150,8 @@ public final class ThreadObserveOps {
       Con.R1 boxedTid = new Con.R1(infoThreadId, tid);
       acc = new Con.R2(infoCons, boxedTid, acc);
     }
-    if (!fibers.isEmpty() && infoCons.heapInfo() != null && infoThreadId.heapInfo() != null) {
-      try {
-        long wordsPerElem = (long) HeapClosureOps.constructorSizeWords(infoCons)
-            + (long) HeapClosureOps.constructorSizeWords(infoThreadId);
-        AllocationCharge.chargeAfterSuccess(f, 8L * wordsPerElem * fibers.size());
-      } catch (IllegalStateException refused) {
-        return false;
-      }
+    if (!fibers.isEmpty()) {
+      AllocationCharge.chargeAfterSuccess(f, 8L * wordsPerElem * fibers.size());
     }
     f.r[0] = acc;
     return true;
