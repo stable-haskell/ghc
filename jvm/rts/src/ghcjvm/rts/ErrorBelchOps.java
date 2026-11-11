@@ -105,6 +105,7 @@ public final class ErrorBelchOps {
    *     never throw
    */
   public static void errorBelch2(Fiber f, Object fmtAddr, Object msgAddr) {
+    MallocOps.flushCStdioIfNeeded();
     requirePctS(readCString(fmtAddr, "format"));
     byte[] msg = readCString(msgAddr, "message");
     emit(formatMessage(programNameOf(f), msg));
@@ -265,6 +266,7 @@ public final class ErrorBelchOps {
    * so that object is unthrowable.
    */
   private static void emit(byte[] out) {
+    MallocOps.flushCStdioIfNeeded();
     Addr buf;
     try {
       buf = Addr.staticBytes(out);

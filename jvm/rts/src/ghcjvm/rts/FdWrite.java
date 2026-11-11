@@ -45,6 +45,7 @@ public final class FdWrite {
    * @return the number of bytes written
    */
   public static long write(long fd, Object addr, long count) {
+    MallocOps.flushCStdioIfNeeded();
     if (fd != 1L) {
       throw fault("write fd " + fd + " is not 1");
     }

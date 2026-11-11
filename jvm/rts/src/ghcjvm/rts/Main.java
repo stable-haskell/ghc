@@ -90,6 +90,18 @@ public final class Main {
   }
 
   /**
+   * WT-W6: flush pending C stdio before the launcher's own Java output, so a
+   * C {@code printf("hello")} without newline followed by Haskell output is
+   * ordered. Drains {@link MallocOps#flushCStdioIfNeeded} first, then the
+   * Java streams.
+   */
+  public static void flushLauncherOutput() {
+    MallocOps.flushCStdioIfNeeded();
+    System.out.flush();
+    System.err.flush();
+  }
+
+  /**
    * Flush the launcher's own {@code System.out} and {@code System.err}
    * (decimal results, diagnostics, usage) on every exit path and return
    * the status unchanged. Java streams only: the Haskell
@@ -97,8 +109,7 @@ public final class Main {
    * {@code flushStdHandles}, not here.
    */
   static int hsExit(int status) {
-    System.out.flush();
-    System.err.flush();
+    flushLauncherOutput();
     return status;
   }
 

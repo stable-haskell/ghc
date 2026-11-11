@@ -334,6 +334,7 @@ public final class PosixFdOps {
    * @return bytes read, 0 at EOF/empty, or -1 with errno set
    */
   public static long read(long fd, Addr buf, long count) {
+    MallocOps.flushCStdioIfNeeded();
     MethodHandle h = handle(READ, "read");
     int ifd = checkedFd(fd, "read");
     MemorySegment dst = storageSlice(buf, count, "read", true);
@@ -364,6 +365,7 @@ public final class PosixFdOps {
    * @return bytes written, or -1 with errno set
    */
   public static long write(long fd, Addr buf, long count) {
+    MallocOps.flushCStdioIfNeeded();
     MethodHandle h = handle(WRITE, "write");
     int ifd = checkedFd(fd, "write");
     MemorySegment src = storageSlice(buf, count, "write", false);
@@ -388,6 +390,7 @@ public final class PosixFdOps {
    * @return new offset, or -1 with errno set
    */
   public static long lseek(long fd, long offset, long whence) {
+    MallocOps.flushCStdioIfNeeded();
     MethodHandle h = handle(LSEEK, "lseek");
     int ifd = checkedFd(fd, "lseek");
     if (whence != (int) whence) {
@@ -418,6 +421,7 @@ public final class PosixFdOps {
    * @return 0, or -1 with errno set
    */
   public static int close(long fd) {
+    MallocOps.flushCStdioIfNeeded();
     MethodHandle h = handle(CLOSE, "close");
     int ifd = checkedFd(fd, "close");
     synchronized (PosixFdTable.lifecycleLock()) {
@@ -447,6 +451,7 @@ public final class PosixFdOps {
    * @return the new fd, or -1 with errno set
    */
   public static int dup(long fd) {
+    MallocOps.flushCStdioIfNeeded();
     MethodHandle h = handle(DUP, "dup");
     int ifd = checkedFd(fd, "dup");
     synchronized (PosixFdTable.lifecycleLock()) {
@@ -477,6 +482,7 @@ public final class PosixFdOps {
    * @return {@code newfd}, or -1 with errno set
    */
   public static int dup2(long oldfd, long newfd) {
+    MallocOps.flushCStdioIfNeeded();
     MethodHandle h = handle(DUP2, "dup2");
     int iold = checkedFd(oldfd, "dup2 oldfd");
     int inew = checkedFd(newfd, "dup2 newfd");
@@ -506,6 +512,7 @@ public final class PosixFdOps {
    * @return 0, or -1 with errno set
    */
   public static int ftruncate(long fd, long size) {
+    MallocOps.flushCStdioIfNeeded();
     MethodHandle h = handle(FTRUNCATE, "ftruncate");
     int ifd = checkedFd(fd, "ftruncate");
     try (Arena arena = Arena.ofConfined()) {
