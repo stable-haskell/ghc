@@ -5426,11 +5426,13 @@ rts-weak-check: rts-build-fast rts-test-build-fast ## Check Goals 0027/0012 sema
 	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThreadObserveCheck </dev/null
 
 .PHONY: rts-wave-perf-check
-rts-wave-perf-check: rts-build-fast rts-test-build-fast ## Run Perf Wave 4 and Wave 5 RTS regression suites
+rts-wave-perf-check: rts-build-fast rts-test-build-fast ## Run Perf Wave 4, Wave 5, and Wave 6 RTS regression suites
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.BigNatBridgePerfCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave4ByteArrayConcurrencyCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave5RtsPerfCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave5AddrCopyNofibCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave6FfiThreadPerfCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave6RtsCatchStmPerfCheck </dev/null
 
 .PHONY: compiler-weak-qual-source-check
 compiler-weak-qual-source-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Check Goals 0027/0012 weak end-to-end compiler/codegen admission & performGC lowering + qualification programs

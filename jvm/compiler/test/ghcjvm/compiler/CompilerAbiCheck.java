@@ -166,6 +166,15 @@ public final class CompilerAbiCheck {
     if (Wave5BigNatIntrinsicCheck.run() != 0) {
       FAILURES.add("Wave5BigNatIntrinsicCheck");
     }
+    if (Wave6IntegerShowIntrinsicCheck.run() != 0) {
+      FAILURES.add("Wave6IntegerShowIntrinsicCheck");
+    }
+    if (Wave6ConcSyncIntrinsicCheck.run() != 0) {
+      FAILURES.add("Wave6ConcSyncIntrinsicCheck");
+    }
+    if (Wave6FlatThunkCodegenCheck.run() != 0) {
+      FAILURES.add("Wave6FlatThunkCodegenCheck");
+    }
     cloneStackSeam();
     decodeStackSeam();
     failClosedZeroWidth();

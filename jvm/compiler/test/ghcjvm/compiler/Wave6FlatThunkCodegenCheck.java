@@ -40,31 +40,43 @@ public final class Wave6FlatThunkCodegenCheck {
   private static int checks;
   private static final List<String> FAILURES = new ArrayList<>();
 
+  public static int run() {
+    FAILURES.clear();
+    checks = 0;
+    try {
+      thunkSetEnvShapes();
+      thunkSpecializedSetters();
+      thunkEnterRegisters();
+      thunkPublishClears();
+      thunkPostEntryRefuses();
+      thunkNullNormalizes();
+      thunkOverwriteClears();
+      flatNonRecursive("FlatT00", List.of(), List.of(), "of0");
+      flatNonRecursive("FlatT01", List.of("r1"), List.of(), "ofRef1");
+      flatNonRecursive("FlatT02", List.of("r1", "r2"), List.of(), "ofRef2");
+      flatNonRecursive("FlatT10", List.of(), List.of("w1"), "ofWord1");
+      flatNonRecursive("FlatT11", List.of("r1"), List.of("w1"), "ofWord1Ref1");
+      flatRecursive();
+      flatEscapingMutual();
+      flatLarge();
+    } catch (Exception e) {
+      FAILURES.add("unexpected exception: " + e);
+    }
+    if (FAILURES.isEmpty()) {
+      System.out.println(
+          "WAVE6-FLAT-THUNK-CODEGEN-CHECK: PASS (" + checks + " checks)");
+    }
+    return FAILURES.size();
+  }
+
   public static void main(String[] args) throws Exception {
-    thunkSetEnvShapes();
-    thunkSpecializedSetters();
-    thunkEnterRegisters();
-    thunkPublishClears();
-    thunkPostEntryRefuses();
-    thunkNullNormalizes();
-    thunkOverwriteClears();
-    flatNonRecursive("FlatT00", List.of(), List.of(), "of0");
-    flatNonRecursive("FlatT01", List.of("r1"), List.of(), "ofRef1");
-    flatNonRecursive("FlatT02", List.of("r1", "r2"), List.of(), "ofRef2");
-    flatNonRecursive("FlatT10", List.of(), List.of("w1"), "ofWord1");
-    flatNonRecursive("FlatT11", List.of("r1"), List.of("w1"), "ofWord1Ref1");
-    flatRecursive();
-    flatEscapingMutual();
-    flatLarge();
-    if (!FAILURES.isEmpty()) {
+    if (run() != 0) {
       System.out.println("WAVE6-FLAT-THUNK-CODEGEN-CHECK: FAILURES=" + FAILURES.size());
       for (String f : FAILURES) {
         System.out.println("FAIL " + f);
       }
       System.exit(1);
     }
-    System.out.println(
-        "WAVE6-FLAT-THUNK-CODEGEN-CHECK: PASS (" + checks + " checks)");
   }
 
   private static void check(String name, boolean ok, String detail) {

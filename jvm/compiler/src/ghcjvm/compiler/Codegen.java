@@ -1749,6 +1749,7 @@ final class Codegen {
       cb.labelBinding(m.loopHead);
       if (sub == null) {
         BigNatIntrinsic.emitFastPathIfApplicable(this, doc.unit(), doc.module(), fn, cl, m);
+        ConcSyncIntrinsic.emitFastPathIfApplicable(this, fn, cl, m);
         expr(cl.body(), new Tail(), m);
       } else {
         emitWorkerBody(fn, cl, sub, m);

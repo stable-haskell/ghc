@@ -758,7 +758,9 @@ public final class Wave6ConcSyncIntrinsicCheck {
 
   // ------------------------------------------------------------------ main
 
-  public static void main(String[] args) {
+  public static int run() {
+    FAILURES.clear();
+    checks = 0;
     List<Probe> probes = probes();
     Built full = buildProbes(concSyncDoc(CONC_UNIT, CONC_MODULE, false), probes);
     emissionOutcomes(full, probes);
@@ -767,7 +769,11 @@ public final class Wave6ConcSyncIntrinsicCheck {
     docVariantRefusals();
     pinnedJstgCrossCheck();
     System.out.println("wave6concsyncintrinsic-checks " + checks);
-    if (!FAILURES.isEmpty()) {
+    return FAILURES.size();
+  }
+
+  public static void main(String[] args) {
+    if (run() != 0) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
     }
