@@ -1733,7 +1733,7 @@ final class Codegen {
       m.loopArity = cl.args().size();
       cb.labelBinding(m.loopHead);
       if (sub == null) {
-        BigNatIntrinsic.emitFastPathIfApplicable(doc.unit(), doc.module(), fn, cl, m);
+        BigNatIntrinsic.emitFastPathIfApplicable(this, doc.unit(), doc.module(), fn, cl, m);
         expr(cl.body(), new Tail(), m);
       } else {
         emitWorkerBody(fn, cl, sub, m);

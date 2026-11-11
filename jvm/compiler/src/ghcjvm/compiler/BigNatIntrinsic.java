@@ -16,6 +16,7 @@ import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
+import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.LinkedHashMap;
@@ -316,6 +317,24 @@ final class BigNatIntrinsic {
           new OpSpec("cshowsPrec2", new Lane[]{I, L, L}, new Lane[]{L}, SHOW_INFOS)));
 
   /**
+   * Production entry point wired from {@code Codegen.entryBlock}: the
+   * enclosing {@link Codegen} is passed explicitly (its inner {@code Method}
+   * class carries no synthetic {@code this$0}; javac elides it). Reads the
+   * admitted {@link Doc} from {@code cg} and delegates directly to
+   * {@link #emitWith}. When the internals are unreachable the fast path fails
+   * closed to the legacy lane below.
+   */
+  static boolean emitFastPathIfApplicable(
+      Codegen cg, String unit, String module, Ident fn, Closure cl, Codegen.Method m)
+      throws Codegen.Failure {
+    Doc doc = docOf(cg);
+    if (doc != null) {
+      return emitWith(cg, doc, unit, module, fn, cl, m);
+    }
+    return emitFastPathIfApplicable(unit, module, fn, cl, m);
+  }
+
+  /**
    * Entry point wired from {@code Codegen.entryBlock}: emits the native fast
    * path when {@code fn} is a supported worker. Resolves the enclosing
    * {@link Codegen} and its {@link Doc} from {@code m} and delegates to
@@ -328,8 +347,8 @@ final class BigNatIntrinsic {
    * prebuilt {@code Codegen$Method} classes, whose constructors take no outer
    * parameter either). The {@code privateLookupIn} lane below is implemented
    * exactly as reviewed, with reflective fallback; both lanes fail closed
-   * here until the enclosing instance is made reachable (owned by the
-   * {@code Codegen.java} worktree).
+   * here. The production path passes the enclosing instance explicitly (see
+   * the {@link Codegen} overload above), so it never depends on this lookup.
    */
   static boolean emitFastPathIfApplicable(
       String unit, String module, Ident fn, Closure cl, Codegen.Method m)
@@ -528,6 +547,50 @@ final class BigNatIntrinsic {
     handlesReady = true;
   }
 
+  /**
+   * Cached getter for {@code Codegen.doc}, resolved once via
+   * {@code MethodHandles.privateLookupIn} with a reflective fallback. A null
+   * result means the internals are unreachable; callers fail closed.
+   */
+  private static final MethodHandle MH_DOC_GETTER = resolveDocGetter();
+
+  private static volatile java.lang.reflect.Field fDocDirect;
+
+  private static MethodHandle resolveDocGetter() {
+    try {
+      return MethodHandles.privateLookupIn(Codegen.class, MethodHandles.lookup())
+          .findGetter(Codegen.class, "doc", Doc.class);
+    } catch (Throwable t) {
+      try {
+        java.lang.reflect.Field docField = Codegen.class.getDeclaredField("doc");
+        docField.setAccessible(true);
+        fDocDirect = docField;
+      } catch (ReflectiveOperationException e) {
+        fDocDirect = null;
+      }
+      return null;
+    }
+  }
+
+  /** Reads the admitted {@link Doc} from an explicitly passed {@link Codegen}. */
+  private static Doc docOf(Codegen cg) {
+    if (cg == null) {
+      return null;
+    }
+    try {
+      if (MH_DOC_GETTER != null) {
+        return (Doc) MH_DOC_GETTER.invoke(cg);
+      }
+      java.lang.reflect.Field f = fDocDirect;
+      if (f != null) {
+        return (Doc) f.get(cg);
+      }
+    } catch (Throwable t) {
+      // Fail closed below.
+    }
+    return null;
+  }
+
   private static Ctx ctxOf(Codegen.Method m) throws Codegen.Failure {
     ensureHandles();
     try {
@@ -701,7 +764,11 @@ final class BigNatIntrinsic {
     argv[0] = Codegen.CD_FIBER;
     int i = 1;
     for (Lane lane : spec.params()) {
-      argv[i++] = (lane == Lane.WORD || lane == Lane.INT) ? CD_long : CD_Object;
+      argv[i++] = switch (lane) {
+        case WORD, INT -> CD_long;
+        case REF -> CD_BYTEARRAY;
+        case LREF -> CD_Object;
+      };
     }
     for (Extr e : spec.extras()) {
       argv[i++] = isInfo(e) ? Codegen.CD_INFO : CD_Object;

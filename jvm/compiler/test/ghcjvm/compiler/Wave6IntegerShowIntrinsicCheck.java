@@ -77,7 +77,9 @@ public final class Wave6IntegerShowIntrinsicCheck {
     FAILURES.clear();
     checks = 0;
     emissionShapes();
-    fallbackRunsThroughRealEntryBlock();
+    methodResolution();
+    fastPathFiresThroughRealEntryBlock();
+    fastPathEndToEnd();
     pinnedJstgCoverage();
     realDocsCompile();
     negativeSignatureRejection();
@@ -440,10 +442,9 @@ public final class Wave6IntegerShowIntrinsicCheck {
   // Doc and synthetic Method: they prove the exact emitted fast-path shape
   // (cons[]/statics[] loads, invokestatic descriptor, ifeq fallback) and the
   // cons/statics registration for every worker in every table. End-to-end
-  // firing through Codegen.entryBlock additionally needs the enclosing
-  // instance made reachable (Codegen.java worktree); until then entryBlock
-  // fails closed to the STG body (proved by fallbackRunsThroughRealEntryBlock
-  // below) and the runtime semantics are proved by BigNatBridgePerfCheck.
+  // firing through Codegen.entryBlock is proved by
+  // fastPathFiresThroughRealEntryBlock and fastPathEndToEnd below, and the
+  // runtime semantics are proved by BigNatBridgePerfCheck.
 
   private record DirectEmit(boolean fired, List<CodeElement> elements, Codegen cg, Doc doc) {}
 
@@ -652,10 +653,16 @@ public final class Wave6IntegerShowIntrinsicCheck {
             check("w61: emit " + jstg + " invokes " + rtsMethod, invokes == 1,
                 "invokes=" + invokes);
             // Expected descriptor: (Fiber, params..., extras...) -> boolean.
+            // Unlifted BigNat lanes travel as ByteArray (P2-4), lifted lanes
+            // as Object, words/ints as long.
             List<String> argv = new ArrayList<>();
             argv.add("Lghcjvm/rts/Fiber;");
             for (String lane : paramLanes) {
-              argv.add(lane.equals("WORD") || lane.equals("INT") ? "J" : "Ljava/lang/Object;");
+              argv.add(switch (lane) {
+                case "WORD", "INT" -> "J";
+                case "REF" -> "Lghcjvm/rts/ByteArray;";
+                default -> "Ljava/lang/Object;";
+              });
             }
             for (String extra : extraLanes) {
               argv.add(switch (extra) {
@@ -725,34 +732,110 @@ public final class Wave6IntegerShowIntrinsicCheck {
     }
   }
 
-  // ------------------------- + fallbacks through the real entry block
+  // --------------------------------- + reflective method resolution
+  //
+  // P2-3/P2-4 guard: every OpSpec in every table (legacy OPS, BIGNAT_EXTRA,
+  // INT_OPS, NAT_OPS, SHOW_OPS) resolves to a public static BigNatOps method
+  // returning boolean for exactly the descriptor the emitter produces. A
+  // missing overload (NoSuchMethodError at link time) or a lane mismatch
+  // (VerifyError from a wrong checkcast/descriptor) fails here first.
+
+  /** Whether an intrinsic extra load is an {@code Info} (else a shared static). */
+  private static boolean extraIsInfo(String extra) {
+    return switch (extra) {
+      case "IS", "IP", "IN", "NS", "NB", "CONS", "CHAR" -> true;
+      default -> false;
+    };
+  }
+
+  private static void methodResolution() {
+    List<String> tables = List.of("OPS", "BIGNAT_EXTRA", "INT_OPS", "NAT_OPS", "SHOW_OPS");
+    for (String table : tables) {
+      try {
+        java.lang.reflect.Field tableField = BigNatIntrinsic.class.getDeclaredField(table);
+        tableField.setAccessible(true);
+        Object tableObj = tableField.get(null);
+        if (!(tableObj instanceof Map<?, ?> ops)) {
+          check("w61: resolution reads table " + table, false, "not a map");
+          continue;
+        }
+        check("w61: resolution table " + table + " non-empty", !ops.isEmpty(), "empty");
+        for (Map.Entry<?, ?> entry : ops.entrySet()) {
+          String jstg = (String) entry.getKey();
+          Object spec = entry.getValue();
+          java.lang.reflect.Method mMethod = spec.getClass().getMethod("method");
+          java.lang.reflect.Method mParams = spec.getClass().getMethod("params");
+          java.lang.reflect.Method mResults = spec.getClass().getMethod("results");
+          java.lang.reflect.Method mExtras = spec.getClass().getMethod("extras");
+          mMethod.setAccessible(true);
+          mParams.setAccessible(true);
+          mResults.setAccessible(true);
+          mExtras.setAccessible(true);
+          String rtsMethod = (String) mMethod.invoke(spec);
+          List<Class<?>> argv = new ArrayList<>();
+          argv.add(Fiber.class);
+          for (Object lane : (Object[]) mParams.invoke(spec)) {
+            argv.add(switch (String.valueOf(lane)) {
+              case "WORD", "INT" -> long.class;
+              case "REF" -> ByteArray.class;
+              default -> Object.class;
+            });
+          }
+          for (Object extra : (Object[]) mExtras.invoke(spec)) {
+            argv.add(extraIsInfo(String.valueOf(extra)) ? Info.class : Object.class);
+          }
+          Class<?>[] params = argv.toArray(new Class<?>[0]);
+          java.lang.reflect.Method resolved;
+          try {
+            resolved = BigNatOps.class.getDeclaredMethod(rtsMethod, params);
+          } catch (NoSuchMethodException e) {
+            check("w61: resolve " + table + "." + jstg + " -> " + rtsMethod, false,
+                "no such method for " + argv);
+            continue;
+          }
+          int mods = resolved.getModifiers();
+          check("w61: resolve " + table + "." + jstg + " is public static boolean",
+              java.lang.reflect.Modifier.isPublic(mods)
+                  && java.lang.reflect.Modifier.isStatic(mods)
+                  && resolved.getReturnType() == boolean.class,
+              "mods=" + mods + " returns=" + resolved.getReturnType());
+        }
+      } catch (Throwable t) {
+        check("w61: resolution reads table " + table, false, String.valueOf(t));
+      }
+    }
+  }
+
+  // ------------------------- + fast path through the real entry block
 
   /**
    * Compiles and links a worker through the real {@code Codegen.entryBlock}
-   * path (which fails closed to the STG body until the enclosing instance is
-   * made reachable) and asserts the fallback executes end to end.
+   * path (P2-5: the enclosing instance is passed explicitly) and asserts the
+   * fast path fires exactly once in the emitted class.
    */
-  private static Linked linkFallback(String module, String jstg, List<Rep> args, List<Rep> res,
+  private static Linked linkThroughEntry(String module, String jstg, List<Rep> args, List<Rep> res,
       Map<String, Constructor> cons,
       java.util.function.Function<List<Binder>, Expr> fallback) throws Exception {
     Compiled cc = compileDoc(workerDoc(UNIT, module, jstg, args, res, cons, fallback));
     ClassModel cm = ClassFile.of().parse(cc.bytes());
-    check("w61: fallback " + jstg + " emits nothing through entryBlock",
-        countAnyBigNatInvoke(cm) == 0, "fast path emitted");
+    check("w61: entry " + jstg + " emits one fast path through entryBlock",
+        countAnyBigNatInvoke(cm) == 1, "invokes=" + countAnyBigNatInvoke(cm));
     return linkEntry(cc, module, jstg, args.size(), repNames(args), repNames(res));
   }
 
-  private static void fallbackRunsThroughRealEntryBlock() {
+  private static void fastPathFiresThroughRealEntryBlock() {
     try {
-      Linked quot = linkFallback(INT_MOD, "integerQuot",
+      Linked quot = linkThroughEntry(INT_MOD, "integerQuot",
           List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
           intCons(), refFallback(1));
       Object num = conInteger(BigInteger.valueOf(12345));
       Object den = conInteger(BigInteger.ZERO);
       Fiber f = runWorker(quot, List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
           new Object[] {num, den}, new long[0]);
+      // The RTS op refuses divisor zero, so the ifeq lane falls through to
+      // the STG body, which answers the denominator untouched.
       check("w61: quot-zero falls back", f.r[0] == den, "r0=" + f.r[0]);
-      Linked subT = linkFallback(NAT_MOD, "naturalSubThrow",
+      Linked subT = linkThroughEntry(NAT_MOD, "naturalSubThrow",
           List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
           natCons(), refFallback(0));
       Object small = conNatural(BigInteger.valueOf(3));
@@ -760,7 +843,7 @@ public final class Wave6IntegerShowIntrinsicCheck {
       f = runWorker(subT, List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
           new Object[] {small, bigN}, new long[0]);
       check("w61: nsubthrow-under falls back", f.r[0] == small, "r0=" + f.r[0]);
-      Linked toStr = linkFallback(SHOW_MOD, "$fShowInteger_integerToString'",
+      Linked toStr = linkThroughEntry(SHOW_MOD, "$fShowInteger_integerToString'",
           List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
           showCons(), refFallback(1));
       Object neg = conInteger(BigInteger.valueOf(-42));
@@ -775,7 +858,7 @@ public final class Wave6IntegerShowIntrinsicCheck {
       // Indirections are transparent to the machine: the fallback answers the
       // published value itself.
       check("w61: tostr-negative falls back", f.r[0] == seven, "r0=" + f.r[0]);
-      Linked qr = linkFallback(NAT_MOD, "naturalQuotRem#",
+      Linked qr = linkThroughEntry(NAT_MOD, "naturalQuotRem#",
           List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED, Rep.LIFTED),
           union(natCons(), tupleCons()), pairFallback());
       Object some = conNatural(BigInteger.valueOf(99));
@@ -784,17 +867,139 @@ public final class Wave6IntegerShowIntrinsicCheck {
           new Object[] {some, zero}, new long[0]);
       check("w61: nquotrem-zero falls back", f.r[0] == some && f.r[1] == zero,
           "r0=" + f.r[0] + " r1=" + f.r[1]);
-      // A valid arithmetic input also falls back today (fail-closed): the
-      // pipeline stays correct, just slow.
-      Linked add = linkFallback(INT_MOD, "integerAdd",
+      // A valid arithmetic input answers through the fast path itself.
+      Linked add = linkThroughEntry(INT_MOD, "integerAdd",
           List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
           intCons(), refFallback(0));
-      Object a = conInteger(BigInteger.valueOf(40));
       f = runWorker(add, List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
-          new Object[] {a, conInteger(BigInteger.valueOf(2))}, new long[0]);
-      check("w61: add fail-closed fallback", f.r[0] == a, "r0=" + f.r[0]);
+          new Object[] {conInteger(BigInteger.valueOf(40)), conInteger(BigInteger.valueOf(2))},
+          new long[0]);
+      Con sum = BigNatOps.unwrapEvaluatedCon(f.r[0]);
+      check("w61: add fast path answers 42",
+          sum instanceof Con.W1 && sum.info.tag == 1 && ((Con.W1) sum).w0 == 42L,
+          "r0=" + f.r[0]);
     } catch (Throwable t) {
-      check("w61: fallbacks run through the real entry block", false, String.valueOf(t));
+      check("w61: fast paths fire through the real entry block", false, String.valueOf(t));
+    }
+  }
+
+  // --------------------------------- + end-to-end bytecode execution
+  //
+  // P2-5: compile synthetic workers through the real Codegen/Loader
+  // pipeline, link the generated class, and execute the emitted invokestatic
+  // instructions on a Fiber, so the actual W6-1 descriptors are linked and
+  // run by the JVM (not merely emitted).
+
+  /** Read a linked `(:)`/`C#` spine until the tail sentinel (cap 100000). */
+  private static String readEmittedChars(Object list, Object tail) {
+    StringBuilder sb = new StringBuilder();
+    Object cur = list;
+    for (int i = 0; i < 100000; i++) {
+      if (cur == tail) {
+        return sb.toString();
+      }
+      Con cell = BigNatOps.unwrapEvaluatedCon(cur);
+      if (!(cell instanceof Con.R2) || cell.info.tag != 2) {
+        throw new AssertionError("w61: not a linked (:) cell: " + cur);
+      }
+      Con ch = BigNatOps.unwrapEvaluatedCon(cell.ref(0));
+      if (!(ch instanceof Con.W1) || ch.info.tag != 1) {
+        throw new AssertionError("w61: not a linked C# cell: " + cell.ref(0));
+      }
+      sb.append((char) ch.word(0));
+      cur = cell.ref(1);
+    }
+    throw new AssertionError("w61: char spine too long");
+  }
+
+  private static void fastPathEndToEnd() {
+    try {
+      // integerFromWord#: the emitted 2-Info descriptor links (P2-3) and the
+      // unsigned word packs canonically (IS below 2^63, IP above).
+      Linked fromWord = linkThroughEntry(INT_MOD, "integerFromWord#",
+          List.of(Rep.WORD), List.of(Rep.LIFTED), intCons(),
+          fallbackFor(INT_MOD, List.of(Rep.WORD), List.of(Rep.LIFTED), intCons()));
+      Fiber f = runWorker(fromWord, List.of(Rep.WORD), List.of(Rep.LIFTED),
+          new Object[0], new long[] {5L});
+      Con small = BigNatOps.unwrapEvaluatedCon(f.r[0]);
+      check("w61: e2e fromword 5 is IS(5)",
+          small instanceof Con.W1 && small.info.tag == 1 && ((Con.W1) small).w0 == 5L,
+          "r0=" + f.r[0]);
+      f = runWorker(fromWord, List.of(Rep.WORD), List.of(Rep.LIFTED),
+          new Object[0], new long[] {-1L});
+      Con big = BigNatOps.unwrapEvaluatedCon(f.r[0]);
+      boolean ipShape = big instanceof Con.R1 && big.info.tag == 2
+          && big.ref(0) instanceof ByteArray ba && ba.length() == 8 && ba.readInt64(0) == -1L;
+      check("w61: e2e fromword -1 is IP(2^64-1)", ipShape, "r0=" + f.r[0]);
+      // bigNatCompare: the ByteArray descriptor links (P2-4) and orders.
+      Linked cmp = linkThroughEntry(BIGNAT_MOD, "bigNatCompare",
+          List.of(Rep.UNLIFTED, Rep.UNLIFTED), List.of(Rep.LIFTED), ordCons(),
+          fallbackFor(BIGNAT_MOD, List.of(Rep.UNLIFTED, Rep.UNLIFTED), List.of(Rep.LIFTED),
+              ordCons()));
+      ByteArray five = bn(BigInteger.valueOf(5));
+      ByteArray seven = bn(BigInteger.valueOf(7));
+      Object lt = runWorker(cmp, List.of(Rep.UNLIFTED, Rep.UNLIFTED), List.of(Rep.LIFTED),
+          new Object[] {five, seven}, new long[0]).r[0];
+      Object eq = runWorker(cmp, List.of(Rep.UNLIFTED, Rep.UNLIFTED), List.of(Rep.LIFTED),
+          new Object[] {seven, seven}, new long[0]).r[0];
+      Object gt = runWorker(cmp, List.of(Rep.UNLIFTED, Rep.UNLIFTED), List.of(Rep.LIFTED),
+          new Object[] {seven, five}, new long[0]).r[0];
+      check("w61: e2e cmp LT/EQ/GT distinct", lt != eq && eq != gt && lt != gt, "");
+      check("w61: e2e cmp tags 1/2/3",
+          ((Con) lt).info.tag == 1 && ((Con) eq).info.tag == 2 && ((Con) gt).info.tag == 3,
+          "lt=" + lt + " eq=" + eq + " gt=" + gt);
+      // bigNatCompareWord#: P2-2 through emitted code; (empty, 0L) answers
+      // the very same EQ static as (1, 1L), distinct from LT and GT.
+      Linked cmpW = linkThroughEntry(BIGNAT_MOD, "bigNatCompareWord#",
+          List.of(Rep.UNLIFTED, Rep.WORD), List.of(Rep.LIFTED), ordCons(),
+          fallbackFor(BIGNAT_MOD, List.of(Rep.UNLIFTED, Rep.WORD), List.of(Rep.LIFTED),
+              ordCons()));
+      ByteArray empty = bn(BigInteger.ZERO);
+      ByteArray one = bn(BigInteger.ONE);
+      List<Rep> cmpWArgs = List.of(Rep.UNLIFTED, Rep.WORD);
+      List<Rep> cmpWRes = List.of(Rep.LIFTED);
+      Object eqZero = runWorker(cmpW, cmpWArgs, cmpWRes,
+          new Object[] {empty}, new long[] {0L}).r[0];
+      Object eqOne = runWorker(cmpW, cmpWArgs, cmpWRes,
+          new Object[] {one}, new long[] {1L}).r[0];
+      Object ltOne = runWorker(cmpW, cmpWArgs, cmpWRes,
+          new Object[] {empty}, new long[] {1L}).r[0];
+      Object gtZero = runWorker(cmpW, cmpWArgs, cmpWRes,
+          new Object[] {one}, new long[] {0L}).r[0];
+      check("w61: e2e cmpw (empty,0L) is EQ", eqZero == eqOne, eqZero + " vs " + eqOne);
+      check("w61: e2e cmpw EQ tag", ((Con) eqZero).info.tag == 2, String.valueOf(eqZero));
+      check("w61: e2e cmpw outcomes distinct",
+          eqZero != ltOne && eqZero != gtZero && ltOne != gtZero, "");
+      // naturalAdd over a multi-limb magnitude answers NB through the fast path.
+      Linked nadd = linkThroughEntry(NAT_MOD, "naturalAdd",
+          List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
+          natCons(), refFallback(0));
+      f = runWorker(nadd, List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
+          new Object[] {conNatural(BigInteger.ONE.shiftLeft(70)),
+              conNatural(BigInteger.valueOf(5))},
+          new long[0]);
+      Con nbSum = BigNatOps.unwrapEvaluatedCon(f.r[0]);
+      boolean nbShape = nbSum instanceof Con.R1 && nbSum.info.tag == 2
+          && BigNatOps.toBigInteger((ByteArray) nbSum.ref(0))
+              .equals(BigInteger.ONE.shiftLeft(70).add(BigInteger.valueOf(5)));
+      check("w61: e2e nadd answers NB(2^70+5)", nbShape, "r0=" + f.r[0]);
+      // Show workers prepend digits onto the tail through the fast path.
+      Linked toStr = linkThroughEntry(SHOW_MOD, "$fShowInteger_integerToString'",
+          List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
+          showCons(), refFallback(1));
+      Thunk tail = unevaluatedThunk();
+      f = runWorker(toStr, List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
+          new Object[] {conInteger(BigInteger.valueOf(42)), tail}, new long[0]);
+      check("w61: e2e tostr renders 42", readEmittedChars(f.r[0], tail).equals("42"), "");
+      Linked shows = linkThroughEntry(SHOW_MOD, "$w$cshowsPrec2",
+          List.of(Rep.INT, Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
+          showCons(), refFallback(2));
+      Thunk tail2 = unevaluatedThunk();
+      f = runWorker(shows, List.of(Rep.INT, Rep.LIFTED, Rep.LIFTED), List.of(Rep.LIFTED),
+          new Object[] {conInteger(BigInteger.valueOf(-42)), tail2}, new long[] {7L});
+      check("w61: e2e shows renders (-42)", readEmittedChars(f.r[0], tail2).equals("(-42)"), "");
+    } catch (Throwable t) {
+      check("w61: end-to-end bytecode execution", false, String.valueOf(t));
     }
   }
 
@@ -997,11 +1202,11 @@ public final class Wave6IntegerShowIntrinsicCheck {
    * Compiles the real pinned {@code Integer}/{@code Natural}/{@code Show}/
    * {@code BigNat} documents through {@link Main#compile}: every class parses,
    * verifies with the loader's resolver and passes {@link Loader#verify}.
-   * Fast-path emission inside real modules additionally needs the enclosing
-   * {@code Codegen} instance made reachable (owned by the {@code Codegen.java}
-   * worktree); the invoke counts below are recorded, not asserted, until that
-   * wiring lands. Per-worker emission shape is asserted by
-   * {@link #emissionShapes}.
+   * P2-5 wires the enclosing {@code Codegen} instance explicitly, so a
+   * combined compile of all four documents (the production shape, where
+   * cross-module callees are in the program) must emit a positive number of
+   * W6-1 fast-path invokes for every module (not 0). Per-worker emission
+   * shape is asserted by {@link #emissionShapes}.
    */
   private static void realDocsCompile() {
     record Doc(String module, String file) {}
@@ -1010,15 +1215,17 @@ public final class Wave6IntegerShowIntrinsicCheck {
         new Doc(NAT_MOD, "GHC.Internal.Bignum.Natural.jstg.json"),
         new Doc(SHOW_MOD, "GHC.Internal.Show.jstg.json"),
         new Doc(BIGNAT_MOD, "GHC.Internal.Bignum.BigNat.jstg.json"));
+    java.util.Set<String> w61Methods = w61MethodNames();
+    List<java.nio.file.Path> present = new ArrayList<>();
     for (Doc d : docs) {
       java.nio.file.Path path = locatePinnedJstg(d.file());
       if (path == null) {
         System.out.println("SKIP w61: real-doc compile (doc absent: " + d.file() + ")");
         continue;
       }
+      present.add(path);
       try {
         Map<String, byte[]> entries = Main.compile(List.of(path));
-        long invokes = 0;
         for (Map.Entry<String, byte[]> e : entries.entrySet()) {
           if (!e.getKey().endsWith(".class")) {
             continue;
@@ -1041,15 +1248,88 @@ public final class Wave6IntegerShowIntrinsicCheck {
           } catch (Loader.Rejected r) {
             check("w61: real " + d.module() + " loader-verifies", false, String.valueOf(r));
           }
-          invokes += countAnyBigNatInvoke(cm);
         }
-        System.out.println(
-            "NOTE w61: real " + d.module() + " BigNatOps invokes=" + invokes
-                + " (0 until the Codegen.java worktree wires the enclosing instance)");
       } catch (Throwable t) {
         check("w61: real " + d.module() + " compiles", false, String.valueOf(t));
       }
     }
+    // Combined program compile: cross-module callees are present, so the
+    // Show workers (refused standalone) are admitted and every module must
+    // carry W6-1 fast-path invokes.
+    if (present.size() != docs.size()) {
+      System.out.println("SKIP w61: real-doc combined fast-path counts (docs absent)");
+      return;
+    }
+    try {
+      Map<String, byte[]> entries = Main.compile(present);
+      Map<String, Long> perModule = new LinkedHashMap<>();
+      for (Doc d : docs) {
+        perModule.put(d.module(), 0L);
+      }
+      for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+        if (!e.getKey().endsWith(".class")) {
+          continue;
+        }
+        ClassModel cm = ClassFile.of().parse(e.getValue());
+        long invokes = countW61BigNatInvoke(cm, w61Methods);
+        if (invokes == 0) {
+          continue;
+        }
+        String key = e.getKey().replace('\\', '/');
+        for (Doc d : docs) {
+          if (key.endsWith(d.module().replace('.', '/') + ".class")) {
+            perModule.put(d.module(), perModule.get(d.module()) + invokes);
+          }
+        }
+      }
+      for (Doc d : docs) {
+        check("w61: real " + d.module() + " emits W6-1 fast paths",
+            perModule.get(d.module()) > 0, "invokes=" + perModule.get(d.module()));
+      }
+    } catch (Throwable t) {
+      check("w61: real docs combined compile", false, String.valueOf(t));
+    }
+  }
+
+  /** RTS method names owned by the four lifted W6-1 tables. */
+  private static java.util.Set<String> w61MethodNames() {
+    java.util.Set<String> out = new java.util.HashSet<>();
+    for (String table : List.of("BIGNAT_EXTRA", "INT_OPS", "NAT_OPS", "SHOW_OPS")) {
+      try {
+        java.lang.reflect.Field tableField = BigNatIntrinsic.class.getDeclaredField(table);
+        tableField.setAccessible(true);
+        if (!(tableField.get(null) instanceof Map<?, ?> ops)) {
+          continue;
+        }
+        java.lang.reflect.Method mMethod = null;
+        for (Object spec : ops.values()) {
+          if (mMethod == null) {
+            mMethod = spec.getClass().getMethod("method");
+            mMethod.setAccessible(true);
+          }
+          out.add((String) mMethod.invoke(spec));
+        }
+      } catch (Throwable t) {
+        check("w61: real-doc reads table " + table, false, String.valueOf(t));
+      }
+    }
+    return out;
+  }
+
+  /** Counts fast-path invokes of W6-1 worker methods in a class. */
+  private static long countW61BigNatInvoke(ClassModel cm, java.util.Set<String> w61Methods) {
+    long n = 0;
+    for (MethodModel m : cm.methods()) {
+      for (CodeElement el : codeOf(m)) {
+        if (el instanceof InvokeInstruction inv
+            && inv.opcode() == Opcode.INVOKESTATIC
+            && inv.owner().asInternalName().equals("ghcjvm/rts/BigNatOps")
+            && w61Methods.contains(inv.name().stringValue())) {
+          n++;
+        }
+      }
+    }
+    return n;
   }
 
   // -------------------------------------------- - signature rejection

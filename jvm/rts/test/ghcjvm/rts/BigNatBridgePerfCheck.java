@@ -135,6 +135,8 @@ public final class BigNatBridgePerfCheck {
     indirection();
     showOps();
     chargeProof();
+    compareWordSign();
+    fromWordTwoInfo();
     negativeIntegerNatural();
 
     System.out.println("BigNatBridgePerfCheck: " + checks + " checks passed");
@@ -1582,6 +1584,69 @@ public final class BigNatBridgePerfCheck {
     check("charge-nsqr", BigNatOps.naturalSqr(
         f, new Con.R1(nb, bn(BigInteger.ONE.shiftLeft(70))), ns, nb));
     check("charge-nsqr-debit", before - f.allocCounter.get() == nbBytes);
+    // P2-1: semantic-only descriptors (Linker-style: heapInfo() == null but
+    // measurable via hasSemanticFieldReps) still charge their full size.
+    Info semIS = Info.constructor("IS", 1, new byte[] {Abi.REP_INT}, new String[] {"int"});
+    Info semIP = Info.constructor("IP", 2, new byte[] {Abi.REP_REF}, new String[] {"unlifted"});
+    Info semIN = Info.constructor("IN", 3, new byte[] {Abi.REP_REF}, new String[] {"unlifted"});
+    Info semNS = Info.constructor("NS", 1, new byte[] {Abi.REP_WORD}, new String[] {"word"});
+    Info semNB = Info.constructor("NB", 2, new byte[] {Abi.REP_REF}, new String[] {"unlifted"});
+    Info semCons = Info.constructor(":", 2,
+        new byte[] {Abi.REP_REF, Abi.REP_REF}, new String[] {"lifted", "lifted"});
+    Info semCH = Info.constructor("C#", 1, new byte[] {Abi.REP_WORD}, new String[] {"word"});
+    for (Info sem : new Info[] {semIS, semIP, semIN, semNS, semNB, semCons, semCH}) {
+      check("charge-semonly-noheap-" + sem.name, sem.heapInfo() == null);
+      check("charge-semonly-semrep-" + sem.name, sem.hasSemanticFieldReps());
+    }
+    check("charge-semonly-legacy-nosem-is", !INFO_IS.hasSemanticFieldReps());
+    check("charge-semonly-legacy-nosem-ns", !INFO_NS.hasSemanticFieldReps());
+    // A small IS+IS add through semantic-only infos debits one IS cell.
+    long semISBytes = 8L * HeapClosureOps.constructorSizeWords(semIS);
+    f = fiber();
+    before = f.allocCounter.get();
+    check("charge-semonly-iadd",
+        BigNatOps.integerAdd(f, new Con.W1(semIS, 5L), new Con.W1(semIS, 7L),
+            semIS, semIP, semIN));
+    check("charge-semonly-iadd-debit", before - f.allocCounter.get() == semISBytes);
+    check("charge-semonly-iadd-value", decodeInteger(f.r[0]).equals(BigInteger.valueOf(12)));
+    // naturalFromWord# through a semantic-only NS debits one NS cell (16 bytes).
+    long semNSBytes = 8L * HeapClosureOps.constructorSizeWords(semNS);
+    check("charge-semonly-ns-bytes", semNSBytes == 16L);
+    f = fiber();
+    before = f.allocCounter.get();
+    check("charge-semonly-nfromword", BigNatOps.naturalFromWord(f, 3L, semNS));
+    check("charge-semonly-nfromword-debit", before - f.allocCounter.get() == semNSBytes);
+    // An IP result through semantic-only infos debits the IP size.
+    long semIPBytes = 8L * HeapClosureOps.constructorSizeWords(semIP);
+    f = fiber();
+    before = f.allocCounter.get();
+    check("charge-semonly-imul", BigNatOps.integerMul(f,
+        new Con.R1(semIP, bn(BigInteger.ONE.shiftLeft(100))), new Con.W1(semIS, 2L),
+        semIS, semIP, semIN));
+    check("charge-semonly-imul-debit", before - f.allocCounter.get() == semIPBytes);
+    // A Show prepend through semantic-only (:)/C# debits cells plus chars.
+    long semConsBytes = 8L * HeapClosureOps.constructorSizeWords(semCons);
+    long semCHBytes = 8L * HeapClosureOps.constructorSizeWords(semCH);
+    f = fiber();
+    Thunk semTail = unevaluatedThunk();
+    before = f.allocCounter.get();
+    check("charge-semonly-tostr",
+        BigNatOps.integerToString(f, new Con.W1(semIS, 42L), semTail, semCons, semCH));
+    check("charge-semonly-tostr-debit",
+        before - f.allocCounter.get() == 2 * (semCHBytes + semConsBytes));
+    // Legacy 3-argument descriptors (no semantic tags) charge nothing.
+    f = fiber();
+    before = f.allocCounter.get();
+    check("charge-semonly-legacy-nfromword", BigNatOps.naturalFromWord(f, 3L, INFO_NS));
+    check("charge-semonly-legacy-nfromword-zero", f.allocCounter.get() == before);
+    f = fiber();
+    Thunk legacyTail = unevaluatedThunk();
+    before = f.allocCounter.get();
+    check("charge-semonly-legacy-tostr",
+        BigNatOps.integerToString(f, new Con.W1(INFO_IS, 42L), legacyTail, INFO_CONS, INFO_CHAR));
+    check("charge-semonly-legacy-tostr-zero", f.allocCounter.get() == before);
+    check("charge-semonly-legacy-tostr-digits",
+        readChars(f.r[0], legacyTail).equals("42"));
   }
 
   private static void checkIntegerLinked(
@@ -1617,6 +1682,90 @@ public final class BigNatBridgePerfCheck {
       cur = cell.ref(1);
     }
     throw new AssertionError("BigNatBridgePerfCheck: char spine too long");
+  }
+
+  // --------------------------------------------- W6-1 compare-word signs
+
+  private static void checkCompareWord(String name, ByteArray a, long w, Object want) {
+    Fiber f = fiber();
+    check(name + "-handled", BigNatOps.bigNatCompareWord(f, a, w, LT_CON, EQ_CON, GT_CON));
+    check(name, f.r[0] == want);
+  }
+
+  /**
+   * P2-2: {@code bigNatCompareWord} sign matrix, including the empty-array
+   * boundary (zero matches only {@code 0L}) and multi-limb magnitudes.
+   */
+  private static void compareWordSign() {
+    ByteArray empty = bn(BigInteger.ZERO);
+    check("cmpw-empty-canonical", empty.length() == 0);
+    ByteArray one = bn(BigInteger.ONE);
+    ByteArray maxWord = bn(BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE));
+    check("cmpw-maxword-limbs", maxWord.length() == 8);
+    ByteArray twoLimbs = bn(BigInteger.ONE.shiftLeft(64));
+    check("cmpw-twolimbs-limbs", twoLimbs.length() == 16);
+    // Empty (zero) against +, -, boundary and unsigned-max words.
+    checkCompareWord("cmpw-empty-0", empty, 0L, EQ_CON);
+    checkCompareWord("cmpw-empty-1", empty, 1L, LT_CON);
+    checkCompareWord("cmpw-empty-neg1", empty, -1L, LT_CON);
+    checkCompareWord("cmpw-empty-min", empty, Long.MIN_VALUE, LT_CON);
+    checkCompareWord("cmpw-empty-max", empty, Long.MAX_VALUE, LT_CON);
+    // Single limbs against 0, self, and unsigned neighbors.
+    checkCompareWord("cmpw-one-0", one, 0L, GT_CON);
+    checkCompareWord("cmpw-one-1", one, 1L, EQ_CON);
+    checkCompareWord("cmpw-one-2", one, 2L, LT_CON);
+    checkCompareWord("cmpw-one-neg1", one, -1L, LT_CON);
+    checkCompareWord("cmpw-maxword-maxword", maxWord, -1L, EQ_CON);
+    checkCompareWord("cmpw-maxword-0", maxWord, 0L, GT_CON);
+    checkCompareWord("cmpw-maxword-1", maxWord, 1L, GT_CON);
+    checkCompareWord("cmpw-maxword-maxsigned", maxWord, Long.MAX_VALUE, GT_CON);
+    // Multi-limb magnitudes exceed every single word, including 2^64 - 1.
+    checkCompareWord("cmpw-twolimbs-0", twoLimbs, 0L, GT_CON);
+    checkCompareWord("cmpw-twolimbs-neg1", twoLimbs, -1L, GT_CON);
+    checkCompareWord("cmpw-twolimbs-maxsigned", twoLimbs, Long.MAX_VALUE, GT_CON);
+    ByteArray threeLimbs = bn(BigInteger.ONE.shiftLeft(130).add(BigInteger.valueOf(7)));
+    checkCompareWord("cmpw-threelimbs-neg1", threeLimbs, -1L, GT_CON);
+    checkCompareWord("cmpw-threelimbs-0", threeLimbs, 0L, GT_CON);
+  }
+
+  // --------------------------------------------- W6-1 two-Info fromWord
+
+  /**
+   * P2-3: the 2-{@code Info} {@code integerFromWord} overload serves the
+   * emitted {@code (Fiber, long, Info, Info)} descriptor; the 3-{@code Info}
+   * overload delegates to it. Unsigned words are never negative, so results
+   * are {@code IS} below 2^63 and {@code IP} above.
+   */
+  private static void fromWordTwoInfo() {
+    long[] words = {0L, 1L, 5L, -1L, Long.MIN_VALUE, Long.MAX_VALUE,
+        0x8000_0000_0000_0000L, 0xFFFF_FFFF_FFFF_FFFFL, 0x123456789ABCDEFL};
+    for (long w : words) {
+      BigInteger want =
+          w >= 0L ? BigInteger.valueOf(w) : BigNatOps.unsignedWordToBigInteger(w);
+      Fiber f = fiber();
+      check("ifromword2-handled", BigNatOps.integerFromWord(f, w, INFO_IS, INFO_IP));
+      checkInteger("ifromword2", f.r[0], want);
+      Con c = BigNatOps.unwrapEvaluatedCon(f.r[0]);
+      if (w >= 0L) {
+        check("ifromword2-is-shape",
+            c instanceof Con.W1 && c.info == INFO_IS && ((Con.W1) c).w0 == w);
+      } else {
+        check("ifromword2-ip-shape", c instanceof Con.R1 && c.info == INFO_IP);
+      }
+      // The 3-Info overload answers the identical canonical value.
+      f = fiber();
+      check("ifromword3-handled", BigNatOps.integerFromWord(f, w, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("ifromword3", f.r[0], want);
+    }
+    // Negative-signed words land in IP with the 2^64 magnitude, never IN.
+    Fiber f = fiber();
+    check("ifromword2-neg1",
+        BigNatOps.integerFromWord(f, -1L, INFO_IS, INFO_IP));
+    checkInteger("ifromword2-neg1", f.r[0], BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE));
+    f = fiber();
+    check("ifromword2-min",
+        BigNatOps.integerFromWord(f, Long.MIN_VALUE, INFO_IS, INFO_IP));
+    checkInteger("ifromword2-min", f.r[0], BigInteger.ONE.shiftLeft(63));
   }
 
   // ---------------------------------------------------------- W6-1 negatives

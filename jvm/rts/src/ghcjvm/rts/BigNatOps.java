@@ -1293,9 +1293,15 @@ public final class BigNatOps {
     return false;
   }
 
-  /** Charge one freshly allocated constructor against the running fiber. */
+  /**
+   * Charge one freshly allocated constructor against the running fiber.
+   * Manifest-linked constructors carry semantic field tags (never an
+   * optional {@code heapInfo}), so the measurable-size gate is
+   * {@link Info#hasSemanticFieldReps}: semantic-only descriptors charge,
+   * legacy descriptors without semantic tags charge nothing.
+   */
   private static void chargeCon(Fiber f, Info info) {
-    if (info.heapInfo() != null) {
+    if (info != null && info.hasSemanticFieldReps()) {
       AllocationCharge.chargeAfterSuccess(f, 8L * HeapClosureOps.constructorSizeWords(info));
     }
   }
@@ -1960,10 +1966,29 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerFromWord#}: the unsigned word as a canonical Integer. */
-  public static boolean integerFromWord(Fiber f, long w, Info infoIS, Info infoIP, Info infoIN) {
-    f.r[0] = packInteger(f, unsignedWordToBigInteger(w), infoIS, infoIP, infoIN);
+  /**
+   * {@code integerFromWord#}: the unsigned word as a canonical Integer. An
+   * unsigned {@code Word#} is always non-negative, so {@code IN} is never
+   * needed: non-negative words pack as {@code IS}, the rest as {@code IP}.
+   */
+  public static boolean integerFromWord(Fiber f, long w, Info infoIS, Info infoIP) {
+    Con c;
+    Info use;
+    if (w >= 0L) {
+      c = new Con.W1(infoIS, w);
+      use = infoIS;
+    } else {
+      c = new Con.R1(infoIP, fromBigInteger(unsignedWordToBigInteger(w)));
+      use = infoIP;
+    }
+    chargeCon(f, use);
+    f.r[0] = c;
     return true;
+  }
+
+  /** {@code integerFromWord#}: 3-{@code Info} form delegates to the 2-{@code Info} form. */
+  public static boolean integerFromWord(Fiber f, long w, Info infoIS, Info infoIP, Info infoIN) {
+    return integerFromWord(f, w, infoIS, infoIP);
   }
 
   // ---------------------------------------------------------------- Natural
@@ -2334,7 +2359,7 @@ public final class BigNatOps {
     int n = nLimbs(av);
     int c;
     if (n == 0) {
-      c = -1;
+      c = (w == 0L) ? 0 : -1;
     } else if (n > 1) {
       c = 1;
     } else {
