@@ -108,8 +108,11 @@ public final class CatchFrame extends Code {
    */
   private static void installHandler(Fiber f, Info handler, Object argument) {
     int raiseMask = f.mask;
-    if (Boolean.getBoolean("ghcjvm.allowUserFfi")
-        && (raiseMask != Abi.UNMASKED || f.topIsMaskFrame(raiseMask))) {
+    // WT-7-5: mask condition first so the common unmasked catch# never pays
+    // the System.getProperty lookup; the live read still honors dynamic
+    // System.setProperty toggles whenever the mask condition holds.
+    if ((raiseMask != Abi.UNMASKED || f.topIsMaskFrame(raiseMask))
+        && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
       // Native Exception.cmm:601 only pushes a mask restore frame when
       // entering the handler from UNMASKED (changing mask to MASKED_INTERRUPTIBLE).
     } else {

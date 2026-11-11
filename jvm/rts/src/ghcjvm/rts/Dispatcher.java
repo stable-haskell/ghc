@@ -257,20 +257,90 @@ public final class Dispatcher {
           return Abi.EXIT_REQUEST;
         }
         case Abi.RAISE -> {
-          if (f.deliveringAsync) {
-            status = AsyncUnwind.run(f);
-            continue;
-          }
-          if (f.stackDepthRefs() == 0) {
-            return f.uncaught();
-          }
-          status = f.topInfo().code.unwind(f);
+          // WT-7-5: tight local unwind loop (see unwindRaise). The old shape
+          // bounced through this outer switch plus one virtual unwind call
+          // per non-catching frame; the loop below stays local until a
+          // handler installs or the unwind terminates the fiber.
+          status = unwindRaise(f);
+          continue;
         }
         default -> {
           return f.fault("status " + status + " is not implemented by this ABI version");
         }
       }
     }
+  }
+
+  /**
+   * Tight synchronous {@link Abi#RAISE} unwind (WT-7-5).
+   *
+   * <p>Stays in this loop until the unwind resolves: a custom frame installs
+   * a handler ({@link Abi#CONTINUE}), the stack empties ({@link
+   * Fiber#uncaught}), an async delivery commits ({@link AsyncUnwind}), or a
+   * custom frame parks or faults ({@link Abi#BLOCK}/{@link Abi#FAULT}). The
+   * per-frame checks are identical to the old outer-switch arm: the async
+   * gate first, then the empty-stack stop condition, then one frame step.
+   *
+   * <p>Frames using the default {@link Code#unwind} (ordinary generated
+   * {@code RETURN_POINT} blocks, which never override it) are popped inline
+   * via {@link Fiber#popFrame}: the net stack and clearing effects are
+   * exactly the base-class pop sequence (reference slots nulled,
+   * INV-HEAP-002), only the per-frame virtual call is gone. Frames with a
+   * custom override ({@code ThunkUpdate}, {@code CatchFrame}, {@code
+   * MaskFrame}, {@code UnderflowFrame}, {@code Stop}, STM frames, apply
+   * frames, ...) run their override directly and stay in this loop while
+   * they keep raising. Fuel/step accounting is unchanged: this arm never
+   * consumed fuel per frame.
+   */
+  private static int unwindRaise(Fiber f) {
+    while (true) {
+      if (f.deliveringAsync) {
+        return AsyncUnwind.run(f);
+      }
+      if (f.stackDepthRefs() == 0) {
+        return f.uncaught();
+      }
+      Info top = f.topInfo();
+      if (isDefaultUnwind(top.code)) {
+        f.popFrame(top);
+        continue;
+      }
+      int status = top.code.unwind(f);
+      if (status == Abi.RAISE) {
+        continue;
+      }
+      return status;
+    }
+  }
+
+  /**
+   * Whether {@code code} uses the base {@link Code#unwind} pop-and-raise
+   * (true) or overrides it (false). Probed once per class via the method's
+   * declaring class and cached in a {@link ClassValue}, so generated frames
+   * pay one direct lookup per unwind step, any future override is still
+   * classified correctly, and guest class loaders stay fully GC-collectible
+   * once unreachable (no strong {@code Class} keys, no eviction needed).
+   * Reflection failure falls closed to custom (the virtual call runs).
+   */
+  private static final ClassValue<Boolean> USES_DEFAULT_UNWIND =
+      new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> clazz) {
+          try {
+            return clazz.getMethod("unwind", Fiber.class).getDeclaringClass() == Code.class;
+          } catch (NoSuchMethodException | SecurityException e) {
+            return false;
+          }
+        }
+      };
+
+  /** Package-private probe for tests: classify {@code clazz} without an instance. */
+  static boolean usesDefaultUnwind(Class<?> clazz) {
+    return USES_DEFAULT_UNWIND.get(clazz);
+  }
+
+  private static boolean isDefaultUnwind(Code code) {
+    return USES_DEFAULT_UNWIND.get(code.getClass());
   }
 
   private static Info unwindThunkUpdates(Fiber f) {
