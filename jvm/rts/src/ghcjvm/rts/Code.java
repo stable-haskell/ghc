@@ -52,14 +52,11 @@ public abstract class Code {
    * {@link Abi#CONTINUE} with {@code f.next} set.
    */
   public int unwind(Fiber f) {
+    if (f.stackDepthRefs() == 0) {
+      throw new IllegalStateException("unwind of empty stack");
+    }
     Info i = f.topInfo();
-    f.popR();
-    for (int k = 0; k < i.wordSlots; k++) {
-      f.popW();
-    }
-    for (int k = 0; k < i.refSlots; k++) {
-      f.popR();
-    }
+    f.popFrame(i);
     return Abi.RAISE;
   }
 }

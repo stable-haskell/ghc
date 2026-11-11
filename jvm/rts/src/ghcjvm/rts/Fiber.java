@@ -875,26 +875,117 @@ public final class Fiber implements Stack {
   }
 
   void popFrameSlots(Info info) {
-    popR();
-    for (int i = 0; i < info.refSlots; i++) {
-      popR();
+    popFrame(info);
+  }
+
+  /**
+   * Bulk word-lane discard (W5-3 sync-unwind fast path). Drops the top
+   * {@code n} word slots in one step; longs carry no references so no
+   * clearing is needed. Fail-closed: a negative count or a depth below
+   * {@code n} throws {@link IllegalStateException} instead of silently
+   * underflowing (INV-STACK-002: the explicit stack stays well-formed).
+   */
+  public void discardWords(int n) {
+    if (n < 0) {
+      throw new IllegalStateException("discardWords: negative count " + n);
     }
-    for (int i = 0; i < info.wordSlots; i++) {
-      popW();
+    if (n == 0) {
+      return;
     }
+    if (wsp < n) {
+      throw new IllegalStateException(
+          "discardWords: underflow (depth " + wsp + ", discard " + n + ")");
+    }
+    wsp -= n;
+  }
+
+  /**
+   * Bulk reference-lane discard (W5-3 sync-unwind fast path). Drops the top
+   * {@code n} reference slots in one step with a single {@link
+   * java.util.Arrays#fill} null range, exactly matching {@code n} {@link
+   * #popR} clears. Fail-closed on negative counts and underflow like {@link
+   * #discardWords} (INV-HEAP-002: no popped reference stays reachable from
+   * the stack).
+   */
+  public void discardRefs(int n) {
+    if (n < 0) {
+      throw new IllegalStateException("discardRefs: negative count " + n);
+    }
+    if (n == 0) {
+      return;
+    }
+    if (rsp < n) {
+      throw new IllegalStateException(
+          "discardRefs: underflow (depth " + rsp + ", discard " + n + ")");
+    }
+    Arrays.fill(rs, rsp - n, rsp, null);
+    rsp -= n;
+  }
+
+  /**
+   * Pop the top frame plus its declared slots in bulk (W5-3 sync-unwind
+   * fast path). Pops the {@link Info} exactly like {@link #popR} (nulling
+   * its slot), then bulk-discards {@code info.refSlots} reference slots
+   * (nulled) and {@code info.wordSlots} word slots. Net stack and clearing
+   * effects are identical to the per-slot pop sequence in {@link
+   * Code#unwind}; only the per-slot call/bounds/null overhead is gone.
+   * Fail-closed: a null frame, negative slot counts, or a depth below the
+   * frame size throws {@link IllegalStateException} (an empty stack
+   * reports underflow rather than an array-index fault).
+   */
+  public void popFrame(Info info) {
+    if (info == null) {
+      throw new NullPointerException("popFrame: null Info");
+    }
+    int refs = info.refSlots;
+    int words = info.wordSlots;
+    // Overflow-safe: rsp >= 1 + refs is refs < rsp, so underflow is
+    // refs >= rsp with zero arithmetic (refs + 1 overflows at MAX_VALUE).
+    if (words < 0 || refs < 0 || words > wsp || refs >= rsp) {
+      throw new IllegalStateException(
+          "popFrame: underflow (depths w=" + wsp + " r=" + rsp
+              + ", need words " + words + " refs " + refs + ")");
+    }
+    rsp--;
+    rs[rsp] = null;
+    if (refs > 0) {
+      Arrays.fill(rs, rsp - refs, rsp, null);
+      rsp -= refs;
+    }
+    wsp -= words;
   }
 
   ApStack.FrameSnap snapAndPop(Info info) {
-    long[] words = new long[info.wordSlots];
-    Object[] refs = new Object[info.refSlots];
-    popR(); // Info
-    for (int i = info.refSlots - 1; i >= 0; i--) {
-      refs[i] = popR();
+    if (info == null) {
+      throw new NullPointerException("snapAndPop: null Info");
     }
-    for (int i = info.wordSlots - 1; i >= 0; i--) {
-      words[i] = popW();
+    int refs = info.refSlots;
+    int words = info.wordSlots;
+    // Overflow-safe: rsp >= 1 + refs is refs < rsp, so underflow is
+    // refs >= rsp with zero arithmetic (refs + 1 overflows at MAX_VALUE).
+    if (words < 0 || refs < 0 || words > wsp || refs >= rsp) {
+      throw new IllegalStateException(
+          "snapAndPop: underflow (depths w=" + wsp + " r=" + rsp
+              + ", need words " + words + " refs " + refs + ")");
     }
-    return new ApStack.FrameSnap(info, words, refs);
+    // Bulk segment slice (W5-3 async-unwind fast path): one range copy per
+    // lane plus one null range for the popped refs. Slot order matches the
+    // per-slot pop sequence exactly (refs[0] is the earliest-pushed slot),
+    // and every popped reference slot is nulled (INV-HEAP-002).
+    long[] wordCopy = new long[words];
+    Object[] refCopy = new Object[refs];
+    rsp--;
+    rs[rsp] = null; // Info
+    if (refs > 0) {
+      System.arraycopy(rs, rsp - refs, refCopy, 0, refs);
+      Arrays.fill(rs, rsp - refs, rsp, null);
+      rsp -= refs;
+    }
+    if (words > 0) {
+      System.arraycopy(ws, wsp - words, wordCopy, 0, words);
+      wsp -= words;
+    }
+    return new ApStack.FrameSnap(info, wordCopy, refCopy);
   }
 
   /**
