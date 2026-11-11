@@ -1650,12 +1650,10 @@ def export_support_jstg(
 #: The override touches just the JVM frontend invocation (the native side
 #: stays at ``-O1``; same program, same oracle):
 #:
-#: Only ``shootout/fasta`` is overridden: ``-O1`` JSTG references the
-#: bytestring worker ``Data.ByteString.Lazy.Internal.packChars_$spackChunks``,
-#: which the frozen closure does not export (link refused), while ``-O0``
-#: avoids it (verified byte-identical).
+#: No benchmark is overridden today: W5-1 fixed the ``bytestring`` ``-O2``
+#: closure, so ``shootout/fasta`` compiles and runs cleanly at ``-O1``.
 #:
-#: Two more overrides were measured and reverted because no frontend level
+#: Two overrides were measured and reverted because no frontend level
 #: passes: ``spectral/dom-lt`` (``-O1`` prunes a reachable ``Main`` binding
 #: at compile time, ``-O0`` links-fails on unexported
 #: ``Data.IntMap.Internal.lookup``, ``-O2`` links-fails on pruned ``Main``
@@ -1663,9 +1661,7 @@ def export_support_jstg(
 #: ``copyAddrToAddr#`` bounds fault; ``-O0`` avoids the fault but still
 #: exceeds a 600s run timeout). Keys are ``"<category>/<name>"`` with a
 #: bare-name fallback.
-_FRONTEND_OPT_OVERRIDES: dict[str, str] = {
-    "shootout/fasta": "-O0",
-}
+_FRONTEND_OPT_OVERRIDES: dict[str, str] = {}
 
 
 def frontend_opt_for(bench_id: str) -> str:
@@ -2304,17 +2300,25 @@ def run_benchmark(
     run_argv = [*args, *prog_args]
     farm = farm_entries(plan)
     record["data_farm"] = [entry.name for entry in farm]
-    # Private writable run directories (one per fork): seeded copies of the
-    # staged base, so relative data paths resolve exactly as under nofib
-    # while program outputs written next to the inputs (maillist's
-    # ``runtime_files/fast.tex``) succeed inside the sandbox instead of
-    # hitting the read-only staged tree. The staged tree itself is never
-    # the run cwd, so forks and sides cannot pollute each other.
-    run_dirs: list[Path] = []
+    # Private writable run directories (one per side and fork): seeded
+    # copies of the staged base, so relative data paths resolve exactly as
+    # under nofib while program outputs written next to the inputs
+    # (maillist's ``runtime_files/fast.tex``) succeed inside the sandbox
+    # instead of hitting the read-only staged tree. The native run and the
+    # JVM run of the same fork use distinct directories
+    # (``run-native-<fork>`` vs ``run-jvm-<fork>``), so native execution
+    # state can never leak into JVM execution. The staged tree itself is
+    # never the run cwd, so forks and sides cannot pollute each other.
+    native_run_dirs: list[Path] = []
+    jvm_run_dirs: list[Path] = []
     if farm or staged_stdin is not None:
         for fork_seed in range(forks):
-            run_dirs.append(seed_run_dir(plan, runs_dir / f"fork{fork_seed}"))
-    record["run_cwd"] = "staged" if run_dirs else "sandbox-work"
+            native_run_dirs.append(
+                seed_run_dir(plan, runs_dir / f"run-native-{fork_seed}"))
+            jvm_run_dirs.append(
+                seed_run_dir(plan, runs_dir / f"run-jvm-{fork_seed}"))
+    record["run_cwd"] = (
+        "staged" if (native_run_dirs or jvm_run_dirs) else "sandbox-work")
     native_ok = (
         native_compile.get("status") == "ok" and out_bin.is_file()
     )
@@ -2333,7 +2337,7 @@ def run_benchmark(
                 break
             argv = [str(out_bin), *rts_args_for_native(run_argv, rts_args)]
             try:
-                fork_cwd = run_dirs[fork] if run_dirs else None
+                fork_cwd = native_run_dirs[fork] if native_run_dirs else None
                 fork_extra = (
                     (f'(allow file-write* (subpath "{fork_cwd}"))',)
                     if fork_cwd is not None else ()
@@ -2363,7 +2367,7 @@ def run_benchmark(
         for fork in range(forks):
             argv = [*jvm_argv(java, out_jar, jvm_heap), *run_argv]
             try:
-                fork_cwd = run_dirs[fork] if run_dirs else None
+                fork_cwd = jvm_run_dirs[fork] if jvm_run_dirs else None
                 fork_extra = (
                     (f'(allow file-write* (subpath "{fork_cwd}"))',)
                     if fork_cwd is not None else ()

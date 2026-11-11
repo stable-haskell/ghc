@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -610,8 +611,54 @@ class SandboxedLaunchTests(unittest.TestCase):
                 readable=[base], stdin_path=None, run_cwd=base,
                 timeout=30.0, cpu_seconds=30, jdk=None, home=home,
             )
-        self.assertNotEqual(record.status, 0)
-        self.assertFalse((data / "fast.tex").exists())
+            self.assertNotEqual(record.status, 0)
+            self.assertFalse((data / "fast.tex").exists())
+
+    @unittest.skipUnless(sandbox_available(), "macOS sandbox-exec required")
+    def test_scoped_write_allow_confines_to_own_run_dir(self) -> None:
+        # With the write allow scoped to one (side, fork) run directory,
+        # writes inside that directory succeed while writes to the staged
+        # tree or a sibling run directory stay denied: per-(side, fork)
+        # isolation holds at the sandbox layer, not just by naming.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            home = tmpdir / "home"
+            home.mkdir()
+            stage = tmpdir / "stage"
+            (stage / "runtime_files").mkdir(parents=True)
+            (stage / "runtime_files" / "fast").write_text(
+                "bear\n", encoding="utf-8")
+            plan = {"base": stage}
+            native_dir = nofib.seed_run_dir(
+                plan, tmpdir / "runs" / "run-native-0")
+            allow_write_dir = jvm_dir = nofib.seed_run_dir(
+                plan, tmpdir / "runs" / "run-jvm-0")
+            allow = (f'(allow file-write* (subpath "{allow_write_dir}"))',)
+            record, _ms = nofib.launch_program(
+                ["/bin/bash", "-c",
+                 "IFS= read -r line < runtime_files/fast; "
+                 "echo \"$line\" > runtime_files/fast.tex"],
+                readable=[stage, jvm_dir], stdin_path=None,
+                run_cwd=jvm_dir,
+                timeout=30.0, cpu_seconds=30, jdk=None, home=home,
+                sandbox_extra=allow,
+            )
+            self.assertEqual(record.status, 0)
+            self.assertEqual(
+                (jvm_dir / "runtime_files" / "fast.tex").read_bytes(),
+                b"bear\n")
+            for outside in (stage / "runtime_files" / "fast.tex",
+                            native_dir / "runtime_files" / "fast.tex"):
+                denied, _ms = nofib.launch_program(
+                    ["/bin/bash", "-c",
+                     f"echo bear > {shlex.quote(str(outside))}"],
+                    readable=[stage, native_dir, jvm_dir],
+                    stdin_path=None, run_cwd=jvm_dir,
+                    timeout=30.0, cpu_seconds=30, jdk=None, home=home,
+                    sandbox_extra=allow,
+                )
+                self.assertNotEqual(denied.status, 0)
+                self.assertFalse(outside.exists())
 
     @unittest.skipUnless(sandbox_available(), "macOS sandbox-exec required")
     def test_failed_run_recorded_honestly(self) -> None:
@@ -912,10 +959,15 @@ class RunFarmTests(unittest.TestCase):
             tmpdir = Path(tmp)
             record, seen = self._run_with_mocks(tmpdir, with_data=True)
             self.assertTrue(record["ok"])
-            # Two native plus two JVM launches, each in its own fork dir.
+            # Two native plus two JVM launches, each in its own (side, fork)
+            # directory: 4 distinct writable run directories.
             self.assertEqual(len(seen), 4)
             cwds = [call["run_cwd"] for call in seen]
-            self.assertEqual(len({str(c) for c in cwds}), 2)
+            self.assertEqual(len({str(c) for c in cwds}), 4)
+            self.assertEqual(
+                [Path(c).name for c in cwds],
+                ["run-native-0", "run-native-1",
+                 "run-jvm-0", "run-jvm-1"])
             for cwd in cwds:
                 assert cwd is not None
                 self.assertEqual(Path(cwd).parent.name, "runs")
@@ -935,6 +987,71 @@ class RunFarmTests(unittest.TestCase):
                     (f'(allow file-write* (subpath "{cwd}"))',))
             self.assertEqual(record["run_cwd"], "staged")
             self.assertEqual(record["data_farm"], ["runtime_files"])
+
+    def test_run_benchmark_native_outputs_do_not_leak_into_jvm_dirs(
+            self) -> None:
+        # The maillist shape: the native run writes ``fast.tex`` into its
+        # cwd. The JVM run must not see it: each (side, fork) directory is
+        # seeded fresh and never shared across sides.
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            bench = self._mini_bench(tmpdir, with_data=True)
+
+            def fake_native(ghc: str, plan: dict, extra: list[str],
+                            hc_opts: list[str], out_bin: Path,
+                            obj_dir: Path, timeout: float) -> dict:
+                out_bin.write_bytes(b"bin")
+                return {"status": "ok"}
+
+            def fake_jvm(driver: object, bench_id: str, plan: dict,
+                         extra: list[str], build_dir: Path, out_jar: Path,
+                         timeout: float,
+                         hc_opts: list[str] | None = None) -> dict:
+                out_jar.write_bytes(b"jar")
+                return {"status": "ok"}
+
+            jvm_saw_tex: list[bool] = []
+
+            def fake_launch(*args: object, **kwargs: object) -> object:
+                cwd = kwargs.get("run_cwd")
+                assert cwd is not None
+                name = Path(str(cwd)).name
+                if name.startswith("run-native-"):
+                    (Path(str(cwd)) / "runtime_files" / "fast.tex"
+                     ).write_text("native\n", encoding="utf-8")
+                elif name.startswith("run-jvm-"):
+                    jvm_saw_tex.append(
+                        (Path(str(cwd)) / "runtime_files" / "fast.tex"
+                         ).exists())
+                return (RunFarmTests._rec(b"ok\n"), 10.0)
+
+            with (
+                mock.patch.object(nofib, "compile_native",
+                                  side_effect=fake_native),
+                mock.patch.object(nofib, "compile_jvm",
+                                  side_effect=fake_jvm),
+                mock.patch.object(nofib, "native_readable",
+                                  return_value=[]),
+                mock.patch.object(nofib, "launch_program",
+                                  side_effect=fake_launch),
+            ):
+                record = nofib.run_benchmark(
+                    bench, speed="fast", forks=2, ghc="ghc", java="java",
+                    jdk=None, driver=mock.Mock(), work_root=tmpdir / "work",
+                    home=tmpdir / "home", run_timeout=30.0,
+                    compile_timeout=60.0)
+            self.assertTrue(record["ok"])
+            # Both JVM forks ran and neither saw the native output.
+            self.assertEqual(jvm_saw_tex, [False, False])
+            runs = tmpdir / "work" / "imaginary" / "mini" / "runs"
+            for fork in (0, 1):
+                self.assertTrue(
+                    (runs / f"run-native-{fork}" / "runtime_files"
+                     / "fast.tex").is_file())
+                self.assertFalse(
+                    (runs / f"run-jvm-{fork}" / "runtime_files"
+                     / "fast.tex").exists())
 
     def test_run_benchmark_without_farm_keeps_no_cwd(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2159,9 +2276,12 @@ class PerBenchmarkOverrideTests(unittest.TestCase):
         self.assertEqual(nofib.frontend_opt_for("real/eff/CS"), "-O1")
 
     def test_frontend_opt_overrides(self) -> None:
-        # Only fasta is overridden (verified byte-identical at -O0); the
-        # dom-lt and fannkuch-redux overrides were measured and reverted.
-        self.assertEqual(nofib.frontend_opt_for("shootout/fasta"), "-O0")
+        # No benchmark is overridden: W5-1 fixed the bytestring -O2
+        # closure, so shootout/fasta compiles and runs cleanly at -O1;
+        # the dom-lt and fannkuch-redux overrides were measured and
+        # reverted.
+        self.assertEqual(nofib._FRONTEND_OPT_OVERRIDES, {})
+        self.assertEqual(nofib.frontend_opt_for("shootout/fasta"), "-O1")
         self.assertEqual(nofib.frontend_opt_for("spectral/dom-lt"), "-O1")
         self.assertEqual(
             nofib.frontend_opt_for("shootout/fannkuch-redux"), "-O1")
@@ -2197,7 +2317,13 @@ class PerBenchmarkOverrideTests(unittest.TestCase):
             return result, captured["argv"]
 
     def test_compile_jvm_uses_override_opt(self) -> None:
-        result, argv = self._compile_with_fake_frontend("shootout/fasta")
+        # The override plumbing still applies _FRONTEND_OPT_OVERRIDES
+        # entries to the frontend invocation (exercised with a synthetic
+        # entry; no benchmark ships an override today).
+        with mock.patch.dict(
+                nofib._FRONTEND_OPT_OVERRIDES,
+                {"imaginary/tak": "-O0"}, clear=False):
+            result, argv = self._compile_with_fake_frontend("imaginary/tak")
         self.assertIn("-O0", argv)
         self.assertNotIn("-O1", argv)
         self.assertEqual(result["frontend_opt"], "-O0")

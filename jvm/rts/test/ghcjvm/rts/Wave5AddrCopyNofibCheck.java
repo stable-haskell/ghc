@@ -217,18 +217,36 @@ public final class Wave5AddrCopyNofibCheck {
   /** Closed owners refuse on both lanes, including zero-length copies. */
   private static void closedOwners(boolean nonOverlapping) {
     String tag = nonOverlapping ? "no" : "copy";
+    // Closed source against an open destination: the copy refuses before
+    // any destination byte is mutated.
     NativeSegment s = new NativeSegment(10);
     NativeSegment d = new NativeSegment(10);
+    for (int i = 0; i < 10; i++) {
+      d.setByte(i, (byte) (0xA0 + i));
+    }
     Addr src = s.addr(0);
     Addr dst = d.addr(0);
+    byte[] dCanary = snapshot(dst, 10);
     s.close();
     expect(tag + "-closed-src", IllegalStateException.class,
         () -> copy(nonOverlapping, dst, src, 1L));
     expect(tag + "-closed-src-zero", IllegalStateException.class,
         () -> copy(nonOverlapping, dst, src, 0L));
+    check(tag + "-closed-src-no-mutation", bytesEqual(snapshot(dst, 10), dCanary));
     d.close();
+    // Closed destination against a live source: destination validation is
+    // genuinely exercised (the source lane stays open, so only the closed
+    // destination can refuse).
+    NativeSegment sLive = new NativeSegment(10);
+    NativeSegment dClosed = new NativeSegment(10);
+    Addr srcLive = sLive.addr(0);
+    Addr dstClosed = dClosed.addr(0);
+    dClosed.close();
     expect(tag + "-closed-dst", IllegalStateException.class,
-        () -> copy(nonOverlapping, dst, src, 1L));
+        () -> copy(nonOverlapping, dstClosed, srcLive, 1L));
+    expect(tag + "-closed-dst-zero", IllegalStateException.class,
+        () -> copy(nonOverlapping, dstClosed, srcLive, 0L));
+    sLive.close();
   }
 
   /** Lifted-cell intersections refuse on each lane without mutating. */
