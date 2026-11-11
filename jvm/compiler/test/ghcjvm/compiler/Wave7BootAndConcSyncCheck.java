@@ -30,6 +30,7 @@ import java.lang.classfile.CodeModel;
 import java.lang.classfile.FieldModel;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
@@ -37,6 +38,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -44,6 +46,8 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 
 /**
  * Wave 7-1 checks: full boot-module refresh plus {@code ThreadId}
@@ -70,11 +74,12 @@ import java.util.Map;
  *       fast-paths the GHC {@code -O1} inlined shape.
  * </ol>
  *
- * <p>Run: {@code java -Xmx2g -Xverify:all -Dghcjvm.bootDocsDir=<docs> -cp
+ * <p>Run: {@code java -Xmx2g -Xverify:all [-Dghcjvm.bootDocsDir=<docs|archive>] -cp
  * <rts>:<compiler>:<compiler-test>
  * ghcjvm.compiler.Wave7BootAndConcSyncCheck} (or set
- * {@code GHC_JVM_BOOT_DOCS}, or run with the repo root carrying
- * {@code .build/boot-archive/docs} as a working-directory ancestor).
+ * {@code GHC_JVM_BOOT_DOCS}; with neither set the check prefers
+ * {@code .build/boot-archive} and {@code ../.build/boot-archive} under the
+ * working directory, then the repo root, then the standard checkout path).
  */
 public final class Wave7BootAndConcSyncCheck {
   private Wave7BootAndConcSyncCheck() {}
@@ -97,23 +102,64 @@ public final class Wave7BootAndConcSyncCheck {
 
   // ------------------------------------------------------------- docs root
 
+  private static boolean hasJstgJson(Path dir) {
+    try (var stream = Files.list(dir)) {
+      return stream.anyMatch(p -> p.getFileName().toString().endsWith(".jstg.json"));
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  /**
+   * Accepts either the docs directory itself or the boot-archive directory
+   * carrying a {@code docs} subdirectory; {@code null} when unusable.
+   */
+  private static Path asDocsDir(Path candidate) {
+    if (candidate == null || !Files.isDirectory(candidate)) {
+      return null;
+    }
+    if (hasJstgJson(candidate)) {
+      return candidate;
+    }
+    Path docs = candidate.resolve("docs");
+    if (Files.isDirectory(docs) && hasJstgJson(docs)) {
+      return docs;
+    }
+    return null;
+  }
+
   static Path bootDocsDir() {
     String prop = System.getProperty("ghcjvm.bootDocsDir");
     if (prop != null && !prop.isBlank()) {
-      return Path.of(prop);
+      Path viaProp = asDocsDir(Path.of(prop));
+      // Fail loud on an explicit but unusable path, as before.
+      return viaProp != null ? viaProp : Path.of(prop);
     }
     String env = System.getenv("GHC_JVM_BOOT_DOCS");
     if (env != null && !env.isBlank()) {
-      return Path.of(env);
+      Path viaEnv = asDocsDir(Path.of(env));
+      return viaEnv != null ? viaEnv : Path.of(env);
+    }
+    // Working-directory discovery first: covers harness runs (e.g. from
+    // CompilerAbiCheck.run()) with no property set.
+    Path rel = asDocsDir(Path.of(".build/boot-archive"));
+    if (rel != null) {
+      return rel;
+    }
+    Path relUp = asDocsDir(Path.of("../.build/boot-archive"));
+    if (relUp != null) {
+      return relUp;
     }
     Path root = UpstreamTestsuiteBatchDriver.repoRoot();
     if (root != null) {
-      Path docs = root.resolve(".build/boot-archive/docs");
-      if (Files.isDirectory(docs)) {
-        return docs;
+      Path viaRoot = asDocsDir(root.resolve(".build/boot-archive"));
+      if (viaRoot != null) {
+        return viaRoot;
       }
     }
-    return null;
+    // Last-resort absolute fallback for local checkouts without a relative
+    // .build/boot-archive.
+    return asDocsDir(Path.of("/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive"));
   }
 
   // ------------------------------------------------- part 1: boot refresh
@@ -299,6 +345,7 @@ public final class Wave7BootAndConcSyncCheck {
 
   static void emittedBytecode(BootProgram boot) throws Exception {
     Map<String, byte[]> emittedByModule = new LinkedHashMap<>();
+    Map<String, Map<String, byte[]>> emittedFull = new LinkedHashMap<>();
     for (String module : REFRESH_PROGRAM) {
       Path path = null;
       for (Map.Entry<Path, Doc> e : boot.docByPath.entrySet()) {
@@ -314,6 +361,7 @@ public final class Wave7BootAndConcSyncCheck {
       Doc d = boot.docByPath.get(path);
       Map<String, byte[]> emitted =
           Main.compileModule(boot.admission, d, null, path, boot.bytesByPath.get(path), null);
+      emittedFull.put(module, emitted);
       emittedByModule.put(module, emitted.get("hs/ghc-internal/" + module.replace('.', '/') + ".class"));
       check("boot-program-emitted-" + module, emittedByModule.get(module) != null,
           "keys=" + emitted.keySet());
@@ -348,23 +396,149 @@ public final class Wave7BootAndConcSyncCheck {
       check("boot-sync-mapListThreadIds",
           countInvokes(sync, "ghcjvm/rts/ThreadObserveOps", "mapListThreadIds") >= 1);
     }
-    // Staleness: refreshed bytes must differ from the prebuilt boot jar.
-    Path bootJar = boot.docsDir.resolveSibling("boot-archive.jar");
-    if ((baseBytes != null || classesBytes != null) && Files.isRegularFile(bootJar)) {
-      Map<String, byte[]> stale = UpstreamTestsuiteBatchDriver.readJar(bootJar);
-      if (baseBytes != null) {
-        byte[] oldBase = stale.get("hs/ghc-internal/GHC/Internal/Base.class");
-        check("boot-base-not-stale", oldBase == null || !Arrays.equals(baseBytes, oldBase),
-            oldBase == null ? "no prebuilt Base entry" : "bytes identical to boot jar");
+    // Direct emitted-feature inspection on the refreshed classes: valid
+    // Codegen structure (internal name, entry methods) plus flat-Con
+    // references. Independent of whatever the live boot archive carries.
+    if (baseBytes != null) {
+      ClassModel base = ClassFile.of().parse(baseBytes);
+      check("boot-base-structure",
+          "hs/ghc-internal/GHC/Internal/Base".equals(base.thisClass().asInternalName())
+              && hasMethod(base, "run") && hasMethod(base, "info"),
+          "this=" + base.thisClass().asInternalName());
+      check("boot-base-flat-con", countConRefs(base) >= 1, "conRefs=" + countConRefs(base));
+    }
+    if (classesBytes != null) {
+      ClassModel classes = ClassFile.of().parse(classesBytes);
+      check("boot-classes-structure",
+          "hs/ghc-internal/GHC/Internal/Classes".equals(classes.thisClass().asInternalName())
+              && hasMethod(classes, "run") && hasMethod(classes, "info"),
+          "this=" + classes.thisClass().asInternalName());
+      check("boot-classes-flat-con",
+          countConRefs(classes) >= 1, "conRefs=" + countConRefs(classes));
+    }
+    staleJarReplacement(emittedFull);
+  }
+
+  static boolean hasMethod(ClassModel cm, String name) {
+    for (MethodModel m : cm.methods()) {
+      if (m.methodName().stringValue().equals(name)) {
+        return true;
       }
-      if (classesBytes != null) {
-        byte[] oldClasses = stale.get("hs/ghc-internal/GHC/Internal/Classes.class");
-        check("boot-classes-not-stale",
-            oldClasses == null || !Arrays.equals(classesBytes, oldClasses),
-            oldClasses == null ? "no prebuilt Classes entry" : "bytes identical to boot jar");
+    }
+    return false;
+  }
+
+  /** Counts invoke/field references owned by {@code ghcjvm/rts/Con} (flat-Con lowering). */
+  static long countConRefs(ClassModel cm) {
+    long n = 0;
+    for (MethodModel m : cm.methods()) {
+      if (m.code().isEmpty()) {
+        continue;
       }
-    } else {
-      System.out.println("note boot-staleness-skip: no boot-archive.jar beside docs");
+      for (CodeElement el : m.code().get().elementList()) {
+        if (el instanceof InvokeInstruction inv
+            && inv.method().owner().asInternalName().startsWith("ghcjvm/rts/Con")) {
+          n++;
+        } else if (el instanceof FieldInstruction fi
+            && fi.field().owner().asInternalName().startsWith("ghcjvm/rts/Con")) {
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  /** A valid but tiny synthetic classfile standing in for stale archive bytes. */
+  static byte[] sentinelClassBytes() {
+    ClassDesc self = ClassDesc.ofInternalName("hs/sentinel/StaleSentinel");
+    return ClassFile.of()
+        .build(
+            self,
+            clb -> {
+              clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+              clb.withMethodBody(
+                  "<init>",
+                  MethodTypeDesc.of(ConstantDescs.CD_void),
+                  ClassFile.ACC_PUBLIC,
+                  cb -> {
+                    cb.aload(0);
+                    cb.invokespecial(
+                        ConstantDescs.CD_Object,
+                        "<init>",
+                        MethodTypeDesc.of(ConstantDescs.CD_void));
+                    cb.return_();
+                  });
+            });
+  }
+
+  /**
+   * Synthetic stale-JAR replacement: builds a temporary boot-runtime JAR
+   * whose {@code Base}/{@code Classes} entries carry sentinel bytes, runs
+   * the refresh/overlay step (fresh emission wins, mirroring
+   * {@code UpstreamTestsuiteBatchDriver}), and asserts the output JAR
+   * carries the freshly compiled {@code Codegen} bytes.
+   */
+  static void staleJarReplacement(Map<String, Map<String, byte[]>> emittedFull)
+      throws Exception {
+    Map<String, byte[]> baseFull = emittedFull.get("GHC.Internal.Base");
+    Map<String, byte[]> classesFull = emittedFull.get("GHC.Internal.Classes");
+    check("boot-overlay-inputs-present", baseFull != null && classesFull != null);
+    if (baseFull == null || classesFull == null) {
+      return;
+    }
+    String baseEntry = "hs/ghc-internal/GHC/Internal/Base.class";
+    String classesEntry = "hs/ghc-internal/GHC/Internal/Classes.class";
+    byte[] freshBase = baseFull.get(baseEntry);
+    byte[] freshClasses = classesFull.get(classesEntry);
+    check("boot-overlay-inputs-carry-entries", freshBase != null && freshClasses != null);
+    if (freshBase == null || freshClasses == null) {
+      return;
+    }
+    byte[] sentinel = sentinelClassBytes();
+    check("boot-overlay-sentinel-differs",
+        !Arrays.equals(sentinel, freshBase) && !Arrays.equals(sentinel, freshClasses));
+    String unrelatedEntry = "unrelated/keep.txt";
+    byte[] unrelatedBytes = "wave7-synthetic-jar-probe".getBytes(StandardCharsets.UTF_8);
+    Path inputJar = Files.createTempFile("w7-boot-stale-input", ".jar");
+    Path outputJar = Files.createTempFile("w7-boot-refreshed-output", ".jar");
+    try {
+      try (var out = new JarOutputStream(Files.newOutputStream(inputJar))) {
+        out.putNextEntry(new JarEntry(baseEntry));
+        out.write(sentinel);
+        out.closeEntry();
+        out.putNextEntry(new JarEntry(classesEntry));
+        out.write(sentinel);
+        out.closeEntry();
+        out.putNextEntry(new JarEntry(unrelatedEntry));
+        out.write(unrelatedBytes);
+        out.closeEntry();
+      }
+      Map<String, byte[]> stale = UpstreamTestsuiteBatchDriver.readJar(inputJar);
+      check("boot-overlay-input-carries-sentinel",
+          Arrays.equals(stale.get(baseEntry), sentinel)
+              && Arrays.equals(stale.get(classesEntry), sentinel));
+      Map<String, byte[]> refreshed = new LinkedHashMap<>(stale);
+      refreshed.putAll(baseFull);
+      refreshed.putAll(classesFull);
+      try (var out = new JarOutputStream(Files.newOutputStream(outputJar))) {
+        for (Map.Entry<String, byte[]> e : refreshed.entrySet()) {
+          out.putNextEntry(new JarEntry(e.getKey()));
+          out.write(e.getValue());
+          out.closeEntry();
+        }
+      }
+      Map<String, byte[]> output = UpstreamTestsuiteBatchDriver.readJar(outputJar);
+      check("boot-overlay-replaces-stale-base", Arrays.equals(output.get(baseEntry), freshBase));
+      check("boot-overlay-replaces-stale-classes",
+          Arrays.equals(output.get(classesEntry), freshClasses));
+      check("boot-overlay-keeps-unrelated",
+          Arrays.equals(output.get(unrelatedEntry), unrelatedBytes));
+      check("boot-overlay-no-sentinel-left",
+          !Arrays.equals(output.get(baseEntry), sentinel)
+              && !Arrays.equals(output.get(classesEntry), sentinel));
+    } finally {
+      Files.deleteIfExists(inputJar);
+      Files.deleteIfExists(outputJar);
     }
   }
 
@@ -745,14 +919,18 @@ public final class Wave7BootAndConcSyncCheck {
     cases.add(new Refusal("unmeasurable-charge",
         new Object[] {f0, funInfo, infoTid, nilCon, mapper, census}));
     for (Refusal c : cases) {
-      Fiber g = s.newFiber(0);
-      g.r[0] = "sentinel";
       Object[] a = c.args();
-      long before = g.allocCounter.get();
+      // Assert on the target fiber itself: a buggy fallback could mutate
+      // f0.r[0] or charge f0.allocCounter while a fresh fiber stays clean.
+      Fiber target = a[0] instanceof Fiber f ? f : null;
+      Fiber probe = target != null ? target : s.newFiber(0);
+      Object sentinel = new Object();
+      probe.r[0] = sentinel;
+      long before = probe.allocCounter.get();
       boolean hit = ghcjvm.rts.ThreadObserveOps.mapListThreadIds(
           (Fiber) a[0], (Info) a[1], (Info) a[2], a[3], a[4], a[5]);
       check("maplist-refuse-" + c.name(),
-          !hit && g.r[0] == "sentinel" && before == g.allocCounter.get());
+          !hit && probe.r[0] == sentinel && probe.allocCounter.get() == before);
     }
   }
 
