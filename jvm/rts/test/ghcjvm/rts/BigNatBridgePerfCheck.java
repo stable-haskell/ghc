@@ -118,6 +118,7 @@ public final class BigNatBridgePerfCheck {
     powMod(vals, rnd);
     comparePreds(vals);
     wordPreds(vals, rnd);
+    untrimmedComposition();
     isZeroSizeIndex(vals);
     shifts(vals);
     bitwise(vals, rnd);
@@ -388,6 +389,127 @@ public final class BigNatBridgePerfCheck {
         check("lew", ((f.w[0] == 1L) == (c <= 0)) && ((f.w[0] == 1L) != gt));
       }
     }
+  }
+
+  /**
+   * P1/P2 composition: feed the untrimmed {@code [0]} produced by
+   * {@code bigNatXorWord#} / {@code bigNatAndNotWord#} into the comparison
+   * and bitwise workers. The pinned STG compares raw limb counts (no
+   * trimming) and preserves limbs on the {@code Or}/{@code Xor}/
+   * {@code AndNot} empty-operand legs, so with {@code x = [0]} (1 limb)
+   * and {@code y = []} (0 limbs): {@code Eq} is 0, {@code Ne} is 1,
+   * {@code Gt}/{@code Ge} are 1, {@code Le} is 0 (and reversed,
+   * {@code Gt}/{@code Ge} are 0 and {@code Le} is 1).
+   */
+  private static void untrimmedComposition() {
+    // x = bigNatXorWord#([5], 5) -> [0]; y = bigNatAndNotWord#([5], 5) -> [0].
+    Fiber f = fiber();
+    check("raw-x-handled", BigNatOps.bigNatXorWord(f, bn(BigInteger.valueOf(5)), 5L));
+    ByteArray x = (ByteArray) f.r[0];
+    check("raw-x-shape", x.length() == 8 && x.readInt64(0) == 0L);
+    f = fiber();
+    check("raw-y-handled", BigNatOps.bigNatAndNotWord(f, bn(BigInteger.valueOf(5)), 5L));
+    ByteArray y = (ByteArray) f.r[0];
+    check("raw-y-shape", y.length() == 8 && y.readInt64(0) == 0L);
+    ByteArray e = bn(BigInteger.ZERO);
+    check("raw-empty-shape", e.length() == 0);
+    ByteArray five = bn(BigInteger.valueOf(5));
+
+    // Raw comparisons against the empty array, both directions.
+    record C(String name, ByteArray a, ByteArray b,
+        long eq, long ne, long ge, long gt, long le) {}
+    for (C c : List.of(
+        new C("x-e", x, e, 0L, 1L, 1L, 1L, 0L),
+        new C("e-x", e, x, 0L, 1L, 0L, 0L, 1L),
+        new C("x-x", x, x, 1L, 0L, 1L, 0L, 1L),
+        new C("y-e", y, e, 0L, 1L, 1L, 1L, 0L),
+        new C("e-y", e, y, 0L, 1L, 0L, 0L, 1L),
+        new C("x-5", x, five, 0L, 1L, 0L, 0L, 1L),
+        new C("5-x", five, x, 0L, 1L, 1L, 1L, 0L))) {
+      f = fiber();
+      check("raw-" + c.name() + "-eq", BigNatOps.bigNatEq(f, c.a(), c.b())
+          && f.w[0] == c.eq());
+      f = fiber();
+      check("raw-" + c.name() + "-ne", BigNatOps.bigNatNe(f, c.a(), c.b())
+          && f.w[0] == c.ne());
+      f = fiber();
+      check("raw-" + c.name() + "-ge", BigNatOps.bigNatGe(f, c.a(), c.b())
+          && f.w[0] == c.ge());
+      f = fiber();
+      check("raw-" + c.name() + "-gt", BigNatOps.bigNatGt(f, c.a(), c.b())
+          && f.w[0] == c.gt());
+      f = fiber();
+      check("raw-" + c.name() + "-le", BigNatOps.bigNatLe(f, c.a(), c.b())
+          && f.w[0] == c.le());
+    }
+
+    // Word lanes on the untrimmed [0]: EqWord is 0 against 0## (isZero
+    // probes the byte size), GtWord is 0, LeWord is its complement.
+    for (ByteArray u : List.of(x, y)) {
+      f = fiber();
+      check("raw-eqw-0", BigNatOps.bigNatEqWord(f, u, 0L) && f.w[0] == 0L);
+      f = fiber();
+      check("raw-eqw-5", BigNatOps.bigNatEqWord(f, u, 5L) && f.w[0] == 0L);
+      f = fiber();
+      check("raw-gtw-0", BigNatOps.bigNatGtWord(f, u, 0L) && f.w[0] == 0L);
+      f = fiber();
+      check("raw-gtw-5", BigNatOps.bigNatGtWord(f, u, 5L) && f.w[0] == 0L);
+      f = fiber();
+      check("raw-lew-0", BigNatOps.bigNatLeWord(f, u, 0L) && f.w[0] == 1L);
+      f = fiber();
+      check("raw-lew-5", BigNatOps.bigNatLeWord(f, u, 5L) && f.w[0] == 1L);
+    }
+    // Canonical controls: EqWord(0, []) is 1, GtWord is 0, LeWord is 1.
+    f = fiber();
+    check("raw-eqw-empty", BigNatOps.bigNatEqWord(f, e, 0L) && f.w[0] == 1L);
+    f = fiber();
+    check("raw-gtw-empty", BigNatOps.bigNatGtWord(f, e, 0L) && f.w[0] == 0L);
+    f = fiber();
+    check("raw-lew-empty", BigNatOps.bigNatLeWord(f, e, 0L) && f.w[0] == 1L);
+
+    // Bitwise lanes preserve raw limbs on the empty-operand legs and trim
+    // only where the pinned STG trims.
+    record B(String name, ByteArray a, ByteArray b, ByteArray want) {}
+    ByteArray empty = new ByteArray(0);
+    for (B b : List.of(
+        new B("or-x-e", x, e, x),
+        new B("or-e-x", e, x, x),
+        new B("or-x-x", x, x, x),
+        new B("xor-x-e", x, e, x),
+        new B("xor-e-x", e, x, x),
+        new B("xor-x-x", x, x, empty),
+        new B("xor-x-5", x, five, five),
+        new B("and-x-e", x, e, empty),
+        new B("and-e-x", e, x, empty),
+        new B("and-x-x", x, x, empty),
+        new B("andnot-x-e", x, e, x),
+        new B("andnot-e-x", e, x, empty),
+        new B("andnot-x-x", x, x, empty))) {
+      f = fiber();
+      boolean handled;
+      if (b.name().startsWith("or-")) {
+        handled = BigNatOps.bigNatOr(f, b.a(), b.b());
+      } else if (b.name().startsWith("xor-")) {
+        handled = BigNatOps.bigNatXor(f, b.a(), b.b());
+      } else if (b.name().startsWith("andnot-")) {
+        handled = BigNatOps.bigNatAndNot(f, b.a(), b.b());
+      } else {
+        handled = BigNatOps.bigNatAnd(f, b.a(), b.b());
+      }
+      check("raw-" + b.name() + "-handled", handled);
+      checkRaw("raw-" + b.name(), (ByteArray) f.r[0], b.want());
+    }
+
+    // Predicates observe the raw shape: size counts the [0] limb, isZero
+    // probes the byte size.
+    f = fiber();
+    check("raw-size-x", BigNatOps.bigNatSize(f, x) && f.w[0] == 1L);
+    f = fiber();
+    check("raw-size-e", BigNatOps.bigNatSize(f, e) && f.w[0] == 0L);
+    f = fiber();
+    check("raw-iszero-x", BigNatOps.bigNatIsZero(f, x) && f.w[0] == 0L);
+    f = fiber();
+    check("raw-iszero-e", BigNatOps.bigNatIsZero(f, e) && f.w[0] == 1L);
   }
 
   private static void isZeroSizeIndex(List<BigInteger> vals) {

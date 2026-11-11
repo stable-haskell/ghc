@@ -95,6 +95,8 @@ public final class Wave5BigNatIntrinsicCheck {
     positiveBitInspect();
     positiveFromWord2();
     positiveGcdPowModWord();
+    positiveUntrimmedComposition();
+    pinnedJstgCoverage();
     negativeSignatureRejection();
     negativeBoxedLookalikes();
     fallbackTriggerRuns();
@@ -796,6 +798,335 @@ public final class Wave5BigNatIntrinsicCheck {
     } catch (Throwable t) {
       check("w52: gcd/powmod-word workers compile and run", false, String.valueOf(t));
     }
+  }
+
+  // --------------------------------- + untrimmed composition (P1/P2)
+
+  /**
+   * End-to-end compiled composition over the untrimmed {@code [0]} wart:
+   * the pinned STG compares raw limb counts (no trimming) and preserves
+   * limbs on the {@code Or}/{@code Xor}/{@code AndNot} empty-operand legs.
+   */
+  private static void positiveUntrimmedComposition() {
+    try {
+      ByteArray five = bn(BigInteger.valueOf(5));
+      ByteArray empty = bn(BigInteger.ZERO);
+      check("w52: untrimmed empty is empty", empty.length() == 0,
+          "len=" + empty.length());
+
+      // x = compiled bigNatXorWord#([5], 5) must stay the raw [0] limb, and
+      // y = compiled bigNatAndNotWord#([5], 5) likewise.
+      Fiber fx = runRW("bigNatXorWord#", five, 5L, List.of(Rep.UNLIFTED));
+      check("w52: untrimmed XorWord# yields [0]",
+          fx.r[0] instanceof ByteArray
+              && ((ByteArray) fx.r[0]).length() == 8
+              && ((ByteArray) fx.r[0]).readInt64(0) == 0L,
+          "r0=" + fx.r[0]);
+      if (!(fx.r[0] instanceof ByteArray)) {
+        return;
+      }
+      ByteArray x = (ByteArray) fx.r[0];
+      Fiber fy = runRW("bigNatAndNotWord#", five, 5L, List.of(Rep.UNLIFTED));
+      check("w52: untrimmed AndNotWord# yields [0]",
+          fy.r[0] instanceof ByteArray
+              && ((ByteArray) fy.r[0]).length() == 8
+              && ((ByteArray) fy.r[0]).readInt64(0) == 0L,
+          "r0=" + fy.r[0]);
+
+      // Raw comparisons: [0] (1 limb) vs [] (0 limbs), both directions.
+      record C(String jstg, ByteArray a, ByteArray b, long want) {}
+      for (C c : List.of(
+          new C("bigNatEq#", x, empty, 0L),
+          new C("bigNatNe#", x, empty, 1L),
+          new C("bigNatGe#", x, empty, 1L),
+          new C("bigNatGt#", x, empty, 1L),
+          new C("bigNatLe#", x, empty, 0L),
+          new C("bigNatEq#", empty, x, 0L),
+          new C("bigNatNe#", empty, x, 1L),
+          new C("bigNatGe#", empty, x, 0L),
+          new C("bigNatGt#", empty, x, 0L),
+          new C("bigNatLe#", empty, x, 1L),
+          new C("bigNatEq#", x, x, 1L),
+          new C("bigNatGt#", five, x, 1L),
+          new C("bigNatLe#", x, five, 1L))) {
+        Fiber f = runRI(c.jstg(), c.a(), c.b());
+        check("w52: untrimmed " + c.jstg() + " runs exactly",
+            f.w[0] == c.want() && f.w[0] != 999999L,
+            "w0=" + f.w[0] + " want=" + c.want());
+      }
+
+      // Word lanes on the untrimmed [0].
+      record W(String jstg, ByteArray a, long w, long want) {}
+      for (W c : List.of(
+          new W("bigNatEqWord#", x, 0L, 0L),
+          new W("bigNatEqWord#", x, 5L, 0L),
+          new W("bigNatEqWord#", empty, 0L, 1L),
+          new W("bigNatGtWord#", x, 0L, 0L),
+          new W("bigNatGtWord#", x, 5L, 0L),
+          new W("bigNatLeWord#", x, 0L, 1L),
+          new W("bigNatLeWord#", x, 5L, 1L))) {
+        Fiber f = runRW(c.jstg(), c.a(), c.w(), List.of(Rep.INT));
+        check("w52: untrimmed " + c.jstg() + " runs exactly",
+            f.w[0] == c.want() && f.w[0] != 999999L,
+            "w0=" + f.w[0] + " want=" + c.want());
+      }
+
+      // Bitwise lanes: raw shape preserved on the empty-operand legs, trim
+      // only where the pinned STG trims. sameRaw compares byte length and
+      // every limb, so a trimming regression fails.
+      record B(String jstg, ByteArray a, ByteArray b, int limbs, long limb0) {}
+      for (B c : List.of(
+          new B("bigNatOr", x, empty, 1, 0L),
+          new B("bigNatOr", empty, x, 1, 0L),
+          new B("bigNatOr", x, x, 1, 0L),
+          new B("bigNatXor", x, empty, 1, 0L),
+          new B("bigNatXor", empty, x, 1, 0L),
+          new B("bigNatXor", x, x, 0, 0L),
+          new B("bigNatAnd", x, empty, 0, 0L),
+          new B("bigNatAnd", empty, x, 0, 0L),
+          new B("bigNatAnd", x, x, 0, 0L),
+          new B("bigNatAndNot", x, empty, 1, 0L),
+          new B("bigNatAndNot", empty, x, 0, 0L),
+          new B("bigNatAndNot", x, x, 0, 0L))) {
+        Fiber f = runRR(c.jstg(), c.a(), c.b());
+        check("w52: untrimmed " + c.jstg() + " raw shape",
+            f.r[0] instanceof ByteArray
+                && ((ByteArray) f.r[0]).length() == (c.limbs() << 3)
+                && (c.limbs() == 0
+                    || ((ByteArray) f.r[0]).readInt64(0) == c.limb0()),
+            "r0=" + f.r[0]);
+      }
+      // Xor([0], [5]) trims nothing (result is live): exact [5] limb.
+      Fiber fxx = runRR("bigNatXor", x, five);
+      check("w52: untrimmed bigNatXor live limb",
+          fxx.r[0] instanceof ByteArray && sameRaw((ByteArray) fxx.r[0], five),
+          "r0=" + fxx.r[0]);
+
+      // Predicates observe the raw shape through the compiled lanes.
+      Fiber fs = runR("bigNatSize#", x);
+      check("w52: untrimmed bigNatSize# is 1",
+          fs.w[0] == 1L && fs.w[0] != 999999L, "w0=" + fs.w[0]);
+      Fiber fz = runR("bigNatIsZero#", x);
+      check("w52: untrimmed bigNatIsZero# is 0",
+          fz.w[0] == 0L && fz.w[0] != 999999L, "w0=" + fz.w[0]);
+    } catch (Throwable t) {
+      check("w52: untrimmed composition compiles and runs", false, String.valueOf(t));
+    }
+  }
+
+  /** Runs one compiled {@code (ref, ref) -> ref} worker. */
+  private static Fiber runRR(String jstg, ByteArray a, ByteArray b) throws Exception {
+    List<Rep> args = List.of(Rep.UNLIFTED, Rep.UNLIFTED);
+    List<Rep> res = List.of(Rep.UNLIFTED);
+    Compiled cc = compileDoc(workerDoc(jstg, args, res,
+        Wave5BigNatIntrinsicCheck::identityFallback));
+    check("w52: untrimmed " + jstg + " emits",
+        countBigNatInvoke(ClassFile.of().parse(cc.bytes()), jstg) >= 1, "no invokestatic");
+    return runWorker(cc, MODULE, jstg, args, res, new ByteArray[]{a, b}, new long[0]);
+  }
+
+  /** Runs one compiled {@code (ref, ref) -> int} worker. */
+  private static Fiber runRI(String jstg, ByteArray a, ByteArray b) throws Exception {
+    List<Rep> args = List.of(Rep.UNLIFTED, Rep.UNLIFTED);
+    List<Rep> res = List.of(Rep.INT);
+    Compiled cc = compileDoc(workerDoc(jstg, args, res, f -> wordFallback()));
+    String method = jstg.endsWith("#") ? jstg.substring(0, jstg.length() - 1) : jstg;
+    check("w52: untrimmed " + jstg + " emits " + method,
+        countBigNatInvoke(ClassFile.of().parse(cc.bytes()), method) >= 1, "no invokestatic");
+    return runWorker(cc, MODULE, jstg, args, res, new ByteArray[]{a, b}, new long[0]);
+  }
+
+  /** Runs one compiled {@code (ref, word) -> res} worker. */
+  private static Fiber runRW(String jstg, ByteArray a, long w, List<Rep> res) throws Exception {
+    List<Rep> args = List.of(Rep.UNLIFTED, Rep.WORD);
+    Compiled cc = compileDoc(workerDoc(jstg, args, res,
+        res.get(0) == Rep.UNLIFTED
+            ? Wave5BigNatIntrinsicCheck::identityFallback
+            : f -> wordFallback()));
+    String method = jstg.endsWith("#") ? jstg.substring(0, jstg.length() - 1) : jstg;
+    check("w52: untrimmed " + jstg + " emits " + method,
+        countBigNatInvoke(ClassFile.of().parse(cc.bytes()), method) >= 1, "no invokestatic");
+    return runWorker(cc, MODULE, jstg, args, res, new ByteArray[]{a}, new long[]{w});
+  }
+
+  /** Runs one compiled {@code (ref) -> int} worker. */
+  private static Fiber runR(String jstg, ByteArray a) throws Exception {
+    List<Rep> args = List.of(Rep.UNLIFTED);
+    List<Rep> res = List.of(Rep.INT);
+    Compiled cc = compileDoc(workerDoc(jstg, args, res, f -> wordFallback()));
+    String method = jstg.endsWith("#") ? jstg.substring(0, jstg.length() - 1) : jstg;
+    check("w52: untrimmed " + jstg + " emits " + method,
+        countBigNatInvoke(ClassFile.of().parse(cc.bytes()), method) >= 1, "no invokestatic");
+    return runWorker(cc, MODULE, jstg, args, res, new ByteArray[]{a}, new long[0]);
+  }
+
+  // --------------------------------- + pinned JSTG coverage (P2)
+
+  /**
+   * Verifies every intrinsified function in {@link BigNatIntrinsic} against
+   * the real pinned frontend JSTG
+   * ({@code .build/boot-archive/docs/GHC.Internal.Bignum.BigNat.jstg.json}):
+   * the stripped worker name must name a binding whose parameter and result
+   * lanes exactly match the intrinsic's lanes. Skips with a note when the
+   * document is absent.
+   */
+  private static void pinnedJstgCoverage() {
+    java.nio.file.Path doc = locatePinnedBigNatJstg();
+    if (doc == null) {
+      System.out.println("SKIP w52: pinned JSTG coverage (doc absent)");
+      return;
+    }
+    try {
+      Object parsed = Json.parse(java.nio.file.Files.readAllBytes(doc));
+      if (!(parsed instanceof Map<?, ?> root)) {
+        check("w52: pinned JSTG is a document", false, "top=" + parsed);
+        return;
+      }
+      Object bindingsObj = root.get("bindings");
+      if (!(bindingsObj instanceof List<?> bindings)) {
+        check("w52: pinned JSTG has bindings", false, "doc=" + doc);
+        return;
+      }
+      record Sig(List<String> args, List<String> res) {}
+      Map<String, List<Sig>> byStripped = new LinkedHashMap<>();
+      for (Object item : bindings) {
+        if (!(item instanceof Map<?, ?> m) || !"bind".equals(m.get("kind"))) {
+          continue;
+        }
+        if (!(m.get("binds") instanceof List<?> binds)) {
+          continue;
+        }
+        for (Object bindObj : binds) {
+          if (!(bindObj instanceof Map<?, ?> b)) {
+            continue;
+          }
+          if (!(b.get("binder") instanceof Map<?, ?> binder)
+              || !(binder.get("id") instanceof Map<?, ?> id)
+              || !(id.get("name") instanceof String name)
+              || !(b.get("rhs") instanceof Map<?, ?> rhs)
+              || !(rhs.get("args") instanceof List<?> formals)
+              || !(rhs.get("type_reps") instanceof List<?> resReps)) {
+            continue;
+          }
+          List<String> argReps = new ArrayList<>();
+          boolean bad = false;
+          for (Object formal : formals) {
+            if (!(formal instanceof Map<?, ?> fm)
+                || !(fm.get("reps") instanceof List<?> reps)
+                || reps.size() != 1
+                || !(reps.get(0) instanceof String r)) {
+              bad = true;
+              break;
+            }
+            argReps.add(r);
+          }
+          List<String> resList = new ArrayList<>();
+          for (Object r : resReps) {
+            if (!(r instanceof String s)) {
+              bad = true;
+              break;
+            }
+            resList.add(s);
+          }
+          if (bad) {
+            continue;
+          }
+          String stripped = name;
+          while (stripped.endsWith("#")) {
+            stripped = stripped.substring(0, stripped.length() - 1);
+          }
+          byStripped.computeIfAbsent(stripped, k -> new ArrayList<>())
+              .add(new Sig(List.copyOf(argReps), List.copyOf(resList)));
+        }
+      }
+      check("w52: pinned JSTG parses with bindings", !byStripped.isEmpty(), "doc=" + doc);
+
+      java.lang.reflect.Field opsField =
+          BigNatIntrinsic.class.getDeclaredField("OPS");
+      opsField.setAccessible(true);
+      if (!(opsField.get(null) instanceof Map<?, ?> ops)) {
+        check("w52: pinned JSTG reads intrinsic table", false, "OPS");
+        return;
+      }
+      check("w52: intrinsified worker count is 27+", ops.size() >= 27,
+          "size=" + ops.size());
+      java.lang.reflect.Method mMethod = null;
+      java.lang.reflect.Method mParams = null;
+      java.lang.reflect.Method mResults = null;
+      for (Map.Entry<?, ?> e : ops.entrySet()) {
+        if (!(e.getKey() instanceof String method)) {
+          check("w52: pinned JSTG OPS key is a name", false, String.valueOf(e.getKey()));
+          continue;
+        }
+        Object spec = e.getValue();
+        if (mMethod == null) {
+          mMethod = spec.getClass().getMethod("method");
+          mMethod.setAccessible(true);
+          mParams = spec.getClass().getMethod("params");
+          mParams.setAccessible(true);
+          mResults = spec.getClass().getMethod("results");
+          mResults.setAccessible(true);
+        }
+        if (!method.equals(mMethod.invoke(spec))) {
+          check("w52: pinned JSTG OPS key matches method", false, method);
+          continue;
+        }
+        List<String> wantArgs = new ArrayList<>();
+        for (Object lane : (Object[]) mParams.invoke(spec)) {
+          wantArgs.add(laneName(String.valueOf(lane)));
+        }
+        List<String> wantRes = new ArrayList<>();
+        for (Object lane : (Object[]) mResults.invoke(spec)) {
+          wantRes.add(laneName(String.valueOf(lane)));
+        }
+        List<Sig> cands = byStripped.getOrDefault(method, List.of());
+        boolean match = false;
+        for (Sig s : cands) {
+          if (s.args().equals(wantArgs) && s.res().equals(wantRes)) {
+            match = true;
+            break;
+          }
+        }
+        check("w52: pinned JSTG has " + method + " " + wantArgs + "->" + wantRes,
+            match, "candidates=" + cands);
+      }
+    } catch (Throwable t) {
+      check("w52: pinned JSTG coverage loads and matches", false, String.valueOf(t));
+    }
+  }
+
+  /** Maps an intrinsic lane name to the pinned JSTG representation name. */
+  private static String laneName(String lane) {
+    return switch (lane) {
+      case "REF" -> "unlifted";
+      case "WORD" -> "word";
+      case "INT" -> "int";
+      default -> throw new IllegalArgumentException("no JSTG rep: " + lane);
+    };
+  }
+
+  /** Locates the real pinned BigNat JSTG document, or {@code null}. */
+  private static java.nio.file.Path locatePinnedBigNatJstg() {
+    String prop = System.getProperty("ghcjvm.pinnedBignatJstg");
+    if (prop != null && !prop.isEmpty()) {
+      java.nio.file.Path p = java.nio.file.Paths.get(prop);
+      if (java.nio.file.Files.isRegularFile(p)) {
+        return p;
+      }
+    }
+    String env = System.getenv("PINNED_BIGNAT_JSTG");
+    if (env != null && !env.isEmpty()) {
+      java.nio.file.Path p = java.nio.file.Paths.get(env);
+      if (java.nio.file.Files.isRegularFile(p)) {
+        return p;
+      }
+    }
+    java.nio.file.Path rel = java.nio.file.Paths.get(
+        ".build/boot-archive/docs/GHC.Internal.Bignum.BigNat.jstg.json");
+    if (java.nio.file.Files.isRegularFile(rel)) {
+      return rel;
+    }
+    return null;
   }
 
   // -------------------------------------------- - signature rejection

@@ -150,6 +150,29 @@ public final class BigNatOps {
     return 0;
   }
 
+  /**
+   * Raw-limb comparison exactly like the pinned STG {@code bigNatEq#} and
+   * {@code bigNatCompare}: raw limb counts ({@code sizeofByteArray# >> 3},
+   * <em>without</em> trimming high zero limbs) decide first; only equal
+   * counts compare limbs high to low. Untrimmed values such as the
+   * {@code [0]} produced by {@code bigNatXorWord#} therefore compare by
+   * their raw shape ({@code [0] > []}).
+   */
+  static int compareRawLimbs(ByteArray a, ByteArray b) {
+    int an = nLimbs(a);
+    int bn = nLimbs(b);
+    if (an != bn) {
+      return Integer.compare(an, bn);
+    }
+    for (int i = an - 1; i >= 0; i--) {
+      int c = Long.compareUnsigned(a.readInt64(i << 3), b.readInt64(i << 3));
+      if (c != 0) {
+        return c;
+      }
+    }
+    return 0;
+  }
+
   /** Zero-allocation unsigned comparison on canonical {@code BigNat#} ByteArrays. */
   private static int compareByteArrays(ByteArray a, ByteArray b) {
     int an = nLimbs(a);
@@ -685,33 +708,33 @@ public final class BigNatOps {
   // returning lifted values (Ordering/Bool/Word/Int) never match the
   // {I}/{W}/{R} result lanes in BigNatIntrinsic and fall through to STG.
 
-  /** {@code bigNatEq#}: {@code 1} when equal, {@code 0} otherwise. */
+  /** {@code bigNatEq#}: raw limb counts first, then limbs high to low. */
   public static boolean bigNatEq(Fiber f, ByteArray av, ByteArray bv) {
-    f.w[0] = compareByteArrays(av, bv) == 0 ? 1L : 0L;
+    f.w[0] = compareRawLimbs(av, bv) == 0 ? 1L : 0L;
     return true;
   }
 
-  /** {@code bigNatNe#}: {@code 1} when unequal, {@code 0} otherwise. */
+  /** {@code bigNatNe#}: the exact complement of {@code bigNatEq#}. */
   public static boolean bigNatNe(Fiber f, ByteArray av, ByteArray bv) {
-    f.w[0] = compareByteArrays(av, bv) != 0 ? 1L : 0L;
+    f.w[0] = compareRawLimbs(av, bv) != 0 ? 1L : 0L;
     return true;
   }
 
   /** {@code bigNatGe#}: {@code 1} when {@code a >= b}, else {@code 0}. */
   public static boolean bigNatGe(Fiber f, ByteArray av, ByteArray bv) {
-    f.w[0] = compareByteArrays(av, bv) >= 0 ? 1L : 0L;
+    f.w[0] = compareRawLimbs(av, bv) >= 0 ? 1L : 0L;
     return true;
   }
 
   /** {@code bigNatGt#}: {@code 1} when {@code a > b}, else {@code 0}. */
   public static boolean bigNatGt(Fiber f, ByteArray av, ByteArray bv) {
-    f.w[0] = compareByteArrays(av, bv) > 0 ? 1L : 0L;
+    f.w[0] = compareRawLimbs(av, bv) > 0 ? 1L : 0L;
     return true;
   }
 
   /** {@code bigNatLe#}: {@code 1} when {@code a <= b}, else {@code 0}. */
   public static boolean bigNatLe(Fiber f, ByteArray av, ByteArray bv) {
-    f.w[0] = compareByteArrays(av, bv) <= 0 ? 1L : 0L;
+    f.w[0] = compareRawLimbs(av, bv) <= 0 ? 1L : 0L;
     return true;
   }
 
@@ -796,18 +819,34 @@ public final class BigNatOps {
 
   // ---------------------------------------------------------------- bitwise
 
-  /** {@code bigNatOr}: limb-wise OR over the longer operand. */
+  /**
+   * {@code bigNatOr}: an empty operand returns the other one itself, otherwise
+   * {@code max} limbs with {@code |} over the shared prefix and the longer
+   * operand's tail copied <em>without</em> trimming (the pinned STG freezes
+   * the buffer directly, so {@code Or([0], [])} is {@code [0]}).
+   */
   public static boolean bigNatOr(Fiber f, ByteArray av, ByteArray bv) {
-    long[] a = limbsOf(av);
-    long[] b = limbsOf(bv);
-    int n = Math.max(a.length, b.length);
-    long[] out = new long[n];
-    for (int i = 0; i < n; i++) {
-      long x = i < a.length ? a[i] : 0L;
-      long y = i < b.length ? b[i] : 0L;
-      out[i] = x | y;
+    int an = nLimbs(av);
+    int bn = nLimbs(bv);
+    if (an == 0) {
+      f.r[0] = bv == null ? new ByteArray(0) : bv;
+      return true;
     }
-    f.r[0] = pack(out, n);
+    if (bn == 0) {
+      f.r[0] = av;
+      return true;
+    }
+    int m = Math.min(an, bn);
+    int n = Math.max(an, bn);
+    ByteArray out = new ByteArray(n << 3);
+    for (int i = 0; i < m; i++) {
+      out.writeInt64(i << 3, av.readInt64(i << 3) | bv.readInt64(i << 3));
+    }
+    ByteArray longer = an >= bn ? av : bv;
+    for (int i = m; i < n; i++) {
+      out.writeInt64(i << 3, longer.readInt64(i << 3));
+    }
+    f.r[0] = out;
     return true;
   }
 
@@ -824,8 +863,23 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code bigNatXor}: limb-wise XOR over the longer operand. */
+  /**
+   * {@code bigNatXor}: an empty operand returns the other one itself,
+   * otherwise limb-wise XOR over the longer operand with high zero limbs
+   * trimmed (the pinned STG always runs the trim loop, so {@code Xor([0],
+   * [0])} is the empty array).
+   */
   public static boolean bigNatXor(Fiber f, ByteArray av, ByteArray bv) {
+    int an = nLimbs(av);
+    int bn = nLimbs(bv);
+    if (an == 0) {
+      f.r[0] = bv == null ? new ByteArray(0) : bv;
+      return true;
+    }
+    if (bn == 0) {
+      f.r[0] = av;
+      return true;
+    }
     long[] a = limbsOf(av);
     long[] b = limbsOf(bv);
     int n = Math.max(a.length, b.length);
@@ -839,8 +893,22 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code bigNatAndNot}: limb-wise {@code a & ~b} over {@code a}. */
+  /**
+   * {@code bigNatAndNot}: an empty {@code a} returns itself, an empty
+   * {@code b} returns {@code a} itself untrimmed, otherwise limb-wise
+   * {@code a & ~b} over {@code a}'s limbs with high zero limbs trimmed (the
+   * pinned STG always runs the trim loop after copying {@code a}'s tail).
+   */
   public static boolean bigNatAndNot(Fiber f, ByteArray av, ByteArray bv) {
+    int an = nLimbs(av);
+    if (an == 0) {
+      f.r[0] = av == null ? new ByteArray(0) : av;
+      return true;
+    }
+    if (nLimbs(bv) == 0) {
+      f.r[0] = av;
+      return true;
+    }
     long[] a = limbsOf(av);
     long[] b = limbsOf(bv);
     int n = a.length;
