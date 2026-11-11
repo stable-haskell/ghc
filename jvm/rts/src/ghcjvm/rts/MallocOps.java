@@ -388,6 +388,13 @@ public final class MallocOps {
    */
   static boolean isFdOrderingSymbol(String rawSymbol) {
     String s = cleanSymbolName(rawSymbol == null ? "" : rawSymbol);
+    if ("<dynamic>".equals(s)) {
+      // P2-3 edge: indirect function-pointer calls pass "<dynamic>" as the
+      // symbol with the target address in args[0]. The target may be a raw
+      // fd operation (e.g. write), so conservatively pre-drain before
+      // dynamic calls.
+      return true;
+    }
     if (s.isEmpty()) {
       return false;
     }
@@ -2683,19 +2690,25 @@ public final class MallocOps {
         boxedArgs[i] = new Con.W1(BOXED_WORD_INFO, wordBits);
       }
     }
-    Object resClosure = evalUpcallClosure(closure, boxedArgs);
-    long outBits = unboxUpcallWord(resClosure);
-    return switch (retChar) {
-      case 'v' -> null;
-      case 'L', 'l', 'p' -> Long.valueOf(outBits);
-      case 'W', 'w' -> Integer.valueOf((int) outBits);
-      case 'S' -> Short.valueOf((short) outBits);
-      case 's' -> Character.valueOf((char) outBits);
-      case 'B', 'b' -> Byte.valueOf((byte) outBits);
-      case 'f' -> Float.valueOf(Float.intBitsToFloat((int) outBits));
-      case 'd' -> Double.valueOf(Double.longBitsToDouble(outBits));
-      default -> Long.valueOf(outBits);
-    };
+    try {
+      Object resClosure = evalUpcallClosure(closure, boxedArgs);
+      long outBits = unboxUpcallWord(resClosure);
+      return switch (retChar) {
+        case 'v' -> null;
+        case 'L', 'l', 'p' -> Long.valueOf(outBits);
+        case 'W', 'w' -> Integer.valueOf((int) outBits);
+        case 'S' -> Short.valueOf((short) outBits);
+        case 's' -> Character.valueOf((char) outBits);
+        case 'B', 'b' -> Byte.valueOf((byte) outBits);
+        case 'f' -> Float.valueOf(Float.intBitsToFloat((int) outBits));
+        case 'd' -> Double.valueOf(Double.longBitsToDouble(outBits));
+        default -> Long.valueOf(outBits);
+      };
+    } finally {
+      // P2-5 edge: the Haskell callback may have dirtied C stdio (e.g. a
+      // putchar FFI); drain before returning to native C.
+      flushCStdioIfNeeded();
+    }
   }
 
   private static Object invokeForeignExport(
@@ -2893,6 +2906,9 @@ public final class MallocOps {
     } finally {
       DeviceErrno.unbindFiber(prevBound);
       subSched.finishUpcallFiber(sub);
+      // P2-5 edge: the Haskell callback may have dirtied C stdio (e.g. a
+      // putchar FFI); drain before returning to native C.
+      flushCStdioIfNeeded();
     }
   }
 

@@ -22,7 +22,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * platform-thread errno-cell caching, cached C-finalizer handles, and the
  * five {@code gpt-6-astra} P2 regression proofs (flush serialization,
  * {@code fflush(stream)} ordering, fd-ordering foreign calls, launcher/belch
- * ordering, callback entry/exit).
+ * ordering, callback entry/exit), plus the {@code <dynamic>} fd-ordering and
+ * upcall-exit edges.
  *
  * <p>Run: {@code java --enable-native-access=ALL-UNNAMED -Xmx1g -Xverify:all
  * -cp <classes> ghcjvm.rts.Wave6FfiThreadPerfCheck}.
@@ -718,6 +719,89 @@ public final class Wave6FfiThreadPerfCheck {
 
   // ---------------------------------------------------------- P2-3 fd-ordering foreign calls
 
+  /**
+   * P2-5 edge: a Haskell callback whose evaluation performs
+   * {@code putchar('A')} via FFI, then answers a value. Drives the
+   * {@code evalUpcallClosure}/{@code handleUpcall} normal-return path with
+   * genuine in-callback C-stdio dirt.
+   */
+  private static final class PutcharThunk extends Code {
+    private final Con value;
+    private final Info self;
+
+    PutcharThunk(Con value) {
+      this.value = value;
+      this.self = Info.thunk(this, 0, "p2-5-putchar-callback");
+    }
+
+    Info entry() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      putcharA();
+      f.r[0] = value;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static Object callEvalUpcallClosure(Object closure, Object[] boxedArgs)
+      throws Exception {
+    Method m = MallocOps.class.getDeclaredMethod(
+        "evalUpcallClosure", Object.class, Object[].class);
+    m.setAccessible(true);
+    try {
+      return m.invoke(null, closure, (Object) boxedArgs);
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      Throwable c = e.getCause();
+      if (c instanceof RuntimeException re) {
+        throw re;
+      }
+      throw new IllegalStateException(c);
+    }
+  }
+
+  private static Object callHandleUpcall(
+      Object closure, boolean isStablePtr, String typeDesc, Object[] rawArgs)
+      throws Exception {
+    Method m = MallocOps.class.getDeclaredMethod(
+        "handleUpcall", Object.class, boolean.class, String.class, Object[].class);
+    m.setAccessible(true);
+    try {
+      return m.invoke(null, closure, isStablePtr, typeDesc, (Object) rawArgs);
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      Throwable c = e.getCause();
+      if (c instanceof RuntimeException re) {
+        throw re;
+      }
+      throw new IllegalStateException(c);
+    }
+  }
+
+  /**
+   * Raw C-side {@code write(fd, buf, len)} with no RTS pre-drain: models
+   * native C calling {@code write} after a callback returns.
+   */
+  private static long rawWriteFd(int fd, MemorySegment buf, long len) {
+    try {
+      Linker linker = Linker.nativeLinker();
+      MemorySegment sym = linker.defaultLookup().find("write")
+          .orElseThrow(() -> new IllegalStateException("no write symbol"));
+      MethodHandle mh = linker.downcallHandle(sym,
+          FunctionDescriptor.of(ValueLayout.JAVA_LONG,
+              ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+      return (long) mh.invokeExact(fd, buf, len);
+    } catch (Throwable t) {
+      throw new IllegalStateException("raw write failed: " + t, t);
+    }
+  }
+
   private static void p2FdOrderingSymbols() throws Exception {
     // + : every listed fd operation orders (raw, _-prefixed, CAPI-mangled,
     // __hscore_-wrapped spellings).
@@ -887,6 +971,75 @@ public final class Wave6FfiThreadPerfCheck {
       check("p2-3-1L-skip", true, "no 1L abs plan, skipped");
     }
     drainDirty();
+  }
+
+  private static void p2DynamicFdOrdering() throws Exception {
+    // P2-3 edge: "<dynamic>" is conservatively fd-ordering.
+    check("p2-3-dynamic-is-fd", isFdOrdering("<dynamic>"),
+        "\"<dynamic>\" not classified as fd-ordering");
+    try {
+      PosixFdOps.selectNativeProfile();
+    } catch (Throwable t) {
+      check("p2-3-dynamic-skip", true, "no native profile, skipped");
+      return;
+    }
+    // Regression: putchar('A') then a <dynamic> write(1, "B", 1) through a
+    // resolved write pointer must capture "AB": the dynamic call drains C
+    // stdio first even though the symbol names no fd operation.
+    int[] pw = openPipe();
+    int r = pw[0];
+    int w = pw[1];
+    int saved = -1;
+    String detail;
+    boolean ok;
+    try {
+      saved = PosixFdOps.dup(1);
+      PosixFdOps.dup2(w, 1);
+      PosixFdOps.close(w);
+      w = -1;
+      drainDirty();
+      putcharA();
+      Addr writeAddr = MallocOps.resolveLabel("write");
+      Object res = MallocOps.invokeForeign("<dynamic>", "addr,int32,addr,int64->int64",
+          new Object[] {writeAddr, 1L, nativeByte((byte) 'B'), 1L});
+      long rc = res instanceof Number n ? n.longValue() : -99L;
+      MallocOps.flushCStdioIfNeeded();
+      PosixFdOps.close(1);
+      byte[] got = readAllFrom(r);
+      PosixFdOps.dup2(saved, 1);
+      PosixFdOps.close(saved);
+      saved = -1;
+      PosixFdOps.close(r);
+      r = -1;
+      ok = rc == 1L && java.util.Arrays.equals(got, new byte[] {'A', 'B'});
+      detail = "dynamicWriteRc=" + rc + " bytes=" + new String(got,
+          StandardCharsets.UTF_8);
+    } finally {
+      try {
+        if (w >= 0) {
+          PosixFdOps.close(w);
+        }
+      } catch (Throwable ignored) {
+      }
+      try {
+        if (r >= 0) {
+          PosixFdOps.close(r);
+        }
+      } catch (Throwable ignored) {
+      }
+      if (saved >= 0) {
+        try {
+          PosixFdOps.dup2(saved, 1);
+        } catch (Throwable ignored) {
+        }
+        try {
+          PosixFdOps.close(saved);
+        } catch (Throwable ignored) {
+        }
+      }
+      drainDirty();
+    }
+    check("p2-3-dynamic-write-keeps-order", ok, detail);
   }
 
   // ---------------------------------------------------------- P2-4 launcher + belch ordering
@@ -1079,6 +1232,87 @@ public final class Wave6FfiThreadPerfCheck {
     drainDirty();
   }
 
+  private static void p2UpcallExitFlush() throws Exception {
+    try {
+      PosixFdOps.selectNativeProfile();
+    } catch (Throwable t) {
+      check("p2-5-exit-skip", true, "no native profile, skipped");
+      return;
+    }
+    Info ansInfo = Info.constructor(
+        "p2-5:PutcharAnswer(d)", 1, new byte[] {Abi.REP_WORD});
+    // Direct evalUpcallClosure normal return: the callback's putchar('A')
+    // dirt is drained before returning.
+    drainDirty();
+    Object res = callEvalUpcallClosure(
+        new Thunk(new PutcharThunk(new Con.W1(ansInfo, 77L)).entry()), new Object[0]);
+    check("p2-5-eval-exit-value", res instanceof Con.W1 w1 && w1.w0 == 77L,
+        "got " + res);
+    check("p2-5-eval-exit-drains", !getDirty(),
+        "callback dirt survived evalUpcallClosure return");
+    drainDirty();
+    // Regression: a handleUpcall callback that putchars 'A' via FFI, then
+    // returns normally to C which does a raw write(1, "B", 1), must capture
+    // "AB": the upcall exit drains C stdio before returning to native C.
+    int[] pw = openPipe();
+    int r = pw[0];
+    int w = pw[1];
+    int saved = -1;
+    String detail;
+    boolean ok;
+    try {
+      saved = PosixFdOps.dup(1);
+      PosixFdOps.dup2(w, 1);
+      PosixFdOps.close(w);
+      w = -1;
+      drainDirty();
+      Object hres = callHandleUpcall(
+          new Thunk(new PutcharThunk(new Con.W1(ansInfo, 77L)).entry()),
+          false, "v", new Object[0]);
+      boolean handleClean = !getDirty();
+      NativeSegment bseg = new NativeSegment(1);
+      bseg.setByte(0, (byte) 'B');
+      long rc = rawWriteFd(1, bseg.segment(), 1L);
+      MallocOps.flushCStdioIfNeeded();
+      PosixFdOps.close(1);
+      byte[] got = readAllFrom(r);
+      PosixFdOps.dup2(saved, 1);
+      PosixFdOps.close(saved);
+      saved = -1;
+      PosixFdOps.close(r);
+      r = -1;
+      ok = hres == null && handleClean && rc == 1L
+          && java.util.Arrays.equals(got, new byte[] {'A', 'B'});
+      detail = "handleNull=" + (hres == null) + " clean=" + handleClean
+          + " rawWriteRc=" + rc + " bytes=" + new String(got, StandardCharsets.UTF_8);
+    } finally {
+      try {
+        if (w >= 0) {
+          PosixFdOps.close(w);
+        }
+      } catch (Throwable ignored) {
+      }
+      try {
+        if (r >= 0) {
+          PosixFdOps.close(r);
+        }
+      } catch (Throwable ignored) {
+      }
+      if (saved >= 0) {
+        try {
+          PosixFdOps.dup2(saved, 1);
+        } catch (Throwable ignored) {
+        }
+        try {
+          PosixFdOps.close(saved);
+        } catch (Throwable ignored) {
+        }
+      }
+      drainDirty();
+    }
+    check("p2-5-upcall-exit-keeps-order", ok, detail);
+  }
+
   private static void p2FinalizerErrnoAndDirty() throws Exception {
     // + : C finalizers mark dirty on cold AND cached calls, and never
     // clobber the Haskell errno cell — even when the finalizer itself
@@ -1234,6 +1468,11 @@ public final class Wave6FfiThreadPerfCheck {
       check("p2-3-plan-ran", false, t.toString());
     }
     try {
+      p2DynamicFdOrdering();
+    } catch (Throwable t) {
+      check("p2-3-dynamic-ran", false, t.toString());
+    }
+    try {
       p2LauncherFlushOrder();
     } catch (Throwable t) {
       check("p2-4-launcher-ran", false, t.toString());
@@ -1247,6 +1486,11 @@ public final class Wave6FfiThreadPerfCheck {
       p2UpcallEntryFlush();
     } catch (Throwable t) {
       check("p2-5-upcall-ran", false, t.toString());
+    }
+    try {
+      p2UpcallExitFlush();
+    } catch (Throwable t) {
+      check("p2-5-exit-ran", false, t.toString());
     }
     try {
       p2FinalizerErrnoAndDirty();
