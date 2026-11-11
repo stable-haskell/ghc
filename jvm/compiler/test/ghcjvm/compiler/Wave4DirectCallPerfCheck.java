@@ -484,6 +484,10 @@ public final class Wave4DirectCallPerfCheck {
       check("w41: deep recursion unwinds the explicit stack",
           f.stackDepthWords() == 0 && f.stackDepthRefs() == 0,
           "w=" + f.stackDepthWords() + " r=" + f.stackDepthRefs());
+      check("w41: non-tail recursion yields at fuel boundaries",
+          f.yields >= 1, "yields=" + f.yields);
+      check("w41: non-tail recursion replenishes fuel across yields",
+          f.fuel > 1, "fuel=" + f.fuel);
     } catch (StackOverflowError e) {
       check("w41: deep recursion stays off the Java stack", false, "StackOverflowError");
     } catch (Throwable t) {

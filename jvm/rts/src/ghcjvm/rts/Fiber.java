@@ -986,6 +986,7 @@ public final class Fiber implements Stack {
       return false;
     }
     if (fuel <= 1) {
+      fuel = 0;
       return false;
     }
     if (inboxPending()) {
@@ -1008,7 +1009,7 @@ public final class Fiber implements Stack {
    * directly into the caller's return block. Returns true only when {@code
    * st} is {@link Abi#RETURN}, the top frame on the explicit Haskell stack is
    * {@code expectedReturnInfo}, fuel remains, and no owner inbox work is
-   * pending; each grant consumes one unit of fuel. Leaves the stack and
+   * pending. Leaves the stack and
    * registers untouched: the return block method's own prologue pops the
    * frame and loads the results, exactly as on the dispatcher path, so the
    * caller invokes it with the identical stack effects and zero duplicated
@@ -1023,12 +1024,12 @@ public final class Fiber implements Stack {
       return false;
     }
     if (fuel <= 1) {
+      fuel = 0;
       return false;
     }
     if (inboxPending()) {
       return false;
     }
-    fuel--;
     return true;
   }
 

@@ -88,6 +88,10 @@ public final class Dispatcher {
               }
               status = next.code.run(next.label, f);
               if (status == Abi.CONTINUE) {
+                if (f.fuel <= 0) {
+                  status = Abi.YIELD;
+                  break;
+                }
                 continue;
               }
               if (status == Abi.ENTER) {
@@ -98,10 +102,18 @@ public final class Dispatcher {
                     return Abi.FAULT;
                   }
                   f.next = top;
+                  if (f.fuel <= 0) {
+                    status = Abi.YIELD;
+                    break;
+                  }
                   continue;
                 } else if (target instanceof Thunk thunk) {
                   status = thunk.enter(f);
                   if (status == Abi.CONTINUE) {
+                    if (f.fuel <= 0) {
+                      status = Abi.YIELD;
+                      break;
+                    }
                     continue;
                   }
                   if (status == Abi.RETURN) {
@@ -110,6 +122,10 @@ public final class Dispatcher {
                       return Abi.FAULT;
                     }
                     f.next = top;
+                    if (f.fuel <= 0) {
+                      status = Abi.YIELD;
+                      break;
+                    }
                     status = Abi.CONTINUE;
                     continue;
                   }
@@ -120,6 +136,10 @@ public final class Dispatcher {
                   return Abi.FAULT;
                 }
                 f.next = top;
+                if (f.fuel <= 0) {
+                  status = Abi.YIELD;
+                  break;
+                }
                 status = Abi.CONTINUE;
                 continue;
               }
@@ -145,13 +165,16 @@ public final class Dispatcher {
             return f.fault("null f.next");
           }
           status = i.code.run(i.label, f);
+          if (status == Abi.CONTINUE && f.fuel <= 0) {
+            status = Abi.YIELD;
+          }
         }
         case Abi.RETURN -> {
           f.next = unwindThunkUpdates(f);
           if (f.next == null) {
             return Abi.FAULT;
           }
-          status = Abi.CONTINUE;
+          status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
         }
         case Abi.YIELD -> {
           // The scheduler of this version resumes the same fiber, unless the

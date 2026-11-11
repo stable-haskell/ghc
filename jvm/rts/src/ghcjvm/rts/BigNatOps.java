@@ -30,7 +30,9 @@ public final class BigNatOps {
   private static final ByteArray ZERO = new ByteArray(0);
 
   /** Maximum limb count handled by the {@code long[]} schoolbook multiply. */
-  private static final int SCHOOLBOOK_LIMB_CAP = 32;
+  private static final int SCHOOLBOOK_LIMB_CAP = 64;
+
+  private static final long MASK32 = 0xFFFF_FFFFL;
 
   // ------------------------------------------------------------ conversions
 
@@ -134,6 +136,28 @@ public final class BigNatOps {
     return 0;
   }
 
+  /** Zero-allocation unsigned comparison on canonical {@code BigNat#} ByteArrays. */
+  private static int compareByteArrays(ByteArray a, ByteArray b) {
+    int an = nLimbs(a);
+    int bn = nLimbs(b);
+    while (an > 0 && a.readInt64((an - 1) << 3) == 0L) {
+      an--;
+    }
+    while (bn > 0 && b.readInt64((bn - 1) << 3) == 0L) {
+      bn--;
+    }
+    if (an != bn) {
+      return an < bn ? -1 : 1;
+    }
+    for (int i = an - 1; i >= 0; i--) {
+      int c = Long.compareUnsigned(a.readInt64(i << 3), b.readInt64(i << 3));
+      if (c != 0) {
+        return c;
+      }
+    }
+    return 0;
+  }
+
   // ------------------------------------------------------------------- add
 
   /** {@code bigNatAdd}: unsigned multi-limb addition with carry. */
@@ -183,6 +207,19 @@ public final class BigNatOps {
   // ------------------------------------------------------------------- sub
 
   /**
+   * {@code bigNatSub}: {@code a - b} returning unboxed sum {@code (# 2#, diff #)}
+   * when {@code a >= b}; returns {@code false} (fall back to STG for the
+   * {@code (# 1#, absentSumFieldError #)} underflow leg) when {@code a < b}.
+   */
+  public static boolean bigNatSub(Fiber f, ByteArray av, ByteArray bv) {
+    if (!bigNatSubUnsafe(f, av, bv)) {
+      return false;
+    }
+    f.w[0] = 2L;
+    return true;
+  }
+
+  /**
    * {@code bigNatSubUnsafe}: {@code a - b} assuming {@code a >= b}; returns
    * {@code false} (fall back to STG) when {@code a < b}.
    */
@@ -195,6 +232,19 @@ public final class BigNatOps {
       return false;
     }
     f.r[0] = pack(subLimbs(a, b), a.length);
+    return true;
+  }
+
+  /**
+   * {@code bigNatSubWord#}: {@code a - w} returning unboxed sum
+   * {@code (# 2#, diff #)} when {@code a >= w}; returns {@code false} when
+   * {@code a < w}.
+   */
+  public static boolean bigNatSubWord(Fiber f, ByteArray av, long w) {
+    if (!bigNatSubWordUnsafe(f, av, w)) {
+      return false;
+    }
+    f.w[0] = 2L;
     return true;
   }
 
@@ -368,47 +418,51 @@ public final class BigNatOps {
   // ------------------------------------------------------- word quot / rem
 
   /**
-   * Unsigned 128-by-64 division step: {@code (hi:lo) / d}. The hot path
-   * ({@code hi == 0}) uses the {@code divideUnsigned} intrinsic; the rare
-   * wide step goes through {@link BigInteger} exactly.
+   * Unsigned 128-by-64 division step: {@code (u1:u0) / v} with {@code u1 < v}
+   * (Warren, Hacker's Delight 2nd ed., Figure 9-3 {@code divlu2}). Zero heap
+   * allocations on both the single-word and two-word paths.
    */
-  private static long quot128(long hi, long lo, long d) {
-    if (hi == 0L) {
-      return Long.divideUnsigned(lo, d);
+  private static long quot128(long u1, long u0, long v) {
+    if (u1 == 0L) {
+      return Long.divideUnsigned(u0, v);
     }
-    byte[] num = new byte[16];
-    for (int k = 0; k < 8; k++) {
-      num[k] = (byte) (hi >>> (56 - 8 * k));
-      num[8 + k] = (byte) (lo >>> (56 - 8 * k));
+    int s = Long.numberOfLeadingZeros(v);
+    long vn = v << s;
+    long vn1 = vn >>> 32;
+    long vn0 = vn & MASK32;
+    long un32 = s == 0 ? u1 : (u1 << s) | (u0 >>> (64 - s));
+    long un10 = u0 << s;
+    long un1 = un10 >>> 32;
+    long un0 = un10 & MASK32;
+    long q1 = Long.divideUnsigned(un32, vn1);
+    long rhat = un32 - q1 * vn1;
+    while ((q1 >>> 32) != 0L || Long.compareUnsigned(q1 * vn0, (rhat << 32) | un1) > 0) {
+      q1--;
+      rhat += vn1;
+      if ((rhat >>> 32) != 0L) {
+        break;
+      }
     }
-    BigInteger q = new BigInteger(1, num).divide(wordToBigInteger(d));
-    return q.longValue();
+    long un21 = (un32 << 32) + un1 - q1 * vn;
+    long q0 = Long.divideUnsigned(un21, vn1);
+    rhat = un21 - q0 * vn1;
+    while ((q0 >>> 32) != 0L || Long.compareUnsigned(q0 * vn0, (rhat << 32) | un0) > 0) {
+      q0--;
+      rhat += vn1;
+      if ((rhat >>> 32) != 0L) {
+        break;
+      }
+    }
+    return (q1 << 32) | q0;
   }
 
-  /** Unsigned 128-by-64 remainder step: {@code (hi:lo) % d}. */
-  private static long rem128(long hi, long lo, long d) {
-    if (hi == 0L) {
-      return Long.remainderUnsigned(lo, d);
+  /** Unsigned 128-by-64 remainder step: {@code (u1:u0) % v}. */
+  private static long rem128(long u1, long u0, long v) {
+    if (u1 == 0L) {
+      return Long.remainderUnsigned(u0, v);
     }
-    byte[] num = new byte[16];
-    for (int k = 0; k < 8; k++) {
-      num[k] = (byte) (hi >>> (56 - 8 * k));
-      num[8 + k] = (byte) (lo >>> (56 - 8 * k));
-    }
-    BigInteger r = new BigInteger(1, num).remainder(wordToBigInteger(d));
-    return r.longValue();
-  }
-
-  /** Mask an unsigned long into a positive BigInteger (Java longs are signed). */
-  private static BigInteger wordToBigInteger(long w) {
-    if (w >= 0L) {
-      return BigInteger.valueOf(w);
-    }
-    byte[] be = new byte[8];
-    for (int k = 0; k < 8; k++) {
-      be[k] = (byte) (w >>> (56 - 8 * k));
-    }
-    return new BigInteger(1, be);
+    long q = quot128(u1, u0, v);
+    return u0 - q * v;
   }
 
   /**
@@ -419,10 +473,10 @@ public final class BigNatOps {
     if (d == 0L) {
       return false;
     }
-    long[] a = limbsOf(av);
+    int n = nLimbs(av);
     long rem = 0;
-    for (int i = a.length - 1; i >= 0; i--) {
-      rem = rem128(rem, a[i], d);
+    for (int i = n - 1; i >= 0; i--) {
+      rem = rem128(rem, av.readInt64(i << 3), d);
     }
     f.w[0] = rem;
     return true;
@@ -436,13 +490,14 @@ public final class BigNatOps {
     if (d == 0L) {
       return false;
     }
-    long[] a = limbsOf(av);
-    int n = a.length;
+    int n = nLimbs(av);
     long[] q = new long[n];
     long rem = 0;
     for (int i = n - 1; i >= 0; i--) {
-      q[i] = quot128(rem, a[i], d);
-      rem = rem128(rem, a[i], d);
+      long limb = av.readInt64(i << 3);
+      long qi = quot128(rem, limb, d);
+      q[i] = qi;
+      rem = limb - qi * d;
     }
     f.r[0] = pack(q, n);
     return true;
@@ -456,13 +511,14 @@ public final class BigNatOps {
     if (d == 0L) {
       return false;
     }
-    long[] a = limbsOf(av);
-    int n = a.length;
+    int n = nLimbs(av);
     long[] q = new long[n];
     long rem = 0;
     for (int i = n - 1; i >= 0; i--) {
-      q[i] = quot128(rem, a[i], d);
-      rem = rem128(rem, a[i], d);
+      long limb = av.readInt64(i << 3);
+      long qi = quot128(rem, limb, d);
+      q[i] = qi;
+      rem = limb - qi * d;
     }
     f.r[0] = pack(q, n);
     f.w[0] = rem;
@@ -480,6 +536,10 @@ public final class BigNatOps {
     if (bn == 0) {
       return false;
     }
+    if (compareByteArrays(av, bv) < 0) {
+      f.r[0] = ZERO;
+      return true;
+    }
     if (bn == 1) {
       return bigNatQuotWord(f, av, bv.readInt64(0));
     }
@@ -493,14 +553,18 @@ public final class BigNatOps {
     if (bn == 0) {
       return false;
     }
+    if (compareByteArrays(av, bv) < 0) {
+      f.r[0] = nLimbs(av) == 0 ? ZERO : av;
+      return true;
+    }
     if (bn == 1) {
       long d = bv.readInt64(0);
       long rem = 0;
-      long[] a = limbsOf(av);
-      for (int i = a.length - 1; i >= 0; i--) {
-        rem = rem128(rem, a[i], d);
+      int an = nLimbs(av);
+      for (int i = an - 1; i >= 0; i--) {
+        rem = rem128(rem, av.readInt64(i << 3), d);
       }
-      f.r[0] = pack(new long[]{rem}, 1);
+      f.r[0] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
       return true;
     }
     f.r[0] = fromBigInteger(toBigInteger(av).remainder(toBigInteger(bv)));
@@ -517,17 +581,24 @@ public final class BigNatOps {
     if (bn == 0) {
       return false;
     }
+    if (compareByteArrays(av, bv) < 0) {
+      f.r[0] = ZERO;
+      f.r[1] = nLimbs(av) == 0 ? ZERO : av;
+      return true;
+    }
     if (bn == 1) {
       long d = bv.readInt64(0);
-      long[] a = limbsOf(av);
-      long[] q = new long[a.length];
+      int an = nLimbs(av);
+      long[] q = new long[an];
       long rem = 0;
-      for (int i = a.length - 1; i >= 0; i--) {
-        q[i] = quot128(rem, a[i], d);
-        rem = rem128(rem, a[i], d);
+      for (int i = an - 1; i >= 0; i--) {
+        long limb = av.readInt64(i << 3);
+        long qi = quot128(rem, limb, d);
+        q[i] = qi;
+        rem = limb - qi * d;
       }
       f.r[0] = pack(q, q.length);
-      f.r[1] = pack(new long[]{rem}, 1);
+      f.r[1] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
       return true;
     }
     BigInteger[] qr = toBigInteger(av).divideAndRemainder(toBigInteger(bv));

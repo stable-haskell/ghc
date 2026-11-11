@@ -49,6 +49,9 @@ final class BigNatIntrinsic {
   private static final Map<String, OpSpec> OPS = Map.ofEntries(
       Map.entry("bigNatAdd", new OpSpec("bigNatAdd", new Lane[]{R, R}, new Lane[]{R})),
       Map.entry("bigNatAddWord", new OpSpec("bigNatAddWord", new Lane[]{R, W}, new Lane[]{R})),
+      Map.entry("bigNatSub", new OpSpec("bigNatSub", new Lane[]{R, R}, new Lane[]{W, R})),
+      Map.entry("bigNatSubWord",
+          new OpSpec("bigNatSubWord", new Lane[]{R, W}, new Lane[]{W, R})),
       Map.entry("bigNatSubUnsafe", new OpSpec("bigNatSubUnsafe", new Lane[]{R, R}, new Lane[]{R})),
       Map.entry("bigNatSubWordUnsafe",
           new OpSpec("bigNatSubWordUnsafe", new Lane[]{R, W}, new Lane[]{R})),

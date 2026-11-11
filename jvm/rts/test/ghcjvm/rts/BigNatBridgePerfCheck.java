@@ -371,7 +371,23 @@ public final class BigNatBridgePerfCheck {
     checkUntouched("neg-sub", f);
     f = fiber();
     armSentinels(f);
+    check("neg-sub-sum", !BigNatOps.bigNatSub(f, bn(small), bn(big)));
+    checkUntouched("neg-sub-sum", f);
+    f = fiber();
+    check("pos-sub-sum", BigNatOps.bigNatSub(f, bn(big), bn(small))
+        && f.w[0] == 2L
+        && BigNatOps.toBigInteger((ByteArray) f.r[0]).equals(big.subtract(small)));
+    f = fiber();
+    armSentinels(f);
     check("neg-subw", !BigNatOps.bigNatSubWordUnsafe(f, bn(small), -1L));
     checkUntouched("neg-subw", f);
+    f = fiber();
+    armSentinels(f);
+    check("neg-subw-sum", !BigNatOps.bigNatSubWord(f, bn(small), -1L));
+    checkUntouched("neg-subw-sum", f);
+    f = fiber();
+    check("pos-subw-sum", BigNatOps.bigNatSubWord(f, bn(big), 42L)
+        && f.w[0] == 2L
+        && BigNatOps.toBigInteger((ByteArray) f.r[0]).equals(big.subtract(small)));
   }
 }

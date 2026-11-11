@@ -519,8 +519,10 @@ public final class UpstreamTestsuiteBatchDriver {
         Set.of(
             "GHC.Internal.Types",
             "GHC.Internal.Bignum.BigNat",
+            "GHC.Internal.Bignum.Integer",
             "GHC.Internal.Bignum.Natural",
             "GHC.Internal.Bignum.WordArray",
+            "GHC.Internal.Show",
             "GHC.Internal.Conc.Sync",
             "GHC.Internal.Control.Exception.Base",
             "GHC.Internal.Control.Monad.Fail",
