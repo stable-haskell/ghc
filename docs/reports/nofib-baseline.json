@@ -1,6 +1,6 @@
 {
   "started_utc": "2026-11-09T15:41:48Z",
-  "refreshed_utc": "2026-11-11T04:49:25Z",
+  "refreshed_utc": "2026-11-11T14:50:37Z",
   "speed": "fast",
   "forks": 2,
   "run_timeout": 120.0,
@@ -26,8 +26,8 @@
     "driver_info": {
       "event": "ready",
       "boot_docs": 207,
-      "closure_docs": 170,
-      "shared_entries": 754,
+      "closure_docs": 174,
+      "shared_entries": 762,
       "frontend": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/frontend/bin/ghc-jvm-frontend",
       "boot_jar": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/boot-archive.jar",
       "rts_jar": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/ghc-jvm-rts.jar",
@@ -35,15 +35,15 @@
       "posi_lib": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/native/native/darwin64/libposixsignal.dylib",
       "java_bin": "/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java",
       "provenance": {
-        "repo_root": "/private/tmp/jvm-ghc-wt-rts-nofib",
-        "source_repo": "/private/tmp/jvm-ghc-wt-rts-nofib",
-        "build_root": "/private/tmp/jvm-ghc-wt-rts-nofib/.build"
+        "repo_root": "/Users/angerman/Projects/zw3rk/jvm-ghc",
+        "source_repo": "/Users/angerman/Projects/zw3rk/jvm-ghc",
+        "build_root": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build"
       }
     },
     "backend_provenance": {
-      "repo_root": "/private/tmp/jvm-ghc-wt-rts-nofib",
-      "source_repo": "/private/tmp/jvm-ghc-wt-rts-nofib",
-      "build_root": "/private/tmp/jvm-ghc-wt-rts-nofib/.build"
+      "repo_root": "/Users/angerman/Projects/zw3rk/jvm-ghc",
+      "source_repo": "/Users/angerman/Projects/zw3rk/jvm-ghc",
+      "build_root": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build"
     },
     "source_profile": "stable-ghc-9.14",
     "jstg_abi": "jstg-2.2-draft",
@@ -64,14 +64,14 @@
     "artifact_sha256": {
       "ghc_jvm_frontend": "sha256:9d97cba96461b116b07f1d03f228f36ef6e57b27452dd63731b3c2e88787ec5a",
       "ghc_jvm_frontend_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/frontend/bin/ghc-jvm-frontend",
-      "ghc_jvm_compiler_jar": "sha256:8e5666bb73c92ba281056062c4ebe17bb01c9dba53b8a165cd3bac50ee8fc0a3",
-      "ghc_jvm_compiler_jar_path": "/private/tmp/jvm-ghc-wt-rts-nofib/.build/jvm/ghc-jvm-compiler.jar",
-      "ghc_jvm_rts_jar": "sha256:e9f4dd903b6c23429dbf5db7fbdf23e4b2f02feac9ea20fbe7d3835cb7a12772",
-      "ghc_jvm_rts_jar_path": "/private/tmp/jvm-ghc-wt-rts-nofib/.build/jvm/ghc-jvm-rts.jar",
-      "compiler_classes_sha256": "sha256:9d6780bb60af038b1167ff6cfc881219f7c9babb23e94367a9ed4f63ed59fd61",
-      "compiler_classes_sha256_path": "/private/tmp/jvm-ghc-wt-rts-nofib/.build/jvm/compiler",
-      "rts_classes_sha256": "sha256:84c9351cfc2aae5590e74837e65e08a91ff7bbb334935f87e2ad0ed39d71e577",
-      "rts_classes_sha256_path": "/private/tmp/jvm-ghc-wt-rts-nofib/.build/jvm/rts"
+      "ghc_jvm_compiler_jar": "sha256:5fd3888c26090b32f16f1723d7daedb5218a51a9410bb6a34dd616631ce47862",
+      "ghc_jvm_compiler_jar_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/ghc-jvm-compiler.jar",
+      "ghc_jvm_rts_jar": "sha256:39fd163ec934d949dbb06cfe07ca5077b9a5a8ec67c4375e18e56b06f96602de",
+      "ghc_jvm_rts_jar_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/ghc-jvm-rts.jar",
+      "compiler_classes_sha256": "sha256:eb6a24bb657b7a57c41f6139caefd11e1d827b2e9192cf2c22dcba8add2e3bb7",
+      "compiler_classes_sha256_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/compiler",
+      "rts_classes_sha256": "sha256:9d2c2c5710d54844d8f780bbeeb081a03238d44047bf01df3bda9dfc5dda3487",
+      "rts_classes_sha256_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/rts"
     }
   },
   "summary": {
@@ -88,10 +88,9 @@
       "native_compiled": 33,
       "jvm_compiled": 33,
       "admitted": 33,
-      "passed": 32,
+      "passed": 33,
       "blockers": {
-        "native-compile-failed": 2,
-        "golden-mismatch": 1
+        "native-compile-failed": 2
       }
     },
     "shootout": {
@@ -107,11 +106,10 @@
     "spectral": {
       "discovered": 60,
       "native_compiled": 59,
-      "jvm_compiled": 58,
-      "admitted": 58,
-      "passed": 58,
+      "jvm_compiled": 59,
+      "admitted": 59,
+      "passed": 59,
       "blockers": {
-        "jvm-compile-failed": 1,
         "native-compile-failed": 1
       }
     }
@@ -4255,6 +4253,8 @@
       ],
       "prog_args": [],
       "rts_args": [],
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g",
       "golden": "maillist.faststdout",
       "stdin": null,
       "required_stdin": null,
@@ -4273,12 +4273,12 @@
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 3559666000
+        "wall_ns": 1472744000
       },
       "jvm_compile": {
         "status": "ok",
-        "wall_ns": 22006115000,
-        "jar_bytes": 10894094,
+        "wall_ns": 1553155000,
+        "jar_bytes": 10946274,
         "driver_restarted": false,
         "frontend_opt": "-O1"
       },
@@ -4287,25 +4287,25 @@
         "src"
       ],
       "run_cwd": "staged",
-      "native_stdout_bytes": 9900,
-      "jvm_stdout_bytes": 9900,
+      "native_stdout_bytes": 11600,
+      "jvm_stdout_bytes": 11600,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 1021.562,
-          "stdout_bytes": 9900,
-          "stdout_sha256": "4190fe4c97f3a2ece090068735db15bce6e9f40b06988e3f4281dd8cc110ce1f",
+          "wall_ms": 12997.872,
+          "stdout_bytes": 11600,
+          "stdout_sha256": "0e101d2712c530db18a84f4ccb794f7da14d77ff3555694927374bc7d806297e",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 123.165,
-          "stdout_bytes": 9900,
-          "stdout_sha256": "4190fe4c97f3a2ece090068735db15bce6e9f40b06988e3f4281dd8cc110ce1f",
+          "wall_ms": 385.99,
+          "stdout_bytes": 11600,
+          "stdout_sha256": "0e101d2712c530db18a84f4ccb794f7da14d77ff3555694927374bc7d806297e",
           "stderr_tail": ""
         }
       ],
@@ -4314,32 +4314,30 @@
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 5286.269,
-          "stdout_bytes": 9900,
-          "stdout_sha256": "4190fe4c97f3a2ece090068735db15bce6e9f40b06988e3f4281dd8cc110ce1f",
+          "wall_ms": 8708.409,
+          "stdout_bytes": 11600,
+          "stdout_sha256": "0e101d2712c530db18a84f4ccb794f7da14d77ff3555694927374bc7d806297e",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 5651.073,
-          "stdout_bytes": 9900,
-          "stdout_sha256": "4190fe4c97f3a2ece090068735db15bce6e9f40b06988e3f4281dd8cc110ce1f",
+          "wall_ms": 7670.586,
+          "stdout_bytes": 11600,
+          "stdout_sha256": "0e101d2712c530db18a84f4ccb794f7da14d77ff3555694927374bc7d806297e",
           "stderr_tail": ""
         }
       ],
-      "ok": false,
-      "status": "blocked: golden-mismatch",
+      "ok": true,
+      "status": "ok (byte-identical)",
       "byte_identical": true,
-      "golden_match": "fail",
-      "blocker": "golden-mismatch:stdout=9900B:golden=11600B",
-      "stdout_bytes": 9900,
-      "native_ms_median": 572.3635,
-      "jvm_ms_median": 5468.671,
-      "ratio_jvm_native": null,
-      "frontend_opt": "-O1",
-      "jvm_heap": "-Xmx1g"
+      "golden_match": "pass",
+      "blocker": null,
+      "stdout_bytes": 11600,
+      "native_ms_median": 6691.931,
+      "jvm_ms_median": 8189.4974999999995,
+      "ratio_jvm_native": 1.2237869009707363
     },
     {
       "benchmark": "mkhprog",
@@ -5587,7 +5585,7 @@
       ],
       "prog_args": [],
       "rts_args": [],
-      "frontend_opt": "-O0",
+      "frontend_opt": "-O1",
       "jvm_heap": "-Xmx1g",
       "golden": null,
       "stdin": null,
@@ -5610,14 +5608,14 @@
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 610728000
+        "wall_ns": 18382334000
       },
       "jvm_compile": {
         "status": "ok",
-        "wall_ns": 988526000,
-        "jar_bytes": 11633353,
+        "wall_ns": 1607409000,
+        "jar_bytes": 11629994,
         "driver_restarted": false,
-        "frontend_opt": "-O0"
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "boot.sh",
@@ -5631,7 +5629,7 @@
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 376.889,
+          "wall_ms": 310.672,
           "stdout_bytes": 7625077,
           "stdout_sha256": "e275cebf411029f4805c04648f4e35ae9fcb52b4252f681b72424ea5f2f69cf6",
           "stderr_tail": ""
@@ -5640,7 +5638,7 @@
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 68.603,
+          "wall_ms": 51.648,
           "stdout_bytes": 7625077,
           "stdout_sha256": "e275cebf411029f4805c04648f4e35ae9fcb52b4252f681b72424ea5f2f69cf6",
           "stderr_tail": ""
@@ -5651,7 +5649,7 @@
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 52825.347,
+          "wall_ms": 2471.711,
           "stdout_bytes": 7625077,
           "stdout_sha256": "e275cebf411029f4805c04648f4e35ae9fcb52b4252f681b72424ea5f2f69cf6",
           "stderr_tail": ""
@@ -5660,7 +5658,7 @@
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 68755.513,
+          "wall_ms": 2554.918,
           "stdout_bytes": 7625077,
           "stdout_sha256": "e275cebf411029f4805c04648f4e35ae9fcb52b4252f681b72424ea5f2f69cf6",
           "stderr_tail": ""
@@ -5672,9 +5670,9 @@
       "golden_match": "n/a",
       "blocker": null,
       "stdout_bytes": 7625077,
-      "native_ms_median": 222.746,
-      "jvm_ms_median": 60790.43000000001,
-      "ratio_jvm_native": 272.9136774622216
+      "native_ms_median": 181.16000000000003,
+      "jvm_ms_median": 2513.3145,
+      "ratio_jvm_native": 13.873451644954734
     },
     {
       "benchmark": "k-nucleotide",
@@ -7535,8 +7533,12 @@
       ],
       "prog_args": [],
       "rts_args": [],
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g",
       "golden": "dom-lt.faststdout",
       "stdin": null,
+      "required_stdin": null,
+      "generated_stdin_size": null,
       "src_files": [
         "Dom.hs",
         "Main.hs"
@@ -7545,16 +7547,21 @@
       "data_files": [
         "ghc-examples.in"
       ],
+      "lhs_unlit": [],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 1337413000
+        "wall_ns": 1151970000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "batch driver refused: io-error: prune: reachable binding is missing: {\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"$lit6120646f2073746174656d656e74\",\"ns\":\"v\",\"unit\":\"main\"}",
+        "status": "ok",
+        "wall_ns": 1552496000,
+        "jar_bytes": 11953325,
         "driver_restarted": false,
         "frontend_opt": "-O1"
       },
@@ -7564,36 +7571,56 @@
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 7,
+      "jvm_stdout_bytes": 7,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 2603.489,
+          "wall_ms": 485.912,
           "stdout_bytes": 7,
+          "stdout_sha256": "c2ad7e91520de1643017e9ad45811f4c2b93036bd372c4824ca504fd324e100a",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 110.573,
+          "wall_ms": 111.087,
           "stdout_bytes": 7,
+          "stdout_sha256": "c2ad7e91520de1643017e9ad45811f4c2b93036bd372c4824ca504fd324e100a",
           "stderr_tail": ""
         }
       ],
-      "jvm_runs": [],
-      "native_ms_median": 1357.031,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-compile-failed:batch driver refused: io-error: prune: reachable binding is missing: {\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"$lit6120646f2073746174656d656e74\",\"ns\":\"v\",\"unit\":\"main\"}",
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 14954.422,
+          "stdout_bytes": 7,
+          "stdout_sha256": "c2ad7e91520de1643017e9ad45811f4c2b93036bd372c4824ca504fd324e100a",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 5875.21,
+          "stdout_bytes": 7,
+          "stdout_sha256": "c2ad7e91520de1643017e9ad45811f4c2b93036bd372c4824ca504fd324e100a",
+          "stderr_tail": ""
+        }
+      ],
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
       "stdout_bytes": 7,
-      "frontend_opt": "-O1",
-      "jvm_heap": "-Xmx1g"
+      "native_ms_median": 298.4995,
+      "jvm_ms_median": 10414.816,
+      "ratio_jvm_native": 34.89056430580286
     },
     {
       "benchmark": "eliza",
