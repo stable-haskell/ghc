@@ -9,6 +9,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Deterministic capability scheduler (Goal 0009 / W1.2 ownership core).
@@ -240,7 +241,12 @@ public final class Scheduler implements Waker {
   private NioWait nio;
   private int rr;
   private boolean stopped;
-  private int nextId = 1;
+  /**
+   * W4-6: lock-free thread-id allocation. Ids are still published atomically
+   * with registry/queue insertion under {@link RtsLock#LOCK} at each spawn
+   * site; only the counter step itself avoids the global lock.
+   */
+  private final AtomicInteger nextId = new AtomicInteger(1);
   /**
    * D-049: the scheduler's configured stack limit. Set from every
    * {@link #newRoot} (the root's limit, from {@code --stack-limit} or
@@ -479,16 +485,21 @@ public final class Scheduler implements Waker {
   }
 
   /**
-   * Allocate one fiber id from the int domain (from 1) under the shared
-   * allocation guard. Caller MUST hold {@link RtsLock#LOCK}. Refuses with
+   * Allocate one fiber id from the int domain (from 1). Lock-free (W4-6):
+   * safe with or without {@link RtsLock#LOCK}. Refuses with
    * {@link IllegalStateException} at {@link Integer#MAX_VALUE} instead of
    * wrapping (H2 exhaustion guard): ids are never reused and never negative.
    */
-  private int allocIdLocked() {
-    if (nextId == Integer.MAX_VALUE) {
-      throw new IllegalStateException("thread id space exhausted");
+  private int allocId() {
+    for (;;) {
+      int n = nextId.get();
+      if (n == Integer.MAX_VALUE) {
+        throw new IllegalStateException("thread id space exhausted");
+      }
+      if (nextId.compareAndSet(n, n + 1)) {
+        return n;
+      }
     }
-    return nextId++;
   }
 
   /**
@@ -508,10 +519,12 @@ public final class Scheduler implements Waker {
     f.state = FiberState.RUNNING;
     f.pushInfo(Stop.frame(0, 0));
     synchronized (RtsLock.LOCK) {
-      f.id = allocIdLocked();
+      f.id = allocId();
       registry.add(f);
       enqueueLocked(f);
-      trace.add("spawn " + f.id + " cap=" + cap);
+      if (recordTrace) {
+        trace.add("spawn " + f.id + " cap=" + cap);
+      }
     }
     return f;
   }
@@ -548,7 +561,7 @@ public final class Scheduler implements Waker {
     f.scheduler = this;
     f.state = FiberState.RUNNING;
     synchronized (RtsLock.LOCK) {
-      f.id = allocIdLocked();
+      f.id = allocId();
       f.threadId = ThreadId.forFiber(f);
       registry.add(f);
     }
@@ -651,11 +664,13 @@ public final class Scheduler implements Waker {
     f.capabilityLocked = capabilityLocked;
     f.osBound = false;
     synchronized (RtsLock.LOCK) {
-      f.id = allocIdLocked();
+      f.id = allocId();
       f.threadId = ThreadId.forFiber(f);
       registry.add(f);
       enqueueLocked(f);
-      trace.add("spawn " + f.id + " cap=" + cap);
+      if (recordTrace) {
+        trace.add("spawn " + f.id + " cap=" + cap);
+      }
     }
     return f;
   }
@@ -699,10 +714,12 @@ public final class Scheduler implements Waker {
     f.next = entry;
     f.osBound = osBound;
     synchronized (RtsLock.LOCK) {
-      f.id = allocIdLocked();
+      f.id = allocId();
       registry.add(f);
       enqueueLocked(f);
-      trace.add("spawn " + f.id + " cap=" + cap);
+      if (recordTrace) {
+        trace.add("spawn " + f.id + " cap=" + cap);
+      }
       rootStatus.put(f, Abi.CONTINUE);
     }
     return f;
@@ -1096,7 +1113,9 @@ public final class Scheduler implements Waker {
       }
       Capability c = caps.get(id);
       c.inbox.addLast(message);
-      trace.add("post " + message.getClass().getSimpleName() + " " + fiber.id);
+      if (recordTrace) {
+        trace.add("post " + message.getClass().getSimpleName() + " " + fiber.id);
+      }
     }
   }
 
@@ -2092,7 +2111,7 @@ public final class Scheduler implements Waker {
         fin.r[0] = d.action;
         fin.capabilityLocked = false;
         fin.osBound = false;
-        fin.id = allocIdLocked();
+        fin.id = allocId();
         fin.threadId = ThreadId.forFiber(fin);
         registry.add(fin);
         enqueueLocked(fin);

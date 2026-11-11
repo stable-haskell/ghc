@@ -38,16 +38,23 @@ import java.nio.ByteOrder;
  *
  * <p>ADR 0022 ordering (D2): the shared {@link Pin} monitor encloses the
  * frozen guard, logical bounds, representation selection, and one VarHandle
- * op. Every plain guest R/W, atomic, lifecycle, set, freezeCopy,
- * length/pin observation, payload snapshot, and copy/compare step is guarded
- * too (explicit monitor-HB strengthening; INV-RTS-004). Unpinned heap arrays
- * reuse the same monitor: the cached heap views stay allocation-free and
- * aligned plain lanes use direct {@code words[]} access, but always under
- * {@code synchronized (pin)} so disjoint sub-word lanes, pinning, and
- * shrink/compare/copy exclusion hold 100%. Distinct-array copy/compare take
- * both Pin monitors nested in a fixed identity-hash order (tie-breaker for
- * equal hashes), so concurrent opposite-direction copies/compares cannot
- * deadlock. Private helpers
+ * op on every lifecycle transition, atomic, and slow path (explicit
+ * monitor-HB strengthening; INV-RTS-004). The overwhelmingly common case —
+ * an unpinned array that has never shrunk ({@code !pinned},
+ * {@code !shrunkEver}, no lifted owner) — additionally serves plain guest
+ * R/W, {@code setRange}, {@code length}/{@code isPinned} observations, and
+ * heap-heap copy/compare through a W4-3 optimistic fast path: snapshot the
+ * epoch ({@link Pin#seq}), pinned/owner/length state, perform exactly-sized
+ * segment accesses (byte granularity, never a wider read-modify-write, so
+ * disjoint sub-word lanes cannot tear), then re-validate and redo the whole
+ * operation under {@code synchronized (pin)} on any mismatch. Transitions
+ * bump the epoch under the monitor <em>before</em> mutating, so a concurrent
+ * {@code pin()}, {@code unpin()}, {@code migrateFromPin()}, {@code shrink()},
+ * or in-place {@code resize()} can neither lose a validated write nor admit
+ * an out-of-bounds access: the loser redoes its work against the new
+ * representation. Distinct-array copy/compare take both Pin monitors nested
+ * in a fixed identity-hash order (tie-breaker for equal hashes), so
+ * concurrent opposite-direction copies/compares cannot deadlock. Private helpers
  * suffixed or documented "Locked" require the caller to hold this array's
  * Pin monitor (both monitors for two-array helpers).
  *
@@ -109,6 +116,24 @@ public final class ByteArray {
    */
   private static final class Pin {
     volatile boolean pinned;
+    /**
+     * W4-3 optimistic-concurrency epoch: bumped (under this monitor, before
+     * the mutation) by every heap/native-view or logical-length transition
+     * ({@code pin}, {@code unpin}, {@code migrateFromPin}, {@code shrink},
+     * in-place {@code resize}, view materialization/capacity fixups). Lock-free
+     * heap accesses snapshot this epoch plus the pinned/owner/length state,
+     * perform exactly-sized segment accesses, then re-validate; any mismatch
+     * redoes the operation under this monitor. Only equality is ever tested,
+     * so wrapping is harmless.
+     */
+    volatile int seq;
+    /**
+     * W4-3 sticky shrink flag: set (under this monitor) the first time the
+     * logical length drops below capacity and never cleared. Arrays that have
+     * shrunk stay on the monitor path forever, so the fast path only ever
+     * observes {@code logical.value == capacity}.
+     */
+    volatile boolean shrunkEver;
     /** Effective alignment shared by freeze/thaw aliases of this allocation. */
     final long alignment;
     volatile ByteBuffer nativeView;
@@ -268,10 +293,46 @@ public final class ByteArray {
     return (int) (((long) byteCapacity + 7) / 8);
   }
 
+  /**
+   * W4-3: open a heap/native-view or logical-length transition. Requires the
+   * shared Pin monitor; call BEFORE mutating. Bumps the optimistic epoch so
+   * a concurrent lock-free fast path observes a different epoch on
+   * re-validation and redoes its operation under the monitor against the new
+   * representation. Only equality is ever tested, so wrapping is harmless.
+   */
+  private void beginTransitionLocked() {
+    pin.seq++;
+  }
+
+  /**
+   * W4-3 fast-path entry test: mutable, unpinned, never-shrunk. Reads only
+   * volatile/final state, never the monitor. A {@code true} result authorizes
+   * exactly-sized lock-free heap accesses followed by {@link
+   * #fastHeapStable}; any concurrent transition fails either this test or
+   * the post-validation, and the operation is redone under the monitor.
+   */
+  private boolean fastHeapEligible() {
+    return !frozen && !pin.pinned && !pin.shrunkEver;
+  }
+
+  /**
+   * W4-3 post-validation for one optimistic heap access: no transition was
+   * in flight at entry ({@code s1} is still current), the array stayed
+   * unpinned with no lifted owner, and the logical length did not move.
+   * Requires no monitor; every field read is volatile.
+   */
+  private boolean fastHeapStable(int s1, int len) {
+    return !pin.pinned
+        && pin.nativeOwner == null
+        && s1 == pin.seq
+        && len == logical.value;
+  }
+
   public int length() {
-    synchronized (pin) {
-      return logical.value;
-    }
+    // W4-3: single volatile read; transitions publish the length under the
+    // Pin monitor before/after the epoch bump, and every mutating transition
+    // holds the monitor, so this observes a published value either way.
+    return logical.value;
   }
 
   public int capacity() {
@@ -346,16 +407,14 @@ public final class ByteArray {
   }
 
   public boolean isPinned() {
-    synchronized (pin) {
-      return pin.pinned;
-    }
+    // W4-3: single volatile read of the shared pin flag.
+    return pin.pinned;
   }
 
   /** Weakly-pinned matches pinned on this host (no moving GC of Java arrays). */
   public boolean isWeaklyPinned() {
-    synchronized (pin) {
-      return pin.pinned;
-    }
+    // W4-3: single volatile read of the shared pin flag.
+    return pin.pinned;
   }
 
   /**
@@ -386,6 +445,17 @@ public final class ByteArray {
   }
 
   public byte readInt8(int i) {
+    // W4-3: optimistic fast path (exactly-sized byte access, no RMW).
+    int s1 = pin.seq;
+    if (fastHeapEligible()) {
+      int len = logical.value;
+      if (i >= 0 && (long) i + 1 <= len) {
+        byte v = heapView().get(ValueLayout.JAVA_BYTE, (long) i);
+        if (fastHeapStable(s1, len)) {
+          return v;
+        }
+      }
+    }
     synchronized (pin) {
       bounds(i, 1);
       return load8Locked(i);
@@ -393,6 +463,17 @@ public final class ByteArray {
   }
 
   public void writeInt8(int i, byte v) {
+    // W4-3: optimistic fast path; redo under the monitor when unstable.
+    int s1 = pin.seq;
+    if (fastHeapEligible()) {
+      int len = logical.value;
+      if (i >= 0 && (long) i + 1 <= len) {
+        heapView().set(ValueLayout.JAVA_BYTE, (long) i, v);
+        if (fastHeapStable(s1, len)) {
+          return;
+        }
+      }
+    }
     synchronized (pin) {
       mutate();
       bounds(i, 1);
@@ -402,6 +483,17 @@ public final class ByteArray {
   }
 
   public short readInt16(int i) {
+    // W4-3: optimistic fast path (exactly-sized 2-byte access, no RMW).
+    int s1 = pin.seq;
+    if (fastHeapEligible()) {
+      int len = logical.value;
+      if (i >= 0 && (long) i + 2 <= len) {
+        short v = (short) VH_I16_PLAIN.get(heapView(), (long) i);
+        if (fastHeapStable(s1, len)) {
+          return v;
+        }
+      }
+    }
     synchronized (pin) {
       bounds(i, 2);
       if (usePinViewLocked()) {
@@ -412,6 +504,17 @@ public final class ByteArray {
   }
 
   public void writeInt16(int i, short v) {
+    // W4-3: optimistic fast path; redo under the monitor when unstable.
+    int s1 = pin.seq;
+    if (fastHeapEligible()) {
+      int len = logical.value;
+      if (i >= 0 && (long) i + 2 <= len) {
+        VH_I16_PLAIN.set(heapView(), (long) i, v);
+        if (fastHeapStable(s1, len)) {
+          return;
+        }
+      }
+    }
     synchronized (pin) {
       mutate();
       bounds(i, 2);
@@ -425,6 +528,17 @@ public final class ByteArray {
   }
 
   public int readInt32(int i) {
+    // W4-3: optimistic fast path (exactly-sized 4-byte access, no RMW).
+    int s1 = pin.seq;
+    if (fastHeapEligible()) {
+      int len = logical.value;
+      if (i >= 0 && (long) i + 4 <= len) {
+        int v = (int) VH_I32_PLAIN.get(heapView(), (long) i);
+        if (fastHeapStable(s1, len)) {
+          return v;
+        }
+      }
+    }
     synchronized (pin) {
       bounds(i, 4);
       if (usePinViewLocked()) {
@@ -438,6 +552,17 @@ public final class ByteArray {
   }
 
   public void writeInt32(int i, int v) {
+    // W4-3: optimistic fast path; redo under the monitor when unstable.
+    int s1 = pin.seq;
+    if (fastHeapEligible()) {
+      int len = logical.value;
+      if (i >= 0 && (long) i + 4 <= len) {
+        VH_I32_PLAIN.set(heapView(), (long) i, v);
+        if (fastHeapStable(s1, len)) {
+          return;
+        }
+      }
+    }
     synchronized (pin) {
       mutate();
       bounds(i, 4);
@@ -457,6 +582,17 @@ public final class ByteArray {
   }
 
   public long readInt64(int i) {
+    // W4-3: optimistic fast path (exactly-sized 8-byte access, no RMW).
+    int s1 = pin.seq;
+    if (fastHeapEligible()) {
+      int len = logical.value;
+      if (i >= 0 && (long) i + 8 <= len) {
+        long v = (long) VH_I64_PLAIN.get(heapView(), (long) i);
+        if (fastHeapStable(s1, len)) {
+          return v;
+        }
+      }
+    }
     synchronized (pin) {
       bounds(i, 8);
       if (usePinViewLocked()) {
@@ -470,6 +606,17 @@ public final class ByteArray {
   }
 
   public void writeInt64(int i, long v) {
+    // W4-3: optimistic fast path; redo under the monitor when unstable.
+    int s1 = pin.seq;
+    if (fastHeapEligible()) {
+      int len = logical.value;
+      if (i >= 0 && (long) i + 8 <= len) {
+        VH_I64_PLAIN.set(heapView(), (long) i, v);
+        if (fastHeapStable(s1, len)) {
+          return;
+        }
+      }
+    }
     synchronized (pin) {
       mutate();
       bounds(i, 8);
@@ -487,6 +634,17 @@ public final class ByteArray {
   }
 
   public float readFloat(int i) {
+    // W4-3: optimistic fast path (exactly-sized 4-byte access, no RMW).
+    int s1 = pin.seq;
+    if (fastHeapEligible()) {
+      int len = logical.value;
+      if (i >= 0 && (long) i + 4 <= len) {
+        float v = (float) VH_F32_PLAIN.get(heapView(), (long) i);
+        if (fastHeapStable(s1, len)) {
+          return v;
+        }
+      }
+    }
     synchronized (pin) {
       bounds(i, 4);
       if (usePinViewLocked()) {
@@ -500,6 +658,17 @@ public final class ByteArray {
   }
 
   public void writeFloat(int i, float v) {
+    // W4-3: optimistic fast path; redo under the monitor when unstable.
+    int s1 = pin.seq;
+    if (fastHeapEligible()) {
+      int len = logical.value;
+      if (i >= 0 && (long) i + 4 <= len) {
+        VH_F32_PLAIN.set(heapView(), (long) i, v);
+        if (fastHeapStable(s1, len)) {
+          return;
+        }
+      }
+    }
     synchronized (pin) {
       mutate();
       bounds(i, 4);
@@ -520,6 +689,17 @@ public final class ByteArray {
   }
 
   public double readDouble(int i) {
+    // W4-3: optimistic fast path (exactly-sized 8-byte access, no RMW).
+    int s1 = pin.seq;
+    if (fastHeapEligible()) {
+      int len = logical.value;
+      if (i >= 0 && (long) i + 8 <= len) {
+        double v = (double) VH_F64_PLAIN.get(heapView(), (long) i);
+        if (fastHeapStable(s1, len)) {
+          return v;
+        }
+      }
+    }
     synchronized (pin) {
       bounds(i, 8);
       if (usePinViewLocked()) {
@@ -533,6 +713,17 @@ public final class ByteArray {
   }
 
   public void writeDouble(int i, double v) {
+    // W4-3: optimistic fast path; redo under the monitor when unstable.
+    int s1 = pin.seq;
+    if (fastHeapEligible()) {
+      int len = logical.value;
+      if (i >= 0 && (long) i + 8 <= len) {
+        VH_F64_PLAIN.set(heapView(), (long) i, v);
+        if (fastHeapStable(s1, len)) {
+          return;
+        }
+      }
+    }
     synchronized (pin) {
       mutate();
       bounds(i, 8);
@@ -985,6 +1176,8 @@ public final class ByteArray {
   private void shrinkLocked(int newLogical) {
     mutate();
     refuseIfLiftedCells("shrinkByteArray#");
+    beginTransitionLocked(); // W4-3: length and tail bytes change below.
+    pin.shrunkEver = true;
     if (newLogical < 0 || newLogical > logical.value) {
       throw new IndexOutOfBoundsException(
           "shrink " + newLogical + " of " + logical.value);
@@ -1012,6 +1205,10 @@ public final class ByteArray {
   private ByteArray resizeLocked(int newLogical) {
     mutate();
     refuseIfLiftedCells("resizeMutableByteArray#");
+    beginTransitionLocked(); // W4-3: length (and maybe the view) change below.
+    if (newLogical < logical.value) {
+      pin.shrunkEver = true;
+    }
     if (newLogical < 0) {
       throw new IndexOutOfBoundsException("resize " + newLogical);
     }
@@ -1045,6 +1242,19 @@ public final class ByteArray {
   }
 
   public void setRange(int offset, int len, byte value) {
+    // W4-3: optimistic fast path (one bulk fill, validated); redo on instability.
+    int s1 = pin.seq;
+    if (fastHeapEligible()) {
+      int snapLen = logical.value;
+      if (len >= 0 && offset >= 0 && (long) offset + len <= snapLen) {
+        if (len > 0) {
+          heapView().asSlice(offset, len).fill(value);
+        }
+        if (fastHeapStable(s1, snapLen)) {
+          return;
+        }
+      }
+    }
     synchronized (pin) {
       mutate();
       bounds(offset, len == 0 ? 0 : 1);
@@ -1083,6 +1293,31 @@ public final class ByteArray {
       ByteArray src, int srcOff, ByteArray dst, int dstOff, int n) {
     if (n < 0) {
       throw new IndexOutOfBoundsException("copy n=" + n);
+    }
+    // W4-3: optimistic heap-heap fast path (one bulk transfer, no monitors,
+    // no deadlock ordering needed); redo under the monitors on instability.
+    // The destination must be mutable; a frozen source reads fine.
+    if (!dst.frozen) {
+      Pin sp = src.pin;
+      Pin dp = dst.pin;
+      int s1 = sp.seq;
+      int d1 = dp.seq;
+      if (!sp.pinned && !dp.pinned && !sp.shrunkEver && !dp.shrunkEver) {
+        int sLen = src.logical.value;
+        int dLen = dst.logical.value;
+        if (srcOff >= 0 && dstOff >= 0
+            && (long) srcOff + n <= sLen && (long) dstOff + n <= dLen) {
+          if (n > 0) {
+            MemorySegment.copy(src.heapView(), srcOff, dst.heapView(), dstOff, n);
+          }
+          if (!sp.pinned && !dp.pinned
+              && sp.nativeOwner == null && dp.nativeOwner == null
+              && s1 == sp.seq && d1 == dp.seq
+              && sLen == src.logical.value && dLen == dst.logical.value) {
+            return;
+          }
+        }
+      }
     }
     if (src.pin == dst.pin) {
       synchronized (src.pin) {
@@ -1204,6 +1439,44 @@ public final class ByteArray {
       ByteArray a, int aOff, ByteArray b, int bOff, int n) {
     if (n < 0) {
       throw new IndexOutOfBoundsException("compare n=" + n);
+    }
+    // W4-3: optimistic heap-heap fast path (bulk mismatch, no monitors);
+    // redo under the monitors on instability. Reads need no mutability.
+    {
+      Pin ap = a.pin;
+      Pin bp = b.pin;
+      int s1 = ap.seq;
+      int s2 = bp.seq;
+      if (!ap.pinned && !bp.pinned && !ap.shrunkEver && !bp.shrunkEver) {
+        int aLen = a.logical.value;
+        int bLen = b.logical.value;
+        if (aOff >= 0 && bOff >= 0
+            && (long) aOff + n <= aLen && (long) bOff + n <= bLen) {
+          int d;
+          if (n == 0) {
+            d = 0;
+          } else {
+            MemorySegment av = a.heapView();
+            MemorySegment bv = b.heapView();
+            long diff = MemorySegment.mismatch(
+                av, aOff, (long) aOff + n, bv, bOff, (long) bOff + n);
+            if (diff < 0) {
+              d = 0;
+            } else {
+              int ai = aOff + (int) diff;
+              int bi = bOff + (int) diff;
+              d = (av.get(ValueLayout.JAVA_BYTE, (long) ai) & 0xff)
+                  - (bv.get(ValueLayout.JAVA_BYTE, (long) bi) & 0xff);
+            }
+          }
+          if (!ap.pinned && !bp.pinned
+              && ap.nativeOwner == null && bp.nativeOwner == null
+              && s1 == ap.seq && s2 == bp.seq
+              && aLen == a.logical.value && bLen == b.logical.value) {
+            return d;
+          }
+        }
+      }
     }
     if (a.pin == b.pin) {
       synchronized (a.pin) {
@@ -1349,6 +1622,12 @@ public final class ByteArray {
   }
 
   private ByteBuffer pinLocked() {
+    // W4-3: the heap-to-native transition below mutates shared representation;
+    // bump first so concurrent optimistic fast paths redo under the monitor.
+    // (The frozen-ephemeral branch that follows mutates nothing shared.)
+    if (!pin.pinned) {
+      beginTransitionLocked();
+    }
     if (frozen && !pin.pinned) {
       // Ephemeral contents# snapshot; shared Pin state unchanged. Detached
       // storage is never an atomic target, so no base-8 alignment is owed.
@@ -1373,6 +1652,7 @@ public final class ByteArray {
     if (pin.nativeView != null) {
       return;
     }
+    beginTransitionLocked();
     int need = logical.value;
     ByteBuffer envelope = allocateAlignedNative(roundUp4(need), pin.alignment);
     ByteBuffer view = sliceExact(envelope, need);
@@ -1452,6 +1732,7 @@ public final class ByteArray {
       if (!pin.pinned || pin.nativeView == null) {
         throw new IllegalStateException("not pinned");
       }
+      beginTransitionLocked(); // W4-3: heap bytes change below.
       copyNativeViewToHeapLocked();
     }
   }
@@ -1463,6 +1744,7 @@ public final class ByteArray {
   public void unpin() {
     synchronized (pin) {
       mutate(); // MM-4: refuse frozen
+      beginTransitionLocked(); // W4-3: heap bytes and the live view change below.
       if (pin.pinned && pin.nativeView != null) {
         copyNativeViewToHeapLocked();
       }
@@ -1492,6 +1774,8 @@ public final class ByteArray {
    * Requires the Pin monitor.
    */
   private void ensureNativeViewCapacity(int need) {
+    // W4-3: pinned-only path (fast paths never run pinned), bumped for uniformity.
+    beginTransitionLocked();
     ByteBuffer cur = pin.nativeView;
     if (need <= cur.capacity()) {
       cur.clear().limit(need);
