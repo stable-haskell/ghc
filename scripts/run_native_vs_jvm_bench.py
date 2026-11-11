@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import platform as platform_mod
 import shutil
@@ -658,25 +659,84 @@ def compile_cell(
     return record
 
 
-def jvm_runtime_argv(java: str, program: Path, profile: str) -> list[str]:
+# Reexec-owned JVM ergonomics preserved when bypassing the re-exec
+# (``-Dghcjvm.reexec.xrs=true`` runs in-process, so Reexec never forwards
+# its owned ``-Djava.io.tmpdir`` or appends its JIT/CPU defaults).
+JVM_HUGE_METHODS_FLAG = "-XX:-DontCompileHugeMethods"
+JVM_DEFAULT_CPU_FLAG = "-XX:ActiveProcessorCount=4"
+
+
+def ensure_private_jvm_tmpdir(parent: Path, name: str = "jvm-tmp") -> Path:
+    """Create a private writable JVM temp dir under ``parent``.
+
+    Returns the resolved ``0700`` directory for ``-Djava.io.tmpdir``.
+    Temurin 25 on macOS ignores ``$TMPDIR`` (``confstr`` user temp dir
+    wins), and bypassing Reexec skips its owned-TMPDIR forwarding, so
+    every in-process JVM launch needs this explicit resolved dir —
+    never a literal ``"{work}"`` template (only ``jvm_sandbox.launch``
+    substitutes that, and this harness runs unsandboxed).
+    """
+    tmpdir = parent / name
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(tmpdir, 0o700)
+    except OSError:
+        pass
+    return tmpdir.resolve()
+
+
+def with_reexec_jvm_defaults(argv: list[str]) -> list[str]:
+    """Append Reexec's JIT/CPU defaults unless explicitly overridden.
+
+    Mirrors ``Reexec.withJitDefaults``/``withDefaultCaps``: a present
+    ``DontCompileHugeMethods`` polarity of either sign, or a present
+    ``-XX:ActiveProcessorCount=N``, suppresses that default (never
+    duplicated). Applied to the flag prefix only: callers add ``-jar``
+    after, so the defaults stay JVM flags, never program args.
+    """
+    out = list(argv)
+    if not any("DontCompileHugeMethods" in flag for flag in out):
+        out.append(JVM_HUGE_METHODS_FLAG)
+    if not any(
+        flag.startswith("-XX:ActiveProcessorCount=") for flag in out
+    ):
+        out.append(JVM_DEFAULT_CPU_FLAG)
+    return out
+
+
+def jvm_runtime_argv(
+    java: str, program: Path, profile: str,
+    *, tmpdir: Path | str | None = None,
+) -> list[str]:
     """Launch argv for a JVM program JAR under the campaign profile.
 
-    JarMain runs directly in-process (re-exec grants present), with FFM
-    native access on JDK 25 and the campaign profile flags. The profile
-    defines already carry the correct allowUserFfi value (native=true,
+    JarMain runs directly in-process: ``-Xrs`` plus the Reexec in-process
+    marker (``ghcjvm.rts.Reexec.MARKER_PROPERTY == "ghcjvm.reexec.xrs"``)
+    keep Reexec from replacing the image via ``execv``, with FFM native
+    access on JDK 25 and the campaign profile flags. The profile defines
+    already carry the correct allowUserFfi value (native=true,
     pure=false), so no unconditional override is appended.
+
+    ``tmpdir`` pins ``-Djava.io.tmpdir`` to an explicit resolved private
+    ``0700`` directory (see :py:func:`ensure_private_jvm_tmpdir`):
+    required for every in-process launch because bypassing Reexec skips
+    its owned-TMPDIR forwarding and this JDK ignores ``$TMPDIR``.
     """
-    return [
-        java, "-Xrs", "-Dghcjvm.reexec.granted=1",
+    argv: list[str] = [
+        java, "-Xrs", "-Dghcjvm.reexec.xrs=true",
+    ]
+    if tmpdir is not None:
+        argv.append(f"-Djava.io.tmpdir={Path(tmpdir).resolve()}")
+    argv += [
         *jvm_profile_defines(profile),
         "--enable-native-access=ALL-UNNAMED",
-        "-Dghcjvm.allowUserFfi=true" if profile == "native"
-        else "-Dghcjvm.allowUserFfi=false",
-        # W3-6: HotSpot skips C2 for methods above 8000 bytecodes by default;
-        # generated Haskell module methods would run interpreted forever.
-        "-XX:-DontCompileHugeMethods",
-        "-Xmx1g", "-jar", str(program),
     ]
+    # W3-6: HotSpot skips C2 for methods above 8000 bytecodes by default;
+    # generated Haskell module methods would run interpreted forever.
+    # Defaults land before "-jar" (JVM flags, never program args).
+    argv = with_reexec_jvm_defaults(argv)
+    argv += ["-Xmx1g", "-jar", str(program)]
+    return argv
 
 
 def run_cold_cell(
@@ -693,31 +753,59 @@ def run_cold_cell(
     profile: str = "native",
 ) -> list[dict]:
     """Fresh-process randomized paired blocks for cold-e2e (Section 3)."""
-    samples = []
     if runtime == "native":
         base_argv = [str(program)]
     else:
-        base_argv = jvm_runtime_argv(java, program, profile)
+        jvm_tmp = ensure_private_jvm_tmpdir(
+            out_dir, f"jvm-tmp-{cell['id']}-{cell['variant']}-cold"
+        )
+        base_argv = jvm_runtime_argv(
+            java, program, profile, tmpdir=jvm_tmp
+        )
+    samples = []
     for fork in range(forks):
         seed = 1 + ((seed_base + 104729 * fork) % 2147483646)
-        argv = base_argv + [f"--seed={seed}", f"--variant={cell['variant']}"] + extra_args
-        result = run_supervised(argv, timeout_s=timeout_s)
-        kind = result.exit_kind
         samples.append(
-            {
-                "wall_ns": result.wall_ns,
-                "user_cpu_ns": result.user_cpu_ns,
-                "system_cpu_ns": result.system_cpu_ns,
-                "peak_rss_bytes": result.peak_rss_bytes,
-                "outcome": kind,
-                "exit_code": result.exit_code,
-                "censored": result.censored,
-                "stdout": result.stdout,
-                "stderr": result.stderr,
-                "seed": seed,
-            }
+            run_cold_fork(
+                cell, runtime=runtime, base_argv=base_argv,
+                fork=fork, seed=seed, extra_args=extra_args,
+                timeout_s=timeout_s,
+            )
         )
     return samples
+
+
+def run_cold_fork(
+    cell: dict,
+    *,
+    runtime: str,
+    base_argv: list[str],
+    fork: int,
+    seed: int,
+    extra_args: list[str],
+    timeout_s: float,
+) -> dict:
+    """One cold-e2e fork: a single fresh supervised process.
+
+    Split out of run_cold_cell so the campaign can interleave one fork
+    across runtimes (ABBA order); run_cold_cell keeps its public
+    signature and calls this per fork in order.
+    """
+    argv = base_argv + [f"--seed={seed}", f"--variant={cell['variant']}"] + extra_args
+    result = run_supervised(argv, timeout_s=timeout_s)
+    return {
+        "wall_ns": result.wall_ns,
+        "user_cpu_ns": result.user_cpu_ns,
+        "system_cpu_ns": result.system_cpu_ns,
+        "peak_rss_bytes": result.peak_rss_bytes,
+        "outcome": result.exit_kind,
+        "exit_code": result.exit_code,
+        "censored": result.censored,
+        "stdout": result.stdout,
+        "stderr": result.stderr,
+        "seed": seed,
+        "fork": fork,
+    }
 
 
 def run_warm_cell(
@@ -745,7 +833,8 @@ def run_warm_cell(
     if runtime == "native":
         argv = [str(program)]
     else:
-        argv = jvm_runtime_argv(java, program, profile)
+        jvm_tmp = ensure_private_jvm_tmpdir(out_dir, f"jvm-tmp-{cell_label}")
+        argv = jvm_runtime_argv(java, program, profile, tmpdir=jvm_tmp)
     argv += [
         f"--seed={seed_base}",
         f"--variant={cell['variant']}",
@@ -760,6 +849,9 @@ def run_warm_cell(
         "metrics_ok": check.ok,
         "metrics_reason": check.reason,
         "exit_kind": result.exit_kind,
+        "user_cpu_ns": result.user_cpu_ns,
+        "system_cpu_ns": result.system_cpu_ns,
+        "peak_rss_bytes": result.peak_rss_bytes,
     }
     records: list[dict] = []
     if check.ok:
@@ -780,6 +872,32 @@ def run_warm_cell(
 
 
 JVM_RUNTIMES = ("temurin", "graalvm")
+
+
+def host_loadavg_1m() -> float | None:
+    """One-minute host load average, or None when unavailable.
+
+    Tolerant of OSError (and missing os.getloadavg on exotic platforms):
+    a failed reading yields None rather than aborting the campaign.
+    """
+    try:
+        return float(os.getloadavg()[0])
+    except (OSError, AttributeError, IndexError, TypeError, ValueError):
+        return None
+
+
+def fork_runtime_order(
+    available_runtimes: list[str] | tuple[str, ...], fork: int
+) -> list[str]:
+    """ABBA fork execution order across the runnable runtimes.
+
+    Even forks run in forward order; odd forks run in reversed order, so
+    a transient thermal/load spike biases no single runtime systematically.
+    """
+    ordered = list(available_runtimes)
+    if fork % 2 == 1:
+        ordered.reverse()
+    return ordered
 
 
 def _fork_entry_fork_value(entry, pos: int) -> tuple[int, float | None, bool]:
@@ -811,6 +929,20 @@ def _eligible_fork_map(samples: list) -> dict[int, float]:
         if eligible and value is not None and fork not in out:
             out[fork] = value
     return out
+
+
+def _fork_load_values(samples: list) -> list[float]:
+    """Finite ``loadavg_1m`` readings carried on fork entries."""
+    loads: list[float] = []
+    for entry in samples:
+        if not isinstance(entry, dict):
+            continue
+        load = entry.get("loadavg_1m")
+        if isinstance(load, bool):
+            continue
+        if isinstance(load, (int, float)) and math.isfinite(load):
+            loads.append(float(load))
+    return loads
 
 
 def summarize_cells(
@@ -859,7 +991,24 @@ def summarize_cells(
             complete, censored = drop_censored_blocks(blocks)
             native_vals = list(native_by_fork.values())
             jvm_vals = list(jvm_by_fork.values())
+            fork_loads = _fork_load_values(native) + _fork_load_values(jvm)
+            max_load = max(fork_loads) if fork_loads else None
+            ncpu = meta.get("ncpu")
+            try:
+                ncpu_num = (
+                    float(ncpu)
+                    if isinstance(ncpu, (int, float)) and not isinstance(ncpu, bool)
+                    else None
+                )
+            except (TypeError, ValueError):
+                ncpu_num = None
+            noisy = (
+                max_load is not None and ncpu_num is not None
+                and ncpu_num > 0 and max_load > ncpu_num
+            )
             cell: dict = {
+                "max_loadavg_1m": max_load,
+                "noisy_host": bool(noisy),
                 "benchmark": benchmark, "variant": variant, "mode": mode,
                 "runtime": jvm_runtime, "opt_level": opt,
                 "cell_key": cell_key(
@@ -1150,6 +1299,7 @@ def calibrate_cell(
     timeout_s: float,
     profile: str = "native",
     max_adjustments: int = CALIBRATE_MAX_ADJUSTMENTS,
+    out_dir: Path | None = None,
 ) -> dict:
     """Run the bounded pilot for one cell and fix its input parameters.
 
@@ -1173,7 +1323,11 @@ def calibrate_cell(
         return record
     pilot_seed = 1 + ((seed_base + CALIBRATE_SEED_OFFSET) % 2147483646)
     if program.suffix == ".jar":
-        base = jvm_runtime_argv(java, program, profile)
+        tmp_base = out_dir if out_dir is not None else program.parent
+        jvm_tmp = ensure_private_jvm_tmpdir(
+            tmp_base, f"jvm-tmp-{cell['id']}-{cell['variant']}-calibrate"
+        )
+        base = jvm_runtime_argv(java, program, profile, tmpdir=jvm_tmp)
     else:
         base = [str(program)]
 
@@ -1331,7 +1485,12 @@ def run_perf_diagnostics(
         else:
             jvm_program = programs.get(cell_summary["cell_key"])
             if jvm_program is not None and jvm_program.is_file():
-                base_argv = jvm_runtime_argv(java, jvm_program, profile)
+                probe_tmp = ensure_private_jvm_tmpdir(
+                    out_dir, f"jvm-tmp-{benchmark}-{variant}-perf"
+                )
+                base_argv = jvm_runtime_argv(
+                    java, jvm_program, profile, tmpdir=probe_tmp
+                )
             else:
                 base_argv = None
             probe_program = jvm_program
@@ -1478,7 +1637,22 @@ def maybe_jfr_rerun(
     prefix = jfr_launch_argv(
         java=java, settings=settings, recording_path=recording
     )
-    prefix[1:1] = jvm_profile_defines(profile)
+    # Profiled image runs in-process: -Xrs plus the Reexec in-process
+    # marker (ghcjvm.rts.Reexec.MARKER_PROPERTY) keep Reexec from
+    # replacing the image via execv mid-recording. Mirrors
+    # jvm_runtime_argv (owned tmpdir, profile defines, native access,
+    # C2/huge-method and heap flags) with -XX:StartFlightRecording=...
+    # before -jar. The private tmpdir is required: bypassing Reexec
+    # skips its owned-TMPDIR forwarding and this JDK ignores $TMPDIR.
+    jfr_tmp = ensure_private_jvm_tmpdir(recording.parent, "tmp")
+    jfr_flags: list[str] = [
+        "-Xrs", "-Dghcjvm.reexec.xrs=true",
+        f"-Djava.io.tmpdir={jfr_tmp}",
+        *jvm_profile_defines(profile),
+        "--enable-native-access=ALL-UNNAMED",
+        "-Xmx1g",
+    ]
+    prefix[1:1] = with_reexec_jvm_defaults(jfr_flags)
     argv = prefix + ["-jar", str(program)] + benchmark_argv
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=600.0)
@@ -1531,6 +1705,8 @@ def main(argv: list[str] | None = None) -> int:
     cell_meta: dict[str, dict] = {}
     programs: dict[str, Path] = {}
     calibrated: dict[str, dict] = {}
+    campaign_loads: list[float] = []
+    ncpu = os.cpu_count()
 
     with raw_path.open("a", encoding="utf-8") as raw:
         if args.compile:
@@ -1571,6 +1747,7 @@ def main(argv: list[str] | None = None) -> int:
                 "compiler": None,
                 "jdk_version": jdk_version,
                 "platform": plat,
+                "ncpu": os.cpu_count(),
             }
             samples_by_cell.setdefault(ck, {})
             runtimes = (
@@ -1579,6 +1756,7 @@ def main(argv: list[str] | None = None) -> int:
                 else ["native", "temurin", "graalvm"]
             )
             reference: dict[int, tuple[bytes, int | None]] = {}
+            prepared: dict[str, dict] = {}
             for runtime in runtimes:
                 key = cell_key(cell, runtime, mode, args.opt)
                 if key in done:
@@ -1633,29 +1811,58 @@ def main(argv: list[str] | None = None) -> int:
                         cell, runtime=runtime, program=program,
                         java=args.java, seed_base=seed_base,
                         timeout_s=DEFAULT_FORK_TIMEOUT_S,
-                        profile=args.profile,
+                        profile=args.profile, out_dir=out,
                     )
                     write_calibration(out, calibrated)
                 extra = cell_param_args(cell)
                 if cell["id"] == "json-parse-render":
                     extra.append(f"--fixture={json_fixture_path()}")
                 label = f"{cell['id']}-{cell['variant']}-{runtime}-{mode}"
-                fork_samples: list[dict] = []
-                if mode == "warm-jit":
-                    for fork in range(args.forks):
+                prepared[runtime] = {
+                    "key": key,
+                    "program": program,
+                    "builder": builder,
+                    "extra": extra,
+                    "label": label,
+                }
+            available_runtimes = [r for r in runtimes if r in prepared]
+            fork_samples_by_runtime: dict[str, list[dict]] = {
+                runtime: [] for runtime in available_runtimes
+            }
+            if mode == "warm-jit":
+                for fork in range(args.forks):
+                    order = fork_runtime_order(available_runtimes, fork)
+                    collected: dict[str, tuple[list, dict, float | None]] = {}
+                    for runtime in order:
+                        prep = prepared[runtime]
                         fork_seed = 1 + (
                             (seed_base + 104729 * fork) % 2147483646
                         )
-                        fork_label = f"{label}-fork{fork}"
+                        fork_label = f"{prep['label']}-fork{fork}"
                         records, diagnostics = run_warm_cell(
-                            cell, runtime=runtime, program=program,
+                            cell, runtime=runtime,
+                            program=prep["program"],
                             java=args.java, warmup=args.warmup,
                             iterations=args.iterations,
                             seed_base=fork_seed,
                             timeout_s=DEFAULT_FORK_TIMEOUT_S, out_dir=out,
-                            cell_label=fork_label, extra_args=extra,
+                            cell_label=fork_label,
+                            extra_args=prep["extra"],
                             profile=args.profile,
                         )
+                        load = host_loadavg_1m()
+                        if load is not None:
+                            campaign_loads.append(load)
+                        collected[runtime] = (records, diagnostics, load)
+                    # Oracles run after every runtime in the fork has
+                    # executed (native first), so odd forks — where a JVM
+                    # runtime executes before native — pair byte-exactly.
+                    for runtime in available_runtimes:
+                        prep = prepared[runtime]
+                        records, diagnostics, load = collected[runtime]
+                        key = prep["key"]
+                        program = prep["program"]
+                        builder = prep["builder"]
                         if not diagnostics.get("metrics_ok"):
                             record = new_sample(
                                 benchmark=cell["id"],
@@ -1679,12 +1886,14 @@ def main(argv: list[str] | None = None) -> int:
                                 "warm metrics invalid: "
                                 + str(diagnostics.get("metrics_reason"))
                             )
+                            record["loadavg_1m"] = load
                             raw.write(json.dumps(record) + "\n")
                             # Keep the fork index: later forks must not
                             # shift into this slot during pairing.
-                            fork_samples.append(
+                            fork_samples_by_runtime[runtime].append(
                                 {"fork": fork, "value": None,
-                                 "censored": False, "eligible": False}
+                                 "censored": False, "eligible": False,
+                                 "loadavg_1m": load}
                             )
                             continue
                         result_blob = "\n".join(
@@ -1721,6 +1930,13 @@ def main(argv: list[str] | None = None) -> int:
                             )
                             sample["iteration"] = i
                             sample["seed"] = rec["seed"]
+                            sample["loadavg_1m"] = load
+                            sample["proc_user_cpu_ns"] = diagnostics.get(
+                                "user_cpu_ns"
+                            )
+                            sample["proc_system_cpu_ns"] = diagnostics.get(
+                                "system_cpu_ns"
+                            )
                             raw.write(json.dumps(sample) + "\n")
                         try:
                             fork_stat = (
@@ -1731,20 +1947,51 @@ def main(argv: list[str] | None = None) -> int:
                             )
                         except ValueError:
                             fork_stat = None
-                        fork_samples.append(
+                        fork_samples_by_runtime[runtime].append(
                             {"fork": fork, "value": fork_stat,
                              "censored": False,
-                             "eligible": eligible and fork_stat is not None}
+                             "eligible": eligible and fork_stat is not None,
+                             "loadavg_1m": load}
                         )
-                else:
-                    cold = run_cold_cell(
-                        cell, runtime=runtime, program=program, java=args.java,
-                        forks=args.forks,
-                        seed_base=seed_base, extra_args=extra,
-                        timeout_s=DEFAULT_FORK_TIMEOUT_S, out_dir=out,
-                        profile=args.profile,
-                    )
-                    for i, sample_rec in enumerate(cold):
+            else:
+                for fork in range(args.forks):
+                    order = fork_runtime_order(available_runtimes, fork)
+                    collected_cold: dict[str, tuple[dict, float | None]] = {}
+                    for runtime in order:
+                        prep = prepared[runtime]
+                        seed = 1 + (
+                            (seed_base + 104729 * fork) % 2147483646
+                        )
+                        if runtime == "native":
+                            base_argv = [str(prep["program"])]
+                        else:
+                            fork_tmp = ensure_private_jvm_tmpdir(
+                                out,
+                                f"jvm-tmp-{cell['id']}-{cell['variant']}-cold",
+                            )
+                            base_argv = jvm_runtime_argv(
+                                args.java, prep["program"], args.profile,
+                                tmpdir=fork_tmp,
+                            )
+                        sample_rec = run_cold_fork(
+                            cell, runtime=runtime, base_argv=base_argv,
+                            fork=fork, seed=seed,
+                            extra_args=prep["extra"],
+                            timeout_s=DEFAULT_FORK_TIMEOUT_S,
+                        )
+                        load = host_loadavg_1m()
+                        if load is not None:
+                            campaign_loads.append(load)
+                        collected_cold[runtime] = (sample_rec, load)
+                    # Oracles run after every runtime in the fork has
+                    # executed (native first), so odd forks — where a JVM
+                    # runtime executes before native — pair byte-exactly.
+                    for runtime in available_runtimes:
+                        prep = prepared[runtime]
+                        sample_rec, load = collected_cold[runtime]
+                        key = prep["key"]
+                        program = prep["program"]
+                        builder = prep["builder"]
                         seed = sample_rec["seed"]
                         if runtime == "native":
                             reference[seed] = (
@@ -1773,7 +2020,7 @@ def main(argv: list[str] | None = None) -> int:
                         )
                         record = new_sample(
                             benchmark=cell["id"], variant=cell["variant"],
-                            mode=mode, runtime=runtime, block=i, fork=i,
+                            mode=mode, runtime=runtime, block=fork, fork=fork,
                             input_manifest_sha256=input_sha,
                             artifact_sha256=sha256_file(program),
                             wall_ns=sample_rec["wall_ns"],
@@ -1787,29 +2034,34 @@ def main(argv: list[str] | None = None) -> int:
                         record["user_cpu_ns"] = sample_rec["user_cpu_ns"]
                         record["system_cpu_ns"] = sample_rec["system_cpu_ns"]
                         record["peak_rss_bytes"] = sample_rec["peak_rss_bytes"]
+                        record["loadavg_1m"] = load
                         if mode == "phase-split":
                             record["phases"] = []
                         raw.write(json.dumps(record) + "\n")
                         if eligible:
-                            fork_samples.append(
-                                {"fork": i,
+                            fork_samples_by_runtime[runtime].append(
+                                {"fork": fork,
                                  "value": float(sample_rec["wall_ns"]),
-                                 "censored": False, "eligible": True}
+                                 "censored": False, "eligible": True,
+                                 "loadavg_1m": load}
                             )
                         elif sample_rec["censored"]:
-                            fork_samples.append(
-                                {"fork": i, "value": None, "censored": True,
-                                 "eligible": False}
+                            fork_samples_by_runtime[runtime].append(
+                                {"fork": fork, "value": None,
+                                 "censored": True, "eligible": False,
+                                 "loadavg_1m": load}
                             )
                         else:
                             # Oracle mismatch without censoring: keep the
                             # fork index so later forks never shift slots.
-                            fork_samples.append(
-                                {"fork": i, "value": None,
-                                 "censored": False, "eligible": False}
+                            fork_samples_by_runtime[runtime].append(
+                                {"fork": fork, "value": None,
+                                 "censored": False, "eligible": False,
+                                 "loadavg_1m": load}
                             )
+            for runtime in available_runtimes:
                 series = samples_by_cell[ck].setdefault(runtime, [])
-                series.extend(fork_samples)
+                series.extend(fork_samples_by_runtime[runtime])
             if args.calibrate:
                 missing_key = f"{cell['id']}:{cell['variant']}"
                 if missing_key not in calibrated:
@@ -1845,6 +2097,14 @@ def main(argv: list[str] | None = None) -> int:
             "platform": plat,
             "host": host,
             "provenance": full_backend_provenance(),
+            "ncpu": ncpu,
+            "max_loadavg_1m": (
+                max(campaign_loads) if campaign_loads else None
+            ),
+            "mean_loadavg_1m": (
+                sum(campaign_loads) / len(campaign_loads)
+                if campaign_loads else None
+            ),
         },
         "cells": summarize_cells(flat, cell_meta, threshold=0.05,
                                  jfr_threshold=args.jfr_threshold,

@@ -848,5 +848,351 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(history["snapshots"][0]["commit"], "b")
 
 
+class HostNoiseIngestTests(unittest.TestCase):
+    def _cell(self, **overrides) -> dict:
+        entry = {
+            "benchmark": "fib", "variant": "default", "mode": "warm-jit",
+            "runtime": "temurin", "blocks": 3, "native_blocks": 3,
+            "jvm_blocks": 3, "native_mean_ns": 1_000_000.0,
+            "jvm_mean_ns": 10_000_000.0, "ratio": 10.0,
+            "classification": "regression", "ci_lo": 9.0, "ci_hi": 11.0,
+            "max_loadavg_1m": 24.5, "noisy_host": True,
+        }
+        entry.update(overrides)
+        return entry
+
+    def test_bench_cells_preserve_ci_and_noise(self) -> None:
+        merged = dash.bench_cells_to_map([self._cell()])
+        cell = merged["fib:default"]
+        self.assertAlmostEqual(cell["ci_lo"], 9.0)
+        self.assertAlmostEqual(cell["ci_hi"], 11.0)
+        self.assertAlmostEqual(cell["max_loadavg_1m"], 24.5)
+        self.assertTrue(cell["noisy_host"])
+
+    def test_bench_cells_drop_non_finite_and_missing(self) -> None:
+        merged = dash.bench_cells_to_map([
+            self._cell(benchmark="bad", ci_lo=float("inf"),
+                       ci_hi=float("nan"), max_loadavg_1m=None),
+            self._cell(benchmark="ok"),
+        ])
+        self.assertNotIn("ci_lo", merged["bad:default"])
+        self.assertNotIn("ci_hi", merged["bad:default"])
+        self.assertNotIn("max_loadavg_1m", merged["bad:default"])
+        self.assertIn("ci_lo", merged["ok:default"])
+
+    def test_summary_host_env_extracts_provenance(self) -> None:
+        env = dash.summary_host_env({
+            "environment": {
+                "host": "bench-box", "ncpu": 8, "max_loadavg_1m": 12.5,
+            }
+        })
+        self.assertEqual(env["host"], "bench-box")
+        self.assertEqual(env["ncpu"], 8)
+        self.assertAlmostEqual(env["max_loadavg_1m"], 12.5)
+
+    def test_summary_host_env_drops_missing_and_non_finite(self) -> None:
+        self.assertEqual(dash.summary_host_env({"cells": []}), {})
+        self.assertEqual(dash.summary_host_env({"environment": None}), {})
+        env = dash.summary_host_env({
+            "environment": {
+                "host": "", "ncpu": -1, "max_loadavg_1m": float("inf"),
+            }
+        })
+        self.assertEqual(env, {})
+
+    def test_snapshot_is_noisy_gate(self) -> None:
+        self.assertTrue(dash.snapshot_is_noisy(8, 12.5))
+        self.assertFalse(dash.snapshot_is_noisy(16, 12.5))
+        self.assertFalse(dash.snapshot_is_noisy(None, 12.5))
+        self.assertFalse(dash.snapshot_is_noisy(8, None))
+        self.assertFalse(dash.snapshot_is_noisy(0, 12.5))
+        self.assertFalse(dash.snapshot_is_noisy(True, 12.5))
+
+    def test_ingest_roundtrip_preserves_host_and_cell_noise(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = tmp_path / "perf-history.json"
+            bench = tmp_path / "summary.json"
+            bench.write_text(json.dumps({
+                "environment": {
+                    "host": "bench-box", "ncpu": 8,
+                    "max_loadavg_1m": 12.5, "mean_loadavg_1m": 6.0,
+                },
+                "cells": [self._cell()],
+            }), encoding="utf-8")
+            rc = dash.main([
+                "--history", str(history_path),
+                "--ingest-bench-json", str(bench),
+                "--id", "noisy",
+            ])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            (snap,) = history["snapshots"]
+            self.assertEqual(snap["host"], "bench-box")
+            self.assertEqual(snap["ncpu"], 8)
+            self.assertAlmostEqual(snap["max_loadavg_1m"], 12.5)
+            cell = snap["cells"]["fib:default"]
+            self.assertAlmostEqual(cell["ci_lo"], 9.0)
+            self.assertAlmostEqual(cell["ci_hi"], 11.0)
+            self.assertAlmostEqual(cell["max_loadavg_1m"], 24.5)
+            self.assertTrue(cell["noisy_host"])
+            md = dash.render_markdown(history)
+            self.assertIn("bench-box", md)
+            self.assertIn("[NOISY-HOST]", md)
+            html = dash.render_html(history)
+            self.assertIn("bench-box", html)
+            self.assertIn("[NOISY-HOST]", html)
+
+    def test_ingest_without_environment_stays_backward_compatible(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = tmp_path / "perf-history.json"
+            bench = tmp_path / "summary.json"
+            bench.write_text(json.dumps({
+                "cells": [self._cell(
+                    max_loadavg_1m=None, noisy_host=False,
+                    ci_lo=None, ci_hi=None,
+                )],
+            }), encoding="utf-8")
+            rc = dash.main([
+                "--history", str(history_path),
+                "--ingest-bench-json", str(bench),
+                "--id", "plain",
+            ])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            (snap,) = history["snapshots"]
+            self.assertIsNone(snap["host"])
+            self.assertIsNone(snap["ncpu"])
+            self.assertIsNone(snap["max_loadavg_1m"])
+            md = dash.render_markdown(history)
+            self.assertNotIn("[NOISY-HOST]", md)
+            self.assertNotIn("Host provenance", md)
+            html = dash.render_html(history)
+            self.assertNotIn("[NOISY-HOST]", html)
+            self.assertNotIn("Host provenance", html)
+
+    def test_quiet_host_renders_without_warning(self) -> None:
+        snap = dash.make_snapshot(
+            snapshot_id="q", timestamp="2026-11-10T00:00:00Z",
+            commit="c", label="q",
+            warm={"a:v": {"native_ms": 1.0, "jvm_ms": 2.0, "ratio": 2.0}},
+            cold={}, tier_map={}, host="quiet-box", ncpu=64,
+            max_loadavg_1m=3.25,
+        )
+        history = {
+            "schema_version": 1, "scale": "log10", "snapshots": [snap],
+        }
+        md = dash.render_markdown(history)
+        self.assertIn("quiet-box", md)
+        self.assertNotIn("[NOISY-HOST]", md)
+        html = dash.render_html(history)
+        self.assertIn("quiet-box", html)
+        self.assertNotIn("[NOISY-HOST]", html)
+
+    def test_explicit_quiet_flag_wins_over_recompute_mixed_ncpu(self) -> None:
+        snaps = [
+            dash.make_snapshot(
+                snapshot_id="q4", timestamp="2026-11-10T00:00:00Z",
+                commit="c", label="q4",
+                warm={"a:v": {
+                    "native_ms": 1.0, "jvm_ms": 2.0, "ratio": 2.0}},
+                cold={}, tier_map={}, host="quiet-box", ncpu=4,
+                max_loadavg_1m=6.0, noisy_host=False,
+            ),
+            dash.make_snapshot(
+                snapshot_id="q32", timestamp="2026-11-10T00:00:00Z",
+                commit="c", label="q32",
+                warm={"a:v": {
+                    "native_ms": 1.0, "jvm_ms": 2.0, "ratio": 2.0}},
+                cold={}, tier_map={}, host="quiet-box", ncpu=32,
+                max_loadavg_1m=40.0, noisy_host=False,
+            ),
+        ]
+        for snap in snaps:
+            self.assertTrue(dash.snapshot_is_noisy(
+                snap["ncpu"], snap["max_loadavg_1m"]))
+            self.assertFalse(dash._snapshot_noisy(snap))
+        history = {
+            "schema_version": 1, "scale": "log10", "snapshots": snaps,
+        }
+        for line in dash.host_provenance_lines(snaps):
+            self.assertNotIn("[NOISY-HOST]", line)
+        for item in dash.host_provenance_html_items(snaps):
+            self.assertNotIn("[NOISY-HOST]", item)
+        self.assertNotIn("[NOISY-HOST]", dash.render_markdown(history))
+        self.assertNotIn("[NOISY-HOST]", dash.render_html(history))
+
+
+class WarmColdMergeTests(unittest.TestCase):
+    """Warm/cold merges keep mode-specific CIs and aggregate noise.
+
+    A cold cell must never overwrite the warm ``ci_lo``/``ci_hi`` (which
+    belong to the warm ratio), and ``max_loadavg_1m``/``noisy_host``
+    aggregate via ``max``/``or`` instead of last-write-wins.
+    """
+
+    def _cell(self, mode: str, ratio: float, ci_lo: float,
+              ci_hi: float, load: float, noisy: bool) -> dict:
+        return {
+            "benchmark": "fib", "variant": "default", "mode": mode,
+            "runtime": "temurin", "blocks": 3, "native_blocks": 3,
+            "jvm_blocks": 3, "native_mean_ns": 1_000_000.0,
+            "jvm_mean_ns": 10_000_000.0 * ratio, "ratio": ratio,
+            "classification": "regression", "ci_lo": ci_lo, "ci_hi": ci_hi,
+            "max_loadavg_1m": load, "noisy_host": noisy,
+        }
+
+    def test_cells_to_map_keeps_warm_ci_and_mode_cis(self) -> None:
+        merged = dash.bench_cells_to_map([
+            self._cell("warm-jit", 10.0, 9.0, 11.0, 1.0, False),
+            self._cell("cold-e2e", 20.0, 1.9, 2.1, 24.0, True),
+        ])
+        cell = merged["fib:default"]
+        self.assertAlmostEqual(cell["ratio"], 10.0)
+        self.assertAlmostEqual(cell["cold_ratio"], 20.0)
+        self.assertAlmostEqual(cell["ci_lo"], 9.0)
+        self.assertAlmostEqual(cell["ci_hi"], 11.0)
+        self.assertAlmostEqual(cell["warm_ci_lo"], 9.0)
+        self.assertAlmostEqual(cell["warm_ci_hi"], 11.0)
+        self.assertAlmostEqual(cell["cold_ci_lo"], 1.9)
+        self.assertAlmostEqual(cell["cold_ci_hi"], 2.1)
+        self.assertAlmostEqual(cell["max_loadavg_1m"], 24.0)
+        self.assertTrue(cell["noisy_host"])
+
+    def test_cold_entry_never_overwrites_warm_ci(self) -> None:
+        merged = dash.bench_cells_to_map([
+            self._cell("cold-e2e", 20.0, 1.9, 2.1, 24.0, True),
+            self._cell("warm-jit", 10.0, 9.0, 11.0, 1.0, False),
+        ])
+        cell = merged["fib:default"]
+        self.assertAlmostEqual(cell["ci_lo"], 9.0)
+        self.assertAlmostEqual(cell["ci_hi"], 11.0)
+        self.assertAlmostEqual(cell["cold_ci_lo"], 1.9)
+        self.assertAlmostEqual(cell["max_loadavg_1m"], 24.0)
+        self.assertTrue(cell["noisy_host"])
+
+    def test_cold_only_falls_back_to_cold_ci(self) -> None:
+        merged = dash.bench_cells_to_map([
+            self._cell("cold-e2e", 20.0, 1.9, 2.1, 24.0, True),
+        ])
+        cell = merged["fib:default"]
+        self.assertAlmostEqual(cell["ci_lo"], 1.9)
+        self.assertAlmostEqual(cell["ci_hi"], 2.1)
+        self.assertAlmostEqual(cell["cold_ci_lo"], 1.9)
+        self.assertNotIn("warm_ci_lo", cell)
+
+    def test_build_cells_merges_legacy_mode_dicts(self) -> None:
+        cells = dash.build_cells(
+            {"fib:default": {
+                "native_ms": 1.0, "jvm_ms": 10.0, "ratio": 10.0,
+                "ci_lo": 9.0, "ci_hi": 11.0,
+                "max_loadavg_1m": 1.0, "noisy_host": False,
+            }},
+            {"fib:default": {
+                "native_ms": 1.0, "jvm_ms": 20.0, "ratio": 20.0,
+                "ci_lo": 1.9, "ci_hi": 2.1,
+                "max_loadavg_1m": 24.0, "noisy_host": True,
+            }},
+        )
+        entry = cells["fib:default"]
+        self.assertAlmostEqual(entry["warm_ratio"], 10.0)
+        self.assertAlmostEqual(entry["cold_ratio"], 20.0)
+        self.assertAlmostEqual(entry["ci_lo"], 9.0)
+        self.assertAlmostEqual(entry["ci_hi"], 11.0)
+        self.assertAlmostEqual(entry["warm_ci_lo"], 9.0)
+        self.assertAlmostEqual(entry["warm_ci_hi"], 11.0)
+        self.assertAlmostEqual(entry["cold_ci_lo"], 1.9)
+        self.assertAlmostEqual(entry["cold_ci_hi"], 2.1)
+        self.assertAlmostEqual(entry["max_loadavg_1m"], 24.0)
+        self.assertTrue(entry["noisy_host"])
+
+    def test_snapshot_warm_cold_roundtrip_keeps_missing_cold_ci(self) -> None:
+        snap = dash.make_snapshot(
+            snapshot_id="rt", timestamp="2026-11-10T00:00:00Z",
+            commit="c", label="rt",
+            warm={"fib:default": {
+                "native_ms": 1.0, "jvm_ms": 10.0, "ratio": 10.0,
+                "ci_lo": 9.0, "ci_hi": 11.0,
+            }},
+            cold={"fib:default": {
+                "native_ms": 1.0, "jvm_ms": 20.0, "ratio": 20.0,
+            }},
+            tier_map={}, host="h", ncpu=8, max_loadavg_1m=1.0,
+            noisy_host=False,
+        )
+        entry = snap["cells"]["fib:default"]
+        self.assertAlmostEqual(entry["ci_lo"], 9.0)
+        self.assertIsNone(entry["cold_ci_lo"])
+        self.assertIsNone(entry["cold_ci_hi"])
+        warm, cold = dash._snapshot_warm_cold(snap)
+        self.assertNotIn("ci_lo", cold["fib:default"])
+        self.assertNotIn("ci_hi", cold["fib:default"])
+        rebuilt = dash.build_cells(warm, cold)["fib:default"]
+        self.assertAlmostEqual(rebuilt["ci_lo"], 9.0)
+        self.assertAlmostEqual(rebuilt["ci_hi"], 11.0)
+        self.assertAlmostEqual(rebuilt["warm_ci_lo"], 9.0)
+        self.assertIsNone(rebuilt["cold_ci_lo"])
+        self.assertIsNone(rebuilt["cold_ci_hi"])
+
+    def test_snapshot_warm_cold_keeps_cold_only_legacy_fallback(self) -> None:
+        snap = {"cells": {"fib:default": {
+            "native_cold_ms": 1.0, "jvm_cold_ms": 20.0,
+            "cold_ratio": 20.0, "warm_ratio": None,
+            "ci_lo": 1.9, "ci_hi": 2.1,
+        }}}
+        _, cold = dash._snapshot_warm_cold(snap)
+        rebuilt = dash.build_cells({}, cold)["fib:default"]
+        self.assertAlmostEqual(rebuilt["cold_ci_lo"], 1.9)
+        self.assertAlmostEqual(rebuilt["cold_ci_hi"], 2.1)
+        self.assertAlmostEqual(rebuilt["ci_lo"], 1.9)
+
+    def test_multi_file_ingest_takes_max_load_and_noisy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            warm_json = tmp_path / "warm.json"
+            warm_json.write_text(json.dumps({
+                "environment": {
+                    "host": "bench-box", "ncpu": 8, "max_loadavg_1m": 1.0,
+                },
+                "cells": [self._cell(
+                    "warm-jit", 10.0, 9.0, 11.0, 1.0, False)],
+            }), encoding="utf-8")
+            cold_json = tmp_path / "cold.json"
+            cold_json.write_text(json.dumps({
+                "environment": {
+                    "host": "bench-box", "ncpu": 8, "max_loadavg_1m": 24.0,
+                },
+                "cells": [self._cell(
+                    "cold-e2e", 20.0, 18.0, 22.0, 24.0, True)],
+            }), encoding="utf-8")
+            for order in ([warm_json, cold_json], [cold_json, warm_json]):
+                history_path = tmp_path / "perf-history.json"
+                if history_path.exists():
+                    history_path.unlink()
+                rc = dash.main([
+                    "--history", str(history_path),
+                    "--ingest-bench-json", str(order[0]),
+                    "--ingest-bench-json", str(order[1]),
+                    "--id", "mixed",
+                ])
+                self.assertEqual(rc, 0)
+                history = dash.load_history(history_path)
+                (snap,) = history["snapshots"]
+                self.assertAlmostEqual(snap["max_loadavg_1m"], 24.0)
+                self.assertTrue(snap["noisy_host"])
+                cell = snap["cells"]["fib:default"]
+                self.assertAlmostEqual(cell["warm_ratio"], 10.0)
+                self.assertAlmostEqual(cell["cold_ratio"], 20.0)
+                self.assertAlmostEqual(cell["ci_lo"], 9.0)
+                self.assertAlmostEqual(cell["warm_ci_lo"], 9.0)
+                self.assertAlmostEqual(cell["cold_ci_lo"], 18.0)
+                self.assertAlmostEqual(cell["max_loadavg_1m"], 24.0)
+                self.assertTrue(cell["noisy_host"])
+                md = dash.render_markdown(history)
+                self.assertIn("max_loadavg_1m=24.00", md)
+                self.assertIn("[NOISY-HOST]", md)
+
+
 if __name__ == "__main__":
     unittest.main()

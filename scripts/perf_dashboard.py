@@ -26,6 +26,7 @@ import datetime
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 from pathlib import Path
@@ -284,6 +285,32 @@ def _bench_cell_parts(entry: dict) -> tuple[str, str] | None:
     return (f"{benchmark}:{variant}", kind)
 
 
+def _finite_cell_number(value: object) -> float | None:
+    """Finite numeric cell value as float, else None (bools excluded)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and math.isfinite(value):
+        return float(value)
+    return None
+
+
+def _merge_cell_noise(src: dict, dst: dict) -> None:
+    """Aggregate host-noise telemetry across warm + cold entries.
+
+    ``max_loadavg_1m`` takes ``max(...)`` (ignoring missing/non-finite)
+    and ``noisy_host`` takes boolean ``or``, so a noisy cold fork is
+    never masked by a quiet warm fork (or vice versa).
+    """
+    load = _finite_cell_number(src.get("max_loadavg_1m"))
+    if load is not None:
+        prev = _finite_cell_number(dst.get("max_loadavg_1m"))
+        dst["max_loadavg_1m"] = load if prev is None else max(prev, load)
+    if isinstance(src.get("noisy_host"), bool):
+        dst["noisy_host"] = bool(dst.get("noisy_host", False)) or bool(
+            src["noisy_host"]
+        )
+
+
 def bench_cells_to_map(
     cells: list[dict], runtime: str = "temurin"
 ) -> dict[str, dict[str, float]]:
@@ -292,6 +319,12 @@ def bench_cells_to_map(
     Only paired cells qualify: ``blocks >= 2`` with a strictly positive
     reported ratio and strictly positive means. ``unresolved`` /
     oracle-failed cells are skipped silently (never averaged in).
+
+    Confidence bounds stay mode-specific (``warm_ci_lo/hi`` vs
+    ``cold_ci_lo/hi``); legacy ``ci_lo``/``ci_hi`` track the warm CI when
+    warm is present and are set from cold only as a cold-only fallback,
+    never overwritten by cold. Host-noise telemetry aggregates across
+    modes (``max`` load, ``or`` noise).
     """
     out: dict[str, dict[str, float]] = {}
     for entry in cells:
@@ -331,7 +364,26 @@ def bench_cells_to_map(
         out[cell_id]["jvm_ms" if kind == "warm" else "jvm_cold_ms"] = (
             jvm_ms if kind == "warm" else jvm_ms
         )
-        out[cell_id]["ratio" if kind == "warm" else "cold_ratio"] = float(ratio)
+        if kind == "warm":
+            mode_ci = (("ci_lo", "warm_ci_lo"), ("ci_hi", "warm_ci_hi"))
+        else:
+            mode_ci = (("ci_lo", "cold_ci_lo"), ("ci_hi", "cold_ci_hi"))
+        if kind == "warm":
+            out[cell_id]["ratio"] = float(ratio)
+            for legacy_key, mode_key in mode_ci:
+                bound = _finite_cell_number(entry.get(legacy_key))
+                if bound is not None:
+                    out[cell_id][legacy_key] = bound
+                    out[cell_id][mode_key] = bound
+        else:
+            out[cell_id]["cold_ratio"] = float(ratio)
+            for legacy_key, mode_key in mode_ci:
+                bound = _finite_cell_number(entry.get(legacy_key))
+                if bound is not None:
+                    out[cell_id][mode_key] = bound
+                    if legacy_key not in out[cell_id]:
+                        out[cell_id][legacy_key] = bound
+        _merge_cell_noise(entry, out[cell_id])
     return out
 
 
@@ -385,11 +437,46 @@ def load_tier_map(manifest_path: str | Path = SUITE_MANIFEST) -> dict[str, str]:
     return tiers
 
 
+def _carry_mode_ci(
+    src: dict, dst: dict, *, kind: str
+) -> None:
+    """Carry one mode's CI bounds into a merged cell entry.
+
+    Warm sets both the mode keys (``warm_ci_lo/hi``) and the legacy
+    ``ci_lo``/``ci_hi``; cold sets only ``cold_ci_lo/hi`` plus the legacy
+    keys as a cold-only fallback, never overwriting warm. Explicit mode
+    keys win over legacy keys on the source side (legacy-only sources
+    predate the split and carry the mode's own CI).
+    """
+    legacy_keys = ("ci_lo", "ci_hi")
+    mode_keys = (
+        ("warm_ci_lo", "warm_ci_hi")
+        if kind == "warm"
+        else ("cold_ci_lo", "cold_ci_hi")
+    )
+    for legacy_key, mode_key in zip(legacy_keys, mode_keys):
+        bound = _finite_cell_number(src.get(mode_key))
+        if bound is None:
+            bound = _finite_cell_number(src.get(legacy_key))
+        if bound is None:
+            continue
+        dst[mode_key] = bound
+        if kind == "warm" or dst.get(legacy_key) is None:
+            dst[legacy_key] = bound
+
+
 def build_cells(
     warm: dict[str, dict[str, float]],
     cold: dict[str, dict[str, float]],
 ) -> dict[str, dict[str, float | None]]:
-    """Merge warm + cold maps into the snapshot ``cells`` ledger shape."""
+    """Merge warm + cold maps into the snapshot ``cells`` ledger shape.
+
+    CI bounds stay mode-specific (``warm_ci_lo/hi`` vs ``cold_ci_lo/hi``);
+    ``ci_lo``/``ci_hi`` equal the warm CI when warm is present and fall
+    back to cold otherwise. Host-noise telemetry aggregates across modes
+    (``max`` load, ``or`` noise). No dashboard table renders per-cell
+    CIs today, so no formatter change is needed beyond the split keys.
+    """
     cells: dict[str, dict[str, float | None]] = {}
     for cell_id in sorted(set(warm) | set(cold)):
         entry: dict[str, float | None] = {
@@ -400,6 +487,14 @@ def build_cells(
             "native_cold_ms": None,
             "jvm_cold_ms": None,
             "cold_ratio": None,
+            "ci_lo": None,
+            "ci_hi": None,
+            "warm_ci_lo": None,
+            "warm_ci_hi": None,
+            "cold_ci_lo": None,
+            "cold_ci_hi": None,
+            "max_loadavg_1m": None,
+            "noisy_host": False,
         }
         w = warm.get(cell_id)
         if w is not None:
@@ -407,6 +502,8 @@ def build_cells(
             entry["jvm_warm_ms"] = w["jvm_ms"]
             entry["warm_ratio"] = w["ratio"]
             entry["log10_warm_ratio"] = math.log10(w["ratio"])
+            _carry_mode_ci(w, entry, kind="warm")
+            _merge_cell_noise(w, entry)
         c = cold.get(cell_id)
         if c is not None:
             cold_native = c.get("native_ms", c.get("native_cold_ms"))
@@ -415,6 +512,8 @@ def build_cells(
             entry["native_cold_ms"] = cold_native
             entry["jvm_cold_ms"] = cold_jvm
             entry["cold_ratio"] = cold_ratio
+            _carry_mode_ci(c, entry, kind="cold")
+            _merge_cell_noise(c, entry)
         cells[cell_id] = entry
     return cells
 
@@ -456,6 +555,85 @@ def tier_geomeans(
     return {tier: safe_geomean(vals) for tier, vals in sorted(buckets.items())}
 
 
+def snapshot_is_noisy(
+    ncpu: object, max_loadavg_1m: object
+) -> bool:
+    """True when the 1-minute host load exceeds the CPU count."""
+    if isinstance(ncpu, bool) or isinstance(max_loadavg_1m, bool):
+        return False
+    if not isinstance(ncpu, (int, float)):
+        return False
+    if not isinstance(max_loadavg_1m, (int, float)):
+        return False
+    if not (math.isfinite(ncpu) and math.isfinite(max_loadavg_1m)):
+        return False
+    return ncpu > 0 and max_loadavg_1m > ncpu
+
+
+def summary_host_env(summary: object) -> dict:
+    """Host provenance from a campaign summary.json (tolerant).
+
+    Preserves ``host``, ``ncpu`` and ``max_loadavg_1m`` from
+    ``summary.get("environment", {})`` when present; absent or
+    non-finite values are dropped so snapshots stay backward
+    compatible.
+    """
+    if not isinstance(summary, dict):
+        return {}
+    env = summary.get("environment")
+    if not isinstance(env, dict):
+        return {}
+    out: dict = {}
+    host = env.get("host")
+    if isinstance(host, str) and host.strip():
+        out["host"] = host
+    ncpu = env.get("ncpu")
+    if (
+        isinstance(ncpu, (int, float))
+        and not isinstance(ncpu, bool)
+        and math.isfinite(ncpu)
+        and ncpu > 0
+    ):
+        out["ncpu"] = ncpu
+    max_load = env.get("max_loadavg_1m")
+    if (
+        isinstance(max_load, (int, float))
+        and not isinstance(max_load, bool)
+        and math.isfinite(max_load)
+    ):
+        out["max_loadavg_1m"] = float(max_load)
+    return out
+
+
+def _merge_bench_env(accum: dict, file_env: dict) -> bool:
+    """Fold one ingested summary's host env into the snapshot env.
+
+    ``max_loadavg_1m`` takes ``max(...)`` across files so a noisy file is
+    never masked by an earlier quiet one; ``host``/``ncpu`` keep the
+    first present value. Returns this file's host-noise verdict,
+    recomputed against its own ``ncpu`` (falling back to the accumulator,
+    then ``os.cpu_count()``).
+    """
+    for env_key, env_val in file_env.items():
+        if env_key == "max_loadavg_1m":
+            prev = _finite_cell_number(accum.get("max_loadavg_1m"))
+            if prev is None:
+                accum["max_loadavg_1m"] = float(env_val)
+            else:
+                accum["max_loadavg_1m"] = max(prev, float(env_val))
+        else:
+            accum.setdefault(env_key, env_val)
+    ncpu = file_env.get("ncpu", accum.get("ncpu"))
+    if not (
+        isinstance(ncpu, (int, float)) and not isinstance(ncpu, bool)
+    ):
+        try:
+            ncpu = os.cpu_count()
+        except (AttributeError, NotImplementedError, OSError):
+            ncpu = None
+    return snapshot_is_noisy(ncpu, file_env.get("max_loadavg_1m"))
+
+
 def make_snapshot(
     *,
     snapshot_id: str,
@@ -466,6 +644,10 @@ def make_snapshot(
     cold: dict[str, dict[str, float]],
     tier_map: dict[str, str] | None = None,
     method: dict | None = None,
+    host: str | None = None,
+    ncpu: int | float | None = None,
+    max_loadavg_1m: float | None = None,
+    noisy_host: bool | None = None,
 ) -> dict:
     """Assemble a snapshot object for the history ledger."""
     tiers = tier_map if tier_map is not None else load_tier_map()
@@ -482,12 +664,16 @@ def make_snapshot(
     ]
     warm_stats = summarize_ratios([float(r) for r in warm_ratios])
     cold_stats = summarize_ratios([float(r) for r in cold_ratios])
-    return {
+    snapshot: dict = {
         "id": snapshot_id,
         "timestamp": timestamp,
         "commit": commit,
         "label": label,
         "method": method or {},
+        "host": host,
+        "ncpu": ncpu,
+        "max_loadavg_1m": max_loadavg_1m,
+        "noisy_host": noisy_host,
         "suite_summary": {
             "paired_cells": warm_stats["count"],
             "geomean_warm_ratio": warm_stats["geomean"],
@@ -508,6 +694,7 @@ def make_snapshot(
         },
         "cells": cells,
     }
+    return snapshot
 
 
 # --------------------------------------------------------------------------
@@ -801,6 +988,62 @@ def ascii_log_chart(
         _ASCII_WIDTH = saved
 
 
+def _snapshot_noisy(snap: dict) -> bool:
+    """Snapshot-level host-noise verdict: stored flag or recompute.
+
+    An explicit boolean ``noisy_host`` is honored directly; the recompute
+    from ``max_loadavg_1m``/``ncpu`` covers only snapshots that predate
+    the flag (absent or ``None``).
+    """
+    noisy = snap.get("noisy_host")
+    if isinstance(noisy, bool):
+        return noisy
+    return snapshot_is_noisy(snap.get("ncpu"), snap.get("max_loadavg_1m"))
+
+
+def host_provenance_lines(snapshots: list[dict]) -> list[str]:
+    """Per-snapshot host/noise lines (empty when no host data)."""
+    lines = []
+    for snap in snapshots:
+        host = snap.get("host")
+        ncpu = snap.get("ncpu")
+        max_load = snap.get("max_loadavg_1m")
+        if host is None and ncpu is None and max_load is None:
+            continue
+        parts = [f"`{snap.get('id')}`: host `{host or 'unknown'}`"]
+        if isinstance(ncpu, (int, float)) and not isinstance(ncpu, bool):
+            parts.append(f"ncpu={ncpu:g}")
+        if isinstance(max_load, (int, float)) and not isinstance(max_load, bool):
+            parts.append(f"max_loadavg_1m={max_load:.2f}")
+        if _snapshot_noisy(snap):
+            parts.append("**[NOISY-HOST]**")
+        lines.append("- " + ", ".join(parts))
+    return lines
+
+
+def host_provenance_html_items(snapshots: list[dict]) -> list[str]:
+    """Per-snapshot host/noise list items (empty when no host data)."""
+    items = []
+    for snap in snapshots:
+        host = snap.get("host")
+        ncpu = snap.get("ncpu")
+        max_load = snap.get("max_loadavg_1m")
+        if host is None and ncpu is None and max_load is None:
+            continue
+        bits = [
+            f"<code>{xml_escape(str(snap.get('id')))}</code>: "
+            f"host <code>{xml_escape(str(host or 'unknown'))}</code>"
+        ]
+        if isinstance(ncpu, (int, float)) and not isinstance(ncpu, bool):
+            bits.append(f"ncpu={ncpu:g}")
+        if isinstance(max_load, (int, float)) and not isinstance(max_load, bool):
+            bits.append(f"max_loadavg_1m={max_load:.2f}")
+        if _snapshot_noisy(snap):
+            bits.append("<strong>[NOISY-HOST]</strong>")
+        items.append("<li>" + ", ".join(bits) + "</li>")
+    return items
+
+
 def _mermaid_short(cell_id: str) -> str:
     family, _, variant = cell_id.partition(":")
     return family if variant == "default" else cell_id
@@ -1007,6 +1250,11 @@ def render_markdown(history: dict) -> str:
             f"{fmt_log10(summary.get('log10_geomean_warm_ratio'))} | "
             f"{fmt_ratio(summary.get('geomean_cold_ratio'))} |"
         )
+    provenance = host_provenance_lines(snapshots)
+    if provenance:
+        out += ["## Host provenance", ""]
+        out += provenance
+        out += [""]
     out += ["", "## Longitudinal trend (log10 geomean)", "", mermaid_trend_chart(snapshots), ""]
     if len(snapshots) >= 2:
         old, new = snapshots[0], snapshots[-1]
@@ -1432,6 +1680,13 @@ def render_html(history: dict) -> str:
         '<span class="swatch" style="background:#6b7280"></span>'
         "cold-e2e geomean · y-axis labels: 1x, 2x, 5x, 10x, …</p>",
     ]
+    if host_provenance_html_items(snapshots):
+        parts.append("<h2>Host provenance</h2>")
+        parts.append(
+            "<ul>"
+            + "".join(host_provenance_html_items(snapshots))
+            + "</ul>"
+        )
     if len(snapshots) >= 2:
         old, new = snapshots[0], snapshots[-1]
         old_summary = old.get("suite_summary", {})
@@ -1519,6 +1774,29 @@ def render_html(history: dict) -> str:
 # CLI
 # --------------------------------------------------------------------------
 
+_OPT_CELL_KEYS = (
+    "ci_lo", "ci_hi", "warm_ci_lo", "warm_ci_hi",
+    "cold_ci_lo", "cold_ci_hi", "max_loadavg_1m", "noisy_host",
+)
+
+
+def _carry_optional_cell_keys(
+    src: dict, dst: dict
+) -> dict:
+    """Copy finite/present optional keys (CI bounds, host-noise flags).
+
+    Carries both legacy (``ci_lo``/``ci_hi``) and mode-specific
+    (``warm_ci_lo/hi``, ``cold_ci_lo/hi``) bounds so warm/cold splits and
+    snapshot round-trips preserve each mode's CI; the merged-cell
+    assembly itself stays mode-aware via :py:func:`_carry_mode_ci` and
+    :py:func:`_merge_cell_noise`.
+    """
+    for opt_key in _OPT_CELL_KEYS:
+        if opt_key in src:
+            dst[opt_key] = src[opt_key]
+    return dst
+
+
 def _split_bench_map(
     merged: dict[str, dict[str, float]],
 ) -> tuple[dict[str, dict[str, float]], dict[str, dict[str, float]]]:
@@ -1526,17 +1804,17 @@ def _split_bench_map(
     cold: dict[str, dict[str, float]] = {}
     for cell_id, entry in merged.items():
         if "ratio" in entry:
-            warm[cell_id] = {
+            warm[cell_id] = _carry_optional_cell_keys(entry, {
                 "native_ms": entry["native_ms"],
                 "jvm_ms": entry["jvm_ms"],
                 "ratio": entry["ratio"],
-            }
+            })
         if "cold_ratio" in entry:
-            cold[cell_id] = {
+            cold[cell_id] = _carry_optional_cell_keys(entry, {
                 "native_ms": entry.get("native_cold_ms", entry.get("native_ms", 0.0)),
                 "jvm_ms": entry.get("jvm_cold_ms", entry.get("jvm_ms", 0.0)),
                 "ratio": entry["cold_ratio"],
-            }
+            })
     return warm, cold
 
 
@@ -1545,17 +1823,31 @@ def _snapshot_warm_cold(snapshot: dict) -> tuple[dict, dict]:
     cold: dict[str, dict[str, float]] = {}
     for cell_id, entry in (snapshot.get("cells") or {}).items():
         if isinstance(entry.get("warm_ratio"), (int, float)):
-            warm[cell_id] = {
+            warm[cell_id] = _carry_optional_cell_keys(entry, {
                 "native_ms": entry.get("native_warm_ms") or 0.0,
                 "jvm_ms": entry.get("jvm_warm_ms") or 0.0,
                 "ratio": float(entry["warm_ratio"]),
-            }
+            })
         if isinstance(entry.get("cold_ratio"), (int, float)):
-            cold[cell_id] = {
+            cold_entry = {
                 "native_ms": entry.get("native_cold_ms") or 0.0,
                 "jvm_ms": entry.get("jvm_cold_ms") or 0.0,
                 "ratio": float(entry["cold_ratio"]),
             }
+            for opt_key in _OPT_CELL_KEYS:
+                if opt_key in ("ci_lo", "ci_hi"):
+                    continue
+                if opt_key in entry:
+                    cold_entry[opt_key] = entry[opt_key]
+            # Legacy ci_lo/ci_hi hold the warm CI whenever warm is present,
+            # so fall back to them only for cold-only legacy entries that
+            # predate the split (no "cold_ci_lo" key and no warm ratio).
+            if "cold_ci_lo" not in entry and entry.get("warm_ratio") is None:
+                if "ci_lo" in entry:
+                    cold_entry["ci_lo"] = entry["ci_lo"]
+                if "ci_hi" in entry:
+                    cold_entry["ci_hi"] = entry["ci_hi"]
+            cold[cell_id] = cold_entry
     return warm, cold
 
 
@@ -1629,9 +1921,19 @@ def main(argv: list[str] | None = None) -> int:
         else:
             warm, cold = {}, {}
         sources = []
+        bench_env: dict = {}
+        bench_noisy = False
         for bench_path in args.ingest_bench_json:
             cells = load_bench_cells(bench_path)
             sources.append(str(bench_path))
+            try:
+                bench_raw = json.loads(Path(bench_path).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                bench_raw = {}
+            bench_noisy = (
+                _merge_bench_env(bench_env, summary_host_env(bench_raw))
+                or bench_noisy
+            )
             # Sequential invalidation: each file in order clears its
             # failed/unresolved cells before applying its accepted cells,
             # so batched ingests match sequential single-file runs.
@@ -1643,6 +1945,12 @@ def main(argv: list[str] | None = None) -> int:
             file_warm, file_cold = _split_bench_map(bench_cells_to_map(cells))
             warm.update(file_warm)
             cold.update(file_cold)
+        if existing is not None:
+            for env_key in ("host", "ncpu", "max_loadavg_1m"):
+                if env_key not in bench_env and existing.get(env_key) is not None:
+                    bench_env[env_key] = existing[env_key]
+            if existing.get("noisy_host") is True:
+                bench_noisy = True
         snapshot = make_snapshot(
             snapshot_id=args.id,
             timestamp=args.timestamp or utc_now_iso(),
@@ -1651,6 +1959,10 @@ def main(argv: list[str] | None = None) -> int:
             warm=warm,
             cold=cold,
             method={"sources": sources},
+            host=bench_env.get("host"),
+            ncpu=bench_env.get("ncpu"),
+            max_loadavg_1m=bench_env.get("max_loadavg_1m"),
+            noisy_host=bench_noisy if bench_env else None,
         )
         if existing is not None and "nofib_summary" in existing:
             snapshot["nofib_summary"] = existing["nofib_summary"]

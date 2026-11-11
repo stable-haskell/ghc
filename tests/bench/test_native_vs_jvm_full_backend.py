@@ -77,7 +77,8 @@ class RuntimeArgvTests(unittest.TestCase):
     def test_jar_main_flags_present(self) -> None:
         argv = runner.jvm_runtime_argv("java", Path("/tmp/p.jar"), "native")
         self.assertIn("-Xrs", argv)
-        self.assertIn("-Dghcjvm.reexec.granted=1", argv)
+        self.assertIn("-Dghcjvm.reexec.xrs=true", argv)
+        self.assertNotIn("-Dghcjvm.reexec.granted=1", argv)
         self.assertIn("--enable-native-access=ALL-UNNAMED", argv)
         self.assertIn("-Dghcjvm.allowUserFfi=true", argv)
         self.assertIn("-Xmx1g", argv)
@@ -86,6 +87,152 @@ class RuntimeArgvTests(unittest.TestCase):
     def test_pure_profile_keeps_ffi_false(self) -> None:
         argv = runner.jvm_runtime_argv("java", Path("/tmp/p.jar"), "pure")
         self.assertIn("-Dghcjvm.allowUserFfi=false", argv)
+
+
+class ReexecBypassArgvTests(unittest.TestCase):
+    """In-process launches preserve Reexec-owned JVM ergonomics.
+
+    Bypassing Reexec via ``-Dghcjvm.reexec.xrs=true`` skips its
+    owned-TMPDIR forwarding and JIT/CPU defaults, so the harness pins an
+    explicit resolved private ``-Djava.io.tmpdir`` plus
+    ``-XX:-DontCompileHugeMethods`` and ``-XX:ActiveProcessorCount=4``.
+    """
+
+    def test_ergonomics_flags_present_before_jar(self) -> None:
+        argv = runner.jvm_runtime_argv("java", Path("/tmp/p.jar"), "native")
+        self.assertIn("-XX:-DontCompileHugeMethods", argv)
+        self.assertIn("-XX:ActiveProcessorCount=4", argv)
+        jar_at = argv.index("-jar")
+        self.assertLess(argv.index("-XX:-DontCompileHugeMethods"), jar_at)
+        self.assertLess(argv.index("-XX:ActiveProcessorCount=4"), jar_at)
+
+    def test_explicit_overrides_are_never_duplicated(self) -> None:
+        argv = runner.with_reexec_jvm_defaults([
+            "java", "-XX:+DontCompileHugeMethods",
+            "-XX:ActiveProcessorCount=8",
+        ])
+        self.assertIn("-XX:+DontCompileHugeMethods", argv)
+        self.assertNotIn("-XX:-DontCompileHugeMethods", argv)
+        self.assertIn("-XX:ActiveProcessorCount=8", argv)
+        self.assertNotIn("-XX:ActiveProcessorCount=4", argv)
+
+    def test_private_tmpdir_is_resolved_0700(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            out_dir.mkdir()
+            tmpdir = runner.ensure_private_jvm_tmpdir(out_dir)
+            self.assertTrue(tmpdir.is_dir())
+            self.assertEqual(tmpdir, tmpdir.resolve())
+            self.assertEqual(os.stat(tmpdir).st_mode & 0o777, 0o700)
+
+    def test_tmpdir_flag_present_and_resolved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = runner.ensure_private_jvm_tmpdir(Path(tmp), "jvm-tmp")
+            argv = runner.jvm_runtime_argv(
+                "java", Path("/tmp/p.jar"), "native", tmpdir=tmpdir
+            )
+            tmp_flags = [
+                a for a in argv if a.startswith("-Djava.io.tmpdir=")
+            ]
+            self.assertEqual(len(tmp_flags), 1)
+            self.assertEqual(tmp_flags[0], f"-Djava.io.tmpdir={tmpdir}")
+            self.assertLess(
+                argv.index(tmp_flags[0]), argv.index("-jar")
+            )
+
+    def test_no_literal_work_template_without_sandbox(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = runner.ensure_private_jvm_tmpdir(Path(tmp))
+            argv = runner.jvm_runtime_argv(
+                "java", Path("/tmp/p.jar"), "native", tmpdir=tmpdir
+            )
+            self.assertNotIn("{work}", " ".join(argv))
+
+    def test_run_cold_cell_uses_private_tmpdir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            program = out_dir / "program.jar"
+            program.write_bytes(b"fake-jar")
+            captured_cold: dict[str, list[str]] = {}
+
+            def fake_run(argv: list[str], **kwargs) -> object:
+                captured_cold["argv"] = list(argv)
+                return mock.Mock(
+                    wall_ns=1_000_000, user_cpu_ns=100, system_cpu_ns=50,
+                    peak_rss_bytes=1024, exit_kind="exit", exit_code=0,
+                    censored=False, stdout=b"out", stderr=b"",
+                )
+
+            cell = {"id": "tail-sum", "variant": "int64"}
+            with mock.patch.object(
+                runner, "run_supervised", side_effect=fake_run
+            ):
+                samples = runner.run_cold_cell(
+                    cell, runtime="temurin", program=program, java="java",
+                    forks=1, seed_base=0, extra_args=[], timeout_s=30.0,
+                    out_dir=out_dir, profile="native",
+                )
+            self.assertEqual(len(samples), 1)
+            tmp_flags = [
+                a for a in captured_cold["argv"]
+                if a.startswith("-Djava.io.tmpdir=")
+            ]
+            self.assertEqual(len(tmp_flags), 1)
+            claimed = Path(tmp_flags[0].split("=", 1)[1])
+            self.assertEqual(claimed, claimed.resolve())
+            self.assertTrue(claimed.is_dir())
+            self.assertEqual(os.stat(claimed).st_mode & 0o777, 0o700)
+            self.assertIn(
+                "-XX:-DontCompileHugeMethods", captured_cold["argv"]
+            )
+            self.assertIn(
+                "-XX:ActiveProcessorCount=4", captured_cold["argv"]
+            )
+
+    def test_run_warm_cell_uses_private_tmpdir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            program = out_dir / "program.jar"
+            program.write_bytes(b"fake-jar")
+            captured: dict[str, list[str]] = {}
+
+            def fake_run(argv: list[str], **kwargs) -> object:
+                captured["argv"] = list(argv)
+                return mock.Mock(
+                    exit_kind="exit", user_cpu_ns=100, system_cpu_ns=50,
+                    peak_rss_bytes=1024,
+                )
+
+            cell_label = "tail-sum-int64-temurin-warm"
+            metrics = out_dir / "metrics" / f"{cell_label}.json"
+            metrics.parent.mkdir(parents=True, exist_ok=True)
+            metrics.write_text(
+                "sample wall_ns=1000000 result=1 seed=1\n"
+                "sample wall_ns=1100000 result=1 seed=2\n",
+                encoding="utf-8",
+            )
+            cell = {"id": "tail-sum", "variant": "int64"}
+            with mock.patch.object(
+                runner, "run_supervised", side_effect=fake_run
+            ):
+                records, diagnostics = runner.run_warm_cell(
+                    cell, runtime="temurin", program=program, java="java",
+                    warmup=0, iterations=2, seed_base=1, timeout_s=30.0,
+                    out_dir=out_dir, cell_label=cell_label,
+                    extra_args=[], profile="native",
+                )
+            self.assertTrue(diagnostics["metrics_ok"])
+            self.assertEqual(len(records), 2)
+            tmp_flags = [
+                a for a in captured["argv"]
+                if a.startswith("-Djava.io.tmpdir=")
+            ]
+            self.assertEqual(len(tmp_flags), 1)
+            claimed = Path(tmp_flags[0].split("=", 1)[1])
+            self.assertTrue(claimed.is_dir())
+            self.assertEqual(os.stat(claimed).st_mode & 0o777, 0o700)
+            self.assertIn("-XX:-DontCompileHugeMethods", captured["argv"])
+            self.assertIn("-XX:ActiveProcessorCount=4", captured["argv"])
 
 
 class SummarizeFilterTests(unittest.TestCase):
