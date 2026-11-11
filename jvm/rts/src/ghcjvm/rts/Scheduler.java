@@ -187,7 +187,15 @@ public final class Scheduler implements Waker {
    */
   public final AsyncHarness async;
   public final SparkPool sparks;
-  /** All fibers ever spawned (shutdown outcomes; O2-6). */
+  /**
+   * Live fibers plus retained-DONE fibers plus DONE fibers no collection has
+   * yet classified (shutdown outcomes; O2-6). A DONE fiber whose last
+   * published collection left it unretained is evicted eagerly by {@link
+   * #censusPublish}, so repeated {@link #censusEligibleSnapshot} scans stay
+   * proportional to live/retained threads and evicted fibers (referenced by
+   * nothing else) become GC-reclaimable. Never holds stale run-queue
+   * membership for evicted fibers (eviction dequeues).
+   */
   private final List<Fiber> registry = new ArrayList<>();
   /**
    * Program that owns this scheduler's run (Goal 0024 weak family).
@@ -216,7 +224,9 @@ public final class Scheduler implements Waker {
    * Identity-keyed (==, never equals); absent means eligible. Guarded by
    * {@link RtsLock#LOCK}. Never a pass root: {@link ThreadCensus} publishes
    * here, {@link ThreadObserveOps} reads through {@link
-   * #censusEligibleSnapshot}, and the registry itself is never pruned.
+   * #censusEligibleSnapshot}, and published-unretained DONE fibers are
+   * evicted from the registry by {@link #censusPublish} (never retained
+   * here or there).
    */
   private final Map<Fiber, Boolean> censusEligibility = new IdentityHashMap<>();
   /**
@@ -360,7 +370,10 @@ public final class Scheduler implements Waker {
    * M1 census accessor: spawn-ordered census-eligible fibers. Every
    * registered fiber starts eligible and all non-DONE fibers stay eligible;
    * only a DONE fiber whose last published collection left it unretained is
-   * excluded. Takes {@link RtsLock#LOCK}; the registry is never pruned here.
+   * excluded. Takes {@link RtsLock#LOCK}. The registry holds only live,
+   * retained-DONE, and not-yet-classified fibers ({@link #censusPublish}
+   * evicts published-unretained DONE fibers eagerly), so repeated scans are
+   * proportional to the eligible set, never to completed history.
    */
   List<Fiber> censusEligibleSnapshot() {
     synchronized (RtsLock.LOCK) {
@@ -393,6 +406,14 @@ public final class Scheduler implements Waker {
    * true, a fiber captured non-DONE resets to eligible, and uncaptured fibers
    * keep their prior eligibility.
    *
+   * <p>W5-3 eager prune: a fiber captured DONE with {@code retained[i]} false
+   * is additionally evicted from the registry (plus its eligibility entry and
+   * any stale run-queue membership): it is semantically dead and published
+   * unretained, so no later census can list it and no census structure
+   * retains it (INV-HEAP-002/003: the census never confers liveness). The
+   * eviction is part of the same atomic section, so a superseded generation
+   * or failed validation still mutates nothing.
+   *
    * @return {@code true} exactly when the census changed
    * @throws NullPointerException when {@code snap} or {@code retained} is null
    * @throws IllegalArgumentException when the evidence lengths disagree or an
@@ -422,12 +443,34 @@ public final class Scheduler implements Waker {
           throw new IllegalArgumentException("censusPublish: null owner at " + i);
         }
         if (fibers.get(i).state == FiberState.DONE) {
-          censusEligibility.put(f, retained[i]);
+          if (retained[i]) {
+            censusEligibility.put(f, true);
+          } else {
+            evictDeadLocked(f);
+          }
         } else {
           censusEligibility.remove(f);
         }
       }
       return true;
+    }
+  }
+
+  /**
+   * Eager prune of one published-unretained DONE fiber (W5-3). Caller holds
+   * {@link RtsLock#LOCK}. Drops the registry entry, the eligibility entry
+   * (absent would read eligible, and a stale explicit-false key would
+   * strongly retain the fiber through the map), and any stale run-queue
+   * membership (DONE fibers are never re-enqueued: {@link #ready} refuses
+   * DONE, and migration never queues DONE). Idempotent: fibers already
+   * absent are simply unlinked.
+   */
+  private void evictDeadLocked(Fiber f) {
+    censusEligibility.remove(f);
+    registry.remove(f);
+    int q = f.runQueueCap;
+    if (q >= 0 && q < caps.size() && caps.get(q).runq.remove(f)) {
+      f.runQueueCap = -1;
     }
   }
 
