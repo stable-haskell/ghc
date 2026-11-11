@@ -54,9 +54,14 @@ public final class MVar implements Blocker {
 
   private int state = EMPTY;
   private Object value;
-  private final ArrayDeque<Waiter> takeQ = new ArrayDeque<>();
-  private final ArrayDeque<Waiter> putQ = new ArrayDeque<>();
-  private final ArrayDeque<Waiter> readQ = new ArrayDeque<>();
+  // Wave 7: waiter queues are lazy — an uncontended MVar holds no queue
+  // objects at all (each ArrayDeque would otherwise allocate an Object[16]
+  // on construction). Queues are allocated on first enqueue via the
+  // takeQueue()/putQueue()/readQueue() helpers under synchronized (this);
+  // every emptiness check is null-safe so the fast paths never allocate.
+  private ArrayDeque<Waiter> takeQ;
+  private ArrayDeque<Waiter> putQ;
+  private ArrayDeque<Waiter> readQ;
   private final List<String> trace;
   private final AtomicLong nextEdge = new AtomicLong(1L);
   /** Queue {@link #link} targets under {@link RtsLock#LOCK}. */
@@ -82,6 +87,97 @@ public final class MVar implements Blocker {
     if (trace != StmTxn.NO_TRACE) {
       trace.add(event);
     }
+  }
+
+  // ------------------------------------------------------- lazy waiter queues
+  //
+  // Callers hold synchronized (this) (fast paths) or the RtsLock →
+  // per-MVar nesting (slow paths); the queues below are only touched under
+  // one of those, so lazy allocation needs no extra synchronization. Queue
+  // entries are removed eagerly on cancel, so a non-empty queue holds only
+  // live waiters and poll helpers need no validity filter.
+
+  /** Allocate-on-first-enqueue accessors (caller holds the monitor). */
+  private ArrayDeque<Waiter> takeQueue() {
+    if (takeQ == null) {
+      takeQ = new ArrayDeque<>();
+    }
+    return takeQ;
+  }
+
+  private ArrayDeque<Waiter> putQueue() {
+    if (putQ == null) {
+      putQ = new ArrayDeque<>();
+    }
+    return putQ;
+  }
+
+  private ArrayDeque<Waiter> readQueue() {
+    if (readQ == null) {
+      readQ = new ArrayDeque<>();
+    }
+    return readQ;
+  }
+
+  /** True when at least one taker is queued (null-safe; never allocates). */
+  private boolean hasTakeWaiters() {
+    return takeQ != null && !takeQ.isEmpty();
+  }
+
+  /** True when at least one putter is queued (null-safe; never allocates). */
+  private boolean hasPutWaiters() {
+    return putQ != null && !putQ.isEmpty();
+  }
+
+  /** True when at least one reader is queued (null-safe; never allocates). */
+  private boolean hasReadWaiters() {
+    return readQ != null && !readQ.isEmpty();
+  }
+
+  /** True when no waiter is queued anywhere (null-safe; never allocates). */
+  private boolean queuesEmpty() {
+    return !hasTakeWaiters() && !hasPutWaiters() && !hasReadWaiters();
+  }
+
+  /** Null-safe head poll of the taker queue. */
+  private Waiter pollValidTaker() {
+    return takeQ == null ? null : takeQ.pollFirst();
+  }
+
+  /** Null-safe head poll of the putter queue. */
+  private Waiter pollValidPutter() {
+    return putQ == null ? null : putQ.pollFirst();
+  }
+
+  private static boolean unlink(ArrayDeque<Waiter> q, Fiber fiber, Object token) {
+    if (q == null) {
+      return false;
+    }
+    for (var it = q.iterator(); it.hasNext(); ) {
+      Waiter w = it.next();
+      if (w.fiber == fiber && (token == null || w.edge == token)) {
+        it.remove();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean unlinkAny(ArrayDeque<Waiter> q, Fiber fiber) {
+    if (q == null) {
+      return false;
+    }
+    for (var it = q.iterator(); it.hasNext(); ) {
+      if (it.next().fiber == fiber) {
+        it.remove();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static int queueSize(ArrayDeque<Waiter> q) {
+    return q == null ? 0 : q.size();
   }
 
   public boolean isFull() {
@@ -150,16 +246,7 @@ public final class MVar implements Blocker {
     }
   }
 
-  private static boolean unlink(ArrayDeque<Waiter> q, Fiber fiber, Object token) {
-    for (var it = q.iterator(); it.hasNext(); ) {
-      Waiter w = it.next();
-      if (w.fiber == fiber && (token == null || w.edge == token)) {
-        it.remove();
-        return true;
-      }
-    }
-    return false;
-  }
+  // (unlink lives with the lazy-queue helpers above.)
 
   /**
    * Put. Blocks the fiber when full. Value to put is {@code f.r[1]}.
@@ -176,8 +263,7 @@ public final class MVar implements Blocker {
   public int put(Fiber f) {
     Object v = f.r[1];
     synchronized (this) {
-      if ((int) STATE.getAcquire(this) == EMPTY
-          && takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()) {
+      if ((int) STATE.getAcquire(this) == EMPTY && queuesEmpty()) {
         value = v;
         STATE.setRelease(this, FULL);
         note("mvar-put");
@@ -192,7 +278,7 @@ public final class MVar implements Blocker {
           consumePut(f);
           return Abi.CONTINUE;
         }
-        return parkLocked(f, putQ, false, "mvar-block-put");
+        return parkLocked(f, putQueue(), false, "mvar-block-put");
       }
     }
   }
@@ -220,8 +306,7 @@ public final class MVar implements Blocker {
     // monitor only. O2T-4 ordering is preserved: the acquire CAS observes the
     // release publish, so the payload read below sees the put value.
     synchronized (this) {
-      if (takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()
-          && STATE.compareAndSet(this, FULL, EMPTY)) {
+      if (queuesEmpty() && STATE.compareAndSet(this, FULL, EMPTY)) {
         Object v = value;
         value = null;
         f.r[0] = v;
@@ -246,7 +331,7 @@ public final class MVar implements Blocker {
           f.r[0] = null;
           f.r[1] = this;
         }
-        return parkLocked(f, takeQ, false, "mvar-block-take");
+        return parkLocked(f, takeQueue(), false, "mvar-block-take");
       }
     }
   }
@@ -256,8 +341,7 @@ public final class MVar implements Blocker {
     // monitor only. Reads never consume, so concurrent fast readers each
     // observe the same published payload.
     synchronized (this) {
-      if ((int) STATE.getAcquire(this) == FULL
-          && takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()) {
+      if ((int) STATE.getAcquire(this) == FULL && queuesEmpty()) {
         f.r[0] = value;
         f.r[1] = null;
         note("mvar-read");
@@ -277,7 +361,7 @@ public final class MVar implements Blocker {
           f.r[0] = null;
           f.r[1] = this;
         }
-        return parkLocked(f, readQ, true, "mvar-block-read");
+        return parkLocked(f, readQueue(), true, "mvar-block-read");
       }
     }
   }
@@ -287,7 +371,7 @@ public final class MVar implements Blocker {
     // W4-6: waiter-free tryPut under the per-MVar monitor only. Any waiter
     // present falls through so the slow path can serve the GHC hand-off.
     synchronized (this) {
-      if (takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()) {
+      if (queuesEmpty()) {
         int st = (int) STATE.getAcquire(this);
         if (st == EMPTY) {
           value = v;
@@ -323,9 +407,19 @@ public final class MVar implements Blocker {
   }
 
   public int tryTake(Fiber f) {
-    // W4-6: waiter-free tryTake under the per-MVar monitor only.
+    // W4-6: waiter-free tryTake under the per-MVar monitor only. Wave 7: an
+    // acquire pre-check for EMPTY skips the wasted FULL→EMPTY compareAndSet
+    // RMW (cache-line write) on the empty fast path. Every mutator publishes
+    // state under this same monitor, so acquire-then-CAS under the monitor
+    // observes exactly what the unconditional CAS would; the acquire/CAS
+    // ordering on the non-empty path is unchanged (ADR 0013 / O2T-4).
     synchronized (this) {
-      if (takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()) {
+      if (queuesEmpty()) {
+        if ((int) STATE.getAcquire(this) == EMPTY) {
+          f.w[0] = 0;
+          note("mvar-try-take-fail");
+          return Abi.CONTINUE;
+        }
         if (STATE.compareAndSet(this, FULL, EMPTY)) {
           f.r[0] = value;
           value = null;
@@ -364,7 +458,7 @@ public final class MVar implements Blocker {
   public int tryRead(Fiber f) {
     // W4-6: waiter-free tryRead under the per-MVar monitor only.
     synchronized (this) {
-      if (takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()) {
+      if (queuesEmpty()) {
         if ((int) STATE.getAcquire(this) == FULL) {
           f.r[0] = value;
           f.w[0] = 1;
@@ -398,7 +492,7 @@ public final class MVar implements Blocker {
    */
   private void putIntoEmptyLocked(Object v) {
     wakeAll(readQ, v);
-    Waiter taker = takeQ.pollFirst();
+    Waiter taker = pollValidTaker();
     if (taker != null) {
       // Hand off without publishing FULL — cell stays EMPTY.
       note("mvar-put");
@@ -419,7 +513,7 @@ public final class MVar implements Blocker {
    * putter.
    */
   private void wakePutterLocked() {
-    Waiter putter = putQ.pollFirst();
+    Waiter putter = pollValidPutter();
     if (putter == null) {
       return;
     }
@@ -465,19 +559,11 @@ public final class MVar implements Blocker {
     }
   }
 
-  private static boolean unlinkAny(ArrayDeque<Waiter> q, Fiber fiber) {
-    for (var it = q.iterator(); it.hasNext(); ) {
-      if (it.next().fiber == fiber) {
-        it.remove();
-        return true;
-      }
-    }
-    return false;
-  }
+  // (unlinkAny lives with the lazy-queue helpers above.)
 
   public int waiters() {
     synchronized (RtsLock.LOCK) {
-      return takeQ.size() + putQ.size() + readQ.size();
+      return queueSize(takeQ) + queueSize(putQ) + queueSize(readQ);
     }
   }
 
@@ -513,8 +599,11 @@ public final class MVar implements Blocker {
     return Abi.BLOCK;
   }
 
-  /** Caller holds {@link RtsLock#LOCK}. */
+  /** Caller holds {@link RtsLock#LOCK}. Null-safe: a lazy queue may not exist yet. */
   private void wakeAll(ArrayDeque<Waiter> q, Object v) {
+    if (q == null) {
+      return;
+    }
     Waiter w;
     while ((w = q.pollFirst()) != null) {
       postHandOff(w, v);
