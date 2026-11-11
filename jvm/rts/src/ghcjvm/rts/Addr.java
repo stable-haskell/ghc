@@ -452,14 +452,56 @@ public final class Addr {
         "REFUSED: addr2Int# is target-defined/UNRESOLVED on jvm-ghc (no silent machine-address emulation)");
   }
 
+  /**
+   * W7-3: single-check open-segment resolution for the NATIVE scalar lanes.
+   * Reads {@code profile} once, the owner once and the closed flag once, in
+   * exactly the historical refusal order (static, then profile, then
+   * open-owner) with byte-identical diagnostics. Callers then run the
+   * overflow-checked address arithmetic and the lifted-cell scan inline, so
+   * the hot path performs one {@code instanceof}, one closed check and one
+   * volatile lifted-table read instead of re-validating profile/owner at
+   * every layer. Span checks, closed/owner checks and exception types are
+   * unchanged (the store itself still goes through the owner's span check).
+   */
+  private NativeSegment openNative(String op) {
+    refuseIfStatic(op);
+    require(Profile.NATIVE);
+    Object o = owner;
+    // Message kept identical to requireOpenOwner (which this subsumes here).
+    if (!(o instanceof NativeSegment seg) || seg.isClosed()) {
+      throw new IllegalStateException("REFUSED: native Addr owner closed or missing");
+    }
+    return seg;
+  }
+
+  /**
+   * W7-3: lifted-cell scan over an already-resolved open segment. Same
+   * refusal contract as {@link #refuseIfLiftedIntersect} without re-reading
+   * profile/owner; the caller guarantees a NATIVE open owner. The empty
+   * fast path is one volatile table read.
+   */
+  private static void refuseLiftedOn(NativeSegment seg, String op, long at, long width) {
+    if (width <= 0) {
+      return;
+    }
+    NativeSegment.StablePtrCellTable t = seg.liftedCells();
+    if (t == null || t.cells().isEmpty()) {
+      return;
+    }
+    for (long cell : t.cells().keySet()) {
+      if (at < cell + 8 && cell < at + width) {
+        throw new IllegalStateException(
+            "REFUSED: " + op + " range intersects a registered lifted cell at " + cell);
+      }
+    }
+  }
+
   /** Native {@code writeInt8OffAddr#} at {@code this + offset}. */
   public void writeInt8Off(long offset, byte v) {
-    refuseIfStatic("writeInt8OffAddr#");
-    require(Profile.NATIVE);
-    requireOpenOwner();
+    NativeSegment seg = openNative("writeInt8OffAddr#");
     long at = byteAddress(offset);
-    refuseIfLiftedIntersect("writeInt8OffAddr#", at, 1);
-    ((NativeSegment) owner).setByte(at, v);
+    refuseLiftedOn(seg, "writeInt8OffAddr#", at, 1);
+    seg.setByte(at, v);
   }
 
   /**
@@ -492,9 +534,8 @@ public final class Addr {
       }
       return bytes[(int) at];
     }
-    require(Profile.NATIVE);
-    requireOpenOwner();
-    return ((NativeSegment) owner).getByte(byteAddress(offset));
+    NativeSegment seg = openNative("readInt8OffAddr#");
+    return seg.getByte(byteAddress(offset));
   }
 
   /**
@@ -513,9 +554,7 @@ public final class Addr {
    * {@code index} (immutable) sibling, not this primop.
    */
   public long readWideCharOff(long index) {
-    refuseIfStatic("readWideCharOffAddr#");
-    require(Profile.NATIVE);
-    requireOpenOwner();
+    NativeSegment seg = openNative("readWideCharOffAddr#");
     long byteOff;
     try {
       byteOff = Math.multiplyExact(index, 4L);
@@ -528,7 +567,7 @@ public final class Addr {
     } catch (ArithmeticException e) {
       throw new IndexOutOfBoundsException("addr+offset overflow");
     }
-    return ((NativeSegment) owner).getInt(at) & 0xffffffffL;
+    return seg.getInt(at) & 0xffffffffL;
   }
 
   /**
@@ -539,9 +578,7 @@ public final class Addr {
    * and the owner's full-span check happen before any memory is changed.
    */
   public void writeWideCharOff(long index, long value) {
-    refuseIfStatic("writeWideCharOffAddr#");
-    require(Profile.NATIVE);
-    requireOpenOwner();
+    NativeSegment seg = openNative("writeWideCharOffAddr#");
     long byteOff;
     try {
       byteOff = Math.multiplyExact(index, 4L);
@@ -554,98 +591,78 @@ public final class Addr {
     } catch (ArithmeticException e) {
       throw new IndexOutOfBoundsException("addr+offset overflow");
     }
-    refuseIfLiftedIntersect("writeWideCharOffAddr#", at, 4);
-    ((NativeSegment) owner).setInt(at, (int) value);
+    refuseLiftedOn(seg, "writeWideCharOffAddr#", at, 4);
+    seg.setInt(at, (int) value);
   }
 
   /** Native signed 16-bit {@code readInt16OffAddr#} at element {@code index}. */
   public long readInt16Off(long index) {
-    refuseIfStatic("readInt16OffAddr#");
-    require(Profile.NATIVE);
-    requireOpenOwner();
-    return ((NativeSegment) owner).getShort(elementAddress(index, 2));
+    NativeSegment seg = openNative("readInt16OffAddr#");
+    return seg.getShort(elementAddress(index, 2));
   }
 
   /** Native {@code writeInt16OffAddr#}; stores the low 16 bits at element {@code index}. */
   public void writeInt16Off(long index, long value) {
-    refuseIfStatic("writeInt16OffAddr#");
-    require(Profile.NATIVE);
-    requireOpenOwner();
+    NativeSegment seg = openNative("writeInt16OffAddr#");
     long at = elementAddress(index, 2);
-    refuseIfLiftedIntersect("writeInt16OffAddr#", at, 2);
-    ((NativeSegment) owner).setShort(at, (short) value);
+    refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
+    seg.setShort(at, (short) value);
   }
 
   /** Native {@code readInt64OffAddr#} at element {@code index}; preserves all 64 bits. */
   public long readInt64Off(long index) {
-    refuseIfStatic("readInt64OffAddr#");
-    require(Profile.NATIVE);
-    requireOpenOwner();
-    return ((NativeSegment) owner).getLong(elementAddress(index, 8));
+    NativeSegment seg = openNative("readInt64OffAddr#");
+    return seg.getLong(elementAddress(index, 8));
   }
 
   /** Native {@code writeInt64OffAddr#}; stores all 64 bits at element {@code index}. */
   public void writeInt64Off(long index, long value) {
-    refuseIfStatic("writeInt64OffAddr#");
-    require(Profile.NATIVE);
-    requireOpenOwner();
+    NativeSegment seg = openNative("writeInt64OffAddr#");
     long at = elementAddress(index, 8);
-    refuseIfLiftedIntersect("writeInt64OffAddr#", at, 8);
-    ((NativeSegment) owner).setLong(at, value);
+    refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);
+    seg.setLong(at, value);
   }
 
   /** Native 16-bit load at raw byte offset {@code offset}, used by Word8As* OffAddr# ops. */
   public long readInt16OffAt(long offset) {
-    refuseIfStatic("readInt16OffAddr#");
-    require(Profile.NATIVE);
-    requireOpenOwner();
-    return ((NativeSegment) owner).getShort(byteAddress(offset));
+    NativeSegment seg = openNative("readInt16OffAddr#");
+    return seg.getShort(byteAddress(offset));
   }
 
   /** Native 16-bit store at raw byte offset {@code offset}. */
   public void writeInt16OffAt(long offset, long value) {
-    refuseIfStatic("writeInt16OffAddr#");
-    require(Profile.NATIVE);
-    requireOpenOwner();
+    NativeSegment seg = openNative("writeInt16OffAddr#");
     long at = byteAddress(offset);
-    refuseIfLiftedIntersect("writeInt16OffAddr#", at, 2);
-    ((NativeSegment) owner).setShort(at, (short) value);
+    refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
+    seg.setShort(at, (short) value);
   }
 
   /** Native signed 32-bit load at raw byte offset {@code offset}; sign-extends into a long. */
   public long readInt32OffAt(long offset) {
-    refuseIfStatic("readInt32OffAddr#");
-    require(Profile.NATIVE);
-    requireOpenOwner();
-    return ((NativeSegment) owner).getInt(byteAddress(offset));
+    NativeSegment seg = openNative("readInt32OffAddr#");
+    return seg.getInt(byteAddress(offset));
   }
 
   /** Native 32-bit store at raw byte offset {@code offset}; stores the low 32 bits. */
   public void writeInt32OffAt(long offset, long value) {
-    refuseIfStatic("writeInt32OffAddr#");
-    require(Profile.NATIVE);
-    requireOpenOwner();
+    NativeSegment seg = openNative("writeInt32OffAddr#");
     long at = byteAddress(offset);
-    refuseIfLiftedIntersect("writeInt32OffAddr#", at, 4);
-    ((NativeSegment) owner).setInt(at, (int) value);
+    refuseLiftedOn(seg, "writeInt32OffAddr#", at, 4);
+    seg.setInt(at, (int) value);
   }
 
   /** Native 64-bit load at raw byte offset {@code offset}. */
   public long readInt64OffAt(long offset) {
-    refuseIfStatic("readInt64OffAddr#");
-    require(Profile.NATIVE);
-    requireOpenOwner();
-    return ((NativeSegment) owner).getLong(byteAddress(offset));
+    NativeSegment seg = openNative("readInt64OffAddr#");
+    return seg.getLong(byteAddress(offset));
   }
 
   /** Native 64-bit store at raw byte offset {@code offset}. */
   public void writeInt64OffAt(long offset, long value) {
-    refuseIfStatic("writeInt64OffAddr#");
-    require(Profile.NATIVE);
-    requireOpenOwner();
+    NativeSegment seg = openNative("writeInt64OffAddr#");
     long at = byteAddress(offset);
-    refuseIfLiftedIntersect("writeInt64OffAddr#", at, 8);
-    ((NativeSegment) owner).setLong(at, value);
+    refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);
+    seg.setLong(at, value);
   }
 
   /**

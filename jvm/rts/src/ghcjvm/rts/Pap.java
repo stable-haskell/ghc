@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.lang.invoke.VarHandle;
 import java.util.Arrays;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * A partial application (Goal 0006; ADR 0013).
@@ -103,9 +104,47 @@ public final class Pap {
   static final byte[] EMPTY_REPS = new byte[0];
   private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
 
+  /**
+   * W7-3 interned PAP descriptors: every field of the returned {@link Info}
+   * is fixed except {@code name} (null code, kind {@link Abi#PAP}, all
+   * counts/tag zero, empty field reps), and PAP-kind infos are never mutated
+   * after construction — the {@link Linker} attaches heap descriptors to
+   * constructor manifests only, {@code cachedConstructorSizeWords} is set
+   * only on the refusing-then-computing constructor path, and {@code
+   * cachedFunctionPap} is set only on FUNCTION infos — so one canonical
+   * instance per name is safely shared across all PAPs. A null name keeps
+   * the historical fresh-instance behavior (no map key).
+   */
+  private static final ConcurrentHashMap<String, Info> DESCRIPTOR_CACHE =
+      new ConcurrentHashMap<>();
+
   /** A PAP Info with no code (heap object only; apply is runtime). */
   public static Info descriptor(String name) {
-    return new Info(null, 0, Abi.PAP, name, 0, 0, 0, 0, 0, EMPTY_REPS);
+    if (name == null) {
+      return new Info(null, 0, Abi.PAP, null, 0, 0, 0, 0, 0, EMPTY_REPS);
+    }
+    Info cached = DESCRIPTOR_CACHE.get(name);
+    if (cached != null) {
+      return cached;
+    }
+    Info fresh = new Info(null, 0, Abi.PAP, name, 0, 0, 0, 0, 0, EMPTY_REPS);
+    Info prev = DESCRIPTOR_CACHE.putIfAbsent(name, fresh);
+    return prev != null ? prev : fresh;
+  }
+
+  /**
+   * W7-3 package-private adopting construction for callers that just
+   * allocated fresh {@code words}/{@code refs}/{@code argReps} arrays which
+   * never escape (e.g. {@code Apply.combineDrained} and the {@code
+   * applyRR/RW/WR/WW} undersaturation paths). Same validation as the public
+   * constructors but stores the arrays by reference instead of cloning them
+   * a second time. Callers must not retain or mutate the arrays afterwards;
+   * post-construction PAP payloads are never mutated. The public
+   * constructors keep their defensive clones for external callers.
+   */
+  static Pap adopt(
+      Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
+    return new Pap(info, fun, words, refs, argReps, arityLeft, false);
   }
 
   /**
