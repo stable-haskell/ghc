@@ -7762,6 +7762,34 @@ final class Codegen {
     sig.append("->").append(resRepName);
     ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64 + 16 * n);
     CodeBuilder cb = m.cb;
+    // W7-1/W7-2: direct unboxed RTS ThreadId# helper fast path when GHC inlines
+    // Eq/Ord/Show ThreadId foreign calls into user modules (zero Object[] or Long boxing).
+    if (!dynamic && hasResult && !refResult) {
+      if ("rts_getThreadId".equals(label) && n == 1 && vals.get(0).ref()) {
+        load(vals.get(0), cb);
+        cb.invokestatic(
+            CD_MALLOCOPS, "rtsGetThreadIdFast", MethodTypeDesc.of(CD_long, CD_Object));
+        Local out = m.alloc(false);
+        cb.lstore(out.slot());
+        deliver(List.of(new Val(out, null)), k, m);
+        return;
+      }
+      if (("cmp_thread".equals(label) || "eq_thread".equals(label))
+          && n == 2
+          && vals.get(0).ref()
+          && vals.get(1).ref()) {
+        load(vals.get(0), cb);
+        load(vals.get(1), cb);
+        cb.invokestatic(
+            CD_MALLOCOPS,
+            "cmp_thread".equals(label) ? "cmpThreadFast" : "eqThreadFast",
+            MethodTypeDesc.of(CD_long, CD_Object, CD_Object));
+        Local out = m.alloc(false);
+        cb.lstore(out.slot());
+        deliver(List.of(new Val(out, null)), k, m);
+        return;
+      }
+    }
     String sigStr = sig.toString();
     Integer planIdx = planIndexFor(label, sigStr, o);
     // One- and two-word-argument calls with a word result take the unboxed

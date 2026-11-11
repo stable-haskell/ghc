@@ -5426,13 +5426,22 @@ rts-weak-check: rts-build-fast rts-test-build-fast ## Check Goals 0027/0012 sema
 	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThreadObserveCheck </dev/null
 
 .PHONY: rts-wave-perf-check
-rts-wave-perf-check: rts-build-fast rts-test-build-fast ## Run Perf Wave 4, Wave 5, and Wave 6 RTS regression suites
+rts-wave-perf-check: rts-build-fast rts-test-build-fast ## Run Perf Wave 4, Wave 5, Wave 6, and Wave 7 RTS regression suites
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.BigNatBridgePerfCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave4ByteArrayConcurrencyCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave5RtsPerfCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave5AddrCopyNofibCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave6FfiThreadPerfCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave6RtsCatchStmPerfCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave7ByteArrayAddrPapPerfCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave7StmMVarPerfCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave7UnwindAndJarReadPerfCheck </dev/null
+
+.PHONY: compiler-wave-perf-check
+compiler-wave-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 7 compiler and boot-refresh regression suites
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@ulimit -t 180 && timeout -k 10 300 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave7BootAndConcSyncCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave7ConShapesAndCodegenCheck </dev/null
 
 .PHONY: compiler-weak-qual-source-check
 compiler-weak-qual-source-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Check Goals 0027/0012 weak end-to-end compiler/codegen admission & performGC lowering + qualification programs

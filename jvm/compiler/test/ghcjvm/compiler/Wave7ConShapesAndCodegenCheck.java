@@ -990,6 +990,30 @@ public final class Wave7ConShapesAndCodegenCheck {
     // semantic a direct Integer.compareUnsigned emission would violate.
     check("foreign.signed", Long.compare(-1L, 1L) < 0 && Long.compareUnsigned(-1L, 1L) > 0,
         "compare semantics shifted");
+    // Direct unboxed MallocOps fast helpers match invokeForeign across ThreadId, Fiber, and non-ThreadId.
+    ghcjvm.rts.Scheduler s = new ghcjvm.rts.Scheduler(1);
+    Fiber f0 = s.newFiber(0);
+    Fiber f1 = s.newFiber(0);
+    ghcjvm.rts.ThreadId t1 = ghcjvm.rts.ThreadId.forFiber(f0);
+    ghcjvm.rts.ThreadId t2 = ghcjvm.rts.ThreadId.forFiber(f1);
+    check("foreign.fast-tid-pos",
+        ghcjvm.rts.MallocOps.rtsGetThreadIdFast(t1) == 1L
+            && ghcjvm.rts.MallocOps.rtsGetThreadIdFast(t2) == 2L
+            && ghcjvm.rts.MallocOps.rtsGetThreadIdFast(f1) == 2L
+            && ghcjvm.rts.MallocOps.rtsGetThreadIdFast(new Object()) == 0L
+            && ghcjvm.rts.MallocOps.rtsGetThreadIdFast(null) == 0L,
+        "rtsGetThreadIdFast parity");
+    check("foreign.fast-cmp-pos-neg",
+        ghcjvm.rts.MallocOps.cmpThreadFast(t1, t2) == -1L
+            && ghcjvm.rts.MallocOps.cmpThreadFast(t2, t1) == 1L
+            && ghcjvm.rts.MallocOps.cmpThreadFast(t1, t1) == 0L
+            && ghcjvm.rts.MallocOps.cmpThreadFast(new Object(), null) == 0L,
+        "cmpThreadFast parity");
+    check("foreign.fast-eq-pos-neg",
+        ghcjvm.rts.MallocOps.eqThreadFast(t1, t1) == 1L
+            && ghcjvm.rts.MallocOps.eqThreadFast(t1, t2) == 0L
+            && ghcjvm.rts.MallocOps.eqThreadFast(new Object(), null) == 1L,
+        "eqThreadFast parity");
   }
 
   // ------------------------------------------------- new-shape RTS seam legs

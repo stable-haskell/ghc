@@ -985,7 +985,7 @@ public final class Fiber implements Stack {
       System.arraycopy(ws, wsp - words, wordCopy, 0, words);
       wsp -= words;
     }
-    return new ApStack.FrameSnap(info, wordCopy, refCopy);
+    return ApStack.FrameSnap.adopt(info, wordCopy, refCopy);
   }
 
   /**

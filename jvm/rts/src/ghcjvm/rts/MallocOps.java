@@ -1816,6 +1816,31 @@ public final class MallocOps {
         "REFUSED: invokeForeignPlan1L/2L needs a word result for " + symbol);
   }
 
+  /** Direct unboxed RTS ThreadId# id lookup matching {@link #invokeForeign} {@code rts_getThreadId}. */
+  public static long rtsGetThreadIdFast(Object a) {
+    if (a instanceof ThreadId tid) {
+      return tid.id;
+    }
+    if (a instanceof Fiber f) {
+      return (long) f.id;
+    }
+    return 0L;
+  }
+
+  /** Direct unboxed RTS ThreadId# comparison matching {@link #invokeForeign} {@code cmp_thread}. */
+  public static long cmpThreadFast(Object a, Object b) {
+    long ia = a instanceof ThreadId ta ? ta.id : (a instanceof Fiber fa ? (long) fa.id : 0L);
+    long ib = b instanceof ThreadId tb ? tb.id : (b instanceof Fiber fb ? (long) fb.id : 0L);
+    return (long) Long.compare(ia, ib);
+  }
+
+  /** Direct unboxed RTS ThreadId# equality matching {@link #invokeForeign} {@code eq_thread}. */
+  public static long eqThreadFast(Object a, Object b) {
+    long ia = a instanceof ThreadId ta ? ta.id : (a instanceof Fiber fa ? (long) fa.id : 0L);
+    long ib = b instanceof ThreadId tb ? tb.id : (b instanceof Fiber fb ? (long) fb.id : 0L);
+    return ia == ib ? 1L : 0L;
+  }
+
   /**
    * Generic FFM downcall entrypoint for opt-in user C FFI (`-Dghcjvm.allowUserFfi=true`).
    * {@code sig} has the form {@code "arg1,arg2->res"} (e.g. {@code "double->double"} or
@@ -1831,35 +1856,15 @@ public final class MallocOps {
     }
     switch (cleanSym) {
       case "rts_getThreadId" -> {
-        if (args.length >= 1 && args[0] instanceof ThreadId tid) {
-          return tid.id;
-        }
-        if (args.length >= 1 && args[0] instanceof Fiber f) {
-          return (long) f.id;
-        }
-        return 0L;
+        return rtsGetThreadIdFast(args.length >= 1 ? args[0] : null);
       }
       case "cmp_thread" -> {
-        long a =
-            args.length >= 1 && args[0] instanceof ThreadId ta
-                ? ta.id
-                : (args.length >= 1 && args[0] instanceof Fiber fa ? (long) fa.id : 0L);
-        long b =
-            args.length >= 2 && args[1] instanceof ThreadId tb
-                ? tb.id
-                : (args.length >= 2 && args[1] instanceof Fiber fb ? (long) fb.id : 0L);
-        return (long) Long.compare(a, b);
+        return cmpThreadFast(
+            args.length >= 1 ? args[0] : null, args.length >= 2 ? args[1] : null);
       }
       case "eq_thread" -> {
-        long a =
-            args.length >= 1 && args[0] instanceof ThreadId ta
-                ? ta.id
-                : (args.length >= 1 && args[0] instanceof Fiber fa ? (long) fa.id : 0L);
-        long b =
-            args.length >= 2 && args[1] instanceof ThreadId tb
-                ? tb.id
-                : (args.length >= 2 && args[1] instanceof Fiber fb ? (long) fb.id : 0L);
-        return a == b ? 1L : 0L;
+        return eqThreadFast(
+            args.length >= 1 ? args[0] : null, args.length >= 2 ? args[1] : null);
       }
       case "rts_enableThreadAllocationLimit" -> {
         if (args.length >= 1 && args[0] instanceof ThreadId tid) {

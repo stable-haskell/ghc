@@ -175,6 +175,9 @@ public final class CompilerAbiCheck {
     if (Wave6FlatThunkCodegenCheck.run() != 0) {
       FAILURES.add("Wave6FlatThunkCodegenCheck");
     }
+    if (Wave7ConShapesAndCodegenCheck.run() != 0) {
+      FAILURES.add("Wave7ConShapesAndCodegenCheck");
+    }
     cloneStackSeam();
     decodeStackSeam();
     failClosedZeroWidth();
