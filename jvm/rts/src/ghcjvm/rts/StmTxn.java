@@ -17,6 +17,16 @@ import java.util.concurrent.atomic.AtomicLong;
  * applies all writes (payload-before-version) with deferred wakeups, then wakes
  * — no partial publish on abort (adversarial C2/C3/H2). Identity-hash order is
  * not used (R-4 / CC-15).
+ *
+ * <p>Small-transaction fast path (Wave 7): root and nested transactions
+ * touching at most 4 distinct TVars keep their logs in inline slots
+ * ({@code t0..t3}, insertion order) with zero {@code IdentityHashMap} or
+ * {@code ArrayList} allocation — no read/write maps, no read-order list, no
+ * lock map/list, and no wake-up collection unless a committed TVar actually
+ * drains watchers. The 5th distinct TVar spills into lazily allocated overflow
+ * maps; every accessor transparently covers inline slots plus overflow, so
+ * {@code orElse} / {@code catchStm} merge, retry registration, and validation
+ * observe the identical merged set as before.
  */
 public final class StmTxn {
   public enum Outcome {
@@ -64,11 +74,36 @@ public final class StmTxn {
     return trace != NO_TRACE;
   }
 
+  /** Inline capacity: transactions touching at most this many TVars never allocate maps. */
+  private static final int INLINE_CAP = 4;
+
   private final StmTxn parent;
   private final List<String> trace;
-  private final Map<TVar, TVar.Snapshot> reads = new IdentityHashMap<>();
-  private final Map<TVar, Object> writes = new IdentityHashMap<>();
-  private final List<TVar> readOrder = new ArrayList<>();
+  // Inline log: distinct TVars in insertion order with their first-read
+  // snapshots. Slot i carries a pending write (w0..w3) exactly when bit i of
+  // writeMask is set. Slots are append-only and hold distinct TVars by ==, so
+  // slot order doubles as the historical readOrder for retry registration.
+  private TVar t0;
+  private TVar t1;
+  private TVar t2;
+  private TVar t3;
+  private TVar.Snapshot s0;
+  private TVar.Snapshot s1;
+  private TVar.Snapshot s2;
+  private TVar.Snapshot s3;
+  private Object w0;
+  private Object w1;
+  private Object w2;
+  private Object w3;
+  private int writeMask;
+  private int inlineSize;
+  // Spillover for the 5th+ distinct TVar; all null while the log fits inline.
+  // overflowOrder preserves insertion order behind the inline slots, and every
+  // written TVar always has a read entry (inline slot or overflowReads), so the
+  // read sequence (inline slots then overflowOrder) is the full merged set.
+  private Map<TVar, TVar.Snapshot> overflowReads;
+  private Map<TVar, Object> overflowWrites;
+  private List<TVar> overflowOrder;
   private boolean retryRequested;
   /** Inconsistent nested observations condemn this transaction and its ancestors. */
   private boolean condemned;
@@ -98,31 +133,218 @@ public final class StmTxn {
   }
 
   public Map<TVar, TVar.Snapshot> readsSnapshot() {
-    return new IdentityHashMap<>(reads);
+    IdentityHashMap<TVar, TVar.Snapshot> copy = new IdentityHashMap<>(readCount());
+    for (int i = 0; i < inlineSize; i++) {
+      copy.put(keyAt(i), snapAt(i));
+    }
+    if (overflowReads != null) {
+      copy.putAll(overflowReads);
+    }
+    return copy;
   }
 
   public Map<TVar, Object> writesSnapshot() {
-    return new IdentityHashMap<>(writes);
+    IdentityHashMap<TVar, Object> copy = new IdentityHashMap<>(writeCount());
+    for (int i = 0; i < inlineSize; i++) {
+      if ((writeMask & (1 << i)) != 0) {
+        copy.put(keyAt(i), writeAt(i));
+      }
+    }
+    if (overflowWrites != null) {
+      copy.putAll(overflowWrites);
+    }
+    return copy;
   }
 
   public Object read(TVar tv) {
-    if (!reads.containsKey(tv)) {
+    if (!hasRead(tv)) {
       StmTxn owner = findEntryOwner(tv);
       if (owner == null) {
         recordRead(tv, tv.snapshot());
       } else {
-        recordRead(tv, owner.reads.get(tv));
-        if (owner.writes.containsKey(tv)) {
-          writes.put(tv, owner.writes.get(tv));
+        recordRead(tv, owner.snapshotOf(tv));
+        if (owner.hasWrite(tv)) {
+          putWrite(tv, owner.writeOf(tv));
         }
       }
     }
-    if (writes.containsKey(tv)) {
+    if (hasWrite(tv)) {
       note("stm-read");
-      return writes.get(tv);
+      return writeOf(tv);
     }
     note("stm-read");
-    return reads.get(tv).value;
+    return snapshotOf(tv).value;
+  }
+
+  // --------------------------------------------------- inline log accessors
+
+  /** Inline slot index of {@code tv} by reference identity, or -1. */
+  private int indexOf(TVar tv) {
+    if (inlineSize > 0 && t0 == tv) {
+      return 0;
+    }
+    if (inlineSize > 1 && t1 == tv) {
+      return 1;
+    }
+    if (inlineSize > 2 && t2 == tv) {
+      return 2;
+    }
+    if (inlineSize > 3 && t3 == tv) {
+      return 3;
+    }
+    return -1;
+  }
+
+  private TVar keyAt(int i) {
+    switch (i) {
+      case 0:
+        return t0;
+      case 1:
+        return t1;
+      case 2:
+        return t2;
+      default:
+        return t3;
+    }
+  }
+
+  private TVar.Snapshot snapAt(int i) {
+    switch (i) {
+      case 0:
+        return s0;
+      case 1:
+        return s1;
+      case 2:
+        return s2;
+      default:
+        return s3;
+    }
+  }
+
+  private Object writeAt(int i) {
+    switch (i) {
+      case 0:
+        return w0;
+      case 1:
+        return w1;
+      case 2:
+        return w2;
+      default:
+        return w3;
+    }
+  }
+
+  private boolean hasRead(TVar tv) {
+    return indexOf(tv) >= 0 || (overflowReads != null && overflowReads.containsKey(tv));
+  }
+
+  private boolean hasWrite(TVar tv) {
+    int i = indexOf(tv);
+    if (i >= 0) {
+      return (writeMask & (1 << i)) != 0;
+    }
+    return overflowWrites != null && overflowWrites.containsKey(tv);
+  }
+
+  /** Any log entry (read or write) for {@code tv} in this transaction. */
+  private boolean hasEntry(TVar tv) {
+    return hasRead(tv) || hasWrite(tv);
+  }
+
+  private TVar.Snapshot snapshotOf(TVar tv) {
+    switch (indexOf(tv)) {
+      case 0:
+        return s0;
+      case 1:
+        return s1;
+      case 2:
+        return s2;
+      case 3:
+        return s3;
+      default:
+        return overflowReads == null ? null : overflowReads.get(tv);
+    }
+  }
+
+  private Object writeOf(TVar tv) {
+    switch (indexOf(tv)) {
+      case 0:
+        return w0;
+      case 1:
+        return w1;
+      case 2:
+        return w2;
+      case 3:
+        return w3;
+      default:
+        return overflowWrites == null ? null : overflowWrites.get(tv);
+    }
+  }
+
+  /** Number of distinct TVars in the read set (== union: every write has a read entry). */
+  private int readCount() {
+    return inlineSize + (overflowReads == null ? 0 : overflowReads.size());
+  }
+
+  private int writeCount() {
+    return Integer.bitCount(writeMask) + (overflowWrites == null ? 0 : overflowWrites.size());
+  }
+
+  /** Read-sequence key: inline slots in insertion order, then overflow insertion order. */
+  private TVar readKeyAt(int i) {
+    if (i < inlineSize) {
+      return keyAt(i);
+    }
+    return overflowOrder.get(i - inlineSize);
+  }
+
+  private void appendSlot(TVar tv, TVar.Snapshot snap) {
+    switch (inlineSize) {
+      case 0:
+        t0 = tv;
+        s0 = snap;
+        break;
+      case 1:
+        t1 = tv;
+        s1 = snap;
+        break;
+      case 2:
+        t2 = tv;
+        s2 = snap;
+        break;
+      default:
+        t3 = tv;
+        s3 = snap;
+        break;
+    }
+    inlineSize++;
+  }
+
+  private void putWrite(TVar tv, Object value) {
+    switch (indexOf(tv)) {
+      case 0:
+        w0 = value;
+        writeMask |= 1;
+        return;
+      case 1:
+        w1 = value;
+        writeMask |= 2;
+        return;
+      case 2:
+        w2 = value;
+        writeMask |= 4;
+        return;
+      case 3:
+        w3 = value;
+        writeMask |= 8;
+        return;
+      default:
+        if (overflowWrites == null) {
+          overflowWrites = new IdentityHashMap<>();
+        }
+        overflowWrites.put(tv, value);
+        return;
+    }
   }
 
   /** Append one trace event unless this transaction runs over {@link #NO_TRACE}. */
@@ -137,18 +359,27 @@ public final class StmTxn {
    * read set without a second production {@link TVar#snapshot()} call.
    */
   void recordRead(TVar tv, TVar.Snapshot snap) {
-    if (!reads.containsKey(tv)) {
-      reads.put(tv, snap);
-      readOrder.add(tv);
+    if (hasRead(tv)) {
+      return;
     }
+    if (inlineSize < INLINE_CAP) {
+      appendSlot(tv, snap);
+      return;
+    }
+    if (overflowReads == null) {
+      overflowReads = new IdentityHashMap<>();
+      overflowOrder = new ArrayList<>();
+    }
+    overflowReads.put(tv, snap);
+    overflowOrder.add(tv);
   }
 
   public void write(TVar tv, Object value) {
-    if (!reads.containsKey(tv)) {
+    if (!hasRead(tv)) {
       StmTxn owner = findEntryOwner(tv);
-      recordRead(tv, owner == null ? tv.snapshot() : owner.reads.get(tv));
+      recordRead(tv, owner == null ? tv.snapshot() : owner.snapshotOf(tv));
     }
-    writes.put(tv, value);
+    putWrite(tv, value);
   }
 
   public void requestRetry() {
@@ -167,23 +398,49 @@ public final class StmTxn {
     if (!mergeReadsInternal(child)) {
       return;
     }
-    for (Map.Entry<TVar, Object> e : child.writes.entrySet()) {
-      TVar tv = e.getKey();
-      if (!child.reads.containsKey(tv)) {
+    for (int i = 0; i < child.inlineSize; i++) {
+      if ((child.writeMask & (1 << i)) == 0) {
+        continue;
+      }
+      TVar tv = child.keyAt(i);
+      if (!child.hasRead(tv)) {
         condemned = true;
         return;
       }
-      TVar.Snapshot expected = child.reads.get(tv);
+      TVar.Snapshot expected = child.snapAt(i);
       StmTxn owner = findSnapshotOwner(tv);
-      if (owner != null && !sameSnapshot(owner.reads.get(tv), expected)) {
+      if (owner != null && !sameSnapshot(owner.snapshotOf(tv), expected)) {
         owner.condemned = true;
         condemned = true;
         return;
       }
-      if (!reads.containsKey(tv)) {
+      if (!hasRead(tv)) {
         recordRead(tv, expected);
       }
-      writes.put(tv, e.getValue());
+      putWrite(tv, child.writeAt(i));
+    }
+    if (child.overflowWrites != null) {
+      for (int i = 0; i < child.overflowOrder.size(); i++) {
+        TVar tv = child.overflowOrder.get(i);
+        if (!child.overflowWrites.containsKey(tv)) {
+          continue;
+        }
+        if (!child.hasRead(tv)) {
+          condemned = true;
+          return;
+        }
+        TVar.Snapshot expected = child.overflowReads.get(tv);
+        StmTxn owner = findSnapshotOwner(tv);
+        if (owner != null && !sameSnapshot(owner.snapshotOf(tv), expected)) {
+          owner.condemned = true;
+          condemned = true;
+          return;
+        }
+        if (!hasRead(tv)) {
+          recordRead(tv, expected);
+        }
+        putWrite(tv, child.overflowWrites.get(tv));
+      }
     }
   }
 
@@ -299,8 +556,13 @@ public final class StmTxn {
     }
     IdentityHashMap<TVar, Boolean> set = new IdentityHashMap<>();
     for (StmTxn txn : chain) {
-      for (TVar tv : txn.reads.keySet()) {
-        set.put(tv, Boolean.TRUE);
+      for (int i = 0; i < txn.inlineSize; i++) {
+        set.put(txn.keyAt(i), Boolean.TRUE);
+      }
+      if (txn.overflowReads != null) {
+        for (TVar tv : txn.overflowReads.keySet()) {
+          set.put(tv, Boolean.TRUE);
+        }
       }
     }
     List<TVar> order = new ArrayList<>(set.keySet());
@@ -308,10 +570,8 @@ public final class StmTxn {
     lockAll(order);
     try {
       for (StmTxn txn : chain) {
-        for (Map.Entry<TVar, TVar.Snapshot> e : txn.reads.entrySet()) {
-          if (e.getKey().version() != e.getValue().version) {
-            return false;
-          }
+        if (!txn.readsValidLocked()) {
+          return false;
         }
       }
       return true;
@@ -326,10 +586,20 @@ public final class StmTxn {
    * merging would condemn. Reports without mutating either log.
    */
   private boolean nestedReadsConflict(StmTxn child) {
-    for (Map.Entry<TVar, TVar.Snapshot> e : child.reads.entrySet()) {
-      StmTxn owner = findSnapshotOwner(e.getKey());
-      if (owner != null && !sameSnapshot(owner.reads.get(e.getKey()), e.getValue())) {
+    for (int i = 0; i < child.inlineSize; i++) {
+      TVar tv = child.keyAt(i);
+      TVar.Snapshot snap = child.snapAt(i);
+      StmTxn owner = findSnapshotOwner(tv);
+      if (owner != null && !sameSnapshot(owner.snapshotOf(tv), snap)) {
         return true;
+      }
+    }
+    if (child.overflowReads != null) {
+      for (Map.Entry<TVar, TVar.Snapshot> e : child.overflowReads.entrySet()) {
+        StmTxn owner = findSnapshotOwner(e.getKey());
+        if (owner != null && !sameSnapshot(owner.snapshotOf(e.getKey()), e.getValue())) {
+          return true;
+        }
       }
     }
     return false;
@@ -352,17 +622,135 @@ public final class StmTxn {
 
   /** Read-set validation under the ordered commit locks (no condemned check). */
   boolean validateReads() {
+    if (overflowReads == null) {
+      TVar a = null;
+      TVar b = null;
+      TVar c = null;
+      TVar d = null;
+      int n = inlineSize;
+      if (n > 0) {
+        a = t0;
+      }
+      if (n > 1) {
+        b = t1;
+      }
+      if (n > 2) {
+        c = t2;
+      }
+      if (n > 3) {
+        d = t3;
+      }
+      if (n > 1 && b.lockOrderId < a.lockOrderId) {
+        TVar tmp = a;
+        a = b;
+        b = tmp;
+      }
+      if (n > 2) {
+        if (c.lockOrderId < b.lockOrderId) {
+          TVar tmp = b;
+          b = c;
+          c = tmp;
+        }
+        if (b.lockOrderId < a.lockOrderId) {
+          TVar tmp = a;
+          a = b;
+          b = tmp;
+        }
+      }
+      if (n > 3) {
+        if (d.lockOrderId < c.lockOrderId) {
+          TVar tmp = c;
+          c = d;
+          d = tmp;
+        }
+        if (c.lockOrderId < b.lockOrderId) {
+          TVar tmp = b;
+          b = c;
+          c = tmp;
+        }
+        if (b.lockOrderId < a.lockOrderId) {
+          TVar tmp = a;
+          a = b;
+          b = tmp;
+        }
+      }
+      lockInline(a, b, c, d, n);
+      try {
+        return readsValidLocked();
+      } finally {
+        unlockInline(a, b, c, d, n);
+      }
+    }
     List<TVar> locked = lockOrder();
     lockAll(locked);
     try {
-      for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
+      return readsValidLocked();
+    } finally {
+      unlockAll(locked);
+    }
+  }
+
+  /** Caller holds the ordered commit locks. True when every read snapshot still matches. */
+  private boolean readsValidLocked() {
+    for (int i = 0; i < inlineSize; i++) {
+      if (keyAt(i).version() != snapAt(i).version) {
+        return false;
+      }
+    }
+    if (overflowReads != null) {
+      for (Map.Entry<TVar, TVar.Snapshot> e : overflowReads.entrySet()) {
         if (e.getKey().version() != e.getValue().version) {
           return false;
         }
       }
-      return true;
-    } finally {
-      unlockAll(locked);
+    }
+    return true;
+  }
+
+  /**
+   * Acquire up to 4 commit locks in the given (already {@code lockOrderId}
+   * sorted) order. Callers pass the sorted locals, so no {@code List}
+   * allocation is needed. Partial acquisition is unwound on {@link Throwable}
+   * so a failed acquire never leaks a held lock.
+   */
+  private static void lockInline(TVar a, TVar b, TVar c, TVar d, int n) {
+    int locked = 0;
+    try {
+      if (n > 0) {
+        a.commitLock.lock();
+        locked = 1;
+      }
+      if (n > 1) {
+        b.commitLock.lock();
+        locked = 2;
+      }
+      if (n > 2) {
+        c.commitLock.lock();
+        locked = 3;
+      }
+      if (n > 3) {
+        d.commitLock.lock();
+        locked = 4;
+      }
+    } catch (Throwable t) {
+      unlockInline(a, b, c, d, locked);
+      throw t;
+    }
+  }
+
+  /** Release inline commit locks in reverse acquisition order. */
+  private static void unlockInline(TVar a, TVar b, TVar c, TVar d, int n) {
+    if (n > 3) {
+      d.commitLock.unlock();
+    }
+    if (n > 2) {
+      c.commitLock.unlock();
+    }
+    if (n > 1) {
+      b.commitLock.unlock();
+    }
+    if (n > 0) {
+      a.commitLock.unlock();
     }
   }
 
@@ -401,15 +789,29 @@ public final class StmTxn {
       return false;
     }
     boolean consistent = true;
-    for (Map.Entry<TVar, TVar.Snapshot> e : child.reads.entrySet()) {
-      StmTxn owner = findSnapshotOwner(e.getKey());
+    for (int i = 0; i < child.inlineSize; i++) {
+      TVar tv = child.keyAt(i);
+      TVar.Snapshot snap = child.snapAt(i);
+      StmTxn owner = findSnapshotOwner(tv);
       if (owner == null) {
-        reads.put(e.getKey(), e.getValue());
-        readOrder.add(e.getKey());
-      } else if (!sameSnapshot(owner.reads.get(e.getKey()), e.getValue())) {
+        recordRead(tv, snap);
+      } else if (!sameSnapshot(owner.snapshotOf(tv), snap)) {
         owner.condemned = true;
         condemned = true;
         consistent = false;
+      }
+    }
+    if (child.overflowReads != null) {
+      for (Map.Entry<TVar, TVar.Snapshot> e : child.overflowReads.entrySet()) {
+        TVar tv = e.getKey();
+        StmTxn owner = findSnapshotOwner(tv);
+        if (owner == null) {
+          recordRead(tv, e.getValue());
+        } else if (!sameSnapshot(owner.snapshotOf(tv), e.getValue())) {
+          owner.condemned = true;
+          condemned = true;
+          consistent = false;
+        }
       }
     }
     return consistent;
@@ -417,7 +819,7 @@ public final class StmTxn {
 
   private StmTxn findSnapshotOwner(TVar tv) {
     for (StmTxn txn = this; txn != null; txn = txn.parent) {
-      if (txn.reads.containsKey(tv)) {
+      if (txn.hasRead(tv)) {
         return txn;
       }
     }
@@ -426,7 +828,7 @@ public final class StmTxn {
 
   private StmTxn findEntryOwner(TVar tv) {
     for (StmTxn txn = this; txn != null; txn = txn.parent) {
-      if (txn.reads.containsKey(tv) || txn.writes.containsKey(tv)) {
+      if (txn.hasEntry(tv)) {
         return txn;
       }
     }
@@ -454,50 +856,160 @@ public final class StmTxn {
     if (asRetry || retryRequested) {
       return parkRetry(fiber);
     }
+    if (overflowReads == null && overflowWrites == null) {
+      return finishInline(fiber);
+    }
     List<TVar> locked = lockOrder();
-    List<TVar.Watch> deferred = new ArrayList<>(writes.size());
+    List<TVar.Watch> deferred = writeCount() == 0 ? null : new ArrayList<>(writeCount());
     return commitUnderLocks(fiber, locked, deferred);
   }
 
-  private Outcome commitUnderLocks(Fiber fiber, List<TVar> locked, List<TVar.Watch> deferred) {
-    lockAll(locked);
-    List<MessageWakeup> pending = new ArrayList<>();
-    try {
-      for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
-        if (e.getKey().version() != e.getValue().version) {
-          note("stm-abort");
-          return Outcome.ABORTED;
-        }
+  /**
+   * Commit path for transactions that fit the inline log (at most 4 distinct
+   * TVars). Locks at most 4 TVars in {@code lockOrderId} order using sorted
+   * locals — no {@code IdentityHashMap}, no {@code ArrayList} for the lock
+   * set — and allocates the deferred-wake collection only when the
+   * transaction carries writes, and the wake collection only when a committed
+   * TVar actually drains watchers.
+   */
+  private Outcome finishInline(Fiber fiber) {
+    TVar a = null;
+    TVar b = null;
+    TVar c = null;
+    TVar d = null;
+    int n = inlineSize;
+    if (n > 0) {
+      a = t0;
+    }
+    if (n > 1) {
+      b = t1;
+    }
+    if (n > 2) {
+      c = t2;
+    }
+    if (n > 3) {
+      d = t3;
+    }
+    if (n > 1 && b.lockOrderId < a.lockOrderId) {
+      TVar tmp = a;
+      a = b;
+      b = tmp;
+    }
+    if (n > 2) {
+      if (c.lockOrderId < b.lockOrderId) {
+        TVar tmp = b;
+        b = c;
+        c = tmp;
       }
-      for (TVar tv : locked) {
-        if (!writes.containsKey(tv)) {
+      if (b.lockOrderId < a.lockOrderId) {
+        TVar tmp = a;
+        a = b;
+        b = tmp;
+      }
+    }
+    if (n > 3) {
+      if (d.lockOrderId < c.lockOrderId) {
+        TVar tmp = c;
+        c = d;
+        d = tmp;
+      }
+      if (c.lockOrderId < b.lockOrderId) {
+        TVar tmp = b;
+        b = c;
+        c = tmp;
+      }
+      if (b.lockOrderId < a.lockOrderId) {
+        TVar tmp = a;
+        a = b;
+        b = tmp;
+      }
+    }
+    List<TVar.Watch> deferred = writeMask == 0 ? null : new ArrayList<>(Integer.bitCount(writeMask));
+    List<MessageWakeup> pending = null;
+    lockInline(a, b, c, d, n);
+    try {
+      if (!readsValidLocked()) {
+        note("stm-abort");
+        return Outcome.ABORTED;
+      }
+      for (int i = 0; i < n; i++) {
+        TVar tv = i == 0 ? a : i == 1 ? b : i == 2 ? c : d;
+        if (!hasWrite(tv)) {
           continue;
         }
-        TVar.Snapshot base = reads.get(tv);
+        TVar.Snapshot base = snapshotOf(tv);
         long expect = base == null ? tv.version() : base.version;
-        if (!tv.applyWriteLocked(expect, writes.get(tv), deferred)) {
+        if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
           note("stm-abort");
           return Outcome.ABORTED;
         }
       }
       note("stm-commit");
-      TVar.collectRetryWakes(deferred, pending);
+      if (deferred != null && !deferred.isEmpty()) {
+        pending = new ArrayList<>();
+        TVar.collectRetryWakes(deferred, pending);
+      }
+    } finally {
+      unlockInline(a, b, c, d, n);
+    }
+    // D-028: owner wake posts only after the commit locks are released.
+    if (pending != null && !pending.isEmpty()) {
+      TVar.postRetryWakes(pending, trace);
+    }
+    return Outcome.COMMITTED;
+  }
+
+  private Outcome commitUnderLocks(Fiber fiber, List<TVar> locked, List<TVar.Watch> deferred) {
+    lockAll(locked);
+    List<MessageWakeup> pending = null;
+    try {
+      if (!readsValidLocked()) {
+        note("stm-abort");
+        return Outcome.ABORTED;
+      }
+      for (TVar tv : locked) {
+        if (!hasWrite(tv)) {
+          continue;
+        }
+        if (deferred == null) {
+          deferred = new ArrayList<>(writeCount());
+        }
+        TVar.Snapshot base = snapshotOf(tv);
+        long expect = base == null ? tv.version() : base.version;
+        if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
+          note("stm-abort");
+          return Outcome.ABORTED;
+        }
+      }
+      note("stm-commit");
+      if (deferred != null && !deferred.isEmpty()) {
+        pending = new ArrayList<>();
+        TVar.collectRetryWakes(deferred, pending);
+      }
     } finally {
       unlockAll(locked);
     }
     // D-028: owner wake posts only after the commit locks are released.
-    TVar.postRetryWakes(pending, trace);
+    if (pending != null && !pending.isEmpty()) {
+      TVar.postRetryWakes(pending, trace);
+    }
     return Outcome.COMMITTED;
   }
 
   private List<TVar> lockOrder() {
-    IdentityHashMap<TVar, Boolean> set =
-        new IdentityHashMap<>(readOrder.size() + writes.size());
-    for (TVar tv : readOrder) {
-      set.put(tv, Boolean.TRUE);
+    IdentityHashMap<TVar, Boolean> set = new IdentityHashMap<>(readCount() + writeCount());
+    for (int i = 0; i < inlineSize; i++) {
+      set.put(keyAt(i), Boolean.TRUE);
     }
-    for (TVar tv : writes.keySet()) {
-      set.put(tv, Boolean.TRUE);
+    if (overflowReads != null) {
+      for (TVar tv : overflowReads.keySet()) {
+        set.put(tv, Boolean.TRUE);
+      }
+    }
+    if (overflowWrites != null) {
+      for (TVar tv : overflowWrites.keySet()) {
+        set.put(tv, Boolean.TRUE);
+      }
     }
     List<TVar> order = new ArrayList<>(set.keySet());
     order.sort(Comparator.comparingLong(tv -> tv.lockOrderId));
@@ -505,25 +1017,84 @@ public final class StmTxn {
   }
 
   private Outcome parkRetry(Fiber fiber) {
-    if (readOrder.isEmpty()) {
+    if (readCount() == 0) {
       // Boundary: empty-read-set retry — abort rather than park forever (M9).
       note("stm-retry");
       note("stm-abort");
       return Outcome.ABORTED;
     }
+    if (overflowReads == null && overflowWrites == null) {
+      return parkInline(fiber);
+    }
     List<TVar> locked = lockOrder();
     return parkUnderLocks(fiber, locked);
   }
 
-  private Outcome parkUnderLocks(Fiber fiber, List<TVar> locked) {
-    lockAll(locked);
+  /**
+   * Retry-park path for transactions that fit the inline log. Locks the slots
+   * in {@code lockOrderId} order with sorted locals (no lock map/list), then
+   * registers every read TVar in slot (insertion) order — the same merged
+   * read set and canonical-head identity as the general path — without the
+   * transient edge list.
+   */
+  private Outcome parkInline(Fiber fiber) {
+    TVar a = null;
+    TVar b = null;
+    TVar c = null;
+    TVar d = null;
+    int n = inlineSize;
+    if (n > 0) {
+      a = t0;
+    }
+    if (n > 1) {
+      b = t1;
+    }
+    if (n > 2) {
+      c = t2;
+    }
+    if (n > 3) {
+      d = t3;
+    }
+    if (n > 1 && b.lockOrderId < a.lockOrderId) {
+      TVar tmp = a;
+      a = b;
+      b = tmp;
+    }
+    if (n > 2) {
+      if (c.lockOrderId < b.lockOrderId) {
+        TVar tmp = b;
+        b = c;
+        c = tmp;
+      }
+      if (b.lockOrderId < a.lockOrderId) {
+        TVar tmp = a;
+        a = b;
+        b = tmp;
+      }
+    }
+    if (n > 3) {
+      if (d.lockOrderId < c.lockOrderId) {
+        TVar tmp = c;
+        c = d;
+        d = tmp;
+      }
+      if (c.lockOrderId < b.lockOrderId) {
+        TVar tmp = b;
+        b = c;
+        c = tmp;
+      }
+      if (b.lockOrderId < a.lockOrderId) {
+        TVar tmp = a;
+        a = b;
+        b = tmp;
+      }
+    }
+    lockInline(a, b, c, d, n);
     try {
       // H3: revalidate before watch registration (ST4-3 → CONFLICT, not M9).
-      for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
-        if (e.getKey().version() != e.getValue().version) {
-          note("stm-abort");
-          return Outcome.CONFLICT;
-        }
+      if (!readsValidLocked()) {
+        note("stm-abort");
+        return Outcome.CONFLICT;
       }
       long token = NEXT_TOKEN.getAndIncrement();
       if (fiber.stmWatchTokens == null) {
@@ -532,15 +1103,70 @@ public final class StmTxn {
       // D-028: DISTINCT per-TVar RESOURCE_TO_WAITER edges (correct
       // edge.resource each), but ONE canonical protocol token — the first
       // edge — shared by every registration of this retry.
-      List<WaitEdge> parked = new ArrayList<>(readOrder.size());
-      for (TVar tv : readOrder) {
-        parked.add(
-            new WaitEdge(
-                WaitEdge.Kind.STM_RETRY,
-                WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
-                tv,
-                fiber,
-                token));
+      WaitEdge e0 = edgeFor(fiber, t0, token);
+      WaitEdge e1 = n > 1 ? edgeFor(fiber, t1, token) : null;
+      WaitEdge e2 = n > 2 ? edgeFor(fiber, t2, token) : null;
+      WaitEdge e3 = n > 3 ? edgeFor(fiber, t3, token) : null;
+      StmRetryGroup group = new StmRetryGroup(fiber, e0);
+      // D-028 cancel boundary: group link and watchlist appends happen
+      // together under RtsLock while the ordered TVar commit locks are
+      // held (commitLocks -> RtsLock -> edge; no reverse acquisition —
+      // watchGrouped takes RtsLock reentrantly and no commit locks), so
+      // both sides of the state machine observe the same record set.
+      synchronized (RtsLock.LOCK) {
+        t0.watchGrouped(fiber, e0, e0, group);
+        fiber.stmWatchTokens.add(new StmWatch(t0, token, e0, group));
+        if (n > 1) {
+          t1.watchGrouped(fiber, e1, e0, group);
+          fiber.stmWatchTokens.add(new StmWatch(t1, token, e1, group));
+        }
+        if (n > 2) {
+          t2.watchGrouped(fiber, e2, e0, group);
+          fiber.stmWatchTokens.add(new StmWatch(t2, token, e2, group));
+        }
+        if (n > 3) {
+          t3.watchGrouped(fiber, e3, e0, group);
+          fiber.stmWatchTokens.add(new StmWatch(t3, token, e3, group));
+        }
+        // Grouped-park identity: every link overwrites blockedOn, leaving the
+        // last TVar, while the protocol token is the canonical first edge.
+        // Pin the canonical (read head) TVar so blockedOn agrees with
+        // waitToken and the accepted orElse park oracle; every TVar stays
+        // watched and the authoritative wake identity remains waitToken plus
+        // the stmWatchTokens roots. Non-empty read set is guaranteed by the
+        // parkRetry empty-read abort above.
+        fiber.blockedOn = t0;
+      }
+      return Outcome.RETRY;
+    } finally {
+      unlockInline(a, b, c, d, n);
+    }
+  }
+
+  private static WaitEdge edgeFor(Fiber fiber, TVar tv, long token) {
+    return new WaitEdge(
+        WaitEdge.Kind.STM_RETRY, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, tv, fiber, token);
+  }
+
+  private Outcome parkUnderLocks(Fiber fiber, List<TVar> locked) {
+    lockAll(locked);
+    try {
+      // H3: revalidate before watch registration (ST4-3 → CONFLICT, not M9).
+      if (!readsValidLocked()) {
+        note("stm-abort");
+        return Outcome.CONFLICT;
+      }
+      long token = NEXT_TOKEN.getAndIncrement();
+      if (fiber.stmWatchTokens == null) {
+        fiber.stmWatchTokens = new ArrayList<>();
+      }
+      // D-028: DISTINCT per-TVar RESOURCE_TO_WAITER edges (correct
+      // edge.resource each), but ONE canonical protocol token — the first
+      // edge — shared by every registration of this retry.
+      int total = readCount();
+      List<WaitEdge> parked = new ArrayList<>(total);
+      for (int i = 0; i < total; i++) {
+        parked.add(edgeFor(fiber, readKeyAt(i), token));
       }
       StmRetryGroup group = new StmRetryGroup(fiber, parked.get(0));
       // D-028 cancel boundary: group link and watchlist appends happen
@@ -549,18 +1175,19 @@ public final class StmTxn {
       // watchGrouped takes RtsLock reentrantly and no commit locks), so
       // both sides of the state machine observe the same record set.
       synchronized (RtsLock.LOCK) {
-        for (int i = 0; i < readOrder.size(); i++) {
-          readOrder.get(i).watchGrouped(fiber, parked.get(i), parked.get(0), group);
-          fiber.stmWatchTokens.add(new StmWatch(readOrder.get(i), token, parked.get(i), group));
+        for (int i = 0; i < total; i++) {
+          TVar tv = readKeyAt(i);
+          tv.watchGrouped(fiber, parked.get(i), parked.get(0), group);
+          fiber.stmWatchTokens.add(new StmWatch(tv, token, parked.get(i), group));
         }
         // Grouped-park identity: every link overwrites blockedOn, leaving the
         // last TVar, while the protocol token is the canonical first edge.
-        // Pin the canonical (readOrder head) TVar so blockedOn agrees with
+        // Pin the canonical (read head) TVar so blockedOn agrees with
         // waitToken and the accepted orElse park oracle; every TVar stays
         // watched and the authoritative wake identity remains waitToken plus
-        // the stmWatchTokens roots. Non-empty readOrder is guaranteed by the
+        // the stmWatchTokens roots. Non-empty read set is guaranteed by the
         // parkRetry empty-read abort above.
-        fiber.blockedOn = readOrder.get(0);
+        fiber.blockedOn = readKeyAt(0);
       }
       return Outcome.RETRY;
     } finally {
@@ -588,8 +1215,8 @@ public final class StmTxn {
   public static void clearWatchesOnWake(Fiber fiber) {
     // D-028 cancel boundary: the null/empty guard, watchlist snapshot
     // + clear, group pre-cancel, and edge cleanup ALL run in ONE
-    // RtsLock section (cancelWatch/group/edge calls nest reentrantly;
-    // edge locks stay leaf-level, preserving RtsLock->edge order), so
+    // RtsLock section (cancelWatch/group-edge calls nest reentrantly;
+    // group locks stay leaf-level, preserving RtsLock->edge order), so
     // no check-then-act gap remains between the guard and the snapshot.
     // Group pre-cancel comes BEFORE any grouped edge settlement: a
     // concurrent claim then finds CANCELLED and loses, while a
@@ -628,7 +1255,7 @@ public final class StmTxn {
     public final long token;
     /** D-028: this watch's own per-TVar edge (null for pre-group records). */
     public final WaitEdge edge;
-    /** D-028: shared claim state of the retry park (null for pre-group records). */
+    /** D-028: shared claim state of the retry park (null for pre-group watches). */
     public final StmRetryGroup group;
 
     public StmWatch(TVar tvar, long token) {
