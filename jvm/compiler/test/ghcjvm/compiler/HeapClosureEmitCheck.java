@@ -18,6 +18,7 @@ import ghcjvm.rts.Code;
 import ghcjvm.rts.Con;
 import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
+import ghcjvm.rts.HeapClosureOps;
 import ghcjvm.rts.Info;
 import ghcjvm.rts.Stop;
 import java.lang.classfile.ClassBuilder;
@@ -27,7 +28,6 @@ import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Instruction;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.ConstantInstruction;
-import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.LoadInstruction;
 import java.lang.constant.ClassDesc;
@@ -336,19 +336,8 @@ public final class HeapClosureEmitCheck {
         && load.slot() == slot;
   }
 
-  private static boolean isIntConst(Instruction in, int value) {
-    return in instanceof ConstantInstruction c && c.constantValue().equals(value);
-  }
-
   private static boolean isLongConst(Instruction in, long value) {
     return in instanceof ConstantInstruction c && c.constantValue().equals(value);
-  }
-
-  private static boolean isConsField(Instruction in) {
-    return in instanceof FieldInstruction f
-        && f.opcode() == Opcode.GETFIELD
-        && f.name().stringValue().equals("cons")
-        && f.type().stringValue().equals("[Lghcjvm/rts/Info;");
   }
 
   private static boolean isInvoke(
@@ -412,8 +401,53 @@ public final class HeapClosureEmitCheck {
     return bytes;
   }
 
-  private static void chargeLeg(String shape, String initOwner, String initType, List<Rep> fieldReps)
-      throws Exception {
+  /**
+   * Runtime descriptor with the same field layout as one charge-probe leg:
+   * GC-pointer lanes ({@code LIFTED}/{@code UNLIFTED}/{@code BOXED}) ride
+   * {@code REP_REF} with a closure semantic tag, every other admitted lane
+   * rides its narrow lane rep with a payload semantic tag ({@code addr} is
+   * payload, never a pointer). Lets the leg cross-check the emitted
+   * compile-time constant against {@link HeapClosureOps#constructorSizeWords}
+   * instead of against {@code Codegen} itself.
+   */
+  private static Info runtimeInfoFor(String shape, List<Rep> fieldReps) {
+    byte[] lanes = new byte[fieldReps.size()];
+    String[] semantics = new String[fieldReps.size()];
+    for (int i = 0; i < fieldReps.size(); i++) {
+      switch (fieldReps.get(i).kind()) {
+        case LIFTED, UNLIFTED, BOXED -> {
+          lanes[i] = Abi.REP_REF;
+          semantics[i] = "lifted";
+        }
+        case INT, INT64, WORD, WORD64, DOUBLE -> {
+          lanes[i] = Abi.REP_WORD;
+          semantics[i] = "int";
+        }
+        case INT32, WORD32, FLOAT -> {
+          lanes[i] = Abi.REP_INT32;
+          semantics[i] = "int32";
+        }
+        case INT16, WORD16 -> {
+          lanes[i] = Abi.REP_INT16;
+          semantics[i] = "int16";
+        }
+        case INT8, WORD8 -> {
+          lanes[i] = Abi.REP_INT8;
+          semantics[i] = "int8";
+        }
+        case ADDR -> {
+          lanes[i] = Abi.REP_REF;
+          semantics[i] = "addr";
+        }
+        default -> throw new AssertionError(
+            "HeapClosureEmitCheck: no runtime lane for " + fieldReps.get(i));
+      }
+    }
+    return Info.constructor("ChargeProbe" + shape, 1, lanes, semantics);
+  }
+
+  private static void chargeLeg(String shape, String initOwner, String initType, List<Rep> fieldReps,
+      Class<? extends Con> shapeClass) throws Exception {
     Ident conId = conIdent("charge-test.Probe" + shape);
     byte[] bytes = emitAllocateProbe(conId, fieldReps, shape, "Charge" + shape);
     List<Instruction> body = methodInstructions(bytes, "b0");
@@ -426,22 +460,32 @@ public final class HeapClosureEmitCheck {
       }
     }
     check("one allocate site " + shape, sites == 1);
+    // Wave 7 compile-time charge: fiber operand, one ldc2_w byte constant,
+    // one chargeAfterSuccess debit (whose runtime body is the single atomic
+    // getAndAdd). No cons[ci] load and no constructorSizeWords call remain
+    // in the emitted code.
+    long expected = 8L * HeapClosureOps.constructorSizeWords(runtimeInfoFor(shape, fieldReps));
     check("fiber operand first " + shape, isALoad(body.get(site + 1), 1));
-    check("charge reads cons element " + shape, isALoad(body.get(site + 2), 0)
-        && isConsField(body.get(site + 3))
-        && isIntConst(body.get(site + 4), 0)
-        && body.get(site + 5).opcode() == Opcode.AALOAD);
-    check("charge measures words " + shape,
-        isInvoke(body.get(site + 6), Opcode.INVOKESTATIC, "ghcjvm/rts/HeapClosureOps",
-            "constructorSizeWords", "(Lghcjvm/rts/Info;)I"));
-    check("charge scales bytes " + shape,
-        body.get(site + 7).opcode() == Opcode.I2L
-            && isLongConst(body.get(site + 8), 8L)
-            && body.get(site + 9).opcode() == Opcode.LMUL);
-    check("charge debits last " + shape, isCharge(body.get(site + 10))
-        && body.get(site + 11).opcode() == Opcode.POP);
+    check("charge is constant bytes " + shape,
+        body.get(site + 2).opcode() == Opcode.LDC2_W
+            && isLongConst(body.get(site + 2), expected));
+    check("charge debits last " + shape, isCharge(body.get(site + 3))
+        && body.get(site + 4).opcode() == Opcode.POP);
     check("single charge call " + shape, allInstructions(bytes).stream().filter(
         HeapClosureEmitCheck::isCharge).count() == 1);
+    check("no runtime size call " + shape, allInstructions(bytes).stream().noneMatch(
+        in -> isInvoke(in, Opcode.INVOKESTATIC, "ghcjvm/rts/HeapClosureOps",
+            "constructorSizeWords", "(Lghcjvm/rts/Info;)I")));
+    // The runtime shape table agrees with the emitted carrier class.
+    int words = 0;
+    for (Rep field : fieldReps) {
+      if (!field.isRef()) {
+        words++;
+      }
+    }
+    Con built = Con.make(runtimeInfoFor(shape, fieldReps), new long[words],
+        new Object[fieldReps.size() - words]);
+    check("runtime shape " + shape, shapeClass.isInstance(built));
   }
 
   private static void chargeAbsenceLeg() throws Exception {
@@ -478,9 +522,11 @@ public final class HeapClosureEmitCheck {
     execution(false);
     faultLeg();
     chargeLeg("W1R1", "ghcjvm/rts/Con$W1R1", "(Lghcjvm/rts/Info;JLjava/lang/Object;)V",
-        List.of(Rep.INT, Rep.LIFTED));
-    chargeLeg("N", "ghcjvm/rts/Con$ConN", "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V",
-        List.of(Rep.INT, Rep.INT, Rep.LIFTED));
+        List.of(Rep.INT, Rep.LIFTED), Con.W1R1.class);
+    chargeLeg("W2R1", "ghcjvm/rts/Con$W2R1", "(Lghcjvm/rts/Info;JJLjava/lang/Object;)V",
+        List.of(Rep.INT, Rep.INT, Rep.LIFTED), Con.W2R1.class);
+    chargeLeg("R5", "ghcjvm/rts/Con$ConN", "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V",
+        List.of(Rep.LIFTED, Rep.LIFTED, Rep.LIFTED, Rep.LIFTED, Rep.LIFTED), Con.ConN.class);
     chargeAbsenceLeg();
     if (args.length == 1) {
       registeredMode();
