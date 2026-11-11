@@ -25,7 +25,10 @@ import java.util.Map;
  * JVM-native fast path for {@code ghc-internal:GHC.Internal.Conc.Sync}
  * workers (PERF-WAVE W6-3): the boxed {@code [ThreadId]} build behind {@code
  * listThreads1} (replacing the {@code listThreads#} plus lazy {@code
- * mapListArrayUnlifted} chain) and the direct {@code ThreadId} comparisons
+ * mapListArrayUnlifted} chain), the eager {@code mapListArrayUnlifted} lane
+ * for the GHC {@code -O1} inlined shape (where {@code listThreads1} is inlined
+ * into the caller and only {@code mapListArrayUnlifted listThreads2} remains),
+ * and the direct {@code ThreadId} comparisons
  * behind {@code $fEqThreadId} / {@code $fOrdThreadId} (replacing the foreign
  * {@code rts_getThreadId} + {@code cmp_thread} roundtrip with a {@code
  * Long.compare} over the scheduler id).
@@ -55,6 +58,8 @@ public final class ConcSyncIntrinsic {
 
   private static final MethodTypeDesc MT_LIST_THREADS_BOXED = MethodTypeDesc.of(
       CD_boolean, CD_FIBER, CD_INFO, CD_INFO, CD_Object);
+  private static final MethodTypeDesc MT_MAP_LIST_THREAD_IDS = MethodTypeDesc.of(
+      CD_boolean, CD_FIBER, CD_INFO, CD_INFO, CD_Object, CD_Object, CD_Object);
   private static final MethodTypeDesc MT_BOOL_BINOP = MethodTypeDesc.of(
       CD_boolean, CD_FIBER, CD_Object, CD_Object, CD_Object, CD_Object);
   private static final MethodTypeDesc MT_COMPARE = MethodTypeDesc.of(
@@ -86,6 +91,7 @@ public final class ConcSyncIntrinsic {
 
   private enum Kind {
     LIST_THREADS,
+    MAP_LIST_ARRAY_UNLIFTED,
     EQ,
     NE,
     COMPARE,
@@ -98,6 +104,7 @@ public final class ConcSyncIntrinsic {
   private static Kind match(String name) {
     return switch (name) {
       case "listThreads1" -> Kind.LIST_THREADS;
+      case "mapListArrayUnlifted" -> Kind.MAP_LIST_ARRAY_UNLIFTED;
       case "$fEqThreadId_$c==" -> Kind.EQ;
       case "$fEqThreadId_$c/=" -> Kind.NE;
       case "$fOrdThreadId_$ccompare" -> Kind.COMPARE;
@@ -169,6 +176,20 @@ public final class ConcSyncIntrinsic {
       if (!live.isEmpty()) {
         return false;
       }
+    } else if (kind == Kind.MAP_LIST_ARRAY_UNLIFTED) {
+      // Pinned JSTG shape: mapper {@code f} lifted, census array {@code arr}
+      // unlifted (both reference lanes, like the STG caller passes them).
+      if (live.size() != 2) {
+        return false;
+      }
+      Binder mapper = live.get(0);
+      Binder arr = live.get(1);
+      if (mapper.reps().size() != 1 || mapper.reps().get(0).kind() != Rep.Kind.LIFTED) {
+        return false;
+      }
+      if (arr.reps().size() != 1 || arr.reps().get(0).kind() != Rep.Kind.UNLIFTED) {
+        return false;
+      }
     } else {
       if (live.size() != 2) {
         return false;
@@ -199,7 +220,7 @@ public final class ConcSyncIntrinsic {
     int siFalse = -1;
     int siTrue = -1;
     switch (kind) {
-      case LIST_THREADS -> {
+      case LIST_THREADS, MAP_LIST_ARRAY_UNLIFTED -> {
         if (!ctors.containsKey(kThreadId) || !ctors.containsKey(kCons)
             || !ctors.containsKey(kNil)) {
           return false;
@@ -232,6 +253,16 @@ public final class ConcSyncIntrinsic {
         loadConsInfo(cb, thisClass, ciThreadId);
         loadStatic(cb, thisClass, siNil);
         cb.invokestatic(CD_OBSERVE_OPS, "listThreadsBoxed", MT_LIST_THREADS_BOXED);
+      }
+      case MAP_LIST_ARRAY_UNLIFTED -> {
+        loadConsInfo(cb, thisClass, ciCons);
+        loadConsInfo(cb, thisClass, ciThreadId);
+        loadStatic(cb, thisClass, siNil);
+        Codegen.Local l0 = m.local(live.get(0).id());
+        Codegen.Local l1 = m.local(live.get(1).id());
+        cb.aload(l0.slot());
+        cb.aload(l1.slot());
+        cb.invokestatic(CD_OBSERVE_OPS, "mapListThreadIds", MT_MAP_LIST_THREAD_IDS);
       }
       case EQ, NE, LT, LE, GT, GE -> {
         Codegen.Local l0 = m.local(live.get(0).id());
