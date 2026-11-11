@@ -21,7 +21,7 @@ _Campaign: 2026-11-09T15:41:48Z UTC; speed=fast, forks=2, run-timeout=120.0s, co
 | SHA-256 `compiler_classes_sha256` | `sha256:9d6780bb60af038b1167ff6cfc881219f7c9babb23e94367a9ed4f63ed59fd61` |
 | SHA-256 `rts_classes_sha256` | `sha256:84c9351cfc2aae5590e74837e65e08a91ff7bbb334935f87e2ad0ed39d71e577` |
 
-Method: each benchmark compiles with native GHC `-O1` and with the warm `FullBackendDriver` pipeline (`ghc-jvm-frontend` `--jstg-out` + batch JSTG compile + `package_self_contained_jar`); both artifacts run inside `jvm_sandbox.launch` with `agent_env.sanitize_env()` (`-Xrs -Dghcjvm.reexec.granted=1 `--enable-native-access=ALL-UNNAMED -Xmx1g`), program args from `FAST_OPTS`/`NORM_OPTS` (+ non-RTS `PROG_ARGS` to both sides), `+RTS ... -RTS` segments to the native binary only (no GHC RTS flag surface exists on the JVM; the split is recorded per benchmark), and stdin fed from the speed-appropriate stdin file when the benchmark ships one. Each run executes with its cwd in the staged benchmark directory through a fork-free `cd && exec` wrapper, so benchmark-relative data paths resolve exactly as under nofib. Verdict `ok (byte-identical)` requires `status == 0 and ended is None` on both sides, `jvm_stdout == native_stdout`, and golden agreement when a speed-appropriate golden ships. Failures are recorded with exact blockers and never averaged in (INV-TEST-002).
+Method: each benchmark compiles with native GHC `-O1` and with the warm `FullBackendDriver` pipeline (`ghc-jvm-frontend` `--jstg-out` at `-O1` unless the `_FRONTEND_OPT_OVERRIDES` entry recorded per benchmark applies + batch JSTG compile + `package_self_contained_jar`); both artifacts run inside `jvm_sandbox.launch` with `agent_env.sanitize_env()` (`-Xrs -Dghcjvm.reexec.granted=1 `--enable-native-access=ALL-UNNAMED`, heap `-Xmx1g` unless the `_JVM_HEAP_OVERRIDES` entry recorded per benchmark applies), program args from `FAST_OPTS`/`NORM_OPTS` (+ non-RTS `PROG_ARGS` to both sides), `+RTS ... -RTS` segments to the native binary only (no GHC RTS flag surface exists on the JVM; the split is recorded per benchmark), and stdin fed from the speed-appropriate stdin file when the benchmark ships one. Each run executes with its cwd in the staged benchmark directory through a fork-free `cd && exec` wrapper, so benchmark-relative data paths resolve exactly as under nofib. Verdict `ok (byte-identical)` requires `status == 0 and ended is None` on both sides, `jvm_stdout == native_stdout`, and golden agreement when a speed-appropriate golden ships. Failures are recorded with exact blockers and never averaged in (INV-TEST-002).
 
 ## Summary by category
 
@@ -29,10 +29,10 @@ Method: each benchmark compiles with native GHC `-O1` and with the warm `FullBac
 | --- | --- | --- | --- | --- | --- | --- |
 | imaginary | 15 | 15 | 15 | 15 | 15 | 0: — |
 | spectral | 60 | 59 | 58 | 58 | 58 | 2: jvm-compile-failed x1, native-compile-failed x1 |
-| shootout | 8 | 8 | 8 | 8 | 6 | 2: jvm-run-failed x2 |
-| real | 35 | 31 | 31 | 31 | 27 | 8: golden-mismatch x1, jvm-run-failed x3, native-compile-failed x4 |
+| shootout | 8 | 8 | 8 | 8 | 7 | 1: jvm-run-failed x1 |
+| real | 35 | 33 | 33 | 33 | 32 | 3: golden-mismatch x1, native-compile-failed x2 |
 
-Total: 106/118 benchmarks `ok (byte-identical)`.
+Total: 112/118 benchmarks `ok (byte-identical)`.
 
 ## Per-benchmark results
 
@@ -59,9 +59,9 @@ Total: 106/118 benchmarks `ok (byte-identical)`.
 | cacheprof | real | none:  <cacheprof.faststdin | 1.78 | 2.87 | 249.2 | 5001.2 | 20.07x | 0 | ok (byte-identical) |
 | compress | real | none:  <compress.faststdin | 0.80 | 1.18 | 280.7 | 4682.9 | 16.68x | 4038 | ok (byte-identical) |
 | compress2 | real | none:  <compress2.faststdin | 1.09 | 1.64 | 272.4 | 3326.0 | 12.21x | 10126 | ok (byte-identical) |
-| eff/CS | real | none: | 0.64 | 1.04 | 631.0 | — | — | 3 | blocked: jvm-run-failed |
-| eff/CSD | real | none: | 0.67 | 1.59 | 567.2 | — | — | 4 | blocked: jvm-run-failed |
-| eff/FS | real | none: | 0.70 | 1.37 | 480.3 | — | — | 3 | blocked: jvm-run-failed |
+| eff/CS | real | none: | 1.53 | 1.72 | 422.0 | 16780.7 | 39.77x | 3 | ok (byte-identical) |
+| eff/CSD | real | none: | 1.15 | 1.30 | 358.0 | 13803.0 | 38.56x | 4 | ok (byte-identical) |
+| eff/FS | real | none: | 1.36 | 1.91 | 316.6 | 23794.7 | 75.16x | 3 | ok (byte-identical) |
 | eff/S | real | none: | 0.47 | 0.75 | 561.0 | 2384.2 | 4.25x | 2 | ok (byte-identical) |
 | eff/VS | real | none: | 0.59 | 0.89 | 641.3 | 27126.3 | 42.30x | 3 | ok (byte-identical) |
 | eff/VSD | real | none: | 3.53 | 2.14 | 272.6 | 4055.2 | 14.88x | 4 | ok (byte-identical) |
@@ -86,11 +86,11 @@ Total: 106/118 benchmarks `ok (byte-identical)`.
 | rsa | real | fast_opts: 100 <rsa.faststdin | 0.73 | 1.17 | 415.5 | 15449.1 | 37.18x | 1800 | ok (byte-identical) |
 | scs | real | fast_opts: runtime_files/inverter 345 10n 2u 1 | 1.46 | 2.12 | 393.0 | 5533.6 | 14.08x | 7 | ok (byte-identical) |
 | smallpt | real | fast_opts: hash 1 | 0.10 | — | — | — | — | None | blocked: compile-failed |
-| symalg | real | none:  <symalg.faststdin | 0.87 | — | — | — | — | None | blocked: compile-failed |
-| veritas | real | fast_opts: 400 <veritas.stdin | 5.38 | — | — | — | — | None | blocked: compile-failed |
+| symalg | real | none:  <symalg.faststdin | 2.38 | 2.89 | 240.0 | 19295.4 | 80.41x | 6188 | ok (byte-identical) |
+| veritas | real | fast_opts: 400 <veritas.stdin | 6.35 | 7.85 | 202.5 | 3823.2 | 18.88x | 8400 | ok (byte-identical) |
 | binary-trees | shootout | fast_opts: 15 11 | 0.50 | 0.76 | 743.7 | 3840.9 | 5.16x | 3270 | ok (byte-identical) |
 | fannkuch-redux | shootout | fast_opts: 10 | 0.71 | 1.27 | 489.1 | — | — | 27 | blocked: jvm-run-failed |
-| fasta | shootout | fast_opts: 750000 | 4.49 | 10.59 | 1108.4 | — | — | 7625077 | blocked: jvm-run-failed |
+| fasta | shootout | fast_opts: 750000 | 0.61 | 0.99 | 222.7 | 60790.4 | 272.91x | 7625077 | ok (byte-identical) |
 | k-nucleotide | shootout | fast_opts: 60000 <k-nucleotide.faststdin | 1.30 | 1.81 | 550.8 | 19435.7 | 35.29x | 248 | ok (byte-identical) |
 | n-body | shootout | fast_opts: 500000 | 0.48 | 1.20 | 383.0 | 3125.2 | 8.16x | 26 | ok (byte-identical) |
 | pidigits | shootout | fast_opts: 3500 | 0.56 | 0.93 | 394.3 | 7604.1 | 19.28x | 5842 | ok (byte-identical) |
@@ -162,15 +162,9 @@ Total: 106/118 benchmarks `ok (byte-identical)`.
 (First line only; full compiler/runtime notes live in `nofib-baseline.json` next to this report.)
 
 - `ben-raytrace` (`blocked: compile-failed`): `native-compile-failed:`
-- `eff/CS` (`blocked: jvm-run-failed`): `jvm-run-failed:status=1:ended=None`
-- `eff/CSD` (`blocked: jvm-run-failed`): `jvm-run-failed:status=1:ended=None`
-- `eff/FS` (`blocked: jvm-run-failed`): `jvm-run-failed:status=1:ended=None`
 - `maillist` (`blocked: golden-mismatch`): `golden-mismatch:stdout=9900B:golden=11600B`
 - `smallpt` (`blocked: compile-failed`): `native-compile-failed:`
-- `symalg` (`blocked: compile-failed`): `native-compile-failed:`
-- `veritas` (`blocked: compile-failed`): `native-compile-failed:    Suggested fix: Please use spaces instead.`
 - `fannkuch-redux` (`blocked: jvm-run-failed`): `jvm-run-failed:status=4:ended=None`
-- `fasta` (`blocked: jvm-run-failed`): `jvm-run-failed:fork=0:status=3:ended=None`
 - `dom-lt` (`blocked: compile-failed`): `jvm-compile-failed:batch driver refused: io-error: prune: reachable binding is missing: {"entity":"binding","module":"Main","name":"$lit6120646f2073746174656d656e74","ns":"v","unit":"main"}`
 - `secretary` (`blocked: compile-failed`): `native-compile-failed:`
 

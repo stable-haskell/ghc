@@ -1,6 +1,6 @@
 {
   "started_utc": "2026-11-09T15:41:48Z",
-  "refreshed_utc": "2026-11-10T02:27:20Z",
+  "refreshed_utc": "2026-11-11T04:49:25Z",
   "speed": "fast",
   "forks": 2,
   "run_timeout": 120.0,
@@ -85,13 +85,12 @@
     },
     "real": {
       "discovered": 35,
-      "native_compiled": 31,
-      "jvm_compiled": 31,
-      "admitted": 31,
-      "passed": 27,
+      "native_compiled": 33,
+      "jvm_compiled": 33,
+      "admitted": 33,
+      "passed": 32,
       "blockers": {
-        "native-compile-failed": 4,
-        "jvm-run-failed": 3,
+        "native-compile-failed": 2,
         "golden-mismatch": 1
       }
     },
@@ -100,9 +99,9 @@
       "native_compiled": 8,
       "jvm_compiled": 8,
       "admitted": 8,
-      "passed": 6,
+      "passed": 7,
       "blockers": {
-        "jvm-run-failed": 2
+        "jvm-run-failed": 1
       }
     },
     "spectral": {
@@ -159,7 +158,8 @@
         "status": "ok",
         "wall_ns": 1878983000,
         "jar_bytes": 11099997,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -215,7 +215,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 10000
+      "stdout_bytes": 10000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "digits-of-e1",
@@ -259,7 +261,8 @@
         "status": "ok",
         "wall_ns": 1506668000,
         "jar_bytes": 11097279,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -315,7 +318,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 2000
+      "stdout_bytes": 2000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "digits-of-e2",
@@ -359,7 +364,8 @@
         "status": "ok",
         "wall_ns": 1164158000,
         "jar_bytes": 11101927,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -415,7 +421,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 2000
+      "stdout_bytes": 2000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "exp3_8",
@@ -451,7 +459,8 @@
         "status": "ok",
         "wall_ns": 758417000,
         "jar_bytes": 11094082,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -507,7 +516,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 5
+      "stdout_bytes": 5,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "gen_regexps",
@@ -550,7 +561,8 @@
         "status": "ok",
         "wall_ns": 987059000,
         "jar_bytes": 10860232,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -606,7 +618,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 10500
+      "stdout_bytes": 10500,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "integrate",
@@ -643,7 +657,8 @@
         "status": "ok",
         "wall_ns": 1154422000,
         "jar_bytes": 11230851,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -699,7 +714,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 152
+      "stdout_bytes": 152,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "kahan",
@@ -735,7 +752,8 @@
         "status": "ok",
         "wall_ns": 907666000,
         "jar_bytes": 11043644,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -791,7 +809,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "paraffins",
@@ -829,7 +849,8 @@
         "status": "ok",
         "wall_ns": 967091000,
         "jar_bytes": 11105689,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -885,7 +906,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 119000
+      "stdout_bytes": 119000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "primes",
@@ -923,7 +946,8 @@
         "status": "ok",
         "wall_ns": 858987000,
         "jar_bytes": 11090962,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -979,7 +1003,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 500
+      "stdout_bytes": 500,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "queens",
@@ -1015,7 +1041,8 @@
         "status": "ok",
         "wall_ns": 897648000,
         "jar_bytes": 11089931,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -1071,7 +1098,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 6
+      "stdout_bytes": 6,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "rfib",
@@ -1107,7 +1136,8 @@
         "status": "ok",
         "wall_ns": 849600000,
         "jar_bytes": 11223469,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -1163,7 +1193,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 12
+      "stdout_bytes": 12,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "tak",
@@ -1201,7 +1233,8 @@
         "status": "ok",
         "wall_ns": 711724000,
         "jar_bytes": 11089003,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -1257,7 +1290,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 3
+      "stdout_bytes": 3,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "wheel-sieve1",
@@ -1293,7 +1328,8 @@
         "status": "ok",
         "wall_ns": 730612000,
         "jar_bytes": 11097527,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -1349,7 +1385,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 600
+      "stdout_bytes": 600,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "wheel-sieve2",
@@ -1387,7 +1425,8 @@
         "status": "ok",
         "wall_ns": 766342000,
         "jar_bytes": 11098992,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -1443,7 +1482,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 500
+      "stdout_bytes": 500,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "x2n1",
@@ -1479,7 +1520,8 @@
         "status": "ok",
         "wall_ns": 702539000,
         "jar_bytes": 11089822,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -1535,7 +1577,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 8
+      "stdout_bytes": 8,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "anna",
@@ -1616,7 +1660,8 @@
         "status": "ok",
         "wall_ns": 8254354000,
         "jar_bytes": 11987984,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "Monstermakefile",
@@ -1682,7 +1727,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 2000
+      "stdout_bytes": 2000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "ben-raytrace",
@@ -1733,7 +1780,8 @@
       },
       "jvm_compile": {
         "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: /tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/ben-raytrace/stage/src/UnboxedBVH.hs:5:14: warning: [GHC-53692] [-Wdeprecated-flags]\n    -XTypeInType is deprecated: use -XDataKinds and -XPolyKinds instead\n  |\n5 | {-# LANGUAGE TypeInType #-}\n  |              ^^^^^^^^^^\n\n/tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/ben-raytrace/stage/src/Random.hs:14:1: error: [GHC-87110]\n    Could not find module \u2018System.Random.Stateful\u2019.\n    Use -v to see a list of the files searched for.\n   |\n14 | import System.Random.Stateful\n   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\n"
+        "note": "ghc-jvm-frontend failed: /tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/ben-raytrace/stage/src/UnboxedBVH.hs:5:14: warning: [GHC-53692] [-Wdeprecated-flags]\n    -XTypeInType is deprecated: use -XDataKinds and -XPolyKinds instead\n  |\n5 | {-# LANGUAGE TypeInType #-}\n  |              ^^^^^^^^^^\n\n/tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/ben-raytrace/stage/src/Random.hs:14:1: error: [GHC-87110]\n    Could not find module \u2018System.Random.Stateful\u2019.\n    Use -v to see a list of the files searched for.\n   |\n14 | import System.Random.Stateful\n   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\n",
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "README.mkd",
@@ -1755,7 +1803,9 @@
       "byte_identical": false,
       "golden_match": "n/a",
       "blocker": "native-compile-failed:\nUnboxedBVH.hs:5:14: warning: [GHC-53692] [-Wdeprecated-flags]\n    -XTypeInType is deprecated: use -XDataKinds and -XPolyKinds instead\n  |\n5 | {-# LANGUAGE TypeInType #-}\n  |              ^^^^^^^^^^\n\nRandom.hs:14:1: error: [GHC-87110]\n    Could not find module \u2018System.Random.Stateful\u2019.\n    Use -v to see a list of the files searched for.\n   |\n14 | import System.Random.Stateful\n   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
-      "stdout_bytes": null
+      "stdout_bytes": null,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "bspt",
@@ -1829,7 +1879,8 @@
         "status": "ok",
         "wall_ns": 4989859000,
         "jar_bytes": 11317200,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -1885,7 +1936,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 50000
+      "stdout_bytes": 50000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "cacheprof",
@@ -1923,7 +1976,8 @@
         "status": "ok",
         "wall_ns": 2866343000,
         "jar_bytes": 11464093,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "cacheprof.full",
@@ -1981,7 +2035,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "compress",
@@ -2027,7 +2083,8 @@
         "status": "ok",
         "wall_ns": 1177841000,
         "jar_bytes": 10899613,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "Lzw.icl",
@@ -2086,7 +2143,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 4038
+      "stdout_bytes": 4038,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "compress2",
@@ -2129,7 +2188,8 @@
         "status": "ok",
         "wall_ns": 1640360000,
         "jar_bytes": 10869851,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "inC",
@@ -2186,7 +2246,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 10126
+      "stdout_bytes": 10126,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "eff/CS",
@@ -2196,77 +2258,91 @@
       "args": [],
       "prog_args": [],
       "rts_args": [],
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx4g",
       "golden": "CS.stdout",
       "stdin": null,
+      "required_stdin": null,
+      "generated_stdin_size": null,
       "src_files": [
         "EffBench.hs",
         "Main.hs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 640724000
+        "wall_ns": 1532451000
       },
       "jvm_compile": {
         "status": "ok",
-        "wall_ns": 1035975000,
-        "jar_bytes": 10841682
+        "wall_ns": 1723150000,
+        "jar_bytes": 10875332,
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 3,
-      "jvm_stdout_bytes": 0,
+      "jvm_stdout_bytes": 3,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 962.348,
+          "wall_ms": 545.62,
           "stdout_bytes": 3,
+          "stdout_sha256": "795d7fd84304b2537d3c34aa6b6aef994cf1f607a3bfbd8c949636151bac96e9",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 299.639,
+          "wall_ms": 298.295,
           "stdout_bytes": 3,
+          "stdout_sha256": "795d7fd84304b2537d3c34aa6b6aef994cf1f607a3bfbd8c949636151bac96e9",
           "stderr_tail": ""
         }
       ],
       "jvm_runs": [
         {
           "fork": 0,
-          "status": 1,
+          "status": 0,
           "ended": null,
-          "wall_ms": 27717.966,
-          "stdout_bytes": 0,
-          "stderr_tail": "\nException: java.lang.OutOfMemoryError thrown from the UncaughtExceptionHandler in thread \"main\"\n"
+          "wall_ms": 16654.211,
+          "stdout_bytes": 3,
+          "stdout_sha256": "795d7fd84304b2537d3c34aa6b6aef994cf1f607a3bfbd8c949636151bac96e9",
+          "stderr_tail": ""
         },
         {
           "fork": 1,
-          "status": 4,
+          "status": 0,
           "ended": null,
-          "wall_ms": 19199.837,
-          "stdout_bytes": 0,
-          "stderr_tail": "ghc-jvm: fault: java.lang.OutOfMemoryError: Java heap space\n"
+          "wall_ms": 16907.232,
+          "stdout_bytes": 3,
+          "stdout_sha256": "795d7fd84304b2537d3c34aa6b6aef994cf1f607a3bfbd8c949636151bac96e9",
+          "stderr_tail": ""
         }
       ],
-      "native_ms_median": 630.9935,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: jvm-run-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-run-failed:status=1:ended=None",
-      "stdout_bytes": 3
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
+      "stdout_bytes": 3,
+      "native_ms_median": 421.9575,
+      "jvm_ms_median": 16780.7215,
+      "ratio_jvm_native": 39.76874803742083
     },
     {
       "benchmark": "eff/CSD",
@@ -2276,77 +2352,91 @@
       "args": [],
       "prog_args": [],
       "rts_args": [],
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx4g",
       "golden": "CSD.stdout",
       "stdin": null,
+      "required_stdin": null,
+      "generated_stdin_size": null,
       "src_files": [
         "EffBench.hs",
         "Main.hs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 665383000
+        "wall_ns": 1147303000
       },
       "jvm_compile": {
         "status": "ok",
-        "wall_ns": 1593064000,
-        "jar_bytes": 10839412
+        "wall_ns": 1298915000,
+        "jar_bytes": 10873021,
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 4,
-      "jvm_stdout_bytes": 0,
+      "jvm_stdout_bytes": 4,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 900.627,
+          "wall_ms": 479.552,
           "stdout_bytes": 4,
+          "stdout_sha256": "6d927ba99ebd2abf7f9ce994b3b788a0055617d0c6a22abd9f3e15dfad2f1f26",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 233.81,
+          "wall_ms": 236.357,
           "stdout_bytes": 4,
+          "stdout_sha256": "6d927ba99ebd2abf7f9ce994b3b788a0055617d0c6a22abd9f3e15dfad2f1f26",
           "stderr_tail": ""
         }
       ],
       "jvm_runs": [
         {
           "fork": 0,
-          "status": 1,
+          "status": 0,
           "ended": null,
-          "wall_ms": 25884.539,
-          "stdout_bytes": 0,
-          "stderr_tail": "\nException: java.lang.OutOfMemoryError thrown from the UncaughtExceptionHandler in thread \"main\"\n"
+          "wall_ms": 13356.777,
+          "stdout_bytes": 4,
+          "stdout_sha256": "6d927ba99ebd2abf7f9ce994b3b788a0055617d0c6a22abd9f3e15dfad2f1f26",
+          "stderr_tail": ""
         },
         {
           "fork": 1,
-          "status": 1,
+          "status": 0,
           "ended": null,
-          "wall_ms": 28577.329,
-          "stdout_bytes": 0,
-          "stderr_tail": "\nException: java.lang.OutOfMemoryError thrown from the UncaughtExceptionHandler in thread \"main\"\n"
+          "wall_ms": 14249.287,
+          "stdout_bytes": 4,
+          "stdout_sha256": "6d927ba99ebd2abf7f9ce994b3b788a0055617d0c6a22abd9f3e15dfad2f1f26",
+          "stderr_tail": ""
         }
       ],
-      "native_ms_median": 567.2185,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: jvm-run-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-run-failed:status=1:ended=None",
-      "stdout_bytes": 4
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
+      "stdout_bytes": 4,
+      "native_ms_median": 357.9545,
+      "jvm_ms_median": 13803.032,
+      "ratio_jvm_native": 38.56085619820396
     },
     {
       "benchmark": "eff/FS",
@@ -2356,77 +2446,91 @@
       "args": [],
       "prog_args": [],
       "rts_args": [],
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx8g",
       "golden": "FS.stdout",
       "stdin": null,
+      "required_stdin": null,
+      "generated_stdin_size": null,
       "src_files": [
         "EffBench.hs",
         "Main.hs"
       ],
       "c_files": [],
       "data_files": [],
+      "lhs_unlit": [],
       "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 697332000
+        "wall_ns": 1364581000
       },
       "jvm_compile": {
         "status": "ok",
-        "wall_ns": 1367146000,
-        "jar_bytes": 10842040
+        "wall_ns": 1907961000,
+        "jar_bytes": 10875663,
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 3,
-      "jvm_stdout_bytes": 0,
+      "jvm_stdout_bytes": 3,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 802.383,
+          "wall_ms": 462.205,
           "stdout_bytes": 3,
+          "stdout_sha256": "dffeb3c615b66e09a65ab4ae4c594fe15fcf7e87515467ba1f35d01f1d2a680a",
           "stderr_tail": ""
         },
         {
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 158.214,
+          "wall_ms": 170.961,
           "stdout_bytes": 3,
+          "stdout_sha256": "dffeb3c615b66e09a65ab4ae4c594fe15fcf7e87515467ba1f35d01f1d2a680a",
           "stderr_tail": ""
         }
       ],
       "jvm_runs": [
         {
           "fork": 0,
-          "status": 1,
+          "status": 0,
           "ended": null,
-          "wall_ms": 23956.397,
-          "stdout_bytes": 0,
-          "stderr_tail": "Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space\n"
+          "wall_ms": 27745.803,
+          "stdout_bytes": 3,
+          "stdout_sha256": "dffeb3c615b66e09a65ab4ae4c594fe15fcf7e87515467ba1f35d01f1d2a680a",
+          "stderr_tail": ""
         },
         {
           "fork": 1,
-          "status": 1,
+          "status": 0,
           "ended": null,
-          "wall_ms": 22273.445,
-          "stdout_bytes": 0,
-          "stderr_tail": "Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space\n"
+          "wall_ms": 19843.538,
+          "stdout_bytes": 3,
+          "stdout_sha256": "dffeb3c615b66e09a65ab4ae4c594fe15fcf7e87515467ba1f35d01f1d2a680a",
+          "stderr_tail": ""
         }
       ],
-      "native_ms_median": 480.2985,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: jvm-run-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "jvm-run-failed:status=1:ended=None",
-      "stdout_bytes": 3
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
+      "stdout_bytes": 3,
+      "native_ms_median": 316.58299999999997,
+      "jvm_ms_median": 23794.6705,
+      "ratio_jvm_native": 75.16092304387792
     },
     {
       "benchmark": "eff/S",
@@ -2460,7 +2564,8 @@
         "status": "ok",
         "wall_ns": 745144000,
         "jar_bytes": 10833951,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -2516,7 +2621,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 2
+      "stdout_bytes": 2,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "eff/VS",
@@ -2551,7 +2658,8 @@
         "status": "ok",
         "wall_ns": 894112000,
         "jar_bytes": 10843671,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -2607,7 +2715,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 3
+      "stdout_bytes": 3,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "eff/VSD",
@@ -2642,7 +2752,8 @@
         "status": "ok",
         "wall_ns": 2140503000,
         "jar_bytes": 10839145,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -2698,7 +2809,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 4
+      "stdout_bytes": 4,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "eff/VSM",
@@ -2737,7 +2850,8 @@
         "support_jstg": [
           "transformers-0.6.1.2 Control.Monad.Trans.State.Strict"
         ],
-        "support_note": null
+        "support_note": null,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -2793,7 +2907,9 @@
       "stdout_bytes": 4,
       "native_ms_median": 3131.607,
       "jvm_ms_median": 86839.98800000001,
-      "ratio_jvm_native": 27.730167929756195
+      "ratio_jvm_native": 27.730167929756195,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "fem",
@@ -2859,7 +2975,8 @@
         "status": "ok",
         "wall_ns": 8766219000,
         "jar_bytes": 11416225,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "MAIL",
@@ -2922,7 +3039,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "fluid",
@@ -2986,7 +3105,8 @@
         "status": "ok",
         "wall_ns": 4950679000,
         "jar_bytes": 11679202,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "README",
@@ -3046,7 +3166,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "fulsom",
@@ -3104,7 +3226,8 @@
         "status": "ok",
         "wall_ns": 3130720000,
         "jar_bytes": 11459845,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "MAIL",
@@ -3165,7 +3288,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 20000
+      "stdout_bytes": 20000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "gamteb",
@@ -3220,7 +3345,8 @@
         "status": "ok",
         "wall_ns": 2911587000,
         "jar_bytes": 11309872,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "inFortran",
@@ -3279,7 +3405,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 4200
+      "stdout_bytes": 4200,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "gg",
@@ -3337,7 +3465,8 @@
         "status": "ok",
         "wall_ns": 2905777000,
         "jar_bytes": 11501410,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "Msg.Header",
@@ -3400,7 +3529,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 3000
+      "stdout_bytes": 3000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "grep",
@@ -3447,7 +3578,8 @@
         "status": "ok",
         "wall_ns": 2186604000,
         "jar_bytes": 11230318,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -3503,7 +3635,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 2000
+      "stdout_bytes": 2000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hidden",
@@ -3566,7 +3700,8 @@
         "status": "ok",
         "wall_ns": 4389278000,
         "jar_bytes": 11485874,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "MAIL",
@@ -3626,7 +3761,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hpg",
@@ -3695,7 +3832,8 @@
         "status": "ok",
         "wall_ns": 16617922000,
         "jar_bytes": 11478091,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "MAIL",
@@ -3757,7 +3895,9 @@
       "stdout_bytes": 6100,
       "native_ms_median": 663.991,
       "jvm_ms_median": 11319.3345,
-      "ratio_jvm_native": 17.047421576497275
+      "ratio_jvm_native": 17.047421576497275,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "infer",
@@ -3811,7 +3951,8 @@
         "status": "ok",
         "wall_ns": 3067437000,
         "jar_bytes": 11210173,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -3867,7 +4008,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 4200
+      "stdout_bytes": 4200,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "lift",
@@ -3918,7 +4061,8 @@
         "status": "ok",
         "wall_ns": 2728917000,
         "jar_bytes": 11251606,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -3974,7 +4118,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 8400
+      "stdout_bytes": 8400,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "linear",
@@ -4038,7 +4184,8 @@
         "status": "ok",
         "wall_ns": 4048847000,
         "jar_bytes": 11457609,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -4094,7 +4241,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 4200
+      "stdout_bytes": 4200,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "maillist",
@@ -4130,7 +4279,8 @@
         "status": "ok",
         "wall_ns": 22006115000,
         "jar_bytes": 10894094,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "runtime_files",
@@ -4187,7 +4337,9 @@
       "stdout_bytes": 9900,
       "native_ms_median": 572.3635,
       "jvm_ms_median": 5468.671,
-      "ratio_jvm_native": null
+      "ratio_jvm_native": null,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "mkhprog",
@@ -4228,7 +4380,8 @@
         "status": "ok",
         "wall_ns": 11677612000,
         "jar_bytes": 11134677,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "mkhprog.1",
@@ -4285,7 +4438,9 @@
       "stdout_bytes": 0,
       "native_ms_median": 548.5905,
       "jvm_ms_median": 16788.799,
-      "ratio_jvm_native": 30.603517560001492
+      "ratio_jvm_native": 30.603517560001492,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "parser",
@@ -4326,7 +4481,8 @@
         "status": "ok",
         "wall_ns": 1824184000,
         "jar_bytes": 11003312,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -4382,7 +4538,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 10000
+      "stdout_bytes": 10000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "pic",
@@ -4434,7 +4592,8 @@
         "status": "ok",
         "wall_ns": 1942651000,
         "jar_bytes": 11246198,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "inId",
@@ -4491,7 +4650,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "prolog",
@@ -4541,7 +4702,8 @@
         "status": "ok",
         "wall_ns": 1816881000,
         "jar_bytes": 11070794,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "Examples",
@@ -4600,7 +4762,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 4080
+      "stdout_bytes": 4080,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "reptile",
@@ -4660,7 +4824,8 @@
         "status": "ok",
         "wall_ns": 3661207000,
         "jar_bytes": 11247282,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "ALT_output",
@@ -4722,7 +4887,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 10500
+      "stdout_bytes": 10500,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "rsa",
@@ -4766,7 +4933,8 @@
         "status": "ok",
         "wall_ns": 1171173000,
         "jar_bytes": 11107554,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -4822,7 +4990,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 1800
+      "stdout_bytes": 1800,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "scs",
@@ -4868,7 +5038,8 @@
         "status": "ok",
         "wall_ns": 2123124000,
         "jar_bytes": 11516059,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "runtime_files",
@@ -4925,7 +5096,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 7
+      "stdout_bytes": 7,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "smallpt",
@@ -4957,7 +5130,8 @@
       },
       "jvm_compile": {
         "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: /tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/smallpt/stage/src/smallpt.hs:10:1: error: [GHC-61948]\n    Could not find module \u2018Data.STRef.Unboxed\u2019.\n    Perhaps you meant Data.Array.Unboxed (from array-0.5.8.0)\n    Use -v to see a list of the files searched for.\n   |\n10 | import Data.STRef.Unboxed\n   | ^^^^^^^^^^^^^^^^^^^^^^^^^\n\n"
+        "note": "ghc-jvm-frontend failed: /tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/smallpt/stage/src/smallpt.hs:10:1: error: [GHC-61948]\n    Could not find module \u2018Data.STRef.Unboxed\u2019.\n    Perhaps you meant Data.Array.Unboxed (from array-0.5.8.0)\n    Use -v to see a list of the files searched for.\n   |\n10 | import Data.STRef.Unboxed\n   | ^^^^^^^^^^^^^^^^^^^^^^^^^\n\n",
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "README.mkd",
@@ -4974,7 +5148,9 @@
       "byte_identical": false,
       "golden_match": "n/a",
       "blocker": "native-compile-failed:\n/tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/smallpt/stage/src/smallpt.hs:10:1: error: [GHC-61948]\n    Could not find module \u2018Data.STRef.Unboxed\u2019.\n    Perhaps you meant Data.Array.Unboxed (from array-0.5.8.0)\n    Use -v to see a list of the files searched for.\n   |\n10 | import Data.STRef.Unboxed\n   | ^^^^^^^^^^^^^^^^^^^^^^^^^\n",
-      "stdout_bytes": null
+      "stdout_bytes": null,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "symalg",
@@ -4984,8 +5160,12 @@
       "args": [],
       "prog_args": [],
       "rts_args": [],
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g",
       "golden": "symalg.faststdout",
       "stdin": "symalg.faststdin",
+      "required_stdin": null,
+      "generated_stdin_size": null,
       "src_files": [
         "Ast.hs",
         "BasicNumber.hs",
@@ -5002,35 +5182,79 @@
       ],
       "c_files": [],
       "data_files": [],
-      "extra_ghc_flags": [
-        "-XCPP"
-      ],
+      "lhs_unlit": [],
+      "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
+      "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
-      "needs_xcpp": true,
+      "needs_xcpp": false,
       "native_compile": {
-        "status": "compile-failed",
-        "wall_ns": 867334000,
-        "note": "\nLexer.hs:7:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in 64 further locations.\n    Suggested fix: Please use spaces instead.\n  |\n7 |             | Evar String\n  | ^^^^^^^^\n\nRealM.hs:176:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in 10 further locations.\n    Suggested fix: Please use spaces instead.\n    |\n176 |         f n dx xr m = if m >= 0\n    | ^^^^^^^^\n\nBasicNumber.hs:26:129: error: [GHC-21231]\n    lexical error in string/character literal at character 'b'\n   |\n26 |     (BasRealC _) == _                    = error \"(==) : Real Numbers cannot\\\n   |                                                                                                                                 ^\n"
+        "status": "ok",
+        "wall_ns": 2381978000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: /tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/symalg/stage/src/Lexer.hs:7:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in 64 further locations.\n    Suggested fix: Please use spaces instead.\n  |\n7 |             | Evar String\n  | ^^^^^^^^\n\n/tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/symalg/stage/src/RealM.hs:176:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in 10 further locations.\n    Suggested fix: Please use spaces instead.\n    |\n176 |         f n dx xr m = if m >= 0\n    | ^^^^^^^^\n\n/tmp/nix-shell.Ss0G1D/nofib-campaign-bswo02gc/real/symalg/stage/src/BasicNumber.hs:26:50: error: [GHC-21231]\n    lexical error at character 'b'\n   |\n26 |     (BasRealC _) == _                    = error \"(==) : Real Numbers cannot\\\n   |                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\n"
+        "status": "ok",
+        "wall_ns": 2887980000,
+        "jar_bytes": 11409559,
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
       ],
       "run_cwd": "staged",
-      "native_runs": [],
-      "jvm_runs": [],
-      "native_ms_median": null,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "native-compile-failed:\nLexer.hs:7:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in 64 further locations.\n    Suggested fix: Please use spaces instead.\n  |\n7 |             | Evar String\n  | ^^^^^^^^\n\nRealM.hs:176:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in 10 further locations.\n    Suggested fix: Please use spaces instead.\n    |\n176 |         f n dx xr m = if m >= 0\n    | ^^^^^^^^\n\nBasicNumber.hs:26:129: error: [GHC-21231]\n    lexical error in string/character literal at character 'b'\n   |\n26 |     (BasRealC _) == _                    = error \"(==) : Real Numbers cannot\\\n   |                                                                                                                                 ^\n",
-      "stdout_bytes": null
+      "native_stdout_bytes": 6188,
+      "jvm_stdout_bytes": 6188,
+      "native_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 376.542,
+          "stdout_bytes": 6188,
+          "stdout_sha256": "fbe320d1cf01a8d35cb75090bef2a681ff30debce4b7c3c5559b293b4051efe2",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 103.399,
+          "stdout_bytes": 6188,
+          "stdout_sha256": "fbe320d1cf01a8d35cb75090bef2a681ff30debce4b7c3c5559b293b4051efe2",
+          "stderr_tail": ""
+        }
+      ],
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 18702.406,
+          "stdout_bytes": 6188,
+          "stdout_sha256": "fbe320d1cf01a8d35cb75090bef2a681ff30debce4b7c3c5559b293b4051efe2",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 19888.381,
+          "stdout_bytes": 6188,
+          "stdout_sha256": "fbe320d1cf01a8d35cb75090bef2a681ff30debce4b7c3c5559b293b4051efe2",
+          "stderr_tail": ""
+        }
+      ],
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
+      "stdout_bytes": 6188,
+      "native_ms_median": 239.9705,
+      "jvm_ms_median": 19295.3935,
+      "ratio_jvm_native": 80.4073563208811
     },
     {
       "benchmark": "veritas",
@@ -5042,9 +5266,12 @@
       ],
       "prog_args": [],
       "rts_args": [],
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g",
       "golden": "veritas.faststdout",
       "stdin": "veritas.stdin",
       "required_stdin": null,
+      "generated_stdin_size": null,
       "src_files": [
         "Attributes.lhs",
         "Auto.hs",
@@ -5095,26 +5322,22 @@
         "Type_defs.hs",
         "Unparse.hs"
       ],
-      "extra_ghc_flags": [
-        "-XCPP"
-      ],
-      "native_ghc_flags": [
-        "-XCPP"
-      ],
-      "jvm_frontend_flags": [
-        "-XCPP"
-      ],
+      "extra_ghc_flags": [],
+      "native_ghc_flags": [],
+      "jvm_frontend_flags": [],
       "withheld_rts_hc_opts": [],
       "needs_nplusk": false,
-      "needs_xcpp": true,
+      "needs_xcpp": false,
       "native_compile": {
-        "status": "compile-failed",
-        "wall_ns": 5376385000,
-        "note": "    Suggested fix: Please use spaces instead.\n   |\n22 |         = BOOL_TAG | TRUE_TAG | FALSE_TAG | UNIV_TAG deriving (Eq)\n   | ^^^^^^^^\n\nKernel.hs:36:19: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in 551 further locations.\n    Suggested fix: Please use spaces instead.\n   |\n36 | data Sgn = SG ISgn      |\n   |                   ^^^^^^\n\nType_defs.hs:13:12: warning: [GHC-06201] [-Wmissing-methods]\n    \u2022 No explicit implementation for\n        either \u2018showsPrec\u2019 or \u2018show\u2019\n    \u2022 In the instance declaration for \u2018Show Token\u2019\n   |\n13 |   instance Show Token\n   |            ^^^^^^^^^^\n\nUnparse.hs:203:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018unparse_dc\u2019: unparse_dc sg _ = ...\n    |\n203 |   unparse_dc sg _\n    |   ^^^^^^^^^^^^^^^...\n\nEdlib.hs:11:22: error: [GHC-44432]\n    The fixity signature for \u2018\\\\\u2019 lacks an accompanying binding\n    Suggested fix: Perhaps use \u2018\\\\\\\u2019 (Defined at Edlib.hs:45:18)\n   |\n11 |   infixl 8 ..., ./., \\\\\\\n   |                      ^^\n\nToken.hs:65:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018denull\u2019: denull x = ...\n   |\n65 |   denull x = error ( show x )\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nBuild_itrm.hs:104:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018let'\u2019: let' _ _ (Opnd _) = ...\n    |\n104 |   let' _ _ ( Opnd _ ) = error \"6\"\n    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nTags.hs:26:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in five further locations.\n    Suggested fix: Please use spaces instead.\n   |\n26 |           (\"\\226\"   , [ Deriv_Arg , Int_Arg ] , [ Thm_Fn beta_fn ] ) ,\n   | ^^^^^^^^\n\nGlobals.hs:15:16: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in four further locations.\n    Suggested fix: Please use spaces instead.\n   |\n15 | set_print_depth pd   ( _  , attL , tags ) = ( pd , attL , tags )\n   |                ^\n"
+        "status": "ok",
+        "wall_ns": 6347872000
       },
       "jvm_compile": {
-        "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: w\u2019\n    \u2022 In the instance declaration for \u2018Show Token\u2019\n   |\n13 |   instance Show Token\n   |            ^^^^^^^^^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Unparse.hs:203:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018unparse_dc\u2019: unparse_dc sg _ = ...\n    |\n203 |   unparse_dc sg _\n    |   ^^^^^^^^^^^^^^^...\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Edlib.hs:11:22: error: [GHC-44432]\n    The fixity signature for \u2018\\\\\u2019 lacks an accompanying binding\n    Suggested fix:\n      Perhaps use \u2018\\\\\\\u2019 (Defined at /tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Edlib.hs:45:18)\n   |\n11 |   infixl 8 ..., ./., \\\\\\\n   |                      ^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Token.hs:65:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018denull\u2019: denull x = ...\n   |\n65 |   denull x = error ( show x )\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Build_itrm.hs:104:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018let'\u2019: let' _ _ (Opnd _) = ...\n    |\n104 |   let' _ _ ( Opnd _ ) = error \"6\"\n    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Tags.hs:26:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in five further locations.\n    Suggested fix: Please use spaces instead.\n   |\n26 |           (\"\\226\"   , [ Deriv_Arg , Int_Arg ] , [ Thm_Fn beta_fn ] ) ,\n   | ^^^^^^^^\n\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/real/veritas/stage/src/Globals.hs:15:16: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in four further locations.\n    Suggested fix: Please use spaces instead.\n   |\n15 | set_print_depth pd   ( _  , attL , tags ) = ( pd , attL , tags )\n   |                ^\n\n"
+        "status": "ok",
+        "wall_ns": 7854453000,
+        "jar_bytes": 11995144,
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "README",
@@ -5122,17 +5345,57 @@
         "src"
       ],
       "run_cwd": "staged",
-      "native_runs": [],
-      "jvm_runs": [],
-      "native_ms_median": null,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null,
-      "ok": false,
-      "status": "blocked: compile-failed",
-      "byte_identical": false,
-      "golden_match": "n/a",
-      "blocker": "native-compile-failed:    Suggested fix: Please use spaces instead.\n   |\n22 |         = BOOL_TAG | TRUE_TAG | FALSE_TAG | UNIV_TAG deriving (Eq)\n   | ^^^^^^^^\n\nKernel.hs:36:19: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in 551 further locations.\n    Suggested fix: Please use spaces instead.\n   |\n36 | data Sgn = SG ISgn      |\n   |                   ^^^^^^\n\nType_defs.hs:13:12: warning: [GHC-06201] [-Wmissing-methods]\n    \u2022 No explicit implementation for\n        either \u2018showsPrec\u2019 or \u2018show\u2019\n    \u2022 In the instance declaration for \u2018Show Token\u2019\n   |\n13 |   instance Show Token\n   |            ^^^^^^^^^^\n\nUnparse.hs:203:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018unparse_dc\u2019: unparse_dc sg _ = ...\n    |\n203 |   unparse_dc sg _\n    |   ^^^^^^^^^^^^^^^...\n\nEdlib.hs:11:22: error: [GHC-44432]\n    The fixity signature for \u2018\\\\\u2019 lacks an accompanying binding\n    Suggested fix: Perhaps use \u2018\\\\\\\u2019 (Defined at Edlib.hs:45:18)\n   |\n11 |   infixl 8 ..., ./., \\\\\\\n   |                      ^^\n\nToken.hs:65:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018denull\u2019: denull x = ...\n   |\n65 |   denull x = error ( show x )\n   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nBuild_itrm.hs:104:3: warning: [GHC-53633] [-Woverlapping-patterns]\n    Pattern match is redundant\n    In an equation for \u2018let'\u2019: let' _ _ (Opnd _) = ...\n    |\n104 |   let' _ _ ( Opnd _ ) = error \"6\"\n    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nTags.hs:26:1: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in five further locations.\n    Suggested fix: Please use spaces instead.\n   |\n26 |           (\"\\226\"   , [ Deriv_Arg , Int_Arg ] , [ Thm_Fn beta_fn ] ) ,\n   | ^^^^^^^^\n\nGlobals.hs:15:16: warning: [GHC-94817] [-Wtabs]\n    Tab character found here, and in four further locations.\n    Suggested fix: Please use spaces instead.\n   |\n15 | set_print_depth pd   ( _  , attL , tags ) = ( pd , attL , tags )\n   |                ^\n",
-      "stdout_bytes": null
+      "native_stdout_bytes": 8400,
+      "jvm_stdout_bytes": 8400,
+      "native_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 344.297,
+          "stdout_bytes": 8400,
+          "stdout_sha256": "3bf748551827fb4b49c975f4faaebbbd5fb15e026a6ca7ee42152e9584b4df6e",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 60.748,
+          "stdout_bytes": 8400,
+          "stdout_sha256": "3bf748551827fb4b49c975f4faaebbbd5fb15e026a6ca7ee42152e9584b4df6e",
+          "stderr_tail": ""
+        }
+      ],
+      "jvm_runs": [
+        {
+          "fork": 0,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 3712.773,
+          "stdout_bytes": 8400,
+          "stdout_sha256": "3bf748551827fb4b49c975f4faaebbbd5fb15e026a6ca7ee42152e9584b4df6e",
+          "stderr_tail": ""
+        },
+        {
+          "fork": 1,
+          "status": 0,
+          "ended": null,
+          "wall_ms": 3933.623,
+          "stdout_bytes": 8400,
+          "stdout_sha256": "3bf748551827fb4b49c975f4faaebbbd5fb15e026a6ca7ee42152e9584b4df6e",
+          "stderr_tail": ""
+        }
+      ],
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
+      "golden_match": "pass",
+      "blocker": null,
+      "stdout_bytes": 8400,
+      "native_ms_median": 202.5225,
+      "jvm_ms_median": 3823.1980000000003,
+      "ratio_jvm_native": 18.87789257983681
     },
     {
       "benchmark": "binary-trees",
@@ -5169,7 +5432,8 @@
         "status": "ok",
         "wall_ns": 764191000,
         "jar_bytes": 11152809,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -5225,7 +5489,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 3270
+      "stdout_bytes": 3270,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "fannkuch-redux",
@@ -5254,7 +5520,8 @@
       "jvm_compile": {
         "status": "ok",
         "wall_ns": 1274772000,
-        "jar_bytes": 11104171
+        "jar_bytes": 11104171,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -5306,7 +5573,9 @@
       "byte_identical": false,
       "golden_match": "n/a",
       "blocker": "jvm-run-failed:status=4:ended=None",
-      "stdout_bytes": 27
+      "stdout_bytes": 27,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "fasta",
@@ -5318,6 +5587,8 @@
       ],
       "prog_args": [],
       "rts_args": [],
+      "frontend_opt": "-O0",
+      "jvm_heap": "-Xmx1g",
       "golden": null,
       "stdin": null,
       "required_stdin": null,
@@ -5339,13 +5610,14 @@
       "needs_xcpp": false,
       "native_compile": {
         "status": "ok",
-        "wall_ns": 4490971000
+        "wall_ns": 610728000
       },
       "jvm_compile": {
         "status": "ok",
-        "wall_ns": 10591296000,
-        "jar_bytes": 11542129,
-        "driver_restarted": false
+        "wall_ns": 988526000,
+        "jar_bytes": 11633353,
+        "driver_restarted": false,
+        "frontend_opt": "-O0"
       },
       "data_farm": [
         "boot.sh",
@@ -5353,13 +5625,13 @@
       ],
       "run_cwd": "staged",
       "native_stdout_bytes": 7625077,
-      "jvm_stdout_bytes": 0,
+      "jvm_stdout_bytes": 7625077,
       "native_runs": [
         {
           "fork": 0,
           "status": 0,
           "ended": null,
-          "wall_ms": 1993.148,
+          "wall_ms": 376.889,
           "stdout_bytes": 7625077,
           "stdout_sha256": "e275cebf411029f4805c04648f4e35ae9fcb52b4252f681b72424ea5f2f69cf6",
           "stderr_tail": ""
@@ -5368,7 +5640,7 @@
           "fork": 1,
           "status": 0,
           "ended": null,
-          "wall_ms": 223.742,
+          "wall_ms": 68.603,
           "stdout_bytes": 7625077,
           "stdout_sha256": "e275cebf411029f4805c04648f4e35ae9fcb52b4252f681b72424ea5f2f69cf6",
           "stderr_tail": ""
@@ -5377,32 +5649,32 @@
       "jvm_runs": [
         {
           "fork": 0,
-          "status": 3,
+          "status": 0,
           "ended": null,
-          "wall_ms": 1426.797,
-          "stdout_bytes": 0,
-          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "stderr_tail": "ghc-jvm: link refused: reachable binding Main.main70 is refused: program binding Data.ByteString.Lazy.Internal.packChars_$spackChunks not found\n"
+          "wall_ms": 52825.347,
+          "stdout_bytes": 7625077,
+          "stdout_sha256": "e275cebf411029f4805c04648f4e35ae9fcb52b4252f681b72424ea5f2f69cf6",
+          "stderr_tail": ""
         },
         {
           "fork": 1,
-          "status": 3,
+          "status": 0,
           "ended": null,
-          "wall_ms": 1495.962,
-          "stdout_bytes": 0,
-          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-          "stderr_tail": "ghc-jvm: link refused: reachable binding Main.main70 is refused: program binding Data.ByteString.Lazy.Internal.packChars_$spackChunks not found\n"
+          "wall_ms": 68755.513,
+          "stdout_bytes": 7625077,
+          "stdout_sha256": "e275cebf411029f4805c04648f4e35ae9fcb52b4252f681b72424ea5f2f69cf6",
+          "stderr_tail": ""
         }
       ],
-      "ok": false,
-      "status": "blocked: jvm-run-failed",
-      "byte_identical": false,
+      "ok": true,
+      "status": "ok (byte-identical)",
+      "byte_identical": true,
       "golden_match": "n/a",
-      "blocker": "jvm-run-failed:fork=0:status=3:ended=None",
+      "blocker": null,
       "stdout_bytes": 7625077,
-      "native_ms_median": 1108.445,
-      "jvm_ms_median": null,
-      "ratio_jvm_native": null
+      "native_ms_median": 222.746,
+      "jvm_ms_median": 60790.43000000001,
+      "ratio_jvm_native": 272.9136774622216
     },
     {
       "benchmark": "k-nucleotide",
@@ -5439,7 +5711,8 @@
         "status": "ok",
         "wall_ns": 1813414000,
         "jar_bytes": 11431268,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "boot.sh",
@@ -5496,7 +5769,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 248
+      "stdout_bytes": 248,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "n-body",
@@ -5532,7 +5807,8 @@
         "status": "ok",
         "wall_ns": 1196664000,
         "jar_bytes": 11327490,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -5588,7 +5864,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 26
+      "stdout_bytes": 26,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "pidigits",
@@ -5624,7 +5902,8 @@
         "status": "ok",
         "wall_ns": 932664000,
         "jar_bytes": 11094173,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -5680,7 +5959,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 5842
+      "stdout_bytes": 5842,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "reverse-complement",
@@ -5719,7 +6000,8 @@
         "status": "ok",
         "wall_ns": 3043644000,
         "jar_bytes": 10844016,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "boot.sh",
@@ -5776,7 +6058,9 @@
       "stdout_bytes": 50833411,
       "native_ms_median": 545.2245,
       "jvm_ms_median": 15883.6855,
-      "ratio_jvm_native": 29.13237666319103
+      "ratio_jvm_native": 29.13237666319103,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "spectral-norm",
@@ -5812,7 +6096,8 @@
         "status": "ok",
         "wall_ns": 1014563000,
         "jar_bytes": 11331417,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -5868,7 +6153,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 12
+      "stdout_bytes": 12,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "ansi",
@@ -5906,7 +6193,8 @@
         "status": "ok",
         "wall_ns": 1560192000,
         "jar_bytes": 11116427,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "blub",
@@ -5963,7 +6251,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 54284
+      "stdout_bytes": 54284,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "atom",
@@ -5999,7 +6289,8 @@
         "status": "ok",
         "wall_ns": 797095000,
         "jar_bytes": 11231026,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -6055,7 +6346,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 11895
+      "stdout_bytes": 11895,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "awards",
@@ -6095,7 +6388,8 @@
         "status": "ok",
         "wall_ns": 937342000,
         "jar_bytes": 11099822,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "awards.out_template",
@@ -6153,7 +6447,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 604360
+      "stdout_bytes": 604360,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "banner",
@@ -6190,7 +6486,8 @@
         "status": "ok",
         "wall_ns": 2047625000,
         "jar_bytes": 10982600,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "banner.stdin.template",
@@ -6249,7 +6546,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 4014500
+      "stdout_bytes": 4014500,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "boyer",
@@ -6286,7 +6585,8 @@
         "status": "ok",
         "wall_ns": 1853830000,
         "jar_bytes": 11116993,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -6342,7 +6642,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 500
+      "stdout_bytes": 500,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "boyer2",
@@ -6384,7 +6686,8 @@
         "status": "ok",
         "wall_ns": 1280126000,
         "jar_bytes": 11140156,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "README",
@@ -6441,7 +6744,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 1440
+      "stdout_bytes": 1440,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "calendar",
@@ -6484,7 +6789,8 @@
         "status": "ok",
         "wall_ns": 983984000,
         "jar_bytes": 11184932,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -6540,7 +6846,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 5000
+      "stdout_bytes": 5000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "cichelli",
@@ -6581,7 +6889,8 @@
         "status": "ok",
         "wall_ns": 1615875000,
         "jar_bytes": 11125940,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -6637,7 +6946,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 507
+      "stdout_bytes": 507,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "circsim",
@@ -6677,7 +6988,8 @@
         "status": "ok",
         "wall_ns": 2021869000,
         "jar_bytes": 11221145,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -6733,7 +7045,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 7178
+      "stdout_bytes": 7178,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "clausify",
@@ -6769,7 +7083,8 @@
         "status": "ok",
         "wall_ns": 780550000,
         "jar_bytes": 11103616,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -6825,7 +7140,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 402
+      "stdout_bytes": 402,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "constraints",
@@ -6861,7 +7178,8 @@
         "status": "ok",
         "wall_ns": 884449000,
         "jar_bytes": 11116223,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -6917,7 +7235,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 2400
+      "stdout_bytes": 2400,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "cryptarithm1",
@@ -6952,7 +7272,8 @@
         "status": "ok",
         "wall_ns": 1424948000,
         "jar_bytes": 11092818,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -7008,7 +7329,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 24
+      "stdout_bytes": 24,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "cryptarithm2",
@@ -7044,7 +7367,8 @@
         "status": "ok",
         "wall_ns": 951018000,
         "jar_bytes": 11105290,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -7100,7 +7424,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 2100
+      "stdout_bytes": 2100,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "cse",
@@ -7137,7 +7463,8 @@
         "status": "ok",
         "wall_ns": 952981000,
         "jar_bytes": 11145686,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -7193,7 +7520,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "dom-lt",
@@ -7226,7 +7555,8 @@
       "jvm_compile": {
         "status": "compile-failed",
         "note": "batch driver refused: io-error: prune: reachable binding is missing: {\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"$lit6120646f2073746174656d656e74\",\"ns\":\"v\",\"unit\":\"main\"}",
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "ghc-examples.in",
@@ -7261,7 +7591,9 @@
       "byte_identical": false,
       "golden_match": "n/a",
       "blocker": "jvm-compile-failed:batch driver refused: io-error: prune: reachable binding is missing: {\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"$lit6120646f2073746174656d656e74\",\"ns\":\"v\",\"unit\":\"main\"}",
-      "stdout_bytes": 7
+      "stdout_bytes": 7,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "eliza",
@@ -7297,7 +7629,8 @@
         "status": "ok",
         "wall_ns": 1046785000,
         "jar_bytes": 11121095,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -7353,7 +7686,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 4810
+      "stdout_bytes": 4810,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "exact-reals",
@@ -7389,7 +7724,8 @@
         "status": "ok",
         "wall_ns": 1483067000,
         "jar_bytes": 11173704,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -7445,7 +7781,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 43
+      "stdout_bytes": 43,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "expert",
@@ -7488,7 +7826,8 @@
         "status": "ok",
         "wall_ns": 1703033000,
         "jar_bytes": 11270235,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "README",
@@ -7546,7 +7885,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 4000
+      "stdout_bytes": 4000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "fft2",
@@ -7593,7 +7934,8 @@
         "status": "ok",
         "wall_ns": 1700590000,
         "jar_bytes": 11359627,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "MAIL",
@@ -7654,7 +7996,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "fibheaps",
@@ -7693,7 +8037,8 @@
         "status": "ok",
         "wall_ns": 1418049000,
         "jar_bytes": 11062536,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "orig",
@@ -7750,7 +8095,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "fish",
@@ -7786,7 +8133,8 @@
         "status": "ok",
         "wall_ns": 1235555000,
         "jar_bytes": 11064576,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -7842,7 +8190,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "gcd",
@@ -7878,7 +8228,8 @@
         "status": "ok",
         "wall_ns": 966604000,
         "jar_bytes": 11092358,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -7934,7 +8285,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 5
+      "stdout_bytes": 5,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/comp_lab_zift",
@@ -7976,7 +8329,8 @@
         "status": "ok",
         "wall_ns": 1482335000,
         "jar_bytes": 11137146,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -8032,7 +8386,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 1200
+      "stdout_bytes": 1200,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/event",
@@ -8074,7 +8430,8 @@
         "status": "ok",
         "wall_ns": 1239151000,
         "jar_bytes": 11106054,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -8130,7 +8487,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 1400
+      "stdout_bytes": 1400,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/fft",
@@ -8172,7 +8531,8 @@
         "status": "ok",
         "wall_ns": 1730380000,
         "jar_bytes": 11345673,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -8228,7 +8588,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 3600
+      "stdout_bytes": 3600,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/genfft",
@@ -8270,7 +8632,8 @@
         "status": "ok",
         "wall_ns": 1213436000,
         "jar_bytes": 11106034,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -8326,7 +8689,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 3600
+      "stdout_bytes": 3600,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/ida",
@@ -8369,7 +8734,8 @@
         "status": "ok",
         "wall_ns": 1355940000,
         "jar_bytes": 11117880,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -8425,7 +8791,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 154500
+      "stdout_bytes": 154500,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/listcompr",
@@ -8467,7 +8835,8 @@
         "status": "ok",
         "wall_ns": 1243301000,
         "jar_bytes": 11107312,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -8523,7 +8892,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 8
+      "stdout_bytes": 8,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/listcopy",
@@ -8565,7 +8936,8 @@
         "status": "ok",
         "wall_ns": 1240171000,
         "jar_bytes": 11107573,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -8621,7 +8993,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 8
+      "stdout_bytes": 8,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/nucleic2",
@@ -8672,7 +9046,8 @@
         "status": "ok",
         "wall_ns": 3069795000,
         "jar_bytes": 11398607,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "MAIL",
@@ -8731,7 +9106,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/parstof",
@@ -8776,7 +9153,8 @@
         "status": "ok",
         "wall_ns": 2698099000,
         "jar_bytes": 11194470,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -8832,7 +9210,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 900
+      "stdout_bytes": 900,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/sched",
@@ -8875,7 +9255,8 @@
         "status": "ok",
         "wall_ns": 1354218000,
         "jar_bytes": 11106249,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -8931,7 +9312,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 1200
+      "stdout_bytes": 1200,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/solid",
@@ -8973,7 +9356,8 @@
         "status": "ok",
         "wall_ns": 1621804000,
         "jar_bytes": 11261581,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -9029,7 +9413,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 7800
+      "stdout_bytes": 7800,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/transform",
@@ -9071,7 +9457,8 @@
         "status": "ok",
         "wall_ns": 2398948000,
         "jar_bytes": 11190383,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -9127,7 +9514,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 8
+      "stdout_bytes": 8,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/typecheck",
@@ -9169,7 +9558,8 @@
         "status": "ok",
         "wall_ns": 1455960000,
         "jar_bytes": 11123421,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -9225,7 +9615,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 15
+      "stdout_bytes": 15,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/wang",
@@ -9267,7 +9659,8 @@
         "status": "ok",
         "wall_ns": 1174410000,
         "jar_bytes": 11242188,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -9323,7 +9716,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 5500
+      "stdout_bytes": 5500,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "hartel/wave4main",
@@ -9365,7 +9760,8 @@
         "status": "ok",
         "wall_ns": 1190101000,
         "jar_bytes": 11243386,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -9421,7 +9817,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 5500
+      "stdout_bytes": 5500,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "integer",
@@ -9459,7 +9857,8 @@
         "status": "ok",
         "wall_ns": 1028278000,
         "jar_bytes": 11054328,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -9515,7 +9914,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "knights",
@@ -9573,7 +9974,8 @@
         "status": "ok",
         "wall_ns": 2285336000,
         "jar_bytes": 10926034,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "README",
@@ -9632,7 +10034,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 400
+      "stdout_bytes": 400,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "lambda",
@@ -9668,7 +10072,8 @@
         "status": "ok",
         "wall_ns": 1258055000,
         "jar_bytes": 11138319,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -9724,7 +10129,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 1800
+      "stdout_bytes": 1800,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "last-piece",
@@ -9767,7 +10174,8 @@
           "pretty-1.1.3.6 Text.PrettyPrint.Annotated.HughesPJ",
           "pretty-1.1.3.6 Text.PrettyPrint.Annotated.HughesPJClass"
         ],
-        "support_note": null
+        "support_note": null,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -9823,7 +10231,9 @@
       "stdout_bytes": 300,
       "native_ms_median": 1202.312,
       "jvm_ms_median": 25534.917999999998,
-      "ratio_jvm_native": 21.23817944094378
+      "ratio_jvm_native": 21.23817944094378,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "lcss",
@@ -9864,7 +10274,8 @@
         "status": "ok",
         "wall_ns": 895919000,
         "jar_bytes": 11098080,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -9920,7 +10331,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 47500
+      "stdout_bytes": 47500,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "life",
@@ -9958,7 +10371,8 @@
         "status": "ok",
         "wall_ns": 1041701000,
         "jar_bytes": 11099967,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "life.test",
@@ -10015,7 +10429,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 1000
+      "stdout_bytes": 1000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "mandel",
@@ -10064,7 +10480,8 @@
         "status": "ok",
         "wall_ns": 1246268000,
         "jar_bytes": 11300853,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "MAIL",
@@ -10122,7 +10539,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "mandel2",
@@ -10165,7 +10584,8 @@
         "status": "ok",
         "wall_ns": 1264701000,
         "jar_bytes": 11055783,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -10221,7 +10641,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "mate",
@@ -10263,7 +10685,8 @@
         "status": "ok",
         "wall_ns": 1813716000,
         "jar_bytes": 11244471,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "README",
@@ -10321,7 +10744,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 435
+      "stdout_bytes": 435,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "minimax",
@@ -10362,7 +10787,8 @@
         "status": "ok",
         "wall_ns": 1331983000,
         "jar_bytes": 11169892,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -10418,7 +10844,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "multiplier",
@@ -10454,7 +10882,8 @@
         "status": "ok",
         "wall_ns": 1389147000,
         "jar_bytes": 11132712,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -10510,7 +10939,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 132037
+      "stdout_bytes": 132037,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "para",
@@ -10548,7 +10979,8 @@
         "status": "ok",
         "wall_ns": 1567742000,
         "jar_bytes": 11159663,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "c++",
@@ -10606,7 +11038,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "power",
@@ -10642,7 +11076,8 @@
         "status": "ok",
         "wall_ns": 1226132000,
         "jar_bytes": 11082923,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -10698,7 +11133,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "pretty",
@@ -10734,7 +11171,8 @@
         "status": "ok",
         "wall_ns": 1186941000,
         "jar_bytes": 11080749,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -10790,7 +11228,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 343
+      "stdout_bytes": 343,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "primetest",
@@ -10834,7 +11274,8 @@
         "status": "ok",
         "wall_ns": 1236083000,
         "jar_bytes": 11105684,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "Readme",
@@ -10892,7 +11333,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 65
+      "stdout_bytes": 65,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "puzzle",
@@ -10928,7 +11371,8 @@
         "status": "ok",
         "wall_ns": 1266100000,
         "jar_bytes": 11069886,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -10984,7 +11428,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "rewrite",
@@ -11021,7 +11467,8 @@
         "status": "ok",
         "wall_ns": 1197499000,
         "jar_bytes": 11141458,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -11077,7 +11524,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 5
+      "stdout_bytes": 5,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "scc",
@@ -11114,7 +11563,8 @@
         "status": "ok",
         "wall_ns": 945109000,
         "jar_bytes": 10839736,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "Digraph.m",
@@ -11171,7 +11621,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 24
+      "stdout_bytes": 24,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "secretary",
@@ -11205,7 +11657,8 @@
       },
       "jvm_compile": {
         "status": "compile-failed",
-        "note": "ghc-jvm-frontend failed: /tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/spectral/secretary/stage/src/Main.hs:15:1: error: [GHC-87110]\n    Could not find module \u2018System.Random\u2019.\n    Use -v to see a list of the files searched for.\n   |\n15 | import System.Random\n   | ^^^^^^^^^^^^^^^^^^^^\n\n"
+        "note": "ghc-jvm-frontend failed: /tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/spectral/secretary/stage/src/Main.hs:15:1: error: [GHC-87110]\n    Could not find module \u2018System.Random\u2019.\n    Use -v to see a list of the files searched for.\n   |\n15 | import System.Random\n   | ^^^^^^^^^^^^^^^^^^^^\n\n",
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -11221,7 +11674,9 @@
       "byte_identical": false,
       "golden_match": "n/a",
       "blocker": "native-compile-failed:\n/tmp/nix-shell.so2AzA/nofib-campaign-t3a099cw/spectral/secretary/stage/src/Main.lhs:15:1: error: [GHC-87110]\n    Could not find module \u2018System.Random\u2019.\n    Use -v to see a list of the files searched for.\n   |\n15 | import System.Random\n   | ^^^^^^^^^^^^^^^^^^^^\n",
-      "stdout_bytes": null
+      "stdout_bytes": null,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "simple",
@@ -11266,7 +11721,8 @@
         "status": "ok",
         "wall_ns": 4859050000,
         "jar_bytes": 11416481,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "MAIL",
@@ -11324,7 +11780,9 @@
       "byte_identical": true,
       "golden_match": "n/a",
       "blocker": null,
-      "stdout_bytes": 0
+      "stdout_bytes": 0,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "sorting",
@@ -11369,7 +11827,8 @@
         "status": "ok",
         "wall_ns": 2385854000,
         "jar_bytes": 11144924,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -11425,7 +11884,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 12600
+      "stdout_bytes": 12600,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "sphere",
@@ -11462,7 +11923,8 @@
         "status": "ok",
         "wall_ns": 1673453000,
         "jar_bytes": 11278266,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "src"
@@ -11518,7 +11980,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 2000
+      "stdout_bytes": 2000,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     },
     {
       "benchmark": "treejoin",
@@ -11557,7 +12021,8 @@
         "status": "ok",
         "wall_ns": 1022728000,
         "jar_bytes": 10935185,
-        "driver_restarted": false
+        "driver_restarted": false,
+        "frontend_opt": "-O1"
       },
       "data_farm": [
         "MAIL",
@@ -11615,7 +12080,9 @@
       "byte_identical": true,
       "golden_match": "pass",
       "blocker": null,
-      "stdout_bytes": 300
+      "stdout_bytes": 300,
+      "frontend_opt": "-O1",
+      "jvm_heap": "-Xmx1g"
     }
   ],
   "notes": "spectral re-run merged: first full pass hit a transient warm-driver death mid-spectral (39x broken pipe, nondeterministic \u2014 neighbors pass in isolation); --categories spectral re-ran clean (0 restarts). Refreshed 28 records at 2026-11-09T16:56:53Z after resolving gpt-6-astra findings 1-6 plus .lhs unlitting (missing-input blocking, all-fork verdicts, sanitized driver env, comment-aware -XCPP, hc_opts split, full INV-COMP-003 provenance). Refreshed 79 records at 2026-11-09T17:39:29Z (per-fork stdout_sha256 backfill; fasta inputs generated sandboxed at exact Makefile sizes incl. reverse-complement 5000000; loose compiler/RTS class-dir hashes added to provenance). WT-FIX-RTS-NOFIB refresh 2026-11-10: MallocOps interior-pointer provenance (resolve FFI ADDRESS results into live input NativeSegments; size libc-heap borrows from allocator args) fixes shootout/reverse-complement byte-identical; tightened -XCPP heuristic (directive shape ^\\s*#\\s*(if|ifdef|ifndef|elif|else|endif|include|define|undef) plus self-pragma skip) fixes real/hpg and real/mkhprog compiles+runs byte-identical; pretty/transformers support-JSTG exports (this-unit-id batches overlaid on the frozen program) fix spectral/last-piece and real/eff/VSM links byte-identical; real/maillist compiles+runs byte-identical to native GHC but the shipped slow golden has no fast counterpart so golden-mismatch stands; shootout/fasta still refused on the bytestring -O2-only specialization packChars_$spackChunks absent from the -O1 closure (closure-producer fix needed, deliberately not papered over in the runner). real/eff/VSM refreshed with forks=2 (genuine 2-fork ok, byte-identical) at 2026-11-10T02:27:20Z.",
@@ -11731,5 +12198,66 @@
     "real/maillist",
     "shootout/fasta",
     "spectral/last-piece"
-  ]
+  ],
+  "_rerun_provenance": {
+    "machine": "arm64",
+    "platform": "macOS-26.5.2-arm64-arm-64bit",
+    "nofib_root": "/nix/store/3d1h9cb34gh0l4cyw8mjs0yhvcs56das-ghc-9.10.3-raw-src/nofib",
+    "profile": "native",
+    "native_ghc": "The Glorious Glasgow Haskell Compilation System, version 9.8.4",
+    "native_ghc_version": "9.8.4",
+    "jvm_version": "openjdk version \"25.0.3\" 2026-04-21 LTS",
+    "ghc_jvm_frontend": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/frontend/bin/ghc-jvm-frontend",
+    "frontend_version": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/frontend/bin/ghc-jvm-frontend (no --version surface; binary pinned)",
+    "driver_info": {
+      "event": "ready",
+      "boot_docs": 207,
+      "closure_docs": 170,
+      "shared_entries": 754,
+      "frontend": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/frontend/bin/ghc-jvm-frontend",
+      "boot_jar": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/boot-archive.jar",
+      "rts_jar": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/ghc-jvm-rts.jar",
+      "bc_jar": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/deps/bcprov-jdk18on-1.83.jar",
+      "posi_lib": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/native/native/darwin64/libposixsignal.dylib",
+      "java_bin": "/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java",
+      "provenance": {
+        "repo_root": "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-nofib-118",
+        "source_repo": "/Users/angerman/Projects/zw3rk/jvm-ghc",
+        "build_root": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build"
+      }
+    },
+    "backend_provenance": {
+      "repo_root": "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-nofib-118",
+      "source_repo": "/Users/angerman/Projects/zw3rk/jvm-ghc",
+      "build_root": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build"
+    },
+    "source_profile": "stable-ghc-9.14",
+    "jstg_abi": "jstg-2.2-draft",
+    "rts_abi": "ghc-jvm-rts-0.4-draft",
+    "jdk_profile": "jdk-25",
+    "machine_model": "jvm64",
+    "platform_profile": "pure+ffm-darwin-aarch64",
+    "ghc_origin": "https://github.com/stable-haskell/ghc",
+    "ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "bootstrap_ghc": "9.8.4",
+    "frontend_ghc_profile": "stable-ghc-9.14",
+    "frontend_ghc_version": "ghc-9.14",
+    "jstg_abi_java": "jstg-2.2-draft",
+    "jstg_abi_source": "profiles/initial-profile.json corroborated by jvm/rts/src/ghcjvm/rts/Abi.java",
+    "rts_entry": "ghcjvm.rts.JarMain",
+    "rts_profile": "native",
+    "host_model": "darwin-arm64",
+    "artifact_sha256": {
+      "ghc_jvm_frontend": "sha256:9d97cba96461b116b07f1d03f228f36ef6e57b27452dd63731b3c2e88787ec5a",
+      "ghc_jvm_frontend_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/frontend/bin/ghc-jvm-frontend",
+      "ghc_jvm_compiler_jar": "sha256:51e096c3a0de5787a3ce029dba4f1349460c9be5ccada5d9f92d9a0fdf2da21e",
+      "ghc_jvm_compiler_jar_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/ghc-jvm-compiler.jar",
+      "ghc_jvm_rts_jar": "sha256:2308616e43864923052d5a56a3955ed5e885fe4f94c54f563897a98379d806f0",
+      "ghc_jvm_rts_jar_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/ghc-jvm-rts.jar",
+      "compiler_classes_sha256": "sha256:d9b22ad3256aca30f72abb242a70df4d501b40d495765964033a59514b07bebb",
+      "compiler_classes_sha256_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/compiler",
+      "rts_classes_sha256": "sha256:9c9f3f129ba03812019058373b49d800946ecc32e08ba2b984d29db0f1613051",
+      "rts_classes_sha256_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/rts"
+    }
+  }
 }

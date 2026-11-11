@@ -1847,5 +1847,148 @@ class UnlitStagingTests(unittest.TestCase):
         self.assertIn("module Main where", out)
 
 
+class PerBenchmarkOverrideTests(unittest.TestCase):
+    def test_heap_defaults_to_1g(self) -> None:
+        self.assertEqual(nofib.jvm_heap_for("imaginary/tak"), "-Xmx1g")
+        self.assertEqual(nofib.jvm_heap_for("tak"), "-Xmx1g")
+        self.assertEqual(nofib.jvm_heap_for("spectral/dom-lt"), "-Xmx1g")
+
+    def test_eff_heap_override(self) -> None:
+        self.assertEqual(nofib.jvm_heap_for("real/eff/CS"), "-Xmx4g")
+        self.assertEqual(nofib.jvm_heap_for("real/eff/CSD"), "-Xmx4g")
+        # FS retains a larger live set: 1g and 4g both OOM.
+        self.assertEqual(nofib.jvm_heap_for("real/eff/FS"), "-Xmx8g")
+        # Unknown bare names keep the default (short keys would match here,
+        # mirroring _SUPPORT_EXPORTS).
+        self.assertEqual(nofib.jvm_heap_for("CS"), "-Xmx1g")
+
+    def test_jvm_argv_heap_position(self) -> None:
+        argv = nofib.jvm_argv("java", Path("/tmp/program.jar"))
+        self.assertIn("-Xmx1g", argv)
+        self.assertEqual(argv[-1], "/tmp/program.jar")
+        self.assertEqual(argv[argv.index("-Xmx1g") + 1], "-jar")
+        custom = nofib.jvm_argv("java", Path("/tmp/program.jar"), "-Xmx4g")
+        self.assertIn("-Xmx4g", custom)
+        self.assertNotIn("-Xmx1g", custom)
+        self.assertEqual(custom[-1], "/tmp/program.jar")
+
+    def test_frontend_opt_default(self) -> None:
+        self.assertEqual(nofib.frontend_opt_for("imaginary/tak"), "-O1")
+        self.assertEqual(nofib.frontend_opt_for("real/eff/CS"), "-O1")
+
+    def test_frontend_opt_overrides(self) -> None:
+        # Only fasta is overridden (verified byte-identical at -O0); the
+        # dom-lt and fannkuch-redux overrides were measured and reverted.
+        self.assertEqual(nofib.frontend_opt_for("shootout/fasta"), "-O0")
+        self.assertEqual(nofib.frontend_opt_for("spectral/dom-lt"), "-O1")
+        self.assertEqual(
+            nofib.frontend_opt_for("shootout/fannkuch-redux"), "-O1")
+        self.assertEqual(nofib.frontend_opt_for("dom-lt"), "-O1")
+
+    def _compile_with_fake_frontend(self, bench_id: str) -> tuple[dict, list[str]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            main = tmpdir / "Main.hs"
+            main.write_text("module Main where\nmain = print 1\n",
+                            encoding="utf-8")
+            plan = {"main": main, "base": tmpdir, "roots": [tmpdir],
+                    "hs_files": [main], "c_files": [], "data": [],
+                    "lhs_unlit": {}}
+            build = tmpdir / "build"
+            (build / "jstg").mkdir(parents=True)
+            out_jar = build / "program.jar"
+            captured: dict[str, list[str]] = {}
+
+            def fake_tracked(argv: list[str], **kwargs: object) -> object:
+                captured["argv"] = argv
+                return subprocess.CompletedProcess(argv, 1, b"", b"boom")
+
+            with (
+                mock.patch.object(nofib, "resolve_frontend",
+                                  return_value="/tmp/fake-frontend"),
+                mock.patch.object(nofib, "run_tracked",
+                                  side_effect=fake_tracked),
+            ):
+                result = nofib.compile_jvm(
+                    mock.Mock(), bench_id, plan, [], build,
+                    out_jar, 60.0, [])
+            return result, captured["argv"]
+
+    def test_compile_jvm_uses_override_opt(self) -> None:
+        result, argv = self._compile_with_fake_frontend("shootout/fasta")
+        self.assertIn("-O0", argv)
+        self.assertNotIn("-O1", argv)
+        self.assertEqual(result["frontend_opt"], "-O0")
+
+    def test_compile_jvm_default_opt(self) -> None:
+        result, argv = self._compile_with_fake_frontend("imaginary/tak")
+        self.assertIn("-O1", argv)
+        self.assertNotIn("-O0", argv)
+        self.assertEqual(result["frontend_opt"], "-O1")
+
+    def test_run_benchmark_wires_heap_and_opt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            src = tmpdir / "src"
+            src.mkdir()
+            (src / "Main.hs").write_text(
+                "module Main where\nmain = print 1\n", encoding="utf-8")
+            make = {"fast_opts": ["1"], "norm_opts": None,
+                    "slow_opts": None, "prog_args": [],
+                    "srcs": None, "excluded_srcs": [],
+                    "hc_opts": [], "stdin_file": None, "text": ""}
+            bench = nofib.NofibBenchmark(
+                category="real", name="eff/CS", directory=src, make=make)
+
+            class FakeRec:
+                status = 0
+                ended = None
+                stdout = b"CS\n"
+                stderr = b""
+
+            seen_argv: list[list[str]] = []
+
+            def fake_native(ghc: str, plan: dict, extra: list[str],
+                            hc_opts: list[str], out_bin: Path,
+                            obj_dir: Path, timeout: float) -> dict:
+                out_bin.write_bytes(b"bin")
+                return {"status": "ok"}
+
+            def fake_jvm(driver: object, bench_id: str, plan: dict,
+                         extra: list[str], build_dir: Path, out_jar: Path,
+                         timeout: float,
+                         hc_opts: list[str] | None = None) -> dict:
+                out_jar.write_bytes(b"jar")
+                return {"status": "ok", "frontend_opt": "-O1"}
+
+            def fake_launch(argv: list[str], **kwargs: object) -> tuple[object, float]:
+                seen_argv.append(list(argv))
+                return FakeRec(), 1.0
+
+            with (
+                mock.patch.object(nofib, "compile_native",
+                                  side_effect=fake_native),
+                mock.patch.object(nofib, "compile_jvm",
+                                  side_effect=fake_jvm),
+                mock.patch.object(nofib, "native_readable",
+                                  return_value=[]),
+                mock.patch.object(nofib, "launch_program",
+                                  side_effect=fake_launch),
+            ):
+                record = nofib.run_benchmark(
+                    bench, speed="fast", forks=2, ghc="ghc", java="java",
+                    jdk=None, driver=mock.Mock(), work_root=tmpdir / "work",
+                    home=tmpdir / "home", run_timeout=30.0,
+                    compile_timeout=60.0)
+            self.assertEqual(record["status"], nofib.OK_STATUS)
+            self.assertEqual(record["jvm_heap"], "-Xmx4g")
+            self.assertEqual(record["frontend_opt"], "-O1")
+            self.assertTrue(seen_argv)
+            for argv in seen_argv:
+                if "-jar" in argv:
+                    heap_index = argv.index("-Xmx4g") if "-Xmx4g" in argv else -1
+                    self.assertNotEqual(heap_index, -1)
+
+
 if __name__ == "__main__":
     unittest.main()
