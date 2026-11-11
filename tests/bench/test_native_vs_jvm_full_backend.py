@@ -77,7 +77,8 @@ class RuntimeArgvTests(unittest.TestCase):
     def test_jar_main_flags_present(self) -> None:
         argv = runner.jvm_runtime_argv("java", Path("/tmp/p.jar"), "native")
         self.assertIn("-Xrs", argv)
-        self.assertIn("-Dghcjvm.reexec.granted=1", argv)
+        self.assertIn("-Dghcjvm.reexec.xrs=true", argv)
+        self.assertNotIn("-Dghcjvm.reexec.granted=1", argv)
         self.assertIn("--enable-native-access=ALL-UNNAMED", argv)
         self.assertIn("-Dghcjvm.allowUserFfi=true", argv)
         self.assertIn("-Xmx1g", argv)

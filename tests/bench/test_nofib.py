@@ -430,9 +430,10 @@ class CredentialStrippingTests(unittest.TestCase):
 
     def test_jvm_argv_carries_required_flags(self) -> None:
         argv = nofib.jvm_argv("java", Path("/tmp/program.jar"))
-        for flag in ("-Xrs", "-Dghcjvm.reexec.granted=1",
+        for flag in ("-Xrs", "-Dghcjvm.reexec.xrs=true",
                      "--enable-native-access=ALL-UNNAMED", "-Xmx1g"):
             self.assertIn(flag, argv)
+        self.assertNotIn("-Dghcjvm.reexec.granted=1", argv)
         self.assertIn("-jar", argv)
         self.assertEqual(argv[-1], "/tmp/program.jar")
 
@@ -964,10 +965,12 @@ class RunFarmTests(unittest.TestCase):
             self.assertEqual(len(seen), 4)
             cwds = [call["run_cwd"] for call in seen]
             self.assertEqual(len({str(c) for c in cwds}), 4)
+            # ABBA fork interleaving: even fork native-then-JVM, odd fork
+            # JVM-then-native.
             self.assertEqual(
                 [Path(c).name for c in cwds],
-                ["run-native-0", "run-native-1",
-                 "run-jvm-0", "run-jvm-1"])
+                ["run-native-0", "run-jvm-0",
+                 "run-jvm-1", "run-native-1"])
             for cwd in cwds:
                 assert cwd is not None
                 self.assertEqual(Path(cwd).parent.name, "runs")
@@ -1550,11 +1553,12 @@ class RunBenchmarkRatioTests(unittest.TestCase):
 
     def test_second_jvm_fork_failure_clears_median_and_ratio(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
+            # ABBA launch order: native-0, jvm-0, jvm-1 (failed), native-1.
             record = self._record(Path(tmp), [
                 (self._rec(b"ok\n"), 10.0),
-                (self._rec(b"ok\n"), 20.0),
                 (self._rec(b"ok\n"), 30.0),
                 (self._rec(b"ok\n", status=1), 999.0),
+                (self._rec(b"ok\n"), 20.0),
             ])
         self.assertIs(record["ok"], False)
         self.assertIsNone(record["jvm_ms_median"])
@@ -1562,11 +1566,12 @@ class RunBenchmarkRatioTests(unittest.TestCase):
 
     def test_stdout_mismatch_clears_ratio(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
+            # ABBA launch order: native-0, jvm-0, jvm-1, native-1.
             record = self._record(Path(tmp), [
                 (self._rec(b"same\n"), 10.0),
-                (self._rec(b"same\n"), 20.0),
                 (self._rec(b"different\n"), 30.0),
                 (self._rec(b"different\n"), 40.0),
+                (self._rec(b"same\n"), 20.0),
             ])
         self.assertIs(record["ok"], False)
         self.assertIsNone(record["ratio_jvm_native"])
@@ -2396,6 +2401,220 @@ class PerBenchmarkOverrideTests(unittest.TestCase):
                 if "-jar" in argv:
                     heap_index = argv.index("-Xmx4g") if "-Xmx4g" in argv else -1
                     self.assertNotEqual(heap_index, -1)
+
+
+class AbbaForkOrderTests(unittest.TestCase):
+    """ABBA fork execution order across native/JVM sides (+)."""
+
+    def test_even_fork_runs_native_then_jvm(self) -> None:
+        self.assertEqual(
+            nofib.fork_runtime_order(("native", "jvm"), 0),
+            ["native", "jvm"],
+        )
+
+    def test_odd_fork_runs_jvm_then_native(self) -> None:
+        self.assertEqual(
+            nofib.fork_runtime_order(("native", "jvm"), 1),
+            ["jvm", "native"],
+        )
+
+    def test_order_does_not_mutate_input(self) -> None:
+        sides = ("native", "jvm")
+        nofib.fork_runtime_order(sides, 1)
+        self.assertEqual(list(sides), ["native", "jvm"])
+
+
+class ReexecXrsRegressionTests(unittest.TestCase):
+    """In-process reexec marker survives heap overrides; load readings degrade."""
+
+    def test_heap_override_keeps_xrs_marker(self) -> None:
+        argv = nofib.jvm_argv("java", Path("/tmp/p.jar"), "-Xmx8g")
+        self.assertIn("-Dghcjvm.reexec.xrs=true", argv)
+        self.assertNotIn("-Dghcjvm.reexec.granted=1", argv)
+        self.assertIn("-Xmx8g", argv)
+
+    def test_host_loadavg_none_when_unavailable(self) -> None:
+        with mock.patch.object(nofib.os, "getloadavg",
+                               side_effect=OSError("no loadavg")):
+            self.assertIsNone(nofib.host_loadavg_1m())
+
+    def test_in_process_image_pins_sandbox_tmpdir(self) -> None:
+        # Without exec-time tmpdir forwarding the in-process image
+        # extracts native assets outside the sandbox-owned dir and
+        # refuses; pin it to the sandbox work/ dir instead (the
+        # placeholder is substituted per launch by jvm_sandbox.launch).
+        argv = nofib.jvm_argv("java", Path("/tmp/p.jar"))
+        self.assertIn("-Djava.io.tmpdir={work}", argv)
+
+
+class AbbaInterleaveTests(unittest.TestCase):
+    """ABBA execution, byte-exact oracles on reversed forks, load telemetry."""
+
+    def _bench(self, tmpdir: Path) -> nofib.NofibBenchmark:
+        src = tmpdir / "src"
+        src.mkdir(exist_ok=True)
+        (src / "Main.hs").write_text(
+            "module Main where\nmain = print 1\n", encoding="utf-8")
+        data = src / "runtime_files"
+        data.mkdir(exist_ok=True)
+        (data / "fast").write_text("Name1\n", encoding="utf-8")
+        make = {"fast_opts": ["1"], "norm_opts": None,
+                "slow_opts": None, "prog_args": [],
+                "srcs": None, "excluded_srcs": [],
+                "hc_opts": [], "stdin_file": None, "text": ""}
+        return nofib.NofibBenchmark(
+            category="imaginary", name="mini", directory=src, make=make)
+
+    @staticmethod
+    def _rec(body: bytes, status: int = 0) -> object:
+        class FakeRec:
+            pass
+        rec = FakeRec()
+        rec.status = status
+        rec.ended = None
+        rec.stdout = body
+        rec.stderr = b""
+        return rec
+
+    def _run(self, tmpdir: Path, launches: list,
+             loads: list) -> tuple[dict, list[tuple[str, str]]]:
+        bench = self._bench(tmpdir)
+
+        def fake_native(ghc: str, plan: dict, extra: list[str],
+                        hc_opts: list[str], out_bin: Path,
+                        obj_dir: Path, timeout: float) -> dict:
+            out_bin.write_bytes(b"bin")
+            return {"status": "ok"}
+
+        def fake_jvm(driver: object, bench_id: str, plan: dict,
+                     extra: list[str], build_dir: Path, out_jar: Path,
+                     timeout: float,
+                     hc_opts: list[str] | None = None) -> dict:
+            out_jar.write_bytes(b"jar")
+            return {"status": "ok"}
+
+        queue = list(launches)
+        seen: list[tuple[str, str]] = []
+
+        def fake_launch(argv: object, **kwargs: object) -> object:
+            side = "jvm" if list(argv)[0] == "java" else "native"
+            seen.append((side, Path(str(kwargs.get("run_cwd"))).name))
+            item = queue.pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+        with (
+            mock.patch.object(nofib, "compile_native",
+                              side_effect=fake_native),
+            mock.patch.object(nofib, "compile_jvm",
+                              side_effect=fake_jvm),
+            mock.patch.object(nofib, "native_readable",
+                              return_value=[]),
+            mock.patch.object(nofib, "launch_program",
+                              side_effect=fake_launch),
+            mock.patch.object(nofib, "host_loadavg_1m",
+                              side_effect=list(loads)),
+        ):
+            record = nofib.run_benchmark(
+                bench, speed="fast", forks=2, ghc="ghc", java="java",
+                jdk=None, driver=mock.Mock(), work_root=tmpdir / "work",
+                home=tmpdir / "home", run_timeout=30.0,
+                compile_timeout=60.0)
+        return record, seen
+
+    def test_abba_launch_order_and_byte_identical_oracle(self) -> None:
+        # Positive: the odd (reversed) fork still pairs byte-exactly by
+        # fork slot, and per-fork load readings land on every run row.
+        with tempfile.TemporaryDirectory() as tmp:
+            record, seen = self._run(Path(tmp), [
+                (self._rec(b"ok\n"), 10.0),
+                (self._rec(b"ok\n"), 12.0),
+                (self._rec(b"ok\n"), 14.0),
+                (self._rec(b"ok\n"), 11.0),
+            ], [0.5, 0.75])
+        self.assertEqual(
+            seen,
+            [("native", "run-native-0"), ("jvm", "run-jvm-0"),
+             ("jvm", "run-jvm-1"), ("native", "run-native-1")],
+        )
+        self.assertTrue(record["ok"])
+        self.assertEqual(record["status"], nofib.OK_STATUS)
+        self.assertTrue(record["byte_identical"])
+        native_by_fork = {row["fork"]: row for row in record["native_runs"]}
+        jvm_by_fork = {row["fork"]: row for row in record["jvm_runs"]}
+        for fork in (0, 1):
+            self.assertEqual(native_by_fork[fork]["stdout_sha256"],
+                             jvm_by_fork[fork]["stdout_sha256"])
+        self.assertEqual(record["native_runs"][1]["loadavg_1m"], 0.75)
+        self.assertEqual(record["jvm_runs"][1]["loadavg_1m"], 0.75)
+        self.assertEqual(record["max_loadavg_1m"], 0.75)
+        self.assertIs(record["noisy_host"], False)
+        self.assertEqual(record["native_ms_median"], 10.5)
+        self.assertEqual(record["jvm_ms_median"], 13.0)
+
+    def test_odd_fork_stdout_divergence_rejected(self) -> None:
+        # Negative: a JVM stdout divergence on the reversed odd fork is
+        # never averaged in and names its fork slot.
+        with tempfile.TemporaryDirectory() as tmp:
+            record, _seen = self._run(Path(tmp), [
+                (self._rec(b"same\n"), 10.0),
+                (self._rec(b"same\n"), 12.0),
+                (self._rec(b"EVIL\n"), 14.0),
+                (self._rec(b"same\n"), 11.0),
+            ], [0.5, 0.75])
+        self.assertFalse(record["ok"])
+        self.assertIn("stdout-mismatch", record["status"])
+        self.assertIn("fork=1", record["blocker"])
+        self.assertIsNone(record["ratio_jvm_native"])
+
+    def test_odd_fork_jvm_launch_error_keeps_fork_slots(self) -> None:
+        # Negative: a JVM launch error on the odd fork stops that side but
+        # keeps fork slots, so the verdict names the failed side and fork.
+        with tempfile.TemporaryDirectory() as tmp:
+            record, _seen = self._run(Path(tmp), [
+                (self._rec(b"ok\n"), 10.0),
+                (self._rec(b"ok\n"), 12.0),
+                RuntimeError("jvm fork lost"),
+                (self._rec(b"ok\n"), 11.0),
+            ], [0.5, 0.75])
+        self.assertFalse(record["ok"])
+        self.assertIn("jvm-run-failed", record["status"])
+        self.assertIn("fork=1", record["blocker"])
+        self.assertIsNone(record["ratio_jvm_native"])
+        self.assertIsNone(record["jvm_ms_median"])
+        self.assertEqual(record["native_ms_median"], 10.5)
+
+    def test_missing_loadavg_degrades_and_still_passes(self) -> None:
+        # Regression: unavailable host/load data degrades to None/False
+        # instead of failing the campaign or dropping the oracle.
+        with tempfile.TemporaryDirectory() as tmp:
+            record, _seen = self._run(Path(tmp), [
+                (self._rec(b"ok\n"), 10.0),
+                (self._rec(b"ok\n"), 12.0),
+                (self._rec(b"ok\n"), 14.0),
+                (self._rec(b"ok\n"), 11.0),
+            ], [None, None])
+        self.assertTrue(record["ok"])
+        self.assertIsNone(record["max_loadavg_1m"])
+        self.assertIs(record["noisy_host"], False)
+        for row in record["native_runs"] + record["jvm_runs"]:
+            self.assertIsNone(row["loadavg_1m"])
+
+    def test_sustained_overload_flags_noisy_host(self) -> None:
+        # Regression: load far above ncpu flags the record without
+        # changing the byte-exact verdict.
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(nofib.os, "cpu_count", return_value=2):
+                record, _seen = self._run(Path(tmp), [
+                    (self._rec(b"ok\n"), 10.0),
+                    (self._rec(b"ok\n"), 12.0),
+                    (self._rec(b"ok\n"), 14.0),
+                    (self._rec(b"ok\n"), 11.0),
+                ], [8.0, 9.0])
+        self.assertTrue(record["ok"])
+        self.assertEqual(record["max_loadavg_1m"], 9.0)
+        self.assertIs(record["noisy_host"], True)
 
 
 if __name__ == "__main__":

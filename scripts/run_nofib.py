@@ -23,6 +23,7 @@ import contextlib
 import glob
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -1911,12 +1912,64 @@ def jvm_heap_for(bench_id: str) -> str:
 
 def jvm_argv(java: str, jar: Path, heap: str = "-Xmx1g") -> list[str]:
     """Launch argv for a self-contained JVM program JAR (native profile)."""
+    # ``-Xrs`` plus the Reexec in-process marker
+    # (``ghcjvm.rts.Reexec.MARKER_PROPERTY == "ghcjvm.reexec.xrs"``) keep
+    # Reexec from replacing the image via ``execv``, so nofib JVM forks
+    # run in-process without triggering a double-JVM ``execv``. The
+    # in-process image gets no exec-time ``-Djava.io.tmpdir`` forwarding
+    # (``Reexec.orOwnedTmpDir``; this JDK ignores ``$TMPDIR`` when
+    # computing ``java.io.tmpdir``), so ``NativeAssets`` would extract
+    # outside the sandbox-owned dir and refuse; pin it explicitly to the
+    # sandbox ``work/`` dir instead (``{work}`` is substituted per launch
+    # by ``jvm_sandbox.launch``, as with ``-XX:ErrorFile={work}/...``).
     return [
-        java, "-Xrs", "-Dghcjvm.reexec.granted=1",
+        java, "-Xrs", "-Dghcjvm.reexec.xrs=true",
+        "-Djava.io.tmpdir={work}",
         *jvm_profile_defines("native"),
         "--enable-native-access=ALL-UNNAMED",
         heap, "-jar", str(jar),
     ]
+
+
+def host_loadavg_1m() -> float | None:
+    """One-minute host load average, or None when unavailable.
+
+    Tolerant of OSError (and missing os.getloadavg on exotic platforms):
+    a failed reading yields None rather than aborting the campaign.
+    """
+    try:
+        return float(os.getloadavg()[0])
+    except (OSError, AttributeError, IndexError, TypeError, ValueError):
+        return None
+
+
+def fork_runtime_order(
+    sides: list[str] | tuple[str, ...], fork: int
+) -> list[str]:
+    """ABBA fork execution order across the runnable sides.
+
+    Even forks run in forward order (native then JVM); odd forks run in
+    reversed order (JVM then native), so a transient thermal/load spike
+    biases no single side systematically.
+    """
+    ordered = list(sides)
+    if fork % 2 == 1:
+        ordered.reverse()
+    return ordered
+
+
+def _fork_load_values(runs: list[dict]) -> list[float]:
+    """Finite ``loadavg_1m`` readings carried on per-fork run rows."""
+    loads: list[float] = []
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        load = run.get("loadavg_1m")
+        if isinstance(load, bool):
+            continue
+        if isinstance(load, (int, float)) and math.isfinite(load):
+            loads.append(float(load))
+    return loads
 
 
 def launch_program(
@@ -2323,75 +2376,104 @@ def run_benchmark(
         native_compile.get("status") == "ok" and out_bin.is_file()
     )
     jvm_ok = jvm_compile.get("status") == "ok" and out_jar.is_file()
+    native_readable_list: list | None = None
     if native_ok and stdin_blocker is None:
         try:
-            readable = native_readable(out_bin)
+            native_readable_list = native_readable(out_bin)
         except Exception as exc:  # noqa: BLE001
-            readable = []
+            native_readable_list = []
             native_runs.append({"fork": 0, "error": f"native-inputs failed: {exc}"})
         for extra_input in [*plan["roots"], *([staged_stdin] if staged_stdin else [])]:
-            if extra_input not in readable:
-                readable = [*readable, extra_input]
-        for fork in range(forks):
-            if native_runs and native_runs[-1].get("error"):
-                break
-            argv = [str(out_bin), *rts_args_for_native(run_argv, rts_args)]
-            try:
-                fork_cwd = native_run_dirs[fork] if native_run_dirs else None
-                fork_extra = (
-                    (f'(allow file-write* (subpath "{fork_cwd}"))',)
-                    if fork_cwd is not None else ()
-                )
-                rec, wall_ms = launch_program(
-                    argv, readable=readable, stdin_path=staged_stdin,
-                    run_cwd=fork_cwd, timeout=run_timeout,
-                    cpu_seconds=int(run_timeout), jdk=None, home=home,
-                    sandbox_extra=fork_extra,
-                )
-                native_runs.append({
-                    "fork": fork, "status": rec.status, "ended": rec.ended,
-                    "wall_ms": wall_ms, "stdout_bytes": len(rec.stdout),
-                    "stdout_sha256": hashlib.sha256(rec.stdout).hexdigest(),
-                    "stderr_tail": rec.stderr.decode("utf-8", "replace")[-500:],
-                })
-                if fork == 0:
-                    record["native_stdout_bytes"] = len(rec.stdout)
-                    record["_native_stdout"] = rec.stdout
-            except Exception as exc:  # noqa: BLE001
-                native_runs.append({"fork": fork, "error": str(exc)})
-                break
+            if extra_input not in native_readable_list:
+                native_readable_list = [*native_readable_list, extra_input]
+    jvm_readable_list: list | None = None
     if jvm_ok and stdin_blocker is None:
-        readable = [out_jar, *plan["roots"]]
+        jvm_readable_list = [out_jar, *plan["roots"]]
         if staged_stdin is not None:
-            readable.append(staged_stdin)
-        for fork in range(forks):
-            argv = [*jvm_argv(java, out_jar, jvm_heap), *run_argv]
-            try:
-                fork_cwd = jvm_run_dirs[fork] if jvm_run_dirs else None
-                fork_extra = (
-                    (f'(allow file-write* (subpath "{fork_cwd}"))',)
-                    if fork_cwd is not None else ()
-                )
-                rec, wall_ms = launch_program(
-                    argv, readable=readable, stdin_path=staged_stdin,
-                    run_cwd=fork_cwd, timeout=run_timeout,
-                    cpu_seconds=int(run_timeout), jdk=jdk, home=home,
-                    sandbox_extra=fork_extra,
-                )
-                jvm_runs.append({
-                    "fork": fork, "status": rec.status, "ended": rec.ended,
-                    "wall_ms": wall_ms, "stdout_bytes": len(rec.stdout),
-                    "stdout_sha256": hashlib.sha256(rec.stdout).hexdigest(),
-                    "stderr_tail": rec.stderr.decode("utf-8", "replace")[-500:],
-                })
-                if fork == 0:
-                    record["jvm_stdout_bytes"] = len(rec.stdout)
-                    record["_jvm_stdout"] = rec.stdout
-            except Exception as exc:  # noqa: BLE001
-                jvm_runs.append({"fork": fork, "error": str(exc)})
-                break
+            jvm_readable_list.append(staged_stdin)
+    # ABBA fork interleaving: even forks run native-then-JVM, odd forks run
+    # JVM-then-native, so a transient host spike biases no side
+    # systematically. Sandbox limits, exit-code checks, the byte-exact
+    # oracle (evaluate_verdict pairs by fork slot), and medians (which still
+    # require every fork of each side to succeed) are unchanged: only the
+    # execution order differs.
+    native_failed = bool(native_runs)
+    jvm_failed = False
+    for fork in range(forks):
+        for side in fork_runtime_order(("native", "jvm"), fork):
+            if side == "native":
+                if native_readable_list is None or native_failed:
+                    continue
+                argv = [str(out_bin), *rts_args_for_native(run_argv, rts_args)]
+                try:
+                    fork_cwd = native_run_dirs[fork] if native_run_dirs else None
+                    fork_extra = (
+                        (f'(allow file-write* (subpath "{fork_cwd}"))',)
+                        if fork_cwd is not None else ()
+                    )
+                    rec, wall_ms = launch_program(
+                        argv, readable=native_readable_list,
+                        stdin_path=staged_stdin,
+                        run_cwd=fork_cwd, timeout=run_timeout,
+                        cpu_seconds=int(run_timeout), jdk=None, home=home,
+                        sandbox_extra=fork_extra,
+                    )
+                    native_runs.append({
+                        "fork": fork, "status": rec.status, "ended": rec.ended,
+                        "wall_ms": wall_ms, "stdout_bytes": len(rec.stdout),
+                        "stdout_sha256": hashlib.sha256(rec.stdout).hexdigest(),
+                        "stderr_tail": rec.stderr.decode("utf-8", "replace")[-500:],
+                    })
+                    if fork == 0:
+                        record["native_stdout_bytes"] = len(rec.stdout)
+                        record["_native_stdout"] = rec.stdout
+                except Exception as exc:  # noqa: BLE001
+                    native_runs.append({"fork": fork, "error": str(exc)})
+                    native_failed = True
+            else:
+                if jvm_readable_list is None or jvm_failed:
+                    continue
+                argv = [*jvm_argv(java, out_jar, jvm_heap), *run_argv]
+                try:
+                    fork_cwd = jvm_run_dirs[fork] if jvm_run_dirs else None
+                    fork_extra = (
+                        (f'(allow file-write* (subpath "{fork_cwd}"))',)
+                        if fork_cwd is not None else ()
+                    )
+                    rec, wall_ms = launch_program(
+                        argv, readable=jvm_readable_list,
+                        stdin_path=staged_stdin,
+                        run_cwd=fork_cwd, timeout=run_timeout,
+                        cpu_seconds=int(run_timeout), jdk=jdk, home=home,
+                        sandbox_extra=fork_extra,
+                    )
+                    jvm_runs.append({
+                        "fork": fork, "status": rec.status, "ended": rec.ended,
+                        "wall_ms": wall_ms, "stdout_bytes": len(rec.stdout),
+                        "stdout_sha256": hashlib.sha256(rec.stdout).hexdigest(),
+                        "stderr_tail": rec.stderr.decode("utf-8", "replace")[-500:],
+                    })
+                    if fork == 0:
+                        record["jvm_stdout_bytes"] = len(rec.stdout)
+                        record["_jvm_stdout"] = rec.stdout
+                except Exception as exc:  # noqa: BLE001
+                    jvm_runs.append({"fork": fork, "error": str(exc)})
+                    jvm_failed = True
+        # One host-load reading per fork, stamped on both sides' rows.
+        load = host_loadavg_1m()
+        for row in (*native_runs, *jvm_runs):
+            if row.get("fork") == fork:
+                row["loadavg_1m"] = load
     record["native_runs"] = native_runs
     record["jvm_runs"] = jvm_runs
+    record_loads = _fork_load_values(native_runs) + _fork_load_values(jvm_runs)
+    record_max_load = max(record_loads) if record_loads else None
+    record["max_loadavg_1m"] = record_max_load
+    record_ncpu = os.cpu_count()
+    record["noisy_host"] = bool(
+        record_max_load is not None and isinstance(record_ncpu, int)
+        and record_ncpu > 0 and record_max_load > record_ncpu
+    )
 
     if stdin_blocker is not None:
         record.update({
@@ -2772,7 +2854,8 @@ def write_report(
                  "entry recorded per benchmark applies + batch JSTG compile + "
                  "`package_self_contained_jar`); "
                  "both artifacts run inside `jvm_sandbox.launch` with "
-                 "`agent_env.sanitize_env()` (`-Xrs -Dghcjvm.reexec.granted=1 "
+                 "`agent_env.sanitize_env()` (`-Xrs -Dghcjvm.reexec.xrs=true "
+                 "`-Djava.io.tmpdir={work} "
                  "`--enable-native-access=ALL-UNNAMED`, heap `-Xmx1g` unless "
                  "the `_JVM_HEAP_OVERRIDES` entry recorded per benchmark "
                  "applies), program args from "
@@ -2783,7 +2866,11 @@ def write_report(
                  "when the benchmark ships one. Each run executes with its cwd "
                  "in the staged benchmark directory through a fork-free "
                  "`cd && exec` wrapper, so benchmark-relative data paths "
-                 "resolve exactly as under nofib. Verdict `ok (byte-identical)` "
+                 "resolve exactly as under nofib. Forks interleave ABBA "
+                 "(even forks native-then-JVM, odd forks JVM-then-native) "
+                 "with a per-fork host load reading stamped on each run row "
+                 "(`loadavg_1m`, `max_loadavg_1m`/`noisy_host` per benchmark "
+                 "and in the campaign `environment`). Verdict `ok (byte-identical)` "
                  "requires `status == 0 and ended is None` on both sides, "
                  "`jvm_stdout == native_stdout`, and golden agreement when a "
                  "speed-appropriate golden ships. Failures are recorded with "
@@ -2906,6 +2993,7 @@ def run_campaign(args: argparse.Namespace) -> int:
             holder["driver_note"] = driver_error or "driver failed to start"
 
         records: list[dict] = []
+        campaign_loads: list[float] = []
         for bench in benchmarks:
             try:
                 record = run_benchmark(
@@ -2922,7 +3010,18 @@ def run_campaign(args: argparse.Namespace) -> int:
                     "blocker": f"harness-error:{exc}",
                     "native_compile": {"status": "harness-error"},
                     "jvm_compile": {"status": "harness-error"},
+                    "max_loadavg_1m": None,
+                    "noisy_host": False,
                 }
+            for row in (*record.get("native_runs", []),
+                        *record.get("jvm_runs", [])):
+                if not isinstance(row, dict):
+                    continue
+                load = row.get("loadavg_1m")
+                if (isinstance(load, (int, float))
+                        and not isinstance(load, bool)
+                        and math.isfinite(load)):
+                    campaign_loads.append(float(load))
             records.append(record)
             print(
                 f"[{record['category']}/{record['benchmark']}] "
@@ -2942,6 +3041,8 @@ def run_campaign(args: argparse.Namespace) -> int:
     if driver_error is not None and holder.get("driver") is None:
         provenance["driver_start_error"] = driver_error
     summary = summarize(records)
+    campaign_ncpu = os.cpu_count()
+    campaign_max_load = max(campaign_loads) if campaign_loads else None
     campaign = {
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "speed": args.speed,
@@ -2952,6 +3053,15 @@ def run_campaign(args: argparse.Namespace) -> int:
         "only": only,
         "driver_restarts": holder.get("restarts", 0),
         "provenance": provenance,
+        "environment": {
+            "host": platform.node(),
+            "ncpu": campaign_ncpu,
+            "max_loadavg_1m": campaign_max_load,
+            "mean_loadavg_1m": (
+                sum(campaign_loads) / len(campaign_loads)
+                if campaign_loads else None
+            ),
+        },
         "summary": summary,
         "results": records,
     }
