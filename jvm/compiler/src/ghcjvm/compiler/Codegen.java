@@ -3248,6 +3248,14 @@ final class Codegen {
       }
       return;
     }
+    if (own && entryLabel.containsKey(f.key())) {
+      // W4-1: exact-saturation same-module FUNCTION call in non-tail position.
+      // The return frame, argument registers and f.next are materialized
+      // exactly as on the bounce path; the direct invokevirtual below only
+      // runs when Fiber grants bounded depth, fuel, and inbox clearance.
+      directCall(entryLabel.get(f.key()), vals, k, m);
+      return;
+    }
     call(vals, own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee), k, m);
   }
 
@@ -3845,6 +3853,100 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
     writeArgs(vals, m);
     setNext(target, m);
+    cb.ldc(Abi.CONTINUE);
+    cb.ireturn();
+  }
+
+  /**
+   * W4-1 bounded direct-call accelerator for a non-tail, exactly-saturated
+   * call to a same-module {@code FUNCTION} entry block ({@code targetLabel}).
+   *
+   * <p>The return frame, saved locals, argument registers, and {@code f.next}
+   * are materialized exactly as in {@link #call}: no unique live Haskell
+   * state ever lives only in Java frames or locals (INV-STACK-001/002/003),
+   * and stack decoding, GC tracing, and exception unwinding see the identical
+   * explicit stack at every instant. Past that point:
+   *
+   * <pre>
+   * if (!f.tryEnterDirect()) return CONTINUE;   // identical to bounce path
+   * int st = this.b&lt;target&gt;(f);                 // bounded Java nesting
+   * if (f.tryDirectReturn(st, returnInfo)) st = this.b&lt;return&gt;(f);
+   * f.leaveDirect();
+   * return st;
+   * </pre>
+   *
+   * <p>Any status other than a materialized {@code RETURN} (thunk {@code
+   * ENTER}, {@code YIELD}, {@code BLOCK}, {@code RAISE}, {@code FAULT},
+   * {@code DONE}, ...) propagates upward with the explicit stack intact, and
+   * the dispatcher resumes from it. {@code directDepth} is incremented across
+   * both the target and the return-block invocation, so the number of active
+   * {@code b<label>} Java frames above the dispatcher never exceeds {@link
+   * ghcjvm.rts.Fiber#MAX_DIRECT_DEPTH} plus one (INV-STACK-004/005).
+   */
+  private void directCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (!l.ref()) {
+        cb.aload(1);
+        cb.lload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      }
+    }
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (l.ref()) {
+        cb.aload(1);
+        cb.aload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      }
+    }
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    writeArgs(vals, m);
+    setNext(infoLoad(targetLabel), m);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+    Label bounce = cb.newLabel();
+    cb.ifeq(bounce);
+    Local st = m.alloc(false);
+    cb.aload(0);
+    cb.aload(1);
+    cb.invokevirtual(thisClass, "b" + targetLabel, MT_BLOCK);
+    cb.istore(st.slot());
+    cb.aload(1);
+    cb.iload(st.slot());
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "tryDirectReturn",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean, CD_int, CD_INFO));
+    Label skipReturn = cb.newLabel();
+    cb.ifeq(skipReturn);
+    cb.aload(0);
+    cb.aload(1);
+    cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
+    cb.istore(st.slot());
+    cb.labelBinding(skipReturn);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(bounce);
     cb.ldc(Abi.CONTINUE);
     cb.ireturn();
   }

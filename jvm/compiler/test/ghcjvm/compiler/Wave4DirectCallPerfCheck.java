@@ -1,0 +1,733 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Admission.Verdict;
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.AltType;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.Constructor;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Interface;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.Op;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.Info;
+import ghcjvm.rts.Json;
+import ghcjvm.rts.Linker;
+import ghcjvm.rts.Stop;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.InvokeInstruction;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Wave 4 direct-call accelerator checks (task {@code WT-W4-DIRECT-CALL},
+ * W4-1): the bounded direct-call accelerator for known, saturated, non-tail
+ * calls to same-module {@code FUNCTION} closures.
+ *
+ * <p>Positive ({@code +}) tests prove exact results through the accelerator
+ * (fib, tak, deep non-tail recursion without {@code StackOverflowError}) with
+ * {@code directDepth == 0} afterwards, and pin the engaged shape in bytecode
+ * (same-class {@code b<label>} invokes inside block methods). Negative
+ * ({@code -}) tests prove a synchronous raise inside a direct call still
+ * propagates with the explicit stack intact, fuel exhaustion mid-chain
+ * bounces to the dispatcher and resumes exactly, and oversaturated or unknown
+ * calls keep the standard bounce path.
+ *
+ * <p>What this deliberately does not cover: {@code catch#} handler dispatch
+ * is dispatcher/RTS behavior ({@code AsyncUnwind}) untouched by this slice;
+ * the slice owns propagation of the {@code RAISE} status through direct
+ * Java frames plus depth accounting, which the raise test below pins. A
+ * full handler-value case would need IO/State# plumbing unrelated to the
+ * accelerator.
+ */
+public final class Wave4DirectCallPerfCheck {
+  private Wave4DirectCallPerfCheck() {}
+
+  private static final List<String> FAILURES = new ArrayList<>();
+
+  /** Callable from a harness; returns failure count. */
+  public static int run() {
+    FAILURES.clear();
+    fibTakExact();
+    sumDownDeep();
+    raisePropagates();
+    fuelPreemptionResumes();
+    oversatBounce();
+    directDepthUnit();
+    return FAILURES.size();
+  }
+
+  public static void main(String[] args) {
+    int n = run();
+    if (n != 0) {
+      System.out.println("failed: " + FAILURES);
+      System.exit(1);
+    }
+  }
+
+  private static void check(String name, boolean ok, String detail) {
+    System.out.println((ok ? "ok " : "FAIL ") + name + (ok ? "" : ": " + detail));
+    if (!ok) {
+      FAILURES.add(name);
+    }
+  }
+
+  private static Ident gid(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", "M");
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", "u");
+    return new Ident(Json.render(m), "binding", "u", "M", "v", name, null, -1);
+  }
+
+  private static Ident lid(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", "u");
+    return new Ident(Json.render(m), "binding", "u", null, "v", name, null, 0);
+  }
+
+  private static Binder topBinder(Ident id, List<Rep> reps) {
+    return new Binder(id, reps, true);
+  }
+
+  private static Binder localBinder(Ident id, List<Rep> reps) {
+    return new Binder(id, reps, false);
+  }
+
+  private static Lit intLit(String value) {
+    return new Lit("number", "int", value, null, null, null, null, null);
+  }
+
+  private static Op primop(String name) {
+    return new Op("primop", name, null, null, null, null, null);
+  }
+
+  private static Bind fun(Ident id, List<Binder> formals, List<Rep> typeReps, Expr body) {
+    return new Bind(topBinder(id, typeReps),
+        new Closure("reentrant", "none", List.of(), formals, body, typeReps, false));
+  }
+
+  private static Doc doc(boolean rec, List<Bind> binds, Map<String, Constructor> ctors) {
+    return new Doc("u", "M", List.of(), List.of(new BindGroup(rec, binds)), ctors, Map.of(),
+        Map.of(), new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+  }
+
+  private record Compiled(Codegen cg, byte[] bytes, List<Verdict> order) {}
+
+  private static Compiled compileDoc(Doc doc) throws Exception {
+    Admission admission = new Admission(Map.of(doc.module(), doc));
+    Map<String, Verdict> verdicts = new LinkedHashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          Verdict v = admission.admitBind(doc, b);
+          if (v.refusal() != null) {
+            throw new IllegalStateException(
+                "refused " + b.binder().id() + ": " + v.refusal());
+          }
+          verdicts.put(v.id().key(), v);
+        }
+      }
+    }
+    Codegen cg = new Codegen(admission, doc, verdicts);
+    return new Compiled(cg, cg.compile(), new ArrayList<>(verdicts.values()));
+  }
+
+  private static List<MethodModel> blockMethods(ClassModel cm) {
+    List<MethodModel> out = new ArrayList<>();
+    for (MethodModel m : cm.methods()) {
+      String name = m.methodName().stringValue();
+      if (name.length() > 1 && name.charAt(0) == 'b' && Character.isDigit(name.charAt(1))) {
+        out.add(m);
+      }
+    }
+    return out;
+  }
+
+  private static List<CodeElement> codeOf(MethodModel m) {
+    if (m.code().isEmpty()) {
+      return List.of();
+    }
+    return new ArrayList<>(m.code().get().elementList());
+  }
+
+  /**
+   * Counts direct block-to-block calls: {@code invokevirtual} to a
+   * {@code b<label>} method of the generated class itself, inside a block
+   * method. Dispatcher entries ({@code run}/{@code runRange}) are excluded by
+   * construction; only the W4-1 fast path emits these.
+   */
+  private static long countDirectInvokes(ClassModel cm, String internalClass) {
+    long n = 0;
+    for (MethodModel m : blockMethods(cm)) {
+      for (CodeElement el : codeOf(m)) {
+        if (el instanceof InvokeInstruction inv
+            && inv.opcode() == Opcode.INVOKEVIRTUAL
+            && inv.owner().asInternalName().equals(internalClass)
+            && inv.name().stringValue().length() > 1
+            && inv.name().stringValue().charAt(0) == 'b'
+            && Character.isDigit(inv.name().stringValue().charAt(1))) {
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  /** Link the compiled module through the production {@link Linker}. */
+  private static Info linkEntry(Compiled c, String entry, int arity, List<String> argReps,
+      List<String> resultReps) throws Exception {
+    Map<String, byte[]> files = new LinkedHashMap<>();
+    files.put(c.cg().className + ".class", c.bytes());
+    files.put(c.cg().className + ".link.json",
+        c.cg().manifest(c.order()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    return new Linker(files).link("M", entry, arity, argReps, resultReps);
+  }
+
+  /** Run to completion across scheduler-quantum yields; returns yield count. */
+  private static int runToDone(Fiber f) {
+    int yields = 0;
+    int status = Dispatcher.run(f);
+    while (status == Abi.YIELD) {
+      yields++;
+      status = Dispatcher.run(f);
+    }
+    if (status != Abi.DONE) {
+      throw new IllegalStateException(
+          "expected DONE, got " + status + " fault=" + f.faultMessage());
+    }
+    return yields;
+  }
+
+  /** Fresh fiber with a generous explicit-stack limit for deep call tests. */
+  private static Fiber freshFiber() {
+    return new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+  }
+
+  private static Fiber runEntry(Compiled c, String entry, int arity, List<String> argReps,
+      List<String> resultReps, long[] words, Object[] refs) throws Exception {
+    Info info = linkEntry(c, entry, arity, argReps, resultReps);
+    Fiber f = freshFiber();
+    if (!f.reserve(4, 8)) {
+      throw new IllegalStateException("reserve: " + f.faultMessage());
+    }
+    boolean wordResult = resultReps.size() == 1 && resultReps.get(0).equals("int");
+    f.pushInfo(wordResult ? Stop.frame(1, 0) : Stop.frame(0, 1));
+    for (int i = 0; i < words.length; i++) {
+      f.w[i] = words[i];
+    }
+    for (int i = 0; i < refs.length; i++) {
+      f.r[i] = refs[i];
+    }
+    f.next = info;
+    runToDone(f);
+    return f;
+  }
+
+  // ------------------------------------------------------------------ fib
+
+  /**
+   * {@code fib n = case n <=# 1# of 1# -> n; _ -> fib (n-1) + fib (n-2)}.
+   * Both recursive calls sit under a scrutinee continuation, so both are
+   * non-tail, exact-saturation, same-module calls: the accelerator shape.
+   */
+  private static Doc fibDoc() {
+    Ident fib = gid("fib");
+    Ident n = lid("n");
+    Ident t = lid("t");
+    Ident m1 = lid("m1");
+    Ident a = lid("a");
+    Ident m2 = lid("m2");
+    Ident b = lid("b");
+    Ident s = lid("s");
+    Expr add = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(a), new VarArg(b)),
+            List.of(Rep.INT), null),
+        localBinder(s, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), new App(s, List.of()))));
+    Expr caseB = new CaseE(new App(fib, List.of(new VarArg(m2))),
+        localBinder(b, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), add)));
+    Expr dec2 = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("2"))),
+            List.of(Rep.INT), null),
+        localBinder(m2, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), caseB)));
+    Expr caseA = new CaseE(new App(fib, List.of(new VarArg(m1))),
+        localBinder(a, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), dec2)));
+    Expr dec1 = new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))),
+            List.of(Rep.INT), null),
+        localBinder(m1, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), caseA)));
+    Expr body = new CaseE(
+        new OpE(primop("<=#"), List.of(new VarArg(n), new LitArg(intLit("1"))),
+            List.of(Rep.INT), null),
+        localBinder(t, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(
+            new Alt("lit", null, intLit("1"), List.of(), new App(n, List.of())),
+            new Alt("default", null, null, List.of(), dec1)));
+    return doc(true, List.of(fun(fib, List.of(localBinder(n, List.of(Rep.INT))),
+        List.of(Rep.INT), body)), Map.of());
+  }
+
+  // ------------------------------------------------------------------ tak
+
+  /**
+   * {@code tak x y z = case x <=# y of 1# -> y; _ -> tak (tak .. ..) .. ..}}
+   * with the three inner calls non-tail (each under a scrutinee
+   * continuation) and the outer call in tail position. Exercises sequential
+   * direct calls inside return blocks (the {@code b_ret} half of the 8-line
+   * sequence) as well as nesting.
+   */
+  private static Doc takDoc() {
+    Ident tak = gid("tak");
+    Ident x = lid("x");
+    Ident y = lid("y");
+    Ident z = lid("z");
+    Ident t = lid("t");
+    Ident x1 = lid("x1");
+    Ident y1 = lid("y1");
+    Ident z1 = lid("z1");
+    Ident a = lid("a");
+    Ident b = lid("b");
+    Ident c = lid("c");
+    Expr outer = new App(tak, List.of(new VarArg(a), new VarArg(b), new VarArg(c)));
+    Expr caseC = new CaseE(new App(tak, List.of(new VarArg(z1), new VarArg(x), new VarArg(y))),
+        localBinder(c, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), outer)));
+    Expr caseB = new CaseE(new App(tak, List.of(new VarArg(y1), new VarArg(z), new VarArg(x))),
+        localBinder(b, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), caseC)));
+    Expr caseA = new CaseE(new App(tak, List.of(new VarArg(x1), new VarArg(y), new VarArg(z))),
+        localBinder(a, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), caseB)));
+    Expr decZ = primDec(z, z1, caseA);
+    Expr decY = primDec(y, y1, decZ);
+    Expr decX = primDec(x, x1, decY);
+    Expr body = new CaseE(
+        new OpE(primop("<=#"), List.of(new VarArg(x), new VarArg(y)),
+            List.of(Rep.INT), null),
+        localBinder(t, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(
+            new Alt("lit", null, intLit("1"), List.of(), new App(y, List.of())),
+            new Alt("default", null, null, List.of(), decX)));
+    return doc(true, List.of(fun(tak,
+        List.of(localBinder(x, List.of(Rep.INT)), localBinder(y, List.of(Rep.INT)),
+            localBinder(z, List.of(Rep.INT))),
+        List.of(Rep.INT), body)), Map.of());
+  }
+
+  private static Expr primDec(Ident n, Ident m, Expr cont) {
+    return new CaseE(
+        new OpE(primop("-#"), List.of(new VarArg(n), new LitArg(intLit("1"))),
+            List.of(Rep.INT), null),
+        localBinder(m, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), cont)));
+  }
+
+  /** Plain-Java oracle for the expected tak value (independent of codegen). */
+  private static long takRef(long x, long y, long z) {
+    if (x <= y) {
+      return y;
+    }
+    return takRef(takRef(x - 1, y, z), takRef(y - 1, z, x), takRef(z - 1, x, y));
+  }
+
+  // ------------------------------------------------------------- + fib/tak
+
+  private static void fibTakExact() {
+    try {
+      Compiled fib = compileDoc(fibDoc());
+      ClassModel fibCm = ClassFile.of().parse(fib.bytes());
+      long fibDirect = countDirectInvokes(fibCm, fib.cg().className);
+      check("w41: fib engages the direct-call shape", fibDirect >= 2, "direct=" + fibDirect);
+      Fiber f15 = runEntry(fib, "fib", 1, List.of("int"), List.of("int"),
+          new long[] {15L}, new Object[0]);
+      check("w41: fib(15) is exact", f15.w[0] == 610L, "w0=" + f15.w[0]);
+      check("w41: fib leaves no direct depth", f15.directDepth == 0,
+          "depth=" + f15.directDepth);
+    } catch (Throwable t) {
+      check("w41: fib compiles and runs", false, String.valueOf(t));
+    }
+    try {
+      Compiled tak = compileDoc(takDoc());
+      ClassModel takCm = ClassFile.of().parse(tak.bytes());
+      long takDirect = countDirectInvokes(takCm, tak.cg().className);
+      check("w41: tak engages the direct-call shape", takDirect >= 3, "direct=" + takDirect);
+      long expected = takRef(18L, 12L, 6L);
+      Fiber fTak = runEntry(tak, "tak", 3, List.of("int", "int", "int"), List.of("int"),
+          new long[] {18L, 12L, 6L}, new Object[0]);
+      check("w41: tak(18,12,6) matches the oracle", fTak.w[0] == expected,
+          "w0=" + fTak.w[0] + " want=" + expected);
+      // Pinned absolute value, verified against an independent Python
+      // oracle (the plan text's 7 does not match any of the three
+      // independent implementations: compiled, Java, Python).
+      check("w41: tak(18,12,6) is 18", fTak.w[0] == 18L, "w0=" + fTak.w[0]);
+      check("w41: tak leaves no direct depth", fTak.directDepth == 0,
+          "depth=" + fTak.directDepth);
+    } catch (Throwable t) {
+      check("w41: tak compiles and runs", false, String.valueOf(t));
+    }
+  }
+
+  // -------------------------------------------------------------- sumDown
+
+  /**
+   * {@code go n = case n of 0 -> 0; _ -> case go (n-1) of r -> r + n}.
+   * Non-tail self-recursion 100,000 deep: far past
+   * {@code MAX_DIRECT_DEPTH}. The accelerator bounces cleanly at the depth
+   * cap (and at fuel exhaustion) and every return unwinds through the
+   * dispatcher, so no {@code StackOverflowError} is possible and the sum is
+   * exact.
+   */
+  private static void sumDownDeep() {
+    try {
+      Ident go = gid("go");
+      Ident n = lid("n");
+      Ident bn = lid("bn");
+      Ident m = lid("m");
+      Ident r = lid("r");
+      Ident s = lid("s");
+      Expr add = new CaseE(
+          new OpE(primop("+#"), List.of(new VarArg(r), new VarArg(n)),
+              List.of(Rep.INT), null),
+          localBinder(s, List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("default", null, null, List.of(), new App(s, List.of()))));
+      Expr caseR = new CaseE(new App(go, List.of(new VarArg(m))),
+          localBinder(r, List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("default", null, null, List.of(), add)));
+      Expr dec = primDec(n, m, caseR);
+      Expr body = new CaseE(new App(n, List.of()),
+          localBinder(bn, List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(
+              new Alt("lit", null, intLit("0"), List.of(), new LitE(intLit("0"))),
+              new Alt("default", null, null, List.of(), dec)));
+      Compiled c = compileDoc(
+          doc(true, List.of(fun(go, List.of(localBinder(n, List.of(Rep.INT))),
+              List.of(Rep.INT), body)), Map.of()));
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      check("w41: sumDown engages the direct-call shape",
+          countDirectInvokes(cm, c.cg().className) >= 1, "no direct invoke");
+      int depth = 100_000;
+      Fiber f = runEntry(c, "go", 1, List.of("int"), List.of("int"),
+          new long[] {depth}, new Object[0]);
+      long want = ((long) depth) * (depth + 1L) / 2L;
+      check("w41: sumDown(100000) is exact without StackOverflowError", f.w[0] == want,
+          "w0=" + f.w[0] + " want=" + want);
+      check("w41: deep recursion leaves no direct depth", f.directDepth == 0,
+          "depth=" + f.directDepth);
+      check("w41: deep recursion unwinds the explicit stack",
+          f.stackDepthWords() == 0 && f.stackDepthRefs() == 0,
+          "w=" + f.stackDepthWords() + " r=" + f.stackDepthRefs());
+    } catch (StackOverflowError e) {
+      check("w41: deep recursion stays off the Java stack", false, "StackOverflowError");
+    } catch (Throwable t) {
+      check("w41: sumDown compiles and runs", false, String.valueOf(t));
+    }
+  }
+
+  // ------------------------------------------------------- - raise inside
+
+  /**
+   * {@code boom p = raise# p} called non-tail from {@code goRaise}: the
+   * {@code RAISE} status propagates out through the direct Java frames with
+   * the explicit stack intact, the dispatcher unwinds the pushed return
+   * frame, and depth accounting is restored. There is no handler in this
+   * module, so the run ends {@code FAULT} ("uncaught user"), exactly as on
+   * the bounce path.
+   */
+  private static void raisePropagates() {
+    try {
+      Ident boom = gid("boom");
+      Ident goRaise = gid("goRaise");
+      Ident p = lid("p");
+      Ident q = lid("q");
+      Ident s = lid("s");
+      Bind boomBind = fun(boom, List.of(localBinder(p, List.of(Rep.LIFTED))),
+          List.of(Rep.INT),
+          new OpE(primop("raise#"), List.of(new VarArg(p)), List.of(Rep.INT), null));
+      Expr body = new CaseE(new App(boom, List.of(new VarArg(q))),
+          localBinder(s, List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("default", null, null, List.of(), new App(s, List.of()))));
+      Bind goBind = fun(goRaise, List.of(localBinder(q, List.of(Rep.LIFTED))),
+          List.of(Rep.INT), body);
+      Compiled c = compileDoc(doc(true, List.of(boomBind, goBind), Map.of()));
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      check("w41: raising call engages the direct-call shape",
+          countDirectInvokes(cm, c.cg().className) >= 1, "no direct invoke");
+      Info info = linkEntry(c, "goRaise", 1, List.of("lifted"), List.of("int"));
+      Object payload = new Object();
+      Fiber f = freshFiber();
+      if (!f.reserve(4, 8)) {
+        check("w41: raise reserve", false, f.faultMessage());
+        return;
+      }
+      f.pushInfo(Stop.frame(1, 0));
+      f.r[0] = payload;
+      f.next = info;
+      int status = Dispatcher.run(f);
+      check("w41: raise inside a direct call faults uncaught", status == Abi.FAULT
+          && f.faultMessage() != null && f.faultMessage().contains("uncaught"),
+          "status=" + status + " fault=" + f.faultMessage());
+      check("w41: raise leaves no direct depth", f.directDepth == 0,
+          "depth=" + f.directDepth);
+      check("w41: raise unwinds the explicit stack",
+          f.stackDepthWords() == 0 && f.stackDepthRefs() == 0,
+          "w=" + f.stackDepthWords() + " r=" + f.stackDepthRefs());
+    } catch (Throwable t) {
+      check("w41: raise module compiles and runs", false, String.valueOf(t));
+    }
+  }
+
+  // --------------------------------------------- - fuel preemption resume
+
+  private static Ident conIdent(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "constructor");
+    m.put("module", "M");
+    m.put("name", name);
+    m.put("ns", "d");
+    m.put("unit", "u");
+    return new Ident(Json.render(m), "constructor", "u", "M", "d", name, null, -1);
+  }
+
+  private static final Ident NIL_ID = conIdent("Nil");
+  private static final Ident CONS_ID = conIdent("Cons");
+  private static final Constructor NIL_CTOR =
+      new Constructor(NIL_ID, null, 0, 0, List.of(), null);
+  private static final Constructor CONS_CTOR =
+      new Constructor(CONS_ID, null, 1, 2, List.of(Rep.INT, Rep.LIFTED), null);
+
+  /**
+   * Tail-recursive accumulator sum over a boxed list (same shape as the
+   * W3-1 probe, whose backedge fuel poll is already pinned there):
+   * {@code sumGo xs acc = case xs of Nil -> acc; Cons x xr -> sumGo xr (acc+x)}.
+   */
+  private static Bind sumGoBind(Ident sumGo) {
+    Ident xs = lid("xs");
+    Ident acc = lid("acc");
+    Ident bxs = lid("bxs");
+    Ident x = lid("x");
+    Ident xr = lid("xr");
+    Ident s = lid("s");
+    CaseE add = new CaseE(
+        new OpE(primop("+#"), List.of(new VarArg(acc), new VarArg(x)),
+            List.of(Rep.INT), null),
+        localBinder(s, List.of(Rep.INT)),
+        new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(sumGo, List.of(new VarArg(xr), new VarArg(s))))));
+    CaseE outer = new CaseE(new App(xs, List.of()),
+        localBinder(bxs, List.of(Rep.LIFTED)),
+        new AltType("alg", 0, null, null),
+        List.of(
+            new Alt("data", NIL_ID, null, List.of(), new App(acc, List.of())),
+            new Alt("data", CONS_ID, null,
+                List.of(localBinder(x, List.of(Rep.INT)),
+                    localBinder(xr, List.of(Rep.LIFTED))),
+                add)));
+    return fun(sumGo,
+        List.of(localBinder(xs, List.of(Rep.LIFTED)),
+            localBinder(acc, List.of(Rep.INT))),
+        List.of(Rep.INT), outer);
+  }
+
+  private static Object consCell(Info consInfo, long head, Object tail) {
+    return ghcjvm.rts.Con.make(consInfo, new long[] {head}, new Object[] {tail});
+  }
+
+  /** Build the evaluated list {@code [0, 1, ..., n-1]} newest-first. */
+  private static Object intList(Info nilInfo, Info consInfo, int n) {
+    Object tail = ghcjvm.rts.Con.make(nilInfo, new long[0], new Object[0]);
+    for (int i = n - 1; i >= 0; i--) {
+      tail = consCell(consInfo, i, tail);
+    }
+    return tail;
+  }
+
+  /**
+   * {@code wrapList xs = case sumGo xs 0 of r -> r}: a non-tail direct call
+   * into the fuel-polled loop. With nearly no fuel the loop backedge yields
+   * while the direct frame is still open; the {@code YIELD} propagates out
+   * through the direct Java frame, the dispatcher resets fuel and resumes
+   * the loop with the explicit stack intact, and the sum is exact.
+   */
+  private static void fuelPreemptionResumes() {
+    try {
+      Ident sumGo = gid("sumGo");
+      Ident wrapList = gid("wrapList");
+      Ident wxs = lid("wxs");
+      Ident wr = lid("wr");
+      Expr wrapBody = new CaseE(new App(sumGo,
+          List.of(new VarArg(wxs), new LitArg(intLit("0")))),
+          localBinder(wr, List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("default", null, null, List.of(), new App(wr, List.of()))));
+      Bind wrapBind = fun(wrapList, List.of(localBinder(wxs, List.of(Rep.LIFTED))),
+          List.of(Rep.INT), wrapBody);
+      Compiled c = compileDoc(doc(true, List.of(sumGoBind(sumGo), wrapBind),
+          Map.of(NIL_ID.key(), NIL_CTOR, CONS_ID.key(), CONS_CTOR)));
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      check("w41: wrapping call engages the direct-call shape",
+          countDirectInvokes(cm, c.cg().className) >= 1, "no direct invoke");
+      Info entry = linkEntry(c, "wrapList", 1, List.of("lifted"), List.of("int"));
+      Info nilInfo = Info.constructor("M:Nil", 0, new byte[0]);
+      Info consInfo = Info.constructor("M:Cons", 1, new byte[0]);
+      Fiber f = freshFiber();
+      if (!f.reserve(4, 8)) {
+        check("w41: wrap reserve", false, f.faultMessage());
+        return;
+      }
+      f.pushInfo(Stop.frame(1, 0));
+      f.r[0] = intList(nilInfo, consInfo, 500);
+      f.next = entry;
+      f.fuel = 5L;
+      // Surface dispatcher yields to the driver (scheduler fibers set
+      // this; bare fibers otherwise absorb YIELD internally and resume).
+      f.yieldToScheduler = true;
+      int yields = runToDone(f);
+      check("w41: fuel preemption yields and resumes", yields >= 1, "yields=" + yields);
+      check("w41: fuel-preempted run is exact", f.w[0] == 124750L, "w0=" + f.w[0]);
+      check("w41: preemption leaves no direct depth", f.directDepth == 0,
+          "depth=" + f.directDepth);
+    } catch (Throwable t) {
+      check("w41: wrapList/sumGo compiles and runs", false, String.valueOf(t));
+    }
+  }
+
+  // ------------------------------------------------ - oversat keeps bounce
+
+  /**
+   * {@code konst c x = c}, {@code mkConst c = konst c} (undersaturated PAP),
+   * {@code goOS c x = mkConst c x} (oversaturated: one surplus argument).
+   * The surplus call keeps the standard bounce path (no direct invoke in any
+   * block method) and still delivers the exact value through apply frames.
+   */
+  private static void oversatBounce() {
+    try {
+      Ident konst = gid("konst");
+      Ident mkConst = gid("mkConst");
+      Ident goOS = gid("goOS");
+      Ident c = lid("c");
+      Ident x = lid("x");
+      Ident mc = lid("mc");
+      Bind konstBind = fun(konst,
+          List.of(localBinder(c, List.of(Rep.LIFTED)), localBinder(x, List.of(Rep.INT))),
+          List.of(Rep.LIFTED), new App(c, List.of()));
+      Bind mkBind = fun(mkConst, List.of(localBinder(mc, List.of(Rep.LIFTED))),
+          List.of(Rep.LIFTED), new App(konst, List.of(new VarArg(mc))));
+      Bind goBind = fun(goOS,
+          List.of(localBinder(c, List.of(Rep.LIFTED)), localBinder(x, List.of(Rep.INT))),
+          List.of(Rep.LIFTED),
+          new App(mkConst, List.of(new VarArg(c), new VarArg(x))));
+      Compiled cc = compileDoc(doc(true, List.of(konstBind, mkBind, goBind), Map.of()));
+      ClassModel cm = ClassFile.of().parse(cc.bytes());
+      check("w41: oversaturated call keeps the bounce path",
+          countDirectInvokes(cm, cc.cg().className) == 0, "direct invokes present");
+      Object marker = new Object();
+      Fiber f = runEntry(cc, "goOS", 2, List.of("lifted", "int"), List.of("lifted"),
+          new long[] {7L}, new Object[] {marker});
+      check("w41: oversaturated call is exact", f.r[0] == marker, "r0=" + f.r[0]);
+      check("w41: oversat leaves no direct depth", f.directDepth == 0,
+          "depth=" + f.directDepth);
+    } catch (Throwable t) {
+      check("w41: oversat module compiles and runs", false, String.valueOf(t));
+    }
+  }
+
+  // ------------------------------------------------- unit: depth accounting
+
+  /** Unit pins for the {@link Fiber} grants: caps, fuel gate, fail-closed return. */
+  private static void directDepthUnit() {
+    check("w41: MAX_DIRECT_DEPTH is 48", Fiber.MAX_DIRECT_DEPTH == 48,
+        "depth=" + Fiber.MAX_DIRECT_DEPTH);
+    try {
+      Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1024, false);
+      check("w41: enter grants from zero", f.tryEnterDirect() && f.directDepth == 1,
+          "depth=" + f.directDepth);
+      f.leaveDirect();
+      check("w41: leave restores zero", f.directDepth == 0, "depth=" + f.directDepth);
+      f.directDepth = Fiber.MAX_DIRECT_DEPTH;
+      check("w41: enter refuses at the cap",
+          !f.tryEnterDirect() && f.directDepth == Fiber.MAX_DIRECT_DEPTH,
+          "depth=" + f.directDepth);
+      f.directDepth = 0;
+      f.fuel = 1L;
+      check("w41: enter refuses without fuel", !f.tryEnterDirect() && f.directDepth == 0,
+          "depth=" + f.directDepth);
+      f.fuel = Abi.DEFAULT_FUEL;
+      if (!f.reserve(0, 2)) {
+        check("w41: unit reserve", false, f.faultMessage());
+        return;
+      }
+      Info ret = Info.block(null, 0, Abi.RETURN_POINT, "unit-ret", 0, 0, 0, 0);
+      Info other = Info.block(null, 1, Abi.RETURN_POINT, "unit-other", 0, 0, 0, 0);
+      f.pushInfo(ret);
+      check("w41: direct return refuses foreign status",
+          !f.tryDirectReturn(Abi.CONTINUE, ret), "granted");
+      check("w41: direct return refuses a foreign frame",
+          !f.tryDirectReturn(Abi.RETURN, other), "granted");
+      f.fuel = 1L;
+      check("w41: direct return refuses without fuel",
+          !f.tryDirectReturn(Abi.RETURN, ret), "granted");
+      f.fuel = Abi.DEFAULT_FUEL;
+      check("w41: direct return grants a materialized return",
+          f.tryDirectReturn(Abi.RETURN, ret), "refused");
+      check("w41: direct return leaves depth alone", f.directDepth == 0,
+          "depth=" + f.directDepth);
+      // The frame is still there for the real return block, exactly as the
+      // dispatcher would find it after a bounce.
+      check("w41: direct return pops nothing", f.topInfo() == ret, "top moved");
+      f.leaveDirect();
+      check("w41: stray leave stays non-negative", f.directDepth == 0,
+          "depth=" + f.directDepth);
+    } catch (Throwable t) {
+      check("w41: depth unit runs", false, String.valueOf(t));
+    }
+  }
+}
