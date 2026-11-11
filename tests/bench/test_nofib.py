@@ -2446,6 +2446,24 @@ class ReexecXrsRegressionTests(unittest.TestCase):
         argv = nofib.jvm_argv("java", Path("/tmp/p.jar"))
         self.assertIn("-Djava.io.tmpdir={work}", argv)
 
+    def test_in_process_image_preserves_reexec_ergonomics(self) -> None:
+        # Bypassing Reexec drops its JIT/CPU defaults; without
+        # -XX:-DontCompileHugeMethods, generated Haskell module methods
+        # above 8000 bytecodes are excluded from C2 compilation.
+        argv = nofib.jvm_argv("java", Path("/tmp/p.jar"))
+        self.assertIn("-XX:-DontCompileHugeMethods", argv)
+        self.assertIn("-XX:ActiveProcessorCount=4", argv)
+        jar_at = argv.index("-jar")
+        self.assertLess(argv.index("-XX:-DontCompileHugeMethods"), jar_at)
+        self.assertLess(argv.index("-XX:ActiveProcessorCount=4"), jar_at)
+        self.assertLess(argv.index("-Djava.io.tmpdir={work}"), jar_at)
+
+    def test_heap_override_keeps_ergonomics(self) -> None:
+        argv = nofib.jvm_argv("java", Path("/tmp/p.jar"), "-Xmx8g")
+        self.assertIn("-XX:-DontCompileHugeMethods", argv)
+        self.assertIn("-XX:ActiveProcessorCount=4", argv)
+        self.assertIn("-Xmx8g", argv)
+
 
 class AbbaInterleaveTests(unittest.TestCase):
     """ABBA execution, byte-exact oracles on reversed forks, load telemetry."""

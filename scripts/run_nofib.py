@@ -1916,17 +1916,25 @@ def jvm_argv(java: str, jar: Path, heap: str = "-Xmx1g") -> list[str]:
     # (``ghcjvm.rts.Reexec.MARKER_PROPERTY == "ghcjvm.reexec.xrs"``) keep
     # Reexec from replacing the image via ``execv``, so nofib JVM forks
     # run in-process without triggering a double-JVM ``execv``. The
-    # in-process image gets no exec-time ``-Djava.io.tmpdir`` forwarding
-    # (``Reexec.orOwnedTmpDir``; this JDK ignores ``$TMPDIR`` when
-    # computing ``java.io.tmpdir``), so ``NativeAssets`` would extract
-    # outside the sandbox-owned dir and refuse; pin it explicitly to the
-    # sandbox ``work/`` dir instead (``{work}`` is substituted per launch
-    # by ``jvm_sandbox.launch``, as with ``-XX:ErrorFile={work}/...``).
+    # in-process image gets no exec-time resource-flag defaults
+    # (``Reexec.withDefaultCaps``/``withJitDefaults``), so preserve
+    # ``-XX:ActiveProcessorCount=4`` and ``-XX:-DontCompileHugeMethods``
+    # explicitly: without the latter, generated Haskell module methods
+    # above 8000 bytecodes are excluded from C2 compilation. The
+    # in-process image also gets no exec-time ``-Djava.io.tmpdir``
+    # forwarding (``Reexec.orOwnedTmpDir``; this JDK ignores ``$TMPDIR``
+    # when computing ``java.io.tmpdir``), so ``NativeAssets`` would
+    # extract outside the sandbox-owned dir and refuse; pin it explicitly
+    # to the sandbox ``work/`` dir instead (``{work}`` is substituted per
+    # launch by ``jvm_sandbox.launch``, as with
+    # ``-XX:ErrorFile={work}/...``).
     return [
         java, "-Xrs", "-Dghcjvm.reexec.xrs=true",
         "-Djava.io.tmpdir={work}",
         *jvm_profile_defines("native"),
         "--enable-native-access=ALL-UNNAMED",
+        "-XX:-DontCompileHugeMethods",
+        "-XX:ActiveProcessorCount=4",
         heap, "-jar", str(jar),
     ]
 

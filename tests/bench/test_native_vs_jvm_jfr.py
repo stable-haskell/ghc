@@ -4,20 +4,27 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HARNESS = Path(__file__).resolve().parents[2] / "benchmarks" / "harness"
 if str(HARNESS) not in sys.path:
     sys.path.insert(0, str(HARNESS))
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
 
 from jfr_hotlist import (  # noqa: E402
     jfr_sample_attribution,
     parse_jfr_hot_methods,
     write_hot_lists,
 )
+
+import run_native_vs_jvm_bench as runner  # noqa: E402
 
 
 def frame(cls: str, method: str) -> dict:
@@ -264,6 +271,68 @@ class LegacyRegressionTests(unittest.TestCase):
         ]}
         _, _, total = jfr_sample_attribution(payload)
         self.assertEqual(total, 1)
+
+
+class MaybeJfrRerunTests(unittest.TestCase):
+    """The JFR diagnostic rerun preserves the Reexec bypass contract.
+
+    It launches via ``subprocess`` directly (never ``jvm_sandbox.launch``,
+    so no ``{work}`` substitution), hence pins an explicit resolved
+    private ``-Djava.io.tmpdir`` plus the JIT/CPU ergonomics.
+    """
+
+    def _run_rerun(self, out_dir: Path) -> tuple[dict, list[str]]:
+        program = out_dir / "program.jar"
+        program.write_bytes(b"fake-jar")
+        recording = (
+            out_dir / "jfr" / "fib-default" / "recording.jfr"
+        )
+        recording.parent.mkdir(parents=True, exist_ok=True)
+        recording.write_bytes(b"fake-recording")
+        cell_summary: dict = {"benchmark": "fib", "variant": "default"}
+        launched: dict[str, list[str]] = {}
+
+        def fake_run(argv: list[str], **kwargs) -> mock.Mock:
+            if argv and argv[0] == "jfr":
+                return mock.Mock(
+                    returncode=0,
+                    stdout=json.dumps({"events": []}).encode("utf-8"),
+                )
+            launched["argv"] = list(argv)
+            return mock.Mock(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(runner.shutil, "which", return_value="/usr/bin/jfr"),
+            mock.patch.object(runner.subprocess, "run", side_effect=fake_run),
+        ):
+            runner.maybe_jfr_rerun(
+                cell_summary=cell_summary, program=program,
+                benchmark_argv=["--variant=default"],
+                java="java", out_dir=out_dir,
+                jfr_threshold=10.0, profile="native",
+            )
+        return cell_summary, launched["argv"]
+
+    def test_jfr_rerun_pins_private_tmpdir_and_ergonomics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cell_summary, argv = self._run_rerun(out_dir)
+            self.assertEqual(
+                cell_summary["jfr_note"], "jfr hot list written (0 methods)"
+            )
+            tmp_flags = [
+                a for a in argv if a.startswith("-Djava.io.tmpdir=")
+            ]
+            self.assertEqual(len(tmp_flags), 1)
+            claimed = Path(tmp_flags[0].split("=", 1)[1])
+            self.assertNotIn("{work}", " ".join(argv))
+            self.assertEqual(claimed, claimed.resolve())
+            self.assertTrue(claimed.is_dir())
+            self.assertEqual(os.stat(claimed).st_mode & 0o777, 0o700)
+            jar_at = argv.index("-jar")
+            self.assertLess(argv.index(tmp_flags[0]), jar_at)
+            self.assertIn("-XX:-DontCompileHugeMethods", argv[:jar_at])
+            self.assertIn("-XX:ActiveProcessorCount=4", argv[:jar_at])
 
 
 if __name__ == "__main__":

@@ -659,7 +659,55 @@ def compile_cell(
     return record
 
 
-def jvm_runtime_argv(java: str, program: Path, profile: str) -> list[str]:
+# Reexec-owned JVM ergonomics preserved when bypassing the re-exec
+# (``-Dghcjvm.reexec.xrs=true`` runs in-process, so Reexec never forwards
+# its owned ``-Djava.io.tmpdir`` or appends its JIT/CPU defaults).
+JVM_HUGE_METHODS_FLAG = "-XX:-DontCompileHugeMethods"
+JVM_DEFAULT_CPU_FLAG = "-XX:ActiveProcessorCount=4"
+
+
+def ensure_private_jvm_tmpdir(parent: Path, name: str = "jvm-tmp") -> Path:
+    """Create a private writable JVM temp dir under ``parent``.
+
+    Returns the resolved ``0700`` directory for ``-Djava.io.tmpdir``.
+    Temurin 25 on macOS ignores ``$TMPDIR`` (``confstr`` user temp dir
+    wins), and bypassing Reexec skips its owned-TMPDIR forwarding, so
+    every in-process JVM launch needs this explicit resolved dir —
+    never a literal ``"{work}"`` template (only ``jvm_sandbox.launch``
+    substitutes that, and this harness runs unsandboxed).
+    """
+    tmpdir = parent / name
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(tmpdir, 0o700)
+    except OSError:
+        pass
+    return tmpdir.resolve()
+
+
+def with_reexec_jvm_defaults(argv: list[str]) -> list[str]:
+    """Append Reexec's JIT/CPU defaults unless explicitly overridden.
+
+    Mirrors ``Reexec.withJitDefaults``/``withDefaultCaps``: a present
+    ``DontCompileHugeMethods`` polarity of either sign, or a present
+    ``-XX:ActiveProcessorCount=N``, suppresses that default (never
+    duplicated). Applied to the flag prefix only: callers add ``-jar``
+    after, so the defaults stay JVM flags, never program args.
+    """
+    out = list(argv)
+    if not any("DontCompileHugeMethods" in flag for flag in out):
+        out.append(JVM_HUGE_METHODS_FLAG)
+    if not any(
+        flag.startswith("-XX:ActiveProcessorCount=") for flag in out
+    ):
+        out.append(JVM_DEFAULT_CPU_FLAG)
+    return out
+
+
+def jvm_runtime_argv(
+    java: str, program: Path, profile: str,
+    *, tmpdir: Path | str | None = None,
+) -> list[str]:
     """Launch argv for a JVM program JAR under the campaign profile.
 
     JarMain runs directly in-process: ``-Xrs`` plus the Reexec in-process
@@ -668,16 +716,27 @@ def jvm_runtime_argv(java: str, program: Path, profile: str) -> list[str]:
     access on JDK 25 and the campaign profile flags. The profile defines
     already carry the correct allowUserFfi value (native=true,
     pure=false), so no unconditional override is appended.
+
+    ``tmpdir`` pins ``-Djava.io.tmpdir`` to an explicit resolved private
+    ``0700`` directory (see :py:func:`ensure_private_jvm_tmpdir`):
+    required for every in-process launch because bypassing Reexec skips
+    its owned-TMPDIR forwarding and this JDK ignores ``$TMPDIR``.
     """
-    return [
+    argv: list[str] = [
         java, "-Xrs", "-Dghcjvm.reexec.xrs=true",
+    ]
+    if tmpdir is not None:
+        argv.append(f"-Djava.io.tmpdir={Path(tmpdir).resolve()}")
+    argv += [
         *jvm_profile_defines(profile),
         "--enable-native-access=ALL-UNNAMED",
-        # W3-6: HotSpot skips C2 for methods above 8000 bytecodes by default;
-        # generated Haskell module methods would run interpreted forever.
-        "-XX:-DontCompileHugeMethods",
-        "-Xmx1g", "-jar", str(program),
     ]
+    # W3-6: HotSpot skips C2 for methods above 8000 bytecodes by default;
+    # generated Haskell module methods would run interpreted forever.
+    # Defaults land before "-jar" (JVM flags, never program args).
+    argv = with_reexec_jvm_defaults(argv)
+    argv += ["-Xmx1g", "-jar", str(program)]
+    return argv
 
 
 def run_cold_cell(
@@ -697,7 +756,12 @@ def run_cold_cell(
     if runtime == "native":
         base_argv = [str(program)]
     else:
-        base_argv = jvm_runtime_argv(java, program, profile)
+        jvm_tmp = ensure_private_jvm_tmpdir(
+            out_dir, f"jvm-tmp-{cell['id']}-{cell['variant']}-cold"
+        )
+        base_argv = jvm_runtime_argv(
+            java, program, profile, tmpdir=jvm_tmp
+        )
     samples = []
     for fork in range(forks):
         seed = 1 + ((seed_base + 104729 * fork) % 2147483646)
@@ -769,7 +833,8 @@ def run_warm_cell(
     if runtime == "native":
         argv = [str(program)]
     else:
-        argv = jvm_runtime_argv(java, program, profile)
+        jvm_tmp = ensure_private_jvm_tmpdir(out_dir, f"jvm-tmp-{cell_label}")
+        argv = jvm_runtime_argv(java, program, profile, tmpdir=jvm_tmp)
     argv += [
         f"--seed={seed_base}",
         f"--variant={cell['variant']}",
@@ -1234,6 +1299,7 @@ def calibrate_cell(
     timeout_s: float,
     profile: str = "native",
     max_adjustments: int = CALIBRATE_MAX_ADJUSTMENTS,
+    out_dir: Path | None = None,
 ) -> dict:
     """Run the bounded pilot for one cell and fix its input parameters.
 
@@ -1257,7 +1323,11 @@ def calibrate_cell(
         return record
     pilot_seed = 1 + ((seed_base + CALIBRATE_SEED_OFFSET) % 2147483646)
     if program.suffix == ".jar":
-        base = jvm_runtime_argv(java, program, profile)
+        tmp_base = out_dir if out_dir is not None else program.parent
+        jvm_tmp = ensure_private_jvm_tmpdir(
+            tmp_base, f"jvm-tmp-{cell['id']}-{cell['variant']}-calibrate"
+        )
+        base = jvm_runtime_argv(java, program, profile, tmpdir=jvm_tmp)
     else:
         base = [str(program)]
 
@@ -1415,7 +1485,12 @@ def run_perf_diagnostics(
         else:
             jvm_program = programs.get(cell_summary["cell_key"])
             if jvm_program is not None and jvm_program.is_file():
-                base_argv = jvm_runtime_argv(java, jvm_program, profile)
+                probe_tmp = ensure_private_jvm_tmpdir(
+                    out_dir, f"jvm-tmp-{benchmark}-{variant}-perf"
+                )
+                base_argv = jvm_runtime_argv(
+                    java, jvm_program, profile, tmpdir=probe_tmp
+                )
             else:
                 base_argv = None
             probe_program = jvm_program
@@ -1565,15 +1640,19 @@ def maybe_jfr_rerun(
     # Profiled image runs in-process: -Xrs plus the Reexec in-process
     # marker (ghcjvm.rts.Reexec.MARKER_PROPERTY) keep Reexec from
     # replacing the image via execv mid-recording. Mirrors
-    # jvm_runtime_argv (profile defines, native access, C2/huge-method
-    # and heap flags) with -XX:StartFlightRecording=... before -jar.
-    prefix[1:1] = [
+    # jvm_runtime_argv (owned tmpdir, profile defines, native access,
+    # C2/huge-method and heap flags) with -XX:StartFlightRecording=...
+    # before -jar. The private tmpdir is required: bypassing Reexec
+    # skips its owned-TMPDIR forwarding and this JDK ignores $TMPDIR.
+    jfr_tmp = ensure_private_jvm_tmpdir(recording.parent, "tmp")
+    jfr_flags: list[str] = [
         "-Xrs", "-Dghcjvm.reexec.xrs=true",
+        f"-Djava.io.tmpdir={jfr_tmp}",
         *jvm_profile_defines(profile),
         "--enable-native-access=ALL-UNNAMED",
-        "-XX:-DontCompileHugeMethods",
         "-Xmx1g",
     ]
+    prefix[1:1] = with_reexec_jvm_defaults(jfr_flags)
     argv = prefix + ["-jar", str(program)] + benchmark_argv
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=600.0)
@@ -1732,7 +1811,7 @@ def main(argv: list[str] | None = None) -> int:
                         cell, runtime=runtime, program=program,
                         java=args.java, seed_base=seed_base,
                         timeout_s=DEFAULT_FORK_TIMEOUT_S,
-                        profile=args.profile,
+                        profile=args.profile, out_dir=out,
                     )
                     write_calibration(out, calibrated)
                 extra = cell_param_args(cell)
@@ -1886,8 +1965,13 @@ def main(argv: list[str] | None = None) -> int:
                         if runtime == "native":
                             base_argv = [str(prep["program"])]
                         else:
+                            fork_tmp = ensure_private_jvm_tmpdir(
+                                out,
+                                f"jvm-tmp-{cell['id']}-{cell['variant']}-cold",
+                            )
                             base_argv = jvm_runtime_argv(
-                                args.java, prep["program"], args.profile
+                                args.java, prep["program"], args.profile,
+                                tmpdir=fork_tmp,
                             )
                         sample_rec = run_cold_fork(
                             cell, runtime=runtime, base_argv=base_argv,
