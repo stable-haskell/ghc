@@ -29,6 +29,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1216,6 +1217,49 @@ def stage_benchmark(
             "c_files": c_files, "data": data, "lhs_unlit": lhs_unlit}
 
 
+def seed_run_dir(plan: dict, dest: Path) -> Path:
+    """Seed a private writable run directory as a copy of the staged base.
+
+    The sandboxed run executes with ``cwd`` in this copy (never in the
+    staged tree itself): relative data paths keep resolving exactly as
+    under nofib (``runtime_files/fast``), while program outputs written
+    next to the inputs (``real/maillist`` writes ``runtime_files/fast.tex``
+    beside the file named by its argv, and echoes that relative path into
+    stdout) land in the disposable copy instead of failing against the
+    sandbox's read-only staged tree or polluting it across forks. Every
+    entry of ``plan["base"]`` (sources, data, goldens, stdin files) is
+    replicated so reads observe byte-identical contents; symlinks are
+    never created (files resolve through ``copy2``, directories through
+    ``copytree`` with dangling links ignored, mirroring
+    :py:func:`stage_benchmark`).
+    """
+    base = plan["base"]
+    dest.mkdir(parents=True, exist_ok=True)
+    for entry in sorted(base.iterdir()):
+        target = dest / entry.name
+        if target.exists():
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.copytree(entry, target, ignore_dangling_symlinks=True)
+        elif entry.is_file():
+            shutil.copy2(entry, target)
+    # The staged tree preserves the Nix store's read-only modes; the run
+    # copy must be user-writable instead (maillist creates
+    # ``runtime_files/fast.tex`` next to its input). Add the owner-write
+    # bit to the copy and everything under it; nothing else changes.
+    for root, dirs, files in os.walk(dest):
+        for name in [root, *[os.path.join(root, d) for d in dirs],
+                     *[os.path.join(root, f) for f in files]]:
+            if os.path.islink(name):
+                continue
+            mode = os.stat(name).st_mode
+            if not mode & stat.S_IWUSR:
+                os.chmod(name, mode | stat.S_IWUSR)
+    # Resolved: sandbox ``subpath`` rules match canonical paths
+    # (``/var`` vs ``/private/var``).
+    return dest.resolve()
+
+
 def farm_entries(plan: dict) -> list[Path]:
     """Staged data entries (files and directories) for the run-time farm.
 
@@ -1223,9 +1267,10 @@ def farm_entries(plan: dict) -> list[Path]:
     directory (``runtime_files/animals``) or take them as relative argv
     arguments and may echo those arguments into stdout (``mate`` prints
     ``File: runtime_files/heathcote3.prob``). The sandboxed run executes
-    with ``cwd`` in a private run directory, so the farm replicates the
-    staged data entries there. Sources, goldens, stdin files, and build
-    metadata are excluded; only genuine data entries are copied.
+    with ``cwd`` in a private seeded copy of the staged base (see
+    :py:func:`seed_run_dir`), so the farm replicates the staged data
+    entries there. Sources, goldens, stdin files, and build metadata are
+    excluded; only genuine data entries are copied.
     """
     entries: list[Path] = []
     seen: set[str] = set()
@@ -1464,6 +1509,25 @@ def _driver_compile(
 #: ``testsuite-closure`` ships them): ``pretty`` was never exported at all
 #: (no ``pretty`` spec exists in the closure builder), and the
 #: ``transformers`` closure holds only ``Signatures``/``Class``/``Reader``.
+#:
+#: Non-boot ``SRC_DEPS`` are deliberately NOT covered here (W5-4
+#: assessment, kept current while the store stays offline):
+#: ``real/smallpt`` needs ``unboxed-ref`` (``Data.STRef.Unboxed``) — no
+#: sources or package DB exist anywhere in the store or the nofib tree,
+#: only unrealized nix recipes, so a local reimplementation would be a
+#: forbidden stub; ``spectral/secretary`` needs ``random``
+#: (``System.Random``) — genuine ``random-1.2.1.3`` + ``splitmix-0.1.3.2``
+#: tarballs exist and compile natively, but their StdGen stream (rewritten
+#: in ``random-1.2``) prints ``[0.3732,...]`` (35B) against the upstream
+#: golden's ``[0.356,...]`` (34B), so wiring them would only trade the
+#: honest compile block for a golden mismatch without touching the
+#: oracle; ``real/ben-raytrace`` needs ``random`` + ``parallel`` +
+#: ``primitive`` and ``parallel`` sources are absent (recipes only), so
+#: its dependency set cannot be completed genuinely. All three stay
+#: ``native-compile-failed``, exactly as upstream nofib behaves without
+#: the packages installed (``mk/ghc-opts.mk`` passes ``-package`` for
+#: ``SRC_DEPS``).
+#:
 #: Keys are ``"<category>/<name>"`` with a bare-name fallback. Each entry
 #: lists ``(unit_id, store_glob, src_subdir, modules, extra_flags)``; sources
 #: resolve under the pinned ``/nix/store/*-<unit>-src`` trees (the same
@@ -1870,6 +1934,7 @@ def launch_program(
     jdk: Path | None,
     home: Path | None = None,
     cap: int = NOFIB_OUTPUT_CAP,
+    sandbox_extra: tuple[str, ...] = (),
 ) -> tuple[jvm_sandbox.Record, float]:
     """Run one program inside ``jvm_sandbox.launch``; return ``(record, ms)``.
 
@@ -1878,18 +1943,26 @@ def launch_program(
     ``reverse-complement`` fast workload fits untruncated).
 
     With ``run_cwd`` the program executes through a ``/bin/bash`` wrapper
-    that first ``cd``s into the staged benchmark directory (a fork-free
-    shell builtin, so the sandbox's ``process-fork`` denial is untouched)
-    and then ``exec``s the program, with ``stdin_path`` fed through an
+    that first ``cd``s into the run directory (a fork-free shell builtin,
+    so the sandbox's ``process-fork`` denial is untouched) and then
+    ``exec``s the program, with ``stdin_path`` fed through an
     ``exec ... < file`` redirect (``launch`` owns the child stdin as
-    ``/dev/null``). The staged directory keeps nofib's layout, so programs
-    opening data by benchmark-relative paths (``expert``'s
-    ``runtime_files/animals``) or echoing relative argv data paths into
-    stdout (``mate``) behave exactly as under nofib. The shell is the
-    profile's allowed executable, every staged source joins the allowlisted
-    ``readable`` set, and an ``extra`` rule allowlists ``process-exec`` of
-    exactly the wrapped program (the same privilege a direct launch grants
-    its executable). ``/bin/sh`` is avoided: ``sandbox-exec`` fails its
+    ``/dev/null``). Callers pass a private seeded copy of the staged base
+    (see :py:func:`seed_run_dir`) as ``run_cwd``: the copy keeps nofib's
+    layout, so programs opening data by benchmark-relative paths
+    (``expert``'s ``runtime_files/animals``) or echoing relative argv data
+    paths into stdout (``mate``) behave exactly as under nofib, while
+    program outputs written next to the inputs (``real/maillist``'s
+    ``runtime_files/fast.tex``) land in the disposable copy. ``run_cwd``
+    stays readable through the ``readable`` set; ``sandbox_extra`` carries
+    caller-scoped profile additions (such as the run directory's
+    ``file-write*`` allow, which is appended last so it wins over the
+    deny-default for exactly that directory — network, fork, and every
+    other denial are unchanged). The shell is the profile's allowed
+    executable, every staged source joins the allowlisted ``readable``
+    set, and an ``extra`` rule allowlists ``process-exec`` of exactly the
+    wrapped program (the same privilege a direct launch grants its
+    executable). ``/bin/sh`` is avoided: ``sandbox-exec`` fails its
     ``bash``-variant resolution for ``sh``. The child session is tracked in
     ``_ACTIVE_CHILD_PGIDS`` for the whole run.
     """
@@ -1932,7 +2005,8 @@ def launch_program(
                 wrapped, readable=read_set, timeout=timeout,
                 cpu_seconds=cpu_seconds, jdk=jdk, started=started,
                 env_extra=env_extra, cap=cap,
-                extra=(f'(allow process-exec (literal "{target_literal}"))',),
+                extra=(*sandbox_extra,
+                       f'(allow process-exec (literal "{target_literal}"))',),
             )
         wall_ms = (time.clock_gettime_ns(time.CLOCK_MONOTONIC) - start_ns) / 1e6
     return record, wall_ms
@@ -2144,7 +2218,8 @@ def run_benchmark(
     bench_work = work_root / bench.category / bench.name.replace("/", "_")
     stage_dir = bench_work / "stage"
     build_dir = bench_work / "build"
-    for path in (stage_dir, build_dir):
+    runs_dir = bench_work / "runs"
+    for path in (stage_dir, build_dir, runs_dir):
         if path.exists():
             shutil.rmtree(path, ignore_errors=True)
         path.mkdir(parents=True, exist_ok=True)
@@ -2229,8 +2304,17 @@ def run_benchmark(
     run_argv = [*args, *prog_args]
     farm = farm_entries(plan)
     record["data_farm"] = [entry.name for entry in farm]
-    run_cwd = plan["base"] if (farm or staged_stdin is not None) else None
-    record["run_cwd"] = "staged" if run_cwd is not None else "sandbox-work"
+    # Private writable run directories (one per fork): seeded copies of the
+    # staged base, so relative data paths resolve exactly as under nofib
+    # while program outputs written next to the inputs (maillist's
+    # ``runtime_files/fast.tex``) succeed inside the sandbox instead of
+    # hitting the read-only staged tree. The staged tree itself is never
+    # the run cwd, so forks and sides cannot pollute each other.
+    run_dirs: list[Path] = []
+    if farm or staged_stdin is not None:
+        for fork_seed in range(forks):
+            run_dirs.append(seed_run_dir(plan, runs_dir / f"fork{fork_seed}"))
+    record["run_cwd"] = "staged" if run_dirs else "sandbox-work"
     native_ok = (
         native_compile.get("status") == "ok" and out_bin.is_file()
     )
@@ -2249,10 +2333,16 @@ def run_benchmark(
                 break
             argv = [str(out_bin), *rts_args_for_native(run_argv, rts_args)]
             try:
+                fork_cwd = run_dirs[fork] if run_dirs else None
+                fork_extra = (
+                    (f'(allow file-write* (subpath "{fork_cwd}"))',)
+                    if fork_cwd is not None else ()
+                )
                 rec, wall_ms = launch_program(
                     argv, readable=readable, stdin_path=staged_stdin,
-                    run_cwd=run_cwd, timeout=run_timeout,
+                    run_cwd=fork_cwd, timeout=run_timeout,
                     cpu_seconds=int(run_timeout), jdk=None, home=home,
+                    sandbox_extra=fork_extra,
                 )
                 native_runs.append({
                     "fork": fork, "status": rec.status, "ended": rec.ended,
@@ -2273,10 +2363,16 @@ def run_benchmark(
         for fork in range(forks):
             argv = [*jvm_argv(java, out_jar, jvm_heap), *run_argv]
             try:
+                fork_cwd = run_dirs[fork] if run_dirs else None
+                fork_extra = (
+                    (f'(allow file-write* (subpath "{fork_cwd}"))',)
+                    if fork_cwd is not None else ()
+                )
                 rec, wall_ms = launch_program(
                     argv, readable=readable, stdin_path=staged_stdin,
-                    run_cwd=run_cwd, timeout=run_timeout,
+                    run_cwd=fork_cwd, timeout=run_timeout,
                     cpu_seconds=int(run_timeout), jdk=jdk, home=home,
+                    sandbox_extra=fork_extra,
                 )
                 jvm_runs.append({
                     "fork": fork, "status": rec.status, "ended": rec.ended,

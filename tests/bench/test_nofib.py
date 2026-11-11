@@ -562,6 +562,58 @@ class SandboxedLaunchTests(unittest.TestCase):
         self.assertEqual(record.stdout, b"bear\n")
 
     @unittest.skipUnless(sandbox_available(), "macOS sandbox-exec required")
+    def test_seeded_run_dir_allows_program_outputs(self) -> None:
+        # maillist shape: read ``runtime_files/fast``, write
+        # ``runtime_files/fast.tex`` next to it. The seeded copy plus the
+        # scoped write allow lets the write succeed.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            home = tmpdir / "home"
+            home.mkdir()
+            base = tmpdir / "base"
+            data = base / "runtime_files"
+            data.mkdir(parents=True)
+            (data / "fast").write_text("bear\n", encoding="utf-8")
+            rundir = nofib.seed_run_dir({"base": base},
+                                        tmpdir / "runs" / "fork0")
+            record, _ms = nofib.launch_program(
+                ["/bin/bash", "-c",
+                 "IFS= read -r line < runtime_files/fast; "
+                 "echo \"$line\" > runtime_files/fast.tex"],
+                readable=[base, rundir], stdin_path=None, run_cwd=rundir,
+                timeout=30.0, cpu_seconds=30, jdk=None, home=home,
+                sandbox_extra=(
+                    f'(allow file-write* (subpath "{rundir}"))',),
+            )
+            tex = rundir / "runtime_files" / "fast.tex"
+            self.assertTrue(tex.is_file())
+            self.assertEqual(tex.read_bytes(), b"bear\n")
+        self.assertEqual(record.status, 0)
+        self.assertIsNone(record.ended)
+        self.assertEqual(record.stdout, b"")
+
+    @unittest.skipUnless(sandbox_available(), "macOS sandbox-exec required")
+    def test_staged_tree_denies_program_outputs_by_default(self) -> None:
+        # Without the scoped write allow, program outputs next to the
+        # inputs stay denied (deny-default confinement is intact): the
+        # maillist failure mode, pinned at the harness layer.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            home = tmpdir / "home"
+            home.mkdir()
+            base = tmpdir / "base"
+            data = base / "runtime_files"
+            data.mkdir(parents=True)
+            (data / "fast").write_text("bear\n", encoding="utf-8")
+            record, _ms = nofib.launch_program(
+                ["/bin/bash", "-c", "echo bear > runtime_files/fast.tex"],
+                readable=[base], stdin_path=None, run_cwd=base,
+                timeout=30.0, cpu_seconds=30, jdk=None, home=home,
+            )
+        self.assertNotEqual(record.status, 0)
+        self.assertFalse((data / "fast.tex").exists())
+
+    @unittest.skipUnless(sandbox_available(), "macOS sandbox-exec required")
     def test_failed_run_recorded_honestly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
@@ -664,6 +716,236 @@ class StagingTests(unittest.TestCase):
             plan = nofib.stage_benchmark(bench, Path(tmp) / "stage")
             names = sorted(p.name for p in plan["hs_files"])
             self.assertEqual(names, ["Main.hs", "NofibUtils.hs", "Rsa.hs"])
+
+
+class MaillistStagingTests(unittest.TestCase):
+    """``real/maillist`` input staging and argv<->golden contract (W5-4).
+
+    The campaign recorded ``golden-mismatch:stdout=9900B:golden=11600B``
+    with byte-identical native/JVM output. The staged input is the genuine
+    30-byte upstream ``runtime_files/fast`` (no synthetic input is ever
+    generated for maillist); both sides printed the program's own
+    ``Can't read`` handler because ``runtime_files/fast.tex`` could not be
+    created next to the input. These tests pin the genuine input and the
+    argv<->golden byte contract the writable run-farm fix preserves.
+    """
+
+    def _maillist(self) -> nofib.NofibBenchmark:
+        root = nofib.discover_nofib_root(None)
+        return next(
+            b for b in nofib.discover_benchmarks(root, ("real",))
+            if b.name == "maillist")
+
+    @unittest.skipUnless(nofib_available(), "nofib tree not in Nix store")
+    def test_maillist_staged_input_is_upstream(self) -> None:
+        bench = self._maillist()
+        upstream = (bench.directory / "runtime_files" / "fast").read_bytes()
+        self.assertEqual(
+            upstream, b"Name1\nAddress1\nCity1\nCountry1\n",
+            "upstream runtime_files/fast changed; re-diagnose maillist")
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = nofib.stage_benchmark(bench, Path(tmp) / "stage",
+                                         group=True)
+            staged = plan["base"] / "runtime_files" / "fast"
+            self.assertTrue(staged.is_file())
+            self.assertEqual(staged.read_bytes(), upstream)
+
+    @unittest.skipUnless(nofib_available(), "nofib tree not in Nix store")
+    def test_maillist_campaign_layout_exposes_data_farm(self) -> None:
+        bench = self._maillist()
+        mode, args = nofib.resolve_speed_args(bench.make, "fast")
+        self.assertEqual(args, ["runtime_files/fast"])
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = nofib.stage_benchmark(bench, Path(tmp) / "stage",
+                                         group=True)
+            farm = sorted(p.name for p in nofib.farm_entries(plan))
+            self.assertEqual(farm, ["runtime_files", "src"])
+
+    @unittest.skipUnless(nofib_available(), "nofib tree not in Nix store")
+    def test_maillist_golden_shape_embeds_argv(self) -> None:
+        # Main.hs prompts (``putStr "\\nFile to be converted: "`` and the
+        # ``Conversion completed; file <fn>.tex written.`` /
+        # ``Goodbye!`` tails): with ``args == ["runtime_files/fast"]``,
+        # one replicateM_ iteration is 116 bytes, hence 11600 for 100.
+        bench = self._maillist()
+        golden = (bench.directory / "maillist.faststdout").read_bytes()
+        self.assertEqual(len(golden), 11600)
+        _, args = nofib.resolve_speed_args(bench.make, "fast")
+        self.assertEqual(len(args), 1)
+        prompt = b"\nFile to be converted: "
+        completion = (b"\nConversion completed; file "
+                      + args[0].encode("utf-8") + b".tex written.\n")
+        goodbye = b"\nGoodbye!\n"
+        iteration = prompt + completion + prompt + goodbye
+        self.assertEqual(len(iteration), 116)
+        self.assertEqual(golden, iteration * 100)
+
+    @unittest.skipUnless(nofib_available(), "nofib tree not in Nix store")
+    def test_maillist_write_blocked_signature_is_9900(self) -> None:
+        # When ``runtime_files/fast.tex`` cannot be created, the Main.hs
+        # ``catch`` handler prints ``Can't read <fn>; try again.`` and the
+        # tail call prints the goodbye prompt: 99 bytes per iteration, so
+        # a fully write-blocked run prints exactly 9900 bytes on either
+        # side. Pins the failure signature; not a golden edit.
+        bench = self._maillist()
+        _, args = nofib.resolve_speed_args(bench.make, "fast")
+        prompt = b"\nFile to be converted: "
+        blocked = (prompt + b"\nCan't read " + args[0].encode("utf-8")
+                   + b"; try again.\n" + prompt + b"\nGoodbye!\n")
+        self.assertEqual(len(blocked), 99)
+        self.assertEqual(len(blocked) * 100, 9900)
+
+
+class RunFarmTests(unittest.TestCase):
+    """Private writable run directories (W5-4 maillist fix)."""
+
+    def _mini_bench(self, tmpdir: Path, with_data: bool) -> nofib.NofibBenchmark:
+        src = tmpdir / "src"
+        src.mkdir(exist_ok=True)
+        (src / "Main.hs").write_text(
+            "module Main where\nmain = print 1\n", encoding="utf-8")
+        if with_data:
+            data = src / "runtime_files"
+            data.mkdir(exist_ok=True)
+            (data / "fast").write_text("Name1\n", encoding="utf-8")
+        make = {"fast_opts": ["1"], "norm_opts": None,
+                "slow_opts": None, "prog_args": [],
+                "srcs": None, "excluded_srcs": [],
+                "hc_opts": [], "stdin_file": None, "text": ""}
+        return nofib.NofibBenchmark(
+            category="imaginary", name="mini", directory=src, make=make)
+
+    def test_seed_run_dir_mirrors_staged_base(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            base = tmpdir / "base"
+            (base / "runtime_files").mkdir(parents=True)
+            (base / "runtime_files" / "fast").write_text(
+                "Name1\n", encoding="utf-8")
+            (base / "Main.hs").write_text("module Main where\n",
+                                          encoding="utf-8")
+            seeded = nofib.seed_run_dir({"base": base},
+                                        tmpdir / "runs" / "fork0")
+            self.assertEqual(
+                (seeded / "runtime_files" / "fast").read_bytes(), b"Name1\n")
+            self.assertTrue((seeded / "Main.hs").is_file())
+
+    def test_seed_run_dir_is_owner_writable_and_stage_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            base = tmpdir / "base"
+            (base / "runtime_files").mkdir(parents=True)
+            fast = base / "runtime_files" / "fast"
+            fast.write_text("Name1\n", encoding="utf-8")
+            fast.chmod(0o444)
+            base.chmod(0o555)
+            (base / "runtime_files").chmod(0o555)
+            seeded = nofib.seed_run_dir({"base": base},
+                                        tmpdir / "runs" / "fork0")
+            probe = seeded / "runtime_files" / "fast.tex"
+            probe.write_text("out\n", encoding="utf-8")
+            self.assertEqual(probe.read_bytes(), b"out\n")
+            self.assertFalse((base / "runtime_files" / "fast.tex").exists())
+
+    def test_seed_run_dir_returns_resolved_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            base = tmpdir / "base"
+            base.mkdir()
+            seeded = nofib.seed_run_dir({"base": base},
+                                        tmpdir / "runs" / "fork0")
+            self.assertEqual(seeded, seeded.resolve())
+
+    @staticmethod
+    def _rec(body: bytes, status: int = 0) -> object:
+        class FakeRec:
+            pass
+        rec = FakeRec()
+        rec.status = status
+        rec.ended = None
+        rec.stdout = body
+        rec.stderr = b""
+        return rec
+
+    def _run_with_mocks(self, tmpdir: Path, with_data: bool) -> tuple:
+        from unittest import mock
+        bench = self._mini_bench(tmpdir, with_data)
+
+        def fake_native(ghc: str, plan: dict, extra: list[str],
+                        hc_opts: list[str], out_bin: Path, obj_dir: Path,
+                        timeout: float) -> dict:
+            out_bin.write_bytes(b"bin")
+            return {"status": "ok"}
+
+        def fake_jvm(driver: object, bench_id: str, plan: dict,
+                     extra: list[str], build_dir: Path, out_jar: Path,
+                     timeout: float,
+                     hc_opts: list[str] | None = None) -> dict:
+            out_jar.write_bytes(b"jar")
+            return {"status": "ok"}
+
+        seen: list[dict] = []
+
+        def fake_launch(*args: object, **kwargs: object) -> object:
+            seen.append(dict(kwargs))
+            return (RunFarmTests._rec(b"ok\n"), 10.0)
+
+        with (
+            mock.patch.object(nofib, "compile_native",
+                              side_effect=fake_native),
+            mock.patch.object(nofib, "compile_jvm",
+                              side_effect=fake_jvm),
+            mock.patch.object(nofib, "native_readable",
+                              return_value=[]),
+            mock.patch.object(nofib, "launch_program",
+                              side_effect=fake_launch),
+        ):
+            record = nofib.run_benchmark(
+                bench, speed="fast", forks=2, ghc="ghc", java="java",
+                jdk=None, driver=mock.Mock(), work_root=tmpdir / "work",
+                home=tmpdir / "home", run_timeout=30.0,
+                compile_timeout=60.0)
+        return record, seen
+
+    def test_run_benchmark_seeds_per_fork_writable_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            record, seen = self._run_with_mocks(tmpdir, with_data=True)
+            self.assertTrue(record["ok"])
+            # Two native plus two JVM launches, each in its own fork dir.
+            self.assertEqual(len(seen), 4)
+            cwds = [call["run_cwd"] for call in seen]
+            self.assertEqual(len({str(c) for c in cwds}), 2)
+            for cwd in cwds:
+                assert cwd is not None
+                self.assertEqual(Path(cwd).parent.name, "runs")
+                self.assertEqual(
+                    (Path(cwd) / "runtime_files" / "fast").read_bytes(),
+                    b"Name1\n")
+            # The staged tree itself is never the run cwd.
+            stage = tmpdir / "work" / "imaginary" / "mini" / "stage"
+            for cwd in cwds:
+                self.assertNotEqual(Path(cwd).resolve(),
+                                    stage.resolve())
+            # Each launch carries the scoped write allow for its own dir.
+            for call in seen:
+                cwd = call["run_cwd"]
+                self.assertEqual(
+                    call["sandbox_extra"],
+                    (f'(allow file-write* (subpath "{cwd}"))',))
+            self.assertEqual(record["run_cwd"], "staged")
+            self.assertEqual(record["data_farm"], ["runtime_files"])
+
+    def test_run_benchmark_without_farm_keeps_no_cwd(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            record, seen = self._run_with_mocks(tmpdir, with_data=False)
+            self.assertTrue(record["ok"])
+            self.assertEqual(len(seen), 4)
+            for call in seen:
+                self.assertIsNone(call["run_cwd"])
+                self.assertEqual(call["sandbox_extra"], ())
+            self.assertEqual(record["run_cwd"], "sandbox-work")
 
 
 class ReportIntegrityTests(unittest.TestCase):
