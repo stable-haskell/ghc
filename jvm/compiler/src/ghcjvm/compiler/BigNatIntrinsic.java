@@ -18,7 +18,9 @@ import java.util.Map;
 
 /**
  * JVM-native fast path for {@code ghc-internal:GHC.Internal.Bignum.BigNat}
- * workers (PERF-WAVE W4-2).
+ * workers (PERF-WAVE W4-2 arithmetic core, W5-2 comparison/bitwise/shift
+ * and word helpers; every W5-2 entry verified against the pinned frontend
+ * JSTG in {@code .build/boot-archive/docs/GHC.Internal.Bignum.BigNat.jstg.json}).
  *
  * <p>The integration owner wires one call into {@code Codegen.entryBlock}
  * right after parameter intake: when this method returns {@code true} it has
@@ -34,10 +36,16 @@ final class BigNatIntrinsic {
   static final ClassDesc CD_BIGNATOPS = ClassDesc.of("ghcjvm.rts.BigNatOps");
   static final ClassDesc CD_BYTEARRAY = ClassDesc.of("ghcjvm.rts.ByteArray");
 
-  /** Parameter lane of one BigNat worker argument. */
+  /**
+   * Parameter lane of one BigNat worker argument. {@code INT} is an exact
+   * {@code Int#} lane (verified JSTG {@code "int"} reps such as
+   * {@code bigNatEq#}: {@code 1#}/{@code 0#} answers); it never matches a
+   * {@code Word#} lane and vice versa.
+   */
   private enum Lane {
     REF,
-    WORD
+    WORD,
+    INT
   }
 
   /** One supported worker: RTS method plus expected parameter/result lanes. */
@@ -45,6 +53,7 @@ final class BigNatIntrinsic {
 
   private static final Lane R = Lane.REF;
   private static final Lane W = Lane.WORD;
+  private static final Lane I = Lane.INT;
 
   private static final Map<String, OpSpec> OPS = Map.ofEntries(
       Map.entry("bigNatAdd", new OpSpec("bigNatAdd", new Lane[]{R, R}, new Lane[]{R})),
@@ -67,7 +76,39 @@ final class BigNatIntrinsic {
       Map.entry("bigNatQuotRem", new OpSpec("bigNatQuotRem", new Lane[]{R, R}, new Lane[]{R, R})),
       Map.entry("bigNatGcd", new OpSpec("bigNatGcd", new Lane[]{R, R}, new Lane[]{R})),
       Map.entry("bigNatPowMod",
-          new OpSpec("bigNatPowMod", new Lane[]{R, R, R}, new Lane[]{R})));
+          new OpSpec("bigNatPowMod", new Lane[]{R, R, R}, new Lane[]{R})),
+      // W5-2: comparison/predicate workers (verified JSTG Int# answers).
+      Map.entry("bigNatEq", new OpSpec("bigNatEq", new Lane[]{R, R}, new Lane[]{I})),
+      Map.entry("bigNatNe", new OpSpec("bigNatNe", new Lane[]{R, R}, new Lane[]{I})),
+      Map.entry("bigNatGe", new OpSpec("bigNatGe", new Lane[]{R, R}, new Lane[]{I})),
+      Map.entry("bigNatGt", new OpSpec("bigNatGt", new Lane[]{R, R}, new Lane[]{I})),
+      Map.entry("bigNatLe", new OpSpec("bigNatLe", new Lane[]{R, R}, new Lane[]{I})),
+      Map.entry("bigNatEqWord", new OpSpec("bigNatEqWord", new Lane[]{R, W}, new Lane[]{I})),
+      Map.entry("bigNatGtWord", new OpSpec("bigNatGtWord", new Lane[]{R, W}, new Lane[]{I})),
+      Map.entry("bigNatLeWord", new OpSpec("bigNatLeWord", new Lane[]{R, W}, new Lane[]{I})),
+      Map.entry("bigNatIsZero", new OpSpec("bigNatIsZero", new Lane[]{R}, new Lane[]{I})),
+      Map.entry("bigNatSize", new OpSpec("bigNatSize", new Lane[]{R}, new Lane[]{I})),
+      // W5-2: index (Int# lane), shifts, bitwise, bit inspection, word helpers.
+      Map.entry("bigNatIndex", new OpSpec("bigNatIndex", new Lane[]{R, I}, new Lane[]{W})),
+      Map.entry("bigNatShiftL", new OpSpec("bigNatShiftL", new Lane[]{R, W}, new Lane[]{R})),
+      Map.entry("bigNatShiftR", new OpSpec("bigNatShiftR", new Lane[]{R, W}, new Lane[]{R})),
+      Map.entry("bigNatOr", new OpSpec("bigNatOr", new Lane[]{R, R}, new Lane[]{R})),
+      Map.entry("bigNatAnd", new OpSpec("bigNatAnd", new Lane[]{R, R}, new Lane[]{R})),
+      Map.entry("bigNatXor", new OpSpec("bigNatXor", new Lane[]{R, R}, new Lane[]{R})),
+      Map.entry("bigNatAndNot", new OpSpec("bigNatAndNot", new Lane[]{R, R}, new Lane[]{R})),
+      Map.entry("bigNatAndWord", new OpSpec("bigNatAndWord", new Lane[]{R, W}, new Lane[]{R})),
+      Map.entry("bigNatAndNotWord",
+          new OpSpec("bigNatAndNotWord", new Lane[]{R, W}, new Lane[]{R})),
+      Map.entry("bigNatXorWord", new OpSpec("bigNatXorWord", new Lane[]{R, W}, new Lane[]{R})),
+      Map.entry("bigNatTestBit", new OpSpec("bigNatTestBit", new Lane[]{R, W}, new Lane[]{I})),
+      Map.entry("bigNatPopCount", new OpSpec("bigNatPopCount", new Lane[]{R}, new Lane[]{W})),
+      Map.entry("bigNatCtz", new OpSpec("bigNatCtz", new Lane[]{R}, new Lane[]{W})),
+      Map.entry("bigNatLog2", new OpSpec("bigNatLog2", new Lane[]{R}, new Lane[]{W})),
+      Map.entry("bigNatFromWord2",
+          new OpSpec("bigNatFromWord2", new Lane[]{W, W}, new Lane[]{R})),
+      Map.entry("bigNatGcdWord", new OpSpec("bigNatGcdWord", new Lane[]{R, W}, new Lane[]{W})),
+      Map.entry("bigNatPowModWord",
+          new OpSpec("bigNatPowModWord", new Lane[]{R, R, W}, new Lane[]{W})));
 
   /**
    * Emit the native fast path when {@code fn} is a supported BigNat worker.
@@ -109,7 +150,11 @@ final class BigNatIntrinsic {
         if (!rep.isRef()) {
           return false;
         }
-      } else if (rep.kind() != Rep.Kind.WORD) {
+      } else if (spec.params()[i] == Lane.WORD) {
+        if (rep.kind() != Rep.Kind.WORD) {
+          return false;
+        }
+      } else if (rep.kind() != Rep.Kind.INT) {
         return false;
       }
     }
@@ -150,7 +195,11 @@ final class BigNatIntrinsic {
         if (!reps.get(i).isRef()) {
           return false;
         }
-      } else if (reps.get(i).kind() != Rep.Kind.WORD) {
+      } else if (want[i] == Lane.WORD) {
+        if (reps.get(i).kind() != Rep.Kind.WORD) {
+          return false;
+        }
+      } else if (reps.get(i).kind() != Rep.Kind.INT) {
         return false;
       }
     }
