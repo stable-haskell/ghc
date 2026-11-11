@@ -89,6 +89,8 @@ public final class Wave4DirectCallPerfCheck {
     directDepthUnit();
     wideChain256StaysOffDirect();
     lateSiblingWideFrameChainUsesBouncePath();
+    nestedScrutineeWideCaseRefusesDirectCalls();
+    wideAppLeavesRefusesDirectCalls();
     parkResetsDepthBeforeLink();
     blockSkipsLeaveDirectOnBlock();
     return FAILURES.size();
@@ -887,6 +889,110 @@ public final class Wave4DirectCallPerfCheck {
         localBinder(binder, List.of(Rep.INT)),
         new AltType("prim", 0, null, Rep.INT),
         alts);
+  }
+
+  /**
+   * Regression for whole-method slot accounting across nested case scrutinees:
+   * a 1-alt outer {@code CaseE} whose scrutinee is itself a 1000-alt
+   * {@code CaseE} emits into the same block method and must be charged against
+   * {@code DIRECT_CALL_MAX_LOCALS}.
+   */
+  private static void nestedScrutineeWideCaseRefusesDirectCalls() {
+    try {
+      Ident f0 = gid("ns0");
+      Ident f1 = gid("ns1");
+      Ident arg = lid("x");
+      Ident r = lid("r");
+      Ident outerB = lid("ob");
+      Expr nonTailCall = new CaseE(
+          new App(f1, List.of(new VarArg(arg))),
+          localBinder(r, List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("default", null, null, List.of(), new App(r, List.of()))));
+      Expr nestedWideScrut = new CaseE(
+          wideLeafCase(arg, lid("innerB")),
+          localBinder(outerB, List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("default", null, null, List.of(), new App(outerB, List.of()))));
+      Expr body0 = new CaseE(
+          new App(arg, List.of()),
+          localBinder(lid("d0"), List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(
+              new Alt("lit", null, intLit("0"), List.of(), nonTailCall),
+              new Alt("default", null, null, List.of(), nestedWideScrut)));
+      Expr body1 = new OpE(primop("+#"),
+          List.of(new VarArg(arg), new LitArg(intLit("42"))),
+          List.of(Rep.INT), null);
+      List<Bind> binds = List.of(
+          fun(f0, List.of(localBinder(arg, List.of(Rep.INT))), List.of(Rep.INT), body0),
+          fun(f1, List.of(localBinder(arg, List.of(Rep.INT))), List.of(Rep.INT), body1));
+      Compiled c = compileDoc(doc(true, binds, Map.of()));
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      check("w41: nested wide scrutinee emits no direct block invokes",
+          countDirectInvokes(cm, c.cg().className) == 0, "direct present");
+      Fiber f = runEntry(c, "ns0", 1, List.of("int"), List.of("int"),
+          new long[] {0L}, new Object[0]);
+      check("w41: nested wide scrutinee runs via bounce to 42", f.w[0] == 42L,
+          "w0=" + f.w[0]);
+    } catch (Throwable t) {
+      check("w41: nested wide scrutinee compiles and runs", false, String.valueOf(t));
+    }
+  }
+
+  /**
+   * Regression for whole-method slot accounting on {@code App} leaves: a
+   * sibling branch containing 800 self-tail {@code App} leaves (each allocating
+   * temporary locals during parallel-assignment shuffle) must exceed the
+   * 192-slot direct-call budget and keep the caller on the bounce path.
+   */
+  private static void wideAppLeavesRefusesDirectCalls() {
+    try {
+      Ident f0 = gid("wa0");
+      Ident f1 = gid("wa1");
+      Ident arg = lid("x");
+      Ident r = lid("r");
+      Expr nonTailCall = new CaseE(
+          new App(f1, List.of(new VarArg(arg))),
+          localBinder(r, List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("default", null, null, List.of(), new App(r, List.of()))));
+      List<Alt> appAlts = new ArrayList<>();
+      for (int j = 0; j < 800; j++) {
+        appAlts.add(new Alt("lit", null, intLit(String.valueOf(j)), List.of(),
+            new App(f0, List.of(new LitArg(intLit("0"))))));
+      }
+      appAlts.add(new Alt("default", null, null, List.of(),
+          new App(f0, List.of(new LitArg(intLit("0"))))));
+      Expr wideApps = new CaseE(
+          new App(arg, List.of()),
+          localBinder(lid("ab"), List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          appAlts);
+      Expr body0 = new CaseE(
+          new App(arg, List.of()),
+          localBinder(lid("d0"), List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(
+              new Alt("lit", null, intLit("0"), List.of(), nonTailCall),
+              new Alt("default", null, null, List.of(), wideApps)));
+      Expr body1 = new OpE(primop("+#"),
+          List.of(new VarArg(arg), new LitArg(intLit("99"))),
+          List.of(Rep.INT), null);
+      List<Bind> binds = List.of(
+          fun(f0, List.of(localBinder(arg, List.of(Rep.INT))), List.of(Rep.INT), body0),
+          fun(f1, List.of(localBinder(arg, List.of(Rep.INT))), List.of(Rep.INT), body1));
+      Compiled c = compileDoc(doc(true, binds, Map.of()));
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      check("w41: wide App leaves emit no direct block invokes",
+          countDirectInvokes(cm, c.cg().className) == 0, "direct present");
+      Fiber f = runEntry(c, "wa0", 1, List.of("int"), List.of("int"),
+          new long[] {0L}, new Object[0]);
+      check("w41: wide App leaves run via bounce to 99", f.w[0] == 99L,
+          "w0=" + f.w[0]);
+    } catch (Throwable t) {
+      check("w41: wide App leaves compile and run", false, String.valueOf(t));
+    }
   }
 
   /** Counts {@code Fiber.tryEnterDirect} grants in every method of the class. */

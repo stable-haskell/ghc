@@ -679,14 +679,12 @@ final class Codegen {
    * W4-1 whole-method frame budget: a block method (caller entry, callee
    * entry, or return block) fits the direct-call fast path when its
    * prologue plus its entire body across all branches needs at most this
-   * many JVM local-variable slots. Calibrated at twice the legacy 32-slot
-   * call-site ceiling: the deepest legitimate spine in the suite (tak's
-   * seven nested prim-case levels) charges a bound-total of 50, so 48
-   * would bounce it; 64 admits it with margin while a late sibling that
-   * blows a method past 2000 slots still misses by more than an order of
-   * magnitude.
+   * many JVM local-variable slots. At {@code MAX_DIRECT_DEPTH = 24},
+   * {@code 24 * 192 * 8 = 36 KiB} fits comfortably inside {@code -Xss256k}
+   * while admitting multi-call functions like {@code tak} (~118 charged
+   * slots across its full case tree) and rejecting wide sibling branches.
    */
-  private static final int DIRECT_CALL_MAX_LOCALS = 64;
+  private static final int DIRECT_CALL_MAX_LOCALS = 192;
 
   /**
    * Strict upper bound on the JVM local-variable slots {@link Codegen}
@@ -703,8 +701,16 @@ final class Codegen {
     if (budget < 0) {
       return -1;
     }
-    if (e instanceof App || e instanceof LitE || e instanceof ConE) {
+    if (e instanceof LitE) {
       return budget;
+    }
+    if (e instanceof App a) {
+      budget -= 2 * a.args().size() + 4;
+      return budget < 0 ? -1 : budget;
+    }
+    if (e instanceof ConE c) {
+      budget -= 2 * c.args().size() + 2;
+      return budget < 0 ? -1 : budget;
     }
     if (e instanceof OpE op) {
       int results = op.resultReps() == null ? 0 : op.resultReps().size();
@@ -732,6 +738,10 @@ final class Codegen {
       return exprSlotUpperBound(l.body(), budget);
     }
     if (e instanceof CaseE c) {
+      budget = exprSlotUpperBound(c.scrut(), budget);
+      if (budget < 0) {
+        return -1;
+      }
       return caseSlotUpperBound(c.binder().reps().size(), c.alts(), budget);
     }
     throw new IllegalArgumentException("unknown Expr " + e);
