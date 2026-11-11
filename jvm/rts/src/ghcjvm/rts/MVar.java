@@ -19,6 +19,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * State and value transitions run under {@link RtsLock#LOCK} so a losing
  * putter cannot clobber a winner (R3-1).
  *
+ * <p>W4-6: waiter-free ops (empty/full cell with all queues empty) run under
+ * the per-MVar monitor only, skipping the global lock; every slow-path
+ * queue/state section nests that monitor inside {@link RtsLock#LOCK}
+ * (global {@code ->} per-object, never reversed), so fast and slow paths stay
+ * mutually excluded with identical trace lines and hand-off protocol.
+ *
  * <p>Blocking uses {@link Fiber#park}; wakes go through {@link Waker#postToOwner}.
  * Decision 1: re-check → link → BLOCKED under the lock (no wakeCredits).
  */
@@ -79,10 +85,12 @@ public final class MVar implements Blocker {
    */
   Object peekTrace() {
     synchronized (RtsLock.LOCK) {
-      if ((int) STATE.getAcquire(this) == FULL) {
-        return value;
+      synchronized (this) {
+        if ((int) STATE.getAcquire(this) == FULL) {
+          return value;
+        }
+        return null;
       }
-      return null;
     }
   }
 
@@ -116,14 +124,18 @@ public final class MVar implements Blocker {
   public CancelResult cancel(Fiber fiber, Object token) {
     // Must hold RtsLock: async delivery (Fiber.clearBlockForAsync) unlinks
     // without the park/applyWake lock. Reentrant with callers that already hold it.
+    // W4-6: nest the per-MVar monitor (global -> per-object order) so waiter
+    // queues stay mutually excluded with the lock-free fast paths.
     synchronized (RtsLock.LOCK) {
-      if (!unlink(takeQ, fiber, token)
-          && !unlink(putQ, fiber, token)
-          && !unlink(readQ, fiber, token)) {
-        return CancelResult.LOST;
+      synchronized (this) {
+        if (!unlink(takeQ, fiber, token)
+            && !unlink(putQ, fiber, token)
+            && !unlink(readQ, fiber, token)) {
+          return CancelResult.LOST;
+        }
+        trace.add("mvar-cancel");
+        return CancelResult.REMOVED;
       }
-      trace.add("mvar-cancel");
-      return CancelResult.REMOVED;
     }
   }
 
@@ -138,16 +150,39 @@ public final class MVar implements Blocker {
     return false;
   }
 
-  /** Put. Blocks the fiber when full. Value to put is {@code f.r[1]}. */
+  /**
+   * Put. Blocks the fiber when full. Value to put is {@code f.r[1]}.
+   *
+   * <p>W4-6: the uncontended case (empty cell, no waiters) publishes under
+   * the per-MVar monitor only, without touching the global {@link RtsLock#LOCK}.
+   * Queue emptiness is checked and published under {@code synchronized (this)},
+   * and every slow-path queue/state section below nests the same monitor
+   * inside the global lock (global {@code ->} per-object order, never
+   * reversed), so a fast publish can neither miss a parked waiter nor race
+   * another publisher. Any waiter present falls through to the slow path,
+   * which preserves the exact GHC hand-off protocol and trace lines.
+   */
   public int put(Fiber f) {
     Object v = f.r[1];
-    synchronized (RtsLock.LOCK) {
-      if ((int) STATE.get(this) == EMPTY) {
-        putIntoEmptyLocked(v);
+    synchronized (this) {
+      if ((int) STATE.getAcquire(this) == EMPTY
+          && takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()) {
+        value = v;
+        STATE.setRelease(this, FULL);
+        trace.add("mvar-put");
         consumePut(f);
         return Abi.CONTINUE;
       }
-      return parkLocked(f, putQ, false, "mvar-block-put");
+    }
+    synchronized (RtsLock.LOCK) {
+      synchronized (this) {
+        if ((int) STATE.get(this) == EMPTY) {
+          putIntoEmptyLocked(v);
+          consumePut(f);
+          return Abi.CONTINUE;
+        }
+        return parkLocked(f, putQ, false, "mvar-block-put");
+      }
     }
   }
 
@@ -170,72 +205,144 @@ public final class MVar implements Blocker {
   }
 
   public int take(Fiber f) {
-    synchronized (RtsLock.LOCK) {
-      if (STATE.compareAndSet(this, FULL, EMPTY)) {
+    // W4-6: uncontended take (full cell, no waiters) under the per-MVar
+    // monitor only. O2T-4 ordering is preserved: the acquire CAS observes the
+    // release publish, so the payload read below sees the put value.
+    synchronized (this) {
+      if (takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()
+          && STATE.compareAndSet(this, FULL, EMPTY)) {
         Object v = value;
         value = null;
         f.r[0] = v;
         f.r[1] = null;
         trace.add("mvar-take");
-        wakePutterLocked();
         return Abi.CONTINUE;
       }
-      if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
-        f.next = MVarPutResume.takeFrame();
-        f.r[0] = null;
-        f.r[1] = this;
+    }
+    synchronized (RtsLock.LOCK) {
+      synchronized (this) {
+        if (STATE.compareAndSet(this, FULL, EMPTY)) {
+          Object v = value;
+          value = null;
+          f.r[0] = v;
+          f.r[1] = null;
+          trace.add("mvar-take");
+          wakePutterLocked();
+          return Abi.CONTINUE;
+        }
+        if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
+          f.next = MVarPutResume.takeFrame();
+          f.r[0] = null;
+          f.r[1] = this;
+        }
+        return parkLocked(f, takeQ, false, "mvar-block-take");
       }
-      return parkLocked(f, takeQ, false, "mvar-block-take");
     }
   }
 
   public int read(Fiber f) {
-    synchronized (RtsLock.LOCK) {
-      if ((int) STATE.getAcquire(this) == FULL) {
+    // W4-6: uncontended read (full cell, no waiters) under the per-MVar
+    // monitor only. Reads never consume, so concurrent fast readers each
+    // observe the same published payload.
+    synchronized (this) {
+      if ((int) STATE.getAcquire(this) == FULL
+          && takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()) {
         f.r[0] = value;
         f.r[1] = null;
         trace.add("mvar-read");
         return Abi.CONTINUE;
       }
-      if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
-        f.next = MVarPutResume.readFrame();
-        f.r[0] = null;
-        f.r[1] = this;
+    }
+    synchronized (RtsLock.LOCK) {
+      synchronized (this) {
+        if ((int) STATE.getAcquire(this) == FULL) {
+          f.r[0] = value;
+          f.r[1] = null;
+          trace.add("mvar-read");
+          return Abi.CONTINUE;
+        }
+        if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
+          f.next = MVarPutResume.readFrame();
+          f.r[0] = null;
+          f.r[1] = this;
+        }
+        return parkLocked(f, readQ, true, "mvar-block-read");
       }
-      return parkLocked(f, readQ, true, "mvar-block-read");
     }
   }
 
   public int tryPut(Fiber f) {
     Object v = f.r[1];
+    // W4-6: waiter-free tryPut under the per-MVar monitor only. Any waiter
+    // present falls through so the slow path can serve the GHC hand-off.
+    synchronized (this) {
+      if (takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()) {
+        int st = (int) STATE.getAcquire(this);
+        if (st == EMPTY) {
+          value = v;
+          STATE.setRelease(this, FULL);
+          consumePut(f);
+          f.w[0] = 1;
+          trace.add("mvar-try-put");
+          return Abi.CONTINUE;
+        }
+        if (st == FULL) {
+          consumePut(f);
+          f.w[0] = 0;
+          trace.add("mvar-try-put-fail");
+          return Abi.CONTINUE;
+        }
+      }
+    }
     synchronized (RtsLock.LOCK) {
-      if ((int) STATE.get(this) == EMPTY) {
-        putIntoEmptyLocked(v);
+      synchronized (this) {
+        if ((int) STATE.get(this) == EMPTY) {
+          putIntoEmptyLocked(v);
+          consumePut(f);
+          f.w[0] = 1;
+          trace.add("mvar-try-put");
+          return Abi.CONTINUE;
+        }
         consumePut(f);
-        f.w[0] = 1;
-        trace.add("mvar-try-put");
+        f.w[0] = 0;
+        trace.add("mvar-try-put-fail");
         return Abi.CONTINUE;
       }
-      consumePut(f);
-      f.w[0] = 0;
-      trace.add("mvar-try-put-fail");
-      return Abi.CONTINUE;
     }
   }
 
   public int tryTake(Fiber f) {
+    // W4-6: waiter-free tryTake under the per-MVar monitor only.
+    synchronized (this) {
+      if (takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()) {
+        if (STATE.compareAndSet(this, FULL, EMPTY)) {
+          f.r[0] = value;
+          value = null;
+          f.w[0] = 1;
+          trace.add("mvar-try-take");
+          return Abi.CONTINUE;
+        }
+        if ((int) STATE.getAcquire(this) == EMPTY) {
+          f.w[0] = 0;
+          trace.add("mvar-try-take-fail");
+          return Abi.CONTINUE;
+        }
+      }
+    }
     synchronized (RtsLock.LOCK) {
-      if (STATE.compareAndSet(this, FULL, EMPTY)) {
-        f.r[0] = value;
-        value = null;
-        f.w[0] = 1;
-        trace.add("mvar-try-take");
-        wakePutterLocked();
+      synchronized (this) {
+        if (STATE.compareAndSet(this, FULL, EMPTY)) {
+          f.r[0] = value;
+          value = null;
+          f.w[0] = 1;
+          trace.add("mvar-try-take");
+          wakePutterLocked();
+          return Abi.CONTINUE;
+        }
+        f.w[0] = 0;
+        trace.add("mvar-try-take-fail");
         return Abi.CONTINUE;
       }
-      f.w[0] = 0;
-      trace.add("mvar-try-take-fail");
-      return Abi.CONTINUE;
     }
   }
 
@@ -244,16 +351,32 @@ public final class MVar implements Blocker {
    * {@code f.r[0]=value} when FULL; flag {@code 0} when EMPTY (no park).
    */
   public int tryRead(Fiber f) {
-    synchronized (RtsLock.LOCK) {
-      if ((int) STATE.getAcquire(this) == FULL) {
-        f.r[0] = value;
-        f.w[0] = 1;
-        trace.add("mvar-try-read");
+    // W4-6: waiter-free tryRead under the per-MVar monitor only.
+    synchronized (this) {
+      if (takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()) {
+        if ((int) STATE.getAcquire(this) == FULL) {
+          f.r[0] = value;
+          f.w[0] = 1;
+          trace.add("mvar-try-read");
+          return Abi.CONTINUE;
+        }
+        f.w[0] = 0;
+        trace.add("mvar-try-read-fail");
         return Abi.CONTINUE;
       }
-      f.w[0] = 0;
-      trace.add("mvar-try-read-fail");
-      return Abi.CONTINUE;
+    }
+    synchronized (RtsLock.LOCK) {
+      synchronized (this) {
+        if ((int) STATE.getAcquire(this) == FULL) {
+          f.r[0] = value;
+          f.w[0] = 1;
+          trace.add("mvar-try-read");
+          return Abi.CONTINUE;
+        }
+        f.w[0] = 0;
+        trace.add("mvar-try-read-fail");
+        return Abi.CONTINUE;
+      }
     }
   }
 
@@ -310,20 +433,24 @@ public final class MVar implements Blocker {
 
   /** Remove {@code f} from every waiter queue. Returns whether it was waiting. */
   public boolean cancel(Fiber f) {
+    // W4-6: nest the per-MVar monitor (global -> per-object order) so waiter
+    // queues stay mutually excluded with the lock-free fast paths.
     synchronized (RtsLock.LOCK) {
-      boolean removed =
-          unlinkAny(takeQ, f) || unlinkAny(putQ, f) || unlinkAny(readQ, f);
-      if (f.blockedOn == this) {
-        f.blockedOn = null;
-        f.waitToken = null;
-        if (f.state == FiberState.BLOCKED) {
-          f.state = FiberState.READY;
+      synchronized (this) {
+        boolean removed =
+            unlinkAny(takeQ, f) || unlinkAny(putQ, f) || unlinkAny(readQ, f);
+        if (f.blockedOn == this) {
+          f.blockedOn = null;
+          f.waitToken = null;
+          if (f.state == FiberState.BLOCKED) {
+            f.state = FiberState.READY;
+          }
         }
+        if (removed) {
+          trace.add("mvar-cancel");
+        }
+        return removed;
       }
-      if (removed) {
-        trace.add("mvar-cancel");
-      }
-      return removed;
     }
   }
 

@@ -37,17 +37,19 @@ import java.nio.ByteOrder;
  * its logical slice keeps exact capacity inside the padded envelope.
  *
  * <p>ADR 0022 ordering (D2): the shared {@link Pin} monitor encloses the
- * frozen guard, logical bounds, representation selection, and one VarHandle
- * op. Every plain guest R/W, atomic, lifecycle, set, freezeCopy,
- * length/pin observation, payload snapshot, and copy/compare step is guarded
- * too (explicit monitor-HB strengthening; INV-RTS-004). Unpinned heap arrays
- * reuse the same monitor: the cached heap views stay allocation-free and
- * aligned plain lanes use direct {@code words[]} access, but always under
- * {@code synchronized (pin)} so disjoint sub-word lanes, pinning, and
- * shrink/compare/copy exclusion hold 100%. Distinct-array copy/compare take
- * both Pin monitors nested in a fixed identity-hash order (tie-breaker for
- * equal hashes), so concurrent opposite-direction copies/compares cannot
- * deadlock. Private helpers
+ * frozen guard, logical bounds, representation selection, and every guest
+ * R/W, bulk, lifecycle, atomic, and contents step on this array (explicit
+ * monitor-HB strengthening; INV-RTS-004). No guest access runs outside
+ * {@code synchronized (pin)}: {@code pin()}, {@code shrink()}, zero-tail
+ * preservation, and overlapping self-copy are atomic under the monitor and
+ * therefore race-free by construction. The W4-3 performance win lives
+ * <em>inside</em> the monitor: scalar lanes use direct {@link MemorySegment}
+ * exact-width layouts on the live segment, {@code setRange} uses a slice
+ * {@code fill}, {@code copy} uses one bulk {@link MemorySegment#copy}, and
+ * {@code compare} uses the {@link MemorySegment#mismatch} intrinsic.
+ * Distinct-array copy/compare take both Pin monitors nested in a fixed
+ * identity-hash order (tie-breaker for equal hashes), so concurrent
+ * opposite-direction copies/compares cannot deadlock. Private helpers
  * suffixed or documented "Locked" require the caller to hold this array's
  * Pin monitor (both monitors for two-array helpers).
  *
@@ -388,7 +390,7 @@ public final class ByteArray {
   public byte readInt8(int i) {
     synchronized (pin) {
       bounds(i, 1);
-      return load8Locked(i);
+      return liveSegmentLocked().get(ValueLayout.JAVA_BYTE, (long) i);
     }
   }
 
@@ -397,17 +399,14 @@ public final class ByteArray {
       mutate();
       bounds(i, 1);
       refuseIfLiftedIntersect("writeInt8", i, 1);
-      store8Locked(i, v);
+      liveSegmentLocked().set(ValueLayout.JAVA_BYTE, (long) i, v);
     }
   }
 
   public short readInt16(int i) {
     synchronized (pin) {
       bounds(i, 2);
-      if (usePinViewLocked()) {
-        return pin.nativeView.getShort(i);
-      }
-      return (short) VH_I16_PLAIN.get(heapView(), (long) i);
+      return (short) VH_I16_PLAIN.get(liveSegmentLocked(), (long) i);
     }
   }
 
@@ -416,24 +415,14 @@ public final class ByteArray {
       mutate();
       bounds(i, 2);
       refuseIfLiftedIntersect("writeInt16", i, 2);
-      if (usePinViewLocked()) {
-        pin.nativeView.putShort(i, v);
-        return;
-      }
-      VH_I16_PLAIN.set(heapView(), (long) i, v);
+      VH_I16_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
 
   public int readInt32(int i) {
     synchronized (pin) {
       bounds(i, 4);
-      if (usePinViewLocked()) {
-        return pin.nativeView.getInt(i);
-      }
-      if ((i & 3) == 0) {
-        return (int) (words[i >>> 3] >>> ((i & 7) << 3));
-      }
-      return (int) VH_I32_PLAIN.get(heapView(), (long) i);
+      return (int) VH_I32_PLAIN.get(liveSegmentLocked(), (long) i);
     }
   }
 
@@ -442,30 +431,14 @@ public final class ByteArray {
       mutate();
       bounds(i, 4);
       refuseIfLiftedIntersect("writeInt32", i, 4);
-      if (usePinViewLocked()) {
-        pin.nativeView.putInt(i, v);
-        return;
-      }
-      if ((i & 3) == 0) {
-        int shift = (i & 7) << 3;
-        words[i >>> 3] =
-            (words[i >>> 3] & ~(0xFFFFFFFFL << shift)) | ((v & 0xFFFFFFFFL) << shift);
-        return;
-      }
-      VH_I32_PLAIN.set(heapView(), (long) i, v);
+      VH_I32_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
 
   public long readInt64(int i) {
     synchronized (pin) {
       bounds(i, 8);
-      if (usePinViewLocked()) {
-        return pin.nativeView.getLong(i);
-      }
-      if ((i & 7) == 0) {
-        return words[i >>> 3];
-      }
-      return (long) VH_I64_PLAIN.get(heapView(), (long) i);
+      return (long) VH_I64_PLAIN.get(liveSegmentLocked(), (long) i);
     }
   }
 
@@ -474,28 +447,14 @@ public final class ByteArray {
       mutate();
       bounds(i, 8);
       refuseIfLiftedIntersect("writeInt64", i, 8);
-      if (usePinViewLocked()) {
-        pin.nativeView.putLong(i, v);
-        return;
-      }
-      if ((i & 7) == 0) {
-        words[i >>> 3] = v;
-        return;
-      }
-      VH_I64_PLAIN.set(heapView(), (long) i, v);
+      VH_I64_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
 
   public float readFloat(int i) {
     synchronized (pin) {
       bounds(i, 4);
-      if (usePinViewLocked()) {
-        return pin.nativeView.getFloat(i);
-      }
-      if ((i & 3) == 0) {
-        return Float.intBitsToFloat((int) (words[i >>> 3] >>> ((i & 7) << 3)));
-      }
-      return (float) VH_F32_PLAIN.get(heapView(), (long) i);
+      return (float) VH_F32_PLAIN.get(liveSegmentLocked(), (long) i);
     }
   }
 
@@ -504,31 +463,14 @@ public final class ByteArray {
       mutate();
       bounds(i, 4);
       refuseIfLiftedIntersect("writeFloat", i, 4);
-      if (usePinViewLocked()) {
-        pin.nativeView.putFloat(i, v);
-        return;
-      }
-      if ((i & 3) == 0) {
-        int bits = Float.floatToRawIntBits(v);
-        int shift = (i & 7) << 3;
-        words[i >>> 3] =
-            (words[i >>> 3] & ~(0xFFFFFFFFL << shift)) | ((bits & 0xFFFFFFFFL) << shift);
-        return;
-      }
-      VH_F32_PLAIN.set(heapView(), (long) i, v);
+      VH_F32_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
 
   public double readDouble(int i) {
     synchronized (pin) {
       bounds(i, 8);
-      if (usePinViewLocked()) {
-        return pin.nativeView.getDouble(i);
-      }
-      if ((i & 7) == 0) {
-        return Double.longBitsToDouble(words[i >>> 3]);
-      }
-      return (double) VH_F64_PLAIN.get(heapView(), (long) i);
+      return (double) VH_F64_PLAIN.get(liveSegmentLocked(), (long) i);
     }
   }
 
@@ -537,15 +479,7 @@ public final class ByteArray {
       mutate();
       bounds(i, 8);
       refuseIfLiftedIntersect("writeDouble", i, 8);
-      if (usePinViewLocked()) {
-        pin.nativeView.putDouble(i, v);
-        return;
-      }
-      if ((i & 7) == 0) {
-        words[i >>> 3] = Double.doubleToRawLongBits(v);
-        return;
-      }
-      VH_F64_PLAIN.set(heapView(), (long) i, v);
+      VH_F64_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
 
@@ -1052,14 +986,9 @@ public final class ByteArray {
         throw new IndexOutOfBoundsException("set " + offset + "+" + len);
       }
       refuseIfLiftedIntersect("setByteArray#", offset, len);
-      if (usePinViewLocked()) {
-        for (int i = 0; i < len; i++) {
-          pin.nativeView.put(offset + i, value);
-        }
-        return;
-      }
+      // W4-3: one vectorized slice fill on the live segment (heap or pinned).
       if (len > 0) {
-        heapView().asSlice(offset, len).fill(value);
+        liveSegmentLocked().asSlice(offset, len).fill(value);
       }
     }
   }
@@ -1070,14 +999,13 @@ public final class ByteArray {
   /**
    * Copy under the Pin discipline (ADR 0022 D2): every bounds, mutability,
    * lifted-cell, and store step runs under {@code synchronized (pin)}. The
-   * shared-Pin case holds the one monitor once and preserves memmove.
-   * Distinct arrays hold both Pin monitors nested in a fixed identity-hash
-   * order (tie-breaker under {@link #PIN_ORDER_TIE}), so concurrent
-   * opposite-direction copies cannot deadlock. Heap-backed pairs use the
-   * allocation-free fast paths inside the monitors: word multiples move
-   * through the JVM arraycopy intrinsic (memmove semantics, same-array
-   * overlap included); mixed spans use one bulk segment transfer between
-   * the cached heap views.
+   * shared-Pin case holds the one monitor once and preserves memmove
+   * (self-overlap is applied exactly once). Distinct arrays hold both Pin
+   * monitors nested in a fixed identity-hash order (tie-breaker under {@link
+   * #PIN_ORDER_TIE}), so concurrent opposite-direction copies cannot
+   * deadlock. Every representation pair moves in one bulk {@link
+   * MemorySegment#copy} between the live segments inside the monitors
+   * (W4-3: vectorized inside the existing lock acquisition).
    */
   public static void copy(
       ByteArray src, int srcOff, ByteArray dst, int dstOff, int n) {
@@ -1114,12 +1042,13 @@ public final class ByteArray {
   }
 
   /**
-   * Bulk copy with both (or the shared) Pin monitors held. Heap-backed pairs
-   * stay allocation-free: aligned word multiples via {@code System.arraycopy},
-   * mixed spans via one transfer between the cached heap views. Anything
-   * touching a live pinned view uses one bulk transfer between the live
-   * segments. Requires the caller to hold the source and destination Pins
-   * (one hold when shared).
+   * Bulk copy with both (or the shared) Pin monitors held. Every
+   * representation pair moves in one bulk {@link MemorySegment#copy} between
+   * the live segments (W4-3: vectorized inside the existing lock
+   * acquisition). One transfer has memmove semantics: same-buffer overlap
+   * copies correctly with no staging allocation, and the copy is applied
+   * exactly once. Requires the caller to hold the source and destination
+   * Pins (one hold when shared).
    */
   private static void copyBothLocked(
       ByteArray src, int srcOff, ByteArray dst, int dstOff, int n) {
@@ -1131,16 +1060,6 @@ public final class ByteArray {
     if (n == 0) {
       return;
     }
-    if (!src.usePinViewLocked() && !dst.usePinViewLocked()) {
-      if ((srcOff & 7) == 0 && (dstOff & 7) == 0 && (n & 7) == 0) {
-        System.arraycopy(src.words, srcOff >>> 3, dst.words, dstOff >>> 3, n >>> 3);
-        return;
-      }
-      MemorySegment.copy(src.heapView(), srcOff, dst.heapView(), dstOff, n);
-      return;
-    }
-    // One bulk transfer with memmove semantics: same-buffer overlap
-    // copies correctly with no staging allocation.
     MemorySegment.copy(
         src.liveSegmentLocked(), srcOff, dst.liveSegmentLocked(), dstOff, n);
   }
@@ -1191,14 +1110,13 @@ public final class ByteArray {
 
   /**
    * memcmp-style: negative / zero / positive Int# (GHC compareByteArrays#).
-   * Every bounds step runs under {@code synchronized (pin)}. The shared-Pin
-   * case holds the one monitor once; distinct arrays hold both Pin monitors
-   * nested in a fixed identity-hash order (tie-breaker under {@link
-   * #PIN_ORDER_TIE}). Heap-backed pairs use the allocation-free fast paths
-   * inside the monitors: word-aligned spans compare 64-bit words directly
-   * (little-endian words compare as unsigned byte-reversed magnitudes);
-   * anything else falls back to the vectorized mismatch over the cached heap
-   * envelopes.
+   * Every bounds and compare step runs under {@code synchronized (pin)}. The
+   * shared-Pin case holds the one monitor once; distinct arrays hold both Pin
+   * monitors nested in a fixed identity-hash order (tie-breaker under {@link
+   * #PIN_ORDER_TIE}). Inside the monitors, spans compare through the
+   * vectorized {@link MemorySegment#mismatch} intrinsic (W4-3: C2 SIMD inside
+   * the existing lock acquisition): {@code -1} means equal, otherwise the
+   * first mismatching bytes compare unsigned.
    */
   public static int compare(
       ByteArray a, int aOff, ByteArray b, int bOff, int n) {
@@ -1233,9 +1151,12 @@ public final class ByteArray {
   }
 
   /**
-   * memcmp with both (or the shared) Pin monitors held. Requires the caller
-   * to hold array {@code a}'s and array {@code b}'s Pins (one hold when
-   * shared).
+   * memcmp with both (or the shared) Pin monitors held. Runs the vectorized
+   * {@link MemorySegment#mismatch} intrinsic over the live segments (W4-3:
+   * C2 SIMD inside the existing lock acquisition): {@code -1} means the spans
+   * are equal, otherwise the first mismatching bytes compare unsigned.
+   * Requires the caller to hold array {@code a}'s and array {@code b}'s Pins
+   * (one hold when shared).
    */
   private static int compareBothLocked(
       ByteArray a, int aOff, ByteArray b, int bOff, int n) {
@@ -1247,51 +1168,15 @@ public final class ByteArray {
     if (a == b && aOff == bOff) {
       return 0;
     }
-    if (!a.usePinViewLocked() && !b.usePinViewLocked()) {
-      if ((aOff & 7) == 0 && (bOff & 7) == 0) {
-        int aw = aOff >>> 3;
-        int bw = bOff >>> 3;
-        int fullWords = n >>> 3;
-        for (int k = 0; k < fullWords; k++) {
-          long wa = a.words[aw + k];
-          long wb = b.words[bw + k];
-          if (wa != wb) {
-            return Long.compareUnsigned(Long.reverseBytes(wa), Long.reverseBytes(wb));
-          }
-        }
-        int tail = n & 7;
-        if (tail != 0) {
-          long wa = a.words[aw + fullWords];
-          long wb = b.words[bw + fullWords];
-          for (int j = 0; j < tail; j++) {
-            int ba = (int) ((wa >>> (j << 3)) & 0xff);
-            int bb = (int) ((wb >>> (j << 3)) & 0xff);
-            if (ba != bb) {
-              return ba - bb;
-            }
-          }
-        }
-        return 0;
-      }
-      long diff = MemorySegment.mismatch(
-          a.heapEnvelope(), aOff, (long) aOff + n,
-          b.heapEnvelope(), bOff, (long) bOff + n);
-      if (diff < 0) {
-        return 0;
-      }
-      int ai = aOff + (int) diff;
-      int bi = bOff + (int) diff;
-      int ba = (int) (a.words[ai >>> 3] >>> ((ai & 7) << 3)) & 0xff;
-      int bb = (int) (b.words[bi >>> 3] >>> ((bi & 7) << 3)) & 0xff;
-      return ba - bb;
+    MemorySegment segA = a.liveSegmentLocked();
+    MemorySegment segB = b.liveSegmentLocked();
+    long mm = MemorySegment.mismatch(
+        segA, aOff, (long) aOff + n, segB, bOff, (long) bOff + n);
+    if (mm == -1L) {
+      return 0;
     }
-    for (int i = 0; i < n; i++) {
-      int d = (a.load8Locked(aOff + i) & 0xff) - (b.load8Locked(bOff + i) & 0xff);
-      if (d != 0) {
-        return d;
-      }
-    }
-    return 0;
+    return Byte.toUnsignedInt(segA.get(ValueLayout.JAVA_BYTE, (long) aOff + mm))
+        - Byte.toUnsignedInt(segB.get(ValueLayout.JAVA_BYTE, (long) bOff + mm));
   }
 
   /** Requires this array's Pin monitor. */
@@ -1708,7 +1593,7 @@ public final class ByteArray {
    * cell (the cell's bytes are non-authoritative, so an overlapping write
    * would leave a ghost carrier where GHC observes the new bytes).
    * Requires the Pin monitor. Empty ranges touch nothing and pass; a null
-   * or empty table is one volatile read on the fast path.
+   * or empty table passes on a single volatile owner read.
    */
   private void refuseIfLiftedIntersect(String op, int offset, int len) {
     if (len <= 0) {
