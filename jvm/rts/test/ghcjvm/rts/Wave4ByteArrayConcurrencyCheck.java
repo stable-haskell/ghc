@@ -27,9 +27,11 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>Negative and concurrency-regression legs (the standing
  * {@code ByteArrayConcurrencyCheck} replacement — no such file exists in the
  * tree): disjoint sub-word write litmus (no read-modify-write tears),
- * concurrent {@code pin()} vs writes (no lost writes), concurrent
- * {@code shrinkMutableByteArray#} vs accesses (no out-of-bounds
- * read/write), and out-of-bounds / frozen refusal checks.
+ * concurrent {@code pin()} vs writes on the same array (every acknowledged
+ * write preserved), concurrent {@code shrinkMutableByteArray#} vs accesses
+ * (no out-of-bounds read/write; the dropped tail stays zero across an
+ * in-capacity regrow), overlapping self-copy vs {@code pin()} (applied
+ * exactly once), and out-of-bounds / frozen refusal checks.
  *
  * <p>Run: {@code timeout 300 java -Xmx1g -Xverify:all -cp <rts>:<rts-test>
  * ghcjvm.rts.Wave4ByteArrayConcurrencyCheck}.
@@ -90,6 +92,11 @@ public final class Wave4ByteArrayConcurrencyCheck {
       shrinkVsAccessLitmus();
     } catch (Throwable t) {
       check("wave4-shrink-ran", false, t.toString());
+    }
+    try {
+      selfCopyPinRace();
+    } catch (Throwable t) {
+      check("wave4-selfcopy-ran", false, t.toString());
     }
     try {
       censusChurn();
@@ -503,9 +510,14 @@ public final class Wave4ByteArrayConcurrencyCheck {
       }
     }
     check("pin-migrate-roundtrip", migrated, "writes lost across migrateFromPin()");
-    // Racy phase: pin racing with disjoint writers; every byte stays in
-    // bounds and the array stays usable afterwards.
+    // Racy phase: pin() on the SAME array racing with disjoint writers.
+    // Every write that returns is acknowledged in ack[] by its lane owner;
+    // after the race every acknowledged write must be preserved in (or via)
+    // the pinned view: pin/unpin transitions copy the full logical span
+    // under the same monitor that serializes the writes, so no acknowledged
+    // write is ever lost.
     ByteArray b = new ByteArray(256);
+    byte[] ack = new byte[256];
     AtomicReference<Throwable> fault = new AtomicReference<>();
     CountDownLatch go = new CountDownLatch(1);
     CountDownLatch writersDone = new CountDownLatch(writers);
@@ -516,7 +528,9 @@ public final class Wave4ByteArrayConcurrencyCheck {
           go.await();
           for (int k = 0; k < 5_000; k++) {
             for (int i = lane; i < 256; i += 4) {
-              b.writeInt8(i, (byte) k);
+              byte v = (byte) (k + i);
+              b.writeInt8(i, v);
+              ack[i] = v;
             }
           }
         } catch (Throwable th2) {
@@ -531,26 +545,37 @@ public final class Wave4ByteArrayConcurrencyCheck {
     Thread pinner = new Thread(() -> {
       try {
         go.await();
-        for (int k = 0; k < 50; k++) {
-          ByteArray c = new ByteArray(256);
-          for (int i = 0; i < 256; i++) {
-            c.writeInt8(i, (byte) i);
-          }
-          c.pin();
-          c.unpin();
+        for (int k = 0; k < 500; k++) {
+          b.pin();
+          b.unpin();
         }
       } catch (Throwable th2) {
         fault.compareAndSet(null, th2);
       }
     });
     pinner.setDaemon(true);
-    go.countDown();
     pinner.start();
+    go.countDown();
     writersDone.await();
     pinner.join(30_000);
     check("pin-race-no-fault", fault.get() == null,
         String.valueOf(fault.get()));
-    // Post-race the array is fully usable on the slow path (pinned or not).
+    check("pin-race-joined", !pinner.isAlive(), "pinner stuck");
+    if (b.isPinned()) {
+      b.unpin();
+    }
+    boolean preserved = true;
+    int badIdx = -1;
+    for (int i = 0; i < 256; i++) {
+      if (b.readInt8(i) != ack[i]) {
+        preserved = false;
+        badIdx = i;
+        break;
+      }
+    }
+    check("pin-race-acked-preserved", preserved,
+        "acknowledged write lost at " + badIdx);
+    // Post-race the array is fully usable (pinned or not).
     for (int i = 0; i < 256; i++) {
       b.writeInt8(i, (byte) (i + 1));
     }
@@ -638,6 +663,82 @@ public final class Wave4ByteArrayConcurrencyCheck {
       a.writeInt32(i % 29, i * 3 + 1);
     }
     check("shrink-slow-usable", a.length() == 32, "length=" + a.length());
+    // Regrow in capacity: the shrunk-and-dropped tail [32, 64) must read
+    // back as strict zeros. A racing write that passed the old bounds check
+    // can never dirty the dropped region: under the Pin monitor the shrink
+    // zeroes the tail while every racing write either lands before the
+    // shrink (and is zeroed) or throws after it (and stores nothing).
+    ByteArray grown = a.resize(64);
+    check("shrink-regrow-length", grown.length() == 64,
+        "length=" + grown.length());
+    boolean tailZero = true;
+    int dirtyIdx = -1;
+    for (int i = 32; i < 64; i++) {
+      if (grown.readInt8(i) != 0) {
+        tailZero = false;
+        dirtyIdx = i;
+        break;
+      }
+    }
+    check("shrink-regrow-tail-zero", tailZero, "dirtied tail byte at " + dirtyIdx);
+  }
+
+  // ------------------------------------------------------------------
+  // Concurrency regression B4: overlapping self-copy racing pin() applies
+  // exactly once. Sequential semantics of copy(a, 0, a, 1, 3) on [1,2,3,4]
+  // is [1,1,2,3]; a copy that mutated its source and then re-ran (the P1
+  // double-application) would yield [1,1,1,2].
+  // ------------------------------------------------------------------
+
+  private static void selfCopyPinRace() throws Exception {
+    AtomicReference<Throwable> fault = new AtomicReference<>();
+    boolean exact = true;
+    String detail = "";
+    for (int iter = 0; iter < 200 && exact; iter++) {
+      ByteArray a = new ByteArray(4);
+      for (int i = 0; i < 4; i++) {
+        a.writeInt8(i, (byte) (i + 1));
+      }
+      CountDownLatch go = new CountDownLatch(1);
+      Thread pinner = new Thread(() -> {
+        try {
+          go.await();
+          for (int k = 0; k < 20; k++) {
+            a.pin();
+            a.unpin();
+          }
+        } catch (Throwable th) {
+          fault.compareAndSet(null, th);
+        }
+      });
+      pinner.setDaemon(true);
+      pinner.start();
+      go.countDown();
+      ByteArray.copy(a, 0, a, 1, 3);
+      pinner.join(30_000);
+      if (fault.get() != null) {
+        exact = false;
+        detail = String.valueOf(fault.get());
+        break;
+      }
+      if (pinner.isAlive()) {
+        exact = false;
+        detail = "pinner stuck at iter " + iter;
+        break;
+      }
+      if (a.isPinned()) {
+        a.unpin();
+      }
+      byte[] got = snapshot(a);
+      byte[] want = {1, 1, 2, 3};
+      if (!Arrays.equals(got, want)) {
+        exact = false;
+        detail = "iter " + iter + " got=" + Arrays.toString(got);
+      }
+    }
+    check("selfcopy-pin-no-fault", fault.get() == null,
+        String.valueOf(fault.get()));
+    check("selfcopy-pin-exactly-once", exact, detail);
   }
 
   // ------------------------------------------------------------------

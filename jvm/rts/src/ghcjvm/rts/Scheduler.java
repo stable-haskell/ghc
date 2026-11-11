@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -9,7 +11,6 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Deterministic capability scheduler (Goal 0009 / W1.2 ownership core).
@@ -242,11 +243,28 @@ public final class Scheduler implements Waker {
   private int rr;
   private boolean stopped;
   /**
-   * W4-6: lock-free thread-id allocation. Ids are still published atomically
-   * with registry/queue insertion under {@link RtsLock#LOCK} at each spawn
-   * site; only the counter step itself avoids the global lock.
+   * W4-6: lock-free thread-id allocation. The field stays a primitive per-
+   * scheduler {@code int} (the ThreadId seam reads it reflectively as an int
+   * and the frozen seam requires duplicate numeric ids across schedulers);
+   * allocation steps it with a {@link VarHandle} {@code getAndAdd} so
+   * concurrent spawns on one scheduler never share an id. Ids are still
+   * published atomically with registry/queue insertion under {@link
+   * RtsLock#LOCK} at each spawn site; only the counter step itself avoids
+   * the global lock.
    */
-  private final AtomicInteger nextId = new AtomicInteger(1);
+  private volatile int nextId = 1;
+
+  /** Lock-free stepper for the per-scheduler {@link #nextId} counter. */
+  private static final VarHandle NEXT_ID_VH;
+
+  static {
+    try {
+      NEXT_ID_VH =
+          MethodHandles.lookup().findVarHandle(Scheduler.class, "nextId", int.class);
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
   /**
    * D-049: the scheduler's configured stack limit. Set from every
    * {@link #newRoot} (the root's limit, from {@code --stack-limit} or
@@ -491,15 +509,19 @@ public final class Scheduler implements Waker {
    * wrapping (H2 exhaustion guard): ids are never reused and never negative.
    */
   private int allocId() {
-    for (;;) {
-      int n = nextId.get();
-      if (n == Integer.MAX_VALUE) {
-        throw new IllegalStateException("thread id space exhausted");
-      }
-      if (nextId.compareAndSet(n, n + 1)) {
-        return n;
-      }
+    // Fast-path refusal before consuming: at MAX_VALUE no id is issued and
+    // the counter stays put (H2 exhaustion guard).
+    if (nextId == Integer.MAX_VALUE) {
+      throw new IllegalStateException("thread id space exhausted");
     }
+    int n = (int) NEXT_ID_VH.getAndAdd(this, 1);
+    if (n == Integer.MAX_VALUE) {
+      // A racy arrival consumed the last slot concurrently: restore the
+      // counter (ids never wrap to negative) and refuse.
+      NEXT_ID_VH.set(this, Integer.MAX_VALUE);
+      throw new IllegalStateException("thread id space exhausted");
+    }
+    return n;
   }
 
   /**
