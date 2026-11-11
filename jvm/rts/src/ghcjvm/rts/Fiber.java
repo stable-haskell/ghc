@@ -678,6 +678,12 @@ public final class Fiber implements Stack {
     // earlier sees RUNNING and is a no-op. Addition A: owner applies only at
     // named drains on the same carrier. WaitEdge identity is the ABA token
     // (waitEpoch deleted, Addition B.4).
+    // W4-1 P1: reset the direct-call depth while still RUNNING and holding the
+    // guard, before any waking thread can observe the parked fiber. Post-park
+    // the carrier must not touch Fiber fields until Dispatcher.run returns
+    // Abi.BLOCK, so unwinding direct frames must not call leaveDirect() on a
+    // BLOCK status (the depth is already zero here).
+    fiber.directDepth = 0;
     blocker.link(fiber, edge);
     fiber.blockedOn = blocker;
     fiber.waitToken = edge;
@@ -953,7 +959,7 @@ public final class Fiber implements Stack {
    * (INV-STACK-004/005); async delivery still happens only in the dispatcher,
    * which every bounce reaches (INV-RTS-001/002).
    */
-  public static final int MAX_DIRECT_DEPTH = 48;
+  public static final int MAX_DIRECT_DEPTH = 24;
 
   /**
    * Current nesting of direct block-to-block calls above the dispatcher.

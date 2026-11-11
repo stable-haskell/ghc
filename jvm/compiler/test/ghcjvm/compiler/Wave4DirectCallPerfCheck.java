@@ -25,17 +25,26 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
+import ghcjvm.rts.Blocker;
+import ghcjvm.rts.CancelResult;
 import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
+import ghcjvm.rts.FiberState;
 import ghcjvm.rts.Info;
+import ghcjvm.rts.Interruptibility;
 import ghcjvm.rts.Json;
 import ghcjvm.rts.Linker;
+import ghcjvm.rts.ReEnter;
 import ghcjvm.rts.Stop;
+import ghcjvm.rts.WaitEdge;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeElement;
+import java.lang.classfile.Label;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.BranchInstruction;
+import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -77,6 +86,9 @@ public final class Wave4DirectCallPerfCheck {
     fuelPreemptionResumes();
     oversatBounce();
     directDepthUnit();
+    wideChain256StaysOffDirect();
+    parkResetsDepthBeforeLink();
+    blockSkipsLeaveDirectOnBlock();
     return FAILURES.size();
   }
 
@@ -684,7 +696,7 @@ public final class Wave4DirectCallPerfCheck {
 
   /** Unit pins for the {@link Fiber} grants: caps, fuel gate, fail-closed return. */
   private static void directDepthUnit() {
-    check("w41: MAX_DIRECT_DEPTH is 48", Fiber.MAX_DIRECT_DEPTH == 48,
+    check("w41: MAX_DIRECT_DEPTH is 24", Fiber.MAX_DIRECT_DEPTH == 24,
         "depth=" + Fiber.MAX_DIRECT_DEPTH);
     try {
       Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1024, false);
@@ -729,5 +741,221 @@ public final class Wave4DirectCallPerfCheck {
     } catch (Throwable t) {
       check("w41: depth unit runs", false, String.valueOf(t));
     }
+  }
+
+  // --------------------------------- P1: wide frames stay off direct calls
+
+  private static final int WIDE_ARGS = 256;
+  private static final int WIDE_CHAIN = 64;
+
+  /**
+   * P1 regression: a chain of 64 functions, each taking 256 word arguments
+   * (512 JVM local slots per Java frame), must NOT use the direct-call fast
+   * path. The frame/argument budget ({@code vals.size() <= 8}) forces every
+   * call onto the bounce path, so the chain runs to the exact result with a
+   * flat Java stack instead of overflowing {@code -Xss256k} around
+   * {@code directDepth == 33}.
+   */
+  private static void wideChain256StaysOffDirect() {
+    try {
+      List<Bind> binds = new ArrayList<>();
+      for (int i = WIDE_CHAIN - 1; i >= 0; i--) {
+        Ident fi = gid("w" + i);
+        List<Binder> formals = new ArrayList<>();
+        List<Arg> fwd = new ArrayList<>();
+        for (int j = 0; j < WIDE_ARGS; j++) {
+          Ident a = lid("a" + i + "_" + j);
+          formals.add(localBinder(a, List.of(Rep.INT)));
+          fwd.add(new VarArg(a));
+        }
+        Expr body;
+        if (i == WIDE_CHAIN - 1) {
+          body = new LitE(intLit("7"));
+        } else {
+          Ident r = lid("r" + i);
+          Ident callee = gid("w" + (i + 1));
+          body = new CaseE(new App(callee, fwd),
+              localBinder(r, List.of(Rep.INT)),
+              new AltType("prim", 0, null, Rep.INT),
+              List.of(new Alt("default", null, null, List.of(), new App(r, List.of()))));
+        }
+        binds.add(fun(fi, formals, List.of(Rep.INT), body));
+      }
+      Compiled c = compileDoc(doc(true, binds, Map.of()));
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      check("w41: 256-arg chain emits no direct block invokes",
+          countDirectInvokes(cm, c.cg().className) == 0, "direct present");
+      check("w41: 256-arg chain emits no tryEnterDirect",
+          countTryEnterDirect(cm) == 0, "tryEnterDirect present");
+      List<String> argReps = new ArrayList<>();
+      for (int j = 0; j < WIDE_ARGS; j++) {
+        argReps.add("int");
+      }
+      Fiber f = runEntry(c, "w0", WIDE_ARGS, argReps, List.of("int"),
+          new long[WIDE_ARGS], new Object[0]);
+      check("w41: 256-arg 64-chain runs to exact 7", f.w[0] == 7L, "w0=" + f.w[0]);
+      check("w41: wide chain leaves no direct depth", f.directDepth == 0,
+          "depth=" + f.directDepth);
+      check("w41: wide chain unwinds the explicit stack",
+          f.stackDepthWords() == 0 && f.stackDepthRefs() == 0,
+          "w=" + f.stackDepthWords() + " r=" + f.stackDepthRefs());
+    } catch (StackOverflowError e) {
+      check("w41: wide chain stays off the Java stack", false, "StackOverflowError");
+    } catch (Throwable t) {
+      check("w41: wide chain compiles and runs", false, String.valueOf(t));
+    }
+  }
+
+  /** Counts {@code Fiber.tryEnterDirect} grants in every method of the class. */
+  private static long countTryEnterDirect(ClassModel cm) {
+    long n = 0;
+    for (MethodModel m : cm.methods()) {
+      for (CodeElement el : codeOf(m)) {
+        if (el instanceof InvokeInstruction inv
+            && inv.opcode() == Opcode.INVOKEVIRTUAL
+            && inv.owner().asInternalName().equals("ghcjvm/rts/Fiber")
+            && inv.name().stringValue().equals("tryEnterDirect")) {
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  // --------------------------- P1: post-park BLOCK touches nothing
+
+  /**
+   * P1 regression (a): {@link Fiber#park} resets {@code directDepth} to zero
+   * while still {@code RUNNING} and holding the guard, before linking onto
+   * the blocker and before transitioning to {@code BLOCKED}. The observing
+   * blocker sees depth zero at link time even though the fiber parked with a
+   * nonzero depth, and a post-link mutation (a racing waker's sentinel) is
+   * preserved by park instead of being clobbered.
+   */
+  private static void parkResetsDepthBeforeLink() {
+    try {
+      Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1024, false);
+      f.next = ReEnter.frame();
+      f.directDepth = 5;
+      final int[] depthAtLink = {-1};
+      final FiberState[] stateAtLink = {null};
+      Blocker blocker = new Blocker() {
+        @Override
+        public Interruptibility interruptibility() {
+          return Interruptibility.INTERRUPTIBLE;
+        }
+
+        @Override
+        public void link(Fiber fiber, WaitEdge edge) {
+          depthAtLink[0] = fiber.directDepth;
+          stateAtLink[0] = fiber.state;
+          // Simulate a racing waker that observes the parked fiber and
+          // touches it after park linked it.
+          fiber.directDepth = 7;
+        }
+
+        @Override
+        public CancelResult cancel(Fiber fiber, Object token) {
+          return CancelResult.LOST;
+        }
+      };
+      WaitEdge edge = new WaitEdge(WaitEdge.Kind.MVAR,
+          WaitEdge.EdgeClass.RESOURCE_TO_WAITER, blocker, f, 0L);
+      Object token = Fiber.park(f, blocker, edge);
+      check("w41: park returns the edge token", token == edge, String.valueOf(token));
+      check("w41: park zeroes depth before link", depthAtLink[0] == 0,
+          "depthAtLink=" + depthAtLink[0]);
+      check("w41: park links while still RUNNING", stateAtLink[0] == FiberState.RUNNING,
+          "stateAtLink=" + stateAtLink[0]);
+      check("w41: park transitions to BLOCKED", f.state == FiberState.BLOCKED,
+          "state=" + f.state);
+      check("w41: park preserves the post-link sentinel", f.directDepth == 7,
+          "depth=" + f.directDepth);
+    } catch (Throwable t) {
+      check("w41: park depth reset runs", false, String.valueOf(t));
+    }
+  }
+
+  /**
+   * P1 regression (b): when a directly called block returns {@code BLOCK},
+   * the generated caller returns {@code BLOCK} immediately without calling
+   * {@code tryDirectReturn} or {@code leaveDirect} (the post-park prohibition
+   * forbids touching the fiber while unwinding). Pinned two ways: the
+   * sentinel left by {@link #parkResetsDepthBeforeLink} survives a
+   * {@code BLOCK} return (the old {@code leaveDirect} policy would clobber 7
+   * to 6), and every direct site in a small engaging module carries a
+   * {@code BLOCK} early-return guard ahead of its {@code leaveDirect}.
+   */
+  private static void blockSkipsLeaveDirectOnBlock() {
+    try {
+      // Sentinel semantics: a BLOCK status must not move directDepth.
+      Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1024, false);
+      f.directDepth = 7;
+      int st = Abi.BLOCK;
+      boolean wouldGrant = f.tryDirectReturn(st, null);
+      check("w41: BLOCK never grants a direct return", !wouldGrant, "granted");
+      // The required caller policy on BLOCK is to return st with no fiber
+      // call at all; in particular no leaveDirect, so the sentinel survives.
+      check("w41: BLOCK return preserves directDepth", f.directDepth == 7,
+          "depth=" + f.directDepth);
+    } catch (Throwable t) {
+      check("w41: BLOCK sentinel runs", false, String.valueOf(t));
+    }
+    try {
+      // Bytecode shape: every direct site guards both invokes with a BLOCK
+      // early return ahead of its leaveDirect.
+      Compiled c = compileDoc(fibDoc());
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      check("w41: BLOCK-guard module engages the direct shape",
+          countDirectInvokes(cm, c.cg().className) >= 1, "no direct invoke");
+      int sites = 0;
+      boolean ok = true;
+      for (MethodModel m : blockMethods(cm)) {
+        List<CodeElement> code = codeOf(m);
+        long leaves = code.stream()
+            .filter(el -> el instanceof InvokeInstruction inv
+                && inv.opcode() == Opcode.INVOKEVIRTUAL
+                && inv.owner().asInternalName().equals("ghcjvm/rts/Fiber")
+                && inv.name().stringValue().equals("leaveDirect"))
+            .count();
+        if (leaves == 0) {
+          continue;
+        }
+        long guards = countBlockGuards(code);
+        sites += (int) leaves;
+        if (guards < 2 * leaves) {
+          ok = false;
+        }
+      }
+      check("w41: BLOCK guards cover every direct site", sites > 0 && ok,
+          "sites=" + sites + " ok=" + ok);
+    } catch (Throwable t) {
+      check("w41: BLOCK guard shape compiles", false, String.valueOf(t));
+    }
+  }
+
+  /**
+   * Counts {@code ldc Abi.BLOCK; if_icmpne} early-return guards in one block
+   * method body (labels between the load and the branch are skipped).
+   */
+  private static long countBlockGuards(List<CodeElement> code) {
+    long n = 0;
+    for (int i = 0; i < code.size(); i++) {
+      CodeElement el = code.get(i);
+      if (el instanceof ConstantInstruction ci
+          && ci.constantValue() instanceof Integer v
+          && v == Abi.BLOCK) {
+        int j = i + 1;
+        while (j < code.size() && code.get(j) instanceof Label) {
+          j++;
+        }
+        if (j < code.size()
+            && code.get(j) instanceof BranchInstruction br
+            && br.opcode() == Opcode.IF_ICMPNE) {
+          n++;
+        }
+      }
+    }
+    return n;
   }
 }

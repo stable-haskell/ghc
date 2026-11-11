@@ -3248,11 +3248,12 @@ final class Codegen {
       }
       return;
     }
-    if (own && entryLabel.containsKey(f.key())) {
+    if (own && entryLabel.containsKey(f.key()) && directCallBudgetOk(vals, k, m)) {
       // W4-1: exact-saturation same-module FUNCTION call in non-tail position.
       // The return frame, argument registers and f.next are materialized
       // exactly as on the bounce path; the direct invokevirtual below only
       // runs when Fiber grants bounded depth, fuel, and inbox clearance.
+      // Wide frames/argument lists keep the bounce path (P1 frame budget).
       directCall(entryLabel.get(f.key()), vals, k, m);
       return;
     }
@@ -3858,6 +3859,25 @@ final class Codegen {
   }
 
   /**
+   * Whether a non-tail same-module call may use the direct-call fast path.
+   * Conservative frame/argument budget (P1): the caller method must use at
+   * most 32 local variable slots at the call site ({@code m.next <= 32}),
+   * the callee must take at most 8 non-void arguments, and the continuation
+   * must save at most 8 variables. Wide functions or huge caller frames keep
+   * the standard bounce path so deep chains cannot overflow small Java
+   * stacks (e.g. {@code -Xss256k} with 512-slot frames).
+   */
+  private boolean directCallBudgetOk(List<Val> vals, Cont k, Method m) throws Failure {
+    if (m.next > 32) {
+      return false;
+    }
+    if (vals.size() > 8) {
+      return false;
+    }
+    return freeCont(k, m).size() <= 8;
+  }
+
+  /**
    * W4-1 bounded direct-call accelerator for a non-tail, exactly-saturated
    * call to a same-module {@code FUNCTION} entry block ({@code targetLabel}).
    *
@@ -3870,18 +3890,26 @@ final class Codegen {
    * <pre>
    * if (!f.tryEnterDirect()) return CONTINUE;   // identical to bounce path
    * int st = this.b&lt;target&gt;(f);                 // bounded Java nesting
+   * if (st == BLOCK) return BLOCK;              // park already zeroed depth: touch nothing
    * if (f.tryDirectReturn(st, returnInfo)) st = this.b&lt;return&gt;(f);
+   * if (st == BLOCK) return BLOCK;              // same: touch nothing
    * f.leaveDirect();
    * return st;
    * </pre>
    *
    * <p>Any status other than a materialized {@code RETURN} (thunk {@code
-   * ENTER}, {@code YIELD}, {@code BLOCK}, {@code RAISE}, {@code FAULT},
+   * ENTER}, {@code YIELD}, {@code RAISE}, {@code FAULT},
    * {@code DONE}, ...) propagates upward with the explicit stack intact, and
-   * the dispatcher resumes from it. {@code directDepth} is incremented across
-   * both the target and the return-block invocation, so the number of active
-   * {@code b<label>} Java frames above the dispatcher never exceeds {@link
-   * ghcjvm.rts.Fiber#MAX_DIRECT_DEPTH} plus one (INV-STACK-004/005).
+   * the dispatcher resumes from it, paired with {@code leaveDirect}.
+   * {@code BLOCK} is the exception: {@link ghcjvm.rts.Fiber#park} already
+   * reset {@code directDepth} to zero before linking, and the post-park
+   * prohibition forbids touching {@code f} while unwinding, so a
+   * {@code BLOCK} status returns immediately with no
+   * {@code tryDirectReturn}/{@code leaveDirect} call. {@code directDepth} is
+   * incremented across both the target and the return-block invocation, so
+   * the number of active {@code b<label>} Java frames above the dispatcher
+   * never exceeds {@link ghcjvm.rts.Fiber#MAX_DIRECT_DEPTH} plus one
+   * (INV-STACK-004/005).
    */
   private void directCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
     List<Ident> saved = List.copyOf(freeCont(k, m));
@@ -3930,6 +3958,16 @@ final class Codegen {
     cb.aload(1);
     cb.invokevirtual(thisClass, "b" + targetLabel, MT_BLOCK);
     cb.istore(st.slot());
+    // P1 BLOCK isolation: park() already zeroed directDepth before linking,
+    // and the post-park prohibition forbids touching f while unwinding, so a
+    // BLOCK status returns immediately with no tryDirectReturn/leaveDirect.
+    cb.iload(st.slot());
+    cb.ldc(Abi.BLOCK);
+    Label blockTarget = cb.newLabel();
+    cb.if_icmpne(blockTarget);
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(blockTarget);
     cb.aload(1);
     cb.iload(st.slot());
     infoLoad(returnLabel).accept(cb);
@@ -3941,6 +3979,14 @@ final class Codegen {
     cb.aload(1);
     cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
     cb.istore(st.slot());
+    // Same isolation for a BLOCK raised inside the return block.
+    cb.iload(st.slot());
+    cb.ldc(Abi.BLOCK);
+    Label blockReturn = cb.newLabel();
+    cb.if_icmpne(blockReturn);
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(blockReturn);
     cb.labelBinding(skipReturn);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
