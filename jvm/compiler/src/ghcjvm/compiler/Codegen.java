@@ -702,7 +702,8 @@ final class Codegen {
       return -1;
     }
     if (e instanceof LitE) {
-      return budget;
+      budget -= 2;
+      return budget < 0 ? -1 : budget;
     }
     if (e instanceof App a) {
       budget -= 2 * a.args().size() + 4;

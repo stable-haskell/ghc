@@ -91,6 +91,7 @@ public final class Wave4DirectCallPerfCheck {
     lateSiblingWideFrameChainUsesBouncePath();
     nestedScrutineeWideCaseRefusesDirectCalls();
     wideAppLeavesRefusesDirectCalls();
+    wideNullAddrLitLeavesRefusesDirectCalls();
     parkResetsDepthBeforeLink();
     blockSkipsLeaveDirectOnBlock();
     return FAILURES.size();
@@ -992,6 +993,59 @@ public final class Wave4DirectCallPerfCheck {
           "w0=" + f.w[0]);
     } catch (Throwable t) {
       check("w41: wide App leaves compile and run", false, String.valueOf(t));
+    }
+  }
+
+  /**
+   * Regression for whole-method slot accounting on {@code LitE} leaves: a
+   * sibling branch containing 1000 {@code null-addr} literal leaves (each
+   * allocating a reference local in {@code loadNullAddr}) must exceed the
+   * 192-slot direct-call budget and keep the caller on the bounce path.
+   */
+  private static void wideNullAddrLitLeavesRefusesDirectCalls() {
+    try {
+      Ident f0 = gid("nl0");
+      Ident f1 = gid("nl1");
+      Ident arg = lid("x");
+      Ident r = lid("r");
+      Lit nullAddr = new Lit("null-addr", null, null, null, null, null, null, null);
+      Expr nonTailCall = new CaseE(
+          new App(f1, List.of(new VarArg(arg))),
+          localBinder(r, List.of(Rep.ADDR)),
+          new AltType("prim", 0, null, Rep.ADDR),
+          List.of(new Alt("default", null, null, List.of(), new App(r, List.of()))));
+      List<Alt> litAlts = new ArrayList<>();
+      for (int j = 0; j < 1000; j++) {
+        litAlts.add(new Alt("lit", null, intLit(String.valueOf(j)), List.of(),
+            new LitE(nullAddr)));
+      }
+      litAlts.add(new Alt("default", null, null, List.of(), new LitE(nullAddr)));
+      Expr wideLits = new CaseE(
+          new App(arg, List.of()),
+          localBinder(lid("lb"), List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          litAlts);
+      Expr body0 = new CaseE(
+          new App(arg, List.of()),
+          localBinder(lid("d0"), List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(
+              new Alt("lit", null, intLit("0"), List.of(), nonTailCall),
+              new Alt("default", null, null, List.of(), wideLits)));
+      Expr body1 = new LitE(nullAddr);
+      List<Bind> binds = List.of(
+          fun(f0, List.of(localBinder(arg, List.of(Rep.INT))), List.of(Rep.ADDR), body0),
+          fun(f1, List.of(localBinder(arg, List.of(Rep.INT))), List.of(Rep.ADDR), body1));
+      Compiled c = compileDoc(doc(true, binds, Map.of()));
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      check("w41: wide null-addr LitE leaves emit no direct block invokes",
+          countDirectInvokes(cm, c.cg().className) == 0, "direct present");
+      Fiber f = runEntry(c, "nl0", 1, List.of("int"), List.of("addr"),
+          new long[] {0L}, new Object[0]);
+      check("w41: wide null-addr LitE leaves run via bounce to non-null Addr#",
+          f.r[0] != null, "r0=" + f.r[0]);
+    } catch (Throwable t) {
+      check("w41: wide null-addr LitE leaves compile and run", false, String.valueOf(t));
     }
   }
 
