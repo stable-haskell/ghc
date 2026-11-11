@@ -675,6 +675,139 @@ final class Codegen {
     };
   }
 
+  /**
+   * W4-1 whole-method frame budget: a block method (caller entry, callee
+   * entry, or return block) fits the direct-call fast path when its
+   * prologue plus its entire body across all branches needs at most this
+   * many JVM local-variable slots. At {@code MAX_DIRECT_DEPTH = 24},
+   * {@code 24 * 192 * 8 = 36 KiB} fits comfortably inside {@code -Xss256k}
+   * while admitting multi-call functions like {@code tak} (~118 charged
+   * slots across its full case tree) and rejecting wide sibling branches.
+   */
+  private static final int DIRECT_CALL_MAX_LOCALS = 192;
+
+  /**
+   * Strict upper bound on the JVM local-variable slots {@link Codegen}
+   * allocates while emitting {@code e} into one block method, charged
+   * against {@code budget}. Returns the remaining budget, or {@code -1}
+   * immediately as soon as the budget goes negative. Conservative by
+   * construction: every binder costs two slots, every primop result plus
+   * scratch costs {@code 2 * max(1, results) + 4}, every case level costs
+   * its binder plus {@code 4}, and alternative right-hand sides accumulate
+   * across siblings because emission allocates fresh slots per {@code Alt}
+   * ({@code m.next} never rewinds).
+   */
+  private static int exprSlotUpperBound(Expr e, int budget) {
+    if (budget < 0) {
+      return -1;
+    }
+    if (e instanceof LitE) {
+      budget -= 2;
+      return budget < 0 ? -1 : budget;
+    }
+    if (e instanceof App a) {
+      budget -= 2 * a.args().size() + 4;
+      return budget < 0 ? -1 : budget;
+    }
+    if (e instanceof ConE c) {
+      budget -= 2 * c.args().size() + 2;
+      return budget < 0 ? -1 : budget;
+    }
+    if (e instanceof OpE op) {
+      int results = op.resultReps() == null ? 0 : op.resultReps().size();
+      int args = op.args() == null ? 0 : op.args().size();
+      budget -= 2 * args + 2 * Math.max(1, results) + 4;
+      return budget < 0 ? -1 : budget;
+    }
+    if (e instanceof TickE t) {
+      return exprSlotUpperBound(t.body(), budget);
+    }
+    if (e instanceof LetE l) {
+      budget -= 4 * l.binds().size();
+      if (budget < 0) {
+        return -1;
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof ConRhs con) {
+          budget -= 2 * con.args().size() + 2;
+          if (budget < 0) {
+            return -1;
+          }
+        } else if (b.rhs() instanceof Closure cl) {
+          budget -= 2 * cl.free().size() + 2 * cl.args().size();
+          if (budget < 0) {
+            return -1;
+          }
+          if (l.noEscape()) {
+            budget = exprSlotUpperBound(cl.body(), budget);
+            if (budget < 0) {
+              return -1;
+            }
+          }
+        }
+      }
+      return exprSlotUpperBound(l.body(), budget);
+    }
+    if (e instanceof CaseE c) {
+      budget = exprSlotUpperBound(c.scrut(), budget);
+      if (budget < 0) {
+        return -1;
+      }
+      return caseSlotUpperBound(c.binder().reps().size(), c.alts(), budget);
+    }
+    throw new IllegalArgumentException("unknown Expr " + e);
+  }
+
+  /**
+   * Strict upper bound on the JVM local-variable slots allocated while
+   * emitting the return-block resume for continuation {@code k}, charged
+   * against {@code budget}. Returns the remaining budget, or {@code -1}
+   * immediately as soon as the budget goes negative. A {@code Tail} or a
+   * materialized {@code ToBlock} allocates nothing in the return method
+   * (the join body runs in its own method; the return block only
+   * transfers); a {@code Scrut} dispatches its case inline exactly like
+   * {@link #exprSlotUpperBound} for {@code CaseE}, then continues outward.
+   */
+  private static int contSlotUpperBound(Cont k, int budget) {
+    if (budget < 0) {
+      return -1;
+    }
+    if (k instanceof Tail || k instanceof ToBlock) {
+      return budget;
+    }
+    if (k instanceof Scrut s) {
+      CaseE c = s.caseE();
+      budget = caseSlotUpperBound(c.binder().reps().size(), c.alts(), budget);
+      if (budget < 0) {
+        return -1;
+      }
+      return contSlotUpperBound(s.outer(), budget);
+    }
+    throw new IllegalArgumentException("unknown Cont " + k);
+  }
+
+  /**
+   * Shared case-dispatch charge: the case binder plus every alternative's
+   * binders and right-hand side, accumulated across siblings.
+   */
+  private static int caseSlotUpperBound(int binderReps, List<Alt> alts, int budget) {
+    budget -= 2 * Math.max(1, binderReps) + 4;
+    if (budget < 0) {
+      return -1;
+    }
+    for (Alt a : alts) {
+      budget -= 2 * a.binders().size();
+      if (budget < 0) {
+        return -1;
+      }
+      budget = exprSlotUpperBound(a.rhs(), budget);
+      if (budget < 0) {
+        return -1;
+      }
+    }
+    return budget;
+  }
+
   /** Per-method state. */
   final class Method {
     final CodeBuilder cb;
@@ -721,6 +854,15 @@ final class Codegen {
     boolean allowInlineCase = false;
     /** Number of inline case splits already emitted into this method. */
     int inlinedCases = 0;
+    /**
+     * True when this block method's entire body (across all branches) fits
+     * the W4-1 direct-call frame budget: at most {@link
+     * #DIRECT_CALL_MAX_LOCALS} JVM local-variable slots. Set at method
+     * creation in {@link #entryBlock} and {@link #returnBlock}; every other
+     * method keeps the conservative {@code false} and its non-tail calls
+     * stay on the bounce path.
+     */
+    boolean smallFrame = false;
 
     /**
      * Whether an algebraic or polymorphic case may dispatch inline in this
@@ -1565,6 +1707,7 @@ final class Codegen {
     spec.formalArity = cl.args().size();
     spec.body = cb -> guarded(() -> {
       Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
+      m.smallFrame = isSmallFrameTarget(cl);
       m.allowInlineCase = true;
       List<Local> params = new ArrayList<>();
       int wi = 0;
@@ -3248,6 +3391,15 @@ final class Codegen {
       }
       return;
     }
+    if (own && entryLabel.containsKey(f.key()) && directCallBudgetOk(callee, vals, k, m)) {
+      // W4-1: exact-saturation same-module FUNCTION call in non-tail position.
+      // The return frame, argument registers and f.next are materialized
+      // exactly as on the bounce path; the direct invokevirtual below only
+      // runs when Fiber grants bounded depth, fuel, and inbox clearance.
+      // Wide frames/argument lists keep the bounce path (P1 frame budget).
+      directCall(entryLabel.get(f.key()), vals, k, m);
+      return;
+    }
     call(vals, own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee), k, m);
   }
 
@@ -3845,6 +3997,168 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
     writeArgs(vals, m);
     setNext(target, m);
+    cb.ldc(Abi.CONTINUE);
+    cb.ireturn();
+  }
+
+  /**
+   * Whether a top-level function body fits the W4-1 whole-method frame
+   * budget: the entry prologue ({@code this}, formals, free variables) fits
+   * 16 slots and the body's entire slot demand across all branches fits the
+   * remaining {@link #DIRECT_CALL_MAX_LOCALS} method budget.
+   */
+  private boolean isSmallFrameTarget(Closure cl) {
+    int base = 2 + 2 * cl.args().size() + 2 * cl.free().size();
+    return base <= 16 && exprSlotUpperBound(cl.body(), DIRECT_CALL_MAX_LOCALS - base) >= 0;
+  }
+
+  /**
+   * Whether a non-tail same-module call may use the direct-call fast path.
+   * Whole-method frame budget (P1, WT-W4-DIRECT-CALL): the caller's entire
+   * method across all branches must fit {@link #DIRECT_CALL_MAX_LOCALS}
+   * slots ({@code m.smallFrame}, still checked live at the call site via
+   * {@code m.next <= 32}), the callee's entire body must fit {@link
+   * #DIRECT_CALL_MAX_LOCALS} slots, and the return continuation's entire
+   * body must fit {@link #DIRECT_CALL_MAX_LOCALS} slots. A late sibling
+   * alternative that blows a
+   * method's final {@code maxLocals} past the budget therefore forces the
+   * standard bounce path even when the call site itself looks small. Wide
+   * argument lists keep the bounce path too, so deep chains cannot overflow
+   * small Java stacks (e.g. {@code -Xss256k} with 512-slot frames).
+   */
+  private boolean directCallBudgetOk(Closure callee, List<Val> vals, Cont k, Method m)
+      throws Failure {
+    if (!m.smallFrame || m.next > 32) {
+      return false;
+    }
+    if (vals.size() > 8) {
+      return false;
+    }
+    if (!isSmallFrameTarget(callee)) {
+      return false;
+    }
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int base = 2 + 2 * saved.size() + 2 * results.size();
+    return base <= 16 && contSlotUpperBound(k, DIRECT_CALL_MAX_LOCALS - base) >= 0;
+  }
+
+  /**
+   * W4-1 bounded direct-call accelerator for a non-tail, exactly-saturated
+   * call to a same-module {@code FUNCTION} entry block ({@code targetLabel}).
+   *
+   * <p>The return frame, saved locals, argument registers, and {@code f.next}
+   * are materialized exactly as in {@link #call}: no unique live Haskell
+   * state ever lives only in Java frames or locals (INV-STACK-001/002/003),
+   * and stack decoding, GC tracing, and exception unwinding see the identical
+   * explicit stack at every instant. Past that point:
+   *
+   * <pre>
+   * if (!f.tryEnterDirect()) return CONTINUE;   // identical to bounce path
+   * int st = this.b&lt;target&gt;(f);                 // bounded Java nesting
+   * if (st == BLOCK) return BLOCK;              // park already zeroed depth: touch nothing
+   * if (f.tryDirectReturn(st, returnInfo)) st = this.b&lt;return&gt;(f);
+   * if (st == BLOCK) return BLOCK;              // same: touch nothing
+   * f.leaveDirect();
+   * return st;
+   * </pre>
+   *
+   * <p>Any status other than a materialized {@code RETURN} (thunk {@code
+   * ENTER}, {@code YIELD}, {@code RAISE}, {@code FAULT},
+   * {@code DONE}, ...) propagates upward with the explicit stack intact, and
+   * the dispatcher resumes from it, paired with {@code leaveDirect}.
+   * {@code BLOCK} is the exception: {@link ghcjvm.rts.Fiber#park} already
+   * reset {@code directDepth} to zero before linking, and the post-park
+   * prohibition forbids touching {@code f} while unwinding, so a
+   * {@code BLOCK} status returns immediately with no
+   * {@code tryDirectReturn}/{@code leaveDirect} call. {@code directDepth} is
+   * incremented across both the target and the return-block invocation, so
+   * the number of active {@code b<label>} Java frames above the dispatcher
+   * never exceeds {@link ghcjvm.rts.Fiber#MAX_DIRECT_DEPTH} plus one
+   * (INV-STACK-004/005).
+   */
+  private void directCall(int targetLabel, List<Val> vals, Cont k, Method m) throws Failure {
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (!l.ref()) {
+        cb.aload(1);
+        cb.lload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      }
+    }
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (l.ref()) {
+        cb.aload(1);
+        cb.aload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      }
+    }
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    writeArgs(vals, m);
+    setNext(infoLoad(targetLabel), m);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "tryEnterDirect",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean));
+    Label bounce = cb.newLabel();
+    cb.ifeq(bounce);
+    Local st = m.alloc(false);
+    cb.aload(0);
+    cb.aload(1);
+    cb.invokevirtual(thisClass, "b" + targetLabel, MT_BLOCK);
+    cb.istore(st.slot());
+    // P1 BLOCK isolation: park() already zeroed directDepth before linking,
+    // and the post-park prohibition forbids touching f while unwinding, so a
+    // BLOCK status returns immediately with no tryDirectReturn/leaveDirect.
+    cb.iload(st.slot());
+    cb.ldc(Abi.BLOCK);
+    Label blockTarget = cb.newLabel();
+    cb.if_icmpne(blockTarget);
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(blockTarget);
+    cb.aload(1);
+    cb.iload(st.slot());
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "tryDirectReturn",
+        MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_boolean, CD_int, CD_INFO));
+    Label skipReturn = cb.newLabel();
+    cb.ifeq(skipReturn);
+    cb.aload(0);
+    cb.aload(1);
+    cb.invokevirtual(thisClass, "b" + returnLabel, MT_BLOCK);
+    cb.istore(st.slot());
+    // Same isolation for a BLOCK raised inside the return block.
+    cb.iload(st.slot());
+    cb.ldc(Abi.BLOCK);
+    Label blockReturn = cb.newLabel();
+    cb.if_icmpne(blockReturn);
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(blockReturn);
+    cb.labelBinding(skipReturn);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "leaveDirect", MethodTypeDesc.of(CD_void));
+    cb.iload(st.slot());
+    cb.ireturn();
+    cb.labelBinding(bounce);
     cb.ldc(Abi.CONTINUE);
     cb.ireturn();
   }
@@ -5232,8 +5546,16 @@ final class Codegen {
     Map<String, Join> joins = new HashMap<>(m.joins);
     Map<String, LocalFn> fns = new HashMap<>(m.fns);
     LocalFunctions known = m.known;
+    // W4-1 whole-method frame budget for this return block: the prologue
+    // restores every saved local plus the call results, and the resume
+    // dispatches the continuation inline, so the block is small exactly
+    // when the continuation's entire body fits the remaining slots.
+    int returnBase = 2 + 2 * saved.size() + 2 * results.size();
+    boolean returnSmallFrame =
+        returnBase <= 16 && contSlotUpperBound(k, DIRECT_CALL_MAX_LOCALS - returnBase) >= 0;
     spec.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
+      rm.smallFrame = returnSmallFrame;
       cb.aload(1);
       cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
       cb.pop(); // the return Info itself

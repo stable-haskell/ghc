@@ -678,6 +678,12 @@ public final class Fiber implements Stack {
     // earlier sees RUNNING and is a no-op. Addition A: owner applies only at
     // named drains on the same carrier. WaitEdge identity is the ABA token
     // (waitEpoch deleted, Addition B.4).
+    // W4-1 P1: reset the direct-call depth while still RUNNING and holding the
+    // guard, before any waking thread can observe the parked fiber. Post-park
+    // the carrier must not touch Fiber fields until Dispatcher.run returns
+    // Abi.BLOCK, so unwinding direct frames must not call leaveDirect() on a
+    // BLOCK status (the depth is already zero here).
+    fiber.directDepth = 0;
     blocker.link(fiber, edge);
     fiber.blockedOn = blocker;
     fiber.waitToken = edge;
@@ -938,6 +944,109 @@ public final class Fiber implements Stack {
 
   void resetFuel() {
     fuel = fuelReset;
+  }
+
+  /**
+   * W4-1 bounded direct-call accelerator (Goal 0005 WT-W4-DIRECT-CALL).
+   *
+   * <p>A non-tail, exactly-saturated call to a same-module {@code FUNCTION}
+   * block may invoke the target block method directly on the Java stack
+   * instead of bouncing through {@link Dispatcher}. The caller pushes its
+   * explicit return frame and saved locals BEFORE the call and writes the
+   * callee arguments into the register banks, exactly as on the bounce path,
+   * so no unique live Haskell state ever lives only in Java frames or locals
+   * (INV-STACK-001/002/003). The depth cap below bounds the added Java stack
+   * (INV-STACK-004/005); async delivery still happens only in the dispatcher,
+   * which every bounce reaches (INV-RTS-001/002).
+   */
+  public static final int MAX_DIRECT_DEPTH = 24;
+
+  /**
+   * Current nesting of direct block-to-block calls above the dispatcher.
+   * Zero at every dispatcher iteration: the generated direct-call sequence
+   * pairs each successful {@link #tryEnterDirect} with a {@link #leaveDirect}
+   * on the same straight-line status path, so only a Java {@link Throwable}
+   * escaping generated code (fatal; status paths never throw) can leave it
+   * non-zero, in which case the next {@link #tryEnterDirect} merely bounces
+   * conservatively until the fiber is retired.
+   */
+  public int directDepth = 0;
+
+  /**
+   * Checks whether a non-tail same-module {@code FUNCTION} call may invoke
+   * its target block method directly on the Java stack. Returns true and
+   * increments {@link #directDepth} when under {@link #MAX_DIRECT_DEPTH},
+   * more than one unit of fuel remains, and no owner inbox work is pending;
+   * each grant consumes one unit of fuel so a long direct region still
+   * reaches a dispatcher safe point. Otherwise returns false and the caller
+   * takes the standard bounce path unchanged.
+   */
+  public boolean tryEnterDirect() {
+    if (directDepth >= MAX_DIRECT_DEPTH) {
+      return false;
+    }
+    if (fuel <= 1) {
+      return false;
+    }
+    if (inboxPending()) {
+      return false;
+    }
+    fuel--;
+    directDepth++;
+    return true;
+  }
+
+  /** Releases one {@link #tryEnterDirect} grant. Never drives the depth negative. */
+  public void leaveDirect() {
+    if (directDepth > 0) {
+      directDepth--;
+    }
+  }
+
+  /**
+   * Checks whether a direct callee that returned {@code st} may continue
+   * directly into the caller's return block. Returns true only when {@code
+   * st} is {@link Abi#RETURN}, the top frame on the explicit Haskell stack is
+   * {@code expectedReturnInfo}, fuel remains, and no owner inbox work is
+   * pending; each grant consumes one unit of fuel. Leaves the stack and
+   * registers untouched: the return block method's own prologue pops the
+   * frame and loads the results, exactly as on the dispatcher path, so the
+   * caller invokes it with the identical stack effects and zero duplicated
+   * logic. Otherwise returns false and the caller propagates {@code st} so
+   * the dispatcher resumes from the explicit stack.
+   */
+  public boolean tryDirectReturn(int st, Info expectedReturnInfo) {
+    if (st != Abi.RETURN) {
+      return false;
+    }
+    if (rsp <= 0 || rs[rsp - 1] != expectedReturnInfo) {
+      return false;
+    }
+    if (fuel <= 1) {
+      return false;
+    }
+    if (inboxPending()) {
+      return false;
+    }
+    fuel--;
+    return true;
+  }
+
+  /**
+   * Whether the owning capability has undrained inbox work (same read as the
+   * dispatcher's fast path: a volatile flag instead of a queue poll; false
+   * when the fiber has no scheduler or names no live capability).
+   */
+  private boolean inboxPending() {
+    Scheduler s = scheduler;
+    if (s == null) {
+      return false;
+    }
+    int id = capId;
+    if (id < 0 || id >= s.caps.size()) {
+      return false;
+    }
+    return s.caps.get(id).inboxPending;
   }
 
   /**
