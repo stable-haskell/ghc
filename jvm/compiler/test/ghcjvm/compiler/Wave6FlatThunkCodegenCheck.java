@@ -46,7 +46,7 @@ public final class Wave6FlatThunkCodegenCheck {
     thunkEnterRegisters();
     thunkPublishClears();
     thunkPostEntryRefuses();
-    thunkNullRefuses();
+    thunkNullNormalizes();
     thunkOverwriteClears();
     flatNonRecursive("FlatT00", List.of(), List.of(), "of0");
     flatNonRecursive("FlatT01", List.of("r1"), List.of(), "ofRef1");
@@ -54,6 +54,7 @@ public final class Wave6FlatThunkCodegenCheck {
     flatNonRecursive("FlatT10", List.of(), List.of("w1"), "ofWord1");
     flatNonRecursive("FlatT11", List.of("r1"), List.of("w1"), "ofWord1Ref1");
     flatRecursive();
+    flatEscapingMutual();
     flatLarge();
     if (!FAILURES.isEmpty()) {
       System.out.println("WAVE6-FLAT-THUNK-CODEGEN-CHECK: FAILURES=" + FAILURES.size());
@@ -306,20 +307,26 @@ public final class Wave6FlatThunkCodegenCheck {
     }
   }
 
-  private static void thunkNullRefuses() {
+  private static void thunkNullNormalizes() {
     Info info = probeInfo();
-    try {
-      new Thunk(info).setEnv(null, new Object[0]);
-      check("null.words", false, "no throw");
-    } catch (NullPointerException expected) {
-      check("null.words", true, "");
-    }
-    try {
-      new Thunk(info).setEnv(new long[0], null);
-      check("null.refs", false, "no throw");
-    } catch (NullPointerException expected) {
-      check("null.refs", true, "");
-    }
+    Object x = new Object();
+
+    Thunk e = new Thunk(info);
+    e.setEnv(null, null);
+    check("null.empty", e.wordCount() == 0 && e.refCount() == 0
+        && e.words().length == 0 && e.refs().length == 0, "not empty");
+
+    Thunk r1 = new Thunk(info);
+    r1.setEnv(null, new Object[] {x});
+    check("null.r1", r1.wordCount() == 0 && r1.refCount() == 1
+        && r1.refAt(0) == x && r1.words().length == 0
+        && r1.refs().length == 1 && r1.refs()[0] == x, "bad ENV_R1");
+
+    Thunk w1 = new Thunk(info);
+    w1.setEnv(new long[] {42L}, null);
+    check("null.w1", w1.wordCount() == 1 && w1.refCount() == 0
+        && w1.wordAt(0) == 42L && w1.refs().length == 0
+        && w1.words().length == 1 && w1.words()[0] == 42L, "bad ENV_W1");
   }
 
   private static void thunkOverwriteClears() {
@@ -740,6 +747,69 @@ public final class Wave6FlatThunkCodegenCheck {
         List.of("lifted"));
     Object got = runEntry(entry, new Object[0], new long[] {5L});
     check("rec.eval",
+        got instanceof Con c && c.wordCount() == 1 && c.word(0) == 5L && c.refCount() == 0,
+        String.valueOf(got));
+  }
+
+  /**
+   * True escaping mutual capture: {@code f} is a local {@code let rec}
+   * function that escapes as a heap {@code Pap} (stored by value in sibling
+   * thunk {@code t}'s constructor, an {@code OTHER} use that keeps {@code f}
+   * out of {@link LocalFunctions}), while {@code f} captures {@code t} in its
+   * {@code free} list and forces it. Both fills must appear: {@code
+   * Pap.unsafeSharingEnv} for {@code f} and a {@code Thunk.setEnv*} fill for
+   * {@code t}.
+   */
+  private static void flatEscapingMutual() throws Exception {
+    String module = "FlatEsc";
+    List<Object> formals = List.of(formal("w", List.of("int")), formal("s", List.of()));
+    Map<String, Object> funRhs =
+        closure("reentrant", List.of(formal("y", List.of("int"))),
+            polyCase(app(lid("t"), List.of()), "u",
+                kone(module, "BoxW", List.of(var("y")))),
+            List.of("lifted"));
+    funRhs.put("free", List.of(lid("t")));
+    Map<String, Object> funBind = Map.of("binder",
+        Map.of("id", lid("f"), "reps", List.of("lifted")), "rhs", funRhs);
+    Object binds = List.of(funBind,
+        thunkBind("t", kone(module, "Box1", List.of(var("f")))));
+    Object body = Map.of("e", "let", "rec", true, "binds", binds,
+        "body", app(lid("f"), List.of(var("w"))));
+    Map<String, Object> doc = document(module,
+        List.of(topBind(module, "entry", formals, body, List.of("lifted"))),
+        List.of(constructor(module, "BoxW", List.of("int")),
+            constructor(module, "Box1", List.of("lifted"))));
+
+    Path work = Files.createTempDirectory("flat-esc-");
+    Map<String, byte[]> files = compile(work, module, doc);
+    byte[] bytes = classBytes(files, module);
+    verifyClass("esc", bytes);
+    String internal = "hs/main/" + module;
+    new Loader(classesOnly(files)).verify(internal, internal);
+
+    boolean hasPapFill = false;
+    List<String> fills = new ArrayList<>();
+    for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+      for (Instruction ins : instructions(m)) {
+        if (ins instanceof InvokeInstruction ii
+            && "ghcjvm/rts/Pap".equals(ii.method().owner().asInternalName())
+            && "unsafeSharingEnv".equals(ii.method().name().stringValue())
+            && ii.opcode() == Opcode.INVOKESTATIC) {
+          hasPapFill = true;
+        }
+      }
+      fills.addAll(thunkCalls(m).fills());
+    }
+    check("esc.pap-fill", hasPapFill, String.valueOf(fills));
+    check("esc.thunk-fill", fills.stream().anyMatch(f ->
+        f.equals("setEnvRef1") || f.equals("setEnvRef2") || f.equals("setEnvWord1")
+            || f.equals("setEnvWord1Ref1") || f.equals("setEnv")),
+        String.valueOf(fills));
+
+    Info entry = new Linker(files).link(module, "entry", formals.size(), List.of("int"),
+        List.of("lifted"));
+    Object got = runEntry(entry, new Object[0], new long[] {5L});
+    check("esc.eval",
         got instanceof Con c && c.wordCount() == 1 && c.word(0) == 5L && c.refCount() == 0,
         String.valueOf(got));
   }

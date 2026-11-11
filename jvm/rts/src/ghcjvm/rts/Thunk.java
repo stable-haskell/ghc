@@ -7,7 +7,6 @@ import java.lang.ref.Reference;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -369,40 +368,40 @@ public final class Thunk implements Blocker {
     if (state != UNEVALUATED) {
       throw new IllegalStateException("thunk environment set after entry");
     }
-    Objects.requireNonNull(words, "words");
-    Objects.requireNonNull(refs, "refs");
+    long[] w = (words == null || words.length == 0) ? EMPTY_WORDS : words;
+    Object[] r = (refs == null || refs.length == 0) ? EMPTY_REFS : refs;
     this.w0 = 0L;
     this.r0 = null;
     this.r1 = null;
-    if (words.length == 0 && refs.length == 0) {
+    if (w.length == 0 && r.length == 0) {
       this.words = EMPTY_WORDS;
       this.refs = EMPTY_REFS;
       this.envShape = ENV_EMPTY;
-    } else if (words.length == 0 && refs.length == 1) {
+    } else if (w.length == 0 && r.length == 1) {
       this.words = EMPTY_WORDS;
       this.refs = EMPTY_REFS;
-      this.r0 = refs[0];
+      this.r0 = r[0];
       this.envShape = ENV_R1;
-    } else if (words.length == 0 && refs.length == 2) {
+    } else if (w.length == 0 && r.length == 2) {
       this.words = EMPTY_WORDS;
       this.refs = EMPTY_REFS;
-      this.r0 = refs[0];
-      this.r1 = refs[1];
+      this.r0 = r[0];
+      this.r1 = r[1];
       this.envShape = ENV_R2;
-    } else if (words.length == 1 && refs.length == 0) {
+    } else if (w.length == 1 && r.length == 0) {
       this.words = EMPTY_WORDS;
       this.refs = EMPTY_REFS;
-      this.w0 = words[0];
+      this.w0 = w[0];
       this.envShape = ENV_W1;
-    } else if (words.length == 1 && refs.length == 1) {
+    } else if (w.length == 1 && r.length == 1) {
       this.words = EMPTY_WORDS;
       this.refs = EMPTY_REFS;
-      this.w0 = words[0];
-      this.r0 = refs[0];
+      this.w0 = w[0];
+      this.r0 = r[0];
       this.envShape = ENV_W1R1;
     } else {
-      this.words = words.length == 0 ? EMPTY_WORDS : (ALLOW_USER_FFI ? words : words.clone());
-      this.refs = refs.length == 0 ? EMPTY_REFS : (ALLOW_USER_FFI ? refs : refs.clone());
+      this.words = w.length == 0 ? EMPTY_WORDS : (ALLOW_USER_FFI ? w : w.clone());
+      this.refs = r.length == 0 ? EMPTY_REFS : (ALLOW_USER_FFI ? r : r.clone());
       this.envShape = ENV_ARRAY;
     }
   }
