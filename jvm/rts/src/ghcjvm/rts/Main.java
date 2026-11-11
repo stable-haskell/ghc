@@ -1138,27 +1138,85 @@ public final class Main {
     return hsExit(Abi.EXIT_USAGE);
   }
 
+  /**
+   * Largest single inflated ZIP entry {@link #readJar} accepts. Far above
+   * any real guest class or link manifest; bounds one entry's allocation.
+   */
+  static final int MAX_JAR_ENTRY_BYTES = 64 << 20;
+
+  /** Cap on total inflated bytes across one program jar (ZIP-bomb guard). */
+  static final long MAX_JAR_BYTES = 1L << 30;
+
+  /** Cap on file entries in one program jar (central-directory sanity). */
+  static final int MAX_JAR_ENTRIES = 200_000;
+
   static Map<String, byte[]> readJar(String path) throws IOException {
     Map<String, byte[]> files = new HashMap<>();
     try (JarFile jf = new JarFile(path)) {
       Enumeration<JarEntry> entries = jf.entries();
+      int count = 0;
+      long total = 0;
       while (entries.hasMoreElements()) {
         JarEntry e = entries.nextElement();
         if (!e.isDirectory()) {
+          if (++count > MAX_JAR_ENTRIES) {
+            throw new IOException("program jar has too many entries");
+          }
           if (files.containsKey(e.getName())) {
             throw new IOException("program jar has duplicate entry " + e.getName());
           }
+          byte[] bytes;
           try (var in = jf.getInputStream(e)) {
-            byte[] bytes = in.readAllBytes();
-            files.put(e.getName(), bytes);
-            if (e.getName().startsWith("META-INF/native/lib")) {
-              System.setProperty("ghcjvm.allowUserFfi", "true");
-              MallocOps.registerEmbeddedLibrary(e.getName(), bytes);
+            long size = e.getSize();
+            if (size >= 0 && size <= MAX_JAR_ENTRY_BYTES) {
+              // WT-7-5: exact-sized single allocation from the central
+              // directory size: no 8 KiB chunk list, no Arrays.copyOfRange.
+              bytes = new byte[(int) size];
+              int read = in.readNBytes(bytes, 0, (int) size);
+              if (read != (int) size) {
+                throw new IOException("program jar entry truncated: " + e.getName());
+              }
+              if (in.read() != -1) {
+                throw new IOException("program jar entry has trailing bytes: " + e.getName());
+              }
+            } else if (size > MAX_JAR_ENTRY_BYTES) {
+              throw new IOException("program jar entry too large: " + e.getName());
+            } else {
+              bytes = readBounded(in, e.getName());
             }
+          }
+          total += bytes.length;
+          if (total > MAX_JAR_BYTES) {
+            throw new IOException("program jar exceeds size cap");
+          }
+          files.put(e.getName(), bytes);
+          if (e.getName().startsWith("META-INF/native/lib")) {
+            System.setProperty("ghcjvm.allowUserFfi", "true");
+            MallocOps.registerEmbeddedLibrary(e.getName(), bytes);
           }
         }
       }
     }
     return files;
+  }
+
+  /**
+   * Bounded fallback for entries with unknown declared size: chunked read
+   * capped at {@link #MAX_JAR_ENTRY_BYTES}, so a missing size can neither
+   * over-allocate nor silently truncate.
+   */
+  private static byte[] readBounded(java.io.InputStream in, String name) throws IOException {
+    java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+    byte[] chunk = new byte[8192];
+    long n = 0;
+    int r;
+    while ((r = in.read(chunk)) != -1) {
+      n += r;
+      if (n > MAX_JAR_ENTRY_BYTES) {
+        throw new IOException("program jar entry too large: " + name);
+      }
+      buf.write(chunk, 0, r);
+    }
+    return buf.toByteArray();
   }
 }
