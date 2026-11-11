@@ -97,6 +97,7 @@ public final class Wave4DirectCallPerfCheck {
     wideLetConRhsRefusesDirectCalls();
     parkResetsDepthBeforeLink();
     blockSkipsLeaveDirectOnBlock();
+    bigNatIntrinsicCompiledFastPathAndFallback();
     return FAILURES.size();
   }
 
@@ -1268,5 +1269,73 @@ public final class Wave4DirectCallPerfCheck {
       }
     }
     return n;
+  }
+
+  /**
+   * End-to-end check for {@link BigNatIntrinsic#emitFastPathIfApplicable}
+   * wired into {@code Codegen.entryBlock}: compiling
+   * {@code ghc-internal:GHC.Internal.Bignum.BigNat.bigNatRemWord#} emits the
+   * {@code BigNatOps.bigNatRemWord} fast-path call (+ case: non-zero divisor
+   * returns the exact remainder instead of the fallback sentinel) while still
+   * emitting the STG body right after the {@code fallback} label (- case:
+   * zero divisor returns {@code false} from {@code BigNatOps} and falls
+   * through into the STG body).
+   */
+  private static void bigNatIntrinsicCompiledFastPathAndFallback() {
+    try {
+      String unit = "ghc-internal";
+      String mod = "GHC.Internal.Bignum.BigNat";
+      Ident fn = new Ident(
+          Json.render(Map.of("entity", "binding", "module", mod, "name", "bigNatRemWord#",
+              "ns", "v", "unit", unit)),
+          "binding", unit, mod, "v", "bigNatRemWord#", null, -1);
+      Ident aId = new Ident(
+          Json.render(Map.of("entity", "binding", "name", "a", "ns", "v", "unit", unit)),
+          "binding", unit, null, "v", "a", null, 0);
+      Ident bId = new Ident(
+          Json.render(Map.of("entity", "binding", "name", "b", "ns", "v", "unit", unit)),
+          "binding", unit, null, "v", "b", null, 0);
+      Lit fallbackSentinel = new Lit("number", "word", "999999", null, null, null, null, null);
+      Bind b = new Bind(
+          new Binder(fn, List.of(Rep.WORD), true),
+          new Closure("reentrant", "none", List.of(),
+              List.of(new Binder(aId, List.of(Rep.UNLIFTED), false),
+                  new Binder(bId, List.of(Rep.WORD), false)),
+              new LitE(fallbackSentinel),
+              List.of(Rep.WORD), false));
+      Doc d = new Doc(unit, mod, List.of(), List.of(new BindGroup(false, List.of(b))),
+          Map.of(), Map.of(), Map.of(), new Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Map.of()));
+      Compiled c = compileDoc(d);
+      Map<String, byte[]> files = new LinkedHashMap<>();
+      files.put(c.cg().className + ".class", c.bytes());
+      files.put(c.cg().className + ".link.json",
+          c.cg().manifest(c.order()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      Info info = new Linker(files).link(mod, "bigNatRemWord#", 2,
+          List.of("unlifted", "word"), List.of("word"));
+      ghcjvm.rts.ByteArray dividend =
+          ghcjvm.rts.BigNatOps.fromBigInteger(java.math.BigInteger.valueOf(1000L));
+      // (+) Non-zero divisor: fast path computes 1000 % 7 == 6 (not 999999).
+      Fiber fOk = freshFiber();
+      fOk.reserve(4, 8);
+      fOk.pushInfo(Stop.frame(1, 0));
+      fOk.r[0] = dividend;
+      fOk.w[0] = 7L;
+      fOk.next = info;
+      runToDone(fOk);
+      check("w42: compiled bigNatRemWord# fast path computes 1000 % 7 == 6",
+          fOk.w[0] == 6L, "w0=" + fOk.w[0]);
+      // (-) Zero divisor: BigNatOps returns false and falls through to STG body (999999).
+      Fiber fZero = freshFiber();
+      fZero.reserve(4, 8);
+      fZero.pushInfo(Stop.frame(1, 0));
+      fZero.r[0] = dividend;
+      fZero.w[0] = 0L;
+      fZero.next = info;
+      runToDone(fZero);
+      check("w42: compiled bigNatRemWord# zero divisor falls through to STG body",
+          fZero.w[0] == 999999L, "w0=" + fZero.w[0]);
+    } catch (Throwable t) {
+      check("w42: compiled bigNatRemWord# fast path and fallback run", false, String.valueOf(t));
+    }
   }
 }

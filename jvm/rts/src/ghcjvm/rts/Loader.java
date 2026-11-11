@@ -169,7 +169,8 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/RuntimeExitOps",
       "ghcjvm/rts/RaiseOps",
       "ghcjvm/rts/ProgramArgv",
-      "ghcjvm/rts/S0ManagedSnapshotOps");
+      "ghcjvm/rts/S0ManagedSnapshotOps",
+      "ghcjvm/rts/BigNatOps");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {

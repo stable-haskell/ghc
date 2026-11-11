@@ -22,12 +22,11 @@ import java.util.Map;
  *
  * <p>The integration owner wires one call into {@code Codegen.entryBlock}
  * right after parameter intake: when this method returns {@code true} it has
- * emitted the {@code BigNatOps} call plus the {@code ifeq fallback} /
- * {@code RETURN} tail, and the caller must skip the normal STG body;
- * {@code false} means no fast path applies and the caller emits the body
- * unchanged. A {@code false} return from the RTS op itself (division by
- * zero, {@code Unsafe} underflow) falls through the {@code fallback} label
- * into that normal body, which raises exactly as before.
+ * emitted the {@code BigNatOps} call plus {@code ifeq fallback; ldc RETURN;
+ * ireturn; fallback:}, and the caller still unconditionally emits the normal
+ * STG body right after so a {@code false} return from the RTS op itself
+ * (division by zero, {@code Unsafe} underflow) falls through {@code fallback}
+ * into that normal body and raises exactly as before.
  */
 final class BigNatIntrinsic {
   private BigNatIntrinsic() {}
@@ -70,8 +69,9 @@ final class BigNatIntrinsic {
   /**
    * Emit the native fast path when {@code fn} is a supported BigNat worker.
    *
-   * @return {@code true} when the fast path was emitted (caller skips the
-   *     normal body); {@code false} otherwise.
+   * @return {@code true} when the fast-path preamble was emitted (caller
+   *     still emits the normal STG body right after as the {@code fallback}
+   *     target); {@code false} otherwise.
    */
   static boolean emitFastPathIfApplicable(
       String unit, String module, Ident fn, Closure cl, Codegen.Method m)

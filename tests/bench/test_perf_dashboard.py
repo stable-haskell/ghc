@@ -226,7 +226,7 @@ class NofibIngestTests(unittest.TestCase):
         }
         dash.attach_nofib(snap, data)
         nofib = snap["nofib_summary"]
-        self.assertEqual(nofib["passed"], 106)
+        self.assertEqual(nofib["passed"], 112)
         self.assertEqual(nofib["total"], 118)
         self.assertSetEqual(
             set(nofib["category_geomeans"]), {"imaginary", "spectral", "shootout", "real"}
@@ -237,7 +237,7 @@ class NofibIngestTests(unittest.TestCase):
             for e in data["results"]
             if e.get("status") == "ok (byte-identical)" and e.get("ok") is True
         ]
-        self.assertEqual(len(ratios), 106)
+        self.assertEqual(len(ratios), 112)
         self.assertAlmostEqual(nofib["geomean_ratio"], dash.geomean(ratios))
         self.assertAlmostEqual(
             nofib["log10_geomean_ratio"], math.log10(dash.geomean(ratios))
@@ -420,7 +420,7 @@ class RenderTests(unittest.TestCase):
             self.assertIn("d860ad7db", md_text)
             self.assertIn("xychart-beta", md_text)
             self.assertIn("<svg", html_text)
-            self.assertIn("106/118", html_text)
+            self.assertIn("112/118", html_text)
 
 
 class UnresolvedClassificationTests(unittest.TestCase):
