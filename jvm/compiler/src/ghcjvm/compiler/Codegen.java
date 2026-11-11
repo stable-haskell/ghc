@@ -715,20 +715,30 @@ final class Codegen {
     }
     if (e instanceof OpE op) {
       int results = op.resultReps() == null ? 0 : op.resultReps().size();
-      budget -= 2 * Math.max(1, results) + 4;
+      int args = op.args() == null ? 0 : op.args().size();
+      budget -= 2 * args + 2 * Math.max(1, results) + 4;
       return budget < 0 ? -1 : budget;
     }
     if (e instanceof TickE t) {
       return exprSlotUpperBound(t.body(), budget);
     }
     if (e instanceof LetE l) {
-      budget -= 2 * l.binds().size();
+      budget -= 4 * l.binds().size();
       if (budget < 0) {
         return -1;
       }
-      if (l.noEscape()) {
-        for (Bind b : l.binds()) {
-          if (b.rhs() instanceof Closure cl) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof ConRhs con) {
+          budget -= 2 * con.args().size() + 2;
+          if (budget < 0) {
+            return -1;
+          }
+        } else if (b.rhs() instanceof Closure cl) {
+          budget -= 2 * cl.free().size() + 2 * cl.args().size();
+          if (budget < 0) {
+            return -1;
+          }
+          if (l.noEscape()) {
             budget = exprSlotUpperBound(cl.body(), budget);
             if (budget < 0) {
               return -1;

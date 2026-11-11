@@ -11,12 +11,14 @@ import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Interface;
 import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
@@ -92,6 +94,7 @@ public final class Wave4DirectCallPerfCheck {
     nestedScrutineeWideCaseRefusesDirectCalls();
     wideAppLeavesRefusesDirectCalls();
     wideNullAddrLitLeavesRefusesDirectCalls();
+    wideLetConRhsRefusesDirectCalls();
     parkResetsDepthBeforeLink();
     blockSkipsLeaveDirectOnBlock();
     return FAILURES.size();
@@ -1046,6 +1049,71 @@ public final class Wave4DirectCallPerfCheck {
           f.r[0] != null, "r0=" + f.r[0]);
     } catch (Throwable t) {
       check("w41: wide null-addr LitE leaves compile and run", false, String.valueOf(t));
+    }
+  }
+
+  /**
+   * Regression for whole-method slot accounting on {@code LetE} with a wide
+   * {@code ConRhs}: a sibling branch binding one constructor with 1000
+   * {@code null-addr} arguments (each allocating a reference local in
+   * {@code argVal}) must exceed the 192-slot direct-call budget and keep the
+   * caller on the bounce path.
+   */
+  private static void wideLetConRhsRefusesDirectCalls() {
+    try {
+      Ident f0 = gid("lc0");
+      Ident f1 = gid("lc1");
+      Ident arg = lid("x");
+      Ident r = lid("r");
+      Ident conId = new Ident(
+          Json.render(Map.of("entity", "constructor", "module", "M", "name", "WideC", "ns", "d", "unit", "u")),
+          "constructor", "u", "M", "d", "WideC", null, -1);
+      Ident tcId = new Ident(
+          Json.render(Map.of("entity", "tycon", "module", "M", "name", "WideT", "ns", "t", "unit", "u")),
+          "tycon", "u", "M", "t", "WideT", null, -1);
+      Lit nullAddr = new Lit("null-addr", null, null, null, null, null, null, null);
+      List<Rep> fieldReps = new ArrayList<>();
+      List<Arg> conArgs = new ArrayList<>();
+      for (int j = 0; j < 1000; j++) {
+        fieldReps.add(Rep.ADDR);
+        conArgs.add(new LitArg(nullAddr));
+      }
+      Constructor ctor = new Constructor(conId, tcId, 1, 1000, fieldReps, null);
+      Expr nonTailCall = new CaseE(
+          new App(f1, List.of(new VarArg(arg))),
+          localBinder(r, List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(new Alt("default", null, null, List.of(), new App(r, List.of()))));
+      Ident cb = lid("cb");
+      Expr wideLet = new LetE(
+          false,
+          false,
+          List.of(new Bind(localBinder(cb, List.of(Rep.LIFTED)),
+              new ConRhs("none", conId, conArgs, List.of()))),
+          new App(arg, List.of()));
+      Expr body0 = new CaseE(
+          new App(arg, List.of()),
+          localBinder(lid("d0"), List.of(Rep.INT)),
+          new AltType("prim", 0, null, Rep.INT),
+          List.of(
+              new Alt("lit", null, intLit("0"), List.of(), nonTailCall),
+              new Alt("default", null, null, List.of(), wideLet)));
+      Expr body1 = new OpE(primop("+#"),
+          List.of(new VarArg(arg), new LitArg(intLit("77"))),
+          List.of(Rep.INT), null);
+      List<Bind> binds = List.of(
+          fun(f0, List.of(localBinder(arg, List.of(Rep.INT))), List.of(Rep.INT), body0),
+          fun(f1, List.of(localBinder(arg, List.of(Rep.INT))), List.of(Rep.INT), body1));
+      Compiled c = compileDoc(doc(true, binds, Map.of(conId.key(), ctor)));
+      ClassModel cm = ClassFile.of().parse(c.bytes());
+      check("w41: wide LetE ConRhs emits no direct block invokes",
+          countDirectInvokes(cm, c.cg().className) == 0, "direct present");
+      Fiber f = runEntry(c, "lc0", 1, List.of("int"), List.of("int"),
+          new long[] {0L}, new Object[0]);
+      check("w41: wide LetE ConRhs runs via bounce to 77", f.w[0] == 77L,
+          "w0=" + f.w[0]);
+    } catch (Throwable t) {
+      check("w41: wide LetE ConRhs compiles and runs", false, String.valueOf(t));
     }
   }
 
