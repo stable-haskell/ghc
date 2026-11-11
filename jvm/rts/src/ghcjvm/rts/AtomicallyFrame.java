@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.util.ArrayList;
 
 /**
  * ATOMICALLY frame (W1.4). On success, validates/commits {@link Fiber#currentTxn}.
@@ -32,7 +31,7 @@ public final class AtomicallyFrame extends Code {
       return false;
     }
     StmTxn parent = f.currentTxn;
-    f.currentTxn = new StmTxn(new ArrayList<>());
+    f.currentTxn = new StmTxn(StmTxn.NO_TRACE);
     f.pushR(parent);
     f.pushR(action);
     f.pushInfo(FRAME);
@@ -107,7 +106,7 @@ public final class AtomicallyFrame extends Code {
 
   /** Re-push this frame and enter {@code action} under a fresh transaction. */
   private static int reenter(Fiber f, StmTxn parent, Object action) {
-    f.currentTxn = new StmTxn(new ArrayList<>());
+    f.currentTxn = new StmTxn(StmTxn.NO_TRACE);
     if (!f.reserve(1, 3)) {
       return f.reserveFailed();
     }

@@ -68,9 +68,20 @@ public final class MVar implements Blocker {
     this.trace = trace;
   }
 
-  /** Production ctor: no administrative trace (compiler {@code newMVar#}). */
+  /**
+   * Production ctor: unobserved trace (compiler {@code newMVar#}). The cell logs
+   * over the shared {@link StmTxn#NO_TRACE} singleton instead of a per-cell
+   * {@code ArrayList}, so unobserved production cells allocate and format nothing.
+   */
   public MVar() {
-    this(new java.util.ArrayList<>());
+    this(StmTxn.NO_TRACE);
+  }
+
+  /** Append one trace event unless this cell runs over {@link StmTxn#NO_TRACE}. */
+  private void note(String event) {
+    if (trace != StmTxn.NO_TRACE) {
+      trace.add(event);
+    }
   }
 
   public boolean isFull() {
@@ -133,7 +144,7 @@ public final class MVar implements Blocker {
             && !unlink(readQ, fiber, token)) {
           return CancelResult.LOST;
         }
-        trace.add("mvar-cancel");
+        note("mvar-cancel");
         return CancelResult.REMOVED;
       }
     }
@@ -169,7 +180,7 @@ public final class MVar implements Blocker {
           && takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()) {
         value = v;
         STATE.setRelease(this, FULL);
-        trace.add("mvar-put");
+        note("mvar-put");
         consumePut(f);
         return Abi.CONTINUE;
       }
@@ -215,7 +226,7 @@ public final class MVar implements Blocker {
         value = null;
         f.r[0] = v;
         f.r[1] = null;
-        trace.add("mvar-take");
+        note("mvar-take");
         return Abi.CONTINUE;
       }
     }
@@ -226,7 +237,7 @@ public final class MVar implements Blocker {
           value = null;
           f.r[0] = v;
           f.r[1] = null;
-          trace.add("mvar-take");
+          note("mvar-take");
           wakePutterLocked();
           return Abi.CONTINUE;
         }
@@ -249,7 +260,7 @@ public final class MVar implements Blocker {
           && takeQ.isEmpty() && putQ.isEmpty() && readQ.isEmpty()) {
         f.r[0] = value;
         f.r[1] = null;
-        trace.add("mvar-read");
+        note("mvar-read");
         return Abi.CONTINUE;
       }
     }
@@ -258,7 +269,7 @@ public final class MVar implements Blocker {
         if ((int) STATE.getAcquire(this) == FULL) {
           f.r[0] = value;
           f.r[1] = null;
-          trace.add("mvar-read");
+          note("mvar-read");
           return Abi.CONTINUE;
         }
         if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
@@ -283,13 +294,13 @@ public final class MVar implements Blocker {
           STATE.setRelease(this, FULL);
           consumePut(f);
           f.w[0] = 1;
-          trace.add("mvar-try-put");
+          note("mvar-try-put");
           return Abi.CONTINUE;
         }
         if (st == FULL) {
           consumePut(f);
           f.w[0] = 0;
-          trace.add("mvar-try-put-fail");
+          note("mvar-try-put-fail");
           return Abi.CONTINUE;
         }
       }
@@ -300,12 +311,12 @@ public final class MVar implements Blocker {
           putIntoEmptyLocked(v);
           consumePut(f);
           f.w[0] = 1;
-          trace.add("mvar-try-put");
+          note("mvar-try-put");
           return Abi.CONTINUE;
         }
         consumePut(f);
         f.w[0] = 0;
-        trace.add("mvar-try-put-fail");
+        note("mvar-try-put-fail");
         return Abi.CONTINUE;
       }
     }
@@ -319,12 +330,12 @@ public final class MVar implements Blocker {
           f.r[0] = value;
           value = null;
           f.w[0] = 1;
-          trace.add("mvar-try-take");
+          note("mvar-try-take");
           return Abi.CONTINUE;
         }
         if ((int) STATE.getAcquire(this) == EMPTY) {
           f.w[0] = 0;
-          trace.add("mvar-try-take-fail");
+          note("mvar-try-take-fail");
           return Abi.CONTINUE;
         }
       }
@@ -335,12 +346,12 @@ public final class MVar implements Blocker {
           f.r[0] = value;
           value = null;
           f.w[0] = 1;
-          trace.add("mvar-try-take");
+          note("mvar-try-take");
           wakePutterLocked();
           return Abi.CONTINUE;
         }
         f.w[0] = 0;
-        trace.add("mvar-try-take-fail");
+        note("mvar-try-take-fail");
         return Abi.CONTINUE;
       }
     }
@@ -357,11 +368,11 @@ public final class MVar implements Blocker {
         if ((int) STATE.getAcquire(this) == FULL) {
           f.r[0] = value;
           f.w[0] = 1;
-          trace.add("mvar-try-read");
+          note("mvar-try-read");
           return Abi.CONTINUE;
         }
         f.w[0] = 0;
-        trace.add("mvar-try-read-fail");
+        note("mvar-try-read-fail");
         return Abi.CONTINUE;
       }
     }
@@ -370,11 +381,11 @@ public final class MVar implements Blocker {
         if ((int) STATE.getAcquire(this) == FULL) {
           f.r[0] = value;
           f.w[0] = 1;
-          trace.add("mvar-try-read");
+          note("mvar-try-read");
           return Abi.CONTINUE;
         }
         f.w[0] = 0;
-        trace.add("mvar-try-read-fail");
+        note("mvar-try-read-fail");
         return Abi.CONTINUE;
       }
     }
@@ -390,15 +401,15 @@ public final class MVar implements Blocker {
     Waiter taker = takeQ.pollFirst();
     if (taker != null) {
       // Hand off without publishing FULL — cell stays EMPTY.
-      trace.add("mvar-put");
+      note("mvar-put");
       postHandOff(taker, v);
-      trace.add("mvar-wake");
+      note("mvar-wake");
       return;
     }
     // O2T-4: payload before FULL release.
     value = v;
     STATE.setRelease(this, FULL);
-    trace.add("mvar-put");
+    note("mvar-put");
   }
 
   /**
@@ -416,8 +427,8 @@ public final class MVar implements Blocker {
     // O2T-4: value before FULL; lock excludes concurrent takers until unlock.
     value = pv;
     STATE.setRelease(this, FULL);
-    trace.add("mvar-put");
-    trace.add("mvar-wake-put");
+    note("mvar-put");
+    note("mvar-wake-put");
     // The VOID put has completed. Consume its explicit pending operation
     // before publishing the existing wake; unlike take/read it has no r[0]
     // result. Cancellation that won earlier never reaches this queue entry.
@@ -447,7 +458,7 @@ public final class MVar implements Blocker {
           }
         }
         if (removed) {
-          trace.add("mvar-cancel");
+          note("mvar-cancel");
         }
         return removed;
       }
@@ -492,7 +503,7 @@ public final class MVar implements Blocker {
       linkingInto = null;
       linkingReader = false;
     }
-    trace.add(traceLine);
+    note(traceLine);
     if (f.state != FiberState.BLOCKED) {
       throw new IllegalStateException("park must BLOCK without wakeCredits");
     }
@@ -507,7 +518,7 @@ public final class MVar implements Blocker {
     Waiter w;
     while ((w = q.pollFirst()) != null) {
       postHandOff(w, v);
-      trace.add("mvar-wake-read");
+      note("mvar-wake-read");
     }
   }
 
