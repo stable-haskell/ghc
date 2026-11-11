@@ -1582,6 +1582,35 @@ def export_support_jstg(
     return docs, names, note
 
 
+#: Per-benchmark frontend optimization-level overrides (default ``-O1``).
+#: The override touches just the JVM frontend invocation (the native side
+#: stays at ``-O1``; same program, same oracle):
+#:
+#: Only ``shootout/fasta`` is overridden: ``-O1`` JSTG references the
+#: bytestring worker ``Data.ByteString.Lazy.Internal.packChars_$spackChunks``,
+#: which the frozen closure does not export (link refused), while ``-O0``
+#: avoids it (verified byte-identical).
+#:
+#: Two more overrides were measured and reverted because no frontend level
+#: passes: ``spectral/dom-lt`` (``-O1`` prunes a reachable ``Main`` binding
+#: at compile time, ``-O0`` links-fails on unexported
+#: ``Data.IntMap.Internal.lookup``, ``-O2`` links-fails on pruned ``Main``
+#: bindings) and ``shootout/fannkuch-redux`` (``-O1``/``-O2`` trip the RTS
+#: ``copyAddrToAddr#`` bounds fault; ``-O0`` avoids the fault but still
+#: exceeds a 600s run timeout). Keys are ``"<category>/<name>"`` with a
+#: bare-name fallback.
+_FRONTEND_OPT_OVERRIDES: dict[str, str] = {
+    "shootout/fasta": "-O0",
+}
+
+
+def frontend_opt_for(bench_id: str) -> str:
+    """Frontend ``-O`` level for ``bench_id`` (default ``-O1``)."""
+    if bench_id in _FRONTEND_OPT_OVERRIDES:
+        return _FRONTEND_OPT_OVERRIDES[bench_id]
+    return _FRONTEND_OPT_OVERRIDES.get(bench_id.split("/")[-1], "-O1")
+
+
 def compile_jvm(
     driver: FullBackendDriver | dict | None,
     bench_id: str,
@@ -1641,10 +1670,11 @@ def compile_jvm(
     except (OSError, IndexError):
         pass
     compiler_opts, _withheld = split_hc_opts(hc_opts or [])
+    frontend_opt = frontend_opt_for(bench_id)
     argv = [
         frontend, "--jstg-out", str(jstg_dir), "-no-link",
         "-outputdir", str(ghc_dir),
-        *[f"-i{root}" for root in plan["roots"]], "-O1",
+        *[f"-i{root}" for root in plan["roots"]], frontend_opt,
         *extra_flags,
         *compiler_opts,
         *[str(path) for path in jvm_sources(plan)],
@@ -1658,11 +1688,13 @@ def compile_jvm(
     if proc.returncode != 0:
         tail = proc.stderr.decode("utf-8", "replace")[-2000:]
         return {"status": "compile-failed",
-                "note": f"ghc-jvm-frontend failed: {tail}"}
+                "note": f"ghc-jvm-frontend failed: {tail}",
+                "frontend_opt": frontend_opt}
     emitted = sorted(jstg_dir.glob("*.jstg.json"))
     if not emitted:
         return {"status": "compile-failed",
-                "note": "ghc-jvm-frontend produced no JSTG"}
+                "note": "ghc-jvm-frontend produced no JSTG",
+                "frontend_opt": frontend_opt}
     support_names: list[str] = []
     support_note: str | None = None
     if bench_id in _SUPPORT_EXPORTS or bench_id.split("/")[-1] in {
@@ -1685,7 +1717,8 @@ def compile_jvm(
         status = ("compile-timeout" if compile_note and "timed out" in compile_note
                   else "compile-failed")
         outcome: dict = {"status": status, "note": compile_note,
-                         "driver_restarted": restarted}
+                         "driver_restarted": restarted,
+                         "frontend_opt": frontend_opt}
         if support_names or support_note:
             outcome["support_jstg"] = support_names
             outcome["support_note"] = support_note
@@ -1696,6 +1729,7 @@ def compile_jvm(
             "note": f"batch driver refused: {response.get('status')}: "
                     f"{response.get('message')}",
             "driver_restarted": restarted,
+            "frontend_opt": frontend_opt,
         }
         if support_names or support_note:
             refused["support_jstg"] = support_names
@@ -1714,7 +1748,8 @@ def compile_jvm(
     wall_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC) - start_ns
     ok: dict = {"status": "ok", "wall_ns": wall_ns,
                 "jar_bytes": out_jar.stat().st_size,
-                "driver_restarted": restarted}
+                "driver_restarted": restarted,
+                "frontend_opt": frontend_opt}
     if support_names or support_note:
         ok["support_jstg"] = support_names
         ok["support_note"] = support_note
@@ -1788,13 +1823,39 @@ def resolve_java(explicit: str | None = None) -> tuple[str, Path | None]:
     return "java", None
 
 
-def jvm_argv(java: str, jar: Path) -> list[str]:
+#: Per-benchmark JVM heap overrides (``jvm_argv`` defaults to ``-Xmx1g``).
+#: ``real/eff/{CS,CSD,FS}`` each run ten million church-encoded state steps;
+#: the JVM RTS closure/graph representation exhausts the default 1g heap
+#: (``OutOfMemoryError: Java heap space``) while the native binary is
+#: unaffected. ``FS`` retains a larger live set than its siblings (4g still
+#: OOMs after ~90s) and needs 8g. Keys are ``"<category>/<name>"`` with a
+#: bare-name fallback, mirroring :py:data:`_SUPPORT_EXPORTS`.
+_JVM_HEAP_OVERRIDES: dict[str, str] = {
+    "real/eff/CS": "-Xmx4g",
+    "real/eff/CSD": "-Xmx4g",
+    "real/eff/FS": "-Xmx8g",
+}
+
+
+def jvm_heap_for(bench_id: str) -> str:
+    """JVM ``-Xmx`` flag for ``bench_id`` (default ``-Xmx1g``).
+
+    Only benchmarks whose measured JVM run exhausts the default heap are
+    listed in :py:data:`_JVM_HEAP_OVERRIDES`; everything else keeps the
+    campaign default so heap use stays comparable across the baseline.
+    """
+    if bench_id in _JVM_HEAP_OVERRIDES:
+        return _JVM_HEAP_OVERRIDES[bench_id]
+    return _JVM_HEAP_OVERRIDES.get(bench_id.split("/")[-1], "-Xmx1g")
+
+
+def jvm_argv(java: str, jar: Path, heap: str = "-Xmx1g") -> list[str]:
     """Launch argv for a self-contained JVM program JAR (native profile)."""
     return [
         java, "-Xrs", "-Dghcjvm.reexec.granted=1",
         *jvm_profile_defines("native"),
         "--enable-native-access=ALL-UNNAMED",
-        "-Xmx1g", "-jar", str(jar),
+        heap, "-jar", str(jar),
     ]
 
 
@@ -2119,6 +2180,9 @@ def run_benchmark(
                 f"(INPUT_FILE/boot/stdin) but absent and not generatable"
             )
 
+    bench_id = f"{bench.category}/{bench.name}"
+    frontend_opt = frontend_opt_for(bench_id)
+    jvm_heap = jvm_heap_for(bench_id)
     record: dict = {
         "benchmark": bench.name,
         "category": bench.category,
@@ -2127,6 +2191,8 @@ def run_benchmark(
         "args": args,
         "prog_args": prog_args,
         "rts_args": rts_args,
+        "frontend_opt": frontend_opt,
+        "jvm_heap": jvm_heap,
         "golden": golden_path.name if golden_path else generated_golden_name,
         "stdin": stdin_path.name if stdin_path is not None else (
             required_name if staged_stdin is not None else None),
@@ -2205,7 +2271,7 @@ def run_benchmark(
         if staged_stdin is not None:
             readable.append(staged_stdin)
         for fork in range(forks):
-            argv = [*jvm_argv(java, out_jar), *run_argv]
+            argv = [*jvm_argv(java, out_jar, jvm_heap), *run_argv]
             try:
                 rec, wall_ms = launch_program(
                     argv, readable=readable, stdin_path=staged_stdin,
@@ -2602,10 +2668,14 @@ def write_report(
     lines.append("")
     lines.append("Method: each benchmark compiles with native GHC `-O1` and with "
                  "the warm `FullBackendDriver` pipeline (`ghc-jvm-frontend` "
-                 "`--jstg-out` + batch JSTG compile + `package_self_contained_jar`); "
+                 "`--jstg-out` at `-O1` unless the `_FRONTEND_OPT_OVERRIDES` "
+                 "entry recorded per benchmark applies + batch JSTG compile + "
+                 "`package_self_contained_jar`); "
                  "both artifacts run inside `jvm_sandbox.launch` with "
                  "`agent_env.sanitize_env()` (`-Xrs -Dghcjvm.reexec.granted=1 "
-                 "`--enable-native-access=ALL-UNNAMED -Xmx1g`), program args from "
+                 "`--enable-native-access=ALL-UNNAMED`, heap `-Xmx1g` unless "
+                 "the `_JVM_HEAP_OVERRIDES` entry recorded per benchmark "
+                 "applies), program args from "
                  "`FAST_OPTS`/`NORM_OPTS` (+ non-RTS `PROG_ARGS` to both sides), "
                  "`+RTS ... -RTS` segments to the native binary only (no GHC RTS "
                  "flag surface exists on the JVM; the split is recorded per "
