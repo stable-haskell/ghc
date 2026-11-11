@@ -939,17 +939,12 @@ public final class Fiber implements Stack {
     }
     int refs = info.refSlots;
     int words = info.wordSlots;
-    if (refs < 0 || words < 0) {
+    // Overflow-safe: rsp >= 1 + refs is refs < rsp, so underflow is
+    // refs >= rsp with zero arithmetic (refs + 1 overflows at MAX_VALUE).
+    if (words < 0 || refs < 0 || words > wsp || refs >= rsp) {
       throw new IllegalStateException(
-          "popFrame: invalid slot counts (words " + words + ", refs " + refs + ")");
-    }
-    if (rsp < refs + 1) {
-      throw new IllegalStateException(
-          "popFrame: ref underflow (depth " + rsp + ", need " + (refs + 1) + ")");
-    }
-    if (wsp < words) {
-      throw new IllegalStateException(
-          "popFrame: word underflow (depth " + wsp + ", need " + words + ")");
+          "popFrame: underflow (depths w=" + wsp + " r=" + rsp
+              + ", need words " + words + " refs " + refs + ")");
     }
     rsp--;
     rs[rsp] = null;
@@ -966,17 +961,12 @@ public final class Fiber implements Stack {
     }
     int refs = info.refSlots;
     int words = info.wordSlots;
-    if (refs < 0 || words < 0) {
+    // Overflow-safe: rsp >= 1 + refs is refs < rsp, so underflow is
+    // refs >= rsp with zero arithmetic (refs + 1 overflows at MAX_VALUE).
+    if (words < 0 || refs < 0 || words > wsp || refs >= rsp) {
       throw new IllegalStateException(
-          "snapAndPop: invalid slot counts (words " + words + ", refs " + refs + ")");
-    }
-    if (rsp < refs + 1) {
-      throw new IllegalStateException(
-          "snapAndPop: ref underflow (depth " + rsp + ", need " + (refs + 1) + ")");
-    }
-    if (wsp < words) {
-      throw new IllegalStateException(
-          "snapAndPop: word underflow (depth " + wsp + ", need " + words + ")");
+          "snapAndPop: underflow (depths w=" + wsp + " r=" + rsp
+              + ", need words " + words + " refs " + refs + ")");
     }
     // Bulk segment slice (W5-3 async-unwind fast path): one range copy per
     // lane plus one null range for the popped refs. Slot order matches the

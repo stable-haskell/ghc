@@ -188,15 +188,25 @@ public final class Scheduler implements Waker {
   public final AsyncHarness async;
   public final SparkPool sparks;
   /**
-   * Live fibers plus retained-DONE fibers plus DONE fibers no collection has
-   * yet classified (shutdown outcomes; O2-6). A DONE fiber whose last
-   * published collection left it unretained is evicted eagerly by {@link
-   * #censusPublish}, so repeated {@link #censusEligibleSnapshot} scans stay
-   * proportional to live/retained threads and evicted fibers (referenced by
-   * nothing else) become GC-reclaimable. Never holds stale run-queue
-   * membership for evicted fibers (eviction dequeues).
+   * All fibers ever spawned (shutdown outcomes; O2-6): live fibers plus
+   * retained-DONE fibers plus DONE fibers no collection has yet classified.
+   * The registry is never pruned here: even a DONE fiber whose last
+   * published collection left it unretained stays captured (its holder may
+   * be resurrected later through a dying weak's finalizer closure, which
+   * resolves through the snapshot's administrative owner index). O(eligible)
+   * census scans read {@link #censusEligible}, never this list.
    */
   private final List<Fiber> registry = new ArrayList<>();
+  /**
+   * Census-eligible fibers in spawn order (W5-3): every fiber registered in
+   * {@link #registry} while eligible. A DONE fiber whose last published
+   * collection left it unretained is dropped here (kept in {@link
+   * #registry}); a later collection that retains it re-adds it. Guarded by
+   * {@link RtsLock#LOCK}. Read by {@link #censusEligibleSnapshot} so
+   * repeated {@code listThreads} scans stay proportional to
+   * live/retained threads, never to completed history.
+   */
+  private final ArrayList<Fiber> censusEligible = new ArrayList<>();
   /**
    * Program that owns this scheduler's run (Goal 0024 weak family).
    * Attached once by {@code Main} after link; the snapshot taker reads
@@ -224,9 +234,7 @@ public final class Scheduler implements Waker {
    * Identity-keyed (==, never equals); absent means eligible. Guarded by
    * {@link RtsLock#LOCK}. Never a pass root: {@link ThreadCensus} publishes
    * here, {@link ThreadObserveOps} reads through {@link
-   * #censusEligibleSnapshot}, and published-unretained DONE fibers are
-   * evicted from the registry by {@link #censusPublish} (never retained
-   * here or there).
+   * #censusEligibleSnapshot}, and the registry itself is never pruned.
    */
   private final Map<Fiber, Boolean> censusEligibility = new IdentityHashMap<>();
   /**
@@ -370,20 +378,15 @@ public final class Scheduler implements Waker {
    * M1 census accessor: spawn-ordered census-eligible fibers. Every
    * registered fiber starts eligible and all non-DONE fibers stay eligible;
    * only a DONE fiber whose last published collection left it unretained is
-   * excluded. Takes {@link RtsLock#LOCK}. The registry holds only live,
-   * retained-DONE, and not-yet-classified fibers ({@link #censusPublish}
-   * evicts published-unretained DONE fibers eagerly), so repeated scans are
-   * proportional to the eligible set, never to completed history.
+   * excluded. Takes {@link RtsLock#LOCK}; the registry is never pruned here.
+   * The snapshot copies {@link #censusEligible}, which only ever holds
+   * eligible fibers (a fiber that turned DONE since the last publication
+   * still reads eligible), so repeated scans are proportional to the
+   * eligible set, never to completed history.
    */
   List<Fiber> censusEligibleSnapshot() {
     synchronized (RtsLock.LOCK) {
-      ArrayList<Fiber> out = new ArrayList<>(registry.size());
-      for (Fiber f : registry) {
-        if (f.state != FiberState.DONE || censusEligibility.getOrDefault(f, Boolean.TRUE)) {
-          out.add(f);
-        }
-      }
-      return out;
+      return new ArrayList<>(censusEligible);
     }
   }
 
@@ -406,13 +409,11 @@ public final class Scheduler implements Waker {
    * true, a fiber captured non-DONE resets to eligible, and uncaptured fibers
    * keep their prior eligibility.
    *
-   * <p>W5-3 eager prune: a fiber captured DONE with {@code retained[i]} false
-   * is additionally evicted from the registry (plus its eligibility entry and
-   * any stale run-queue membership): it is semantically dead and published
-   * unretained, so no later census can list it and no census structure
-   * retains it (INV-HEAP-002/003: the census never confers liveness). The
-   * eviction is part of the same atomic section, so a superseded generation
-   * or failed validation still mutates nothing.
+   * <p>W5-3: the registry itself is never pruned (a DONE fiber published
+   * unretained stays captured so a later finalizer-resurrected holder still
+   * resolves through the snapshot owner index). Eligibility membership is
+   * rebuilt in place under the same atomic section, so a superseded
+   * generation or failed validation still mutates nothing.
    *
    * @return {@code true} exactly when the census changed
    * @throws NullPointerException when {@code snap} or {@code retained} is null
@@ -443,34 +444,18 @@ public final class Scheduler implements Waker {
           throw new IllegalArgumentException("censusPublish: null owner at " + i);
         }
         if (fibers.get(i).state == FiberState.DONE) {
-          if (retained[i]) {
-            censusEligibility.put(f, true);
-          } else {
-            evictDeadLocked(f);
-          }
+          censusEligibility.put(f, retained[i]);
         } else {
           censusEligibility.remove(f);
         }
       }
+      censusEligible.clear();
+      for (Fiber reg : registry) {
+        if (reg.state != FiberState.DONE || censusEligibility.getOrDefault(reg, Boolean.TRUE)) {
+          censusEligible.add(reg);
+        }
+      }
       return true;
-    }
-  }
-
-  /**
-   * Eager prune of one published-unretained DONE fiber (W5-3). Caller holds
-   * {@link RtsLock#LOCK}. Drops the registry entry, the eligibility entry
-   * (absent would read eligible, and a stale explicit-false key would
-   * strongly retain the fiber through the map), and any stale run-queue
-   * membership (DONE fibers are never re-enqueued: {@link #ready} refuses
-   * DONE, and migration never queues DONE). Idempotent: fibers already
-   * absent are simply unlinked.
-   */
-  private void evictDeadLocked(Fiber f) {
-    censusEligibility.remove(f);
-    registry.remove(f);
-    int q = f.runQueueCap;
-    if (q >= 0 && q < caps.size() && caps.get(q).runq.remove(f)) {
-      f.runQueueCap = -1;
     }
   }
 
@@ -586,6 +571,7 @@ public final class Scheduler implements Waker {
     synchronized (RtsLock.LOCK) {
       f.id = allocId();
       registry.add(f);
+      censusEligible.add(f);
       enqueueLocked(f);
       if (recordTrace) {
         trace.add("spawn " + f.id + " cap=" + cap);
@@ -629,6 +615,7 @@ public final class Scheduler implements Waker {
       f.id = allocId();
       f.threadId = ThreadId.forFiber(f);
       registry.add(f);
+      censusEligible.add(f);
     }
     return f;
   }
@@ -637,6 +624,7 @@ public final class Scheduler implements Waker {
     synchronized (RtsLock.LOCK) {
       f.state = FiberState.DONE;
       registry.remove(f);
+      censusEligible.remove(f);
     }
   }
 
@@ -732,6 +720,7 @@ public final class Scheduler implements Waker {
       f.id = allocId();
       f.threadId = ThreadId.forFiber(f);
       registry.add(f);
+      censusEligible.add(f);
       enqueueLocked(f);
       if (recordTrace) {
         trace.add("spawn " + f.id + " cap=" + cap);
@@ -781,6 +770,7 @@ public final class Scheduler implements Waker {
     synchronized (RtsLock.LOCK) {
       f.id = allocId();
       registry.add(f);
+      censusEligible.add(f);
       enqueueLocked(f);
       if (recordTrace) {
         trace.add("spawn " + f.id + " cap=" + cap);
@@ -2179,6 +2169,7 @@ public final class Scheduler implements Waker {
         fin.id = allocId();
         fin.threadId = ThreadId.forFiber(fin);
         registry.add(fin);
+        censusEligible.add(fin);
         enqueueLocked(fin);
         trace.add("spawn-weak-finalizer " + fin.id + " cap=0");
         spawned++;

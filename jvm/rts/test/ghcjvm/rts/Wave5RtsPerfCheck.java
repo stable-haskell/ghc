@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -154,6 +153,95 @@ public final class Wave5RtsPerfCheck {
     }
   }
 
+  private static boolean containsId(HsArray got, long id) {
+    for (int i = 0; i < got.length(); i++) {
+      if (((ThreadId) got.read(i)).id == id) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean containsHolder(HsArray got, ThreadId holder) {
+    for (int i = 0; i < got.length(); i++) {
+      if (got.read(i) == holder) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static Con intBox(long value) {
+    Info info = Info.constructor("Wave5RtsPerf.IntBox", 1, new byte[] {Abi.REP_INT});
+    return Con.make(info, new long[] {value}, new Object[0]);
+  }
+
+  /** Ordinary multi-slot frame (3W2R) for the async-update restore leg. */
+  private static final class Mixed extends Code {
+    static final Mixed CODE = new Mixed();
+    static final Info FRAME = Info.block(CODE, 0, Abi.FUNCTION, "w5-mixed", 0, 0, 3, 2);
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault("w5-mixed ran");
+    }
+
+    @Override
+    public Info info(int label) {
+      return FRAME;
+    }
+  }
+
+  /** Lower-frame canary (1W1R) below the update frame. */
+  private static final class Canary extends Code {
+    static final Canary CODE = new Canary();
+    static final Info FRAME = Info.block(CODE, 0, Abi.FUNCTION, "w5-canary", 0, 0, 1, 1);
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault("w5-canary ran");
+    }
+
+    @Override
+    public Info info(int label) {
+      return FRAME;
+    }
+  }
+
+  /** Never-entered thunk body for the async-update leg. */
+  private static final class UpdateeBody extends Code {
+    final Info self = Info.block(this, 0, Abi.THUNK, "w5-updatee", 0, 0, 0, 0);
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.fault("w5-updatee ran");
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Benign continuation for an unwind fiber's {@code next} (never runs). */
+  private static final class Nop extends Code {
+    private final Info self = Info.block(this, 0, Abi.FUNCTION, "<w5-next>", 0, 0, 0, 0);
+
+    Info entry() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
   // ---------------------------------------------------------- + census legs
 
   private static void spawnOrderAcrossCaps() {
@@ -221,72 +309,106 @@ public final class Wave5RtsPerfCheck {
 
   // ---------------------------------------------------------- + prune/timing
 
+  /**
+   * P1 finalizer-resurrected {@code ThreadId} regression plus the O(eligible)
+   * census timing leg. A DONE fiber's holder lives only inside a dying weak's
+   * finalizer closure during pass 1, so pass 1 publishes it unretained (and
+   * drops it from the census while the registry itself is never pruned);
+   * pass 2 roots the delivered finalizer action on a live fiber and must
+   * publish (not abort) with the DONE fiber re-listed. Repeated scans over
+   * 3000 unretained DONE fibers stay proportional to live threads.
+   */
   private static void deadHistoryPruned() throws Exception {
     Scheduler s = collectingScheduler(1);
+    int live = 5;
+    List<Fiber> keep = new ArrayList<>(live);
+    for (int i = 0; i < live; i++) {
+      keep.add(s.newFiber(0));
+    }
+    Fiber doneF = s.newFiber(0);
+    ThreadId holder = ThreadId.forFiber(doneF);
     int dead = 3000;
-    List<Fiber> all = new ArrayList<>(dead);
+    List<Fiber> filler = new ArrayList<>(dead);
     for (int i = 0; i < dead; i++) {
-      all.add(s.newFiber(0));
+      filler.add(s.newFiber(0));
+    }
+    // Dying weak: the key/value are rooted nowhere, while the finalizer
+    // action (a Pap, traced by the plain pass) captures the DONE holder.
+    Con key = intBox(0xD1E);
+    Con value = intBox(0xBEA7);
+    Info fun =
+        Info.blockWithFormal(Wide.CODE, 0, Abi.FUNCTION, "w5-finalizer-fun", 0, 0, 1, 0, 0);
+    Pap action = new Pap(Pap.descriptor("w5-finalizer"), fun, new long[0],
+        new Object[] {holder}, new byte[] {Abi.REP_REF}, 1);
+    Fiber mut = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    mut.pushInfo(Stop.frame(0, 1));
+    check("prune-mk", Weak.mk(mut, key, value, action) == Abi.RETURN, "mk refused");
+    doneF.state = FiberState.DONE;
+    s.block(doneF);
+    for (Fiber f : filler) {
+      f.state = FiberState.DONE;
+      s.block(f);
     }
     HsArray pre = ThreadObserveOps.listThreads(s);
-    check("prune-pre-listed", pre.length() == dead, "length=" + pre.length());
+    check("prune-pre-listed", pre.length() == live + 1 + dead, "length=" + pre.length());
     long t0 = System.nanoTime();
     int reps = 500;
     for (int k = 0; k < reps; k++) {
       HsArray got = ThreadObserveOps.listThreads(s);
-      if (got.length() != dead) {
+      if (got.length() != live + 1 + dead) {
         check("prune-pre-stable", false, "length=" + got.length());
         return;
       }
     }
     long beforeNs = System.nanoTime() - t0;
-    System.out.println("w5-census-before-ns " + beforeNs + " (reps=" + reps + " live=" + dead + ")");
-    WeakReference<Fiber> w0 = new WeakReference<>(all.get(0));
-    WeakReference<Fiber> w1 = new WeakReference<>(all.get(1));
-    WeakReference<Fiber> w2 = new WeakReference<>(all.get(2));
-    for (Fiber f : all) {
-      f.state = FiberState.DONE;
-      s.block(f);
-    }
-    pre = null;
-    all = null;
-    ThreadCensus.CollectResult r = ThreadCensus.collect(s, gateFiber());
-    check("prune-published", r.published() && !r.pass.aborted,
-        "outcome=" + r.outcome + " reason=" + r.reason);
+    System.out.println(
+        "w5-census-before-ns " + beforeNs + " (reps=" + reps + " live=" + (live + 1 + dead) + ")");
+    // Pass 1: the weak dies (its action is delivered, never traced as a
+    // root), so the DONE holder is unretained and leaves the census.
+    ThreadCensus.CollectResult r1 = ThreadCensus.collect(s, gateFiber());
+    check("prune-published", r1.published() && !r1.pass.aborted,
+        "outcome=" + r1.outcome + " reason=" + r1.reason);
+    check("prune-pass1-death", r1.pass.deaths == 1, "deaths=" + r1.pass.deaths);
     HsArray post = ThreadObserveOps.listThreads(s);
-    check("prune-post-empty", post.length() == 0, "length=" + post.length());
-    check("prune-registry-empty", s.fibersSnapshot().isEmpty(),
+    check("prune-post-live", post.length() == live, "length=" + post.length());
+    check("prune-excluded", !containsId(post, doneF.id), "doneF still listed");
+    check("prune-registry-kept", s.fibersSnapshot().size() == live + 1 + dead,
         "size=" + s.fibersSnapshot().size());
     long t1 = System.nanoTime();
     for (int k = 0; k < reps; k++) {
       HsArray got = ThreadObserveOps.listThreads(s);
-      if (got.length() != 0) {
+      if (got.length() != live) {
         check("prune-post-stable", false, "length=" + got.length());
         return;
       }
     }
     long afterNs = System.nanoTime() - t1;
-    System.out.println("w5-census-after-ns " + afterNs + " (reps=" + reps + " live=0)");
+    System.out.println("w5-census-after-ns " + afterNs + " (reps=" + reps + " live=" + live + ")");
     check("prune-faster", afterNs < beforeNs, beforeNs + " -> " + afterNs);
-    post = null;
-    // Drop the collection evidence: the pass snapshot strongly lists every
-    // captured fiber until released, which would mask a census leak.
-    r = null;
-    for (int i = 0; i < 100 && (w0.get() != null || w1.get() != null || w2.get() != null); i++) {
-      System.gc();
-      byte[] pressure = new byte[1 << 20];
-      if (pressure.length == 0) {
-        System.out.print("");
-      }
-      try {
-        Thread.sleep(5);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        break;
+    // Pass 2: the coordinator delivered the dying weak's finalizer action;
+    // root it on a live fiber (simulating the spawned finalizer fiber) and
+    // recollect. The holder must resolve through the kept registry and the
+    // DONE fiber must be re-listed, canonically.
+    Object delivered = null;
+    for (WeakTrace.Death d : r1.pass.deathRecords) {
+      if (d.action == action) {
+        delivered = d.action;
       }
     }
-    check("prune-gc-reclaimed", w0.get() == null && w1.get() == null && w2.get() == null,
-        "census still retains completed fibers");
+    check("prune-death-delivered", delivered != null, "finalizer action not delivered");
+    Fiber root = keep.get(0);
+    root.next = ReEnter.frame();
+    root.r[0] = delivered;
+    ThreadCensus.CollectResult r2 = ThreadCensus.collect(s, gateFiber());
+    check("prune-pass2-published", r2.published() && !r2.pass.aborted,
+        "outcome=" + r2.outcome + " reason=" + r2.reason);
+    HsArray relisted = ThreadObserveOps.listThreads(s);
+    check("prune-relisted", relisted.length() == live + 1
+        && containsHolder(relisted, holder), "length=" + relisted.length());
+    check("prune-canonical", ThreadId.forFiber(doneF) == holder && doneF.threadId == holder,
+        "holder not canonical");
+    check("prune-filler-excluded", !containsId(relisted, filler.get(0).id)
+        && !containsId(relisted, filler.get(dead - 1).id), "filler leaked back");
   }
 
   // ---------------------------------------------------------- + unwind legs
@@ -518,6 +640,108 @@ public final class Wave5RtsPerfCheck {
     }
   }
 
+  /**
+   * P2 async {@code UpdateFrame} snapshot restore plus mixed-slot ordering:
+   * an async unwind across an update frame captures the mixed-slot frames
+   * above it (3W2R, exact slot order) into an {@link ApStack} suspended on
+   * the thunk; re-entering the thunk restores them above a lower-frame
+   * canary without corrupting it.
+   */
+  private static void asyncUpdateMixedRestore() {
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    f.yieldToScheduler = false;
+    // New layout above the constructor-pushed Stop: Stop + canary(1W2R) +
+    // update(2R) + two mixed(3W3R) frames = 7W11R.
+    if (!f.reserve(7, 11)) {
+      check("mixed-reserve", false, "reserve failed: " + f.faultMessage());
+      return;
+    }
+    f.pushInfo(Stop.frame(0, 0));
+    long canWord = 0xC0CA0L;
+    Object canRef = new Object();
+    f.pushW(canWord);
+    f.pushR(canRef);
+    f.pushInfo(Canary.FRAME);
+    Thunk t = new Thunk(new UpdateeBody().self);
+    check("mixed-claim", t.tryClaimForTest(), "claim failed");
+    t.installUpdateFrameForTest(f);
+    Object rA0 = new Object();
+    Object rA1 = new Object();
+    Object rB0 = new Object();
+    Object rB1 = new Object();
+    f.pushW(0xA0L);
+    f.pushW(0xA1L);
+    f.pushW(0xA2L);
+    f.pushR(rA0);
+    f.pushR(rA1);
+    f.pushInfo(Mixed.FRAME);
+    f.pushW(0xB0L);
+    f.pushW(0xB1L);
+    f.pushW(0xB2L);
+    f.pushR(rB0);
+    f.pushR(rB1);
+    f.pushInfo(Mixed.FRAME);
+    Info nopEntry = new Nop().entry();
+    f.next = nopEntry;
+    f.raised = new HsException(HsException.USER, new Object());
+    f.deliveringAsync = true;
+    AsyncUnwind.run(f);
+    check("mixed-suspended", t.stateAcquire() == Thunk.INDIRECTION
+        && t.payload() instanceof ApStack, "state=" + t.stateAcquire());
+    ApStack ap = (ApStack) t.payload();
+    check("mixed-frames", ap.frameCount() == 3, "count=" + ap.frameCount());
+    ApStack.FrameSnap lower = ap.frames().get(0);
+    ApStack.FrameSnap upper = ap.frames().get(1);
+    ApStack.FrameSnap resume = ap.frames().get(2);
+    check("mixed-lower",
+        lower.info == Mixed.FRAME && lower.words.length == 3 && lower.refs.length == 2
+            && lower.words[0] == 0xA0L && lower.words[1] == 0xA1L && lower.words[2] == 0xA2L
+            && lower.refs[0] == rA0 && lower.refs[1] == rA1, "bad lower snap");
+    check("mixed-upper",
+        upper.info == Mixed.FRAME && upper.words.length == 3 && upper.refs.length == 2
+            && upper.words[0] == 0xB0L && upper.words[1] == 0xB1L && upper.words[2] == 0xB2L
+            && upper.refs[0] == rB0 && upper.refs[1] == rB1, "bad upper snap");
+    check("mixed-resume", resume.info == AsyncResume.frame(), "bad resume snap");
+    // Re-enter the suspended thunk on a fresh fiber carrying its own
+    // lower-frame canary; the restore must replay both mixed frames in
+    // exact slot order above the untouched canary.
+    Fiber g = new Fiber(Abi.DEFAULT_FUEL, 200000, false);
+    g.scheduler = s;
+    g.capId = 0;
+    g.pushInfo(Stop.frame(0, 0));
+    long gCanWord = 0x9CA4L;
+    Object gCanRef = new Object();
+    g.pushW(gCanWord);
+    g.pushR(gCanRef);
+    g.pushInfo(Canary.FRAME);
+    g.r[0] = t;
+    int entered = t.enter(g);
+    check("mixed-enter", entered == Abi.CONTINUE && g.next == ap.entry(),
+        "status=" + entered);
+    int restored = ap.entry().code.run(0, g);
+    check("mixed-restored", restored == Abi.RETURN, "status=" + restored);
+    // The trailing resume snap replays as a two-slot marker above the
+    // restored frames (S1-VT); pop through it to the upper mixed frame.
+    check("mixed-marker-info", g.popR() instanceof Info, "no resume marker");
+    check("mixed-marker-receiver", g.popR() == nopEntry, "bad resume receiver");
+    check("mixed-top", g.popR() == Mixed.FRAME, "top not upper mixed");
+    check("mixed-upper-refs", g.popR() == rB1 && g.popR() == rB0, "upper refs out of order");
+    check("mixed-upper-words",
+        g.popW() == 0xB2L && g.popW() == 0xB1L && g.popW() == 0xB0L, "upper words out of order");
+    check("mixed-lower-frame", g.popR() == Mixed.FRAME, "lower mixed missing");
+    check("mixed-lower-refs", g.popR() == rA1 && g.popR() == rA0, "lower refs out of order");
+    check("mixed-lower-words",
+        g.popW() == 0xA2L && g.popW() == 0xA1L && g.popW() == 0xA0L, "lower words out of order");
+    // The re-entry pushed its own UPDATE frame above the canary.
+    check("mixed-update", g.popR() == ThunkUpdate.frame() && g.popR() == t, "no update frame");
+    check("mixed-canary", g.popR() == Canary.FRAME && g.popR() == gCanRef
+        && g.popW() == gCanWord, "canary corrupted");
+    check("mixed-bottom",
+        g.stackDepthWords() == 0 && g.stackDepthRefs() == 1 && g.topInfo() != null,
+        "w=" + g.stackDepthWords() + " r=" + g.stackDepthRefs());
+  }
+
   // ---------------------------------------------------------- - failure legs
 
   private static void stmRetryBypass() {
@@ -653,6 +877,61 @@ public final class Wave5RtsPerfCheck {
     check("under-roundtrip",
         f.stackDepthRefs() == refsBefore - 3 && f.stackDepthWords() == wordsBefore - 2,
         "refs=" + f.stackDepthRefs() + " words=" + f.stackDepthWords());
+    overflowGuardsUnmutated();
+  }
+
+  /**
+   * P2 overflow-safe underflow guards: {@code Integer.MAX_VALUE} slot counts
+   * must throw (never wrap past the guard) and leave the stack untouched.
+   */
+  private static void overflowGuardsUnmutated() {
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    if (!f.reserve(3, 3)) {
+      check("huge-reserve", false, "reserve failed");
+      return;
+    }
+    Object a = new Object();
+    Object b = new Object();
+    f.pushW(11L);
+    f.pushW(22L);
+    f.pushR(a);
+    f.pushR(b);
+    f.pushInfo(Wide.FRAME);
+    Info huge = Info.block(Wide.CODE, 0, Abi.FUNCTION, "w5-huge", 0, 0,
+        Integer.MAX_VALUE, Integer.MAX_VALUE);
+    Info hugeWords = Info.block(Wide.CODE, 0, Abi.FUNCTION, "w5-huge-words", 0, 0,
+        Integer.MAX_VALUE, 0);
+    Info hugeRefs = Info.block(Wide.CODE, 0, Abi.FUNCTION, "w5-huge-refs", 0, 0,
+        0, Integer.MAX_VALUE);
+    checkHugeUnmutated(f, "huge-popframe", () -> f.popFrame(huge));
+    checkHugeUnmutated(f, "huge-popframe-words", () -> f.popFrame(hugeWords));
+    checkHugeUnmutated(f, "huge-popframe-refs", () -> f.popFrame(hugeRefs));
+    checkHugeUnmutated(f, "huge-snap", () -> { f.snapAndPop(huge); });
+    checkHugeUnmutated(f, "huge-snap-words", () -> { f.snapAndPop(hugeWords); });
+    checkHugeUnmutated(f, "huge-snap-refs", () -> { f.snapAndPop(hugeRefs); });
+    checkHugeUnmutated(f, "huge-discard-words", () -> f.discardWords(Integer.MAX_VALUE));
+    checkHugeUnmutated(f, "huge-discard-refs", () -> f.discardRefs(Integer.MAX_VALUE));
+    // The stack survived every refusal: the original frame still pops clean.
+    f.popFrame(Wide.FRAME);
+    check("huge-intact",
+        f.stackDepthWords() == 0 && f.stackDepthRefs() == 0, "moved");
+  }
+
+  private static void checkHugeUnmutated(Fiber f, String name, Runnable body) {
+    int words = f.stackDepthWords();
+    int refs = f.stackDepthRefs();
+    Info top = f.topInfo();
+    try {
+      body.run();
+    } catch (IllegalStateException expected) {
+      check(name, f.stackDepthWords() == words && f.stackDepthRefs() == refs
+          && f.topInfo() == top, "mutated: " + expected);
+      return;
+    } catch (Throwable t) {
+      check(name, false, "wrong throw: " + t);
+      return;
+    }
+    check(name, false, "no throw");
   }
 
   // ---------------------------------------------------------- main
@@ -666,6 +945,7 @@ public final class Wave5RtsPerfCheck {
     underflowSyncUnwind();
     maskRestored();
     updateFrameSync();
+    asyncUpdateMixedRestore();
     stmRetryBypass();
     maskedAsyncStaysQueued();
     underflowThrows();
