@@ -742,12 +742,13 @@ public final class Wave7UnwindAndJarReadPerfCheck {
       }
     } else {
       String javacBin = Path.of(System.getProperty("java.home"), "bin", "javac").toString();
+      Path javacLog = work.resolve("javac.log");
       Process proc =
           new ProcessBuilder(new String[] {javacBin, "-cp", classpath, "-d",
                   out.toString(), src.toString()})
               .redirectErrorStream(true)
+              .redirectOutput(javacLog.toFile())
               .start();
-      String log = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
       boolean finished =
           proc.waitFor(5, java.util.concurrent.TimeUnit.MINUTES);
       if (!finished) {
@@ -755,6 +756,7 @@ public final class Wave7UnwindAndJarReadPerfCheck {
         check(tag + " ephemeral compiles", false, "javac child timed out");
         return null;
       }
+      String log = Files.readString(javacLog, StandardCharsets.UTF_8);
       if (proc.exitValue() != 0) {
         check(tag + " ephemeral compiles", false, log);
         return null;
