@@ -1154,6 +1154,60 @@ public final class BigNatOps {
 
   /** Unsigned view of a 64-bit word as a non-negative {@link BigInteger}. */
   private static BigInteger unsigned(long w) {
+    return unsignedWordToBigInteger(w);
+  }
+
+  // ------------------------------------------------- Integer/Natural/Show
+  //
+  // PERF-WAVE W6-1: lifted {@code Integer}/{@code Natural}/Show workers over
+  // evaluated constructor closures (INV-STACK-001: never enter or force).
+  //
+  // <p>Representation contract (P1):
+  // <ul>
+  //   <li>{@code IS(long)}: {@link Con.W1} tag 1, signed 64-bit.</li>
+  //   <li>{@code IP(ByteArray)}/{@code IN(ByteArray)}: {@link Con.R1} tags
+  //       2/3, canonical non-zero magnitudes (negated for {@code IN}).</li>
+  //   <li>{@code NS(long)}: {@link Con.W1} tag 1, UNSIGNED 64-bit.</li>
+  //   <li>{@code NB(ByteArray)}: {@link Con.R1} tag 2, canonical
+  //       non-zero magnitude.</li>
+  // </ul>
+  //
+  // <p>Every worker below takes already-extracted arguments, installs results
+  // into the fiber registers and returns {@code true} when handled. A
+  // {@code false} return leaves the registers untouched so the entry block
+  // falls through to the normal STG body (unevaluated/div-by-zero/underflow
+  // legs raise exactly as before).
+
+  /**
+   * Follow INDIRECTION-only {@link Thunk} chains to an evaluated {@link Con}.
+   * Only {@link Thunk#INDIRECTION} states are followed (bounded to 64 hops
+   * against cycles); UNEVALUATED and BLACKHOLE thunks, {@link Pap} closures
+   * and every other carrier yield {@code null}. Never enters or mutates.
+   */
+  public static Con unwrapEvaluatedCon(Object obj) {
+    Object cur = obj;
+    for (int i = 0; i < 64; i++) {
+      if (cur instanceof Con c) {
+        return c;
+      }
+      if (cur instanceof Thunk t) {
+        if (t.stateAcquire() != Thunk.INDIRECTION) {
+          return null;
+        }
+        Object p = t.payload();
+        if (p == null) {
+          return null;
+        }
+        cur = p;
+        continue;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /** Unsigned view of a 64-bit word as a non-negative {@link BigInteger}. */
+  public static BigInteger unsignedWordToBigInteger(long w) {
     if (w >= 0L) {
       return BigInteger.valueOf(w);
     }
@@ -1162,5 +1216,1195 @@ public final class BigNatOps {
       be[k] = (byte) (w >>> (56 - 8 * k));
     }
     return new BigInteger(1, be);
+  }
+
+  /** Evaluated {@code Integer} value, or {@code null} for any invalid shape. */
+  private static BigInteger integerValue(Object obj) {
+    Con c = unwrapEvaluatedCon(obj);
+    if (c == null || c.info == null) {
+      return null;
+    }
+    if (c instanceof Con.W1 w) {
+      if (c.info.tag != 1) {
+        return null;
+      }
+      return BigInteger.valueOf(w.w0);
+    }
+    if (c instanceof Con.R1 r) {
+      int tag = c.info.tag;
+      if ((tag != 2 && tag != 3) || !(r.r0 instanceof ByteArray ba)) {
+        return null;
+      }
+      if (ba.length() == 0 || (ba.length() & 7) != 0) {
+        return null;
+      }
+      BigInteger mag = toBigInteger(ba);
+      if (mag.signum() == 0) {
+        return null;
+      }
+      return tag == 2 ? mag : mag.negate();
+    }
+    return null;
+  }
+
+  /** Evaluated {@code Natural} value, or {@code null} for any invalid shape. */
+  private static BigInteger naturalValue(Object obj) {
+    Con c = unwrapEvaluatedCon(obj);
+    if (c == null || c.info == null) {
+      return null;
+    }
+    if (c instanceof Con.W1 w) {
+      if (c.info.tag != 1) {
+        return null;
+      }
+      return unsignedWordToBigInteger(w.w0);
+    }
+    if (c instanceof Con.R1 r) {
+      if (c.info.tag != 2 || !(r.r0 instanceof ByteArray ba)) {
+        return null;
+      }
+      if (ba.length() == 0 || (ba.length() & 7) != 0) {
+        return null;
+      }
+      BigInteger mag = toBigInteger(ba);
+      if (mag.signum() == 0) {
+        return null;
+      }
+      return mag;
+    }
+    return null;
+  }
+
+  /** Evaluated {@code IS} payload, or {@code null} when not an {@code IS}. */
+  private static Long isPayload(Object obj) {
+    Con c = unwrapEvaluatedCon(obj);
+    if (c instanceof Con.W1 w && c.info != null && c.info.tag == 1) {
+      return w.w0;
+    }
+    return null;
+  }
+
+  /** True when an {@code IP}/{@code IN}/{@code NB} limb array is oversized. */
+  private static boolean limbsTooBig(Object obj, int maxBytes) {
+    Con c = unwrapEvaluatedCon(obj);
+    if (c instanceof Con.R1 r && r.r0 instanceof ByteArray ba) {
+      return ba.length() > maxBytes;
+    }
+    return false;
+  }
+
+  /** Charge one freshly allocated constructor against the running fiber. */
+  private static void chargeCon(Fiber f, Info info) {
+    if (info.heapInfo() != null) {
+      AllocationCharge.chargeAfterSuccess(f, 8L * HeapClosureOps.constructorSizeWords(info));
+    }
+  }
+
+  /**
+   * Canonical {@code Integer} for {@code val}: {@code IS} when
+   * {@code bitLength <= 63} (covers {@code Long.MIN_VALUE..Long.MAX_VALUE}
+   * inclusive), else {@code IP}/{@code IN} over the canonical magnitude.
+   */
+  public static Con packInteger(Fiber f, BigInteger val, Info infoIS, Info infoIP, Info infoIN) {
+    if (val.bitLength() <= 63) {
+      Con c = new Con.W1(infoIS, val.longValue());
+      chargeCon(f, infoIS);
+      return c;
+    }
+    if (val.signum() > 0) {
+      Con c = new Con.R1(infoIP, fromBigInteger(val));
+      chargeCon(f, infoIP);
+      return c;
+    }
+    Con c = new Con.R1(infoIN, fromBigInteger(val.negate()));
+    chargeCon(f, infoIN);
+    return c;
+  }
+
+  /**
+   * Canonical {@code Natural} for a non-negative {@code val}: {@code NS} when
+   * {@code bitLength <= 64}, else {@code NB} over the canonical limbs.
+   */
+  public static Con packNatural(Fiber f, BigInteger val, Info infoNS, Info infoNB) {
+    if (val.signum() < 0) {
+      throw new IllegalArgumentException("Natural magnitude must be non-negative");
+    }
+    if (val.bitLength() <= 64) {
+      Con c = new Con.W1(infoNS, val.longValue());
+      chargeCon(f, infoNS);
+      return c;
+    }
+    Con c = new Con.R1(infoNB, fromBigInteger(val));
+    chargeCon(f, infoNB);
+    return c;
+  }
+
+  // ---------------------------------------------------------------- Integer
+
+  /** {@code integerAdd} with a 64-bit {@code IS}+{@code IS} fast path. */
+  public static boolean integerAdd(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      try {
+        Con c = new Con.W1(infoIS, Math.addExact(x, y));
+        chargeCon(f, infoIS);
+        f.r[0] = c;
+        return true;
+      } catch (ArithmeticException overflow) {
+        // Fall through to BigInteger.
+      }
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.add(bv), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerSub} with a 64-bit {@code IS}-{@code IS} fast path. */
+  public static boolean integerSub(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      try {
+        Con c = new Con.W1(infoIS, Math.subtractExact(x, y));
+        chargeCon(f, infoIS);
+        f.r[0] = c;
+        return true;
+      } catch (ArithmeticException overflow) {
+        // Fall through to BigInteger.
+      }
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.subtract(bv), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerMul} with a 64-bit {@code IS}*{@code IS} fast path. */
+  public static boolean integerMul(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      try {
+        Con c = new Con.W1(infoIS, Math.multiplyExact(x, y));
+        chargeCon(f, infoIS);
+        f.r[0] = c;
+        return true;
+      } catch (ArithmeticException overflow) {
+        // Fall through to BigInteger.
+      }
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.multiply(bv), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerQuot} (truncation toward zero); {@code false} on divisor 0. */
+  public static boolean integerQuot(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      if (y == 0L) {
+        return false;
+      }
+      if (x != Long.MIN_VALUE || y != -1L) {
+        Con c = new Con.W1(infoIS, x / y);
+        chargeCon(f, infoIS);
+        f.r[0] = c;
+        return true;
+      }
+      // MIN_VALUE / -1 overflows long: BigInteger yields IP(2^63).
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.divide(bv), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerRem} (truncation toward zero); {@code false} on divisor 0. */
+  public static boolean integerRem(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      if (y == 0L) {
+        return false;
+      }
+      Con c = new Con.W1(infoIS, x % y);
+      chargeCon(f, infoIS);
+      f.r[0] = c;
+      return true;
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.remainder(bv), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerDiv} (floor toward negative infinity); {@code false} on divisor 0. */
+  public static boolean integerDiv(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      if (y == 0L) {
+        return false;
+      }
+      if (x != Long.MIN_VALUE || y != -1L) {
+        Con c = new Con.W1(infoIS, Math.floorDiv(x, y));
+        chargeCon(f, infoIS);
+        f.r[0] = c;
+        return true;
+      }
+      // floor(-2^63 / -1) is 2^63: an IP, via BigInteger.
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return false;
+    }
+    f.r[0] = packInteger(f, divFloor(av, bv), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerMod} (floor toward negative infinity); {@code false} on divisor 0. */
+  public static boolean integerMod(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      if (y == 0L) {
+        return false;
+      }
+      Con c = new Con.W1(infoIS, Math.floorMod(x, y));
+      chargeCon(f, infoIS);
+      f.r[0] = c;
+      return true;
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return false;
+    }
+    f.r[0] = packInteger(f, modFloor(av, bv), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** Truncating {@code (q, r)} pair for {@code quot}/{@code rem}. */
+  private static BigInteger[] quotRemTrunc(BigInteger av, BigInteger bv) {
+    return av.divideAndRemainder(bv);
+  }
+
+  /** Flooring {@code (q, r)} pair for {@code div}/{@code mod}. */
+  private static BigInteger[] divModFloor(BigInteger av, BigInteger bv) {
+    BigInteger[] qr = av.divideAndRemainder(bv);
+    BigInteger q = qr[0];
+    BigInteger r = qr[1];
+    if (r.signum() != 0 && ((r.signum() < 0) != (bv.signum() < 0))) {
+      q = q.subtract(BigInteger.ONE);
+      r = r.add(bv);
+    }
+    return new BigInteger[] {q, r};
+  }
+
+  private static BigInteger divFloor(BigInteger av, BigInteger bv) {
+    return divModFloor(av, bv)[0];
+  }
+
+  private static BigInteger modFloor(BigInteger av, BigInteger bv) {
+    return divModFloor(av, bv)[1];
+  }
+
+  /**
+   * {@code integerQuotRem#} (truncation): quotient in {@code f.r[0]},
+   * remainder in {@code f.r[1]}; {@code false} on divisor 0.
+   */
+  public static boolean integerQuotRem(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      if (y == 0L) {
+        return false;
+      }
+      if (x != Long.MIN_VALUE || y != -1L) {
+        Con q = new Con.W1(infoIS, x / y);
+        chargeCon(f, infoIS);
+        Con r = new Con.W1(infoIS, x % y);
+        chargeCon(f, infoIS);
+        f.r[0] = q;
+        f.r[1] = r;
+        return true;
+      }
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return false;
+    }
+    BigInteger[] qr = quotRemTrunc(av, bv);
+    f.r[0] = packInteger(f, qr[0], infoIS, infoIP, infoIN);
+    f.r[1] = packInteger(f, qr[1], infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /**
+   * {@code integerDivMod#} (floor): quotient in {@code f.r[0]}, remainder in
+   * {@code f.r[1]}; {@code false} on divisor 0.
+   */
+  public static boolean integerDivMod(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      if (y == 0L) {
+        return false;
+      }
+      if (x != Long.MIN_VALUE || y != -1L) {
+        Con q = new Con.W1(infoIS, Math.floorDiv(x, y));
+        chargeCon(f, infoIS);
+        Con r = new Con.W1(infoIS, Math.floorMod(x, y));
+        chargeCon(f, infoIS);
+        f.r[0] = q;
+        f.r[1] = r;
+        return true;
+      }
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return false;
+    }
+    BigInteger[] qr = divModFloor(av, bv);
+    f.r[0] = packInteger(f, qr[0], infoIS, infoIP, infoIN);
+    f.r[1] = packInteger(f, qr[1], infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerGcd}: always non-negative. */
+  public static boolean integerGcd(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.gcd(bv), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerLcm}: {@code 0} when either side is zero. */
+  public static boolean integerLcm(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    BigInteger lcm;
+    if (av.signum() == 0 || bv.signum() == 0) {
+      lcm = BigInteger.ZERO;
+    } else {
+      lcm = av.abs().divide(av.gcd(bv)).multiply(bv.abs());
+    }
+    f.r[0] = packInteger(f, lcm, infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerAnd}: two's-complement infinite bitwise AND. */
+  public static boolean integerAnd(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.and(bv), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerOr}: two's-complement infinite bitwise OR. */
+  public static boolean integerOr(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.or(bv), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerXor}: two's-complement infinite bitwise XOR. */
+  public static boolean integerXor(
+      Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.xor(bv), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerNegate}. */
+  public static boolean integerNegate(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
+    BigInteger av = integerValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.negate(), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerAbs}. */
+  public static boolean integerAbs(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
+    BigInteger av = integerValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.abs(), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerSignum}: {@code -1}, {@code 0} or {@code 1} as {@code IS}. */
+  public static boolean integerSignum(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
+    BigInteger av = integerValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, BigInteger.valueOf(av.signum()), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerComplement}: two's-complement infinite bitwise NOT. */
+  public static boolean integerComplement(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
+    BigInteger av = integerValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.not(), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerSqr}. */
+  public static boolean integerSqr(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
+    BigInteger av = integerValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.multiply(av), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /**
+   * {@code integerShiftL#}: arithmetic shift left; {@code false} when the
+   * unsigned shift count exceeds 65536.
+   */
+  public static boolean integerShiftL(
+      Fiber f, Object a, long n, Info infoIS, Info infoIP, Info infoIN) {
+    if (Long.compareUnsigned(n, 65536L) > 0) {
+      return false;
+    }
+    BigInteger av = integerValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.shiftLeft((int) n), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /**
+   * {@code integerShiftR#}: arithmetic shift right (floor for negatives);
+   * {@code false} when the unsigned shift count exceeds 65536.
+   */
+  public static boolean integerShiftR(
+      Fiber f, Object a, long n, Info infoIS, Info infoIP, Info infoIN) {
+    if (Long.compareUnsigned(n, 65536L) > 0) {
+      return false;
+    }
+    BigInteger av = integerValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.r[0] = packInteger(f, av.shiftRight((int) n), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  /** {@code integerEq#}: {@code Int#} {@code 1}/{@code 0} in {@code f.w[0]}. */
+  public static boolean integerEq(Fiber f, Object a, Object b) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      f.w[0] = x.longValue() == y.longValue() ? 1L : 0L;
+      return true;
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.w[0] = av.equals(bv) ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code integerNe#}. */
+  public static boolean integerNe(Fiber f, Object a, Object b) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      f.w[0] = x.longValue() != y.longValue() ? 1L : 0L;
+      return true;
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.w[0] = av.equals(bv) ? 0L : 1L;
+    return true;
+  }
+
+  /** {@code integerLt#}. */
+  public static boolean integerLt(Fiber f, Object a, Object b) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      f.w[0] = x < y ? 1L : 0L;
+      return true;
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.w[0] = av.compareTo(bv) < 0 ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code integerLe#}. */
+  public static boolean integerLe(Fiber f, Object a, Object b) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      f.w[0] = x <= y ? 1L : 0L;
+      return true;
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.w[0] = av.compareTo(bv) <= 0 ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code integerGt#}. */
+  public static boolean integerGt(Fiber f, Object a, Object b) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      f.w[0] = x > y ? 1L : 0L;
+      return true;
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.w[0] = av.compareTo(bv) > 0 ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code integerGe#}. */
+  public static boolean integerGe(Fiber f, Object a, Object b) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    if (x != null && y != null) {
+      f.w[0] = x >= y ? 1L : 0L;
+      return true;
+    }
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.w[0] = av.compareTo(bv) >= 0 ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code integerEq} (boxed {@code Bool}). */
+  public static boolean integerEqBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = av.equals(bv) ? trueCon : falseCon;
+    return true;
+  }
+
+  /** {@code integerNe} (boxed {@code Bool}). */
+  public static boolean integerNeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = av.equals(bv) ? falseCon : trueCon;
+    return true;
+  }
+
+  /** {@code integerLt} (boxed {@code Bool}). */
+  public static boolean integerLtBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = av.compareTo(bv) < 0 ? trueCon : falseCon;
+    return true;
+  }
+
+  /** {@code integerLe} (boxed {@code Bool}). */
+  public static boolean integerLeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = av.compareTo(bv) <= 0 ? trueCon : falseCon;
+    return true;
+  }
+
+  /** {@code integerGt} (boxed {@code Bool}). */
+  public static boolean integerGtBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = av.compareTo(bv) > 0 ? trueCon : falseCon;
+    return true;
+  }
+
+  /** {@code integerGe} (boxed {@code Bool}). */
+  public static boolean integerGeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    BigInteger av = integerValue(a);
+    BigInteger bv = integerValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = av.compareTo(bv) >= 0 ? trueCon : falseCon;
+    return true;
+  }
+
+  /** {@code integerCompare} (boxed {@code Ordering}). */
+  public static boolean integerCompare(
+      Fiber f, Object a, Object b, Object ltCon, Object eqCon, Object gtCon) {
+    Long x = isPayload(a);
+    Long y = isPayload(b);
+    int c;
+    if (x != null && y != null) {
+      c = Long.compare(x, y);
+    } else {
+      BigInteger av = integerValue(a);
+      BigInteger bv = integerValue(b);
+      if (av == null || bv == null) {
+        return false;
+      }
+      c = av.compareTo(bv);
+    }
+    f.r[0] = c < 0 ? ltCon : (c == 0 ? eqCon : gtCon);
+    return true;
+  }
+
+  /** {@code integerToInt#}: low 64 bits, reinterpreted signed. */
+  public static boolean integerToInt(Fiber f, Object a) {
+    BigInteger av = integerValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.w[0] = av.longValue();
+    return true;
+  }
+
+  /** {@code integerToWord#}: low 64 bits. */
+  public static boolean integerToWord(Fiber f, Object a) {
+    BigInteger av = integerValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.w[0] = av.longValue();
+    return true;
+  }
+
+  /** {@code integerFromWord#}: the unsigned word as a canonical Integer. */
+  public static boolean integerFromWord(Fiber f, long w, Info infoIS, Info infoIP, Info infoIN) {
+    f.r[0] = packInteger(f, unsignedWordToBigInteger(w), infoIS, infoIP, infoIN);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- Natural
+
+  /** {@code naturalAdd}. */
+  public static boolean naturalAdd(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = packNatural(f, av.add(bv), infoNS, infoNB);
+    return true;
+  }
+
+  /**
+   * {@code naturalSubUnsafe}: {@code false} when {@code x < y} so STG raises.
+   */
+  public static boolean naturalSubUnsafe(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null || av.compareTo(bv) < 0) {
+      return false;
+    }
+    f.r[0] = packNatural(f, av.subtract(bv), infoNS, infoNB);
+    return true;
+  }
+
+  /**
+   * {@code naturalSubThrow}: {@code false} when {@code x < y} so STG raises
+   * the exact underflow exception.
+   */
+  public static boolean naturalSubThrow(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    return naturalSubUnsafe(f, a, b, infoNS, infoNB);
+  }
+
+  /** {@code naturalMul}. */
+  public static boolean naturalMul(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = packNatural(f, av.multiply(bv), infoNS, infoNB);
+    return true;
+  }
+
+  /** {@code naturalQuot}: {@code false} on divisor 0. */
+  public static boolean naturalQuot(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return false;
+    }
+    f.r[0] = packNatural(f, av.divide(bv), infoNS, infoNB);
+    return true;
+  }
+
+  /** {@code naturalRem}: {@code false} on divisor 0. */
+  public static boolean naturalRem(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return false;
+    }
+    f.r[0] = packNatural(f, av.remainder(bv), infoNS, infoNB);
+    return true;
+  }
+
+  /**
+   * {@code naturalQuotRem#}: quotient in {@code f.r[0]}, remainder in
+   * {@code f.r[1]}; {@code false} on divisor 0.
+   */
+  public static boolean naturalQuotRem(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null || bv.signum() == 0) {
+      return false;
+    }
+    BigInteger[] qr = av.divideAndRemainder(bv);
+    f.r[0] = packNatural(f, qr[0], infoNS, infoNB);
+    f.r[1] = packNatural(f, qr[1], infoNS, infoNB);
+    return true;
+  }
+
+  /** {@code naturalGcd}. */
+  public static boolean naturalGcd(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = packNatural(f, av.gcd(bv), infoNS, infoNB);
+    return true;
+  }
+
+  /** {@code naturalLcm}: {@code 0} when either side is zero. */
+  public static boolean naturalLcm(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    BigInteger lcm;
+    if (av.signum() == 0 || bv.signum() == 0) {
+      lcm = BigInteger.ZERO;
+    } else {
+      lcm = av.divide(av.gcd(bv)).multiply(bv);
+    }
+    f.r[0] = packNatural(f, lcm, infoNS, infoNB);
+    return true;
+  }
+
+  /** {@code naturalAnd}. */
+  public static boolean naturalAnd(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = packNatural(f, av.and(bv), infoNS, infoNB);
+    return true;
+  }
+
+  /** {@code naturalOr}. */
+  public static boolean naturalOr(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = packNatural(f, av.or(bv), infoNS, infoNB);
+    return true;
+  }
+
+  /** {@code naturalXor}. */
+  public static boolean naturalXor(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = packNatural(f, av.xor(bv), infoNS, infoNB);
+    return true;
+  }
+
+  /** {@code naturalSqr}. */
+  public static boolean naturalSqr(Fiber f, Object a, Info infoNS, Info infoNB) {
+    BigInteger av = naturalValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.r[0] = packNatural(f, av.multiply(av), infoNS, infoNB);
+    return true;
+  }
+
+  /** {@code naturalSignum}: {@code 0} for zero, else {@code 1}. */
+  public static boolean naturalSignum(Fiber f, Object a, Info infoNS, Info infoNB) {
+    BigInteger av = naturalValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.r[0] = packNatural(f, av.signum() == 0 ? BigInteger.ZERO : BigInteger.ONE, infoNS, infoNB);
+    return true;
+  }
+
+  /**
+   * {@code naturalShiftL#}; {@code false} when the unsigned shift count
+   * exceeds 65536.
+   */
+  public static boolean naturalShiftL(Fiber f, Object a, long n, Info infoNS, Info infoNB) {
+    if (Long.compareUnsigned(n, 65536L) > 0) {
+      return false;
+    }
+    BigInteger av = naturalValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.r[0] = packNatural(f, av.shiftLeft((int) n), infoNS, infoNB);
+    return true;
+  }
+
+  /**
+   * {@code naturalShiftR#}; {@code false} when the unsigned shift count
+   * exceeds 65536.
+   */
+  public static boolean naturalShiftR(Fiber f, Object a, long n, Info infoNS, Info infoNB) {
+    if (Long.compareUnsigned(n, 65536L) > 0) {
+      return false;
+    }
+    BigInteger av = naturalValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.r[0] = packNatural(f, av.shiftRight((int) n), infoNS, infoNB);
+    return true;
+  }
+
+  /** {@code naturalEq#}: {@code 1}/{@code 0} in {@code f.w[0]}. */
+  public static boolean naturalEq(Fiber f, Object a, Object b) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.w[0] = av.equals(bv) ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code naturalNe#}. */
+  public static boolean naturalNe(Fiber f, Object a, Object b) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.w[0] = av.equals(bv) ? 0L : 1L;
+    return true;
+  }
+
+  /** {@code naturalLt#}. */
+  public static boolean naturalLt(Fiber f, Object a, Object b) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.w[0] = av.compareTo(bv) < 0 ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code naturalLe#}. */
+  public static boolean naturalLe(Fiber f, Object a, Object b) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.w[0] = av.compareTo(bv) <= 0 ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code naturalGt#}. */
+  public static boolean naturalGt(Fiber f, Object a, Object b) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.w[0] = av.compareTo(bv) > 0 ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code naturalGe#}. */
+  public static boolean naturalGe(Fiber f, Object a, Object b) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.w[0] = av.compareTo(bv) >= 0 ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code naturalEq} (boxed {@code Bool}). */
+  public static boolean naturalEqBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = av.equals(bv) ? trueCon : falseCon;
+    return true;
+  }
+
+  /** {@code naturalNe} (boxed {@code Bool}). */
+  public static boolean naturalNeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = av.equals(bv) ? falseCon : trueCon;
+    return true;
+  }
+
+  /** {@code naturalLt} (boxed {@code Bool}). */
+  public static boolean naturalLtBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = av.compareTo(bv) < 0 ? trueCon : falseCon;
+    return true;
+  }
+
+  /** {@code naturalLe} (boxed {@code Bool}). */
+  public static boolean naturalLeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = av.compareTo(bv) <= 0 ? trueCon : falseCon;
+    return true;
+  }
+
+  /** {@code naturalGt} (boxed {@code Bool}). */
+  public static boolean naturalGtBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = av.compareTo(bv) > 0 ? trueCon : falseCon;
+    return true;
+  }
+
+  /** {@code naturalGe} (boxed {@code Bool}). */
+  public static boolean naturalGeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    BigInteger av = naturalValue(a);
+    BigInteger bv = naturalValue(b);
+    if (av == null || bv == null) {
+      return false;
+    }
+    f.r[0] = av.compareTo(bv) >= 0 ? trueCon : falseCon;
+    return true;
+  }
+
+  /** {@code naturalToWord#}: low 64 bits. */
+  public static boolean naturalToWord(Fiber f, Object a) {
+    BigInteger av = naturalValue(a);
+    if (av == null) {
+      return false;
+    }
+    f.w[0] = av.longValue();
+    return true;
+  }
+
+  /** {@code naturalFromWord#}: every 64-bit pattern is a valid {@code NS}. */
+  public static boolean naturalFromWord(Fiber f, long w, Info infoNS) {
+    Con c = new Con.W1(infoNS, w);
+    chargeCon(f, infoNS);
+    f.r[0] = c;
+    return true;
+  }
+
+  // --------------------------------------------- BigNat boxed comparisons
+
+  /**
+   * {@code bigNatCompare} (boxed {@code Ordering}): canonical unsigned
+   * comparison of two {@code BigNat#} values.
+   */
+  public static boolean bigNatCompare(
+      Fiber f, ByteArray av, ByteArray bv, Object ltCon, Object eqCon, Object gtCon) {
+    int c = compareByteArrays(av, bv);
+    f.r[0] = c < 0 ? ltCon : (c == 0 ? eqCon : gtCon);
+    return true;
+  }
+
+  /**
+   * {@code bigNatCompareWord#} (boxed {@code Ordering}): canonical unsigned
+   * comparison of a {@code BigNat#} against one unsigned word.
+   */
+  public static boolean bigNatCompareWord(
+      Fiber f, ByteArray av, long w, Object ltCon, Object eqCon, Object gtCon) {
+    int n = nLimbs(av);
+    int c;
+    if (n == 0) {
+      c = -1;
+    } else if (n > 1) {
+      c = 1;
+    } else {
+      c = Long.compareUnsigned(av.readInt64(0), w);
+    }
+    f.r[0] = c < 0 ? ltCon : (c == 0 ? eqCon : gtCon);
+    return true;
+  }
+
+  // ------------------------------------------------------------------ Show
+
+  /** One decimal digit cell: {@code C#} then {@code (:)} onto {@code tail}. */
+  private static Object consChar(Fiber f, char ch, Object tail, Info infoCons, Info infoChar) {
+    Con chCon = new Con.W1(infoChar, (long) ch);
+    chargeCon(f, infoChar);
+    Con cell = new Con.R2(infoCons, chCon, tail);
+    chargeCon(f, infoCons);
+    return cell;
+  }
+
+  /** Prepend the decimal digits of {@code digits} right-to-left onto {@code tail}. */
+  private static Object prependDigits(
+      Fiber f, String digits, Object tail, Info infoCons, Info infoChar) {
+    Object out = tail;
+    for (int i = digits.length() - 1; i >= 0; i--) {
+      out = consChar(f, digits.charAt(i), out, infoCons, infoChar);
+    }
+    return out;
+  }
+
+  /**
+   * {@code $fShowInteger_integerToString'}: prepend the decimal digits of a
+   * non-negative {@code Integer} onto the (never forced) tail {@code cs}.
+   * Negative inputs and oversized limb arrays return {@code false}.
+   */
+  public static boolean integerToString(Fiber f, Object n, Object cs, Info infoCons, Info infoChar) {
+    BigInteger v = integerValue(n);
+    if (v == null || v.signum() < 0 || limbsTooBig(n, 2048)) {
+      return false;
+    }
+    f.r[0] = prependDigits(f, v.toString(), cs, infoCons, infoChar);
+    return true;
+  }
+
+  /**
+   * {@code $w$cshowsPrec2}: decimal digits of {@code n} onto the (never
+   * forced) tail {@code r}, parenthesizing negatives when {@code p > 6}.
+   * Oversized limb arrays return {@code false}.
+   */
+  public static boolean cshowsPrec2(
+      Fiber f, long p, Object n, Object r, Info infoCons, Info infoChar) {
+    BigInteger v = integerValue(n);
+    if (v == null || limbsTooBig(n, 2048)) {
+      return false;
+    }
+    boolean neg = v.signum() < 0;
+    String digits = neg ? v.negate().toString() : v.toString();
+    Object tail = r;
+    if (neg && p > 6) {
+      tail = consChar(f, ')', tail, infoCons, infoChar);
+      tail = prependDigits(f, digits, tail, infoCons, infoChar);
+      tail = consChar(f, '-', tail, infoCons, infoChar);
+      tail = consChar(f, '(', tail, infoCons, infoChar);
+    } else if (neg) {
+      tail = prependDigits(f, digits, tail, infoCons, infoChar);
+      tail = consChar(f, '-', tail, infoCons, infoChar);
+    } else {
+      tail = prependDigits(f, digits, tail, infoCons, infoChar);
+    }
+    f.r[0] = tail;
+    return true;
   }
 }

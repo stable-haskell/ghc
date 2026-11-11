@@ -130,6 +130,12 @@ public final class BigNatBridgePerfCheck {
     crossover();
     trimming();
     negatives(rnd);
+    integerOps();
+    naturalOps();
+    indirection();
+    showOps();
+    chargeProof();
+    negativeIntegerNatural();
 
     System.out.println("BigNatBridgePerfCheck: " + checks + " checks passed");
   }
@@ -871,5 +877,956 @@ public final class BigNatBridgePerfCheck {
     f = fiber();
     check("pos-iszero-noncanonical",
         BigNatOps.bigNatIsZero(f, nonCanonical) && f.w[0] == 0L);
+  }
+
+  // ---------------------------------------------------------- W6-1 fixtures
+
+  private static final Info INFO_IS = Info.constructor("IS", 1, new byte[] {Abi.REP_INT});
+  private static final Info INFO_IP = Info.constructor("IP", 2, new byte[] {Abi.REP_REF});
+  private static final Info INFO_IN = Info.constructor("IN", 3, new byte[] {Abi.REP_REF});
+  private static final Info INFO_NS = Info.constructor("NS", 1, new byte[] {Abi.REP_WORD});
+  private static final Info INFO_NB = Info.constructor("NB", 2, new byte[] {Abi.REP_REF});
+  private static final Info INFO_CONS =
+      Info.constructor(":", 2, new byte[] {Abi.REP_REF, Abi.REP_REF});
+  private static final Info INFO_CHAR = Info.constructor("C#", 1, new byte[] {Abi.REP_WORD});
+
+  private static final Object FALSE_CON = new Con.C0(Info.constructor("False", 1, new byte[0]));
+  private static final Object TRUE_CON = new Con.C0(Info.constructor("True", 2, new byte[0]));
+  private static final Object LT_CON = new Con.C0(Info.constructor("LT", 1, new byte[0]));
+  private static final Object EQ_CON = new Con.C0(Info.constructor("EQ", 2, new byte[0]));
+  private static final Object GT_CON = new Con.C0(Info.constructor("GT", 3, new byte[0]));
+
+  /** Never-entered thunk code: entering it fails the run. */
+  private static final class NeverRun extends Code {
+    private final Info self = Info.thunk(this, 0, "w61-neverrun");
+
+    Info entry() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      throw new AssertionError("BigNatBridgePerfCheck: thunk entered");
+    }
+
+    @Override
+    public Info info(int label) {
+      throw new AssertionError("BigNatBridgePerfCheck: thunk info read");
+    }
+  }
+
+  private static Thunk unevaluatedThunk() {
+    return new Thunk(new NeverRun().entry());
+  }
+
+  private static Thunk indirectionTo(Object v) {
+    Thunk t = new Thunk(new NeverRun().entry());
+    t.publish(v);
+    return t;
+  }
+
+  private static Object conInteger(BigInteger v) {
+    if (v.bitLength() <= 63) {
+      return new Con.W1(INFO_IS, v.longValue());
+    }
+    if (v.signum() > 0) {
+      return new Con.R1(INFO_IP, bn(v));
+    }
+    return new Con.R1(INFO_IN, bn(v.negate()));
+  }
+
+  private static Object conNatural(BigInteger v) {
+    if (v.bitLength() <= 64) {
+      return new Con.W1(INFO_NS, v.longValue());
+    }
+    return new Con.R1(INFO_NB, bn(v));
+  }
+
+  private static BigInteger decodeInteger(Object o) {
+    Con c = BigNatOps.unwrapEvaluatedCon(o);
+    if (c instanceof Con.W1 w && c.info.tag == 1) {
+      return BigInteger.valueOf(w.w0);
+    }
+    if (c instanceof Con.R1 r && r.r0 instanceof ByteArray ba) {
+      BigInteger mag = BigNatOps.toBigInteger(ba);
+      if (c.info.tag == 2) {
+        return mag;
+      }
+      if (c.info.tag == 3) {
+        return mag.negate();
+      }
+    }
+    throw new AssertionError("BigNatBridgePerfCheck: not an Integer: " + o);
+  }
+
+  private static BigInteger decodeNatural(Object o) {
+    Con c = BigNatOps.unwrapEvaluatedCon(o);
+    if (c instanceof Con.W1 w && c.info.tag == 1) {
+      return BigNatOps.unsignedWordToBigInteger(w.w0);
+    }
+    if (c instanceof Con.R1 r && c.info.tag == 2 && r.r0 instanceof ByteArray ba) {
+      return BigNatOps.toBigInteger(ba);
+    }
+    throw new AssertionError("BigNatBridgePerfCheck: not a Natural: " + o);
+  }
+
+  private static void checkInteger(String name, Object got, BigInteger want) {
+    Con c = BigNatOps.unwrapEvaluatedCon(got);
+    check(name + "-is-con", c != null);
+    if (want.bitLength() <= 63) {
+      check(name + "-canon-is", c instanceof Con.W1 && c.info.tag == 1);
+    } else if (want.signum() > 0) {
+      check(name + "-canon-ip", c instanceof Con.R1 && c.info.tag == 2);
+      check(name + "-limbs-live", ((ByteArray) c.ref(0)).length() > 0);
+    } else {
+      check(name + "-canon-in", c instanceof Con.R1 && c.info.tag == 3);
+    }
+    check(name, decodeInteger(got).equals(want));
+  }
+
+  private static void checkNatural(String name, Object got, BigInteger want) {
+    Con c = BigNatOps.unwrapEvaluatedCon(got);
+    check(name + "-is-con", c != null);
+    if (want.bitLength() <= 64) {
+      check(name + "-canon-ns", c instanceof Con.W1 && c.info.tag == 1);
+    } else {
+      check(name + "-canon-nb", c instanceof Con.R1 && c.info.tag == 2);
+    }
+    check(name, decodeNatural(got).equals(want));
+  }
+
+  private static List<BigInteger> integerVals() {
+    BigInteger p63 = BigInteger.ONE.shiftLeft(63);
+    return List.of(
+        BigInteger.ZERO,
+        BigInteger.ONE,
+        BigInteger.ONE.negate(),
+        BigInteger.valueOf(127),
+        BigInteger.valueOf(-128),
+        BigInteger.valueOf(Long.MAX_VALUE),
+        BigInteger.valueOf(Long.MIN_VALUE),
+        p63,
+        p63.negate().subtract(BigInteger.ONE),
+        BigInteger.ONE.shiftLeft(64),
+        BigInteger.ONE.shiftLeft(64).negate(),
+        BigInteger.ONE.shiftLeft(130).add(BigInteger.valueOf(12345)),
+        BigInteger.ONE.shiftLeft(130).add(BigInteger.valueOf(12345)).negate(),
+        BigInteger.ONE.shiftLeft(200).add(BigInteger.valueOf(5)),
+        BigInteger.ONE.shiftLeft(200).add(BigInteger.valueOf(5)).negate());
+  }
+
+  private static List<BigInteger> naturalVals() {
+    BigInteger p64m1 = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE);
+    return List.of(
+        BigInteger.ZERO,
+        BigInteger.ONE,
+        BigInteger.valueOf(127),
+        BigInteger.valueOf(Long.MAX_VALUE),
+        p64m1,
+        BigInteger.ONE.shiftLeft(64),
+        BigInteger.ONE.shiftLeft(64).add(BigInteger.valueOf(5)),
+        BigInteger.ONE.shiftLeft(130).add(BigInteger.valueOf(7)),
+        BigInteger.ONE.shiftLeft(200).add(BigInteger.valueOf(11)));
+  }
+
+  // ---------------------------------------------------------- W6-1 Integer
+
+  private static void integerOps() {
+    List<BigInteger> vals = integerVals();
+    for (int i = 0; i < vals.size(); i++) {
+      BigInteger a = vals.get(i);
+      BigInteger b = vals.get((i * 7 + 3) % vals.size());
+      Object ca = conInteger(a);
+      Object cb = conInteger(b);
+      Fiber f = fiber();
+      check("iadd-handled", BigNatOps.integerAdd(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("iadd", f.r[0], a.add(b));
+      f = fiber();
+      check("isub-handled", BigNatOps.integerSub(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("isub", f.r[0], a.subtract(b));
+      f = fiber();
+      check("imul-handled", BigNatOps.integerMul(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("imul", f.r[0], a.multiply(b));
+      if (b.signum() != 0) {
+        BigInteger[] tr = a.divideAndRemainder(b);
+        BigInteger q = tr[0];
+        BigInteger r = tr[1];
+        BigInteger fq = q;
+        BigInteger fr = r;
+        if (r.signum() != 0 && ((r.signum() < 0) != (b.signum() < 0))) {
+          fq = q.subtract(BigInteger.ONE);
+          fr = r.add(b);
+        }
+        f = fiber();
+        check("iquot-handled", BigNatOps.integerQuot(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+        checkInteger("iquot", f.r[0], q);
+        f = fiber();
+        check("irem-handled", BigNatOps.integerRem(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+        checkInteger("irem", f.r[0], r);
+        f = fiber();
+        check("idiv-handled", BigNatOps.integerDiv(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+        checkInteger("idiv", f.r[0], fq);
+        f = fiber();
+        check("imod-handled", BigNatOps.integerMod(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+        checkInteger("imod", f.r[0], fr);
+        f = fiber();
+        check("iquotrem-handled",
+            BigNatOps.integerQuotRem(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+        checkInteger("iquotrem-q", f.r[0], q);
+        checkInteger("iquotrem-r", f.r[1], r);
+        f = fiber();
+        check("idivmod-handled",
+            BigNatOps.integerDivMod(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+        checkInteger("idivmod-q", f.r[0], fq);
+        checkInteger("idivmod-r", f.r[1], fr);
+      }
+      f = fiber();
+      check("igcd-handled", BigNatOps.integerGcd(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("igcd", f.r[0], a.gcd(b));
+      BigInteger lcm =
+          (a.signum() == 0 || b.signum() == 0)
+              ? BigInteger.ZERO
+              : a.abs().divide(a.gcd(b)).multiply(b.abs());
+      f = fiber();
+      check("ilcm-handled", BigNatOps.integerLcm(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("ilcm", f.r[0], lcm);
+      f = fiber();
+      check("iand-handled", BigNatOps.integerAnd(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("iand", f.r[0], a.and(b));
+      f = fiber();
+      check("ior-handled", BigNatOps.integerOr(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("ior", f.r[0], a.or(b));
+      f = fiber();
+      check("ixor-handled", BigNatOps.integerXor(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("ixor", f.r[0], a.xor(b));
+      int c = a.compareTo(b);
+      f = fiber();
+      check("ieq-handled", BigNatOps.integerEq(f, ca, cb) && (f.w[0] == 0L || f.w[0] == 1L));
+      check("ieq", (f.w[0] == 1L) == (c == 0));
+      f = fiber();
+      check("ine-handled", BigNatOps.integerNe(f, ca, cb));
+      check("ine", (f.w[0] == 1L) == (c != 0));
+      f = fiber();
+      check("ilt-handled", BigNatOps.integerLt(f, ca, cb));
+      check("ilt", (f.w[0] == 1L) == (c < 0));
+      f = fiber();
+      check("ile-handled", BigNatOps.integerLe(f, ca, cb));
+      check("ile", (f.w[0] == 1L) == (c <= 0));
+      f = fiber();
+      check("igt-handled", BigNatOps.integerGt(f, ca, cb));
+      check("igt", (f.w[0] == 1L) == (c > 0));
+      f = fiber();
+      check("ige-handled", BigNatOps.integerGe(f, ca, cb));
+      check("ige", (f.w[0] == 1L) == (c >= 0));
+      f = fiber();
+      check("ieqb-handled", BigNatOps.integerEqBoxed(f, ca, cb, FALSE_CON, TRUE_CON));
+      check("ieqb", f.r[0] == ((c == 0) ? TRUE_CON : FALSE_CON));
+      f = fiber();
+      check("ineb-handled", BigNatOps.integerNeBoxed(f, ca, cb, FALSE_CON, TRUE_CON));
+      check("ineb", f.r[0] == ((c != 0) ? TRUE_CON : FALSE_CON));
+      f = fiber();
+      check("iltb-handled", BigNatOps.integerLtBoxed(f, ca, cb, FALSE_CON, TRUE_CON));
+      check("iltb", f.r[0] == ((c < 0) ? TRUE_CON : FALSE_CON));
+      f = fiber();
+      check("ileb-handled", BigNatOps.integerLeBoxed(f, ca, cb, FALSE_CON, TRUE_CON));
+      check("ileb", f.r[0] == ((c <= 0) ? TRUE_CON : FALSE_CON));
+      f = fiber();
+      check("igtb-handled", BigNatOps.integerGtBoxed(f, ca, cb, FALSE_CON, TRUE_CON));
+      check("igtb", f.r[0] == ((c > 0) ? TRUE_CON : FALSE_CON));
+      f = fiber();
+      check("igeb-handled", BigNatOps.integerGeBoxed(f, ca, cb, FALSE_CON, TRUE_CON));
+      check("igeb", f.r[0] == ((c >= 0) ? TRUE_CON : FALSE_CON));
+      f = fiber();
+      check("icmp-handled",
+          BigNatOps.integerCompare(f, ca, cb, LT_CON, EQ_CON, GT_CON));
+      check("icmp", f.r[0] == (c < 0 ? LT_CON : (c == 0 ? EQ_CON : GT_CON)));
+    }
+    // MIN_VALUE / -1 overflows 64 bits: quot is IP(2^63), rem is IS(0).
+    Fiber f = fiber();
+    Object min = conInteger(BigInteger.valueOf(Long.MIN_VALUE));
+    Object neg1 = conInteger(BigInteger.ONE.negate());
+    check("iquot-min-neg1",
+        BigNatOps.integerQuot(f, min, neg1, INFO_IS, INFO_IP, INFO_IN));
+    checkInteger("iquot-min-neg1", f.r[0], BigInteger.ONE.shiftLeft(63));
+    f = fiber();
+    check("irem-min-neg1",
+        BigNatOps.integerRem(f, min, neg1, INFO_IS, INFO_IP, INFO_IN));
+    checkInteger("irem-min-neg1", f.r[0], BigInteger.ZERO);
+    // Unary workers and conversions across every boundary value.
+    for (BigInteger a : vals) {
+      Object ca = conInteger(a);
+      f = fiber();
+      check("ineg-handled", BigNatOps.integerNegate(f, ca, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("ineg", f.r[0], a.negate());
+      f = fiber();
+      check("iabs-handled", BigNatOps.integerAbs(f, ca, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("iabs", f.r[0], a.abs());
+      f = fiber();
+      check("isignum-handled", BigNatOps.integerSignum(f, ca, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("isignum", f.r[0], BigInteger.valueOf(a.signum()));
+      f = fiber();
+      check("icompl-handled", BigNatOps.integerComplement(f, ca, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("icompl", f.r[0], a.not());
+      f = fiber();
+      check("isqr-handled", BigNatOps.integerSqr(f, ca, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("isqr", f.r[0], a.multiply(a));
+      f = fiber();
+      check("itoint-handled", BigNatOps.integerToInt(f, ca));
+      check("itoint", f.w[0] == a.longValue());
+      f = fiber();
+      check("itoword-handled", BigNatOps.integerToWord(f, ca));
+      check("itoword", f.w[0] == a.longValue());
+    }
+    long[] words = {0L, 1L, -1L, 5L, Long.MIN_VALUE, Long.MAX_VALUE,
+        0x8000_0000_0000_0000L, 0xFFFF_FFFF_FFFF_FFFFL};
+    for (long w : words) {
+      BigInteger want = w >= 0L ? BigInteger.valueOf(w) : BigNatOps.unsignedWordToBigInteger(w);
+      f = fiber();
+      check("ifromword-handled", BigNatOps.integerFromWord(f, w, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger("ifromword", f.r[0], want);
+    }
+    // Shifts, including the 65536 guard edge (65536 works, 65537 falls back).
+    for (BigInteger a : vals.subList(0, 8)) {
+      Object ca = conInteger(a);
+      for (long n : new long[] {0L, 1L, 63L, 64L, 65L, 1000L, 65536L}) {
+        f = fiber();
+        check("ishl-handled", BigNatOps.integerShiftL(f, ca, n, INFO_IS, INFO_IP, INFO_IN));
+        checkInteger("ishl", f.r[0], a.shiftLeft((int) n));
+        f = fiber();
+        check("ishr-handled", BigNatOps.integerShiftR(f, ca, n, INFO_IS, INFO_IP, INFO_IN));
+        checkInteger("ishr", f.r[0], a.shiftRight((int) n));
+      }
+      f = fiber();
+      armSentinels(f);
+      check("ishl-toobig", !BigNatOps.integerShiftL(f, ca, 65537L, INFO_IS, INFO_IP, INFO_IN));
+      checkUntouched("ishl", f);
+      f = fiber();
+      armSentinels(f);
+      check("ishr-toobig", !BigNatOps.integerShiftR(f, ca, 65537L, INFO_IS, INFO_IP, INFO_IN));
+      checkUntouched("ishr", f);
+    }
+    // Boxed BigNat comparisons against an independent oracle.
+    for (int i = 0; i < vals.size(); i++) {
+      BigInteger a = vals.get(i).abs();
+      BigInteger b = vals.get((i * 5 + 1) % vals.size()).abs();
+      int c = a.compareTo(b);
+      f = fiber();
+      check("bcmp-handled", BigNatOps.bigNatCompare(f, bn(a), bn(b), LT_CON, EQ_CON, GT_CON));
+      check("bcmp", f.r[0] == (c < 0 ? LT_CON : (c == 0 ? EQ_CON : GT_CON)));
+      f = fiber();
+      check("bcmpw-handled",
+          BigNatOps.bigNatCompareWord(f, bn(a), 0x123456789ABCDEFL, LT_CON, EQ_CON, GT_CON));
+      int cw = a.compareTo(BigNatOps.unsignedWordToBigInteger(0x123456789ABCDEFL));
+      check("bcmpw", f.r[0] == (cw < 0 ? LT_CON : (cw == 0 ? EQ_CON : GT_CON)));
+    }
+  }
+
+  // ---------------------------------------------------------- W6-1 Natural
+
+  private static void naturalOps() {
+    List<BigInteger> vals = naturalVals();
+    for (int i = 0; i < vals.size(); i++) {
+      BigInteger a = vals.get(i);
+      BigInteger b = vals.get((i * 5 + 2) % vals.size());
+      Object ca = conNatural(a);
+      Object cb = conNatural(b);
+      Fiber f = fiber();
+      check("nadd-handled", BigNatOps.naturalAdd(f, ca, cb, INFO_NS, INFO_NB));
+      checkNatural("nadd", f.r[0], a.add(b));
+      f = fiber();
+      if (a.compareTo(b) >= 0) {
+        check("nsubu-handled", BigNatOps.naturalSubUnsafe(f, ca, cb, INFO_NS, INFO_NB));
+        checkNatural("nsubu", f.r[0], a.subtract(b));
+        f = fiber();
+        check("nsubt-handled", BigNatOps.naturalSubThrow(f, ca, cb, INFO_NS, INFO_NB));
+        checkNatural("nsubt", f.r[0], a.subtract(b));
+      } else {
+        armSentinels(f);
+        check("nsubu-under", !BigNatOps.naturalSubUnsafe(f, ca, cb, INFO_NS, INFO_NB));
+        checkUntouched("nsubu", f);
+        f = fiber();
+        armSentinels(f);
+        check("nsubt-under", !BigNatOps.naturalSubThrow(f, ca, cb, INFO_NS, INFO_NB));
+        checkUntouched("nsubt", f);
+      }
+      f = fiber();
+      check("nmul-handled", BigNatOps.naturalMul(f, ca, cb, INFO_NS, INFO_NB));
+      checkNatural("nmul", f.r[0], a.multiply(b));
+      if (b.signum() != 0) {
+        BigInteger[] qr = a.divideAndRemainder(b);
+        f = fiber();
+        check("nquot-handled", BigNatOps.naturalQuot(f, ca, cb, INFO_NS, INFO_NB));
+        checkNatural("nquot", f.r[0], qr[0]);
+        f = fiber();
+        check("nrem-handled", BigNatOps.naturalRem(f, ca, cb, INFO_NS, INFO_NB));
+        checkNatural("nrem", f.r[0], qr[1]);
+        f = fiber();
+        check("nquotrem-handled", BigNatOps.naturalQuotRem(f, ca, cb, INFO_NS, INFO_NB));
+        checkNatural("nquotrem-q", f.r[0], qr[0]);
+        checkNatural("nquotrem-r", f.r[1], qr[1]);
+      }
+      f = fiber();
+      check("ngcd-handled", BigNatOps.naturalGcd(f, ca, cb, INFO_NS, INFO_NB));
+      checkNatural("ngcd", f.r[0], a.gcd(b));
+      BigInteger lcm =
+          (a.signum() == 0 || b.signum() == 0)
+              ? BigInteger.ZERO
+              : a.divide(a.gcd(b)).multiply(b);
+      f = fiber();
+      check("nlcm-handled", BigNatOps.naturalLcm(f, ca, cb, INFO_NS, INFO_NB));
+      checkNatural("nlcm", f.r[0], lcm);
+      f = fiber();
+      check("nand-handled", BigNatOps.naturalAnd(f, ca, cb, INFO_NS, INFO_NB));
+      checkNatural("nand", f.r[0], a.and(b));
+      f = fiber();
+      check("nor-handled", BigNatOps.naturalOr(f, ca, cb, INFO_NS, INFO_NB));
+      checkNatural("nor", f.r[0], a.or(b));
+      f = fiber();
+      check("nxor-handled", BigNatOps.naturalXor(f, ca, cb, INFO_NS, INFO_NB));
+      checkNatural("nxor", f.r[0], a.xor(b));
+      int c = a.compareTo(b);
+      f = fiber();
+      check("neq-handled", BigNatOps.naturalEq(f, ca, cb));
+      check("neq", (f.w[0] == 1L) == (c == 0));
+      f = fiber();
+      check("nne-handled", BigNatOps.naturalNe(f, ca, cb));
+      check("nne", (f.w[0] == 1L) == (c != 0));
+      f = fiber();
+      check("nlt-handled", BigNatOps.naturalLt(f, ca, cb));
+      check("nlt", (f.w[0] == 1L) == (c < 0));
+      f = fiber();
+      check("nle-handled", BigNatOps.naturalLe(f, ca, cb));
+      check("nle", (f.w[0] == 1L) == (c <= 0));
+      f = fiber();
+      check("ngt-handled", BigNatOps.naturalGt(f, ca, cb));
+      check("ngt", (f.w[0] == 1L) == (c > 0));
+      f = fiber();
+      check("nge-handled", BigNatOps.naturalGe(f, ca, cb));
+      check("nge", (f.w[0] == 1L) == (c >= 0));
+      f = fiber();
+      check("neqb-handled", BigNatOps.naturalEqBoxed(f, ca, cb, FALSE_CON, TRUE_CON));
+      check("neqb", f.r[0] == ((c == 0) ? TRUE_CON : FALSE_CON));
+      f = fiber();
+      check("nneb-handled", BigNatOps.naturalNeBoxed(f, ca, cb, FALSE_CON, TRUE_CON));
+      check("nneb", f.r[0] == ((c != 0) ? TRUE_CON : FALSE_CON));
+      f = fiber();
+      check("nltb-handled", BigNatOps.naturalLtBoxed(f, ca, cb, FALSE_CON, TRUE_CON));
+      check("nltb", f.r[0] == ((c < 0) ? TRUE_CON : FALSE_CON));
+      f = fiber();
+      check("nleb-handled", BigNatOps.naturalLeBoxed(f, ca, cb, FALSE_CON, TRUE_CON));
+      check("nleb", f.r[0] == ((c <= 0) ? TRUE_CON : FALSE_CON));
+      f = fiber();
+      check("ngtb-handled", BigNatOps.naturalGtBoxed(f, ca, cb, FALSE_CON, TRUE_CON));
+      check("ngtb", f.r[0] == ((c > 0) ? TRUE_CON : FALSE_CON));
+      f = fiber();
+      check("ngeb-handled", BigNatOps.naturalGeBoxed(f, ca, cb, FALSE_CON, TRUE_CON));
+      check("ngeb", f.r[0] == ((c >= 0) ? TRUE_CON : FALSE_CON));
+    }
+    // Unsigned high-bit words: NS(-1L) is 2^64 - 1, never -1.
+    Fiber f = fiber();
+    Object top = conNatural(BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE));
+    check("ns-top-shape", top instanceof Con.W1 && ((Con.W1) top).w0 == -1L);
+    check("ns-top-decode", decodeNatural(top).equals(BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE)));
+    f = fiber();
+    check("ntoword-top", BigNatOps.naturalToWord(f, top) && f.w[0] == -1L);
+    f = fiber();
+    Object nb = conNatural(BigInteger.ONE.shiftLeft(130).add(BigInteger.valueOf(7)));
+    check("ntoword-nb", BigNatOps.naturalToWord(f, nb)
+        && f.w[0] == BigInteger.ONE.shiftLeft(130).add(BigInteger.valueOf(7)).longValue());
+    // naturalFromWord# keeps every 64-bit pattern as NS, high bit included.
+    for (long w : new long[] {0L, 1L, -1L, Long.MIN_VALUE, 0x8000_0000_0000_0000L}) {
+      f = fiber();
+      check("nfromword-handled", BigNatOps.naturalFromWord(f, w, INFO_NS));
+      Con c = BigNatOps.unwrapEvaluatedCon(f.r[0]);
+      check("nfromword-shape", c instanceof Con.W1 && c.info.tag == 1 && ((Con.W1) c).w0 == w);
+    }
+    // Unary workers, shifts and conversions across every value.
+    for (BigInteger a : vals) {
+      Object ca = conNatural(a);
+      f = fiber();
+      check("nsqr-handled", BigNatOps.naturalSqr(f, ca, INFO_NS, INFO_NB));
+      checkNatural("nsqr", f.r[0], a.multiply(a));
+      f = fiber();
+      check("nsignum-handled", BigNatOps.naturalSignum(f, ca, INFO_NS, INFO_NB));
+      checkNatural("nsignum", f.r[0], a.signum() == 0 ? BigInteger.ZERO : BigInteger.ONE);
+      f = fiber();
+      check("ntoword-handled", BigNatOps.naturalToWord(f, ca));
+      check("ntoword", f.w[0] == a.longValue());
+      for (long n : new long[] {0L, 1L, 64L, 1000L, 65536L}) {
+        f = fiber();
+        check("nshl-handled", BigNatOps.naturalShiftL(f, ca, n, INFO_NS, INFO_NB));
+        checkNatural("nshl", f.r[0], a.shiftLeft((int) n));
+        f = fiber();
+        check("nshr-handled", BigNatOps.naturalShiftR(f, ca, n, INFO_NS, INFO_NB));
+        checkNatural("nshr", f.r[0], a.shiftRight((int) n));
+      }
+      f = fiber();
+      armSentinels(f);
+      check("nshl-toobig", !BigNatOps.naturalShiftL(f, ca, 65537L, INFO_NS, INFO_NB));
+      checkUntouched("nshl", f);
+    }
+  }
+
+  // ------------------------------------------------------ W6-1 indirection
+
+  private static void indirection() {
+    // unwrapEvaluatedCon: direct Cons pass through untouched.
+    Object is5 = conInteger(BigInteger.valueOf(5));
+    check("unwrap-direct", BigNatOps.unwrapEvaluatedCon(is5) == is5);
+    check("unwrap-null", BigNatOps.unwrapEvaluatedCon(null) == null);
+    check("unwrap-foreign", BigNatOps.unwrapEvaluatedCon("x") == null);
+    check("unwrap-bytearray", BigNatOps.unwrapEvaluatedCon(bn(BigInteger.TEN)) == null);
+    Object pap = new Pap(Pap.descriptor("w61-p"),
+        new Info(null, 0, Abi.FUNCTION, "w61-f", 0, 0, 0, 0, 0, new byte[0]),
+        new long[0], new Object[0], new byte[0], 1);
+    check("unwrap-pap", BigNatOps.unwrapEvaluatedCon(pap) == null);
+    // One- and three-hop INDIRECTION chains resolve without entering.
+    Con target = (Con) conInteger(BigInteger.ONE.shiftLeft(100).add(BigInteger.ONE));
+    Thunk one = indirectionTo(target);
+    check("unwrap-one", BigNatOps.unwrapEvaluatedCon(one) == target);
+    Thunk three = indirectionTo(indirectionTo(indirectionTo(target)));
+    check("unwrap-three", BigNatOps.unwrapEvaluatedCon(three) == target);
+    // A 100-hop chain exceeds the bound and fails closed (terminates).
+    Object deep = target;
+    for (int i = 0; i < 100; i++) {
+      deep = indirectionTo(deep);
+    }
+    check("unwrap-deep-null", BigNatOps.unwrapEvaluatedCon(deep) == null);
+    // A two-thunk cycle terminates instead of looping forever.
+    Thunk cycA = unevaluatedThunk();
+    Thunk cycB = unevaluatedThunk();
+    cycA.publish(cycB);
+    cycB.publish(cycA);
+    check("unwrap-cycle-null", BigNatOps.unwrapEvaluatedCon(cycA) == null);
+    // Workers accept indirection chains for Integer and Natural alike.
+    Thunk addArg = indirectionTo(indirectionTo(conInteger(BigInteger.valueOf(40))));
+    Fiber f = fiber();
+    check("indir-iadd",
+        BigNatOps.integerAdd(f, addArg, conInteger(BigInteger.valueOf(2)),
+            INFO_IS, INFO_IP, INFO_IN));
+    checkInteger("indir-iadd", f.r[0], BigInteger.valueOf(42));
+    Thunk natArg = indirectionTo(conNatural(BigInteger.ONE.shiftLeft(70)));
+    f = fiber();
+    check("indir-nsqr",
+        BigNatOps.naturalSqr(f, natArg, INFO_NS, INFO_NB));
+    checkNatural("indir-nsqr", f.r[0], BigInteger.ONE.shiftLeft(140));
+    // A published RaiseClosure payload is not a Con: fail closed.
+    Thunk raiseCell = unevaluatedThunk();
+    raiseCell.publishRaise(new HsException(HsException.USER, RtsExceptions.nonTermination()));
+    check("unwrap-raise-null", BigNatOps.unwrapEvaluatedCon(raiseCell) == null);
+  }
+
+  // ----------------------------------------------------------- W6-1 Show
+
+  /** Read a `(:)`/`C#` spine until the tail sentinel (cap 100000 cells). */
+  private static String readChars(Object list, Object tail) {
+    StringBuilder sb = new StringBuilder();
+    Object cur = list;
+    for (int i = 0; i < 100000; i++) {
+      if (cur == tail) {
+        return sb.toString();
+      }
+      Con cell = BigNatOps.unwrapEvaluatedCon(cur);
+      if (!(cell instanceof Con.R2) || cell.info.tag != 2) {
+        throw new AssertionError("BigNatBridgePerfCheck: not a (:) cell: " + cur);
+      }
+      Con ch = BigNatOps.unwrapEvaluatedCon(cell.ref(0));
+      if (!(ch instanceof Con.W1) || ch.info.tag != 1) {
+        throw new AssertionError("BigNatBridgePerfCheck: not a C# cell: " + cell.ref(0));
+      }
+      sb.append((char) ch.word(0));
+      cur = cell.ref(1);
+    }
+    throw new AssertionError("BigNatBridgePerfCheck: char spine too long");
+  }
+
+  private static void showOps() {
+    List<BigInteger> nonNeg = List.of(
+        BigInteger.ZERO,
+        BigInteger.ONE,
+        BigInteger.valueOf(42),
+        BigInteger.valueOf(Long.MAX_VALUE),
+        BigInteger.ONE.shiftLeft(63),
+        BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE),
+        BigInteger.ONE.shiftLeft(130).add(BigInteger.valueOf(12345)),
+        BigInteger.ONE.shiftLeft(2000).add(BigInteger.valueOf(7)));
+    // integerToString': digits prepended onto an unevaluated tail thunk.
+    for (BigInteger v : nonNeg) {
+      Thunk tail = unevaluatedThunk();
+      Fiber f = fiber();
+      check("tostr-handled",
+          BigNatOps.integerToString(f, conInteger(v), tail, INFO_CONS, INFO_CHAR));
+      check("tostr-digits", readChars(f.r[0], tail).equals(v.toString()));
+      check("tostr-tail-unevaluated",
+          tail.stateAcquire() == Thunk.UNEVALUATED && tail.payload() == null);
+    }
+    // Zero renders as the single digit "0" onto the tail.
+    Thunk zeroTail = unevaluatedThunk();
+    Fiber f = fiber();
+    check("tostr-zero",
+        BigNatOps.integerToString(f, conInteger(BigInteger.ZERO), zeroTail, INFO_CONS, INFO_CHAR));
+    check("tostr-zero-digits", readChars(f.r[0], zeroTail).equals("0"));
+    // cshowsPrec2 at p = 0, 6 and 7 over zero/positive/negative/MIN/multi-limb.
+    List<BigInteger> showVals = List.of(
+        BigInteger.ZERO,
+        BigInteger.ONE,
+        BigInteger.valueOf(987654321),
+        BigInteger.ONE.negate(),
+        BigInteger.valueOf(-42),
+        BigInteger.valueOf(Long.MIN_VALUE),
+        BigInteger.ONE.shiftLeft(63).negate(),
+        BigInteger.ONE.shiftLeft(130).add(BigInteger.valueOf(12345)),
+        BigInteger.ONE.shiftLeft(130).add(BigInteger.valueOf(12345)).negate());
+    for (long p : new long[] {0L, 6L, 7L}) {
+      for (BigInteger v : showVals) {
+        Thunk tail = unevaluatedThunk();
+        f = fiber();
+        check("shows-handled",
+            BigNatOps.cshowsPrec2(f, p, conInteger(v), tail, INFO_CONS, INFO_CHAR));
+        String digits = v.abs().toString();
+        String want;
+        if (v.signum() < 0 && p > 6) {
+          want = "(" + "-" + digits + ")" ;
+        } else if (v.signum() < 0) {
+          want = "-" + digits;
+        } else {
+          want = digits;
+        }
+        check("shows-digits-p" + p, readChars(f.r[0], tail).equals(want));
+        check("shows-tail-unevaluated-p" + p,
+            tail.stateAcquire() == Thunk.UNEVALUATED && tail.payload() == null);
+      }
+    }
+    // Oversized limb arrays (> 2048 bytes) fail closed before formatting.
+    BigInteger huge = BigInteger.ONE.shiftLeft(16400);
+    f = fiber();
+    armSentinels(f);
+    check("tostr-huge", !BigNatOps.integerToString(f, conInteger(huge), unevaluatedThunk(),
+        INFO_CONS, INFO_CHAR));
+    checkUntouched("tostr-huge", f);
+    f = fiber();
+    armSentinels(f);
+    check("shows-huge", !BigNatOps.cshowsPrec2(f, 0L, conInteger(huge), unevaluatedThunk(),
+        INFO_CONS, INFO_CHAR));
+    checkUntouched("shows-huge", f);
+  }
+
+  // ---------------------------------------------------------- W6-1 charging
+
+  private static Info linkedInfo(String name, int tag, byte[] reps, String[] sems) {
+    Info info = Info.constructor(name, tag, reps, sems);
+    int ptrs = 0;
+    for (String s : sems) {
+      if (s.equals("lifted") || s.equals("unlifted") || s.equals("boxed")) {
+        ptrs++;
+      }
+    }
+    int sizeWords = HeapClosureOps.constructorSizeWords(info);
+    int nonptrWords = sizeWords - HeapClosureOps.HEADER_WORDS - ptrs;
+    info.attachHeapInfo(new Info.HeapInfo(Addr.nullAddr(), Addr.nullAddr(),
+        Info.constrNativeType(ptrs, nonptrWords), tag - 1, ptrs, nonptrWords,
+        HeapClosureOps.fieldOffsets(info)));
+    return info;
+  }
+
+  private static void chargeProof() {
+    Info is = linkedInfo("IS", 1, new byte[] {Abi.REP_INT}, new String[] {"int"});
+    Info ip = linkedInfo("IP", 2, new byte[] {Abi.REP_REF}, new String[] {"unlifted"});
+    Info in = linkedInfo("IN", 3, new byte[] {Abi.REP_REF}, new String[] {"unlifted"});
+    Info ns = linkedInfo("NS", 1, new byte[] {Abi.REP_WORD}, new String[] {"word"});
+    Info nb = linkedInfo("NB", 2, new byte[] {Abi.REP_REF}, new String[] {"unlifted"});
+    Info cons = linkedInfo(":", 2, new byte[] {Abi.REP_REF, Abi.REP_REF},
+        new String[] {"lifted", "lifted"});
+    Info ch = linkedInfo("C#", 1, new byte[] {Abi.REP_WORD}, new String[] {"word"});
+    long isBytes = 8L * HeapClosureOps.constructorSizeWords(is);
+    long ipBytes = 8L * HeapClosureOps.constructorSizeWords(ip);
+    long nbBytes = 8L * HeapClosureOps.constructorSizeWords(nb);
+    long consBytes = 8L * HeapClosureOps.constructorSizeWords(cons);
+    long chBytes = 8L * HeapClosureOps.constructorSizeWords(ch);
+    // One freshly allocated IS Con debits exactly its constructor size.
+    Fiber f = fiber();
+    Object a = new Con.W1(is, 5L);
+    Object b = new Con.W1(is, 7L);
+    long before = f.allocCounter.get();
+    check("charge-iadd", BigNatOps.integerAdd(f, a, b, is, ip, in));
+    check("charge-iadd-debit", before - f.allocCounter.get() == isBytes);
+    checkIntegerLinked("charge-iadd", f.r[0], BigInteger.valueOf(12), is, ip, in);
+    // An IP result debits the IP constructor size.
+    f = fiber();
+    Object big = new Con.R1(ip, bn(BigInteger.ONE.shiftLeft(100)));
+    before = f.allocCounter.get();
+    check("charge-imul", BigNatOps.integerMul(f, big, new Con.W1(is, 2L), is, ip, in));
+    check("charge-imul-debit", before - f.allocCounter.get() == ipBytes);
+    // naturalFromWord# debits one NS cell; plain infos debit nothing.
+    f = fiber();
+    before = f.allocCounter.get();
+    check("charge-nfromword", BigNatOps.naturalFromWord(f, -1L, ns));
+    check("charge-nfromword-debit",
+        before - f.allocCounter.get() == 8L * HeapClosureOps.constructorSizeWords(ns));
+    f = fiber();
+    before = f.allocCounter.get();
+    check("nocharge-plain", BigNatOps.integerAdd(f,
+        new Con.W1(INFO_IS, 1L), new Con.W1(INFO_IS, 2L), INFO_IS, INFO_IP, INFO_IN));
+    check("nocharge-plain-zero", f.allocCounter.get() == before);
+    // A three-digit Show prepend debits 3 C# cells plus 3 (:) cells.
+    f = fiber();
+    Thunk tail = unevaluatedThunk();
+    Object n = new Con.W1(is, 123L);
+    before = f.allocCounter.get();
+    check("charge-tostr", BigNatOps.integerToString(f, n, tail, cons, ch));
+    check("charge-tostr-debit", before - f.allocCounter.get() == 3 * (chBytes + consBytes));
+    check("charge-tostr-digits", readCharsLinked(f.r[0], tail, cons, ch).equals("123"));
+    // An NB Natural result debits the NB constructor size.
+    f = fiber();
+    before = f.allocCounter.get();
+    check("charge-nsqr", BigNatOps.naturalSqr(
+        f, new Con.R1(nb, bn(BigInteger.ONE.shiftLeft(70))), ns, nb));
+    check("charge-nsqr-debit", before - f.allocCounter.get() == nbBytes);
+  }
+
+  private static void checkIntegerLinked(
+      String name, Object got, BigInteger want, Info is, Info ip, Info in) {
+    Con c = BigNatOps.unwrapEvaluatedCon(got);
+    check(name + "-is-con", c != null);
+    if (want.bitLength() <= 63) {
+      check(name + "-canon", c instanceof Con.W1 && c.info == is);
+    } else if (want.signum() > 0) {
+      check(name + "-canon", c instanceof Con.R1 && c.info == ip);
+    } else {
+      check(name + "-canon", c instanceof Con.R1 && c.info == in);
+    }
+    check(name, decodeInteger(got).equals(want));
+  }
+
+  private static String readCharsLinked(Object list, Object tail, Info cons, Info ch) {
+    StringBuilder sb = new StringBuilder();
+    Object cur = list;
+    for (int i = 0; i < 100000; i++) {
+      if (cur == tail) {
+        return sb.toString();
+      }
+      Con cell = BigNatOps.unwrapEvaluatedCon(cur);
+      if (!(cell instanceof Con.R2) || cell.info != cons) {
+        throw new AssertionError("BigNatBridgePerfCheck: not a linked (:) cell");
+      }
+      Con c = BigNatOps.unwrapEvaluatedCon(cell.ref(0));
+      if (!(c instanceof Con.W1) || c.info != ch) {
+        throw new AssertionError("BigNatBridgePerfCheck: not a linked C# cell");
+      }
+      sb.append((char) c.word(0));
+      cur = cell.ref(1);
+    }
+    throw new AssertionError("BigNatBridgePerfCheck: char spine too long");
+  }
+
+  // ---------------------------------------------------------- W6-1 negatives
+
+  private static Pap papValue() {
+    return new Pap(Pap.descriptor("w61-p"),
+        new Info(null, 0, Abi.FUNCTION, "w61-f", 0, 0, 0, 0, 0, new byte[0]),
+        new long[0], new Object[0], new byte[0], 1);
+  }
+
+  private static Thunk blackholedThunk() {
+    Thunk t = unevaluatedThunk();
+    try {
+      java.lang.reflect.Field state = Thunk.class.getDeclaredField("state");
+      state.setAccessible(true);
+      state.setInt(t, Thunk.BLACKHOLE);
+    } catch (ReflectiveOperationException e) {
+      throw new AssertionError("BigNatBridgePerfCheck: cannot stage BLACKHOLE", e);
+    }
+    return t;
+  }
+
+  private static void checkRefused(String name, boolean handled, Fiber f, Object probe) {
+    check(name, !handled);
+    checkUntouched(name, f);
+    if (probe instanceof Thunk t) {
+      check(name + "-thunk-unforced",
+          t.stateAcquire() == Thunk.UNEVALUATED || t.stateAcquire() == Thunk.BLACKHOLE);
+    }
+  }
+
+  private static void negativeIntegerNatural() {
+    Object is0 = conInteger(BigInteger.ZERO);
+    Object is1 = conInteger(BigInteger.ONE);
+    Object ns1 = conNatural(BigInteger.ONE);
+    // Unevaluated thunks never force: every lifted-argument worker refuses.
+    Thunk[] probes = {unevaluatedThunk(), unevaluatedThunk(), unevaluatedThunk()};
+    Fiber f = fiber();
+    armSentinels(f);
+    checkRefused("neg-thunk-iadd",
+        BigNatOps.integerAdd(f, probes[0], is1, INFO_IS, INFO_IP, INFO_IN), f, probes[0]);
+    f = fiber();
+    armSentinels(f);
+    checkRefused("neg-thunk-iquot",
+        BigNatOps.integerQuot(f, is1, probes[1], INFO_IS, INFO_IP, INFO_IN), f, probes[1]);
+    f = fiber();
+    armSentinels(f);
+    checkRefused("neg-thunk-icmp",
+        BigNatOps.integerCompare(f, probes[2], is1, LT_CON, EQ_CON, GT_CON), f, probes[2]);
+    Thunk teq = unevaluatedThunk();
+    f = fiber();
+    armSentinels(f);
+    checkRefused("neg-thunk-ieq", BigNatOps.integerEq(f, teq, is1), f, teq);
+    Thunk teqb = unevaluatedThunk();
+    f = fiber();
+    armSentinels(f);
+    checkRefused("neg-thunk-ieqb",
+        BigNatOps.integerEqBoxed(f, teqb, is1, FALSE_CON, TRUE_CON), f, teqb);
+    Thunk tto = unevaluatedThunk();
+    f = fiber();
+    armSentinels(f);
+    checkRefused("neg-thunk-itoint", BigNatOps.integerToInt(f, tto), f, tto);
+    Thunk tn = unevaluatedThunk();
+    f = fiber();
+    armSentinels(f);
+    checkRefused("neg-thunk-nadd",
+        BigNatOps.naturalAdd(f, tn, ns1, INFO_NS, INFO_NB), f, tn);
+    Thunk tnq = unevaluatedThunk();
+    f = fiber();
+    armSentinels(f);
+    checkRefused("neg-thunk-nquot",
+        BigNatOps.naturalQuot(f, ns1, tnq, INFO_NS, INFO_NB), f, tnq);
+    Thunk tnt = unevaluatedThunk();
+    f = fiber();
+    armSentinels(f);
+    checkRefused("neg-thunk-ntoword", BigNatOps.naturalToWord(f, tnt), f, tnt);
+    Thunk tst = unevaluatedThunk();
+    f = fiber();
+    armSentinels(f);
+    checkRefused("neg-thunk-tostr",
+        BigNatOps.integerToString(f, tst, unevaluatedThunk(), INFO_CONS, INFO_CHAR), f, tst);
+    Thunk tsh = unevaluatedThunk();
+    f = fiber();
+    armSentinels(f);
+    checkRefused("neg-thunk-shows",
+        BigNatOps.cshowsPrec2(f, 0L, tsh, unevaluatedThunk(), INFO_CONS, INFO_CHAR), f, tsh);
+    // BLACKHOLE thunks and Paps refuse the same way without entering.
+    Thunk bh = blackholedThunk();
+    f = fiber();
+    armSentinels(f);
+    check("neg-blackhole", !BigNatOps.integerAdd(f, bh, is1, INFO_IS, INFO_IP, INFO_IN));
+    checkUntouched("neg-blackhole", f);
+    check("neg-blackhole-state", bh.stateAcquire() == Thunk.BLACKHOLE);
+    Pap pap = papValue();
+    f = fiber();
+    armSentinels(f);
+    check("neg-pap", !BigNatOps.integerAdd(f, pap, is1, INFO_IS, INFO_IP, INFO_IN));
+    checkUntouched("neg-pap", f);
+    f = fiber();
+    armSentinels(f);
+    check("neg-pap-natural", !BigNatOps.naturalAdd(f, pap, ns1, INFO_NS, INFO_NB));
+    checkUntouched("neg-pap-natural", f);
+    // Wrong tags and shapes refuse: W1 carrying tag 2, R1 ByteArray tag 1,
+    // empty magnitudes, bare ByteArrays, nulls and foreign objects.
+    Object badTag = new Con.W1(Info.constructor("IS?", 2, new byte[] {Abi.REP_INT}), 3L);
+    f = fiber();
+    armSentinels(f);
+    check("neg-badtag", !BigNatOps.integerAdd(f, badTag, is1, INFO_IS, INFO_IP, INFO_IN));
+    checkUntouched("neg-badtag", f);
+    Object badShape = new Con.R1(INFO_IS, bn(BigInteger.TEN));
+    f = fiber();
+    armSentinels(f);
+    check("neg-badshape", !BigNatOps.integerAdd(f, badShape, is1, INFO_IS, INFO_IP, INFO_IN));
+    checkUntouched("neg-badshape", f);
+    Object emptyMag = new Con.R1(INFO_IP, new ByteArray(0));
+    f = fiber();
+    armSentinels(f);
+    check("neg-emptymag", !BigNatOps.integerAdd(f, emptyMag, is1, INFO_IS, INFO_IP, INFO_IN));
+    checkUntouched("neg-emptymag", f);
+    f = fiber();
+    armSentinels(f);
+    check("neg-bare-array", !BigNatOps.integerAdd(f, bn(BigInteger.TEN), is1,
+        INFO_IS, INFO_IP, INFO_IN));
+    checkUntouched("neg-bare-array", f);
+    f = fiber();
+    armSentinels(f);
+    check("neg-null", !BigNatOps.integerAdd(f, null, is1, INFO_IS, INFO_IP, INFO_IN));
+    checkUntouched("neg-null", f);
+    // Division and modulo by zero refuse with registers untouched.
+    Object zero = conInteger(BigInteger.ZERO);
+    Object some = conInteger(BigInteger.valueOf(12345));
+    Object nzero = conNatural(BigInteger.ZERO);
+    Object nsome = conNatural(BigInteger.valueOf(12345));
+    Object[][] divCases = {
+        {"neg-iquot-zero", some, zero},
+        {"neg-irem-zero", some, zero},
+        {"neg-idiv-zero", some, zero},
+        {"neg-imod-zero", some, zero},
+    };
+    for (Object[] c : divCases) {
+      f = fiber();
+      armSentinels(f);
+      String n = (String) c[0];
+      boolean handled;
+      switch (n) {
+        case "neg-iquot-zero" ->
+            handled = BigNatOps.integerQuot(f, some, zero, INFO_IS, INFO_IP, INFO_IN);
+        case "neg-irem-zero" ->
+            handled = BigNatOps.integerRem(f, some, zero, INFO_IS, INFO_IP, INFO_IN);
+        case "neg-idiv-zero" ->
+            handled = BigNatOps.integerDiv(f, some, zero, INFO_IS, INFO_IP, INFO_IN);
+        default ->
+            handled = BigNatOps.integerMod(f, some, zero, INFO_IS, INFO_IP, INFO_IN);
+      }
+      check(n, !handled);
+      checkUntouched(n, f);
+    }
+    f = fiber();
+    armSentinels(f);
+    check("neg-iquotrem-zero",
+        !BigNatOps.integerQuotRem(f, some, zero, INFO_IS, INFO_IP, INFO_IN));
+    checkUntouched("neg-iquotrem-zero", f);
+    f = fiber();
+    armSentinels(f);
+    check("neg-idivmod-zero",
+        !BigNatOps.integerDivMod(f, some, zero, INFO_IS, INFO_IP, INFO_IN));
+    checkUntouched("neg-idivmod-zero", f);
+    f = fiber();
+    armSentinels(f);
+    check("neg-nquot-zero", !BigNatOps.naturalQuot(f, nsome, nzero, INFO_NS, INFO_NB));
+    checkUntouched("neg-nquot-zero", f);
+    f = fiber();
+    armSentinels(f);
+    check("neg-nrem-zero", !BigNatOps.naturalRem(f, nsome, nzero, INFO_NS, INFO_NB));
+    checkUntouched("neg-nrem-zero", f);
+    f = fiber();
+    armSentinels(f);
+    check("neg-nquotrem-zero", !BigNatOps.naturalQuotRem(f, nsome, nzero, INFO_NS, INFO_NB));
+    checkUntouched("neg-nquotrem-zero", f);
+    // Natural subtraction below zero refuses; negative Integers never print.
+    Object small = conNatural(BigInteger.valueOf(3));
+    Object big = conNatural(BigInteger.valueOf(4));
+    f = fiber();
+    armSentinels(f);
+    check("neg-nsubu", !BigNatOps.naturalSubUnsafe(f, small, big, INFO_NS, INFO_NB));
+    checkUntouched("neg-nsubu", f);
+    f = fiber();
+    armSentinels(f);
+    check("neg-nsubt", !BigNatOps.naturalSubThrow(f, small, big, INFO_NS, INFO_NB));
+    checkUntouched("neg-nsubt", f);
+    f = fiber();
+    armSentinels(f);
+    check("neg-tostr-isneg", !BigNatOps.integerToString(f,
+        conInteger(BigInteger.ONE.negate()), unevaluatedThunk(), INFO_CONS, INFO_CHAR));
+    checkUntouched("neg-tostr-isneg", f);
+    f = fiber();
+    armSentinels(f);
+    check("neg-tostr-inneg", !BigNatOps.integerToString(f,
+        conInteger(BigInteger.ONE.shiftLeft(70).negate()), unevaluatedThunk(),
+        INFO_CONS, INFO_CHAR));
+    checkUntouched("neg-tostr-inneg", f);
+    // Negative shift counts (huge unsigned words) refuse.
+    f = fiber();
+    armSentinels(f);
+    check("neg-ishl-neg",
+        !BigNatOps.integerShiftL(f, some, -1L, INFO_IS, INFO_IP, INFO_IN));
+    checkUntouched("neg-ishl-neg", f);
+    f = fiber();
+    armSentinels(f);
+    check("neg-nshr-neg", !BigNatOps.naturalShiftR(f, nsome, -2L, INFO_NS, INFO_NB));
+    checkUntouched("neg-nshr-neg", f);
   }
 }
