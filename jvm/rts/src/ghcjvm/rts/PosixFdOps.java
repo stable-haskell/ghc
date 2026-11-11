@@ -125,6 +125,24 @@ public final class PosixFdOps {
   /** Captured-state layout ({@code struct{int errno}}); the state segment leads each call. */
   private static final MemoryLayout ERRNO_LAYOUT = Linker.Option.captureStateLayout();
 
+  /**
+   * Strip a CAPI mangling prefix from a foreign symbol: CAPI imports reach
+   * the runtime mangled (e.g. {@code ...ZC22...ZCread}), so the bare libc
+   * name is the substring after the last {@code ZC}. Unmangled symbols pass
+   * through unchanged. Package-visible: {@link MallocOps} fd-ordering checks
+   * share this exact normalization.
+   */
+  static String stripCapiPrefix(String symbol) {
+    if (symbol == null || symbol.isEmpty()) {
+      return symbol == null ? "" : symbol;
+    }
+    int zc = symbol.lastIndexOf("ZC");
+    if (zc >= 0 && zc + 2 < symbol.length()) {
+      return symbol.substring(zc + 2);
+    }
+    return symbol;
+  }
+
   /** All-or-nothing native binding: downcall handles plus the winning library path. */
   private static final class Binding {
     final MethodHandle[] handles;

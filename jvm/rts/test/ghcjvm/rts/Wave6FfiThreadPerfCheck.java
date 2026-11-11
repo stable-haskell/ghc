@@ -18,8 +18,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * WT-W6 FFI/stdio/errno perf checks: lazy {@code cStdioMaybeDirty} tracking,
- * platform-thread errno-cell caching, and cached C-finalizer handles.
+ * WT-W6 FFI/stdio/errno perf checks: lazy C-stdio dirty-sequence tracking,
+ * platform-thread errno-cell caching, cached C-finalizer handles, and the
+ * five {@code gpt-6-astra} P2 regression proofs (flush serialization,
+ * {@code fflush(stream)} ordering, fd-ordering foreign calls, launcher/belch
+ * ordering, callback entry/exit).
  *
  * <p>Run: {@code java --enable-native-access=ALL-UNNAMED -Xmx1g -Xverify:all
  * -cp <classes> ghcjvm.rts.Wave6FfiThreadPerfCheck}.
@@ -48,12 +51,16 @@ public final class Wave6FfiThreadPerfCheck {
     return f;
   }
 
-  private static boolean getDirty() throws Exception {
-    return field("cStdioMaybeDirty").getBoolean(null);
+  private static boolean getDirty() {
+    return MallocOps.isCStdioDirty();
   }
 
-  private static void setDirty(boolean v) throws Exception {
-    field("cStdioMaybeDirty").setBoolean(null, v);
+  private static void setDirty(boolean v) {
+    if (v) {
+      MallocOps.markCStdioDirty();
+    } else {
+      MallocOps.flushCStdioIfNeeded();
+    }
   }
 
   private static long getFlushCalls() throws Exception {
@@ -164,8 +171,12 @@ public final class Wave6FfiThreadPerfCheck {
         MallocOps.invokeForeignPlan2L(plan2, sym, sig, -1L, 0L);
       }
       check("w6-dirty-2L-marks", getDirty(), "2L did not mark dirty");
-      check("w6-dirty-2L-noflush", getFlushCalls() == base,
-          "2L flushed per call: " + base + " -> " + getFlushCalls());
+      // P2-3: the 2L vehicle (ftruncate/dup2) is an fd-ordering symbol, so
+      // it drains the previous call's post-mark before executing: the first
+      // call after a clean state performs no flush, each of the remaining
+      // 199 calls flushes exactly once.
+      check("w6-dirty-2L-fd-preflush", !hasFflush() || getFlushCalls() == base + 199,
+          "2L fd-ordering pre-flushes: " + base + " -> " + getFlushCalls());
       drainDirty();
       check("w6-dirty-2L-clears", !getDirty(), "flushIfNeeded did not clear after 2L");
     }
@@ -186,16 +197,19 @@ public final class Wave6FfiThreadPerfCheck {
     drainDirty();
     check("w6-dirty-boxed-clears", !getDirty(), "flushIfNeeded did not clear after boxed");
 
-    // fflush downcall itself clears instead of setting.
+    // P2-2: an fflush downcall MARKS dirty instead of clearing: only
+    // flushCStdioIfNeeded (fflush(NULL)) advances the flushed sequence.
     setDirty(true);
+    drainDirty();
     try {
       MallocOps.invokeForeign("fflush", "addr->int32", new Object[] {Addr.nullAddr()});
     } catch (Throwable t) {
       check("w6-dirty-fflush-call", false, "fflush threw: " + t);
       return;
     }
-    check("w6-dirty-fflush-clears", !getDirty(), "fflush downcall left dirty set");
+    check("w6-dirty-fflush-marks", getDirty(), "fflush downcall left clean (P2-2)");
     drainDirty();
+    check("w6-dirty-fflush-drains", !getDirty(), "flushIfNeeded did not clear after fflush");
     setDirty(false);
   }
 
@@ -380,6 +394,16 @@ public final class Wave6FfiThreadPerfCheck {
     finCount2++;
   }
 
+  /** P2-5: a C finalizer that mutates errno (both cells) when it runs. */
+  public static void finMutateErrno(MemorySegment p) {
+    finCount1++;
+    DeviceErrno.set(99);
+    try {
+      setNativeErrnoReflect(99);
+    } catch (Throwable ignored) {
+    }
+  }
+
   private static Addr stubFor(String name, FunctionDescriptor desc, MethodType type)
       throws Exception {
     MethodHandle mh = MethodHandles.lookup().findStatic(
@@ -458,6 +482,692 @@ public final class Wave6FfiThreadPerfCheck {
         "got " + DeviceErrno.get());
   }
 
+  // ---------------------------------------------------------- P2 pipe helpers
+
+  private static void putcharA() {
+    MallocOps.invokeForeign("putchar", "int32->int32", new Object[] {(long) 'A'});
+  }
+
+  private static Addr nativeByte(byte b) {
+    NativeSegment seg = new NativeSegment(1);
+    seg.setByte(0, b);
+    return Addr.nativeAddr(seg, 0);
+  }
+
+  private static int[] openPipe() {
+    NativeSegment seg = new NativeSegment(8);
+    Object rc =
+        MallocOps.invokeForeign("pipe", "addr->int32", new Object[] {Addr.nativeAddr(seg, 0)});
+    if (!(rc instanceof Number n) || n.longValue() != 0L) {
+      throw new IllegalStateException("pipe failed: " + rc);
+    }
+    return new int[] {seg.getInt(0), seg.getInt(4)};
+  }
+
+  private static byte[] readAllFrom(int fd) {
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    NativeSegment buf = new NativeSegment(256);
+    Addr addr = Addr.nativeAddr(buf, 0);
+    for (int guard = 0; guard < 1024; guard++) {
+      long n = PosixFdOps.read(fd, addr, 256);
+      if (n <= 0) {
+        break;
+      }
+      for (int i = 0; i < n; i++) {
+        out.write(buf.getByte(i));
+      }
+      if (n < 256) {
+        break;
+      }
+    }
+    return out.toByteArray();
+  }
+
+  // ---------------------------------------------------------- P2-1 flush serialization
+
+  private static void p2FlushSerialization() throws Exception {
+    // + : concurrent mark+flush from many threads ends clean, never stuck.
+    drainDirty();
+    int threads = 8;
+    int iters = 200;
+    long base = getFlushCalls();
+    Thread[] ts = new Thread[threads];
+    for (int i = 0; i < threads; i++) {
+      ts[i] =
+          Thread.ofPlatform()
+              .unstarted(
+                  () -> {
+                    for (int k = 0; k < iters; k++) {
+                      MallocOps.markCStdioDirty();
+                      MallocOps.flushCStdioIfNeeded();
+                    }
+                  });
+    }
+    for (Thread t : ts) {
+      t.start();
+    }
+    for (Thread t : ts) {
+      t.join(30000);
+    }
+    boolean allDone = true;
+    for (Thread t : ts) {
+      allDone &= !t.isAlive();
+    }
+    check("p2-1-hammer-joins", allDone, "worker hung");
+    drainDirty();
+    check("p2-1-hammer-clean", !getDirty(), "dirty after hammer + drain");
+    check("p2-1-hammer-flushed", !hasFflush() || getFlushCalls() > base,
+        "no flush executed: " + base + " -> " + getFlushCalls());
+
+    // + : a second flusher waits for an in-progress flush (lock held).
+    java.lang.reflect.Field lockF = MallocOps.class.getDeclaredField("CSTDIO_FLUSH_LOCK");
+    lockF.setAccessible(true);
+    Object lock = lockF.get(null);
+    MallocOps.markCStdioDirty();
+    AtomicReference<String> workerErr = new AtomicReference<>();
+    Thread worker =
+        Thread.ofPlatform()
+            .unstarted(
+                () -> {
+                  try {
+                    MallocOps.flushCStdioIfNeeded();
+                  } catch (Throwable t) {
+                    workerErr.set(String.valueOf(t));
+                  }
+                });
+    synchronized (lock) {
+      worker.start();
+      worker.join(500);
+      check("p2-1-flush-waits", worker.isAlive(), "flusher did not wait for the lock");
+    }
+    worker.join(10000);
+    check("p2-1-flush-proceeds", !worker.isAlive(), "flusher hung after unlock");
+    check("p2-1-flush-worker-ok", workerErr.get() == null,
+        workerErr.get() == null ? "" : workerErr.get());
+    check("p2-1-flush-drained", !getDirty(), "dirty after serialized flush");
+
+    // - : a clean flush is a no-op (no extra fflush).
+    long b2 = getFlushCalls();
+    MallocOps.flushCStdioIfNeeded();
+    check("p2-1-clean-noop", !hasFflush() || getFlushCalls() == b2,
+        "clean flush executed: " + b2 + " -> " + getFlushCalls());
+    drainDirty();
+  }
+
+  // ---------------------------------------------------------- P2-2 fflush(stream) ordering
+
+  private static java.util.Optional<Long> stderrFilePtr() {
+    for (String sym : new String[] {"stderr", "__stderrp"}) {
+      try {
+        java.util.Optional<MemorySegment> opt = MallocOps.findSymbolOpt(sym);
+        if (opt.isEmpty()) {
+          continue;
+        }
+        long global = opt.get().reinterpret(8).get(ValueLayout.JAVA_LONG, 0);
+        if (global != 0L) {
+          return java.util.Optional.of(global);
+        }
+      } catch (Throwable ignored) {
+      }
+    }
+    return java.util.Optional.empty();
+  }
+
+  private static void p2FflushStreamOrdering() throws Exception {
+    try {
+      PosixFdOps.selectNativeProfile();
+    } catch (Throwable t) {
+      check("p2-2-skip", true, "no native profile, skipped");
+      return;
+    }
+    java.util.Optional<Long> errPtr = stderrFilePtr();
+    if (errPtr.isEmpty()) {
+      check("p2-2-skip-nostderr", true, "no stderr symbol, skipped");
+      return;
+    }
+    // + : downcall classification stays conservative.
+    check("p2-2-fflush-not-fd", !isFdOrdering("fflush"), "fflush classified as fd-ordering");
+    check("p2-2-printf-not-fd", !isFdOrdering("printf"), "printf classified as fd-ordering");
+
+    // Regression: putchar('A') then fflush(stderr) then a direct fd write of
+    // 'B' must capture "AB" — fflush(stderr) must NOT clear stdout's dirt.
+    int[] pw = openPipe();
+    int r = pw[0];
+    int w = pw[1];
+    int saved = -1;
+    String detail;
+    boolean ok;
+    try {
+      saved = PosixFdOps.dup(1);
+      PosixFdOps.dup2(w, 1);
+      PosixFdOps.close(w);
+      w = -1;
+      drainDirty();
+      putcharA();
+      boolean dirtyAfterPutchar = getDirty();
+      Object fr =
+          MallocOps.invokeForeign(
+              "fflush", "addr->int32", new Object[] {Addr.pure(errPtr.get())});
+      boolean dirtyAfterFflushErr = getDirty();
+      long frc = fr instanceof Number n ? n.longValue() : -99L;
+      DeviceWrite.write(1L, Addr.staticBytes(new byte[] {'B'}), 1);
+      MallocOps.flushCStdioIfNeeded();
+      PosixFdOps.close(1);
+      byte[] got = readAllFrom(r);
+      PosixFdOps.dup2(saved, 1);
+      PosixFdOps.close(saved);
+      saved = -1;
+      PosixFdOps.close(r);
+      r = -1;
+      ok =
+          dirtyAfterPutchar
+              && dirtyAfterFflushErr
+              && frc == 0L
+              && java.util.Arrays.equals(got, new byte[] {'A', 'B'});
+      detail =
+          "dirtyAfterPutchar="
+              + dirtyAfterPutchar
+              + " dirtyAfterFflushErr="
+              + dirtyAfterFflushErr
+              + " fflushRc="
+              + frc
+              + " bytes="
+              + new String(got, StandardCharsets.UTF_8);
+    } finally {
+      try {
+        if (w >= 0) {
+          PosixFdOps.close(w);
+        }
+      } catch (Throwable ignored) {
+      }
+      try {
+        if (r >= 0) {
+          PosixFdOps.close(r);
+        }
+      } catch (Throwable ignored) {
+      }
+      if (saved >= 0) {
+        try {
+          PosixFdOps.dup2(saved, 1);
+        } catch (Throwable ignored) {
+        }
+        try {
+          PosixFdOps.close(saved);
+        } catch (Throwable ignored) {
+        }
+      }
+      drainDirty();
+    }
+    check("p2-2-fflush-stderr-keeps-order", ok, detail);
+  }
+
+  private static boolean isFdOrdering(String sym) throws Exception {
+    java.lang.reflect.Method m =
+        MallocOps.class.getDeclaredMethod("isFdOrderingSymbol", String.class);
+    m.setAccessible(true);
+    try {
+      return (boolean) m.invoke(null, sym);
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      Throwable c = e.getCause();
+      if (c instanceof RuntimeException re) {
+        throw re;
+      }
+      throw new IllegalStateException(c);
+    }
+  }
+
+  // ---------------------------------------------------------- P2-3 fd-ordering foreign calls
+
+  private static void p2FdOrderingSymbols() throws Exception {
+    // + : every listed fd operation orders (raw, _-prefixed, CAPI-mangled,
+    // __hscore_-wrapped spellings).
+    String[] yes = {
+      "write", "read", "close", "lseek", "dup", "dup2", "ftruncate", "fsync", "_exit", "exit",
+      "_write", "__hscore_ftruncate",
+      "ghczuwrapperZC22headerZCread", "someZCprefixZCdup2", "someZCprefixZCfsync",
+    };
+    for (String s : yes) {
+      check("p2-3-fd-yes-" + s.replaceAll("[^A-Za-z0-9]", "_"), isFdOrdering(s),
+          s + " not classified as fd-ordering");
+    }
+    // - : stdio/allocator/user symbols never order.
+    String[] no = {"abs", "putchar", "fflush", "printf", "malloc", "free", "open", "", "readx"};
+    for (String s : no) {
+      check("p2-3-fd-no-" + (s.isEmpty() ? "empty" : s), !isFdOrdering(s),
+          s + " wrongly classified as fd-ordering");
+    }
+    check("p2-3-fd-no-null", !isFdOrdering(null), "null classified as fd-ordering");
+  }
+
+  private static void p2FdOrderingWriteBytes() throws Exception {
+    try {
+      PosixFdOps.selectNativeProfile();
+    } catch (Throwable t) {
+      check("p2-3-write-skip", true, "no native profile, skipped");
+      return;
+    }
+    // Regression: putchar('A') then a generic invokeForeign("write",...)
+    // of 'B' must capture "AB": the foreign write drains C stdio first.
+    int[] pw = openPipe();
+    int r = pw[0];
+    int w = pw[1];
+    int saved = -1;
+    String detail;
+    boolean ok;
+    try {
+      saved = PosixFdOps.dup(1);
+      PosixFdOps.dup2(w, 1);
+      PosixFdOps.close(w);
+      w = -1;
+      drainDirty();
+      putcharA();
+      Object res =
+          MallocOps.invokeForeign(
+              "write", "int32,addr,int64->int64", new Object[] {1L, nativeByte((byte) 'B'), 1L});
+      long rc = res instanceof Number n ? n.longValue() : -99L;
+      MallocOps.flushCStdioIfNeeded();
+      PosixFdOps.close(1);
+      byte[] got = readAllFrom(r);
+      PosixFdOps.dup2(saved, 1);
+      PosixFdOps.close(saved);
+      saved = -1;
+      PosixFdOps.close(r);
+      r = -1;
+      ok = rc == 1L && java.util.Arrays.equals(got, new byte[] {'A', 'B'});
+      detail = "writeRc=" + rc + " bytes=" + new String(got, StandardCharsets.UTF_8);
+    } finally {
+      try {
+        if (w >= 0) {
+          PosixFdOps.close(w);
+        }
+      } catch (Throwable ignored) {
+      }
+      try {
+        if (r >= 0) {
+          PosixFdOps.close(r);
+        }
+      } catch (Throwable ignored) {
+      }
+      if (saved >= 0) {
+        try {
+          PosixFdOps.dup2(saved, 1);
+        } catch (Throwable ignored) {
+        }
+        try {
+          PosixFdOps.close(saved);
+        } catch (Throwable ignored) {
+        }
+      }
+      drainDirty();
+    }
+    check("p2-3-foreign-write-keeps-order", ok, detail);
+  }
+
+  private static void p2FdOrderingPlanFlush() throws Exception {
+    // Regression: the unboxed 1L/2L paths flush fd-ordering calls BEFORE
+    // executing (observable via the flush count: the downcall's own
+    // post-mark re-dirties, so dirt alone cannot show the pre-flush).
+    Object plan2 = MallocOps.resolveDowncallPlan("dup2", "int32,int32->int32");
+    if (plan2 == null || !MallocOps.hasUnboxed2L(plan2)) {
+      check("p2-3-2L-skip", true, "no 2L dup2 plan, skipped");
+      return;
+    }
+    int[] pw = openPipe();
+    int r = pw[0];
+    int w = pw[1];
+    int saved = -1;
+    String detail;
+    boolean ok;
+    try {
+      saved = PosixFdOps.dup(1);
+      PosixFdOps.dup2(w, 1);
+      PosixFdOps.close(w);
+      w = -1;
+      drainDirty();
+      putcharA();
+      long base = getFlushCalls();
+      // dup2(r, r): same-fd success, no bytes moved; must still drain first.
+      long rc = MallocOps.invokeForeignPlan2L(plan2, "dup2", "int32,int32->int32", r, r);
+      long flushed = getFlushCalls() - base;
+      DeviceWrite.write(1L, Addr.staticBytes(new byte[] {'B'}), 1);
+      MallocOps.flushCStdioIfNeeded();
+      PosixFdOps.close(1);
+      byte[] got = readAllFrom(r);
+      PosixFdOps.dup2(saved, 1);
+      PosixFdOps.close(saved);
+      saved = -1;
+      PosixFdOps.close(r);
+      int dupTarget = pw[0];
+      r = -1;
+      ok =
+          rc == (long) dupTarget
+              && flushed >= 1
+              && java.util.Arrays.equals(got, new byte[] {'A', 'B'});
+      detail =
+          "dup2Rc=" + rc + " preFlushes=" + flushed + " bytes=" + new String(got,
+              StandardCharsets.UTF_8);
+    } finally {
+      try {
+        if (w >= 0) {
+          PosixFdOps.close(w);
+        }
+      } catch (Throwable ignored) {
+      }
+      try {
+        if (r >= 0) {
+          PosixFdOps.close(r);
+        }
+      } catch (Throwable ignored) {
+      }
+      if (saved >= 0) {
+        try {
+          PosixFdOps.dup2(saved, 1);
+        } catch (Throwable ignored) {
+        }
+        try {
+          PosixFdOps.close(saved);
+        } catch (Throwable ignored) {
+        }
+      }
+      drainDirty();
+    }
+    check("p2-3-plan2L-drains-first", ok, detail);
+
+    // 1L path: abs is not fd-ordering, so no pre-flush happens there —
+    // only the conservative post-mark.
+    drainDirty();
+    long base1 = getFlushCalls();
+    Object plan1 = MallocOps.resolveDowncallPlan("abs", "int32->int32");
+    if (plan1 != null && MallocOps.hasUnboxed1L(plan1)) {
+      MallocOps.invokeForeignPlan1L(plan1, "abs", "int32->int32", -5L);
+      check("p2-3-1L-no-prefix-flush", !hasFflush() || getFlushCalls() == base1,
+          "non-fd 1L call flushed: " + base1 + " -> " + getFlushCalls());
+      check("p2-3-1L-marks", getDirty(), "1L call did not mark dirty");
+    } else {
+      check("p2-3-1L-skip", true, "no 1L abs plan, skipped");
+    }
+    drainDirty();
+  }
+
+  // ---------------------------------------------------------- P2-4 launcher + belch ordering
+
+  private static void p2LauncherFlushOrder() throws Exception {
+    try {
+      PosixFdOps.selectNativeProfile();
+    } catch (Throwable t) {
+      check("p2-4-launcher-skip", true, "no native profile, skipped");
+      return;
+    }
+    // Regression: putchar('A') then launcher flush then a direct fd write
+    // of 'B' must capture "AB".
+    int[] pw = openPipe();
+    int r = pw[0];
+    int w = pw[1];
+    int saved = -1;
+    String detail;
+    boolean ok;
+    try {
+      saved = PosixFdOps.dup(1);
+      PosixFdOps.dup2(w, 1);
+      PosixFdOps.close(w);
+      w = -1;
+      drainDirty();
+      putcharA();
+      long base = getFlushCalls();
+      Main.flushLauncherOutput();
+      long flushed = getFlushCalls() - base;
+      boolean cleanAfterLauncher = !getDirty();
+      // - : a second launcher flush with nothing dirty is a no-op.
+      Main.flushLauncherOutput();
+      long flushed2 = getFlushCalls() - base;
+      DeviceWrite.write(1L, Addr.staticBytes(new byte[] {'B'}), 1);
+      MallocOps.flushCStdioIfNeeded();
+      PosixFdOps.close(1);
+      byte[] got = readAllFrom(r);
+      PosixFdOps.dup2(saved, 1);
+      PosixFdOps.close(saved);
+      saved = -1;
+      PosixFdOps.close(r);
+      r = -1;
+      ok =
+          cleanAfterLauncher
+              && (!hasFflush() || flushed == 1)
+              && (!hasFflush() || flushed2 == flushed)
+              && java.util.Arrays.equals(got, new byte[] {'A', 'B'});
+      detail =
+          "clean=" + cleanAfterLauncher + " flushes=" + flushed + "/" + flushed2 + " bytes="
+              + new String(got, StandardCharsets.UTF_8);
+    } finally {
+      try {
+        if (w >= 0) {
+          PosixFdOps.close(w);
+        }
+      } catch (Throwable ignored) {
+      }
+      try {
+        if (r >= 0) {
+          PosixFdOps.close(r);
+        }
+      } catch (Throwable ignored) {
+      }
+      if (saved >= 0) {
+        try {
+          PosixFdOps.dup2(saved, 1);
+        } catch (Throwable ignored) {
+        }
+        try {
+          PosixFdOps.close(saved);
+        } catch (Throwable ignored) {
+        }
+      }
+      drainDirty();
+    }
+    check("p2-4-launcher-keeps-order", ok, detail);
+  }
+
+  private static void p2DebugBelchOrder() throws Exception {
+    try {
+      PosixFdOps.selectNativeProfile();
+    } catch (Throwable t) {
+      check("p2-4-belch-skip", true, "no native profile, skipped");
+      return;
+    }
+    // + : ErrorBelchOps.debugBelch2 exists and drains C stdio first; with
+    // fds 1+2 joined on one pipe, 'A' must precede the belch bytes.
+    int[] pw = openPipe();
+    int r = pw[0];
+    int w = pw[1];
+    int savedOut = -1;
+    int savedErr = -1;
+    String detail;
+    boolean ok;
+    try {
+      savedOut = PosixFdOps.dup(1);
+      savedErr = PosixFdOps.dup(2);
+      PosixFdOps.dup2(w, 1);
+      PosixFdOps.dup2(w, 2);
+      PosixFdOps.close(w);
+      w = -1;
+      drainDirty();
+      putcharA();
+      long base = getFlushCalls();
+      Addr fmt = Addr.staticBytes(new byte[] {'%', 's', 0});
+      Addr msg = Addr.staticBytes("w6-debug\n\0".getBytes(StandardCharsets.UTF_8));
+      ErrorBelchOps.debugBelch2(null, fmt, msg);
+      long flushed = getFlushCalls() - base;
+      boolean cleanAfter = !getDirty();
+      MallocOps.flushCStdioIfNeeded();
+      PosixFdOps.close(1);
+      PosixFdOps.close(2);
+      byte[] got = readAllFrom(r);
+      PosixFdOps.dup2(savedOut, 1);
+      PosixFdOps.dup2(savedErr, 2);
+      PosixFdOps.close(savedOut);
+      PosixFdOps.close(savedErr);
+      savedOut = -1;
+      savedErr = -1;
+      PosixFdOps.close(r);
+      r = -1;
+      String s = new String(got, StandardCharsets.UTF_8);
+      ok = cleanAfter && (!hasFflush() || flushed >= 1) && s.startsWith("A")
+          && s.contains("w6-debug\n");
+      detail = "clean=" + cleanAfter + " flushes=" + flushed + " bytes=" + s;
+    } finally {
+      try {
+        if (w >= 0) {
+          PosixFdOps.close(w);
+        }
+      } catch (Throwable ignored) {
+      }
+      try {
+        if (r >= 0) {
+          PosixFdOps.close(r);
+        }
+      } catch (Throwable ignored) {
+      }
+      if (savedOut >= 0) {
+        try {
+          PosixFdOps.dup2(savedOut, 1);
+        } catch (Throwable ignored) {
+        }
+        try {
+          PosixFdOps.close(savedOut);
+        } catch (Throwable ignored) {
+        }
+      }
+      if (savedErr >= 0) {
+        try {
+          PosixFdOps.dup2(savedErr, 2);
+        } catch (Throwable ignored) {
+        }
+        try {
+          PosixFdOps.close(savedErr);
+        } catch (Throwable ignored) {
+        }
+      }
+      drainDirty();
+    }
+    check("p2-4-debugbelch-keeps-order", ok, detail);
+
+    // - : a bad debugBelch2 format refuses loudly (no silent mis-emit).
+    try {
+      Addr badFmt = Addr.staticBytes(new byte[] {'%', 'd', 0});
+      Addr msg = Addr.staticBytes("x\0".getBytes(StandardCharsets.UTF_8));
+      ErrorBelchOps.debugBelch2(null, badFmt, msg);
+      check("p2-4-debugbelch-badfmt", false, "bad format did not refuse");
+    } catch (IllegalStateException e) {
+      check("p2-4-debugbelch-badfmt", String.valueOf(e.getMessage()).startsWith("REFUSED:"),
+          "wrong refusal: " + e.getMessage());
+    }
+    drainDirty();
+  }
+
+  // ---------------------------------------------------------- P2-5 upcall/callback + errno
+
+  private static void p2UpcallEntryFlush() throws Exception {
+    // + : upcall entries drain C stdio even mid-downcall: putchar('A')
+    // dirties, and the hs_try_putmvar upcall entry flushes it.
+    drainDirty();
+    putcharA();
+    check("p2-5-upcall-dirty-before", getDirty(), "putchar did not mark dirty");
+    long base = getFlushCalls();
+    MallocOps.hsTryPutMvarUpcall(0, 0L);
+    check("p2-5-upcall-drains", !getDirty(), "upcall entry did not drain C stdio");
+    check("p2-5-upcall-flushes", !hasFflush() || getFlushCalls() == base + 1,
+        "upcall entry did not flush: " + base + " -> " + getFlushCalls());
+    // Callback exit path re-marks: invokeForeignExport exit flushes again.
+    drainDirty();
+  }
+
+  private static void p2FinalizerErrnoAndDirty() throws Exception {
+    // + : C finalizers mark dirty on cold AND cached calls, and never
+    // clobber the Haskell errno cell — even when the finalizer itself
+    // mutates errno (both the device and the native cell).
+    cfinMap("CFINALIZER_MH_1").clear();
+    Addr dummy = Addr.nullAddr();
+    Addr fp =
+        stubFor("finMutateErrno",
+            FunctionDescriptor.ofVoid(ValueLayout.ADDRESS),
+            MethodType.methodType(void.class, MemorySegment.class));
+    for (int round = 0; round < 2; round++) {
+      boolean cold = round == 0;
+      MallocOps.invokeForeign(
+          "__hscore_set_errno", "int32->void", new Object[] {11L});
+      setNativeErrnoReflect(11);
+      drainDirty();
+      finCount1 = 0;
+      MallocOps.invokeCFinalizer(fp, dummy, 0L, dummy);
+      check("p2-5-fin-" + (cold ? "cold" : "cached") + "-runs", finCount1 == 1,
+          "got " + finCount1);
+      check("p2-5-fin-" + (cold ? "cold" : "cached") + "-marks", getDirty(),
+          "finalizer did not mark dirty");
+      check("p2-5-fin-" + (cold ? "cold" : "cached") + "-errno", DeviceErrno.get() == 11,
+          "device errno clobbered: " + DeviceErrno.get());
+      check("p2-5-fin-" + (cold ? "cold" : "cached") + "-native-errno",
+          !hasErrnoHandle() || getNativeErrnoReflect() == 11,
+          "native errno clobbered: " + getNativeErrnoReflect());
+      drainDirty();
+    }
+    // - : a null finalizer performs no downcall and marks nothing.
+    drainDirty();
+    long nb = getFlushCalls();
+    MallocOps.invokeCFinalizer(null, Addr.nullAddr(), 0L, Addr.nullAddr());
+    MallocOps.invokeCFinalizer(Addr.nullAddr(), Addr.nullAddr(), 1L, Addr.nullAddr());
+    check("p2-5-fin-null-clean", !getDirty(), "null finalizer marked dirty");
+    check("p2-5-fin-null-noflush", !hasFflush() || getFlushCalls() == nb,
+        "null finalizer flushed: " + nb + " -> " + getFlushCalls());
+  }
+
+  private static void p2PlatformErrnoIsolation() throws Exception {
+    // + : concurrent platform threads keep distinct errno cells/values.
+    if (!hasErrnoHandle()) {
+      check("p2-5-isolation-skip", true, "no errno handle, skipped");
+      return;
+    }
+    java.util.concurrent.CyclicBarrier barrier = new java.util.concurrent.CyclicBarrier(2);
+    AtomicReference<String> failure = new AtomicReference<>();
+    int[] seen = new int[2];
+    Thread t1 =
+        Thread.ofPlatform()
+            .unstarted(
+                () -> {
+                  try {
+                    setNativeErrnoReflect(21);
+                    barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    seen[0] = getNativeErrnoReflect();
+                    if (seen[0] != 21) {
+                      failure.set("t1 saw " + seen[0]);
+                    }
+                  } catch (Throwable e) {
+                    failure.set("t1: " + e);
+                  }
+                });
+    Thread t2 =
+        Thread.ofPlatform()
+            .unstarted(
+                () -> {
+                  try {
+                    barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    setNativeErrnoReflect(22);
+                    barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    seen[1] = getNativeErrnoReflect();
+                    if (seen[1] != 22) {
+                      failure.set("t2 saw " + seen[1]);
+                    }
+                  } catch (Throwable e) {
+                    failure.set("t2: " + e);
+                  }
+                });
+    t1.start();
+    t2.start();
+    t1.join(20000);
+    t2.join(20000);
+    check("p2-5-isolation-joins", !t1.isAlive() && !t2.isAlive(), "worker hung");
+    check("p2-5-isolation-values", failure.get() == null,
+        failure.get() == null ? "" : failure.get());
+  }
+
   // ---------------------------------------------------------- main
 
   public static int run() {
@@ -497,6 +1207,56 @@ public final class Wave6FfiThreadPerfCheck {
       errnoPreservation();
     } catch (Throwable t) {
       check("w6-errno-preserve-ran", false, t.toString());
+    }
+    try {
+      p2FlushSerialization();
+    } catch (Throwable t) {
+      check("p2-1-ran", false, t.toString());
+    }
+    try {
+      p2FflushStreamOrdering();
+    } catch (Throwable t) {
+      check("p2-2-ran", false, t.toString());
+    }
+    try {
+      p2FdOrderingSymbols();
+    } catch (Throwable t) {
+      check("p2-3-syms-ran", false, t.toString());
+    }
+    try {
+      p2FdOrderingWriteBytes();
+    } catch (Throwable t) {
+      check("p2-3-write-ran", false, t.toString());
+    }
+    try {
+      p2FdOrderingPlanFlush();
+    } catch (Throwable t) {
+      check("p2-3-plan-ran", false, t.toString());
+    }
+    try {
+      p2LauncherFlushOrder();
+    } catch (Throwable t) {
+      check("p2-4-launcher-ran", false, t.toString());
+    }
+    try {
+      p2DebugBelchOrder();
+    } catch (Throwable t) {
+      check("p2-4-belch-ran", false, t.toString());
+    }
+    try {
+      p2UpcallEntryFlush();
+    } catch (Throwable t) {
+      check("p2-5-upcall-ran", false, t.toString());
+    }
+    try {
+      p2FinalizerErrnoAndDirty();
+    } catch (Throwable t) {
+      check("p2-5-fin-ran", false, t.toString());
+    }
+    try {
+      p2PlatformErrnoIsolation();
+    } catch (Throwable t) {
+      check("p2-5-isolation-ran", false, t.toString());
     }
     drainDirty();
     return FAILURES.size();

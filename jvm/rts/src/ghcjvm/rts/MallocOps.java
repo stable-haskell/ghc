@@ -288,15 +288,31 @@ public final class MallocOps {
   }
 
   /**
-   * WT-W6: lazy C-stdio dirty tracking. Native downcalls set {@link
-   * #cStdioMaybeDirty} instead of calling {@code fflush(NULL)} per call; the
-   * next Haskell-side output ({@link DeviceWrite}, {@link FdWrite}, {@link
-   * PosixFdOps}, upcalls, belch, launcher flush) drains via {@link
-   * #flushCStdioIfNeeded}. A blacklist by symbol/signature would be UNSAFE: a
-   * user {@code int foo(int)} can {@code printf} without newline, so every
-   * downcall is conservatively dirty.
+   * WT-W6: lazy C-stdio dirty tracking. Native downcalls call {@link
+   * #markCStdioDirty} (before AND after the native invocation) instead of
+   * calling {@code fflush(NULL)} per call; the next Haskell-side output
+   * ({@link DeviceWrite}, {@link FdWrite}, {@link PosixFdOps}, upcalls,
+   * belch, launcher flush, fd-ordering foreign calls) drains via {@link
+   * #flushCStdioIfNeeded}. A blacklist by symbol/signature would be UNSAFE:
+   * a user {@code int foo(int)} can {@code printf} without newline, so every
+   * downcall is conservatively dirty — including {@code fflush(stream)}: a
+   * downcall to {@code fflush(stderr)} leaves {@code stdout} buffered, so it
+   * must NOT clear the dirty state. Only {@code fflush(NULL)} (via {@link
+   * #flushCStdioIfNeeded}) advances the flushed sequence.
+   *
+   * <p>P2-1: the old boolean flag cleared the mark BEFORE {@code fflush}
+   * finished, so a concurrent writer could observe clean state and emit
+   * while C bytes were still buffered ({@code BA} instead of {@code AB}).
+   * The sequence counter + lock serializes concurrent flushers: a second
+   * {@code flushCStdioIfNeeded} waits until the in-progress {@code
+   * fflush(NULL)} finishes, then re-checks for newer dirt.
    */
-  private static volatile boolean cStdioMaybeDirty;
+  private static final Object CSTDIO_FLUSH_LOCK = new Object();
+
+  private static final java.util.concurrent.atomic.AtomicLong CSTDIO_DIRTY_SEQ =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  private static volatile long cStdioFlushedSeq;
 
   /** Test-observable count of real {@code fflush(NULL)} executions. */
   private static volatile long cStdioFlushCalls;
@@ -312,37 +328,106 @@ public final class MallocOps {
   /**
    * Flush C stdio only when a native downcall since the last flush may have
    * dirtied it. Idempotent: a second call without an intervening downcall is
-   * a no-op.
+   * a no-op. Serialized on {@link #CSTDIO_FLUSH_LOCK}: concurrent callers
+   * wait for an in-progress {@code fflush(NULL)} and re-check for newer
+   * dirt before returning.
    */
   public static void flushCStdioIfNeeded() {
-    if (cStdioMaybeDirty) {
-      cStdioMaybeDirty = false;
-      flushCStdio();
+    long target = CSTDIO_DIRTY_SEQ.get();
+    if (cStdioFlushedSeq - target >= 0L) {
+      return;
+    }
+    synchronized (CSTDIO_FLUSH_LOCK) {
+      while (true) {
+        long now = CSTDIO_DIRTY_SEQ.get();
+        if (cStdioFlushedSeq - now >= 0L) {
+          return;
+        }
+        flushCStdio();
+        cStdioFlushedSeq = now;
+      }
     }
   }
 
   /**
-   * Mark C stdio maybe-dirty after a native downcall to {@code cleanSym}. A
-   * downcall that itself is {@code fflush} already flushed natively, so it
-   * clears the mark instead of setting it (either choice is safe; clearing
-   * avoids one extra {@code fflush(NULL)}).
+   * Mark C stdio maybe-dirty: call BEFORE and AFTER every native downcall.
+   * The pre-call mark covers C code that prints and then re-enters Haskell
+   * via an upcall before the downcall returns (the post-call mark has not
+   * run yet when the upcall entry flushes).
    */
-  private static void markCStdioMaybeDirty(String cleanSym) {
-    if ("fflush".equals(cleanSym)) {
-      cStdioMaybeDirty = false;
-      return;
-    }
-    cStdioMaybeDirty = true;
+  public static void markCStdioDirty() {
+    CSTDIO_DIRTY_SEQ.incrementAndGet();
+  }
+
+  /** Whether C stdio may hold unflushed bytes from a prior downcall. */
+  public static boolean isCStdioDirty() {
+    return cStdioFlushedSeq - CSTDIO_DIRTY_SEQ.get() < 0L;
   }
 
   private static void flushCStdio() {
-    if (MH_FFLUSH != null) {
-      try {
-        int unused = (int) MH_FFLUSH.invokeExact(java.lang.foreign.MemorySegment.NULL);
-        cStdioFlushCalls++;
-      } catch (Throwable ignored) {
+    synchronized (CSTDIO_FLUSH_LOCK) {
+      if (MH_FFLUSH != null) {
+        try {
+          int unused = (int) MH_FFLUSH.invokeExact(java.lang.foreign.MemorySegment.NULL);
+          cStdioFlushCalls++;
+        } catch (Throwable ignored) {
+        }
       }
     }
+  }
+
+  /**
+   * P2-3: whether a foreign symbol is a direct file-descriptor operation
+   * that must drain pending C stdio output BEFORE executing: {@code write},
+   * {@code read}, {@code close}, {@code lseek}, {@code dup}, {@code dup2},
+   * {@code ftruncate}, {@code fsync}, {@code _exit}/{@code exit}. The input
+   * is normalized first: surrounding whitespace and a leading {@code &} are
+   * stripped (see {@link #cleanSymbolName}), then leading {@code _}s (Darwin
+   * prefix, {@code _exit}), then any CAPI mangling prefix (see {@link
+   * PosixFdOps#stripCapiPrefix}), then a {@code __hscore_} wrapper prefix.
+   */
+  static boolean isFdOrderingSymbol(String rawSymbol) {
+    String s = cleanSymbolName(rawSymbol == null ? "" : rawSymbol);
+    if (s.isEmpty()) {
+      return false;
+    }
+    java.util.HashSet<String> names = new java.util.HashSet<>();
+    names.add(s);
+    String noUnders = s;
+    while (noUnders.startsWith("_") && noUnders.length() > 1) {
+      noUnders = noUnders.substring(1);
+      names.add(noUnders);
+    }
+    try {
+      for (String cand : new java.util.ArrayList<>(names)) {
+        names.add(PosixFdOps.stripCapiPrefix(cand));
+      }
+    } catch (Throwable ignored) {
+      // Fall through to the local ZC-suffix strip below.
+    }
+    for (String cand : new java.util.ArrayList<>(names)) {
+      int zc = cand.lastIndexOf("ZC");
+      if (zc >= 0 && zc + 2 < cand.length()) {
+        names.add(cand.substring(zc + 2));
+      }
+      if (cand.startsWith("__hscore_")) {
+        names.add(cand.substring("__hscore_".length()));
+      }
+    }
+    for (String cand : names) {
+      switch (cand) {
+        case "write", "read", "close", "lseek", "dup", "dup2", "ftruncate", "fsync", "_exit",
+            "exit" ->
+          // "_exit" only survives unstripped when the raw symbol is exactly
+          // that (leading-_ stripping turns it into "exit", which also
+          // matches); both spellings order here.
+          {
+            return true;
+          }
+        default -> {}
+      }
+    }
+    return false;
   }
 
   private static java.util.List<java.lang.foreign.SymbolLookup> userLookups() {
@@ -1078,6 +1163,8 @@ public final class MallocOps {
     IN_C_FINALIZER.set(Boolean.TRUE);
     int savedErrno = DeviceErrno.get();
     java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
+    // P2-5: mark BEFORE the finalizer downcall (it may re-enter Haskell).
+    markCStdioDirty();
     try {
       // Publish the pre-finalizer errno so C code reading errno observes
       // it, then capture (and discard) the finalizer's own errno: a
@@ -1113,7 +1200,7 @@ public final class MallocOps {
         mh.invokeExact(errnoState, toNativeAddress(env), toNativeAddress(ptr));
       }
       CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
-      cStdioMaybeDirty = true;
+      markCStdioDirty();
     } catch (Throwable t) {
       throw new IllegalStateException("FFI C finalizer failed: " + t, t);
     } finally {
@@ -1658,6 +1745,13 @@ public final class MallocOps {
    */
   public static long invokeForeignPlan1L(Object planObj, String symbol, String sig, long a0) {
     if (planObj instanceof DowncallPlan plan && plan.mh1L() != null) {
+      // P2-3: fd-ordering downcalls drain pending C stdio BEFORE executing.
+      if (isFdOrderingSymbol(symbol)) {
+        flushCStdioIfNeeded();
+      }
+      // P2-5: mark BEFORE the downcall so C code that prints and then
+      // re-enters Haskell via an upcall is already dirty at upcall entry.
+      markCStdioDirty();
       int preErrno = DeviceErrno.get();
       java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
       setNativeErrno(preErrno);
@@ -1665,7 +1759,7 @@ public final class MallocOps {
         long raw = (long) plan.mh1L().invokeExact(errnoState, a0);
         int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
         DeviceErrno.set(postErrno);
-        markCStdioMaybeDirty(cleanSymbolName(symbol));
+        markCStdioDirty();
         setNativeErrno(postErrno);
         return raw & plan.wordResMask();
       } catch (Throwable t) {
@@ -1680,6 +1774,12 @@ public final class MallocOps {
   public static long invokeForeignPlan2L(
       Object planObj, String symbol, String sig, long a0, long a1) {
     if (planObj instanceof DowncallPlan plan && plan.mh2L() != null) {
+      // P2-3: fd-ordering downcalls drain pending C stdio BEFORE executing.
+      if (isFdOrderingSymbol(symbol)) {
+        flushCStdioIfNeeded();
+      }
+      // P2-5: mark BEFORE the downcall (upcall may re-enter first).
+      markCStdioDirty();
       int preErrno = DeviceErrno.get();
       java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
       setNativeErrno(preErrno);
@@ -1687,7 +1787,7 @@ public final class MallocOps {
         long raw = (long) plan.mh2L().invokeExact(errnoState, a0, a1);
         int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
         DeviceErrno.set(postErrno);
-        markCStdioMaybeDirty(cleanSymbolName(symbol));
+        markCStdioDirty();
         setNativeErrno(postErrno);
         return raw & plan.wordResMask();
       } catch (Throwable t) {
@@ -1717,6 +1817,11 @@ public final class MallocOps {
   public static Object invokeForeign(String symbol, String sig, Object[] args) {
     ensureUserStubsPublished();
     String cleanSym = cleanSymbolName(symbol);
+    // P2-3: fd-ordering foreign calls (including intercepted ones) drain
+    // pending C stdio BEFORE executing.
+    if (isFdOrderingSymbol(symbol) || isFdOrderingSymbol(cleanSym)) {
+      flushCStdioIfNeeded();
+    }
     switch (cleanSym) {
       case "rts_getThreadId" -> {
         if (args.length >= 1 && args[0] instanceof ThreadId tid) {
@@ -1901,6 +2006,9 @@ public final class MallocOps {
         return (long) Float.floatToRawIntBits((float) Math.rint(v)) & 0xffffffffL;
       }
       case "debugBelch2" -> {
+        // P2-4: drain buffered C stdio before emitting belch bytes.
+        markCStdioDirty();
+        flushCStdioIfNeeded();
         if (args.length >= 2) {
           String fmt = readCStringArg(args[0]);
           String msg = readCStringArg(args[1]);
@@ -2096,6 +2204,13 @@ public final class MallocOps {
    */
   private static Object executePlan(
       DowncallPlan plan, String symbol, String cleanSym, Object[] args) {
+    // P2-3: fd-ordering downcalls drain pending C stdio BEFORE executing.
+    if (isFdOrderingSymbol(symbol) || isFdOrderingSymbol(cleanSym)) {
+      flushCStdioIfNeeded();
+    }
+    // P2-5: mark BEFORE the downcall so C code that prints and then
+    // re-enters Haskell via an upcall is already dirty at upcall entry.
+    markCStdioDirty();
     java.lang.invoke.MethodHandle spreaderMh = plan.spreaderMh();
     String resRep = plan.resRep();
     String[] rawArgReps = plan.rawArgReps();
@@ -2206,9 +2321,11 @@ public final class MallocOps {
       // -1, null): void functions setting errno and strtol overflow would
       // otherwise be missed. WT-W6: mark C stdio dirty instead of
       // fflush(NULL) per call; the next Haskell output drains it.
+      // P2-2: every downcall marks dirty — including fflush(stream),
+      // which leaves the other stream buffered.
       int postErrno = (int) CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
       DeviceErrno.set(postErrno);
-      markCStdioMaybeDirty(cleanSym);
+      markCStdioDirty();
       setNativeErrno(postErrno);
       Object libcHeap = wrapLibcHeapResult(cleanSym, resRep, res, args, startIdx);
       Object conv =
@@ -2303,6 +2420,8 @@ public final class MallocOps {
    * the C caller: stale ids and non-MVar referents are silent no-ops.
    */
   public static void hsTryPutMvarUpcall(int cap, long spId) {
+    // P2-5: C ran immediately before this upcall entry; mark then drain.
+    markCStdioDirty();
     flushCStdioIfNeeded();
     if (spId == 0L) {
       return;
@@ -2522,6 +2641,8 @@ public final class MallocOps {
   @SuppressWarnings("unused")
   private static Object handleUpcall(
       Object closureOrHptr, boolean isStablePtr, String typeDesc, Object[] rawArgs) {
+    // P2-5: C ran immediately before this upcall entry; mark then drain.
+    markCStdioDirty();
     flushCStdioIfNeeded();
     Object closure = isStablePtr ? StablePtrOps.deRef(closureOrHptr) : closureOrHptr;
     char retChar = typeDesc.isEmpty() ? 'v' : typeDesc.charAt(0);
@@ -2579,6 +2700,8 @@ public final class MallocOps {
 
   private static Object invokeForeignExport(
       Object exportClosure, String[] rawArgReps, int startIdx, String resRep, Object[] args) {
+    // P2-5: C ran immediately before this upcall entry; mark then drain.
+    markCStdioDirty();
     flushCStdioIfNeeded();
     int arity = rawArgReps.length - startIdx;
     Object[] boxedArgs = new Object[arity];
@@ -2616,6 +2739,8 @@ public final class MallocOps {
       }
     }
     Object resClosure = evalUpcallClosure(exportClosure, boxedArgs);
+    // P2-5: Haskell ran inside the callback; re-mark before draining on exit.
+    markCStdioDirty();
     flushCStdioIfNeeded();
     if ("void".equals(resRep)) {
       return null;
@@ -2675,6 +2800,8 @@ public final class MallocOps {
    * </ul>
    */
   private static Object evalUpcallClosure(Object closure, Object[] boxedArgs) {
+    // P2-5: C ran immediately before this upcall entry; mark then drain.
+    markCStdioDirty();
     flushCStdioIfNeeded();
     Fiber callingFiber = DeviceErrno.BOUND.get();
     Scheduler subSched = UPCALL_SCHEDULER.get();
@@ -2692,6 +2819,8 @@ public final class MallocOps {
     }
     if (Boolean.TRUE.equals(IN_C_FINALIZER.get())) {
       String prog = subSched.programName != null ? subSched.programName : "ghc-jvm";
+      // P2-5: a C finalizer ran immediately before; mark then drain.
+      markCStdioDirty();
       flushCStdioIfNeeded();
       System.out.flush();
       System.err.println(
@@ -2829,6 +2958,9 @@ public final class MallocOps {
     // buffered Haskell stdout/stderr reach the descriptors, then flush
     // Java and C stdio exactly as the main-path shutdown does.
     runShutdownFlush(subSched);
+    // P2-5: C may run between nested callbacks right up to the exit;
+    // re-mark before the terminal drain.
+    markCStdioDirty();
     flushCStdioIfNeeded();
     System.out.flush();
     System.err.flush();
