@@ -164,7 +164,7 @@ public final class TVar {
     VALUE.setRelease(this, newValue);
     VERSION.setRelease(this, expectedVersion + 1);
     synchronized (RtsLock.LOCK) {
-      trace.add("stm-write");
+      note("stm-write");
       while (!watchers.isEmpty()) {
         deferred.add(watchers.pollFirst());
       }
@@ -195,6 +195,13 @@ public final class TVar {
     }
   }
 
+  /** Append one trace event unless this cell runs over {@link StmTxn#NO_TRACE}. */
+  private void note(String event) {
+    if (trace != StmTxn.NO_TRACE) {
+      trace.add(event);
+    }
+  }
+
   /** Link one watch; caller holds {@link RtsLock#LOCK}. */
   private void link(Fiber f, WaitEdge edge, WaitEdge canonical, StmRetryGroup group) {
     watchers.addLast(new Watch(f, edge, canonical, group));
@@ -204,7 +211,7 @@ public final class TVar {
     if (f.state == FiberState.RUNNING) {
       f.state = FiberState.BLOCKED;
     }
-    trace.add("stm-retry");
+    note("stm-retry");
     // Same dequeue-under-lock path as MVar.parkLocked (O2T-2).
     if (f.scheduler != null) {
       f.scheduler.block(f);
@@ -218,7 +225,7 @@ public final class TVar {
         if (w.fiber == f && w.edge.cancelToken == token) {
           it.remove();
           if (w.edge.tryCancel()) {
-            trace.add("stm-cancel-watch");
+            note("stm-cancel-watch");
           }
           pruneEdgesLocked();
           // Do not clear blockedOn here (Addition B.2); owner applyWake or
@@ -329,9 +336,12 @@ public final class TVar {
    * owner wake delivery never runs under an object/commit lock.
    */
   static void postRetryWakes(List<MessageWakeup> pending, List<String> trace) {
+    boolean tracing = StmTxn.isTracing(trace);
     for (MessageWakeup m : pending) {
-      synchronized (RtsLock.LOCK) {
-        trace.add("stm-wake");
+      if (tracing) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("stm-wake");
+        }
       }
       if (m.target().scheduler != null) {
         m.target().scheduler.postToOwner(m.target(), m);

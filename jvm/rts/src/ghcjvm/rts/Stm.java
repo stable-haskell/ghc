@@ -16,14 +16,30 @@ import java.util.function.Supplier;
 public final class Stm {
   private Stm() {}
 
-  /** Production / compiled path: mutable trace sink (may stay empty). */
+  /**
+   * Production / compiled path: unobserved trace sink. The cell logs over the
+   * shared {@link StmTxn#NO_TRACE} singleton instead of a per-cell {@code
+   * ArrayList}, so unobserved production cells allocate and format nothing.
+   */
   public static TVar newTVar(Object initial) {
-    return new TVar(initial, new java.util.ArrayList<>());
+    return new TVar(initial, StmTxn.NO_TRACE);
   }
 
   public static TVar newTVar(Object initial, List<String> trace) {
-    trace.add("stm-new");
+    note(trace, "stm-new");
     return new TVar(initial, trace);
+  }
+
+  /**
+   * Append one trace event unless the caller runs over {@link StmTxn#NO_TRACE}.
+   * The armed marker ({@link Fiber#stmResumeTrace} non-null) is never derived
+   * from this: arming stays a non-null trace reference, tracing stays the
+   * appends.
+   */
+  private static void note(List<String> trace, String event) {
+    if (StmTxn.isTracing(trace)) {
+      trace.add(event);
+    }
   }
 
   /** {@code readTVarIO#}: acquire-read without a transaction. */
@@ -93,7 +109,7 @@ public final class Stm {
       if (out == StmTxn.Outcome.RETRY) {
         fiber.stmResumeBody = () -> atomically(fiber, trace, body);
         fiber.stmResumeTrace = trace;
-        trace.add("stm-resume-armed");
+        note(trace, "stm-resume-armed");
       } else {
         clearResume(fiber);
       }
@@ -125,7 +141,8 @@ public final class Stm {
     }
     // The operation may acquire TVar commit locks, which precede RtsLock.
     // Retain only the paired callback/trace here; never invoke it under LOCK.
-    trace.add("stm-resume");
+    // The armed marker is the non-null trace reference above, never this append.
+    note(trace, "stm-resume");
     return operation.get();
   }
 
@@ -151,7 +168,7 @@ public final class Stm {
         if (out == StmTxn.Outcome.RETRY) {
           fiber.stmResumeBody = () -> atomicallyValue(fiber, trace, body).outcome;
           fiber.stmResumeTrace = trace;
-          trace.add("stm-resume-armed");
+          note(trace, "stm-resume-armed");
         } else {
           clearResume(fiber);
         }
@@ -164,7 +181,7 @@ public final class Stm {
       if (out == StmTxn.Outcome.RETRY) {
         fiber.stmResumeBody = () -> atomicallyValue(fiber, trace, body).outcome;
         fiber.stmResumeTrace = trace;
-        trace.add("stm-resume-armed");
+        note(trace, "stm-resume-armed");
       } else {
         clearResume(fiber);
       }
@@ -187,7 +204,7 @@ public final class Stm {
       clearResume(fiber);
       return out;
     }
-    trace.add("stm-orelse");
+    note(trace, "stm-orelse");
     // ST4-4: left-branch reads must validate on the outer commit.
     outer.mergeReads(l);
     StmTxn rTxn = outer.beginOrElse();
@@ -208,7 +225,7 @@ public final class Stm {
     if (out == StmTxn.Outcome.RETRY) {
       fiber.stmResumeBody = () -> orElse(fiber, trace, left, right);
       fiber.stmResumeTrace = trace;
-      trace.add("stm-resume-armed");
+      note(trace, "stm-resume-armed");
     } else {
       clearResume(fiber);
     }

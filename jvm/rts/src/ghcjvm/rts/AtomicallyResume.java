@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.util.ArrayList;
 
 /**
  * Resume after a blocked {@code retry#} under {@link AtomicallyFrame} (ST4-1).
@@ -36,7 +35,7 @@ public final class AtomicallyResume extends Code implements ResumePoint {
     f.popR(); // AtomicallyFrame Info
     Object action = f.popR();
     StmTxn parent = (StmTxn) f.popR();
-    f.currentTxn = new StmTxn(new ArrayList<>());
+    f.currentTxn = new StmTxn(StmTxn.NO_TRACE);
     if (!f.reserve(1, 3)) {
       return f.reserveFailed();
     }

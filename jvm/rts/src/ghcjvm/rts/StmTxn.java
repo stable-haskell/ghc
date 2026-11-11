@@ -31,6 +31,39 @@ public final class StmTxn {
     RETRY
   }
 
+  /**
+   * Shared discarding trace for production transactions nobody observes
+   * (PERF-WAVE W6-3): compiled {@code atomically#} frames ({@link
+   * AtomicallyFrame}, {@link AtomicallyResume}) and the production {@link
+   * TVar}/{@link MVar} constructors build their logs over this singleton
+   * instead of a per-operation {@code ArrayList}, and every trace append
+   * below is skipped for it. Identity-compared ({@link #isTracing}), never
+   * mutated: {@code add} returns {@code false} and retains nothing, so sharing
+   * it across threads needs no lock. Test and helper paths keep passing real
+   * lists and observe every event exactly as before.
+   */
+  static final List<String> NO_TRACE = new java.util.AbstractList<String>() {
+    @Override
+    public boolean add(String s) {
+      return false;
+    }
+
+    @Override
+    public String get(int index) {
+      throw new IndexOutOfBoundsException();
+    }
+
+    @Override
+    public int size() {
+      return 0;
+    }
+  };
+
+  /** True exactly when {@code trace} is an observed list (never {@link #NO_TRACE}). */
+  static boolean isTracing(List<String> trace) {
+    return trace != NO_TRACE;
+  }
+
   private final StmTxn parent;
   private final List<String> trace;
   private final Map<TVar, TVar.Snapshot> reads = new IdentityHashMap<>();
@@ -85,11 +118,18 @@ public final class StmTxn {
       }
     }
     if (writes.containsKey(tv)) {
-      trace.add("stm-read");
+      note("stm-read");
       return writes.get(tv);
     }
-    trace.add("stm-read");
+    note("stm-read");
     return reads.get(tv).value;
+  }
+
+  /** Append one trace event unless this transaction runs over {@link #NO_TRACE}. */
+  private void note(String event) {
+    if (trace != NO_TRACE) {
+      trace.add(event);
+    }
   }
 
   /**
@@ -408,14 +448,14 @@ public final class StmTxn {
 
   public Outcome finish(Fiber fiber, boolean asRetry) {
     if (hasCondemnedAncestor()) {
-      trace.add("stm-abort");
+      note("stm-abort");
       return asRetry || retryRequested ? Outcome.CONFLICT : Outcome.ABORTED;
     }
     if (asRetry || retryRequested) {
       return parkRetry(fiber);
     }
     List<TVar> locked = lockOrder();
-    List<TVar.Watch> deferred = new ArrayList<>();
+    List<TVar.Watch> deferred = new ArrayList<>(writes.size());
     return commitUnderLocks(fiber, locked, deferred);
   }
 
@@ -425,7 +465,7 @@ public final class StmTxn {
     try {
       for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
         if (e.getKey().version() != e.getValue().version) {
-          trace.add("stm-abort");
+          note("stm-abort");
           return Outcome.ABORTED;
         }
       }
@@ -436,11 +476,11 @@ public final class StmTxn {
         TVar.Snapshot base = reads.get(tv);
         long expect = base == null ? tv.version() : base.version;
         if (!tv.applyWriteLocked(expect, writes.get(tv), deferred)) {
-          trace.add("stm-abort");
+          note("stm-abort");
           return Outcome.ABORTED;
         }
       }
-      trace.add("stm-commit");
+      note("stm-commit");
       TVar.collectRetryWakes(deferred, pending);
     } finally {
       unlockAll(locked);
@@ -451,7 +491,8 @@ public final class StmTxn {
   }
 
   private List<TVar> lockOrder() {
-    IdentityHashMap<TVar, Boolean> set = new IdentityHashMap<>();
+    IdentityHashMap<TVar, Boolean> set =
+        new IdentityHashMap<>(readOrder.size() + writes.size());
     for (TVar tv : readOrder) {
       set.put(tv, Boolean.TRUE);
     }
@@ -466,8 +507,8 @@ public final class StmTxn {
   private Outcome parkRetry(Fiber fiber) {
     if (readOrder.isEmpty()) {
       // Boundary: empty-read-set retry — abort rather than park forever (M9).
-      trace.add("stm-retry");
-      trace.add("stm-abort");
+      note("stm-retry");
+      note("stm-abort");
       return Outcome.ABORTED;
     }
     List<TVar> locked = lockOrder();
@@ -480,7 +521,7 @@ public final class StmTxn {
       // H3: revalidate before watch registration (ST4-3 → CONFLICT, not M9).
       for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
         if (e.getKey().version() != e.getValue().version) {
-          trace.add("stm-abort");
+          note("stm-abort");
           return Outcome.CONFLICT;
         }
       }
