@@ -3,7 +3,7 @@ package ghcjvm.rts;
 
 import java.lang.invoke.VarHandle;
 import java.util.Arrays;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * A partial application (Goal 0006; ADR 0013).
@@ -112,24 +112,60 @@ public final class Pap {
    * constructor manifests only, {@code cachedConstructorSizeWords} is set
    * only on the refusing-then-computing constructor path, and {@code
    * cachedFunctionPap} is set only on FUNCTION infos — so one canonical
-   * instance per name is safely shared across all PAPs. A null name keeps
-   * the historical fresh-instance behavior (no map key).
+   * instance per name is safely shared across all PAPs.
+   *
+   * <p>Bounded O(1) cache: a fixed 4,096-slot {@link AtomicReferenceArray}
+   * indexed by {@code ((h ^ (h >>> 16)) & 4095)} retains at most 4,096
+   * {@link Info} objects (~128 KB max, forever); evicted entries are GC'd
+   * once unreachable, so repeated {@code Linker} runs in long-lived JVMs
+   * cannot grow retained memory. A name collision evicts cleanly: lookup
+   * checks {@code name.equals(hit.name)} and rebuilds on mismatch, so a
+   * colliding slot never returns the wrong name's {@link Info}.
    */
-  private static final ConcurrentHashMap<String, Info> DESCRIPTOR_CACHE =
-      new ConcurrentHashMap<>();
+  static final int DESCRIPTOR_CACHE_SIZE = 4096;
+  private static final int DESCRIPTOR_CACHE_MASK = DESCRIPTOR_CACHE_SIZE - 1;
+  private static final AtomicReferenceArray<Info> DESCRIPTOR_CACHE =
+      new AtomicReferenceArray<>(DESCRIPTOR_CACHE_SIZE);
+  /** Canonical anonymous descriptor: {@code descriptor(null)} always returns this. */
+  private static final Info ANON_DESCRIPTOR =
+      new Info(null, 0, Abi.PAP, null, 0, 0, 0, 0, 0, EMPTY_REPS);
 
   /** A PAP Info with no code (heap object only; apply is runtime). */
   public static Info descriptor(String name) {
     if (name == null) {
-      return new Info(null, 0, Abi.PAP, null, 0, 0, 0, 0, 0, EMPTY_REPS);
+      return ANON_DESCRIPTOR;
     }
-    Info cached = DESCRIPTOR_CACHE.get(name);
-    if (cached != null) {
-      return cached;
+    int h = name.hashCode();
+    int slot = (h ^ (h >>> 16)) & DESCRIPTOR_CACHE_MASK;
+    Info hit = DESCRIPTOR_CACHE.getOpaque(slot);
+    if (hit != null && name.equals(hit.name)) {
+      return hit;
     }
     Info fresh = new Info(null, 0, Abi.PAP, name, 0, 0, 0, 0, 0, EMPTY_REPS);
-    Info prev = DESCRIPTOR_CACHE.putIfAbsent(name, fresh);
-    return prev != null ? prev : fresh;
+    DESCRIPTOR_CACHE.setRelease(slot, fresh);
+    return fresh;
+  }
+
+  /** Slot index for {@code name} in the bounded descriptor cache (test seam). */
+  static int descriptorCacheSlot(String name) {
+    int h = name.hashCode();
+    return (h ^ (h >>> 16)) & DESCRIPTOR_CACHE_MASK;
+  }
+
+  /** Fixed number of descriptor cache slots (test seam). */
+  static int descriptorCacheCapacity() {
+    return DESCRIPTOR_CACHE.length();
+  }
+
+  /** Number of currently populated descriptor cache slots (test seam). */
+  static int descriptorCacheLiveEntries() {
+    int n = 0;
+    for (int i = 0; i < DESCRIPTOR_CACHE.length(); i++) {
+      if (DESCRIPTOR_CACHE.getOpaque(i) != null) {
+        n++;
+      }
+    }
+    return n;
   }
 
   /**

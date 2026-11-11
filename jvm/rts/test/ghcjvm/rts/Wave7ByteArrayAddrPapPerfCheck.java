@@ -203,41 +203,33 @@ public final class Wave7ByteArrayAddrPapPerfCheck {
       check("w7-ba-w64-" + i, lanesOk && bytesOk, "at " + i + " v=" + v);
     }
     // Float/Double incl. NaN payloads, infinities and negative zero.
+    // Every bit pattern (incl. distinct quiet/signaling NaN payloads) at
+    // every byte alignment 0..7, on the unpinned heap and on pinned arrays.
     int[] fbits =
         new int[] {0x00000000, 0x80000000, 0x3FC00000, 0xC2F6E978, 0x7F800000, 0xFF800000,
-            0x7FC00000, 0x7FC00001, 0xFFC00002};
-    for (int i = 0; i + 4 <= 48; i++) {
-      float v = Float.intBitsToFloat(fbits[i % fbits.length]);
-      for (int k = 0; k < 48; k++) {
-        ba.writeInt8(k, base[k]);
-      }
-      ba.writeFloat(i, v);
-      boolean bitsOk = Float.floatToRawIntBits(ba.readFloat(i)) == fbits[i % fbits.length];
-      boolean neighborsOk = true;
-      for (int k = 0; k < 48; k++) {
-        if (k >= i && k < i + 4) {
-          continue;
-        }
-        if (ba.readInt8(k) != base[k]) {
-          neighborsOk = false;
-        }
-      }
-      check("w7-ba-f32-" + i, bitsOk && neighborsOk, "at " + i);
-    }
+            0x7FC00000, 0x7FC00001, 0xFFC00002, 0x7FC01234, 0x7FA00000, 0xFFC00042};
     long[] dbits =
         new long[] {0x0000000000000000L, 0x8000000000000000L, 0x3FF8000000000000L,
             0xC05EDD2F1A9FBE77L, 0x7FF0000000000000L, 0xFFF0000000000000L,
-            0x7FF8000000000000L, 0x7FF8000000000001L, 0xFFF8000000000001L};
-    for (int i = 0; i + 8 <= 48; i++) {
-      double v = Double.longBitsToDouble(dbits[(i / 8) % dbits.length]);
-      for (int k = 0; k < 48; k++) {
-        ba.writeInt8(k, base[k]);
-      }
-      ba.writeDouble(i, v);
-      boolean bitsOk =
-          Double.doubleToRawLongBits(ba.readDouble(i)) == dbits[(i / 8) % dbits.length];
-      check("w7-ba-f64-" + i, bitsOk, "at " + i);
+            0x7FF8000000000000L, 0x7FF8000000000001L, 0xFFF8000000000001L,
+            0x7FF80123456789ABL, 0xFFF8000000000042L, 0x7FF4000000000000L,
+            0x7FF7FFFFFFFFFFFFL, 0xFFF4000000000001L};
+    floatDoubleMatrix(ba, base, fbits, dbits, "heap");
+    ByteArray pinnedFd = new ByteArray(48, true);
+    pinnedFd.pin();
+    try {
+      floatDoubleMatrix(pinnedFd, base, fbits, dbits, "pinned");
+      pinnedFd.writeFloat(16, Float.intBitsToFloat(0x7FC01234));
+      pinnedFd.writeDouble(8, Double.longBitsToDouble(0x7FF80123456789ABL));
+    } finally {
+      pinnedFd.unpin();
     }
+    check("w7-ba-f32-pinned-migrated",
+        Float.floatToRawIntBits(pinnedFd.readFloat(16)) == 0x7FC01234,
+        "unpin() must migrate pinned float NaN payload back to heap");
+    check("w7-ba-f64-pinned-migrated",
+        Double.doubleToRawLongBits(pinnedFd.readDouble(8)) == 0x7FF80123456789ABL,
+        "unpin() must migrate pinned double NaN payload back to heap");
     // Negative values read back with sign extension on every lane.
     ba.writeInt16(3, (short) -2);
     check("w7-ba-neg16", ba.readInt16(3) == (short) -2, "straddling negative");
@@ -245,6 +237,65 @@ public final class Wave7ByteArrayAddrPapPerfCheck {
     check("w7-ba-neg32", ba.readInt32(7) == -2, "unaligned negative");
     ba.writeInt64(8, -2L);
     check("w7-ba-neg64", ba.readInt64(8) == -2L, "aligned negative");
+  }
+
+  /**
+   * Every float/double bit pattern at every byte alignment 0..7, at two word
+   * positions (covering in-word and straddling cross-word offsets),
+   * asserting raw-bit round-trips plus neighbor preservation against {@code
+   * base}. Callers pass an unpinned heap array or a pinned array.
+   */
+  private static void floatDoubleMatrix(ByteArray ba, byte[] base, int[] fbits, long[] dbits,
+      String tag) {
+    int[] positions = new int[] {0, 24};
+    for (int d = 0; d < fbits.length; d++) {
+      float v = Float.intBitsToFloat(fbits[d]);
+      for (int a = 0; a < 8; a++) {
+        for (int p = 0; p < positions.length; p++) {
+          int i = positions[p] + a;
+          for (int k = 0; k < 48; k++) {
+            ba.writeInt8(k, base[k]);
+          }
+          ba.writeFloat(i, v);
+          boolean bitsOk = Float.floatToRawIntBits(ba.readFloat(i)) == fbits[d];
+          boolean neighborsOk = true;
+          for (int k = 0; k < 48; k++) {
+            if (k >= i && k < i + 4) {
+              continue;
+            }
+            if (ba.readInt8(k) != base[k]) {
+              neighborsOk = false;
+            }
+          }
+          check("w7-ba-f32-" + tag + "-" + d + "-" + a + "-" + p, bitsOk && neighborsOk,
+              "bits=0x" + Integer.toHexString(fbits[d]) + " at " + i);
+        }
+      }
+    }
+    for (int d = 0; d < dbits.length; d++) {
+      double v = Double.longBitsToDouble(dbits[d]);
+      for (int a = 0; a < 8; a++) {
+        for (int p = 0; p < positions.length; p++) {
+          int i = positions[p] + a;
+          for (int k = 0; k < 48; k++) {
+            ba.writeInt8(k, base[k]);
+          }
+          ba.writeDouble(i, v);
+          boolean bitsOk = Double.doubleToRawLongBits(ba.readDouble(i)) == dbits[d];
+          boolean neighborsOk = true;
+          for (int k = 0; k < 48; k++) {
+            if (k >= i && k < i + 8) {
+              continue;
+            }
+            if (ba.readInt8(k) != base[k]) {
+              neighborsOk = false;
+            }
+          }
+          check("w7-ba-f64-" + tag + "-" + d + "-" + a + "-" + p, bitsOk && neighborsOk,
+              "bits=0x" + Long.toHexString(dbits[d]) + " at " + i);
+        }
+      }
+    }
   }
 
   private static void byteArrayPinnedAndFrozen() {
@@ -563,10 +614,13 @@ public final class Wave7ByteArrayAddrPapPerfCheck {
     check("w7-pap-desc-ident", d1 == d2, "same name must return the canonical Info");
     Info d3 = Pap.descriptor("w7/other");
     check("w7-pap-desc-distinct", d3 != d1, "different names stay distinct");
-    Info freshNullA = Pap.descriptor(null);
-    Info freshNullB = Pap.descriptor(null);
-    check("w7-pap-desc-null", freshNullA != null && freshNullA != freshNullB,
-        "null names keep fresh instances");
+    Info anonA = Pap.descriptor(null);
+    Info anonB = Pap.descriptor(null);
+    check("w7-pap-desc-null", anonA != null && anonA == anonB,
+        "null names must return the canonical anonymous Info");
+    check("w7-pap-desc-null-shape", anonA.name == null && anonA.kind == Abi.PAP,
+        "anonymous descriptor must carry a null name and PAP kind");
+    papDescriptorBoundedEviction();
     check("w7-pap-desc-shape",
         d1.kind == Abi.PAP && d1.code == null && d1.tag == 0 && d1.wordArgs == 0
             && d1.refArgs == 0 && d1.formalArity == 0 && d1.wordSlots == 0
@@ -640,6 +694,55 @@ public final class Wave7ByteArrayAddrPapPerfCheck {
         () -> Pap.adopt(Pap.descriptor("w7/adopt"), funR, new long[0], new Object[0],
             new byte[] {Abi.REP_INT}, 1));
     applyPairs();
+  }
+
+  private static void papDescriptorBoundedEviction() {
+    // Colliding names evict cleanly: every lookup returns its own name's Info,
+    // never the colliding slot occupant's Info.
+    String base = "w7/collide-base";
+    int baseSlot = Pap.descriptorCacheSlot(base);
+    String colliding = null;
+    for (int i = 0; i < 100000; i++) {
+      String cand = "w7/collide-" + i;
+      if (!cand.equals(base) && Pap.descriptorCacheSlot(cand) == baseSlot) {
+        colliding = cand;
+        break;
+      }
+    }
+    check("w7-pap-desc-collide-found", colliding != null, "must find a colliding name");
+    if (colliding == null) {
+      return;
+    }
+    Info b1 = Pap.descriptor(base);
+    check("w7-pap-desc-collide-base", base.equals(b1.name), "base lookup keeps its name");
+    Info c1 = Pap.descriptor(colliding);
+    check("w7-pap-desc-collide-name", colliding.equals(c1.name),
+        "colliding lookup must return its own name, never the evicted entry");
+    check("w7-pap-desc-collide-shape", c1.kind == Abi.PAP && c1.code == null,
+        "evicted-then-rebuilt descriptor keeps PAP shape");
+    Info b2 = Pap.descriptor(base);
+    check("w7-pap-desc-collide-reevict", base.equals(b2.name) && b2 != c1,
+        "re-requesting the evicted name rebuilds its own Info");
+    // More distinct names than slots: every lookup keeps its own name and the
+    // retained slot count stays bounded.
+    int cap = Pap.descriptorCacheCapacity();
+    check("w7-pap-desc-cap", cap == 4096, "cache capacity must be 4096, got " + cap);
+    boolean namesOk = true;
+    for (int i = 0; i < 6000; i++) {
+      String nm = "w7/flood-" + i;
+      Info got = Pap.descriptor(nm);
+      if (got == null || !nm.equals(got.name)) {
+        namesOk = false;
+        break;
+      }
+    }
+    check("w7-pap-desc-flood-names", namesOk, "every flooded name must get its own Info");
+    int live = Pap.descriptorCacheLiveEntries();
+    check("w7-pap-desc-flood-bound", live <= cap,
+        "retained slots must stay bounded, live=" + live + " cap=" + cap);
+    Info f1 = Pap.descriptor("w7/flood-5999");
+    Info f2 = Pap.descriptor("w7/flood-5999");
+    check("w7-pap-desc-flood-ident", f1 == f2, "uncontended repeat hit must be identical");
   }
 
   private static void applyPairs() {
