@@ -197,8 +197,22 @@ public final class ByteArray {
    * bytes) retaining real padding for narrow cover CX. Shared by aliases.
    */
   private volatile MemorySegment heapEnvelope;
-  /** Exact-capacity heap view of {@link #words}; padding inaccessible. */
+  /**
+   * Exact-capacity heap view of {@link #words}; padding inaccessible.
+   * Volatile (W7-3): {@link #freeze()}/{@link #thaw()} read it outside the
+   * shared Pin monitor, so publication must stay volatile even though the
+   * scalar fast paths below bypass it entirely while holding the monitor.
+   */
   private volatile MemorySegment heapView;
+  /**
+   * W7-3 heap-words fast-path gate (folded per platform): the direct {@code
+   * words[]} bit lanes below interpret heap bytes little-endian, exactly as
+   * the {@link #NATIVE_ORDER} VarHandles and {@link #load8Locked} do. True
+   * exactly when the host order matches the machine model, so a non-LE host
+   * transparently keeps the segment path with identical semantics.
+   */
+  private static final boolean HEAP_WORDS_LE =
+      ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
   /** Exact byte capacity; never changes (freeze/shrink keep storage). */
   private final int capacity;
   private final Length logical;
@@ -387,9 +401,24 @@ public final class ByteArray {
     }
   }
 
+  /**
+   * W7-3: unpinned-heap scalar lanes read {@link #words} directly (single
+   * word bit-shift; exact element for aligned 8-byte lanes), bypassing the
+   * volatile {@link #heapView} read, the {@code MemorySegment} dispatch and
+   * the {@code VarHandle} polymorphism. Guards ({@code mutate}, {@code
+   * bounds}, lifted-cell refusal), the Pin monitor, pinned representation
+   * selection and the straddling/unaligned fallbacks are unchanged: a frozen
+   * alias shares its Pin with mutable aliases whose {@code pin()} flips
+   * representation, so every access stays inside {@code synchronized (pin)}
+   * and re-checks {@link #usePinViewLocked()}.
+   */
   public byte readInt8(int i) {
     synchronized (pin) {
       bounds(i, 1);
+      if (HEAP_WORDS_LE && !usePinViewLocked()) {
+        // Byte i never straddles words; matches load8Locked/LE layout.
+        return (byte) (words[i >>> 3] >>> ((i & 7) << 3));
+      }
       return liveSegmentLocked().get(ValueLayout.JAVA_BYTE, (long) i);
     }
   }
@@ -399,6 +428,12 @@ public final class ByteArray {
       mutate();
       bounds(i, 1);
       refuseIfLiftedIntersect("writeInt8", i, 1);
+      if (HEAP_WORDS_LE && !usePinViewLocked()) {
+        int wi = i >>> 3;
+        int shift = (i & 7) << 3;
+        words[wi] = (words[wi] & ~(0xFFL << shift)) | ((v & 0xFFL) << shift);
+        return;
+      }
       liveSegmentLocked().set(ValueLayout.JAVA_BYTE, (long) i, v);
     }
   }
@@ -406,6 +441,12 @@ public final class ByteArray {
   public short readInt16(int i) {
     synchronized (pin) {
       bounds(i, 2);
+      if (HEAP_WORDS_LE && !usePinViewLocked()) {
+        int shift = (i & 7) << 3;
+        if (shift + 16 <= 64) {
+          return (short) (words[i >>> 3] >>> shift);
+        }
+      }
       return (short) VH_I16_PLAIN.get(liveSegmentLocked(), (long) i);
     }
   }
@@ -415,6 +456,14 @@ public final class ByteArray {
       mutate();
       bounds(i, 2);
       refuseIfLiftedIntersect("writeInt16", i, 2);
+      if (HEAP_WORDS_LE && !usePinViewLocked()) {
+        int shift = (i & 7) << 3;
+        if (shift + 16 <= 64) {
+          int wi = i >>> 3;
+          words[wi] = (words[wi] & ~(0xFFFFL << shift)) | ((v & 0xFFFFL) << shift);
+          return;
+        }
+      }
       VH_I16_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
@@ -422,6 +471,12 @@ public final class ByteArray {
   public int readInt32(int i) {
     synchronized (pin) {
       bounds(i, 4);
+      if (HEAP_WORDS_LE && !usePinViewLocked()) {
+        int shift = (i & 7) << 3;
+        if (shift + 32 <= 64) {
+          return (int) (words[i >>> 3] >>> shift);
+        }
+      }
       return (int) VH_I32_PLAIN.get(liveSegmentLocked(), (long) i);
     }
   }
@@ -431,6 +486,15 @@ public final class ByteArray {
       mutate();
       bounds(i, 4);
       refuseIfLiftedIntersect("writeInt32", i, 4);
+      if (HEAP_WORDS_LE && !usePinViewLocked()) {
+        int shift = (i & 7) << 3;
+        if (shift + 32 <= 64) {
+          int wi = i >>> 3;
+          words[wi] =
+              (words[wi] & ~(0xFFFFFFFFL << shift)) | ((v & 0xFFFFFFFFL) << shift);
+          return;
+        }
+      }
       VH_I32_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
@@ -438,6 +502,9 @@ public final class ByteArray {
   public long readInt64(int i) {
     synchronized (pin) {
       bounds(i, 8);
+      if (HEAP_WORDS_LE && !usePinViewLocked() && (i & 7) == 0) {
+        return words[i >>> 3];
+      }
       return (long) VH_I64_PLAIN.get(liveSegmentLocked(), (long) i);
     }
   }
@@ -447,6 +514,10 @@ public final class ByteArray {
       mutate();
       bounds(i, 8);
       refuseIfLiftedIntersect("writeInt64", i, 8);
+      if (HEAP_WORDS_LE && !usePinViewLocked() && (i & 7) == 0) {
+        words[i >>> 3] = v;
+        return;
+      }
       VH_I64_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
@@ -454,6 +525,13 @@ public final class ByteArray {
   public float readFloat(int i) {
     synchronized (pin) {
       bounds(i, 4);
+      if (HEAP_WORDS_LE && !usePinViewLocked()) {
+        int shift = (i & 7) << 3;
+        if (shift + 32 <= 64) {
+          // Raw bits: preserves NaN payloads exactly like the LE VarHandle.
+          return Float.intBitsToFloat((int) (words[i >>> 3] >>> shift));
+        }
+      }
       return (float) VH_F32_PLAIN.get(liveSegmentLocked(), (long) i);
     }
   }
@@ -463,6 +541,15 @@ public final class ByteArray {
       mutate();
       bounds(i, 4);
       refuseIfLiftedIntersect("writeFloat", i, 4);
+      if (HEAP_WORDS_LE && !usePinViewLocked()) {
+        int shift = (i & 7) << 3;
+        if (shift + 32 <= 64) {
+          int wi = i >>> 3;
+          long bits = Float.floatToRawIntBits(v) & 0xFFFFFFFFL;
+          words[wi] = (words[wi] & ~(0xFFFFFFFFL << shift)) | (bits << shift);
+          return;
+        }
+      }
       VH_F32_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }
@@ -470,6 +557,10 @@ public final class ByteArray {
   public double readDouble(int i) {
     synchronized (pin) {
       bounds(i, 8);
+      if (HEAP_WORDS_LE && !usePinViewLocked() && (i & 7) == 0) {
+        // Raw bits: preserves NaN payloads exactly like the LE VarHandle.
+        return Double.longBitsToDouble(words[i >>> 3]);
+      }
       return (double) VH_F64_PLAIN.get(liveSegmentLocked(), (long) i);
     }
   }
@@ -479,6 +570,10 @@ public final class ByteArray {
       mutate();
       bounds(i, 8);
       refuseIfLiftedIntersect("writeDouble", i, 8);
+      if (HEAP_WORDS_LE && !usePinViewLocked() && (i & 7) == 0) {
+        words[i >>> 3] = Double.doubleToRawLongBits(v);
+        return;
+      }
       VH_F64_PLAIN.set(liveSegmentLocked(), (long) i, v);
     }
   }

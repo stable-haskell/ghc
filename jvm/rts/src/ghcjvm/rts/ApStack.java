@@ -103,9 +103,26 @@ public final class ApStack {
     public final Object[] refs;
 
     public FrameSnap(Info info, long[] words, Object[] refs) {
+      this(info, words, refs, true);
+    }
+
+    private FrameSnap(Info info, long[] words, Object[] refs, boolean cloneArrays) {
       this.info = info;
-      this.words = words.clone();
-      this.refs = refs.clone();
+      this.words = cloneArrays ? words.clone() : words;
+      this.refs = cloneArrays ? refs.clone() : refs;
+    }
+
+    /**
+     * W7-3 package-private adopting construction for callers that just
+     * allocated fresh {@code words}/{@code refs} arrays which never escape
+     * (e.g. fiber snapshot-restore paths that bulk-copy each lane exactly
+     * once). Stores the arrays by reference instead of cloning them a
+     * second time; the public constructor keeps its defensive clones.
+     * Captured snapshots stay immutable: resume paths only bulk-copy out
+     * of these arrays (see {@code Enter}), never write into them.
+     */
+    static FrameSnap adopt(Info info, long[] words, Object[] refs) {
+      return new FrameSnap(info, words, refs, false);
     }
   }
 

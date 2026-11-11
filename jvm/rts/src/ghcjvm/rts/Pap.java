@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.lang.invoke.VarHandle;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * A partial application (Goal 0006; ADR 0013).
@@ -103,9 +104,92 @@ public final class Pap {
   static final byte[] EMPTY_REPS = new byte[0];
   private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
 
+  /**
+   * W7-3 interned PAP descriptors: every field of the returned {@link Info}
+   * is fixed except {@code name} (null code, kind {@link Abi#PAP}, all
+   * counts/tag zero, empty field reps), and PAP-kind infos are never mutated
+   * after construction — the {@link Linker} attaches heap descriptors to
+   * constructor manifests only, {@code cachedConstructorSizeWords} is set
+   * only on the refusing-then-computing constructor path, and {@code
+   * cachedFunctionPap} is set only on FUNCTION infos — so one canonical
+   * instance per name is safely shared across all PAPs.
+   *
+   * <p>Bounded O(1) cache: a fixed 4,096-slot {@link AtomicReferenceArray}
+   * indexed by {@code ((h ^ (h >>> 16)) & 4095)} retains at most 4,096
+   * {@link Info} objects (~128 KB max, forever); evicted entries are GC'd
+   * once unreachable, so repeated {@code Linker} runs in long-lived JVMs
+   * cannot grow retained memory. A name collision evicts cleanly: lookup
+   * checks {@code name.equals(hit.name)} and rebuilds on mismatch, so a
+   * colliding slot never returns the wrong name's {@link Info}.
+   */
+  static final int DESCRIPTOR_CACHE_SIZE = 4096;
+  private static final int DESCRIPTOR_CACHE_MASK = DESCRIPTOR_CACHE_SIZE - 1;
+  private static final AtomicReferenceArray<Info> DESCRIPTOR_CACHE =
+      new AtomicReferenceArray<>(DESCRIPTOR_CACHE_SIZE);
+  /** Canonical anonymous descriptor: {@code descriptor(null)} always returns this. */
+  private static final Info ANON_DESCRIPTOR =
+      new Info(null, 0, Abi.PAP, null, 0, 0, 0, 0, 0, EMPTY_REPS);
+
   /** A PAP Info with no code (heap object only; apply is runtime). */
   public static Info descriptor(String name) {
-    return new Info(null, 0, Abi.PAP, name, 0, 0, 0, 0, 0, EMPTY_REPS);
+    if (name == null) {
+      return ANON_DESCRIPTOR;
+    }
+    int h = name.hashCode();
+    int slot = (h ^ (h >>> 16)) & DESCRIPTOR_CACHE_MASK;
+    Info cached = DESCRIPTOR_CACHE.getOpaque(slot);
+    if (cached != null && name.equals(cached.name)) {
+      return cached;
+    }
+    Info fresh = new Info(null, 0, Abi.PAP, name, 0, 0, 0, 0, 0, EMPTY_REPS);
+    Info witness = DESCRIPTOR_CACHE.compareAndExchange(slot, cached, fresh);
+    while (true) {
+      if (witness == cached) {
+        return fresh;
+      }
+      if (witness != null && name.equals(witness.name)) {
+        return witness;
+      }
+      cached = witness;
+      witness = DESCRIPTOR_CACHE.compareAndExchange(slot, cached, fresh);
+    }
+  }
+
+  /** Slot index for {@code name} in the bounded descriptor cache (test seam). */
+  static int descriptorCacheSlot(String name) {
+    int h = name.hashCode();
+    return (h ^ (h >>> 16)) & DESCRIPTOR_CACHE_MASK;
+  }
+
+  /** Fixed number of descriptor cache slots (test seam). */
+  static int descriptorCacheCapacity() {
+    return DESCRIPTOR_CACHE.length();
+  }
+
+  /** Number of currently populated descriptor cache slots (test seam). */
+  static int descriptorCacheLiveEntries() {
+    int n = 0;
+    for (int i = 0; i < DESCRIPTOR_CACHE.length(); i++) {
+      if (DESCRIPTOR_CACHE.getOpaque(i) != null) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /**
+   * W7-3 package-private adopting construction for callers that just
+   * allocated fresh {@code words}/{@code refs}/{@code argReps} arrays which
+   * never escape (e.g. {@code Apply.combineDrained} and the {@code
+   * applyRR/RW/WR/WW} undersaturation paths). Same validation as the public
+   * constructors but stores the arrays by reference instead of cloning them
+   * a second time. Callers must not retain or mutate the arrays afterwards;
+   * post-construction PAP payloads are never mutated. The public
+   * constructors keep their defensive clones for external callers.
+   */
+  static Pap adopt(
+      Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
+    return new Pap(info, fun, words, refs, argReps, arityLeft, false);
   }
 
   /**

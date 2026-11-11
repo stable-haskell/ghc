@@ -145,7 +145,8 @@ public final class Apply {
         na[ci++] = Abi.REP_REF;
       }
     }
-    return new Pap(pap.info, pap.fun, nw, nr, na, pap.arityLeft - 1 - k);
+    // W7-3: nw/nr/na are freshly allocated above and never escape: adopt.
+    return Pap.adopt(pap.info, pap.fun, nw, nr, na, pap.arityLeft - 1 - k);
   }
 
   /** Apply one word-lane argument to {@code target}. */
@@ -233,8 +234,9 @@ public final class Apply {
       f.pushInfo(ApplyFrame.ref());
       return Pap.enterWithRef(f, pap, a0);
     }
+    // W7-3: appended lanes are fresh; pap.words is post-seal immutable: adopt.
     f.r[0] =
-        new Pap(
+        Pap.adopt(
             pap.info,
             pap.fun,
             pap.words,
@@ -276,8 +278,9 @@ public final class Apply {
       f.pushInfo(ApplyFrame.word());
       return Pap.enterWithRef(f, pap, a0);
     }
+    // W7-3: appended lanes are fresh: adopt instead of cloning them again.
     f.r[0] =
-        new Pap(
+        Pap.adopt(
             pap.info,
             pap.fun,
             appendWords(pap.words, a1),
@@ -318,8 +321,9 @@ public final class Apply {
       f.pushInfo(ApplyFrame.ref());
       return Pap.enterWithWord(f, pap, a0);
     }
+    // W7-3: appended lanes are fresh: adopt instead of cloning them again.
     f.r[0] =
-        new Pap(
+        Pap.adopt(
             pap.info,
             pap.fun,
             appendWords(pap.words, a0),
@@ -360,8 +364,9 @@ public final class Apply {
       f.pushInfo(ApplyFrame.word());
       return Pap.enterWithWord(f, pap, a0);
     }
+    // W7-3: appended lanes are fresh; pap.refs is post-seal immutable: adopt.
     f.r[0] =
-        new Pap(
+        Pap.adopt(
             pap.info,
             pap.fun,
             appendWords(pap.words, a0, a1),
