@@ -137,13 +137,22 @@ public final class Pap {
     }
     int h = name.hashCode();
     int slot = (h ^ (h >>> 16)) & DESCRIPTOR_CACHE_MASK;
-    Info hit = DESCRIPTOR_CACHE.getOpaque(slot);
-    if (hit != null && name.equals(hit.name)) {
-      return hit;
+    Info cached = DESCRIPTOR_CACHE.getOpaque(slot);
+    if (cached != null && name.equals(cached.name)) {
+      return cached;
     }
     Info fresh = new Info(null, 0, Abi.PAP, name, 0, 0, 0, 0, 0, EMPTY_REPS);
-    DESCRIPTOR_CACHE.setRelease(slot, fresh);
-    return fresh;
+    Info witness = DESCRIPTOR_CACHE.compareAndExchange(slot, cached, fresh);
+    while (true) {
+      if (witness == cached) {
+        return fresh;
+      }
+      if (witness != null && name.equals(witness.name)) {
+        return witness;
+      }
+      cached = witness;
+      witness = DESCRIPTOR_CACHE.compareAndExchange(slot, cached, fresh);
+    }
   }
 
   /** Slot index for {@code name} in the bounded descriptor cache (test seam). */

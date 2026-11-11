@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -607,7 +608,7 @@ public final class Wave7ByteArrayAddrPapPerfCheck {
     return Info.blockWithFormal(new Done(), 0, Abi.FUNCTION, name, words, refs, arity, 0, 0);
   }
 
-  private static void papDescriptorsAndSaturation() {
+  private static void papDescriptorsAndSaturation() throws Exception {
     // Descriptor interning: same name shares one immutable instance.
     Info d1 = Pap.descriptor("w7/pap");
     Info d2 = Pap.descriptor("w7/pap");
@@ -620,6 +621,7 @@ public final class Wave7ByteArrayAddrPapPerfCheck {
         "null names must return the canonical anonymous Info");
     check("w7-pap-desc-null-shape", anonA.name == null && anonA.kind == Abi.PAP,
         "anonymous descriptor must carry a null name and PAP kind");
+    papDescriptorConcurrentRace();
     papDescriptorBoundedEviction();
     check("w7-pap-desc-shape",
         d1.kind == Abi.PAP && d1.code == null && d1.tag == 0 && d1.wordArgs == 0
@@ -694,6 +696,75 @@ public final class Wave7ByteArrayAddrPapPerfCheck {
         () -> Pap.adopt(Pap.descriptor("w7/adopt"), funR, new long[0], new Object[0],
             new byte[] {Abi.REP_INT}, 1));
     applyPairs();
+  }
+
+  private static void papDescriptorConcurrentRace() throws Exception {
+    // Concurrent misses on the same name must converge on one canonical Info:
+    // 8 threads race on 256 fresh names with pairwise-distinct slots (so no
+    // two names collide), and every thread must observe the same reference.
+    List<String> names = new ArrayList<>();
+    java.util.HashSet<Integer> usedSlots = new java.util.HashSet<>();
+    for (int i = 0; names.size() < 256 && i < 200000; i++) {
+      String cand = "w7/race-" + i;
+      if (usedSlots.add(Pap.descriptorCacheSlot(cand))) {
+        names.add(cand);
+      }
+    }
+    check("w7-pap-desc-race-names", names.size() == 256, "must mint 256 distinct-slot names");
+    if (names.size() != 256) {
+      return;
+    }
+    final int threads = 8;
+    final CyclicBarrier barrier = new CyclicBarrier(threads);
+    final Info[][] seen = new Info[threads][names.size()];
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    Thread[] workers = new Thread[threads];
+    for (int t = 0; t < threads; t++) {
+      final int id = t;
+      workers[t] = new Thread(() -> {
+        try {
+          barrier.await();
+          for (int j = 0; j < names.size(); j++) {
+            seen[id][j] = Pap.descriptor(names.get(j));
+          }
+        } catch (Throwable th) {
+          failure.compareAndSet(null, th);
+        }
+      });
+    }
+    for (Thread w : workers) {
+      w.start();
+    }
+    for (Thread w : workers) {
+      w.join(120000L);
+      check("w7-pap-desc-race-join", !w.isAlive(), "race worker must terminate");
+    }
+    check("w7-pap-desc-race-clean", failure.get() == null,
+        failure.get() == null ? "" : String.valueOf(failure.get()));
+    if (failure.get() != null) {
+      return;
+    }
+    boolean identOk = true;
+    String detail = "";
+    for (int j = 0; j < names.size(); j++) {
+      Info first = seen[0][j];
+      if (first == null || !names.get(j).equals(first.name)) {
+        identOk = false;
+        detail = "bad descriptor for " + names.get(j);
+        break;
+      }
+      for (int t = 1; t < threads; t++) {
+        if (seen[t][j] != first) {
+          identOk = false;
+          detail = "thread " + t + " diverged on " + names.get(j);
+          break;
+        }
+      }
+      if (!identOk) {
+        break;
+      }
+    }
+    check("w7-pap-desc-race-ident", identOk, identOk ? "" : detail);
   }
 
   private static void papDescriptorBoundedEviction() {
