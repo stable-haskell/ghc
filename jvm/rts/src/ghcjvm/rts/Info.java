@@ -75,6 +75,15 @@ public final class Info {
   int cachedConstructorSizeWords;
   /** Cached zero-capture PAP for FUNCTION descriptors. */
   Pap cachedFunctionPap;
+  /**
+   * Precomputed static-pointer identity: true when this descriptor names a
+   * {@code GHC.Internal.StaticPtr.StaticPtr} constructor, either unqualified
+   * or unit-qualified ({@code ghc-internal:...}). Computed once in the
+   * canonical constructor so {@link Con#noteConstructed} degrades to a single
+   * predicted-false boolean read instead of a {@code String.equals} plus a
+   * {@code String.endsWith} on every constructor allocation.
+   */
+  public final boolean isStaticPtrCon;
 
   /**
    * Constructor heap identity: the canonical info-table image addresses
@@ -316,6 +325,8 @@ public final class Info {
     this.refSlots = refSlots;
     this.tag = tag;
     this.captureWordsFullWidth = captureWordsFullWidth;
+    this.isStaticPtrCon = "GHC.Internal.StaticPtr.StaticPtr".equals(name)
+        || (name != null && name.endsWith(":GHC.Internal.StaticPtr.StaticPtr"));
     this.fieldReps = fieldReps.clone();
     if (semanticReps != null && semanticReps.length != fieldReps.length) {
       throw new IllegalArgumentException("semanticReps must parallel fieldReps");

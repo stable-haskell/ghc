@@ -5,8 +5,10 @@ package ghcjvm.rts;
  * An evaluated constructor (ADR 0012 section 7).
  *
  * <p>Fields are final. The shape classes below cover up to two word fields and
- * two reference fields; {@link ConN} covers the rest. Word fields and
- * reference fields are numbered separately, each in declaration order.
+ * up to four reference fields ({@code R3}, {@code R4}, {@code W1R2}, {@code
+ * W2R1}, {@code W2R2}, {@code W2R3} alongside the older shapes); {@link ConN}
+ * covers the rest. Word fields and reference fields are numbered separately,
+ * each in declaration order.
  */
 public abstract class Con {
   public final Info info;
@@ -106,7 +108,7 @@ public abstract class Con {
   }
 
   /** The shape classes, chosen by word and reference field counts. */
-  public enum Shape { C0, W1, W2, R1, R2, W1R1, N }
+  public enum Shape { C0, W1, W2, R1, R2, R3, R4, W1R1, W1R2, W2R1, W2R2, W2R3, N }
 
   /** The one rule both the compiler and the linker use to pick a shape. */
   public static Shape shape(int words, int refs) {
@@ -125,8 +127,26 @@ public abstract class Con {
     if (words == 0 && refs == 2) {
       return Shape.R2;
     }
+    if (words == 0 && refs == 3) {
+      return Shape.R3;
+    }
+    if (words == 0 && refs == 4) {
+      return Shape.R4;
+    }
     if (words == 1 && refs == 1) {
       return Shape.W1R1;
+    }
+    if (words == 1 && refs == 2) {
+      return Shape.W1R2;
+    }
+    if (words == 2 && refs == 1) {
+      return Shape.W2R1;
+    }
+    if (words == 2 && refs == 2) {
+      return Shape.W2R2;
+    }
+    if (words == 2 && refs == 3) {
+      return Shape.W2R3;
     }
     return Shape.N;
   }
@@ -140,12 +160,7 @@ public abstract class Con {
    */
   static void noteConstructed(Con c, long w0, long w1) {
     Info i = c.info;
-    if (i == null) {
-      return;
-    }
-    String n = i.name;
-    if ("GHC.Internal.StaticPtr.StaticPtr".equals(n)
-        || (n != null && n.endsWith(":GHC.Internal.StaticPtr.StaticPtr"))) {
+    if (i != null && i.isStaticPtrCon) {
       MallocOps.registerStaticPtr(w0, w1, c);
     }
   }
@@ -173,7 +188,13 @@ public abstract class Con {
       case W2 -> new W2(info, words[0], words[1]);
       case R1 -> new R1(info, refs[0]);
       case R2 -> new R2(info, refs[0], refs[1]);
+      case R3 -> new R3(info, refs[0], refs[1], refs[2]);
+      case R4 -> new R4(info, refs[0], refs[1], refs[2], refs[3]);
       case W1R1 -> new W1R1(info, words[0], refs[0]);
+      case W1R2 -> new W1R2(info, words[0], refs[0], refs[1]);
+      case W2R1 -> new W2R1(info, words[0], words[1], refs[0]);
+      case W2R2 -> new W2R2(info, words[0], words[1], refs[0], refs[1]);
+      case W2R3 -> new W2R3(info, words[0], words[1], refs[0], refs[1], refs[2]);
       case N -> new ConN(info, words, refs);
     };
   }
@@ -238,7 +259,12 @@ public abstract class Con {
 
   /** Anonymous three-reference constructor. */
   public static Con ofRef3(int tag, Object r0, Object r1, Object r2) {
-    return new ConN(anonInfo(tag, 3, 0), EMPTY_WORDS, new Object[] {r0, r1, r2});
+    return new R3(anonInfo(tag, 3, 0), r0, r1, r2);
+  }
+
+  /** Anonymous four-reference constructor. */
+  public static Con ofRef4(int tag, Object r0, Object r1, Object r2, Object r3) {
+    return new R4(anonInfo(tag, 4, 0), r0, r1, r2, r3);
   }
 
   /** Anonymous one-word constructor. */
@@ -258,7 +284,28 @@ public abstract class Con {
 
   /** Anonymous one-word plus two-reference constructor. */
   public static Con ofRef2Word1(int tag, Object r0, Object r1, long w0) {
-    return new ConN(anonInfo(tag, 2, 1), new long[] {w0}, new Object[] {r0, r1});
+    return new W1R2(anonInfo(tag, 2, 1), w0, r0, r1);
+  }
+
+  /** Anonymous one-word plus two-reference constructor (word-first spelling). */
+  public static Con ofWord1Ref2(int tag, long w0, Object r0, Object r1) {
+    return new W1R2(anonInfo(tag, 2, 1), w0, r0, r1);
+  }
+
+  /** Anonymous two-word plus one-reference constructor. */
+  public static Con ofWord2Ref1(int tag, long w0, long w1, Object r0) {
+    return new W2R1(anonInfo(tag, 1, 2), w0, w1, r0);
+  }
+
+  /** Anonymous two-word plus two-reference constructor. */
+  public static Con ofWord2Ref2(int tag, long w0, long w1, Object r0, Object r1) {
+    return new W2R2(anonInfo(tag, 2, 2), w0, w1, r0, r1);
+  }
+
+  /** Anonymous two-word plus three-reference constructor. */
+  public static Con ofWord2Ref3(
+      int tag, long w0, long w1, Object r0, Object r1, Object r2) {
+    return new W2R3(anonInfo(tag, 3, 2), w0, w1, r0, r1, r2);
   }
 
   /** No fields. */
@@ -462,6 +509,263 @@ public abstract class Con {
         return w0;
       }
       throw new IndexOutOfBoundsException("W1R1 carries no word field " + i);
+    }
+  }
+
+  /** Three reference fields. */
+  public static final class R3 extends Con {
+    public final Object r0;
+    public final Object r1;
+    public final Object r2;
+
+    public R3(Info info, Object r0, Object r1, Object r2) {
+      super(info);
+      this.r0 = r0;
+      this.r1 = r1;
+      this.r2 = r2;
+    }
+
+    @Override
+    public int refCount() {
+      return 3;
+    }
+
+    @Override
+    public int wordCount() {
+      return 0;
+    }
+
+    @Override
+    public Object ref(int i) {
+      return switch (i) {
+        case 0 -> r0;
+        case 1 -> r1;
+        case 2 -> r2;
+        default -> throw new IndexOutOfBoundsException("R3 carries no reference field " + i);
+      };
+    }
+
+    @Override
+    public long word(int i) {
+      throw new IndexOutOfBoundsException("R3 carries no word field " + i);
+    }
+  }
+
+  /** Four reference fields. */
+  public static final class R4 extends Con {
+    public final Object r0;
+    public final Object r1;
+    public final Object r2;
+    public final Object r3;
+
+    public R4(Info info, Object r0, Object r1, Object r2, Object r3) {
+      super(info);
+      this.r0 = r0;
+      this.r1 = r1;
+      this.r2 = r2;
+      this.r3 = r3;
+    }
+
+    @Override
+    public int refCount() {
+      return 4;
+    }
+
+    @Override
+    public int wordCount() {
+      return 0;
+    }
+
+    @Override
+    public Object ref(int i) {
+      return switch (i) {
+        case 0 -> r0;
+        case 1 -> r1;
+        case 2 -> r2;
+        case 3 -> r3;
+        default -> throw new IndexOutOfBoundsException("R4 carries no reference field " + i);
+      };
+    }
+
+    @Override
+    public long word(int i) {
+      throw new IndexOutOfBoundsException("R4 carries no word field " + i);
+    }
+  }
+
+  /** One word field and two reference fields. */
+  public static final class W1R2 extends Con {
+    public final long w0;
+    public final Object r0;
+    public final Object r1;
+
+    public W1R2(Info info, long w0, Object r0, Object r1) {
+      super(info);
+      this.w0 = w0;
+      this.r0 = r0;
+      this.r1 = r1;
+    }
+
+    @Override
+    public int refCount() {
+      return 2;
+    }
+
+    @Override
+    public int wordCount() {
+      return 1;
+    }
+
+    @Override
+    public Object ref(int i) {
+      return switch (i) {
+        case 0 -> r0;
+        case 1 -> r1;
+        default -> throw new IndexOutOfBoundsException("W1R2 carries no reference field " + i);
+      };
+    }
+
+    @Override
+    public long word(int i) {
+      if (i == 0) {
+        return w0;
+      }
+      throw new IndexOutOfBoundsException("W1R2 carries no word field " + i);
+    }
+  }
+
+  /** Two word fields and one reference field. */
+  public static final class W2R1 extends Con {
+    public final long w0;
+    public final long w1;
+    public final Object r0;
+
+    public W2R1(Info info, long w0, long w1, Object r0) {
+      super(info);
+      this.w0 = w0;
+      this.w1 = w1;
+      this.r0 = r0;
+      noteConstructed(this, w0, w1);
+    }
+
+    @Override
+    public int refCount() {
+      return 1;
+    }
+
+    @Override
+    public int wordCount() {
+      return 2;
+    }
+
+    @Override
+    public Object ref(int i) {
+      if (i == 0) {
+        return r0;
+      }
+      throw new IndexOutOfBoundsException("W2R1 carries no reference field " + i);
+    }
+
+    @Override
+    public long word(int i) {
+      return switch (i) {
+        case 0 -> w0;
+        case 1 -> w1;
+        default -> throw new IndexOutOfBoundsException("W2R1 carries no word field " + i);
+      };
+    }
+  }
+
+  /** Two word fields and two reference fields. */
+  public static final class W2R2 extends Con {
+    public final long w0;
+    public final long w1;
+    public final Object r0;
+    public final Object r1;
+
+    public W2R2(Info info, long w0, long w1, Object r0, Object r1) {
+      super(info);
+      this.w0 = w0;
+      this.w1 = w1;
+      this.r0 = r0;
+      this.r1 = r1;
+      noteConstructed(this, w0, w1);
+    }
+
+    @Override
+    public int refCount() {
+      return 2;
+    }
+
+    @Override
+    public int wordCount() {
+      return 2;
+    }
+
+    @Override
+    public Object ref(int i) {
+      return switch (i) {
+        case 0 -> r0;
+        case 1 -> r1;
+        default -> throw new IndexOutOfBoundsException("W2R2 carries no reference field " + i);
+      };
+    }
+
+    @Override
+    public long word(int i) {
+      return switch (i) {
+        case 0 -> w0;
+        case 1 -> w1;
+        default -> throw new IndexOutOfBoundsException("W2R2 carries no word field " + i);
+      };
+    }
+  }
+
+  /** Two word fields and three reference fields. */
+  public static final class W2R3 extends Con {
+    public final long w0;
+    public final long w1;
+    public final Object r0;
+    public final Object r1;
+    public final Object r2;
+
+    public W2R3(Info info, long w0, long w1, Object r0, Object r1, Object r2) {
+      super(info);
+      this.w0 = w0;
+      this.w1 = w1;
+      this.r0 = r0;
+      this.r1 = r1;
+      this.r2 = r2;
+      noteConstructed(this, w0, w1);
+    }
+
+    @Override
+    public int refCount() {
+      return 3;
+    }
+
+    @Override
+    public int wordCount() {
+      return 2;
+    }
+
+    @Override
+    public Object ref(int i) {
+      return switch (i) {
+        case 0 -> r0;
+        case 1 -> r1;
+        case 2 -> r2;
+        default -> throw new IndexOutOfBoundsException("W2R3 carries no reference field " + i);
+      };
+    }
+
+    @Override
+    public long word(int i) {
+      return switch (i) {
+        case 0 -> w0;
+        case 1 -> w1;
+        default -> throw new IndexOutOfBoundsException("W2R3 carries no word field " + i);
+      };
     }
   }
 
