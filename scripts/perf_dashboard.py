@@ -991,12 +991,13 @@ def ascii_log_chart(
 def _snapshot_noisy(snap: dict) -> bool:
     """Snapshot-level host-noise verdict: stored flag or recompute.
 
-    The stored ``noisy_host`` is the boolean ``or`` across ingested
-    summaries (recomputed per file against its cpu count); the recompute
-    covers snapshots that predate the flag.
+    An explicit boolean ``noisy_host`` is honored directly; the recompute
+    from ``max_loadavg_1m``/``ncpu`` covers only snapshots that predate
+    the flag (absent or ``None``).
     """
-    if snap.get("noisy_host") is True:
-        return True
+    noisy = snap.get("noisy_host")
+    if isinstance(noisy, bool):
+        return noisy
     return snapshot_is_noisy(snap.get("ncpu"), snap.get("max_loadavg_1m"))
 
 
@@ -1828,11 +1829,25 @@ def _snapshot_warm_cold(snapshot: dict) -> tuple[dict, dict]:
                 "ratio": float(entry["warm_ratio"]),
             })
         if isinstance(entry.get("cold_ratio"), (int, float)):
-            cold[cell_id] = _carry_optional_cell_keys(entry, {
+            cold_entry = {
                 "native_ms": entry.get("native_cold_ms") or 0.0,
                 "jvm_ms": entry.get("jvm_cold_ms") or 0.0,
                 "ratio": float(entry["cold_ratio"]),
-            })
+            }
+            for opt_key in _OPT_CELL_KEYS:
+                if opt_key in ("ci_lo", "ci_hi"):
+                    continue
+                if opt_key in entry:
+                    cold_entry[opt_key] = entry[opt_key]
+            # Legacy ci_lo/ci_hi hold the warm CI whenever warm is present,
+            # so fall back to them only for cold-only legacy entries that
+            # predate the split (no "cold_ci_lo" key and no warm ratio).
+            if "cold_ci_lo" not in entry and entry.get("warm_ratio") is None:
+                if "ci_lo" in entry:
+                    cold_entry["ci_lo"] = entry["ci_lo"]
+                if "ci_hi" in entry:
+                    cold_entry["ci_hi"] = entry["ci_hi"]
+            cold[cell_id] = cold_entry
     return warm, cold
 
 
