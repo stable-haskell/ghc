@@ -7,6 +7,7 @@ import java.lang.ref.Reference;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -360,31 +361,115 @@ public final class Thunk implements Blocker {
 
   /**
    * Install free variables after construction (recursive let groups allocate
-   * thunks first, then fill environments that name siblings).
+   * thunks first, then fill environments that name siblings). The five small
+   * shapes canonicalize to the inline scalar lanes (no array payload); larger
+   * shapes use the general array lanes.
    */
   public void setEnv(long[] words, Object[] refs) {
     if (state != UNEVALUATED) {
-      throw new IllegalStateException("thunk env is fixed after claim");
+      throw new IllegalStateException("thunk environment set after entry");
     }
-    if (words == null || words.length == 0) {
-      if (refs == null || refs.length == 0) {
-        this.envShape = ENV_EMPTY;
-        this.w0 = 0L;
-        this.r0 = null;
-        this.r1 = null;
-        this.words = EMPTY_WORDS;
-        this.refs = EMPTY_REFS;
-        return;
-      }
-    }
-    this.envShape = ENV_ARRAY;
+    Objects.requireNonNull(words, "words");
+    Objects.requireNonNull(refs, "refs");
     this.w0 = 0L;
     this.r0 = null;
     this.r1 = null;
-    this.words =
-        words == null || words.length == 0 ? EMPTY_WORDS : (ALLOW_USER_FFI ? words : words.clone());
-    this.refs =
-        refs == null || refs.length == 0 ? EMPTY_REFS : (ALLOW_USER_FFI ? refs : refs.clone());
+    if (words.length == 0 && refs.length == 0) {
+      this.words = EMPTY_WORDS;
+      this.refs = EMPTY_REFS;
+      this.envShape = ENV_EMPTY;
+    } else if (words.length == 0 && refs.length == 1) {
+      this.words = EMPTY_WORDS;
+      this.refs = EMPTY_REFS;
+      this.r0 = refs[0];
+      this.envShape = ENV_R1;
+    } else if (words.length == 0 && refs.length == 2) {
+      this.words = EMPTY_WORDS;
+      this.refs = EMPTY_REFS;
+      this.r0 = refs[0];
+      this.r1 = refs[1];
+      this.envShape = ENV_R2;
+    } else if (words.length == 1 && refs.length == 0) {
+      this.words = EMPTY_WORDS;
+      this.refs = EMPTY_REFS;
+      this.w0 = words[0];
+      this.envShape = ENV_W1;
+    } else if (words.length == 1 && refs.length == 1) {
+      this.words = EMPTY_WORDS;
+      this.refs = EMPTY_REFS;
+      this.w0 = words[0];
+      this.r0 = refs[0];
+      this.envShape = ENV_W1R1;
+    } else {
+      this.words = words.length == 0 ? EMPTY_WORDS : (ALLOW_USER_FFI ? words : words.clone());
+      this.refs = refs.length == 0 ? EMPTY_REFS : (ALLOW_USER_FFI ? refs : refs.clone());
+      this.envShape = ENV_ARRAY;
+    }
+  }
+
+  /**
+   * Install a single-reference environment after construction. Pre-publication
+   * only: refuses once the thunk has been entered. Clears every other lane.
+   */
+  public void setEnvRef1(Object r0) {
+    if (state != UNEVALUATED) {
+      throw new IllegalStateException("thunk environment set after entry");
+    }
+    this.words = EMPTY_WORDS;
+    this.refs = EMPTY_REFS;
+    this.w0 = 0L;
+    this.r0 = r0;
+    this.r1 = null;
+    this.envShape = ENV_R1;
+  }
+
+  /**
+   * Install a two-reference environment after construction. Pre-publication
+   * only: refuses once the thunk has been entered. Clears every other lane.
+   */
+  public void setEnvRef2(Object r0, Object r1) {
+    if (state != UNEVALUATED) {
+      throw new IllegalStateException("thunk environment set after entry");
+    }
+    this.words = EMPTY_WORDS;
+    this.refs = EMPTY_REFS;
+    this.w0 = 0L;
+    this.r0 = r0;
+    this.r1 = r1;
+    this.envShape = ENV_R2;
+  }
+
+  /**
+   * Install a single-word environment after construction. Pre-publication
+   * only: refuses once the thunk has been entered. Clears every other lane.
+   */
+  public void setEnvWord1(long w0) {
+    if (state != UNEVALUATED) {
+      throw new IllegalStateException("thunk environment set after entry");
+    }
+    this.words = EMPTY_WORDS;
+    this.refs = EMPTY_REFS;
+    this.w0 = w0;
+    this.r0 = null;
+    this.r1 = null;
+    this.envShape = ENV_W1;
+  }
+
+  /**
+   * Install a one-word plus one-reference environment after construction.
+   * Pre-publication only: refuses once the thunk has been entered. Clears
+   * every other lane.
+   */
+  public void setEnvWord1Ref1(long w0, Object r0) {
+    if (state != UNEVALUATED) {
+      throw new IllegalStateException("thunk environment set after entry");
+    }
+    this.words = EMPTY_WORDS;
+    this.refs = EMPTY_REFS;
+    this.w0 = w0;
+    this.r0 = r0;
+    this.r1 = null;
+    this.envShape = ENV_W1R1;
   }
 
   /** Acquire-read the state. */

@@ -337,6 +337,21 @@ final class Codegen {
   static final MethodTypeDesc MT_THUNK_CAF = MethodTypeDesc.of(CD_THUNK, CD_INFO);
   static final MethodTypeDesc MT_THUNK_ENV =
       MethodTypeDesc.of(CD_void, CD_long.arrayType(), CD_OBJECT_ARR);
+  static final MethodTypeDesc MT_THUNK_OF0 = MethodTypeDesc.of(CD_THUNK, CD_INFO);
+  static final MethodTypeDesc MT_THUNK_OF_REF1 =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_Object);
+  static final MethodTypeDesc MT_THUNK_OF_REF2 =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_Object, CD_Object);
+  static final MethodTypeDesc MT_THUNK_OF_WORD1 =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_long);
+  static final MethodTypeDesc MT_THUNK_OF_WORD1_REF1 =
+      MethodTypeDesc.of(CD_THUNK, CD_INFO, CD_long, CD_Object);
+  static final MethodTypeDesc MT_THUNK_SET_REF1 = MethodTypeDesc.of(CD_void, CD_Object);
+  static final MethodTypeDesc MT_THUNK_SET_REF2 =
+      MethodTypeDesc.of(CD_void, CD_Object, CD_Object);
+  static final MethodTypeDesc MT_THUNK_SET_WORD1 = MethodTypeDesc.of(CD_void, CD_long);
+  static final MethodTypeDesc MT_THUNK_SET_WORD1_REF1 =
+      MethodTypeDesc.of(CD_void, CD_long, CD_Object);
   static final MethodTypeDesc MT_PAP_INIT =
       MethodTypeDesc.of(CD_void, CD_INFO, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR,
           java.lang.constant.ConstantDescs.CD_byte.arrayType(), CD_int);
@@ -2756,7 +2771,8 @@ final class Codegen {
    * enter. Allocation is separated from {@link #fillLocalThunkEnvs} so a
    * recursive mix with fun-values can construct every Pap first (R-1).
    */
-  private record ThunkPlan(Bind bind, BlockSpec spec, Local slot, List<Ident> free) {}
+  private record ThunkPlan(Bind bind, BlockSpec spec, Local slot, List<Ident> free,
+      boolean envFilled) {}
 
   /**
    * Per-site full-width proof for one local thunk (Goal 0024 THUNK/PAP
@@ -2812,7 +2828,7 @@ final class Codegen {
       if (slot == null && !m.zeroWidth.contains(b.binder().id().key())) {
         slot = m.bind(b.binder());
       }
-      plans.add(new ThunkPlan(b, spec, slot, List.of()));
+      plans.add(new ThunkPlan(b, spec, slot, List.of(), false));
     }
     List<ThunkPlan> withFree = new ArrayList<>();
     for (ThunkPlan p : plans) {
@@ -2828,17 +2844,38 @@ final class Codegen {
         free.add(v);
       }
       p.spec().captureWordsFullWidth = captureWordsFullWidth(m, free, p.bind().binder().id());
-      withFree.add(new ThunkPlan(p.bind(), p.spec(), p.slot(), List.copyOf(free)));
+      withFree.add(new ThunkPlan(p.bind(), p.spec(), p.slot(), List.copyOf(free), false));
     }
     plans = withFree;
     // Allocate Thunk objects first so recursive free refs can name siblings.
-    for (ThunkPlan p : plans) {
+    // A non-recursive let's free variables are already bound and initialized,
+    // so its small-shape thunks allocate directly through the flat factories
+    // with the environment filled at construction; recursive groups keep
+    // `new Thunk` so every sibling reference lands in its slot before any
+    // sibling (or Pap) reads it, with environments filled afterwards.
+    for (int i = 0; i < plans.size(); i++) {
+      ThunkPlan p = plans.get(i);
       CodeBuilder cb = m.cb;
-      cb.new_(CD_THUNK);
-      cb.dup();
-      infoLoad(p.spec().label).accept(cb);
-      cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
-      cb.astore(p.slot().slot());
+      Map<String, Local> envLocals = new HashMap<>(m.locals);
+      List<Ident> words = new ArrayList<>();
+      List<Ident> refs = new ArrayList<>();
+      for (Ident v : p.free()) {
+        (envLocals.get(v.key()).ref() ? refs : words).add(v);
+      }
+      if (!let.rec() && isSmallFlatShape(words.size(), refs.size())) {
+        emitFlatThunkAlloc(cb, p, words, refs, envLocals);
+        plans.set(i, new ThunkPlan(p.bind(), p.spec(), p.slot(), p.free(), true));
+      } else {
+        cb.new_(CD_THUNK);
+        cb.dup();
+        infoLoad(p.spec().label).accept(cb);
+        cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
+        cb.astore(p.slot().slot());
+        // `new Thunk(info)` already initializes the empty environment, so a
+        // capture-free plan needs no fill even in a recursive group.
+        boolean filled = words.isEmpty() && refs.isEmpty();
+        plans.set(i, new ThunkPlan(p.bind(), p.spec(), p.slot(), p.free(), filled));
+      }
     }
     LocalFunctions known = m.known;
     Map<String, LocalFn> fnsForBody = new HashMap<>(m.fns);
@@ -2873,16 +2910,76 @@ final class Codegen {
     return plans;
   }
 
+  /** Flat inline shapes: at most one word lane and two reference lanes. */
+  private static boolean isSmallFlatShape(int wordCount, int refCount) {
+    return (wordCount == 0 && refCount <= 2) || (wordCount == 1 && refCount <= 1);
+  }
+
+  /** Allocate a small-shape non-recursive thunk through a flat factory. */
+  private void emitFlatThunkAlloc(CodeBuilder cb, ThunkPlan p, List<Ident> words,
+      List<Ident> refs, Map<String, Local> envLocals) {
+    infoLoad(p.spec().label).accept(cb);
+    if (words.isEmpty() && refs.isEmpty()) {
+      cb.invokestatic(CD_THUNK, "of0", MT_THUNK_OF0);
+    } else if (words.isEmpty() && refs.size() == 1) {
+      cb.aload(envLocals.get(refs.get(0).key()).slot());
+      cb.invokestatic(CD_THUNK, "ofRef1", MT_THUNK_OF_REF1);
+    } else if (words.isEmpty() && refs.size() == 2) {
+      cb.aload(envLocals.get(refs.get(0).key()).slot());
+      cb.aload(envLocals.get(refs.get(1).key()).slot());
+      cb.invokestatic(CD_THUNK, "ofRef2", MT_THUNK_OF_REF2);
+    } else if (words.size() == 1 && refs.isEmpty()) {
+      cb.lload(envLocals.get(words.get(0).key()).slot());
+      cb.invokestatic(CD_THUNK, "ofWord1", MT_THUNK_OF_WORD1);
+    } else {
+      cb.lload(envLocals.get(words.get(0).key()).slot());
+      cb.aload(envLocals.get(refs.get(0).key()).slot());
+      cb.invokestatic(CD_THUNK, "ofWord1Ref1", MT_THUNK_OF_WORD1_REF1);
+    }
+    cb.astore(p.slot().slot());
+  }
+
   private void fillLocalThunkEnvs(List<ThunkPlan> plans, Method m) throws Failure {
     for (ThunkPlan p : plans) {
+      if (p.envFilled()) {
+        continue;
+      }
       Map<String, Local> envLocals = new HashMap<>(m.locals);
       CodeBuilder cb = m.cb;
-      cb.aload(p.slot().slot());
       List<Ident> words = new ArrayList<>();
       List<Ident> refs = new ArrayList<>();
       for (Ident v : p.free()) {
         (envLocals.get(v.key()).ref() ? refs : words).add(v);
       }
+      if (isSmallFlatShape(words.size(), refs.size())) {
+        cb.aload(p.slot().slot());
+        if (words.isEmpty() && refs.size() == 1) {
+          cb.aload(envLocals.get(refs.get(0).key()).slot());
+          cb.invokevirtual(CD_THUNK, "setEnvRef1", MT_THUNK_SET_REF1);
+          continue;
+        }
+        if (words.isEmpty() && refs.size() == 2) {
+          cb.aload(envLocals.get(refs.get(0).key()).slot());
+          cb.aload(envLocals.get(refs.get(1).key()).slot());
+          cb.invokevirtual(CD_THUNK, "setEnvRef2", MT_THUNK_SET_REF2);
+          continue;
+        }
+        if (words.size() == 1 && refs.isEmpty()) {
+          cb.lload(envLocals.get(words.get(0).key()).slot());
+          cb.invokevirtual(CD_THUNK, "setEnvWord1", MT_THUNK_SET_WORD1);
+          continue;
+        }
+        if (words.size() == 1 && refs.size() == 1) {
+          cb.lload(envLocals.get(words.get(0).key()).slot());
+          cb.aload(envLocals.get(refs.get(0).key()).slot());
+          cb.invokevirtual(CD_THUNK, "setEnvWord1Ref1", MT_THUNK_SET_WORD1_REF1);
+          continue;
+        }
+        // (0, 0) plans are envFilled at allocation; the constructor state is
+        // already correct if one ever arrives here.
+        continue;
+      }
+      cb.aload(p.slot().slot());
       // WT-2 Slice 3: capture-free thunks share the module empty arrays;
       // setEnv substitutes its own EMPTY for zero-length lanes, so the
       // shared arrays are never retained.
