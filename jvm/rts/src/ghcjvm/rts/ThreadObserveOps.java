@@ -118,6 +118,54 @@ public final class ThreadObserveOps {
   }
 
   /**
+   * Direct C-ABI {@code rts_getThreadId} without the {@link
+   * MallocOps#invokeForeignPlan} roundtrip (PERF-WAVE W7-1): the scheduler id
+   * of an evaluated {@code ThreadId#} holder. Fail-closed on anything else,
+   * exactly where foreign marshaling would refuse a non-{@code ThreadId#}
+   * argument, so callers never observe the lenient {@code 0L} foreign-stub
+   * answer for garbage.
+   *
+   * @return {@code tid.id}
+   * @throws IllegalArgumentException when {@code threadIdPrim} is null or not
+   *     a {@link ThreadId}
+   */
+  public static long rtsGetThreadId(Object threadIdPrim) {
+    if (!(threadIdPrim instanceof ThreadId tid)) {
+      throw new IllegalArgumentException(
+          "ThreadObserveOps.rtsGetThreadId: not a ThreadId# holder: "
+              + (threadIdPrim == null ? "null" : threadIdPrim.getClass().getName()));
+    }
+    return tid.id;
+  }
+
+  /**
+   * Direct C-ABI {@code cmp_thread} without the {@link
+   * MallocOps#invokeForeignPlan} roundtrip (PERF-WAVE W7-1): signed {@link
+   * Long#compare} over the scheduler ids, normalized to {@code -1}/{@code
+   * 0}/{@code 1} exactly like {@code MallocOps} {@code cmp_thread} (which
+   * uses signed {@code Long.compare}, matching {@link ThreadId#compareTo};
+   * scheduler ids start at 1 and never wrap, so signed and unsigned order
+   * coincide on the reachable domain).
+   *
+   * @return {@code (long) Integer.compare(Long.compare(ta.id, tb.id), 0)}
+   * @throws IllegalArgumentException when either side is null or not a {@link
+   *     ThreadId}
+   */
+  public static long cmpThread(Object a, Object b) {
+    if (!(a instanceof ThreadId ta)) {
+      throw new IllegalArgumentException(
+          "ThreadObserveOps.cmpThread: first argument is not a ThreadId# holder: "
+              + (a == null ? "null" : a.getClass().getName()));
+    }
+    if (!(b instanceof ThreadId tb)) {
+      throw new IllegalArgumentException(
+          "ThreadObserveOps.cmpThread: second argument is not a ThreadId# holder: "
+              + (b == null ? "null" : b.getClass().getName()));
+    }
+    return (long) Integer.compare(Long.compare(ta.id, tb.id), 0);
+  }
+
+  /**
    * Boxed {@code [ThreadId]} fast path for {@code listThreads1} (PERF-WAVE
    * W6-3): snapshot the running fiber's scheduler census and build the
    * spawn-ordered list right-to-left over the canonical constructor {@link
@@ -155,6 +203,101 @@ public final class ThreadObserveOps {
     }
     f.r[0] = acc;
     return true;
+  }
+
+  /**
+   * Eager boxed-{@code [ThreadId]} fast path for {@code
+   * GHC.Internal.Conc.Sync.mapListArrayUnlifted} when the mapper is the
+   * {@code ThreadId} constructor wrapper (PERF-WAVE W7-1): GHC {@code -O1}
+   * inlines {@code listThreads1} into callers such as {@code Main}, so the
+   * {@code listThreads1} preamble never fires and the program reaches this
+   * worker directly as {@code mapListArrayUnlifted listThreads2 arr}. Mapping
+   * the wrapper over the census array element-by-element through updatable
+   * thunks is pure overhead (the elements are already evaluated holders),
+   * so build the spine eagerly right-to-left exactly like {@link
+   * #listThreadsBoxed}.
+   *
+   * <p>Fail-closed admission, checked in order: any null input refuses; the
+   * mapper must be the bare, fully-unsaturated {@code listThreads2} function
+   * value (a {@link Pap} over the {@code FUNCTION} {@link Info} named {@code
+   * GHC.Internal.Conc.Sync.listThreads2} with no captured arguments —
+   * recognized by pure field reads, never entered, so {@code INV-STACK-001}
+   * holds); the array must be an {@link HsArray} (frozen or not, matching
+   * {@code sizeofArray#}/{@code indexArray#} semantics); every element is
+   * read exactly once into a snapshot and must be a {@link ThreadId} holder
+   * (an evaluated-thunk element refuses into STG, which forces it on the
+   * explicit Haskell stack with correct sharing, instead of bypassing the
+   * thunk here). The guest charge is measured from semantic reps before
+   * construction and charged exactly once, after success; an empty array
+   * publishes {@code nilCon} with no charge.
+   *
+   * <p>Strictness note: the reference implementation builds a lazy spine, so
+   * a consumer that takes only a prefix allocates less. This lane fires only
+   * for the {@code listThreads} pipeline (wrapper mapper over holder
+   * elements), where {@code listThreads1} already accepted the identical
+   * eager-spine tradeoff in W6-3.
+   *
+   * @return true with the list in {@code f.r[0]}; false (STG fallback, {@code
+   *     f.r[0]} untouched and no charge) on any refusal
+   */
+  public static boolean mapListThreadIds(Fiber f, Info infoCons, Info infoThreadId,
+      Object nilCon, Object mapper, Object arr) {
+    if (f == null || infoCons == null || infoThreadId == null || nilCon == null
+        || mapper == null || arr == null) {
+      return false;
+    }
+    if (!isBareThreadIdWrapper(mapper)) {
+      return false;
+    }
+    if (!(arr instanceof HsArray ha)) {
+      return false;
+    }
+    int n = ha.length();
+    ThreadId[] holders = new ThreadId[n];
+    for (int i = 0; i < n; i++) {
+      if (!(ha.read(i) instanceof ThreadId tid)) {
+        return false;
+      }
+      holders[i] = tid;
+    }
+    final long wordsPerElem;
+    try {
+      wordsPerElem = (long) HeapClosureOps.constructorSizeWords(infoCons)
+          + (long) HeapClosureOps.constructorSizeWords(infoThreadId);
+    } catch (IllegalStateException refused) {
+      return false;
+    }
+    Object acc = nilCon;
+    for (int i = n - 1; i >= 0; i--) {
+      Con.R1 boxedTid = new Con.R1(infoThreadId, holders[i]);
+      acc = new Con.R2(infoCons, boxedTid, acc);
+    }
+    if (n > 0) {
+      AllocationCharge.chargeAfterSuccess(f, 8L * wordsPerElem * n);
+    }
+    f.r[0] = acc;
+    return true;
+  }
+
+  /**
+   * True exactly for the bare {@code GHC.Internal.Conc.Sync.listThreads2}
+   * function value: a {@link Pap} with no captured arguments (fully
+   * unsaturated, {@code arityLeft} equal to the wrapper's single formal)
+   * over the {@code FUNCTION} {@link Info} carrying the wrapper's block
+   * name. Pure field reads only; never enters or forces anything
+   * ({@code INV-STACK-001}).
+   */
+  private static boolean isBareThreadIdWrapper(Object mapper) {
+    if (!(mapper instanceof Pap pap)) {
+      return false;
+    }
+    if (pap.arityLeft != 1 || pap.words.length != 0 || pap.refs.length != 0) {
+      return false;
+    }
+    Info fun = pap.fun;
+    return fun != null
+        && fun.kind == Abi.FUNCTION
+        && "GHC.Internal.Conc.Sync.listThreads2".equals(fun.name);
   }
 
   /**

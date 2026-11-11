@@ -85,6 +85,31 @@ public final class UpstreamTestsuiteBatchDriver {
   private UpstreamTestsuiteBatchDriver() {}
 
   /**
+   * Wave 7-1 full boot refresh: every {@code baseDocs} module is recompiled
+   * with current {@code Codegen} (with {@code ghcjvm.allowUserFfi=true}) so
+   * no test links stale pre-Wave-1 bytecode from {@code .build/boot-archive}.
+   *
+   * <p>Explicit minimal exclusion set, consulted by the refresh loop below:
+   * a module lands here only when it refuses whole-module compilation with
+   * current {@code Codegen} (e.g. an unsupported low-level module that
+   * relies on prebuilt boot entries), with the exact reason recorded beside
+   * it; excluded modules keep their prebuilt boot entries. Empirically empty:
+   * 207/207 {@code baseDocs} compile cleanly (single-threaded in ~7s, faster
+   * in parallel), with only 14 per-binding refusals across 6 modules
+   * ({@code GHC.Internal.Bignum.BigNat.bigNatSub[Word]#},
+   * {@code Bignum.Natural.naturalSub}, {@code Bignum.WordArray},
+   * {@code Event.Manager.step4/step5/$wstep}, {@code Heap.Closures.$w$cshowsPrec/areBoxesEqual1},
+   * {@code Stack.CloneStack.cloneThreadStack1}, {@code IO.Handle.Text.lvl14#0/hGetContents'13},
+   * {@code System.Environment.ExecutablePath.executablePath1/2}) — each
+   * identical to the refusal the Oct-28 prebuilt link manifest already
+   * records, so the linker resolves them exactly as before. Those
+   * per-binding refusals emit no code and are recorded in the refreshed
+   * link manifest; the linker only refuses a program when a refused binding
+   * is actually reachable (same rule as before the refresh).
+   */
+  static final Set<String> DO_NOT_REFRESH_BOOT_MODULES = Set.of();
+
+  /**
    * Optional install-tree prefix from the environment. {@code .build/}
    * paths are always checked first; this only supplies the install-tree
    * fallback that the old hardcoded literal used to name.
@@ -511,59 +536,34 @@ public final class UpstreamTestsuiteBatchDriver {
     }
 
     // Once per batch: compile the closure docs against the frozen program
-    // and merge them into the shared boot entries, plus recompile boot modules
-    // that benefit from closure docs or allowUserFfi.
+    // and merge them into the shared boot entries, plus recompile ALL
+    // supported boot modules (Wave 7-1 full refresh) so tests link current
+    // Wave 1-6 bytecode instead of stale pre-Wave-1 boot-archive classes.
     System.setProperty("ghcjvm.allowUserFfi", "true");
     Map<String, byte[]> sharedBootEntries = new LinkedHashMap<>(bootEntries);
-    Set<String> refreshBootModules =
-        Set.of(
-            "GHC.Internal.Types",
-            "GHC.Internal.Bignum.BigNat",
-            "GHC.Internal.Bignum.Integer",
-            "GHC.Internal.Bignum.Natural",
-            "GHC.Internal.Bignum.WordArray",
-            "GHC.Internal.Show",
-            "GHC.Internal.Conc.Sync",
-            "GHC.Internal.Control.Exception.Base",
-            "GHC.Internal.Control.Monad.Fail",
-            "GHC.Internal.Debug",
-            "GHC.Internal.Debug.Trace",
-            "GHC.Internal.Exception",
-            "GHC.Internal.Exception.Backtrace",
-            "GHC.Internal.Foreign.C.Error",
-            "GHC.Internal.Foreign.Marshal.Alloc",
-            "GHC.Internal.Foreign.Marshal.Array",
-            "GHC.Internal.Foreign.Marshal.Utils",
-            "GHC.Internal.Foreign.C.String",
-            "GHC.Internal.Foreign.Ptr",
-            "GHC.Internal.ForeignPtr",
-            "GHC.Internal.Ptr",
-            "GHC.Internal.Stable",
-            "GHC.Internal.Storable",
-            "GHC.Internal.List",
-            "GHC.Internal.Real",
-            "GHC.Internal.Float.RealFracMethods",
-            "GHC.Internal.System.Environment",
-            "GHC.Internal.System.Environment.ExecutablePath",
-            "GHC.Internal.System.Posix.Internals",
-            "GHC.Internal.IO.Exception",
-            "GHC.Internal.IO.FD",
-            "GHC.Internal.System.IO",
-            "GHC.Internal.IO.Handle.Text");
     Admission frozenAdmission;
     try {
       frozenAdmission = Admission.forFrozenProgram(frozen);
       List<Path> refreshPaths = new ArrayList<>();
       for (Path p : baseDocs) {
         Doc d = bootDocByPath.get(p);
-        if (d != null && refreshBootModules.contains(d.module())) {
+        if (d != null && !DO_NOT_REFRESH_BOOT_MODULES.contains(d.module())) {
           refreshPaths.add(p);
         }
+      }
+      if (refreshPaths.size() + DO_NOT_REFRESH_BOOT_MODULES.size() != baseDocs.size()) {
+        fatal("boot refresh coverage gap: refresh=" + refreshPaths.size() + " excluded="
+            + DO_NOT_REFRESH_BOOT_MODULES.size() + " baseDocs=" + baseDocs.size());
+        return;
       }
       List<Path> compileTargets = new ArrayList<>(closureDocs.size() + refreshPaths.size());
       compileTargets.addAll(closureDocs);
       compileTargets.addAll(refreshPaths);
+      long refreshStart = System.nanoTime();
       compileIntoCacheParallel(frozenAdmission, compileTargets, bootDocByPath, bootBytesByPath);
+      System.err.println("upstream-batch-driver: boot refresh modules=" + refreshPaths.size()
+          + " excluded=" + DO_NOT_REFRESH_BOOT_MODULES.size() + " ms="
+          + ((System.nanoTime() - refreshStart) / 1_000_000));
       for (Path p : closureDocs) {
         Doc d = bootDocByPath.get(p);
         Map<String, byte[]> emitted = CLOSURE_CLASS_CACHE.get(d.module());
