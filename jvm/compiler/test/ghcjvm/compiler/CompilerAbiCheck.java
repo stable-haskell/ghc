@@ -157,6 +157,15 @@ public final class CompilerAbiCheck {
     if (Wave3CodegenPerfCheck.run() != 0) {
       FAILURES.add("Wave3CodegenPerfCheck");
     }
+    if (Wave4DirectCallPerfCheck.run() != 0) {
+      FAILURES.add("Wave4DirectCallPerfCheck");
+    }
+    if (Wave5OptimizedClosureCheck.run() != 0) {
+      FAILURES.add("Wave5OptimizedClosureCheck");
+    }
+    if (Wave5BigNatIntrinsicCheck.run() != 0) {
+      FAILURES.add("Wave5BigNatIntrinsicCheck");
+    }
     cloneStackSeam();
     decodeStackSeam();
     failClosedZeroWidth();
