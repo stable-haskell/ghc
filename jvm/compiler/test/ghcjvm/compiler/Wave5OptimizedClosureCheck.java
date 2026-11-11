@@ -14,9 +14,10 @@
 // + every synthetic `$lit` nested in any admittable expression form
 //   (case scrutinee bodies in the dom-lt pattern-failure shape, App and
 //   ConE arguments, top-level and let-bound static constructor arguments,
-//   closure bodies, cross-module top-level and worker literals) is
-//   defined in `Codegen.manifest()`, is reached by the prune walk, and
-//   is kept by `Pruner.pruneProgramJar`;
+//   closure bodies, cross-module top-level and worker literals,
+//   `W5LetOp` let-bound `ConRhs` arguments and admitted `OpE` arguments)
+//   is defined in `Codegen.manifest()`, is reached by the prune walk,
+//   and is kept by `Pruner.pruneProgramJar`;
 // + a cross-module `$`-named specialization-style worker resolves exactly
 //   like any other binding when its defining module is present;
 // - a genuinely missing binding (even a worker-shaped `$s` ghost) still
@@ -31,8 +32,14 @@
 package ghcjvm.compiler;
 
 import ghcjvm.compiler.prune.Pruner;
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.Info;
 import ghcjvm.rts.Json;
 import ghcjvm.rts.Linker;
+import ghcjvm.rts.Stop;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,6 +48,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /** Focused Wave 5 checks for optimized-closure literal/worker retention. */
 @SuppressWarnings("unchecked")
@@ -67,6 +79,8 @@ public final class Wave5OptimizedClosureCheck {
     failures += leg("program prune", Wave5OptimizedClosureCheck::programPrune);
     failures += leg("pruner ghost refuses", Wave5OptimizedClosureCheck::prunerGhostRefuses);
     failures += leg("refused true cause", Wave5OptimizedClosureCheck::refusedTrueCause);
+    failures += leg("let-op literals", Wave5OptimizedClosureCheck::letOpLiterals);
+    failures += leg("concurrent init", Wave5OptimizedClosureCheck::concurrentInit);
     return failures;
   }
 
@@ -455,5 +469,235 @@ public final class Wave5OptimizedClosureCheck {
       throw new AssertionError("wrong refusal: " + e.getMessage());
     }
     throw new AssertionError("refused binding linked cleanly");
+  }
+
+  // `W5LetOp`: the two expression forms the header names but no fixture
+  // covered — a `LetE` binding a `ConRhs` whose argument is a string
+  // literal (`fLetCon`), and an admitted `OpE` carrying string literal
+  // arguments (`fOpLit`, `eqAddr#`), both reached through `:Main.main`.
+  // Every `$lit` is defined as an addr binding in `Codegen.manifest()`,
+  // is reached by the prune walk, is kept by the production pruner, and
+  // the compiled program links and executes cleanly (`fLetCon` threads
+  // its int argument through the let-bound box; `fOpLit` compares two
+  // distinct literals, so it returns 0).
+  private static void letOpLiterals() throws Exception {
+    Map<String, byte[]> entries = compileStaged("W5LetOp.jstg.json");
+    Map<String, byte[]> manifests = linkManifests(entries);
+    if (manifests.size() != 1) {
+      throw new AssertionError("expected 1 link manifest, got " + manifests.size());
+    }
+    Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
+    for (byte[] bytes : manifests.values()) {
+      byId.putAll(bindingsById(parseManifest(bytes)));
+    }
+    List<String> dangling = new ArrayList<>();
+    for (Map<String, Object> body : byId.values()) {
+      for (String rk : refKeys(body)) {
+        if (!byId.containsKey(rk)) {
+          dangling.add(Json.render(body.get("id")) + " -> " + rk);
+        }
+      }
+    }
+    if (!dangling.isEmpty()) {
+      throw new AssertionError("dangling refs: " + dangling);
+    }
+    String letLit = litKey("W5LetOp", "let con arg");
+    String opLitA = litKey("W5LetOp", "op lit a");
+    String opLitB = litKey("W5LetOp", "op lit b");
+    for (String lit : List.of(letLit, opLitA, opLitB)) {
+      Map<String, Object> row = byId.get(lit);
+      if (row == null) {
+        throw new AssertionError("synthetic literal missing from manifest: " + lit);
+      }
+      if (!"addr".equals(row.get("kind"))) {
+        throw new AssertionError("literal kind is " + row.get("kind") + ", want addr: " + lit);
+      }
+    }
+    Map<String, Object> flet = byId.get(key("W5LetOp", "fLetCon"));
+    if (flet == null || !refKeys(flet).contains(letLit)) {
+      throw new AssertionError("fLetCon does not ref its let-bound constructor literal");
+    }
+    Map<String, Object> fop = byId.get(key("W5LetOp", "fOpLit"));
+    if (fop == null
+        || !refKeys(fop).contains(opLitA)
+        || !refKeys(fop).contains(opLitB)) {
+      throw new AssertionError("fOpLit does not ref both admitted primop literals");
+    }
+    if (!byId.containsKey(key(":Main", "main"))) {
+      throw new AssertionError("entry :Main.main missing from manifest");
+    }
+    UpstreamTestsuiteBatchDriver.PruneIndex prune =
+        UpstreamTestsuiteBatchDriver.buildPruneIndex(Map.of());
+    var reached = UpstreamTestsuiteBatchDriver.computeReached(manifests, prune);
+    for (String k : List.of(
+        key(":Main", "main"),
+        key("W5LetOp", "fLetCon"),
+        key("W5LetOp", "fOpLit"),
+        letLit,
+        opLitA,
+        opLitB)) {
+      if (!reached.contains(k)) {
+        throw new AssertionError("reachable binding not reached: " + k);
+      }
+    }
+    Path tmp = Files.createTempDirectory("w5letop-jar");
+    Path source = tmp.resolve("program.jar");
+    Main.writeJar(source, entries);
+    Path pruned = tmp.resolve("program-pruned.jar");
+    Pruner.pruneProgramJar(source, pruned, sha256Hex(Files.readAllBytes(source)));
+    Map<String, Map<String, Object>> kept = new LinkedHashMap<>();
+    try (java.util.zip.ZipFile archive = new java.util.zip.ZipFile(pruned.toFile())) {
+      var items = archive.entries();
+      while (items.hasMoreElements()) {
+        var info = items.nextElement();
+        if (!info.isDirectory() && info.getName().endsWith(".link.json")) {
+          kept.putAll(bindingsById(parseManifest(archive.getInputStream(info).readAllBytes())));
+        }
+      }
+    }
+    for (String k : List.of(
+        key(":Main", "main"),
+        key("W5LetOp", "fLetCon"),
+        key("W5LetOp", "fOpLit"),
+        letLit,
+        opLitA,
+        opLitB)) {
+      if (!kept.containsKey(k)) {
+        throw new AssertionError("pruned manifest dropped reachable " + k);
+      }
+    }
+    Info letEntry = new Linker(entries).link("W5LetOp", "fLetCon", 1, List.of("int"), List.of("int"));
+    Fiber f = new Fiber(1000, 1 << 20, true);
+    f.pushInfo(Stop.frame(0, 1));
+    f.w[0] = 41;
+    f.next = letEntry;
+    int status = Dispatcher.run(f);
+    if (status != Abi.DONE || f.faultMessage() != null) {
+      throw new AssertionError(
+          "fLetCon faults: status=" + status + " fault=" + f.faultMessage());
+    }
+    if (f.w[0] != 41) {
+      throw new AssertionError("fLetCon(41) returned " + f.w[0] + ", want 41");
+    }
+    if (f.stackDepthRefs() != 0 || f.stackDepthWords() != 0) {
+      throw new AssertionError("fLetCon leaves explicit stack behind");
+    }
+    Info opEntry = new Linker(entries).link("W5LetOp", "fOpLit", 1, List.of("int"), List.of("int"));
+    Fiber g = new Fiber(1000, 1 << 20, true);
+    g.pushInfo(Stop.frame(0, 1));
+    g.w[0] = 7;
+    g.next = opEntry;
+    int opStatus = Dispatcher.run(g);
+    if (opStatus != Abi.DONE || g.faultMessage() != null) {
+      throw new AssertionError(
+          "fOpLit faults: status=" + opStatus + " fault=" + g.faultMessage());
+    }
+    if (g.w[0] != 0) {
+      throw new AssertionError("fOpLit returned " + g.w[0] + ", want 0 (distinct literals)");
+    }
+    if (g.stackDepthRefs() != 0 || g.stackDepthWords() != 0) {
+      throw new AssertionError("fOpLit leaves explicit stack behind");
+    }
+  }
+
+  // Parallel closure compilation must not deadlock: threads racing
+  // `Codegen.ensureHandlers()`, `Primops.spec(...)`, and full
+  // `Main.compile(...)` all finish, and `Codegen.HANDLERS` stays
+  // non-empty afterwards. A cold JVM invocation of the production
+  // `Main --jar` entry over the same fixture proves first-use
+  // initialization outside this already-warm JVM too.
+  private static void concurrentInit() throws Exception {
+    Path tmp = stageFixtures("W5LetOp.jstg.json");
+    Path module = tmp.resolve("W5LetOp.jstg.json");
+    int threads = 8;
+    ExecutorService pool = Executors.newFixedThreadPool(threads);
+    try {
+      CountDownLatch start = new CountDownLatch(1);
+      List<Future<?>> futures = new ArrayList<>();
+      for (int t = 0; t < threads; t++) {
+        futures.add(
+            pool.submit(
+                () -> {
+                  start.await();
+                  for (int i = 0; i < 20; i++) {
+                    Codegen.ensureHandlers();
+                    if (!Primops.supported("eqAddr#")) {
+                      throw new AssertionError("eqAddr# unsupported mid-race");
+                    }
+                    Primops.Spec spec = Primops.spec("eqAddr#");
+                    if (spec.arity() != 2) {
+                      throw new AssertionError("eqAddr# arity moved to " + spec.arity());
+                    }
+                    // A handler-wired primop alongside the Spec-path `eqAddr#`
+                    // the compiled fixture uses: `yield#` is wired through
+                    // `ConcurrencyFamily` (see `ConcurrencyCheck`).
+                    Primops.Spec control = Primops.spec("yield#");
+                    if (control.arity() != 1) {
+                      throw new AssertionError("yield# arity moved to " + control.arity());
+                    }
+                    Map<String, byte[]> got = Main.compile(List.of(module));
+                    if (got.isEmpty()) {
+                      throw new AssertionError("race compile emitted nothing");
+                    }
+                  }
+                  return null;
+                }));
+      }
+      start.countDown();
+      for (Future<?> future : futures) {
+        try {
+          future.get(120, TimeUnit.SECONDS);
+        } catch (java.util.concurrent.ExecutionException e) {
+          Throwable cause = e.getCause() != null ? e.getCause() : e;
+          if (cause instanceof AssertionError a) {
+            throw a;
+          }
+          throw new AssertionError("race worker failed: " + cause);
+        } catch (java.util.concurrent.TimeoutException e) {
+          throw new AssertionError("race worker timed out (deadlock)");
+        }
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+    Field handlersField = Codegen.class.getDeclaredField("HANDLERS");
+    handlersField.setAccessible(true);
+    @SuppressWarnings("unchecked")
+    Map<String, Handler> handlers = (Map<String, Handler>) handlersField.get(null);
+    if (handlers.isEmpty()) {
+      throw new AssertionError("Codegen.HANDLERS is empty after the race");
+    }
+    // `eqAddr#` lowers through the `Primops` Spec path (`EqAddrFamily`
+    // owns the emitter; only the 36 S2 families populate `HANDLERS`),
+    // so the wiring probe uses the handler-dispatched `yield#`.
+    if (!handlers.containsKey("yield#")) {
+      throw new AssertionError("Codegen.HANDLERS lost yield# after the race");
+    }
+    String javaBin = System.getProperty("java.home") + "/bin/java";
+    String classPath = System.getProperty("java.class.path");
+    Path out = Files.createTempFile("w5letop-cold", ".jar");
+    Process cold =
+        new ProcessBuilder(
+                javaBin,
+                "-cp",
+                classPath,
+                "ghcjvm.compiler.Main",
+                "--jar",
+                out.toString(),
+                module.toString())
+            .redirectErrorStream(true)
+            .start();
+    boolean done = cold.waitFor(120, TimeUnit.SECONDS);
+    if (!done) {
+      cold.destroyForcibly();
+      throw new AssertionError("cold JVM compile timed out (deadlock)");
+    }
+    String log = new String(cold.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    if (cold.exitValue() != 0) {
+      throw new AssertionError("cold JVM compile failed: " + log);
+    }
+    if (Files.size(out) == 0) {
+      throw new AssertionError("cold JVM compile wrote an empty jar");
+    }
   }
 }
