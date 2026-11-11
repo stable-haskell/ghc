@@ -4405,8 +4405,40 @@ final class Codegen {
     deliver(List.of(new Val(l, null)), k, m);
   }
 
-  /** S2 dispatch: the handler registries of the 36 families by external primop name. */
-  private static final Map<String, Handler> HANDLERS = buildHandlers();
+  /**
+   * S2 dispatch: the handler registries of the 36 families by external primop name.
+   *
+   * <p>Populated lazily by {@link #ensureHandlers}: building the registries
+   * instantiates every family, and some families' class initialization reads
+   * back Codegen constants (WhereFromFamily). Building them inside
+   * {@code Codegen.<clinit>} deadlocks against a thread already inside one
+   * of those families' initialization (parallel closure compilation hangs
+   * with zero CPU: one thread holds WhereFromFamily waiting on Codegen
+   * while another holds Codegen waiting on WhereFromFamily). Deferring to
+   * first use - always after Codegen itself is fully initialized - keeps
+   * the initialization graph acyclic. The field stays (populated before
+   * any dispatch) for the reflective wiring checks.
+   */
+  private static final Map<String, Handler> HANDLERS = new LinkedHashMap<>();
+  private static final Object HANDLERS_LOCK = new Object();
+  private static volatile boolean handlersReady;
+
+  /** Populate the S2 handler registry once (idempotent, thread-safe). */
+  static void ensureHandlers() {
+    if (!handlersReady) {
+      synchronized (HANDLERS_LOCK) {
+        if (!handlersReady) {
+          HANDLERS.putAll(buildHandlers());
+          handlersReady = true;
+        }
+      }
+    }
+  }
+
+  private static Map<String, Handler> handlers() {
+    ensureHandlers();
+    return HANDLERS;
+  }
 
   private static Map<String, Handler> buildHandlers() {
     Map<String, Handler> out = new LinkedHashMap<>();
@@ -4554,7 +4586,7 @@ final class Codegen {
     if (args.size() != spec.arity()) {
       throw new Failure("primop " + op.op().name() + " with " + args.size() + " arguments");
     }
-    Handler h = HANDLERS.get(op.op().name());
+    Handler h = handlers().get(op.op().name());
     if (h != null) {
       h.lower(op, k, m, ctx);
       return;
