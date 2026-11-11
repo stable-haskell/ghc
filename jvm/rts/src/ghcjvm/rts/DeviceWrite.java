@@ -80,6 +80,7 @@ public final class DeviceWrite {
    *     ({@link #errnoFor}) on a host failure
    */
   public static long write(long fd, Object addr, long count) {
+    MallocOps.flushCStdioIfNeeded();
     if (fd != 1L && fd != 2L) {
       DeviceErrno.set(DeviceErrno.EBADF);
       return -1L;

@@ -105,6 +105,31 @@ public final class ErrorBelchOps {
    *     never throw
    */
   public static void errorBelch2(Fiber f, Object fmtAddr, Object msgAddr) {
+    MallocOps.flushCStdioIfNeeded();
+    requirePctS(readCString(fmtAddr, "format"));
+    byte[] msg = readCString(msgAddr, "message");
+    emit(formatMessage(programNameOf(f), msg));
+  }
+
+  /**
+   * P2-4: the {@code debugBelch2} stderr leg. Same contract as {@link
+   * #errorBelch2}: the two address operands are NUL-terminated C strings
+   * over STATIC or NATIVE carriers, only the exact format bytes {@code "%s"}
+   * are accepted, and the body is the raw message bytes plus a single
+   * unconditional LF on fd 2. Buffered C stdio drains FIRST (via {@link
+   * MallocOps#flushCStdioIfNeeded}), so C output before a debug belch stays
+   * ordered ahead of the belch bytes.
+   *
+   * @param f the calling fiber, read for scheduler program-name metadata
+   *     only; null omits the prefix
+   * @param fmtAddr a STATIC or NATIVE {@link Addr} holding exactly the
+   *     two bytes {@code "%s"} plus a NUL terminator
+   * @param msgAddr a STATIC or NATIVE {@link Addr} holding the message
+   *     plus a NUL terminator
+   */
+  public static void debugBelch2(Fiber f, Object fmtAddr, Object msgAddr) {
+    MallocOps.markCStdioDirty();
+    MallocOps.flushCStdioIfNeeded();
     requirePctS(readCString(fmtAddr, "format"));
     byte[] msg = readCString(msgAddr, "message");
     emit(formatMessage(programNameOf(f), msg));
@@ -265,6 +290,7 @@ public final class ErrorBelchOps {
    * so that object is unthrowable.
    */
   private static void emit(byte[] out) {
+    MallocOps.flushCStdioIfNeeded();
     Addr buf;
     try {
       buf = Addr.staticBytes(out);

@@ -90,6 +90,19 @@ public final class Main {
   }
 
   /**
+   * WT-W6: flush pending C stdio before the launcher's own Java output, so a
+   * C {@code printf("hello")} without newline followed by Haskell output is
+   * ordered. Drains {@link MallocOps#flushCStdioIfNeeded} first, then the
+   * Java streams.
+   */
+  public static void flushLauncherOutput() {
+    MallocOps.flushCStdioIfNeeded();
+    System.out.flush();
+    MallocOps.flushCStdioIfNeeded();
+    System.err.flush();
+  }
+
+  /**
    * Flush the launcher's own {@code System.out} and {@code System.err}
    * (decimal results, diagnostics, usage) on every exit path and return
    * the status unchanged. Java streams only: the Haskell
@@ -97,8 +110,7 @@ public final class Main {
    * {@code flushStdHandles}, not here.
    */
   static int hsExit(int status) {
-    System.out.flush();
-    System.err.flush();
+    flushLauncherOutput();
     return status;
   }
 
@@ -152,6 +164,7 @@ public final class Main {
         NativeBootstrap.selectNative();
         NativeBootstrap.selectSignalNative();
       } catch (IllegalStateException e) {
+        MallocOps.flushCStdioIfNeeded();
         System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
         return hsExit(Abi.EXIT_LOAD);
       }
@@ -195,22 +208,27 @@ public final class Main {
         entryInfo = linker.link(entry.substring(0, dot), entry.substring(dot + 1), 1, List.of("int"), List.of("int"));
       }
     } catch (Linker.Refused e) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: link refused: " + e.getMessage());
       return hsExit(Abi.EXIT_LINK);
     } catch (Loader.Rejected | Json.Refused | IOException e) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: load failed: " + e.getMessage());
       return hsExit(Abi.EXIT_LOAD);
     } catch (LinkageError e) {
       // Residual host linkage failures during link (not the run path) stay on
       // the typed exit-5 contract; Loader.load already maps most of these.
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: load failed: " + e);
       return hsExit(Abi.EXIT_LOAD);
     } catch (StackOverflowError e) {
       // Deep module graphs must be work-listed (RC-10); a residual host overflow
       // at link time is still a load failure, never an undocumented exit 1.
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: load failed: host StackOverflowError while linking");
       return hsExit(Abi.EXIT_LOAD);
     } catch (RuntimeException e) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: load failed: " + e);
       return hsExit(Abi.EXIT_LOAD);
     }
@@ -234,6 +252,7 @@ public final class Main {
       return hsExit(usage(e.getMessage()));
     }
     if (!f.reserve(0, 1)) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: " + f.faultMessage());
       return hsExit(Abi.EXIT_FAULT);
     }
@@ -248,19 +267,23 @@ public final class Main {
     try {
       status = Dispatcher.run(f);
     } catch (StackOverflowError e) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: host StackOverflowError, which ADR 0012 forbids");
       return hsExit(Abi.EXIT_FAULT);
     } catch (RuntimeException | Error e) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: " + e);
       return hsExit(Abi.EXIT_FAULT);
     }
     if (stats) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed);
     }
     if (status != Abi.DONE) {
       return hsExit(classify(f, status, jarBase(jar)));
     }
     if (!io) {
+      MallocOps.flushCStdioIfNeeded();
       System.out.println(f.w[0]);
     }
     return hsExit(Abi.EXIT_OK);
@@ -300,6 +323,7 @@ public final class Main {
         NativeBootstrap.selectNative();
         NativeBootstrap.selectSignalNative();
       } catch (IllegalStateException e) {
+        MallocOps.flushCStdioIfNeeded();
         System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
         return hsExit(Abi.EXIT_LOAD);
       } finally {
@@ -313,6 +337,7 @@ public final class Main {
     try {
       programArgv = ProgramArgv.capture(jarPath, List.of(args));
     } catch (IllegalStateException e) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: " + e.getMessage());
       return hsExit(Abi.EXIT_LOAD);
     }
@@ -343,18 +368,23 @@ public final class Main {
         linkPhase.close();
       }
     } catch (Linker.Refused e) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: link refused: " + e.getMessage());
       return hsExit(Abi.EXIT_LINK);
     } catch (Loader.Rejected | Json.Refused | IOException e) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: load failed: " + e.getMessage());
       return hsExit(Abi.EXIT_LOAD);
     } catch (LinkageError e) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: load failed: " + e);
       return hsExit(Abi.EXIT_LOAD);
     } catch (StackOverflowError e) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: load failed: host StackOverflowError while linking");
       return hsExit(Abi.EXIT_LOAD);
     } catch (RuntimeException e) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: load failed: " + e);
       return hsExit(Abi.EXIT_LOAD);
     }
@@ -436,11 +466,13 @@ public final class Main {
   }
 
   private static int attachFailed(Scheduler s, String detail) {
+    MallocOps.flushCStdioIfNeeded();
     System.err.println("ghc-jvm: fault: " + detail);
     if (s != null) {
       try {
         s.shutdown();
       } catch (Throwable t) {
+        MallocOps.flushCStdioIfNeeded();
         System.err.println("ghc-jvm: cleanup failed during event attach: " + t);
       }
     }
@@ -503,6 +535,7 @@ public final class Main {
       try {
         s = new Scheduler(1);
       } catch (RuntimeException e) {
+        MallocOps.flushCStdioIfNeeded();
         System.err.println("ghc-jvm: fault: " + e);
         return Abi.EXIT_FAULT;
       }
@@ -593,6 +626,7 @@ public final class Main {
         shutdownPhase = StartupTimings.begin("shutdown");
         if (flushInfo == null) {
           if (stats) {
+            MallocOps.flushCStdioIfNeeded();
             System.err.println("ghc-jvm: no flushStdHandles closure; skip shutdown flush");
           }
         } else if (ownedBySelf(s)
@@ -688,6 +722,7 @@ public final class Main {
         // finally below; the outer CLI boundary delivers after that.
         // In-process mapping must never see (or pretend) this outcome.
         if (stats) {
+          MallocOps.flushCStdioIfNeeded();
           System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed);
         }
         printCleanupDiags(o);
@@ -936,18 +971,22 @@ public final class Main {
    */
   static int mapIoOutcome(String jar, Fiber f, IoOutcome o, boolean stats) {
     if (stats) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed);
     }
     int exit;
     if (!o.owned) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: bind conflict on cap0");
       exit = Abi.EXIT_FAULT;
     } else if (o.loopCause != null) {
       exit = mapLoopCause(o.loopCause);
     } else if (o.guardBreach) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: step guard breach: over 100000 successful steps");
       exit = Abi.EXIT_FAULT;
     } else if (!o.saved) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println(
           "ghc-jvm: fault: " + (o.snapshotDiag == null ? "snapshot unsaved" : o.snapshotDiag));
       exit = Abi.EXIT_FAULT;
@@ -967,18 +1006,22 @@ public final class Main {
         && !o.uncaught) {
       exit = Abi.EXIT_OK;
     } else if (o.uncaught) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.print(TopHandler.report(jarBase(jar), o.payload));
       exit = Abi.EXIT_UNCAUGHT;
     } else if (o.fault != null) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: " + o.fault);
       exit = (Boolean.getBoolean("ghcjvm.checkPrimBounds")
               && o.fault.startsWith("java.lang.IndexOutOfBoundsException"))
           ? 134
           : Abi.EXIT_FAULT;
     } else if (o.lastReturned == Abi.FAULT) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: bare FAULT");
       exit = Abi.EXIT_FAULT;
     } else {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println(
           "ghc-jvm: fault: root idle nonterminal: status=" + o.lastReturned + " state=" + o.state);
       exit = Abi.EXIT_FAULT;
@@ -987,6 +1030,7 @@ public final class Main {
       o.cleanupDiags.add(o.snapshotDiag);
     }
     if (exit == Abi.EXIT_OK && (o.snapshotFailed || !o.cleanupDiags.isEmpty())) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: startup clean but cleanup failed");
       exit = Abi.EXIT_FAULT;
     }
@@ -997,6 +1041,7 @@ public final class Main {
   /** Print one outcome's cleanup diagnostics, shared by mapping and the signal route. */
   private static void printCleanupDiags(IoOutcome o) {
     for (String d : o.cleanupDiags) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: cleanup: " + d);
     }
   }
@@ -1015,12 +1060,14 @@ public final class Main {
     RuntimeExitControl.Request req = signalTerminalRequest;
     signalTerminalRequest = null;
     if (req == null || req.kind() != RuntimeExitControl.Kind.SIGNAL) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: signal terminal delivery with no SIGNAL request");
       return Abi.EXIT_FAULT;
     }
     try {
       return SignalTerminal.exitBySignal(req.value());
     } catch (IllegalStateException e) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: signal terminal delivery refused: " + e.getMessage());
       return Abi.EXIT_FAULT;
     }
@@ -1038,13 +1085,16 @@ public final class Main {
   /** D3/D5 loop-cause mapping: bind conflict, host Error (SOE kept), or seam fault. */
   private static int mapLoopCause(Throwable t) {
     if (t instanceof IllegalStateException) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: bind conflict on cap0");
       return Abi.EXIT_FAULT;
     }
     if (t instanceof StackOverflowError) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: fault: host StackOverflowError, which ADR 0012 forbids");
       return Abi.EXIT_FAULT;
     }
+    MallocOps.flushCStdioIfNeeded();
     System.err.println("ghc-jvm: fault: " + t);
     return Abi.EXIT_FAULT;
   }
@@ -1055,13 +1105,16 @@ public final class Main {
    */
   static int classify(Fiber f, int status, String prog) {
     if (status == Abi.DONE) {
+      MallocOps.flushCStdioIfNeeded();
       System.out.println(f.w[0]);
       return hsExit(Abi.EXIT_OK);
     }
     if (TopHandler.isUncaughtHaskell(f)) {
+      MallocOps.flushCStdioIfNeeded();
       System.err.print(TopHandler.report(prog, f.raised.payload()));
       return hsExit(Abi.EXIT_UNCAUGHT);
     }
+    MallocOps.flushCStdioIfNeeded();
     System.err.println("ghc-jvm: fault: " + f.faultMessage());
     return hsExit(Abi.EXIT_FAULT);
   }
@@ -1077,7 +1130,9 @@ public final class Main {
   }
 
   private static int usage(String message) {
+    MallocOps.flushCStdioIfNeeded();
     System.err.println("ghc-jvm: " + message);
+    MallocOps.flushCStdioIfNeeded();
     System.err.println(
         "usage: ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N] [--check-live-extent] [--stats] [--link-only] [--io] [--profile pure|native] PROGRAM.jar Module.entry N");
     return hsExit(Abi.EXIT_USAGE);
