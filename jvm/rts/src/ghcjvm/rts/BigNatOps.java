@@ -2,6 +2,9 @@
 package ghcjvm.rts;
 
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
 
 /**
  * JVM-native {@code BigNat#} worker intrinsics (PERF-WAVE W4-2).
@@ -44,24 +47,36 @@ public final class BigNatOps {
     return a.length() >>> 3;
   }
 
-  /** Unsigned magnitude view of a canonical {@code BigNat#}. */
+  /**
+   * Unsigned magnitude view of a canonical {@code BigNat#} (W5-2: one bulk
+   * little-endian copy plus an in-place byte reversal; the only heap
+   * temporary is the big-endian magnitude itself, which the
+   * {@link BigInteger} constructor requires).
+   */
   public static BigInteger toBigInteger(ByteArray a) {
     int n = nLimbs(a);
     if (n == 0) {
       return BigInteger.ZERO;
     }
-    byte[] be = new byte[n * 8];
-    for (int i = 0; i < n; i++) {
-      long limb = a.readInt64(i << 3);
-      int base = (n - 1 - i) << 3;
-      for (int k = 0; k < 8; k++) {
-        be[base + k] = (byte) (limb >>> (56 - 8 * k));
-      }
+    int len = n << 3;
+    byte[] buf = a.payload();
+    if (buf.length != len) {
+      buf = Arrays.copyOf(buf, len);
     }
-    return new BigInteger(1, be);
+    for (int i = 0, j = len - 1; i < j; i++, j--) {
+      byte t = buf[i];
+      buf[i] = buf[j];
+      buf[j] = t;
+    }
+    return new BigInteger(1, buf);
   }
 
-  /** Canonical {@code BigNat#} for an unsigned magnitude (zero is empty). */
+  /**
+   * Canonical {@code BigNat#} for an unsigned magnitude (zero is empty;
+   * W5-2: full 8-byte chunks load with one big-endian {@code getLong} each,
+   * only the ragged head chunk assembles byte-by-byte, and limbs land
+   * directly in the result with no {@code long[]} staging).
+   */
   public static ByteArray fromBigInteger(BigInteger v) {
     if (v == null || v.signum() == 0) {
       return new ByteArray(0);
@@ -79,19 +94,18 @@ public final class BigNatOps {
       return new ByteArray(0);
     }
     int n = (len + 7) >>> 3;
-    long[] limbs = new long[n];
-    for (int i = 0; i < n; i++) {
-      long limb = 0;
-      for (int k = 0; k < 8; k++) {
-        int idx = be.length - 1 - (i << 3) - k;
-        if (idx < start) {
-          break;
-        }
-        limb |= (be[idx] & 0xFFL) << (k << 3);
-      }
-      limbs[i] = limb;
+    ByteArray out = new ByteArray(n << 3);
+    ByteBuffer bb = ByteBuffer.wrap(be).order(ByteOrder.BIG_ENDIAN);
+    for (int i = 0; i < n - 1; i++) {
+      out.writeInt64(i << 3, bb.getLong(start + len - ((i + 1) << 3)));
     }
-    return pack(limbs, n);
+    long top = 0;
+    int rem = len - ((n - 1) << 3);
+    for (int k = 0; k < rem; k++) {
+      top = (top << 8) | (be[start + k] & 0xFF);
+    }
+    out.writeInt64((n - 1) << 3, top);
+    return out;
   }
 
   /** Copy the live limbs of {@code a} into a fresh little-endian array. */
@@ -328,19 +342,35 @@ public final class BigNatOps {
       f.r[0] = new ByteArray(0);
       return true;
     }
-    long[] p;
     if (a.length <= SCHOOLBOOK_LIMB_CAP && b.length <= SCHOOLBOOK_LIMB_CAP) {
-      p = mulSchoolbook(a, b);
+      long[] p = mulSchoolbook(a, b);
+      f.r[0] = pack(p, p.length);
     } else {
-      p = limbsOf(fromBigInteger(toBigInteger(av).multiply(toBigInteger(bv))));
+      // W5-2: install the canonical BigInteger product directly instead of
+      // round-tripping BigInteger -> ByteArray -> long[] -> ByteArray.
+      f.r[0] = fromBigInteger(toBigInteger(av).multiply(toBigInteger(bv)));
     }
-    f.r[0] = pack(p, p.length);
     return true;
   }
 
-  /** {@code bigNatSqr}: delegates to the multiply path. */
+  /**
+   * {@code bigNatSqr}: converts {@code av} once (the old delegation through
+   * {@code bigNatMul} converted it twice) and squares the single value.
+   */
   public static boolean bigNatSqr(Fiber f, ByteArray av) {
-    return bigNatMul(f, av, av);
+    long[] a = limbsOf(av);
+    if (a.length == 0) {
+      f.r[0] = new ByteArray(0);
+      return true;
+    }
+    if (a.length <= SCHOOLBOOK_LIMB_CAP) {
+      long[] p = mulSchoolbook(a, a);
+      f.r[0] = pack(p, p.length);
+    } else {
+      BigInteger bi = toBigInteger(av);
+      f.r[0] = fromBigInteger(bi.multiply(bi));
+    }
+    return true;
   }
 
   /** {@code bigNatMulWord#}: multiply by an unsigned 64-bit word. */
@@ -644,5 +674,425 @@ public final class BigNatOps {
     f.r[0] = fromBigInteger(
         toBigInteger(bv).modPow(toBigInteger(ev), toBigInteger(mv)));
     return true;
+  }
+
+  // --------------------------------------------- comparisons and predicates
+  //
+  // W5-2: hot GHC.Internal.Bignum.BigNat workers verified against
+  // .build/boot-archive/docs/GHC.Internal.Bignum.BigNat.jstg.json. Every
+  // entry below names the JSTG function it intrinsifies after trailing-#
+  // stripping (so e.g. "bigNatEq" covers "bigNatEq#"); boxed lookalikes
+  // returning lifted values (Ordering/Bool/Word/Int) never match the
+  // {I}/{W}/{R} result lanes in BigNatIntrinsic and fall through to STG.
+
+  /** {@code bigNatEq#}: {@code 1} when equal, {@code 0} otherwise. */
+  public static boolean bigNatEq(Fiber f, ByteArray av, ByteArray bv) {
+    f.w[0] = compareByteArrays(av, bv) == 0 ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code bigNatNe#}: {@code 1} when unequal, {@code 0} otherwise. */
+  public static boolean bigNatNe(Fiber f, ByteArray av, ByteArray bv) {
+    f.w[0] = compareByteArrays(av, bv) != 0 ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code bigNatGe#}: {@code 1} when {@code a >= b}, else {@code 0}. */
+  public static boolean bigNatGe(Fiber f, ByteArray av, ByteArray bv) {
+    f.w[0] = compareByteArrays(av, bv) >= 0 ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code bigNatGt#}: {@code 1} when {@code a > b}, else {@code 0}. */
+  public static boolean bigNatGt(Fiber f, ByteArray av, ByteArray bv) {
+    f.w[0] = compareByteArrays(av, bv) > 0 ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code bigNatLe#}: {@code 1} when {@code a <= b}, else {@code 0}. */
+  public static boolean bigNatLe(Fiber f, ByteArray av, ByteArray bv) {
+    f.w[0] = compareByteArrays(av, bv) <= 0 ? 1L : 0L;
+    return true;
+  }
+
+  /**
+   * {@code bigNatEqWord#}: mirrors the STG case split (a zero word compares
+   * via {@code bigNatIsZero#}; a nonzero word needs exactly one limb).
+   */
+  public static boolean bigNatEqWord(Fiber f, ByteArray av, long w) {
+    int n = nLimbs(av);
+    long r;
+    if (w == 0L) {
+      r = n == 0 ? 1L : 0L;
+    } else {
+      r = (n == 1 && av.readInt64(0) == w) ? 1L : 0L;
+    }
+    f.w[0] = r;
+    return true;
+  }
+
+  /**
+   * {@code bigNatGtWord#}: {@code 1} iff {@code a > w}. Zero never exceeds;
+   * any multi-limb value exceeds every word; a single limb compares
+   * unsigned.
+   */
+  public static boolean bigNatGtWord(Fiber f, ByteArray av, long w) {
+    int n = nLimbs(av);
+    long r;
+    if (n == 0) {
+      r = 0L;
+    } else if (n > 1) {
+      r = 1L;
+    } else {
+      r = Long.compareUnsigned(av.readInt64(0), w) > 0 ? 1L : 0L;
+    }
+    f.w[0] = r;
+    return true;
+  }
+
+  /** {@code bigNatLeWord#}: the exact complement of {@code bigNatGtWord#}. */
+  public static boolean bigNatLeWord(Fiber f, ByteArray av, long w) {
+    int n = nLimbs(av);
+    long r;
+    if (n == 0) {
+      r = 1L;
+    } else if (n > 1) {
+      r = 0L;
+    } else {
+      r = Long.compareUnsigned(av.readInt64(0), w) <= 0 ? 1L : 0L;
+    }
+    f.w[0] = r;
+    return true;
+  }
+
+  /**
+   * {@code bigNatIsZero#}: the STG body tests the <em>byte</em> size, so this
+   * is exact on every input: {@code 1} iff the array is byte-empty.
+   */
+  public static boolean bigNatIsZero(Fiber f, ByteArray av) {
+    f.w[0] = (av == null || av.length() == 0) ? 1L : 0L;
+    return true;
+  }
+
+  /** {@code bigNatSize#}: limb count (the STG body is {@code wordArraySize#}). */
+  public static boolean bigNatSize(Fiber f, ByteArray av) {
+    f.w[0] = nLimbs(av);
+    return true;
+  }
+
+  /**
+   * {@code bigNatIndex#}: limb {@code i} (the STG body is
+   * {@code indexWordArray#}). Out of bounds returns {@code false} so the
+   * entry block falls through to the STG body, which raises exactly as
+   * before; registers stay untouched.
+   */
+  public static boolean bigNatIndex(Fiber f, ByteArray av, long i) {
+    if (i < 0L || i >= nLimbs(av)) {
+      return false;
+    }
+    f.w[0] = av.readInt64(((int) i) << 3);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- bitwise
+
+  /** {@code bigNatOr}: limb-wise OR over the longer operand. */
+  public static boolean bigNatOr(Fiber f, ByteArray av, ByteArray bv) {
+    long[] a = limbsOf(av);
+    long[] b = limbsOf(bv);
+    int n = Math.max(a.length, b.length);
+    long[] out = new long[n];
+    for (int i = 0; i < n; i++) {
+      long x = i < a.length ? a[i] : 0L;
+      long y = i < b.length ? b[i] : 0L;
+      out[i] = x | y;
+    }
+    f.r[0] = pack(out, n);
+    return true;
+  }
+
+  /** {@code bigNatAnd}: limb-wise AND over the shorter operand. */
+  public static boolean bigNatAnd(Fiber f, ByteArray av, ByteArray bv) {
+    long[] a = limbsOf(av);
+    long[] b = limbsOf(bv);
+    int n = Math.min(a.length, b.length);
+    long[] out = new long[n];
+    for (int i = 0; i < n; i++) {
+      out[i] = a[i] & b[i];
+    }
+    f.r[0] = pack(out, n);
+    return true;
+  }
+
+  /** {@code bigNatXor}: limb-wise XOR over the longer operand. */
+  public static boolean bigNatXor(Fiber f, ByteArray av, ByteArray bv) {
+    long[] a = limbsOf(av);
+    long[] b = limbsOf(bv);
+    int n = Math.max(a.length, b.length);
+    long[] out = new long[n];
+    for (int i = 0; i < n; i++) {
+      long x = i < a.length ? a[i] : 0L;
+      long y = i < b.length ? b[i] : 0L;
+      out[i] = x ^ y;
+    }
+    f.r[0] = pack(out, n);
+    return true;
+  }
+
+  /** {@code bigNatAndNot}: limb-wise {@code a & ~b} over {@code a}. */
+  public static boolean bigNatAndNot(Fiber f, ByteArray av, ByteArray bv) {
+    long[] a = limbsOf(av);
+    long[] b = limbsOf(bv);
+    int n = a.length;
+    long[] out = new long[n];
+    for (int i = 0; i < n; i++) {
+      long y = i < b.length ? b[i] : 0L;
+      out[i] = a[i] & ~y;
+    }
+    f.r[0] = pack(out, n);
+    return true;
+  }
+
+  /**
+   * {@code bigNatAndWord#}: an empty input returns itself, anything else is
+   * the single trimmed limb {@code a[0] & w} (GHC
+   * {@code bigNatFromWord# (indexWordArray# a 0# `and#` b)}).
+   */
+  public static boolean bigNatAndWord(Fiber f, ByteArray av, long w) {
+    int n = nLimbs(av);
+    if (n == 0) {
+      f.r[0] = av == null ? new ByteArray(0) : av;
+      return true;
+    }
+    f.r[0] = pack(new long[]{av.readInt64(0) & w}, 1);
+    return true;
+  }
+
+  /**
+   * {@code bigNatAndNotWord#}: an empty input returns itself, anything else
+   * is a full copy with limb 0 replaced by {@code a[0] & ~w}. The STG body
+   * uses the untrimmed allocator, so a zeroed limb 0 is kept (e.g. a
+   * single limb mapping to {@code [0]}); replicate exactly.
+   */
+  public static boolean bigNatAndNotWord(Fiber f, ByteArray av, long w) {
+    int n = nLimbs(av);
+    if (n == 0) {
+      f.r[0] = av == null ? new ByteArray(0) : av;
+      return true;
+    }
+    ByteArray out = new ByteArray(n << 3);
+    out.writeInt64(0, av.readInt64(0) & ~w);
+    for (int i = 1; i < n; i++) {
+      out.writeInt64(i << 3, av.readInt64(i << 3));
+    }
+    f.r[0] = out;
+    return true;
+  }
+
+  /**
+   * {@code bigNatXorWord#}: an empty input maps through
+   * {@code bigNatFromWord#}, a zero word returns the input itself, anything
+   * else is a full copy with limb 0 replaced by {@code a[0] ^ w} (untrimmed,
+   * exactly like the STG body).
+   */
+  public static boolean bigNatXorWord(Fiber f, ByteArray av, long w) {
+    int n = nLimbs(av);
+    if (n == 0) {
+      f.r[0] = w == 0L ? (av == null ? new ByteArray(0) : av) : pack(new long[]{w}, 1);
+      return true;
+    }
+    if (w == 0L) {
+      f.r[0] = av;
+      return true;
+    }
+    ByteArray out = new ByteArray(n << 3);
+    out.writeInt64(0, av.readInt64(0) ^ w);
+    for (int i = 1; i < n; i++) {
+      out.writeInt64(i << 3, av.readInt64(i << 3));
+    }
+    f.r[0] = out;
+    return true;
+  }
+
+  // ----------------------------------------------------------------- shifts
+
+  /**
+   * {@code bigNatShiftL#}: left shift by {@code n} bits. A zero shift
+   * returns the input itself, exactly like the STG {@code 0# -> a} leg.
+   * Shifts past {@link Integer#MAX_VALUE} bits fall back to STG.
+   */
+  public static boolean bigNatShiftL(Fiber f, ByteArray av, long n) {
+    if (n == 0L) {
+      f.r[0] = av == null ? new ByteArray(0) : av;
+      return true;
+    }
+    if (Long.compareUnsigned(n, Integer.MAX_VALUE) > 0) {
+      return false;
+    }
+    f.r[0] = fromBigInteger(toBigInteger(av).shiftLeft((int) n));
+    return true;
+  }
+
+  /**
+   * {@code bigNatShiftR#}: right shift by {@code n} bits (shifts at or past
+   * the bit length yield the canonical zero). Same aliasing/fallback
+   * contract as {@link #bigNatShiftL}.
+   */
+  public static boolean bigNatShiftR(Fiber f, ByteArray av, long n) {
+    if (n == 0L) {
+      f.r[0] = av == null ? new ByteArray(0) : av;
+      return true;
+    }
+    if (Long.compareUnsigned(n, Integer.MAX_VALUE) > 0) {
+      return false;
+    }
+    f.r[0] = fromBigInteger(toBigInteger(av).shiftRight((int) n));
+    return true;
+  }
+
+  // ------------------------------------------------------- bits and helpers
+
+  /**
+   * {@code bigNatTestBit#}: {@code 1} iff bit {@code n} is set. The STG body
+   * answers {@code 0} past the end, so this total function never falls
+   * back: a 64-bit word index {@code n >>> 6} always fits in a signed
+   * {@code Int#}.
+   */
+  public static boolean bigNatTestBit(Fiber f, ByteArray av, long n) {
+    long word = n >>> 6;
+    if (Long.compareUnsigned(word, nLimbs(av)) >= 0) {
+      f.w[0] = 0L;
+      return true;
+    }
+    long limb = av.readInt64(((int) word) << 3);
+    f.w[0] = (limb >>> (n & 63)) & 1L;
+    return true;
+  }
+
+  /** {@code bigNatPopCount#}: total set-bit population. */
+  public static boolean bigNatPopCount(Fiber f, ByteArray av) {
+    int n = nLimbs(av);
+    long total = 0;
+    for (int i = 0; i < n; i++) {
+      total += Long.bitCount(av.readInt64(i << 3));
+    }
+    f.w[0] = total;
+    return true;
+  }
+
+  /**
+   * {@code bigNatCtz#}: trailing zeros; {@code 0} for the empty array. A
+   * non-empty array with no live limb is non-canonical and would run the
+   * STG loop off the end, so fall back untouched there.
+   */
+  public static boolean bigNatCtz(Fiber f, ByteArray av) {
+    int n = nLimbs(av);
+    for (int i = 0; i < n; i++) {
+      long limb = av.readInt64(i << 3);
+      if (limb != 0L) {
+        f.w[0] = ((long) i << 6) + Long.numberOfTrailingZeros(limb);
+        return true;
+      }
+    }
+    if (n == 0) {
+      f.w[0] = 0L;
+      return true;
+    }
+    return false;
+  }
+
+  /** {@code bigNatLog2#}: floor log2; {@code 0} for the empty array. */
+  public static boolean bigNatLog2(Fiber f, ByteArray av) {
+    int n = nLimbs(av);
+    if (n == 0) {
+      f.w[0] = 0L;
+      return true;
+    }
+    long top = av.readInt64((n - 1) << 3);
+    f.w[0] = ((long) (n - 1) << 6) + (63L - Long.numberOfLeadingZeros(top));
+    return true;
+  }
+
+  /**
+   * {@code bigNatFromWord2#}: canonical 0-, 1- or 2-limb value. The JSTG
+   * body stores the second argument at index 0 and the first at index 1,
+   * so the first argument is the most significant limb.
+   */
+  public static boolean bigNatFromWord2(Fiber f, long hi, long lo) {
+    if (hi == 0L) {
+      f.r[0] = lo == 0L ? new ByteArray(0) : pack(new long[]{lo}, 1);
+    } else {
+      f.r[0] = pack(new long[]{lo, hi}, 2);
+    }
+    return true;
+  }
+
+  /**
+   * {@code bigNatGcdWord#}: a {@code Word#} result. GHC answers {@code 0}
+   * when either side is zero and {@code 1} when either side is one; the
+   * general leg is word Euclid on {@code (w, a mod w)}, which subsumes the
+   * remaining GHC guards (equality included).
+   */
+  public static boolean bigNatGcdWord(Fiber f, ByteArray av, long w) {
+    int n = nLimbs(av);
+    if (n == 0 || w == 0L) {
+      f.w[0] = 0L;
+      return true;
+    }
+    long r = 0;
+    for (int i = n - 1; i >= 0; i--) {
+      r = rem128(r, av.readInt64(i << 3), w);
+    }
+    long x = w;
+    long y = r;
+    while (y != 0L) {
+      long t = Long.remainderUnsigned(x, y);
+      x = y;
+      y = t;
+    }
+    f.w[0] = x;
+    return true;
+  }
+
+  /**
+   * {@code bigNatPowModWord#}: a {@code Word#} result with GHC's leg order
+   * (zero modulus raises via the STG fallback, {@code m == 1} answers
+   * {@code 0}, zero exponent answers {@code 1}, zero/one base answer
+   * {@code 0}/{@code 1}).
+   */
+  public static boolean bigNatPowModWord(Fiber f, ByteArray bv, ByteArray ev, long m) {
+    if (m == 0L) {
+      return false;
+    }
+    if (m == 1L) {
+      f.w[0] = 0L;
+      return true;
+    }
+    if (nLimbs(ev) == 0) {
+      f.w[0] = 1L;
+      return true;
+    }
+    if (nLimbs(bv) == 0) {
+      f.w[0] = 0L;
+      return true;
+    }
+    if (nLimbs(bv) == 1 && bv.readInt64(0) == 1L) {
+      f.w[0] = 1L;
+      return true;
+    }
+    f.w[0] = toBigInteger(bv).modPow(toBigInteger(ev), unsigned(m)).longValue();
+    return true;
+  }
+
+  /** Unsigned view of a 64-bit word as a non-negative {@link BigInteger}. */
+  private static BigInteger unsigned(long w) {
+    if (w >= 0L) {
+      return BigInteger.valueOf(w);
+    }
+    byte[] be = new byte[8];
+    for (int k = 0; k < 8; k++) {
+      be[k] = (byte) (w >>> (56 - 8 * k));
+    }
+    return new BigInteger(1, be);
   }
 }
