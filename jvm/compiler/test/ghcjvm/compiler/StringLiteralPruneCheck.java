@@ -25,6 +25,7 @@ public final class StringLiteralPruneCheck {
   private StringLiteralPruneCheck() {}
 
   private static final String FIXTURES = "jvm/compiler/test/ghcjvm/compiler/fixtures/string-prune";
+  private static final String W5_FIXTURES = "jvm/compiler/test/ghcjvm/compiler/fixtures/wave5-closure";
 
   public static void main(String[] args) throws Exception {
     int failures = run();
@@ -44,6 +45,7 @@ public final class StringLiteralPruneCheck {
     failures += leg("prune walk negative", StringLiteralPruneCheck::pruneWalkNegative);
     failures += leg("program prune", StringLiteralPruneCheck::programPrune);
     failures += leg("linker true refusal", StringLiteralPruneCheck::linkerTrueRefusal);
+    failures += leg("all forms consistency", StringLiteralPruneCheck::allFormsConsistency);
     return failures;
   }
 
@@ -76,6 +78,69 @@ public final class StringLiteralPruneCheck {
       Files.copy(fixtureDir().resolve(name), tmp.resolve(name));
     }
     return tmp;
+  }
+
+  private static Path w5FixtureDir() {
+    Path direct = Path.of(W5_FIXTURES);
+    if (Files.isDirectory(direct)) {
+      return direct;
+    }
+    return Path.of("test", W5_FIXTURES);
+  }
+
+  // Wave 5 closure fixtures: synthetic `$lit` literals nested in every
+  // admittable expression form (case scrutinees in the dom-lt
+  // pattern-failure shape, App and ConE arguments, static constructor
+  // arguments, closure bodies, cross-module top-level and worker
+  // literals) stay internally consistent: every manifest ref names a
+  // defined binding, and every referenced `$lit` has an addr definition.
+  // Detailed retention legs (prune walk, production pruner, worker
+  // resolution, negatives) live in Wave5OptimizedClosureCheck; this leg
+  // guards the shared guarantee in this check too.
+  private static void allFormsConsistency() throws Exception {
+    Path tmp = Files.createTempDirectory("strprune-w5");
+    List<Path> paths = new ArrayList<>();
+    for (String name : List.of("W5Lib.jstg.json", "W5Main.jstg.json")) {
+      Files.copy(w5FixtureDir().resolve(name), tmp.resolve(name));
+      paths.add(tmp.resolve(name));
+    }
+    Map<String, byte[]> entries = Main.compile(paths);
+    Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
+    int manifests = 0;
+    for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+      if (!e.getKey().endsWith(".link.json")) {
+        continue;
+      }
+      manifests++;
+      byId.putAll(bindingsById(parseManifest(e.getValue())));
+    }
+    if (manifests != 2) {
+      throw new AssertionError("expected 2 link manifests, got " + manifests);
+    }
+    List<String> dangling = new ArrayList<>();
+    for (Map<String, Object> body : byId.values()) {
+      for (String rk : refKeys(body)) {
+        if (!byId.containsKey(rk)) {
+          dangling.add(Json.render(body.get("id")) + " -> " + rk);
+        }
+      }
+    }
+    if (!dangling.isEmpty()) {
+      throw new AssertionError("dangling refs: " + dangling);
+    }
+    int lits = 0;
+    for (Map.Entry<String, Map<String, Object>> e : byId.entrySet()) {
+      if (e.getKey().contains("\"name\":\"$lit")) {
+        lits++;
+        if (!"addr".equals(e.getValue().get("kind"))) {
+          throw new AssertionError(
+              "literal kind is " + e.getValue().get("kind") + ", want addr: " + e.getKey());
+        }
+      }
+    }
+    if (lits < 7) {
+      throw new AssertionError("too few synthetic literals defined: " + lits);
+    }
   }
 
   @SuppressWarnings("unchecked")

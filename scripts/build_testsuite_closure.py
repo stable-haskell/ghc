@@ -28,8 +28,9 @@ PINNED_GHC = Path("/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-or
 # Out-of-tree package sources: `array` and `deepseq` ship outside the
 # pinned GHC source tree (`PINNED_SOURCE/libraries` has no `array/` or
 # `deepseq/`). These fixed-output nix sources provide their `.hs` files;
-# every module is still compiled at `-O1` by `ghc-jvm-frontend` against
-# the installed `-O1` `.hi` interfaces, exactly like in-tree specs.
+# every module is compiled by `ghc-jvm-frontend` at its unit's
+# `OOT_OPT_FLAGS` level against the installed `.hi` interfaces, exactly
+# like in-tree specs.
 OOT_SOURCES: dict[str, list[Path]] = {
     "array-0.5.8.0": [
         Path("/nix/store/6kp6wnibg19m5z1wmqyapcf9zsrj8ws9-array-0.5.8.0-src"),
@@ -72,12 +73,54 @@ IN_TREE_BATCH_UNITS: frozenset[str] = frozenset({
     "ghc-boot-9.14",
 })
 
+# Per-unit optimization flags, mirroring the package's own library build
+# (its `.cabal` `ghc-options`). The installed `.hi` files expose the
+# workers and specializations that optimization level creates (bytestring's
+# `packChars_$spackChunks`, containers' `fromList1`), and `-O1` clients
+# reference them; a closure built at a lower level misses those bindings
+# (`shootout/fasta` at `-O1`, `spectral/dom-lt` at `-O1`). Units absent
+# here build at `-O1`, matching the boot-archive profile. A whole unit
+# always (re)builds as one batch, so the recorded same-unit interface
+# hashes stay self-consistent by construction; cross-unit imports resolve
+# to the installed `.hi` files either way.
+OOT_OPT_FLAGS: dict[str, list[str]] = {
+    "bytestring-0.12.2.0": [
+        "-O2",
+        "-fmax-simplifier-iterations=10",
+        "-fdicts-cheap",
+        "-fspec-constr-count=6",
+    ],
+    "containers-0.8": ["-O2"],
+}
+
+
+def _oot_opt_flags(unit_id: str) -> list[str]:
+    """Optimization flags for `unit_id` (default `-O1`)."""
+    return list(OOT_OPT_FLAGS.get(unit_id, ["-O1"]))
+
+
+# Required content markers: (filename, substring) pairs proving a unit's
+# closure documents were built with `OOT_OPT_FLAGS`. An older `-O1`
+# closure lacks these `-O2`-only workers; when any marker is absent the
+# whole unit rebuilds as one batch (self-consistent hashes, see above).
+OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
+    "bytestring-0.12.2.0": [
+        (
+            "bytestring-0.12.2.0_Data.ByteString.Lazy.Internal.jstg.json",
+            "packChars_$spackChunks",
+        ),
+    ],
+    "containers-0.8": [
+        ("containers-0.8_Data.IntMap.Strict.Internal.jstg.json", "fromList1"),
+    ],
+}
+
 # Extra frontend flags per out-of-tree unit, mirroring the package's own
 # build: bytestring's `common language` default-extensions plus the
 # non-JS `-DPURE_HASKELL=0` branch; text's only default-extension
 # (NondecreasingIndentation). Intra-batch interface hashes stay
 # self-consistent regardless; cross-unit imports resolve to the
-# installed -O1 `.hi` files either way.
+# installed `.hi` files either way.
 OOT_EXTRA_FLAGS: dict[str, list[str]] = {
     "bytestring-0.12.2.0": [
         "-DPURE_HASKELL=0",
@@ -102,6 +145,27 @@ OOT_EXTRA_FLAGS: dict[str, list[str]] = {
     ],
     "text-2.1.3": ["-XNondecreasingIndentation"],
 }
+
+
+def _is_batch_unit(unit_id: str) -> bool:
+    """Units compiled as one frontend batch (out-of-tree or in-tree batch)."""
+    return unit_id in OOT_SOURCES or unit_id in IN_TREE_BATCH_UNITS
+
+
+def _stale_batch_units(closure_dir: Path) -> set[str]:
+    """Batch units whose required-content markers are absent (need rebuild)."""
+    stale: set[str] = set()
+    for unit_id, markers in OOT_REQUIRED_CONTENT.items():
+        for filename, substring in markers:
+            try:
+                text = (closure_dir / filename).read_text(encoding="utf-8")
+            except OSError:
+                stale.add(unit_id)
+                break
+            if substring not in text:
+                stale.add(unit_id)
+                break
+    return stale
 
 
 def _oot_src_root(
@@ -279,6 +343,13 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # containers-0.8 (out-of-tree batch, src/ layout)
     ("containers-0.8_Data.Map.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Internal"),
     ("containers-0.8_Data.Set.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Set.Internal"),
+    # `-O1` clients (spectral/dom-lt) reference these Internal workers
+    # (fromList1, $sinsertWithKey, levels_$spoly_go, ...) cross-module;
+    # they only exist when the batch builds at the package's own `-O2`.
+    ("containers-0.8_Data.IntMap.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.IntMap.Internal"),
+    ("containers-0.8_Data.IntMap.Strict.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.IntMap.Strict.Internal"),
+    ("containers-0.8_Data.IntSet.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.IntSet.Internal"),
+    ("containers-0.8_Data.Tree.jstg.json", "containers-0.8", "libraries/containers", "Data.Tree"),
     ("containers-0.8_Utils.Containers.Internal.BitQueue.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.BitQueue"),
     ("containers-0.8_Utils.Containers.Internal.BitUtil.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.BitUtil"),
     ("containers-0.8_Utils.Containers.Internal.EqOrdUtil.jstg.json", "containers-0.8", "libraries/containers", "Utils.Containers.Internal.EqOrdUtil"),
@@ -481,7 +552,18 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
         spec for spec in CLOSURE_SPECS
         if not (closure_dir / spec[0]).is_file()
     ]
-    if not missing:
+    # Batched units rebuild as a WHOLE unit when any spec is missing or
+    # any required-content marker is absent: a partial batch would record
+    # same-unit interface hashes against the installed `.hi` files,
+    # disagreeing with the sibling documents already on disk (refused by
+    # Main.agree at driver startup). Non-batch units still build per
+    # module, exactly as before.
+    rebuild_units = _stale_batch_units(closure_dir) | {
+        spec[1] for spec in missing if _is_batch_unit(spec[1])
+    }
+    rebuild_specs = [spec for spec in CLOSURE_SPECS if spec[1] in rebuild_units]
+    work = [spec for spec in missing if spec not in rebuild_specs]
+    if not work and not rebuild_specs:
         return closure_dir
 
     frontend = build_dir / "boot-archive/frontend/bin/ghc-jvm-frontend"
@@ -537,8 +619,10 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
             # orders the batch's same-unit dependencies internally, so the
             # recorded same-unit interface hashes are the freshly built
             # documents' own hashes by construction. Cross-unit imports
-            # resolve to the installed -O1 `.hi` files, as for in-tree
-            # specs. -O1 matches the boot profile throughout.
+            # resolve to the installed `.hi` files, as for in-tree specs.
+            # The optimization level mirrors the package's own library
+            # build (OOT_OPT_FLAGS), so the documents contain the same
+            # workers and specializations `-O1` clients reference.
             # Batch tuples carry the package root; the module tree may live
             # under `src/` (see OOT_SRC_SUBDIR).
             mod_dir = _oot_module_dir(batch[0][2], unit_id, batch[0][3])
@@ -555,7 +639,7 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
             argv = [
                 str(frontend),
                 "--jstg-out", str(stage_out),
-                "-O1",
+                *_oot_opt_flags(unit_id),
                 "-no-link",
                 "-this-unit-id", unit_id,
                 *_plain_flags(unit_id),
@@ -604,9 +688,25 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
         # as one batch (recorded same-unit hashes are then self-consistent
         # by construction, like the out-of-tree batches below).
         in_tree_batches: dict[str, list[tuple[str, str, Path, str]]] = {}
-        internal = [s for s in missing if s[1] == "ghc-internal"]
-        others = [s for s in missing if s[1] != "ghc-internal"]
+        internal = [s for s in work if s[1] == "ghc-internal"]
+        others = [s for s in work if s[1] != "ghc-internal"]
         oot_batches: dict[str, list[tuple[str, str, Path, str]]] = {}
+        # Whole-unit rebuilds first: every spec of a rebuilt unit (old
+        # and new alike) joins one batch, so the unit's recorded
+        # same-unit hashes are the batch's own by construction.
+        for out_name, unit_id, src_rel, mod_name in rebuild_specs:
+            if unit_id in IN_TREE_BATCH_UNITS:
+                src_root = PINNED_SOURCE / src_rel
+                in_tree_batches.setdefault(unit_id, []).append(
+                    (out_name, unit_id, src_root, mod_name)
+                )
+                continue
+            oot_root = _oot_src_root(unit_id, src_rel, mod_name)
+            if oot_root is None:
+                continue
+            oot_batches.setdefault(unit_id, []).append(
+                (out_name, unit_id, oot_root, mod_name)
+            )
         for out_name, unit_id, src_rel, mod_name in others:
             src_root = PINNED_SOURCE / src_rel
             hs_path = src_root / (mod_name.replace(".", "/") + ".hs")

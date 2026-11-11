@@ -273,10 +273,15 @@ public final class Primops {
   private static final Map<String, Spec> SPECS = new HashMap<>();
 
   public static boolean supported(String name) {
+    // The S2 lowering registry populates on first primop query, so
+    // admission-only paths (including the reflective wiring checks) see
+    // it without dispatching anything (see Codegen.ensureHandlers).
+    Codegen.ensureHandlers();
     return SPECS.containsKey(name);
   }
 
   public static Spec spec(String name) {
+    Codegen.ensureHandlers();
     Spec s = SPECS.get(name);
     if (s == null) {
       throw new IllegalArgumentException("unsupported primop " + name);
