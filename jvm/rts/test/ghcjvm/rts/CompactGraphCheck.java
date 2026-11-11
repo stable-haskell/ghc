@@ -149,6 +149,24 @@ public final class CompactGraphCheck {
     if (con instanceof Con.W1R1 c) {
       return new Object[] {c.r0};
     }
+    if (con instanceof Con.R3 c) {
+      return new Object[] {c.r0, c.r1, c.r2};
+    }
+    if (con instanceof Con.R4 c) {
+      return new Object[] {c.r0, c.r1, c.r2, c.r3};
+    }
+    if (con instanceof Con.W1R2 c) {
+      return new Object[] {c.r0, c.r1};
+    }
+    if (con instanceof Con.W2R1 c) {
+      return new Object[] {c.r0};
+    }
+    if (con instanceof Con.W2R2 c) {
+      return new Object[] {c.r0, c.r1};
+    }
+    if (con instanceof Con.W2R3 c) {
+      return new Object[] {c.r0, c.r1, c.r2};
+    }
     if (con instanceof Con.ConN c) {
       int refs = 0;
       for (int i = 0; i < c.info.fieldCount(); i++) {

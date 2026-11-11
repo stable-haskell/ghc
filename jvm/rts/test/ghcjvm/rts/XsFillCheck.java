@@ -225,6 +225,24 @@ public final class XsFillCheck {
     if (c instanceof Con.W1R1 r) {
       return List.of(r.r0);
     }
+    if (c instanceof Con.R3 r) {
+      return List.of(r.r0, r.r1, r.r2);
+    }
+    if (c instanceof Con.R4 r) {
+      return List.of(r.r0, r.r1, r.r2, r.r3);
+    }
+    if (c instanceof Con.W1R2 r) {
+      return List.of(r.r0, r.r1);
+    }
+    if (c instanceof Con.W2R1 r) {
+      return List.of(r.r0);
+    }
+    if (c instanceof Con.W2R2 r) {
+      return List.of(r.r0, r.r1);
+    }
+    if (c instanceof Con.W2R3 r) {
+      return List.of(r.r0, r.r1, r.r2);
+    }
     if (c instanceof Con.ConN n) {
       List<Object> out = new ArrayList<>();
       Field r = Con.ConN.class.getDeclaredField("r");

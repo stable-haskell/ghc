@@ -5,6 +5,9 @@ import ghcjvm.rts.Abi;
 import ghcjvm.rts.Apply;
 import ghcjvm.rts.ApplyFrame;
 import ghcjvm.rts.Code;
+import ghcjvm.rts.CompactGraphOps;
+import ghcjvm.rts.CompactGraphStorage;
+import ghcjvm.rts.CompactRegionOps;
 import ghcjvm.rts.Con;
 import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
@@ -16,18 +19,24 @@ import ghcjvm.rts.Json;
 import ghcjvm.rts.Linker;
 import ghcjvm.rts.Loader;
 import ghcjvm.rts.MVar;
+import ghcjvm.rts.MutVar;
 import ghcjvm.rts.Pap;
 import ghcjvm.rts.ReEnter;
 import ghcjvm.rts.RootSnapshot;
 import ghcjvm.rts.Stop;
 import ghcjvm.rts.Thunk;
+import ghcjvm.rts.UnpackClosureOps;
 import ghcjvm.rts.WeakTrace;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.Instruction;
+import java.lang.classfile.Label;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.lang.constant.MethodTypeDesc;
+import java.lang.reflect.Field;
 import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.nio.charset.StandardCharsets;
@@ -87,6 +96,10 @@ public final class Wave7ConShapesAndCodegenCheck {
       voidApplyNoMisroute();
       quotaUnderConstantCharge();
       foreignLoweringUntouched();
+      selectContNewShapes();
+      compactCopyNewShapes();
+      unpackNewShapes();
+      linkerStaticNewShapes();
       regression();
     } catch (Exception e) {
       FAILURES.add("unexpected exception: " + e);
@@ -977,6 +990,399 @@ public final class Wave7ConShapesAndCodegenCheck {
     // semantic a direct Integer.compareUnsigned emission would violate.
     check("foreign.signed", Long.compare(-1L, 1L) < 0 && Long.compareUnsigned(-1L, 1L) > 0,
         "compare semantics shifted");
+  }
+
+  // ------------------------------------------------- new-shape RTS seam legs
+
+  /**
+   * Drives {@link MVar.AtomicSelectCont} through the dispatcher exactly as
+   * production does (continuation on the stack, evaluated record in
+   * {@code r[0]}): every new flat shape selects reference field 0, and a
+   * word-only value faults with the atomic-selector diagnostic.
+   */
+  private static RunOutcome runSelect(Con rec) {
+    Fiber f = new Fiber(1000, 64, true);
+    f.pushInfo(Stop.frame(0, 1));
+    f.pushInfo(MutVar.AtomicSelectCont.SEL_CONT);
+    f.r[0] = rec;
+    f.next = MutVar.AtomicSelectCont.SEL_CONT;
+    int status = Dispatcher.run(f);
+    return new RunOutcome(f.r[0], f, status);
+  }
+
+  private static void selectContNewShapes() {
+    // Tail-entered fields must be closures (production enters the selected
+    // field under the update), so the lanes carry evaluated leaves.
+    Info leafInfo = Info.constructor("W7.SelLeaf", 1, new byte[] {Abi.REP_INT});
+    Con a = Con.make(leafInfo, new long[] {1L}, new Object[0]);
+    Con b = Con.make(leafInfo, new long[] {2L}, new Object[0]);
+    Con c = Con.make(leafInfo, new long[] {3L}, new Object[0]);
+    Con d = Con.make(leafInfo, new long[] {4L}, new Object[0]);
+    Con[] records = {
+        Con.ofRef3(11, a, b, c),
+        Con.ofRef4(12, a, b, c, d),
+        Con.ofRef2Word1(13, a, b, 5L),
+        Con.ofWord2Ref1(14, 1L, 2L, a),
+        Con.ofWord2Ref2(15, 1L, 2L, a, b),
+        Con.ofWord2Ref3(16, 1L, 2L, a, b, c),
+        Con.ofRef2(17, a, b),
+    };
+    String[] names = {"r3", "r4", "w1r2", "w2r1", "w2r2", "w2r3", "r2-control"};
+    for (int i = 0; i < records.length; i++) {
+      RunOutcome out = runSelect(records[i]);
+      check("select." + names[i],
+          out.status == Abi.DONE && out.value == a,
+          "status=" + out.status + " value=" + out.value);
+    }
+    Info wInfo = Info.constructor("W7.SelW", 1, new byte[] {Abi.REP_INT});
+    RunOutcome worded = runSelect(new Con.W1(wInfo, 9L));
+    check("select.word-refuses", worded.status == Abi.FAULT
+        && worded.fiber.faultMessage() != null
+        && worded.fiber.faultMessage().contains("atomic selector"),
+        "status=" + worded.status + " fault=" + worded.fiber.faultMessage());
+  }
+
+  private static Info copyCon(String name, String[] sems) {
+    byte[] lanes = new byte[sems.length];
+    for (int i = 0; i < sems.length; i++) {
+      lanes[i] = switch (sems[i]) {
+        case "lifted" -> Abi.REP_REF;
+        case "int" -> Abi.REP_INT;
+        default -> throw new IllegalArgumentException(sems[i]);
+      };
+    }
+    return Info.constructor(name, 1, lanes, sems);
+  }
+
+  /**
+   * {@code compact#} round-trips through {@link CompactCopySession} on the
+   * new flat shapes: each copy is fresh, keeps its shape class and payload,
+   * and joins the region; a storage array that disagrees with its
+   * descriptor refuses loudly.
+   */
+  private static void compactCopyNewShapes() {
+    Object region = CompactRegionOps.newRegion(0);
+    new CompactGraphStorage(region);
+    Info leafInfo = copyCon("W7.CopyLeaf", new String[] {"int"});
+    Con leaf = Con.make(leafInfo, new long[] {7L}, new Object[0]);
+    record CopyCase(String name, Con root, Class<?> shape) {}
+    CopyCase[] cases = {
+        new CopyCase("r3",
+            Con.make(copyCon("W7.CopyR3", new String[] {"lifted", "lifted", "lifted"}),
+                new long[0], new Object[] {leaf, leaf, leaf}),
+            Con.R3.class),
+        new CopyCase("r4",
+            Con.make(copyCon("W7.CopyR4",
+                new String[] {"lifted", "lifted", "lifted", "lifted"}),
+                new long[0], new Object[] {leaf, leaf, leaf, leaf}),
+            Con.R4.class),
+        new CopyCase("w1r2",
+            Con.make(copyCon("W7.CopyW1R2", new String[] {"int", "lifted", "lifted"}),
+                new long[] {5L}, new Object[] {leaf, leaf}),
+            Con.W1R2.class),
+        new CopyCase("w2r1",
+            Con.make(copyCon("W7.CopyW2R1", new String[] {"int", "int", "lifted"}),
+                new long[] {1L, 2L}, new Object[] {leaf}),
+            Con.W2R1.class),
+        new CopyCase("w2r2",
+            Con.make(copyCon("W7.CopyW2R2",
+                new String[] {"int", "int", "lifted", "lifted"}),
+                new long[] {3L, 4L}, new Object[] {leaf, leaf}),
+            Con.W2R2.class),
+        new CopyCase("w2r3",
+            Con.make(copyCon("W7.CopyW2R3",
+                new String[] {"int", "int", "lifted", "lifted", "lifted"}),
+                new long[] {6L, 7L}, new Object[] {leaf, leaf, leaf}),
+            Con.W2R3.class),
+    };
+    for (CopyCase cc : cases) {
+      Fiber f = new Fiber(1000, 1 << 20, true);
+      int status =
+          CompactGraphOps.copyInto(f, region, cc.root(), CompactGraphOps.FLAG_SHARING);
+      boolean admitted = status == Abi.RETURN && cc.shape().isInstance(f.r[0]) && f.r[0] != cc.root();
+      boolean payload = false;
+      if (admitted) {
+        Con copy = (Con) f.r[0];
+        payload = copy.wordCount() == cc.root().wordCount()
+            && copy.refCount() == cc.root().refCount();
+        for (int i = 0; payload && i < copy.wordCount(); i++) {
+          payload = copy.word(i) == cc.root().word(i);
+        }
+        for (int i = 0; payload && i < copy.refCount(); i++) {
+          Object child = Thunk.derefLinkHolder(copy.ref(i));
+          payload = child instanceof Con l && l.wordCount() == 1 && l.word(0) == 7L
+              && CompactGraphOps.regionOf(child) == region;
+        }
+        payload = payload && CompactGraphOps.regionOf(copy) == region;
+      }
+      check("compact." + cc.name(), admitted && payload,
+          "status=" + status + " value=" + f.r[0]);
+    }
+    // Storage disagreeing with the descriptor refuses (the readFields leg).
+    Info threeRefs = copyCon("W7.CopyDisagree",
+        new String[] {"lifted", "lifted", "lifted"});
+    Con disagree = new Con.R2(threeRefs, leaf, leaf);
+    Fiber g = new Fiber(1000, 1 << 20, true);
+    int refused = CompactGraphOps.copyInto(g, region, disagree, CompactGraphOps.FLAG_SHARING);
+    check("compact.descriptor-disagrees-refuses", refused == Abi.FAULT
+        && g.faultMessage() != null
+        && g.faultMessage().contains("descriptor disagrees with storage"),
+        "status=" + refused + " fault=" + g.faultMessage());
+  }
+
+  private static void assertUnpackFault(String name, Con value, String needle) {
+    Fiber f = new Fiber(1000, 64, true);
+    int status = UnpackClosureOps.unpack(f, value);
+    check(name + ".status", status == Abi.FAULT, "status=" + status);
+    check(name + ".needle",
+        f.faultMessage() != null && f.faultMessage().contains(needle),
+        String.valueOf(f.faultMessage()));
+  }
+
+  /**
+   * {@code unpackClosure#} on the new flat shapes: every one carries
+   * reference fields, so each refuses with the ref-lane diagnostic (never
+   * "unknown Con shape"); a word-shape/extent disagreement refuses too.
+   */
+  private static void unpackNewShapes() {
+    Info oneWord = copyCon("W7.U1", new String[] {"int"});
+    Info twoWord = copyCon("W7.U2", new String[] {"int", "int"});
+    Object p = new Object();
+    assertUnpackFault("unpack.r3", new Con.R3(oneWord, p, p, p),
+        "shape carries reference field(s)");
+    assertUnpackFault("unpack.r4", new Con.R4(oneWord, p, p, p, p),
+        "shape carries reference field(s)");
+    assertUnpackFault("unpack.w1r2", new Con.W1R2(oneWord, 1L, p, p),
+        "shape carries reference field(s)");
+    assertUnpackFault("unpack.w2r1", new Con.W2R1(twoWord, 1L, 2L, p),
+        "shape carries reference field(s)");
+    assertUnpackFault("unpack.w2r2", new Con.W2R2(twoWord, 1L, 2L, p, p),
+        "shape carries reference field(s)");
+    assertUnpackFault("unpack.w2r3", new Con.W2R3(twoWord, 1L, 2L, p, p, p),
+        "shape carries reference field(s)");
+    Info threeWord = copyCon("W7.U3", new String[] {"int", "int", "int"});
+    assertUnpackFault("unpack.w2-extent", new Con.W2(threeWord, 1L, 2L),
+        "shape/extent mismatch");
+    assertUnpackFault("unpack.conn-short",
+        new Con.ConN(threeWord, new long[] {1L, 2L}, new Object[0]),
+        "carries fewer");
+  }
+
+  // ------------------------------------------------- linker static-shape legs
+
+  private static Map<String, Object> xsId(String module, String name) {
+    return Map.of("entity", "binding", "module", module, "name", name, "ns", "v", "unit", "main");
+  }
+
+  private static Map<String, Object> xsConId(String module, String name) {
+    return Map.of("entity", "constructor", "module", module, "name", name, "ns", "d", "unit", "main");
+  }
+
+  private static Map<String, Object> xsFunction(String module, String name, List<Object> refs) {
+    return Map.of("id", xsId(module, name), "refs", refs, "kind", "function", "label", 0,
+        "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of("int"));
+  }
+
+  private static byte[] xsManifest(String module, List<Object> bindings, List<Object> statics,
+      List<Object> constructors, List<Object> staticDefs, String className) {
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+        Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"), Map.entry("module", module),
+        Map.entry("class", className), Map.entry("bindings", bindings), Map.entry("imports", List.of()),
+        Map.entry("statics", statics), Map.entry("constructors", constructors),
+        Map.entry("static_defs", staticDefs))).getBytes(StandardCharsets.UTF_8);
+  }
+
+  private static final MethodTypeDesc XS_STUB_INFO_BLOCK_WITH_FORMAL =
+      MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.Info"),
+          ClassDesc.of("ghcjvm.rts.Code"), ConstantDescs.CD_int, ConstantDescs.CD_int,
+          ConstantDescs.CD_String, ConstantDescs.CD_int, ConstantDescs.CD_int,
+          ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_int);
+
+  /** A generated class with the linker's constructor shape, as in XsFillCheck. */
+  private static byte[] xsModule(String name) {
+    ClassDesc self = ClassDesc.ofInternalName(name);
+    ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
+    ClassDesc code = ClassDesc.of("ghcjvm.rts.Code");
+    MethodTypeDesc init = MethodTypeDesc.of(ConstantDescs.CD_void, info.arrayType(),
+        ConstantDescs.CD_Object.arrayType(), info.arrayType());
+    return ClassFile.of().build(self, clb -> {
+      clb.withSuperclass(code);
+      clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+      clb.withMethodBody("<init>", init, ClassFile.ACC_PUBLIC, cb -> {
+        cb.aload(0);
+        cb.invokespecial(code, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+        cb.return_();
+      });
+      clb.withMethodBody("run",
+          MethodTypeDesc.of(ConstantDescs.CD_int, ConstantDescs.CD_int,
+              ClassDesc.of("ghcjvm.rts.Fiber")),
+          ClassFile.ACC_PUBLIC, cb -> {
+            cb.ldc(Abi.DONE);
+            cb.ireturn();
+          });
+      clb.withMethodBody("info", MethodTypeDesc.of(info, ConstantDescs.CD_int),
+          ClassFile.ACC_PUBLIC, cb -> {
+            cb.aload(0);
+            cb.iload(1);
+            cb.ldc(Abi.FUNCTION);
+            cb.ldc(name);
+            cb.iconst_0();
+            cb.iconst_0();
+            cb.iconst_1();
+            cb.iconst_0();
+            cb.iconst_0();
+            cb.invokestatic(ClassDesc.of("ghcjvm.rts.Info"), "blockWithFormal",
+                XS_STUB_INFO_BLOCK_WITH_FORMAL);
+            cb.areturn();
+          });
+    });
+  }
+
+  private static Map<String, Object> xsWordArg(long v) {
+    return Map.of("word", String.valueOf(v));
+  }
+
+  private static Map<String, Object> xsStaticArg(String module, String name) {
+    return Map.of("static", xsId(module, name), "kind", "binding");
+  }
+
+  private static Map<String, Object> xsCon(String module, String name, List<String> fieldReps) {
+    return Map.of("id", xsConId(module, name), "tag", 1, "field_reps", fieldReps);
+  }
+
+  /** Reference fields of a constructor in field order, for every shape. */
+  private static List<Object> xsRefs(Con c) {
+    List<Object> out = new ArrayList<>();
+    for (int i = 0; i < c.refCount(); i++) {
+      out.add(c.ref(i));
+    }
+    return out;
+  }
+
+  /**
+   * Static cyclic constructors on the new flat shapes: one admitted
+   * two-cycle per shape in a single module. Every holder must publish to
+   * its own member's {@code Con}, and every reference must resolve to its
+   * cycle member.
+   */
+  private static void linkerStaticNewShapes() throws Exception {
+    record Pair(String s, String t, String con, List<String> reps,
+        List<Object> sArgs, List<Object> tArgs, Class<?> shape) {}
+    List<Pair> pairs = List.of(
+        new Pair("s3", "t3", "K3", List.of("lifted", "lifted", "lifted"),
+            List.of(xsStaticArg("A", "t3"), xsStaticArg("A", "t3"), xsStaticArg("A", "t3")),
+            List.of(xsStaticArg("A", "s3"), xsStaticArg("A", "s3"), xsStaticArg("A", "s3")),
+            Con.R3.class),
+        new Pair("s4", "t4", "K4", List.of("lifted", "lifted", "lifted", "lifted"),
+            List.of(xsStaticArg("A", "t4"), xsStaticArg("A", "t4"), xsStaticArg("A", "t4"),
+                xsStaticArg("A", "t4")),
+            List.of(xsStaticArg("A", "s4"), xsStaticArg("A", "s4"), xsStaticArg("A", "s4"),
+                xsStaticArg("A", "s4")),
+            Con.R4.class),
+        new Pair("s12", "t12", "K12", List.of("int", "lifted", "lifted"),
+            List.of(xsWordArg(11), xsStaticArg("A", "t12"), xsStaticArg("A", "t12")),
+            List.of(xsWordArg(22), xsStaticArg("A", "s12"), xsStaticArg("A", "s12")),
+            Con.W1R2.class),
+        new Pair("s21", "t21", "K21", List.of("int", "int", "lifted"),
+            List.of(xsWordArg(1), xsWordArg(2), xsStaticArg("A", "t21")),
+            List.of(xsWordArg(3), xsWordArg(4), xsStaticArg("A", "s21")),
+            Con.W2R1.class),
+        new Pair("s22", "t22", "K22", List.of("int", "int", "lifted", "lifted"),
+            List.of(xsWordArg(1), xsWordArg(2), xsStaticArg("A", "t22"), xsStaticArg("A", "t22")),
+            List.of(xsWordArg(3), xsWordArg(4), xsStaticArg("A", "s22"), xsStaticArg("A", "s22")),
+            Con.W2R2.class),
+        new Pair("s23", "t23", "K23",
+            List.of("int", "int", "lifted", "lifted", "lifted"),
+            List.of(xsWordArg(1), xsWordArg(2), xsStaticArg("A", "t23"), xsStaticArg("A", "t23"),
+                xsStaticArg("A", "t23")),
+            List.of(xsWordArg(3), xsWordArg(4), xsStaticArg("A", "s23"), xsStaticArg("A", "s23"),
+                xsStaticArg("A", "s23")),
+            Con.W2R3.class));
+    List<Object> bindings = new ArrayList<>();
+    List<Object> statics = new ArrayList<>();
+    List<Object> constructors = new ArrayList<>();
+    List<Object> defs = new ArrayList<>();
+    List<Object> entryRefs = new ArrayList<>();
+    for (Pair p : pairs) {
+      bindings.add(Map.of("id", xsId("A", p.s()), "refs", List.of(xsId("A", p.t())),
+          "kind", "static"));
+      bindings.add(Map.of("id", xsId("A", p.t()), "refs", List.of(xsId("A", p.s())),
+          "kind", "static"));
+      statics.add(Map.of("id", xsId("A", p.s()), "kind", "binding"));
+      statics.add(Map.of("id", xsId("A", p.t()), "kind", "binding"));
+      constructors.add(xsCon("A", p.con(), p.reps()));
+      defs.add(Map.of("id", xsId("A", p.s()), "con", xsConId("A", p.con()), "args", p.sArgs()));
+      defs.add(Map.of("id", xsId("A", p.t()), "con", xsConId("A", p.con()), "args", p.tArgs()));
+      entryRefs.add(xsId("A", p.s()));
+    }
+    bindings.add(0, xsFunction("A", "entry", entryRefs));
+    Map<String, byte[]> jar = new LinkedHashMap<>();
+    jar.put("hs/main/A.class", xsModule("hs/main/A"));
+    jar.put("hs/main/A.link.json",
+        xsManifest("A", bindings, statics, constructors, defs, "hs/main/A"));
+    Linker linker = new Linker(jar);
+    Info entry;
+    try {
+      entry = linker.link("A", "entry", 1, List.of("int"), List.of("int"));
+    } catch (Linker.Refused | Loader.Rejected | Json.Refused | RuntimeException e) {
+      check("xslink.new-shapes-link", false, String.valueOf(e));
+      return;
+    }
+    check("xslink.new-shapes-link", entry != null, "null entry");
+    Field valuesField = Linker.class.getDeclaredField("staticValues");
+    valuesField.setAccessible(true);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> values = (Map<String, Object>) valuesField.get(linker);
+    boolean shapesOk = true;
+    String shapeDetail = "";
+    for (Pair p : pairs) {
+      for (String member : List.of(p.s(), p.t())) {
+        Object v = values.get(Json.render(xsId("A", member)));
+        if (!p.shape().isInstance(v)) {
+          shapesOk = false;
+          shapeDetail = member + "=" + (v == null ? "null" : v.getClass().getName());
+        }
+      }
+    }
+    check("xslink.new-shapes-classes", shapesOk, shapeDetail);
+    if (!shapesOk) {
+      return;
+    }
+    boolean published = true;
+    String publishedDetail = "";
+    for (Pair p : pairs) {
+      for (String member : List.of(p.s(), p.t())) {
+        for (Object ref : xsRefs((Con) values.get(Json.render(xsId("A", member))))) {
+          if (ref instanceof Thunk h && Thunk.isLinkHolder(h)
+              && (h.stateAcquire() != Thunk.INDIRECTION || !(h.payload() instanceof Con))) {
+            published = false;
+            publishedDetail = "unpublished holder in " + member;
+          }
+        }
+      }
+    }
+    check("xslink.new-shapes-published", published, publishedDetail);
+    boolean members = true;
+    String memberDetail = "";
+    for (Pair p : pairs) {
+      Object sVal = values.get(Json.render(xsId("A", p.s())));
+      Object tVal = values.get(Json.render(xsId("A", p.t())));
+      for (Object ref : xsRefs((Con) sVal)) {
+        Object resolved = ref instanceof Thunk h && Thunk.isLinkHolder(h) ? h.payload() : ref;
+        if (resolved != tVal) {
+          members = false;
+          memberDetail = p.s() + " strays";
+        }
+      }
+      for (Object ref : xsRefs((Con) tVal)) {
+        Object resolved = ref instanceof Thunk h && Thunk.isLinkHolder(h) ? h.payload() : ref;
+        if (resolved != sVal) {
+          members = false;
+          memberDetail = p.t() + " strays";
+        }
+      }
+    }
+    check("xslink.new-shapes-members", members, memberDetail);
   }
 
   // ------------------------------------------------- regression

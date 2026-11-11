@@ -62,6 +62,11 @@ public final class SpecializedConPerfCheck {
       check("specialized-con-shapes-ran", false, t.toString());
     }
     try {
+      connBoundaries();
+    } catch (Throwable t) {
+      check("specialized-con-conn-boundaries-ran", false, t.toString());
+    }
+    try {
       canonicalEmpties();
     } catch (Throwable t) {
       check("specialized-con-empties-ran", false, t.toString());
@@ -169,7 +174,7 @@ public final class SpecializedConPerfCheck {
 
     Con r3 = Con.ofRef3(9, "a", "b", "c");
     check("factory-r3",
-        r3 instanceof Con.ConN && r3.tag() == 9 && r3.refCount() == 3 && r3.wordCount() == 0
+        r3 instanceof Con.R3 && r3.tag() == 9 && r3.refCount() == 3 && r3.wordCount() == 0
             && "a".equals(r3.ref(0)) && "b".equals(r3.ref(1)) && "c".equals(r3.ref(2)),
         "ofRef3 payload mismatch");
 
@@ -192,7 +197,7 @@ public final class SpecializedConPerfCheck {
 
     Con r2w1 = Con.ofRef2Word1(6, "k1", "k2", 9L);
     check("factory-r2w1",
-        r2w1 instanceof Con.ConN && r2w1.tag() == 6 && r2w1.refCount() == 2
+        r2w1 instanceof Con.W1R2 && r2w1.tag() == 6 && r2w1.refCount() == 2
             && r2w1.wordCount() == 1 && "k1".equals(r2w1.ref(0))
             && "k2".equals(r2w1.ref(1)) && r2w1.word(0) == 9L,
         "ofRef2Word1 payload mismatch");
@@ -205,6 +210,35 @@ public final class SpecializedConPerfCheck {
     check("factory-conn-copies",
         snap instanceof Con.ConN && "m1".equals(snap.ref(0)) && snap.word(0) == 11L,
         "ConN aliases the caller arrays");
+  }
+
+  /**
+   * Beyond-flat legs stay {@link Con.ConN}: five reference fields, three
+   * word fields plus one reference, and two word fields plus four
+   * references all miss the flat tier and keep exact payloads.
+   */
+  private static void connBoundaries() {
+    Object a = new Object();
+    Object b = new Object();
+    Object c = new Object();
+    Object d = new Object();
+    Con r5 = Con.of(40, new Object[] {a, b, c, d, a}, new long[0]);
+    check("conn-r5",
+        r5 instanceof Con.ConN && r5.tag() == 40 && r5.refCount() == 5 && r5.wordCount() == 0
+            && r5.ref(0) == a && r5.ref(3) == d && r5.ref(4) == a,
+        "R5 missed the ConN fallback: " + r5.getClass());
+    Con w3r1 = Con.of(41, new Object[] {b}, new long[] {1L, 2L, 3L});
+    check("conn-w3r1",
+        w3r1 instanceof Con.ConN && w3r1.tag() == 41 && w3r1.refCount() == 1
+            && w3r1.wordCount() == 3 && w3r1.ref(0) == b
+            && w3r1.word(0) == 1L && w3r1.word(2) == 3L,
+        "W3R1 missed the ConN fallback: " + w3r1.getClass());
+    Con w2r4 = Con.of(42, new Object[] {a, b, c, d}, new long[] {7L, 8L});
+    check("conn-w2r4",
+        w2r4 instanceof Con.ConN && w2r4.tag() == 42 && w2r4.refCount() == 4
+            && w2r4.wordCount() == 2 && w2r4.ref(1) == b && w2r4.ref(3) == d
+            && w2r4.word(0) == 7L && w2r4.word(1) == 8L,
+        "W2R4 missed the ConN fallback: " + w2r4.getClass());
   }
 
   private static void canonicalEmpties() {
@@ -236,16 +270,16 @@ public final class SpecializedConPerfCheck {
     Con.W1R1 mx = (Con.W1R1) Con.make(mxi, new long[] {9L}, new Object[] {"z"});
     Info nni = Info.constructor("SC.N", 6,
         new byte[] {Abi.REP_REF, Abi.REP_REF, Abi.REP_WORD});
-    Con.ConN nn = (Con.ConN) Con.make(nni, new long[] {3L}, new Object[] {"p", "q"});
+    Con.W1R2 nn = (Con.W1R2) Con.make(nni, new long[] {3L}, new Object[] {"p", "q"});
     check("accessors-w1", w1.word0() == w1.w0 && w1.refCount() == 0, "W1 mismatch");
     check("accessors-w2", w2.word(0) == w2.w0 && w2.word(1) == w2.w1, "W2 mismatch");
     check("accessors-r1", r1.ref0() == r1.r0, "R1 mismatch");
     check("accessors-r2", r2.ref0() == r2.r0 && r2.ref1() == r2.r1, "R2 mismatch");
     check("accessors-w1r1", mx.ref0() == mx.r0 && mx.word0() == mx.w0, "W1R1 mismatch");
-    check("accessors-conn",
-        nn.ref(0) == nn.r(0) && nn.ref(1) == nn.r(1) && nn.word(0) == nn.w(0)
+    check("accessors-w1r2",
+        nn.ref(0) == nn.r0 && nn.ref(1) == nn.r1 && nn.word(0) == nn.w0
             && nn.refCount() == 2 && nn.wordCount() == 1,
-        "ConN mismatch");
+        "W1R2 mismatch");
   }
 
   /** Distinct nullary leaf: a heap object for one constructor reference lane. */
@@ -257,8 +291,8 @@ public final class SpecializedConPerfCheck {
    * One factory-built graph covering every reference-carrying shape, rooted
    * for tracing. Each live leaf is reachable exclusively through its named
    * reference lane ({@code R1.r0}, {@code R2.r0}/{@code R2.r1}, {@code
-   * W1R1.r0}, {@code ConN.r[0..2]}); {@link #leafControl} is reachable
-   * through no lane.
+   * W1R1.r0}, {@code R3} lanes, and the {@code ConN} root fan-out);
+   * {@link #leafControl} is reachable through no lane.
    */
   private static final class LaneGraph {
     final Con leafR1 = leaf("SC.LeafR1");
@@ -334,7 +368,7 @@ public final class SpecializedConPerfCheck {
    * every constructor-child leaf must be marked (its weak alive, absent from
    * the death records) while the unreachable control must be collected. A
    * pass that skips any constructor child edge ({@code R1}/{@code R2}/
-   * {@code W1R1}/{@code ConN} lanes) leaves that lane's leaf unmarked, so
+   * {@code W1R1}/{@code R3}/{@code ConN} lanes) leaves that lane's leaf unmarked, so
    * its weak dies alongside the control and the single-death, lanes-retained
    * and deref checks fail.
    */
