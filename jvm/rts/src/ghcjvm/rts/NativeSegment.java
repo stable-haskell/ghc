@@ -389,6 +389,68 @@ public final class NativeSegment implements AutoCloseable {
   }
 
   /**
+   * W8-4 consolidated scalar fast path: the exact span-checked load/store of
+   * the {@code get*} / {@code set*} sibling without a second open check. The
+   * caller (an {@code Addr} scalar lane) validated the open owner in this same
+   * operation via {@code openNative}; the FFM span check and (for arena-owned
+   * storage) the FFM scope-liveness guard still apply per access. Nothing is
+   * cached across operations: every scalar access re-validates the owner.
+   */
+  byte getByteOpen(long offset) {
+    return segment.get(ValueLayout.JAVA_BYTE, offset);
+  }
+
+  /** W8-4: {@link #setByte} without the second open check; see {@link #getByteOpen}. */
+  void setByteOpen(long offset, byte v) {
+    segment.set(ValueLayout.JAVA_BYTE, offset, v);
+  }
+
+  /** W8-4: {@link #getShort} without the second open check; see {@link #getByteOpen}. */
+  short getShortOpen(long offset) {
+    return segment.get(SHORT_LE_UNALIGNED, offset);
+  }
+
+  /** W8-4: {@link #setShort} without the second open check; see {@link #getByteOpen}. */
+  void setShortOpen(long offset, short bits) {
+    segment.set(SHORT_LE_UNALIGNED, offset, bits);
+  }
+
+  /** W8-4: {@link #getInt} without the second open check; see {@link #getByteOpen}. */
+  int getIntOpen(long offset) {
+    return segment.get(INT_LE_UNALIGNED, offset);
+  }
+
+  /**
+   * W8-4: {@link #setInt} without the second open check; see {@link
+   * #getByteOpen}. The read-only refusal is preserved exactly.
+   */
+  void setIntOpen(long offset, int bits) {
+    if (segment.isReadOnly()) {
+      throw new IllegalStateException("REFUSED: word32 store over a read-only NATIVE segment");
+    }
+    segment.set(INT_LE_UNALIGNED, offset, bits);
+  }
+
+  /** W8-4: {@link #getLong} without the second open check; see {@link #getByteOpen}. */
+  long getLongOpen(long offset) {
+    return segment.get(LONG_LE_UNALIGNED, offset);
+  }
+
+  /** W8-4: {@link #setLong} without the second open check; see {@link #getByteOpen}. */
+  void setLongOpen(long offset, long bits) {
+    segment.set(LONG_LE_UNALIGNED, offset, bits);
+  }
+
+  /**
+   * W8-4: the live segment without a second open check for callers that
+   * validated the open owner in this same operation (atomic lanes,
+   * whole-span transfers). FFM span/scope checks still apply per access.
+   */
+  MemorySegment segmentOpen() {
+    return segment;
+  }
+
+  /**
    * 32-bit accesses use the ByteArray native order (little-endian) with no
    * alignment requirement, matching the host loads GHC emits for
    * {@code readWideCharOffAddr#} on LE platforms (pinned-oracle

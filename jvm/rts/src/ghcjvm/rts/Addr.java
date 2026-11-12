@@ -222,6 +222,18 @@ public final class Addr {
    * and bounds-checked on read.
    */
   public Addr plus(long bytes) {
+    if (bytes == 0L) {
+      // W8-4: Addr is immutable (profile, token, owner are final), so a zero
+      // displacement is identity-safe. Validate exactly as the general path
+      // (anchor shape, open native owner) but avoid allocating a wrapper.
+      if (profile == Profile.MANAGED && !(owner instanceof Anchor)) {
+        throw new IllegalStateException("REFUSED: plusAddr# on a MANAGED Addr without an opaque anchor");
+      }
+      if (profile == Profile.NATIVE) {
+        requireOpenOwner();
+      }
+      return this;
+    }
     if (profile == Profile.MANAGED) {
       // Explicit managed branch: the anchor is preserved (a PURE
       // fallback would silently drop it via a null owner). Nonzero
@@ -501,7 +513,9 @@ public final class Addr {
     NativeSegment seg = openNative("writeInt8OffAddr#");
     long at = byteAddress(offset);
     refuseLiftedOn(seg, "writeInt8OffAddr#", at, 1);
-    seg.setByte(at, v);
+    // W8-4: single open check per operation (openNative above); the store
+    // itself stays span-checked by FFM with no cached open across operations.
+    seg.setByteOpen(at, v);
   }
 
   /**
@@ -535,7 +549,7 @@ public final class Addr {
       return bytes[(int) at];
     }
     NativeSegment seg = openNative("readInt8OffAddr#");
-    return seg.getByte(byteAddress(offset));
+    return seg.getByteOpen(byteAddress(offset));
   }
 
   /**
@@ -567,7 +581,7 @@ public final class Addr {
     } catch (ArithmeticException e) {
       throw new IndexOutOfBoundsException("addr+offset overflow");
     }
-    return seg.getInt(at) & 0xffffffffL;
+    return seg.getIntOpen(at) & 0xffffffffL;
   }
 
   /**
@@ -592,13 +606,13 @@ public final class Addr {
       throw new IndexOutOfBoundsException("addr+offset overflow");
     }
     refuseLiftedOn(seg, "writeWideCharOffAddr#", at, 4);
-    seg.setInt(at, (int) value);
+    seg.setIntOpen(at, (int) value);
   }
 
   /** Native signed 16-bit {@code readInt16OffAddr#} at element {@code index}. */
   public long readInt16Off(long index) {
     NativeSegment seg = openNative("readInt16OffAddr#");
-    return seg.getShort(elementAddress(index, 2));
+    return seg.getShortOpen(elementAddress(index, 2));
   }
 
   /** Native {@code writeInt16OffAddr#}; stores the low 16 bits at element {@code index}. */
@@ -606,13 +620,13 @@ public final class Addr {
     NativeSegment seg = openNative("writeInt16OffAddr#");
     long at = elementAddress(index, 2);
     refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
-    seg.setShort(at, (short) value);
+    seg.setShortOpen(at, (short) value);
   }
 
   /** Native {@code readInt64OffAddr#} at element {@code index}; preserves all 64 bits. */
   public long readInt64Off(long index) {
     NativeSegment seg = openNative("readInt64OffAddr#");
-    return seg.getLong(elementAddress(index, 8));
+    return seg.getLongOpen(elementAddress(index, 8));
   }
 
   /** Native {@code writeInt64OffAddr#}; stores all 64 bits at element {@code index}. */
@@ -620,13 +634,13 @@ public final class Addr {
     NativeSegment seg = openNative("writeInt64OffAddr#");
     long at = elementAddress(index, 8);
     refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);
-    seg.setLong(at, value);
+    seg.setLongOpen(at, value);
   }
 
   /** Native 16-bit load at raw byte offset {@code offset}, used by Word8As* OffAddr# ops. */
   public long readInt16OffAt(long offset) {
     NativeSegment seg = openNative("readInt16OffAddr#");
-    return seg.getShort(byteAddress(offset));
+    return seg.getShortOpen(byteAddress(offset));
   }
 
   /** Native 16-bit store at raw byte offset {@code offset}. */
@@ -634,13 +648,13 @@ public final class Addr {
     NativeSegment seg = openNative("writeInt16OffAddr#");
     long at = byteAddress(offset);
     refuseLiftedOn(seg, "writeInt16OffAddr#", at, 2);
-    seg.setShort(at, (short) value);
+    seg.setShortOpen(at, (short) value);
   }
 
   /** Native signed 32-bit load at raw byte offset {@code offset}; sign-extends into a long. */
   public long readInt32OffAt(long offset) {
     NativeSegment seg = openNative("readInt32OffAddr#");
-    return seg.getInt(byteAddress(offset));
+    return seg.getIntOpen(byteAddress(offset));
   }
 
   /** Native 32-bit store at raw byte offset {@code offset}; stores the low 32 bits. */
@@ -648,13 +662,13 @@ public final class Addr {
     NativeSegment seg = openNative("writeInt32OffAddr#");
     long at = byteAddress(offset);
     refuseLiftedOn(seg, "writeInt32OffAddr#", at, 4);
-    seg.setInt(at, (int) value);
+    seg.setIntOpen(at, (int) value);
   }
 
   /** Native 64-bit load at raw byte offset {@code offset}. */
   public long readInt64OffAt(long offset) {
     NativeSegment seg = openNative("readInt64OffAddr#");
-    return seg.getLong(byteAddress(offset));
+    return seg.getLongOpen(byteAddress(offset));
   }
 
   /** Native 64-bit store at raw byte offset {@code offset}. */
@@ -662,7 +676,7 @@ public final class Addr {
     NativeSegment seg = openNative("writeInt64OffAddr#");
     long at = byteAddress(offset);
     refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);
-    seg.setLong(at, value);
+    seg.setLongOpen(at, value);
   }
 
   /**
@@ -699,7 +713,7 @@ public final class Addr {
           "readNativeBytes span [" + start + " +" + byteLength + ") over " + size);
     }
     byte[] out = new byte[byteLength];
-    MemorySegment.ofArray(out).copyFrom(seg.segment().asSlice(start, byteLength));
+    MemorySegment.ofArray(out).copyFrom(seg.segmentOpen().asSlice(start, byteLength));
     return out;
   }
 
@@ -733,12 +747,12 @@ public final class Addr {
       throw new IndexOutOfBoundsException(
           "writeNativeBytes span [" + start + " +" + bytes.length + ") over " + size);
     }
-    if (seg.segment().isReadOnly()) {
+    if (seg.segmentOpen().isReadOnly()) {
       throw new IllegalStateException("REFUSED: writeNativeBytes on a read-only NATIVE owner");
     }
     byte[] staged = bytes.clone();
     refuseIfLiftedIntersect("writeNativeBytes", start, staged.length);
-    seg.segment().asSlice(start, staged.length).copyFrom(MemorySegment.ofArray(staged));
+    seg.segmentOpen().asSlice(start, staged.length).copyFrom(MemorySegment.ofArray(staged));
   }
 
   /**
@@ -887,7 +901,7 @@ public final class Addr {
     // below observes the registered words. A stale pre-acquire zero must
     // not bypass publication and return null.
     NativeSegment.PointerCellTable table = src.pointerCells();
-    long bits = src.getLong(at);
+    long bits = src.getLongOpen(at);
     if (bits == 0L) {
       return nullAddr();
     }
@@ -982,7 +996,7 @@ public final class Addr {
   public long atomicReadWord() {
     NativeSegment seg = atomicLane("atomicReadWordAddr#");
     synchronized (seg.atomicStorage().gate()) {
-      return (long) VH_WORD_ATOMIC.getVolatile(seg.segment(), token);
+      return (long) VH_WORD_ATOMIC.getVolatile(seg.segmentOpen(), token);
     }
   }
 
@@ -991,7 +1005,7 @@ public final class Addr {
     NativeSegment seg = atomicLane("atomicWriteWordAddr#");
     refuseIfLiftedIntersect("atomicWriteWordAddr#", token, 8);
     synchronized (seg.atomicStorage().gate()) {
-      VH_WORD_ATOMIC.setVolatile(seg.segment(), token, value);
+      VH_WORD_ATOMIC.setVolatile(seg.segmentOpen(), token, value);
     }
   }
 
@@ -1003,7 +1017,7 @@ public final class Addr {
     NativeSegment seg = atomicLane("atomicCasWordAddr#");
     refuseIfLiftedIntersect("atomicCasWordAddr#", token, 8);
     synchronized (seg.atomicStorage().gate()) {
-      return (long) VH_WORD_ATOMIC.compareAndExchange(seg.segment(), token, expect, update);
+      return (long) VH_WORD_ATOMIC.compareAndExchange(seg.segmentOpen(), token, expect, update);
     }
   }
 
@@ -1012,7 +1026,7 @@ public final class Addr {
     NativeSegment seg = atomicLane("atomicExchangeWordAddr#");
     refuseIfLiftedIntersect("atomicExchangeWordAddr#", token, 8);
     synchronized (seg.atomicStorage().gate()) {
-      return (long) VH_WORD_ATOMIC.getAndSet(seg.segment(), token, value);
+      return (long) VH_WORD_ATOMIC.getAndSet(seg.segmentOpen(), token, value);
     }
   }
 
@@ -1021,7 +1035,7 @@ public final class Addr {
     NativeSegment seg = atomicLane("fetchAddWordAddr#");
     refuseIfLiftedIntersect("fetchAddWordAddr#", token, 8);
     synchronized (seg.atomicStorage().gate()) {
-      return (long) VH_WORD_ATOMIC.getAndAdd(seg.segment(), token, operand);
+      return (long) VH_WORD_ATOMIC.getAndAdd(seg.segmentOpen(), token, operand);
     }
   }
 
@@ -1030,7 +1044,7 @@ public final class Addr {
     NativeSegment seg = atomicLane("fetchSubWordAddr#");
     refuseIfLiftedIntersect("fetchSubWordAddr#", token, 8);
     synchronized (seg.atomicStorage().gate()) {
-      return (long) VH_WORD_ATOMIC.getAndAdd(seg.segment(), token, -operand);
+      return (long) VH_WORD_ATOMIC.getAndAdd(seg.segmentOpen(), token, -operand);
     }
   }
 
@@ -1039,7 +1053,7 @@ public final class Addr {
     NativeSegment seg = atomicLane("fetchAndWordAddr#");
     refuseIfLiftedIntersect("fetchAndWordAddr#", token, 8);
     synchronized (seg.atomicStorage().gate()) {
-      return (long) VH_WORD_ATOMIC.getAndBitwiseAnd(seg.segment(), token, operand);
+      return (long) VH_WORD_ATOMIC.getAndBitwiseAnd(seg.segmentOpen(), token, operand);
     }
   }
 
@@ -1048,7 +1062,7 @@ public final class Addr {
     NativeSegment seg = atomicLane("fetchOrWordAddr#");
     refuseIfLiftedIntersect("fetchOrWordAddr#", token, 8);
     synchronized (seg.atomicStorage().gate()) {
-      return (long) VH_WORD_ATOMIC.getAndBitwiseOr(seg.segment(), token, operand);
+      return (long) VH_WORD_ATOMIC.getAndBitwiseOr(seg.segmentOpen(), token, operand);
     }
   }
 
@@ -1057,7 +1071,7 @@ public final class Addr {
     NativeSegment seg = atomicLane("fetchXorWordAddr#");
     refuseIfLiftedIntersect("fetchXorWordAddr#", token, 8);
     synchronized (seg.atomicStorage().gate()) {
-      return (long) VH_WORD_ATOMIC.getAndBitwiseXor(seg.segment(), token, operand);
+      return (long) VH_WORD_ATOMIC.getAndBitwiseXor(seg.segmentOpen(), token, operand);
     }
   }
 
@@ -1111,7 +1125,7 @@ public final class Addr {
       if (seg.isClosed()) {
         throw new IllegalStateException("REFUSED: indexCharOffAddr# over a closed NATIVE carrier");
       }
-      if (!seg.segment().isReadOnly() && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      if (!seg.segmentOpen().isReadOnly() && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
         throw new IllegalStateException(
             "REFUSED: indexCharOffAddr# over mutable NATIVE (STATIC literal or read-only NATIVE only)");
       }
@@ -1129,7 +1143,7 @@ public final class Addr {
       if (i == size) {
         return '\0';
       }
-      return (char) (seg.getByte(i) & 0xff);
+      return (char) (seg.getByteOpen(i) & 0xff);
     }
     throw new IllegalStateException(
         "REFUSED: indexCharOffAddr# on a " + profile + " Addr (STATIC literal or read-only NATIVE only)");
