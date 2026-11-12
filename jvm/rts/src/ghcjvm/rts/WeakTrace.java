@@ -648,7 +648,15 @@ public final class WeakTrace {
       // newest-first through the narrow dispatchers.
       Weak.sweepDead(claimed);
       for (Death d : records) {
-        Weak.runCFinalizers(d.cFinalizers);
+        try {
+          Weak.runCFinalizers(d.cFinalizers);
+        } catch (RuntimeException ignored) {
+          // D-164: a C finalizer downcall failure AFTER the claim must not
+          // drop the remaining deaths' C finalizers or their Haskell
+          // actions: the full records below still reach the coordinator for
+          // delivery. Cf. Scheduler's finalizer-swallow: a dead weak's
+          // action never kills its neighbors.
+        }
       }
       int liveSize = Weak.snapshotRegistry().size();
       Weak.notePass(false, liveSize);

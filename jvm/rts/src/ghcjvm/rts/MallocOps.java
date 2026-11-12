@@ -1205,7 +1205,11 @@ public final class MallocOps {
         free(ptr);
         return;
       } catch (RuntimeException ignored) {
-        // Fall through to native free if not an arena-owned segment.
+        // D-179: free() already handles libc-heap borrows (claim + native
+        // free) and refuses leased/borrowed/already-claimed segments loudly.
+        // A refusal must NOT fall through to a raw libc free downcall on the
+        // same pointer: return without freeing.
+        return;
       }
     }
     java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
@@ -1977,7 +1981,8 @@ public final class MallocOps {
         return (long) PosixFdTable.unlockFile(id);
       }
       case "__hscore_bufsiz" -> {
-        return 1024L;
+        // D-151: the pinned per-platform BUFSIZ, not the Darwin literal.
+        return PosixTermOps.bufsiz();
       }
       case "__hscore_f_getfl" -> {
         return 3L;
@@ -2001,11 +2006,12 @@ public final class MallocOps {
                 .get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, 0);
       }
       case "__hscore_st_mode" -> {
-        return (long)
-            (toNativeAddress(args[0])
-                    .reinterpret(144)
-                    .get(java.lang.foreign.ValueLayout.JAVA_SHORT_UNALIGNED, 4)
-                & 0xffff);
+        // D-151: the pinned per-platform st_mode (u16 @ 4 on Darwin, u32 @
+        // 24/16 on Linux), with the same owner/span refusals as st_mtime.
+        if (!(args.length >= 1 && args[0] instanceof Addr statModeAddr)) {
+          throw new IllegalStateException("REFUSED: __hscore_st_mode needs a native Addr");
+        }
+        return (long) PosixTermOps.statMode(statModeAddr);
       }
       case "__hscore_st_ino" -> {
         return toNativeAddress(args[0])
@@ -2022,9 +2028,12 @@ public final class MallocOps {
         return PosixTermOps.statMtime(statAddr);
       }
       case "__hscore_st_size" -> {
-        return toNativeAddress(args[0])
-            .reinterpret(144)
-            .get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 96);
+        // D-151: the pinned per-platform st_size (i64 @ 96 on Darwin, @ 48
+        // on Linux), with the same owner/span refusals as st_mtime.
+        if (!(args.length >= 1 && args[0] instanceof Addr statSizeAddr)) {
+          throw new IllegalStateException("REFUSED: __hscore_st_size needs a native Addr");
+        }
+        return PosixTermOps.statSize(statSizeAddr);
       }
       case "__hscore_get_errno" -> {
         // D-052: one cell — the admitted row reads DeviceErrno, so the
@@ -2369,6 +2378,11 @@ public final class MallocOps {
         java.util.List<Object> alive = new java.util.ArrayList<>();
         java.util.IdentityHashMap<Object, java.lang.foreign.MemorySegment> aliases =
             new java.util.IdentityHashMap<>();
+        // D-171: publish the conversion lists BEFORE the loop so the
+        // finally below unpins every ByteArray pinned before a later
+        // argument's conversion throws.
+        pinnedTemp = pinned;
+        keepAlive = alive;
         Object[] callArgs = new Object[arity];
         for (int i = 0; i < arity; i++) {
           String rep = rawArgReps[startIdx + i];
@@ -2394,8 +2408,6 @@ public final class MallocOps {
                 convertArgForRep(rep, gpIndices[i], args[startIdx + i], pinned, alive, aliases);
           }
         }
-        pinnedTemp = pinned;
-        keepAlive = alive;
         capturedArgs = new Object[callArgs.length + 1];
         System.arraycopy(callArgs, 0, capturedArgs, 1, callArgs.length);
       }
@@ -3257,7 +3269,15 @@ public final class MallocOps {
         callingFiber.scheduler.exitRequest = subSched.exitRequest;
         subSched.exitRequest = null;
       }
+      return;
     }
+    // D-172: a top-level upcall (callingFiber == null) whose Haskell
+    // evaluation aborted with anything but an exit code must fail loudly.
+    // exitIfUncaughtExitCode above already exited on ExitSuccess/ExitFailure;
+    // anything still aborted here is a non-exit failure, and returning null
+    // would make every handleUpcall return variant silently answer 0/0.0/void.
+    String detail = sub.raised != null ? "raised " + sub.raised : "aborted without a result";
+    throw new IllegalStateException("REFUSED: top-level upcall " + detail);
   }
 
   private static int forceThunk(Fiber sub, Scheduler subSched, Object val) {

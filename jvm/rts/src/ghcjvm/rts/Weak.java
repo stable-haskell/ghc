@@ -514,7 +514,15 @@ public final class Weak {
       w.value = null;
       w.action = null;
     }
-    runCFinalizers(due);
+    try {
+      runCFinalizers(due);
+    } catch (RuntimeException ignored) {
+      // D-164: a C finalizer downcall failure AFTER the claim must not lose
+      // the sweep or the frozen Haskell action (pre-claim refusals still
+      // throw above via validateCFinalizers with the weak left LIVE).
+      // Cf. Scheduler's finalizer-swallow: a dead weak's action never kills
+      // its neighbors.
+    }
     sweepOne(w);
     if (frozenAction == null) {
       f.w[0] = 0;

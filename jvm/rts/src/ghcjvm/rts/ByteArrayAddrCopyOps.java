@@ -130,11 +130,22 @@ public final class ByteArrayAddrCopyOps {
       if (end > (long) payload.length + 1) {
         throw new IndexOutOfBoundsException("fromAddr static src range overruns span");
       }
+      // D-157: pre-validate the FULL destination range — including the NUL
+      // terminator byte when covered — and the frozen/mutability refusal
+      // BEFORE any payload byte is stored (overflow-safe: off/n are
+      // non-negative ints, summed as longs). A destination that fits the
+      // literal but not the NUL must be left completely unchanged.
+      long fullEnd = (long) off + (long) n;
+      if (fullEnd > (long) d.length()) {
+        throw new IndexOutOfBoundsException("fromAddr dst range overruns span");
+      }
+      // Zero-length probe through the real bulk path: runs mutate() (frozen
+      // refusal) and the destination-base bound with no store.
+      d.copyFromSegment(off, MemorySegment.ofArray(new byte[0]), 0, 0);
       int head = (int) Math.max(0L, Math.min((long) n, (long) payload.length - start));
       if (n == 0) {
         // D-141: zero-length copies validate the destination but never write
         // a NUL byte (end-exact after the terminator must not write at off-1).
-        d.copyFromSegment(off, MemorySegment.ofArray(payload), 0, 0);
         return;
       }
       if (head > 0) {

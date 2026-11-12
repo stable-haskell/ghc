@@ -95,6 +95,9 @@ public final class PosixFdTable {
     synchronized (LIFECYCLE) {
       OPEN.remove(Integer.valueOf(fd));
       SEEN.put(Integer.valueOf(fd), Boolean.TRUE);
+      // D-143: closing an fd releases its lock (POSIX close semantics), so
+      // the lock registry must not retain a stale hold for a reused number.
+      FD_TO_LOCK.remove(Integer.valueOf(fd));
       bumpEpochLocked(fd);
     }
   }
@@ -128,6 +131,9 @@ public final class PosixFdTable {
       // survive. Unknown-source materialization never bumps the
       // source (its open file never changed).
       if (!desc.equals(prev)) {
+        // D-143: dup2 closes the target first (releasing its lock), so a
+        // meaning-changed target must not retain the old file's hold.
+        FD_TO_LOCK.remove(Integer.valueOf(fd));
         bumpEpochLocked(fd);
       }
     }
@@ -208,21 +214,31 @@ public final class PosixFdTable {
    * <p>{@code lockFile} returns 0 on success (records the lock), -1 on a
    * conflicting lock on {@code (dev, ino)} held by a different entry
    * (exclusive conflicts with anything, shared conflicts only with
-   * exclusive). {@code unlockFile} removes the {@code fd} lock and returns 0,
-   * or 1 when {@code fd} was not locked. Neither touches errno.
+   * exclusive). Relocking an already-locked {@code fd} onto a different
+   * {@code (dev, ino)} is refused (-1, D-143) and keeps the original hold;
+   * closing or re-aliasing the {@code fd} releases its lock. {@code
+   * unlockFile} removes the {@code fd} lock and returns 0, or 1 when {@code
+   * fd} was not locked. Neither touches errno.
    */
   public static int lockFile(int fd, long dev, long ino, int forWriting) {
     boolean wantWrite = forWriting != 0;
     synchronized (LIFECYCLE) {
       FileLock existing = FD_TO_LOCK.get(Integer.valueOf(fd));
-      if (existing != null && existing.dev() == dev && existing.ino() == ino) {
-        // D-141: GHC rts/FileLock.c refuses an exclusive request whenever
-        // (dev, ino) is already present — even for the same fd — while a
-        // shared request succeeds only when nothing exclusive is held.
-        if (existing.forWriting() || wantWrite) {
-          return -1;
+      if (existing != null) {
+        if (existing.dev() == dev && existing.ino() == ino) {
+          // D-141: GHC rts/FileLock.c refuses an exclusive request whenever
+          // (dev, ino) is already present — even for the same fd — while a
+          // shared request succeeds only when nothing exclusive is held.
+          if (existing.forWriting() || wantWrite) {
+            return -1;
+          }
+          return 0;
         }
-        return 0;
+        // D-143: one fd names one open file. Relocking an already-locked fd
+        // onto a different (dev, ino) is incoherent (fd reuse without an
+        // intervening close/unlock, or mismatched caller identity): refuse
+        // and keep the original hold so the first file stays locked.
+        return -1;
       }
       for (java.util.Map.Entry<Integer, FileLock> e : FD_TO_LOCK.entrySet()) {
         if (e.getKey().intValue() == fd) {
