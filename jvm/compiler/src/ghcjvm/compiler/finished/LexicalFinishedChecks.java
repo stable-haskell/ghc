@@ -728,6 +728,11 @@ final class LexicalFinishedChecks {
         }
       }
     }
+    Map<FinishedModuleReplay.FinishedMethod, Set<Integer>> captureLocals = new HashMap<>();
+    for (CopyResult result : copies.values()) {
+      captureLocals.computeIfAbsent(result.method(), ignored -> new HashSet<>())
+          .add(result.local());
+    }
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       List<FinishedModuleReplay.Op> code = method.code();
       for (int i = 0; i < code.size(); i++) {
@@ -738,13 +743,13 @@ final class LexicalFinishedChecks {
         }
         if (call.name().equals("ofRef1") && call.descriptor().equals(OF_REF1_DESC)) {
           checkOfRef1Window(method, code, i, contextByLabel, methodByLabel, factoryStages,
-              thunkTargets);
+              thunkTargets, captureLocals);
         } else if (call.name().equals("ofWord1") && call.descriptor().equals(OF_WORD1_DESC)) {
           checkOfWord1Window(method, code, i, contextByLabel, methodByLabel, thunkTargets);
         } else if (call.name().equals("ofWord1Ref1")
             && call.descriptor().equals(OF_WORD1_REF1_DESC)) {
           checkOfWord1Ref1Window(method, code, i, contextByLabel, methodByLabel, factoryStages,
-              thunkTargets);
+              thunkTargets, captureLocals);
         } else if (call.name().equals("touch")) {
           continue;
         } else {
@@ -855,7 +860,8 @@ final class LexicalFinishedChecks {
       List<FinishedModuleReplay.Op> code, int at,
       Map<Integer, LexicalInfoContext> contextByLabel,
       Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel,
-      Set<StagePos> factoryStages, Set<Integer> thunkTargets) {
+      Set<StagePos> factoryStages, Set<Integer> thunkTargets,
+      Map<FinishedModuleReplay.FinishedMethod, Set<Integer>> captureLocals) {
     if (at < 6 || at + 1 >= code.size()
         || !(code.get(at - 6) instanceof FinishedModuleReplay.StoreOp staged)
         || !staged.op().equals("astore") || staged.slot() < 2
@@ -872,6 +878,11 @@ final class LexicalFinishedChecks {
         || !stored.op().equals("astore") || stored.slot() < 2
         || stored.slot() >= method.maxLocals()) {
       throw refused("thunk factory window");
+    }
+    // The scratch stage slot must not be a captured bank array local:
+    // the stage astore would otherwise replace the captured array.
+    if (captureLocals.getOrDefault(method, Set.of()).contains(staged.slot())) {
+      throw refused("thunk factory stage reuses a captured bank array local");
     }
     checkFactoryTarget(method, contextByLabel, methodByLabel, target.value(), 0, 1,
         "factory thunk target geometry");
@@ -920,7 +931,8 @@ final class LexicalFinishedChecks {
       List<FinishedModuleReplay.Op> code, int at,
       Map<Integer, LexicalInfoContext> contextByLabel,
       Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel,
-      Set<StagePos> factoryStages, Set<Integer> thunkTargets) {
+      Set<StagePos> factoryStages, Set<Integer> thunkTargets,
+      Map<FinishedModuleReplay.FinishedMethod, Set<Integer>> captureLocals) {
     if (at < 7 || at + 1 >= code.size()
         || !(code.get(at - 7) instanceof FinishedModuleReplay.StoreOp staged)
         || !staged.op().equals("astore") || staged.slot() < 2
@@ -940,6 +952,11 @@ final class LexicalFinishedChecks {
         || !stored.op().equals("astore") || stored.slot() < 2
         || stored.slot() >= method.maxLocals()) {
       throw refused("thunk factory window");
+    }
+    // The scratch stage slot must not be a captured bank array local:
+    // the stage astore would otherwise replace the captured array.
+    if (captureLocals.getOrDefault(method, Set.of()).contains(staged.slot())) {
+      throw refused("thunk factory stage reuses a captured bank array local");
     }
     checkFactoryTarget(method, contextByLabel, methodByLabel, target.value(), 1, 1,
         "factory thunk target geometry");
