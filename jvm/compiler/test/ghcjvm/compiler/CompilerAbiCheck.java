@@ -178,6 +178,9 @@ public final class CompilerAbiCheck {
     if (Wave7ConShapesAndCodegenCheck.run() != 0) {
       FAILURES.add("Wave7ConShapesAndCodegenCheck");
     }
+    if (Wave8ContinuationCheck.run() != 0) {
+      FAILURES.add("Wave8ContinuationCheck");
+    }
     cloneStackSeam();
     decodeStackSeam();
     failClosedZeroWidth();
