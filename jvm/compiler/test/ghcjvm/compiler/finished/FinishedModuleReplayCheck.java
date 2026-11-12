@@ -499,10 +499,18 @@ public final class FinishedModuleReplayCheck {
     int hits = 0;
     int reserves = 0;
     int faileds = 0;
+    int totalInvokes = 0;
+    int invokeVirtuals = 0;
     int targetAt = -1;
     int reserveAt = -1;
     int pos = 0;
     for (CodeElement e : elements) {
+      if (e instanceof InvokeInstruction in) {
+        totalInvokes++;
+        if (in.opcode().name().equals("INVOKEVIRTUAL")) {
+          invokeVirtuals++;
+        }
+      }
       if (e instanceof InvokeInstruction in
           && in.opcode().name().equals("INVOKEVIRTUAL")
           && in.method().owner().asInternalName().equals("ghcjvm/rts/Fiber")) {
@@ -537,7 +545,9 @@ public final class FinishedModuleReplayCheck {
     }
     boolean exact = hits == 1 && match != null
         && match.method().owner().asInternalName().equals("ghcjvm/rts/Fiber")
-        && edge;
+        && edge
+        && totalInvokes == invokeVirtuals
+        && invokeVirtuals == (name.equals("reserve") ? 2 : 3);
     check("replay " + field + " calls invokevirtual " + name + " " + descriptor,
         exact);
   }
