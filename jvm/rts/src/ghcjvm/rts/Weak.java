@@ -475,11 +475,11 @@ public final class Weak {
    * {@code finalizeWeak#}: the single claim winner marks {@code DEAD} before
    * the synchronous C calls, freezes the triple into locals, clears the holder
    * fields at this safe point (a retained wrapper must not pin the dead graph),
-   * drops the registry entry, and reports the frozen Haskell action
-   * ({@code w[0]=1}) or, for a live weak without an action, {@code w[0]=0}
-   * plus {@link #DUMMY}. Losers and dead weaks report {@code w[0]=0} plus
-   * {@link #DUMMY}. C finalizers run newest-first through their narrow
-   * one-pointer dispatchers. The C backing is pre-staged before the winning
+   * publishes the frozen Haskell action first ({@code w[0]=1}, or {@code w[0]=0}
+   * plus {@link #DUMMY} for a weak without an action), then runs the due C
+   * finalizers newest-first through their narrow one-pointer dispatchers, and
+   * finally drops the registry entry. Losers and dead weaks report {@code w[0]=0}
+   * plus {@link #DUMMY}. The C backing is pre-staged before the winning
    * CAS (M3), so allocation failure leaves the weak LIVE instead of orphaning
    * claimed work.
    */
@@ -514,23 +514,27 @@ public final class Weak {
       w.value = null;
       w.action = null;
     }
-    try {
-      runCFinalizers(due);
-    } catch (RuntimeException ignored) {
-      // D-164: a C finalizer downcall failure AFTER the claim must not lose
-      // the sweep or the frozen Haskell action (pre-claim refusals still
-      // throw above via validateCFinalizers with the weak left LIVE).
-      // Cf. Scheduler's finalizer-swallow: a dead weak's action never kills
-      // its neighbors.
-    }
-    sweepOne(w);
+    // D-164: publish the Haskell action BEFORE the C downcalls below, so a
+    // throwing finalizer can never drop it; per-finalizer containment lives
+    // inside runCFinalizers and the sweep still runs afterwards.
+    // Cf. Scheduler's finalizer-swallow: a dead weak's action never kills
+    // its neighbors.
     if (frozenAction == null) {
       f.w[0] = 0;
       f.r[0] = DUMMY;
-      return Abi.RETURN;
+    } else {
+      f.w[0] = 1;
+      f.r[0] = frozenAction;
     }
-    f.w[0] = 1;
-    f.r[0] = frozenAction;
+    try {
+      runCFinalizers(due);
+    } catch (RuntimeException ignored) {
+      // D-164: defense in depth — per-finalizer containment inside
+      // runCFinalizers already kept every remaining finalizer running
+      // (pre-claim refusals still throw above via validateCFinalizers with
+      // the weak left LIVE).
+    }
+    sweepOne(w);
     return Abi.RETURN;
   }
 
@@ -542,27 +546,41 @@ public final class Weak {
    * through {@link MallocOps#invokeCFinalizer} (flag 0: one-address call,
    * nonzero: two-address call); the device errno is preserved across it
    * (INV-FFI-002). Otherwise any nonzero flag or unknown function is an
-   * invariant breach (admission refuses both) and throws loudly rather
-   * than issuing a wrong call; the known pool-release/backtrace-free
-   * narrow dispatchers ignore their pointer and never touch errno.
+   * admission breach (refused pre-claim by {@link #validateCFinalizers},
+   * never reaching here through the claim paths); the known
+   * pool-release/backtrace-free narrow dispatchers ignore their pointer
+   * and never touch errno.
+   *
+   * <p>D-164: per-finalizer containment — a single throwing finalizer must
+   * not drop the remaining C finalizers on the same weak. The {@code
+   * try/catch (RuntimeException)} wraps EACH individual finalizer
+   * invocation inside the newest-first loop (continuing with the rest),
+   * never the whole list at once. Callers publish the Haskell action
+   * before calling here, so a throwing downcall drops neither the older
+   * finalizers nor the action.
    */
   static void runCFinalizers(List<CFinalizer> due) {
     for (CFinalizer c : due) {
-      if (Boolean.getBoolean("ghcjvm.allowUserFfi") && c.fp.profile == Addr.Profile.NATIVE) {
-        MallocOps.invokeCFinalizer(c.fp, c.ptr, c.flag, c.env);
-        continue;
-      }
-      if (c.flag != 0) {
-        throw new IllegalStateException("REFUSED: Weak C finalizer with nonzero flag"
-            + " (no two-pointer call)");
-      }
-      if (isPoolRelease(c.fp)) {
-        LibdwDisabled.callPoolRelease(c.fp, c.ptr);
-      } else if (isBacktraceFree(c.fp)) {
-        LibdwDisabled.callBacktraceFree(c.fp, c.ptr);
-      } else {
-        throw new IllegalStateException(
-            "REFUSED: Weak C finalizer through an unknown function address");
+      try {
+        if (Boolean.getBoolean("ghcjvm.allowUserFfi") && c.fp.profile == Addr.Profile.NATIVE) {
+          MallocOps.invokeCFinalizer(c.fp, c.ptr, c.flag, c.env);
+          continue;
+        }
+        if (c.flag != 0) {
+          throw new IllegalStateException("REFUSED: Weak C finalizer with nonzero flag"
+              + " (no two-pointer call)");
+        }
+        if (isPoolRelease(c.fp)) {
+          LibdwDisabled.callPoolRelease(c.fp, c.ptr);
+        } else if (isBacktraceFree(c.fp)) {
+          LibdwDisabled.callBacktraceFree(c.fp, c.ptr);
+        } else {
+          throw new IllegalStateException(
+              "REFUSED: Weak C finalizer through an unknown function address");
+        }
+      } catch (RuntimeException swallowed) {
+        // D-164: contained — keep running the remaining C finalizers on
+        // this same weak instead of dropping them after the clear.
       }
     }
   }

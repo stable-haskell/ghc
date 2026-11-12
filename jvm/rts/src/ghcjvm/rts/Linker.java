@@ -2055,8 +2055,22 @@ public final class Linker {
     return UnitPaths.modulePrefix(unit, module);
   }
 
-  private static String key(Object id) {
-    return Json.render(id);
+  /**
+   * D-182: every manifest identity site (bindings, constructors,
+   * static_defs, imports, statics slots, con refs, arg static refs) funnels
+   * through here. A missing id ({@code null}) or a non-canonical id (which
+   * {@link Json#render} refuses with {@code IllegalArgumentException}) is a
+   * link {@link Refused}, never an unchecked exception.
+   */
+  private static String key(Object id) throws Refused {
+    if (id == null) {
+      throw new Refused("manifest missing or invalid id");
+    }
+    try {
+      return Json.render(id);
+    } catch (IllegalArgumentException e) {
+      throw new Refused("manifest missing or invalid id");
+    }
   }
 
   private static String pretty(Object id) {

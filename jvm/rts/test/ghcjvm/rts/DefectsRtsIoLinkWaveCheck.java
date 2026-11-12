@@ -286,14 +286,29 @@ public final class DefectsRtsIoLinkWaveCheck {
       NativeSegment deadFn = new NativeSegment(16);
       Addr deadFp = deadFn.addr(0);
       deadFn.close();
-      boolean directThrew = false;
-      try {
-        Weak.runCFinalizers(
-            List.of(new Weak.CFinalizer(deadFp, Addr.nullAddr(), 0L, Addr.nullAddr())));
-      } catch (IllegalStateException e) {
-        directThrew = true;
+      // P2-1: per-finalizer containment — a throwing finalizer no longer
+      // aborts the list from a direct call either; the remaining finalizer
+      // on the same list still runs.
+      long directLfa = libcFreeAddr();
+      if (directLfa != 0L) {
+        Addr directFp = NativeSegment.borrowExternal(
+            MemorySegment.ofAddress(directLfa).reinterpret(Long.MAX_VALUE)).addr(0);
+        Addr directPtr = libcMalloc(16);
+        boolean directThrew = false;
+        try {
+          Weak.runCFinalizers(List.of(
+              new Weak.CFinalizer(deadFp, Addr.nullAddr(), 0L, Addr.nullAddr()),
+              new Weak.CFinalizer(directFp, directPtr, 0L, Addr.nullAddr())));
+        } catch (RuntimeException e) {
+          directThrew = true;
+        }
+        check("d164-throwing-contained", !directThrew, "throwing finalizer escaped runCFinalizers");
+        check("d164-direct-older-ran",
+            directPtr.owner instanceof NativeSegment directSeg && directSeg.isClosed(),
+            "older finalizer on the same list was dropped");
+      } else {
+        check("d164-direct-skipped", true, "no libc free address on this platform");
       }
-      check("d164-throwing-finalizer", directThrew, "closed fp did not throw");
 
       Weak.resetForTest();
       Fiber mut = fresh();
@@ -358,6 +373,90 @@ public final class DefectsRtsIoLinkWaveCheck {
           "status=" + st + " w0=" + f.w[0]);
       check("d164-explicit-swept", Weak.registrySize() == 0,
           "size=" + Weak.registrySize());
+    } finally {
+      Weak.resetForTest();
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
+    }
+  }
+
+  // ----------------- D-164/P2-1: same-weak thrower + valid finalizer
+  //
+  // The throwing C finalizer is registered newest and the valid one older
+  // on the SAME weak, via both finalizeExplicit and the pass drive. The
+  // newest-first thrower must run first (and be contained), the older valid
+  // finalizer must STILL run, and the Haskell action must be returned.
+  private static void d164SameWeakContainment() throws Exception {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      long lfa = libcFreeAddr();
+      if (lfa == 0L) {
+        check("d164-same-weak-skipped", true, "no libc free address on this platform");
+        return;
+      }
+      Addr freeFp = NativeSegment.borrowExternal(
+          MemorySegment.ofAddress(lfa).reinterpret(Long.MAX_VALUE)).addr(0);
+      NativeSegment deadFn = new NativeSegment(16);
+      Addr deadFp = deadFn.addr(0);
+      deadFn.close();
+
+      Weak.resetForTest();
+      Fiber f = fresh();
+      Object act = act();
+      Weak.mk(f, box("kE"), box("vE"), act);
+      Weak w = (Weak) f.r[0];
+      Addr validPtr = libcMalloc(16);
+      int e1 = Weak.addC(f, freeFp, validPtr, 0L, Addr.nullAddr(), w);
+      check("d164-same-weak-attach-valid", e1 == Abi.RETURN && f.w[0] == 1,
+          "status=" + e1);
+      int e2 = Weak.addC(f, deadFp, Addr.nullAddr(), 0L, Addr.nullAddr(), w);
+      check("d164-same-weak-attach-thrower", e2 == Abi.RETURN && f.w[0] == 1,
+          "status=" + e2);
+      List<Weak.CFinalizer> peeked = Weak.peekCFinalizers(w);
+      check("d164-same-weak-order",
+          peeked.size() == 2 && peeked.get(0).fp == deadFp,
+          "size=" + peeked.size());
+      int st = Weak.finalizeExplicit(f, w);
+      check("d164-same-weak-explicit",
+          st == Abi.RETURN && f.w[0] == 1 && f.r[0] == act,
+          "status=" + st + " w0=" + f.w[0]);
+      check("d164-same-weak-older-ran",
+          validPtr.owner instanceof NativeSegment validSeg && validSeg.isClosed(),
+          "older C finalizer on the same weak was dropped");
+      check("d164-same-weak-swept", Weak.registrySize() == 0,
+          "size=" + Weak.registrySize());
+
+      Weak.resetForTest();
+      Fiber mut = fresh();
+      MVar gate = new MVar();
+      Fiber parked = parkOn(gate);
+      Object act2 = act();
+      Weak.mk(mut, box("kD"), box("vD"), act2);
+      Weak w2 = (Weak) mut.r[0];
+      Addr validPtr2 = libcMalloc(16);
+      Weak.addC(mut, freeFp, validPtr2, 0L, Addr.nullAddr(), w2);
+      Weak.addC(mut, deadFp, Addr.nullAddr(), 0L, Addr.nullAddr(), w2);
+      RootSnapshot snap = new RootSnapshot.Builder().addFiber(parked).build();
+      WeakTrace.PassResult pr;
+      try {
+        pr = WeakTrace.runPass(parked, snap);
+      } catch (RuntimeException e) {
+        check("d164-same-weak-pass", false, "drive threw: " + e);
+        return;
+      }
+      check("d164-same-weak-pass",
+          !pr.aborted && pr.deaths == 1 && pr.deathRecords.size() == 1,
+          "aborted=" + pr.aborted + " deaths=" + pr.deaths);
+      check("d164-same-weak-action",
+          !pr.deathRecords.isEmpty() && pr.deathRecords.get(0).action == act2,
+          "Haskell finalizer action was dropped");
+      check("d164-same-weak-pass-older-ran",
+          validPtr2.owner instanceof NativeSegment validSeg2 && validSeg2.isClosed(),
+          "older C finalizer on the same weak was dropped");
     } finally {
       Weak.resetForTest();
       if (prev == null) {
@@ -541,7 +640,7 @@ public final class DefectsRtsIoLinkWaveCheck {
 
   private static Map<String, byte[]> linkFixture(
       List<Object> constructors, List<Object> slots, List<Object> defs,
-      List<String> staticNames, List<String> reachable) {
+      List<String> staticNames, List<String> reachable, List<Object> imports) {
     List<Object> refs = new ArrayList<>();
     for (String name : reachable) {
       refs.add(bindingId("A", name));
@@ -557,7 +656,7 @@ public final class DefectsRtsIoLinkWaveCheck {
         Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"),
         Map.entry("module", "A"), Map.entry("class", "hs/main/A"),
-        Map.entry("bindings", bindings), Map.entry("imports", List.of()),
+        Map.entry("bindings", bindings), Map.entry("imports", imports),
         Map.entry("constructors", constructors), Map.entry("statics", slots),
         Map.entry("static_defs", defs))).getBytes(StandardCharsets.UTF_8);
     Map<String, byte[]> jar = new HashMap<>();
@@ -605,7 +704,7 @@ public final class DefectsRtsIoLinkWaveCheck {
           List.of(Map.of("label", "missing-wave-data-xyz", "what", "data")));
       expectLinkRefused(
           linkFixture(List.of(ctor), List.of(slot("s", false)), List.of(def),
-              List.of("s"), List.of("s")),
+              List.of("s"), List.of("s"), List.of()),
           "d169-link-data", "unknown label");
     } finally {
       if (prev == null) {
@@ -623,14 +722,14 @@ public final class DefectsRtsIoLinkWaveCheck {
         "con", constructorId("K"), "args", List.of());
     expectLinkRefused(
         linkFixture(List.of(ctor), List.of(slot("s", false)), List.of(noDefId),
-            List.of("s"), List.of("s")),
+            List.of("s"), List.of("s"), List.of()),
         "d182-link-def-id", "missing id");
     Map<String, Object> noCon = new HashMap<>();
     noCon.put("id", bindingId("A", "s"));
     noCon.put("args", List.of());
     expectLinkRefused(
         linkFixture(List.of(ctor), List.of(slot("s", false)), List.of(noCon),
-            List.of("s"), List.of("s")),
+            List.of("s"), List.of("s"), List.of()),
         "d182-link-def-con", "missing its constructor");
     Map<String, Object> badArg = new HashMap<>();
     badArg.put("id", bindingId("A", "s"));
@@ -638,8 +737,30 @@ public final class DefectsRtsIoLinkWaveCheck {
     badArg.put("args", List.of(Map.of("kind", "constructor")));
     expectLinkRefused(
         linkFixture(List.of(ctor), List.of(slot("s", false)), List.of(badArg),
-            List.of("s"), List.of("s")),
+            List.of("s"), List.of("s"), List.of()),
         "d182-link-arg-static", "without a static reference");
+  }
+
+  // ----------------- D-182/P2-2: missing ids in imports and statics
+  //
+  // An entry manifest with a missing "id" in "imports", and one with a
+  // missing "id" in "statics" (a {"kind":"binding"} slot), must both throw
+  // Linker.Refused — never IllegalArgumentException from key(Json.render).
+  private static void d182LinkMissingIdentities() {
+    Map<String, Object> ctor = Map.of(
+        "id", constructorId("K"), "tag", 1, "field_reps", List.of("lifted"));
+    Map<String, Object> noImportId = new HashMap<>();
+    noImportId.put("arity", 1);
+    noImportId.put("arg_reps", List.of("int"));
+    noImportId.put("result_reps", List.of("int"));
+    expectLinkRefused(
+        linkFixture(List.of(ctor), List.of(), List.of(),
+            List.of(), List.of(), List.of(noImportId)),
+        "d182-link-import-id", "missing or invalid id");
+    expectLinkRefused(
+        linkFixture(List.of(ctor), List.of(Map.of("kind", "binding")), List.of(),
+            List.of(), List.of(), List.of()),
+        "d182-link-statics-id", "missing or invalid id");
   }
 
   // -------------------------------- D-171: pin leak on convert throw
@@ -828,10 +949,12 @@ public final class DefectsRtsIoLinkWaveCheck {
     d183Aarch64Mtime();
     d157StaticFromAddr();
     d164CFinalizerThrow();
+    d164SameWeakContainment();
     d169LabelRefused();
     d182MissingIds();
     d169LinkUnknownData();
     d182LinkMissingIds();
+    d182LinkMissingIdentities();
     d171PinLeak();
     d172TopLevelAbort();
     d179LeasedFree();

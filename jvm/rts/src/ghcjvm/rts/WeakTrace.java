@@ -76,10 +76,10 @@ import java.util.List;
  * <p>Deaths are claimed with the single-winner {@code LIVE -> DEAD} CAS after
  * the fixed point completes (deferred clear). Each death freezes its triple
  * and C backing into an immutable {@link Death} delivery root before the
- * registry release, clears the holder fields at this safe point, and runs its
- * C finalizers synchronously newest-first; the coordinator schedules each
- * death's Haskell action on an RTS fiber. An abort or a budget breach
- * performs zero deaths and clears nothing.
+ * registry release, publishes the Death record (with its Haskell action) for
+ * coordinator scheduling ahead of the synchronous newest-first C finalizers,
+ * and clears the holder fields at this safe point. An abort or a budget
+ * breach performs zero deaths and clears nothing.
  */
 public final class WeakTrace {
   /**
@@ -644,24 +644,31 @@ public final class WeakTrace {
         records.add(d);
       }
       // Delivery roots (Death records with triple + C backing) are transferred
-      // above, before this registry release. Sweep, then run the C finalizers
-      // newest-first through the narrow dispatchers.
+      // above, before this registry release. Sweep, publish the PassResult
+      // (with every Death record and Haskell action) BEFORE the C downcalls
+      // below, then run the C finalizers newest-first through the narrow
+      // dispatchers.
       Weak.sweepDead(claimed);
+      int liveSize = Weak.snapshotRegistry().size();
+      Weak.notePass(false, liveSize);
+      PassResult result = new PassResult(
+          false, null, rounds, marked.size(), claimed.size(), records, snap, censusRetained);
+      // D-164: the claimed Death records and their Haskell actions are
+      // published above, ahead of the C downcalls, so a throwing finalizer
+      // can never drop them; per-finalizer containment inside
+      // runCFinalizers keeps every remaining C finalizer running.
+      // Cf. Scheduler's finalizer-swallow: a dead weak's action never kills
+      // its neighbors.
       for (Death d : records) {
         try {
           Weak.runCFinalizers(d.cFinalizers);
         } catch (RuntimeException ignored) {
-          // D-164: a C finalizer downcall failure AFTER the claim must not
-          // drop the remaining deaths' C finalizers or their Haskell
-          // actions: the full records below still reach the coordinator for
-          // delivery. Cf. Scheduler's finalizer-swallow: a dead weak's
-          // action never kills its neighbors.
+          // D-164: defense in depth — per-finalizer containment inside
+          // runCFinalizers already kept every remaining finalizer running;
+          // the published records above still reach the coordinator.
         }
       }
-      int liveSize = Weak.snapshotRegistry().size();
-      Weak.notePass(false, liveSize);
-      return new PassResult(
-          false, null, rounds, marked.size(), claimed.size(), records, snap, censusRetained);
+      return result;
     } catch (UnsupportedRootException e) {
       return abort(weaks, e.getMessage());
     }
