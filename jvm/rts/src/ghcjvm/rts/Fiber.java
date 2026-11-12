@@ -429,6 +429,17 @@ public final class Fiber implements Stack {
     return reserve(words, refs, false);
   }
 
+  /**
+   * Whether the current segment banks already hold {@code words} word slots
+   * and {@code refs} reference slots, with no spill and no growth. W9-4
+   * {@code INDIRECTION -> Pap} shortcut headroom: when the slow path's peak
+   * need fits the current banks, no reserve along that path can spill the
+   * segment (see {@link Apply} for the peak table).
+   */
+  boolean currentSegmentHasRoom(int words, int refs) {
+    return wsp + words <= ws.length && rsp + refs <= rs.length;
+  }
+
   /** Shared reserve path; only ordinary reserve may install an underflow link. */
   private boolean reserve(int words, int refs, boolean allowSpill) {
     int needW = wsp + words;

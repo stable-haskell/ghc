@@ -71,13 +71,45 @@ public final class Apply {
    * hop bound also caps cyclic indirection chains; they fall back cleanly.
    *
    * <p>Requires the same async/checking discipline as {@link #drainGateOpen}
-   * plus non-mutating stack headroom for the {@code (wNeed, rNeed)} slots
-   * the slow path would have reserved: the check charges the prospective
-   * spill link pair ({@code +2} refs) unconditionally, so taking the shortcut
-   * implies the slow-path reserve would have succeeded and exact
-   * segment-spill / {@code STACK_OVERFLOW} behavior is preserved. Each
-   * resolved hop debits one fuel unit so repeated shortcuts cannot spin
-   * without yielding.
+   * plus non-mutating headroom for the slow path's <em>peak</em> reserve
+   * across every hop: {@code wNeed}/{@code rNeed} is the maximum, over hop 0
+   * (the multi-argument push) and every later hop (one popped apply frame
+   * plus the unary {@code enterThenApply*} reserve), of the additional slots
+   * each reserve needs beyond the entry depths. Both the current segment and
+   * the logical limit must hold the peak. When the peak fits the current
+   * banks, every slow-path reserve along the chain finds its need inside
+   * those banks: either the banks already exceed one segment (spilling is
+   * then disabled outright) or the need sits inside the segment too (so the
+   * spill trigger is false). The shared reserve path hence returns before
+   * spilling, and with a spill impossible the limit check charges no link
+   * pair — the plain depth-plus-peak check is exactly the slow path's worst
+   * case. A taken shortcut therefore implies the slow path would have
+   * reached the same {@link Pap} with no spill and no overflow; near the
+   * boundary we simply fall back (zero cost in normal execution, where
+   * segments hold at least 1024 slots). Each resolved hop debits one fuel
+   * unit so repeated shortcuts cannot spin without yielding.
+   *
+   * <p>Per-entry peaks (words, refs) beyond the entry depths, derived from
+   * the {@code f.reserve} calls in the two-argument push sites and in {@link
+   * #enterThenApplyWord}, {@link #enterThenApplyRef} and {@link
+   * #enterThenApplyVoid} (the final {@code Pap} steps reserve nothing):
+   * <ul>
+   *   <li>{@code applyWord} (1, 2): hop 0 reserves (1, 2); each later hop
+   *       pops its frame back to the entry depths and reserves (1, 2).</li>
+   *   <li>{@code applyRef} (0, 3): hop 0 reserves (0, 3); each later hop
+   *       pops its frame back to the entry depths and reserves (0, 3).</li>
+   *   <li>{@code applyVoid} (0, 1): hop 0 reserves (0, 1); each later hop
+   *       pops its frame back to the entry depths and reserves (0, 1).</li>
+   *   <li>{@code applyRR} (0, 5): hop 0 reserves (0, 4); each later hop
+   *       sits 2 refs above entry (one un-popped frame) and reserves
+   *       (0, 3).</li>
+   *   <li>{@code applyRW} (1, 4): hop 0 reserves (1, 3); each later hop
+   *       sits at words +1 / refs +1 and reserves (0, 3).</li>
+   *   <li>{@code applyWR} (1, 4): hop 0 reserves (1, 3); each later hop
+   *       sits at words +0 / refs +2 and reserves (1, 2).</li>
+   *   <li>{@code applyWW} (2, 3): hop 0 reserves (2, 2); each later hop
+   *       sits at words +1 / refs +1 and reserves (1, 2).</li>
+   * </ul>
    *
    * @return the resolved {@link Pap}, or {@code null} to take the slow path
    */
@@ -85,10 +117,12 @@ public final class Apply {
     if (!drainGateOpen(f)) {
       return null;
     }
-    // Non-mutating headroom for the slow-path reserve (public depths plus the
-    // package-private limit; the +2 refs cover a prospective spill link).
+    // Non-mutating peak headroom for the whole slow path: the logical limit
+    // must hold depth plus peak, and the current segment banks must hold the
+    // peak outright (then no hop can spill or grow; see the javadoc above).
     if (f.stackDepthWords() + wNeed > f.stackLimit()
-        || f.stackDepthRefs() + rNeed + 2 > f.stackLimit()) {
+        || f.stackDepthRefs() + rNeed > f.stackLimit()
+        || !f.currentSegmentHasRoom(wNeed, rNeed)) {
       return null;
     }
     Object cur = thunk;
@@ -447,7 +481,7 @@ public final class Apply {
    */
   public static int applyRR(Fiber f, Object fn, Object a0, Object a1) {
     if (fn instanceof Thunk thunk) {
-      Pap ind = resolveIndirectionPap(f, thunk, 0, 4);
+      Pap ind = resolveIndirectionPap(f, thunk, 0, 5);
       if (ind == null) {
         if (!f.reserve(0, 4)) {
           return f.reserveFailed();
@@ -495,7 +529,7 @@ public final class Apply {
    */
   public static int applyRW(Fiber f, Object fn, Object a0, long a1) {
     if (fn instanceof Thunk thunk) {
-      Pap ind = resolveIndirectionPap(f, thunk, 1, 3);
+      Pap ind = resolveIndirectionPap(f, thunk, 1, 4);
       if (ind == null) {
         if (!f.reserve(1, 3)) {
           return f.reserveFailed();
@@ -542,7 +576,7 @@ public final class Apply {
    */
   public static int applyWR(Fiber f, Object fn, long a0, Object a1) {
     if (fn instanceof Thunk thunk) {
-      Pap ind = resolveIndirectionPap(f, thunk, 1, 3);
+      Pap ind = resolveIndirectionPap(f, thunk, 1, 4);
       if (ind == null) {
         if (!f.reserve(1, 3)) {
           return f.reserveFailed();
@@ -589,7 +623,7 @@ public final class Apply {
    */
   public static int applyWW(Fiber f, Object fn, long a0, long a1) {
     if (fn instanceof Thunk thunk) {
-      Pap ind = resolveIndirectionPap(f, thunk, 2, 2);
+      Pap ind = resolveIndirectionPap(f, thunk, 2, 3);
       if (ind == null) {
         if (!f.reserve(2, 2)) {
           return f.reserveFailed();

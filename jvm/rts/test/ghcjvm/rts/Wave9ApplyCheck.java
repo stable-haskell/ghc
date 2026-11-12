@@ -79,6 +79,11 @@ public final class Wave9ApplyCheck {
       check("w9-ind-twoarg-ran", false, t.toString());
     }
     try {
+      indirectionSpillBoundary();
+    } catch (Throwable t) {
+      check("w9-ind-spill-ran", false, t.toString());
+    }
+    try {
       fastRuntimeBehavior();
     } catch (Throwable t) {
       check("w9-fastruntime-ran", false, t.toString());
@@ -176,6 +181,38 @@ public final class Wave9ApplyCheck {
     Thunk t1 = new Thunk(thunkInfo(name + "-outer"));
     t1.publish(t2);
     return t1;
+  }
+
+  /**
+   * Multi-hop chain {@code t1 -> t2 -> ... -> tn -> pap}, all links
+   * pre-published. Returns the thunks outer-first for the shortcut side,
+   * which must see every link already evaluated.
+   */
+  private static List<Thunk> evaluatedChainN(String name, Pap pap, int hops) {
+    if (hops < 1) {
+      throw new IllegalArgumentException("hops=" + hops);
+    }
+    List<Thunk> chain = new ArrayList<>();
+    Object next = pap;
+    for (int i = hops; i >= 1; i--) {
+      Thunk t = new Thunk(thunkInfo(name + "-" + i));
+      t.publish(next);
+      chain.add(0, t);
+      next = t;
+    }
+    return chain;
+  }
+
+  /** Multi-hop chain of fresh unevaluated thunks, outer-first, for the slow side. */
+  private static List<Thunk> freshChain(String name, int hops) {
+    if (hops < 1) {
+      throw new IllegalArgumentException("hops=" + hops);
+    }
+    List<Thunk> chain = new ArrayList<>();
+    for (int i = 1; i <= hops; i++) {
+      chain.add(new Thunk(thunkInfo(name + "-" + i)));
+    }
+    return chain;
   }
 
   private static boolean samePap(Pap a, Pap b) {
@@ -754,7 +791,9 @@ public final class Wave9ApplyCheck {
    * evaluation would have produced — entered, and each stacked {@link
    * ApplyFrame} is run exactly as the dispatcher would. The end state
    * (status, {@code r[0]}, {@code next}, register lanes, stack depths) is
-   * the oracle the shortcut must match.
+   * the oracle the shortcut must match. Genuinely single-hop only: multi-hop
+   * comparisons must use {@link #runSlowChainToCompletion}, which steps real
+   * chained indirections instead of collapsing to this 1-hop enter.
    */
   private static int runSlowToCompletion(Fiber f, Pap pap, int kind, long w, Object r) {
     Thunk thunk = new Thunk(thunkInfo("w9-slow"));
@@ -802,6 +841,121 @@ public final class Wave9ApplyCheck {
       st = f.topInfo().code.run(0, f);
     }
     return st;
+  }
+
+  /**
+   * Runs one single-argument head apply against {@code thunk}. Shared by the
+   * chained slow-path helpers so every entry funnels through the same call.
+   */
+  private static int applySlowHead(Fiber f, Thunk thunk, int kind, long w, Object r) {
+    if (kind == Apply.HEAD_WORD) {
+      return Apply.applyWord(f, thunk, w);
+    }
+    if (kind == Apply.HEAD_REF) {
+      return Apply.applyRef(f, thunk, r);
+    }
+    return Apply.applyVoid(f, thunk);
+  }
+
+  /** Two-argument analogue of {@link #applySlowHead}. */
+  private static int applySlowHeadTwoArg(
+      Fiber f, Thunk thunk, int which, Object a0r, long a0w, Object a1r, long a1w) {
+    if (which == 0) {
+      return Apply.applyRR(f, thunk, a0r, a1r);
+    }
+    if (which == 1) {
+      return Apply.applyRW(f, thunk, a0r, a1w);
+    }
+    if (which == 2) {
+      return Apply.applyWR(f, thunk, a0w, a1r);
+    }
+    return Apply.applyWW(f, thunk, a0w, a1w);
+  }
+
+  /**
+   * Runs stacked {@link ApplyFrame}s after a {@link Abi#RETURN}, stopping at
+   * the first {@link Abi#ENTER} (the next unevaluated thunk in a chain),
+   * {@link Abi#RAISE}/{@link Abi#FAULT}, or a drained stack.
+   */
+  private static int pumpFrames(Fiber f, int st) {
+    while (st == Abi.RETURN && f.stackDepthRefs() > 0 && isApplyFrame(f.topInfo())) {
+      st = f.topInfo().code.run(0, f);
+      if (st == Abi.ENTER) {
+        break;
+      }
+    }
+    return st;
+  }
+
+  /**
+   * Steps a {@code Thunk -> ... -> Pap} chain exactly as the dispatcher
+   * would: each thunk is entered once and each stacked {@link ApplyFrame}
+   * runs in turn. When {@code publishAsWeGo} every thunk starts unevaluated
+   * and is published to its successor (or {@code pap}) just before it is
+   * entered, so every intermediate hop performs the real unary slow-path
+   * reserve (including any segment spill it triggers); otherwise the chain
+   * is already published and hops are only entered. Returns the first
+   * {@link Abi#RAISE}/{@link Abi#FAULT}, else the drained end status.
+   */
+  private static int stepChain(Fiber f, List<Thunk> chain, Pap pap, boolean publishAsWeGo, int st) {
+    for (int i = 0; i < chain.size(); i++) {
+      if (st != Abi.ENTER) {
+        throw new AssertionError("chain stalled before hop " + i + ": " + st);
+      }
+      Thunk cur = chain.get(i);
+      if (publishAsWeGo) {
+        cur.publish(i + 1 < chain.size() ? chain.get(i + 1) : pap);
+      }
+      if (f.r[0] != cur) {
+        throw new AssertionError("chain diverged at hop " + i + ": r[0]=" + f.r[0]);
+      }
+      st = cur.enter(f);
+      st = pumpFrames(f, st);
+      if (st == Abi.RAISE || st == Abi.FAULT) {
+        return st;
+      }
+    }
+    return pumpFrames(f, st);
+  }
+
+  /**
+   * Multi-hop analogue of {@link #runSlowToCompletion}: the {@code hops}
+   * thunks start unevaluated and are published outer-to-inner as the chain is
+   * stepped, so intermediate hops take the genuine unary slow path instead
+   * of collapsing to a 1-hop {@code Thunk -> Pap} enter.
+   */
+  private static int runSlowChainToCompletion(
+      Fiber f, Pap pap, int kind, long w, Object r, int hops) {
+    List<Thunk> chain = freshChain("w9-slowchain", hops);
+    int st = applySlowHead(f, chain.get(0), kind, w, r);
+    if (st != Abi.ENTER) {
+      throw new AssertionError("slow chain did not ENTER: " + st);
+    }
+    return stepChain(f, chain, pap, true, st);
+  }
+
+  /** Multi-hop analogue of {@link #runSlowTwoArg}. */
+  private static int runSlowChainTwoArg(
+      Fiber f, Pap pap, int which, Object a0r, long a0w, Object a1r, long a1w, int hops) {
+    List<Thunk> chain = freshChain("w9-slowchain2", hops);
+    int st = applySlowHeadTwoArg(f, chain.get(0), which, a0r, a0w, a1r, a1w);
+    if (st != Abi.ENTER) {
+      throw new AssertionError("slow chain did not ENTER: " + st);
+    }
+    return stepChain(f, chain, pap, true, st);
+  }
+
+  /**
+   * Steps an already-published chain after the shortcut refused it (the head
+   * apply hence returned {@link Abi#ENTER} via the slow path). Used by the
+   * spill-boundary regressions to run the fast fiber's fallback to
+   * completion.
+   */
+  private static int stepPublishedChain(Fiber f, List<Thunk> chain, int st) {
+    if (st != Abi.ENTER) {
+      throw new AssertionError("published chain did not ENTER: " + st);
+    }
+    return stepChain(f, chain, null, false, st);
   }
 
   private static void compareEndStates(
@@ -897,7 +1051,7 @@ public final class Wave9ApplyCheck {
       Fiber fast = fiber();
       int stFast = Apply.applyRef(fast, evaluatedChain("w9-r2", pap), "a0");
       Fiber slow = fiber();
-      int stSlow = runSlowToCompletion(slow, pap, Apply.HEAD_REF, 0L, "a0");
+      int stSlow = runSlowChainToCompletion(slow, pap, Apply.HEAD_REF, 0L, "a0", 2);
       compareEndStates("w9-ind-r2hop", stFast, fast, stSlow, slow, 0, 0);
     }
     // applyRef saturated (arity 1), 1-hop.
@@ -947,7 +1101,7 @@ public final class Wave9ApplyCheck {
       Fiber fast = fiber();
       int stFast = Apply.applyVoid(fast, evaluatedChain("w9-v2", pap));
       Fiber slow = fiber();
-      int stSlow = runSlowToCompletion(slow, pap, Apply.HEAD_VOID, 0L, null);
+      int stSlow = runSlowChainToCompletion(slow, pap, Apply.HEAD_VOID, 0L, null, 2);
       compareEndStates("w9-ind-v2hop", stFast, fast, stSlow, slow, 0, 0);
     }
     // applyVoid saturated (arity 1), 1-hop.
@@ -1001,7 +1155,7 @@ public final class Wave9ApplyCheck {
       long fuelBefore = fast.fuel;
       int stFast = Apply.applyRR(fast, evaluatedChain("w9-rr2", pap), "a0", "a1");
       Fiber slow = fiber();
-      int stSlow = runSlowTwoArg(slow, pap, 0, "a0", 0L, "a1", 0L);
+      int stSlow = runSlowChainTwoArg(slow, pap, 0, "a0", 0L, "a1", 0L, 2);
       compareEndStates("w9-ind-rr2hop", stFast, fast, stSlow, slow, 0, 0);
       check("w9-ind-rr2hop-fuel", fast.fuel == fuelBefore - 2,
           "fuel=" + fast.fuel + " expected=" + (fuelBefore - 2));
@@ -1042,7 +1196,7 @@ public final class Wave9ApplyCheck {
       Fiber fast = fiber();
       int stFast = Apply.applyRW(fast, evaluatedChain("w9-rw2", pap), "a0", 11L);
       Fiber slow = fiber();
-      int stSlow = runSlowTwoArg(slow, pap, 1, "a0", 0L, null, 11L);
+      int stSlow = runSlowChainTwoArg(slow, pap, 1, "a0", 0L, null, 11L, 2);
       compareEndStates("w9-ind-rw2hop", stFast, fast, stSlow, slow, 0, 0);
     }
     // applyRW saturated (arity 2), 1-hop.
@@ -1071,7 +1225,7 @@ public final class Wave9ApplyCheck {
       Fiber fast = fiber();
       int stFast = Apply.applyWR(fast, evaluatedChain("w9-wr2", pap), 10L, "a1");
       Fiber slow = fiber();
-      int stSlow = runSlowTwoArg(slow, pap, 2, null, 10L, "a1", 0L);
+      int stSlow = runSlowChainTwoArg(slow, pap, 2, null, 10L, "a1", 0L, 2);
       compareEndStates("w9-ind-wr2hop", stFast, fast, stSlow, slow, 0, 0);
     }
     // applyWR saturated (arity 2), 1-hop.
@@ -1100,7 +1254,7 @@ public final class Wave9ApplyCheck {
       Fiber fast = fiber();
       int stFast = Apply.applyWW(fast, evaluatedChain("w9-ww2", pap), 10L, 11L);
       Fiber slow = fiber();
-      int stSlow = runSlowTwoArg(slow, pap, 3, null, 10L, null, 11L);
+      int stSlow = runSlowChainTwoArg(slow, pap, 3, null, 10L, null, 11L, 2);
       compareEndStates("w9-ind-ww2hop", stFast, fast, stSlow, slow, 0, 0);
     }
     // applyWW saturated (arity 2), 1-hop.
@@ -1122,6 +1276,128 @@ public final class Wave9ApplyCheck {
       Fiber slow = fiber();
       int stSlow = runSlowTwoArg(slow, pap, 3, null, 10L, null, 11L);
       compareEndStates("w9-ind-wwov", stFast, fast, stSlow, slow, 1, 0);
+    }
+  }
+
+  // ----------------------- INDIRECTION -> Pap: spill-boundary regressions
+
+  /**
+   * Fiber with 1024-slot banks and limit 1026, refs prefilled with inert
+   * padding to {@code depth}. The padding sits below every frame the test
+   * pushes; the boundary paths raise before any drain can reach it.
+   */
+  private static Fiber spillFiber(int depth) {
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1026, false, 1024);
+    if (!f.reserve(0, depth)) {
+      throw new AssertionError("prefill reserve failed: " + f.faultMessage());
+    }
+    for (int i = 0; i < depth; i++) {
+      f.pushR("w9-pad" + i);
+    }
+    if (f.stackDepthRefs() != depth) {
+      throw new AssertionError("prefill depth=" + f.stackDepthRefs());
+    }
+    return f;
+  }
+
+  /** Both sides must raise {@code STACK_OVERFLOW} at identical stack depths. */
+  private static void checkOverflowEquiv(
+      String name, int stFast, Fiber fast, int stSlow, Fiber slow) {
+    boolean overflowFast = stFast == Abi.RAISE
+        && fast.raised != null
+        && HsException.STACK_OVERFLOW.equals(fast.raised.tag());
+    boolean overflowSlow = stSlow == Abi.RAISE
+        && slow.raised != null
+        && HsException.STACK_OVERFLOW.equals(slow.raised.tag());
+    boolean depthsOk = fast.stackDepthWords() == slow.stackDepthWords()
+        && fast.stackDepthRefs() == slow.stackDepthRefs();
+    check(name, overflowFast && overflowSlow && depthsOk,
+        "fast(status=" + stFast + " tag=" + (fast.raised == null ? "null" : fast.raised.tag())
+            + " depths=" + fast.stackDepthWords() + "/" + fast.stackDepthRefs() + ")"
+            + " slow(status=" + stSlow + " tag=" + (slow.raised == null ? "null" : slow.raised.tag())
+            + " depths=" + slow.stackDepthWords() + "/" + slow.stackDepthRefs() + ")");
+  }
+
+  /**
+   * P2 (senior review): the old {@code (wNeed, rNeed + 2)} headroom check
+   * admitted multi-hop shortcuts whose slow path spills the segment at an
+   * intermediate unary hop and then exceeds {@code stackLimit}. Each case
+   * below pins the exact spill boundary for its entry: the fiber starts at
+   * the named ref depth with 1024-slot banks and limit 1026, so hop 0 fills
+   * the segment, one frame pops, and the intermediate unary reserve needs
+   * one slot past the segment (the spill link pair then lands one slot past
+   * the limit). The fixed headroom check must refuse the shortcut and fall
+   * back to the same slow path, so fast and slow agree exactly: {@link
+   * Abi#RAISE} with {@link HsException#STACK_OVERFLOW}.
+   */
+  private static void indirectionSpillBoundary() {
+    // applyRR at depth 1020: 1020 + 4 = 1024 fills the segment, one frame
+    // pops to 1022, and the intermediate applyRef reserve of 3 needs 1025:
+    // spill adds the link pair, 1022 + 3 + 2 = 1027 > 1026.
+    {
+      Info fun = funInfo("w9-spill-rr", 0, 3, 3);
+      Pap pap = Pap.ofFunction(fun);
+      Fiber fast = spillFiber(1020);
+      List<Thunk> chain = evaluatedChainN("w9-spill-rr", pap, 2);
+      int stFast = Apply.applyRR(fast, chain.get(0), "a0", "a1");
+      check("w9-spill-rr-refused", stFast == Abi.ENTER, "status=" + stFast);
+      if (stFast == Abi.ENTER) {
+        stFast = stepPublishedChain(fast, chain, stFast);
+      }
+      Fiber slow = spillFiber(1020);
+      int stSlow = runSlowChainTwoArg(slow, pap, 0, "a0", 0L, "a1", 0L, 2);
+      checkOverflowEquiv("w9-spill-rr", stFast, fast, stSlow, slow);
+    }
+    // applyRW at depth 1021: 1021 + 3 = 1024 fills the segment, the ref
+    // frame pops to 1022, and the applyRef reserve of 3 needs 1025: spill,
+    // 1022 + 3 + 2 = 1027 > 1026.
+    {
+      Info fun = funInfo("w9-spill-rw", 1, 2, 3);
+      Pap pap = Pap.ofFunction(fun);
+      Fiber fast = spillFiber(1021);
+      List<Thunk> chain = evaluatedChainN("w9-spill-rw", pap, 2);
+      int stFast = Apply.applyRW(fast, chain.get(0), "a0", 11L);
+      check("w9-spill-rw-refused", stFast == Abi.ENTER, "status=" + stFast);
+      if (stFast == Abi.ENTER) {
+        stFast = stepPublishedChain(fast, chain, stFast);
+      }
+      Fiber slow = spillFiber(1021);
+      int stSlow = runSlowChainTwoArg(slow, pap, 1, "a0", 0L, null, 11L, 2);
+      checkOverflowEquiv("w9-spill-rw", stFast, fast, stSlow, slow);
+    }
+    // applyWR at depth 1021: symmetric to applyRW via the word frame; the
+    // intermediate applyWord reserve of (1, 2) at refs 1023 needs 1025:
+    // spill, 1023 + 2 + 2 = 1027 > 1026.
+    {
+      Info fun = funInfo("w9-spill-wr", 2, 1, 3);
+      Pap pap = Pap.ofFunction(fun);
+      Fiber fast = spillFiber(1021);
+      List<Thunk> chain = evaluatedChainN("w9-spill-wr", pap, 2);
+      int stFast = Apply.applyWR(fast, chain.get(0), 10L, "a1");
+      check("w9-spill-wr-refused", stFast == Abi.ENTER, "status=" + stFast);
+      if (stFast == Abi.ENTER) {
+        stFast = stepPublishedChain(fast, chain, stFast);
+      }
+      Fiber slow = spillFiber(1021);
+      int stSlow = runSlowChainTwoArg(slow, pap, 2, null, 10L, "a1", 0L, 2);
+      checkOverflowEquiv("w9-spill-wr", stFast, fast, stSlow, slow);
+    }
+    // applyWW at depth 1022: 1022 + 2 = 1024 fills the segment, the word
+    // frame pops to 1023, and the applyWord reserve of (1, 2) needs 1025:
+    // spill, 1023 + 2 + 2 = 1027 > 1026.
+    {
+      Info fun = funInfo("w9-spill-ww", 3, 0, 3);
+      Pap pap = Pap.ofFunction(fun);
+      Fiber fast = spillFiber(1022);
+      List<Thunk> chain = evaluatedChainN("w9-spill-ww", pap, 2);
+      int stFast = Apply.applyWW(fast, chain.get(0), 10L, 11L);
+      check("w9-spill-ww-refused", stFast == Abi.ENTER, "status=" + stFast);
+      if (stFast == Abi.ENTER) {
+        stFast = stepPublishedChain(fast, chain, stFast);
+      }
+      Fiber slow = spillFiber(1022);
+      int stSlow = runSlowChainTwoArg(slow, pap, 3, null, 10L, null, 11L, 2);
+      checkOverflowEquiv("w9-spill-ww", stFast, fast, stSlow, slow);
     }
   }
 
