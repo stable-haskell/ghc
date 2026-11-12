@@ -150,7 +150,8 @@ public final class Thunk implements Blocker {
 
   private static final long[] EMPTY_WORDS = new long[0];
   private static final Object[] EMPTY_REFS = new Object[0];
-  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+  private static final boolean FAST_RUNTIME =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
   public Thunk(Info info) {
     this(info, EMPTY_WORDS, EMPTY_REFS, false);
@@ -197,9 +198,9 @@ public final class Thunk implements Blocker {
     } else {
       this.envShape = ENV_ARRAY;
       this.words =
-          words == null || words.length == 0 ? EMPTY_WORDS : (ALLOW_USER_FFI ? words : words.clone());
+          words == null || words.length == 0 ? EMPTY_WORDS : (FAST_RUNTIME ? words : words.clone());
       this.refs =
-          refs == null || refs.length == 0 ? EMPTY_REFS : (ALLOW_USER_FFI ? refs : refs.clone());
+          refs == null || refs.length == 0 ? EMPTY_REFS : (FAST_RUNTIME ? refs : refs.clone());
     }
     this.state = UNEVALUATED;
   }
@@ -400,8 +401,8 @@ public final class Thunk implements Blocker {
       this.r0 = r[0];
       this.envShape = ENV_W1R1;
     } else {
-      this.words = w.length == 0 ? EMPTY_WORDS : (ALLOW_USER_FFI ? w : w.clone());
-      this.refs = r.length == 0 ? EMPTY_REFS : (ALLOW_USER_FFI ? r : r.clone());
+      this.words = w.length == 0 ? EMPTY_WORDS : (FAST_RUNTIME ? w : w.clone());
+      this.refs = r.length == 0 ? EMPTY_REFS : (FAST_RUNTIME ? r : r.clone());
       this.envShape = ENV_ARRAY;
     }
   }
@@ -678,14 +679,30 @@ public final class Thunk implements Blocker {
     // INV-HEAP-002: the captured environment is semantically unreachable
     // once the indirection is published (reachability follows the payload
     // for INDIRECTION; gate primops refuse non-UNEVALUATED thunks), so
-    // release the arrays and the inline flat fields for the lifetime of
-    // this indirection cell.
+    // release the lanes the shape actually holds for the lifetime of this
+    // indirection cell. Flat shapes already alias the canonical empty
+    // arrays, so only their live inline fields are cleared.
+    switch (envShape) {
+      case ENV_EMPTY -> { }
+      case ENV_R1 -> r0 = null;
+      case ENV_R2 -> {
+        r0 = null;
+        r1 = null;
+      }
+      case ENV_W1 -> w0 = 0L;
+      case ENV_W1R1 -> {
+        w0 = 0L;
+        r0 = null;
+      }
+      default -> {
+        w0 = 0L;
+        r0 = null;
+        r1 = null;
+        words = EMPTY_WORDS;
+        refs = EMPTY_REFS;
+      }
+    }
     envShape = ENV_EMPTY;
-    w0 = 0L;
-    r0 = null;
-    r1 = null;
-    words = EMPTY_WORDS;
-    refs = EMPTY_REFS;
     wakeWaiters();
   }
 
@@ -800,6 +817,14 @@ public final class Thunk implements Blocker {
    * Synchronous unwind of an UPDATE frame (Goal 0007) and BH-1 owner-death
    * revert. CAS {@link #BLACKHOLE} back to {@link #UNEVALUATED} and wake
    * waiters so they retry enter. A lost CAS means already published.
+   *
+   * <p>D-180: when the stored payload is an {@link ApStack} (the thunk was
+   * claimed by {@link #enterIndirectee} over a published suspension, wiping
+   * the captured environment), the revert restores {@link #INDIRECTION} over
+   * the intact suspension instead of {@link #UNEVALUATED}: the next enter
+   * resumes the {@link ApStack} rather than re-running the body with a wiped
+   * environment. Waiters wake on both paths. The payload acquire pairs with
+   * the publisher's release (R3F-4); the revert CAS itself is volatile.
    */
   public void revertBlackhole() {
     // R3-6: clear the owner BEFORE the revert CAS. A late null after the
@@ -820,6 +845,17 @@ public final class Thunk implements Blocker {
     // Callers only revert thunks that are still claimed: the dead fiber's
     // UPDATE-frame sweep, and ThunkUpdate.unwind run by the owner."
     owner = null;
+    if (PAYLOAD.getAcquire(this) instanceof ApStack) {
+      // D-180: the claim ran over a published suspension (the captured
+      // environment was already wiped by publishApStack). Restore
+      // INDIRECTION over the intact ApStack so the next enter resumes it,
+      // and wake any parked waiters exactly like the UNEVALUATED path.
+      if (!STATE.compareAndSet(this, BLACKHOLE, INDIRECTION)) {
+        return;
+      }
+      wakeWaiters();
+      return;
+    }
     if (!STATE.compareAndSet(this, BLACKHOLE, UNEVALUATED)) {
       return;
     }
