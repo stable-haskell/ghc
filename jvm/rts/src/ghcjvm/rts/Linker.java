@@ -299,7 +299,14 @@ public final class Linker {
       }
       for (Object c : Json.arr(e.getValue().get("constructors"), "constructors")) {
         Map<String, Object> cm = Json.obj(c, "constructor");
-        String k = key(cm.get("id"));
+        // D-182: a missing constructor id must be Refused, never
+        // IllegalArgumentException from Json.render(null) — matching the
+        // binding-id check above.
+        Object constructorIdRaw = cm.get("id");
+        if (constructorIdRaw == null) {
+          throw new Refused("constructor in module " + e.getKey() + " is missing id");
+        }
+        String k = key(constructorIdRaw);
         List<Object> reps = Json.arr(cm.get("field_reps"), "field_reps");
         int tag = Json.num(cm.get("tag"), "tag");
         Info prior = constructors.get(k);
@@ -1635,7 +1642,13 @@ public final class Linker {
     map = new HashMap<>();
     for (Object d : Json.arr(manifests.get(module).get("static_defs"), "static_defs")) {
       Map<String, Object> dm = Json.obj(d, "static_def");
-      String dk = key(dm.get("id"));
+      // D-182: same missing-id refusal as constructors/bindings — a null id
+      // must be Refused, never IllegalArgumentException from Json.render.
+      Object staticDefIdRaw = dm.get("id");
+      if (staticDefIdRaw == null) {
+        throw new Refused("static definition in module " + module + " is missing id");
+      }
+      String dk = key(staticDefIdRaw);
       if (map.put(dk, dm) != null) {
         throw new Refused("duplicate static definition " + prettyKey(dk));
       }
@@ -1657,7 +1670,13 @@ public final class Linker {
     if (def == null) {
       throw new Refused("reachable binding " + prettyKey(k) + " is not a static constructor");
     }
-    String conKey = key(def.get("con"));
+    // D-182: a missing "con" must be Refused like any other malformed
+    // static definition, never IllegalArgumentException from Json.render.
+    Object conRaw = def.get("con");
+    if (conRaw == null) {
+      throw new Refused("static " + prettyKey(k) + " is missing its constructor");
+    }
+    String conKey = key(conRaw);
     Info info = constructors.get(conKey);
     List<Object> reps = constructorReps.get(conKey);
     if (info == null || reps == null) {
@@ -1728,7 +1747,13 @@ public final class Linker {
         resolved.add(StaticArg.label(name, what));
         continue;
       }
-      String ak = key(am.get("static"));
+      // D-182: a missing "static" reference must be Refused, never
+      // IllegalArgumentException from Json.render(null).
+      Object argStaticRaw = am.get("static");
+      if (argStaticRaw == null) {
+        throw new Refused("static " + prettyKey(k) + " has an arg without a static reference");
+      }
+      String ak = key(argStaticRaw);
       String argKind = Json.str(am.get("kind"), "kind");
       StaticArg resolvedArg;
       if (argKind.equals("constructor")) {
@@ -1960,7 +1985,7 @@ public final class Linker {
     boolean isFunction = what == null || "function".equals(what);
     boolean allowUserFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
     if (allowUserFfi && "data".equals(what) && name != null && !name.isEmpty()) {
-      return MallocOps.resolveLabel(name);
+      return resolveUserLabel(key, name);
     }
     if (isFunction) {
       if ("libdwPoolRelease".equals(name)) {
@@ -1972,7 +1997,7 @@ public final class Linker {
     }
     if (allowUserFfi && what == null && name != null && !name.isEmpty()) {
       if (MallocOps.findSymbolOpt(name).isPresent()) {
-        return MallocOps.resolveLabel(name);
+        return resolveUserLabel(key, name);
       }
     }
     if (allowUserFfi
@@ -1980,9 +2005,24 @@ public final class Linker {
         && !name.isEmpty()
         && !"enabled_capabilities".equals(name)
         && (isFunction || "data".equals(what))) {
-      return MallocOps.resolveLabel(name);
+      return resolveUserLabel(key, name);
     }
     throw new Refused("static " + prettyKey(key) + " names unknown label " + name);
+  }
+
+  /**
+   * D-169: user-FFI data/function label resolution. A missing native symbol
+   * surfaces from {@link MallocOps#resolveLabel} as {@code
+   * IllegalStateException}; link-time callers need the checked {@link
+   * Refused}, never the unchecked failure.
+   */
+  private static Object resolveUserLabel(String key, String name) throws Refused {
+    try {
+      return MallocOps.resolveLabel(name);
+    } catch (IllegalStateException e) {
+      throw new Refused(
+          "static " + prettyKey(key) + " names unknown label " + name);
+    }
   }
 
   private static long parseWord(String text) throws Refused {
@@ -2015,8 +2055,22 @@ public final class Linker {
     return UnitPaths.modulePrefix(unit, module);
   }
 
-  private static String key(Object id) {
-    return Json.render(id);
+  /**
+   * D-182: every manifest identity site (bindings, constructors,
+   * static_defs, imports, statics slots, con refs, arg static refs) funnels
+   * through here. A missing id ({@code null}) or a non-canonical id (which
+   * {@link Json#render} refuses with {@code IllegalArgumentException}) is a
+   * link {@link Refused}, never an unchecked exception.
+   */
+  private static String key(Object id) throws Refused {
+    if (id == null) {
+      throw new Refused("manifest missing or invalid id");
+    }
+    try {
+      return Json.render(id);
+    } catch (IllegalArgumentException e) {
+      throw new Refused("manifest missing or invalid id");
+    }
   }
 
   private static String pretty(Object id) {

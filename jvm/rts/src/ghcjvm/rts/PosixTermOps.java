@@ -178,7 +178,9 @@ public final class PosixTermOps {
       new Layout("linux-x86_64", 60, 12, 4, 17, 32, 144, 24, 4, 48, 88, 128, 22, 0, 2, 2, 8, 6, 5, 0, 8192);
 
   private static final Layout LINUX_AARCH64 =
-      new Layout("linux-aarch64", 60, 12, 4, 17, 32, 128, 16, 4, 48, 72, 128, 22, 0, 2, 2, 8, 6, 5, 0, 8192);
+      // D-183: st_mtime is the third 8-byte time field (st_mtim @ 88), not
+      // st_atim @ 72, under glibc's generic 128-byte struct stat.
+      new Layout("linux-aarch64", 60, 12, 4, 17, 32, 128, 16, 4, 48, 88, 128, 22, 0, 2, 2, 8, 6, 5, 0, 8192);
 
   /**
    * The pinned layout for this JVM. Refuses loudly on anything but a
@@ -254,7 +256,7 @@ public final class PosixTermOps {
     return layout().stSizeOff;
   }
 
-  /** D-054: the pinned {@code st_mtime} offset (Darwin 48, Linux x86_64 88, Linux aarch64 72). */
+  /** D-054/D-183: the pinned {@code st_mtime} offset (Darwin 48, Linux x86_64 88, Linux aarch64 88). */
   static int stMtimeOff() {
     return layout().stMtimeOff;
   }
