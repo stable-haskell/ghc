@@ -729,6 +729,23 @@ final class Codegen {
    * fail-closed behind this).
    */
   private static final int MAX_PROVEN_SKIPS = 8;
+  /**
+   * W8-3 P2: proven-WHNF inline dispatch additionally gates on dispatch
+   * shape. A 7-arm outer case of seven 1,000-arm inner cases used only 8
+   * skip-counts yet merged ~7,000 alternatives (~154 KiB) into one method.
+   * The count gate alone cannot see alternative fan-out, so the inline path
+   * also requires a conservative size check: at most this many alternatives
+   * in the inlined case, a bounded per-case node budget, and a cumulative
+   * per-method node budget (see {@link Method#inlinedWhnfNodes}). Normal
+   * loops/wrappers (1-2 alternatives, tiny bodies) always pass; huge
+   * multi-hundred-arm switches fall back to {@code enterThenCase} return
+   * blocks so every method stays far under 64 KiB.
+   */
+  private static final int MAX_PROVEN_ALTS = 16;
+  /** Per-case shallow node budget for one proven-WHNF inline dispatch. */
+  private static final int MAX_PROVEN_CASE_NODES = 120;
+  /** Cumulative shallow node budget for proven-WHNF dispatches in one method. */
+  private static final int MAX_PROVEN_METHOD_NODES = 400;
 
   /**
    * W8-3: carry proven-WHNF status across a block boundary. The target
@@ -736,16 +753,138 @@ final class Codegen {
    * restored locals, join/function free variables), so a value proven
    * WHNF in {@code from} stays proven in {@code to}. Only exact recorded
    * slots propagate; formals and fresh results are never marked here.
+   *
+   * <p>P1: deferred {@code spec.body} lambdas MUST NOT call this overload:
+   * it reads the mutable {@code from.knownWhnf} lazily when the block body
+   * later runs, after the enclosing method may have marked further slots
+   * (notably a recursive {@code letrec} knot-tying {@code Con} that
+   * overwrites its outer slot only AFTER sibling thunk/{@code Pap} envs
+   * captured the pre-knot {@code Thunk} holder). Every deferred site
+   * snapshots {@code Set.copyOf(from.knownWhnf)} eagerly at emission and
+   * calls {@link #propagateWhnf(Set, Method, Map, Iterable)} instead.
    */
   private static void propagateWhnf(Method from, Method to, Map<String, Local> outerLocals,
       Iterable<Ident> ids) {
+    propagateWhnf(Set.copyOf(from.knownWhnf), to, outerLocals, ids);
+  }
+
+  /**
+   * P1: snapshot overload for deferred block bodies. {@code whnfAtCapture}
+   * is an immutable copy taken eagerly at the exact emission point where the
+   * block's inputs/saves/captures are read from the enclosing method's
+   * slots. Membership is tested against the snapshot, never against a
+   * mutable set that later knot-tying or later lets may extend.
+   */
+  private static void propagateWhnf(Set<Local> whnfAtCapture, Method to,
+      Map<String, Local> outerLocals, Iterable<Ident> ids) {
     for (Ident v : ids) {
       Local outer = outerLocals.get(v.key());
       Local inner = to.locals.get(v.key());
-      if (outer != null && inner != null && from.knownWhnf.contains(outer)) {
+      if (outer != null && inner != null && whnfAtCapture.contains(outer)) {
         to.knownWhnf.add(inner);
       }
     }
+  }
+
+  /**
+   * P2: shallow cost of one proven-WHNF candidate dispatch. Counts the case
+   * header plus every alternative's binders plus a depth-limited expression
+   * cost for each right-hand side. Nested {@code CaseE} right-hand sides
+   * contribute only their own header plus alternative count (not their
+   * transitive bodies): those bodies are budgeted separately when (and if)
+   * they inline in the same method via the cumulative
+   * {@link Method#inlinedWhnfNodes} budget. Returns {@code budget + 1} as
+   * soon as the count exceeds {@code budget} (fail-closed, no overflow).
+   */
+  private static int provenCaseCost(CaseE c, int budget) {
+    int n = 1 + c.alts().size();
+    if (n > budget) {
+      return budget + 1;
+    }
+    for (Alt a : c.alts()) {
+      n += a.binders().size();
+      if (n > budget) {
+        return budget + 1;
+      }
+      n += provenExprCost(a.rhs(), budget - n, 3);
+      if (n > budget) {
+        return budget + 1;
+      }
+    }
+    return n;
+  }
+
+  /** P2: depth-limited expression cost; nested cases count shallowly. */
+  private static int provenExprCost(Expr e, int budget, int depth) {
+    if (budget < 0) {
+      return budget;
+    }
+    if (depth <= 0) {
+      return 1;
+    }
+    if (e instanceof LitE || e instanceof ConE || e instanceof App) {
+      return 1;
+    }
+    if (e instanceof OpE) {
+      return 1;
+    }
+    if (e instanceof TickE t) {
+      return provenExprCost(t.body(), budget, depth);
+    }
+    if (e instanceof LetE l) {
+      int n = 1 + l.binds().size();
+      if (n > budget) {
+        return budget + 1;
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof ConRhs con) {
+          n += 1 + con.args().size();
+        } else if (b.rhs() instanceof Closure) {
+          n += 2;
+        } else {
+          n += 1;
+        }
+        if (n > budget) {
+          return budget + 1;
+        }
+      }
+      int body = provenExprCost(l.body(), budget - n, depth - 1);
+      n += body;
+      return n > budget ? budget + 1 : n;
+    }
+    if (e instanceof CaseE inner) {
+      // Shallow: this nested dispatch is budgeted on its own if it inlines.
+      int n = 1 + inner.alts().size();
+      return n > budget ? budget + 1 : n;
+    }
+    return budget + 1;
+  }
+
+  /**
+   * P2: whether a statically proven scrutinee may dispatch inline in this
+   * method. Requires the skip-count budget AND the shape budgets: at most
+   * {@link #MAX_PROVEN_ALTS} alternatives, a per-case shallow cost within
+   * {@link #MAX_PROVEN_CASE_NODES}, and a cumulative per-method cost within
+   * {@link #MAX_PROVEN_METHOD_NODES}. On success the caller charges
+   * {@code m.provenSkips} and {@code m.inlinedWhnfNodes}; on failure the
+   * caller falls back to {@code enterThenCase} (or the W3-1 inline path).
+   */
+  private static boolean allowProvenSkip(CaseE c, Method m, int[] costOut) {
+    if (m.provenSkips >= MAX_PROVEN_SKIPS) {
+      return false;
+    }
+    if (c.alts().size() > MAX_PROVEN_ALTS) {
+      return false;
+    }
+    int cost = provenCaseCost(c, MAX_PROVEN_CASE_NODES);
+    if (cost > MAX_PROVEN_CASE_NODES) {
+      return false;
+    }
+    if (m.inlinedWhnfNodes + cost > MAX_PROVEN_METHOD_NODES) {
+      return false;
+    }
+    costOut[0] = cost;
+    return true;
   }
 
   /**
@@ -928,6 +1067,14 @@ final class Codegen {
     final Set<Local> knownWhnf = Collections.newSetFromMap(new IdentityHashMap<>());
     /** Number of proven-WHNF skips already emitted into this method. */
     int provenSkips = 0;
+    /**
+     * P2: cumulative shallow node cost of proven-WHNF dispatches inlined
+     * into this method. Each successful {@link Codegen#allowProvenSkip}
+     * charges its case cost here; once the cumulative budget
+     * ({@link Codegen#MAX_PROVEN_METHOD_NODES}) is reached, further proven
+     * cases fall back to {@code enterThenCase} return blocks.
+     */
+    int inlinedWhnfNodes = 0;
     /**
      * True when this block method's entire body (across all branches) fits
      * the W4-1 direct-call frame budget: at most {@link
@@ -2538,6 +2685,9 @@ final class Codegen {
     cb.ireturn();
     List<Ident> wordList = List.copyOf(words);
     List<Ident> refList = List.copyOf(refs);
+    // P1: snapshot WHNF eagerly: the spill restores the exact pushed values;
+    // later lets in m must not leak into the resume's WHNF set.
+    Set<Local> spillWhnf = Set.copyOf(m.knownWhnf);
     spec.body = scb -> guarded(() -> {
       Method rm = new Method(scb, joins, fns, known);
       rm.zeroWidth.addAll(outerZero);
@@ -2563,7 +2713,8 @@ final class Codegen {
         scb.lstore(l.slot());
       }
       // W8-3: spilled live values are unchanged; carry their WHNF status.
-      propagateWhnf(m, rm, outerLocals, live);
+      // P1: snapshot taken at spill emission (spillWhnf), not m's later set.
+      propagateWhnf(spillWhnf, rm, outerLocals, live);
       letInline(let, k, rm);
     });
     return true;
@@ -2621,8 +2772,17 @@ final class Codegen {
             m.cb.dup_x1();
             m.cb.invokevirtual(CD_THUNK, "publish", MethodTypeDesc.of(CD_void, CD_Object));
             m.cb.astore(l.slot());
-            // W8-3 Cause A: the slot now holds the fresh Con directly (the
-            // published holder is discarded); it is never a Thunk.
+            // W8-3 Cause A (P1): the slot now holds the fresh Con directly
+            // (stack before publish is [holder, Con]; dup_x1 + publish
+            // consumes both and leaves [Con]; astore writes the Con). The
+            // holder object itself is updated to an INDIRECTION Thunk, but
+            // the JVM local no longer names it, so ONLY this outer slot is
+            // WHNF. Sibling thunk/Pap envs filled BEFORE this publish still
+            // name the holder Thunk object: their deferred bodies snapshot
+            // pre-knot WHNF (thunkWhnf/papWhnf) and correctly do NOT inherit
+            // WHNF for the captured constructor. SSA: m.alloc/m.bind always
+            // mint fresh slots (m.next++); this knot overwrite is the sole
+            // store to an already-live slot, and it stores WHNF.
             m.knownWhnf.add(l);
           } else {
             Local l = m.bind(b.binder());
@@ -2689,6 +2849,9 @@ final class Codegen {
       Map<String, LocalFn> fnsForBody = new HashMap<>(m.fns);
       LocalFunctions known = m.known;
       boolean allowInline = m.allowInlineCase && m.inlinedCases == 0;
+      // P1: snapshot WHNF with the outerLocals copy: later lets in m (after
+      // this join group) must not leak into the join body's WHNF set.
+      Set<Local> joinWhnf = Set.copyOf(m.knownWhnf);
       spec.body = cb -> guarded(() -> {
         Method jm = new Method(cb, joinsForBody, fnsForBody, known);
         jm.allowInlineCase = allowInline;
@@ -2711,7 +2874,8 @@ final class Codegen {
           loadParam(cb, l, c);
         }
         // W8-3: join free variables carry the same values; keep WHNF status.
-        propagateWhnf(m, jm, outerLocals, freeList);
+        // P1: snapshot joinWhnf taken at join emission.
+        propagateWhnf(joinWhnf, jm, outerLocals, freeList);
         if (let.rec()) {
           // W3-2: a recursive join body loops inside this method. The
           // backedge stays a goto to the head: W3-1 inline splits inside
@@ -2740,6 +2904,10 @@ final class Codegen {
           Local l = m.bind(b.binder());
           m.cb.invokestatic(CD_THUNK, "linkHolder", MethodTypeDesc.of(CD_THUNK));
           m.cb.astore(l.slot());
+          // P1: the placeholder is a Thunk holder, never WHNF. Fresh slots
+          // start absent from knownWhnf; remove defensively so a reused
+          // Local object can never be mistaken for a direct Con.
+          m.knownWhnf.remove(l);
         }
         continue;
       }
@@ -2790,6 +2958,11 @@ final class Codegen {
     Map<String, Local> outerLocals = new HashMap<>(m.locals);
     Map<String, Rep> outerReps = new HashMap<>(m.repEnv);
     LocalFunctions known = m.known;
+    // P1: snapshot WHNF with the outerLocals copy. Local-function bodies run
+    // later; sibling thunk/Pap/Con slots allocated after this point (and the
+    // recursive Con knot) must not leak in. Only values already proven WHNF
+    // at this emission point propagate.
+    Set<Local> funWhnf = Set.copyOf(m.knownWhnf);
     for (int i = 0; i < fns.size(); i++) {
       Bind b = fns.get(i);
       Closure cl = (Closure) b.rhs();
@@ -2829,7 +3002,8 @@ final class Codegen {
           extra.add(l);
         }
         // W8-3: lifted free variables carry the same values; keep WHNF status.
-        propagateWhnf(m, fm, outerLocals, fn.lifted());
+        // P1: snapshot funWhnf taken at function-group emission.
+        propagateWhnf(funWhnf, fm, outerLocals, fn.lifted());
         fm.loopHead = cb.newLabel();
         fm.loopFunction = b.binder().id();
         fm.loopParams = params;
@@ -2942,6 +3116,10 @@ final class Codegen {
       }
       if (!let.rec() && isSmallFlatShape(words.size(), refs.size())) {
         emitFlatThunkAlloc(cb, p, words, refs, envLocals);
+        // P1: flat factories still build a Thunk object: never WHNF.
+        if (p.slot() != null) {
+          m.knownWhnf.remove(p.slot());
+        }
         plans.set(i, new ThunkPlan(p.bind(), p.spec(), p.slot(), p.free(), true));
       } else {
         cb.new_(CD_THUNK);
@@ -2949,6 +3127,13 @@ final class Codegen {
         infoLoad(p.spec().label).accept(cb);
         cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
         cb.astore(p.slot().slot());
+        // P1: Thunk slots never hold WHNF (not even after evaluation: the
+        // slot still names the Thunk object; the entered path must ENTER).
+        // Remove defensively so a later knot-tie of a different binding
+        // reusing this Local object cannot inherit WHNF status.
+        if (p.slot() != null) {
+          m.knownWhnf.remove(p.slot());
+        }
         // `new Thunk(info)` already initializes the empty environment, so a
         // capture-free plan needs no fill even in a recursive group.
         boolean filled = words.isEmpty() && refs.isEmpty();
@@ -2972,6 +3157,12 @@ final class Codegen {
       spec.wordArgs = lanes[0];
       spec.refArgs = lanes[1];
       List<Ident> freeList = p.free();
+      // P1: snapshot WHNF eagerly at thunk emission. In a recursive letrec
+      // this precedes the Con knot-tying publish: a sibling Con slot still
+      // holds its Thunk holder here, so it is (correctly) absent from the
+      // snapshot even though m.knownWhnf will contain it later. Never read
+      // m.knownWhnf lazily inside the deferred body.
+      Set<Local> thunkWhnf = Set.copyOf(m.knownWhnf);
       spec.body = cb -> guarded(() -> {
         Method tm = new Method(cb, Map.of(), fnsForBody, known);
         Counter c = new Counter();
@@ -2983,7 +3174,8 @@ final class Codegen {
           loadParam(cb, l, c);
         }
         // W8-3: captured free variables carry the same values; keep WHNF status.
-        propagateWhnf(m, tm, envLocals, freeList);
+        // P1: snapshot thunkWhnf taken at thunk emission (pre-knot).
+        propagateWhnf(thunkWhnf, tm, envLocals, freeList);
         expr(cl.body(), new Tail(), tm);
       });
     }
@@ -3208,6 +3400,12 @@ final class Codegen {
       spec.refArgs = lanes[1];
       spec.formalArity = formals.size();
       List<Ident> freeList = p.free();
+      // P1: snapshot WHNF eagerly at Pap emission. This runs after every
+      // sibling Pap is allocated (all Pap slots already WHNF) but before the
+      // recursive Con knot-tying publish, so sibling Paps propagate while a
+      // sibling Con holder (still a Thunk) correctly does not. Never read
+      // m.knownWhnf lazily inside the deferred body.
+      Set<Local> papWhnf = Set.copyOf(m.knownWhnf);
       spec.body = cb -> guarded(() -> {
         Method fm = new Method(cb, Map.of(), fnsForBody, known);
         Counter c = new Counter();
@@ -3221,7 +3419,8 @@ final class Codegen {
           captured.add(l);
         }
         // W8-3: captured free variables carry the same values; keep WHNF status.
-        propagateWhnf(m, fm, envLocals, freeList);
+        // P1: snapshot papWhnf taken at Pap emission (pre-knot).
+        propagateWhnf(papWhnf, fm, envLocals, freeList);
         List<Local> params = new ArrayList<>();
         for (Binder a : formals) {
           Local l = fm.bind(a);
@@ -4894,6 +5093,9 @@ final class Codegen {
     Map<String, Join> joins = new HashMap<>(m.joins);
     Map<String, LocalFn> fns = new HashMap<>(m.fns);
     LocalFunctions known = m.known;
+    // P1: snapshot WHNF with the outerLocals copy: the return restores the
+    // exact spilled values; later emission in m must not leak in.
+    Set<Local> dataToTagWhnf = Set.copyOf(m.knownWhnf);
     spec.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
       cb.aload(1);
@@ -4924,7 +5126,8 @@ final class Codegen {
       Local value = rm.alloc(true);
       loadParam(cb, value, ctr);
       // W8-3: restored saved locals carry the same values; keep WHNF status.
-      propagateWhnf(m, rm, outerLocals, saved);
+      // P1: snapshot dataToTagWhnf taken at block emission.
+      propagateWhnf(dataToTagWhnf, rm, outerLocals, saved);
       cb.aload(value.slot());
       cb.checkcast(CD_CON);
       cb.getfield(CD_CON, "info", CD_INFO);
@@ -5422,6 +5625,9 @@ final class Codegen {
     Map<String, Join> joins = new HashMap<>(m.joins);
     Map<String, LocalFn> fns = new HashMap<>(m.fns);
     LocalFunctions known = m.known;
+    // P1: snapshot WHNF with the outerLocals copy: the resume restores the
+    // exact spilled values; later emission in m must not leak in.
+    Set<Local> enterWhnf = Set.copyOf(m.knownWhnf);
     spec.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
       cb.aload(1);
@@ -5463,7 +5669,8 @@ final class Codegen {
       // inline with no return block at all (word-bitops:wrapper with a
       // let-bound second box). Saved locals carry the same Haskell values,
       // so their WHNF status propagates to the restored slots.
-      propagateWhnf(m, rm, outerLocals, saved);
+      // P1: snapshot enterWhnf taken at enter emission.
+      propagateWhnf(enterWhnf, rm, outerLocals, saved);
       rm.allowInlineCase = false;
       bindAndDispatch(c, vals, outer, rm, true);
     });
@@ -5541,19 +5748,27 @@ final class Codegen {
       Val target = vals.get(0);
       // W8-3 Cause A: statically proven WHNF (direct ConE scrutinee, or a
       // slot recorded in knownWhnf: let-bound Con/Pap or an evaluated case
-      // binder — never a Thunk). ENTER is unnecessary: dispatch inline with
-      // entered=true. No slow path is emitted at all, so neither tail
-      // position nor allocatesNoBlocks gates this; the per-method proven
-      // budget bounds dispatch-header growth (no BlockSpec duplication).
+      // binder — never a Thunk, not even an evaluated Thunk indirection,
+      // because the entered path casts directly to Con). ENTER is
+      // unnecessary: dispatch inline with entered=true. No slow path is
+      // emitted at all, so neither tail position nor allocatesNoBlocks
+      // gates this; the per-method proven skip-count budget PLUS the
+      // alternative-count and shallow/cumulative AST budgets bound
+      // dispatch-header growth (no BlockSpec duplication), so huge
+      // multi-hundred-arm switches fall back to enterThenCase return blocks.
       // INV-STACK-001..005: locals stay intact, every path ireturns, and no
       // unique live state hides in Java locals (the value is already WHNF,
       // so skipping ENTER crosses no safe point that pending work needs).
       boolean staticWhnf = c.scrut() instanceof ConE
           || (target.local() != null && m.knownWhnf.contains(target.local()));
-      if (staticWhnf && m.provenSkips < MAX_PROVEN_SKIPS) {
-        m.provenSkips++;
-        bindAndDispatch(c, vals, outer, m, true);
-        return;
+      if (staticWhnf) {
+        int[] whnfCost = new int[1];
+        if (allowProvenSkip(c, m, whnfCost)) {
+          m.provenSkips++;
+          m.inlinedWhnfNodes += whnfCost[0];
+          bindAndDispatch(c, vals, outer, m, true);
+          return;
+        }
       }
       if (m.canInlineCase(c, outer)) {
         // W3-1: evaluated-scrutinee fast path. A scrutinee that is already
@@ -5889,6 +6104,9 @@ final class Codegen {
     int returnBase = 2 + 2 * saved.size() + 2 * results.size();
     boolean returnSmallFrame =
         returnBase <= 16 && contSlotUpperBound(k, DIRECT_CALL_MAX_LOCALS - returnBase) >= 0;
+    // P1: snapshot WHNF with the outerLocals copy: the resume restores the
+    // exact spilled values; later emission in m must not leak in.
+    Set<Local> returnWhnf = Set.copyOf(m.knownWhnf);
     spec.body = cb -> guarded(() -> {
       Method rm = new Method(cb, joins, fns, known);
       rm.smallFrame = returnSmallFrame;
@@ -5925,7 +6143,8 @@ final class Codegen {
       }
       // W8-3: restored saved locals carry the same values; keep WHNF status
       // so a proven case resuming here skips its ENTER (Cause C).
-      propagateWhnf(m, rm, outerLocals, saved);
+      // P1: snapshot returnWhnf taken at call emission.
+      propagateWhnf(returnWhnf, rm, outerLocals, saved);
       switch (k) {
         case Scrut s -> bindAndDispatch(s.caseE(), vals, s.outer(), rm);
         case ToBlock tb -> transfer(tb.label(), vals, tb.free(), rm, Abi.CONTINUE);

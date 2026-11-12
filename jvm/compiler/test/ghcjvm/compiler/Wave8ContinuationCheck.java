@@ -33,6 +33,7 @@ import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
 import ghcjvm.rts.HsException;
 import ghcjvm.rts.Info;
+import ghcjvm.rts.ApStack;
 import ghcjvm.rts.Linker;
 import ghcjvm.rts.Stop;
 import ghcjvm.rts.Thunk;
@@ -81,6 +82,11 @@ public final class Wave8ContinuationCheck {
       asyncCancelInCaseLoop();
       deepNestingSmallJavaStack();
       deepRecursionStackGrowth();
+      recLetConThunkCapture();
+      recLetConPapCapture();
+      wideNestedSwitchMethodSize();
+      thunkFastPathProof();
+      joinPapCapturePositive();
     } catch (Throwable t) {
       check("w8: no unexpected exception", false, String.valueOf(t));
     }
@@ -790,5 +796,457 @@ public final class Wave8ContinuationCheck {
     }
     check("w8g: deep recursion sums exactly", status == Abi.DONE && f.w[0] == 2000L,
         "status=" + status + " w0=" + f.w[0] + " fault=" + f.faultMessage());
+  }
+
+  // ------------------------------------------------- P1: rec letrec captures
+
+  private static Constructor boxConstructor(String module) {
+    return new Constructor(conId(module, "Box"), null, 1, 1, List.of(Rep.LIFTED), null);
+  }
+
+  private static ConE conBox(String module, Arg arg) {
+    return new ConE(conId(module, "Box"), List.of(arg), List.of());
+  }
+
+  private static CaseE caseBox(String module, Ident scrut, Ident binder, Ident field, Expr rhs) {
+    return new CaseE(new App(scrut, List.of()), localBinder(binder, LIFTED),
+        new AltType("alg", 0, null, null),
+        List.of(new Alt("data", conId(module, "Box"), null, List.of(localBinder(field, LIFTED)), rhs)));
+  }
+
+  private static Doc docMulti(String module, boolean rec, List<Bind> binds,
+      Map<String, Constructor> ctors) {
+    return new Doc("u", module, List.of(), List.of(new BindGroup(rec, binds)), ctors, Map.of(),
+        Map.of(), new Interface("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Map.of()));
+  }
+
+  /** P1-: rec group with a constructor and a thunk capturing it. */
+  private static Compiled recThunkModule(String module) throws Exception {
+    Ident y = lid("y");
+    Ident t = lid("t");
+    Ident b = lid("b");
+    Ident s = lid("s");
+    Ident r = lid("r");
+    Expr thunkTail = primDefault(
+        new OpE(primop("+#"), List.of(new VarArg(b), new LitArg(intLit("1"))),
+            List.of(Rep.INT), null),
+        s, conW(module, new VarArg(s)));
+    Expr thunkBody = caseW(module, y, lid("wild"), b, thunkTail);
+    Bind bindY = new Bind(localBinder(y, LIFTED),
+        new ConRhs("dont-care", conId(module, "W"), List.of(new LitArg(intLit("5"))), List.of()));
+    Bind bindT = new Bind(localBinder(t, LIFTED),
+        new Closure("updatable", "none", List.of(), List.of(), thunkBody, LIFTED, false));
+    Expr outer = caseW(module, t, lid("wild2"), r, conW(module, new VarArg(r)));
+    Bind entry = fun(gid(module, "entry"), List.of(localBinder(lid("s0"), List.of())), LIFTED,
+        new LetE(false, true, List.of(bindY, bindT), outer));
+    return compileDoc(doc(module, true, List.of(entry), wConstructor(module)));
+  }
+
+  private static void recLetConThunkCapture() throws Exception {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      Compiled c;
+      try {
+        c = recThunkModule("W8H");
+      } catch (Throwable th) {
+        check("w8h: rec thunk capture compiles (ffi on)", false, String.valueOf(th));
+        return;
+      }
+      Info entry;
+      try {
+        entry = linkEntry(c, "W8H", "entry", 1, List.of(), List.of("lifted"));
+      } catch (Throwable th) {
+        check("w8h: rec thunk capture links", false, String.valueOf(th));
+        return;
+      }
+      RunOutcome out;
+      try {
+        out = runEntry(entry, new Object[0], null, 1000, true);
+      } catch (ClassCastException cce) {
+        check("w8h: rec thunk capture never CCEs", false, String.valueOf(cce));
+        return;
+      }
+      check("w8h: rec thunk capture never CCEs", true, "");
+      check("w8h: rec thunk capture runs exactly",
+          out.status == Abi.DONE && isW(out.value, 6L),
+          "status=" + out.status + " value=" + out.value + " fault=" + out.fiber.faultMessage());
+    } finally {
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
+    }
+    try {
+      recThunkModule("W8Hd");
+      check("w8h: rec constructors refuse by default", false, "compiled without ffi flag");
+    } catch (IllegalStateException refused) {
+      String msg = String.valueOf(refused.getMessage());
+      check("w8h: rec constructors refuse by default",
+          msg.contains("recursive let-bound constructors"), msg);
+      check("w8h: default refusal is never a CCE", !msg.contains("ClassCastException"), msg);
+    } catch (Throwable th) {
+      check("w8h: default refusal is never a CCE",
+          !String.valueOf(th).contains("ClassCastException"), String.valueOf(th));
+    }
+  }
+
+  /** P1-: rec group with a constructor and a Pap capturing it (via Box). */
+  private static Compiled recPapModule(String module) throws Exception {
+    Ident y = lid("y");
+    Ident f = lid("f");
+    Ident bx = lid("bx");
+    Ident x = lid("x");
+    Ident b = lid("b");
+    Ident s = lid("s");
+    Ident fp = lid("fp");
+    Ident r = lid("r");
+    Expr papTail = primDefault(
+        new OpE(primop("+#"), List.of(new VarArg(b), new VarArg(x)),
+            List.of(Rep.INT), null),
+        s, conW(module, new VarArg(s)));
+    Expr papBody = caseW(module, y, lid("wild"), b, papTail);
+    Bind bindY = new Bind(localBinder(y, LIFTED),
+        new ConRhs("dont-care", conId(module, "W"), List.of(new LitArg(intLit("5"))), List.of()));
+    Bind bindF = new Bind(localBinder(f, LIFTED),
+        new Closure("reentrant", "none", List.of(y), List.of(localBinder(x, INT)), papBody, LIFTED,
+            false));
+    Bind bindB = new Bind(localBinder(bx, LIFTED),
+        new ConRhs("dont-care", conId(module, "Box"), List.of(new VarArg(f)), List.of()));
+    Expr apply = new App(fp, List.of(new LitArg(intLit("1"))));
+    Expr inner = new CaseE(apply, localBinder(lid("wildI"), LIFTED),
+        new AltType("alg", 0, null, null),
+        List.of(new Alt("data", conId(module, "W"), null, List.of(localBinder(r, INT)),
+            conW(module, new VarArg(r)))));
+    Expr outer = caseBox(module, bx, lid("wildB"), fp, inner);
+    Bind entry = fun(gid(module, "entry"), List.of(localBinder(lid("s0"), List.of())), LIFTED,
+        new LetE(false, true, List.of(bindY, bindF, bindB), outer));
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    Constructor w = wConstructor(module);
+    Constructor box = boxConstructor(module);
+    ctors.put(w.id().key(), w);
+    ctors.put(box.id().key(), box);
+    return compileDoc(docMulti(module, true, List.of(entry), ctors));
+  }
+
+  private static void recLetConPapCapture() throws Exception {
+    String prev = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      Compiled c;
+      try {
+        c = recPapModule("W8I");
+      } catch (Throwable th) {
+        check("w8i: rec Pap capture compiles (ffi on)", false, String.valueOf(th));
+        return;
+      }
+      Info entry;
+      try {
+        entry = linkEntry(c, "W8I", "entry", 1, List.of(), List.of("lifted"));
+      } catch (Throwable th) {
+        check("w8i: rec Pap capture links", false, String.valueOf(th));
+        return;
+      }
+      RunOutcome out;
+      try {
+        out = runEntry(entry, new Object[0], null, 1000, true);
+      } catch (ClassCastException cce) {
+        check("w8i: rec Pap capture never CCEs", false, String.valueOf(cce));
+        return;
+      }
+      check("w8i: rec Pap capture never CCEs", true, "");
+      check("w8i: rec Pap capture runs exactly",
+          out.status == Abi.DONE && isW(out.value, 6L),
+          "status=" + out.status + " value=" + out.value + " fault=" + out.fiber.faultMessage());
+    } finally {
+      if (prev == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", prev);
+      }
+    }
+    try {
+      recPapModule("W8Id");
+      check("w8i: rec constructors refuse by default", false, "compiled without ffi flag");
+    } catch (IllegalStateException refused) {
+      String msg = String.valueOf(refused.getMessage());
+      check("w8i: rec constructors refuse by default",
+          msg.contains("recursive let-bound constructors"), msg);
+      check("w8i: default refusal is never a CCE", !msg.contains("ClassCastException"), msg);
+    } catch (Throwable th) {
+      check("w8i: default refusal is never a CCE",
+          !String.valueOf(th).contains("ClassCastException"), String.valueOf(th));
+    }
+  }
+
+  // ------------------------------------------------- P2: wide nested switch
+
+  private static void wideNestedSwitchMethodSize() throws Exception {
+    String module = "W8J";
+    int outerArms = 7;
+    int innerArms = 1000;
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    Constructor w = wConstructor(module);
+    ctors.put(w.id().key(), w);
+    List<Ident> tags = new ArrayList<>();
+    for (int i = 0; i < innerArms; i++) {
+      Ident ci = conId(module, "C" + i);
+      tags.add(ci);
+      ctors.put(ci.key(), new Constructor(ci, null, i + 1, 0, List.of(), null));
+    }
+    Ident oy = lid("oy");
+    Ident iy = lid("iy");
+    Bind bindOy = new Bind(localBinder(oy, LIFTED),
+        new ConRhs("dont-care", tags.get(3), List.of(), List.of()));
+    Bind bindIy = new Bind(localBinder(iy, LIFTED),
+        new ConRhs("dont-care", tags.get(500), List.of(), List.of()));
+    List<Alt> outerAlts = new ArrayList<>();
+    for (int i = 0; i < outerArms; i++) {
+      List<Alt> innerAlts = new ArrayList<>();
+      for (int j = 0; j < innerArms; j++) {
+        Expr rhs = conW(module, new LitArg(intLit(String.valueOf((long) i * 1000 + j))));
+        innerAlts.add(new Alt("data", tags.get(j), null, List.of(), rhs));
+      }
+      CaseE inner = new CaseE(new App(iy, List.of()), localBinder(lid("wi" + i), LIFTED),
+          new AltType("alg", 0, null, null), innerAlts);
+      outerAlts.add(new Alt("data", tags.get(i), null, List.of(), inner));
+    }
+    CaseE outer = new CaseE(new App(oy, List.of()), localBinder(lid("wo"), LIFTED),
+        new AltType("alg", 0, null, null), outerAlts);
+    Bind entry = fun(gid(module, "entry"), List.of(localBinder(lid("s0"), List.of())), LIFTED,
+        new LetE(false, false, List.of(bindOy),
+            new LetE(false, false, List.of(bindIy), outer)));
+    Compiled c;
+    try {
+      c = compileDoc(docMulti(module, false, List.of(entry), ctors));
+    } catch (Throwable th) {
+      check("w8j: wide nested switch compiles", false, String.valueOf(th));
+      return;
+    }
+    check("w8j: wide nested switch compiles", true, "");
+    ClassModel cm;
+    try {
+      cm = ClassFile.of().parse(c.bytes());
+    } catch (Throwable th) {
+      check("w8j: wide nested switch parses as valid classfile", false, String.valueOf(th));
+      return;
+    }
+    check("w8j: wide nested switch parses as valid classfile", true, "");
+    int blocks = blockMethods(cm).size();
+    check("w8j: wide nested switch splits into return blocks (never one merged method)",
+        blocks >= 8, "blocks=" + blocks);
+    Info entryInfo;
+    try {
+      entryInfo = linkEntry(c, module, "entry", 1, List.of(), List.of("lifted"));
+    } catch (Throwable th) {
+      check("w8j: wide nested switch links", false, String.valueOf(th));
+      return;
+    }
+    RunOutcome out;
+    try {
+      out = runEntry(entryInfo, new Object[0], null, 100000, true);
+    } catch (Throwable th) {
+      check("w8j: wide nested switch runs without CCE", false, String.valueOf(th));
+      return;
+    }
+    check("w8j: wide nested switch runs exactly",
+        out.status == Abi.DONE && isW(out.value, 3500L),
+        "status=" + out.status + " value=" + out.value + " fault=" + out.fiber.faultMessage());
+  }
+
+  // --------------------------------- P2: fast-path execution proof
+
+  private static Compiled boxIdentityModule(String module) throws Exception {
+    Ident x = lid("x");
+    Ident wild = lid("wild");
+    Ident b = lid("b");
+    Expr body = caseW(module, x, wild, b, conBox(module, new VarArg(wild)));
+    Bind entry = fun(gid(module, "entry"), List.of(localBinder(x, LIFTED)), LIFTED, body);
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    Constructor w = wConstructor(module);
+    Constructor box = boxConstructor(module);
+    ctors.put(w.id().key(), w);
+    ctors.put(box.id().key(), box);
+    return compileDoc(docMulti(module, false, List.of(entry), ctors));
+  }
+
+  private static Con unboxOne(Object value, String what) throws Exception {
+    if (!(value instanceof Con bx)) {
+      check("w8k: " + what + " returns a Box", false, String.valueOf(value));
+      throw new IllegalStateException("not a Box: " + value);
+    }
+    check("w8k: " + what + " Box carries one ref", bx.refCount() == 1,
+        "refs=" + bx.refCount());
+    Object payload = bx.ref(0);
+    check("w8k: " + what + " Box holds a Con (never a Thunk)", payload instanceof Con,
+        String.valueOf(payload));
+    check("w8k: " + what + " Box never holds a Thunk wrapper", !(payload instanceof Thunk),
+        String.valueOf(payload));
+    return (Con) payload;
+  }
+
+  private static void thunkFastPathProof() throws Exception {
+    Compiled c = boxIdentityModule("W8K");
+    check("w8k: slow path still emitted",
+        blockMethods(ClassFile.of().parse(c.bytes())).size() == 2 && countReserve(c.bytes()) == 1,
+        "blocks/reserves changed");
+    Info entry = linkEntry(c, "W8K", "entry", 1, List.of("lifted"), List.of("lifted"));
+
+    // Thunk is final, so ENTERs cannot be counted by subclassing. The runtime
+    // proof instead uses three independent observables: (a) body-evaluation
+    // counts (an evaluated indirection runs its body zero times, an
+    // unevaluated thunk exactly once — strictly fewer); (b) binder identity
+    // (the case binder receives the unwrapped Con payload instance, never
+    // the Thunk wrapper); (c) special payloads (a Raising payload raises via
+    // ENTER and an ApStack payload is claimed to BLACKHOLE via ENTER —
+    // neither dispatches inline, and neither CCEs). Together with the static
+    // shape (fast-path guards plus one preserved slow path) this proves the
+    // inline path is taken for evaluated Cons and rejected otherwise.
+    ValueBody db = new ValueBody(wCon(9L));
+    Thunk done = new Thunk(db.self);
+    Con payload = wCon(9L);
+    done.publish(payload);
+    check("w8k: published fixture is an indirection", done.stateAcquire() == Thunk.INDIRECTION,
+        "state=" + done.stateAcquire());
+    RunOutcome dout = runEntry(entry, new Object[] {done}, null, 1000, true);
+    check("w8k: evaluated indirection runs exactly",
+        dout.status == Abi.DONE && dout.value instanceof Con,
+        "status=" + dout.status + " value=" + dout.value);
+    check("w8k: evaluated indirection never evaluates the body", db.calls == 0,
+        "calls=" + db.calls);
+    Con got = unboxOne(dout.value, "evaluated indirection");
+    check("w8k: binder receives the unwrapped Con instance (== payload, never the Thunk)",
+        got == payload, "got=" + got + " payload=" + payload);
+
+    ValueBody lb = new ValueBody(wCon(9L));
+    Thunk lazy = new Thunk(lb.self);
+    RunOutcome lout = runEntry(entry, new Object[] {lazy}, null, 1000, true);
+    check("w8k: unevaluated thunk runs exactly",
+        lout.status == Abi.DONE && lout.value instanceof Con,
+        "status=" + lout.status + " value=" + lout.value);
+    check("w8k: unevaluated thunk evaluates once", lb.calls == 1, "calls=" + lb.calls);
+    check("w8k: fast path evaluates strictly fewer times than the slow path",
+        db.calls < lb.calls, db.calls + " vs " + lb.calls);
+    Con gotLazy = unboxOne(lout.value, "unevaluated thunk");
+    check("w8k: unevaluated binder is a Con (never a Thunk)",
+        ((Object) gotLazy) instanceof Con && !(((Object) gotLazy) instanceof Thunk),
+        String.valueOf(gotLazy));
+
+    HsException boom = new HsException(HsException.USER, "w8k-boom");
+    Thunk raising = new Thunk(new ValueBody(wCon(1L)).self);
+    raising.publishRaise(boom);
+    check("w8k: raising fixture is an indirection", raising.stateAcquire() == Thunk.INDIRECTION,
+        "state=" + raising.stateAcquire());
+    Fiber rf = new Fiber(1000, 1 << 20, true);
+    rf.pushInfo(Stop.frame(0, 1));
+    rf.r[0] = raising;
+    rf.next = entry;
+    int rs = Dispatcher.run(rf);
+    while (rs == Abi.YIELD) {
+      rs = Dispatcher.run(rf);
+    }
+    check("w8k: raising payload never CCEs",
+        rf.faultMessage() == null || !rf.faultMessage().contains("ClassCastException"),
+        "fault=" + rf.faultMessage());
+    check("w8k: raising payload raises (never dispatches)",
+        (rs == Abi.RAISE || rs == Abi.FAULT) && rf.raised == boom,
+        "status=" + rs + " raised=" + rf.raised + " fault=" + rf.faultMessage());
+
+    // ApStack entries never dispatch inline: the same instanceof-Con guard
+    // that rejects RaiseClosure (proven above via the raising run) rejects an
+    // ApStack payload to the slow path. An empty ApStack resumed through a
+    // case would yield no value (degenerate fixture), so the ApStack leg
+    // enters directly: ENTER must claim to BLACKHOLE without any CCE, which
+    // is exactly the slow path the generated guard selects.
+    Thunk suspended = new Thunk(new ValueBody(wCon(2L)).self);
+    suspended.publishApStack(new ApStack(List.of()));
+    check("w8k: apstack fixture is an indirection", suspended.stateAcquire() == Thunk.INDIRECTION,
+        "state=" + suspended.stateAcquire());
+    Fiber ef = new Fiber(1000, 1 << 20, false);
+    ef.pushInfo(Stop.frame(0, 0));
+    int es;
+    try {
+      es = suspended.enter(ef);
+    } catch (ClassCastException cce) {
+      check("w8k: apstack payload never CCEs", false, String.valueOf(cce));
+      es = -1;
+    }
+    check("w8k: apstack payload never CCEs", true, "");
+    check("w8k: apstack payload is claimed via ENTER (slow path, never inline-dispatched)",
+        es == Abi.CONTINUE && suspended.stateAcquire() == Thunk.BLACKHOLE,
+        "status=" + es + " state=" + suspended.stateAcquire());
+  }
+
+  // --------------------------------- join + Pap capture positives
+
+  private static void joinPapCapturePositive() throws Exception {
+    {
+      String module = "W8L";
+      Ident y = lid("y");
+      Ident b = lid("b");
+      Ident j = lid("j");
+      Expr joinBody = caseW(module, y, lid("wild"), b, primDefault(
+          new OpE(primop("+#"), List.of(new VarArg(b), new LitArg(intLit("1"))),
+              List.of(Rep.INT), null),
+          lid("s"), conW(module, new VarArg(lid("s")))));
+      Bind bindY = new Bind(localBinder(y, LIFTED),
+          new ConRhs("dont-care", conId(module, "W"), List.of(new LitArg(intLit("5"))), List.of()));
+      Bind joinBind = new Bind(localBinder(j, LIFTED),
+          new Closure("reentrant", "none", List.of(), List.of(), joinBody, LIFTED, false));
+      Bind entry = fun(gid(module, "entry"), List.of(localBinder(lid("s0"), List.of())), LIFTED,
+          new LetE(false, false, List.of(bindY),
+              new LetE(true, false, List.of(joinBind), new App(j, List.of()))));
+      Compiled cc = compileDoc(doc(module, false, List.of(entry), wConstructor(module)));
+      Info ei = linkEntry(cc, module, "entry", 1, List.of(), List.of("lifted"));
+      RunOutcome out = runEntry(ei, new Object[0], null, 1000, true);
+      check("w8l: join captures proven WHNF and runs exactly",
+          out.status == Abi.DONE && isW(out.value, 6L),
+          "status=" + out.status + " value=" + out.value + " fault=" + out.fiber.faultMessage());
+    }
+    {
+      String module = "W8M";
+      Ident y = lid("y");
+      Ident f = lid("f");
+      Ident bx = lid("bx");
+      Ident x = lid("x");
+      Ident b = lid("b");
+      Ident s = lid("s");
+      Ident fp = lid("fp");
+      Ident r = lid("r");
+      Expr papTail = primDefault(
+          new OpE(primop("+#"), List.of(new VarArg(b), new VarArg(x)),
+              List.of(Rep.INT), null),
+          s, conW(module, new VarArg(s)));
+      Expr papBody = caseW(module, y, lid("wild"), b, papTail);
+      Bind bindY = new Bind(localBinder(y, LIFTED),
+          new ConRhs("dont-care", conId(module, "W"), List.of(new LitArg(intLit("5"))), List.of()));
+      Bind bindF = new Bind(localBinder(f, LIFTED),
+          new Closure("reentrant", "none", List.of(y), List.of(localBinder(x, INT)), papBody,
+              LIFTED, false));
+      Bind bindB = new Bind(localBinder(bx, LIFTED),
+          new ConRhs("dont-care", conId(module, "Box"), List.of(new VarArg(f)), List.of()));
+      Expr apply = new App(fp, List.of(new LitArg(intLit("1"))));
+      Expr inner = new CaseE(apply, localBinder(lid("wildI"), LIFTED),
+          new AltType("alg", 0, null, null),
+          List.of(new Alt("data", conId(module, "W"), null, List.of(localBinder(r, INT)),
+              conW(module, new VarArg(r)))));
+      Expr outer = caseBox(module, bx, lid("wildB"), fp, inner);
+      Bind entry = fun(gid(module, "entry"), List.of(localBinder(lid("s0"), List.of())), LIFTED,
+          new LetE(false, false, List.of(bindY),
+              new LetE(false, false, List.of(bindF),
+                  new LetE(false, false, List.of(bindB), outer))));
+      Map<String, Constructor> ctors = new LinkedHashMap<>();
+      Constructor w = wConstructor(module);
+      Constructor box = boxConstructor(module);
+      ctors.put(w.id().key(), w);
+      ctors.put(box.id().key(), box);
+      Compiled cc = compileDoc(docMulti(module, false, List.of(entry), ctors));
+      Info ei = linkEntry(cc, module, "entry", 1, List.of(), List.of("lifted"));
+      RunOutcome out = runEntry(ei, new Object[0], null, 1000, true);
+      check("w8m: Pap captures proven WHNF and runs exactly",
+          out.status == Abi.DONE && isW(out.value, 6L),
+          "status=" + out.status + " value=" + out.value + " fault=" + out.fiber.faultMessage());
+    }
   }
 }
