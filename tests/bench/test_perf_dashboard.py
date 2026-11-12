@@ -1198,9 +1198,11 @@ class SvgTrendRotatedLabelTests(unittest.TestCase):
     """Chart 1 X labels share one rotated baseline per snapshot (P2-1/P2-2)."""
 
     # Test-side conservative metrics, written independently of the
-    # implementation tables: wide glyphs up to 11.5px, all other glyphs
-    # 8.0px, with an 11px-ascent / 4px-descent typographic box.
+    # implementation tables: wide glyphs up to 11.5px, all other ASCII
+    # glyphs 8.0px, non-ASCII codepoints (except "…") 22.0px, with an
+    # 11px-ascent / 4px-descent typographic box.
     _WIDE = frozenset("WM@%mwOQCGD&#+")
+    _NON_ASCII_ADVANCE = 22.0
     _ASCENT = 11.0
     _DESCENT = 4.0
     # Realistic macOS system-font advances (SF Pro at 11px: "W" ~10.8px,
@@ -1215,7 +1217,11 @@ class SvgTrendRotatedLabelTests(unittest.TestCase):
         r'[^>]*>(.*?)</text>'
     )
 
-    def _snapshots(self, n: int, ids: list[str] | None = None) -> list[dict]:
+    def _snapshots(
+        self, n: int,
+        ids: list[str] | None = None,
+        commits: list[str] | None = None,
+    ) -> list[dict]:
         snaps = []
         for i in range(n):
             snap_id = ids[i] if ids is not None else (
@@ -1223,7 +1229,7 @@ class SvgTrendRotatedLabelTests(unittest.TestCase):
             snaps.append(dash.make_snapshot(
                 snapshot_id=snap_id,
                 timestamp="2026-11-12T00:00:00Z",
-                commit=f"{123316378 + i}",
+                commit=commits[i] if commits is not None else f"{123316378 + i}",
                 label="t",
                 warm={"a:v": {
                     "native_ms": 1.0, "jvm_ms": 10.0 + i,
@@ -1236,6 +1242,10 @@ class SvgTrendRotatedLabelTests(unittest.TestCase):
 
     @classmethod
     def _advance(cls, ch: str) -> float:
+        if ch == "…":
+            return 8.0
+        if ord(ch) > 127:
+            return cls._NON_ASCII_ADVANCE
         return 11.5 if ch in cls._WIDE else 8.0
 
     @classmethod
@@ -1392,6 +1402,61 @@ class SvgTrendRotatedLabelTests(unittest.TestCase):
                     snaps = self._snapshots(n, ids=[wide_id] * n)
                     svg = dash.svg_trend(snaps)
                     self._assert_labels_valid(svg, snaps)
+
+    def test_non_ascii_ids_stay_inside_viewbox(self) -> None:
+        """Emoji/CJK ids+commits truncate before leaving the viewBox (P2).
+
+        Before the fix every non-ASCII codepoint was charged 8.0px, so
+        "😀" * 13 (13 * 8.0 = 104px <= 122px id budget) passed through
+        untruncated and its rotated box escaped the 460px-high viewBox.
+        Each case is checked twice: against the conservative 22.0px test
+        geometry via _assert_labels_valid, and against true rendered
+        widths (21.0px/emoji, 13.0px/CJK) for the in-viewBox and
+        non-overlap invariants across n=1..25.
+        """
+        cases = (
+            ("😀" * 13, 21.0),
+            ("😀" * 30, 21.0),
+            ("漢字テスト" * 8, 13.0),
+        )
+        for text, true_advance in cases:
+            for n in range(1, 26):
+                with self.subTest(text=text[:4], len=len(text), n=n):
+                    snaps = self._snapshots(
+                        n, ids=[text] * n, commits=[text] * n)
+                    svg = dash.svg_trend(snaps)
+                    width, height, labels = self._assert_labels_valid(
+                        svg, snaps)
+
+                    def true_width(
+                        s: str, _adv: float = true_advance,
+                    ) -> float:
+                        total = 0.0
+                        for c in s:
+                            if c != "…" and ord(c) > 127:
+                                total += _adv
+                            else:
+                                total += self._advance(c)
+                        return total
+
+                    for label in labels:
+                        for px, py in self._corners(
+                            label, width_fn=true_width,
+                        ):
+                            self.assertGreaterEqual(px, 0.0)
+                            self.assertLessEqual(px, width)
+                            self.assertGreaterEqual(py, 0.0)
+                            self.assertLessEqual(py, height)
+                    boxes = [
+                        self._corners(label, width_fn=true_width)
+                        for label in labels
+                    ]
+                    for i in range(len(boxes)):
+                        for j in range(i + 1, len(boxes)):
+                            self.assertFalse(
+                                self._rects_overlap(boxes[i], boxes[j]),
+                                f"true-width labels {i} and {j} overlap",
+                            )
 
     def test_single_snapshot_centered(self) -> None:
         (snap,) = self._snapshots(1)

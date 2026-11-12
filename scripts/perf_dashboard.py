@@ -1419,13 +1419,17 @@ def _svg_log_hi(old: dict, new: dict) -> float:
 # Conservative rotated X-label metrics (11px label font; macOS SF Pro
 # upper bounds for the P2-1/P2-2 delta fix). Wide glyphs (W/M/@/%/&/#,
 # round capitals O/Q/C/G/D, lowercase m/w) advance up to ~11px; every
-# other glyph (digits, hyphen, remaining lowercase) fits in 8.0px. Full
-# typographic box: 11px ascent above the baseline, 4px descent below.
+# other ASCII glyph (digits, hyphen, remaining lowercase) fits in 8.0px.
+# Non-ASCII codepoints (emoji via Apple Color Emoji fallback, CJK
+# ideographs) advance up to ~16-21px at 11px, so they are charged
+# 22.0px; the "…" ellipsis itself stays at the ASCII other-glyph bound.
+# Full typographic box: 11px ascent above the baseline, 4px descent below.
 _ROT_LABEL_ANGLE = -55.0
 _ROT_LABEL_MAX_VISUAL = 210.0
 _ROT_WIDE_CHARS = frozenset("WM@%mwOQCGD&#+")
 _ROT_WIDE_ADVANCE = 11.5
 _ROT_OTHER_ADVANCE = 8.0
+_ROT_NON_ASCII_ADVANCE = 22.0
 _ROT_ASCENT = 11.0
 _ROT_DESCENT = 4.0
 _ROT_PAD = 8.0
@@ -1434,6 +1438,12 @@ _ROT_COMMIT_BUDGET = 80.0
 
 def _rot_advance(ch: str) -> float:
     """Conservative per-character advance upper bound at 11px."""
+    if ch == "…":
+        # The truncation ellipsis is narrow; keep it at the ASCII bound
+        # even though ord("…") == 0x2026 > 127.
+        return _ROT_OTHER_ADVANCE
+    if ord(ch) > 127:
+        return _ROT_NON_ASCII_ADVANCE
     return _ROT_WIDE_ADVANCE if ch in _ROT_WIDE_CHARS else _ROT_OTHER_ADVANCE
 
 
@@ -1449,7 +1459,7 @@ def _rot_truncate(text: str, budget: float) -> str:
     out: list[str] = []
     acc = 0.0
     for ch in text:
-        if acc + _rot_advance(ch) + _ROT_OTHER_ADVANCE > budget:
+        if acc + _rot_advance(ch) + _rot_advance("…") > budget:
             break
         out.append(ch)
         acc += _rot_advance(ch)
