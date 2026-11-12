@@ -1417,9 +1417,15 @@ def _svg_log_hi(old: dict, new: dict) -> float:
 
 
 def svg_trend(snapshots: list[dict], width: int = 880,
-              height: int = 340) -> str:
-    """Longitudinal geomean trend, log10 y-axis labelled 1x..1000x."""
-    margin = {"l": 64, "r": 24, "t": 20, "b": 44}
+              height: int = 460) -> str:
+    """Longitudinal geomean trend, log10 y-axis labelled 1x..1000x.
+
+    X labels angle down-left (-40deg, end-anchored) with a tick per
+    snapshot. A 32-char id spans ~208px, reaching ~159px left and
+    ~134px down from its anchor, so margin l=180 / b=160 keeps every
+    label inside 0..width/height with no overlap at 20+ snapshots.
+    """
+    margin = {"l": 180, "r": 24, "t": 20, "b": 160}
     plot_w = width - margin["l"] - margin["r"]
     plot_h = height - margin["t"] - margin["b"]
     warm = [
@@ -1482,12 +1488,23 @@ def svg_trend(snapshots: list[dict], width: int = 880,
                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="{color}">'
                 f"<title>{xml_escape(name)}: {fmt_ratio(v)}</title></circle>"
             )
+    base_y = margin["t"] + plot_h
+    y_id = base_y + 10
+    y_commit = y_id + 18
+    parts.append(
+        f'<line x1="{margin["l"]}" y1="{base_y:.1f}" '
+        f'x2="{width - margin["r"]}" y2="{base_y:.1f}" stroke="#9ca3af"/>'
+    )
     for i, snap in enumerate(snapshots):
         x = x_of(i, n)
         parts.append(
-            f'<text x="{x:.1f}" y="{height - 12}" text-anchor="middle" '
+            f'<line x1="{x:.1f}" y1="{base_y:.1f}" x2="{x:.1f}" '
+            f'y2="{base_y + 5:.1f}" stroke="#9ca3af"/>'
+            f'<text transform="rotate(-40, {x:.1f}, {y_id:.1f})" '
+            f'x="{x:.1f}" y="{y_id:.1f}" text-anchor="end" '
             f'font-size="11" fill="#1f2937">{xml_escape(str(snap.get("id")))}</text>'
-            f'<text x="{x:.1f}" y="{height - 28}" text-anchor="middle" '
+            f'<text transform="rotate(-40, {x:.1f}, {y_commit:.1f})" '
+            f'x="{x:.1f}" y="{y_commit:.1f}" text-anchor="end" '
             f'font-size="10" fill="#6b7280">{xml_escape(str(snap.get("commit")))}</text>'
         )
     parts.append("</svg>")

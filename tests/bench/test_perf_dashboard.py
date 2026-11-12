@@ -1194,5 +1194,120 @@ class WarmColdMergeTests(unittest.TestCase):
                 self.assertIn("[NOISY-HOST]", md)
 
 
+class SvgTrendRotatedLabelTests(unittest.TestCase):
+    """Chart 1 X labels are rotated so long snapshot ids never overlap."""
+
+    _LABEL_RE = (
+        r'<text transform="rotate\((-?[\d.]+),\s*([\d.]+),\s*([\d.]+)\)"'
+        r' x="([\d.]+)" y="([\d.]+)" text-anchor="end"'
+        r' font-size="(\d+)"[^>]*>([^<]*)</text>'
+    )
+
+    def _snapshots(self, n: int) -> list[dict]:
+        snaps = []
+        for i in range(n):
+            snaps.append(dash.make_snapshot(
+                snapshot_id=f"2026-11-12-post-wave{i + 1}-darwin3",
+                timestamp="2026-11-12T00:00:00Z",
+                commit=f"{123316378 + i}",
+                label="t",
+                warm={"a:v": {
+                    "native_ms": 1.0, "jvm_ms": 10.0 + i,
+                    "ratio": 10.0 + i,
+                }},
+                cold={},
+                tier_map={},
+            ))
+        return snaps
+
+    def _rotated_labels(self, svg: str) -> list[dict]:
+        import re
+
+        labels = []
+        for match in re.finditer(self._LABEL_RE, svg):
+            labels.append({
+                "angle": float(match.group(1)),
+                "ax": float(match.group(2)),
+                "ay": float(match.group(3)),
+                "size": int(match.group(6)),
+                "text": match.group(7),
+            })
+        return labels
+
+    def _assert_inside_viewbox(self, svg: str) -> list[dict]:
+        import re
+
+        view = re.search(r'<svg viewBox="0 0 ([\d.]+) ([\d.]+)"', svg)
+        self.assertIsNotNone(view, "svg_trend must emit a viewBox")
+        assert view is not None
+        width, height = float(view.group(1)), float(view.group(2))
+        labels = self._rotated_labels(svg)
+        self.assertTrue(labels, "expected rotated X labels")
+        for label in labels:
+            per_char = 6.5 if label["size"] >= 11 else 6.0
+            length = len(label["text"]) * per_char
+            rad = math.radians(label["angle"])
+            # text-anchor="end": run extends back along the baseline.
+            ex = label["ax"] - length * math.cos(rad)
+            ey = label["ay"] - length * math.sin(rad)
+            for px, py in ((label["ax"], label["ay"]), (ex, ey)):
+                self.assertGreaterEqual(px, 0.0, f"label {label['text']!r} clips left")
+                self.assertLessEqual(px, width, f"label {label['text']!r} clips right")
+                self.assertGreaterEqual(py, 0.0, f"label {label['text']!r} clips top")
+                self.assertLessEqual(py, height, f"label {label['text']!r} clips bottom")
+        return labels
+
+    def test_x_labels_are_rotated_with_ticks(self) -> None:
+        history = _two_snapshot_history()
+        svg = dash.svg_trend(history["snapshots"])
+        self.assertIn('transform="rotate(-40,', svg)
+        self.assertIn('text-anchor="end"', svg)
+        self.assertIn("2026-11-09-pre-wave1", svg)
+        self.assertIn("2026-11-10-post-wave2", svg)
+        self.assertIn("d860ad7db", svg)
+        self.assertIn("000ccf3c7", svg)
+        # One tick per snapshot plus the x-axis baseline.
+        self.assertGreaterEqual(
+            svg.count('stroke="#9ca3af"'), len(history["snapshots"]) + 1)
+        # Existing content invariants survive the rotation.
+        self.assertIn("aria-label=\"Longitudinal geomean trend", svg)
+        self.assertIn("<circle", svg)
+        self.assertIn("<title>", svg)
+
+    def test_long_ids_stay_in_view_and_separated(self) -> None:
+        snaps = self._snapshots(15)
+        svg = dash.svg_trend(snaps)
+        labels = self._assert_inside_viewbox(svg)
+        id_anchors = sorted(
+            label["ax"] for label in labels if label["size"] == 11)
+        self.assertEqual(len(id_anchors), 15)
+        perp = math.sin(math.radians(40.0))
+        for first, second in zip(id_anchors, id_anchors[1:]):
+            self.assertGreaterEqual(
+                (second - first) * perp, 28.0,
+                "adjacent rotated baselines must not overlap",
+            )
+
+    def test_single_snapshot_centered(self) -> None:
+        (snap,) = self._snapshots(1)
+        svg = dash.svg_trend([snap])
+        self.assertIn('transform="rotate(-40,', svg)
+        self.assertIn(snap["id"], svg)
+        self.assertIn(snap["commit"], svg)
+        self._assert_inside_viewbox(svg)
+
+    def test_empty_and_unpaired_fallback(self) -> None:
+        self.assertIn("No paired data", dash.svg_trend([]))
+        dead = [{
+            "id": "2026-11-12-post-wave9-darwin3",
+            "commit": "123316378",
+            "suite_summary": {
+                "geomean_warm_ratio": 0.0,
+                "geomean_cold_ratio": None,
+            },
+        }]
+        self.assertIn("No paired data", dash.svg_trend(dead))
+
+
 if __name__ == "__main__":
     unittest.main()
