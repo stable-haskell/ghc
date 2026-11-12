@@ -2,6 +2,7 @@
 package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_Object;
+import static java.lang.constant.ConstantDescs.CD_boolean;
 import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_long;
 import static java.lang.constant.ConstantDescs.CD_void;
@@ -51,6 +52,10 @@ public final class MVarFamily implements PrimopFamilySpi {
 
   private static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
   private static final ClassDesc CD_MVAR = ClassDesc.of("ghcjvm.rts.MVar");
+  private static final MethodTypeDesc MT_TRY_PUT_SYNC_FAST =
+      MethodTypeDesc.of(CD_boolean, EmitterSupport.CD_FIBER, CD_Object);
+  private static final MethodTypeDesc MT_TRY_SYNC_FAST =
+      MethodTypeDesc.of(CD_boolean, EmitterSupport.CD_FIBER);
   private static final ClassDesc CD_PUT_RESUME = ClassDesc.of("ghcjvm.rts.MVarPutResume");
   private static final MethodTypeDesc MT_MVAR_INIT = MethodTypeDesc.of(CD_void);
   private static final MethodTypeDesc MT_MVAR_FIBER_I =
@@ -179,7 +184,9 @@ public final class MVarFamily implements PrimopFamilySpi {
     String name = op.op().name();
     Primops.Spec spec = Primops.spec(name);
     List<Arg> args = op.args();
-    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 192);
+    // W10-6: probe + second delivery copy on the fast-path hit; still far
+    // below METHOD_CODE_MAX (the measured backstop lives in Codegen).
+    ClassLimits.requireMethodCode(ctx.ownerPretty(name), 384);
 
     boolean isPut = "putMVar#".equals(name);
     boolean hasValue = !"putMVar#".equals(name); // take/read deliver r[0]
@@ -196,9 +203,50 @@ public final class MVarFamily implements PrimopFamilySpi {
     }
 
     boolean nonTail = !(k instanceof Codegen.Tail);
-    ctx.pushReturnFrameIfNeeded(k, m);
 
     CodeBuilder cb = m.cb;
+    // W10-6: synchronous inline fast path. On a hit the results are already
+    // staged exactly as the slow path stages them (take/read: f.r[0] value,
+    // f.r[1] null; put: VOID with f.r[0]/f.r[1] nulled), so control jumps
+    // straight to the shared inline continuation delivery with no return
+    // frame, no clearResultBank, no resume install, and no Dispatcher round
+    // trip. On a miss the exact slow path below runs unchanged. The value
+    // for put comes from the caller's local (never staged through f.r), so
+    // the bank is untouched on a put hit.
+    Label slow = cb.newLabel();
+    cb.aload(mvar.local().slot());
+    cb.checkcast(Codegen.CD_MVAR);
+    cb.aload(1);
+    if (isPut) {
+      cb.aload(putArg.local().slot());
+      cb.invokevirtual(Codegen.CD_MVAR, "tryPutSyncFast", MT_TRY_PUT_SYNC_FAST);
+    } else if ("readMVar#".equals(name)) {
+      cb.invokevirtual(Codegen.CD_MVAR, "tryReadSyncFast", MT_TRY_SYNC_FAST);
+    } else {
+      cb.invokevirtual(Codegen.CD_MVAR, "tryTakeSyncFast", MT_TRY_SYNC_FAST);
+    }
+    cb.ifeq(slow);
+    List<Codegen.Val> fastResults = new ArrayList<>();
+    for (int i = 0; i < spec.results(); i++) {
+      if (spec.resultReps().get(i).isVoid()) {
+        continue;
+      }
+      boolean ref = spec.resultIsRef(i);
+      Codegen.Local r = m.alloc(ref);
+      if (hasValue && ref) {
+        cb.aload(1);
+        cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
+        cb.iconst_0();
+        cb.aaload();
+        cb.astore(r.slot());
+      }
+      fastResults.add(new Codegen.Val(r, null));
+    }
+    ctx.deliver(fastResults, k, m);
+    cb.labelBinding(slow);
+
+    ctx.pushReturnFrameIfNeeded(k, m);
+
     // The caller's live state is now explicit, before the staging bank resets.
     if (isPut) {
       cb.aload(1);
