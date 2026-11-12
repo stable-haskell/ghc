@@ -55,6 +55,12 @@ public final class Wave8ThrowToCheck {
     noFfiTraceParity();
     deadTargetNegative();
     shutdownClearsIndex();
+    crossSchedulerShutdownUnlinksForeign();
+    allowUserFfiToggleStress();
+    sameSenderOverlappingCancelPreservesNewer();
+    reparkReplacementLeavesNoStale();
+    genericFiberParkIndexesAndWakes();
+    directPinClearBlockForAsync();
     scalingRegression();
     System.out.println("wave8-throwto " + checks + " checks failures " + FAILURES.size());
     if (!FAILURES.isEmpty()) {
@@ -181,7 +187,7 @@ public final class Wave8ThrowToCheck {
         legacy.waitToken = new Object();
         legacy.state = FiberState.BLOCKED;
         // Direct pins are indexed explicitly (ThrowToWaitIndex contract).
-        s.throwToWaitIndex.link(target, legacy);
+        s.linkDirectThrowToWait(target, legacy);
       }
       check("mixed: index tracks all four",
           s.throwToWaitIndex.size() == 4 && s.throwToWaitIndex.hasWaiters(target),
@@ -459,6 +465,364 @@ public final class Wave8ThrowToCheck {
       } catch (IllegalStateException ignored) {
         // Already unbound before shutdown.
       }
+    }
+  }
+
+  /**
+   * (+) Cross-scheduler shutdown while a sender is parked on a foreign
+   * target: the edge lives in the TARGET scheduler's index, so shutting down
+   * the sender scheduler must unlink it there — no {@code (target,
+   * deadSender)} retention in any foreign index.
+   */
+  private static void crossSchedulerShutdownUnlinksForeign() {
+    Scheduler senderSched = new Scheduler(1);
+    Scheduler targetSched = new Scheduler(1);
+    senderSched.bindCarrier(0);
+    try {
+      Fiber target = targetSched.newFiber(0);
+      Fiber sender = senderSched.newFiber(0);
+      synchronized (RtsLock.LOCK) {
+        senderSched.caps.get(0).runq.clear();
+        targetSched.caps.get(0).runq.clear();
+      }
+      target.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      // Genuine API path: arrangePark with a blocker owned by the target
+      // scheduler, so the edge is indexed in the FOREIGN index.
+      HsException e = ex("xsend");
+      AsyncReq req = new AsyncReq(0L, e, "xsend", sender);
+      ThrowToBlocker blocker =
+          new ThrowToBlocker(targetSched, new MessageThrowTo(target, sender, e, true), req, false);
+      ThrowToBlocker.arrangePark(sender, blocker);
+      check(
+          "xshutdown: edge indexed in foreign (target) scheduler only",
+          senderSched.throwToWaitIndex.isEmpty()
+              && targetSched.throwToWaitIndex.size() == 1
+              && targetSched.throwToWaitIndex.hasWaiters(target),
+          "senderIdx=" + senderSched.throwToWaitIndex.size()
+              + " targetIdx=" + targetSched.throwToWaitIndex.size());
+      senderSched.unbindCarrier(0);
+      senderSched.shutdown();
+      check(
+          "xshutdown: foreign index retains no dead sender",
+          targetSched.throwToWaitIndex.isEmpty(),
+          "size=" + targetSched.throwToWaitIndex.size());
+      check(
+          "xshutdown: sender settled",
+          sender.blockedOn == null && sender.state == FiberState.DONE,
+          "blockedOn=" + sender.blockedOn + " state=" + sender.state);
+      check(
+          "xshutdown: foreign target untouched",
+          target.state != FiberState.DONE,
+          "state=" + target.state);
+    } finally {
+      try {
+        senderSched.unbindCarrier(0);
+      } catch (IllegalStateException ignored) {
+        // Already unbound before shutdown.
+      }
+    }
+  }
+
+  /**
+   * (+) Concurrent {@code ghcjvm.allowUserFfi} toggle stress: the
+   * {@code (raw, enabled)} snapshot is published atomically, so a reader
+   * that observes a stable property value always agrees with {@link
+   * Boolean#getBoolean}, and quiesced reads stick both ways (a torn cache
+   * would poison all future calls).
+   */
+  private static void allowUserFfiToggleStress() throws Exception {
+    String saved = System.getProperty("ghcjvm.allowUserFfi");
+    try {
+      int togglers = 2;
+      int readers = 4;
+      int iters = 25_000;
+      CountDownLatch start = new CountDownLatch(1);
+      CountDownLatch done = new CountDownLatch(togglers + readers);
+      List<String> torn = java.util.Collections.synchronizedList(new ArrayList<>());
+      for (int t = 0; t < togglers; t++) {
+        Thread th =
+            new Thread(
+                () -> {
+                  try {
+                    start.await(10, TimeUnit.SECONDS);
+                    for (int i = 0; i < iters; i++) {
+                      System.setProperty(
+                          "ghcjvm.allowUserFfi", new String(i % 2 == 0 ? "true" : "false"));
+                    }
+                  } catch (Exception e) {
+                    torn.add("toggle-" + e);
+                  } finally {
+                    done.countDown();
+                  }
+                });
+        th.setDaemon(true);
+        th.start();
+      }
+      for (int r = 0; r < readers; r++) {
+        Thread th =
+            new Thread(
+                () -> {
+                  try {
+                    start.await(10, TimeUnit.SECONDS);
+                    for (int i = 0; i < iters; i++) {
+                      String before = System.getProperty("ghcjvm.allowUserFfi");
+                      boolean got = Scheduler.isAllowUserFfi();
+                      String after = System.getProperty("ghcjvm.allowUserFfi");
+                      // Reference stability (not equals): the togglers always
+                      // store a fresh String, so before == after means no
+                      // toggle landed between the two reads and isAllowUserFfi
+                      // sampled that same reference. An equals check would be
+                      // unsound here — "false" -> "true" -> "false" brackets
+                      // equal values around a genuine toggle.
+                      if (before == after
+                          && after != null
+                          && got != "true".equalsIgnoreCase(after)) {
+                        torn.add(
+                            "torn: got=" + got + " prop=" + after);
+                        return;
+                      }
+                    }
+                  } catch (Exception e) {
+                    torn.add("read-" + e);
+                  } finally {
+                    done.countDown();
+                  }
+                });
+        th.setDaemon(true);
+        th.start();
+      }
+      start.countDown();
+      check(
+          "ffi-stress: hammer finished",
+          done.await(120, TimeUnit.SECONDS),
+          "timeout");
+      check("ffi-stress: no torn (raw, enabled) reads", torn.isEmpty(), String.valueOf(torn));
+      // Quiesced determinism both ways: a torn cache would stick forever.
+      System.setProperty("ghcjvm.allowUserFfi", new String("false"));
+      boolean allFalse = true;
+      for (int i = 0; i < 10_000; i++) {
+        allFalse &= !Scheduler.isAllowUserFfi();
+      }
+      check("ffi-stress: quiesced false sticks", allFalse, "");
+      System.setProperty("ghcjvm.allowUserFfi", new String("true"));
+      boolean allTrue = true;
+      for (int i = 0; i < 10_000; i++) {
+        allTrue &= Scheduler.isAllowUserFfi();
+      }
+      check("ffi-stress: quiesced true sticks", allTrue, "");
+      System.clearProperty("ghcjvm.allowUserFfi");
+      check("ffi-stress: absent reads false", !Scheduler.isAllowUserFfi(), "");
+    } finally {
+      if (saved == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", saved);
+      }
+    }
+  }
+
+  /**
+   * (+) Same sender, overlapping {@link ThrowToBlocker} waits on one target:
+   * cancelling the older registration removes ONLY its own edge — the newer
+   * active wait stays indexed, so target death still releases the sender.
+   */
+  private static void sameSenderOverlappingCancelPreservesNewer() {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      Fiber target = s.newFiber(0);
+      Fiber sender = s.newFiber(0);
+      clearRunq(s, 0);
+      target.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      check(
+          "overlap: blocked",
+          "blocked".equals(s.throwTo(sender, target, ex("one"))),
+          "");
+      ThrowToBlocker tb1 = (ThrowToBlocker) sender.blockedOn;
+      Object token1 = sender.waitToken;
+      check(
+          "overlap: first wait indexed",
+          s.throwToWaitIndex.size() == 1 && s.throwToWaitIndex.hasWaiters(target),
+          "size=" + s.throwToWaitIndex.size());
+      // Second park on the SAME target without cancelling the first.
+      AsyncReq req2 = new AsyncReq(1L, ex("two"), "two", sender);
+      ThrowToBlocker tb2 =
+          new ThrowToBlocker(
+              s, new MessageThrowTo(target, sender, ex("two"), true), req2, false);
+      ThrowToBlocker.arrangePark(sender, tb2);
+      check(
+          "overlap: re-park supersedes with one edge",
+          sender.blockedOn == tb2 && s.throwToWaitIndex.size() == 1,
+          "blockedOn=" + sender.blockedOn + " size=" + s.throwToWaitIndex.size());
+      check(
+          "overlap: stale cancel reports REMOVED",
+          tb1.cancel(sender, token1) == CancelResult.REMOVED,
+          "");
+      check(
+          "overlap: newer edge survives stale cancel",
+          s.throwToWaitIndex.size() == 1
+              && s.throwToWaitIndex.hasWaiters(target)
+              && sender.blockedOn == tb2
+              && sender.state == FiberState.BLOCKED,
+          "blockedOn=" + sender.blockedOn
+              + " state=" + sender.state
+              + " size=" + s.throwToWaitIndex.size());
+      synchronized (RtsLock.LOCK) {
+        target.state = FiberState.DONE;
+      }
+      s.ackThrowers(target, "dead");
+      check(
+          "overlap: death still releases sender via newer wait",
+          sender.blockedOn == null && sender.state == FiberState.READY,
+          "blockedOn=" + sender.blockedOn + " state=" + sender.state);
+      check(
+          "overlap: index empty",
+          s.throwToWaitIndex.isEmpty(),
+          "size=" + s.throwToWaitIndex.size());
+    } finally {
+      s.unbindCarrier(0);
+    }
+  }
+
+  /**
+   * (+) Same sender re-parked on a replacement target without cancelling the
+   * old wait: linking the new wait prunes the stale {@code (oldTarget,
+   * sender)} edge, so completing the replacement wait leaves nothing behind
+   * on the old target.
+   */
+  private static void reparkReplacementLeavesNoStale() {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      Fiber oldTarget = s.newFiber(0);
+      Fiber newTarget = s.newFiber(0);
+      Fiber sender = s.newFiber(0);
+      clearRunq(s, 0);
+      oldTarget.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      newTarget.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      check(
+          "repark: blocked on old",
+          "blocked".equals(s.throwTo(sender, oldTarget, ex("o"))),
+          "");
+      check(
+          "repark: old wait indexed",
+          s.throwToWaitIndex.hasWaiters(oldTarget),
+          "size=" + s.throwToWaitIndex.size());
+      AsyncReq reqN = new AsyncReq(7L, ex("n"), "new", sender);
+      ThrowToBlocker tbN =
+          new ThrowToBlocker(
+              s, new MessageThrowTo(newTarget, sender, ex("n"), true), reqN, false);
+      ThrowToBlocker.arrangePark(sender, tbN);
+      check("repark: sender moved", sender.blockedOn == tbN, "blockedOn=" + sender.blockedOn);
+      check(
+          "repark: old edge pruned at park",
+          !s.throwToWaitIndex.hasWaiters(oldTarget) && s.throwToWaitIndex.size() == 1,
+          "size=" + s.throwToWaitIndex.size());
+      s.releaseThrowToSender(sender, newTarget, "test");
+      check(
+          "repark: sender released",
+          sender.blockedOn == null && sender.state == FiberState.READY,
+          "blockedOn=" + sender.blockedOn + " state=" + sender.state);
+      check(
+          "repark: old target clean after replacement completes",
+          !s.throwToWaitIndex.hasWaiters(oldTarget),
+          "size=" + s.throwToWaitIndex.size());
+      check(
+          "repark: index empty",
+          s.throwToWaitIndex.isEmpty(),
+          "size=" + s.throwToWaitIndex.size());
+    } finally {
+      s.unbindCarrier(0);
+    }
+  }
+
+  /**
+   * (+) Generic {@link Fiber#park} with a {@link ThrowToBlocker} (via {@link
+   * ThrowToBlocker#link}, not {@code arrangePark}) indexes the wait, so
+   * target death wakes the sender through the death drain.
+   */
+  private static void genericFiberParkIndexesAndWakes() {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      Fiber target = s.newFiber(0);
+      Fiber sender = s.newFiber(0);
+      clearRunq(s, 0);
+      target.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      sender.next = ReEnter.frame();
+      HsException e = ex("g");
+      AsyncReq req = new AsyncReq(9L, e, "gen", sender);
+      ThrowToBlocker tb =
+          new ThrowToBlocker(s, new MessageThrowTo(target, sender, e, true), req, false);
+      WaitEdge edge =
+          new WaitEdge(
+              WaitEdge.Kind.THROWTO_SENDER,
+              WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+              target,
+              sender,
+              sender.id);
+      Fiber.park(sender, tb, edge);
+      check(
+          "genpark: parked",
+          sender.state == FiberState.BLOCKED && sender.blockedOn == tb,
+          "blockedOn=" + sender.blockedOn + " state=" + sender.state);
+      check(
+          "genpark: link indexed the wait",
+          s.throwToWaitIndex.size() == 1 && s.throwToWaitIndex.hasWaiters(target),
+          "size=" + s.throwToWaitIndex.size());
+      synchronized (RtsLock.LOCK) {
+        target.state = FiberState.DONE;
+      }
+      s.ackThrowers(target, "dead");
+      check(
+          "genpark: death releases generic-park sender",
+          sender.blockedOn == null && sender.state == FiberState.READY,
+          "blockedOn=" + sender.blockedOn + " state=" + sender.state);
+      check(
+          "genpark: index empty",
+          s.throwToWaitIndex.isEmpty(),
+          "size=" + s.throwToWaitIndex.size());
+    } finally {
+      s.unbindCarrier(0);
+    }
+  }
+
+  /**
+   * (+) Legacy direct {@code blockedOn == target} pin indexed via {@link
+   * Scheduler#linkDirectThrowToWait} unlinks cleanly in {@link
+   * Fiber#clearBlockForAsync}.
+   */
+  private static void directPinClearBlockForAsync() {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      Fiber target = s.newFiber(0);
+      Fiber sender = s.newFiber(0);
+      clearRunq(s, 0);
+      synchronized (RtsLock.LOCK) {
+        sender.blockedOn = target;
+        sender.waitToken = new Object();
+        sender.state = FiberState.BLOCKED;
+        s.linkDirectThrowToWait(target, sender);
+      }
+      check(
+          "direct: pin indexed",
+          s.throwToWaitIndex.size() == 1 && s.throwToWaitIndex.hasWaiters(target),
+          "size=" + s.throwToWaitIndex.size());
+      check(
+          "direct: clear reports REMOVED",
+          sender.clearBlockForAsync() == CancelResult.REMOVED,
+          "");
+      check(
+          "direct: sender settled",
+          sender.blockedOn == null && sender.waitToken == null && sender.state == FiberState.READY,
+          "blockedOn=" + sender.blockedOn + " state=" + sender.state);
+      check(
+          "direct: edge unlinked",
+          s.throwToWaitIndex.isEmpty(),
+          "size=" + s.throwToWaitIndex.size());
+    } finally {
+      s.unbindCarrier(0);
     }
   }
 

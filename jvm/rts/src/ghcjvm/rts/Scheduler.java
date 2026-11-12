@@ -326,43 +326,81 @@ public final class Scheduler implements Waker {
   final ThrowToWaitIndex throwToWaitIndex = new ThrowToWaitIndex();
 
   /**
-   * Last {@code ghcjvm.allowUserFfi} property reference observed, with its
-   * parsed value. Re-reads are reference-compared ({@code ==}), so the
-   * steady-state fast path skips re-parsing while mid-JVM
-   * {@code System.setProperty} toggles (a new reference) are honoured on
-   * the very next call — identical semantics to
-   * {@link Boolean#getBoolean}.
+   * Last {@code ghcjvm.allowUserFfi} property observed, with its parsed
+   * value, published as ONE immutable snapshot in ONE volatile. A torn pair
+   * is impossible: readers either see the previous {@code (raw, enabled)}
+   * pair or the next one, never a {@code raw} from one toggle with an {@code
+   * enabled} from another. Re-reads are reference-compared ({@code ==})
+   * first, so the steady-state fast path skips re-parsing while mid-JVM
+   * {@code System.setProperty} toggles (a new reference, or an equal value
+   * under a new reference) are honoured on the very next call — identical
+   * semantics to {@link Boolean#getBoolean}, with zero locking.
    */
-  private static volatile String allowUserFfiProp =
-      System.getProperty("ghcjvm.allowUserFfi");
+  private record AllowUserFfiSnap(String raw, boolean enabled) {}
 
-  private static volatile boolean allowUserFfiCached =
-      Boolean.getBoolean("ghcjvm.allowUserFfi");
+  private static volatile AllowUserFfiSnap allowUserFfiCache = freshAllowUserFfiSnap();
+
+  private static AllowUserFfiSnap freshAllowUserFfiSnap() {
+    String raw = System.getProperty("ghcjvm.allowUserFfi");
+    return new AllowUserFfiSnap(raw, "true".equalsIgnoreCase(raw));
+  }
 
   static boolean isAllowUserFfi() {
     String cur = System.getProperty("ghcjvm.allowUserFfi");
-    if (cur != allowUserFfiProp) {
-      allowUserFfiProp = cur;
-      allowUserFfiCached = "true".equalsIgnoreCase(cur);
+    AllowUserFfiSnap snap = allowUserFfiCache;
+    String raw = snap.raw();
+    if (cur != raw && (cur == null || !cur.equals(raw))) {
+      snap = new AllowUserFfiSnap(cur, "true".equalsIgnoreCase(cur));
+      allowUserFfiCache = snap;
     }
-    return allowUserFfiCached;
+    return snap.enabled();
   }
 
   /**
-   * Drop the ({@code target}, {@code sender}) wait-index edge for a wait
-   * that just ended. {@code blocker} is the wait resource the sender was
-   * parked on (a {@link ThrowToBlocker} or a legacy direct target pin);
-   * non-throwTo resources are ignored. Unlinks through the blocker's
-   * owning scheduler, which is where the edge was linked. Idempotent.
-   * Caller holds {@link RtsLock#LOCK}.
+   * Drop the wait-index edge for a wait that just ended. {@code blocker} is
+   * the wait resource the sender was parked on (a {@link ThrowToBlocker} or
+   * a legacy direct target pin); non-throwTo resources are ignored. Unlinks
+   * ONLY this registration's edge — a stale cancel never disturbs a newer
+   * registration for the same {@code (target, sender)} pair — through the
+   * blocker's owning scheduler, which is where the edge was linked; the
+   * local index is also unlinked defensively so a cross-scheduler park
+   * recorded on this scheduler never retains a dead sender either.
+   * Idempotent. Caller holds {@link RtsLock#LOCK}.
    */
   void unlinkThrowToWaiter(Object blocker, Fiber sender) {
     if (blocker instanceof ThrowToBlocker tb) {
       Scheduler owner = tb.owner() != null ? tb.owner() : this;
-      owner.throwToWaitIndex.unlink(tb.target(), sender);
+      owner.throwToWaitIndex.unlink(tb.target(), sender, tb);
+      if (owner != this) {
+        throwToWaitIndex.unlink(tb.target(), sender, tb);
+      }
     } else if (blocker instanceof Fiber t) {
-      throwToWaitIndex.unlink(t, sender);
+      throwToWaitIndex.unlink(t, sender, t);
+      Scheduler targetSched = t.scheduler;
+      if (targetSched != null && targetSched != this) {
+        targetSched.throwToWaitIndex.unlink(t, sender, t);
+      }
     }
+  }
+
+  /**
+   * Index a legacy direct {@code sender.blockedOn == target} pin, so the
+   * death drain sees it exactly like a {@link ThrowToBlocker} wait. The
+   * sender must already be parked on the target ({@code blockedOn} is the
+   * target, state is {@link FiberState#BLOCKED}); the matching end-of-wait
+   * unlink runs in {@link #unlinkThrowToWaiter}. Idempotent for a live pin.
+   * Caller holds {@link RtsLock#LOCK}.
+   */
+  void linkDirectThrowToWait(Fiber target, Fiber sender) {
+    if (target == null || sender == null) {
+      throw new NullPointerException("linkDirectThrowToWait");
+    }
+    if (sender.blockedOn != target) {
+      throw new IllegalStateException(
+          "linkDirectThrowToWait without a live direct pin for target=" + target.id
+              + " sender=" + sender.id);
+    }
+    throwToWaitIndex.link(target, sender, target);
   }
 
   /**
@@ -2803,10 +2841,16 @@ public final class Scheduler implements Waker {
       java.util.List<Fiber> waiters = throwToWaitIndex.removeAll(target);
       if (waiters != null) {
         for (Fiber f : waiters) {
-          // Parity with the legacy scan: never release the target itself
-          // and never wake an already-DONE sender (removeAll already
-          // purged their edges from the index).
+          // Parity with the legacy scan: never release the target itself,
+          // never wake an already-DONE sender, and never wake a sender
+          // whose live wait moved elsewhere (re-parked or cleared after
+          // the edge was drained). removeAll already purged the drained
+          // edges from the index.
           if (f == target || f.state == FiberState.DONE) {
+            continue;
+          }
+          if (!(f.blockedOn == target
+              || (f.blockedOn instanceof ThrowToBlocker tb && tb.target() == target))) {
             continue;
           }
           if (blockedSenders == null) {
@@ -2879,6 +2923,14 @@ public final class Scheduler implements Waker {
     synchronized (RtsLock.LOCK) {
       for (Fiber f : registry) {
         if (f.state != FiberState.DONE) {
+          // Unlink BEFORE clearing: a cross-scheduler throwTo wait is
+          // indexed in the TARGET fiber's scheduler, so dropping the edge
+          // through the blocker's owner keeps no (target, deadSender)
+          // retention behind in any foreign ThrowToWaitIndex.
+          Object blocker = f.blockedOn;
+          if (blocker instanceof ThrowToBlocker || blocker instanceof Fiber) {
+            unlinkThrowToWaiter(blocker, f);
+          }
           f.blockedOn = null;
           f.waitToken = null;
           f.state = FiberState.DONE;

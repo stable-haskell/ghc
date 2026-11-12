@@ -814,6 +814,31 @@ public final class Fiber implements Stack {
       // LOST / NOT_INTERRUPTIBLE: leave wait state; see Dispatcher.pollAsync.
       return result;
     }
+    if (block instanceof Fiber target) {
+      // Legacy direct throwTo pin (sender.blockedOn == target): drop this
+      // registration's index edge through every scheduler that may hold it,
+      // then settle exactly like a REMOVED Blocker clear. Reentrant under
+      // RtsLock.LOCK (callers may or may not hold it); no new lock, no new
+      // lock order.
+      Scheduler home = scheduler;
+      Scheduler targetSched = target.scheduler;
+      synchronized (RtsLock.LOCK) {
+        if (home != null) {
+          home.throwToWaitIndex.unlink(target, this, target);
+        }
+        if (targetSched != null && targetSched != home) {
+          targetSched.throwToWaitIndex.unlink(target, this, target);
+        }
+        if (blockedOn == block) {
+          blockedOn = null;
+        }
+      }
+      waitToken = null;
+      if (state == FiberState.BLOCKED) {
+        state = FiberState.READY;
+      }
+      return CancelResult.REMOVED;
+    }
     if (block instanceof TVar) {
       Stm.cancel(this);
     } else if (block instanceof NioWait.Registration reg) {

@@ -60,6 +60,16 @@ public final class ThrowToBlocker implements Blocker {
   @Override
   public void link(Fiber fiber, WaitEdge edge) {
     linkedEdge = edge;
+    // Publish this registration's wait-index edge in the same critical
+    // section as the park, so the death drain under the same lock either
+    // sees the waiter or is strictly ordered before the park. Idempotent
+    // with arrangePark's explicit link for this same instance, and prunes
+    // any stale edge when the sender re-parks: generic Fiber.park with a
+    // ThrowToBlocker indexes exactly like arrangePark. Reentrant under
+    // RtsLock.LOCK (callers already hold it); no new lock, no new order.
+    synchronized (RtsLock.LOCK) {
+      scheduler.throwToWaitIndex.link(message.target(), fiber, this);
+    }
     if (posted.compareAndSet(false, true)) {
       scheduler.postToOwner(message.target(), message);
     }
@@ -82,9 +92,11 @@ public final class ThrowToBlocker implements Blocker {
         }
         // Revoke wins while the sender is blocked: the wait ends here (the
         // cancelling leg unparks the sender in this same critical section),
-        // so drop the (target, sender) wait-index edge promptly. LOST leaves
-        // the edge for the raise/death winner's leg. Idempotent.
-        scheduler.throwToWaitIndex.unlink(message.target(), fiber);
+        // so drop ONLY this registration's wait-index edge promptly. A
+        // newer ThrowToBlocker for the same (target, sender) keeps its own
+        // edge. LOST leaves the edge for the raise/death winner's leg.
+        // Idempotent.
+        scheduler.throwToWaitIndex.unlink(message.target(), fiber, this);
         return CancelResult.REMOVED;
       }
       return CancelResult.LOST;
@@ -122,10 +134,12 @@ public final class ThrowToBlocker implements Blocker {
       sender.blockedOn = blocker;
       sender.waitToken = edge;
       sender.state = FiberState.BLOCKED;
-      // Publish the (target, sender) wait-index edge in the same critical
+      // Publish this registration's wait-index edge in the same critical
       // section as the park, so the death drain under the same lock either
-      // sees the waiter or is strictly ordered before the park.
-      blocker.scheduler.throwToWaitIndex.link(blocker.target(), sender);
+      // sees the waiter or is strictly ordered before the park. Idempotent
+      // with link above for this same instance; prunes any stale edge when
+      // the sender re-parks from an older wait.
+      blocker.scheduler.throwToWaitIndex.link(blocker.target(), sender, blocker);
     }
   }
 }
