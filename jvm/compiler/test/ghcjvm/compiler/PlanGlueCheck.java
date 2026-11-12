@@ -97,9 +97,11 @@ public final class PlanGlueCheck {
   private static final String BINDING =
       "{\"binder\":{\"id\":{\"module\":\"Main\",\"name\":\"wplus\",\"ns\":\"v\",\"unit\":\"main\"}},"
           + "\"rhs\":{\"kind\":\"closure\"}}";
-  private static final String DOC1 = "{\"bindings\":[" + BINDING + "]}";
+  private static final String GROUP =
+      "{\"binds\":[" + BINDING + "],\"kind\":\"bind\",\"rec\":false}";
+  private static final String DOC1 = "{\"bindings\":[" + GROUP + "]}";
   private static final String DOC0 = "{\"bindings\":[]}";
-  private static final String DOC2 = "{\"bindings\":[" + BINDING + "," + BINDING + "]}";
+  private static final String DOC2 = "{\"bindings\":[" + GROUP + "," + GROUP + "]}";
 
   private static final String SRC =
       "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"";
