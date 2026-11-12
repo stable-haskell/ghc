@@ -43,6 +43,7 @@ import ghcjvm.compiler.plan.PlanReplay;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Con;
 import ghcjvm.rts.Json;
+import ghcjvm.rts.Thunk;
 import java.lang.classfile.ClassBuilder;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeBuilder;
@@ -55,9 +56,11 @@ import java.lang.constant.MethodTypeDesc;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -352,6 +355,14 @@ final class Codegen {
   static final MethodTypeDesc MT_THUNK_SET_WORD1 = MethodTypeDesc.of(CD_void, CD_long);
   static final MethodTypeDesc MT_THUNK_SET_WORD1_REF1 =
       MethodTypeDesc.of(CD_void, CD_long, CD_Object);
+  /**
+   * W8-3 Cause B: acquire-read pair for the evaluated-thunk fast path.
+   * {@link Thunk#stateAcquire} and {@link Thunk#payload} are the public
+   * JMM acquire reads (INV-RTS-004) mirroring {@code Thunk.enter}: a
+   * settled {@link Thunk#INDIRECTION} over a {@link Con} dispatches inline.
+   */
+  static final MethodTypeDesc MT_THUNK_STATE_ACQUIRE = MethodTypeDesc.of(CD_int);
+  static final MethodTypeDesc MT_THUNK_PAYLOAD = MethodTypeDesc.of(CD_Object);
   static final MethodTypeDesc MT_PAP_INIT =
       MethodTypeDesc.of(CD_void, CD_INFO, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR,
           java.lang.constant.ConstantDescs.CD_byte.arrayType(), CD_int);
@@ -710,6 +721,34 @@ final class Codegen {
   private static final int DIRECT_CALL_MAX_LOCALS = 192;
 
   /**
+   * W8-3: per-method budget for proven-WHNF skips. Each skip emits one
+   * dispatch inline (never duplicated), so eight skips add only a few
+   * kilobytes of dispatch headers to one method; anything further takes
+   * the ordinary {@code enterThenCase} path. Keeps pathological nested
+   * cases under the 64 KiB per-method limit ({@code ClassLimits} stays
+   * fail-closed behind this).
+   */
+  private static final int MAX_PROVEN_SKIPS = 8;
+
+  /**
+   * W8-3: carry proven-WHNF status across a block boundary. The target
+   * method binds fresh locals for the same Haskell values (spilled and
+   * restored locals, join/function free variables), so a value proven
+   * WHNF in {@code from} stays proven in {@code to}. Only exact recorded
+   * slots propagate; formals and fresh results are never marked here.
+   */
+  private static void propagateWhnf(Method from, Method to, Map<String, Local> outerLocals,
+      Iterable<Ident> ids) {
+    for (Ident v : ids) {
+      Local outer = outerLocals.get(v.key());
+      Local inner = to.locals.get(v.key());
+      if (outer != null && inner != null && from.knownWhnf.contains(outer)) {
+        to.knownWhnf.add(inner);
+      }
+    }
+  }
+
+  /**
    * Strict upper bound on the JVM local-variable slots {@link Codegen}
    * allocates while emitting {@code e} into one block method, charged
    * against {@code budget}. Returns the remaining budget, or {@code -1}
@@ -878,6 +917,18 @@ final class Codegen {
     /** Number of inline case splits already emitted into this method. */
     int inlinedCases = 0;
     /**
+     * W8-3 Cause A: locals statically proven to hold a direct WHNF value
+     * ({@code Con}, {@code Fun}, or {@code Pap} — never a {@code Thunk} or
+     * a black hole). Recorded for direct constructor allocations, direct
+     * function-value (Pap) allocations, and case binders bound to an
+     * evaluated dispatch result. Slot-identity tracked (never by name), so
+     * shadowing and sibling-scope restores cannot confuse it: only the
+     * exact recorded {@link Local} slot skips {@code Abi.ENTER}.
+     */
+    final Set<Local> knownWhnf = Collections.newSetFromMap(new IdentityHashMap<>());
+    /** Number of proven-WHNF skips already emitted into this method. */
+    int provenSkips = 0;
+    /**
      * True when this block method's entire body (across all branches) fits
      * the W4-1 direct-call frame budget: at most {@link
      * #DIRECT_CALL_MAX_LOCALS} JVM local-variable slots. Set at method
@@ -894,6 +945,11 @@ final class Codegen {
      * with at most six alternatives, and its alternatives do not allocate
      * child closure/continuation blocks (which would otherwise be duplicated
      * across the inline fast path and the {@code enterThenCase} slow path).
+     *
+     * <p>W8-3: the proven-WHNF skip in {@link Codegen#bindAndDispatch} is a
+     * separate gate and needs none of these conditions: a statically proven
+     * scrutinee emits exactly one dispatch (no slow-path copy), so neither
+     * tail position nor {@code allocatesNoBlocks} applies.
      */
     boolean canInlineCase(CaseE c, Cont outer) {
       return allowInlineCase
@@ -2506,6 +2562,8 @@ final class Codegen {
         scb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
         scb.lstore(l.slot());
       }
+      // W8-3: spilled live values are unchanged; carry their WHNF status.
+      propagateWhnf(m, rm, outerLocals, live);
       letInline(let, k, rm);
     });
     return true;
@@ -2563,10 +2621,17 @@ final class Codegen {
             m.cb.dup_x1();
             m.cb.invokevirtual(CD_THUNK, "publish", MethodTypeDesc.of(CD_void, CD_Object));
             m.cb.astore(l.slot());
+            // W8-3 Cause A: the slot now holds the fresh Con directly (the
+            // published holder is discarded); it is never a Thunk.
+            m.knownWhnf.add(l);
           } else {
             Local l = m.bind(b.binder());
             allocate(con.con(), con.args(), m);
             m.cb.astore(l.slot());
+            // W8-3 Cause A: direct constructor allocation is WHNF already.
+            if (l != null) {
+              m.knownWhnf.add(l);
+            }
           }
         }
       }
@@ -2645,6 +2710,8 @@ final class Codegen {
           jm.repEnv.put(v.key(), outerReps.get(v.key()));
           loadParam(cb, l, c);
         }
+        // W8-3: join free variables carry the same values; keep WHNF status.
+        propagateWhnf(m, jm, outerLocals, freeList);
         if (let.rec()) {
           // W3-2: a recursive join body loops inside this method. The
           // backedge stays a goto to the head: W3-1 inline splits inside
@@ -2761,6 +2828,8 @@ final class Codegen {
           loadParam(cb, l, c);
           extra.add(l);
         }
+        // W8-3: lifted free variables carry the same values; keep WHNF status.
+        propagateWhnf(m, fm, outerLocals, fn.lifted());
         fm.loopHead = cb.newLabel();
         fm.loopFunction = b.binder().id();
         fm.loopParams = params;
@@ -2913,6 +2982,8 @@ final class Codegen {
           tm.repEnv.put(v.key(), envReps.get(v.key()));
           loadParam(cb, l, c);
         }
+        // W8-3: captured free variables carry the same values; keep WHNF status.
+        propagateWhnf(m, tm, envLocals, freeList);
         expr(cl.body(), new Tail(), tm);
       });
     }
@@ -3109,6 +3180,11 @@ final class Codegen {
       cb.ldc(arityLeft);
       cb.invokestatic(CD_PAP, "unsafeSharingEnv", MT_PAP_UNSAFE_SHARING_ENV);
       cb.astore(p.slot().slot());
+      // W8-3 Cause A: a Pap is a WHNF function value, never a Thunk.
+      // A null slot is zero-width (no lane to scrutinize); skip it.
+      if (p.slot() != null) {
+        m.knownWhnf.add(p.slot());
+      }
     }
     LocalFunctions known = m.known;
     Map<String, LocalFn> fnsForBody = new HashMap<>(m.fns);
@@ -3144,6 +3220,8 @@ final class Codegen {
           loadParam(cb, l, c);
           captured.add(l);
         }
+        // W8-3: captured free variables carry the same values; keep WHNF status.
+        propagateWhnf(m, fm, envLocals, freeList);
         List<Local> params = new ArrayList<>();
         for (Binder a : formals) {
           Local l = fm.bind(a);
@@ -4845,6 +4923,8 @@ final class Codegen {
       Counter ctr = new Counter();
       Local value = rm.alloc(true);
       loadParam(cb, value, ctr);
+      // W8-3: restored saved locals carry the same values; keep WHNF status.
+      propagateWhnf(m, rm, outerLocals, saved);
       cb.aload(value.slot());
       cb.checkcast(CD_CON);
       cb.getfield(CD_CON, "info", CD_INFO);
@@ -5375,10 +5455,15 @@ final class Codegen {
         loadParam(cb, l, ctr);
         vals.add(new Val(l, null));
       }
-      // W3-1: the slow path runs only when the scrutinee was not a Con.
-      // Disabling inline splits here keeps the slow subtree linear: nested
-      // cases inside rm take the enter-then-return blocks, never a second
-      // inline copy of the dispatch.
+      // W8-3 Cause C: keep the W3-1 budget pinned — nested cases in the
+      // resume keep taking enter-then-return blocks (Wave3CodegenPerfCheck
+      // w3n/w3b pin "never a further inline split" per return block), never
+      // a second inline copy. The proven-WHNF skip needs no inline flag:
+      // when a restored local is statically proven WHNF it dispatches
+      // inline with no return block at all (word-bitops:wrapper with a
+      // let-bound second box). Saved locals carry the same Haskell values,
+      // so their WHNF status propagates to the restored slots.
+      propagateWhnf(m, rm, outerLocals, saved);
       rm.allowInlineCase = false;
       bindAndDispatch(c, vals, outer, rm, true);
     });
@@ -5448,24 +5533,81 @@ final class Codegen {
             || op.resultReps().get(0).kind() == Rep.Kind.VEC)) {
       noEnter = true;
     }
+    // W8-3: a scrutinee already in this method that is a direct Con (the
+    // inline fast path) or statically proven WHNF dispatches without ENTER.
+    boolean inlineProven = false;
     if (!entered && (t.equals("alg") || t.equals("poly")) && !vals.isEmpty() && vals.get(0).ref()
         && !noEnter) {
+      Val target = vals.get(0);
+      // W8-3 Cause A: statically proven WHNF (direct ConE scrutinee, or a
+      // slot recorded in knownWhnf: let-bound Con/Pap or an evaluated case
+      // binder — never a Thunk). ENTER is unnecessary: dispatch inline with
+      // entered=true. No slow path is emitted at all, so neither tail
+      // position nor allocatesNoBlocks gates this; the per-method proven
+      // budget bounds dispatch-header growth (no BlockSpec duplication).
+      // INV-STACK-001..005: locals stay intact, every path ireturns, and no
+      // unique live state hides in Java locals (the value is already WHNF,
+      // so skipping ENTER crosses no safe point that pending work needs).
+      boolean staticWhnf = c.scrut() instanceof ConE
+          || (target.local() != null && m.knownWhnf.contains(target.local()));
+      if (staticWhnf && m.provenSkips < MAX_PROVEN_SKIPS) {
+        m.provenSkips++;
+        bindAndDispatch(c, vals, outer, m, true);
+        return;
+      }
       if (m.canInlineCase(c, outer)) {
         // W3-1: evaluated-scrutinee fast path. A scrutinee that is already
         // a WHNF Con skips the spill/ENTER/return-block round trip and
         // dispatches inline with every local intact, so a recursive call in
-        // tail position still sees this method's loop head. The slow path
-        // (thunk, black hole, indirection, Pap) is the unchanged
-        // enterThenCase below; no safe point is crossed on the fast edge.
+        // tail position still sees this method's loop head.
+        // W8-3 Cause B: a settled evaluated-thunk indirection over a Con
+        // takes the same fast edge. stateAcquire/payload are the public
+        // acquire reads (INV-RTS-004, mirroring Thunk.enter); anything else
+        // (unevaluated, black-holed, raising, suspended, or non-Con payload)
+        // keeps the slow path below with its update frames and black-hole
+        // semantics (INV-RTS-002). No safe point is crossed on the fast edge.
         m.inlinedCases++;
-        Label alreadyCon = cb.newLabel();
-        load(vals.get(0), cb);
+        Local dispatch = m.alloc(true);
+        Label notThunk = cb.newLabel();
+        Label check = cb.newLabel();
+        Label slow = cb.newLabel();
+        Label go = cb.newLabel();
+        // Normalize first: an evaluated-thunk indirection over any payload
+        // is replaced by its payload (acquire reads, INV-RTS-004); anything
+        // else rides through unchanged. Exactly one instanceof-Con follows,
+        // so the W3-1 per-split shape is unchanged.
+        load(target, cb);
+        cb.instanceOf(CD_THUNK);
+        cb.ifeq(notThunk);
+        load(target, cb);
+        cb.checkcast(CD_THUNK);
+        cb.invokevirtual(CD_THUNK, "stateAcquire", MT_THUNK_STATE_ACQUIRE);
+        cb.ldc(Thunk.INDIRECTION);
+        cb.if_icmpne(slow);
+        load(target, cb);
+        cb.checkcast(CD_THUNK);
+        cb.invokevirtual(CD_THUNK, "payload", MT_THUNK_PAYLOAD);
+        cb.astore(dispatch.slot());
+        cb.goto_(check);
+        cb.labelBinding(notThunk);
+        load(target, cb);
+        cb.astore(dispatch.slot());
+        cb.labelBinding(check);
+        cb.aload(dispatch.slot());
         cb.instanceOf(CD_CON);
-        cb.ifne(alreadyCon);
-        enterThenCase(vals.get(0), c, outer, m);
-        cb.labelBinding(alreadyCon);
+        cb.ifne(go);
+        cb.labelBinding(slow);
+        enterThenCase(target, c, outer, m);
+        cb.labelBinding(go);
+        List<Val> unwrapped = new ArrayList<>(vals.size());
+        unwrapped.add(new Val(dispatch, null));
+        for (int i = 1; i < vals.size(); i++) {
+          unwrapped.add(vals.get(i));
+        }
+        vals = unwrapped;
+        inlineProven = true;
       } else {
-        enterThenCase(vals.get(0), c, outer, m);
+        enterThenCase(target, c, outer, m);
         return;
       }
     }
@@ -5505,6 +5647,14 @@ final class Codegen {
       }
       load(vals.get(0), cb);
       store(scrut, cb);
+      // W8-3 Cause A: in alg/poly position this slot now holds evaluated
+      // WHNF — the ENTER result (entered), the runtime-proved Con (inline
+      // fast path), or the statically proven value (proven skip). Pattern
+      // binders (readFields) and prim/multi binders are never marked: fields
+      // may be thunks and words are not closures at all.
+      if ((t.equals("alg") || t.equals("poly")) && (entered || inlineProven)) {
+        m.knownWhnf.add(scrut);
+      }
     }
     Alt deflt = null;
     List<Alt> alts = new ArrayList<>();
@@ -5773,6 +5923,9 @@ final class Codegen {
         loadParam(cb, l, c);
         vals.add(new Val(l, null));
       }
+      // W8-3: restored saved locals carry the same values; keep WHNF status
+      // so a proven case resuming here skips its ENTER (Cause C).
+      propagateWhnf(m, rm, outerLocals, saved);
       switch (k) {
         case Scrut s -> bindAndDispatch(s.caseE(), vals, s.outer(), rm);
         case ToBlock tb -> transfer(tb.label(), vals, tb.free(), rm, Abi.CONTINUE);
