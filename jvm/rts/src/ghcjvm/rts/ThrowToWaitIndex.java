@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+
+/**
+ * O(1) active-{@code throwTo}-wait index (Perf Wave 8, WT 8-1).
+ *
+ * <p>Maps each <em>live wait target</em> {@link Fiber} to the sender
+ * fibers currently parked on it — either via a {@link ThrowToBlocker}
+ * ({@code sender.blockedOn} is the blocker whose {@link ThrowToBlocker#target}
+ * is the key) or via the legacy direct pin ({@code sender.blockedOn} is the
+ * target {@link Fiber} itself). {@link Scheduler#ackThrowers} drains the
+ * entry for the dying target instead of scanning the entire
+ * {@link Scheduler} registry, turning target death from O(registry) into
+ * O(waiters).
+ *
+ * <p>Wait edges are keyed by the <em>specific wait registration</em>, not by
+ * the bare {@code (target, sender)} pair: one entry per live
+ * {@code (target, sender, blocker)} triple, where {@code blocker} is the
+ * {@link ThrowToBlocker} instance (or the target {@link Fiber} for a direct
+ * pin). A sender that re-parks keeps at most one live edge — linking the new
+ * wait prunes any stale edge for the same sender whose blocker is no longer
+ * current — and cancelling one {@link ThrowToBlocker} unlinks only that
+ * blocker's own edge, never a newer registration for the same pair. The
+ * death drain additionally filters drained senders against live
+ * {@code blockedOn} state, exactly as the legacy registry scan did, so the
+ * index and the scan stay behaviorally equivalent with zero stale retention.
+ *
+ * <p><b>Locking:</b> every method requires {@link RtsLock#LOCK} held by the
+ * caller. Link and unlink sites run in the same critical section that
+ * publishes or clears the corresponding {@code blockedOn} edge, so the index
+ * and the park state change atomically; the death drain ({@code removeAll}
+ * under the same lock) is therefore race-free against a concurrent park.
+ * The {@link #waiterCount} field is additionally volatile so tests and
+ * census legs can read emptiness without taking the lock.
+ *
+ * <p><b>Reachability (INV-HEAP-002):</b> this index is <em>administrative
+ * reachability matching {@code blockedOn}</em> — every entry mirrors a live
+ * park edge and is removed exactly when that edge ends (sender woken or
+ * released, revoke winning while the sender is blocked in {@code throwTo},
+ * target death drain, shutdown-message or scheduler-shutdown detach, and
+ * the owning scheduler's direct-clear legs). Entries for settled waits are
+ * never retained, so the index neither extends Haskell lifetime nor leaks
+ * references to dead fibers. It is explicitly <em>not</em> a semantic root:
+ * the {@link Scheduler} registry keeps its membership semantics untouched
+ * (DONE fibers stay registered).
+ *
+ * <p><b>Link/unlink contract:</b> any site that parks a sender on a target
+ * must link, and any site that ends that wait must unlink. The production
+ * link sites are {@link ThrowToBlocker#link} (covering both {@link
+ * ThrowToBlocker#arrangePark} and generic {@link Fiber#park} with a {@code
+ * ThrowToBlocker}) and {@link Scheduler#linkDirectThrowToWait} for legacy
+ * direct pins; every link site first prunes the sender's previous foreign
+ * index via {@link Scheduler#pruneReplacedThrowToWait} and records it in
+ * {@link Fiber#lastThrowToWaitIndex}. The production unlink sites are {@link
+ * ThrowToBlocker#cancel} (revoke wins while blocked), {@link Scheduler}
+ * wake/release/clear legs via {@link Scheduler#unlinkThrowToWaiter}, and the
+ * death drain itself; wait-end legs additionally prune the sender's last
+ * foreign index via {@link #removeSender}. A direct {@code blockedOn ==
+ * target} pin with no index link is invisible to the death drain — direct
+ * pins must link through {@link #link}.
+ */
+final class ThrowToWaitIndex {
+  /**
+   * One live wait: identity on all three components. {@code blocker} is the
+   * {@link ThrowToBlocker} instance the sender parked on, or the target
+   * {@link Fiber} itself for a legacy direct pin.
+   */
+  private static final class WaitEntry {
+    final Fiber target;
+    final Fiber sender;
+    final Object blocker;
+
+    WaitEntry(Fiber target, Fiber sender, Object blocker) {
+      this.target = target;
+      this.sender = sender;
+      this.blocker = blocker;
+    }
+  }
+
+  /** Live waits by target; identity-keyed on target and entry. */
+  private final IdentityHashMap<Fiber, IdentityHashMap<WaitEntry, Boolean>> byTarget =
+      new IdentityHashMap<>();
+
+  /** Live waits by sender; identity-keyed on sender and entry. */
+  private final IdentityHashMap<Fiber, IdentityHashMap<WaitEntry, Boolean>> bySender =
+      new IdentityHashMap<>();
+
+  /** Total live wait edges. Guarded by {@link RtsLock#LOCK}. */
+  private volatile int waiterCount;
+
+  /**
+   * Park {@code sender} on {@code target} via {@code blocker}. Prunes any
+   * stale edge for the same sender whose blocker is no longer current (a
+   * sender has at most one live wait, so re-parking supersedes), then records
+   * this registration idempotently. Caller holds {@link RtsLock#LOCK}.
+   */
+  void link(Fiber target, Fiber sender, Object blocker) {
+    if (target == null || sender == null || blocker == null) {
+      throw new NullPointerException("ThrowToWaitIndex.link");
+    }
+    pruneSenderExcept(sender, blocker);
+    IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
+    if (owned != null) {
+      for (WaitEntry e : owned.keySet()) {
+        if (e.target == target && e.blocker == blocker) {
+          return;
+        }
+      }
+    }
+    WaitEntry entry = new WaitEntry(target, sender, blocker);
+    IdentityHashMap<WaitEntry, Boolean> targets = byTarget.get(target);
+    if (targets == null) {
+      targets = new IdentityHashMap<>();
+      byTarget.put(target, targets);
+    }
+    targets.put(entry, Boolean.TRUE);
+    if (owned == null) {
+      owned = new IdentityHashMap<>();
+      bySender.put(sender, owned);
+    }
+    owned.put(entry, Boolean.TRUE);
+    waiterCount++;
+  }
+
+  /**
+   * Park {@code sender} on {@code target}, resolving the blocker from the
+   * sender's live {@code blockedOn} (a {@link ThrowToBlocker} for that target
+   * or the target itself for a legacy direct pin). Caller holds
+   * {@link RtsLock#LOCK}.
+   */
+  void link(Fiber target, Fiber sender) {
+    if (target == null || sender == null) {
+      throw new NullPointerException("ThrowToWaitIndex.link");
+    }
+    link(target, sender, resolveBlocker(target, sender));
+  }
+
+  /** End this blocker's own wait registration, if present. Idempotent. */
+  void unlink(Fiber target, Fiber sender, Object blocker) {
+    if (target == null || sender == null || blocker == null) {
+      return;
+    }
+    IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
+    if (owned == null) {
+      return;
+    }
+    WaitEntry found = null;
+    for (WaitEntry e : owned.keySet()) {
+      if (e.target == target && e.blocker == blocker) {
+        found = e;
+        break;
+      }
+    }
+    if (found != null) {
+      removeEntry(found);
+    }
+  }
+
+  /**
+   * Legacy pair-level end: drop every registration for {@code (target,
+   * sender)} regardless of blocker identity. Production wait-end legs use
+   * {@link #unlink(Fiber, Fiber, Object)} so a stale cancel never disturbs a
+   * newer registration; this form remains for exact-behavior harness probes.
+   * Idempotent.
+   */
+  void unlink(Fiber target, Fiber sender) {
+    if (target == null || sender == null) {
+      return;
+    }
+    IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
+    if (owned == null) {
+      return;
+    }
+    WaitEntry found = null;
+    for (WaitEntry e : owned.keySet()) {
+      if (e.target == target) {
+        found = e;
+        break;
+      }
+    }
+    while (found != null) {
+      removeEntry(found);
+      found = null;
+      IdentityHashMap<WaitEntry, Boolean> rest = bySender.get(sender);
+      if (rest != null) {
+        for (WaitEntry e : rest.keySet()) {
+          if (e.target == target) {
+            found = e;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  /** True when {@code sender} still holds at least one live edge in this index. */
+  boolean hasSender(Fiber sender) {
+    if (sender == null) {
+      return false;
+    }
+    IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
+    return owned != null && !owned.isEmpty();
+  }
+
+  /** True when at least one sender is parked on {@code target}. */
+  boolean hasWaiters(Fiber target) {
+    if (target == null) {
+      return false;
+    }
+    IdentityHashMap<WaitEntry, Boolean> targets = byTarget.get(target);
+    return targets != null && !targets.isEmpty();
+  }
+
+  /**
+   * Remove and return every sender parked on {@code target}, or null when
+   * none (so the death fast path allocates nothing). The caller filters
+   * drained senders against live {@code blockedOn} state, mirroring the
+   * legacy registry scan's skips (settled, DONE, or re-parked elsewhere).
+   */
+  List<Fiber> removeAll(Fiber target) {
+    if (target == null) {
+      return null;
+    }
+    IdentityHashMap<WaitEntry, Boolean> targets = byTarget.remove(target);
+    if (targets == null || targets.isEmpty()) {
+      return null;
+    }
+    ArrayList<Fiber> out = new ArrayList<>(targets.size());
+    for (WaitEntry e : targets.keySet()) {
+      IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(e.sender);
+      if (owned != null) {
+        owned.remove(e);
+        if (owned.isEmpty()) {
+          bySender.remove(e.sender);
+        }
+      }
+      waiterCount--;
+      if (!out.contains(e.sender)) {
+        out.add(e.sender);
+      }
+    }
+    return out;
+  }
+
+  /** Total live wait edges. */
+  int size() {
+    return waiterCount;
+  }
+
+  /** True when no wait edge is live. */
+  boolean isEmpty() {
+    return waiterCount == 0;
+  }
+
+  /** Drop every edge (scheduler shutdown settles all waits at once). */
+  void clear() {
+    byTarget.clear();
+    bySender.clear();
+    waiterCount = 0;
+  }
+
+  /**
+   * Resolve the blocker for a {@link #link(Fiber, Fiber)} call from the
+   * sender's live park state.
+   */
+  private static Object resolveBlocker(Fiber target, Fiber sender) {
+    Object block = sender.blockedOn;
+    if (block instanceof ThrowToBlocker tb && tb.target() == target) {
+      return tb;
+    }
+    if (block == target) {
+      return target;
+    }
+    throw new IllegalStateException(
+        "ThrowToWaitIndex.link without a live throwTo park for target=" + target.id
+            + " sender=" + sender.id
+            + " blockedOn=" + block);
+  }
+
+  /** Drop every wait edge for {@code sender} except {@code keep}. */
+  private void pruneSenderExcept(Fiber sender, Object keep) {
+    IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
+    if (owned == null || owned.isEmpty()) {
+      return;
+    }
+    WaitEntry stale = null;
+    for (WaitEntry e : owned.keySet()) {
+      if (e.blocker != keep) {
+        stale = e;
+        break;
+      }
+    }
+    while (stale != null) {
+      removeEntry(stale);
+      stale = null;
+      IdentityHashMap<WaitEntry, Boolean> rest = bySender.get(sender);
+      if (rest != null) {
+        for (WaitEntry e : rest.keySet()) {
+          if (e.blocker != keep) {
+            stale = e;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Drop every wait edge for {@code sender} in this index, regardless of
+   * target or blocker identity. Used when a sender re-parks onto a different
+   * scheduler's index (or its wait ends): the previous foreign index must not
+   * retain a stale edge for a wait that no longer exists there. Idempotent.
+   * Caller holds {@link RtsLock#LOCK}.
+   */
+  void removeSender(Fiber sender) {
+    if (sender == null) {
+      return;
+    }
+    IdentityHashMap<WaitEntry, Boolean> owned = bySender.remove(sender);
+    if (owned == null || owned.isEmpty()) {
+      return;
+    }
+    for (WaitEntry e : owned.keySet()) {
+      IdentityHashMap<WaitEntry, Boolean> targets = byTarget.get(e.target);
+      if (targets != null) {
+        targets.remove(e);
+        if (targets.isEmpty()) {
+          byTarget.remove(e.target);
+        }
+      }
+      waiterCount--;
+    }
+  }
+
+  /** Remove one entry from both maps. The entry must be present. */
+  private void removeEntry(WaitEntry entry) {
+    IdentityHashMap<WaitEntry, Boolean> targets = byTarget.get(entry.target);
+    if (targets != null) {
+      targets.remove(entry);
+      if (targets.isEmpty()) {
+        byTarget.remove(entry.target);
+      }
+    }
+    IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(entry.sender);
+    if (owned != null) {
+      owned.remove(entry);
+      if (owned.isEmpty()) {
+        bySender.remove(entry.sender);
+      }
+    }
+    waiterCount--;
+  }
+}

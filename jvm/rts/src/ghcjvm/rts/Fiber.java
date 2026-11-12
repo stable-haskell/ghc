@@ -229,6 +229,17 @@ public final class Fiber implements Stack {
   public Object waitToken;
 
   /**
+   * Last {@link ThrowToWaitIndex} this sender registered a {@code throwTo}
+   * wait in (the owning scheduler's index the current wait edge was linked
+   * in), or null when no {@code throwTo} wait is live. A cross-scheduler
+   * re-park prunes the stale edge in this previous foreign index as well as
+   * the new index before overwriting {@link #blockedOn}, so no
+   * {@code (target, sender)} edge outlives the wait it mirrors. Guarded by
+   * {@link RtsLock#LOCK}.
+   */
+  ThrowToWaitIndex lastThrowToWaitIndex;
+
+  /**
    * Async request deferred after {@link CancelResult#LOST}: raise at the
    * <em>next</em> safe point without undoing the hand-off (WE-5 / F7-4).
    *
@@ -684,6 +695,26 @@ public final class Fiber implements Stack {
     // Abi.BLOCK, so unwinding direct frames must not call leaveDirect() on a
     // BLOCK status (the depth is already zero here).
     fiber.directDepth = 0;
+    // Cross-scheduler replacement re-park (Wave 8-1 P2): before overwriting
+    // blockedOn, prune any stale throwTo edge for this sender in its previous
+    // foreign index and unlink the prior wait through its owning scheduler.
+    // ThrowToBlocker.link repeats this idempotently for the throwTo shape;
+    // a non-throwTo park ends any prior throwTo wait outright.
+    if (blocker instanceof ThrowToBlocker tb) {
+      Scheduler owner = tb.owner();
+      ThrowToWaitIndex newIndex =
+          owner != null
+              ? owner.throwToWaitIndex
+              : (fiber.scheduler != null ? fiber.scheduler.throwToWaitIndex : null);
+      synchronized (RtsLock.LOCK) {
+        Scheduler.pruneReplacedThrowToWait(fiber, blocker, newIndex);
+      }
+    } else {
+      synchronized (RtsLock.LOCK) {
+        Scheduler.pruneReplacedThrowToWait(fiber, blocker, null);
+        fiber.lastThrowToWaitIndex = null;
+      }
+    }
     blocker.link(fiber, edge);
     fiber.blockedOn = blocker;
     fiber.waitToken = edge;
@@ -803,8 +834,18 @@ public final class Fiber implements Stack {
     if (block instanceof Blocker blocker) {
       CancelResult result = blocker.cancel(this, waitToken);
       if (result == CancelResult.REMOVED) {
-        if (blockedOn == block) {
-          blockedOn = null;
+        synchronized (RtsLock.LOCK) {
+          // Only the live wait's end retires the index tracking: a stale
+          // cancel that wins after a re-park must leave the newer wait alone.
+          if (blockedOn == block) {
+            blockedOn = null;
+            // ThrowTo wait ended: drop any edge in the previous foreign index
+            // as well (a re-parked replacement leaves no stale edge behind).
+            if (lastThrowToWaitIndex != null) {
+              lastThrowToWaitIndex.removeSender(this);
+              lastThrowToWaitIndex = null;
+            }
+          }
         }
         waitToken = null;
         if (state == FiberState.BLOCKED) {
@@ -813,6 +854,37 @@ public final class Fiber implements Stack {
       }
       // LOST / NOT_INTERRUPTIBLE: leave wait state; see Dispatcher.pollAsync.
       return result;
+    }
+    if (block instanceof Fiber target) {
+      // Legacy direct throwTo pin (sender.blockedOn == target): drop this
+      // registration's index edge through every scheduler that may hold it,
+      // then settle exactly like a REMOVED Blocker clear. Reentrant under
+      // RtsLock.LOCK (callers may or may not hold it); no new lock, no new
+      // lock order.
+      Scheduler home = scheduler;
+      Scheduler targetSched = target.scheduler;
+      synchronized (RtsLock.LOCK) {
+        if (home != null) {
+          home.throwToWaitIndex.unlink(target, this, target);
+        }
+        if (targetSched != null && targetSched != home) {
+          targetSched.throwToWaitIndex.unlink(target, this, target);
+        }
+        // Only the live pin's end retires the index tracking: a superseded
+        // pin cleared after a re-park must leave the newer wait alone.
+        if (blockedOn == block) {
+          blockedOn = null;
+          if (lastThrowToWaitIndex != null) {
+            lastThrowToWaitIndex.removeSender(this);
+            lastThrowToWaitIndex = null;
+          }
+        }
+      }
+      waitToken = null;
+      if (state == FiberState.BLOCKED) {
+        state = FiberState.READY;
+      }
+      return CancelResult.REMOVED;
     }
     if (block instanceof TVar) {
       Stm.cancel(this);

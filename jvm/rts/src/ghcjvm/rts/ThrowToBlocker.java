@@ -39,6 +39,11 @@ public final class ThrowToBlocker implements Blocker {
     return message.target();
   }
 
+  /** Owning scheduler that holds this blocker's wait-index edge. */
+  Scheduler owner() {
+    return scheduler;
+  }
+
   public AsyncReq request() {
     return request;
   }
@@ -55,6 +60,21 @@ public final class ThrowToBlocker implements Blocker {
   @Override
   public void link(Fiber fiber, WaitEdge edge) {
     linkedEdge = edge;
+    // Publish this registration's wait-index edge in the same critical
+    // section as the park, so the death drain under the same lock either
+    // sees the waiter or is strictly ordered before the park. Idempotent
+    // with arrangePark's explicit link for this same instance, and prunes
+    // any stale edge when the sender re-parks: generic Fiber.park with a
+    // ThrowToBlocker indexes exactly like arrangePark. A cross-scheduler
+    // replacement prunes the previous foreign index as well as this one and
+    // unlinks the prior blockedOn through its owning scheduler, before this
+    // registration links. Reentrant under RtsLock.LOCK (callers already hold
+    // it); no new lock, no new order.
+    synchronized (RtsLock.LOCK) {
+      Scheduler.pruneReplacedThrowToWait(fiber, this, scheduler.throwToWaitIndex);
+      scheduler.throwToWaitIndex.link(message.target(), fiber, this);
+      fiber.lastThrowToWaitIndex = scheduler.throwToWaitIndex;
+    }
     if (posted.compareAndSet(false, true)) {
       scheduler.postToOwner(message.target(), message);
     }
@@ -75,6 +95,13 @@ public final class ThrowToBlocker implements Blocker {
         if (token instanceof WaitEdge we) {
           we.tryCancel();
         }
+        // Revoke wins while the sender is blocked: the wait ends here (the
+        // cancelling leg unparks the sender in this same critical section),
+        // so drop ONLY this registration's wait-index edge promptly. A
+        // newer ThrowToBlocker for the same (target, sender) keeps its own
+        // edge. LOST leaves the edge for the raise/death winner's leg.
+        // Idempotent.
+        scheduler.throwToWaitIndex.unlink(message.target(), fiber, this);
         return CancelResult.REMOVED;
       }
       return CancelResult.LOST;
@@ -108,10 +135,23 @@ public final class ThrowToBlocker implements Blocker {
               blocker.target(),
               sender,
               sender.id);
+      // Cross-scheduler replacement re-park (Wave 8-1 P2): prune the
+      // sender's previous foreign index and unlink the prior blockedOn
+      // through its owning scheduler before this registration links
+      // (link below repeats this idempotently).
+      Scheduler.pruneReplacedThrowToWait(sender, blocker, blocker.scheduler.throwToWaitIndex);
       blocker.link(sender, edge);
       sender.blockedOn = blocker;
       sender.waitToken = edge;
       sender.state = FiberState.BLOCKED;
+      // Publish this registration's wait-index edge in the same critical
+      // section as the park, so the death drain under the same lock either
+      // sees the waiter or is strictly ordered before the park. Idempotent
+      // with link above for this same instance; prunes any stale edge when
+      // the sender re-parks from an older wait, including a previous foreign
+      // scheduler's index.
+      blocker.scheduler.throwToWaitIndex.link(blocker.target(), sender, blocker);
+      sender.lastThrowToWaitIndex = blocker.scheduler.throwToWaitIndex;
     }
   }
 }
