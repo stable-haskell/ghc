@@ -1416,18 +1416,63 @@ def _svg_log_hi(old: dict, new: dict) -> float:
     return hi
 
 
+# Conservative rotated X-label metrics (11px label font; macOS SF Pro
+# upper bounds for the P2-1/P2-2 delta fix). Wide glyphs (W/M/@/%/&/#,
+# round capitals O/Q/C/G/D, lowercase m/w) advance up to ~11px; every
+# other glyph (digits, hyphen, remaining lowercase) fits in 8.0px. Full
+# typographic box: 11px ascent above the baseline, 4px descent below.
+_ROT_LABEL_ANGLE = -55.0
+_ROT_LABEL_MAX_VISUAL = 210.0
+_ROT_WIDE_CHARS = frozenset("WM@%mwOQCGD&#+")
+_ROT_WIDE_ADVANCE = 11.5
+_ROT_OTHER_ADVANCE = 8.0
+_ROT_ASCENT = 11.0
+_ROT_DESCENT = 4.0
+_ROT_PAD = 8.0
+_ROT_COMMIT_BUDGET = 80.0
+
+
+def _rot_advance(ch: str) -> float:
+    """Conservative per-character advance upper bound at 11px."""
+    return _ROT_WIDE_ADVANCE if ch in _ROT_WIDE_CHARS else _ROT_OTHER_ADVANCE
+
+
+def _rot_visual_width(text: str) -> float:
+    """Conservative visual width upper bound for a display string."""
+    return sum(_rot_advance(c) for c in text)
+
+
+def _rot_truncate(text: str, budget: float) -> str:
+    """Truncate *text* to a conservative visual *budget*, appending …."""
+    if _rot_visual_width(text) <= budget:
+        return text
+    out: list[str] = []
+    acc = 0.0
+    for ch in text:
+        if acc + _rot_advance(ch) + _ROT_OTHER_ADVANCE > budget:
+            break
+        out.append(ch)
+        acc += _rot_advance(ch)
+    return "".join(out) + "…"
+
+
 def svg_trend(snapshots: list[dict], width: int = 880,
               height: int = 460) -> str:
     """Longitudinal geomean trend, log10 y-axis labelled 1x..1000x.
 
-    X labels angle down-left (-40deg, end-anchored) with a tick per
-    snapshot. A 32-char id spans ~208px, reaching ~159px left and
-    ~134px down from its anchor, so margin l=180 / b=160 keeps every
-    label inside 0..width/height with no overlap at 20+ snapshots.
+    Each snapshot gets ONE rotated X label on a single baseline angling
+    down-left (-55deg, end-anchored): the (possibly truncated) id plus a
+    smaller commit suffix, with the complete untruncated id and commit
+    in a <title> child so both stay searchable/hoverable. At -55deg the
+    perpendicular clearance between adjacent anchors is
+    dx * sin(55°) ≈ 23.1px at n=25 within width=880, well above the
+    ~15px typographic box height, so all baselines stay disjoint through
+    n=25 with no width scaling. Visible text is truncated to a
+    conservative ≤210px visual width; left/bottom margins grow from the
+    180/160 baselines to cover the full (ascent, descent) bounding box
+    of the longest visible label, keeping every rotated corner inside
+    0..width/height even for "W"*64.
     """
-    margin = {"l": 180, "r": 24, "t": 20, "b": 160}
-    plot_w = width - margin["l"] - margin["r"]
-    plot_h = height - margin["t"] - margin["b"]
     warm = [
         (s.get("suite_summary") or {}).get("geomean_warm_ratio") for s in snapshots
     ]
@@ -1437,6 +1482,32 @@ def svg_trend(snapshots: list[dict], width: int = 880,
     nums = [v for v in warm + cold if isinstance(v, (int, float)) and v > 0]
     if not nums:
         return "<svg><text>No paired data</text></svg>"
+    # Visible display strings: truncate the id/commit to a bounded visual
+    # width while the <title> keeps the complete strings verbatim.
+    displays: list[tuple[str, str, str, str]] = []
+    for snap in snapshots:
+        full_id = str(snap.get("id"))
+        full_commit = str(snap.get("commit"))
+        commit_disp = _rot_truncate(full_commit, _ROT_COMMIT_BUDGET)
+        suffix = f" ({commit_disp})"
+        id_disp = _rot_truncate(
+            full_id, _ROT_LABEL_MAX_VISUAL - _rot_visual_width(suffix))
+        displays.append((full_id, full_commit, id_disp, suffix))
+    longest = max(
+        [_rot_visual_width(id_disp + suffix) for _, _, id_disp, suffix in displays]
+        + [0.0]
+    )
+    rad = math.radians(_ROT_LABEL_ANGLE)
+    cos_a, sin_a = abs(math.cos(rad)), abs(math.sin(rad))
+    margin = {
+        "l": max(180, math.ceil(cos_a * longest + sin_a * _ROT_ASCENT + _ROT_PAD)),
+        "r": 24,
+        "t": 20,
+        "b": max(160, math.ceil(
+            10 + sin_a * longest + cos_a * _ROT_DESCENT + _ROT_PAD)),
+    }
+    plot_w = width - margin["l"] - margin["r"]
+    plot_h = height - margin["t"] - margin["b"]
     lo = math.floor(math.log10(min(nums)))
     hi = math.ceil(math.log10(max(nums)))
     if hi <= lo:
@@ -1489,23 +1560,24 @@ def svg_trend(snapshots: list[dict], width: int = 880,
                 f"<title>{xml_escape(name)}: {fmt_ratio(v)}</title></circle>"
             )
     base_y = margin["t"] + plot_h
-    y_id = base_y + 10
-    y_commit = y_id + 18
+    y_lab = base_y + 10
     parts.append(
         f'<line x1="{margin["l"]}" y1="{base_y:.1f}" '
         f'x2="{width - margin["r"]}" y2="{base_y:.1f}" stroke="#9ca3af"/>'
     )
-    for i, snap in enumerate(snapshots):
+    # P2-1: exactly ONE rotated baseline per snapshot. The stacked second
+    # line (y_commit = y_id + 18) sat 18px below the id baseline, cutting
+    # the perpendicular clearance to snapshot i+1 to ~4px at n=25.
+    for i, (full_id, full_commit, id_disp, suffix) in enumerate(displays):
         x = x_of(i, n)
         parts.append(
             f'<line x1="{x:.1f}" y1="{base_y:.1f}" x2="{x:.1f}" '
             f'y2="{base_y + 5:.1f}" stroke="#9ca3af"/>'
-            f'<text transform="rotate(-40, {x:.1f}, {y_id:.1f})" '
-            f'x="{x:.1f}" y="{y_id:.1f}" text-anchor="end" '
-            f'font-size="11" fill="#1f2937">{xml_escape(str(snap.get("id")))}</text>'
-            f'<text transform="rotate(-40, {x:.1f}, {y_commit:.1f})" '
-            f'x="{x:.1f}" y="{y_commit:.1f}" text-anchor="end" '
-            f'font-size="10" fill="#6b7280">{xml_escape(str(snap.get("commit")))}</text>'
+            f'<text transform="rotate({_ROT_LABEL_ANGLE:g}, {x:.1f}, {y_lab:.1f})" '
+            f'x="{x:.1f}" y="{y_lab:.1f}" text-anchor="end" '
+            f'font-size="11" fill="#1f2937">{xml_escape(id_disp)}'
+            f'<tspan fill="#6b7280" font-size="10">{xml_escape(suffix)}</tspan>'
+            f"<title>{xml_escape(full_id)} @ {xml_escape(full_commit)}</title></text>"
         )
     parts.append("</svg>")
     return "".join(parts)
