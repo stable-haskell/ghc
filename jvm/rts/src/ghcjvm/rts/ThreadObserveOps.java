@@ -384,4 +384,41 @@ public final class ThreadObserveOps {
     f.r[0] = Long.compare(ta.id, tb.id) >= 0 ? trueCon : falseCon;
     return true;
   }
+
+  /**
+   * Guarded {@code GHC.Internal.List.elem} fast path for the canonical {@code
+   * $fEqThreadId} dictionary (PERF-WAVE W9-2): walks the evaluated {@code (:)}
+   * spine comparing holder ids, short-circuiting on the first match without
+   * touching the tail.
+   *
+   * <p>Generated code calls this from the {@code elem} preamble ({@link
+   * ghcjvm.compiler.ListIntrinsic}): the only allowlisted RTS entry for this
+   * loop is here; the loop itself lives in the package-private {@link ListOps}.
+   * Returns {@link ListOps#DONE} with the canonical boolean in {@code f.r[0]} on
+   * completion, {@link ListOps#ADVANCED} with the remaining suffix in {@code
+   * f.r[0]} (the preamble stores it back into the list argument and falls
+   * through to STG), or {@link ListOps#NO_PROGRESS} with registers untouched.
+   * See {@link ListOps} for the exact laziness, fuel, and safe-point contract.
+   */
+  public static int elemThreadId(Fiber f, Object dict, Object needle, Object list,
+      Info infoCons, Info infoNil, Object nilCon, Object falseCon, Object trueCon) {
+    return ListOps.elemThreadId(
+        f, dict, needle, list, infoCons, infoNil, nilCon, falseCon, trueCon);
+  }
+
+  /**
+   * Guarded {@code GHC.Internal.List.$wlenAcc} fast path (PERF-WAVE W9-2):
+   * counts an evaluated {@code (:)} spine into the {@code Int#} accumulator.
+   *
+   * <p>Same calling convention as {@link #elemThreadId}: generated code calls
+   * this from the {@code $wlenAcc} preamble, the loop lives in {@link ListOps}.
+   * Returns {@link ListOps#DONE} with the count in {@code f.w[0]} on {@code []},
+   * {@link ListOps#ADVANCED} with the remaining suffix in {@code f.r[0]} and the
+   * partial count in {@code f.w[0]}, or {@link ListOps#NO_PROGRESS} with
+   * registers untouched.
+   */
+  public static int wlenAcc(Fiber f, Object list, long acc,
+      Info infoCons, Info infoNil, Object nilCon) {
+    return ListOps.wlenAcc(f, list, acc, infoCons, infoNil, nilCon);
+  }
 }
