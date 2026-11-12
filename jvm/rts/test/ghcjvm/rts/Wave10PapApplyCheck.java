@@ -19,7 +19,8 @@ import java.util.List;
  * one call, saturating enters skip unused-lane clears and debit fuel);
  * otherwise it verifies the default-mode invariants (single-step fallback
  * reaching the same combined PAPs, active register clearing, no fuel
- * debit). The Makefile runs this check in both modes.
+ * debit). Run this check in both default mode and with
+ * {@code -Dghcjvm.fastRuntime=true}.
  */
 public final class Wave10PapApplyCheck {
   private Wave10PapApplyCheck() {}
@@ -123,6 +124,21 @@ public final class Wave10PapApplyCheck {
       frameShortcut();
     } catch (Throwable t) {
       check("w10-shortcut-ran", false, t.toString());
+    }
+    try {
+      longDrain35();
+    } catch (Throwable t) {
+      check("w10-long35-ran", false, t.toString());
+    }
+    try {
+      spilledSegment();
+    } catch (Throwable t) {
+      check("w10-spill-ran", false, t.toString());
+    }
+    try {
+      shortcutFuel();
+    } catch (Throwable t) {
+      check("w10-shortcut-fuel-ran", false, t.toString());
     }
   }
 
@@ -841,9 +857,14 @@ public final class Wave10PapApplyCheck {
     }
   }
 
-  /** Reserve failure raises without partial stack mutation. */
+  /**
+   * Reserve failure raises without partial stack mutation: depths are
+   * unchanged and every word/ref slot below {@code wsp}/{@code rsp} still
+   * holds its prefill value (verified by popping the full stack after the
+   * failure and comparing each slot in LIFO order).
+   */
   private static void reserveFailure() {
-    // Thunk two-arg push needs (0, 4); a nearly-full stack raises.
+    // Thunk two-arg push needs (0, 4); a nearly-full mixed stack raises.
     {
       Info fun = funInfo("w10-rsv-rr", 0, 1, 1);
       Pap pap = Pap.ofFunction(fun);
@@ -851,21 +872,37 @@ public final class Wave10PapApplyCheck {
           "w10-rsv-th", 0, 0, 0, 0));
       t.publish(pap);
       Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
-      if (!f.reserve(0, 63)) {
+      if (!f.reserve(3, 61)) {
         check("w10-rsv-prefill", false, f.faultMessage());
         return;
       }
-      for (int i = 0; i < 63; i++) {
-        f.pushR("pad" + i);
+      for (int i = 0; i < 3; i++) {
+        f.pushW(701L + i);
+      }
+      for (int i = 0; i < 61; i++) {
+        f.pushR("rr" + i);
       }
       int st = Apply.applyRR(f, t, "a0", "a1");
       boolean ok = st == Abi.RAISE
           && f.raised != null && HsException.STACK_OVERFLOW.equals(f.raised.tag())
           && f.r[0] == null
-          && f.stackDepthWords() == 0 && f.stackDepthRefs() == 63;
-      check("w10-rsv-rr", ok, "status=" + st + " fault=" + f.faultMessage());
+          && f.stackDepthWords() == 3 && f.stackDepthRefs() == 61;
+      if (!ok) {
+        check("w10-rsv-rr", false, "status=" + st + " fault=" + f.faultMessage());
+      } else {
+        // Pop-verify every preserved slot below wsp/rsp, refs then words.
+        for (int i = 60; i >= 0 && ok; i--) {
+          Object got = f.popR();
+          ok = ("rr" + i).equals(got);
+        }
+        for (int i = 2; i >= 0 && ok; i--) {
+          ok = f.popW() == 701L + i;
+        }
+        ok = ok && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
+        check("w10-rsv-rr", ok, "status=" + st + " fault=" + f.faultMessage());
+      }
     }
-    // Void-on-thunk needs (0, 1) past a full stack.
+    // Void-on-thunk needs (0, 1) past a full stack with word frames below.
     {
       Info fun = funInfo("w10-rsv-v", 0, 0, 1);
       Pap pap = Pap.ofFunction(fun);
@@ -877,14 +914,31 @@ public final class Wave10PapApplyCheck {
         check("w10-rsv-prefill-v", false, f.faultMessage());
         return;
       }
-      for (int i = 0; i < 64; i++) {
-        f.pushR("pad" + i);
+      for (int i = 0; i < 4; i++) {
+        f.pushW(801L + i);
+        f.pushInfo(ApplyFrame.word());
+      }
+      for (int i = 0; i < 60; i++) {
+        f.pushR("vpad" + i);
       }
       int st = Apply.applyVoid(f, t);
       boolean ok = st == Abi.RAISE
           && f.raised != null && HsException.STACK_OVERFLOW.equals(f.raised.tag())
-          && f.stackDepthWords() == 0 && f.stackDepthRefs() == 64;
-      check("w10-rsv-v", ok, "status=" + st + " fault=" + f.faultMessage());
+          && f.stackDepthWords() == 4 && f.stackDepthRefs() == 64;
+      if (!ok) {
+        check("w10-rsv-v", false, "status=" + st + " fault=" + f.faultMessage());
+      } else {
+        // Raw refs pop first, then each word frame (Info, then its word).
+        for (int i = 59; i >= 0 && ok; i--) {
+          ok = ("vpad" + i).equals(f.popR());
+        }
+        for (int i = 3; i >= 0 && ok; i--) {
+          ok = f.topInfo() == ApplyFrame.word() && f.popR() == ApplyFrame.word()
+              && f.popW() == 801L + i;
+        }
+        ok = ok && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
+        check("w10-rsv-v", ok, "status=" + st + " fault=" + f.faultMessage());
+      }
     }
   }
 
@@ -1066,5 +1120,438 @@ public final class Wave10PapApplyCheck {
           && f1.stackDepthRefs() == 0 && f2.stackDepthRefs() == 0;
       check("w10-sc-u", ok, "frame=" + stFrame + " apply=" + stApply);
     }
+  }
+
+  // ------------------------------------------------- 35-arity long drain
+  //
+  // P2 regression: a general-loop (k >= 5) drain whose suffix reaches past
+  // 32 lanes must never pack the suffix into an int bitmask (Java shifts
+  // wrap mod 32, so lane 32 would decode as lane 0). A REF head plus 32
+  // WORD frames over a formal-35 function folds 33 lanes with argReps[0]
+  // REF and argReps[1..32] INT; the old mask path reported argReps[32] as
+  // REF. The saturating twin delivers the exact 35-lane payload.
+
+  private static void longDrain35() {
+    // Undersaturating: REF head + 32 WORD frames over formal 35.
+    {
+      Info fun = funInfo("w10-long35-u", 32, 1, 35);
+      Pap pap = Pap.ofFunction(fun);
+      long[] wantWords = new long[32];
+      for (int j = 0; j < 32; j++) {
+        wantWords[j] = 1031L - j; // pop order: top of stack holds 1031
+      }
+      byte[] wantReps = new byte[33];
+      wantReps[0] = Abi.REP_REF;
+      Arrays.fill(wantReps, 1, 33, Abi.REP_INT);
+      if (FAST_RUNTIME) {
+        Fiber f = fiber();
+        for (int j = 0; j < 32; j++) {
+          pushWordFrame(f, 1000L + j);
+        }
+        int st = Apply.applyRef(f, pap, "hx");
+        Pap p = st == Abi.RETURN && f.r[0] instanceof Pap q ? q : null;
+        boolean ok = p != null && p.fun == fun && p.arityLeft == 2
+            && Arrays.equals(p.words, wantWords)
+            && p.refs.length == 1 && "hx".equals(p.refs[0])
+            && Arrays.equals(p.argReps, wantReps)
+            && p.argReps[32] == Abi.REP_INT
+            && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
+        check("w10-long35-u", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
+      } else {
+        Fiber f = fiber();
+        for (int j = 0; j < 32; j++) {
+          pushWordFrame(f, 1000L + j);
+        }
+        Pap p;
+        try {
+          p = stepAllFrames(f, pap, Apply.HEAD_REF, 0L, "hx");
+        } catch (AssertionError e) {
+          check("w10-long35-u", false, e.getMessage());
+          return;
+        }
+        boolean ok = p.fun == fun && p.arityLeft == 2
+            && Arrays.equals(p.words, wantWords)
+            && p.refs.length == 1 && "hx".equals(p.refs[0])
+            && Arrays.equals(p.argReps, wantReps)
+            && p.argReps[32] == Abi.REP_INT
+            && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
+        check("w10-long35-u", ok, "r0=" + papDesc(p));
+      }
+    }
+    // Pre-captured prefix plus the long suffix: element fill starts after
+    // a non-empty prefix (total 38 lanes, still exact).
+    {
+      Info fun = funInfo("w10-long35-p", 34, 4, 40);
+      Pap pap = Pap.ofFunction(fun);
+      Fiber b = fiber();
+      // Capture W,R,W,R,W in application order.
+      Object cur = pap;
+      long[] preW = {11L, 22L, 33L};
+      String[] preR = {"pr0", "pr1"};
+      int[][] seq = {{0, -1}, {-1, 0}, {1, -1}, {-1, 1}, {2, -1}};
+      for (int[] s : seq) {
+        int st;
+        if (s[0] >= 0) {
+          st = Apply.applyWord(b, cur, preW[s[0]]);
+        } else {
+          st = Apply.applyRef(b, cur, preR[s[1]]);
+        }
+        if (st != Abi.RETURN || !(b.r[0] instanceof Pap)) {
+          check("w10-long35-p-build", false, "status=" + st);
+          return;
+        }
+        cur = b.r[0];
+      }
+      Pap pre = (Pap) cur;
+      byte[] wantReps = new byte[38];
+      byte[] preReps = {Abi.REP_INT, Abi.REP_REF, Abi.REP_INT, Abi.REP_REF, Abi.REP_INT};
+      System.arraycopy(preReps, 0, wantReps, 0, 5);
+      wantReps[5] = Abi.REP_REF;
+      Arrays.fill(wantReps, 6, 38, Abi.REP_INT);
+      long[] wantWords = new long[35];
+      wantWords[0] = 11L;
+      wantWords[1] = 22L;
+      wantWords[2] = 33L;
+      for (int j = 0; j < 32; j++) {
+        wantWords[3 + j] = 2031L - j;
+      }
+      Object[] wantRefs = {"pr0", "pr1", "hy"};
+      if (FAST_RUNTIME) {
+        Fiber f = fiber();
+        for (int j = 0; j < 32; j++) {
+          pushWordFrame(f, 2000L + j);
+        }
+        int st = Apply.applyRef(f, pre, "hy");
+        Pap p = st == Abi.RETURN && f.r[0] instanceof Pap q ? q : null;
+        boolean ok = p != null && p.fun == fun && p.arityLeft == 2
+            && Arrays.equals(p.words, wantWords) && Arrays.equals(p.refs, wantRefs)
+            && Arrays.equals(p.argReps, wantReps)
+            && p.argReps[5] == Abi.REP_REF && p.argReps[37] == Abi.REP_INT
+            && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
+        check("w10-long35-p", ok, "status=" + st + " r0=" + papDesc(f.r[0]));
+      } else {
+        Fiber f = fiber();
+        for (int j = 0; j < 32; j++) {
+          pushWordFrame(f, 2000L + j);
+        }
+        Pap p;
+        try {
+          p = stepAllFrames(f, pre, Apply.HEAD_REF, 0L, "hy");
+        } catch (AssertionError e) {
+          check("w10-long35-p", false, e.getMessage());
+          return;
+        }
+        boolean ok = p.fun == fun && p.arityLeft == 2
+            && Arrays.equals(p.words, wantWords) && Arrays.equals(p.refs, wantRefs)
+            && Arrays.equals(p.argReps, wantReps)
+            && p.argReps[5] == Abi.REP_REF && p.argReps[37] == Abi.REP_INT
+            && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
+        check("w10-long35-p", ok, "r0=" + papDesc(p));
+      }
+    }
+    // Saturating: REF head + 34 WORD frames over formal 35 enters exactly.
+    {
+      Info fun = funInfo("w10-long35-s", 34, 1, 35);
+      Pap pap = Pap.ofFunction(fun);
+      long[] wantWords = new long[34];
+      for (int j = 0; j < 34; j++) {
+        wantWords[j] = 3033L - j;
+      }
+      if (FAST_RUNTIME) {
+        Fiber f = fiber();
+        for (int j = 0; j < 34; j++) {
+          pushWordFrame(f, 3000L + j);
+        }
+        long fuelBefore = f.fuel;
+        int st = Apply.applyRef(f, pap, "sx");
+        boolean ok = saturatedOk(st, fuelBefore, f.fuel) && f.next == fun
+            && "sx".equals(f.r[0]) && Arrays.equals(
+                Arrays.copyOf(f.w, 34), wantWords)
+            && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
+        check("w10-long35-s", ok, "status=" + st);
+      } else {
+        Fiber f = fiber();
+        for (int j = 0; j < 34; j++) {
+          pushWordFrame(f, 3000L + j);
+        }
+        int st = Apply.applyRef(f, pap, "sx");
+        if (st != Abi.RETURN || !(f.r[0] instanceof Pap)) {
+          check("w10-long35-s", false, "head status=" + st);
+          return;
+        }
+        while (f.stackDepthWords() != 0 || f.stackDepthRefs() != 0) {
+          st = f.topInfo().code.run(0, f);
+        }
+        boolean ok = st == Abi.CONTINUE && f.next == fun
+            && "sx".equals(f.r[0])
+            && Arrays.equals(Arrays.copyOf(f.w, 34), wantWords)
+            && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0;
+        check("w10-long35-s", ok, "status=" + st);
+      }
+    }
+  }
+
+  // --------------------------------------------- spilled-segment boundary
+  //
+  // A fiber with tiny initial banks spills its first segment across an
+  // UnderflowFrame link once pushes pass INITIAL_STACK slots; frames above
+  // the link still drain exactly (k = 3, k = 4, and the k >= 5 general
+  // loop), and the saturated ApplyFrame.run shortcut works with the link
+  // directly underneath. Pads below the link are never folded or lost.
+
+  /** Ref pads filling one segment: the next push spills. Test-only. */
+  private static final int SPILL_PADS = Abi.INITIAL_STACK / 2;
+
+  private static Fiber tinyFiber() {
+    return new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false, 64);
+  }
+
+  private static void spilledSegment() {
+    // k = 3 over the link: REF head over [REF, WORD, VOID].
+    spillDrain("w10-spill-k3", Apply.HEAD_REF, 0L, "tx",
+        new int[] {Apply.HEAD_REF, Apply.HEAD_WORD, Apply.HEAD_VOID},
+        new long[] {7L}, new Object[] {"ty"},
+        new long[] {7L}, new Object[] {"tx", "ty"},
+        new byte[] {Abi.REP_REF, Abi.REP_REF, Abi.REP_INT});
+    // k = 4 over the link: WORD head over [WORD, REF, VOID, WORD].
+    spillDrain("w10-spill-k4", Apply.HEAD_WORD, 3L, null,
+        new int[] {Apply.HEAD_WORD, Apply.HEAD_REF, Apply.HEAD_VOID, Apply.HEAD_WORD},
+        new long[] {40L, 30L}, new Object[] {"tz"},
+        new long[] {3L, 30L, 40L}, new Object[] {"tz"},
+        new byte[] {Abi.REP_INT, Abi.REP_INT, Abi.REP_REF, Abi.REP_INT});
+    // k = 6 over the link: general loop, REF head over [R, W, R, V, W, R].
+    spillDrain("w10-spill-k6", Apply.HEAD_REF, 0L, "hx",
+        new int[] {Apply.HEAD_REF, Apply.HEAD_WORD, Apply.HEAD_REF,
+            Apply.HEAD_VOID, Apply.HEAD_WORD, Apply.HEAD_REF},
+        new long[] {80L, 70L}, new Object[] {"w", "z", "y"},
+        new long[] {70L, 80L}, new Object[] {"hx", "y", "z", "w"},
+        new byte[] {Abi.REP_REF, Abi.REP_REF, Abi.REP_INT,
+            Abi.REP_REF, Abi.REP_INT, Abi.REP_REF});
+    spillShortcut();
+  }
+
+  /**
+   * One spilled drain: {@code SPILL_PADS} ref pads fill the bottom segment,
+   * then {@code kinds[0]} sits directly above the UnderflowFrame link.
+   * The head apply folds exactly the stacked frames (never the pads).
+   */
+  private static void spillDrain(
+      String nm, int headKind, long headW, Object headR,
+      int[] kinds, long[] pushWords, Object[] pushRefs,
+      long[] wantWords, Object[] wantRefs, byte[] wantReps) {
+    int k = kinds.length;
+    int formal = 40;
+    int wantLeft = formal - 1 - k;
+    int wantMask = 0;
+    for (int i = 0; i < wantReps.length; i++) {
+      if (wantReps[i] == Abi.REP_REF) {
+        wantMask |= (1 << i);
+      }
+    }
+    if (FAST_RUNTIME) {
+      Fiber f = tinyFiber();
+      for (int i = 0; i < SPILL_PADS; i++) {
+        pushRefFrame(f, "pad" + i);
+      }
+      pushFramesBottomUp(f, kinds, pushWords, pushRefs);
+      Info fun = funInfo(nm, 32, 4, formal);
+      Pap pap = Pap.ofFunction(fun);
+      int st;
+      if (headKind == Apply.HEAD_WORD) {
+        st = Apply.applyWord(f, pap, headW);
+      } else if (headKind == Apply.HEAD_REF) {
+        st = Apply.applyRef(f, pap, headR);
+      } else {
+        st = Apply.applyVoid(f, pap);
+      }
+      boolean ok = st == Abi.RETURN && f.r[0] instanceof Pap p
+          && p.fun == fun && p.arityLeft == wantLeft
+          && Arrays.equals(p.words, wantWords) && Arrays.equals(p.refs, wantRefs)
+          && Arrays.equals(p.argReps, wantReps)
+          && p.argReps == Pap.canonicalReps(wantMask, wantReps.length)
+          && f.stackDepthWords() == 0
+          && f.stackDepthRefs() == 2 * SPILL_PADS + 2
+          && f.contiguousApplyFrameCount(10000) == 0;
+      check(nm, ok, "status=" + st + " r0=" + papDesc(f.r[0])
+          + " depths=" + f.stackDepthWords() + "/" + f.stackDepthRefs());
+    } else {
+      Fiber f = tinyFiber();
+      for (int i = 0; i < SPILL_PADS; i++) {
+        pushRefFrame(f, "pad" + i);
+      }
+      pushFramesBottomUp(f, kinds, pushWords, pushRefs);
+      Info fun = funInfo(nm, 32, 4, formal);
+      Pap pap = Pap.ofFunction(fun);
+      int st;
+      if (headKind == Apply.HEAD_WORD) {
+        st = Apply.applyWord(f, pap, headW);
+      } else if (headKind == Apply.HEAD_REF) {
+        st = Apply.applyRef(f, pap, headR);
+      } else {
+        st = Apply.applyVoid(f, pap);
+      }
+      if (st != Abi.RETURN || !(f.r[0] instanceof Pap)) {
+        check(nm, false, "head status=" + st);
+        return;
+      }
+      for (int i = 0; i < k; i++) {
+        st = f.topInfo().code.run(0, f);
+        if (st != Abi.RETURN || !(f.r[0] instanceof Pap)) {
+          check(nm, false, "frame " + i + " status=" + st);
+          return;
+        }
+      }
+      Pap p = (Pap) f.r[0];
+      boolean ok = p.fun == fun && p.arityLeft == wantLeft
+          && Arrays.equals(p.words, wantWords) && Arrays.equals(p.refs, wantRefs)
+          && Arrays.equals(p.argReps, wantReps)
+          && p.argReps == Pap.canonicalReps(wantMask, wantReps.length)
+          && f.stackDepthWords() == 0
+          && f.stackDepthRefs() == 2 * SPILL_PADS + 2
+          && f.contiguousApplyFrameCount(10000) == 0;
+      check(nm, ok, "r0=" + papDesc(p)
+          + " depths=" + f.stackDepthWords() + "/" + f.stackDepthRefs());
+    }
+  }
+
+  /**
+   * The saturated {@code ApplyFrame.run} shortcut with the UnderflowFrame
+   * link directly underneath: each lane enters exactly, pads and the link
+   * stay in place, and running the link restores the bottom segment.
+   */
+  private static void spillShortcut() {
+    spillShortcutLane("w10-spill-sc-w", Apply.HEAD_WORD, 20L, "arg-ignored");
+    spillShortcutLane("w10-spill-sc-r", Apply.HEAD_REF, 0L, "c");
+    spillShortcutLane("w10-spill-sc-v", Apply.HEAD_VOID, 0L, null);
+  }
+
+  private static void spillShortcutLane(String nm, int lane, long w, Object r) {
+    Info fun;
+    Pap p1;
+    {
+      Fiber b = fiber();
+      if (lane == Apply.HEAD_WORD) {
+        fun = funInfo(nm, 2, 0, 2);
+        if (Apply.applyWord(b, Pap.ofFunction(fun), 10L) != Abi.RETURN) {
+          check(nm + "-build", false, "word capture failed");
+          return;
+        }
+      } else if (lane == Apply.HEAD_REF) {
+        fun = funInfo(nm, 0, 2, 2);
+        if (Apply.applyRef(b, Pap.ofFunction(fun), "a") != Abi.RETURN) {
+          check(nm + "-build", false, "ref capture failed");
+          return;
+        }
+      } else {
+        fun = funInfo(nm, 1, 0, 2);
+        if (Apply.applyWord(b, Pap.ofFunction(fun), 6L) != Abi.RETURN) {
+          check(nm + "-build", false, "void capture failed");
+          return;
+        }
+      }
+      p1 = (Pap) b.r[0];
+    }
+    Fiber f = tinyFiber();
+    for (int i = 0; i < SPILL_PADS; i++) {
+      pushRefFrame(f, "pad" + i);
+    }
+    if (lane == Apply.HEAD_WORD) {
+      pushWordFrame(f, w);
+    } else if (lane == Apply.HEAD_REF) {
+      pushRefFrame(f, r);
+    } else {
+      pushVoidFrame(f);
+    }
+    f.r[0] = p1;
+    long fuelBefore = f.fuel;
+    int st = f.topInfo().code.run(0, f);
+    boolean entered;
+    if (lane == Apply.HEAD_WORD) {
+      entered = saturatedOk(st, fuelBefore, f.fuel) && f.next == fun
+          && f.w[0] == 10L && f.w[1] == w;
+    } else if (lane == Apply.HEAD_REF) {
+      entered = saturatedOk(st, fuelBefore, f.fuel) && f.next == fun
+          && "a".equals(f.r[0]) && r.equals(f.r[1]);
+    } else {
+      entered = saturatedOk(st, fuelBefore, f.fuel) && f.next == fun
+          && f.w[0] == 6L;
+    }
+    entered = entered && f.stackDepthWords() == 0
+        && f.stackDepthRefs() == 2 * SPILL_PADS + 2
+        && f.contiguousApplyFrameCount(10000) == 0;
+    check(nm, entered, "status=" + st);
+    if (!entered) {
+      return;
+    }
+    // The link is on top now: running it restores the pad segment.
+    int st2 = f.topInfo().code.run(0, f);
+    boolean restored = st2 == Abi.RETURN
+        && f.stackDepthWords() == 0 && f.stackDepthRefs() == 2 * SPILL_PADS
+        && f.topInfo() == ApplyFrame.ref();
+    check(nm + "-restore", restored, "status=" + st2);
+  }
+
+  // ------------------------------------------------- shortcut fuel check
+  //
+  // Explicit one-fuel exhaustion on the ApplyFrame.run arityLeft == 1
+  // shortcut: the saturating enterWithVoid/Word/Ref debits the last fuel
+  // unit, so fast mode yields while default mode continues with fuel
+  // untouched.
+
+  private static void shortcutFuel() {
+    shortcutFuelLane("w10-scf-w", Apply.HEAD_WORD, 20L, "arg-ignored");
+    shortcutFuelLane("w10-scf-r", Apply.HEAD_REF, 0L, "c");
+    shortcutFuelLane("w10-scf-v", Apply.HEAD_VOID, 0L, null);
+  }
+
+  private static void shortcutFuelLane(String nm, int lane, long w, Object r) {
+    Info fun;
+    Pap p1;
+    {
+      Fiber b = fiber();
+      if (lane == Apply.HEAD_WORD) {
+        fun = funInfo(nm, 2, 0, 2);
+        if (Apply.applyWord(b, Pap.ofFunction(fun), 10L) != Abi.RETURN) {
+          check(nm + "-build", false, "word capture failed");
+          return;
+        }
+      } else if (lane == Apply.HEAD_REF) {
+        fun = funInfo(nm, 0, 2, 2);
+        if (Apply.applyRef(b, Pap.ofFunction(fun), "a") != Abi.RETURN) {
+          check(nm + "-build", false, "ref capture failed");
+          return;
+        }
+      } else {
+        fun = funInfo(nm, 1, 0, 2);
+        if (Apply.applyWord(b, Pap.ofFunction(fun), 6L) != Abi.RETURN) {
+          check(nm + "-build", false, "void capture failed");
+          return;
+        }
+      }
+      p1 = (Pap) b.r[0];
+    }
+    Fiber f = fuelFiber(1);
+    if (lane == Apply.HEAD_WORD) {
+      pushWordFrame(f, w);
+    } else if (lane == Apply.HEAD_REF) {
+      pushRefFrame(f, r);
+    } else {
+      pushVoidFrame(f);
+    }
+    f.r[0] = p1;
+    int st = f.topInfo().code.run(0, f);
+    boolean lanes;
+    if (lane == Apply.HEAD_WORD) {
+      lanes = f.w[0] == 10L && f.w[1] == w;
+    } else if (lane == Apply.HEAD_REF) {
+      lanes = "a".equals(f.r[0]) && r.equals(f.r[1]);
+    } else {
+      lanes = f.w[0] == 6L;
+    }
+    boolean ok = FAST_RUNTIME
+        ? (st == Abi.YIELD && f.next == fun && f.fuel == 0 && lanes)
+        : (st == Abi.CONTINUE && f.next == fun && f.fuel == 1 && lanes);
+    check(nm, ok && f.stackDepthWords() == 0 && f.stackDepthRefs() == 0,
+        "status=" + st + " fuel=" + f.fuel);
   }
 }

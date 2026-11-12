@@ -163,9 +163,15 @@ public final class Pap {
    * Abi#REP_REF}), or {@code -1} when any entry is an exotic non-lane rep
    * that the canonical table cannot represent (external callers may pass
    * arbitrary bytes through the cloning public constructor; every
-   * runtime-built prefix is lane-only and maps cleanly).
+   * runtime-built prefix is lane-only and maps cleanly). Layouts longer
+   * than 31 lanes also map to {@code -1}: an {@code int} mask cannot
+   * represent them, and Java {@code int} shifts wrap mod 32, so folding
+   * them into a mask would silently corrupt lane 32+ instead of refusing.
    */
   static int repsMaskOrNegative(byte[] reps) {
+    if (reps.length > 31) {
+      return -1;
+    }
     int mask = 0;
     for (int i = 0; i < reps.length; i++) {
       byte b = reps[i];
@@ -188,8 +194,19 @@ public final class Pap {
    * allocation); otherwise returns a freshly allocated copy that preserves
    * exotic prefix bytes verbatim. A zero-length suffix shares {@code prefix}
    * exactly as the old grow path did.
+   *
+   * <p>Requires {@code 0 <= suffixLen <= 8} and refuses anything else with
+   * {@link IllegalArgumentException}: every in-repo suffix fits in 8 lanes,
+   * so all {@code 1 << i} / {@code mask >>> i} shifts stay below 32 and
+   * Java's mod-32 shift wrap is structurally unreachable. Longer suffixes
+   * must be filled element-by-element by the caller (see {@code
+   * Apply.combineDrained}), never packed into an {@code int} bitmask.
    */
   static byte[] concatReps(byte[] prefix, int suffixMask, int suffixLen) {
+    if (suffixLen < 0 || suffixLen > CANONICAL_REPS_MAX_LEN) {
+      throw new IllegalArgumentException(
+          "concatReps suffixLen out of range 0..8: " + suffixLen);
+    }
     if (suffixLen == 0) {
       return prefix.length == 0 ? EMPTY_REPS : prefix;
     }

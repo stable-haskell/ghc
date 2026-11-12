@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * </ul>
  *
  * <p>Mode-independent: {@link #run} and {@link #runDefaultMode} execute the
- * same suite; the Makefile runs this check in both default mode and with
+ * same suite. Run this check in both default mode and with
  * {@code -Dghcjvm.fastRuntime=true}.
  */
 public final class Wave10PapMetadataCheck {
@@ -66,6 +66,11 @@ public final class Wave10PapMetadataCheck {
       tableBounds();
     } catch (Throwable t) {
       check("w10-meta-bounds-ran", false, t.toString());
+    }
+    try {
+      concatRepsBounds();
+    } catch (Throwable t) {
+      check("w10-meta-concat-ran", false, t.toString());
     }
     try {
       runtimeIdentity();
@@ -231,6 +236,44 @@ public final class Wave10PapMetadataCheck {
       ok = false;
     }
     check("w10-meta-bounds", ok, "bounds refusal failed");
+  }
+
+  /**
+   * P2 structural guard: unbounded lane counts must never reach the
+   * {@code int}-bitmask decode. {@code concatReps} refuses suffix lengths
+   * outside {@code 0..8} (any shift at lane 32+ would wrap mod 32), and
+   * {@code repsMaskOrNegative} refuses layouts longer than 31 lanes; valid
+   * short suffixes still share or copy exactly.
+   */
+  private static void concatRepsBounds() {
+    int[] badLens = {-1, 9, 10, 31, 32, 33, 100, Integer.MAX_VALUE};
+    boolean refused = true;
+    for (int n : badLens) {
+      try {
+        Pap.concatReps(Pap.EMPTY_REPS, 0, n);
+        refused = false;
+      } catch (IllegalArgumentException expected) {
+        // Expected: long suffixes fill element-by-element, never via mask.
+      }
+    }
+    check("w10-meta-concat-refuse", refused, "long suffix accepted");
+    // Boundary-valid suffixes still work: empty shares, short extends.
+    boolean ok = Pap.concatReps(Pap.EMPTY_REPS, 0, 0) == Pap.EMPTY_REPS;
+    byte[] prefix = Pap.canonicalReps(0b11, 2);
+    ok = ok && Pap.concatReps(prefix, 0b01, 2) == Pap.canonicalReps(0b0111, 4);
+    byte[] grown = Pap.concatReps(Pap.canonicalReps(0, 8), 1, 1);
+    byte[] wantGrown = new byte[9];
+    Arrays.fill(wantGrown, Abi.REP_INT);
+    wantGrown[8] = Abi.REP_REF;
+    ok = ok && Arrays.equals(grown, wantGrown);
+    // A 33-lane lane-only layout has no int mask: refused, not wrapped.
+    byte[] longReps = new byte[33];
+    Arrays.fill(longReps, Abi.REP_INT);
+    ok = ok && Pap.repsMaskOrNegative(longReps) == -1;
+    byte[] w31 = new byte[31];
+    Arrays.fill(w31, Abi.REP_INT);
+    ok = ok && Pap.repsMaskOrNegative(w31) == 0;
+    check("w10-meta-concat-shape", ok, "valid suffix or long-mask shape wrong");
   }
 
   /**

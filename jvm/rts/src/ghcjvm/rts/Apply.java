@@ -242,24 +242,48 @@ public final class Apply {
     long[] nw = growWords(pw, wNew + (headKind == HEAD_WORD ? 1 : 0));
     Object[] nr = growRefs(pr, rNew + (headKind == HEAD_REF ? 1 : 0));
     // W10-2: canonical reps (zero byte[] allocation for total <= 8). The
-    // suffix mask replays application order: head first, then top-down pops.
-    int suffixMask = 0;
-    int suffixBit = 0;
-    if (headKind == HEAD_REF) {
-      suffixMask |= 1;
-    }
-    if (headKind != HEAD_VOID) {
-      suffixBit++;
-    }
+    // suffix replays application order: head first, then top-down pops.
+    // The unbounded suffix (k >= 5) is never packed into an int bitmask:
+    // Java int shifts wrap mod 32, so lane 32+ would decode to the wrong
+    // rep. Short totals use the canonical table; longer ones fill the
+    // fresh array element-by-element.
+    int addLen = headKind == HEAD_VOID ? 0 : 1;
     for (int i = 0; i < k; i++) {
-      if (kinds[i] == HEAD_REF) {
-        suffixMask |= (1 << suffixBit);
-      }
       if (kinds[i] != HEAD_VOID) {
+        addLen++;
+      }
+    }
+    byte[] na;
+    if (pa.length + addLen <= Pap.CANONICAL_REPS_MAX_LEN) {
+      int suffixMask = 0;
+      int suffixBit = 0;
+      if (headKind == HEAD_REF) {
+        suffixMask |= 1;
+      }
+      if (headKind != HEAD_VOID) {
         suffixBit++;
       }
+      for (int i = 0; i < k; i++) {
+        if (kinds[i] == HEAD_REF) {
+          suffixMask |= (1 << suffixBit);
+        }
+        if (kinds[i] != HEAD_VOID) {
+          suffixBit++;
+        }
+      }
+      na = Pap.concatReps(pa, suffixMask, addLen);
+    } else {
+      na = growReps(pa, addLen);
+      int p = pa.length;
+      if (headKind != HEAD_VOID) {
+        na[p++] = headKind == HEAD_REF ? Abi.REP_REF : Abi.REP_INT;
+      }
+      for (int i = 0; i < k; i++) {
+        if (kinds[i] != HEAD_VOID) {
+          na[p++] = kinds[i] == HEAD_REF ? Abi.REP_REF : Abi.REP_INT;
+        }
+      }
     }
-    byte[] na = Pap.concatReps(pa, suffixMask, suffixBit);
     int wi = pw.length;
     int ri = pr.length;
     if (headKind == HEAD_WORD) {
@@ -640,6 +664,18 @@ public final class Apply {
   private static Object[] growRefs(Object[] base, int added) {
     if (added == 0) {
       return base.length == 0 ? Pap.EMPTY_REFS : base;
+    }
+    return Arrays.copyOf(base, base.length + added);
+  }
+
+  /**
+   * W10-2 P2 lane sharing for rep arrays: like {@link #growWords}, a zero
+   * addition shares the source (canonicalized to the shared empty instance
+   * when empty); otherwise a fresh copy with room for {@code added} lanes.
+   */
+  private static byte[] growReps(byte[] base, int added) {
+    if (added == 0) {
+      return base.length == 0 ? Pap.EMPTY_REPS : base;
     }
     return Arrays.copyOf(base, base.length + added);
   }
