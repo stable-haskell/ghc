@@ -82,6 +82,18 @@ public final class JarMain {
       System.err.println("ghc-jvm: " + e.getMessage());
       return Abi.EXIT_LOAD;
     }
+    // Packaged fast-runtime unlock (Perf Wave 9-6 Part A): enable the
+    // pure-performance RTS paths (discarding trace, 20M step cap,
+    // stop-on-root-done, fast inbox/AsyncHarness) for every real
+    // `java -jar` execution WITHOUT granting user C FFI permission.
+    // Set BEFORE Main/Scheduler/Capability/AsyncHarness/Dispatcher/Apply/
+    // Pap/Thunk initialize (their FAST flags read at construction). Never
+    // touches `ghcjvm.allowUserFfi`: jars without embedded native libs keep
+    // the fail-closed Loader/FFI rules. Standalone `java -jar` process:
+    // `run` holds for the whole program until `main` calls `System.exit`.
+    if (System.getProperty("ghcjvm.fastRuntime") == null) {
+      System.setProperty("ghcjvm.fastRuntime", "true");
+    }
     // (2) Packaged native assets for this platform. The owned dir is
     // captured: after the lanes bind successfully the extracted FILES
     // are unlinked (the loaded library stays usable through the global

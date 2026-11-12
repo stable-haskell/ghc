@@ -141,6 +141,12 @@ public final class ThrowToBlocker implements Blocker {
       // (link below repeats this idempotently).
       Scheduler.pruneReplacedThrowToWait(sender, blocker, blocker.scheduler.throwToWaitIndex);
       blocker.link(sender, edge);
+      // D-159: a killThread# BLOCK must not leak direct-call depth. Codegen's
+      // direct-call BLOCK arm ireturns without leaveDirect because
+      // Fiber.park zeroes directDepth; killThread returns BLOCK via this
+      // park without Fiber.park, so zero here under the same lock before
+      // publishing BLOCKED.
+      sender.directDepth = 0;
       sender.blockedOn = blocker;
       sender.waitToken = edge;
       sender.state = FiberState.BLOCKED;

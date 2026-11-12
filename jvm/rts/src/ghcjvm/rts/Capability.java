@@ -187,7 +187,8 @@ public final class Capability {
    * {@link Fiber#capId} no longer names this capability, forward and do not
    * apply locally.
    */
-  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+  private static final boolean FAST_RUNTIME =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
   public void drainInbox() {
     // W3-5b: clear first so a post that lands mid-drain re-raises the flag;
@@ -197,7 +198,7 @@ public final class Capability {
     if (s == null) {
       return;
     }
-    if (ALLOW_USER_FFI && inbox.isEmpty()) {
+    if (FAST_RUNTIME && inbox.isEmpty()) {
       return;
     }
     // D-015: the whole poll-apply loop runs inside an owner activity, also
