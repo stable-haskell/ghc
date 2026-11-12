@@ -908,20 +908,22 @@ public final class Wave9LoopRegionCheck {
     Ident j = lid("yj");
     Ident s = lid("ys");
     Ident yn = lid("yn");
+    Ident u0 = conId(MODULE, "U0");
+    Constructor u0Ctor = new Constructor(u0, null, 1, 0, null, "tuple");
     Bind jb = new Bind(localBinder(j, INT),
         new Closure("reentrant", "none", List.of(), List.of(localBinder(yn, INT)),
             new App(yn, List.of()), List.of(Rep.INT), false));
     CaseE dispatch = new CaseE(
         new OpE(primop("yield#"), List.of(new VarArg(st0)), List.of(), null),
-        voidBinder(s), new AltType("multi", 2, null, null),
-        List.of(new Alt("data", conId(MODULE, "Nil"), null, List.of(),
+        voidBinder(s), new AltType("multi", 1, null, null),
+        List.of(new Alt("data", u0, null, List.of(),
             new App(j, List.of(new LitArg(intLit("7")))))));
     LetE region = new LetE(true, false, List.of(jb), dispatch);
     Bind entry = fun(gid(MODULE, "yieldJoin"), List.of(localBinder(lid("yarg"), LIFTED)),
         List.of(Rep.INT), region);
     Map<String, Constructor> ctors = new LinkedHashMap<>();
     ctors.put(intBoxCtor().id().key(), intBoxCtor());
-    ctors.put(nilCtor().id().key(), nilCtor());
+    ctors.put(u0Ctor.id().key(), u0Ctor);
     Map<String, External> externals =
         Map.of(st0.key(), new External(st0, 0, "", "", List.of(), false));
     return new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(entry))), ctors,

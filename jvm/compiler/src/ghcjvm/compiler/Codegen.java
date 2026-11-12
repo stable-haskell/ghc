@@ -6307,14 +6307,6 @@ final class Codegen {
         throw new Failure("empty case alternatives lower as the scrutinee, never dispatch");
       }
       Alt alt = c.alts().get(c.alts().size() - 1);
-      if (alt.c().equals("data") && alt.con() != null) {
-        // Describe the matched constructor so the linker knows it even when
-        // this module never allocates one (same as the alg branch below).
-        if (doc.constructors().get(alt.con().key()) == null) {
-          throw new Failure("constructor " + alt.con() + " has no descriptor");
-        }
-        cons.computeIfAbsent(alt.con().key(), x -> cons.size());
-      }
       int need = 0;
       for (Binder b : alt.binders()) {
         if (!isVoidFormal(b)) {
