@@ -279,9 +279,24 @@ public final class MVarFamily implements PrimopFamilySpi {
         }
       }
       case Jstg.LetE l -> {
-        // Closure bodies lower into their own blocks (never duplicated
-        // inline), so only the binds themselves are charged here.
+        // W10-6: duplicating the enclosing LetE mints fresh blocks for every
+        // local closure/join too, so every Closure body is walked
+        // transitively (ConRhs carries only Args: +1 node; anything else
+        // fails closed so nothing is ever skipped).
         n[0] += l.binds().size();
+        for (Jstg.Bind b : l.binds()) {
+          if (n[0] > bound) {
+            return;
+          }
+          if (b.rhs() instanceof Jstg.Closure cl) {
+            countExprNodes(cl.body(), n, bound);
+          } else if (b.rhs() instanceof Jstg.ConRhs) {
+            n[0]++;
+          } else {
+            n[0] = bound + 1;
+            return;
+          }
+        }
         if (n[0] <= bound) {
           countExprNodes(l.body(), n, bound);
         }
@@ -341,6 +356,20 @@ public final class MVarFamily implements PrimopFamilySpi {
         }
       }
       case Jstg.LetE l -> {
+        // W10-6: see countExprNodes — Closure bodies duplicate with the
+        // enclosing LetE, so nested blocking ops are charged transitively
+        // (ConRhs carries no Exprs: 0 ops; anything else fails closed).
+        for (Jstg.Bind b : l.binds()) {
+          if (n[0] > bound) {
+            return;
+          }
+          if (b.rhs() instanceof Jstg.Closure cl) {
+            countExprMvarOps(cl.body(), n, bound);
+          } else if (!(b.rhs() instanceof Jstg.ConRhs)) {
+            n[0] = bound + 1;
+            return;
+          }
+        }
         if (n[0] <= bound) {
           countExprMvarOps(l.body(), n, bound);
         }

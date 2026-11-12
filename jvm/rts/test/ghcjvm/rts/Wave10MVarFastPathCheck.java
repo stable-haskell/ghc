@@ -1498,6 +1498,67 @@ public final class Wave10MVarFastPathCheck {
     check("chain ten conserves cell", m.isFull() && m.peekTrace() == payload);
   }
 
+  /**
+   * W10-6: ten-deep non-tail {@code readMVar#} chain threaded through
+   * {@code let-no-escape} joins ({@code E_0 = 42}, {@code E_n = case readMVar#
+   * m s of x -> let-no-escape j = E_{n-1} in j}) stays linear in methods and
+   * bytes and executes to the exact result. Before the Closure-body walk fix
+   * the counter skipped join bodies, every level probed, and each level
+   * duplicated its continuation twice (5,143 methods / 839 KB at depth 10).
+   */
+  private static void chainTenJoin() throws Exception {
+    Emission e = newEmission("W10ChainTenJoin");
+    Object entry = newEntry(e, "w10-entry");
+    Object mvarId = newIdent("mvar");
+    Object stateId = globalIdent("s");
+    Class<?> exprClass = compilerClass("Jstg$Expr");
+    Class<?> binderClass = compilerClass("Jstg$Binder");
+    Class<?> rhsClass = compilerClass("Jstg$Rhs");
+    Constructor<?> closureCtor = ctor(compilerClass("Jstg$Closure"), String.class, String.class,
+        List.class, List.class, exprClass, List.class, boolean.class);
+    Constructor<?> bindCtor = ctor(compilerClass("Jstg$Bind"), binderClass, rhsClass);
+    Constructor<?> letCtor =
+        ctor(compilerClass("Jstg$LetE"), boolean.class, boolean.class, List.class, exprClass);
+    Object body = litE(intLit("42"));
+    for (int i = 10; i >= 1; i--) {
+      Object j = newIdent("w10j" + i);
+      Object closure = construct(closureCtor, "single", "none", List.of(), List.of(), body,
+          List.of(rep("INT")), false);
+      Object bind = construct(bindCtor, localBinder(j, rep("INT")), closure);
+      Object joinLet = construct(letCtor, true, false, List.of(bind), appE(j));
+      body = polyDefault(mvarOp("readMVar#", mvarId, stateId),
+          localBinder(newIdent("x" + i), rep("LIFTED")), joinLet);
+    }
+    Object tail = construct(e.tailCtor);
+    final Object chain = body;
+    setField(entry, "body", (Consumer<CodeBuilder>) cb -> {
+      takeToSlot(cb, 0, 4);
+      call(e.expr, e.cg, chain, tail, entryMethod(e, cb, "mvar"), null);
+    });
+    Built b = buildBytes(e, "W10ChainTenJoin", "chain ten join");
+    int methods = ClassFile.of().parse(b.bytes()).methods().size();
+    check("chain ten join stays linear in methods (" + methods + ")", methods < 50);
+    check("chain ten join stays small in bytes (" + b.bytes().length + ")",
+        b.bytes().length < 20 * 1024);
+    Code code = loadCode(b, "chain ten join");
+
+    MVar m = new MVar();
+    Info conInfo = Info.constructor("W10M", 1, new byte[] {Abi.REP_WORD});
+    Object payload = Con.make(conInfo, new long[] {7}, new Object[0]);
+    Fiber seed = bare(false);
+    seed.r[1] = payload;
+    check("chain ten join seed put", m.put(seed) == Abi.CONTINUE);
+
+    Fiber f = new Fiber(1000, 1000, false);
+    f.pushInfo(Stop.frame(1, 0));
+    f.r[0] = m;
+    f.next = code.info(0);
+    check("chain ten join completes", runToDone(f) == Abi.DONE);
+    check("chain ten join exact result", f.w[0] == 42L);
+    check("chain ten join clears take roots", f.r[0] == null && f.r[1] == null);
+    check("chain ten join conserves cell", m.isFull() && m.peekTrace() == payload);
+  }
+
   public static void main(String[] args) throws Exception {
     uncontended();
     protocol();
@@ -1510,6 +1571,7 @@ public final class Wave10MVarFastPathCheck {
     emittedDiscard();
     emittedEmptyJoin();
     chainTen();
+    chainTenJoin();
     System.out.println("Wave10MVarFastPathCheck PASS " + checks + (FAST ? " fast" : " slow"));
   }
 }
