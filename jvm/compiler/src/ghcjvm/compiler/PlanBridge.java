@@ -159,13 +159,8 @@ public final class PlanBridge {
     }
     requireOneBinding(docBytes, plan.worker(), side);
     String methodName = plan.method().name();
-    if (methodName.length() < 2 || methodName.charAt(0) != 'b') {
+    if (!PlanVerify.isCanonicalBlockLabel(methodName)) {
       throw new Codegen.Failure("method plan sidecar " + side + " refused: method name must be `b<label>`");
-    }
-    for (int i = 1; i < methodName.length(); i++) {
-      if (!Character.isDigit(methodName.charAt(i))) {
-        throw new Codegen.Failure("method plan sidecar " + side + " refused: method name must be `b<label>`");
-      }
     }
     return new Selected(plan, raw, docSha, sourceSha, docBytes);
   }
@@ -208,6 +203,15 @@ public final class PlanBridge {
     for (Object group : list) {
       if (group instanceof Map<?, ?> gm) {
         Map<String, Object> g = checkedMap(gm, side);
+        // D-162: match WorkerBridge.gateSourceShape: a group-level
+        // binds mixed with binder/rhs is malformed and refuses, so a
+        // decoy group can never shelter or shadow the worker binding.
+        boolean hasBinds = g.containsKey("binds");
+        boolean hasBinderRhs =
+            g.get("binder") instanceof Map<?, ?> || g.containsKey("rhs");
+        if (hasBinds && hasBinderRhs) {
+          throw new Codegen.Failure("method plan sidecar " + side + " refused: mixed bind group");
+        }
         if (g.get("binder") instanceof Map<?, ?> && g.containsKey("rhs")) {
           if (identMatches(g, worker, side)) {
             hits++;

@@ -39,6 +39,29 @@ import java.util.Set;
 public final class PlanVerify {
   private PlanVerify() {}
 
+  /**
+   * Canonical block-label method names (ADR 0026): {@code b0} or
+   * {@code b<1-9>[0-9]*} whose numeric value fits in an {@code int}.
+   * This is the single method-name rule shared by single-plan
+   * verification, plan-bridge selection, and the collection boundary,
+   * so no name accepted here can fail those gates on syntax.
+   */
+  public static boolean isCanonicalBlockLabel(String name) {
+    if (name == null || name.length() < 2 || name.length() > 11 || name.charAt(0) != 'b'
+        || (name.length() > 2 && name.charAt(1) == '0')) {
+      return false;
+    }
+    long value = 0;
+    for (int i = 1; i < name.length(); i++) {
+      char c = name.charAt(i);
+      if (c < '0' || c > '9') {
+        return false;
+      }
+      value = value * 10 + c - '0';
+    }
+    return value <= Integer.MAX_VALUE;
+  }
+
   /** Verifies a decoded plan; refuses the module whole on any violation. */
   public static void verify(Plan.PlanData plan) {
     if (plan == null) {
@@ -209,27 +232,7 @@ public final class PlanVerify {
     }
 
     static boolean canonicalBank(String name) {
-      if (name == null || name.length() < 2 || name.charAt(0) != 'b') {
-        return false;
-      }
-      String digits = name.substring(1);
-      if (digits.length() > 10) {
-        return false;
-      }
-      for (int i = 0; i < digits.length(); i++) {
-        char c = digits.charAt(i);
-        if (c < '0' || c > '9') {
-          return false;
-        }
-      }
-      if (digits.length() > 1 && digits.charAt(0) == '0') {
-        return false;
-      }
-      try {
-        return Long.parseLong(digits) <= Integer.MAX_VALUE;
-      } catch (NumberFormatException e) {
-        return false;
-      }
+      return PlanVerify.isCanonicalBlockLabel(name);
     }
 
     void refuse(String reason) {
@@ -337,16 +340,8 @@ public final class PlanVerify {
         refuse("method.owner must be `" + expectedOwner + "`");
       }
       String name = plan.method().name();
-      if (name.length() < 2 || name.charAt(0) != 'b') {
+      if (!isCanonicalBlockLabel(name)) {
         refuse("method.name must be `b<label>` for the block ABI");
-      }
-      for (int i = 1; i < name.length(); i++) {
-        char c = name.charAt(i);
-        boolean ok = c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
-            || c >= '0' && c <= '9' || c == '_' || c == '$';
-        if (!ok) {
-          refuse("method.name must be `b<label>` for the block ABI");
-        }
       }
       Plan.Admission admission = plan.admission();
       if (!admission.worker().equals(plan.worker())) {

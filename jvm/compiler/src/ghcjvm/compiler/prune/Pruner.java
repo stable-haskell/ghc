@@ -209,7 +209,12 @@ public final class Pruner {
       throw new PruneError("program JAR changed after production Linker validation");
     }
     Program program = readProgram(snapshot);
-    Set<String> roots = roots(program.rootKey, program.entryDoc, program.bindings);
+    // D-181: the same allowUserFfi condition the production Linker uses;
+    // an embedded native library forces the flag on at launch time.
+    boolean includeUserFfiRoots = Boolean.getBoolean("ghcjvm.allowUserFfi")
+        || hasEmbeddedNativeLibrary(program.contents);
+    Set<String> roots =
+        roots(program.rootKey, program.entryDoc, program.bindings, includeUserFfiRoots);
     Set<String> reached =
         reachable(roots, program.manifests, program.bindings, program.constructorKeys);
 
@@ -617,9 +622,36 @@ public final class Pruner {
     return CanonicalJson.identityKey(ident, "entry root");
   }
 
-  /** Fixed roots: the recorded entry plus the optional flush root. */
+  /**
+   * RTS exception CAF identities the production Linker reaches under
+   * {@code ghcjvm.allowUserFfi} (D-181: mirrors
+   * {@code Linker.RTS_EXCEPTION_CAFS}; a missing binding is skipped,
+   * exactly like the linker's extra-root walk).
+   */
+  private static final String[][] RTS_EXCEPTION_CAF_IDENTITIES = {
+    {"GHC.Internal.Exception.Type", "underflowException"},
+    {"GHC.Internal.Exception.Type", "overflowException"},
+    {"GHC.Internal.Exception.Type", "divZeroException"},
+    {"GHC.Internal.Control.Exception.Base", "nonTermination"},
+    {"GHC.Internal.IO.Exception", "stackOverflow"},
+    {"GHC.Internal.IO.Exception", "heapOverflow"},
+    {"GHC.Internal.IO.Exception", "allocationLimitExceeded"},
+    {"GHC.Internal.IO.Exception", "blockedIndefinitelyOnMVar"},
+    {"GHC.Internal.IO.Exception", "blockedIndefinitelyOnSTM"},
+  };
+
+  /** Foreign-export table prefix the production Linker reaches under {@code allowUserFfi}. */
+  private static final String FSTABLE_EXPORT_PREFIX = "$fstableZC";
+
+  /**
+   * Fixed roots: the recorded entry, the optional flush root, and (D-181)
+   * the linker's extra exception roots when user FFI is enabled: the RTS
+   * exception CAF identities above plus non-{@code base} {@code
+   * $fstableZC} exports, each only when present in the jar's manifests.
+   */
   private static Set<String> roots(
-      String entryRoot, Map<String, Object> entryDoc, Map<String, Binding> bindings) {
+      String entryRoot, Map<String, Object> entryDoc, Map<String, Binding> bindings,
+      boolean includeUserFfiRoots) {
     Binding root = bindings.get(entryRoot);
     if (root == null) {
       throw new PruneError("recorded entry root is absent from the link manifests");
@@ -645,7 +677,76 @@ public final class Pruner {
       throw new PruneError("ambiguous GHC.Internal.TopHandler.flushStdHandles root");
     }
     result.addAll(flushMatches);
+    if (includeUserFfiRoots) {
+      addExtraExceptionRoots(result, bindings);
+    }
     return result;
+  }
+
+  /**
+   * D-181: adds the same RTS exception CAF identities and non-{@code
+   * base} {@code $fstableZC} exports the production Linker's {@code
+   * reachExtraExceptionRoots} reaches under {@code allowUserFfi}.
+   * Bindings absent from the jar's manifests are skipped, like the
+   * linker's own extra-root walk.
+   */
+  private static void addExtraExceptionRoots(
+      Set<String> result, Map<String, Binding> bindings) {
+    for (Map.Entry<String, Binding> item : bindings.entrySet()) {
+      Binding binding = item.getValue();
+      if (!(binding.body.get("id") instanceof Map<?, ?> id)) {
+        continue;
+      }
+      Object kind = binding.body.get("kind");
+      boolean isCaf = "caf".equals(kind);
+      if (!isCaf && !"function".equals(kind)) {
+        continue;
+      }
+      if (id.containsKey("ord")) {
+        continue;
+      }
+      if (!(id.get("module") instanceof String module)
+          || !(id.get("name") instanceof String name)) {
+        continue;
+      }
+      if (isCaf && binding.module.equals(module) && isRtsExceptionCaf(module, name)) {
+        result.add(item.getKey());
+        continue;
+      }
+      if (name.startsWith(FSTABLE_EXPORT_PREFIX) && isNonBaseUnit(id.get("unit"))) {
+        result.add(item.getKey());
+      }
+    }
+  }
+
+  private static boolean isRtsExceptionCaf(String module, String name) {
+    for (String[] pair : RTS_EXCEPTION_CAF_IDENTITIES) {
+      if (pair[0].equals(module) && pair[1].equals(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** D-084 rule the linker uses: only the exact or versioned {@code base} unit is skipped. */
+  private static boolean isNonBaseUnit(Object unit) {
+    String text = String.valueOf(unit);
+    return !"ghc-internal".equals(text) && !"base".equals(text) && !text.startsWith("base-");
+  }
+
+  /**
+   * D-181: a jar carrying an embedded native library runs with {@code
+   * ghcjvm.allowUserFfi} forced on ({@code Main.readArchive}), so the
+   * production Linker will reach the extra exception roots even when
+   * the pruning JVM was not started with the flag.
+   */
+  private static boolean hasEmbeddedNativeLibrary(Map<String, byte[]> contents) {
+    for (String name : contents.keySet()) {
+      if (name.startsWith("META-INF/native/lib")) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

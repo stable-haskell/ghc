@@ -111,20 +111,14 @@ public final class PlanCollection {
   }
 
   private static int label(String name) {
-    if (name.length() < 2 || name.length() > 11 || name.charAt(0) != 'b'
-        || (name.length() > 2 && name.charAt(1) == '0')) {
+    // D-173: the single canonical rule lives in PlanVerify, so no name
+    // accepted by PlanVerify.verify can fail the collection boundary.
+    if (!PlanVerify.isCanonicalBlockLabel(name)) {
       throw new PlanRefused("collection method is not canonical b<label>");
     }
     long value = 0;
     for (int i = 1; i < name.length(); i++) {
-      char c = name.charAt(i);
-      if (c < '0' || c > '9') {
-        throw new PlanRefused("collection label is not ASCII decimal");
-      }
-      value = value * 10 + c - '0';
-    }
-    if (value > Integer.MAX_VALUE) {
-      throw new PlanRefused("collection label exceeds bounded int");
+      value = value * 10 + name.charAt(i) - '0';
     }
     return (int) value;
   }
