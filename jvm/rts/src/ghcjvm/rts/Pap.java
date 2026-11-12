@@ -102,7 +102,16 @@ public final class Pap {
   static final long[] EMPTY_WORDS = new long[0];
   static final Object[] EMPTY_REFS = new Object[0];
   static final byte[] EMPTY_REPS = new byte[0];
-  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+  /**
+   * W9-4: pure-performance fast paths (register-lane fill elision and
+   * fuel-decrement YIELD/CONTINUE) run when user FFI is allowed <em>or</em>
+   * the packaged runtime pre-armed fast mode ({@code -Dghcjvm.fastRuntime=true},
+   * set by {@code JarMain}/nofib before RTS classes initialize). The
+   * {@code f.checking} guards below stay intact: checking fibers always clear
+   * unused register lanes.
+   */
+  private static final boolean FAST_RUNTIME =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
   /**
    * W7-3 interned PAP descriptors: every field of the returned {@link Info}
@@ -310,7 +319,7 @@ public final class Pap {
     if (r.length > 0) {
       System.arraycopy(r, 0, f.r, 0, r.length);
     }
-    if (ALLOW_USER_FFI && !f.checking) {
+    if (FAST_RUNTIME && !f.checking) {
       if (r.length == 0) {
         f.r[0] = null;
       }
@@ -319,7 +328,7 @@ public final class Pap {
       Arrays.fill(f.r, r.length, Abi.REGISTER_CAPACITY, null);
     }
     f.next = sat.fun();
-    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
   static int enterWithWord(Fiber f, Pap pap, long w) {
@@ -337,7 +346,7 @@ public final class Pap {
     if (rLen > 0) {
       System.arraycopy(pr, 0, f.r, 0, rLen);
     }
-    if (ALLOW_USER_FFI && !f.checking) {
+    if (FAST_RUNTIME && !f.checking) {
       if (rLen == 0) {
         f.r[0] = null;
       }
@@ -346,7 +355,7 @@ public final class Pap {
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
     f.next = pap.fun;
-    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
   static int enterWithRef(Fiber f, Pap pap, Object arg) {
@@ -364,12 +373,12 @@ public final class Pap {
       System.arraycopy(pr, 0, f.r, 0, pr.length);
     }
     f.r[pr.length] = arg;
-    if (!ALLOW_USER_FFI || f.checking) {
+    if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
     f.next = pap.fun;
-    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
   static int enterWithVoid(Fiber f, Pap pap) {
@@ -386,7 +395,7 @@ public final class Pap {
     if (rLen > 0) {
       System.arraycopy(pr, 0, f.r, 0, rLen);
     }
-    if (ALLOW_USER_FFI && !f.checking) {
+    if (FAST_RUNTIME && !f.checking) {
       if (rLen == 0) {
         f.r[0] = null;
       }
@@ -395,7 +404,7 @@ public final class Pap {
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
     f.next = pap.fun;
-    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
   static int enterFromStack(Fiber f, Pap pap, int headKind, long headW, Object headR) {
@@ -433,7 +442,7 @@ public final class Pap {
       f.r[0] = null;
     }
     f.next = pap.fun;
-    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
   /**

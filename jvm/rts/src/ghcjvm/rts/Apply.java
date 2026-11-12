@@ -23,7 +23,20 @@ import java.util.Arrays;
 public final class Apply {
   private Apply() {}
 
-  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+  /**
+   * W9-4: pure-performance fast paths (in-place stack drain, register-lane
+   * fill elision, fuel-decrement YIELD/CONTINUE, and the evaluated-thunk
+   * indirection shortcut below) run when user FFI is allowed <em>or</em> the
+   * packaged runtime pre-armed fast mode ({@code -Dghcjvm.fastRuntime=true},
+   * set by {@code JarMain}/nofib before RTS classes initialize). Every
+   * {@code f.checking} guard stays intact: checking fibers always clear
+   * unused register lanes and never take the shortcut.
+   */
+  private static final boolean FAST_RUNTIME =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+
+  /** Bounded hops chased when resolving evaluated-thunk indirections. */
+  private static final int INDIRECTION_HOPS = 8;
 
   /** Head-lane kinds for {@link #drainApply}: word, reference, void. */
   static final int HEAD_WORD = 0;
@@ -38,13 +51,100 @@ public final class Apply {
    * way while any of them is armed.
    */
   static boolean drainGateOpen(Fiber f) {
-    return ALLOW_USER_FFI
+    return FAST_RUNTIME
         && !f.checking
         && !f.deliveringAsync
         && !f.allocLimitEnabled
         && !f.skipAsyncPoll
         && f.deferredAsync == null
         && !f.hasPendingAsync();
+  }
+
+  /**
+   * Resolve an evaluated-thunk target to its {@link Pap} without pushing
+   * frames (W9-4 {@code INDIRECTION -> Pap} shortcut). Walks a bounded chain
+   * of evaluated ({@link Thunk#INDIRECTION}) thunks with acquire reads (the
+   * writer's release pair in {@link Thunk#publish}), stopping at the first
+   * non-thunk payload: a {@link Pap} resolves, anything else ({@link Con},
+   * {@link ApStack}, a raise closure, a torn plant read) falls back to the
+   * slow path. Unevaluated and black-holed thunks never resolve here. The
+   * hop bound also caps cyclic indirection chains; they fall back cleanly.
+   *
+   * <p>Requires the same async/checking discipline as {@link #drainGateOpen}
+   * plus non-mutating headroom for the slow path's <em>peak</em> reserve
+   * across every hop: {@code wNeed}/{@code rNeed} is the maximum, over hop 0
+   * (the multi-argument push) and every later hop (one popped apply frame
+   * plus the unary {@code enterThenApply*} reserve), of the additional slots
+   * each reserve needs beyond the entry depths. Both the current segment and
+   * the logical limit must hold the peak. When the peak fits the current
+   * banks, every slow-path reserve along the chain finds its need inside
+   * those banks: either the banks already exceed one segment (spilling is
+   * then disabled outright) or the need sits inside the segment too (so the
+   * spill trigger is false). The shared reserve path hence returns before
+   * spilling, and with a spill impossible the limit check charges no link
+   * pair — the plain depth-plus-peak check is exactly the slow path's worst
+   * case. A taken shortcut therefore implies the slow path would have
+   * reached the same {@link Pap} with no spill and no overflow; near the
+   * boundary we simply fall back (zero cost in normal execution, where
+   * segments hold at least 1024 slots). Each resolved hop debits one fuel
+   * unit so repeated shortcuts cannot spin without yielding.
+   *
+   * <p>Per-entry peaks (words, refs) beyond the entry depths, derived from
+   * the {@code f.reserve} calls in the two-argument push sites and in {@link
+   * #enterThenApplyWord}, {@link #enterThenApplyRef} and {@link
+   * #enterThenApplyVoid} (the final {@code Pap} steps reserve nothing):
+   * <ul>
+   *   <li>{@code applyWord} (1, 2): hop 0 reserves (1, 2); each later hop
+   *       pops its frame back to the entry depths and reserves (1, 2).</li>
+   *   <li>{@code applyRef} (0, 3): hop 0 reserves (0, 3); each later hop
+   *       pops its frame back to the entry depths and reserves (0, 3).</li>
+   *   <li>{@code applyVoid} (0, 1): hop 0 reserves (0, 1); each later hop
+   *       pops its frame back to the entry depths and reserves (0, 1).</li>
+   *   <li>{@code applyRR} (0, 5): hop 0 reserves (0, 4); each later hop
+   *       sits 2 refs above entry (one un-popped frame) and reserves
+   *       (0, 3).</li>
+   *   <li>{@code applyRW} (1, 4): hop 0 reserves (1, 3); each later hop
+   *       sits at words +1 / refs +1 and reserves (0, 3).</li>
+   *   <li>{@code applyWR} (1, 4): hop 0 reserves (1, 3); each later hop
+   *       sits at words +0 / refs +2 and reserves (1, 2).</li>
+   *   <li>{@code applyWW} (2, 3): hop 0 reserves (2, 2); each later hop
+   *       sits at words +1 / refs +1 and reserves (1, 2).</li>
+   * </ul>
+   *
+   * @return the resolved {@link Pap}, or {@code null} to take the slow path
+   */
+  private static Pap resolveIndirectionPap(Fiber f, Thunk thunk, int wNeed, int rNeed) {
+    if (!drainGateOpen(f)) {
+      return null;
+    }
+    // Non-mutating peak headroom for the whole slow path: the logical limit
+    // must hold depth plus peak, and the current segment banks must hold the
+    // peak outright (then no hop can spill or grow; see the javadoc above).
+    if (f.stackDepthWords() + wNeed > f.stackLimit()
+        || f.stackDepthRefs() + rNeed > f.stackLimit()
+        || !f.currentSegmentHasRoom(wNeed, rNeed)) {
+      return null;
+    }
+    Object cur = thunk;
+    for (int i = 0; i < INDIRECTION_HOPS; i++) {
+      if (!(cur instanceof Thunk t)) {
+        return null;
+      }
+      if (t.stateAcquire() != Thunk.INDIRECTION) {
+        return null;
+      }
+      Object p = t.payload();
+      if (p instanceof Pap pap) {
+        f.fuel -= (i + 1);
+        return pap;
+      }
+      if (p instanceof Thunk) {
+        cur = p;
+        continue;
+      }
+      return null;
+    }
+    return null;
   }
 
   /**
@@ -97,6 +197,15 @@ public final class Apply {
    * (marker-only void frames consume a formal with no lane and no rep).
    */
   static Pap combineDrained(Fiber f, Pap pap, int headKind, long headW, Object headR, int k) {
+    // W9-4: the dominant undersaturated shapes fold with plain stack locals
+    // and allocate only the final lanes (zero scratch arrays). Order (head,
+    // then top-down pops) and lane/rep correspondence match the general loop.
+    if (k == 1) {
+      return combineDrained1(f, pap, headKind, headW, headR);
+    }
+    if (k == 2) {
+      return combineDrained2(f, pap, headKind, headW, headR);
+    }
     int[] kinds = new int[k];
     long[] wVals = new long[k];
     Object[] rVals = new Object[k];
@@ -123,9 +232,9 @@ public final class Apply {
     Object[] pr = pap.refs;
     byte[] pa = pap.argReps;
     int headLane = headKind == HEAD_VOID ? 0 : 1;
-    long[] nw = Arrays.copyOf(pw, pw.length + wNew + (headKind == HEAD_WORD ? 1 : 0));
-    Object[] nr = Arrays.copyOf(pr, pr.length + rNew + (headKind == HEAD_REF ? 1 : 0));
-    byte[] na = Arrays.copyOf(pa, pa.length + headLane + wNew + rNew);
+    long[] nw = growWords(pw, wNew + (headKind == HEAD_WORD ? 1 : 0));
+    Object[] nr = growRefs(pr, rNew + (headKind == HEAD_REF ? 1 : 0));
+    byte[] na = growReps(pa, headLane + wNew + rNew);
     int wi = pw.length;
     int ri = pr.length;
     int ci = pa.length;
@@ -146,13 +255,172 @@ public final class Apply {
       }
     }
     // W7-3: nw/nr/na are freshly allocated above and never escape: adopt.
+    // W9-4: zero-growth lanes are shared, never cloned (adopt stores them by
+    // reference; post-seal PAP payloads are never mutated).
     return Pap.adopt(pap.info, pap.fun, nw, nr, na, pap.arityLeft - 1 - k);
+  }
+
+  /**
+   * W9-4 zero-scratch fold of head plus one stacked frame. Allocates only
+   * the final lanes; a lane with zero added arguments shares the source
+   * array (canonicalized to the shared empty instance when empty) instead
+   * of cloning it.
+   */
+  private static Pap combineDrained1(Fiber f, Pap pap, int headKind, long headW, Object headR) {
+    Info refFrame = ApplyFrame.ref();
+    Info wordFrame = ApplyFrame.word();
+    Info top = f.topInfo();
+    f.popR();
+    int k0;
+    long w0 = 0L;
+    Object r0 = null;
+    if (top == refFrame) {
+      r0 = f.popR();
+      k0 = HEAD_REF;
+    } else if (top == wordFrame) {
+      w0 = f.popW();
+      k0 = HEAD_WORD;
+    } else {
+      k0 = HEAD_VOID;
+    }
+    long[] pw = pap.words;
+    Object[] pr = pap.refs;
+    byte[] pa = pap.argReps;
+    long[] nw = growWords(pw, (headKind == HEAD_WORD ? 1 : 0) + (k0 == HEAD_WORD ? 1 : 0));
+    Object[] nr = growRefs(pr, (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0));
+    byte[] na = growReps(pa, (headKind == HEAD_VOID ? 0 : 1) + (k0 == HEAD_VOID ? 0 : 1));
+    int wi = pw.length;
+    int ri = pr.length;
+    int ci = pa.length;
+    if (headKind == HEAD_WORD) {
+      nw[wi++] = headW;
+      na[ci++] = Abi.REP_INT;
+    } else if (headKind == HEAD_REF) {
+      nr[ri++] = headR;
+      na[ci++] = Abi.REP_REF;
+    }
+    if (k0 == HEAD_WORD) {
+      nw[wi++] = w0;
+      na[ci++] = Abi.REP_INT;
+    } else if (k0 == HEAD_REF) {
+      nr[ri++] = r0;
+      na[ci++] = Abi.REP_REF;
+    }
+    return Pap.adopt(pap.info, pap.fun, nw, nr, na, pap.arityLeft - 2);
+  }
+
+  /**
+   * W9-4 zero-scratch fold of head plus two stacked frames (top-down
+   * {@code k0} then {@code k1}). Lane sharing matches {@link
+   * #combineDrained1}.
+   */
+  private static Pap combineDrained2(Fiber f, Pap pap, int headKind, long headW, Object headR) {
+    Info refFrame = ApplyFrame.ref();
+    Info wordFrame = ApplyFrame.word();
+    Info top0 = f.topInfo();
+    f.popR();
+    int k0;
+    long w0 = 0L;
+    Object r0 = null;
+    if (top0 == refFrame) {
+      r0 = f.popR();
+      k0 = HEAD_REF;
+    } else if (top0 == wordFrame) {
+      w0 = f.popW();
+      k0 = HEAD_WORD;
+    } else {
+      k0 = HEAD_VOID;
+    }
+    Info top1 = f.topInfo();
+    f.popR();
+    int k1;
+    long w1 = 0L;
+    Object r1 = null;
+    if (top1 == refFrame) {
+      r1 = f.popR();
+      k1 = HEAD_REF;
+    } else if (top1 == wordFrame) {
+      w1 = f.popW();
+      k1 = HEAD_WORD;
+    } else {
+      k1 = HEAD_VOID;
+    }
+    long[] pw = pap.words;
+    Object[] pr = pap.refs;
+    byte[] pa = pap.argReps;
+    long[] nw =
+        growWords(
+            pw,
+            (headKind == HEAD_WORD ? 1 : 0) + (k0 == HEAD_WORD ? 1 : 0) + (k1 == HEAD_WORD ? 1 : 0));
+    Object[] nr =
+        growRefs(
+            pr, (headKind == HEAD_REF ? 1 : 0) + (k0 == HEAD_REF ? 1 : 0) + (k1 == HEAD_REF ? 1 : 0));
+    byte[] na =
+        growReps(
+            pa, (headKind == HEAD_VOID ? 0 : 1) + (k0 == HEAD_VOID ? 0 : 1) + (k1 == HEAD_VOID ? 0 : 1));
+    int wi = pw.length;
+    int ri = pr.length;
+    int ci = pa.length;
+    if (headKind == HEAD_WORD) {
+      nw[wi++] = headW;
+      na[ci++] = Abi.REP_INT;
+    } else if (headKind == HEAD_REF) {
+      nr[ri++] = headR;
+      na[ci++] = Abi.REP_REF;
+    }
+    if (k0 == HEAD_WORD) {
+      nw[wi++] = w0;
+      na[ci++] = Abi.REP_INT;
+    } else if (k0 == HEAD_REF) {
+      nr[ri++] = r0;
+      na[ci++] = Abi.REP_REF;
+    }
+    if (k1 == HEAD_WORD) {
+      nw[wi++] = w1;
+      na[ci++] = Abi.REP_INT;
+    } else if (k1 == HEAD_REF) {
+      nr[ri++] = r1;
+      na[ci++] = Abi.REP_REF;
+    }
+    return Pap.adopt(pap.info, pap.fun, nw, nr, na, pap.arityLeft - 3);
+  }
+
+  /**
+   * W9-4 zero-growth lane sharing: when no elements are added the source
+   * array (canonicalized to the shared empty instance when empty) is stored
+   * by reference instead of cloned. Post-seal PAP payloads are never
+   * mutated, so sharing is sound; it saves one allocation per pure-ref or
+   * pure-word multi-arg extension.
+   */
+  private static long[] growWords(long[] base, int added) {
+    if (added == 0) {
+      return base.length == 0 ? Pap.EMPTY_WORDS : base;
+    }
+    return Arrays.copyOf(base, base.length + added);
+  }
+
+  private static Object[] growRefs(Object[] base, int added) {
+    if (added == 0) {
+      return base.length == 0 ? Pap.EMPTY_REFS : base;
+    }
+    return Arrays.copyOf(base, base.length + added);
+  }
+
+  private static byte[] growReps(byte[] base, int added) {
+    if (added == 0) {
+      return base.length == 0 ? Pap.EMPTY_REPS : base;
+    }
+    return Arrays.copyOf(base, base.length + added);
   }
 
   /** Apply one word-lane argument to {@code target}. */
   public static int applyWord(Fiber f, Object target, long w) {
     if (target instanceof Thunk thunk) {
-      return enterThenApplyWord(f, thunk, w);
+      Pap ind = resolveIndirectionPap(f, thunk, 1, 2);
+      if (ind == null) {
+        return enterThenApplyWord(f, thunk, w);
+      }
+      target = ind;
     }
     Pap pap = asPap(f, target);
     if (pap == null) {
@@ -172,7 +440,11 @@ public final class Apply {
   /** Apply one reference-lane argument to {@code target}. */
   public static int applyRef(Fiber f, Object target, Object arg) {
     if (target instanceof Thunk thunk) {
-      return enterThenApplyRef(f, thunk, arg);
+      Pap ind = resolveIndirectionPap(f, thunk, 0, 3);
+      if (ind == null) {
+        return enterThenApplyRef(f, thunk, arg);
+      }
+      target = ind;
     }
     Pap pap = asPap(f, target);
     if (pap == null) {
@@ -209,15 +481,19 @@ public final class Apply {
    */
   public static int applyRR(Fiber f, Object fn, Object a0, Object a1) {
     if (fn instanceof Thunk thunk) {
-      if (!f.reserve(0, 4)) {
-        return f.reserveFailed();
+      Pap ind = resolveIndirectionPap(f, thunk, 0, 5);
+      if (ind == null) {
+        if (!f.reserve(0, 4)) {
+          return f.reserveFailed();
+        }
+        f.pushR(a1);
+        f.pushInfo(ApplyFrame.ref());
+        f.pushR(a0);
+        f.pushInfo(ApplyFrame.ref());
+        f.r[0] = thunk;
+        return Abi.ENTER;
       }
-      f.pushR(a1);
-      f.pushInfo(ApplyFrame.ref());
-      f.pushR(a0);
-      f.pushInfo(ApplyFrame.ref());
-      f.r[0] = thunk;
-      return Abi.ENTER;
+      fn = ind;
     }
     Pap pap = asPap(f, fn);
     if (pap == null) {
@@ -253,15 +529,19 @@ public final class Apply {
    */
   public static int applyRW(Fiber f, Object fn, Object a0, long a1) {
     if (fn instanceof Thunk thunk) {
-      if (!f.reserve(1, 3)) {
-        return f.reserveFailed();
+      Pap ind = resolveIndirectionPap(f, thunk, 1, 4);
+      if (ind == null) {
+        if (!f.reserve(1, 3)) {
+          return f.reserveFailed();
+        }
+        f.pushW(a1);
+        f.pushInfo(ApplyFrame.word());
+        f.pushR(a0);
+        f.pushInfo(ApplyFrame.ref());
+        f.r[0] = thunk;
+        return Abi.ENTER;
       }
-      f.pushW(a1);
-      f.pushInfo(ApplyFrame.word());
-      f.pushR(a0);
-      f.pushInfo(ApplyFrame.ref());
-      f.r[0] = thunk;
-      return Abi.ENTER;
+      fn = ind;
     }
     Pap pap = asPap(f, fn);
     if (pap == null) {
@@ -296,15 +576,19 @@ public final class Apply {
    */
   public static int applyWR(Fiber f, Object fn, long a0, Object a1) {
     if (fn instanceof Thunk thunk) {
-      if (!f.reserve(1, 3)) {
-        return f.reserveFailed();
+      Pap ind = resolveIndirectionPap(f, thunk, 1, 4);
+      if (ind == null) {
+        if (!f.reserve(1, 3)) {
+          return f.reserveFailed();
+        }
+        f.pushR(a1);
+        f.pushInfo(ApplyFrame.ref());
+        f.pushW(a0);
+        f.pushInfo(ApplyFrame.word());
+        f.r[0] = thunk;
+        return Abi.ENTER;
       }
-      f.pushR(a1);
-      f.pushInfo(ApplyFrame.ref());
-      f.pushW(a0);
-      f.pushInfo(ApplyFrame.word());
-      f.r[0] = thunk;
-      return Abi.ENTER;
+      fn = ind;
     }
     Pap pap = asPap(f, fn);
     if (pap == null) {
@@ -339,15 +623,19 @@ public final class Apply {
    */
   public static int applyWW(Fiber f, Object fn, long a0, long a1) {
     if (fn instanceof Thunk thunk) {
-      if (!f.reserve(2, 2)) {
-        return f.reserveFailed();
+      Pap ind = resolveIndirectionPap(f, thunk, 2, 3);
+      if (ind == null) {
+        if (!f.reserve(2, 2)) {
+          return f.reserveFailed();
+        }
+        f.pushW(a1);
+        f.pushInfo(ApplyFrame.word());
+        f.pushW(a0);
+        f.pushInfo(ApplyFrame.word());
+        f.r[0] = thunk;
+        return Abi.ENTER;
       }
-      f.pushW(a1);
-      f.pushInfo(ApplyFrame.word());
-      f.pushW(a0);
-      f.pushInfo(ApplyFrame.word());
-      f.r[0] = thunk;
-      return Abi.ENTER;
+      fn = ind;
     }
     Pap pap = asPap(f, fn);
     if (pap == null) {
@@ -392,12 +680,12 @@ public final class Apply {
     }
     f.r[pr.length] = a0;
     f.r[pr.length + 1] = a1;
-    if (!ALLOW_USER_FFI || f.checking) {
+    if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
     f.next = pap.fun;
-    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
   private static int enterSaturatedRW(Fiber f, Pap pap, Object a0, long a1) {
@@ -416,12 +704,12 @@ public final class Apply {
       System.arraycopy(pr, 0, f.r, 0, pr.length);
     }
     f.r[pr.length] = a0;
-    if (!ALLOW_USER_FFI || f.checking) {
+    if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
     f.next = pap.fun;
-    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
   private static int enterSaturatedWR(Fiber f, Pap pap, long a0, Object a1) {
@@ -440,12 +728,12 @@ public final class Apply {
       System.arraycopy(pr, 0, f.r, 0, pr.length);
     }
     f.r[pr.length] = a1;
-    if (!ALLOW_USER_FFI || f.checking) {
+    if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
     f.next = pap.fun;
-    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
   private static int enterSaturatedWW(Fiber f, Pap pap, long a0, long a1) {
@@ -464,14 +752,14 @@ public final class Apply {
     if (rLen > 0) {
       System.arraycopy(pr, 0, f.r, 0, rLen);
     }
-    if (!ALLOW_USER_FFI || f.checking) {
+    if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     } else if (rLen == 0) {
       f.r[0] = null;
     }
     f.next = pap.fun;
-    return ALLOW_USER_FFI && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
   private static long[] appendWords(long[] base, long... more) {
@@ -508,7 +796,11 @@ public final class Apply {
    */
   public static int applyVoid(Fiber f, Object target) {
     if (target instanceof Thunk thunk) {
-      return enterThenApplyVoid(f, thunk);
+      Pap ind = resolveIndirectionPap(f, thunk, 0, 1);
+      if (ind == null) {
+        return enterThenApplyVoid(f, thunk);
+      }
+      target = ind;
     }
     // D-089: an ApStack action (e.g. a suspended mkWeak# finalizer) enters
     // like a thunk instead of faulting: push the void frame, then ENTER,
