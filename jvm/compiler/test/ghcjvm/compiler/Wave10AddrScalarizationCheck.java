@@ -1,0 +1,789 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Admission.Verdict;
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.AltType;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.Constructor;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.External;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Interface;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.Op;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.Addr;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.Info;
+import ghcjvm.rts.Json;
+import ghcjvm.rts.Linker;
+import ghcjvm.rts.Loader;
+import ghcjvm.rts.NativeSegment;
+import ghcjvm.rts.Scheduler;
+import ghcjvm.rts.Stop;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.InvokeInstruction;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Wave 10-4 Stage 2: scalarized transient {@code plusAddr#} chains.
+ *
+ * <p>Part A (RTS differential): every {@code Addr.*Plus} helper must be
+ * exactly {@code plus(delta).op(...)} — same values, same wrapping
+ * token arithmetic, same bounds/refusals — across pure, native, static,
+ * and managed profiles, including 64-bit wrapping edges, negative
+ * offsets, out-of-bounds, closed segments, and chained deltas.
+ *
+ * <p>Part B (codegen): {@code case plusAddr# base delta of r -> ...}
+ * with only fused uses emits no transient ({@code Addr.plus} never
+ * appears in the block) and runs identically, including chains;
+ * escaping uses materialize the transient normally.
+ */
+public final class Wave10AddrScalarizationCheck {
+  private Wave10AddrScalarizationCheck() {}
+
+  private static final List<String> FAILURES = new ArrayList<>();
+  private static int checks;
+
+  private static void check(String name, boolean ok, String detail) {
+    checks++;
+    if (ok) {
+      System.out.println("ok " + name);
+    } else {
+      FAILURES.add(name + ": " + detail);
+      System.out.println("FAIL " + name + ": " + detail);
+    }
+  }
+
+  public static int run() {
+    FAILURES.clear();
+    checks = 0;
+    try {
+      differentialReadsWrites();
+    } catch (Throwable t) {
+      check("w10a: rw differential runs", false, String.valueOf(t));
+    }
+    try {
+      differentialCompares();
+    } catch (Throwable t) {
+      check("w10a: compare differential runs", false, String.valueOf(t));
+    }
+    try {
+      differentialMinus();
+    } catch (Throwable t) {
+      check("w10a: minus differential runs", false, String.valueOf(t));
+    }
+    try {
+      emissionFusedRead();
+    } catch (Throwable t) {
+      check("w10a: fused read runs", false, String.valueOf(t));
+    }
+    try {
+      emissionChain();
+    } catch (Throwable t) {
+      check("w10a: chain runs", false, String.valueOf(t));
+    }
+    try {
+      emissionEscape();
+    } catch (Throwable t) {
+      check("w10a: escape runs", false, String.valueOf(t));
+    }
+    try {
+      emissionCompareMinus();
+    } catch (Throwable t) {
+      check("w10a: compare/minus runs", false, String.valueOf(t));
+    }
+    return FAILURES.size();
+  }
+
+  public static void main(String[] args) {
+    int n = run();
+    System.out.println("wave10-addr-scalarization-checks " + checks);
+    if (n != 0) {
+      System.exit(1);
+    }
+  }
+
+  // ---------------------------------------------------------- differential core
+
+  private interface Thunk {
+    Object run() throws Throwable;
+  }
+
+  private static String outcome(Thunk t) {
+    try {
+      Object v = t.run();
+      if (v instanceof byte[] b) {
+        return "ok:" + java.util.Arrays.toString(b);
+      }
+      return "ok:" + v;
+    } catch (Throwable e) {
+      // FFM span messages embed the segment address: fused and unfused twin
+      // segments live at different addresses, so normalize before comparing.
+      String msg = String.valueOf(e.getMessage()).replaceAll("address: 0x[0-9a-f]+", "address: ADDR");
+      return e.getClass().getName() + ":" + msg;
+    }
+  }
+
+  private static void expectSame(String name, Thunk fused, Thunk unfused) {
+    String a = outcome(fused);
+    String b = outcome(unfused);
+    check(name, a.equals(b), "fused=" + a + " unfused=" + b);
+  }
+
+  private static final long[] TOKENS = {0L, 5L, -1L, 7L, 63L, Long.MAX_VALUE, Long.MIN_VALUE};
+  private static final long[] DELTAS =
+      {0L, 1L, -1L, 7L, -7L, 63L, Long.MAX_VALUE, Long.MIN_VALUE, Long.MAX_VALUE - 1};
+  private static final long[] OFFS = {0L, 1L, -1L, 8L, -8L, 63L, 64L, 65L,
+      Long.MAX_VALUE, Long.MIN_VALUE, Long.MAX_VALUE - 7};
+
+  private static void differentialReadsWrites() throws Exception {
+    try (NativeSegment seg = new NativeSegment(64)) {
+      // Deterministic setup bytes via the unfused path.
+      for (int i = 0; i < 64; i++) {
+        seg.addr(i).writeInt8Off(0, (byte) (i * 3 + 1));
+      }
+      seg.addr(8).writeInt32OffAt(0, 0x11223344L);
+      seg.addr(16).writeInt64OffAt(0, 0x0102030405060708L);
+      int k = 0;
+      for (long tok : new long[] {0L, 7L, 56L}) {
+        for (long d : DELTAS) {
+          for (long o : OFFS) {
+            final Addr base = seg.addr(tok);
+            final long dd = d;
+            final long oo = o;
+            expectSame("w10a: rw8 " + (k++),
+                () -> base.readInt8OffPlus(dd, oo), () -> base.plus(dd).readInt8Off(oo));
+            expectSame("w10a: rw16at " + k,
+                () -> base.readInt16OffAtPlus(dd, oo), () -> base.plus(dd).readInt16OffAt(oo));
+            expectSame("w10a: rw32at " + k,
+                () -> base.readInt32OffAtPlus(dd, oo), () -> base.plus(dd).readInt32OffAt(oo));
+            expectSame("w10a: rw64at " + k,
+                () -> base.readInt64OffAtPlus(dd, oo), () -> base.plus(dd).readInt64OffAt(oo));
+            expectSame("w10a: rw16 " + k,
+                () -> base.readInt16OffPlus(dd, oo), () -> base.plus(dd).readInt16Off(oo));
+            expectSame("w10a: rw64 " + k,
+                () -> base.readInt64OffPlus(dd, oo), () -> base.plus(dd).readInt64Off(oo));
+            expectSame("w10a: rwide " + k,
+                () -> base.readWideCharOffPlus(dd, oo), () -> base.plus(dd).readWideCharOff(oo));
+          }
+        }
+      }
+      // Writes: fused vs unfused stores into twin segments, then compare bytes.
+      try (NativeSegment a = new NativeSegment(64); NativeSegment b = new NativeSegment(64)) {
+        Addr ba = a.addr(0);
+        Addr bb = b.addr(0);
+        int w = 0;
+        for (long d : new long[] {0L, 1L, 7L, 63L, -1L, Long.MIN_VALUE}) {
+          for (long o : new long[] {0L, 1L, 60L, -8L}) {
+            final long dd = d;
+            final long oo = o;
+            final byte vb = (byte) (w + 11);
+            final long vw = w * 0x0101010101010101L + 5;
+            expectSame("w10a: w8 " + (w),
+                () -> {
+                  ba.writeInt8OffPlus(dd, oo, vb);
+                  return ba.plus(dd).readInt8Off(oo);
+                },
+                () -> {
+                  bb.plus(dd).writeInt8Off(oo, vb);
+                  return bb.plus(dd).readInt8Off(oo);
+                });
+            expectSame("w10a: w64at " + w,
+                () -> {
+                  ba.writeInt64OffAtPlus(dd, oo, vw);
+                  return ba.plus(dd).readInt64OffAt(oo);
+                },
+                () -> {
+                  bb.plus(dd).writeInt64OffAt(oo, vw);
+                  return bb.plus(dd).readInt64OffAt(oo);
+                });
+            w++;
+          }
+        }
+        byte[] xa = new byte[64];
+        byte[] xb = new byte[64];
+        for (int i = 0; i < 64; i++) {
+          xa[i] = a.addr(i).readInt8Off(0);
+          xb[i] = b.addr(i).readInt8Off(0);
+        }
+        check("w10a: fused writes match unfused bytes", java.util.Arrays.equals(xa, xb),
+            "diverge at " + firstMismatch(xa, xb));
+      }
+      // Pure tokens: reads refuse identically; eq/minus compare by value.
+      for (long tok : TOKENS) {
+        for (long d : new long[] {0L, 1L, -1L, Long.MAX_VALUE, Long.MIN_VALUE}) {
+          final Addr base = Addr.pure(tok);
+          final long dd = d;
+          expectSame("w10a: pure read refuses " + tok + "+" + d,
+              () -> base.readInt8OffPlus(dd, 0L), () -> base.plus(dd).readInt8Off(0L));
+          expectSame("w10a: pure eq " + tok + "+" + d,
+              () -> base.eqPlus(Addr.pure(tok + dd), dd), () -> base.plus(dd).eq(Addr.pure(tok + dd)));
+        }
+      }
+      // Static bytes: 1-byte reads served identically, writes refused identically.
+      byte[] payload = new byte[] {10, 20, 30, 40, 50, 60, 70, 80};
+      for (long tok : new long[] {0L, 5L, 7L, 8L}) {
+        for (long d : new long[] {0L, 1L, 3L, -5L, Long.MAX_VALUE}) {
+          for (long o : new long[] {0L, 1L, -1L, 3L}) {
+            final Addr base = Addr.staticBytes(payload);
+            final long tt = tok;
+            // Rebuild with token offset: staticBytes starts at 0; emulate via plus.
+            final Addr at = base.plus(tt);
+            final long dd = d;
+            final long oo = o;
+            expectSame("w10a: static read " + tt + "+" + dd + "+" + oo,
+                () -> at.readInt8OffPlus(dd, oo), () -> at.plus(dd).readInt8Off(oo));
+          }
+        }
+      }
+      // Managed: eq/minus identity-scoped identically.
+      Object anchor1 = new Object();
+      Object anchor2 = new Object();
+      Addr m1 = Addr.managedAddr(anchor1);
+      Addr m1b = Addr.managedAddr(anchor1);
+      Addr m2 = Addr.managedAddr(anchor2);
+      expectSame("w10a: managed eq same", () -> m1.eqPlus(m1b, 0L), () -> m1.plus(0L).eq(m1b));
+      expectSame("w10a: managed eq other", () -> m1.eqPlus(m2, 0L), () -> m1.plus(0L).eq(m2));
+      expectSame("w10a: managed minus", () -> m1.minusPlus(m1b, 0L), () -> m1.plus(0L).minus(m1b));
+      expectSame("w10a: managed read refuses", () -> m1.readInt8OffPlus(0L, 0L),
+          () -> m1.plus(0L).readInt8Off(0L));
+    }
+    // Closed segment: fused and unfused refuse identically.
+    NativeSegment closed = new NativeSegment(16);
+    Addr cb = closed.addr(4);
+    closed.close();
+    expectSame("w10a: closed read refuses", () -> cb.readInt8OffPlus(2L, 0L),
+        () -> cb.plus(2L).readInt8Off(0L));
+    expectSame("w10a: closed write refuses", () -> {
+      cb.writeInt8OffPlus(2L, 0L, (byte) 1);
+      return "wrote";
+    }, () -> {
+      cb.plus(2L).writeInt8Off(0L, (byte) 1);
+      return "wrote";
+    });
+  }
+
+  private static int firstMismatch(byte[] want, byte[] got) {
+    int lim = Math.min(want.length, got.length);
+    for (int k = 0; k < lim; k++) {
+      if (want[k] != got[k]) {
+        return k;
+      }
+    }
+    return want.length == got.length ? -1 : lim;
+  }
+
+  private static void differentialCompares() throws Exception {
+    try (NativeSegment s1 = new NativeSegment(64); NativeSegment s2 = new NativeSegment(64)) {
+      for (int i = 0; i < 64; i++) {
+        s1.addr(i).writeInt8Off(0, (byte) (i + 1));
+        s2.addr(i).writeInt8Off(0, (byte) (i + 1));
+      }
+      Addr a = s1.addr(8);
+      Addr b = s1.addr(16);
+      Addr c = s2.addr(8);
+      Addr[] lefts = {a, b};
+      Addr[] rights = {a, b, c};
+      int k = 0;
+      for (Addr l : lefts) {
+        for (Addr r : rights) {
+          for (long d : new long[] {0L, 8L, -8L, 56L, Long.MIN_VALUE}) {
+            final Addr ll = l;
+            final Addr rr = r;
+            final long dd = d;
+            expectSame("w10a: eq " + (k), () -> ll.eqPlus(rr, dd), () -> ll.plus(dd).eq(rr));
+            expectSame("w10a: lt " + (k), () -> ll.ltPlus(rr, dd), () -> ll.plus(dd).lt(rr));
+            expectSame("w10a: le " + k, () -> ll.lePlus(rr, dd), () -> ll.plus(dd).le(rr));
+            expectSame("w10a: gt " + k, () -> ll.gtPlus(rr, dd), () -> ll.plus(dd).gt(rr));
+            expectSame("w10a: ge " + (k++),
+                () -> ll.gePlus(rr, dd), () -> ll.plus(dd).ge(rr));
+            expectSame("w10a: ltBy " + k, () -> ll.ltByPlus(rr, dd), () -> ll.lt(rr.plus(dd)));
+            expectSame("w10a: geBy " + (k++), () -> ll.geByPlus(rr, dd), () -> ll.ge(rr.plus(dd)));
+            expectSame("w10a: eqCar " + k,
+                () -> Addr.eqPlusCarrier(ll, dd, rr), () -> Addr.eqCarrier(ll.plus(dd), rr));
+            expectSame("w10a: eqCarSwap " + (k++),
+                () -> Addr.eqPlusCarrier(rr, dd, ll), () -> Addr.eqCarrier(rr.plus(dd), ll));
+          }
+        }
+      }
+      // Pure-token order row.
+      Addr p5 = Addr.pure(5L);
+      Addr p9 = Addr.pure(9L);
+      expectSame("w10a: pure lt", () -> p5.ltPlus(p9, 3L), () -> p5.plus(3L).lt(p9));
+      expectSame("w10a: pure ge", () -> p5.gePlus(p9, 3L), () -> p5.plus(3L).ge(p9));
+      expectSame("w10a: pure leBy", () -> p5.leByPlus(p9, 1L), () -> p5.le(p9.plus(1L)));
+      expectSame("w10a: pure gtBy", () -> p5.gtByPlus(p9, 1L), () -> p5.gt(p9.plus(1L)));
+    }
+  }
+
+  private static void differentialMinus() throws Exception {
+    try (NativeSegment s1 = new NativeSegment(64); NativeSegment s2 = new NativeSegment(64)) {
+      Addr a = s1.addr(8);
+      Addr b = s1.addr(40);
+      Addr c = s2.addr(8);
+      int k = 0;
+      for (long d : new long[] {0L, 8L, -8L, 32L, Long.MIN_VALUE, Long.MAX_VALUE}) {
+        final long dd = d;
+        expectSame("w10a: minus " + (k), () -> a.minusPlus(b, dd), () -> a.plus(dd).minus(b));
+        expectSame("w10a: minusBy " + (k++), () -> b.minusByPlus(a, dd), () -> b.minus(a.plus(dd)));
+        expectSame("w10a: minusCar " + k,
+            () -> Addr.minusPlusCarrier(a, dd, b), () -> Addr.minusCarrier(a.plus(dd), b));
+        expectSame("w10a: minusByCar " + (k++),
+            () -> Addr.minusByPlusCarrier(b, a, dd), () -> Addr.minusCarrier(b, a.plus(dd)));
+      }
+      // Cross-owner without the FFI flag refuses identically on both paths.
+      final Addr cc = c;
+      expectSame("w10a: minus cross refuses", () -> a.minusPlus(cc, 0L), () -> a.plus(0L).minus(cc));
+      // Pure tokens.
+      Addr p1 = Addr.pure(100L);
+      Addr p2 = Addr.pure(30L);
+      expectSame("w10a: pure minus", () -> p1.minusPlus(p2, 7L), () -> p1.plus(7L).minus(p2));
+      expectSame("w10a: pure minusBy", () -> p1.minusByPlus(p2, 7L), () -> p1.minus(p2.plus(7L)));
+      // Chained deltas fold with wrapping adds.
+      for (long d1 : new long[] {1L, -1L, Long.MAX_VALUE}) {
+        for (long d2 : new long[] {1L, -1L, Long.MAX_VALUE}) {
+          final long x = d1;
+          final long y = d2;
+          expectSame("w10a: chain " + x + "+" + y,
+              () -> a.plus(x).plus(y).readInt8Off(3L),
+              () -> a.readInt8OffPlus(x + y, 3L));
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- codegen harness
+
+  private static Ident gid(String module, String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", module);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", "u");
+    return new Ident(Json.render(m), "binding", "u", module, "v", name, null, -1);
+  }
+
+  private static Ident lid(String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", "u");
+    return new Ident(Json.render(m), "binding", "u", null, "v", name, null, 0);
+  }
+
+  private static Binder topBinder(Ident id, List<Rep> reps) {
+    return new Binder(id, reps, true);
+  }
+
+  private static Binder localBinder(Ident id, List<Rep> reps) {
+    return new Binder(id, reps, false);
+  }
+
+  private static Lit intLit(String value) {
+    return new Lit("number", "int", value, null, null, null, null, null);
+  }
+
+  private static Op op(String name) {
+    return new Op("primop", name, null, null, null, null, null);
+  }
+
+  private static final List<Rep> INT = List.of(Rep.INT);
+  private static final List<Rep> ADDR = List.of(Rep.ADDR);
+  private static final String MODULE = "W10A";
+
+  private record Compiled(Codegen cg, byte[] bytes, List<Verdict> order) {}
+
+  private static Compiled compileDoc(Doc doc) throws Exception {
+    Admission admission = new Admission(Map.of(doc.module(), doc));
+    Map<String, Verdict> verdicts = new LinkedHashMap<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          Verdict v = admission.admitBind(doc, b);
+          if (v.refusal() != null) {
+            throw new IllegalStateException(
+                "refused " + b.binder().id() + ": " + v.refusal());
+          }
+          verdicts.put(v.id().key(), v);
+        }
+      }
+    }
+    Codegen cg = new Codegen(admission, doc, verdicts);
+    return new Compiled(cg, cg.compile(), new ArrayList<>(verdicts.values()));
+  }
+
+  private static void verifyBytes(Compiled c, String tag) {
+    byte[] bytes = c.bytes();
+    String self = c.cg().className;
+    try {
+      ClassFile.of().verify(bytes);
+      check(tag + ": ClassFile.verify passes", true, "");
+    } catch (Throwable t) {
+      check(tag + ": ClassFile.verify passes", false, String.valueOf(t));
+    }
+    try {
+      Loader.check(self, self, bytes);
+      check(tag + ": Loader.check passes (no <clinit>)", true, "");
+    } catch (Loader.Rejected rej) {
+      check(tag + ": Loader.check passes (no <clinit>)", false, String.valueOf(rej));
+    }
+  }
+
+  private static long countInvokeAddr(ClassModel cm, String method, String addrMethod) {
+    long n = 0;
+    for (MethodModel m : cm.methods()) {
+      if (!m.methodName().stringValue().equals(method)) {
+        continue;
+      }
+      if (m.code().isEmpty()) {
+        continue;
+      }
+      for (CodeElement el : m.code().get()) {
+        if (el instanceof InvokeInstruction ii
+            && ii.method().owner().asInternalName().equals("ghcjvm/rts/Addr")
+            && ii.method().name().stringValue().equals(addrMethod)) {
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  private static Info linkEntry(Compiled c, String entry, int arity, List<String> argReps,
+      List<String> resultReps) throws Exception {
+    Map<String, byte[]> files = new LinkedHashMap<>();
+    files.put(c.cg().className + ".class", c.bytes());
+    files.put(c.cg().className + ".link.json",
+        c.cg().manifest(c.order()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    return new Linker(files).link("W10A", entry, arity, argReps, resultReps);
+  }
+
+  private record RunOutcome(Fiber fiber, int status, int yields) {}
+
+  private static RunOutcome runToDone(Info entry, Object[] refs, long[] words, long fuel) {
+    Scheduler sched = new Scheduler(1);
+    Fiber f = sched.newFiber(0);
+    if (!f.reserve(8, 2)) {
+      throw new IllegalStateException("reserve: " + f.faultMessage());
+    }
+    f.pushInfo(Stop.frame(1, 0));
+    if (refs != null) {
+      System.arraycopy(refs, 0, f.r, 0, refs.length);
+    }
+    if (words != null) {
+      System.arraycopy(words, 0, f.w, 0, words.length);
+    }
+    f.fuel = fuel;
+    f.next = entry;
+    int status = Dispatcher.run(f);
+    int yields = 0;
+    while (status == Abi.YIELD) {
+      yields++;
+      status = Dispatcher.run(f);
+    }
+    return new RunOutcome(f, status, yields);
+  }
+
+  /**
+   * Shared plus-read tail: {@code case OP(base-or-var, k, st) of v -> v}.
+   * State-carrying reads take the void token as their third argument.
+   */
+  private static CaseE readTail(Op op, List<Arg> args, List<Rep> res, Ident v, Rep rep) {
+    return new CaseE(new OpE(op, args, res, null), localBinder(v, List.of(rep)),
+        new AltType("prim", 0, null, rep),
+        List.of(new Alt("default", null, null, List.of(), intify(v, rep))));
+  }
+
+  /** Widen a narrow read result to {@code INT} exactly like a frontend would. */
+  private static Expr intify(Ident v, Rep rep) {
+    if (rep == Rep.INT) {
+      return new App(v, List.of());
+    }
+    Ident w = lid(v.name() + "w");
+    String conv = rep == Rep.INT8 ? "int8ToInt#" : "word8ToInt#";
+    // NOTE: word8ToInt# does not exist; Word8# widens via word8ToWord#/word2Int#.
+    if (rep == Rep.WORD8) {
+      Ident ww = lid(v.name() + "ww");
+      return new CaseE(
+          new OpE(op("word8ToWord#"), List.of(new VarArg(v)), List.of(Rep.WORD), null),
+          localBinder(ww, List.of(Rep.WORD)), new AltType("prim", 0, null, Rep.WORD),
+          List.of(new Alt("default", null, null, List.of(),
+              new CaseE(
+                  new OpE(op("word2Int#"), List.of(new VarArg(ww)), List.of(Rep.INT), null),
+                  localBinder(w, INT), new AltType("prim", 0, null, Rep.INT),
+                  List.of(new Alt("default", null, null, List.of(), new App(w, List.of())))))));
+    }
+    return new CaseE(
+        new OpE(op(conv), List.of(new VarArg(v)), List.of(Rep.INT), null),
+        localBinder(w, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), new App(w, List.of()))));
+  }
+
+  private static VarArg stateTok(Ident st) {
+    return new VarArg(st);
+  }
+
+  private static Ident voidToken(String module, String name) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", module);
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", "u");
+    return new Ident(Json.render(m), "binding", "u", module, "v", name, null, -1);
+  }
+
+  private static void emissionFusedRead() throws Exception {
+    Ident base = lid("base");
+    Ident i = lid("i");
+    Ident r = lid("r");
+    Ident v = lid("v");
+    Ident st = voidToken(MODULE, "st");
+    CaseE inner = readTail(op("readInt8OffAddr#"),
+        List.of(new VarArg(r), new LitArg(intLit("0")), stateTok(st)),
+        List.of(Rep.INT8), v, Rep.INT8);
+    CaseE outer = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(i)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), inner)));
+    Bind f = new Bind(topBinder(gid(MODULE, "f"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(i, INT)), outer, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(f))),
+        Map.of(), Map.of(),
+        Map.of(st.key(), new External(st, 0, "", "", List.of(), false)),
+        new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: fused read");
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    int label = c.cg().targetLabels().get(gid(MODULE, "f").key());
+    String block = "b" + label;
+    check("w10a: fused read allocates no transient",
+        countInvokeAddr(cm, block, "plus") == 0,
+        "plus calls=" + countInvokeAddr(cm, block, "plus"));
+    check("w10a: fused read calls readInt8OffPlus",
+        countInvokeAddr(cm, block, "readInt8OffPlus") == 1,
+        "calls=" + countInvokeAddr(cm, block, "readInt8OffPlus"));
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(15).writeInt8Off(0, (byte) 42);
+      Info entry = linkEntry(c, "f", 2, List.of("addr", "int"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(10)}, new long[] {5L}, 1_000_000L);
+      check("w10a: fused read runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: fused read answers 42", out.fiber().w[0] == 42L, "w0=" + out.fiber().w[0]);
+      // plusAddr# wraps (token + MAX), so the fused deref reads at a wrapped
+      // negative offset: identical to unfused, the FFM span check refuses
+      // with IndexOutOfBoundsException (no fiber fault status is produced).
+      boolean threwOob = false;
+      try {
+        runToDone(entry, new Object[] {seg.addr(10)},
+            new long[] {Long.MAX_VALUE}, 1_000_000L);
+      } catch (IndexOutOfBoundsException e) {
+        threwOob = true;
+      }
+      check("w10a: fused read faults out of bounds", threwOob, "no IndexOutOfBounds");
+    }
+  }
+
+  private static void emissionChain() throws Exception {
+    Ident base = lid("base");
+    Ident i = lid("i");
+    Ident j = lid("j");
+    Ident r1 = lid("r1");
+    Ident r2 = lid("r2");
+    Ident v = lid("v");
+    Ident st = voidToken(MODULE, "st");
+    CaseE inner = readTail(op("readInt8OffAddr#"),
+        List.of(new VarArg(r2), new LitArg(intLit("0")), stateTok(st)),
+        List.of(Rep.INT8), v, Rep.INT8);
+    CaseE mid = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(r1), new VarArg(j)),
+            List.of(Rep.ADDR), null),
+        localBinder(r2, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), inner)));
+    CaseE outer = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(i)),
+            List.of(Rep.ADDR), null),
+        localBinder(r1, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), mid)));
+    // NOTE: formals are (base, i, j): entry arity 3.
+    Bind f3 = new Bind(topBinder(gid(MODULE, "g"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(i, INT), localBinder(j, INT)), outer,
+            INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(f3))),
+        Map.of(), Map.of(),
+        Map.of(st.key(), new External(st, 0, "", "", List.of(), false)),
+        new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: chain");
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    int label = c.cg().targetLabels().get(gid(MODULE, "g").key());
+    String block = "b" + label;
+    check("w10a: chain allocates no transient",
+        countInvokeAddr(cm, block, "plus") == 0,
+        "plus calls=" + countInvokeAddr(cm, block, "plus"));
+    check("w10a: chain folds into one fused read",
+        countInvokeAddr(cm, block, "readInt8OffPlus") == 1,
+        "calls=" + countInvokeAddr(cm, block, "readInt8OffPlus"));
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(20).writeInt8Off(0, (byte) 7);
+      Info entry = linkEntry(c, "g", 3, List.of("addr", "int", "int"), List.of("int"));
+      RunOutcome out =
+          runToDone(entry, new Object[] {seg.addr(10)}, new long[] {4L, 6L}, 1_000_000L);
+      check("w10a: chain runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: chain answers 7", out.fiber().w[0] == 7L, "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  private static void emissionEscape() throws Exception {
+    Ident base = lid("base");
+    Ident i = lid("i");
+    Ident r = lid("r");
+    Ident a = lid("a");
+    Ident v = lid("v");
+    Ident st = voidToken(MODULE, "st");
+    // Reader: g(a) = case readInt8OffAddr# a 0 of v -> v (plain local, no fusion).
+    CaseE gBody = readTail(op("readInt8OffAddr#"),
+        List.of(new VarArg(a), new LitArg(intLit("0")), stateTok(st)),
+        List.of(Rep.INT8), v, Rep.INT8);
+    Bind g = new Bind(topBinder(gid(MODULE, "reader"), List.of(Rep.UNLIFTED, Rep.INT)),
+        new Closure("reentrant", "none", List.of(), List.of(localBinder(a, ADDR)), gBody, INT,
+            false));
+    // Escaping use: f(base, i) = reader (plusAddr# base i): r escapes into a call.
+    CaseE fBody = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(i)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(),
+            new App(gid(MODULE, "reader"), List.of(new VarArg(r))))));
+    Bind f = new Bind(topBinder(gid(MODULE, "esc"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(i, INT)), fBody, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(g, f))),
+        Map.of(), Map.of(),
+        Map.of(st.key(), new External(st, 0, "", "", List.of(), false)),
+        new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: escape");
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    int label = c.cg().targetLabels().get(gid(MODULE, "esc").key());
+    String block = "b" + label;
+    check("w10a: escaping use materializes the transient",
+        countInvokeAddr(cm, block, "plus") == 1,
+        "plus calls=" + countInvokeAddr(cm, block, "plus"));
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(12).writeInt8Off(0, (byte) 99);
+      Info entry = linkEntry(c, "esc", 2, List.of("addr", "int"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(10)}, new long[] {2L}, 1_000_000L);
+      check("w10a: escaping use runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: escaping use answers 99", out.fiber().w[0] == 99L, "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  private static void emissionCompareMinus() throws Exception {
+    Ident base = lid("base");
+    Ident i = lid("i");
+    Ident other = lid("other");
+    Ident r = lid("r");
+    Ident v = lid("v");
+    // lt: f(base, i, other) = case plusAddr# base i of r -> case ltAddr# r other of v -> v.
+    CaseE ltInner = new CaseE(
+        new OpE(op("ltAddr#"), List.of(new VarArg(r), new VarArg(other)),
+            List.of(Rep.INT), null),
+        localBinder(v, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), new App(v, List.of()))));
+    CaseE ltOuter = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(i)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), ltInner)));
+    Bind lt = new Bind(topBinder(gid(MODULE, "ltf"),
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.UNLIFTED)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(i, INT),
+                localBinder(other, ADDR)),
+            ltOuter, INT, false));
+    // minus: m(base, i, other) = case plusAddr# base i of r -> case minusAddr# r other of v -> v.
+    CaseE minusInner = new CaseE(
+        new OpE(op("minusAddr#"), List.of(new VarArg(r), new VarArg(other)),
+            List.of(Rep.INT), null),
+        localBinder(v, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), new App(v, List.of()))));
+    CaseE minusOuter = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(i)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), minusInner)));
+    Bind minus = new Bind(topBinder(gid(MODULE, "sub"),
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.UNLIFTED)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(i, INT),
+                localBinder(other, ADDR)),
+            minusOuter, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(lt, minus))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: compare/minus");
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    int ltLabel = c.cg().targetLabels().get(gid(MODULE, "ltf").key());
+    String ltBlock = "b" + ltLabel;
+    check("w10a: fused lt allocates no transient",
+        countInvokeAddr(cm, ltBlock, "plus") == 0,
+        "plus calls=" + countInvokeAddr(cm, ltBlock, "plus"));
+    check("w10a: fused lt calls ltPlus", countInvokeAddr(cm, ltBlock, "ltPlus") == 1,
+        "calls=" + countInvokeAddr(cm, ltBlock, "ltPlus"));
+    int subLabel = c.cg().targetLabels().get(gid(MODULE, "sub").key());
+    String subBlock = "b" + subLabel;
+    check("w10a: fused minus calls minusPlusCarrier",
+        countInvokeAddr(cm, subBlock, "minusPlusCarrier") == 1,
+        "calls=" + countInvokeAddr(cm, subBlock, "minusPlusCarrier"));
+    try (NativeSegment seg = new NativeSegment(64)) {
+      Info ltEntry = linkEntry(c, "ltf", 3, List.of("addr", "int", "addr"), List.of("int"));
+      RunOutcome ltOut = runToDone(ltEntry,
+          new Object[] {seg.addr(10), seg.addr(30)}, new long[] {5L}, 1_000_000L);
+      check("w10a: fused lt runs to DONE", ltOut.status() == Abi.DONE,
+          "status=" + ltOut.status() + " fault=" + ltOut.fiber().faultMessage());
+      check("w10a: fused lt answers 1 (15 < 30)", ltOut.fiber().w[0] == 1L,
+          "w0=" + ltOut.fiber().w[0]);
+      Info subEntry = linkEntry(c, "sub", 3, List.of("addr", "int", "addr"), List.of("int"));
+      RunOutcome subOut = runToDone(subEntry,
+          new Object[] {seg.addr(10), seg.addr(30)}, new long[] {5L}, 1_000_000L);
+      check("w10a: fused minus runs to DONE", subOut.status() == Abi.DONE,
+          "status=" + subOut.status() + " fault=" + subOut.fiber().faultMessage());
+      check("w10a: fused minus answers -15", subOut.fiber().w[0] == -15L,
+          "w0=" + subOut.fiber().w[0]);
+    }
+  }
+
+}
