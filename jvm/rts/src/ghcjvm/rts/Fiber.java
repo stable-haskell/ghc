@@ -933,9 +933,17 @@ public final class Fiber implements Stack {
    * Already-published thunks are left alone (lost CAS).
    */
   void revertOwnedBlackholes() {
+    // D-178: follow the SavedSegment underflow links until the chain ends —
+    // never stop at a fixed segment count. A deep stack (each spilled
+    // segment is ~1024 slots against a 64M-slot limit) otherwise leaves
+    // <update> frames on old segments BLACKHOLE after owner death. The
+    // visited set breaks a defensive cycle; the cap is only a final backstop
+    // at or above (stackLimit / 2) + 16.
+    long cap = Math.max((long) stackLimit / 2 + 16, 1L << 20);
+    IdentityHashMap<SavedSegment, Boolean> seen = new IdentityHashMap<>();
     Object[] curRs = rs;
     int curRsp = rsp;
-    for (int seg = 0; seg < 1024; seg++) {
+    for (long seg = 0; seg <= cap; seg++) {
       for (int i = 1; i < curRsp; i++) {
         if (curRs[i] == ThunkUpdate.frame() && curRs[i - 1] instanceof Thunk t) {
           t.revertBlackhole();
@@ -944,6 +952,9 @@ public final class Fiber implements Stack {
       if (curRsp >= 2
           && curRs[1] == UnderflowFrame.frame()
           && curRs[0] instanceof SavedSegment prev) {
+        if (seen.put(prev, Boolean.TRUE) != null) {
+          break;
+        }
         curRs = prev.rs;
         curRsp = prev.rsp;
         continue;
@@ -983,9 +994,61 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Null a reference range without the {@link java.util.Arrays#fill} call
+   * overhead on tiny ranges (Wave 9-5: most Haskell frames clear 1-4 slots).
+   * Ranges of 0-4 slots compile to direct stores; anything larger keeps the
+   * single fill. INV-HEAP-002: every slot in {@code [from, to)} is null on
+   * return, exactly like the fill.
+   */
+  static void clearRefs(Object[] rs, int from, int to) {
+    switch (to - from) {
+      case 0 -> { }
+      case 1 -> rs[from] = null;
+      case 2 -> {
+        rs[from] = null;
+        rs[from + 1] = null;
+      }
+      case 3 -> {
+        rs[from] = null;
+        rs[from + 1] = null;
+        rs[from + 2] = null;
+      }
+      case 4 -> {
+        rs[from] = null;
+        rs[from + 1] = null;
+        rs[from + 2] = null;
+        rs[from + 3] = null;
+      }
+      default -> Arrays.fill(rs, from, to, null);
+    }
+  }
+
+  /**
+   * Pop one {@code ThunkUpdate} pair (the updatee plus its Info marker) in a
+   * single step (Wave 9-5 two-slot fast path). When the pair sits fully in
+   * the current segment ({@code rsp >= 2}) both slots are nulled and the
+   * pointer drops by two at once, replacing two {@link #popR} bound checks
+   * and null stores. Otherwise (the pair straddles the segment floor) it
+   * falls back to two {@link #popR} calls, exactly the old sequence.
+   * Returns the updatee slot for the caller's {@code instanceof} check.
+   * INV-HEAP-002: both popped slots are null on return.
+   */
+  Object popThunkUpdatee() {
+    if (rsp >= 2) {
+      Object raw = rs[rsp - 2];
+      rs[rsp - 1] = null;
+      rs[rsp - 2] = null;
+      rsp -= 2;
+      return raw;
+    }
+    popR(); // the UPDATE Info; identical underflow behavior to the old sequence
+    return popR(); // the updatee
+  }
+
+  /**
    * Bulk reference-lane discard (W5-3 sync-unwind fast path). Drops the top
    * {@code n} reference slots in one step with a single {@link
-   * java.util.Arrays#fill} null range, exactly matching {@code n} {@link
+   * #clearRefs} null range, exactly matching {@code n} {@link
    * #popR} clears. Fail-closed on negative counts and underflow like {@link
    * #discardWords} (INV-HEAP-002: no popped reference stays reachable from
    * the stack).
@@ -1001,7 +1064,7 @@ public final class Fiber implements Stack {
       throw new IllegalStateException(
           "discardRefs: underflow (depth " + rsp + ", discard " + n + ")");
     }
-    Arrays.fill(rs, rsp - n, rsp, null);
+    clearRefs(rs, rsp - n, rsp);
     rsp -= n;
   }
 
@@ -1032,7 +1095,7 @@ public final class Fiber implements Stack {
     rsp--;
     rs[rsp] = null;
     if (refs > 0) {
-      Arrays.fill(rs, rsp - refs, rsp, null);
+      clearRefs(rs, rsp - refs, rsp);
       rsp -= refs;
     }
     wsp -= words;
@@ -1061,7 +1124,7 @@ public final class Fiber implements Stack {
     rs[rsp] = null; // Info
     if (refs > 0) {
       System.arraycopy(rs, rsp - refs, refCopy, 0, refs);
-      Arrays.fill(rs, rsp - refs, rsp, null);
+      clearRefs(rs, rsp - refs, rsp);
       rsp -= refs;
     }
     if (words > 0) {

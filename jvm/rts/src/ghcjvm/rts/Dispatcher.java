@@ -50,7 +50,7 @@ public final class Dispatcher {
           // across the rest of this dispatch iteration (park would throw).
           // W3-5b: a raised inboxPending drains on the next block boundary
           // instead of waiting for the 1024-tick throttle.
-          if (!ALLOW_USER_FFI || ((tick++ & 1023) == 0) || inboxPending(f)) {
+          if (!FAST_RUNTIME || ((tick++ & 1023) == 0) || inboxPending(f)) {
             drainAtSafePoint(f);
           }
           // Inbox drain may commit deliveringAsync on the running fiber; re-check
@@ -64,7 +64,7 @@ public final class Dispatcher {
           if (f.state == FiberState.READY) {
             f.state = FiberState.RUNNING;
           }
-          if (ALLOW_USER_FFI && !f.checking) {
+          if (FAST_RUNTIME && !f.checking) {
             while (!f.deliveringAsync
                 && !f.allocLimitEnabled
                 && !f.skipAsyncPoll
@@ -195,25 +195,30 @@ public final class Dispatcher {
           status = delivered >= 0 ? delivered : Abi.CONTINUE;
         }
         case Abi.ENTER -> {
+          // D-168: every continuation-producing arm yields when the fuel is
+          // spent, exactly like the fast loop above. f.next is always
+          // installed first, so a YIELD resume re-enters from valid state.
           Object target = f.r[0];
           if (target instanceof Con || target instanceof Pap) {
             f.next = unwindThunkUpdates(f);
             if (f.next == null) {
               return Abi.FAULT;
             }
-            status = Abi.CONTINUE;
+            status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
           } else if (target instanceof Thunk thunk) {
             status = thunk.enter(f);
-            if (status == Abi.RETURN) {
+            if (status == Abi.CONTINUE) {
+              status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+            } else if (status == Abi.RETURN) {
               f.next = unwindThunkUpdates(f);
               if (f.next == null) {
                 return Abi.FAULT;
               }
-              status = Abi.CONTINUE;
+              status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
             }
           } else if (target instanceof ApStack ap) {
             f.next = ap.entry();
-            status = Abi.CONTINUE;
+            status = f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
           } else {
             return f.fault("ENTER of non-closure: " + (target == null ? "null" : target.getClass().getName()));
           }
@@ -240,7 +245,7 @@ public final class Dispatcher {
           // D-129/EXIT_REQUEST: EXIT_REQUEST is noncatchable (Abi.java:31)
           // and must never be rewritten to RAISE — drain only on DONE with
           // no exit request, never on FAULT or EXIT_REQUEST.
-          if (ALLOW_USER_FFI
+          if (FAST_RUNTIME
               && (f.scheduler == null || f.scheduler.exitRequest == null)) {
             drainAtSafePoint(f);
             if (f.deliveringAsync) {
@@ -345,7 +350,7 @@ public final class Dispatcher {
 
   private static Info unwindThunkUpdates(Fiber f) {
     Info top = f.topInfo();
-    if (ALLOW_USER_FFI
+    if (FAST_RUNTIME
         && top == ThunkUpdate.frame()
         && !f.checking
         && !f.deliveringAsync
@@ -355,8 +360,10 @@ public final class Dispatcher {
         && !f.hasPendingAsync()) {
       Object result = f.r[0];
       do {
-        f.popR();
-        Object raw = f.popR();
+        // Wave 9-5: one checked two-slot pop per collapsed update — half
+        // the stack traffic of two popRs with identical clearing,
+        // underflow, and publication semantics.
+        Object raw = f.popThunkUpdatee();
         if (!(raw instanceof Thunk thunk)) {
           f.fault("UPDATE frame without a Thunk");
           return null;
@@ -429,10 +436,11 @@ public final class Dispatcher {
    *
    * <p>Returns RAISE when delivered, else -1. Never uses Java interruption.
    */
-  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+  private static final boolean FAST_RUNTIME =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
   private static int pollAsync(Fiber f, String site) {
-    if (ALLOW_USER_FFI
+    if (FAST_RUNTIME
         && !f.deliveringAsync
         && !f.allocLimitEnabled
         && !f.skipAsyncPoll
