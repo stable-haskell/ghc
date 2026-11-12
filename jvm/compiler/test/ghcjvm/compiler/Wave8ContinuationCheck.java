@@ -86,6 +86,7 @@ public final class Wave8ContinuationCheck {
       recLetConPapCapture();
       wideNestedSwitchMethodSize();
       wideNestedPrimSwitchMethodSize();
+      wideNestedUnliftedPolyPrimSwitchMethodSize();
       thunkFastPathProof();
       joinPapCapturePositive();
     } catch (Throwable t) {
@@ -1182,6 +1183,118 @@ public final class Wave8ContinuationCheck {
       return;
     }
     check("w8n: nested-primitive switch runs exactly",
+        out.status == Abi.DONE && isW(out.value, 3003L),
+        "status=" + out.status + " value=" + out.value + " fault=" + out.fiber.faultMessage());
+  }
+
+  // --------------------------------- P2: unlifted-poly wrapper blowup
+
+  /**
+   * P2 #2: 7 known-WHNF algebraic arms, each holding a 1-arm known-WHNF
+   * algebraic case whose right-hand side is an UNLIFTED {@code poly}
+   * DEFAULT wrapper leading to a 1,000-arm primitive switch. The wrapper's
+   * binder is UNLIFTED, so {@code bindAndDispatch} sets {@code noEnter} and
+   * bypasses {@code allowProvenSkip}/{@code enterThenCase} entirely,
+   * emitting its DEFAULT body inline with zero skip/node charge: the old
+   * header-only {@code alg}/{@code poly} shortcut in {@code
+   * provenCaseNodes} then merged all 7,000 primitive arms into one {@code
+   * b0} method (over 64 KiB). Counting every {@code poly} wrapper
+   * transitively forces each 1-arm middle case over its node budget into a
+   * return block, so every method stays far under 64 KiB while the program
+   * still runs exactly. The UNLIFTED value arrives as an entry formal (a
+   * heap {@code ByteArray}), so Admission needs no FFI flags.
+   */
+  private static void wideNestedUnliftedPolyPrimSwitchMethodSize() throws Exception {
+    String module = "W8O";
+    int outerArms = 7;
+    int innerArms = 1000;
+    Map<String, Constructor> ctors = new LinkedHashMap<>();
+    Constructor w = wConstructor(module);
+    ctors.put(w.id().key(), w);
+    List<Ident> tags = new ArrayList<>();
+    for (int i = 0; i < innerArms; i++) {
+      Ident ci = conId(module, "C" + i);
+      tags.add(ci);
+      // C500 carries the primitive field the primitive switch discriminates
+      // on; every other tag is nullary.
+      List<Rep> fields = i == 500 ? List.of(Rep.INT) : List.of();
+      ctors.put(ci.key(), new Constructor(ci, null, i + 1, fields.size(), fields, null));
+    }
+    Ident oy = lid("oy");
+    Ident iy = lid("iy");
+    Ident u0 = lid("u0");
+    Bind bindOy = new Bind(localBinder(oy, LIFTED),
+        new ConRhs("dont-care", tags.get(3), List.of(), List.of()));
+    Bind bindIy = new Bind(localBinder(iy, LIFTED),
+        new ConRhs("dont-care", tags.get(500), List.of(new LitArg(intLit("3"))), List.of()));
+    List<Alt> outerAlts = new ArrayList<>();
+    for (int i = 0; i < outerArms; i++) {
+      List<Alt> bigAlts = new ArrayList<>();
+      for (int j = 0; j < innerArms; j++) {
+        Expr rhs = conW(module, new LitArg(intLit(String.valueOf((long) i * 1000 + j))));
+        bigAlts.add(new Alt("lit", null, intLit(String.valueOf(j)), List.of(), rhs));
+      }
+      bigAlts.add(new Alt("default", null, null, List.of(),
+          conW(module, new LitArg(intLit("777777")))));
+      Ident f = lid("f" + i);
+      Ident sv = lid("sv" + i);
+      // Primitive DEFAULT leading to the 1,000-arm primitive switch.
+      Expr big = new CaseE(new App(sv, List.of()), localBinder(lid("u" + i), INT),
+          new AltType("prim", 0, null, Rep.INT), bigAlts);
+      Expr mid = primDefault(new App(f, List.of()), sv, big);
+      // UNLIFTED poly DEFAULT wrapper over the entry formal: noEnter holds,
+      // so the gate is bypassed and mid+big emit inline wherever this lands.
+      Expr poly = new CaseE(new App(u0, List.of()),
+          localBinder(lid("wu" + i), List.of(Rep.UNLIFTED)),
+          new AltType("poly", 0, null, null),
+          List.of(new Alt("default", null, null, List.of(), mid)));
+      // 1-arm known-WHNF algebraic case over the unlifted-poly wrapper.
+      CaseE inner = new CaseE(new App(iy, List.of()), localBinder(lid("wi" + i), LIFTED),
+          new AltType("alg", 0, null, null),
+          List.of(new Alt("data", tags.get(500), null, List.of(localBinder(f, INT)), poly)));
+      outerAlts.add(new Alt("data", tags.get(i), null, List.of(), inner));
+    }
+    CaseE outer = new CaseE(new App(oy, List.of()), localBinder(lid("wo"), LIFTED),
+        new AltType("alg", 0, null, null), outerAlts);
+    Bind entry = fun(gid(module, "entry"), List.of(localBinder(u0, List.of(Rep.UNLIFTED))), LIFTED,
+        new LetE(false, false, List.of(bindOy),
+            new LetE(false, false, List.of(bindIy), outer)));
+    Compiled c;
+    try {
+      c = compileDoc(docMulti(module, false, List.of(entry), ctors));
+    } catch (Throwable th) {
+      check("w8o: unlifted-poly switch compiles", false, String.valueOf(th));
+      return;
+    }
+    check("w8o: unlifted-poly switch compiles", true, "");
+    ClassModel cm;
+    try {
+      cm = ClassFile.of().parse(c.bytes());
+    } catch (Throwable th) {
+      check("w8o: unlifted-poly switch parses as valid classfile", false, String.valueOf(th));
+      return;
+    }
+    check("w8o: unlifted-poly switch parses as valid classfile", true, "");
+    int blocks = blockMethods(cm).size();
+    check("w8o: unlifted-poly switch splits into return blocks (never one merged method)",
+        blocks >= 8, "blocks=" + blocks);
+    Info entryInfo;
+    try {
+      entryInfo =
+          linkEntry(c, module, "entry", 1, List.of("unlifted"), List.of("lifted"));
+    } catch (Throwable th) {
+      check("w8o: unlifted-poly switch links", false, String.valueOf(th));
+      return;
+    }
+    RunOutcome out;
+    try {
+      out = runEntry(entryInfo,
+          new Object[] {ghcjvm.rts.ByteArrayOps.newByteArray(8)}, null, 100000, true);
+    } catch (Throwable th) {
+      check("w8o: unlifted-poly switch runs without CCE", false, String.valueOf(th));
+      return;
+    }
+    check("w8o: unlifted-poly switch runs exactly",
         out.status == Abi.DONE && isW(out.value, 3003L),
         "status=" + out.status + " value=" + out.value + " fault=" + out.fiber.faultMessage());
   }

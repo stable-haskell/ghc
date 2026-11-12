@@ -787,6 +787,66 @@ final class Codegen {
   }
 
   /**
+   * Shared {@code noEnter} predicate for {@link #bindAndDispatch} and {@link
+   * #isSeparatelyGatedAlgCase} so the two sites can never drift.
+   * Unlifted/addr/vec BINDERS are ref-lane but never thunks: entering them
+   * faults (ENTER of non-closure). An explicit LIFTED/BOXED binder stays
+   * authoritative (enter preserved); only a void/empty binder falls back
+   * to the scrutinee op's own result rep (primop results are strict
+   * values needing no forcing). Inconsistent lifted-binder/unlifted-op
+   * metadata keeps today's enter (faults loud); Admission does not yet
+   * cross-check binder-vs-result consistency. Regression: Luna arrayview
+   * cloneArray# (pure, single UNLIFTED result) under GHC PolyAlt.
+   * F-VEC-REF-001: vector values are strict refs, never entered. VEC reps
+   * are not interned, so compare by kind, not reference.
+   */
+  private static boolean isNoEnterCase(CaseE c) {
+    List<Rep> breps = c.binder().reps();
+    if (breps.size() == 1 && (breps.get(0) == Rep.UNLIFTED || breps.get(0) == Rep.ADDR
+        || breps.get(0).kind() == Rep.Kind.VEC)) {
+      return true;
+    }
+    if (isVoidFormal(c.binder()) && c.scrut() instanceof OpE op
+        && op.resultReps().size() == 1
+        && (op.resultReps().get(0) == Rep.UNLIFTED || op.resultReps().get(0) == Rep.ADDR
+            || op.resultReps().get(0).kind() == Rep.Kind.VEC)) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether a nested case qualifies for header-only counting in {@link
+   * #provenCaseNodes}: {@code true} ONLY for an {@code alg} case (never
+   * {@code poly}, {@code prim}, or {@code multi} — {@code poly} only ever
+   * has 1 {@code DEFAULT} arm, so counting {@code poly} transitively
+   * through its {@code DEFAULT} body has zero downside on normal code and
+   * catches every UNLIFTED/ADDR/VEC/void/word {@code poly} wrapper) with a
+   * non-{@code noEnter} single LIFTED/BOXED binder and at least one
+   * {@code data} alternative. Such a case re-enters the {@code
+   * allowProvenSkip}/{@code enterThenCase} gate at {@link #bindAndDispatch}
+   * when it emits, so the outer decision counts only its header fan-out.
+   */
+  private static boolean isSeparatelyGatedAlgCase(CaseE c) {
+    if (!c.altType().t().equals("alg")) {
+      return false;
+    }
+    if (isNoEnterCase(c)) {
+      return false;
+    }
+    List<Rep> breps = c.binder().reps();
+    if (!(breps.size() == 1 && (breps.get(0) == Rep.LIFTED || breps.get(0) == Rep.BOXED))) {
+      return false;
+    }
+    for (Alt a : c.alts()) {
+      if (a.c().equals("data")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * P2: transitive cost of one proven-WHNF candidate dispatch. Counts every
    * expression node that would remain inline in this method if the skip is
    * taken: the case header, every alternative's binders, the scrutinee, and
@@ -796,13 +856,18 @@ final class Codegen {
    * skips yet merged ~400 KiB into one method). Let right-hand sides and
    * closure bodies are walked too: they are counted even though closures
    * outline, so the walk can never under-count what an emitter keeps
-   * inline. Nested {@code alg}/{@code poly} cases contribute only their
+   * inline. Nested {@code alg} cases satisfying {@link
+   * #isSeparatelyGatedAlgCase} contribute only their
    * own header plus alternative/binder counts and their scrutinee (whose
    * value computation always emits inline here): a nested dispatch that
    * inlines does so through its OWN {@link #allowProvenSkip} gate (own skip
    * charge, own transitive vetting, cumulative method budget) or splits via
    * {@code enterThenCase}/W3-1, so the outer decision sees its fan-out
-   * without double-charging its separately gated body. Every passing skip's
+   * without double-charging its separately gated body. Every other nested
+   * case — including every {@code poly} wrapper, which bypasses the gate
+   * entirely when {@link #isNoEnterCase} holds and emits its
+   * {@code DEFAULT} body inline with zero skip/node charge — is counted
+   * transitively through its right-hand sides. Every passing skip's
    * real inline subtree is therefore bounded by the per-case budget, and at
    * most {@link #MAX_PROVEN_SKIPS} skips share one method. Returns {@code
    * budget + 1} as soon as the accumulated nodes exceed {@code budget} or
@@ -878,10 +943,11 @@ final class Codegen {
           if (n > budget) {
             return budget + 1;
           }
-          if (a.rhs() instanceof CaseE nested
-              && (nested.altType().t().equals("alg") || nested.altType().t().equals("poly"))) {
-            // Separately gated nested dispatch (see above): header fan-out
-            // plus the always-inline scrutinee, never the gated body.
+          if (a.rhs() instanceof CaseE nested && isSeparatelyGatedAlgCase(nested)) {
+            // Separately gated nested alg dispatch (see above): header
+            // fan-out plus the always-inline scrutinee, never the gated
+            // body. Every other nested case (including every poly wrapper)
+            // is counted transitively below.
             n += 1 + nested.alts().size();
             if (n > budget) {
               return budget + 1;
@@ -5764,27 +5830,9 @@ final class Codegen {
     if (c.alts().size() > 1 && outer instanceof Scrut s) {
       outer = materialize(s, m, c);
     }
-    // Unlifted/addr/vec BINDERS are ref-lane but never thunks: entering them
-    // faults (ENTER of non-closure). An explicit LIFTED/BOXED binder stays
-    // authoritative (enter preserved); only a void/empty binder falls back
-    // to the scrutinee op's own result rep (primop results are strict
-    // values needing no forcing). Inconsistent lifted-binder/unlifted-op
-    // metadata keeps today's enter (faults loud); Admission does not yet
-    // cross-check binder-vs-result consistency. Regression: Luna arrayview
-    // cloneArray# (pure, single UNLIFTED result) under GHC PolyAlt.
-    // F-VEC-REF-001: vector values are strict refs, never entered. VEC reps
-    // are not interned, so compare by kind, not reference.
-    boolean noEnter = false;
-    List<Rep> breps = c.binder().reps();
-    if (breps.size() == 1 && (breps.get(0) == Rep.UNLIFTED || breps.get(0) == Rep.ADDR
-        || breps.get(0).kind() == Rep.Kind.VEC)) {
-      noEnter = true;
-    } else if (isVoidFormal(c.binder()) && c.scrut() instanceof OpE op
-        && op.resultReps().size() == 1
-        && (op.resultReps().get(0) == Rep.UNLIFTED || op.resultReps().get(0) == Rep.ADDR
-            || op.resultReps().get(0).kind() == Rep.Kind.VEC)) {
-      noEnter = true;
-    }
+    // Shared predicate: unlifted/addr/vec binders (and void binders over
+    // unlifted/addr/vec primop results) never enter; see isNoEnterCase.
+    boolean noEnter = isNoEnterCase(c);
     // W8-3: a scrutinee already in this method that is a direct Con (the
     // inline fast path) or statically proven WHNF dispatches without ENTER.
     boolean inlineProven = false;
