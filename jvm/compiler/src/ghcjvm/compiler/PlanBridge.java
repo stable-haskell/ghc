@@ -159,13 +159,8 @@ public final class PlanBridge {
     }
     requireOneBinding(docBytes, plan.worker(), side);
     String methodName = plan.method().name();
-    if (methodName.length() < 2 || methodName.charAt(0) != 'b') {
+    if (!PlanVerify.isCanonicalBlockLabel(methodName)) {
       throw new Codegen.Failure("method plan sidecar " + side + " refused: method name must be `b<label>`");
-    }
-    for (int i = 1; i < methodName.length(); i++) {
-      if (!Character.isDigit(methodName.charAt(i))) {
-        throw new Codegen.Failure("method plan sidecar " + side + " refused: method name must be `b<label>`");
-      }
     }
     return new Selected(plan, raw, docSha, sourceSha, docBytes);
   }
@@ -205,21 +200,41 @@ public final class PlanBridge {
       throw new Codegen.Failure(at);
     }
     int hits = 0;
+    String noAdmitted = "method plan sidecar " + side + " refused: no admitted binding for worker "
+        + worker.unit() + ":" + worker.module() + ":" + worker.name() + ":" + worker.ns();
     for (Object group : list) {
       if (group instanceof Map<?, ?> gm) {
         Map<String, Object> g = checkedMap(gm, side);
-        if (g.get("binder") instanceof Map<?, ?> && g.containsKey("rhs")) {
-          if (identMatches(g, worker, side)) {
-            hits++;
+        // D-162: match WorkerBridge.gateSourceShape and Reader.item: only
+        // kind "bind" carries binds (kind "string" stays ignored); a group
+        // with a missing/wrong kind counts no bindings. Group-level
+        // binder/rhs does not exist in JSTG v2, so any group carrying
+        // binding payload outside kind "bind" is malformed and refuses,
+        // and a "bind" group carrying group-level binder/rhs refuses too:
+        // a decoy group can never shelter or shadow the worker binding.
+        // Every malformed-shape refusal carries "no admitted binding" so
+        // the wave check can distinguish it from a plain zero-hit proof.
+        if (!"bind".equals(strOrNull(g.get("kind")))) {
+          if (!"string".equals(strOrNull(g.get("kind")))
+              && (g.containsKey("binds") || g.containsKey("binder") || g.containsKey("rhs"))) {
+            throw new Codegen.Failure(noAdmitted
+                + " (malformed group with binding payload but without kind \"bind\")");
           }
-        } else if (g.get("binds") instanceof List<?> binds) {
-          for (Object e : binds) {
-            if (e instanceof Map<?, ?> em) {
-              Map<String, Object> entry = checkedMap(em, side);
-              if (entry.get("binder") instanceof Map<?, ?> && entry.containsKey("rhs")) {
-                if (identMatches(entry, worker, side)) {
-                  hits++;
-                }
+          continue;
+        }
+        if (g.get("binder") instanceof Map<?, ?> || g.containsKey("binder") || g.containsKey("rhs")) {
+          throw new Codegen.Failure(noAdmitted
+              + " (malformed bind group with group-level binder/rhs)");
+        }
+        if (!(g.get("binds") instanceof List<?> binds)) {
+          throw new Codegen.Failure(noAdmitted + " (malformed bind group without binds list)");
+        }
+        for (Object e : binds) {
+          if (e instanceof Map<?, ?> em) {
+            Map<String, Object> entry = checkedMap(em, side);
+            if (entry.get("binder") instanceof Map<?, ?> && entry.containsKey("rhs")) {
+              if (identMatches(entry, worker, side)) {
+                hits++;
               }
             }
           }
