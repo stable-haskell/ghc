@@ -30,10 +30,11 @@ import java.util.concurrent.atomic.AtomicReference;
  *       exceptions.
  * </ul>
  *
- * <p>State-based assertions only (no trace dependence), so every leg runs
- * identically in default mode and under {@code -Dghcjvm.fastRuntime=true} /
- * {@code -Dghcjvm.allowUserFfi=true}. Run: {@code java -cp <classes>
- * ghcjvm.rts.Wave10IngressCheck}.
+ * <p>State-based assertions only — except one default-mode trace-order pin
+ * (fast modes discard the trace for allocation-free dispatch) — so every
+ * leg runs green in default mode and under {@code
+ * -Dghcjvm.fastRuntime=true} / {@code -Dghcjvm.allowUserFfi=true}. Run:
+ * {@code java -cp <classes> ghcjvm.rts.Wave10IngressCheck}.
  */
 public final class Wave10IngressCheck {
   private Wave10IngressCheck() {}
@@ -115,6 +116,7 @@ public final class Wave10IngressCheck {
     System.out.println(
         "wave10-ingress mode fastRuntime=" + Scheduler.isFastRuntime());
     inboxWakeBeforeIngress();
+    inboxWakeViaStep();
     multiCapMVarPingPong();
     asyncThrowToAcrossCaps();
     runnableLoopWithTimerAndNio();
@@ -129,8 +131,19 @@ public final class Wave10IngressCheck {
 
   /**
    * Queued capability inbox wakes when the local run queue is empty: the wake
-   * becomes runnable with zero {@code selectNow()} calls on an idle NIO
-   * service.
+   * becomes runnable without a spurious {@code selectNow()} on a non-poll
+   * cadence tick.
+   *
+   * <p>Wave 10-1 strengthening: one unrelated idle NIO waiter stays
+   * registered (so the {@link NioWait} zero-registration fast path cannot
+   * hide a spurious ingress poll) and the per-capability {@code ingressTick}
+   * is moved past {@code 0} to a non-poll boundary tick. Only the early
+   * owner-inbox drain keeps this empty-{@code runq} step off the transport:
+   * without it the step takes the genuine-idle branch and its unconditional
+   * {@code pollIngress()} runs {@code selectNow()} against the live waiter.
+   * Pure (non-fast) mode polls every runnable step by design, so the
+   * zero-increment assertion applies under the fast runtime; pure mode pins
+   * the exact single ingress poll instead.
    */
   private static void inboxWakeBeforeIngress() throws Exception {
     Scheduler s = new Scheduler(1);
@@ -150,6 +163,17 @@ public final class Wave10IngressCheck {
       a.next = ContinueResume.frame();
       check("w10-inbox: runq empty with pending block", runqSize(s, 0) == 0,
           "runq=" + runqSize(s, 0));
+      // Unrelated idle waiter: stays parked for the whole leg, forcing the
+      // transport step on any pollIngress (no zero-registration fast path).
+      Fiber idle = parkedFiber(s, 0);
+      NioWait.Registration idleReg = nio.waitReadable(idle);
+      check("w10-inbox: idle waiter live", !idleReg.settled
+          && nio.liveWaiterCount() == 1 && idle.state == FiberState.BLOCKED,
+          "settled=" + idleReg.settled + " live=" + nio.liveWaiterCount()
+              + " state=" + idle.state);
+      // Past the ingressTick == 0 poll boundary: a non-poll cadence tick, so
+      // the runnable path must skip pollIngress (fast runtime).
+      s.caps.get(0).ingressTick = 1;
       // Simulate the cross-capability hand-off publish: value published,
       // wake queued on the owner's inbox while the run queue stays empty.
       a.r[0] = "w10-handoff";
@@ -158,16 +182,153 @@ public final class Wave10IngressCheck {
           inboxSize(s, 0) == 1 && runqSize(s, 0) == 0,
           "inbox=" + inboxSize(s, 0) + " runq=" + runqSize(s, 0));
       long selectsBefore = nio.selectNowCalls();
-      check("w10-inbox: no live NIO waiters", nio.liveWaiterCount() == 0,
-          "live=" + nio.liveWaiterCount());
       boolean stepped = s.stepCapability(0);
       check("w10-inbox: queued wake dispatched without idle return", stepped
           && a.state == FiberState.DONE && runqSize(s, 0) == 0 && inboxSize(s, 0) == 0,
           "stepped=" + stepped + " state=" + a.state + " runq=" + runqSize(s, 0)
               + " inbox=" + inboxSize(s, 0));
-      check("w10-inbox: zero selectNow on idle NIO", nio.selectNowCalls() == selectsBefore,
-          "selects=" + nio.selectNowCalls() + " before=" + selectsBefore);
+      if (Scheduler.isFastRuntime()) {
+        check("w10-inbox: non-poll tick skips selectNow despite live waiter",
+            nio.selectNowCalls() == selectsBefore,
+            "selects=" + nio.selectNowCalls() + " before=" + selectsBefore);
+      } else {
+        // Pure mode polls every runnable step by design (no cadence skip):
+        // pin the exact single ingress poll.
+        check("w10-inbox: pure mode runs exactly one ingress poll",
+            nio.selectNowCalls() == selectsBefore + 1,
+            "selects=" + nio.selectNowCalls() + " before=" + selectsBefore);
+      }
+      check("w10-inbox: idle waiter still parked", idle.state == FiberState.BLOCKED
+          && nio.liveWaiterCount() == 1,
+          "state=" + idle.state + " live=" + nio.liveWaiterCount());
+      // Retire the idle waiter: cancel, then dispatch its wake to DONE.
+      check("w10-inbox: idle cancel applies", nio.cancel(idleReg), "cancel refused");
+      boolean idleStep = s.stepCapability(0);
+      check("w10-inbox: idle waiter drains to DONE", idleStep
+          && idle.state == FiberState.DONE && nio.liveWaiterCount() == 0
+          && nio.waitEdges().isEmpty(),
+          "step=" + idleStep + " state=" + idle.state
+              + " live=" + nio.liveWaiterCount()
+              + " edges=" + nio.waitEdges().size());
       check("w10-inbox: no waiter leaked", nio.liveWaiterCount() == 0
+          && nio.waitEdges().isEmpty() && m.waiters() == 0,
+          "live=" + nio.liveWaiterCount() + " edges=" + nio.waitEdges().size()
+              + " mvarWaiters=" + m.waiters());
+    } finally {
+      try {
+        nio.close();
+      } catch (Exception ignored) {
+        // best-effort; shutdown repeats it idempotently
+      }
+      unbindQuiet(s, 0);
+      s.shutdown();
+    }
+  }
+
+  /**
+   * {@link Scheduler#step} analog of the inbox-order leg: the queued wake on
+   * an empty run queue is dispatched by a direct {@code step()} while the
+   * unrelated idle waiter stays parked.
+   *
+   * <p>The carrier is bound for the whole leg ({@code bindCarrier(0)} in
+   * {@code try}/{@code finally}), which is the exact valid state for the
+   * Wave 10 pre-poll drain in {@link Scheduler#step}: {@code c.carrier ==
+   * self} holds while this thread records no live dispatch (so {@code
+   * carrierDispatchesOnAnyCap} stays false and the step proceeds — binding
+   * is not dispatching). The pre-poll drain then applies the queued inbox
+   * wake (a {@code handoff} trace) BEFORE the unconditional {@code
+   * pollIngress()} transport step (a {@code nio-ready} trace for the
+   * signalled idle waiter): in default mode the trace order pins
+   * inbox-before-poll. Without the binding the drain would run only after
+   * the poll, flipping that order; a mutation that skipped ingress whenever
+   * the inbox is non-empty would show zero new selects instead of exactly
+   * one.
+   */
+  private static void inboxWakeViaStep() throws Exception {
+    Scheduler s = new Scheduler(1);
+    NioWait nio = new NioWait(s.trace);
+    s.attachNio(nio);
+    s.attachTimers(new TimerService(TimerService.Mode.VIRTUAL, s.trace));
+    try {
+      MVar m = new MVar(s.trace);
+      Fiber a = parkedFiber(s, 0);
+      int tr = m.take(a);
+      check("w10-inbox-step: take parks", tr == Abi.BLOCK && a.state == FiberState.BLOCKED,
+          "take=" + tr + " state=" + a.state);
+      a.next = ContinueResume.frame();
+      check("w10-inbox-step: runq empty with pending block", runqSize(s, 0) == 0,
+          "runq=" + runqSize(s, 0));
+      Fiber idle = parkedFiber(s, 0);
+      NioWait.Registration idleReg = nio.waitReadable(idle);
+      check("w10-inbox-step: idle waiter live", !idleReg.settled
+          && nio.liveWaiterCount() == 1 && idle.state == FiberState.BLOCKED,
+          "settled=" + idleReg.settled + " live=" + nio.liveWaiterCount()
+              + " state=" + idle.state);
+      a.r[0] = "w10-handoff-step";
+      s.postToOwner(a, new MessageHandOffComplete(a, a.waitToken, Integer.valueOf(0)));
+      check("w10-inbox-step: wake queued with empty runq",
+          inboxSize(s, 0) == 1 && runqSize(s, 0) == 0,
+          "inbox=" + inboxSize(s, 0) + " runq=" + runqSize(s, 0));
+      // Bind the carrier: the step() pre-poll drain requires c.carrier ==
+      // self, while the recursive-carrier guard only refuses when this thread
+      // also holds a live dispatch record — which it does not here, so the
+      // step proceeds with the inbox drained before the transport poll.
+      s.bindCarrier(0);
+      try {
+        // One pending credit so the transport poll selects the idle waiter
+        // and leaves a "nio-ready" trace marker after the "handoff" apply.
+        nio.signal();
+        long selectsBefore = nio.selectNowCalls();
+        int traceMark = s.trace.size();
+        boolean stepped = s.step();
+        check("w10-inbox-step: queued wake dispatched via step", stepped
+            && a.state == FiberState.DONE && inboxSize(s, 0) == 0,
+            "stepped=" + stepped + " state=" + a.state
+                + " inbox=" + inboxSize(s, 0));
+        check("w10-inbox-step: step polls live waiter exactly once",
+            nio.selectNowCalls() == selectsBefore + 1,
+            "selects=" + nio.selectNowCalls() + " before=" + selectsBefore);
+        // Inbox-before-poll order: the handoff apply must precede the
+        // transport poll's readiness selection in the trace suffix. Fast
+        // modes discard the trace (allocation-free dispatch), so the order
+        // pin runs in default mode while every mode pins the bound path via
+        // the dispatched-plus-exactly-one-poll checks above.
+        if (!Scheduler.isFastRuntime()) {
+          int handoffIdx = -1;
+          int readyIdx = -1;
+          List<String> trace = s.trace;
+          for (int i = traceMark; i < trace.size(); i++) {
+            String e = trace.get(i);
+            if (e.equals("handoff " + a.id)) {
+              handoffIdx = i;
+            } else if (e.equals("nio-ready")) {
+              readyIdx = i;
+            }
+          }
+          check("w10-inbox-step: inbox applied before transport poll",
+              handoffIdx >= 0 && readyIdx >= 0 && handoffIdx < readyIdx,
+              "handoffIdx=" + handoffIdx + " readyIdx=" + readyIdx
+                  + " mark=" + traceMark);
+        }
+        // The signalled idle waiter was selected by that same poll: its wake
+        // is applied by the step's per-capability drain, leaving it READY on
+        // the run queue while a already ran to DONE.
+        check("w10-inbox-step: idle waiter woken onto runq",
+            idle.state == FiberState.READY
+                && runqSize(s, 0) == 1 && nio.liveWaiterCount() == 0,
+            "state=" + idle.state + " runq=" + runqSize(s, 0)
+                + " live=" + nio.liveWaiterCount());
+        boolean idleStep = s.step();
+        check("w10-inbox-step: idle waiter drains to DONE", idleStep
+            && idle.state == FiberState.DONE && nio.liveWaiterCount() == 0
+            && nio.waitEdges().isEmpty(),
+            "step=" + idleStep + " state=" + idle.state
+                + " live=" + nio.liveWaiterCount()
+                + " edges=" + nio.waitEdges().size());
+      } finally {
+        s.unbindCarrier(0);
+      }
+      check("w10-inbox-step: no waiter leaked", nio.liveWaiterCount() == 0
           && nio.waitEdges().isEmpty() && m.waiters() == 0,
           "live=" + nio.liveWaiterCount() + " edges=" + nio.waitEdges().size()
               + " mvarWaiters=" + m.waiters());
@@ -321,6 +482,12 @@ public final class Wave10IngressCheck {
    * (via {@link Delay}, the {@code registerDelay} entry) and real NIO
    * readiness: proves timers and NIO are never starved by runnable work,
    * on the bounded per-capability cadence.
+   *
+   * <p>Wave 10-1 strengthening: the runner steps at least once FIRST, moving
+   * past {@code ingressTick == 0}, and only then are the timer armed and the
+   * NIO pipe signaled while the loop keeps yielding. Both must complete
+   * within bounded steps after arming (never on the initial tick-0 poll),
+   * and no step may go idle while the runner is outstanding.
    */
   private static void runnableLoopWithTimerAndNio() throws Exception {
     Scheduler s = new Scheduler(1);
@@ -332,6 +499,26 @@ public final class Wave10IngressCheck {
       Fiber runner = parkedFiber(s, 0);
       YieldLoop loop = new YieldLoop(yields);
       runner.next = loop.frame;
+      // Warmup FIRST: past ingressTick == 0 before anything is armed, so a
+      // later completion cannot be attributed to the initial poll.
+      final int warmup = 5;
+      for (int i = 0; i < warmup; i++) {
+        boolean ok = s.stepCapability(0);
+        if (!ok) {
+          check("w10-starve: warmup step " + i + " dispatches runnable work", false,
+              "idle with runner outstanding");
+          return;
+        }
+      }
+      check("w10-starve: runner still yielding after warmup",
+          runner.state != FiberState.DONE && loop.remaining == yields - warmup,
+          "state=" + runner.state + " remaining=" + loop.remaining);
+      if (Scheduler.isFastRuntime()) {
+        check("w10-starve: warmup moved past ingressTick 0",
+            s.caps.get(0).ingressTick != 0,
+            "tick=" + s.caps.get(0).ingressTick);
+      }
+      // THEN arm the timer and signal NIO while the runner keeps yielding.
       Fiber timerFiber = parkedFiber(s, 0);
       int dr = Delay.delayUs(timerFiber, 0);
       check("w10-starve: timer fiber parks", dr == Abi.BLOCK
@@ -347,12 +534,18 @@ public final class Wave10IngressCheck {
       int timerDoneAt = -1;
       int nioDoneAt = -1;
       int runnerDoneAt = -1;
-      int steps = 0;
+      int steps = warmup;
       final int bound = 2000;
       while (steps < bound
           && (timerDoneAt < 0 || nioDoneAt < 0 || runnerDoneAt < 0)) {
-        s.stepCapability(0);
+        boolean ok = s.stepCapability(0);
         steps++;
+        if (!ok) {
+          check("w10-starve: step " + steps + " dispatches while work outstanding", false,
+              "idle with timerDone=" + timerDoneAt + " nioDone=" + nioDoneAt
+                  + " runnerDone=" + runnerDoneAt);
+          return;
+        }
         if (timerDoneAt < 0 && timerFiber.state == FiberState.DONE) {
           timerDoneAt = steps;
         }
@@ -363,10 +556,12 @@ public final class Wave10IngressCheck {
           runnerDoneAt = steps;
         }
       }
-      check("w10-starve: timer fires under runnable load", timerDoneAt >= 0
-          && timerDoneAt <= 10, "timerDoneAt=" + timerDoneAt + " steps=" + steps);
-      check("w10-starve: nio readiness applied under runnable load", nioDoneAt >= 0
-          && nioDoneAt <= 80, "nioDoneAt=" + nioDoneAt + " steps=" + steps);
+      check("w10-starve: timer fires under runnable load after arming",
+          timerDoneAt >= 0 && timerDoneAt - warmup <= 10,
+          "timerDoneAt=" + timerDoneAt + " armedAt=" + warmup + " steps=" + steps);
+      check("w10-starve: nio readiness applied under runnable load after arming",
+          nioDoneAt >= 0 && nioDoneAt - warmup <= 80,
+          "nioDoneAt=" + nioDoneAt + " armedAt=" + warmup + " steps=" + steps);
       check("w10-starve: runner completes", runnerDoneAt >= 0
           && runnerDoneAt <= yields + 80,
           "runnerDoneAt=" + runnerDoneAt + " steps=" + steps);
@@ -491,29 +686,55 @@ public final class Wave10IngressCheck {
   }
 
   /**
-   * Concurrent signals racing cancel/close: no exception escapes, no fiber
-   * strands, the service ends closed with empty traced state.
+   * Concurrent signals racing cancel: no exception escapes, no fiber
+   * strands, the survivor stays accounted on the same service throughout,
+   * and the service ends closed with empty traced state.
+   *
+   * <p>Wave 10-1 strengthening: the surviving waiter lives on the SAME
+   * {@link NioWait} service as the victims. Enough victims (210) are parked
+   * ahead of the survivor that the bounded race budget (200 signals) can
+   * never select past them onto the survivor: every race poll's budget is at
+   * most the landed signals, and cumulative selections never exceed total
+   * signals, so while victims wake, cancel, and settle around it the
+   * survivor stays parked. Afterwards the survivor must still be accounted
+   * on that same service ({@code liveWaiters == 1}), its {@code poll()} must
+   * still run the {@code selectNow()} transport step with zero wakes, and a
+   * signal must still wake it cleanly — proving the per-service waiter
+   * accounting is not corrupted by concurrent activity on the same service.
+   * A final service-wide close settles a remaining waiter with the
+   * exact-token {@code RESOURCE_CLOSED} delivery.
    */
   private static void threadedSignalCancelCloseRace() throws Exception {
     Scheduler s = new Scheduler(1);
     final NioWait nio = new NioWait(s.trace);
     s.attachNio(nio);
     s.attachTimers(new TimerService(TimerService.Mode.VIRTUAL, s.trace));
+    final int victims = 210;
+    final int signals = 200;
     final AtomicReference<Throwable> threadFailure = new AtomicReference<>();
     try {
-      final Fiber f = parkedFiber(s, 0);
-      final NioWait.Registration reg = nio.waitReadable(f);
+      final List<Fiber> victimFibers = new ArrayList<>(victims);
+      final List<NioWait.Registration> victimRegs = new ArrayList<>(victims);
+      for (int i = 0; i < victims; i++) {
+        Fiber v = parkedFiber(s, 0);
+        victimRegs.add(nio.waitReadable(v));
+        victimFibers.add(v);
+      }
+      // Survivor registered LAST on the same service, after every victim, so
+      // race polls (budget <= landed signals <= 200 < 210 victims ahead of
+      // it) can never select it while victims absorb the whole budget.
+      final Fiber g = parkedFiber(s, 0);
+      final NioWait.Registration regG = nio.waitReadable(g);
+      check("w10-race: victims plus survivor live on one service", !regG.settled
+          && nio.liveWaiterCount() == victims + 1 && g.state == FiberState.BLOCKED,
+          "settled=" + regG.settled + " live=" + nio.liveWaiterCount()
+              + " state=" + g.state);
       final CountDownLatch started = new CountDownLatch(1);
       Thread signaller = new Thread(() -> {
         try {
           started.countDown();
-          for (int i = 0; i < 200; i++) {
-            try {
-              nio.signal();
-            } catch (java.io.IOException ignored) {
-              // close won the race: credit rolled back, stop signalling
-              return;
-            }
+          for (int i = 0; i < signals; i++) {
+            nio.signal();
           }
         } catch (Throwable t) {
           threadFailure.compareAndSet(null, t);
@@ -525,31 +746,116 @@ public final class Wave10IngressCheck {
         check("w10-race: signaller started", false, "latch timeout");
         return;
       }
-      // Step while signals land: the waiter may wake, or stay parked.
+      // Concurrent registration while signals land: a transient waiter is
+      // registered and immediately cancelled with no poll between (same
+      // thread), so the cancel is deterministic and proves registration
+      // accounting holds up under inbound signals on the same service.
+      final Fiber h = parkedFiber(s, 0);
+      final NioWait.Registration regH = nio.waitReadable(h);
+      check("w10-race: transient waiter registered under signals",
+          nio.liveWaiterCount() == victims + 2,
+          "live=" + nio.liveWaiterCount());
+      check("w10-race: transient cancel applies", nio.cancel(regH), "cancel refused");
+      // Step while signals land. Race polls select victims only: no victim
+      // settles by cancel during the race, so at every poll the unsettled
+      // victims ahead of the survivor outnumber the landed-signal budget.
       for (int i = 0; i < 20; i++) {
         s.stepCapability(0);
-        if (f.state == FiberState.DONE) {
-          break;
-        }
       }
-      // Cancel-then-close, then drain every completion the race posted.
-      nio.cancel(reg);
-      nio.close();
+      check("w10-race: survivor never selected by race polls",
+          g.state == FiberState.BLOCKED && !regG.settled,
+          "state=" + g.state + " settled=" + regG.settled);
       signaller.join(30000L);
-      s.drainOwnerInbox(s.caps.get(0));
-      if (f.state != FiberState.DONE) {
-        s.stepCapability(0);
-      }
       check("w10-race: signaller thread clean", threadFailure.get() == null
           && !signaller.isAlive(),
           "failure=" + threadFailure.get() + " alive=" + signaller.isAlive());
-      check("w10-race: fiber never stranded",
-          f.state == FiberState.READY || f.state == FiberState.DONE
-              || f.state == FiberState.RUNNING,
-          "state=" + f.state);
-      check("w10-race: service ends closed and empty", nio.liveWaiterCount() == 0
-          && nio.waitEdges().isEmpty() && nio.poll() == 0,
-          "live=" + nio.liveWaiterCount() + " edges=" + nio.waitEdges().size());
+      // Consume straggler credits while victims are still live to absorb the
+      // whole budget (no dispatch, no prune): the survivor stays parked.
+      s.pollIngress();
+      check("w10-race: survivor parked after credit settle",
+          g.state == FiberState.BLOCKED && !regG.settled,
+          "state=" + g.state + " settled=" + regG.settled);
+      // Cancel every still-live victim, then drain every completion (victim
+      // readiness wakes plus cancel wakes, plus the transient cancel wake).
+      for (NioWait.Registration r : victimRegs) {
+        if (!r.settled) {
+          nio.cancel(r);
+        }
+      }
+      s.drainOwnerInbox(s.caps.get(0));
+      boolean allDone = false;
+      for (int i = 0; i < 2000 && !allDone; i++) {
+        s.stepCapability(0);
+        allDone = h.state == FiberState.DONE;
+        if (allDone) {
+          for (Fiber v : victimFibers) {
+            if (v.state != FiberState.DONE) {
+              allDone = false;
+              break;
+            }
+          }
+        }
+      }
+      check("w10-race: every victim drained to DONE", allDone
+          && h.state == FiberState.DONE,
+          "h=" + h.state);
+      // The survivor was live through all of the above on this same service:
+      // its accounting must still reflect exactly it, its poll must still run
+      // the transport step, and a signal must still wake it cleanly.
+      check("w10-race: survivor still accounted", nio.liveWaiterCount() == 1
+          && g.state == FiberState.BLOCKED && nio.waitEdges().size() == 1,
+          "live=" + nio.liveWaiterCount() + " state=" + g.state
+              + " edges=" + nio.waitEdges().size());
+      long survivorSelectsBefore = nio.selectNowCalls();
+      int survivorIdleWoke = nio.poll();
+      check("w10-race: survivor poll still runs selectNow",
+          survivorIdleWoke == 0
+              && nio.selectNowCalls() > survivorSelectsBefore
+              && g.state == FiberState.BLOCKED,
+          "woke=" + survivorIdleWoke
+              + " selects=" + nio.selectNowCalls()
+              + " before=" + survivorSelectsBefore + " state=" + g.state);
+      nio.signal();
+      int survivorWoke = nio.poll();
+      s.drainOwnerInbox(s.caps.get(0));
+      boolean survivorStep = s.stepCapability(0);
+      check("w10-race: survivor signal wakes fiber cleanly", survivorWoke == 1
+          && survivorStep && g.state == FiberState.DONE
+          && nio.liveWaiterCount() == 0
+          && nio.waitEdges().isEmpty(),
+          "woke=" + survivorWoke + " step=" + survivorStep + " state=" + g.state
+              + " live=" + nio.liveWaiterCount()
+              + " edges=" + nio.waitEdges().size());
+      // Service-wide close settles a remaining waiter with the exact-token
+      // RESOURCE_CLOSED delivery, then idles to empty.
+      Fiber z = parkedFiber(s, 0);
+      nio.waitReadable(z);
+      nio.close();
+      s.drainOwnerInbox(s.caps.get(0));
+      check("w10-race: close posts exact-token RESOURCE_CLOSED",
+          z.state == FiberState.READY && hasResourceClosed(z)
+              && nio.liveWaiterCount() == 0,
+          "state=" + z.state + " live=" + nio.liveWaiterCount());
+      boolean closeStep = s.stepCapability(0);
+      check("w10-race: closed fiber drains to DONE", closeStep
+          && z.state == FiberState.DONE && nio.waitEdges().isEmpty(),
+          "step=" + closeStep + " state=" + z.state);
+      check("w10-race: service ends closed and empty", nio.poll() == 0
+          && nio.liveWaiterCount() == 0 && nio.waitEdges().isEmpty(),
+          "poll=" + nio.poll() + " live=" + nio.liveWaiterCount()
+              + " edges=" + nio.waitEdges().size());
+      try {
+        nio.close();
+        check("w10-race: double close idempotent", true, "");
+      } catch (Exception e) {
+        check("w10-race: double close idempotent", false, String.valueOf(e));
+      }
+      try {
+        nio.signal();
+        check("w10-race: signal after close silent", true, "");
+      } catch (Exception e) {
+        check("w10-race: signal after close silent", false, String.valueOf(e));
+      }
     } finally {
       try {
         nio.close();
