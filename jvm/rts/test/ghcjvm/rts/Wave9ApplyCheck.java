@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -28,9 +31,14 @@ import java.util.Objects;
  *       {@link Pap} cloning constructor.</li>
  * </ul>
  *
- * <p>Run with {@code -Dghcjvm.fastRuntime=true} (the packaged
- * {@code JarMain}/nofib configuration). Callable from {@link SelfCheck};
- * returns the failure count.
+ * <p>Mode-aware entry point: with {@code -Dghcjvm.fastRuntime=true} (or
+ * {@code -Dghcjvm.allowUserFfi=true}, the packaged {@code JarMain}/nofib
+ * configuration) {@link #main} runs the fast-mode suite directly; otherwise
+ * it verifies the default-mode invariants (closed gate, conservative
+ * fallback paths reaching the same Haskell results, active register
+ * clearing) and forks an owned child JVM with
+ * {@code -Dghcjvm.fastRuntime=true} to verify the fast-mode suite too.
+ * Callable from {@link SelfCheck}; returns the failure count.
  */
 public final class Wave9ApplyCheck {
   private Wave9ApplyCheck() {}
@@ -44,7 +52,17 @@ public final class Wave9ApplyCheck {
     }
   }
 
-  /** Runs every section; returns the failure count. Callable from {@link SelfCheck}. */
+  /**
+   * Whether the fast runtime is armed, mirroring {@code Apply}/{@code Pap}:
+   * user FFI allowed or the packaged pre-armed fast mode.
+   */
+  private static final boolean FAST_RUNTIME =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+
+  /**
+   * Runs every fast-mode section; requires {@link #FAST_RUNTIME}. Returns the
+   * failure count. Callable from {@link SelfCheck}.
+   */
   public static int run() {
     FAILURES.clear();
     check("w9-gate-open", Apply.drainGateOpen(fiber()), "drain gate closed without fastRuntime?");
@@ -96,10 +114,244 @@ public final class Wave9ApplyCheck {
     return FAILURES.size();
   }
 
+  /**
+   * Runs the default-mode invariants plus an owned fast-mode child JVM.
+   * Returns the failure count.
+   */
+  public static int runDefaultMode() {
+    FAILURES.clear();
+    try {
+      defaultGateClosed();
+    } catch (Throwable t) {
+      check("w9-default-gate-ran", false, t.toString());
+    }
+    try {
+      defaultDrainFallback();
+    } catch (Throwable t) {
+      check("w9-default-drain-ran", false, t.toString());
+    }
+    try {
+      defaultIndirectionFallback();
+    } catch (Throwable t) {
+      check("w9-default-ind-ran", false, t.toString());
+    }
+    try {
+      defaultRegisterClearing();
+    } catch (Throwable t) {
+      check("w9-default-clearing-ran", false, t.toString());
+    }
+    try {
+      defaultChildFast();
+    } catch (Throwable t) {
+      check("w9-default-child-ran", false, t.toString());
+    }
+    return FAILURES.size();
+  }
+
   public static void main(String[] args) {
-    int n = run();
+    int n;
+    if (FAST_RUNTIME) {
+      n = run();
+    } else {
+      n = runDefaultMode();
+    }
     if (n != 0) {
       System.exit(1);
+    }
+  }
+
+  // ------------------------------------------------------- default mode
+
+  /** Gate stays closed without the fast runtime. */
+  private static void defaultGateClosed() {
+    check("w9-default-gate-closed", !Apply.drainGateOpen(fiber()),
+        "drain gate open without fastRuntime?");
+    check("w9-default-gate-checking-closed", !Apply.drainGateOpen(checkingFiber()),
+        "drain gate open on a checking fiber without fastRuntime?");
+  }
+
+  /**
+   * Conservative fallback for stacked frames: with the gate closed the head
+   * apply takes the single-step path (one PAP, frames preserved), and running
+   * the preserved frames reaches the same combined PAP the fast drain would
+   * have built in one step.
+   */
+  private static void defaultDrainFallback() {
+    // Ref lane: head plus one ref frame on an arity-4 function.
+    {
+      Info fun = funInfo("w9-default-drain-rr", 0, 4, 4);
+      Pap pap = Pap.ofFunction(fun);
+      Fiber f = fiber();
+      pushRefFrame(f, "y");
+      int st = Apply.applyRef(f, pap, "x");
+      boolean singleOk = st == Abi.RETURN
+          && f.r[0] instanceof Pap p
+          && p.arityLeft == 3
+          && p.refs.length == 1
+          && "x".equals(p.refs[0])
+          && p.words.length == 0
+          && f.stackDepthRefs() == 2
+          && f.stackDepthWords() == 0;
+      check("w9-default-drain-single", singleOk,
+          "status=" + st + " r0=" + papDesc(f.r[0])
+              + " depths=" + f.stackDepthWords() + "/" + f.stackDepthRefs());
+      if (singleOk) {
+        int st2 = f.topInfo().code.run(0, f);
+        boolean combinedOk = st2 == Abi.RETURN
+            && f.r[0] instanceof Pap p2
+            && p2.arityLeft == 2
+            && p2.refs.length == 2
+            && "x".equals(p2.refs[0])
+            && "y".equals(p2.refs[1])
+            && p2.words.length == 0
+            && p2.fun == fun
+            && f.stackDepthRefs() == 0
+            && f.stackDepthWords() == 0;
+        check("w9-default-drain-combined", combinedOk,
+            "status=" + st2 + " r0=" + papDesc(f.r[0]));
+      }
+    }
+    // Word lane: head plus one word frame.
+    {
+      Info fun = funInfo("w9-default-drain-ww", 4, 0, 4);
+      Pap pap = Pap.ofFunction(fun);
+      Fiber f = fiber();
+      pushWordFrame(f, 0xBEEFL);
+      int st = Apply.applyWord(f, pap, 0x5A5AL);
+      boolean singleOk = st == Abi.RETURN
+          && f.r[0] instanceof Pap p
+          && p.arityLeft == 3
+          && p.words.length == 1
+          && p.words[0] == 0x5A5AL
+          && f.stackDepthWords() == 1
+          && f.stackDepthRefs() == 1;
+      check("w9-default-drain-single-w", singleOk,
+          "status=" + st + " r0=" + papDesc(f.r[0]));
+      if (singleOk) {
+        int st2 = f.topInfo().code.run(0, f);
+        boolean combinedOk = st2 == Abi.RETURN
+            && f.r[0] instanceof Pap p2
+            && p2.arityLeft == 2
+            && p2.words.length == 2
+            && p2.words[0] == 0x5A5AL
+            && p2.words[1] == 0xBEEFL
+            && f.stackDepthRefs() == 0
+            && f.stackDepthWords() == 0;
+        check("w9-default-drain-combined-w", combinedOk,
+            "status=" + st2 + " r0=" + papDesc(f.r[0]));
+      }
+    }
+  }
+
+  /**
+   * Conservative fallback for an evaluated-thunk indirection: with the gate
+   * closed the head apply takes the slow {@code ENTER} path, and stepping the
+   * thunk plus the preserved frame reaches the same PAP the shortcut would
+   * have returned directly.
+   */
+  private static void defaultIndirectionFallback() {
+    Info fun = funInfo("w9-default-ind", 0, 4, 4);
+    Pap pap = Pap.ofFunction(fun);
+    Thunk t = evaluatedTo("w9-default-ind-th", pap);
+    Fiber f = fiber();
+    int st = Apply.applyRef(f, t, "a0");
+    boolean enterOk = st == Abi.ENTER
+        && f.r[0] == t
+        && f.stackDepthWords() == 0
+        && f.stackDepthRefs() == 2;
+    check("w9-default-ind-enter", enterOk, "status=" + st);
+    if (!enterOk) {
+      return;
+    }
+    int st2 = ((Thunk) f.r[0]).enter(f);
+    boolean resolvedOk = st2 == Abi.RETURN && f.r[0] == pap;
+    check("w9-default-ind-resolved", resolvedOk,
+        "status=" + st2 + " r0=" + papDesc(f.r[0]));
+    if (!resolvedOk) {
+      return;
+    }
+    int st3 = f.topInfo().code.run(0, f);
+    boolean finalOk = st3 == Abi.RETURN
+        && f.r[0] instanceof Pap p
+        && p.arityLeft == 3
+        && p.refs.length == 1
+        && "a0".equals(p.refs[0])
+        && p.fun == fun
+        && f.stackDepthRefs() == 0
+        && f.stackDepthWords() == 0;
+    check("w9-default-ind-combined", finalOk,
+        "status=" + st3 + " r0=" + papDesc(f.r[0]));
+  }
+
+  /**
+   * Default mode keeps register clearing active and never yields on fuel:
+   * a saturated apply installs the lanes, clears the rest, returns
+   * {@code CONTINUE}, and leaves fuel untouched.
+   */
+  private static void defaultRegisterClearing() {
+    {
+      Info fun = funInfo("w9-default-clear", 0, 2, 2);
+      Pap pap = Pap.ofFunction(fun);
+      Fiber f = fiber();
+      Object sentinel = new Object();
+      f.r[2] = sentinel;
+      f.r[9] = sentinel;
+      f.w[3] = 0xDEADL;
+      long fuelBefore = f.fuel;
+      int st = Apply.applyRR(f, pap, "a0", "a1");
+      boolean ok = st == Abi.CONTINUE
+          && f.next == fun
+          && "a0".equals(f.r[0])
+          && "a1".equals(f.r[1])
+          && f.r[2] == null
+          && f.r[9] == null
+          && f.w[3] == 0L
+          && f.fuel == fuelBefore;
+      check("w9-default-register-clearing", ok,
+          "status=" + st + " r2=" + f.r[2] + " w3=" + f.w[3] + " fuel=" + f.fuel);
+    }
+    {
+      Info fun = funInfo("w9-default-noyield", 0, 2, 2);
+      Pap pap = Pap.ofFunction(fun);
+      Fiber f = fuelFiber(1);
+      int st = Apply.applyRR(f, pap, "a0", "a1");
+      check("w9-default-no-yield", st == Abi.CONTINUE && f.next == fun && f.fuel == 1,
+          "status=" + st + " fuel=" + f.fuel);
+    }
+  }
+
+  /**
+   * Forks an owned child JVM with {@code -Dghcjvm.fastRuntime=true} running
+   * this check, so the default-mode invocation also verifies the full
+   * fast-mode suite (91+ checks). Uses {@code java.home/bin/java},
+   * {@code -Xmx256m}, and the inherited classpath.
+   */
+  private static void defaultChildFast() {
+    String javaBin = System.getProperty("java.home")
+        + File.separator + "bin" + File.separator + "java";
+    String cp = System.getProperty("java.class.path");
+    ProcessBuilder pb = new ProcessBuilder(
+        javaBin, "-Xmx256m", "-Dghcjvm.fastRuntime=true", "-cp", cp,
+        "ghcjvm.rts.Wave9ApplyCheck");
+    pb.redirectErrorStream(true);
+    int exit = -1;
+    int okLines = 0;
+    try {
+      Process p = pb.start();
+      try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+        String line;
+        while ((line = br.readLine()) != null) {
+          System.out.println("[fast-child] " + line);
+          if (line.startsWith("ok ")) {
+            okLines++;
+          }
+        }
+      }
+      exit = p.waitFor();
+      boolean ok = exit == 0 && okLines >= 91;
+      check("w9-default-child-fast", ok, "exit=" + exit + " okLines=" + okLines);
+    } catch (Exception e) {
+      check("w9-default-child-fast", false, e.toString());
     }
   }
 
