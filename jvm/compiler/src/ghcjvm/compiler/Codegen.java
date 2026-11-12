@@ -32,6 +32,7 @@ import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.StringItem;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
@@ -3623,13 +3624,27 @@ final class Codegen {
       return false;
     }
     String r = c.binder().id().key();
-    if (m.plusAddrs.containsKey(r)) {
+    // Wave 10-4 P1 (delta fix 2): a plus-bound transient or a zero-width
+    // name as the case binder can never fuse: refuse outright. Shadowing a
+    // live method local also refuses fusion — binding it would overwrite
+    // m.locals with a dead null slot (poisoning the outer continuation) or
+    // loop resolvePlus forever — and instead falls back to a clean unfused
+    // lowering under a freshened binder (see tryShadowedPlusCase), so the
+    // outer slot survives for k and the specified bytes are read.
+    if (m.plusAddrs.containsKey(r) || m.zeroWidth.contains(r)) {
       return false;
+    }
+    if (m.locals.containsKey(r)) {
+      return tryShadowedPlusCase(c, alt, k, m);
     }
     Map<String, PlusBinding> env = new HashMap<>(m.plusAddrs);
     env.put(r, new PlusBinding(base.id().key(), delta));
     Set<String> prot = protectedKeys(env);
-    if (!plusUsesFusible(alt.rhs(), env, prot)) {
+    // Method-scope names the fused walk must never rebind: shadowing one
+    // would clobber the live slot the outer continuation still reads.
+    Set<String> scope = new HashSet<>(m.locals.keySet());
+    scope.addAll(m.zeroWidth);
+    if (!plusUsesFusible(alt.rhs(), env, prot, scope)) {
       return false;
     }
     // Wave 10-4 P4: strict validation at the case site. Unfused
@@ -3648,6 +3663,9 @@ final class Codegen {
       m.cb.lload(deltaSlot);
       m.cb.invokestatic(CD_ADDR, "validatePlusCarrier", MT_ADDR_VALIDATE_PLUS_CARRIER);
     }
+    Local prevLocal = m.locals.get(r);
+    Rep prevRep = m.repEnv.get(r);
+    boolean prevZero = m.zeroWidth.contains(r);
     Local rl = m.bind(c.binder());
     if (rl != null) {
       // Dead slot: nothing on a fused path reads it (spills save/restore
@@ -3663,8 +3681,207 @@ final class Codegen {
     } finally {
       m.plusAddrs.clear();
       m.plusAddrs.putAll(saved);
+      // The binder was fresh on entry (guard above), so it cannot leak a
+      // dead null slot into the outer continuation: restore exactly.
+      if (prevLocal == null) {
+        m.locals.remove(r);
+      } else {
+        m.locals.put(r, prevLocal);
+      }
+      if (prevRep == null) {
+        m.repEnv.remove(r);
+      } else {
+        m.repEnv.put(r, prevRep);
+      }
+      if (!prevZero) {
+        m.zeroWidth.remove(r);
+      }
     }
     return true;
+  }
+
+  /**
+   * Wave 10-4 P1 (delta fix 2): clean unfused fallback for a
+   * {@code plusAddr#} case whose binder shadows a live method local.
+   * Ordinary lowering would bind the shadowed key to the transient slot
+   * and leak it into the outer continuation; instead alpha-convert the
+   * case to a fresh binder (rewriting its right-hand side) and lower that
+   * through the ordinary path. The transient materializes, the outer slot
+   * survives for {@code k}, and exactly the specified bytes are read.
+   * Returns false only when the body needs a scope the renamer refuses to
+   * rewrite, leaving the legacy lowering in charge.
+   */
+  private boolean tryShadowedPlusCase(CaseE c, Alt alt, Cont k, Method m) throws Failure {
+    String r = c.binder().id().key();
+    String fresh = r;
+    do {
+      fresh = r + "$plus" + (plusShadowFresh++);
+    } while (m.locals.containsKey(fresh) || m.plusAddrs.containsKey(fresh)
+        || m.zeroWidth.contains(fresh));
+    Ident base = c.binder().id();
+    Ident freshId =
+        new Ident(fresh, base.entity(), base.unit(), base.module(), base.ns(), base.name(),
+            base.parent(), base.ord());
+    Expr renamed = renameBound(alt.rhs(), r, freshId, new HashSet<>());
+    if (renamed == null) {
+      return false;
+    }
+    Binder freshBinder = new Binder(freshId, c.binder().reps(), c.binder().exported());
+    CaseE c2 = new CaseE(c.scrut(), freshBinder, c.altType(),
+        List.of(new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), renamed)));
+    expr(c2.scrut(), new Scrut(c2, k), m, null);
+    return true;
+  }
+
+  /** Fresh-key counter for shadowed plus-binder alpha-conversion. */
+  private int plusShadowFresh;
+
+  /**
+   * Alpha-convert free occurrences of the key {@code from} to {@code to}
+   * under {@code e}, tracking nested rebinding lexically. Returns null
+   * when a construct needs a scope this renamer refuses to rewrite
+   * (fail-closed: the caller keeps the legacy lowering).
+   */
+  private static Expr renameBound(Expr e, String from, Ident to, Set<String> rebound) {
+    return switch (e) {
+      case LitE ignored -> e;
+      case App a -> {
+        if (!rebound.contains(from) && a.fun().key().equals(from)) {
+          // A callee naming the transient cannot mean the plus binder in
+          // valid input (it is not a function): refuse to rewrite.
+          yield null;
+        }
+        List<Arg> args = renameArgs(a.args(), from, to, rebound);
+        if (args == null) {
+          yield null;
+        }
+        yield new App(a.fun(), args);
+      }
+      case ConE c -> {
+        List<Arg> args = renameArgs(c.args(), from, to, rebound);
+        if (args == null) {
+          yield null;
+        }
+        yield new ConE(c.con(), args, c.argReps());
+      }
+      case OpE op -> {
+        List<Arg> args = renameArgs(op.args(), from, to, rebound);
+        if (args == null) {
+          yield null;
+        }
+        yield new OpE(op.op(), args, op.resultReps(), op.resultTycon());
+      }
+      case TickE t -> {
+        Expr b = renameBound(t.body(), from, to, rebound);
+        if (b == null) {
+          yield null;
+        }
+        yield new TickE(t.tick(), b);
+      }
+      case CaseE c -> {
+        Expr s = renameBound(c.scrut(), from, to, rebound);
+        if (s == null) {
+          yield null;
+        }
+        Set<String> inner = new HashSet<>(rebound);
+        if (c.binder().id().key().equals(from)) {
+          // A nested case rebinding the same key keeps its own scope.
+          inner.add(from);
+        }
+        List<Alt> alts = new ArrayList<>();
+        for (Alt a : c.alts()) {
+          Set<String> arm = new HashSet<>(inner);
+          for (Binder b : a.binders()) {
+            arm.add(b.id().key());
+          }
+          Expr rhs = renameBound(a.rhs(), from, to, arm);
+          if (rhs == null) {
+            yield null;
+          }
+          alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        }
+        yield new CaseE(s, c.binder(), c.altType(), alts);
+      }
+      case LetE l -> {
+        if (l.rec()) {
+          for (Bind b : l.binds()) {
+            if (b.binder().id().key().equals(from) && !rebound.contains(from)) {
+              // A recursive group rebinding the key scopes every right-hand
+              // side under the new binder: refuse to rewrite.
+              yield null;
+            }
+          }
+        }
+        Set<String> cur = new HashSet<>(rebound);
+        List<Bind> binds = new ArrayList<>();
+        for (Bind b : l.binds()) {
+          Rhs rhs = renameRhs(b.rhs(), from, to, cur);
+          if (rhs == null) {
+            yield null;
+          }
+          binds.add(new Bind(b.binder(), rhs));
+          cur.add(b.binder().id().key());
+        }
+        Expr body = renameBound(l.body(), from, to, cur);
+        if (body == null) {
+          yield null;
+        }
+        yield new LetE(l.noEscape(), l.rec(), binds, body);
+      }
+    };
+  }
+
+  /** Rename free {@code from} occurrences to {@code to} in an argument list. */
+  private static List<Arg> renameArgs(
+      List<Arg> args, String from, Ident to, Set<String> rebound) {
+    if (rebound.contains(from)) {
+      return args;
+    }
+    boolean changed = false;
+    List<Arg> out = new ArrayList<>(args.size());
+    for (Arg a : args) {
+      if (a instanceof VarArg va && va.id().key().equals(from)) {
+        out.add(new VarArg(to));
+        changed = true;
+      } else {
+        out.add(a);
+      }
+    }
+    return changed ? List.copyOf(out) : args;
+  }
+
+  /** Rename free {@code from} occurrences to {@code to} in a right-hand side. */
+  private static Rhs renameRhs(Rhs rhs, String from, Ident to, Set<String> rebound) {
+    return switch (rhs) {
+      case ConRhs c -> {
+        List<Arg> args = renameArgs(c.args(), from, to, rebound);
+        if (args == null) {
+          yield null;
+        }
+        yield new ConRhs(c.ccs(), c.con(), args, c.ticks());
+      }
+      case Closure cl -> {
+        if (!rebound.contains(from)) {
+          for (Ident v : cl.free()) {
+            if (v.key().equals(from)) {
+              // The transient captured under its shadowed key: the fusion
+              // walk already refuses this shape; refuse the rewrite too.
+              yield null;
+            }
+          }
+        }
+        Set<String> inner = new HashSet<>(rebound);
+        for (Binder b : cl.args()) {
+          inner.add(b.id().key());
+        }
+        Expr body = renameBound(cl.body(), from, to, inner);
+        if (body == null) {
+          yield null;
+        }
+        yield new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), body, cl.typeReps(),
+            cl.deadEnd());
+      }
+    };
   }
 
   /** Every key whose shadowing inside a fused region refuses fusion (fail-closed). */
@@ -3769,9 +3986,12 @@ final class Codegen {
    * per op), the exact chain shape ({@code plusAddr#} over a fused base),
    * or plain uses of non-fused locals. Value uses, captures under nested
    * closures, outlining scrutinee positions, and shadowing of protected
-   * keys all refuse.
+   * keys all refuse. {@code scope} is the method-local/zero-width name set
+   * live at the outer case site: a chained {@code plusAddr#} binder
+   * shadowing one would clobber the live slot, so it refuses too.
    */
-  private boolean plusUsesFusible(Expr e, Map<String, PlusBinding> env, Set<String> prot) {
+  private boolean plusUsesFusible(
+      Expr e, Map<String, PlusBinding> env, Set<String> prot, Set<String> scope) {
     return switch (e) {
       case LitE ignored -> true;
       case App a -> {
@@ -3816,7 +4036,7 @@ final class Codegen {
         // helper: refuse so the caller materializes normally.
         yield fused <= 1;
       }
-      case TickE t -> plusUsesFusible(t.body(), env, prot);
+      case TickE t -> plusUsesFusible(t.body(), env, prot, scope);
       case CaseE c -> {
         if (prot.contains(c.binder().id().key())) {
           yield false;
@@ -3849,9 +4069,15 @@ final class Codegen {
           if (prot.contains(innerR)) {
             yield false;
           }
+          // Wave 10-4 P1 (delta fix 2): a chained binder shadowing a live
+          // method local (or zero-width name) would clobber that slot with
+          // a dead null when the inner case commits: refuse the chain.
+          if (scope.contains(innerR)) {
+            yield false;
+          }
           Map<String, PlusBinding> inner = new HashMap<>(env);
           inner.put(innerR, new PlusBinding(vb.id().key(), d));
-          yield plusUsesFusible(c.alts().get(0).rhs(), inner, protectedKeys(inner));
+          yield plusUsesFusible(c.alts().get(0).rhs(), inner, protectedKeys(inner), scope);
         }
         // Wave 10-4 P1: a fused variable live in any alternative runs in
         // this method ONLY when the scrutinee lowers inline here AND the
@@ -3891,7 +4117,7 @@ final class Codegen {
         }
         boolean ok = true;
         for (Alt a : c.alts()) {
-          if (!plusUsesFusible(a.rhs(), env, prot)) {
+          if (!plusUsesFusible(a.rhs(), env, prot, scope)) {
             ok = false;
             break;
           }
@@ -3929,7 +4155,7 @@ final class Codegen {
             }
           }
         }
-        yield plusUsesFusible(l.body(), env, prot);
+        yield plusUsesFusible(l.body(), env, prot, scope);
       }
     };
   }
@@ -3978,7 +4204,15 @@ final class Codegen {
     List<Arg> deltas = new ArrayList<>();
     deltas.add(b.deltaArg());
     String curBase = b.baseKey();
+    // Wave 10-4 P1 (delta fix 2): fail-closed cycle guard. The entry
+    // freshness check above makes a cycle unconstructible, but a cyclic
+    // map here would otherwise append deltas until OOM: refuse loudly.
+    Set<String> seen = new HashSet<>();
+    seen.add(va.id().key());
     while (m.plusAddrs.containsKey(curBase)) {
+      if (!seen.add(curBase)) {
+        throw new Failure("plusAddr# fusion cycle at " + curBase);
+      }
       PlusBinding inner = m.plusAddrs.get(curBase);
       deltas.add(inner.deltaArg());
       curBase = inner.baseKey();
@@ -4262,7 +4496,8 @@ final class Codegen {
           cb.invokevirtual(CD_ADDR, "writeInt16OffPlus", MT_ADDR_WRITE_PLUS);
         }
       }
-      case "writeInt32OffAddr#", "writeWord32OffAddr#", "writeFloatOffAddr#" -> {
+      case "writeInt32OffAddr#", "writeWord32OffAddr#", "writeFloatOffAddr#",
+          "writeWideCharOffAddr#" -> {
         cb.invokevirtual(CD_ADDR, "writeWideCharOffPlus", MT_ADDR_WRITE_PLUS);
       }
       case "writeWord8OffAddrAsWideChar#", "writeWord8OffAddrAsInt32#",

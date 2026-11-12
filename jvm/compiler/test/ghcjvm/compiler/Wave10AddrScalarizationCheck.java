@@ -47,7 +47,9 @@ import java.lang.classfile.CodeElement;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -164,6 +166,26 @@ public final class Wave10AddrScalarizationCheck {
       strictNonAddrCarrier();
     } catch (Throwable t) {
       check("w10a: strict non-addr runs", false, String.valueOf(t));
+    }
+    try {
+      binderShadowBase();
+    } catch (Throwable t) {
+      check("w10a: shadow base runs", false, String.valueOf(t));
+    }
+    try {
+      binderShadowDelta();
+    } catch (Throwable t) {
+      check("w10a: shadow delta runs", false, String.valueOf(t));
+    }
+    try {
+      binderShadowOuterLocal();
+    } catch (Throwable t) {
+      check("w10a: shadow outer runs", false, String.valueOf(t));
+    }
+    try {
+      scalarPlusParityExhaustive();
+    } catch (Throwable t) {
+      check("w10a: parity runs", false, String.valueOf(t));
     }
     return FAILURES.size();
   }
@@ -1276,6 +1298,459 @@ public final class Wave10AddrScalarizationCheck {
     check("w10a: strict non-addr carrier refuses on the plus side",
         got.equals("java.lang.IllegalStateException:REFUSED: plusAddr# on a non-address carrier"),
         "got " + got);
+  }
+
+  // ---------------------------------------------------------- P1 binder shadowing
+
+  /**
+   * P1: {@code case plusAddr# base 1# of base -> indexInt8OffAddr# base 0#}.
+   * The binder shadows the base local: fusion must refuse (no looping
+   * {@code resolvePlus}), materialize the transient, and answer the byte
+   * at base + 1.
+   */
+  private static void binderShadowBase() throws Exception {
+    Ident base = lid("base");
+    Ident v = lid("v");
+    CaseE index = readTail(op("indexInt8OffAddr#"),
+        List.of(new VarArg(base), new LitArg(intLit("0"))),
+        List.of(Rep.INT8), v, Rep.INT8);
+    CaseE outer = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new LitArg(intLit("1"))),
+            List.of(Rep.ADDR), null),
+        localBinder(base, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), index)));
+    Bind f = new Bind(topBinder(gid(MODULE, "shadbase"), List.of(Rep.UNLIFTED, Rep.INT)),
+        new Closure("reentrant", "none", List.of(), List.of(localBinder(base, ADDR)), outer,
+            INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(f))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: shadow base");
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    int label = c.cg().targetLabels().get(gid(MODULE, "shadbase").key());
+    String block = "b" + label;
+    check("w10a: shadow base materializes the transient",
+        countInvokeAddr(cm, block, "plus") == 1,
+        "plus calls=" + countInvokeAddr(cm, block, "plus"));
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(15).writeInt8Off(0, (byte) 42);
+      Info entry = linkEntry(c, "shadbase", 1, List.of("addr"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(14)}, new long[] {},
+          1_000_000L);
+      check("w10a: shadow base runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: shadow base answers byte at base+1", out.fiber().w[0] == 42L,
+          "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  /**
+   * P1: {@code case plusAddr# base delta of delta -> indexInt8OffAddr# delta 0#}.
+   * The binder shadows the word-lane delta local: fusion must refuse, the
+   * module must verify, and the run must answer the byte at base + delta.
+   */
+  private static void binderShadowDelta() throws Exception {
+    Ident base = lid("base");
+    Ident delta = lid("delta");
+    Ident v = lid("v");
+    CaseE index = readTail(op("indexInt8OffAddr#"),
+        List.of(new VarArg(delta), new LitArg(intLit("0"))),
+        List.of(Rep.INT8), v, Rep.INT8);
+    CaseE outer = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(delta)),
+            List.of(Rep.ADDR), null),
+        localBinder(delta, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), index)));
+    Bind f = new Bind(topBinder(gid(MODULE, "shaddelta"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(delta, INT)), outer, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(f))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: shadow delta");
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    int label = c.cg().targetLabels().get(gid(MODULE, "shaddelta").key());
+    String block = "b" + label;
+    check("w10a: shadow delta materializes the transient",
+        countInvokeAddr(cm, block, "plus") == 1,
+        "plus calls=" + countInvokeAddr(cm, block, "plus"));
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(15).writeInt8Off(0, (byte) 42);
+      Info entry = linkEntry(c, "shaddelta", 2, List.of("addr", "int"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(10)}, new long[] {5L},
+          1_000_000L);
+      check("w10a: shadow delta runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: shadow delta answers byte at base+delta", out.fiber().w[0] == 42L,
+          "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  /**
+   * P1: an inner {@code plusAddr#} binder shadows an outer {@code Addr#}
+   * local that the outer continuation still reads. Fusion must refuse so
+   * the outer slot survives for {@code k}: the run answers the exact sum
+   * of the inner byte and the outer byte.
+   */
+  private static void binderShadowOuterLocal() throws Exception {
+    Ident base = lid("base");
+    Ident i = lid("i");
+    Ident x = lid("x");
+    Ident b = lid("b");
+    Ident v = lid("v");
+    Ident w = lid("w");
+    Ident s = lid("s");
+    Ident v2 = lid("v2");
+    Ident w2 = lid("w2");
+    // Inner: case plusAddr# base i of x -> (indexInt8OffAddr# x 0 as INT).
+    CaseE innerIdx = readTail(op("indexInt8OffAddr#"),
+        List.of(new VarArg(x), new LitArg(intLit("0"))),
+        List.of(Rep.INT8), v, Rep.INT8);
+    CaseE inner = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(i)),
+            List.of(Rep.ADDR), null),
+        localBinder(x, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), innerIdx)));
+    // k: case indexInt8OffAddr# x 0 of v2 -> case +#(b, w2) of s -> s.
+    CaseE add = new CaseE(
+        new OpE(op("+#"), List.of(new VarArg(b), new VarArg(w2)), INT, null),
+        localBinder(s, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), new App(s, List.of()))));
+    CaseE conv2 = new CaseE(
+        new OpE(op("int8ToInt#"), List.of(new VarArg(v2)), List.of(Rep.INT), null),
+        localBinder(w2, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), add)));
+    CaseE kIdx = new CaseE(
+        new OpE(op("indexInt8OffAddr#"),
+            List.of(new VarArg(x), new LitArg(intLit("0"))),
+            List.of(Rep.INT8), null),
+        localBinder(v2, List.of(Rep.INT8)), new AltType("prim", 0, null, Rep.INT8),
+        List.of(new Alt("default", null, null, List.of(), conv2)));
+    CaseE outer = new CaseE(inner, localBinder(b, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), kIdx)));
+    Bind f = new Bind(topBinder(gid(MODULE, "shadouter"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(),
+            List.of(localBinder(base, ADDR), localBinder(i, INT), localBinder(x, ADDR)),
+            outer, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(f))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: shadow outer");
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    int label = c.cg().targetLabels().get(gid(MODULE, "shadouter").key());
+    String block = "b" + label;
+    check("w10a: shadow outer materializes the transient",
+        countInvokeAddr(cm, block, "plus") == 1,
+        "plus calls=" + countInvokeAddr(cm, block, "plus"));
+    try (NativeSegment seg = new NativeSegment(64)) {
+      seg.addr(15).writeInt8Off(0, (byte) 42);
+      seg.addr(20).writeInt8Off(0, (byte) 7);
+      Info entry = linkEntry(c, "shadouter", 3, List.of("addr", "int", "addr"), List.of("int"));
+      RunOutcome out = runToDone(entry, new Object[] {seg.addr(10), seg.addr(20)},
+          new long[] {5L}, 1_000_000L);
+      check("w10a: shadow outer runs to DONE", out.status() == Abi.DONE,
+          "status=" + out.status() + " fault=" + out.fiber().faultMessage());
+      check("w10a: shadow outer preserves x and answers 49", out.fiber().w[0] == 49L,
+          "w0=" + out.fiber().w[0]);
+    }
+  }
+
+  // ---------------------------------------------------------- P2 exhaustive parity
+
+  /** Reflective read of {@code Codegen.SCALAR_PLUS_ADDR} (private contract). */
+  @SuppressWarnings("unchecked")
+  private static Map<String, int[]> scalarPlusAddrKeys() throws Exception {
+    Field f = Codegen.class.getDeclaredField("SCALAR_PLUS_ADDR");
+    f.setAccessible(true);
+    return (Map<String, int[]>) f.get(null);
+  }
+
+  private static boolean isWriteSpec(Primops.Spec spec) {
+    return spec.arity() == 4 && spec.results() == 1
+        && spec.resultReps().get(0) == Rep.VOID;
+  }
+
+  private static boolean isTwoAddrSpec(Primops.Spec spec) {
+    return spec.arity() == 2 && spec.argReps().size() == 2
+        && spec.argReps().get(0) == Rep.ADDR && spec.argReps().get(1) == Rep.ADDR;
+  }
+
+  /** Raw (unconverted) tail: {@code case OP(..) of v -> v} with the natural rep. */
+  private static CaseE rawTail(Op op, List<Arg> args, Rep resRep, Ident v) {
+    return new CaseE(new OpE(op, args, List.of(resRep), null),
+        localBinder(v, List.of(resRep)), new AltType("prim", 0, null, resRep),
+        List.of(new Alt("default", null, null, List.of(), new App(v, List.of()))));
+  }
+
+  /**
+   * P2: every key in {@code Codegen.SCALAR_PLUS_ADDR} (including
+   * {@code writeWideCharOffAddr#} and the {@code Float#}/{@code Double#}
+   * rows) compiles through the fused emitter — zero {@code Addr.plus}
+   * calls — passes the bytecode verifiers, and executes bit-identically
+   * to unfused lowering of the same op (transient forced with a total
+   * {@code remAddr#} use) on a native buffer.
+   */
+  private static void scalarPlusParityExhaustive() throws Exception {
+    Map<String, int[]> plusMap = scalarPlusAddrKeys();
+    List<String> names = new ArrayList<>(plusMap.keySet());
+    Collections.sort(names);
+    check("w10a: parity map is non-empty", !names.isEmpty(), "empty SCALAR_PLUS_ADDR");
+    check("w10a: parity covers writeWideCharOffAddr#",
+        plusMap.containsKey("writeWideCharOffAddr#"), "key missing from map");
+    int covered = 0;
+    for (String name : names) {
+      Primops.Spec spec = Primops.specOrNull(name);
+      if (spec == null) {
+        check("w10a: parity " + name + " has a spec", false, "no Primops spec");
+        continue;
+      }
+      int[] positions = plusMap.get(name);
+      if (isWriteSpec(spec)) {
+        parityWriteOp(name, spec);
+        covered++;
+      } else if (isTwoAddrSpec(spec)) {
+        for (int p : positions) {
+          parityCompareOrMinus(name, spec, p);
+        }
+        covered++;
+      } else {
+        parityReadOp(name, spec);
+        covered++;
+      }
+    }
+    check("w10a: parity covered 100% of keys", covered == names.size(),
+        covered + "/" + names.size());
+  }
+
+  private static void parityReadOp(String name, Primops.Spec spec) throws Exception {
+    boolean stateful = spec.arity() == 3;
+    Rep resRep = stateful ? spec.resultReps().get(1) : spec.resultReps().get(0);
+    Ident base = lid("base");
+    Ident delta = lid("delta");
+    Ident off = lid("off");
+    Ident r = lid("r");
+    Ident v = lid("v");
+    Ident t = lid("t");
+    Ident st = voidToken(MODULE, "st");
+    List<Arg> fusedArgs = stateful
+        ? List.of(new VarArg(r), new VarArg(off), stateTok(st))
+        : List.of(new VarArg(r), new VarArg(off));
+    CaseE fusedBody = rawTail(op(name), fusedArgs, resRep, v);
+    CaseE fused = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(delta)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), fusedBody)));
+    // Unfused twin: a total remAddr# use of r refuses fusion, so the
+    // transient materializes and the op lowers through the generic path.
+    CaseE unfusedInner = rawTail(op(name), fusedArgs, resRep, v);
+    CaseE force = new CaseE(
+        new OpE(op("remAddr#"), List.of(new VarArg(r), new VarArg(off)),
+            List.of(Rep.INT), null),
+        localBinder(t, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), unfusedInner)));
+    CaseE unfused = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(delta)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), force)));
+    List<Binder> formals =
+        List.of(localBinder(base, ADDR), localBinder(delta, INT), localBinder(off, INT));
+    Bind ff = new Bind(topBinder(gid(MODULE, "rf"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(), formals, fused, List.of(resRep), false));
+    Bind uf = new Bind(topBinder(gid(MODULE, "ru"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(), formals, unfused, List.of(resRep), false));
+    Map<String, External> externals =
+        stateful ? Map.of(st.key(), new External(st, 0, "", "", List.of(), false)) : Map.of();
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(ff, uf))),
+        Map.of(), Map.of(), externals, new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: parity " + name);
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    String fusedBlock = "b" + c.cg().targetLabels().get(gid(MODULE, "rf").key());
+    String unfusedBlock = "b" + c.cg().targetLabels().get(gid(MODULE, "ru").key());
+    check("w10a: parity " + name + " fuses with no transient",
+        countInvokeAddr(cm, fusedBlock, "plus") == 0,
+        "plus calls=" + countInvokeAddr(cm, fusedBlock, "plus"));
+    check("w10a: parity " + name + " unfused twin materializes",
+        countInvokeAddr(cm, unfusedBlock, "plus") == 1,
+        "plus calls=" + countInvokeAddr(cm, unfusedBlock, "plus"));
+    String resDiag = resRep.diagnosticName();
+    try (NativeSegment segF = new NativeSegment(64); NativeSegment segU = new NativeSegment(64)) {
+      parityFill(segF);
+      parityFill(segU);
+      Info fe = linkEntry(c, "rf", 3, List.of("addr", "int", "int"), List.of(resDiag));
+      RunOutcome fo = runToDone(fe, new Object[] {segF.addr(8)}, new long[] {4L, 2L},
+          1_000_000L);
+      Info ue = linkEntry(c, "ru", 3, List.of("addr", "int", "int"), List.of(resDiag));
+      RunOutcome uo = runToDone(ue, new Object[] {segU.addr(8)}, new long[] {4L, 2L},
+          1_000_000L);
+      check("w10a: parity " + name + " fused runs to DONE", fo.status() == Abi.DONE,
+          "status=" + fo.status() + " fault=" + fo.fiber().faultMessage());
+      check("w10a: parity " + name + " unfused runs to DONE", uo.status() == Abi.DONE,
+          "status=" + uo.status() + " fault=" + uo.fiber().faultMessage());
+      check("w10a: parity " + name + " bit-identical", fo.fiber().w[0] == uo.fiber().w[0],
+          "fused=" + fo.fiber().w[0] + " unfused=" + uo.fiber().w[0]);
+    }
+  }
+
+  private static void parityWriteOp(String name, Primops.Spec spec) throws Exception {
+    Rep valRep = spec.argReps().get(2);
+    Ident base = lid("base");
+    Ident delta = lid("delta");
+    Ident off = lid("off");
+    Ident val = lid("val");
+    Ident r = lid("r");
+    Ident s = lid("s");
+    Ident t = lid("t");
+    Ident st = voidToken(MODULE, "st");
+    List<Arg> writeArgs =
+        List.of(new VarArg(r), new VarArg(off), new VarArg(val), stateTok(st));
+    CaseE fusedWrite = new CaseE(
+        new OpE(op(name), writeArgs, List.of(), null),
+        new Binder(s, List.of(), false), new AltType("multi", 2, null, null),
+        List.of(new Alt("default", null, null, List.of(), new LitE(intLit("0")))));
+    CaseE fused = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(delta)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), fusedWrite)));
+    CaseE unfusedWrite = new CaseE(
+        new OpE(op(name), writeArgs, List.of(), null),
+        new Binder(s, List.of(), false), new AltType("multi", 2, null, null),
+        List.of(new Alt("default", null, null, List.of(), new LitE(intLit("0")))));
+    CaseE force = new CaseE(
+        new OpE(op("remAddr#"), List.of(new VarArg(r), new VarArg(off)),
+            List.of(Rep.INT), null),
+        localBinder(t, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), unfusedWrite)));
+    CaseE unfused = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(delta)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), force)));
+    List<Binder> formals = List.of(localBinder(base, ADDR), localBinder(delta, INT),
+        localBinder(off, INT), localBinder(val, List.of(valRep)));
+    Bind ff = new Bind(topBinder(gid(MODULE, "rf"),
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(), formals, fused, INT, false));
+    Bind uf = new Bind(topBinder(gid(MODULE, "ru"),
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(), formals, unfused, INT, false));
+    Map<String, External> externals =
+        Map.of(st.key(), new External(st, 0, "", "", List.of(), false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(ff, uf))),
+        Map.of(), Map.of(), externals, new Interface("x".repeat(32), Map.of()));
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, "w10a: parity " + name);
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    String fusedBlock = "b" + c.cg().targetLabels().get(gid(MODULE, "rf").key());
+    String unfusedBlock = "b" + c.cg().targetLabels().get(gid(MODULE, "ru").key());
+    check("w10a: parity " + name + " fuses with no transient",
+        countInvokeAddr(cm, fusedBlock, "plus") == 0,
+        "plus calls=" + countInvokeAddr(cm, fusedBlock, "plus"));
+    check("w10a: parity " + name + " unfused twin materializes",
+        countInvokeAddr(cm, unfusedBlock, "plus") == 1,
+        "plus calls=" + countInvokeAddr(cm, unfusedBlock, "plus"));
+    long valBits = 0x0102030405060708L;
+    List<String> argReps =
+        List.of("addr", "int", "int", valRep.diagnosticName());
+    try (NativeSegment segF = new NativeSegment(64); NativeSegment segU = new NativeSegment(64)) {
+      parityFill(segF);
+      parityFill(segU);
+      Info fe = linkEntry(c, "rf", 4, argReps, List.of("int"));
+      RunOutcome fo = runToDone(fe, new Object[] {segF.addr(8)}, new long[] {4L, 2L, valBits},
+          1_000_000L);
+      Info ue = linkEntry(c, "ru", 4, argReps, List.of("int"));
+      RunOutcome uo = runToDone(ue, new Object[] {segU.addr(8)}, new long[] {4L, 2L, valBits},
+          1_000_000L);
+      check("w10a: parity " + name + " fused write runs to DONE", fo.status() == Abi.DONE,
+          "status=" + fo.status() + " fault=" + fo.fiber().faultMessage());
+      check("w10a: parity " + name + " unfused write runs to DONE", uo.status() == Abi.DONE,
+          "status=" + uo.status() + " fault=" + uo.fiber().faultMessage());
+      check("w10a: parity " + name + " write answers 0",
+          fo.fiber().w[0] == 0L && uo.fiber().w[0] == 0L,
+          "fused=" + fo.fiber().w[0] + " unfused=" + uo.fiber().w[0]);
+      byte[] bf = new byte[64];
+      byte[] bu = new byte[64];
+      for (int k = 0; k < 64; k++) {
+        bf[k] = segF.addr(k).readInt8Off(0);
+        bu[k] = segU.addr(k).readInt8Off(0);
+      }
+      check("w10a: parity " + name + " memory bit-identical",
+          java.util.Arrays.equals(bf, bu), "diverge at " + firstMismatch(bf, bu));
+    }
+  }
+
+  private static void parityCompareOrMinus(String name, Primops.Spec spec, int fusedPos)
+      throws Exception {
+    Ident base = lid("base");
+    Ident delta = lid("delta");
+    Ident other = lid("other");
+    Ident r = lid("r");
+    Ident v = lid("v");
+    Ident t = lid("t");
+    List<Arg> cmpArgs = fusedPos == 0
+        ? List.of(new VarArg(r), new VarArg(other))
+        : List.of(new VarArg(other), new VarArg(r));
+    CaseE fusedBody = rawTail(op(name), cmpArgs, Rep.INT, v);
+    CaseE fused = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(delta)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), fusedBody)));
+    CaseE unfusedBody = rawTail(op(name), cmpArgs, Rep.INT, v);
+    CaseE force = new CaseE(
+        new OpE(op("remAddr#"), List.of(new VarArg(r), new VarArg(delta)),
+            List.of(Rep.INT), null),
+        localBinder(t, INT), new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), unfusedBody)));
+    CaseE unfused = new CaseE(
+        new OpE(op("plusAddr#"), List.of(new VarArg(base), new VarArg(delta)),
+            List.of(Rep.ADDR), null),
+        localBinder(r, ADDR), new AltType("prim", 0, null, Rep.ADDR),
+        List.of(new Alt("default", null, null, List.of(), force)));
+    List<Binder> formals = List.of(localBinder(base, ADDR), localBinder(delta, INT),
+        localBinder(other, ADDR));
+    Bind ff = new Bind(topBinder(gid(MODULE, "rf"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(), formals, fused, INT, false));
+    Bind uf = new Bind(topBinder(gid(MODULE, "ru"), List.of(Rep.UNLIFTED, Rep.INT, Rep.INT)),
+        new Closure("reentrant", "none", List.of(), formals, unfused, INT, false));
+    Doc doc = new Doc("u", MODULE, List.of(), List.of(new BindGroup(false, List.of(ff, uf))),
+        Map.of(), Map.of(), Map.of(), new Interface("x".repeat(32), Map.of()));
+    String tag = "w10a: parity " + name + "@" + fusedPos;
+    Compiled c = compileDoc(doc);
+    verifyBytes(c, tag);
+    ClassModel cm = ClassFile.of().parse(c.bytes());
+    String fusedBlock = "b" + c.cg().targetLabels().get(gid(MODULE, "rf").key());
+    String unfusedBlock = "b" + c.cg().targetLabels().get(gid(MODULE, "ru").key());
+    check(tag + " fuses with no transient",
+        countInvokeAddr(cm, fusedBlock, "plus") == 0,
+        "plus calls=" + countInvokeAddr(cm, fusedBlock, "plus"));
+    check(tag + " unfused twin materializes",
+        countInvokeAddr(cm, unfusedBlock, "plus") == 1,
+        "plus calls=" + countInvokeAddr(cm, unfusedBlock, "plus"));
+    try (NativeSegment seg = new NativeSegment(64)) {
+      Info fe = linkEntry(c, "rf", 3, List.of("addr", "int", "addr"), List.of("int"));
+      RunOutcome fo = runToDone(fe, new Object[] {seg.addr(8), seg.addr(40)},
+          new long[] {8L}, 1_000_000L);
+      Info ue = linkEntry(c, "ru", 3, List.of("addr", "int", "addr"), List.of("int"));
+      RunOutcome uo = runToDone(ue, new Object[] {seg.addr(8), seg.addr(40)},
+          new long[] {8L}, 1_000_000L);
+      check(tag + " fused runs to DONE", fo.status() == Abi.DONE,
+          "status=" + fo.status() + " fault=" + fo.fiber().faultMessage());
+      check(tag + " unfused runs to DONE", uo.status() == Abi.DONE,
+          "status=" + uo.status() + " fault=" + uo.fiber().faultMessage());
+      check(tag + " bit-identical", fo.fiber().w[0] == uo.fiber().w[0],
+          "fused=" + fo.fiber().w[0] + " unfused=" + uo.fiber().w[0]);
+    }
+  }
+
+  /** High-bit-set setup bytes so sign/zero-extension mismatches are visible. */
+  private static void parityFill(NativeSegment seg) {
+    for (int k = 0; k < 64; k++) {
+      seg.addr(k).writeInt8Off(0, (byte) (0x80 + k));
+    }
   }
 
 }
