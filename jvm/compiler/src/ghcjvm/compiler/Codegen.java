@@ -802,7 +802,7 @@ final class Codegen {
           // P1: a nullary call of a local known function or join outlines
           // in this (non-tail) position, so it is not an inline scrutinee.
           case App a -> a.args().isEmpty() && !namesLocalOrJoinCall(a, m);
-          case OpE op -> isInlineOp(op);
+          case OpE op -> inlineOpForRegion(op);
           case LitE ignored -> true;
           case ConE ignored -> true;
           default -> false;
