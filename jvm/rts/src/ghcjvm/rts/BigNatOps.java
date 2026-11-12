@@ -291,15 +291,17 @@ public final class BigNatOps {
    */
   public static boolean bigNatSubWordUnsafe(Fiber f, ByteArray av, long w) {
     long[] a = limbsOf(av);
-    int n = a.length;
-    if (n == 0) {
+    // D-175: decide on the effective (trimmed) limb count, not the raw one:
+    // [5, 0] is one live limb smaller than 6, not "n >= 2 exceeds any word".
+    int eff = effectiveLength(a, a.length);
+    if (eff == 0) {
       if (w != 0L) {
         return false;
       }
       f.r[0] = new ByteArray(0);
       return true;
     }
-    if (n == 1) {
+    if (eff == 1) {
       if (Long.compareUnsigned(a[0], w) < 0) {
         return false;
       }
@@ -307,21 +309,24 @@ public final class BigNatOps {
       f.r[0] = pack(out, 1);
       return true;
     }
-    // n >= 2 exceeds any single word.
-    long[] out = new long[n];
+    // eff >= 2 exceeds any single word.
+    long[] out = new long[eff];
     long s = a[0] - w;
     long borrow = Long.compareUnsigned(s, a[0]) > 0 ? 1L : 0L;
     out[0] = s;
-    for (int i = 1; i < n; i++) {
+    for (int i = 1; i < eff; i++) {
       s = a[i] - borrow;
       borrow = Long.compareUnsigned(s, a[i]) > 0 ? 1L : 0L;
       out[i] = s;
       if (borrow == 0L) {
-        System.arraycopy(a, i + 1, out, i + 1, n - i - 1);
+        System.arraycopy(a, i + 1, out, i + 1, eff - i - 1);
         break;
       }
     }
-    f.r[0] = pack(out, n);
+    if (borrow != 0L) {
+      return false;
+    }
+    f.r[0] = pack(out, eff);
     return true;
   }
 
@@ -581,14 +586,33 @@ public final class BigNatOps {
   // ------------------------------------------------------- multi quot / rem
 
   /**
+   * True when {@code bv} is a zero divisor: empty, or every limb is zero
+   * (D-174: {@code nLimbs} counts raw limbs, so a one-limb {@code [0]} or an
+   * untrimmed all-zero {@code [0, 0]} must also refuse instead of dividing
+   * by zero inside {@code rem128}/{@code quot128} or {@link BigInteger}).
+   */
+  private static boolean isZeroDivisor(ByteArray bv) {
+    if (bv == null) {
+      return true;
+    }
+    int n = nLimbs(bv);
+    for (int i = 0; i < n; i++) {
+      if (bv.readInt64(i << 3) != 0L) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * {@code bigNatQuot}: {@code false} when {@code b == 0}; single-limb
    * divisors use the word path, wider ones go through {@link BigInteger}.
    */
   public static boolean bigNatQuot(Fiber f, ByteArray av, ByteArray bv) {
-    int bn = nLimbs(bv);
-    if (bn == 0) {
+    if (isZeroDivisor(bv)) {
       return false;
     }
+    int bn = nLimbs(bv);
     if (compareByteArrays(av, bv) < 0) {
       f.r[0] = ZERO;
       return true;
@@ -602,16 +626,19 @@ public final class BigNatOps {
 
   /** {@code bigNatRem}: {@code false} when {@code b == 0}. */
   public static boolean bigNatRem(Fiber f, ByteArray av, ByteArray bv) {
-    int bn = nLimbs(bv);
-    if (bn == 0) {
+    if (isZeroDivisor(bv)) {
       return false;
     }
+    int bn = nLimbs(bv);
     if (compareByteArrays(av, bv) < 0) {
       f.r[0] = nLimbs(av) == 0 ? ZERO : av;
       return true;
     }
     if (bn == 1) {
       long d = bv.readInt64(0);
+      if (d == 0L) {
+        return false;
+      }
       long rem = 0;
       int an = nLimbs(av);
       for (int i = an - 1; i >= 0; i--) {
@@ -630,10 +657,10 @@ public final class BigNatOps {
    * {@code f.r[1]}.
    */
   public static boolean bigNatQuotRem(Fiber f, ByteArray av, ByteArray bv) {
-    int bn = nLimbs(bv);
-    if (bn == 0) {
+    if (isZeroDivisor(bv)) {
       return false;
     }
+    int bn = nLimbs(bv);
     if (compareByteArrays(av, bv) < 0) {
       f.r[0] = ZERO;
       f.r[1] = nLimbs(av) == 0 ? ZERO : av;
@@ -641,6 +668,9 @@ public final class BigNatOps {
     }
     if (bn == 1) {
       long d = bv.readInt64(0);
+      if (d == 0L) {
+        return false;
+      }
       int an = nLimbs(av);
       long[] q = new long[an];
       long rem = 0;
@@ -1356,9 +1386,563 @@ public final class BigNatOps {
     return c;
   }
 
+  // --------------------------------- W9-1 limb-direct Integer/Natural core
+  //
+  // Zero-BigInteger fast paths for boxed {@code Integer}/{@code Natural}
+  // arithmetic over evaluated constructors. The {@code IS}/{@code NS} 64-bit
+  // legs in each worker stay first; the helpers below serve every shape with
+  // at least one {@code IP}/{@code IN}/{@code NB} limb array, plus the
+  // {@code |a| < |b|} (and {@code |a| == |b|}, subtract-once) magnitude
+  // shortcuts that dominate {@code bignum-arith-show} (a 512-byte modulus
+  // decoded through {@code BigInteger} on every reduction).
+  //
+  // <p>Refusal parity: {@link #intView} and {@link #natView} accept exactly
+  // what {@link #integerValue} and {@link #naturalValue} accept (same tags,
+  // same {@link ByteArray} shape, same zero-magnitude refusal) without
+  // allocating. Charging parity: {@link #packSignedLimbs} and
+  // {@link #packUnsignedLimbs} charge exactly one constructor like
+  // {@link #packInteger} and {@link #packNatural}; shortcut legs returning an
+  // already-canonical input {@link Con} charge nothing.
+
+  /** W9-1: an evaluated {@code Integer} operand as sign plus unsigned magnitude. */
+  private static final class IntView {
+    final int sign;
+    final boolean small;
+    final long u;
+    final ByteArray limbs;
+    final int eff;
+    final int rawLen;
+    final Con con;
+
+    IntView(int sign, boolean small, long u, ByteArray limbs, int eff, int rawLen, Con con) {
+      this.sign = sign;
+      this.small = small;
+      this.u = u;
+      this.limbs = limbs;
+      this.eff = eff;
+      this.rawLen = rawLen;
+      this.con = con;
+    }
+  }
+
+  /**
+   * W9-1: zero-{@code BigInteger} view of an evaluated {@code Integer}
+   * {@link Con}; {@code null} for every shape {@link #integerValue} refuses
+   * (wrong tag, non-{@code ByteArray} payload, ragged byte length, or a zero
+   * magnitude, which the canonical {@code IP}/{@code IN} never carries).
+   */
+  private static IntView intView(Con c) {
+    if (c == null || c.info == null) {
+      return null;
+    }
+    if (c instanceof Con.W1 w) {
+      if (c.info.tag != 1) {
+        return null;
+      }
+      long x = w.w0;
+      int sign = Long.signum(x);
+      long u = sign >= 0 ? x : (x == Long.MIN_VALUE ? Long.MIN_VALUE : -x);
+      return new IntView(sign, true, u, null, 0, 0, c);
+    }
+    if (c instanceof Con.R1 r) {
+      int tag = c.info.tag;
+      if ((tag != 2 && tag != 3) || !(r.r0 instanceof ByteArray ba)) {
+        return null;
+      }
+      if (ba.length() == 0 || (ba.length() & 7) != 0) {
+        return null;
+      }
+      int raw = ba.length() >>> 3;
+      int eff = effLen(ba, raw);
+      if (eff == 0) {
+        return null;
+      }
+      int sign = tag == 2 ? 1 : -1;
+      if (eff == 1) {
+        return new IntView(sign, true, ba.readInt64(0), null, eff, raw, c);
+      }
+      return new IntView(sign, false, 0L, ba, eff, raw, c);
+    }
+    return null;
+  }
+
+  /** W9-1: an evaluated {@code Natural} operand as unsigned magnitude. */
+  private static final class NatView {
+    final boolean small;
+    final long u;
+    final ByteArray limbs;
+    final int eff;
+    final int rawLen;
+    final Con con;
+
+    NatView(boolean small, long u, ByteArray limbs, int eff, int rawLen, Con con) {
+      this.small = small;
+      this.u = u;
+      this.limbs = limbs;
+      this.eff = eff;
+      this.rawLen = rawLen;
+      this.con = con;
+    }
+  }
+
+  /**
+   * W9-1: zero-{@code BigInteger} view of an evaluated {@code Natural}
+   * {@link Con}; {@code null} for every shape {@link #naturalValue} refuses.
+   */
+  private static NatView natView(Con c) {
+    if (c == null || c.info == null) {
+      return null;
+    }
+    if (c instanceof Con.W1 w) {
+      if (c.info.tag != 1) {
+        return null;
+      }
+      return new NatView(true, w.w0, null, 0, 0, c);
+    }
+    if (c instanceof Con.R1 r) {
+      if (c.info.tag != 2 || !(r.r0 instanceof ByteArray ba)) {
+        return null;
+      }
+      if (ba.length() == 0 || (ba.length() & 7) != 0) {
+        return null;
+      }
+      int raw = ba.length() >>> 3;
+      int eff = effLen(ba, raw);
+      if (eff == 0) {
+        return null;
+      }
+      if (eff == 1) {
+        return new NatView(true, ba.readInt64(0), null, eff, raw, c);
+      }
+      return new NatView(false, 0L, ba, eff, raw, c);
+    }
+    return null;
+  }
+
+  /** Trimmed limb count of a raw {@link ByteArray} ({@code n} raw limbs). */
+  private static int effLen(ByteArray ba, int n) {
+    while (n > 0 && ba.readInt64((n - 1) << 3) == 0L) {
+      n--;
+    }
+    return n;
+  }
+
+  /** Unsigned {@code |a|} vs {@code |b|}: {@code -1}/{@code 0}/{@code 1}. */
+  private static int compareMag(boolean aSmall, long au, ByteArray aBa, int aEff,
+      boolean bSmall, long bu, ByteArray bBa, int bEff) {
+    if (aSmall && bSmall) {
+      return Long.compareUnsigned(au, bu);
+    }
+    if (aSmall) {
+      return -1;
+    }
+    if (bSmall) {
+      return 1;
+    }
+    if (aEff != bEff) {
+      return aEff < bEff ? -1 : 1;
+    }
+    for (int i = aEff - 1; i >= 0; i--) {
+      int c = Long.compareUnsigned(aBa.readInt64(i << 3), bBa.readInt64(i << 3));
+      if (c != 0) {
+        return c;
+      }
+    }
+    return 0;
+  }
+
+  /** Unsigned magnitude limbs of an {@link IntView} (trimmed, zero is empty). */
+  private static long[] magLimbsInt(IntView v) {
+    if (v.small) {
+      if (v.sign == 0) {
+        return new long[0];
+      }
+      return new long[]{v.u};
+    }
+    long[] out = new long[v.eff];
+    for (int i = 0; i < v.eff; i++) {
+      out[i] = v.limbs.readInt64(i << 3);
+    }
+    return out;
+  }
+
+  /** Unsigned magnitude limbs of a {@link NatView} (trimmed, zero is empty). */
+  private static long[] magLimbsNat(NatView v) {
+    if (v.small) {
+      if (v.u == 0L) {
+        return new long[0];
+      }
+      return new long[]{v.u};
+    }
+    long[] out = new long[v.eff];
+    for (int i = 0; i < v.eff; i++) {
+      out[i] = v.limbs.readInt64(i << 3);
+    }
+    return out;
+  }
+
+  /** Unsigned multi-limb addition (mirrors {@link #bigNatAdd}). */
+  private static long[] addMag(long[] a, long[] b) {
+    int n = Math.max(a.length, b.length);
+    if (n == 0) {
+      return new long[0];
+    }
+    long[] out = new long[n + 1];
+    long carry = 0;
+    for (int i = 0; i < n; i++) {
+      long x = i < a.length ? a[i] : 0L;
+      long y = i < b.length ? b[i] : 0L;
+      long s = x + y;
+      long c = Long.compareUnsigned(s, x) < 0 ? 1L : 0L;
+      s += carry;
+      c += Long.compareUnsigned(s, carry) < 0 ? 1L : 0L;
+      out[i] = s;
+      carry = c;
+    }
+    out[n] = carry;
+    return out;
+  }
+
+  /** Unsigned multi-limb subtraction, requires {@code a >= b}. */
+  private static long[] subMag(long[] a, long[] b) {
+    long[] out = new long[a.length];
+    long borrow = 0;
+    for (int i = 0; i < a.length; i++) {
+      long y = i < b.length ? b[i] : 0L;
+      long s = a[i] - y - borrow;
+      borrow = Long.compareUnsigned(a[i], y) < 0 || (borrow != 0L && a[i] - y == 0L) ? 1L : 0L;
+      out[i] = s;
+    }
+    return out;
+  }
+
+  /** One freshly allocated {@code IS} cell. */
+  private static Con newIS(Fiber f, long x, Info infoIS) {
+    Con c = new Con.W1(infoIS, x);
+    chargeCon(f, infoIS);
+    return c;
+  }
+
+  /** One freshly allocated {@code NS} cell. */
+  private static Con newNS(Fiber f, long x, Info infoNS) {
+    Con c = new Con.W1(infoNS, x);
+    chargeCon(f, infoNS);
+    return c;
+  }
+
+  /**
+   * W9-1: canonical {@code Integer} for {@code sign} plus unsigned magnitude
+   * limbs (trimmed here). Exactly mirrors {@link #packInteger}: zero is
+   * {@code IS(0)}, magnitudes fitting the signed 64-bit range are
+   * {@code IS} (including {@code -2^63} as {@code IS(Long.MIN_VALUE)}),
+   * anything larger is {@code IP}/{@code IN}.
+   */
+  private static Con packSignedLimbs(Fiber f, int sign, long[] mag,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int eff = mag.length;
+    while (eff > 0 && mag[eff - 1] == 0L) {
+      eff--;
+    }
+    if (eff == 0 || sign == 0) {
+      return newIS(f, 0L, infoIS);
+    }
+    if (eff == 1) {
+      long m = mag[0];
+      if (sign > 0) {
+        if (m >= 0L) {
+          return newIS(f, m, infoIS);
+        }
+      } else {
+        if (m == Long.MIN_VALUE) {
+          return newIS(f, Long.MIN_VALUE, infoIS);
+        }
+        if (m > 0L) {
+          return newIS(f, -m, infoIS);
+        }
+      }
+      Info use = sign > 0 ? infoIP : infoIN;
+      Con c = new Con.R1(use, pack(mag, 1));
+      chargeCon(f, use);
+      return c;
+    }
+    Info use = sign > 0 ? infoIP : infoIN;
+    Con c = new Con.R1(use, pack(mag, eff));
+    chargeCon(f, use);
+    return c;
+  }
+
+  /**
+   * W9-1: canonical {@code Natural} for unsigned magnitude limbs (trimmed
+   * here). Exactly mirrors {@link #packNatural}: values fitting 64 bits are
+   * {@code NS}, anything larger is {@code NB}.
+   */
+  private static Con packUnsignedLimbs(Fiber f, long[] mag, Info infoNS, Info infoNB) {
+    int eff = mag.length;
+    while (eff > 0 && mag[eff - 1] == 0L) {
+      eff--;
+    }
+    if (eff <= 1) {
+      return newNS(f, eff == 0 ? 0L : mag[0], infoNS);
+    }
+    Con c = new Con.R1(infoNB, pack(mag, eff));
+    chargeCon(f, infoNB);
+    return c;
+  }
+
+  /**
+   * W9-1: true when the view is already canonical, so a shortcut remainder
+   * may return the input {@link Con} itself. {@code IS} is always canonical;
+   * a single-limb {@code IP} is canonical only when trimmed and at or above
+   * {@code 2^63}, a single-limb {@code IN} only when trimmed and strictly
+   * above {@code 2^63} (both encode a value the {@code IS} range cannot
+   * hold); wider {@code IP}/{@code IN} values are canonical when trimmed.
+   */
+  private static boolean isCanonicalInt(IntView v) {
+    if (v.rawLen == 0) {
+      return true;
+    }
+    if (v.small) {
+      if (v.rawLen != 1) {
+        return false;
+      }
+      if (v.sign > 0) {
+        return Long.compareUnsigned(v.u, Long.MIN_VALUE) >= 0;
+      }
+      return Long.compareUnsigned(v.u, Long.MIN_VALUE) > 0;
+    }
+    return v.rawLen == v.eff;
+  }
+
+  /**
+   * W9-1: canonical-input check for {@link NatView}: {@code NS} is always
+   * canonical; a single live {@code NB} limb belongs in {@code NS}, so only
+   * trimmed multi-limb values qualify.
+   */
+  private static boolean isCanonicalNat(NatView v) {
+    if (v.rawLen == 0) {
+      return true;
+    }
+    if (v.small) {
+      return false;
+    }
+    return v.rawLen == v.eff;
+  }
+
+  /** W9-1: caller needs only the quotient slot of a shortcut pair. */
+  private static final int NEED_Q = 1;
+
+  /** W9-1: caller needs only the remainder slot of a shortcut pair. */
+  private static final int NEED_R = 2;
+
+  /**
+   * W9-1: truncating {@code (|a| vs |b|)} shortcut, or {@code null} to use
+   * the {@code BigInteger} leg. Returns {@code [quot, rem]} with only the
+   * {@code need} slots filled. Never touches registers or charges on the
+   * {@code null} path, and charges exactly the installed slots on success:
+   * the quotient is a fresh {@code IS}; the remainder reuses the canonical
+   * input {@code Con} (uncharged) when {@code rem == a}, else is fresh and
+   * canonical.
+   */
+  private static Con[] truncShort(Fiber f, IntView a, IntView b, int need,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (b.sign == 0) {
+      return null;
+    }
+    int cmp = compareMag(a.small, a.u, a.limbs, a.eff, b.small, b.u, b.limbs, b.eff);
+    if (cmp < 0) {
+      Con r = null;
+      if ((need & NEED_R) != 0) {
+        if (!isCanonicalInt(a)) {
+          return null;
+        }
+        r = a.con;
+      }
+      Con q = (need & NEED_Q) != 0 ? newIS(f, 0L, infoIS) : null;
+      return new Con[]{q, r};
+    }
+    if (cmp == 0) {
+      Con q = (need & NEED_Q) != 0 ? newIS(f, a.sign == b.sign ? 1L : -1L, infoIS) : null;
+      Con r = (need & NEED_R) != 0 ? newIS(f, 0L, infoIS) : null;
+      return new Con[]{q, r};
+    }
+    if (a.sign > 0 && b.sign > 0) {
+      long[] ma = magLimbsInt(a);
+      long[] mb = magLimbsInt(b);
+      long[] d = subMag(ma, mb);
+      if (compareLimbs(d, effectiveLength(d, d.length), mb, effectiveLength(mb, mb.length)) < 0) {
+        Con q = (need & NEED_Q) != 0 ? newIS(f, 1L, infoIS) : null;
+        Con r = (need & NEED_R) != 0 ? packSignedLimbs(f, 1, d, infoIS, infoIP, infoIN) : null;
+        return new Con[]{q, r};
+      }
+    }
+    return null;
+  }
+
+  /**
+   * W9-1: flooring {@code (|a| vs |b|)} shortcut, or {@code null} to use the
+   * {@code BigInteger} leg. Returns {@code [div, mod]} with only the
+   * {@code need} slots filled. Same commit/charge discipline as
+   * {@link #truncShort}. Differing signs with {@code |a| < |b|} compute
+   * {@code div = -1} and {@code mod = b + a} from one limb subtraction;
+   * every other differing-sign or oversized shape falls through.
+   */
+  private static Con[] floorShort(Fiber f, IntView a, IntView b, int need,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (b.sign == 0) {
+      return null;
+    }
+    int cmp = compareMag(a.small, a.u, a.limbs, a.eff, b.small, b.u, b.limbs, b.eff);
+    if (cmp < 0) {
+      if (a.sign == 0) {
+        Con q = (need & NEED_Q) != 0 ? newIS(f, 0L, infoIS) : null;
+        Con r = (need & NEED_R) != 0 ? a.con : null;
+        return new Con[]{q, r};
+      }
+      if (a.sign == b.sign) {
+        Con r = null;
+        if ((need & NEED_R) != 0) {
+          if (!isCanonicalInt(a)) {
+            return null;
+          }
+          r = a.con;
+        }
+        Con q = (need & NEED_Q) != 0 ? newIS(f, 0L, infoIS) : null;
+        return new Con[]{q, r};
+      }
+      Con q = (need & NEED_Q) != 0 ? newIS(f, -1L, infoIS) : null;
+      Con r = null;
+      if ((need & NEED_R) != 0) {
+        long[] m = subMag(magLimbsInt(b), magLimbsInt(a));
+        r = packSignedLimbs(f, b.sign, m, infoIS, infoIP, infoIN);
+      }
+      return new Con[]{q, r};
+    }
+    if (cmp == 0) {
+      Con q = (need & NEED_Q) != 0 ? newIS(f, a.sign == b.sign ? 1L : -1L, infoIS) : null;
+      Con r = (need & NEED_R) != 0 ? newIS(f, 0L, infoIS) : null;
+      return new Con[]{q, r};
+    }
+    if (a.sign > 0 && b.sign > 0) {
+      long[] ma = magLimbsInt(a);
+      long[] mb = magLimbsInt(b);
+      long[] d = subMag(ma, mb);
+      if (compareLimbs(d, effectiveLength(d, d.length), mb, effectiveLength(mb, mb.length)) < 0) {
+        Con q = (need & NEED_Q) != 0 ? newIS(f, 1L, infoIS) : null;
+        Con r = (need & NEED_R) != 0 ? packSignedLimbs(f, 1, d, infoIS, infoIP, infoIN) : null;
+        return new Con[]{q, r};
+      }
+    }
+    return null;
+  }
+
+  /**
+   * W9-1: limb-direct {@code a + b} given evaluated views, or {@code null}
+   * when both operands are small (the {@code IS}+{@code IS} and
+   * {@code BigInteger} legs own them). Never touches registers or charges on
+   * the {@code null} path.
+   */
+  private static Con doAddLimbs(Fiber f, IntView a, IntView b,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (a.small && b.small) {
+      return null;
+    }
+    long[] ma = magLimbsInt(a);
+    long[] mb = magLimbsInt(b);
+    int sign;
+    long[] mag;
+    if (a.sign == 0) {
+      sign = b.sign;
+      mag = mb;
+    } else if (b.sign == 0) {
+      sign = a.sign;
+      mag = ma;
+    } else if (a.sign == b.sign) {
+      sign = a.sign;
+      mag = addMag(ma, mb);
+    } else {
+      int cmp = compareMag(a.small, a.u, a.limbs, a.eff, b.small, b.u, b.limbs, b.eff);
+      if (cmp == 0) {
+        return newIS(f, 0L, infoIS);
+      }
+      if (cmp > 0) {
+        sign = a.sign;
+        mag = subMag(ma, mb);
+      } else {
+        sign = b.sign;
+        mag = subMag(mb, ma);
+      }
+    }
+    return packSignedLimbs(f, sign, mag, infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * W9-1: limb-direct {@code a * b} given evaluated views, or {@code null}
+   * when both operands are small or either side exceeds the schoolbook cap
+   * (the {@code BigInteger} leg owns both). Never touches registers or
+   * charges on the {@code null} path.
+   */
+  private static Con tryMulLimbs(Fiber f, IntView a, IntView b,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (a.small && b.small) {
+      return null;
+    }
+    if (a.sign == 0 || b.sign == 0) {
+      return newIS(f, 0L, infoIS);
+    }
+    long[] ma = magLimbsInt(a);
+    long[] mb = magLimbsInt(b);
+    if (ma.length > SCHOOLBOOK_LIMB_CAP || mb.length > SCHOOLBOOK_LIMB_CAP) {
+      return null;
+    }
+    return packSignedLimbs(f, a.sign * b.sign, mulSchoolbook(ma, mb), infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * W9-1: {@code Natural} division shortcut ({@code [quot, rem]} with only
+   * the {@code need} slots filled), or {@code null} to use the
+   * {@code BigInteger} leg. Same commit/charge discipline as
+   * {@link #truncShort}: {@code quot} is fresh, {@code rem} reuses the
+   * canonical input {@link Con} (uncharged) when {@code rem == a}.
+   */
+  private static Con[] natDivShort(Fiber f, NatView a, NatView b, int need,
+      Info infoNS, Info infoNB) {
+    if (b.small && b.u == 0L) {
+      return null;
+    }
+    int cmp = compareMag(a.small, a.u, a.limbs, a.eff, b.small, b.u, b.limbs, b.eff);
+    if (cmp < 0) {
+      Con r = null;
+      if ((need & NEED_R) != 0) {
+        if (!isCanonicalNat(a)) {
+          return null;
+        }
+        r = a.con;
+      }
+      Con q = (need & NEED_Q) != 0 ? newNS(f, 0L, infoNS) : null;
+      return new Con[]{q, r};
+    }
+    if (cmp == 0) {
+      Con q = (need & NEED_Q) != 0 ? newNS(f, 1L, infoNS) : null;
+      Con r = (need & NEED_R) != 0 ? newNS(f, 0L, infoNS) : null;
+      return new Con[]{q, r};
+    }
+    long[] ma = magLimbsNat(a);
+    long[] mb = magLimbsNat(b);
+    long[] d = subMag(ma, mb);
+    if (compareLimbs(d, effectiveLength(d, d.length), mb, effectiveLength(mb, mb.length)) < 0) {
+      Con q = (need & NEED_Q) != 0 ? newNS(f, 1L, infoNS) : null;
+      Con r = (need & NEED_R) != 0 ? packUnsignedLimbs(f, d, infoNS, infoNB) : null;
+      return new Con[]{q, r};
+    }
+    return null;
+  }
+
   // ---------------------------------------------------------------- Integer
 
-  /** {@code integerAdd} with a 64-bit {@code IS}+{@code IS} fast path. */
+  /**
+   * {@code integerAdd} with a 64-bit {@code IS}+{@code IS} fast path and a
+   * W9-1 limb-direct leg for every shape with an {@code IP}/{@code IN} side.
+   */
   public static boolean integerAdd(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
@@ -1375,6 +1959,16 @@ public final class BigNatOps {
         // Fall through to BigInteger.
       }
     }
+    IntView va = intView(ca);
+    IntView vb = intView(cb);
+    if (va == null || vb == null) {
+      return false;
+    }
+    Con sum = doAddLimbs(f, va, vb, infoIS, infoIP, infoIN);
+    if (sum != null) {
+      f.r[0] = sum;
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -1384,7 +1978,10 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerSub} with a 64-bit {@code IS}-{@code IS} fast path. */
+  /**
+   * {@code integerSub} with a 64-bit {@code IS}-{@code IS} fast path and a
+   * W9-1 limb-direct leg for every shape with an {@code IP}/{@code IN} side.
+   */
   public static boolean integerSub(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
@@ -1401,6 +1998,17 @@ public final class BigNatOps {
         // Fall through to BigInteger.
       }
     }
+    IntView va = intView(ca);
+    IntView vb = intView(cb);
+    if (va == null || vb == null) {
+      return false;
+    }
+    IntView nb = new IntView(-vb.sign, vb.small, vb.u, vb.limbs, vb.eff, vb.rawLen, vb.con);
+    Con diff = doAddLimbs(f, va, nb, infoIS, infoIP, infoIN);
+    if (diff != null) {
+      f.r[0] = diff;
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -1410,7 +2018,11 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerMul} with a 64-bit {@code IS}*{@code IS} fast path. */
+  /**
+   * {@code integerMul} with a 64-bit {@code IS}*{@code IS} fast path and a
+   * W9-1 limb-direct leg (schoolbook at or below the cap) for every shape
+   * with an {@code IP}/{@code IN} side.
+   */
   public static boolean integerMul(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
@@ -1427,6 +2039,16 @@ public final class BigNatOps {
         // Fall through to BigInteger.
       }
     }
+    IntView va = intView(ca);
+    IntView vb = intView(cb);
+    if (va == null || vb == null) {
+      return false;
+    }
+    Con prod = tryMulLimbs(f, va, vb, infoIS, infoIP, infoIN);
+    if (prod != null) {
+      f.r[0] = prod;
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -1436,7 +2058,11 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerQuot} (truncation toward zero); {@code false} on divisor 0. */
+  /**
+   * {@code integerQuot} (truncation toward zero); {@code false} on divisor 0.
+   * W9-1 magnitude shortcut between the small leg and the
+   * {@code BigInteger} leg (zero decode of the 512-byte modulus).
+   */
   public static boolean integerQuot(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
@@ -1455,6 +2081,16 @@ public final class BigNatOps {
       }
       // MIN_VALUE / -1 overflows long: BigInteger yields IP(2^63).
     }
+    IntView va = intView(ca);
+    IntView vb = intView(cb);
+    if (va == null || vb == null) {
+      return false;
+    }
+    Con[] s = truncShort(f, va, vb, NEED_Q, infoIS, infoIP, infoIN);
+    if (s != null) {
+      f.r[0] = s[0];
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null || bv.signum() == 0) {
@@ -1464,7 +2100,11 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerRem} (truncation toward zero); {@code false} on divisor 0. */
+  /**
+   * {@code integerRem} (truncation toward zero); {@code false} on divisor 0.
+   * W9-1 magnitude shortcut between the small leg and the
+   * {@code BigInteger} leg (zero decode of the 512-byte modulus).
+   */
   public static boolean integerRem(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
@@ -1480,6 +2120,16 @@ public final class BigNatOps {
       f.r[0] = c;
       return true;
     }
+    IntView va = intView(ca);
+    IntView vb = intView(cb);
+    if (va == null || vb == null) {
+      return false;
+    }
+    Con[] s = truncShort(f, va, vb, NEED_R, infoIS, infoIP, infoIN);
+    if (s != null) {
+      f.r[0] = s[1];
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null || bv.signum() == 0) {
@@ -1489,7 +2139,11 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerDiv} (floor toward negative infinity); {@code false} on divisor 0. */
+  /**
+   * {@code integerDiv} (floor toward negative infinity); {@code false} on divisor 0.
+   * W9-1 magnitude shortcut between the small leg and the
+   * {@code BigInteger} leg (zero decode of the 512-byte modulus).
+   */
   public static boolean integerDiv(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
@@ -1508,6 +2162,16 @@ public final class BigNatOps {
       }
       // floor(-2^63 / -1) is 2^63: an IP, via BigInteger.
     }
+    IntView va = intView(ca);
+    IntView vb = intView(cb);
+    if (va == null || vb == null) {
+      return false;
+    }
+    Con[] s = floorShort(f, va, vb, NEED_Q, infoIS, infoIP, infoIN);
+    if (s != null) {
+      f.r[0] = s[0];
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null || bv.signum() == 0) {
@@ -1517,7 +2181,11 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerMod} (floor toward negative infinity); {@code false} on divisor 0. */
+  /**
+   * {@code integerMod} (floor toward negative infinity); {@code false} on divisor 0.
+   * W9-1 magnitude shortcut between the small leg and the
+   * {@code BigInteger} leg (zero decode of the 512-byte modulus).
+   */
   public static boolean integerMod(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
     Con ca = unwrapEvaluatedCon(a);
@@ -1531,6 +2199,16 @@ public final class BigNatOps {
       Con c = new Con.W1(infoIS, Math.floorMod(x, y));
       chargeCon(f, infoIS);
       f.r[0] = c;
+      return true;
+    }
+    IntView va = intView(ca);
+    IntView vb = intView(cb);
+    if (va == null || vb == null) {
+      return false;
+    }
+    Con[] s = floorShort(f, va, vb, NEED_R, infoIS, infoIP, infoIN);
+    if (s != null) {
+      f.r[0] = s[1];
       return true;
     }
     BigInteger av = integerValue(a);
@@ -1547,16 +2225,18 @@ public final class BigNatOps {
     return av.divideAndRemainder(bv);
   }
 
-  /** Flooring {@code (q, r)} pair for {@code div}/{@code mod}. */
+  /**
+   * Flooring {@code (q, r)} pair for {@code div}/{@code mod}. W9-1: adjusts
+   * the {@link BigInteger#divideAndRemainder} slots in place instead of
+   * allocating a second pair array.
+   */
   private static BigInteger[] divModFloor(BigInteger av, BigInteger bv) {
     BigInteger[] qr = av.divideAndRemainder(bv);
-    BigInteger q = qr[0];
-    BigInteger r = qr[1];
-    if (r.signum() != 0 && ((r.signum() < 0) != (bv.signum() < 0))) {
-      q = q.subtract(BigInteger.ONE);
-      r = r.add(bv);
+    if (qr[1].signum() != 0 && ((qr[1].signum() < 0) != (bv.signum() < 0))) {
+      qr[0] = qr[0].subtract(BigInteger.ONE);
+      qr[1] = qr[1].add(bv);
     }
-    return new BigInteger[] {q, r};
+    return qr;
   }
 
   private static BigInteger divFloor(BigInteger av, BigInteger bv) {
@@ -1569,7 +2249,8 @@ public final class BigNatOps {
 
   /**
    * {@code integerQuotRem#} (truncation): quotient in {@code f.r[0]},
-   * remainder in {@code f.r[1]}; {@code false} on divisor 0.
+   * remainder in {@code f.r[1]}; {@code false} on divisor 0. W9-1 magnitude
+   * shortcut between the small leg and the {@code BigInteger} leg.
    */
   public static boolean integerQuotRem(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
@@ -1591,6 +2272,17 @@ public final class BigNatOps {
         return true;
       }
     }
+    IntView va = intView(ca);
+    IntView vb = intView(cb);
+    if (va == null || vb == null) {
+      return false;
+    }
+    Con[] s = truncShort(f, va, vb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    if (s != null) {
+      f.r[0] = s[0];
+      f.r[1] = s[1];
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null || bv.signum() == 0) {
@@ -1604,7 +2296,8 @@ public final class BigNatOps {
 
   /**
    * {@code integerDivMod#} (floor): quotient in {@code f.r[0]}, remainder in
-   * {@code f.r[1]}; {@code false} on divisor 0.
+   * {@code f.r[1]}; {@code false} on divisor 0. W9-1 magnitude shortcut
+   * between the small leg and the {@code BigInteger} leg.
    */
   public static boolean integerDivMod(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
@@ -1625,6 +2318,17 @@ public final class BigNatOps {
         f.r[1] = r;
         return true;
       }
+    }
+    IntView va = intView(ca);
+    IntView vb = intView(cb);
+    if (va == null || vb == null) {
+      return false;
+    }
+    Con[] s = floorShort(f, va, vb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
+    if (s != null) {
+      f.r[0] = s[0];
+      f.r[1] = s[1];
+      return true;
     }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
@@ -2255,8 +2959,24 @@ public final class BigNatOps {
     return naturalSubUnsafe(f, a, b, infoNS, infoNB);
   }
 
-  /** {@code naturalMul}. */
+  /**
+   * {@code naturalMul}. W9-1: {@code NS} fast path when the unsigned product
+   * fits in 64 bits; otherwise the {@code NB} leg via {@code BigInteger}.
+   */
   public static boolean naturalMul(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      if (Math.unsignedMultiplyHigh(x, y) == 0L) {
+        Con c = new Con.W1(infoNS, x * y);
+        chargeCon(f, infoNS);
+        f.r[0] = c;
+        return true;
+      }
+      // Carries out of 64 bits: an NB, via BigInteger.
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2266,8 +2986,34 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalQuot}: {@code false} on divisor 0. */
+  /**
+   * {@code naturalQuot}: {@code false} on divisor 0. W9-1: {@code NS} fast
+   * path plus the magnitude shortcut (zero decode of a wide divisor).
+   */
   public static boolean naturalQuot(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      if (y == 0L) {
+        return false;
+      }
+      Con c = new Con.W1(infoNS, Long.divideUnsigned(x, y));
+      chargeCon(f, infoNS);
+      f.r[0] = c;
+      return true;
+    }
+    NatView va = natView(ca);
+    NatView vb = natView(cb);
+    if (va == null || vb == null) {
+      return false;
+    }
+    Con[] s = natDivShort(f, va, vb, NEED_Q, infoNS, infoNB);
+    if (s != null) {
+      f.r[0] = s[0];
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null || bv.signum() == 0) {
@@ -2277,8 +3023,34 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalRem}: {@code false} on divisor 0. */
+  /**
+   * {@code naturalRem}: {@code false} on divisor 0. W9-1: {@code NS} fast
+   * path plus the magnitude shortcut (zero decode of a wide divisor).
+   */
   public static boolean naturalRem(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      if (y == 0L) {
+        return false;
+      }
+      Con c = new Con.W1(infoNS, Long.remainderUnsigned(x, y));
+      chargeCon(f, infoNS);
+      f.r[0] = c;
+      return true;
+    }
+    NatView va = natView(ca);
+    NatView vb = natView(cb);
+    if (va == null || vb == null) {
+      return false;
+    }
+    Con[] s = natDivShort(f, va, vb, NEED_R, infoNS, infoNB);
+    if (s != null) {
+      f.r[0] = s[1];
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null || bv.signum() == 0) {
@@ -2290,9 +3062,37 @@ public final class BigNatOps {
 
   /**
    * {@code naturalQuotRem#}: quotient in {@code f.r[0]}, remainder in
-   * {@code f.r[1]}; {@code false} on divisor 0.
+   * {@code f.r[1]}; {@code false} on divisor 0. W9-1: {@code NS} fast path
+   * plus the magnitude shortcut (zero decode of a wide divisor).
    */
   public static boolean naturalQuotRem(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      if (y == 0L) {
+        return false;
+      }
+      Con q = new Con.W1(infoNS, Long.divideUnsigned(x, y));
+      chargeCon(f, infoNS);
+      Con r = new Con.W1(infoNS, Long.remainderUnsigned(x, y));
+      chargeCon(f, infoNS);
+      f.r[0] = q;
+      f.r[1] = r;
+      return true;
+    }
+    NatView va = natView(ca);
+    NatView vb = natView(cb);
+    if (va == null || vb == null) {
+      return false;
+    }
+    Con[] s = natDivShort(f, va, vb, NEED_Q | NEED_R, infoNS, infoNB);
+    if (s != null) {
+      f.r[0] = s[0];
+      f.r[1] = s[1];
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null || bv.signum() == 0) {
@@ -2686,12 +3486,14 @@ public final class BigNatOps {
   // --------------------------------------------- BigNat boxed comparisons
 
   /**
-   * {@code bigNatCompare} (boxed {@code Ordering}): canonical unsigned
-   * comparison of two {@code BigNat#} values.
+   * {@code bigNatCompare} (boxed {@code Ordering}): raw-limb comparison of two
+   * {@code BigNat#} values, exactly like {@code bigNatEq#} (D-158: the pinned
+   * STG body compares raw limb counts first, so the untrimmed {@code [0]}
+   * from {@code bigNatXorWord#} compares greater than {@code []}).
    */
   public static boolean bigNatCompare(
       Fiber f, ByteArray av, ByteArray bv, Object ltCon, Object eqCon, Object gtCon) {
-    int c = compareByteArrays(av, bv);
+    int c = compareRawLimbs(av, bv);
     f.r[0] = c < 0 ? ltCon : (c == 0 ? eqCon : gtCon);
     return true;
   }
@@ -2726,12 +3528,30 @@ public final class BigNatOps {
     return cell;
   }
 
-  /** Prepend the decimal digits of {@code digits} right-to-left onto {@code tail}. */
+  /**
+   * Prepend the decimal digits of {@code digits} right-to-left onto
+   * {@code tail}. W9-1: one cached {@code C#} closure per digit value per
+   * call (a 4096-bit {@code show} renders 1,234 digits, the T22671 sentinel
+   * 315,653) instead of one fresh {@code C#} allocation per digit. Every
+   * digit still charges one {@code C#} cell plus one {@code (:)} cell, so
+   * allocation parity with the unshared shape is exact; only the object
+   * count drops.
+   */
   private static Object prependDigits(
       Fiber f, String digits, Object tail, Info infoCons, Info infoChar) {
+    Con.W1[] cache = new Con.W1[10];
     Object out = tail;
     for (int i = digits.length() - 1; i >= 0; i--) {
-      out = consChar(f, digits.charAt(i), out, infoCons, infoChar);
+      int d = digits.charAt(i) - '0';
+      Con.W1 ch = cache[d];
+      if (ch == null) {
+        ch = new Con.W1(infoChar, (long) ('0' + d));
+        cache[d] = ch;
+      }
+      chargeCon(f, infoChar);
+      Con cell = new Con.R2(infoCons, ch, out);
+      chargeCon(f, infoCons);
+      out = cell;
     }
     return out;
   }
