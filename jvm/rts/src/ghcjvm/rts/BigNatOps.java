@@ -1275,13 +1275,24 @@ public final class BigNatOps {
     return null;
   }
 
-  /** Evaluated {@code IS} payload, or {@code null} when not an {@code IS}. */
-  private static Long isPayload(Object obj) {
-    Con c = unwrapEvaluatedCon(obj);
-    if (c instanceof Con.W1 w && c.info != null && c.info.tag == 1) {
-      return w.w0;
-    }
-    return null;
+  /**
+   * PERF-WAVE W8-2: zero-boxing small-word probe. True when {@code c} is an
+   * evaluated {@code IS} (signed 64-bit) or {@code NS} (unsigned 64-bit)
+   * constructor: {@link Con.W1} with tag 1. Reads the payload via
+   * {@link #smallWord} without allocating a boxed {@link Long}. Only call
+   * with properly acquired evaluated indirections (see
+   * {@link #unwrapEvaluatedCon}): never forces an unevaluated {@link Thunk}.
+   */
+  private static boolean isSmallWord(Con c) {
+    return c instanceof Con.W1 && c.info != null && c.info.tag == 1;
+  }
+
+  /**
+   * PERF-WAVE W8-2: small-word payload for {@link #isSmallWord} constructors.
+   * Call only after {@link #isSmallWord} returned {@code true}.
+   */
+  private static long smallWord(Con c) {
+    return ((Con.W1) c).w0;
   }
 
   /** True when an {@code IP}/{@code IN}/{@code NB} limb array is oversized. */
@@ -1350,9 +1361,11 @@ public final class BigNatOps {
   /** {@code integerAdd} with a 64-bit {@code IS}+{@code IS} fast path. */
   public static boolean integerAdd(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
       try {
         Con c = new Con.W1(infoIS, Math.addExact(x, y));
         chargeCon(f, infoIS);
@@ -1374,9 +1387,11 @@ public final class BigNatOps {
   /** {@code integerSub} with a 64-bit {@code IS}-{@code IS} fast path. */
   public static boolean integerSub(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
       try {
         Con c = new Con.W1(infoIS, Math.subtractExact(x, y));
         chargeCon(f, infoIS);
@@ -1398,9 +1413,11 @@ public final class BigNatOps {
   /** {@code integerMul} with a 64-bit {@code IS}*{@code IS} fast path. */
   public static boolean integerMul(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
       try {
         Con c = new Con.W1(infoIS, Math.multiplyExact(x, y));
         chargeCon(f, infoIS);
@@ -1422,9 +1439,11 @@ public final class BigNatOps {
   /** {@code integerQuot} (truncation toward zero); {@code false} on divisor 0. */
   public static boolean integerQuot(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
       if (y == 0L) {
         return false;
       }
@@ -1448,9 +1467,11 @@ public final class BigNatOps {
   /** {@code integerRem} (truncation toward zero); {@code false} on divisor 0. */
   public static boolean integerRem(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
       if (y == 0L) {
         return false;
       }
@@ -1471,9 +1492,11 @@ public final class BigNatOps {
   /** {@code integerDiv} (floor toward negative infinity); {@code false} on divisor 0. */
   public static boolean integerDiv(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
       if (y == 0L) {
         return false;
       }
@@ -1497,9 +1520,11 @@ public final class BigNatOps {
   /** {@code integerMod} (floor toward negative infinity); {@code false} on divisor 0. */
   public static boolean integerMod(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
       if (y == 0L) {
         return false;
       }
@@ -1548,9 +1573,11 @@ public final class BigNatOps {
    */
   public static boolean integerQuotRem(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
       if (y == 0L) {
         return false;
       }
@@ -1581,9 +1608,11 @@ public final class BigNatOps {
    */
   public static boolean integerDivMod(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
       if (y == 0L) {
         return false;
       }
@@ -1638,9 +1667,21 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerAnd}: two's-complement infinite bitwise AND. */
+  /**
+   * {@code integerAnd}: two's-complement infinite bitwise AND. PERF-WAVE
+   * W8-2: {@code IS} operands always stay in 64 bits, so the result is
+   * unconditionally {@code IS} (no {@link BigInteger} allocation).
+   */
   public static boolean integerAnd(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      Con c = new Con.W1(infoIS, smallWord(ca) & smallWord(cb));
+      chargeCon(f, infoIS);
+      f.r[0] = c;
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -1650,9 +1691,20 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerOr}: two's-complement infinite bitwise OR. */
+  /**
+   * {@code integerOr}: two's-complement infinite bitwise OR. PERF-WAVE
+   * W8-2: {@code IS} fast path, result always {@code IS}.
+   */
   public static boolean integerOr(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      Con c = new Con.W1(infoIS, smallWord(ca) | smallWord(cb));
+      chargeCon(f, infoIS);
+      f.r[0] = c;
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -1662,9 +1714,23 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerXor}: two's-complement infinite bitwise XOR. */
+  /**
+   * {@code integerXor}: two's-complement infinite bitwise XOR. PERF-WAVE
+   * W8-2: {@code IS} fast path, result always {@code IS}. This is the
+   * {@code tail-sum:integer-tail} hot loop (W8 profile): previously every
+   * iteration allocated two {@link BigInteger} operands plus the {@code xor}
+   * magnitude array; now only the charged {@code IS} result on {@code IS} inputs.
+   */
   public static boolean integerXor(
       Fiber f, Object a, Object b, Info infoIS, Info infoIP, Info infoIN) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      Con c = new Con.W1(infoIS, smallWord(ca) ^ smallWord(cb));
+      chargeCon(f, infoIS);
+      f.r[0] = c;
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -1674,8 +1740,22 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerNegate}. */
+  /**
+   * {@code integerNegate}. PERF-WAVE W8-2: {@code IS} fast path except
+   * {@code Long.MIN_VALUE}, which falls through so {@code +2^63} packs
+   * canonically as {@code IP}.
+   */
   public static boolean integerNegate(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
+    Con ca = unwrapEvaluatedCon(a);
+    if (isSmallWord(ca)) {
+      long x = smallWord(ca);
+      if (x != Long.MIN_VALUE) {
+        Con c = new Con.W1(infoIS, -x);
+        chargeCon(f, infoIS);
+        f.r[0] = c;
+        return true;
+      }
+    }
     BigInteger av = integerValue(a);
     if (av == null) {
       return false;
@@ -1684,8 +1764,22 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerAbs}. */
+  /**
+   * {@code integerAbs}. PERF-WAVE W8-2: {@code IS} fast path except
+   * {@code Long.MIN_VALUE}, which falls through so {@code +2^63} packs
+   * canonically as {@code IP} (never {@code IS(Long.MIN_VALUE)}).
+   */
   public static boolean integerAbs(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
+    Con ca = unwrapEvaluatedCon(a);
+    if (isSmallWord(ca)) {
+      long x = smallWord(ca);
+      if (x != Long.MIN_VALUE) {
+        Con c = new Con.W1(infoIS, x < 0L ? -x : x);
+        chargeCon(f, infoIS);
+        f.r[0] = c;
+        return true;
+      }
+    }
     BigInteger av = integerValue(a);
     if (av == null) {
       return false;
@@ -1694,8 +1788,18 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerSignum}: {@code -1}, {@code 0} or {@code 1} as {@code IS}. */
+  /**
+   * {@code integerSignum}: {@code -1}, {@code 0} or {@code 1} as {@code IS}.
+   * PERF-WAVE W8-2: {@code IS} fast path without {@link BigInteger}.
+   */
   public static boolean integerSignum(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
+    Con ca = unwrapEvaluatedCon(a);
+    if (isSmallWord(ca)) {
+      Con c = new Con.W1(infoIS, Long.signum(smallWord(ca)));
+      chargeCon(f, infoIS);
+      f.r[0] = c;
+      return true;
+    }
     BigInteger av = integerValue(a);
     if (av == null) {
       return false;
@@ -1704,8 +1808,19 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerComplement}: two's-complement infinite bitwise NOT. */
+  /**
+   * {@code integerComplement}: two's-complement infinite bitwise NOT.
+   * PERF-WAVE W8-2: {@code IS} fast path; {@code ~x} always fits in a
+   * signed 64-bit word (even {@code ~Long.MIN_VALUE == Long.MAX_VALUE}).
+   */
   public static boolean integerComplement(Fiber f, Object a, Info infoIS, Info infoIP, Info infoIN) {
+    Con ca = unwrapEvaluatedCon(a);
+    if (isSmallWord(ca)) {
+      Con c = new Con.W1(infoIS, ~smallWord(ca));
+      chargeCon(f, infoIS);
+      f.r[0] = c;
+      return true;
+    }
     BigInteger av = integerValue(a);
     if (av == null) {
       return false;
@@ -1726,12 +1841,25 @@ public final class BigNatOps {
 
   /**
    * {@code integerShiftL#}: arithmetic shift left; {@code false} when the
-   * unsigned shift count exceeds 65536.
+   * unsigned shift count exceeds 65536. PERF-WAVE W8-2: {@code IS} fast path
+   * when {@code 0 <= n < 64} and the round-trip {@code (x << n) >> n == x}
+   * proves the result fits in {@code IS}; otherwise falls through.
    */
   public static boolean integerShiftL(
       Fiber f, Object a, long n, Info infoIS, Info infoIP, Info infoIN) {
     if (Long.compareUnsigned(n, 65536L) > 0) {
       return false;
+    }
+    Con ca = unwrapEvaluatedCon(a);
+    if (isSmallWord(ca) && n >= 0L && n < 64L) {
+      long x = smallWord(ca);
+      long r = x << n;
+      if ((r >> n) == x) {
+        Con c = new Con.W1(infoIS, r);
+        chargeCon(f, infoIS);
+        f.r[0] = c;
+        return true;
+      }
     }
     BigInteger av = integerValue(a);
     if (av == null) {
@@ -1743,12 +1871,23 @@ public final class BigNatOps {
 
   /**
    * {@code integerShiftR#}: arithmetic shift right (floor for negatives);
-   * {@code false} when the unsigned shift count exceeds 65536.
+   * {@code false} when the unsigned shift count exceeds 65536. PERF-WAVE
+   * W8-2: {@code IS} fast path (arithmetic {@code >>} for {@code n < 64},
+   * sign extension {@code -1}/{@code 0} beyond); always {@code IS}.
    */
   public static boolean integerShiftR(
       Fiber f, Object a, long n, Info infoIS, Info infoIP, Info infoIN) {
     if (Long.compareUnsigned(n, 65536L) > 0) {
       return false;
+    }
+    Con ca = unwrapEvaluatedCon(a);
+    if (isSmallWord(ca)) {
+      long x = smallWord(ca);
+      long r = n < 64L ? x >> n : (x < 0L ? -1L : 0L);
+      Con c = new Con.W1(infoIS, r);
+      chargeCon(f, infoIS);
+      f.r[0] = c;
+      return true;
     }
     BigInteger av = integerValue(a);
     if (av == null) {
@@ -1760,10 +1899,10 @@ public final class BigNatOps {
 
   /** {@code integerEq#}: {@code Int#} {@code 1}/{@code 0} in {@code f.w[0]}. */
   public static boolean integerEq(Fiber f, Object a, Object b) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
-      f.w[0] = x.longValue() == y.longValue() ? 1L : 0L;
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.w[0] = smallWord(ca) == smallWord(cb) ? 1L : 0L;
       return true;
     }
     BigInteger av = integerValue(a);
@@ -1777,10 +1916,10 @@ public final class BigNatOps {
 
   /** {@code integerNe#}. */
   public static boolean integerNe(Fiber f, Object a, Object b) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
-      f.w[0] = x.longValue() != y.longValue() ? 1L : 0L;
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.w[0] = smallWord(ca) != smallWord(cb) ? 1L : 0L;
       return true;
     }
     BigInteger av = integerValue(a);
@@ -1794,10 +1933,10 @@ public final class BigNatOps {
 
   /** {@code integerLt#}. */
   public static boolean integerLt(Fiber f, Object a, Object b) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
-      f.w[0] = x < y ? 1L : 0L;
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.w[0] = smallWord(ca) < smallWord(cb) ? 1L : 0L;
       return true;
     }
     BigInteger av = integerValue(a);
@@ -1811,10 +1950,10 @@ public final class BigNatOps {
 
   /** {@code integerLe#}. */
   public static boolean integerLe(Fiber f, Object a, Object b) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
-      f.w[0] = x <= y ? 1L : 0L;
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.w[0] = smallWord(ca) <= smallWord(cb) ? 1L : 0L;
       return true;
     }
     BigInteger av = integerValue(a);
@@ -1828,10 +1967,10 @@ public final class BigNatOps {
 
   /** {@code integerGt#}. */
   public static boolean integerGt(Fiber f, Object a, Object b) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
-      f.w[0] = x > y ? 1L : 0L;
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.w[0] = smallWord(ca) > smallWord(cb) ? 1L : 0L;
       return true;
     }
     BigInteger av = integerValue(a);
@@ -1845,10 +1984,10 @@ public final class BigNatOps {
 
   /** {@code integerGe#}. */
   public static boolean integerGe(Fiber f, Object a, Object b) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
-    if (x != null && y != null) {
-      f.w[0] = x >= y ? 1L : 0L;
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.w[0] = smallWord(ca) >= smallWord(cb) ? 1L : 0L;
       return true;
     }
     BigInteger av = integerValue(a);
@@ -1860,8 +1999,19 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerEq} (boxed {@code Bool}). */
+  /**
+   * {@code integerEq} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast
+   * path compares primitives with zero allocation. Mixed {@code IS} vs
+   * {@code IP}/{@code IN} deliberately falls through to {@link #integerValue}
+   * so malformed-limb validation stays exact.
+   */
   public static boolean integerEqBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.r[0] = smallWord(ca) == smallWord(cb) ? trueCon : falseCon;
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -1871,8 +2021,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerNe} (boxed {@code Bool}). */
+  /** {@code integerNe} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. */
   public static boolean integerNeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.r[0] = smallWord(ca) != smallWord(cb) ? trueCon : falseCon;
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -1882,8 +2038,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerLt} (boxed {@code Bool}). */
+  /** {@code integerLt} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. */
   public static boolean integerLtBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.r[0] = smallWord(ca) < smallWord(cb) ? trueCon : falseCon;
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -1893,8 +2055,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerLe} (boxed {@code Bool}). */
+  /** {@code integerLe} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. */
   public static boolean integerLeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.r[0] = smallWord(ca) <= smallWord(cb) ? trueCon : falseCon;
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -1904,8 +2072,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerGt} (boxed {@code Bool}). */
+  /** {@code integerGt} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. */
   public static boolean integerGtBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.r[0] = smallWord(ca) > smallWord(cb) ? trueCon : falseCon;
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -1915,8 +2089,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerGe} (boxed {@code Bool}). */
+  /** {@code integerGe} (boxed {@code Bool}). PERF-WAVE W8-2: {@code IS} fast path. */
   public static boolean integerGeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.r[0] = smallWord(ca) >= smallWord(cb) ? trueCon : falseCon;
+      return true;
+    }
     BigInteger av = integerValue(a);
     BigInteger bv = integerValue(b);
     if (av == null || bv == null) {
@@ -1929,11 +2109,11 @@ public final class BigNatOps {
   /** {@code integerCompare} (boxed {@code Ordering}). */
   public static boolean integerCompare(
       Fiber f, Object a, Object b, Object ltCon, Object eqCon, Object gtCon) {
-    Long x = isPayload(a);
-    Long y = isPayload(b);
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
     int c;
-    if (x != null && y != null) {
-      c = Long.compare(x, y);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      c = Long.compare(smallWord(ca), smallWord(cb));
     } else {
       BigInteger av = integerValue(a);
       BigInteger bv = integerValue(b);
@@ -1946,8 +2126,17 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerToInt#}: low 64 bits, reinterpreted signed. */
+  /**
+   * {@code integerToInt#}: low 64 bits, reinterpreted signed. PERF-WAVE
+   * W8-2: {@code IS} fast path ({@code BigInteger.valueOf(x).longValue()}
+   * round-trips to {@code x} exactly).
+   */
   public static boolean integerToInt(Fiber f, Object a) {
+    Con ca = unwrapEvaluatedCon(a);
+    if (isSmallWord(ca)) {
+      f.w[0] = smallWord(ca);
+      return true;
+    }
     BigInteger av = integerValue(a);
     if (av == null) {
       return false;
@@ -1956,8 +2145,16 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code integerToWord#}: low 64 bits. */
+  /**
+   * {@code integerToWord#}: low 64 bits. PERF-WAVE W8-2: {@code IS} fast
+   * path (identical low-64-bit parity to {@link #integerToInt}).
+   */
   public static boolean integerToWord(Fiber f, Object a) {
+    Con ca = unwrapEvaluatedCon(a);
+    if (isSmallWord(ca)) {
+      f.w[0] = smallWord(ca);
+      return true;
+    }
     BigInteger av = integerValue(a);
     if (av == null) {
       return false;
@@ -1993,8 +2190,26 @@ public final class BigNatOps {
 
   // ---------------------------------------------------------------- Natural
 
-  /** {@code naturalAdd}. */
+  /**
+   * {@code naturalAdd}. PERF-WAVE W8-2: {@code NS} fast path when the
+   * unsigned sum carries out of 64 bits nowhere
+   * ({@code compareUnsigned(r, x) >= 0}); otherwise falls through to
+   * {@code NB}. Refusal behavior is unchanged.
+   */
   public static boolean naturalAdd(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      long r = x + y;
+      if (Long.compareUnsigned(r, x) >= 0) {
+        Con c = new Con.W1(infoNS, r);
+        chargeCon(f, infoNS);
+        f.r[0] = c;
+        return true;
+      }
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2006,8 +2221,23 @@ public final class BigNatOps {
 
   /**
    * {@code naturalSubUnsafe}: {@code false} when {@code x < y} so STG raises.
+   * PERF-WAVE W8-2: {@code NS} fast path with the exact same unsigned
+   * underflow refusal; the surviving difference always fits in {@code NS}.
    */
   public static boolean naturalSubUnsafe(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      long x = smallWord(ca);
+      long y = smallWord(cb);
+      if (Long.compareUnsigned(x, y) < 0) {
+        return false;
+      }
+      Con c = new Con.W1(infoNS, x - y);
+      chargeCon(f, infoNS);
+      f.r[0] = c;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null || av.compareTo(bv) < 0) {
@@ -2102,8 +2332,19 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalAnd}. */
+  /**
+   * {@code naturalAnd}. PERF-WAVE W8-2: {@code NS} fast path; unsigned
+   * 64-bit {@code AND} always fits in {@code NS}.
+   */
   public static boolean naturalAnd(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      Con c = new Con.W1(infoNS, smallWord(ca) & smallWord(cb));
+      chargeCon(f, infoNS);
+      f.r[0] = c;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2113,8 +2354,19 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalOr}. */
+  /**
+   * {@code naturalOr}. PERF-WAVE W8-2: {@code NS} fast path; unsigned
+   * 64-bit {@code OR} always fits in {@code NS}.
+   */
   public static boolean naturalOr(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      Con c = new Con.W1(infoNS, smallWord(ca) | smallWord(cb));
+      chargeCon(f, infoNS);
+      f.r[0] = c;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2124,8 +2376,19 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalXor}. */
+  /**
+   * {@code naturalXor}. PERF-WAVE W8-2: {@code NS} fast path; unsigned
+   * 64-bit {@code XOR} always fits in {@code NS}.
+   */
   public static boolean naturalXor(Fiber f, Object a, Object b, Info infoNS, Info infoNB) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      Con c = new Con.W1(infoNS, smallWord(ca) ^ smallWord(cb));
+      chargeCon(f, infoNS);
+      f.r[0] = c;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2187,8 +2450,17 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalEq#}: {@code 1}/{@code 0} in {@code f.w[0]}. */
+  /**
+   * {@code naturalEq#}: {@code 1}/{@code 0} in {@code f.w[0]}. PERF-WAVE
+   * W8-2: {@code NS} fast path via unsigned 64-bit comparison.
+   */
   public static boolean naturalEq(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.w[0] = smallWord(ca) == smallWord(cb) ? 1L : 0L;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2198,8 +2470,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalNe#}. */
+  /** {@code naturalNe#}. PERF-WAVE W8-2: {@code NS} fast path. */
   public static boolean naturalNe(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.w[0] = smallWord(ca) != smallWord(cb) ? 1L : 0L;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2209,8 +2487,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalLt#}. */
+  /** {@code naturalLt#}. PERF-WAVE W8-2: {@code NS} fast path. */
   public static boolean naturalLt(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.w[0] = Long.compareUnsigned(smallWord(ca), smallWord(cb)) < 0 ? 1L : 0L;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2220,8 +2504,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalLe#}. */
+  /** {@code naturalLe#}. PERF-WAVE W8-2: {@code NS} fast path. */
   public static boolean naturalLe(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.w[0] = Long.compareUnsigned(smallWord(ca), smallWord(cb)) <= 0 ? 1L : 0L;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2231,8 +2521,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalGt#}. */
+  /** {@code naturalGt#}. PERF-WAVE W8-2: {@code NS} fast path. */
   public static boolean naturalGt(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.w[0] = Long.compareUnsigned(smallWord(ca), smallWord(cb)) > 0 ? 1L : 0L;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2242,8 +2538,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalGe#}. */
+  /** {@code naturalGe#}. PERF-WAVE W8-2: {@code NS} fast path. */
   public static boolean naturalGe(Fiber f, Object a, Object b) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.w[0] = Long.compareUnsigned(smallWord(ca), smallWord(cb)) >= 0 ? 1L : 0L;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2253,8 +2555,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalEq} (boxed {@code Bool}). */
+  /** {@code naturalEq} (boxed {@code Bool}). PERF-WAVE W8-2: {@code NS} fast path. */
   public static boolean naturalEqBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.r[0] = smallWord(ca) == smallWord(cb) ? trueCon : falseCon;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2264,8 +2572,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalNe} (boxed {@code Bool}). */
+  /** {@code naturalNe} (boxed {@code Bool}). PERF-WAVE W8-2: {@code NS} fast path. */
   public static boolean naturalNeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.r[0] = smallWord(ca) != smallWord(cb) ? trueCon : falseCon;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2275,8 +2589,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalLt} (boxed {@code Bool}). */
+  /** {@code naturalLt} (boxed {@code Bool}). PERF-WAVE W8-2: {@code NS} fast path. */
   public static boolean naturalLtBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.r[0] = Long.compareUnsigned(smallWord(ca), smallWord(cb)) < 0 ? trueCon : falseCon;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2286,8 +2606,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalLe} (boxed {@code Bool}). */
+  /** {@code naturalLe} (boxed {@code Bool}). PERF-WAVE W8-2: {@code NS} fast path. */
   public static boolean naturalLeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.r[0] = Long.compareUnsigned(smallWord(ca), smallWord(cb)) <= 0 ? trueCon : falseCon;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2297,8 +2623,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalGt} (boxed {@code Bool}). */
+  /** {@code naturalGt} (boxed {@code Bool}). PERF-WAVE W8-2: {@code NS} fast path. */
   public static boolean naturalGtBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.r[0] = Long.compareUnsigned(smallWord(ca), smallWord(cb)) > 0 ? trueCon : falseCon;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2308,8 +2640,14 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalGe} (boxed {@code Bool}). */
+  /** {@code naturalGe} (boxed {@code Bool}). PERF-WAVE W8-2: {@code NS} fast path. */
   public static boolean naturalGeBoxed(Fiber f, Object a, Object b, Object falseCon, Object trueCon) {
+    Con ca = unwrapEvaluatedCon(a);
+    Con cb = unwrapEvaluatedCon(b);
+    if (isSmallWord(ca) && isSmallWord(cb)) {
+      f.r[0] = Long.compareUnsigned(smallWord(ca), smallWord(cb)) >= 0 ? trueCon : falseCon;
+      return true;
+    }
     BigInteger av = naturalValue(a);
     BigInteger bv = naturalValue(b);
     if (av == null || bv == null) {
@@ -2319,8 +2657,16 @@ public final class BigNatOps {
     return true;
   }
 
-  /** {@code naturalToWord#}: low 64 bits. */
+  /**
+   * {@code naturalToWord#}: low 64 bits. PERF-WAVE W8-2: {@code NS} fast
+   * path (the word is the value; high-bit patterns round-trip unsigned).
+   */
   public static boolean naturalToWord(Fiber f, Object a) {
+    Con ca = unwrapEvaluatedCon(a);
+    if (isSmallWord(ca)) {
+      f.w[0] = smallWord(ca);
+      return true;
+    }
     BigInteger av = naturalValue(a);
     if (av == null) {
       return false;
