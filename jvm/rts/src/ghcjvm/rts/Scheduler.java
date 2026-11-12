@@ -389,6 +389,7 @@ public final class Scheduler implements Waker {
     // see). No-op when the sender has no other registration.
     if (sender != null && sender.lastThrowToWaitIndex != null) {
       sender.lastThrowToWaitIndex.removeSender(sender);
+      sender.lastThrowToWaitIndex = null;
     }
   }
 
@@ -2910,6 +2911,16 @@ public final class Scheduler implements Waker {
       java.util.List<Fiber> waiters = throwToWaitIndex.removeAll(target);
       if (waiters != null) {
         for (Fiber f : waiters) {
+          // Death-drain pointer hygiene: the drained edges are already gone
+          // from this index, so a sender with no remaining edge here must
+          // not keep pointing at it — including DONE or re-parked senders
+          // skipped below. A sender re-parked onto a newer wait in this
+          // same index keeps its pointer (hasSender); a sender whose live
+          // wait lives in another index is never touched.
+          if (f.lastThrowToWaitIndex == throwToWaitIndex
+              && !throwToWaitIndex.hasSender(f)) {
+            f.lastThrowToWaitIndex = null;
+          }
           // Parity with the legacy scan: never release the target itself,
           // never wake an already-DONE sender, and never wake a sender
           // whose live wait moved elsewhere (re-parked or cleared after
@@ -3010,6 +3021,13 @@ public final class Scheduler implements Waker {
           f.blockedOn = null;
           f.waitToken = null;
           f.state = FiberState.DONE;
+        } else if (f.lastThrowToWaitIndex != null) {
+          // DONE fibers skip wait settlement above, but a waiter that
+          // faulted while parked (skipped by the death drain's DONE filter)
+          // may still point at an index — prune it as well so no sender
+          // reference outlives its wait.
+          f.lastThrowToWaitIndex.removeSender(f);
+          f.lastThrowToWaitIndex = null;
         }
       }
       // All waits settle at once; no edge may outlive the waits it mirrors.

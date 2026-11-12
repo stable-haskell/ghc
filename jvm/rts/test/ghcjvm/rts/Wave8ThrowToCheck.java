@@ -62,6 +62,7 @@ public final class Wave8ThrowToCheck {
     reparkReplacementLeavesNoStale();
     genericFiberParkIndexesAndWakes();
     directPinClearBlockForAsync();
+    doneWaiterDeathAndShutdownClearsPointer();
     scalingRegression();
     System.out.println("wave8-throwto " + checks + " checks failures " + FAILURES.size());
     if (!FAILURES.isEmpty()) {
@@ -205,6 +206,10 @@ public final class Wave8ThrowToCheck {
       check("mixed: legacy direct pin released",
           legacy.blockedOn == null && legacy.state == FiberState.READY,
           "blockedOn=" + legacy.blockedOn + " state=" + legacy.state);
+      check("mixed: wait pointers cleared on death release",
+          a.lastThrowToWaitIndex == null && b.lastThrowToWaitIndex == null
+              && c.lastThrowToWaitIndex == null && legacy.lastThrowToWaitIndex == null,
+          "a=" + a.lastThrowToWaitIndex + " legacy=" + legacy.lastThrowToWaitIndex);
       check("mixed: index empty", s.throwToWaitIndex.isEmpty(),
           "size=" + s.throwToWaitIndex.size());
       check("mixed: target raised nothing on DONE", target.raised == null,
@@ -239,6 +244,9 @@ public final class Wave8ThrowToCheck {
           && req.state() == AsyncReq.State.REVOKED, "cr=" + cr + " state=" + req.state());
       check("revoke: edge cleaned at revoke", s.throwToWaitIndex.isEmpty(),
           "size=" + s.throwToWaitIndex.size());
+      check("revoke: wait pointer retained while still parked",
+          sender.lastThrowToWaitIndex == s.throwToWaitIndex,
+          "last=" + sender.lastThrowToWaitIndex);
       check("revoke: stale token LOST",
           blocker.cancel(sender, new Object()) == CancelResult.LOST, "");
       check("revoke: repeat cancel LOST",
@@ -255,6 +263,9 @@ public final class Wave8ThrowToCheck {
       check("revoke: sender released after death",
           sender.blockedOn == null && sender.state == FiberState.READY,
           "blockedOn=" + sender.blockedOn + " state=" + sender.state);
+      check("revoke: wait pointer cleared on release",
+          sender.lastThrowToWaitIndex == null,
+          "last=" + sender.lastThrowToWaitIndex);
     } finally {
       s.unbindCarrier(0);
     }
@@ -460,6 +471,9 @@ public final class Wave8ThrowToCheck {
       s.shutdown();
       check("shutdown: index cleared", s.throwToWaitIndex.isEmpty(),
           "size=" + s.throwToWaitIndex.size());
+      check("shutdown: wait pointer cleared",
+          sender.lastThrowToWaitIndex == null,
+          "last=" + sender.lastThrowToWaitIndex);
     } finally {
       try {
         s.unbindCarrier(0);
@@ -511,6 +525,10 @@ public final class Wave8ThrowToCheck {
           "xshutdown: sender settled",
           sender.blockedOn == null && sender.state == FiberState.DONE,
           "blockedOn=" + sender.blockedOn + " state=" + sender.state);
+      check(
+          "xshutdown: wait pointer cleared",
+          sender.lastThrowToWaitIndex == null,
+          "last=" + sender.lastThrowToWaitIndex);
       check(
           "xshutdown: foreign target untouched",
           target.state != FiberState.DONE,
@@ -587,6 +605,10 @@ public final class Wave8ThrowToCheck {
           "A=" + schedA.throwToWaitIndex.size()
               + " B=" + schedB.throwToWaitIndex.size()
               + " blockedOn=" + sender.blockedOn);
+      check(
+          "xrepark-arrange: wait pointer cleared on wake",
+          sender.lastThrowToWaitIndex == null,
+          "last=" + sender.lastThrowToWaitIndex);
       senderSched.unbindCarrier(0);
       senderSched.shutdown();
       check(
@@ -598,6 +620,10 @@ public final class Wave8ThrowToCheck {
           "xrepark-arrange: sender settled",
           sender.blockedOn == null && sender.state == FiberState.DONE,
           "blockedOn=" + sender.blockedOn + " state=" + sender.state);
+      check(
+          "xrepark-arrange: wait pointer cleared",
+          sender.lastThrowToWaitIndex == null,
+          "last=" + sender.lastThrowToWaitIndex);
     } finally {
       try {
         schedA.unbindCarrier(0);
@@ -839,6 +865,10 @@ public final class Wave8ThrowToCheck {
           "blockedOn=" + sender.blockedOn
               + " state=" + sender.state
               + " size=" + s.throwToWaitIndex.size());
+      check(
+          "overlap: stale cancel keeps newer wait pointer",
+          sender.lastThrowToWaitIndex == s.throwToWaitIndex,
+          "last=" + sender.lastThrowToWaitIndex);
       synchronized (RtsLock.LOCK) {
         target.state = FiberState.DONE;
       }
@@ -851,6 +881,10 @@ public final class Wave8ThrowToCheck {
           "overlap: index empty",
           s.throwToWaitIndex.isEmpty(),
           "size=" + s.throwToWaitIndex.size());
+      check(
+          "overlap: wait pointer cleared on death release",
+          sender.lastThrowToWaitIndex == null,
+          "last=" + sender.lastThrowToWaitIndex);
     } finally {
       s.unbindCarrier(0);
     }
@@ -895,6 +929,10 @@ public final class Wave8ThrowToCheck {
           "repark: sender released",
           sender.blockedOn == null && sender.state == FiberState.READY,
           "blockedOn=" + sender.blockedOn + " state=" + sender.state);
+      check(
+          "repark: wait pointer cleared on release",
+          sender.lastThrowToWaitIndex == null,
+          "last=" + sender.lastThrowToWaitIndex);
       check(
           "repark: old target clean after replacement completes",
           !s.throwToWaitIndex.hasWaiters(oldTarget),
@@ -951,6 +989,10 @@ public final class Wave8ThrowToCheck {
           sender.blockedOn == null && sender.state == FiberState.READY,
           "blockedOn=" + sender.blockedOn + " state=" + sender.state);
       check(
+          "genpark: wait pointer cleared on death release",
+          sender.lastThrowToWaitIndex == null,
+          "last=" + sender.lastThrowToWaitIndex);
+      check(
           "genpark: index empty",
           s.throwToWaitIndex.isEmpty(),
           "size=" + s.throwToWaitIndex.size());
@@ -993,8 +1035,76 @@ public final class Wave8ThrowToCheck {
           "direct: edge unlinked",
           s.throwToWaitIndex.isEmpty(),
           "size=" + s.throwToWaitIndex.size());
+      check(
+          "direct: wait pointer cleared on clearBlockForAsync",
+          sender.lastThrowToWaitIndex == null,
+          "last=" + sender.lastThrowToWaitIndex);
     } finally {
       s.unbindCarrier(0);
+    }
+  }
+
+  /**
+   * (+) A waiter that faults (DONE) while parked: the death drain skips it
+   * for release but must still drop its wait pointer (it holds no edge after
+   * the drain), and shutdown must clear the pointer even for DONE fibers it
+   * otherwise skips.
+   */
+  private static void doneWaiterDeathAndShutdownClearsPointer() {
+    // Leg 1: DONE waiter at target death — drain skips release, clears pointer.
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      Fiber target = s.newFiber(0);
+      Fiber sender = s.newFiber(0);
+      clearRunq(s, 0);
+      target.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      check("donewait: blocked",
+          "blocked".equals(s.throwTo(sender, target, ex("d"))), "");
+      synchronized (RtsLock.LOCK) {
+        sender.state = FiberState.DONE;
+        target.state = FiberState.DONE;
+      }
+      s.ackThrowers(target, "dead");
+      check("donewait: index empty", s.throwToWaitIndex.isEmpty(),
+          "size=" + s.throwToWaitIndex.size());
+      check("donewait: death clears DONE waiter pointer",
+          sender.lastThrowToWaitIndex == null,
+          "last=" + sender.lastThrowToWaitIndex);
+    } finally {
+      s.unbindCarrier(0);
+    }
+    // Leg 2: DONE waiter at shutdown — shutdown settles no DONE fiber but
+    // must still drop its pointer.
+    Scheduler p = new Scheduler(1);
+    p.bindCarrier(0);
+    Fiber sender2;
+    try {
+      Fiber target = p.newFiber(0);
+      sender2 = p.newFiber(0);
+      clearRunq(p, 0);
+      target.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      check("doneshutdown: blocked",
+          "blocked".equals(p.throwTo(sender2, target, ex("d"))), "");
+      synchronized (RtsLock.LOCK) {
+        sender2.state = FiberState.DONE;
+      }
+      check("doneshutdown: pointer live while parked",
+          sender2.lastThrowToWaitIndex == p.throwToWaitIndex,
+          "last=" + sender2.lastThrowToWaitIndex);
+      p.unbindCarrier(0);
+      p.shutdown();
+      check("doneshutdown: index cleared", p.throwToWaitIndex.isEmpty(),
+          "size=" + p.throwToWaitIndex.size());
+      check("doneshutdown: shutdown clears DONE waiter pointer",
+          sender2.lastThrowToWaitIndex == null,
+          "last=" + sender2.lastThrowToWaitIndex);
+    } finally {
+      try {
+        p.unbindCarrier(0);
+      } catch (IllegalStateException ignored) {
+        // Already unbound before shutdown.
+      }
     }
   }
 

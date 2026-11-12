@@ -197,6 +197,15 @@ final class ThrowToWaitIndex {
     }
   }
 
+  /** True when {@code sender} still holds at least one live edge in this index. */
+  boolean hasSender(Fiber sender) {
+    if (sender == null) {
+      return false;
+    }
+    IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
+    return owned != null && !owned.isEmpty();
+  }
+
   /** True when at least one sender is parked on {@code target}. */
   boolean hasWaiters(Fiber target) {
     if (target == null) {
