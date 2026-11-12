@@ -50,6 +50,14 @@ public final class BigNatOps {
   private static final int SHOW_LIMB_CAP = 128;
 
   /**
+   * W10-3: maximum raw backing bytes accepted by either show leg. Any
+   * {@code IP}/{@code IN} whose {@code ByteArray} exceeds this refuses
+   * ({@code false}) before the limb-direct fast path, before touching
+   * registers, and before any allocation charge.
+   */
+  private static final int SHOW_MAX_BYTES = 2048;
+
+  /**
    * W10-3: decimal chunk modulus ({@code 10^19 < 2^64}; the literal is the
    * two's-complement bit pattern since {@code 10^19 > Long.MAX_VALUE}).
    */
@@ -4099,6 +4107,9 @@ public final class BigNatOps {
    * limb-direct {@link #decimalStringFromMag} path.
    */
   public static boolean integerToString(Fiber f, Object n, Object cs, Info infoCons, Info infoChar) {
+    if (limbsTooBig(n, SHOW_MAX_BYTES)) {
+      return false;
+    }
     IntView v = intView(unwrapEvaluatedCon(n));
     if (v != null && v.sign >= 0) {
       long[] mag = magLimbsInt(v);
@@ -4108,7 +4119,7 @@ public final class BigNatOps {
       }
     }
     BigInteger bv = integerValue(n);
-    if (bv == null || bv.signum() < 0 || limbsTooBig(n, 2048)) {
+    if (bv == null || bv.signum() < 0 || limbsTooBig(n, SHOW_MAX_BYTES)) {
       return false;
     }
     f.r[0] = prependDigits(f, bv.toString(), cs, infoCons, infoChar);
@@ -4124,6 +4135,9 @@ public final class BigNatOps {
    */
   public static boolean cshowsPrec2(
       Fiber f, long p, Object n, Object r, Info infoCons, Info infoChar) {
+    if (limbsTooBig(n, SHOW_MAX_BYTES)) {
+      return false;
+    }
     IntView v = intView(unwrapEvaluatedCon(n));
     String digits = null;
     boolean neg = false;
@@ -4136,7 +4150,7 @@ public final class BigNatOps {
     }
     if (digits == null) {
       BigInteger bv = integerValue(n);
-      if (bv == null || limbsTooBig(n, 2048)) {
+      if (bv == null || limbsTooBig(n, SHOW_MAX_BYTES)) {
         return false;
       }
       neg = bv.signum() < 0;

@@ -197,6 +197,9 @@ public final class Wave10IntegerPathsCheck {
     check(name + "-r1-untouched", f.r[1] == SENTINEL_R2);
     check(name + "-w0-untouched", f.w[0] == SENTINEL_W);
     check(name + "-w1-untouched", f.w[1] == SENTINEL_W2);
+    // Every refusal site runs on a fresh fiber, so an unchanged allocation
+    // counter reads back as zero: refusal must neither touch registers nor charge.
+    check(name + "-alloc-untouched", f.allocCounter.get() == 0L);
   }
 
   private static BigInteger[] divModFloor(BigInteger a, BigInteger b) {
@@ -757,6 +760,34 @@ public final class Wave10IntegerPathsCheck {
     armSentinels(f);
     check("show-huge-prec", !BigNatOps.cshowsPrec2(f, 0L, chuge, tail, INFO_CONS, INFO_CHAR));
     checkUntouched("show-huge-prec", f);
+    // Non-canonical zero-padded 2056-byte magnitudes (raw backing > 2048
+    // bytes, trimmed eff == 1 with low limb 1) must refuse on both show legs
+    // with registers AND allocation counter untouched.
+    long[] paddedLimbs = new long[257];
+    paddedLimbs[0] = 1L;
+    Object[] paddedCons = {
+        new Con.R1(INFO_IP, raw(paddedLimbs)),
+        new Con.R1(INFO_IN, raw(paddedLimbs)),
+    };
+    String[] paddedTags = {"show-pad-ip", "show-pad-in"};
+    for (int i = 0; i < paddedCons.length; i++) {
+      Thunk ptail = unevaluatedThunk();
+      f = fiber();
+      armSentinels(f);
+      check(paddedTags[i] + "-tostr",
+          !BigNatOps.integerToString(f, paddedCons[i], ptail, INFO_CONS, INFO_CHAR));
+      checkUntouched(paddedTags[i] + "-tostr", f);
+      check(paddedTags[i] + "-tostr-tail", ptail.stateAcquire() == Thunk.UNEVALUATED);
+      for (long p : new long[] {0L, 7L}) {
+        Thunk ptail2 = unevaluatedThunk();
+        f = fiber();
+        armSentinels(f);
+        check(paddedTags[i] + "-prec-" + p,
+            !BigNatOps.cshowsPrec2(f, p, paddedCons[i], ptail2, INFO_CONS, INFO_CHAR));
+        checkUntouched(paddedTags[i] + "-prec-" + p, f);
+        check(paddedTags[i] + "-prec-tail-" + p, ptail2.stateAcquire() == Thunk.UNEVALUATED);
+      }
+    }
   }
 
   // -------------------------------------------- mul/sqr/add overflow legs
