@@ -57,15 +57,23 @@ def jfr_launch_argv(
     settings: Path,
     recording_path: Path,
     maxsize_mb: int = 128,
+    delay_s: float | None = None,
 ) -> list[str]:
-    """Bounded JFR recording flags for a diagnostic single-image launch."""
-    return [
-        java,
+    """Bounded JFR recording flags for a diagnostic single-image launch.
+
+    ``delay_s`` optionally defers the recording start (steady-state
+    ``delay=``) so whole-process startup/classloading can be skipped in
+    diagnostic reruns only. ``None``/non-positive means no delay.
+    """
+    flags = (
         f"-XX:StartFlightRecording=name=bench,"
         f"settings={settings},"
         f"filename={recording_path},"
-        f"dumponexit=true,maxsize={maxsize_mb}m",
-    ]
+        f"dumponexit=true,maxsize={maxsize_mb}m"
+    )
+    if delay_s is not None and delay_s > 0:
+        flags += f",delay={delay_s:.3f}s"
+    return [java, flags]
 
 
 @dataclass
@@ -174,6 +182,102 @@ def _method_key(frame: dict) -> tuple[str, str, str, str]:
     )
 
 
+def _method_base_key(frame: dict) -> tuple[str, str, str]:
+    """Method identity without execution state: (class, method, descriptor)."""
+    cls, name, desc, _ = _method_key(frame)
+    return (cls, name, desc)
+
+
+# Compilation-tier ranking for dominant-state selection (higher = more
+# compiled). Unknown non-empty states rank above "" but below interpreted
+# so a real observation always beats a missing one; ties break
+# lexicographically (larger wins) for full determinism.
+_INTERPRETED_STATES = {"interpreted"}
+_C1_STATES = {"c1"}
+_C2_STATES = {"c2"}
+
+
+def _compiled_state_rank(state: str) -> int:
+    if not state:
+        return 0
+    text = state.strip()
+    lowered = text.lower()
+    if lowered in _INTERPRETED_STATES:
+        return 1
+    if lowered in _C1_STATES:
+        return 2
+    if lowered in _C2_STATES:
+        return 3
+    if lowered == "jit compiled":
+        return 4
+    return 2
+
+
+def _dominant_compiled_state(counts: dict[str, int]) -> str:
+    """Dominant execution state by self samples.
+
+    ``counts`` maps compiled_state -> self samples. Higher compilation
+    tier wins; ties break toward the lexicographically larger state so
+    the choice is deterministic across runs and JDKs.
+    """
+    best: str | None = None
+    best_key: tuple[int, str] | None = None
+    for state, count in counts.items():
+        key = (_compiled_state_rank(state), state)
+        if best is None or (count, key) > (counts[best], best_key):  # type: ignore[arg-type]
+            best = state
+            best_key = key
+    return best or ""
+
+
+def _inclusive_by_method_key(jfr_json: dict | None) -> dict[
+    tuple[str, str, str], int
+]:
+    """Inclusive samples keyed by method identity (no execution state).
+
+    Each distinct (class, method, descriptor) counts once per sample
+    stack, so recursive frames are never double-counted and
+    inclusive >= self always holds after aggregation.
+    """
+    inclusive: dict[tuple[str, str, str], int] = {}
+    for event in _iter_events(jfr_json):
+        if _event_field(event, "type", "jdk.ExecutionSample") not in (
+            "jdk.ExecutionSample",
+            "jdk.NativeMethodSample",
+        ):
+            continue
+        stack = _event_field(event, "stackTrace", {})
+        raw_frames = (
+            stack.get("frames", []) if isinstance(stack, dict) else []
+        )
+        frames = (
+            [f for f in raw_frames if isinstance(f, dict)]
+            if isinstance(raw_frames, list)
+            else []
+        )
+        if not frames:
+            continue
+        seen: set[tuple[str, str, str]] = set()
+        for frame in frames:
+            key = _method_base_key(frame)
+            if key not in seen:
+                seen.add(key)
+                inclusive[key] = inclusive.get(key, 0) + 1
+    return inclusive
+
+
+_CLASSLOAD_NOISE_PREFIXES = (
+    "jdk.internal.loader.",
+    "java.util.zip.",
+)
+
+
+def _is_classload_noise(class_name: str) -> bool:
+    """Whole-process startup/classload noise for the guest-only view."""
+    normalized = class_name.replace("/", ".")
+    return normalized.startswith(_CLASSLOAD_NOISE_PREFIXES)
+
+
 def jfr_sample_attribution(jfr_json: dict) -> tuple[
     dict[tuple[str, str, str, str], int],
     dict[tuple[str, str, str, str], int],
@@ -228,19 +332,20 @@ def parse_jfr_hot_methods(jfr_json: dict) -> list[HotMethod]:
     exact Haskell-function attribution is claimed here.
     """
     self_counts, _, _ = jfr_sample_attribution(jfr_json)
-    aggregated: dict[tuple[str, str, str], HotMethod] = {}
+    samples_by_state: dict[tuple[str, str, str], dict[str, int]] = {}
     for (cls, name, desc, compiled), count in self_counts.items():
         key = (cls, name, desc)
-        if key in aggregated:
-            aggregated[key].samples += count
-        else:
-            aggregated[key] = HotMethod(
-                class_name=cls,
-                method=name,
-                descriptor=desc,
-                samples=count,
-                compiled_state=compiled,
-            )
+        states = samples_by_state.setdefault(key, {})
+        states[compiled] = states.get(compiled, 0) + count
+    aggregated: dict[tuple[str, str, str], HotMethod] = {}
+    for (cls, name, desc), states in samples_by_state.items():
+        aggregated[(cls, name, desc)] = HotMethod(
+            class_name=cls,
+            method=name,
+            descriptor=desc,
+            samples=sum(states.values()),
+            compiled_state=_dominant_compiled_state(states),
+        )
     ranked = sorted(
         aggregated.values(), key=lambda h: h.samples, reverse=True
     )
@@ -257,7 +362,11 @@ def write_hot_lists(
     """Write hot-methods.csv plus compilation/allocation/GC summaries.
 
     Self/inclusive attribution comes from parsed JFR sample stacks (frame at
-    index 0 is self; every distinct method per stack is inclusive).
+    index 0 is self; every distinct method identity per stack is inclusive,
+    keyed by (class, method, descriptor) so recursive frames count once and
+    inclusive >= self holds after cross-state aggregation; the reported
+    compiled_state is the dominant state by self samples). Also writes the
+    filtered guest-hot-methods.csv view alongside the complete file.
     Compilation, allocation, and GC summaries aggregate their own JFR event
     payloads; unknown payload shapes yield explicit zero counts, never "{}".
     Returns the paths written. Shares are computed against total_samples when
@@ -265,44 +374,55 @@ def write_hot_lists(
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     if jfr_json is not None:
-        self_counts, inclusive_counts, parsed_total = jfr_sample_attribution(
-            jfr_json
-        )
+        _, _, parsed_total = jfr_sample_attribution(jfr_json)
+        inclusive_by_base = _inclusive_by_method_key(jfr_json)
         if total_samples is None:
             total_samples = parsed_total or None
     else:
-        self_counts, inclusive_counts = {}, {}
+        inclusive_by_base = {}
+    rows: list[list[object]] = []
+    for hot in hot_methods:
+        base = (hot.class_name, hot.method, hot.descriptor)
+        inclusive = inclusive_by_base.get(base, hot.samples)
+        # Aggregation across execution states must never report
+        # inclusive < self for the same method identity.
+        inclusive = max(inclusive, hot.samples)
+        share = (
+            f"{hot.samples / total_samples:.4f}"
+            if total_samples
+            else ""
+        )
+        rows.append(
+            [
+                hot.class_name,
+                hot.method,
+                hot.descriptor,
+                hot.samples,
+                inclusive,
+                share,
+                hot.compiled_state,
+            ]
+        )
+    header = [
+        "class", "method", "descriptor", "self_samples",
+        "inclusive_samples", "share", "compiled_state",
+    ]
     csv_path = out_dir / "hot-methods.csv"
     with csv_path.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
-        writer.writerow(
-            [
-                "class", "method", "descriptor", "self_samples",
-                "inclusive_samples", "share", "compiled_state",
-            ]
+        writer.writerow(header)
+        writer.writerows(rows)
+    # Guest/steady-state view: hot-methods.csv stays complete and honest;
+    # guest-hot-methods.csv filters whole-process startup/classload noise
+    # (jdk.internal.loader.*, java.util.zip.*) that overwhelms short
+    # kernels, without hiding anything from the complete file.
+    guest_path = out_dir / "guest-hot-methods.csv"
+    with guest_path.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(header)
+        writer.writerows(
+            row for row in rows if not _is_classload_noise(str(row[0]))
         )
-        for hot in hot_methods:
-            key = (
-                hot.class_name, hot.method, hot.descriptor,
-                hot.compiled_state,
-            )
-            inclusive = inclusive_counts.get(key, hot.samples)
-            share = (
-                f"{hot.samples / total_samples:.4f}"
-                if total_samples
-                else ""
-            )
-            writer.writerow(
-                [
-                    hot.class_name,
-                    hot.method,
-                    hot.descriptor,
-                    hot.samples,
-                    inclusive,
-                    share,
-                    hot.compiled_state,
-                ]
-            )
     summaries = {}
     summaries["compilation-summary.json"] = _write_json(
         out_dir / "compilation-summary.json",
@@ -316,6 +436,7 @@ def write_hot_lists(
         out_dir / "gc-summary.json", _summarize_gc(jfr_json)
     )
     summaries["hot-methods.csv"] = csv_path
+    summaries["guest-hot-methods.csv"] = guest_path
     return summaries
 
 
@@ -324,12 +445,54 @@ def _write_json(path: Path, payload: dict) -> Path:
     return path
 
 
+def _compilation_method_key(method: object) -> str:
+    if not isinstance(method, dict):
+        method = {}
+    return "{}.{}{}".format(
+        _method_class_name(method), method.get("name", ""),
+        method.get("descriptor", ""),
+    )
+
+
+def _first_field(event: dict, names: list[str], default=None):
+    for name in names:
+        value = _event_field(event, name, None)
+        if value is not None:
+            return value
+    return default
+
+
+def _is_truthy(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes", "osr")
+    return False
+
+
 def _summarize_compilation(jfr_json: dict | None) -> dict:
-    """Aggregate jdk.Compilation events by method and compiler phase."""
+    """Aggregate jdk.Compilation events by method and compiler phase.
+
+    Backward-compatible keys (``events``, ``methods`` with ``samples``
+    and ``compile_phases``, ``deoptimizations``) keep their exact shape.
+    Enrichment retains compilation level/tier, compiler (c1/c2/...),
+    OSR, succeeded/failure (``jdk.CompilationFailure``), and
+    ``jdk.Deoptimization`` counts/methods when present.
+    """
     summary: dict = {
         "events": 0,
+        "compilations": 0,
         "methods": {},
         "deoptimizations": 0,
+        "deoptimization_methods": {},
+        "deoptimization_reasons": {},
+        "failures": 0,
+        "failure_methods": {},
+        "compilers": {},
+        "levels": {},
+        "osr_compilations": 0,
     }
     if not jfr_json:
         return summary
@@ -337,19 +500,70 @@ def _summarize_compilation(jfr_json: dict | None) -> dict:
         etype = _event_field(event, "type", "")
         if etype == "jdk.Deoptimization":
             summary["deoptimizations"] += 1
+            method = _event_field(event, "method", {})
+            dkey = _compilation_method_key(method)
+            summary["deoptimization_methods"][dkey] = (
+                summary["deoptimization_methods"].get(dkey, 0) + 1
+            )
+            reason = _first_field(
+                event, ["reason", "deoptReason", "action", "trapReason"],
+                "unknown",
+            )
+            reason = str(reason)
+            summary["deoptimization_reasons"][reason] = (
+                summary["deoptimization_reasons"].get(reason, 0) + 1
+            )
+            continue
+        if etype in ("jdk.CompilationFailure", "jdk.CompileFailure"):
+            summary["failures"] += 1
+            method = _event_field(event, "method", {})
+            fkey = _compilation_method_key(method)
+            summary["failure_methods"][fkey] = (
+                summary["failure_methods"].get(fkey, 0) + 1
+            )
+            entry = summary["methods"].setdefault(
+                fkey,
+                {
+                    "samples": 0, "compile_phases": {},
+                    "compilers": {}, "levels": {}, "osr": 0,
+                    "failures": 0,
+                },
+            )
+            entry["failures"] = entry.get("failures", 0) + 1
+            continue
         if etype != "jdk.Compilation":
             continue
+        succeeded = _first_field(
+            event, ["succeeded", "success", "successful"], None
+        )
+        if succeeded is not None and not _is_truthy(succeeded) and (
+            isinstance(succeeded, bool) or str(succeeded).strip().lower()
+            in ("false", "0", "no", "failed")
+        ):
+            # Explicit failure flag on a Compilation event.
+            summary["failures"] += 1
+            method = _event_field(event, "method", {})
+            fkey = _compilation_method_key(method)
+            summary["failure_methods"][fkey] = (
+                summary["failure_methods"].get(fkey, 0) + 1
+            )
         summary["events"] += 1
+        summary["compilations"] += 1
         method = _event_field(event, "method", {})
         if not isinstance(method, dict):
             method = {}
-        key = "{}.{}{}".format(
-            _method_class_name(method), method.get("name", ""),
-            method.get("descriptor", ""),
-        )
+        key = _compilation_method_key(method)
         entry = summary["methods"].setdefault(
-            key, {"samples": 0, "compile_phases": {}}
+            key,
+            {
+                "samples": 0, "compile_phases": {},
+                "compilers": {}, "levels": {}, "osr": 0, "failures": 0,
+            },
         )
+        for legacy in ("compile_phases", "compilers", "levels"):
+            entry.setdefault(legacy, {})
+        entry.setdefault("osr", 0)
+        entry.setdefault("failures", 0)
         entry["samples"] += 1
         phase = _event_field(
             event, "compilePhase", _event_field(event, "phase", "unknown")
@@ -358,6 +572,33 @@ def _summarize_compilation(jfr_json: dict | None) -> dict:
         entry["compile_phases"][phase] = (
             entry["compile_phases"].get(phase, 0) + 1
         )
+        compiler = _first_field(
+            event,
+            ["compiler", "compilerName", "compileCompiler", "c1", "c2"],
+            None,
+        )
+        # A bare compilePhase of "c1"/"c2" also names the compiler.
+        if compiler is None and str(phase).strip().lower() in ("c1", "c2"):
+            compiler = str(phase).strip().lower()
+        if compiler is not None:
+            compiler = str(compiler)
+            entry["compilers"][compiler] = (
+                entry["compilers"].get(compiler, 0) + 1
+            )
+            summary["compilers"][compiler] = (
+                summary["compilers"].get(compiler, 0) + 1
+            )
+        level = _first_field(
+            event, ["compileLevel", "level", "tier", "compLevel"], None
+        )
+        if level is not None:
+            level = str(level)
+            entry["levels"][level] = entry["levels"].get(level, 0) + 1
+            summary["levels"][level] = summary["levels"].get(level, 0) + 1
+        osr = _first_field(event, ["isOsr", "isOSR", "osr"], None)
+        if osr is not None and _is_truthy(osr):
+            entry["osr"] += 1
+            summary["osr_compilations"] += 1
     return summary
 
 
