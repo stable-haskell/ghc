@@ -53,8 +53,11 @@ public final class DefectsAdmissionWaveCheck {
     FAILURES.clear();
     try {
       controlBundleAdmits();
+      controlBundleZeroWidthStateAdmits();
       controlBundleCountMismatchRefuses();
       controlBundleRepMismatchRefuses();
+      controlBundleVoidLaneRefuses();
+      controlDefaultOnlyMultiRefuses();
       letShadowRestoresOuterRep();
       letShadowedRepRefusesAfterExit();
       joinShadowRestoresOuterArity();
@@ -183,10 +186,22 @@ public final class DefectsAdmissionWaveCheck {
     Bind bind = controlEntry(BUNDLE, bundleBinders());
     Doc document = doc(bind, tupleConstructors(3));
     checkAdmits("D-146 multi on control0# bundle [int,double,lifted]", document, bind);
-    // The admitted bundle compiles cleanly through Codegen.
+    compileAndVerify("D-146 admitted bundle", document, bind);
+  }
+
+  /**
+   * Compiles an admitted binding all the way through Codegen and runs JDK
+   * bytecode verification over the emitted class bytes (the Loader.check
+   * precedent minus its deployment allowlist, which is a separate product
+   * surface and does not list the continuation helpers): the verifier
+   * knows the class under check via an explicit self mapping and resolves
+   * the rest from the runtime classes.
+   */
+  private static void compileAndVerify(String name, Doc document, Bind bind) throws Exception {
+    // The admitted binding compiles cleanly through Codegen.
     Map<String, Verdict> verdicts = new LinkedHashMap<>();
     Verdict verdict = admit(document, bind);
-    check("D-146 admitted verdict recorded", verdict.refusal() == null, verdict.refusal());
+    check(name + " verdict recorded", verdict.refusal() == null, verdict.refusal());
     verdicts.put(verdict.id().key(), verdict);
     Codegen codegen = new Codegen(new Admission(Map.of(document.module(), document)), document,
         verdicts);
@@ -205,8 +220,67 @@ public final class DefectsAdmissionWaveCheck {
     var errors = ClassFile
         .of(java.lang.classfile.ClassFile.ClassHierarchyResolverOption.of(resolver))
         .verify(bytes);
-    check("D-146 admitted bundle verifies", errors.isEmpty(), errors.toString());
-    check("D-146 admitted bundle emits checked class bytes", bytes.length > 8, bytes.length);
+    check(name + " verifies", errors.isEmpty(), errors.toString());
+    check(name + " emits checked class bytes", bytes.length > 8, bytes.length);
+  }
+
+  /**
+   * P2: a zero-width {@code State#} binder ({@code []} reps) contributes zero
+   * lanes, so the bundle still matches and the admitted case compiles
+   * cleanly through Codegen (no {@code Codegen.Failure}). Real frontend
+   * JSTG carries such binders; only singleton {@code [VOID]} is a real
+   * lane and must refuse (see below).
+   */
+  private static void controlBundleZeroWidthStateAdmits() throws Exception {
+    List<Binder> fields = new ArrayList<>();
+    fields.add(binder(local("s"), List.of()));
+    fields.addAll(bundleBinders());
+    Bind bind = controlEntry(BUNDLE, fields);
+    Doc document = doc(bind, tupleConstructors(fields.size()));
+    checkAdmits("D-146 multi on control0# bundle with zero-width state binder", document, bind);
+    compileAndVerify("D-146 admitted bundle with zero-width state binder", document, bind);
+  }
+
+  /**
+   * P2: a singleton {@code [VOID]} binder is a real lane in
+   * {@code ContinuationFamily.receiver} (it flattens every binder rep), so
+   * {@code [VOID], [INT], [DOUBLE], [LIFTED]} mismatches the
+   * {@code [INT, DOUBLE, LIFTED]} bundle and must refuse at admission,
+   * never reaching the {@code Codegen.Failure} in {@code emitControl}.
+   */
+  private static void controlBundleVoidLaneRefuses() {
+    List<Binder> fields = new ArrayList<>();
+    fields.add(binder(local("v"), List.of(Rep.VOID)));
+    fields.addAll(bundleBinders());
+    Bind bind = controlEntry(BUNDLE, fields);
+    checkRefuses("D-146 void lane against bundle", doc(bind, tupleConstructors(fields.size())),
+        bind, "control0#");
+  }
+
+  /** A {@code control0#} multi case with only a {@code default} alternative. */
+  private static Jstg.Expr defaultOnlyMultiCase(OpE scrut) {
+    Alt fallback = new Alt("default", null, null, List.of(), new LitE(intLit("42")));
+    return new CaseE(scrut, binder(local("tuple"), new ArrayList<>(BUNDLE)),
+        new AltType("multi", 0, null, null), List.of(fallback));
+  }
+
+  /**
+   * P2: {@code ContinuationFamily.receiver} throws {@code
+   * "control0#: multi-value case without a data alternative"} when the last
+   * alternative is not {@code "data"}, so a {@code default}-only multi case
+   * must refuse at admission.
+   */
+  private static void controlDefaultOnlyMultiRefuses() {
+    Ident tag = local("tag");
+    Ident handler = local("handler");
+    Ident state = local("state");
+    OpE op = control0(tag, handler, state, new ArrayList<>(BUNDLE));
+    Bind bind = topBind("entry",
+        List.of(binder(tag, List.of(Rep.UNLIFTED)), binder(handler, List.of(Rep.LIFTED)),
+            binder(state, List.of())),
+        defaultOnlyMultiCase(op), List.of(Rep.INT));
+    checkRefuses("D-146 default-only multi on control0#", doc(bind, Map.of()), bind,
+        "data alternative");
   }
 
   private static void controlBundleCountMismatchRefuses() {

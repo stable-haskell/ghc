@@ -1897,10 +1897,13 @@ public final class Admission {
               // own normalized non-void result lanes (the op-result arm above
               // refuses void/BOXED lanes, and ContinuationFamily lowers the
               // exact bundle), while the registered Spec is only a
-              // representative shape (resultSlots 1). Compare the non-void
-              // alt binder lanes against the op's actual result bundle, as
-              // Codegen does (op.resultReps() versus the flattened alt
-              // binders); binder counts or lanes that mismatch the bundle
+              // representative shape (resultSlots 1). Compare the flattened
+              // alt binder lanes against the op's actual result bundle,
+              // exactly as ContinuationFamily.receiver(Scrut) derives them:
+              // every binder rep counts, including singleton [VOID] (which
+              // then mismatches the void-free bundle and refuses), while
+              // []-rep State# binders contribute zero lanes and stay
+              // admitted. Binder counts or lanes that mismatch the bundle
               // are still refused.
               List<Rep> wantReps = new ArrayList<>();
               for (Rep lane : op.resultReps()) {
@@ -1908,12 +1911,21 @@ public final class Admission {
                   wantReps.add(lane);
                 }
               }
+              // Mirror ContinuationFamily.receiver(Scrut): a non-empty multi
+              // case derives its bundle from the last alternative, which
+              // must be "data" (receiver throws "without a data alternative"
+              // otherwise, e.g. on a default-only multi case). Empty-alts
+              // cases never reach here: emptyAltsDeadEnd above already
+              // refuses non-call scrutinees, and Codegen F3 lowers an empty
+              // case's scrutinee in the outer continuation without building
+              // a Scrut, so no valid empty-alts shape regresses.
+              if (!c.alts().isEmpty() && !c.alts().getLast().c().equals("data")) {
+                refuse("primop control0# multi case without a data alternative");
+              }
               for (Alt alt : c.alts()) {
                 List<Rep> haveReps = new ArrayList<>();
                 for (Binder b : alt.binders()) {
-                  if (!isVoidBinder(b)) {
-                    haveReps.addAll(b.reps());
-                  }
+                  haveReps.addAll(b.reps());
                 }
                 if (!haveReps.equals(wantReps)) {
                   refuse("primop control0# multi alternative has binder lanes " + repNames(haveReps)
