@@ -41,7 +41,7 @@ public final class Scheduler implements Waker {
    * {@link RtsLock#LOCK}; resource classes may append via the synchronized list.
    */
   public final List<String> trace =
-      Boolean.getBoolean("ghcjvm.allowUserFfi")
+      (Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime"))
           ? new java.util.AbstractList<String>() {
               @Override
               public boolean add(String s) {
@@ -66,7 +66,8 @@ public final class Scheduler implements Waker {
    * is a discarding list, so building {@code "run " + id} strings would
    * allocate on every dispatch for nothing.
    */
-  private final boolean recordTrace = !Boolean.getBoolean("ghcjvm.allowUserFfi");
+  private final boolean recordTrace =
+      !(Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime"));
 
   public final List<Capability> caps = new ArrayList<>();
 
@@ -354,6 +355,20 @@ public final class Scheduler implements Waker {
       allowUserFfiCache = snap;
     }
     return snap.enabled();
+  }
+
+  /**
+   * Pure-performance fast path (Perf Wave 9-6 Part A): true when the
+   * harness grants user FFI OR the packaged {@code JarMain} fast runtime
+   * is enabled. Preserves 100% of {@link #isAllowUserFfi} behavior when
+   * {@code ghcjvm.fastRuntime} is unset (unit tests); enables the
+   * discarding trace, {@code recordTrace == false}, and fast
+   * {@link #ackThrowers} paths when {@code ghcjvm.fastRuntime=true}.
+   * Never a permission check: Loader/FFI verification still reads
+   * {@code ghcjvm.allowUserFfi} alone.
+   */
+  static boolean isFastRuntime() {
+    return isAllowUserFfi() || Boolean.getBoolean("ghcjvm.fastRuntime");
   }
 
   /**
@@ -785,12 +800,34 @@ public final class Scheduler implements Waker {
       registry.remove(f);
       censusEligible.remove(f);
     }
+    // D-176: an upcall fiber that dies with a throwTo sender parked on it
+    // must ack that sender ("dead") and make it runnable, or the sender
+    // stays BLOCKED forever. DONE is already published above (targetDone
+    // true), and ackThrowers takes RtsLock reentrantly via the same global
+    // lock, so no new lock order is introduced: matching runOne's
+    // DONE + ackThrowers sequence.
+    ackThrowers(f, "dead");
   }
 
-  void parkCrossSchedulerThrowTo(Fiber sender, Fiber target, HsException ex) {
+  /**
+   * D-177: cross-scheduler throwTo park with a dead-target fast path. When
+   * {@code target} is already DONE (or faulted) under the target
+   * scheduler's lock, do NOT park {@code sender}: return {@code false} so
+   * {@link KillThreadOps#killThread} returns {@link Abi#CONTINUE} (pinned
+   * THROWTO_SUCCESS no-op, same fuel/safe-point rules as the
+   * same-scheduler {@code "dead"} path) and leaves the sender unparked.
+   * A live target parks via {@link ThrowToBlocker#arrangePark} (which now
+   * zeroes {@code directDepth} per D-159) and returns {@code true}.
+   */
+  boolean parkCrossSchedulerThrowTo(Fiber sender, Fiber target, HsException ex) {
     final AsyncHarness h;
     final MessageThrowTo msg;
     synchronized (RtsLock.LOCK) {
+      // Dead-target fast path under the target scheduler's lock: matches
+      // same-scheduler throwTo's targetDone("dead") rule.
+      if (targetDone(target)) {
+        return false;
+      }
       Capability c = caps.get(target.capId);
       h = target.asyncHarness != null ? target.asyncHarness : c.async;
       msg = new MessageThrowTo(target, sender, ex, true);
@@ -799,6 +836,7 @@ public final class Scheduler implements Waker {
     ThrowToBlocker blocker = new ThrowToBlocker(this, msg, req, true);
     throwToRequests.put(msg, req);
     ThrowToBlocker.arrangePark(sender, blocker);
+    return true;
   }
 
   /**
@@ -1999,7 +2037,7 @@ public final class Scheduler implements Waker {
         lastCensusRetained = java.util.Set.copyOf(retainedSet);
       }
     }
-    if (!isAllowUserFfi()
+    if (!isFastRuntime()
         || result == null
         || result.pass == null
         || result.pass.aborted
@@ -2047,7 +2085,7 @@ public final class Scheduler implements Waker {
   }
 
   boolean serviceIdleAllowUserFfi(Fiber root) {
-    if (!isAllowUserFfi()
+    if (!isFastRuntime()
         || caps.size() != 1
         || root == null
         || root.state != FiberState.BLOCKED
@@ -2095,39 +2133,46 @@ public final class Scheduler implements Waker {
     }
     // D-128: an earlier pass's retained set goes stale when a root is
     // freed without stepping a fiber, so always re-collect.
+    // D-147: an unpublished idle census still raised deadlock below: a
+    // null, unpublished, SNAPSHOT_FAILED, or aborted/thrown collect leaves
+    // the previous/empty set and must NOT run the raise walk. Return
+    // immediately on any non-published collect or collect exception.
+    ThreadCensus.CollectResult fresh;
     try {
-      ThreadCensus.CollectResult fresh = ThreadCensus.collectRuntime(this, root);
-      if (fresh != null && fresh.published() && fresh.pass != null && !fresh.pass.aborted) {
-        // D-129: deaths found idle still need their finalizer fibers:
-        // spawn and schedule them (returning true) instead of dropping
-        // them or falsely raising DeadlockException below. Deaths without
-        // a Haskell action (action == null, e.g. mkWeakNoFinalizer#)
-        // spawn nothing, so fall through to deadlock processing instead
-        // of falsely reporting runnable work.
-        if (!fresh.pass.deathRecords.isEmpty()) {
-          if (spawnFinalizerFibers(caps.get(0), null, fresh.pass.deathRecords) > 0) {
-            return true;
-          }
-        }
-        // D-128: a published fresh census REPLACES the stale retention set
-        // with only the fibers retained in this pass; the prior
-        // lastCensusRetained (unioned above as the unpublished fallback)
-        // goes stale when a root is freed without stepping a fiber.
-        idleRetained.clear();
-        RootSnapshot freshSnap = fresh.pass.censusSnapshot();
-        boolean[] freshRetained = fresh.pass.censusRetainedCopy();
-        if (freshSnap != null && freshRetained != null) {
-          java.util.List<Fiber> freshOwners = freshSnap.fiberOwners();
-          for (int i = 0; i < freshOwners.size() && i < freshRetained.length; i++) {
-            if (freshRetained[i] && freshOwners.get(i) != null) {
-              idleRetained.add(freshOwners.get(i));
-            }
-          }
-        }
-        lastCensusRetained = java.util.Set.copyOf(idleRetained);
-      }
+      fresh = ThreadCensus.collectRuntime(this, root);
     } catch (RuntimeException | Error ignored) {
+      return false;
     }
+    if (fresh == null || !fresh.published() || fresh.pass == null || fresh.pass.aborted) {
+      return false;
+    }
+    // D-129: deaths found idle still need their finalizer fibers:
+    // spawn and schedule them (returning true) instead of dropping
+    // them or falsely raising DeadlockException below. Deaths without
+    // a Haskell action (action == null, e.g. mkWeakNoFinalizer#)
+    // spawn nothing, so fall through to deadlock processing instead
+    // of falsely reporting runnable work.
+    if (!fresh.pass.deathRecords.isEmpty()) {
+      if (spawnFinalizerFibers(caps.get(0), null, fresh.pass.deathRecords) > 0) {
+        return true;
+      }
+    }
+    // D-128: a published fresh census REPLACES the stale retention set
+    // with only the fibers retained in this pass; the prior
+    // lastCensusRetained (unioned above as the unpublished fallback)
+    // goes stale when a root is freed without stepping a fiber.
+    idleRetained.clear();
+    RootSnapshot freshSnap = fresh.pass.censusSnapshot();
+    boolean[] freshRetained = fresh.pass.censusRetainedCopy();
+    if (freshSnap != null && freshRetained != null) {
+      java.util.List<Fiber> freshOwners = freshSnap.fiberOwners();
+      for (int i = 0; i < freshOwners.size() && i < freshRetained.length; i++) {
+        if (freshRetained[i] && freshOwners.get(i) != null) {
+          idleRetained.add(freshOwners.get(i));
+        }
+      }
+    }
+    lastCensusRetained = java.util.Set.copyOf(idleRetained);
     synchronized (RtsLock.LOCK) {
       if (!caps.get(0).runq.isEmpty()) {
         return true;
@@ -2454,12 +2499,16 @@ public final class Scheduler implements Waker {
       // the FAULT path: release wipes the explicit stack the revert walks,
       // stranding waiters on BLACKHOLE thunks. The FAULT arm below keeps
       // its own revert (a safe no-op once reverted here).
-      if (st == Abi.FAULT && isAllowUserFfi()) {
+      // D-170: EXIT_REQUEST shares the same hazard: revert before release
+      // as well, under the fast runtime (allowUserFfi or packaged
+      // fastRuntime), so owned BLACKHOLE waiters wake before storage is
+      // wiped. Pure runs keep no-release behavior (arm still reverts).
+      if ((st == Abi.FAULT || st == Abi.EXIT_REQUEST) && isFastRuntime()) {
         f.revertOwnedBlackholes();
       }
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
-        if (isAllowUserFfi()) {
+        if (isFastRuntime()) {
           f.releaseDoneStorage();
         }
       }
@@ -2518,12 +2567,17 @@ public final class Scheduler implements Waker {
       // scheduler by the exit leg. Mark DONE with no Haskell unwind, no
       // catch/finally delivery, no status rewrite; the driver observes
       // exitRequest and performs the ordered shutdown.
+      // D-170: revert owned black holes (safe no-op when the shared
+      // terminal block already reverted under the fast runtime) so an
+      // EXIT_REQUEST fiber never strands BLACKHOLE waiters, on every
+      // profile including pure.
       synchronized (RtsLock.LOCK) {
         f.state = FiberState.DONE;
         if (recordTrace) {
           trace.add("exit-request " + f.id);
         }
       }
+      f.revertOwnedBlackholes();
       ackThrowers(f, "dead");
       drainOwnerInbox(c);
     } else {
@@ -2573,7 +2627,7 @@ public final class Scheduler implements Waker {
     }
     unbindOtherCaps(c, self);
     bindCarrier(capId);
-    if (!isAllowUserFfi() || c.runq.isEmpty() || ((pollTick++ & 63) == 0)) {
+    if (!isFastRuntime() || c.runq.isEmpty() || ((pollTick++ & 63) == 0)) {
       pollIngress();
     } else if (timers != null) {
       timers.fireDue();
@@ -2866,7 +2920,7 @@ public final class Scheduler implements Waker {
    * Wakes every sender parked on a {@link ThrowToBlocker} for {@code target}.
    */
   public void ackThrowers(Fiber target, String ack) {
-    boolean allowUserFfi = isAllowUserFfi();
+    boolean allowUserFfi = isFastRuntime();
     if (allowUserFfi
         && !throwToEverUsed
         && target.deferredAsync == null

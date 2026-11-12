@@ -129,8 +129,14 @@ public final class KillThreadOps {
     if (senderSched != targetSched) {
       if (Boolean.getBoolean("ghcjvm.allowUserFfi")
           && Dispatcher.hasResumeNext(sender.next)) {
-        targetSched.parkCrossSchedulerThrowTo(
+        // D-177: an already-dead (DONE or faulted) cross-scheduler target
+        // is pinned THROWTO_SUCCESS: return CONTINUE with the sender
+        // unparked, exactly like same-scheduler "dead".
+        boolean parked = targetSched.parkCrossSchedulerThrowTo(
             sender, target, new HsException(HsException.USER, exceptionClosure));
+        if (!parked) {
+          return Abi.CONTINUE;
+        }
         return Abi.BLOCK;
       }
       throw new IllegalArgumentException("killThread#: cross-scheduler kill refused");

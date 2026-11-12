@@ -569,7 +569,7 @@ public final class Main {
       try {
         DriveState d = new DriveState();
         int stepCap = stepCap();
-        boolean stopOnRootDone = Boolean.getBoolean("ghcjvm.allowUserFfi");
+        boolean stopOnRootDone = isFastRuntime();
         StartupTimings.Scope runMainPhase =
             StartupTimings.begin("haskell_run_main_io");
         try {
@@ -645,6 +645,18 @@ public final class Main {
             Fiber ff = s.newRoot(0, fuel, stackLimit, checking, flushInfo, false);
             DriveState fd = new DriveState();
             fd.steps = d.steps;
+            // D-154: a flush that never steps must not count the main
+            // drive's stale `d.more`. The main drive may end at stepCap
+            // with its root DONE (stopOnRootDone) and `d.more == true`
+            // from its last step; the flush loop below runs 0 times
+            // (`fd.steps >= stepCap` on entry) and `flushBreach` would
+            // read the stale flag as a flush breach. Reset the shared
+            // terminal flag (and the fresh flush drive flag) so a breach
+            // requires actual flush progress: D-114 still fires when the
+            // cap is crossed inside the flush loop (`d.more`) or its
+            // foreign wait (`fd.more` via awaitForeignRoot).
+            d.more = false;
+            fd.more = false;
             while (fd.steps < stepCap
                 && s.exitRequest == exitReq
                 && (!stopOnRootDone || ff.state != FiberState.DONE)
@@ -710,7 +722,7 @@ public final class Main {
           // Overtake-aware: a newer request abandons remaining cleanup.
           RuntimeExitControl.Request termReq = s.exitRequest;
           if ((termReq != null && !termReq.fast())
-              || (termReq == null && Boolean.getBoolean("ghcjvm.allowUserFfi"))) {
+              || (termReq == null && isFastRuntime())) {
             drainCFinalizersOnce(s, o, termReq);
             termReq = s.exitRequest;
           }
@@ -768,8 +780,19 @@ public final class Main {
         && !s.caps.get(0).runq.isEmpty();
   }
 
+  /**
+   * Pure-performance fast path (Perf Wave 9-6 Part A): true when the
+   * harness grants user FFI OR the packaged {@code JarMain} fast runtime
+   * is enabled. Never a permission check: Loader/FFI verification still
+   * reads {@code ghcjvm.allowUserFfi} alone.
+   */
+  static boolean isFastRuntime() {
+    return Boolean.getBoolean("ghcjvm.allowUserFfi")
+        || Boolean.getBoolean("ghcjvm.fastRuntime");
+  }
+
   private static int stepCap() {
-    return Boolean.getBoolean("ghcjvm.allowUserFfi") ? 20_000_000 : 100_000;
+    return isFastRuntime() ? 20_000_000 : 100_000;
   }
 
   /**
@@ -785,7 +808,7 @@ public final class Main {
     // until the root is terminal; any other idle-nonterminal root
     // still faults at mapping below.
     int stepCap = stepCap();
-    boolean stopOnRootDone = Boolean.getBoolean("ghcjvm.allowUserFfi");
+    boolean stopOnRootDone = isFastRuntime();
     for (;;) {
       while (d.steps < stepCap && !d.more && s.exitRequest == active && waitForeignRoot(s, f)) {
         while (d.steps < stepCap

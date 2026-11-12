@@ -43,14 +43,15 @@ public final class AsyncHarness {
    */
   private AsyncReq lastRaised;
 
-  private static final boolean ALLOW_USER_FFI = Boolean.getBoolean("ghcjvm.allowUserFfi");
+  private static final boolean FAST_RUNTIME =
+      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
   public List<String> events() {
     return List.copyOf(events);
   }
 
   public void record(String event) {
-    if (!ALLOW_USER_FFI) {
+    if (!FAST_RUNTIME) {
       events.add(event);
     }
   }
